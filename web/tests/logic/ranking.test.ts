@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
   BOARD_METRIC_KIND,
+  computePreviewModelShares,
+  computeRankingMetricRatio,
   filterRankingEntries,
+  formatCompactServerId,
   formatRankingCount,
   formatRankingDuration,
   formatRankingExactCount,
@@ -87,6 +90,34 @@ test('filterRankingEntries matches display name, client id, or #rank', () => {
   assert.deepEqual(filterRankingEntries(entries, 'bob').map((e) => e.client_id), ['cli_b']);
   assert.deepEqual(filterRankingEntries(entries, '#1').map((e) => e.client_id), ['cli_a']);
   assert.deepEqual(filterRankingEntries(entries, 'cli_b').map((e) => e.client_id), ['cli_b']);
+});
+
+test('computeRankingMetricRatio and computePreviewModelShares stay truthful across boards and BigInt volumes', () => {
+  assert.equal(computeRankingMetricRatio('51.94', 'overall', '51.94'), 0.5194);
+  assert.equal(computeRankingMetricRatio('80.00', 'cache', '90.00'), 0.8);
+  assert.equal(computeRankingMetricRatio('95.50', 'success', '99.00'), 0.955);
+  assert.equal(computeRankingMetricRatio('1152921504606846976', 'usage', '2305843009213693952'), 0.5);
+  assert.equal(computeRankingMetricRatio('200.00', 'ttft', '200.00'), 1);
+  assert.equal(computeRankingMetricRatio('400.00', 'ttft', '200.00'), 0.5);
+
+  const shares = computePreviewModelShares([
+    {
+      model: 'm-a', total_tokens: '750', input_tokens: '500', output_tokens: '250',
+      cache_read_tokens: '0', cache_write_tokens: '0', reasoning_tokens: '0',
+      request_count: '10', success_count: '10', ttft_avg_ms: 200, ttft_samples: '10',
+      latency_avg_ms: 900, latency_samples: '10',
+    },
+    {
+      model: 'm-b', total_tokens: '250', input_tokens: '200', output_tokens: '50',
+      cache_read_tokens: '0', cache_write_tokens: '0', reasoning_tokens: '0',
+      request_count: '5', success_count: '5', ttft_avg_ms: 300, ttft_samples: '5',
+      latency_avg_ms: 1100, latency_samples: '5',
+    },
+  ]);
+  assert.equal(shares[0]?.barRatio, 1);
+  assert.equal(shares[0]?.sharePercent, '75.0%');
+  assert.equal(shares[1]?.sharePercent, '25.0%');
+  assert.equal(formatCompactServerId('6fdde7d5-d126-4717-8a56-74a7d03bbf5d'), '6fdde7d5\u2026d03bbf5d');
 });
 
 test('ranking i18n keys exist across every registered locale without middle-dot joins', async () => {

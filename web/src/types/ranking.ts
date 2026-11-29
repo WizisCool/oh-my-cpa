@@ -403,3 +403,82 @@ export function filterRankingEntries(
     || `#${entry.rank}` === needle,
   );
 }
+
+function clampUnit(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (value >= 1) return 1;
+  return value;
+}
+
+/**
+ * Computes a normalized [0, 1] bar ratio for a leaderboard row's primary metric.
+ * Bounded 0-100 boards scale honestly against 100 so even a single-entry board
+ * communicates real score headroom; unbounded token usage uses BigInt scaling
+ * against the leader; lower-is-better TTFT scales inversely against the fastest entry.
+ */
+export function computeRankingMetricRatio(
+  entryMetric: string | null | undefined,
+  board: RankingBoard,
+  leaderMetric: string | null | undefined,
+): number {
+  if (!entryMetric) return 0;
+  if (board === 'overall' || board === 'cache' || board === 'success') {
+    const val = Number.parseFloat(entryMetric);
+    return clampUnit(val / 100);
+  }
+  if (board === 'usage') {
+    if (!/^\d+$/.test(entryMetric) || !leaderMetric || !/^\d+$/.test(leaderMetric)) return 0;
+    const val = BigInt(entryMetric);
+    const max = BigInt(leaderMetric);
+    if (val <= 0n || max <= 0n) return 0;
+    if (val >= max) return 1;
+    return clampUnit(Number((val * 1000n) / max) / 1000);
+  }
+  // ttft: lower latency yields a fuller bar relative to the fastest leader.
+  const valMs = Number.parseFloat(entryMetric);
+  const leaderMs = leaderMetric ? Number.parseFloat(leaderMetric) : Number.NaN;
+  if (!Number.isFinite(valMs) || valMs <= 0) return 0;
+  if (!Number.isFinite(leaderMs) || leaderMs <= 0) return 1;
+  if (valMs <= leaderMs) return 1;
+  return Math.max(0.06, clampUnit(leaderMs / valMs));
+}
+
+export interface PreviewModelShare {
+  item: RankingReportItem;
+  barRatio: number;
+  sharePercent: string;
+}
+
+/**
+ * Computes BigInt-safe relative bar widths (vs top model) and percentage shares
+ * (vs total day tokens) for snapshot preview rows.
+ */
+export function computePreviewModelShares(
+  items: readonly RankingReportItem[],
+): PreviewModelShare[] {
+  let total = 0n;
+  let maxTokens = 0n;
+  const parsed = items.map((item) => {
+    const tokens = /^\d+$/.test(item.total_tokens) ? BigInt(item.total_tokens) : 0n;
+    total += tokens;
+    if (tokens > maxTokens) maxTokens = tokens;
+    return { item, tokens };
+  });
+  return parsed.map(({ item, tokens }) => {
+    const barRatio = maxTokens > 0n && tokens > 0n
+      ? Math.max(0.03, clampUnit(Number((tokens * 1000n) / maxTokens) / 1000))
+      : 0;
+    let sharePercent = '0%';
+    if (total > 0n && tokens > 0n) {
+      const tenths = Number((tokens * 1000n + total / 2n) / total);
+      sharePercent = tenths < 1 ? '<0.1%' : `${(tenths / 10).toFixed(1)}%`;
+    }
+    return { item, barRatio, sharePercent };
+  });
+}
+
+export function formatCompactServerId(serverId: string): string {
+  const trimmed = serverId.trim();
+  if (trimmed.length <= 18) return trimmed;
+  return `${trimmed.slice(0, 8)}\u2026${trimmed.slice(-8)}`;
+}

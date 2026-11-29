@@ -14,9 +14,10 @@ import { ResponsiveList } from '../../components/common/ResponsiveList';
 import { ResponsiveSegmented } from '../../components/common/ResponsiveSegmented';
 import { SearchInput } from '../../components/common/SearchInput';
 import { StatusLabel } from '../../components/common/StatusLabel';
+import { SummaryStrip } from '../../components/common/SummaryStrip';
 import { Tag } from '../../components/common/Tag';
-import { Toolbar } from '../../components/common/Toolbar';
-import { Tooltip } from '../../components/common/Tooltip';
+import { tipCard } from '../../components/common/tipCard';
+import { ToolButton } from '../../components/common/ToolButton';
 import { LoadFailure, Notice, useToast } from '../../components/feedback';
 import {
   CompassOutlined,
@@ -35,6 +36,7 @@ import {
   BOARD_METRIC_KIND,
   RANKING_BOARDS,
   RANKING_PERIODS,
+  computeRankingMetricRatio,
   filterRankingEntries,
   formatRankingCount,
   formatRankingDuration,
@@ -89,29 +91,23 @@ const PERIOD_LABEL_KEYS: Record<RankingPeriod, MessageKey> = {
   all: 'ranking.periods.all',
 };
 
+function rankTierClass(rank: number): string | undefined {
+  if (rank === 1) return styles['ranking-rank-gold'];
+  if (rank === 2) return styles['ranking-rank-silver'];
+  if (rank === 3) return styles['ranking-rank-bronze'];
+  return undefined;
+}
+
 function renderRankCell(rank: number): React.ReactNode {
-  if (rank === 1) {
+  const tier = rankTierClass(rank);
+  if (tier) {
     return (
       <span className={styles['ranking-rank-cell']}>
-        <span className={clsx(styles['ranking-rank-badge'], styles['ranking-rank-gold'])}>#1</span>
+        <span className={clsx(styles['ranking-rank-badge'], tier)}>#{rank}</span>
       </span>
     );
   }
-  if (rank === 2) {
-    return (
-      <span className={styles['ranking-rank-cell']}>
-        <span className={clsx(styles['ranking-rank-badge'], styles['ranking-rank-silver'])}>#2</span>
-      </span>
-    );
-  }
-  if (rank === 3) {
-    return (
-      <span className={styles['ranking-rank-cell']}>
-        <span className={clsx(styles['ranking-rank-badge'], styles['ranking-rank-bronze'])}>#3</span>
-      </span>
-    );
-  }
-  return <span className={styles['ranking-rank-cell']}>#{rank}</span>;
+  return <span className={clsx(styles['ranking-rank-cell'], styles['ranking-rank-plain'])}>#{rank}</span>;
 }
 
 export const RankingPage: React.FC = () => {
@@ -132,6 +128,14 @@ export const RankingPage: React.FC = () => {
   const [searchText, setSearchText] = React.useState('');
   const [joinModalMode, setJoinModalMode] = React.useState<'join' | 'rejoin' | 'profile' | null>(null);
   const [isManageOpen, setIsManageOpen] = React.useState(false);
+  const [locatedClientId, setLocatedClientId] = React.useState<string | null>(null);
+  const locateTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => () => {
+    if (locateTimerRef.current !== null) {
+      window.clearTimeout(locateTimerRef.current);
+    }
+  }, []);
 
   const setBoard = React.useCallback((next: RankingBoard) => {
     setSearchParams((prev) => {
@@ -205,29 +209,51 @@ export const RankingPage: React.FC = () => {
   const myEntry = leaderboard?.my_entry ?? null;
   const metricKind = BOARD_METRIC_KIND[board];
   const pointsUnit = t('ranking.boards.points_unit');
+  const allEntries = leaderboard?.entries ?? [];
+  const leaderMetric = allEntries[0]?.metric;
 
   const filteredEntries = React.useMemo(
-    () => filterRankingEntries(leaderboard?.entries ?? [], searchText),
-    [leaderboard?.entries, searchText],
+    () => filterRankingEntries(allEntries, searchText),
+    [allEntries, searchText],
   );
+
+  // Only show the Top-3 podium when viewing an unfiltered board with at least 3 participants
+  // so sparse 1-2 entry boards never display hollow placeholder slots.
+  const podiumEntries = React.useMemo(
+    () => (!searchText.trim() && filteredEntries.length >= 3 ? filteredEntries.slice(0, 3) : []),
+    [filteredEntries, searchText],
+  );
+
+  const focusClientRow = React.useCallback((clientId: string) => {
+    if (!clientId) return;
+    if (searchText.trim()) setSearchText('');
+    setLocatedClientId(clientId);
+    if (locateTimerRef.current !== null) {
+      window.clearTimeout(locateTimerRef.current);
+    }
+    locateTimerRef.current = window.setTimeout(() => {
+      setLocatedClientId((cur) => (cur === clientId ? null : cur));
+    }, 1500);
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-ranking-client="${CSS.escape(clientId)}"]`);
+      if (el instanceof HTMLElement) {
+        const isReduced = document.documentElement.getAttribute('data-reduced-motion') === 'true';
+        el.scrollIntoView({ behavior: isReduced ? 'auto' : 'smooth', block: 'center' });
+      }
+    });
+  }, [searchText]);
 
   const locateMyRow = React.useCallback(() => {
     if (!myClientId) return;
-    if (searchText.trim()) setSearchText('');
-    window.requestAnimationFrame(() => {
-      const el = document.querySelector(`[data-ranking-client="${CSS.escape(myClientId)}"]`);
-      if (el instanceof HTMLElement) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    });
-  }, [myClientId, searchText]);
+    focusClientRow(myClientId);
+  }, [focusClientRow, myClientId]);
 
   const columns: ColumnsType<RankingLeaderboardEntry> = React.useMemo(() => {
     const base: ColumnsType<RankingLeaderboardEntry> = [
       {
         key: 'rank',
         title: t('ranking.table.rank'),
-        width: 84,
+        width: 78,
         render: (_, entry) => renderRankCell(entry.rank),
       },
       {
@@ -248,21 +274,39 @@ export const RankingPage: React.FC = () => {
         key: 'metric',
         title: t(BOARD_METRIC_KEYS[board]),
         align: 'right',
+        width: board === 'overall' ? 136 : 184,
         sortOrder: board === 'ttft' ? 'ascending' : 'descending',
         render: (_, entry) => {
+          const isSelf = Boolean(myClientId && entry.client_id === myClientId);
           const formatted = formatRankingMetric(entry.metric, metricKind, {
             style: tokenStyle,
             lang,
             pointsUnit,
           });
           const exact = formatRankingExactMetric(entry.metric, metricKind, pointsUnit);
+          const ratio = computeRankingMetricRatio(entry.metric, board, leaderMetric);
           return (
-            <span
-              className={styles['ranking-metric-cell']}
-              data-tip={exact !== formatted ? exact : undefined}
-            >
-              {formatted}
-            </span>
+            <div className={styles['ranking-metric-stack']}>
+              <span
+                className={styles['ranking-metric-cell']}
+                data-tip={exact !== formatted ? exact : undefined}
+              >
+                {formatted}
+              </span>
+              <span className={styles['ranking-metric-track']} aria-hidden="true">
+                <span
+                  className={clsx(
+                    styles['ranking-metric-fill'],
+                    isSelf
+                      ? styles['ranking-metric-fill-accent']
+                      : entry.rank === 1
+                        ? styles['ranking-metric-fill-gold']
+                        : undefined,
+                  )}
+                  style={{ transform: `scaleX(${ratio})` }}
+                />
+              </span>
+            </div>
           );
         },
       },
@@ -345,7 +389,7 @@ export const RankingPage: React.FC = () => {
         ),
       },
     ];
-  }, [board, lang, metricKind, myClientId, pointsUnit, t, tokenStyle]);
+  }, [board, lang, leaderMetric, metricKind, myClientId, pointsUnit, t, tokenStyle]);
 
   const statusNotice = React.useMemo(() => {
     if (!status) return null;
@@ -407,25 +451,57 @@ export const RankingPage: React.FC = () => {
       : describeError(leaderboardQuery.error)
     : undefined;
 
+  const myMetricFormatted = myEntry
+    ? formatRankingMetric(myEntry.metric, metricKind, { style: tokenStyle, lang, pointsUnit })
+    : null;
+  const myMetricExact = myEntry
+    ? formatRankingExactMetric(myEntry.metric, metricKind, pointsUnit)
+    : null;
+
+  const localTodayTip = React.useMemo(() => {
+    if (!status) return {};
+    const today = status.today;
+    const revText = today.committed_revision > 0
+      ? `${t('ranking.drawer.revision_tag', { rev: String(today.committed_revision) })} (${formatRankingCount(String(today.committed_tokens), tokenStyle, lang)})`
+      : t('ranking.drawer.not_synced_yet');
+    return tipCard({
+      heading: `${t('ranking.drawer.today_label')} (${today.utc_day})`,
+      rows: [
+        { label: t('ranking.table.tokens'), value: formatRankingExactCount(String(today.local_tokens)) },
+        { label: t('ranking.table.requests'), value: today.local_requests.toLocaleString('en-US') },
+        { label: t('ranking.drawer.committed_stats'), value: revText },
+      ],
+      notes: [t('ranking.strip.local_scope_note')],
+    });
+  }, [lang, status, t, tokenStyle]);
+
+  const isNotJoined = status?.participation_state === 'not_joined';
+
   return (
     <div className={clsx('terminal-page', styles['ranking-page'])} data-testid="ranking-page">
       <PageHeader
         title={t('ranking.title')}
-        subtitle={t('ranking.subtitle')}
+        subtitle={leaderboard ? (
+          <SummaryStrip
+            total={leaderboard.total_entries === 1
+              ? t('ranking.table.participants_one')
+              : t('ranking.table.participants_count', { count: String(leaderboard.total_entries) })}
+            items={[
+              utcWindowLabel ? { key: 'window', label: utcWindowLabel } : false,
+            ]}
+          />
+        ) : t('ranking.subtitle')}
         actions={(
           <>
             {status?.service_url && (
-              <Tooltip title={t('ranking.action.open_external')}>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  icon={<ExternalLinkOutlined />}
-                  href={status.service_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={t('ranking.action.open_external')}
-                />
-              </Tooltip>
+              <ToolButton
+                variant="ghost"
+                icon={<ExternalLinkOutlined />}
+                label={t('ranking.action.open_external')}
+                href={status.service_url}
+                target="_blank"
+                rel="noopener noreferrer"
+              />
             )}
             <RefreshButton
               onRefresh={() => refreshAllMutation.mutate()}
@@ -436,17 +512,11 @@ export const RankingPage: React.FC = () => {
       />
 
       {status && (
-        <Panel className={styles['ranking-status-panel']} data-testid="ranking-status-strip">
-          <div className={styles['ranking-status-main']}>
-            <div className={styles['ranking-status-identity']}>
-              {status.display_name && (
-                <RankingAvatar avatarId={status.avatar_id} name={status.display_name} size={40} />
-              )}
-              <div className={styles['ranking-status-body']}>
+        <Panel className={styles['ranking-cockpit']} data-testid="ranking-status-strip">
+          {isNotJoined ? (
+            <div className={styles['ranking-invite-row']}>
+              <div className={styles['ranking-invite-copy']}>
                 <div className={styles['ranking-status-head']}>
-                  {status.display_name && (
-                    <span className={styles['ranking-status-name']}>{status.display_name}</span>
-                  )}
                   <StatusLabel
                     tone={rankingParticipationTone(status.participation_state, status.reporting_enabled)}
                     data-testid="ranking-participation-state"
@@ -457,82 +527,145 @@ export const RankingPage: React.FC = () => {
                     <Tag>{t('ranking.modal.service_custom')}</Tag>
                   )}
                 </div>
-                {status.participation_state === 'not_joined' ? (
-                  <p className={styles['ranking-status-prompt']}>{t('ranking.strip.join_prompt')}</p>
-                ) : (
-                  <MetaLine>
-                    {myEntry
-                      ? <span>{t('ranking.strip.my_rank', { rank: String(myEntry.rank) })}</span>
-                      : status.client_id && leaderboard
-                        ? <span>{t('ranking.strip.outside_top')}</span>
-                        : null}
-                    {status.last_sync_at_ms && (
-                      <span>{t('ranking.strip.last_sync', { time: dayjs(status.last_sync_at_ms).format('MM-DD HH:mm') })}</span>
-                    )}
-                    {status.today.local_requests > 0 && (
-                      <span>
-                        {t('ranking.strip.today_summary', {
-                          requests: status.today.local_requests.toLocaleString('en-US'),
-                        })}
-                      </span>
-                    )}
-                  </MetaLine>
+                <p className={styles['ranking-status-prompt']}>{t('ranking.strip.join_prompt')}</p>
+                <MetaLine className={styles['ranking-invite-meta']}>
+                  <span>{t('ranking.strip.join_benefit_daily')}</span>
+                  <span>{t('ranking.strip.join_benefit_control')}</span>
+                </MetaLine>
+              </div>
+              <div className={styles['ranking-status-actions']}>
+                {!isDemo && !status.is_demo && (
+                  <Button
+                    variant="primary"
+                    icon={<GithubOutlined />}
+                    onClick={() => setJoinModalMode('join')}
+                    data-testid="ranking-join-btn"
+                  >
+                    {t('ranking.action.join')}
+                  </Button>
+                )}
+                {!isDemo && !status.is_demo && (
+                  <Button
+                    icon={<SettingOutlined />}
+                    onClick={() => setIsManageOpen(true)}
+                    data-testid="ranking-manage-btn"
+                  >
+                    {t('ranking.action.manage')}
+                  </Button>
                 )}
               </div>
             </div>
+          ) : (
+            <div className={styles['ranking-cockpit-main']}>
+              <div className={styles['ranking-cockpit-identity']}>
+                {status.display_name && (
+                  <RankingAvatar avatarId={status.avatar_id} name={status.display_name} size={44} />
+                )}
+                <div className={styles['ranking-status-body']}>
+                  <div className={styles['ranking-status-head']}>
+                    {status.display_name && (
+                      <span className={styles['ranking-status-name']}>{status.display_name}</span>
+                    )}
+                    <StatusLabel
+                      tone={rankingParticipationTone(status.participation_state, status.reporting_enabled)}
+                      data-testid="ranking-participation-state"
+                    >
+                      {t(`ranking.status.${status.participation_state}` as Parameters<typeof t>[0])}
+                    </StatusLabel>
+                    {!status.is_default_service && (
+                      <Tag>{t('ranking.modal.service_custom')}</Tag>
+                    )}
+                  </div>
+                  {status.last_sync_at_ms && (
+                    <MetaLine>
+                      <span>{t('ranking.strip.last_sync', { time: dayjs(status.last_sync_at_ms).format('MM-DD HH:mm') })}</span>
+                    </MetaLine>
+                  )}
+                </div>
+              </div>
 
-            <div className={styles['ranking-status-actions']}>
-              {!isDemo && !status.is_demo && status.participation_state === 'not_joined' && (
-                <Button
-                  variant="primary"
-                  icon={<GithubOutlined />}
-                  onClick={() => setJoinModalMode('join')}
-                  data-testid="ranking-join-btn"
-                >
-                  {t('ranking.action.join')}
-                </Button>
-              )}
-              {!isDemo && !status.is_demo && status.participation_state === 'pending_oauth' && (
-                <Button
-                  variant="primary"
-                  icon={<GithubOutlined />}
-                  onClick={() => setJoinModalMode(status.has_credential ? 'rejoin' : 'join')}
-                  data-testid="ranking-resume-oauth-btn"
-                >
-                  {t('ranking.action.resume_oauth')}
-                </Button>
-              )}
-              {!isDemo && !status.is_demo && status.participation_state === 'withdrawn' && (
-                <Button
-                  variant="primary"
-                  icon={<GithubOutlined />}
-                  onClick={() => setJoinModalMode('rejoin')}
-                  data-testid="ranking-rejoin-btn"
-                >
-                  {t('ranking.action.rejoin')}
-                </Button>
-              )}
-              {canQuickSync && (
-                <Button
-                  icon={<SyncOutlined spin={quickSyncMutation.isPending} />}
-                  loading={quickSyncMutation.isPending}
-                  onClick={() => quickSyncMutation.mutate()}
-                  data-testid="ranking-sync-now-btn"
-                >
-                  {t('ranking.action.sync_now')}
-                </Button>
-              )}
-              {!isDemo && !status.is_demo && (
-                <Button
-                  icon={<SettingOutlined />}
-                  onClick={() => setIsManageOpen(true)}
-                  data-testid="ranking-manage-btn"
-                >
-                  {t('ranking.action.manage')}
-                </Button>
-              )}
+              <div className={styles['ranking-cockpit-metrics']}>
+                <div className={styles['ranking-kpi-cell']}>
+                  <span className={styles['ranking-kpi-label']}>{t('ranking.strip.standing_label')}</span>
+                  {myEntry ? (
+                    <div className={styles['ranking-kpi-value-row']}>
+                      <span className={clsx(styles['ranking-kpi-rank'], rankTierClass(myEntry.rank))}>
+                        #{myEntry.rank}
+                      </span>
+                      {myMetricFormatted && (
+                        <span
+                          className={styles['ranking-kpi-sub-strong']}
+                          data-tip={myMetricExact && myMetricExact !== myMetricFormatted ? myMetricExact : undefined}
+                        >
+                          {myMetricFormatted}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className={styles['ranking-kpi-muted']}>
+                      {status.client_id && leaderboard ? t('ranking.strip.outside_top') : '—'}
+                    </span>
+                  )}
+                </div>
+
+                <div className={styles['ranking-kpi-cell']} {...localTodayTip}>
+                  <span className={styles['ranking-kpi-label']}>{t('ranking.strip.today_label')}</span>
+                  <div className={styles['ranking-kpi-value-row']}>
+                    <span className={styles['ranking-kpi-value']}>
+                      {formatRankingCount(String(status.today.local_tokens), tokenStyle, lang)}
+                    </span>
+                    <span className={styles['ranking-kpi-sub']}>
+                      {t('ranking.strip.today_requests', {
+                        requests: status.today.local_requests.toLocaleString('en-US'),
+                      })}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className={styles['ranking-status-actions']}>
+                {!isDemo && !status.is_demo && status.participation_state === 'pending_oauth' && (
+                  <Button
+                    variant="primary"
+                    icon={<GithubOutlined />}
+                    onClick={() => setJoinModalMode(status.has_credential ? 'rejoin' : 'join')}
+                    data-testid="ranking-resume-oauth-btn"
+                  >
+                    {t('ranking.action.resume_oauth')}
+                  </Button>
+                )}
+                {!isDemo && !status.is_demo && status.participation_state === 'withdrawn' && (
+                  <Button
+                    variant="primary"
+                    icon={<GithubOutlined />}
+                    onClick={() => setJoinModalMode('rejoin')}
+                    data-testid="ranking-rejoin-btn"
+                  >
+                    {t('ranking.action.rejoin')}
+                  </Button>
+                )}
+                {canQuickSync && (
+                  <Button
+                    icon={<SyncOutlined spin={quickSyncMutation.isPending} />}
+                    loading={quickSyncMutation.isPending}
+                    onClick={() => quickSyncMutation.mutate()}
+                    data-testid="ranking-sync-now-btn"
+                  >
+                    {t('ranking.action.sync_now')}
+                  </Button>
+                )}
+                {!isDemo && !status.is_demo && (
+                  <Button
+                    icon={<SettingOutlined />}
+                    onClick={() => setIsManageOpen(true)}
+                    data-testid="ranking-manage-btn"
+                  >
+                    {t('ranking.action.manage')}
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {statusNotice}
         </Panel>
@@ -546,8 +679,8 @@ export const RankingPage: React.FC = () => {
         />
       )}
 
-      <Panel className={styles['ranking-controls-panel']}>
-        <div className={styles['ranking-controls-bar']}>
+      <Panel className={styles['ranking-board-panel']}>
+        <div className={styles['ranking-command-bar']}>
           <ResponsiveSegmented
             value={board}
             maxInline={5}
@@ -558,42 +691,6 @@ export const RankingPage: React.FC = () => {
             }))}
             data-testid="ranking-board-tabs"
           />
-          <Tooltip title={t(BOARD_FORMULA_KEYS[board])}>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<InfoCircleOutlined />}
-              aria-label={t('ranking.boards.formula_title')}
-            >
-              {t('ranking.boards.formula_title')}
-            </Button>
-          </Tooltip>
-        </div>
-
-        <Toolbar
-          variant="ruled"
-          end={(
-            <>
-              {myEntry && (
-                <Button
-                  size="sm"
-                  icon={<CompassOutlined />}
-                  onClick={locateMyRow}
-                  data-testid="ranking-locate-me"
-                >
-                  {t('ranking.table.locate_me')}
-                </Button>
-              )}
-              <SearchInput
-                value={searchText}
-                onChange={setSearchText}
-                label={t('ranking.table.search_placeholder')}
-                className={styles['ranking-search']}
-                data-testid="ranking-search-input"
-              />
-            </>
-          )}
-        >
           <ResponsiveSegmented
             size="small"
             value={period}
@@ -605,7 +702,34 @@ export const RankingPage: React.FC = () => {
             }))}
             data-testid="ranking-period-tabs"
           />
-        </Toolbar>
+        </div>
+
+        <div className={styles['ranking-sub-bar']}>
+          <div className={styles['ranking-formula-inline']}>
+            <InfoCircleOutlined className={styles['ranking-formula-icon']} aria-hidden="true" />
+            <span>{t(BOARD_FORMULA_KEYS[board])}</span>
+          </div>
+          <div className={styles['ranking-sub-actions']}>
+            {myEntry && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<CompassOutlined />}
+                onClick={locateMyRow}
+                data-testid="ranking-locate-me"
+              >
+                {t('ranking.table.locate_me')}
+              </Button>
+            )}
+            <SearchInput
+              value={searchText}
+              onChange={setSearchText}
+              label={t('ranking.table.search_placeholder')}
+              className={styles['ranking-search']}
+              data-testid="ranking-search-input"
+            />
+          </div>
+        </div>
 
         {leaderboardQuery.isError && !leaderboard ? (
           <LoadFailure
@@ -614,7 +738,10 @@ export const RankingPage: React.FC = () => {
             onRetry={() => void leaderboardQuery.refetch()}
           />
         ) : (
-          <>
+          <div
+            className={styles['ranking-board-content']}
+            data-fetching={leaderboardQuery.isFetching && leaderboard ? 'true' : undefined}
+          >
             {leaderboardQuery.isError && leaderboard && (
               <LoadFailure
                 tone="warning"
@@ -624,88 +751,193 @@ export const RankingPage: React.FC = () => {
               />
             )}
 
-            <ResponsiveList<RankingLeaderboardEntry>
-              columns={columns}
-              dataSource={filteredEntries}
-              rowKey="client_id"
-              isLoading={leaderboardQuery.isLoading && !leaderboard}
-              emptyText={searchText.trim()
-                ? t('ranking.table.filter_empty_title')
-                : t('ranking.table.empty_title')}
-              tableProps={{
-                scroll: board === 'overall' ? { x: 860 } : undefined,
-                onRow: (entry) => ({
-                  className: myClientId && entry.client_id === myClientId ? styles['ranking-row-self'] : undefined,
-                  'data-ranking-client': entry.client_id,
-                } as React.HTMLAttributes<HTMLTableRowElement>),
-              }}
-              phone={{
-                render: (entry) => {
+            {podiumEntries.length === 3 && (
+              <section
+                className={styles['ranking-podium']}
+                aria-label={t('ranking.table.podium_label')}
+                data-testid="ranking-podium"
+              >
+                {podiumEntries.map((entry) => {
                   const isSelf = Boolean(myClientId && entry.client_id === myClientId);
                   const metricFormatted = formatRankingMetric(entry.metric, metricKind, {
                     style: tokenStyle,
                     lang,
                     pointsUnit,
                   });
+                  const metricExact = formatRankingExactMetric(entry.metric, metricKind, pointsUnit);
+                  const ratio = computeRankingMetricRatio(entry.metric, board, leaderMetric);
                   return (
-                    <article
-                      className={clsx(styles['ranking-phone-card'], isSelf && styles['ranking-phone-card-self'])}
-                      data-ranking-client={entry.client_id}
+                    <button
+                      key={entry.client_id}
+                      type="button"
+                      className={clsx(
+                        styles['ranking-podium-card'],
+                        entry.rank === 1 && styles['ranking-podium-first'],
+                        entry.rank === 2 && styles['ranking-podium-second'],
+                        entry.rank === 3 && styles['ranking-podium-third'],
+                        isSelf && styles['ranking-podium-self'],
+                      )}
+                      onClick={() => focusClientRow(entry.client_id)}
                     >
-                      <div className={styles['ranking-phone-head']}>
-                        <div className={styles['ranking-phone-identity']}>
-                          {renderRankCell(entry.rank)}
-                          <RankingAvatar avatarId={entry.avatar_id} name={entry.display_name} size={28} />
-                          <span className={styles['ranking-participant-name']}>{entry.display_name}</span>
+                      <div className={styles['ranking-podium-head']}>
+                        <span className={clsx(styles['ranking-rank-badge'], rankTierClass(entry.rank))}>
+                          #{entry.rank}
+                        </span>
+                        <RankingAvatar avatarId={entry.avatar_id} name={entry.display_name} size={36} />
+                        <div className={styles['ranking-podium-identity']}>
+                          <span className={styles['ranking-podium-name']}>{entry.display_name}</span>
                           {isSelf && <Tag tone="accent">{t('ranking.table.you_tag')}</Tag>}
                         </div>
-                        <span className={styles['ranking-phone-metric']}>{metricFormatted}</span>
                       </div>
+
+                      <div className={styles['ranking-podium-metric-block']}>
+                        <span
+                          className={styles['ranking-podium-metric']}
+                          data-tip={metricExact !== metricFormatted ? metricExact : undefined}
+                        >
+                          {metricFormatted}
+                        </span>
+                        <span className={styles['ranking-podium-track']} aria-hidden="true">
+                          <span
+                            className={clsx(
+                              styles['ranking-metric-fill'],
+                              isSelf
+                                ? styles['ranking-metric-fill-accent']
+                                : entry.rank === 1
+                                  ? styles['ranking-metric-fill-gold']
+                                  : entry.rank === 3
+                                    ? styles['ranking-metric-fill-bronze']
+                                    : undefined,
+                            )}
+                            style={{ transform: `scaleX(${ratio})` }}
+                          />
+                        </span>
+                      </div>
+
                       {board === 'overall' && entry.details && (
-                        <dl className={styles['ranking-phone-grid']}>
-                          <div className={styles['ranking-phone-item']}>
+                        <dl className={styles['ranking-podium-stats']}>
+                          <div>
                             <dt>{t('ranking.table.tokens')}</dt>
                             <dd>{formatRankingCount(entry.details.total_tokens, tokenStyle, lang)}</dd>
                           </div>
-                          <div className={styles['ranking-phone-item']}>
-                            <dt>{t('ranking.table.requests')}</dt>
-                            <dd>{formatRankingCount(entry.details.request_count, tokenStyle, lang)}</dd>
-                          </div>
-                          <div className={styles['ranking-phone-item']}>
+                          <div>
                             <dt>{t('ranking.table.success_rate')}</dt>
                             <dd>{formatRankingPercent(entry.details.success_rate)}</dd>
                           </div>
-                          <div className={styles['ranking-phone-item']}>
-                            <dt>{t('ranking.table.cache_rate')}</dt>
-                            <dd>{formatRankingPercent(entry.details.cache_read_rate)}</dd>
-                          </div>
-                          <div className={styles['ranking-phone-item']}>
+                          <div>
                             <dt>{t('ranking.table.ttft')}</dt>
                             <dd>{formatRankingDuration(entry.details.ttft_mean_ms)}</dd>
                           </div>
-                          <div className={styles['ranking-phone-item']}>
-                            <dt>{t('ranking.table.latency')}</dt>
-                            <dd>{formatRankingDuration(entry.details.latency_mean_ms)}</dd>
-                          </div>
                         </dl>
                       )}
-                    </article>
+                    </button>
                   );
-                },
-              }}
-            />
+                })}
+              </section>
+            )}
+
+            <div className={styles['ranking-table-wrap']}>
+              <ResponsiveList<RankingLeaderboardEntry>
+                columns={columns}
+                dataSource={filteredEntries}
+                rowKey="client_id"
+                isLoading={leaderboardQuery.isLoading && !leaderboard}
+                emptyText={searchText.trim()
+                  ? t('ranking.table.filter_empty_title')
+                  : t('ranking.table.empty_title')}
+                tableProps={{
+                  scroll: board === 'overall' ? { x: 860 } : undefined,
+                  onRow: (entry) => ({
+                    className: clsx(
+                      myClientId && entry.client_id === myClientId && styles['ranking-row-self'],
+                      locatedClientId === entry.client_id && styles['ranking-row-located'],
+                    ) || undefined,
+                    'data-ranking-client': entry.client_id,
+                  } as React.HTMLAttributes<HTMLTableRowElement>),
+                }}
+                phone={{
+                  render: (entry) => {
+                    const isSelf = Boolean(myClientId && entry.client_id === myClientId);
+                    const metricFormatted = formatRankingMetric(entry.metric, metricKind, {
+                      style: tokenStyle,
+                      lang,
+                      pointsUnit,
+                    });
+                    const ratio = computeRankingMetricRatio(entry.metric, board, leaderMetric);
+                    return (
+                      <article
+                        className={clsx(
+                          styles['ranking-phone-card'],
+                          isSelf && styles['ranking-phone-card-self'],
+                          locatedClientId === entry.client_id && styles['ranking-row-located'],
+                        )}
+                        data-ranking-client={entry.client_id}
+                      >
+                        <div className={styles['ranking-phone-head']}>
+                          <div className={styles['ranking-phone-identity']}>
+                            {renderRankCell(entry.rank)}
+                            <RankingAvatar avatarId={entry.avatar_id} name={entry.display_name} size={28} />
+                            <span className={styles['ranking-participant-name']}>{entry.display_name}</span>
+                            {isSelf && <Tag tone="accent">{t('ranking.table.you_tag')}</Tag>}
+                          </div>
+                          <span className={styles['ranking-phone-metric']}>{metricFormatted}</span>
+                        </div>
+                        <span className={styles['ranking-podium-track']} aria-hidden="true">
+                          <span
+                            className={clsx(
+                              styles['ranking-metric-fill'],
+                              isSelf
+                                ? styles['ranking-metric-fill-accent']
+                                : entry.rank === 1
+                                  ? styles['ranking-metric-fill-gold']
+                                  : undefined,
+                            )}
+                            style={{ transform: `scaleX(${ratio})` }}
+                          />
+                        </span>
+                        {board === 'overall' && entry.details && (
+                          <dl className={styles['ranking-phone-grid']}>
+                            <div className={styles['ranking-phone-item']}>
+                              <dt>{t('ranking.table.tokens')}</dt>
+                              <dd>{formatRankingCount(entry.details.total_tokens, tokenStyle, lang)}</dd>
+                            </div>
+                            <div className={styles['ranking-phone-item']}>
+                              <dt>{t('ranking.table.requests')}</dt>
+                              <dd>{formatRankingCount(entry.details.request_count, tokenStyle, lang)}</dd>
+                            </div>
+                            <div className={styles['ranking-phone-item']}>
+                              <dt>{t('ranking.table.success_rate')}</dt>
+                              <dd>{formatRankingPercent(entry.details.success_rate)}</dd>
+                            </div>
+                            <div className={styles['ranking-phone-item']}>
+                              <dt>{t('ranking.table.cache_rate')}</dt>
+                              <dd>{formatRankingPercent(entry.details.cache_read_rate)}</dd>
+                            </div>
+                            <div className={styles['ranking-phone-item']}>
+                              <dt>{t('ranking.table.ttft')}</dt>
+                              <dd>{formatRankingDuration(entry.details.ttft_mean_ms)}</dd>
+                            </div>
+                            <div className={styles['ranking-phone-item']}>
+                              <dt>{t('ranking.table.latency')}</dt>
+                              <dd>{formatRankingDuration(entry.details.latency_mean_ms)}</dd>
+                            </div>
+                          </dl>
+                        )}
+                      </article>
+                    );
+                  },
+                }}
+              />
+            </div>
 
             {leaderboard && (
               <div className={styles['ranking-table-foot']}>
-                <MetaLine>
-                  <span>
-                    {t('ranking.table.showing', {
-                      shown: String(filteredEntries.length),
-                      total: String(leaderboard.total_entries),
-                    })}
-                  </span>
-                  {utcWindowLabel && <span>{utcWindowLabel}</span>}
-                </MetaLine>
+                <span>
+                  {t('ranking.table.showing', {
+                    shown: String(filteredEntries.length),
+                    total: String(leaderboard.total_entries),
+                  })}
+                </span>
                 {leaderboard.generated_at && (
                   <span>
                     {t('ranking.table.cached_at', {
@@ -715,7 +947,7 @@ export const RankingPage: React.FC = () => {
                 )}
               </div>
             )}
-          </>
+          </div>
         )}
       </Panel>
 

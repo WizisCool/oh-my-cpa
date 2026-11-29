@@ -5,17 +5,25 @@ import { Input } from '@/components/ui/input';
 import { api, describeError } from '../../api/client';
 import { QUERY_KEYS } from '../../api/queryKeys';
 import { AppModal } from '../../components/common/AppModal';
+import { EmptyState } from '../../components/common/EmptyState';
 import { Fold } from '../../components/common/Fold';
 import { MetaLine } from '../../components/common/MetaLine';
 import { StatusLabel } from '../../components/common/StatusLabel';
-import { EmptyState } from '../../components/common/EmptyState';
+import { Tag } from '../../components/common/Tag';
 import { Notice, useToast } from '../../components/feedback';
-import { ExternalLinkOutlined, GithubOutlined, ReloadOutlined, SaveOutlined } from '../../components/icons';
+import {
+  ExternalLinkOutlined,
+  GithubOutlined,
+  ReloadOutlined,
+  SaveOutlined,
+} from '../../components/icons';
 import { useI18n } from '../../i18n';
 import { useTokenDisplayStyle } from '../../types/tokenDisplayContext';
 import {
+  computePreviewModelShares,
   formatRankingCount,
   formatRankingDuration,
+  formatRankingExactCount,
   type RankingCompleteOutcome,
   type RankingStatus,
 } from '../../types/ranking';
@@ -30,7 +38,7 @@ export interface RankingJoinModalProps {
   onStatusUpdated: (next: RankingStatus) => void;
 }
 
-const OAUTH_POLL_INTERVAL_MS = 2_500;
+const OAUTH_POLL_INTERVAL_MS = 2500;
 
 export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   open,
@@ -49,17 +57,18 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   const [isPreviewExpanded, setIsPreviewExpanded] = React.useState(false);
 
   React.useEffect(() => {
-    if (!open) return;
-    setServiceUrlDraft(status.service_url);
-    setSelectedAvatarId(status.pending_oauth?.avatar_id ?? null);
-    setIsPreviewExpanded(false);
-  }, [open, status.service_url, status.pending_oauth?.avatar_id]);
+    if (open) {
+      setSelectedAvatarId(null);
+      setServiceUrlDraft(status.service_url);
+      setIsPreviewExpanded(false);
+    }
+  }, [open, status.service_url]);
 
   const avatarsQuery = useQuery({
     queryKey: QUERY_KEYS.rankingAvatars,
     queryFn: () => api.getRankingAvatars(false),
     enabled: open,
-    staleTime: 5 * 60_000,
+    staleTime: 10 * 60_000,
     retry: 1,
   });
 
@@ -67,7 +76,7 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
     queryKey: QUERY_KEYS.rankingPreview('today'),
     queryFn: () => api.getRankingPreview('today'),
     enabled: open && isPreviewExpanded,
-    staleTime: 15_000,
+    staleTime: 30_000,
   });
 
   const saveServiceMutation = useMutation({
@@ -87,12 +96,11 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   });
 
   const startMutation = useMutation({
-    mutationFn: () => api.startRankingRegistration({ avatar_id: selectedAvatarId }),
+    mutationFn: () => api.startRankingRegistration(selectedAvatarId ? { avatar_id: selectedAvatarId } : undefined),
     onSuccess: (next) => {
       onStatusUpdated(next);
-      const authUrl = next.pending_oauth?.authorize_url;
-      if (authUrl && typeof window !== 'undefined') {
-        window.open(authUrl, '_blank', 'noopener,noreferrer');
+      if (next.pending_oauth?.authorize_url) {
+        window.open(next.pending_oauth.authorize_url, '_blank', 'noopener,noreferrer');
       }
     },
     onError: (err) => {
@@ -169,11 +177,21 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   const serviceChanged = serviceUrlDraft.trim() !== status.service_url;
   const missingServerID = status.cpa_server_id_checked && !status.cpa_server_id;
 
+  const previewAvatarId = selectedAvatarId
+    ?? (mode === 'profile' ? status.avatar_id : undefined)
+    ?? avatarsQuery.data?.default_avatar_id;
+  const previewDisplayName = status.display_name || t('ranking.modal.seat_preview_placeholder');
+
   const avatarSelectionNote = selectedAvatarId
     ? t('ranking.modal.avatar_selected', { id: selectedAvatarId })
     : mode === 'profile'
       ? t('ranking.modal.avatar_keep_current')
       : t('ranking.modal.avatar_use_default');
+
+  const previewShares = React.useMemo(
+    () => computePreviewModelShares((previewQuery.data?.items ?? []).slice(0, 8)),
+    [previewQuery.data?.items],
+  );
 
   return (
     <AppModal
@@ -225,6 +243,17 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
         {!isPendingActive ? (
           <>
             <div className={styles['ranking-drawer-section']}>
+              <div className={styles['ranking-seat-preview']}>
+                <span className={styles['ranking-seat-preview-label']}>
+                  {t('ranking.modal.seat_preview_label')}
+                </span>
+                <div className={styles['ranking-seat-preview-row']}>
+                  <RankingAvatar avatarId={previewAvatarId} name={previewDisplayName} size={36} />
+                  <span className={styles['ranking-status-name']}>{previewDisplayName}</span>
+                  <Tag tone="accent">{t('ranking.table.you_tag')}</Tag>
+                </div>
+              </div>
+
               <div className={styles['ranking-avatar-choice-bar']}>
                 <span className={styles['ranking-scope-heading']}>{t('ranking.modal.avatar_heading')}</span>
                 <MetaLine>
@@ -280,14 +309,25 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
             </div>
 
             <Fold isOpen={isPreviewExpanded} className={styles['ranking-drawer-section']}>
-              {previewQuery.data && previewQuery.data.items.length > 0 ? (
+              {previewShares.length > 0 ? (
                 <div className={styles['ranking-preview-list']}>
-                  {previewQuery.data.items.slice(0, 8).map((item) => (
+                  {previewShares.map(({ item, barRatio, sharePercent }) => (
                     <div key={item.model} className={styles['ranking-preview-row']}>
-                      <span className={styles['ranking-preview-model']}>{item.model}</span>
-                      <MetaLine>
-                        <span>{`${t('ranking.table.tokens')} ${formatRankingCount(item.total_tokens, tokenStyle, lang)}`}</span>
-                        <span>{`${t('ranking.table.requests')} ${item.request_count}`}</span>
+                      <div className={styles['ranking-preview-head']}>
+                        <span className={styles['ranking-preview-model']}>{item.model}</span>
+                        <span className={styles['ranking-preview-volume']}>
+                          <span>{formatRankingCount(item.total_tokens, tokenStyle, lang)}</span>
+                          <span className={styles['ranking-preview-share']}>{sharePercent}</span>
+                        </span>
+                      </div>
+                      <span className={styles['ranking-preview-track']} aria-hidden="true">
+                        <span
+                          className={styles['ranking-preview-fill']}
+                          style={{ transform: `scaleX(${barRatio})` }}
+                        />
+                      </span>
+                      <MetaLine className={styles['ranking-preview-meta']}>
+                        <span>{`${t('ranking.table.requests')} ${formatRankingExactCount(item.request_count)}`}</span>
                         {item.ttft_avg_ms !== null && (
                           <span>{`${t('ranking.table.ttft')} ${formatRankingDuration(item.ttft_avg_ms)}`}</span>
                         )}
