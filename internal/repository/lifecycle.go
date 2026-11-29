@@ -193,6 +193,12 @@ func (r *Repository) RunLifecycle(ctx context.Context, cutoffs map[string]int64,
 
 	batches := 0
 	deletedByPolicy := map[string]int64{}
+	mutated := false
+	defer func() {
+		if mutated {
+			r.bumpAnalyticsMetaRevision()
+		}
+	}()
 	for _, table := range tables {
 		for _, rule := range TABLE_LIFECYCLES[table].Rules {
 			cutoffMS := cutoffs[rule.Policy]
@@ -220,6 +226,9 @@ func (r *Repository) RunLifecycle(ctx context.Context, cutoffs map[string]int64,
 				deleted, err := r.deleteExpiredBatch(ctx, table, rule, horizonMS)
 				if err != nil {
 					return report, err
+				}
+				if deleted > 0 {
+					mutated = true
 				}
 				if rule.IsDerivedRollup {
 					report.DeletedRollups[table] += deleted
@@ -264,6 +273,7 @@ func (r *Repository) RunLifecycle(ctx context.Context, cutoffs map[string]int64,
 			policy, cutoffMS, deletedByPolicy[policy], nowMS); err != nil {
 			return report, fmt.Errorf("publish lifecycle horizon %s: %w", policy, err)
 		}
+		mutated = true
 	}
 	return report, nil
 }

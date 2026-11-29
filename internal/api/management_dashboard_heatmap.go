@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -96,7 +97,9 @@ type dashboardTokenHeatmapDay struct {
 // @Produce json
 // @Security CookieAuth
 // @Param tz query string false "IANA timezone override (defaults to OMC configured timezone)"
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} dashboardTokenHeatmapResponse
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -122,6 +125,7 @@ func (h *Handler) dashboardTokenHeatmap(writer http.ResponseWriter, request *htt
 	defer cancel()
 
 	asOf := h.now().UTC()
+	asOfMS := asOf.UnixMilli()
 	// The calendar grid and the query are deliberately two lists. The grid is the shape the
 	// operator reads: whole weeks, with the current week drawn in full. The query is only the
 	// days that can have traffic, and today's range stops at the read instant - so the shape
@@ -130,8 +134,59 @@ func (h *Handler) dashboardTokenHeatmap(writer http.ResponseWriter, request *htt
 	windows := heatmapDayWindows(asOf, zone)
 	today := localDay(asOf, zone)
 
+	scope, cacheEnabled := h.analyticsRequestCacheable(writer, request)
+	var wm repository.AnalyticsWatermark
+	if cacheEnabled {
+		if readWM, wmErr := h.repo.AnalyticsWatermark(ctx, defaultInstanceID()); wmErr == nil {
+			wm = readWM
+		} else {
+			cacheEnabled = false
+		}
+	} else if !h.analyticsCacheEnabled() {
+		h.recordAnalyticsBypass("dashboard_heatmap")
+	}
+
+	const filterDigest = "tz:"
+	zoneFilterDigest := filterDigest + zone.String()
+	slideKey := fmt.Sprintf("slide|heatmap|%s|%s", scope, zone.String())
+	if cacheEnabled {
+		if raw, ok := h.analyticsCache.responses.get(slideKey, time.Now()); ok {
+			if entry, ok := raw.(*heatmapSlidingEntry); ok && entry.watermark == wm && entry.todayKey == today && asOfMS >= entry.asOfMS {
+				canReuse := true
+				if asOfMS > entry.asOfMS && wm.MaxTimestampMS > entry.asOfMS {
+					hasNew, probeErr := h.repo.HasUsageEventsInRanges(ctx, defaultInstanceID(), []repository.UsageTimeRange{{FromMS: entry.asOfMS + 1, ToMS: asOfMS}})
+					if probeErr != nil || hasNew {
+						canReuse = false
+					}
+				}
+				if canReuse {
+					days := slices.Clone(entry.days)
+					for idx := range days {
+						if days[idx].Day == today {
+							days[idx].ToMS = asOfMS
+							break
+						}
+					}
+					var firstPtr *int64
+					if entry.firstStoredMS != nil {
+						v := *entry.firstStoredMS
+						firstPtr = &v
+					}
+					response := dashboardTokenHeatmapResponse{
+						AsOfMS:        asOfMS,
+						Timezone:      zone.String(),
+						FirstStoredMS: firstPtr,
+						Days:          days,
+					}
+					h.writeAnalyticsResponse(writer, request, "dashboard_heatmap", scope, zoneFilterDigest, wm, response, false, "hit")
+					return
+				}
+			}
+		}
+	}
+
 	response := dashboardTokenHeatmapResponse{
-		AsOfMS:   asOf.UnixMilli(),
+		AsOfMS:   asOfMS,
 		Timezone: zone.String(),
 		Days:     make([]dashboardTokenHeatmapDay, 0, len(windows)),
 	}
@@ -149,7 +204,7 @@ func (h *Handler) dashboardTokenHeatmap(writer http.ResponseWriter, request *htt
 		if window.Day == today {
 			// Today is the one day whose range is cut short, so the cell cannot count a record
 			// that the request list it opens would not show.
-			entry.ToMS = asOf.UnixMilli()
+			entry.ToMS = asOfMS
 		}
 		response.Days = append(response.Days, entry)
 		repoDays = append(repoDays, repository.UsageDayWindow{
@@ -157,10 +212,49 @@ func (h *Handler) dashboardTokenHeatmap(writer http.ResponseWriter, request *htt
 		})
 	}
 
-	totals, err := h.repo.QueryDailyTokenTotals(ctx, defaultInstanceID(), repoDays)
-	if err != nil {
-		writeInternalError(writer, fmt.Errorf("query daily token totals: %w", err))
-		return
+	var totals []repository.UsageDayTotals
+	reusedPast := false
+	pastCount := len(repoDays) - 1
+	if cacheEnabled && pastCount > 0 && repoDays[pastCount].Day == today {
+		pastDays := repoDays[:pastCount]
+		pastEndMS := pastDays[pastCount-1].ToMS
+		pastKey := fmt.Sprintf("heatmap-past|%s|%s|%s|%s|%d|%d", scope, zone.String(), pastDays[0].Day, pastDays[pastCount-1].Day, pastDays[0].FromMS, pastEndMS)
+		if raw, ok := h.analyticsCache.segments.get(pastKey, time.Now()); ok {
+			if entry, ok := raw.(*heatmapPastDaysEntry); ok && len(entry.totals) == pastCount && entry.guard.isValid(ctx, h.repo, wm) {
+				todayTotals, err := h.repo.QueryDailyTokenTotals(ctx, defaultInstanceID(), repoDays[pastCount:])
+				if err != nil {
+					writeInternalError(writer, fmt.Errorf("query daily token totals: %w", err))
+					return
+				}
+				h.recordAnalyticsSegmentHit()
+				reusedPast = true
+				totals = make([]repository.UsageDayTotals, 0, len(repoDays))
+				totals = append(totals, entry.totals...)
+				totals = append(totals, todayTotals...)
+			}
+		}
+		if !reusedPast {
+			var err error
+			totals, err = h.repo.QueryDailyTokenTotals(ctx, defaultInstanceID(), repoDays)
+			if err != nil {
+				writeInternalError(writer, fmt.Errorf("query daily token totals: %w", err))
+				return
+			}
+			if _, unchanged := h.analyticsWatermarkUnchanged(ctx, wm); unchanged && len(totals) == len(repoDays) {
+				pastCopy := slices.Clone(totals[:pastCount])
+				h.analyticsCache.segments.set(pastKey, &heatmapPastDaysEntry{
+					guard:  newSealedGuard(wm, pastEndMS, false),
+					totals: pastCopy,
+				}, 256+int64(len(pastCopy))*112, analyticsSealedTTL, time.Now())
+			}
+		}
+	} else {
+		var err error
+		totals, err = h.repo.QueryDailyTokenTotals(ctx, defaultInstanceID(), repoDays)
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("query daily token totals: %w", err))
+			return
+		}
 	}
 	if len(totals) != len(repoDays) {
 		writeInternalError(writer, fmt.Errorf("daily token totals answered %d days for %d queried", len(totals), len(repoDays)))
@@ -205,7 +299,65 @@ func (h *Handler) dashboardTokenHeatmap(writer http.ResponseWriter, request *htt
 	}
 	response.FirstStoredMS = first
 
-	writeJSON(writer, http.StatusOK, response)
+	if !cacheEnabled {
+		writeJSON(writer, http.StatusOK, response)
+		return
+	}
+	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+		if reusedPast {
+			// Concurrent write raced while combining cached past days with today;
+			// re-read all days cleanly without caching under the stale watermark.
+			freshTotals, freshErr := h.repo.QueryDailyTokenTotals(ctx, defaultInstanceID(), repoDays)
+			if freshErr != nil {
+				writeInternalError(writer, fmt.Errorf("query daily token totals: %w", freshErr))
+				return
+			}
+			if len(freshTotals) != len(repoDays) {
+				writeInternalError(writer, fmt.Errorf("daily token totals answered %d days for %d queried", len(freshTotals), len(repoDays)))
+				return
+			}
+			for index, total := range freshTotals {
+				if total.Day != repoDays[index].Day {
+					writeInternalError(writer, fmt.Errorf("daily token totals returned day %s at index %d (expected %s)", total.Day, index, repoDays[index].Day))
+					return
+				}
+				pos, exists := byDay[total.Day]
+				if !exists {
+					writeInternalError(writer, fmt.Errorf("daily token totals returned a day %s that the grid does not carry", total.Day))
+					return
+				}
+				day := &response.Days[pos]
+				day.Tokens, day.Requests, day.Failures = total.Tokens, total.Requests, total.Failures
+				day.Input, day.Output, day.Reasoning = total.Input, total.Output, total.Reasoning
+				day.CacheRead, day.CacheWrite = total.CacheRead, total.CacheWrite
+			}
+			freshFirst, fErr := h.repo.FirstUsageRecordMS(ctx, defaultInstanceID())
+			if fErr != nil {
+				writeInternalError(writer, fmt.Errorf("query first usage record: %w", fErr))
+				return
+			}
+			response.FirstStoredMS = freshFirst
+		}
+		writeJSON(writer, http.StatusOK, response)
+		return
+	}
+	var storedFirst *int64
+	if first != nil {
+		v := *first
+		storedFirst = &v
+	}
+	h.analyticsCache.responses.set(slideKey, &heatmapSlidingEntry{
+		watermark:     wm,
+		todayKey:      today,
+		asOfMS:        asOfMS,
+		firstStoredMS: storedFirst,
+		days:          slices.Clone(response.Days),
+	}, 512+int64(len(response.Days))*128, analyticsSlidingTTL, time.Now())
+	outcome := "miss"
+	if reusedPast {
+		outcome = "partial_hit"
+	}
+	h.writeAnalyticsResponse(writer, request, "dashboard_heatmap", scope, zoneFilterDigest, wm, response, false, outcome)
 }
 
 // heatmapTimezone validates an explicit IANA calendar for API clients. The console

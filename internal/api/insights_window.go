@@ -101,6 +101,8 @@ type insightsCompareWindow struct {
 type insightsRange struct {
 	window  insightsWindow
 	compare *insightsCompareWindow
+	// zone is the single resolved OMC timezone used for this range's bucket grid and cache keys.
+	zone *time.Location
 	// isAutoBucket lets an oversized read coarsen instead of failing.
 	isAutoBucket bool
 }

@@ -61,6 +61,7 @@ Docker 容器仅能读取其 Compose `environment:` 段显式传入的变量。�
 | `OMCPA_USAGE_BATCH_SIZE` | `1000` | 单次拉取记录上限（1–10000） |
 | `OMCPA_USAGE_RETENTION_DAYS` | `90` | 单条请求记录及详情保留天数，`0` 为永久保留；仪表盘聚合统计永久保留。可在 **OMC 设置 → 数据保留** 中热修改 |
 | `OMCPA_USAGE_INBOX_RETENTION_DAYS` | `7` | 已解码原始用量载荷在收件箱表中的保留天数，`0` 表示与请求记录同步 |
+| `OMCPA_ANALYTICS_CACHE` | `true` | 仪表盘、洞察与用量/遥测趋势接口的服务端内存缓存及条件 ETag（`304 Not Modified`）重验证开关；在 OMC 进程环境变量（容器部署需注入 `environment:`）中设为 `0` 或 `false`（亦接受 `off`、`no`、`disabled`）可立即关闭缓存并恢复 `Cache-Control: no-store` |
 
 ## 版本检查、更新器、字体与演示
 

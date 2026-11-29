@@ -228,6 +228,16 @@ the browser does not reinterpret them in its own zone. Tier billing clocks and q
 reset windows keep their own semantics. Timestamps in older identity tables can be
 seconds while usage timestamps are milliseconds; conversions belong at joins.
 
+Dashboard, Insights, and Usage/Telemetry Trends endpoints share a bounded, process-local
+analytics cache keyed by authenticated principal, normalized filter digest, and the
+repository analytics watermark (with sealed historical segments verified against late
+inserts). Cached responses emit `Cache-Control: private, no-cache`, `Vary: Cookie`, and
+a principal-bound strong `ETag` supporting `304 Not Modified` revalidation; quota trends
+remain live `no-store`. The `OMCPA_ANALYTICS_CACHE` environment variable controls this
+layer: unset, empty, `1`, `true`, `on`, `yes`, or `enabled` keeps it enabled (unrecognized
+values log a warning and default to enabled), while `0`, `false`, `off`, `no`, or
+`disabled` bypasses the cache completely and restores `Cache-Control: no-store`.
+
 Agent and Playground execution outlives a browser subscription. Reconnect to the
 server-owned journal; only an explicit Stop cancels a running request. Persisted
 conversation data is private; browser snapshots exclude model history and sensitive

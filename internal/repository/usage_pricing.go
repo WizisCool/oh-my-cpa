@@ -532,6 +532,9 @@ func (r *Repository) priceUnpricedBatch(ctx context.Context, model string, atMS,
 	if err := tx.Commit(); err != nil {
 		return 0, after, false, fmt.Errorf("commit pricing unpriced usage: %w", err)
 	}
+	if priced > 0 {
+		r.bumpAnalyticsMetaRevision()
+	}
 	return priced, last, more, nil
 }
 

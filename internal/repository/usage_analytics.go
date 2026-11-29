@@ -2,9 +2,135 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 )
+
+// AnalyticsWatermark combines process-local Repository mutation counters with
+// lightweight O(1) SQLite index edge probes. Supported runtime writes (events,
+// inbox changes, fact folds, retention/lifecycle, pricing/backfills, timezone,
+// TPS mode, and client key aliases) bump the atomic revisions; startup schema
+// backfills run inside Open() before Repository is constructed. The SQLite edge
+// probes additionally detect direct SQL appends, head/tail truncations, fact
+// checkpoints, inbox appends, and lifecycle horizon updates. Out-of-band raw
+// SQL in-place UPDATEs or interior DELETEs that leave all edge watermarks
+// unchanged are bounded by cache TTL rather than detected synchronously.
+type AnalyticsWatermark struct {
+	Revision          uint64
+	MetaRevision      uint64
+	MaxEventID        int64
+	MinEventID        int64
+	MaxTimestampMS    int64
+	FactsCheckpointID int64
+	DetailHorizonMS   int64
+	MaxFactBucketMS   int64
+	MaxInboxID        int64
+}
+
+// SealedBaseMatches reports whether two watermarks share the same historical
+// base (no metadata/pricing/alias/tz/tps change, no retention shift, no fact
+// fold or deletion, and no decrease in max event id). When other.MaxEventID >
+// w.MaxEventID, callers must pair this check with MinUsageEventTimestampAfterID
+// to verify no late-arriving historical event landed at or before the sealed end.
+func (w AnalyticsWatermark) SealedBaseMatches(other AnalyticsWatermark) bool {
+	return w.MetaRevision == other.MetaRevision &&
+		w.MinEventID == other.MinEventID &&
+		w.FactsCheckpointID == other.FactsCheckpointID &&
+		w.DetailHorizonMS == other.DetailHorizonMS &&
+		w.MaxFactBucketMS == other.MaxFactBucketMS &&
+		other.MaxEventID >= w.MaxEventID
+}
+
+// AnalyticsWatermark reads the current analytics revision and lightweight
+// SQLite index watermarks for instanceID in a single query.
+func (r *Repository) AnalyticsWatermark(ctx context.Context, instanceID string) (AnalyticsWatermark, error) {
+	if r == nil || r.SQL() == nil {
+		return AnalyticsWatermark{}, errors.New("repository is not initialized")
+	}
+	// Capture atomic revisions before querying SQLite so a concurrent write
+	// committing after our read is never missed as a matching revision.
+	wm := AnalyticsWatermark{
+		Revision:     r.AnalyticsRevision(),
+		MetaRevision: r.AnalyticsMetaRevision(),
+	}
+	err := r.SQL().QueryRowContext(ctx, `
+		SELECT
+			COALESCE((SELECT MAX(id) FROM usage_events), 0),
+			COALESCE((SELECT MIN(id) FROM usage_events), 0),
+			COALESCE((SELECT MAX(timestamp_ms) FROM usage_events INDEXED BY idx_usage_events_instance_time WHERE instance_id = ?1), 0),
+			COALESCE((SELECT last_usage_event_id FROM usage_aggregation_checkpoints WHERE name = '`+CheckpointFacts+`'), 0),
+			COALESCE((SELECT horizon_ms FROM data_lifecycle_state WHERE policy = '`+LifecycleUsageDetail+`'), 0),
+			COALESCE((SELECT MAX(bucket_start_ms) FROM `+usageFactsFineTable+` WHERE instance_id = ?1), 0),
+			COALESCE((SELECT MAX(id) FROM usage_inboxes), 0)
+	`, instanceID).Scan(
+		&wm.MaxEventID,
+		&wm.MinEventID,
+		&wm.MaxTimestampMS,
+		&wm.FactsCheckpointID,
+		&wm.DetailHorizonMS,
+		&wm.MaxFactBucketMS,
+		&wm.MaxInboxID,
+	)
+	if err != nil {
+		return AnalyticsWatermark{}, fmt.Errorf("read analytics watermark: %w", err)
+	}
+	return wm, nil
+}
+
+// MinUsageEventTimestampAfterID returns the minimum timestamp_ms among
+// usage_events for instanceID with id > afterID. Sealed historical segments use
+// it to confirm that newly appended live events all fall after the segment end.
+func (r *Repository) MinUsageEventTimestampAfterID(ctx context.Context, instanceID string, afterID int64) (minTS int64, found bool, err error) {
+	if r == nil || r.SQL() == nil {
+		return 0, false, errors.New("repository is not initialized")
+	}
+	var value sql.NullInt64
+	if err := r.SQL().QueryRowContext(ctx, `
+		SELECT MIN(timestamp_ms)
+		FROM usage_events INDEXED BY idx_usage_events_instance_id
+		WHERE instance_id = ?1 AND id > ?2
+	`, instanceID, afterID).Scan(&value); err != nil {
+		return 0, false, fmt.Errorf("read min usage event timestamp after id %d: %w", afterID, err)
+	}
+	if !value.Valid {
+		return 0, false, nil
+	}
+	return value.Int64, true, nil
+}
+
+// UsageTimeRange is an inclusive millisecond interval [FromMS, ToMS].
+type UsageTimeRange struct {
+	FromMS int64
+	ToMS   int64
+}
+
+// HasUsageEventsInRanges reports whether usage_events for instanceID contains
+// any row inside any of the supplied inclusive ranges.
+func (r *Repository) HasUsageEventsInRanges(ctx context.Context, instanceID string, ranges []UsageTimeRange) (bool, error) {
+	if r == nil || r.SQL() == nil {
+		return false, errors.New("repository is not initialized")
+	}
+	for _, span := range ranges {
+		if span.ToMS < span.FromMS {
+			continue
+		}
+		var exists bool
+		if err := r.SQL().QueryRowContext(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM usage_events INDEXED BY idx_usage_events_instance_time
+				WHERE instance_id = ?1 AND timestamp_ms >= ?2 AND timestamp_ms <= ?3
+				LIMIT 1
+			)
+		`, instanceID, span.FromMS, span.ToMS).Scan(&exists); err != nil {
+			return false, fmt.Errorf("probe usage events in range [%d,%d]: %w", span.FromMS, span.ToMS, err)
+		}
+		if exists {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 // Grain bucket widths in milliseconds.
 const (
@@ -41,6 +167,11 @@ func (t *UsageTotals) add(other UsageTotals) {
 	t.LatencySumMS += other.LatencySumMS
 	t.TTFTSumMS += other.TTFTSumMS
 	t.TTFTCount += other.TTFTCount
+}
+
+// Add folds other into m.
+func (m *UsageMeasures) Add(other UsageMeasures) {
+	m.add(other)
 }
 
 // UsageBucket is one sparkline point.

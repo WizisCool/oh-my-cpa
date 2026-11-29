@@ -95,6 +95,9 @@ func (r *Repository) AppendUsageInbox(ctx context.Context, instanceID, sourceMod
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit usage inbox append: %w", err)
 	}
+	if written > 0 {
+		r.bumpAnalyticsRevision()
+	}
 	return written, nil
 }
 
@@ -283,6 +286,9 @@ func (r *Repository) CommitUsageDecoded(ctx context.Context, decoded []UsageDeco
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit usage events: %w", err)
 	}
+	if committed > 0 {
+		r.bumpAnalyticsRevision()
+	}
 	return committed, nil
 }
 
@@ -321,6 +327,7 @@ func (r *Repository) MarkUsageUndecodable(ctx context.Context, ids []int64, reas
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit undecodable inbox update: %w", err)
 	}
+	r.bumpAnalyticsRevision()
 	return len(ids), nil
 }
 
@@ -336,6 +343,7 @@ func (r *Repository) MarkUsageInboxProcessed(ctx context.Context, id int64, even
 		InboxProcessed, eventKey, time.Now().UnixMilli(), id); err != nil {
 		return fmt.Errorf("mark usage inbox processed: %w", err)
 	}
+	r.bumpAnalyticsRevision()
 	return nil
 }
 
@@ -356,6 +364,7 @@ func (r *Repository) MarkUsageInboxFailure(ctx context.Context, id int64, reason
 		security.RedactText(truncate(reason, 500)), maxInboxAttempts, InboxDiscarded, InboxPending, id); err != nil {
 		return fmt.Errorf("mark usage inbox failure: %w", err)
 	}
+	r.bumpAnalyticsRevision()
 	return nil
 }
 
@@ -568,6 +577,7 @@ func (r *Repository) InsertUsageEvents(ctx context.Context, events []usage.Event
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit usage event insert: %w", err)
 	}
+	r.bumpAnalyticsRevision()
 	return lastID, nil
 }
 
@@ -646,6 +656,7 @@ func (r *Repository) SetUsageCheckpoint(ctx context.Context, name string, lastEv
 	if err != nil {
 		return fmt.Errorf("advance usage checkpoint %s: %w", name, err)
 	}
+	r.bumpAnalyticsMetaRevision()
 	return nil
 }
 

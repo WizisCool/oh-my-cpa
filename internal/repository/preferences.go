@@ -288,6 +288,9 @@ func (r *Repository) putPreferences(ctx context.Context, values map[string]strin
 	if hasTimezone {
 		r.timezone.Apply(zoneLocation)
 	}
+	if _, hasTpsMode := values[PreferenceTpsCalculationMode]; hasTimezone || hasTpsMode {
+		r.bumpAnalyticsMetaRevision()
+	}
 	return nil
 }
 
