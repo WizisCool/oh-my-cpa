@@ -2,7 +2,7 @@ import React from 'react';
 import { act, render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom';
-import { focusManager, onlineManager } from '@tanstack/react-query';
+import { onlineManager } from '@tanstack/react-query';
 import { I18nProvider, makeT } from '../src/i18n';
 import {
   CredentialQuota,
@@ -1694,134 +1694,135 @@ describe('dashboard model panels and heatmap alignment states', () => {
   });
 
   it('halts polling, invalidations, and reconnects while Dashboard is parked off-screen and revalidates fresh data on return while keeping visible tail cadence', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    const baseNow = Date.parse('2026-11-29T10:00:00Z');
-    vi.setSystemTime(baseNow);
-    const prevFocused = focusManager.isFocused();
-    setReducedMotionPreference('on');
-    focusManager.setFocused(true);
-    onlineManager.setOnline(true);
-
-    let generation = 1;
-    const api = installOmcApi();
-    api.on('GET', '/management/auth-files', () => ({ files: [file('ample', { email: 'ample@example.com' })] }));
-    api.on('GET', '/management/quota', () => ({ quotas: [quota('ample', [quotaWindow('five_hour', generation === 1 ? 90 : 72, 3)])] }));
-    api.on('GET', '/management/dashboard/token-heatmap', () => ({
-      timezone: 'UTC',
-      first_stored_ms: baseNow - 86_400_000,
-      as_of_ms: Date.now(),
-      days: [{
-        day: '2026-11-29',
-        from_ms: baseNow - 3_600_000,
-        to_ms: Date.now(),
-        tokens: generation === 1 ? 1000 : 5500,
-        requests: generation === 1 ? 10 : 13,
-        failures: 0,
-        input: 0,
-        output: 0,
-        reasoning: 0,
-        cache_read: 0,
-        cache_creation: 0,
-      }],
-    }));
-    api.on('GET', '/management/dashboard/providers', () => ({
-      window: { preset: '1h', from: baseNow - 3_600_000, to: Date.now(), bucket_ms: 60_000, minutes: 60, complete: true, open_end: true },
-      bucket_ms: 60_000,
-      providers: [{ id: 'codex', total: generation === 1 ? 10 : 13, success: generation === 1 ? 10 : 13, failure: 0, success_rate: 100 }],
-      partial_errors: [],
-    }));
-    api.on('GET', '/usage/routing', () => ({
-      as_of_ms: Date.now(),
-      window_ms: 60_000,
-      has_more: false,
-      records: generation === 1 ? [] : [{
-        id: 101,
-        timestamp_ms: Date.now() - 5_000,
-        latency_ms: 300,
-        model: 'gpt-live-return',
-        provider: 'codex',
-        auth_index: 'ample',
-        status: 'success',
-        tokens_total: 1500,
-      }],
-      cooldowns: [],
-    }));
-    api.on('GET', '/management/dashboard/tail', () => ({
-      window: { preset: '1h', from: baseNow - 3_600_000, to: Date.now(), bucket_ms: 60_000, minutes: 60, complete: true, open_end: true },
-      requests: { total: generation === 1 ? 10 : 13, success: generation === 1 ? 10 : 13, failed: 0, success_rate: 100, series: [] },
-      tokens: { total: generation === 1 ? 1000 : 5500, input: 0, output: 0, reasoning: 0, cached: 0, cache_read: 0, cache_creation: 0, series: [] },
-      metrics: { rpm: 1, tpm: 100, cache_rate: 0, cost: 0, cost_source: 'none', cost_note: '', avg_latency_ms: 300, avg_ttft_ms: 50 },
-      partial_errors: [],
-      live: { as_of_ms: Date.now(), bucket_ms: 60_000, series_start_ms: baseNow - 3_600_000, tail_from_ms: Date.now() - 120_000 },
-    }));
-
-    const TailProbe: React.FC<{ isPolling: boolean }> = ({ isPolling }) => {
-      const tail = useSwrQuery(dashboardTailSwr, 'preset=1h', {
-        enabled: isPolling,
-        refetchInterval: livePollInterval(60_000),
-        refetchOnWindowFocus: false,
-      });
-      return <span data-testid="tail-total">{tail.data?.requests.total ?? 0}</span>;
-    };
-
-    const overviewStub: Parameters<typeof DashboardProviders>[0]['overview'] = {
-      status: 'connected',
-      cpa_connected: true,
-      counts: { management_keys: 0, provider_keys: 0, credentials: 1, models: 1 },
-      traffic: { bucket_minutes: 1, window_minutes: 60, buckets: [], total_success: 10, total_failure: 0, total: 10, success_rate: 100 },
-      providers: [],
-      credentials: { total: 1, active: 1, disabled: 0, unavailable: 0, by_type: [] },
-      partial_errors: [],
-    };
-
-    let setGate!: (next: { active: boolean; polling: boolean }) => void;
-    const Harness: React.FC = () => {
-      const [gate, _setGate] = React.useState({ active: true, polling: true });
-      setGate = _setGate;
-      return (
-        <MemoryRouter>
-          <ThemeProvider>
-            <TokenDisplayProvider>
-              <CurrencyDisplayProvider>
-                <RouteActivityContext.Provider value={gate.active}>
-                  <RoutePollingContext.Provider value={gate.polling}>
-                    <CredentialQuota />
-                    <TokenHeatmap />
-                    <DashboardProviders overview={overviewStub} query="preset=1h" range={{ preset: '1h' }} enabled />
-                    <RoutingPanel />
-                    <TailProbe isPolling={gate.polling} />
-                  </RoutePollingContext.Provider>
-                </RouteActivityContext.Provider>
-              </CurrencyDisplayProvider>
-            </TokenDisplayProvider>
-          </ThemeProvider>
-        </MemoryRouter>
-      );
-    };
-
-    const watchedPaths = [
-      '/management/auth-files',
-      '/management/quota',
-      '/management/dashboard/token-heatmap',
-      '/management/dashboard/providers',
-      '/usage/routing',
-      '/management/dashboard/tail',
-      '/management/identity-directory',
-    ] as const;
-
-    const counts = () => Object.fromEntries(
-      watchedPaths.map((p) => [p, api.requests.filter((r) => r.path === p).length]),
-    );
-
-    const flushMicrotasks = async () => {
-      await vi.advanceTimersByTimeAsync(0);
-      for (let i = 0; i < 6; i += 1) {
-        await Promise.resolve();
-      }
-    };
-
-    const view = renderWithOmc(<Harness />);
+    const prevOnline = onlineManager.isOnline();
+    let visibilitySpy: ReturnType<typeof vi.spyOn> | undefined;
+    let view: ReturnType<typeof renderWithOmc> | undefined;
     try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+      const baseNow = Date.parse('2026-11-29T10:00:00Z');
+      vi.setSystemTime(baseNow);
+      setReducedMotionPreference('on');
+      onlineManager.setOnline(true);
+
+      let generation = 1;
+      const api = installOmcApi();
+      api.on('GET', '/management/auth-files', () => ({ files: [file('ample', { email: 'ample@example.com' })] }));
+      api.on('GET', '/management/quota', () => ({ quotas: [quota('ample', [quotaWindow('five_hour', generation === 1 ? 90 : 72, 3)])] }));
+      api.on('GET', '/management/dashboard/token-heatmap', () => ({
+        timezone: 'UTC',
+        first_stored_ms: baseNow - 86_400_000,
+        as_of_ms: Date.now(),
+        days: [{
+          day: '2026-11-29',
+          from_ms: baseNow - 3_600_000,
+          to_ms: Date.now(),
+          tokens: generation === 1 ? 1000 : 5500,
+          requests: generation === 1 ? 10 : 13,
+          failures: 0,
+          input: 0,
+          output: 0,
+          reasoning: 0,
+          cache_read: 0,
+          cache_creation: 0,
+        }],
+      }));
+      api.on('GET', '/management/dashboard/providers', () => ({
+        window: { preset: '1h', from: baseNow - 3_600_000, to: Date.now(), bucket_ms: 60_000, minutes: 60, complete: true, open_end: true },
+        bucket_ms: 60_000,
+        providers: [{ id: 'codex', total: generation === 1 ? 10 : 13, success: generation === 1 ? 10 : 13, failure: 0, success_rate: 100 }],
+        partial_errors: [],
+      }));
+      api.on('GET', '/usage/routing', () => ({
+        as_of_ms: Date.now(),
+        window_ms: 60_000,
+        has_more: false,
+        records: generation === 1 ? [] : [{
+          id: 101,
+          timestamp_ms: Date.now() - 5_000,
+          latency_ms: 300,
+          model: 'gpt-live-return',
+          provider: 'codex',
+          auth_index: 'ample',
+          status: 'success',
+          tokens_total: 1500,
+        }],
+        cooldowns: [],
+      }));
+      api.on('GET', '/management/dashboard/tail', () => ({
+        window: { preset: '1h', from: baseNow - 3_600_000, to: Date.now(), bucket_ms: 60_000, minutes: 60, complete: true, open_end: true },
+        requests: { total: generation === 1 ? 10 : 13, success: generation === 1 ? 10 : 13, failed: 0, success_rate: 100, series: [] },
+        tokens: { total: generation === 1 ? 1000 : 5500, input: 0, output: 0, reasoning: 0, cached: 0, cache_read: 0, cache_creation: 0, series: [] },
+        metrics: { rpm: 1, tpm: 100, cache_rate: 0, cost: 0, cost_source: 'none', cost_note: '', avg_latency_ms: 300, avg_ttft_ms: 50 },
+        partial_errors: [],
+        live: { as_of_ms: Date.now(), bucket_ms: 60_000, series_start_ms: baseNow - 3_600_000, tail_from_ms: Date.now() - 120_000 },
+      }));
+
+      const TailProbe: React.FC<{ isPolling: boolean }> = ({ isPolling }) => {
+        const tail = useSwrQuery(dashboardTailSwr, 'preset=1h', {
+          enabled: isPolling,
+          refetchInterval: livePollInterval(60_000),
+          refetchOnWindowFocus: false,
+        });
+        return <span data-testid="tail-total">{tail.data?.requests.total ?? 0}</span>;
+      };
+
+      const overviewStub: Parameters<typeof DashboardProviders>[0]['overview'] = {
+        status: 'connected',
+        cpa_connected: true,
+        counts: { management_keys: 0, provider_keys: 0, credentials: 1, models: 1 },
+        traffic: { bucket_minutes: 1, window_minutes: 60, buckets: [], total_success: 10, total_failure: 0, total: 10, success_rate: 100 },
+        providers: [],
+        credentials: { total: 1, active: 1, disabled: 0, unavailable: 0, by_type: [] },
+        partial_errors: [],
+      };
+
+      let setGate!: (next: { active: boolean; polling: boolean }) => void;
+      const Harness: React.FC = () => {
+        const [gate, _setGate] = React.useState({ active: true, polling: true });
+        setGate = _setGate;
+        return (
+          <MemoryRouter>
+            <ThemeProvider>
+              <TokenDisplayProvider>
+                <CurrencyDisplayProvider>
+                  <RouteActivityContext.Provider value={gate.active}>
+                    <RoutePollingContext.Provider value={gate.polling}>
+                      <CredentialQuota />
+                      <TokenHeatmap />
+                      <DashboardProviders overview={overviewStub} query="preset=1h" range={{ preset: '1h' }} enabled />
+                      <RoutingPanel />
+                      <TailProbe isPolling={gate.polling} />
+                    </RoutePollingContext.Provider>
+                  </RouteActivityContext.Provider>
+                </CurrencyDisplayProvider>
+              </TokenDisplayProvider>
+            </ThemeProvider>
+          </MemoryRouter>
+        );
+      };
+
+      const watchedPaths = [
+        '/management/auth-files',
+        '/management/quota',
+        '/management/dashboard/token-heatmap',
+        '/management/dashboard/providers',
+        '/usage/routing',
+        '/management/dashboard/tail',
+        '/management/identity-directory',
+      ] as const;
+
+      const counts = () => Object.fromEntries(
+        watchedPaths.map((p) => [p, api.requests.filter((r) => r.path === p).length]),
+      );
+
+      const flushMicrotasks = async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        for (let i = 0; i < 6; i += 1) {
+          await Promise.resolve();
+        }
+      };
+
+      view = renderWithOmc(<Harness />);
       await act(async () => {
         await flushMicrotasks();
       });
@@ -1846,17 +1847,20 @@ describe('dashboard model panels and heatmap alignment states', () => {
       });
 
       generation = 2;
+      visibilitySpy = vi.spyOn(document, 'visibilityState', 'get');
       await act(async () => {
         await vi.advanceTimersByTimeAsync(75_000);
-        await view.client.invalidateQueries({ queryKey: ['management-auth-files'] });
-        await view.client.invalidateQueries({ queryKey: ['management-quota'] });
-        await view.client.invalidateQueries({ queryKey: ['management-identity-directory'] });
-        await view.client.invalidateQueries({ queryKey: ['dashboard-providers'] });
-        await view.client.invalidateQueries({ queryKey: ['dashboard-token-heatmap'] });
-        await view.client.invalidateQueries({ queryKey: ['usage-routing'] });
-        await view.client.invalidateQueries({ queryKey: ['dashboard-tail'] });
-        focusManager.setFocused(false);
-        focusManager.setFocused(true);
+        await view!.client.invalidateQueries({ queryKey: ['management-auth-files'] });
+        await view!.client.invalidateQueries({ queryKey: ['management-quota'] });
+        await view!.client.invalidateQueries({ queryKey: ['management-identity-directory'] });
+        await view!.client.invalidateQueries({ queryKey: ['dashboard-providers'] });
+        await view!.client.invalidateQueries({ queryKey: ['dashboard-token-heatmap'] });
+        await view!.client.invalidateQueries({ queryKey: ['usage-routing'] });
+        await view!.client.invalidateQueries({ queryKey: ['dashboard-tail'] });
+        visibilitySpy!.mockReturnValue('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+        visibilitySpy!.mockReturnValue('visible');
+        document.dispatchEvent(new Event('visibilitychange'));
         onlineManager.setOnline(false);
         onlineManager.setOnline(true);
         await vi.advanceTimersByTimeAsync(45_000);
@@ -1885,6 +1889,9 @@ describe('dashboard model panels and heatmap alignment states', () => {
       const beforeShortPark = counts();
       await act(async () => {
         setGate({ active: false, polling: false });
+        await flushMicrotasks();
+      });
+      await act(async () => {
         await vi.advanceTimersByTimeAsync(5_000);
         await flushMicrotasks();
       });
@@ -1911,10 +1918,10 @@ describe('dashboard model panels and heatmap alignment states', () => {
       });
       expect(counts()['/management/dashboard/tail'] - tailBeforeResume).toBe(2);
     } finally {
-      view.unmount();
+      view?.unmount();
+      visibilitySpy?.mockRestore();
       setReducedMotionPreference('system');
-      focusManager.setFocused(prevFocused);
-      onlineManager.setOnline(true);
+      onlineManager.setOnline(prevOnline);
       vi.useRealTimers();
     }
   });

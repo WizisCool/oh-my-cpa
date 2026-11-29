@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { DEFAULT_SWR_STALE_TIME_MS, QUERY_KEYS } from '../api/queryKeys';
-import { useIsRoutePollingActive } from '../performance/routeContract';
+import { useIsRouteActive, useIsRoutePollingActive } from '../performance/routeContract';
 import type {
   ArchivedCredentialItem,
   ArchivedProviderItem,
@@ -242,6 +242,7 @@ function shouldRevalidateIdentityOnReturn(
  * revalidate only when invalidated or past the 30s SWR window.
  */
 export function useIdentityDirectoryQuery(isEnabled = true) {
+  const isRouteActive = useIsRouteActive();
   const isPollingActive = useIsRoutePollingActive();
   const hasMountedRef = useRef(false);
   useEffect(() => {
@@ -254,7 +255,7 @@ export function useIdentityDirectoryQuery(isEnabled = true) {
     staleTime: 0,
     subscribed: isPollingActive,
     refetchOnMount: hasMountedRef.current ? shouldRevalidateIdentityOnReturn : true,
-    refetchOnWindowFocus: isPollingActive,
+    refetchOnWindowFocus: isRouteActive && isPollingActive,
     refetchOnReconnect: isPollingActive,
     meta: { silent: true },
   });
