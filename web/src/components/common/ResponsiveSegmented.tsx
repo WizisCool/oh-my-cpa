@@ -93,6 +93,19 @@ export function ResponsiveSegmented<T extends string | number = string>({
     [options],
   );
 
+  // Own uncontrolled selection state in the wrapper so `Select` never receives a controlled
+  // `value={undefined}` prop, and so a selection survives switching between `Segmented` and `Select`.
+  const isControlled = value !== undefined;
+  const [uncontrolledValue, setUncontrolledValue] = React.useState<T | undefined>(defaultValue);
+  const effectiveValue = isControlled ? value : (uncontrolledValue ?? normalized[0]?.value);
+  const handleChange = React.useCallback(
+    (next: T) => {
+      if (!isControlled) setUncontrolledValue(next);
+      onChange?.(next);
+    },
+    [isControlled, onChange],
+  );
+
   if (isCollapsed) {
     const selectOptions: SelectOptionItem<T>[] = normalized.map((option) => ({
       value: option.value,
@@ -104,11 +117,10 @@ export function ResponsiveSegmented<T extends string | number = string>({
       <Select<T>
         id={id}
         size={size}
-        value={value}
-        defaultValue={defaultValue}
+        value={effectiveValue}
         disabled={disabled}
         options={selectOptions}
-        onChange={(next: T) => onChange?.(next)}
+        onChange={handleChange}
         popupMatchSelectWidth={popupMatchSelectWidth ?? block}
         className={cn(block && 'w-full', className, selectClassName)}
         style={style}
@@ -121,9 +133,8 @@ export function ResponsiveSegmented<T extends string | number = string>({
     <Segmented<T>
       id={id}
       size={size}
-      value={value}
-      defaultValue={defaultValue}
-      onChange={onChange}
+      value={effectiveValue}
+      onChange={handleChange}
       block={block}
       vertical={vertical}
       disabled={disabled}

@@ -153,10 +153,12 @@ describe('LanguageSelect', () => {
     } as MediaQueryList));
 
     try {
+      const onAction = vi.fn();
       render(
         <I18nProvider>
           <ActionMenu label="Tools">
             <LanguageSelect block aria-label="Language" />
+            <button type="button" onClick={onAction}>Secondary action</button>
           </ActionMenu>
         </I18nProvider>,
       );
@@ -165,12 +167,25 @@ describe('LanguageSelect', () => {
       const trigger = await screen.findByRole('combobox', { name: 'Language' });
       fireEvent.click(trigger);
 
-      const dialog = await screen.findByRole('dialog');
-      const listbox = within(dialog).getByRole('listbox', { name: 'Language' });
+      const sheet = await screen.findByRole('dialog', { name: 'Language' });
+      // Closing the portaled sheet must not bubble up and dismiss the parent ActionMenu.
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Language' })).toBeNull());
+      expect(document.querySelector('[data-slot="popover-content"][data-open]')).not.toBeNull();
+
+      fireEvent.click(screen.getByRole('combobox', { name: 'Language' }));
+      const reopened = await screen.findByRole('dialog', { name: 'Language' });
+      const listbox = within(reopened).getByRole('listbox', { name: 'Language' });
       fireEvent.click(within(listbox).getByRole('option', { name: /简体中文/ }));
 
       await waitFor(() => expect(window.localStorage.getItem('omc-lang')).toBe('zh'));
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Language' })).toBeNull());
+      expect(document.querySelector('[data-slot="popover-content"][data-open]')).not.toBeNull();
+
+      // Clicking a genuine menu action still dismisses ActionMenu.
+      fireEvent.click(screen.getByRole('button', { name: 'Secondary action' }));
+      expect(onAction).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(document.querySelector('[data-slot="popover-content"][data-open]')).toBeNull());
     } finally {
       window.matchMedia = originalMatchMedia;
     }

@@ -219,6 +219,7 @@ export const QuotaBurnPanel: React.FC<QuotaBurnPanelProps> = ({
             <div className={`${styles['quota-windows']} scroll-fade-x`}>
               <ResponsiveSegmented
                 size="sm"
+                phoneMaxInline={3}
                 value={window.window_id}
                 onChange={(next) => onChange({ quotaCredential: credential.auth_index, quotaWindow: String(next) })}
                 aria-label={t('trends.quota.window_label')}

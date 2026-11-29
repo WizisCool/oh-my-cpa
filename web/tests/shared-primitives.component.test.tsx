@@ -1926,4 +1926,35 @@ describe('ResponsiveSegmented', () => {
       window.matchMedia = originalMatchMedia;
     }
   });
+
+  it('preserves uncontrolled defaultValue and selections across Segmented and Select representations', async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ResponsiveSegmented
+        aria-label="Uncontrolled"
+        defaultValue="opt-2"
+        options={makeOptions(5)}
+        onChange={onChange}
+      />,
+    );
+
+    const trigger = screen.getByRole('combobox', { name: 'Uncontrolled' });
+    expect(trigger.textContent).toContain('Compact 2');
+
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('option', { name: 'Compact 4' }));
+    expect(onChange).toHaveBeenCalledWith('opt-4');
+    expect(screen.getByRole('combobox', { name: 'Uncontrolled' }).textContent).toContain('Compact 4');
+
+    // Shrinking back within maxInline preserves the uncontrolled selection inside Segmented.
+    rerender(
+      <ResponsiveSegmented
+        aria-label="Uncontrolled"
+        defaultValue="opt-2"
+        options={makeOptions(4)}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByRole('radio', { name: 'Option 4' }).getAttribute('aria-checked')).toBe('true');
+  });
 });
