@@ -41,6 +41,7 @@ var ErrRankingConfigConflict = errors.New("ranking_config_conflict")
 // RankingConfig stores the console's participation state and encrypted writer
 // credential for the configured CPA Usage Ranking service.
 type RankingConfig struct {
+	// ServiceURL is the endpoint this credential and seat are bound to.
 	ServiceURL           string
 	ReportingEnabled     bool
 	ParticipationState   string

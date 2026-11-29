@@ -264,6 +264,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 			Transport:  outboundTransport,
 			Logger:     logger,
 			InstanceID: "default",
+			ServiceURL: cfg.RankingServiceURL,
 			ResolveServerID: func(resolveCtx context.Context) (string, error) {
 				return resolveDefaultCPAServerID(resolveCtx, repo, cipher, cfg)
 			},
@@ -273,7 +274,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		})
 		if err != nil {
 			db.Close()
-			return nil, fmt.Errorf("build ranking service: %w", err)
+			return nil, fmt.Errorf("configure ranking service (OMCPA_RANKING_SERVICE_URL): %w", err)
 		}
 		handler.SetRanking(rankingService)
 	}

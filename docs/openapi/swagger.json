@@ -9396,10 +9396,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Clear the locally stored encrypted writer credential, seat binding, and per-day sync cursors when paused, withdrawn, mismatched, or switching Ranking servers.",
-        "consumes": [
-          "application/json"
-        ],
+        "description": "Clear the locally stored encrypted writer credential, seat binding, and per-day sync cursors when paused, withdrawn, or mismatched. The deployment still determines the service URL.",
         "produces": [
           "application/json"
         ],
@@ -9407,16 +9404,6 @@
           "Ranking"
         ],
         "summary": "Reset local ranking binding and credentials",
-        "parameters": [
-          {
-            "description": "Optional next ranking service URL",
-            "name": "body",
-            "in": "body",
-            "schema": {
-              "$ref": "#/definitions/api.RankingResetRequestDTO"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -9470,7 +9457,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Update the custom Ranking service URL (when unbound) or pause/resume background daily snapshot reporting.",
+        "description": "Pause or resume background daily snapshot reporting.",
         "consumes": [
           "application/json"
         ],
@@ -18427,14 +18414,6 @@
         }
       }
     },
-    "api.RankingResetRequestDTO": {
-      "type": "object",
-      "properties": {
-        "service_url": {
-          "type": "string"
-        }
-      }
-    },
     "api.RankingStartRegistrationRequestDTO": {
       "type": "object",
       "properties": {
@@ -18559,9 +18538,6 @@
         },
         "reporting_enabled": {
           "type": "boolean"
-        },
-        "service_url": {
-          "type": "string"
         }
       }
     },

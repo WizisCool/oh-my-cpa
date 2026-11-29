@@ -55,11 +55,10 @@ type RankingAvatarCatalogDTO struct {
 // RankingPreviewResponseDTO exposes the exact anonymized UTC daily snapshot OMC reports.
 type RankingPreviewResponseDTO = ranking.PreviewSnapshot
 
-// RankingUpdateSettingsRequestDTO updates the ranking endpoint URL or pause/resume switch.
+// RankingUpdateSettingsRequestDTO pauses or resumes background reporting.
 type RankingUpdateSettingsRequestDTO struct {
-	ServiceURL       *string `json:"service_url,omitempty"`
-	ReportingEnabled *bool   `json:"reporting_enabled,omitempty"`
-	ConfigRevision   *int64  `json:"config_revision,omitempty"`
+	ReportingEnabled *bool  `json:"reporting_enabled,omitempty"`
+	ConfigRevision   *int64 `json:"config_revision,omitempty"`
 }
 
 // RankingStartRegistrationRequestDTO begins GitHub OAuth registration or avatar/profile re-sync.
@@ -78,11 +77,6 @@ type RankingSyncRequestDTO struct {
 
 // RankingSyncResponseDTO summarizes the synced, skipped, and failed UTC days.
 type RankingSyncResponseDTO = ranking.SyncResult
-
-// RankingResetRequestDTO resets the local writer credential and sync state, optionally updating service_url.
-type RankingResetRequestDTO struct {
-	ServiceURL *string `json:"service_url,omitempty"`
-}
 
 func (h *Handler) rankingReady(writer http.ResponseWriter) bool {
 	writer.Header().Set("Cache-Control", "no-store")
@@ -135,8 +129,8 @@ func (h *Handler) writeRankingError(writer http.ResponseWriter, err error) {
 		writeErrorCode(writer, http.StatusBadRequest, "invalid_parameter", err.Error())
 	case errors.Is(err, ranking.ErrInvalidAvatar):
 		writeErrorCode(writer, http.StatusUnprocessableEntity, "invalid_avatar", err.Error())
-	case errors.Is(err, ranking.ErrServiceURLChangeRequiresReset):
-		writeErrorCode(writer, http.StatusConflict, "service_url_change_requires_reset", err.Error())
+	case errors.Is(err, ranking.ErrServiceURLMismatch):
+		writeErrorCode(writer, http.StatusConflict, "service_url_mismatch", err.Error())
 	case errors.Is(err, ranking.ErrCPAServerIDUnavailable):
 		writeErrorCode(writer, http.StatusServiceUnavailable, "cpa_server_id_unavailable", err.Error())
 	case errors.Is(err, ranking.ErrServerIDMismatch):
@@ -178,16 +172,18 @@ func (h *Handler) rankingAvatarURL(avatarID int64) string {
 	return joinURLPath(h.cfg.BasePath, "/api/v1/management/ranking/avatars/"+strconv.FormatInt(avatarID, 10))
 }
 
+// rankingGitHubReturnPath is the console page the ranking service sends the browser back to once
+// GitHub has answered. It stands outside the console's shell: it finishes the registration, tells
+// the tab that started it, and closes the authorization window.
+const rankingGitHubReturnPath = "/ranking/github-return"
+
+// rankingReturnToURL is the absolute return address handed to the ranking service. It follows the
+// origin the operator is using (the request's Origin), falling back to the configured public URL.
 func (h *Handler) rankingReturnToURL(request *http.Request) string {
-	originRaw := strings.TrimSpace(request.Header.Get("Origin"))
-	if originRaw != "" {
-		if parsed, err := url.Parse(originRaw); err == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User == nil {
-			return parsed.Scheme + "://" + parsed.Host + joinURLPath(h.cfg.BasePath, "/ranking?oauth=returned")
-		}
-	}
-	if pub := strings.TrimSpace(h.cfg.PublicURL); pub != "" {
-		if parsed, err := url.Parse(pub); err == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User == nil {
-			return parsed.Scheme + "://" + parsed.Host + joinURLPath(h.cfg.BasePath, "/ranking?oauth=returned")
+	for _, raw := range []string{request.Header.Get("Origin"), h.cfg.PublicURL} {
+		parsed, err := url.Parse(strings.TrimSpace(raw))
+		if err == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User == nil {
+			return parsed.Scheme + "://" + parsed.Host + joinURLPath(h.cfg.BasePath, rankingGitHubReturnPath)
 		}
 	}
 	return ""
@@ -489,7 +485,7 @@ func (h *Handler) previewRankingDay(writer http.ResponseWriter, request *http.Re
 }
 
 // @Summary Update CPA Usage Ranking settings
-// @Description Update the custom Ranking service URL (when unbound) or pause/resume background daily snapshot reporting.
+// @Description Pause or resume background daily snapshot reporting.
 // @Tags Ranking
 // @Accept json
 // @Produce json
@@ -512,9 +508,6 @@ func (h *Handler) putRankingSettings(writer http.ResponseWriter, request *http.R
 		return
 	}
 	details := map[string]any{}
-	if input.ServiceURL != nil {
-		details["service_url"] = security.PublicURL(*input.ServiceURL)
-	}
 	if input.ReportingEnabled != nil {
 		details["reporting_enabled"] = *input.ReportingEnabled
 	}
@@ -523,7 +516,6 @@ func (h *Handler) putRankingSettings(writer http.ResponseWriter, request *http.R
 		return
 	}
 	status, err := h.ranking.UpdateSettings(request.Context(), ranking.UpdateSettingsInput{
-		ServiceURL:       input.ServiceURL,
 		ReportingEnabled: input.ReportingEnabled,
 		ConfigRevision:   input.ConfigRevision,
 	})
@@ -789,12 +781,10 @@ func (h *Handler) postRankingWithdraw(writer http.ResponseWriter, request *http.
 }
 
 // @Summary Reset local ranking binding and credentials
-// @Description Clear the locally stored encrypted writer credential, seat binding, and per-day sync cursors when paused, withdrawn, mismatched, or switching Ranking servers.
+// @Description Clear the locally stored encrypted writer credential, seat binding, and per-day sync cursors when paused, withdrawn, or mismatched. The deployment still determines the service URL.
 // @Tags Ranking
-// @Accept json
 // @Produce json
 // @Security CookieAuth
-// @Param body body RankingResetRequestDTO false "Optional next ranking service URL"
 // @Success 200 {object} RankingStatusDTO
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
@@ -807,23 +797,18 @@ func (h *Handler) postRankingReset(writer http.ResponseWriter, request *http.Req
 	if !h.rankingReady(writer) {
 		return
 	}
-	var input RankingResetRequestDTO
 	if request.ContentLength != 0 {
-		if err := decodeManagementJSON(writer, request, managementRankingBodyLimit, &input); err != nil {
+		if err := decodeManagementJSON(writer, request, managementRankingBodyLimit, &struct{}{}); err != nil {
 			return
 		}
 	}
-	details := map[string]any{}
-	if input.ServiceURL != nil {
-		details["service_url"] = security.PublicURL(*input.ServiceURL)
-	}
-	if err := h.recordAudit(request, "ranking.reset", "ranking", "default", "attempt", details); err != nil {
+	if err := h.recordAudit(request, "ranking.reset", "ranking", "default", "attempt", nil); err != nil {
 		writeAuditFailure(writer, "audit log failure; ranking reset aborted")
 		return
 	}
-	status, err := h.ranking.ResetLocal(request.Context(), input.ServiceURL)
+	status, err := h.ranking.ResetLocal(request.Context())
 	if err != nil {
-		_ = h.recordAudit(request, "ranking.reset", "ranking", "default", "failure", details)
+		_ = h.recordAudit(request, "ranking.reset", "ranking", "default", "failure", nil)
 		h.writeRankingError(writer, err)
 		return
 	}

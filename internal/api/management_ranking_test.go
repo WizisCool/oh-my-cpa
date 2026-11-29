@@ -152,8 +152,9 @@ func startRankingAPITestServer(t *testing.T, serverID string) (*http.Client, str
 	}
 	handler := NewHandler(config.Config{BasePath: "/omc", Version: "test"}, repo, cipher, nil, authManager)
 	rankingSvc, err := ranking.NewService(ranking.Options{
-		Repo:   repo,
-		Cipher: cipher,
+		Repo:       repo,
+		Cipher:     cipher,
+		ServiceURL: fakeRanking.URL,
 		ResolveServerID: func(context.Context) (string, error) {
 			return serverID, nil
 		},
@@ -210,7 +211,7 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 	if err := json.Unmarshal(body, &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.ParticipationState != repository.RankingStateNotJoined || st.ReportingEnabled || st.CPAServerID != cpaServerID {
+	if st.ParticipationState != repository.RankingStateNotJoined || st.ReportingEnabled || st.CPAServerID != cpaServerID || st.ServiceURL != fakeRanking.URL {
 		t.Fatalf("unexpected initial status: %+v", st)
 	}
 
@@ -224,14 +225,14 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 		t.Fatalf("unexpected preview: %+v err=%v", preview, err)
 	}
 
-	// 3. Reject invalid/unsafe URL, accept local httptest URL.
-	resp, _ = doJSON(t, client, http.MethodPut, baseURL+"/omc/api/v1/management/ranking/settings", `{"service_url":"http://169.254.169.254"}`)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("metadata URL status = %d, want 400", resp.StatusCode)
-	}
-	resp, body = doJSON(t, client, http.MethodPut, baseURL+"/omc/api/v1/management/ranking/settings", `{"service_url":"`+fakeRanking.URL+`"}`)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("settings PUT = %d %s", resp.StatusCode, body)
+	// Neither mutation can override the startup endpoint, even before joining.
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPut, "settings"}, {http.MethodPost, "reset"},
+	} {
+		resp, body = doJSON(t, client, route.method, baseURL+"/omc/api/v1/management/ranking/"+route.path, `{"service_url":"https://other.example"}`)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s %s = %d %s, want 400 for service_url", route.method, route.path, resp.StatusCode, body)
+		}
 	}
 
 	// 4. Register start -> complete (pending -> created).
@@ -298,7 +299,7 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"participation_state":"withdrawn"`) {
 		t.Fatalf("withdraw POST = %d %s", resp.StatusCode, body)
 	}
-	resp, body = doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/ranking/reset", `{}`)
+	resp, body = doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/ranking/reset", "")
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"has_credential":false`) {
 		t.Fatalf("reset POST = %d %s", resp.StatusCode, body)
 	}
@@ -418,6 +419,30 @@ func TestWriteRankingErrorClassification(t *testing.T) {
 			}
 			if !strings.Contains(recorder.Body.String(), `"`+tc.wantCode+`"`) {
 				t.Fatalf("body %s missing code %q", recorder.Body.String(), tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestRankingReturnToURLLandsOnGitHubReturnPage(t *testing.T) {
+	cases := []struct {
+		name, basePath, publicURL, origin, want string
+	}{
+		{"origin under base path", "/omc", "", "https://console.example:8443", "https://console.example:8443/omc/ranking/github-return"},
+		{"origin at root", "/", "", "http://127.0.0.1:8080", "http://127.0.0.1:8080/ranking/github-return"},
+		{"public url when origin is absent", "/omc", "https://public.example/ignored", "", "https://public.example/omc/ranking/github-return"},
+		{"origin with userinfo falls back", "/", "https://public.example", "https://user@evil.example", "https://public.example/ranking/github-return"},
+		{"nothing usable", "/", "", "null", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{cfg: config.Config{BasePath: tc.basePath, PublicURL: tc.publicURL}}
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/management/ranking/register/start", nil)
+			if tc.origin != "" {
+				request.Header.Set("Origin", tc.origin)
+			}
+			if got := h.rankingReturnToURL(request); got != tc.want {
+				t.Fatalf("rankingReturnToURL() = %q, want %q", got, tc.want)
 			}
 		})
 	}

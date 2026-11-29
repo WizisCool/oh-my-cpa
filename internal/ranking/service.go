@@ -19,15 +19,15 @@ import (
 )
 
 var (
-	ErrServiceURLChangeRequiresReset = errors.New("disconnect or reset ranking before changing the ranking service URL")
-	ErrCPAServerIDUnavailable        = errors.New("CPA server_id is unavailable; CPA v8.1.0+ with a valid server.server-id is required")
-	ErrServerIDMismatch              = errors.New("CPA server_id changed since registration")
-	ErrNoPendingRegistration         = errors.New("no pending ranking registration")
-	ErrNotJoined                     = errors.New("ranking participation is not active")
-	ErrInvalidAvatar                 = errors.New("selected avatar does not exist in ranking catalog")
-	ErrInvalidParameter              = errors.New("invalid ranking parameter")
-	ErrUsageIngestDisabled           = errors.New("usage ingestion is disabled; enable usage collection before reporting to ranking")
-	ErrResetWhileActive              = errors.New("pause or withdraw from ranking before resetting local binding")
+	ErrServiceURLMismatch     = errors.New("local ranking binding belongs to a different service URL")
+	ErrCPAServerIDUnavailable = errors.New("CPA server_id is unavailable; CPA v8.1.0+ with a valid server.server-id is required")
+	ErrServerIDMismatch       = errors.New("CPA server_id changed since registration")
+	ErrNoPendingRegistration  = errors.New("no pending ranking registration")
+	ErrNotJoined              = errors.New("ranking participation is not active")
+	ErrInvalidAvatar          = errors.New("selected avatar does not exist in ranking catalog")
+	ErrInvalidParameter       = errors.New("invalid ranking parameter")
+	ErrUsageIngestDisabled    = errors.New("usage ingestion is disabled; enable usage collection before reporting to ranking")
+	ErrResetWhileActive       = errors.New("pause or withdraw from ranking before resetting local binding")
 )
 
 const (
@@ -42,6 +42,10 @@ const (
 	baseSyncBackoff         = 30 * time.Second
 	futureDayRetryDelay     = 30 * time.Second
 	manualSyncMinCooldown   = 5 * time.Second
+
+	// A view of an existing binding while this process points at another service.
+	// It is not persisted; restoring the original endpoint restores the binding.
+	stateServiceURLMismatch = "service_url_mismatch"
 )
 
 // ServerIDResolver reads the live CPA deployment UUID. Returning ("", nil)
@@ -59,6 +63,7 @@ type Options struct {
 	Transport       http.RoundTripper
 	Logger          *slog.Logger
 	InstanceID      string
+	ServiceURL      string
 	ResolveServerID ServerIDResolver
 	IsIngestActive  IngestActiveReader
 	SyncInterval    time.Duration
@@ -75,6 +80,7 @@ type Service struct {
 	client          *Client
 	logger          *slog.Logger
 	instanceID      string
+	serviceURL      string
 	resolveServerID ServerIDResolver
 	isIngestActive  IngestActiveReader
 	syncInterval    time.Duration
@@ -224,7 +230,6 @@ type SyncResult struct {
 
 // UpdateSettingsInput carries operator configuration changes.
 type UpdateSettingsInput struct {
-	ServiceURL       *string
 	ReportingEnabled *bool
 	ConfigRevision   *int64
 }
@@ -232,6 +237,10 @@ type UpdateSettingsInput struct {
 func NewService(opts Options) (*Service, error) {
 	if opts.Repo == nil {
 		return nil, errors.New("ranking service requires repository")
+	}
+	serviceURL, err := ValidateAndNormalizeServiceURL(opts.ServiceURL)
+	if err != nil {
+		return nil, err
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -257,6 +266,7 @@ func NewService(opts Options) (*Service, error) {
 		client:               NewClient(opts.Transport, opts.HTTPTimeout),
 		logger:               opts.Logger,
 		instanceID:           opts.InstanceID,
+		serviceURL:           serviceURL,
 		resolveServerID:      opts.ResolveServerID,
 		isIngestActive:       opts.IsIngestActive,
 		syncInterval:         opts.SyncInterval,
@@ -318,9 +328,36 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 }
 
+func (s *Service) hasDifferentBinding(cfg repository.RankingConfig) bool {
+	return cfg.ServiceURL != s.serviceURL && (cfg.HasCredential || cfg.ClientID != "" || cfg.PendingRequestID != "")
+}
+
+func (s *Service) readConfig(ctx context.Context) (repository.RankingConfig, error) {
+	cfg, err := s.repo.GetRankingConfig(ctx)
+	if err != nil {
+		return repository.RankingConfig{}, err
+	}
+	if s.hasDifferentBinding(cfg) {
+		revision := cfg.ConfigRevision
+		cfg = repository.DefaultRankingConfig()
+		cfg.ConfigRevision = revision
+		cfg.ParticipationState = stateServiceURLMismatch
+	}
+	cfg.ServiceURL = s.serviceURL
+	return cfg, nil
+}
+
+func (s *Service) readWritableConfig(ctx context.Context) (repository.RankingConfig, error) {
+	cfg, err := s.readConfig(ctx)
+	if err == nil && cfg.ParticipationState == stateServiceURLMismatch {
+		return repository.RankingConfig{}, ErrServiceURLMismatch
+	}
+	return cfg, err
+}
+
 // GetStatus returns the safe status view of ranking participation and sync state.
 func (s *Service) GetStatus(ctx context.Context) (Status, error) {
-	cfg, err := s.repo.GetRankingConfig(ctx)
+	cfg, err := s.readConfig(ctx)
 	if err != nil {
 		return Status{}, err
 	}
@@ -369,7 +406,7 @@ func (s *Service) GetLeaderboard(ctx context.Context, board, period string, forc
 	if !IsValidBoard(board) || !IsValidPeriod(period) {
 		return LeaderboardResponse{}, "", ErrInvalidParameter
 	}
-	cfg, err := s.repo.GetRankingConfig(ctx)
+	cfg, err := s.readConfig(ctx)
 	if err != nil {
 		return LeaderboardResponse{}, "", err
 	}
@@ -407,14 +444,7 @@ func (s *Service) GetLeaderboard(ctx context.Context, board, period string, forc
 
 // GetAvatarCatalog fetches and caches the configured ranking service's avatar catalog.
 func (s *Service) GetAvatarCatalog(ctx context.Context, forceRefresh bool) (AvatarCatalog, error) {
-	cfg, err := s.repo.GetRankingConfig(ctx)
-	if err != nil {
-		return AvatarCatalog{}, err
-	}
-	return s.getAvatarCatalogForURL(ctx, cfg.ServiceURL, forceRefresh)
-}
-
-func (s *Service) getAvatarCatalogForURL(ctx context.Context, serviceURL string, forceRefresh bool) (AvatarCatalog, error) {
+	serviceURL := s.serviceURL
 	now := s.nowFn()
 	s.cacheMu.RLock()
 	cached, ok := s.catalogCache[serviceURL]
@@ -438,11 +468,7 @@ func (s *Service) GetAvatarImage(ctx context.Context, avatarIDRaw string) (Avata
 	if !ok {
 		return AvatarImage{}, ErrInvalidParameter
 	}
-	cfg, err := s.repo.GetRankingConfig(ctx)
-	if err != nil {
-		return AvatarImage{}, err
-	}
-	imgKey := cfg.ServiceURL + "|" + strconv.FormatInt(avatarID, 10)
+	imgKey := s.serviceURL + "|" + strconv.FormatInt(avatarID, 10)
 	s.cacheMu.RLock()
 	if img, found := s.avatarImageCache[imgKey]; found {
 		s.cacheMu.RUnlock()
@@ -450,7 +476,7 @@ func (s *Service) GetAvatarImage(ctx context.Context, avatarIDRaw string) (Avata
 	}
 	s.cacheMu.RUnlock()
 
-	catalog, err := s.getAvatarCatalogForURL(ctx, cfg.ServiceURL, false)
+	catalog, err := s.GetAvatarCatalog(ctx, false)
 	if err != nil {
 		return AvatarImage{}, err
 	}
@@ -464,7 +490,7 @@ func (s *Service) GetAvatarImage(ctx context.Context, avatarIDRaw string) (Avata
 	if relPath == "" {
 		return AvatarImage{}, ErrInvalidAvatar
 	}
-	img, err := s.client.GetAvatarImage(ctx, cfg.ServiceURL, relPath)
+	img, err := s.client.GetAvatarImage(ctx, s.serviceURL, relPath)
 	if err != nil {
 		return AvatarImage{}, err
 	}
@@ -478,33 +504,17 @@ func (s *Service) GetAvatarImage(ctx context.Context, avatarIDRaw string) (Avata
 	return img, nil
 }
 
-// UpdateSettings updates service_url and/or reporting_enabled (pause/resume).
+// UpdateSettings pauses or resumes background reporting.
 func (s *Service) UpdateSettings(ctx context.Context, input UpdateSettingsInput) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
-	cfg, err := s.repo.GetRankingConfig(ctx)
+	cfg, err := s.readWritableConfig(ctx)
 	if err != nil {
 		return Status{}, err
 	}
 	if input.ConfigRevision != nil && *input.ConfigRevision != cfg.ConfigRevision {
 		return Status{}, repository.ErrRankingConfigConflict
-	}
-
-	urlChanged := false
-	if input.ServiceURL != nil {
-		normalizedURL, err := ValidateAndNormalizeServiceURL(*input.ServiceURL)
-		if err != nil {
-			return Status{}, err
-		}
-		if normalizedURL != cfg.ServiceURL {
-			// Never reuse or leak a Bearer credential minted for Server A to Server B.
-			if cfg.HasCredential || cfg.ClientID != "" || cfg.PendingRequestID != "" {
-				return Status{}, ErrServiceURLChangeRequiresReset
-			}
-			cfg.ServiceURL = normalizedURL
-			urlChanged = true
-		}
 	}
 
 	shouldWake := false
@@ -541,9 +551,6 @@ func (s *Service) UpdateSettings(ctx context.Context, input UpdateSettingsInput)
 		return Status{}, err
 	}
 	cfg.ConfigRevision = newRev
-	if urlChanged {
-		s.invalidateCaches()
-	}
 	if shouldWake {
 		s.Wake()
 	}
@@ -558,7 +565,7 @@ func (s *Service) StartRegistration(ctx context.Context, avatarID *string, retur
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
-	cfg, err := s.repo.GetRankingConfig(ctx)
+	cfg, err := s.readWritableConfig(ctx)
 	if err != nil {
 		return Status{}, err
 	}
@@ -669,7 +676,7 @@ func (s *Service) CompleteRegistrationWithGates(
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
-	cfg, err := s.repo.GetRankingConfig(ctx)
+	cfg, err := s.readWritableConfig(ctx)
 	if err != nil {
 		return CompleteRegistrationOutcome{}, err
 	}
@@ -824,7 +831,7 @@ func (s *Service) CancelPendingRegistration(ctx context.Context) (Status, error)
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
-	cfg, err := s.repo.GetRankingConfig(ctx)
+	cfg, err := s.readWritableConfig(ctx)
 	if err != nil {
 		return Status{}, err
 	}
@@ -848,7 +855,7 @@ func (s *Service) Withdraw(ctx context.Context) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
-	cfg, err := s.repo.GetRankingConfig(ctx)
+	cfg, err := s.readWritableConfig(ctx)
 	if err != nil {
 		return Status{}, err
 	}
@@ -897,9 +904,8 @@ func (s *Service) Withdraw(ctx context.Context) (Status, error) {
 }
 
 // ResetLocal clears the stored credential, seat metadata, and day sync cursors
-// so the user can bind to a new CPA server_id, recover from invalid_credential,
-// or switch to a different Ranking service URL.
-func (s *Service) ResetLocal(ctx context.Context, nextServiceURL *string) (Status, error) {
+// for the endpoint selected by the deployment.
+func (s *Service) ResetLocal(ctx context.Context) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
@@ -907,18 +913,10 @@ func (s *Service) ResetLocal(ctx context.Context, nextServiceURL *string) (Statu
 	if err != nil {
 		return Status{}, err
 	}
-	if cfg.ReportingEnabled && cfg.ParticipationState == repository.RankingStateActive {
+	if cfg.ReportingEnabled && cfg.ParticipationState == repository.RankingStateActive && !s.hasDifferentBinding(cfg) {
 		return Status{}, ErrResetWhileActive
 	}
-	targetURL := cfg.ServiceURL
-	if nextServiceURL != nil {
-		normalized, err := ValidateAndNormalizeServiceURL(*nextServiceURL)
-		if err != nil {
-			return Status{}, err
-		}
-		targetURL = normalized
-	}
-	resetCfg, err := s.repo.ResetRankingState(ctx, targetURL)
+	resetCfg, err := s.repo.ResetRankingState(ctx, s.serviceURL)
 	if err != nil {
 		return Status{}, err
 	}
@@ -939,7 +937,10 @@ func (s *Service) SyncNow(ctx context.Context, opts SyncOptions) (SyncResult, er
 		FailedDays:  []string{},
 	}
 
-	cfg, err := s.repo.GetRankingConfig(ctx)
+	cfg, err := s.readWritableConfig(ctx)
+	if errors.Is(err, ErrServiceURLMismatch) && !opts.Manual {
+		return result, nil
+	}
 	if err != nil {
 		return result, err
 	}
@@ -1426,7 +1427,7 @@ func (s *Service) buildDayStatus(ctx context.Context, cfg repository.RankingConf
 		out.LastErrorCode = persisted.LastErrorCode
 		out.LastErrorMessage = persisted.LastErrorMessage
 	}
-	if cfg.ParticipationState == repository.RankingStateNotJoined {
+	if cfg.ParticipationState == repository.RankingStateNotJoined || cfg.ParticipationState == stateServiceURLMismatch {
 		return out
 	}
 	now := s.nowFn()

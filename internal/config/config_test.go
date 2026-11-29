@@ -73,6 +73,7 @@ func clearConfigEnv(t *testing.T) {
 		"OMCPA_PUBLIC_URL", "OMCPA_VERSION", "OMCPA_CPA_BASE_URL", "OMCPA_CPA_USAGE_ADDR",
 		"OMCPA_CPA_MANAGEMENT_KEY", "OMCPA_TRUSTED_PROXY_CIDRS", DemoModeEnv, "PORT",
 		"OMCPA_UPDATE_CHECK_ENABLED", "OMCPA_OMC_REPO", "OMCPA_CPA_REPO", DefaultLanguageEnv,
+		"OMCPA_RANKING_SERVICE_URL",
 	} {
 		t.Setenv(name, "")
 	}
@@ -107,6 +108,15 @@ func TestLoadLeavesSelfHostDefaultsAlone(t *testing.T) {
 	}
 	if len(cfg.TrustedProxyCIDRs) != 0 {
 		t.Fatalf("trusted proxies defaulted to %v, want none", cfg.TrustedProxyCIDRs)
+	}
+}
+
+func TestLoadRankingServiceURL(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("OMCPA_RANKING_SERVICE_URL", " https://ranking.example/ ")
+	cfg, err := Load()
+	if err != nil || cfg.RankingServiceURL != "https://ranking.example/" {
+		t.Fatalf("ranking endpoint = %q, err = %v", cfg.RankingServiceURL, err)
 	}
 }
 

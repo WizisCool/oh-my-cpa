@@ -476,8 +476,9 @@ func setupTestRankingService(t *testing.T, serverURL string, nowRef *time.Time, 
 		CreatedAt: *nowRef, UpdatedAt: *nowRef,
 	})
 	svc, err := NewService(Options{
-		Repo:   repo,
-		Cipher: cipher,
+		Repo:       repo,
+		Cipher:     cipher,
+		ServiceURL: serverURL,
 		ResolveServerID: func(context.Context) (string, error) {
 			return *serverIDRef, nil
 		},
@@ -488,11 +489,6 @@ func setupTestRankingService(t *testing.T, serverURL string, nowRef *time.Time, 
 	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
-	}
-	if serverURL != "" {
-		if _, err := svc.UpdateSettings(ctx, UpdateSettingsInput{ServiceURL: &serverURL}); err != nil {
-			t.Fatalf("set service URL: %v", err)
-		}
 	}
 	return svc, repo
 }
@@ -558,12 +554,6 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 	doneOut, err := svc.CompleteRegistration(ctx)
 	if err != nil || doneOut.Outcome != "completed" || !doneOut.Created || doneOut.Status.ClientID != "42" || !doneOut.Status.ReportingEnabled {
 		t.Fatalf("expected completed(created), got %+v err=%v", doneOut, err)
-	}
-
-	// 4. Changing service URL while bound must be refused to prevent credential leakage.
-	otherURL := "https://other.ranking.example"
-	if _, err := svc.UpdateSettings(ctx, UpdateSettingsInput{ServiceURL: &otherURL}); !errors.Is(err, ErrServiceURLChangeRequiresReset) {
-		t.Fatalf("expected ErrServiceURLChangeRequiresReset, got %v", err)
 	}
 
 	// 5. Seed both UTC yesterday and UTC today usage -> dual-day sync uploads both at revision 1!
@@ -832,11 +822,83 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 		t.Fatalf("expected disabled seat state, got %+v", stDis)
 	}
 
-	// ResetLocal clears binding and switches service URL cleanly when not active.
-	nextURL := "https://ranking.custom.test"
-	stReset, err := svc.ResetLocal(ctx, &nextURL)
-	if err != nil || stReset.HasCredential || stReset.ClientID != "" || stReset.ServiceURL != nextURL || stReset.ParticipationState != repository.RankingStateNotJoined {
+	// ResetLocal clears the binding without changing the startup endpoint.
+	stReset, err := svc.ResetLocal(ctx)
+	if err != nil || stReset.HasCredential || stReset.ClientID != "" || stReset.ServiceURL != fake.server.URL || stReset.ParticipationState != repository.RankingStateNotJoined {
 		t.Fatalf("unexpected reset status: %+v err=%v", stReset, err)
+	}
+}
+
+func TestRankingDeploymentEndpointDoesNotReuseOldBinding(t *testing.T) {
+	ctx := context.Background()
+	oldServer, newServer := newFakeRankingServer(t), newFakeRankingServer(t)
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	serverID, ingestActive := testServerID, true
+	original, repo := setupTestRankingService(t, oldServer.server.URL, &now, &serverID, &ingestActive)
+	if _, err := original.StartRegistration(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := original.CompleteRegistration(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restart := func(endpoint string) *Service {
+		t.Helper()
+		svc, err := NewService(Options{
+			Repo: repo, Cipher: original.cipher, ServiceURL: endpoint,
+			ResolveServerID: original.resolveServerID, IsIngestActive: original.isIngestActive,
+			Now: original.nowFn,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+
+	// Blank deployment settings always use the public default, not the database.
+	status, err := restart("  ").GetStatus(ctx)
+	if err != nil || status.ServiceURL != DefaultServiceURL || !status.IsDefaultService || status.ReportingEnabled {
+		t.Fatalf("blank endpoint: status=%+v err=%v", status, err)
+	}
+
+	switched := restart(newServer.server.URL + "/")
+	status, err = switched.GetStatus(ctx)
+	if err != nil || status.ServiceURL != newServer.server.URL || status.ParticipationState != stateServiceURLMismatch ||
+		status.ReportingEnabled || status.ClientID != "" || status.PendingOAuth != nil {
+		t.Fatalf("changed endpoint: status=%+v err=%v", status, err)
+	}
+	if _, myID, err := switched.GetLeaderboard(ctx, BoardOverall, PeriodToday, false); err != nil || myID != "" || newServer.leaderboardCalls.Load() != 1 {
+		t.Fatalf("expected public leaderboard from new service without old seat, myID=%q err=%v", myID, err)
+	}
+	if _, err := switched.StartRegistration(ctx, nil, ""); !errors.Is(err, ErrServiceURLMismatch) {
+		t.Fatalf("start on changed endpoint: %v", err)
+	}
+	if _, err := switched.CompleteRegistration(ctx); !errors.Is(err, ErrServiceURLMismatch) {
+		t.Fatalf("complete on changed endpoint: %v", err)
+	}
+	if _, err := switched.Withdraw(ctx); !errors.Is(err, ErrServiceURLMismatch) {
+		t.Fatalf("withdraw on changed endpoint: %v", err)
+	}
+	if _, err := switched.SyncNow(ctx, SyncOptions{Manual: true}); !errors.Is(err, ErrServiceURLMismatch) {
+		t.Fatalf("manual sync on changed endpoint: %v", err)
+	}
+	if _, err := switched.SyncNow(ctx, SyncOptions{}); err != nil {
+		t.Fatalf("background sync on changed endpoint: %v", err)
+	}
+	restored, err := restart(oldServer.server.URL).GetStatus(ctx)
+	if err != nil || !restored.ReportingEnabled || restored.ClientID != "42" {
+		t.Fatalf("restoring the endpoint should recover the old binding: status=%+v err=%v", restored, err)
+	}
+
+	reset, err := switched.ResetLocal(ctx)
+	if err != nil || reset.ServiceURL != newServer.server.URL || reset.HasCredential ||
+		reset.ParticipationState != repository.RankingStateNotJoined {
+		t.Fatalf("reset on changed endpoint: status=%+v err=%v", reset, err)
+	}
+	if _, err := switched.StartRegistration(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if newServer.startCalls != 1 || newServer.lastAuthHeader == oldServer.lastAuthHeader {
+		t.Fatal("new endpoint should receive only the fresh writer credential")
 	}
 }
 
