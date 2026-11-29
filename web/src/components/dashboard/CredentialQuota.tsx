@@ -2,7 +2,7 @@ import type { MessageKey } from '../../i18n/catalog';
 import { formatQuotaDuration, quotaDetailWindowName } from '../../pages/oauthManagement/credentialSections';
 import { quotaWindowParts } from '../../pages/quota/quotaWindowSelection';
 import React from 'react';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
 import { api } from '../../api/client';
@@ -53,13 +53,29 @@ import { ReorderHandle, RowReorder, useReorderRow } from '../common/RowReorder';
 import { useSortableList } from '../../hooks/useSortableList';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { useVisibleNow } from '../../hooks/useVisibleNow';
-import { useIsRouteActive } from '../../performance/routeContract';
+import { defineSwrQuery, useSwrQuery } from '../../performance/swrContract';
 import { DASHBOARD_ORDER_PREFERENCE } from '../../types/dashboardLayout';
 import './dashboard.css';
 
 /** The prefixes the page's refresh button invalidates; shared with the credential workspace. */
 export const CREDENTIAL_FILES_QUERY_KEY = 'management-auth-files';
 export const CREDENTIAL_QUOTA_QUERY_KEY = 'management-quota';
+
+const credentialFilesSwr = defineSwrQuery({
+  scope: CREDENTIAL_FILES_QUERY_KEY,
+  staleTime: 30_000,
+  silent: true,
+  key: (_params: void) => [CREDENTIAL_FILES_QUERY_KEY] as const,
+  fetcher: () => api.getManagementAuthFiles(),
+});
+
+const credentialQuotaSwr = defineSwrQuery({
+  scope: CREDENTIAL_QUOTA_QUERY_KEY,
+  staleTime: 30_000,
+  silent: true,
+  key: (_params: void) => [CREDENTIAL_QUOTA_QUERY_KEY] as const,
+  fetcher: () => api.getQuotaOverview(),
+});
 
 export type CredentialQuotaPanelState = 'loading' | 'unknown' | 'empty' | 'ready';
 
@@ -364,26 +380,15 @@ export const CredentialQuotaPanel: React.FC<CredentialQuotaPanelProps> = ({
  * workspace uses, and it reports under the same toast key so the two never stack reports.
  */
 export const CredentialQuota: React.FC = React.memo(function CredentialQuota() {
-  const isRouteActive = useIsRouteActive();
   const pluginLogos = usePluginOAuthLogos();
   const multiPortalKeys = usePluginMultiPortalKeys();
-  const filesQuery = useQuery({
-    queryKey: [CREDENTIAL_FILES_QUERY_KEY],
-    queryFn: () => api.getManagementAuthFiles(),
-    refetchInterval: isRouteActive ? 60_000 : false,
-    refetchOnWindowFocus: isRouteActive,
-    staleTime: 30_000,
-    placeholderData: keepPreviousData,
-    meta: { silent: true },
+  const filesQuery = useSwrQuery(credentialFilesSwr, undefined, {
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   });
-  const quotaQuery = useQuery({
-    queryKey: [CREDENTIAL_QUOTA_QUERY_KEY],
-    queryFn: api.getQuotaOverview,
-    refetchInterval: isRouteActive ? 60_000 : false,
-    refetchOnWindowFocus: isRouteActive,
-    staleTime: 30_000,
-    placeholderData: keepPreviousData,
-    meta: { silent: true },
+  const quotaQuery = useSwrQuery(credentialQuotaSwr, undefined, {
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   });
 
   const nowMS = useVisibleNow();

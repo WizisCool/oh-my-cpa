@@ -10,7 +10,6 @@ import { useSwrQuery } from '../../performance/swrContract';
 import {
   dashboardHeatmapSwr,
   TOKEN_HEATMAP_QUERY_KEY,
-  TOKEN_HEATMAP_REFRESH_MS,
 } from './dashboardQueries';
 import { Link } from 'react-router-dom';
 import { heatmapRampMax, heatmapRampPosition } from '../../theme/heatmapRamp';
@@ -83,6 +82,7 @@ const HEATMAP_LEGEND_STEPS = [20, 15, 10, 5, 0];
  * dashboard's poll cadence, which is for a windowed aggregate that changes every few
  * seconds.
  */
+const TOKEN_HEATMAP_REFRESH_MS = 5 * 60_000;
 
 /**
  * Grouped digits, deliberately outside the console's token unit style.
