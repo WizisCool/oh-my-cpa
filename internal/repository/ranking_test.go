@@ -298,6 +298,20 @@ func TestReadRankingDailySnapshotAccountingAndFallback(t *testing.T) {
 		Failed:       false,
 		LatencyMS:    20,
 	})
+	// 7. Non-generation event carrying only cache reads -> its tokens still count, as everywhere else.
+	insertEvent(usage.Event{
+		InstanceID:      "default",
+		EventKey:        "req-cache-only",
+		APIGroupKey:     "key-1",
+		Provider:        "claude",
+		ExecutorType:    "ClaudeExecutor",
+		Model:           "claude-haiku-4-5",
+		RequestID:       "req-cache-only",
+		TimestampMS:     dayStart.Add(6*time.Hour + time.Minute).UnixMilli(),
+		Generate:        false,
+		LatencyMS:       40,
+		CacheReadTokens: 400,
+	})
 	// 6. Next UTC day event (00:00:00.000 next day) -> MUST NOT bleed into 2026-06-15.
 	insertEvent(usage.Event{
 		InstanceID:  "default",
@@ -350,6 +364,11 @@ func TestReadRankingDailySnapshotAccountingAndFallback(t *testing.T) {
 	gpt5 := byModel["gpt-5"]
 	if gpt5.RequestCount != 1 || gpt5.SuccessCount != 1 || gpt5.InputTokens != 150 || gpt5.OutputTokens != 100 || gpt5.CacheReadTokens != 60 || gpt5.ReasoningTokens != 25 || gpt5.TotalTokens != 260 || gpt5.TTFTSamples != 1 || gpt5.TTFTSumMS != 500 || gpt5.LatencySamples != 1 || gpt5.LatencySumMS != 1500 {
 		t.Fatalf("unexpected gpt-5 aggregate (warmup or next-day bled in?): %+v", gpt5)
+	}
+
+	haiku := byModel["claude-haiku-4-5"]
+	if haiku.RequestCount != 1 || haiku.CacheReadTokens != 400 || haiku.TotalTokens != 400 {
+		t.Fatalf("unexpected cache-only aggregate: %+v", haiku)
 	}
 
 	// Advance lifecycle horizon past dayStart and verify pruned detail days

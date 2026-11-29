@@ -640,7 +640,8 @@ func (r *Repository) ReadRankingDailySnapshot(ctx context.Context, instanceID, u
 				       `+eventStage1Cols+`
 				FROM usage_events INDEXED BY idx_usage_events_instance_time
 				WHERE instance_id = ? AND timestamp_ms >= ? AND timestamp_ms <= ?
-				  AND (generate = 1 OR total_tokens > 0 OR input_tokens > 0 OR output_tokens > 0)
+				  AND (generate = 1 OR total_tokens > 0 OR input_tokens > 0 OR output_tokens > 0
+				       OR cached_tokens > 0 OR cache_read_tokens > 0 OR cache_creation_tokens > 0)
 			)
 			SELECT model,
 			       COALESCE(SUM(`+stageTotalExpr+`), 0) AS total_tokens,
