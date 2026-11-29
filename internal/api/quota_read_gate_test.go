@@ -23,15 +23,17 @@ import (
 // claudeRateLimitFixture is a gateway with four Claude credentials and two Codex ones whose
 // Anthropic upstream can be switched to answer every read with 429.
 type claudeRateLimitFixture struct {
-	mu                 sync.Mutex
-	claudeRequests     map[string]int
-	claudeURLs         map[string]int
-	codexReads         map[string]int
-	isRateLimited      bool
-	isGrantsRefused    bool
-	retryAfterSecond   int
-	grantsResponseBody string
-	onGrantsRequest    func()
+	mu                  sync.Mutex
+	claudeRequests      map[string]int
+	claudeURLs          map[string]int
+	codexReads          map[string]int
+	isRateLimited       bool
+	isGrantsRefused     bool
+	retryAfterSecond    int
+	profileResponseBody string
+	usageResponseBody   string
+	grantsResponseBody  string
+	onGrantsRequest     func()
 }
 
 func (f *claudeRateLimitFixture) setRateLimited(isRateLimited bool) {
@@ -91,6 +93,8 @@ func newClaudeRateLimitHandler(t *testing.T, fixture *claudeRateLimitFixture) *H
 				}
 				isRateLimited, retryAfter := fixture.isRateLimited, fixture.retryAfterSecond
 				isRateLimited = isRateLimited || (fixture.isGrantsRefused && strings.Contains(payload.URL, "cedar_ember"))
+				profileBody := fixture.profileResponseBody
+				usageBody := fixture.usageResponseBody
 				grantsBody := fixture.grantsResponseBody
 				onGrantsRequest := fixture.onGrantsRequest
 				fixture.mu.Unlock()
@@ -101,14 +105,21 @@ func newClaudeRateLimitHandler(t *testing.T, fixture *claudeRateLimitFixture) *H
 				case isRateLimited:
 					_, _ = fmt.Fprintf(writer, `{"status_code": 429, "header": {"retry-after": ["%d"]}, "body": {"type": "error", "error": {"type": "rate_limit_error", "message": "Rate limited"}}}`, retryAfter)
 				case payload.URL == quota.ClaudeProfileURL:
-					_, _ = writer.Write([]byte(`{"status_code": 200, "body": {"account": {"has_claude_max": true}}}`))
+					if profileBody == "" {
+						profileBody = `{"status_code": 200, "body": {"account": {"has_claude_max": true}}}`
+					}
+					_, _ = writer.Write([]byte(profileBody))
 				case strings.Contains(payload.URL, "cedar_ember"):
 					if grantsBody == "" {
 						grantsBody = `{"status_code": 200, "body": {"cedar_ember": {"eligible": true, "grants": [{"id": "grant-1", "resets_total": 2, "resets_left": 1, "clears": ["five_hour"]}]}}}`
 					}
 					_, _ = writer.Write([]byte(grantsBody))
 				default:
-					_, _ = fmt.Fprintf(writer, `{"status_code": 200, "body": {"five_hour": {"utilization": 10, "resets_at": %q}}}`, resetsAt)
+					if usageBody != "" {
+						_, _ = writer.Write([]byte(usageBody))
+					} else {
+						_, _ = fmt.Fprintf(writer, `{"status_code": 200, "body": {"five_hour": {"utilization": 10, "resets_at": %q}}}`, resetsAt)
+					}
 				}
 			case strings.Contains(payload.URL, "backend-api/wham/usage"):
 				fixture.mu.Lock()
@@ -1134,4 +1145,993 @@ func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
+	const authIndex = "claude-1"
+	file := management.AuthFile{AuthIndex: authIndex, Name: "claude-1.json", Type: "claude", Provider: "claude"}
+
+	seedOldPlan := func(t *testing.T, handler *Handler, observedAtMS int64) {
+		t.Helper()
+		rem := 90.0
+		resetAtMS := observedAtMS + 4*time.Hour.Milliseconds()
+		oldLimitUSD := 25.0
+		oldUsedUSD := 5.0
+		oldRemUSD := 20.0
+		if err := handler.persistNormalizedQuotaSnapshot(context.Background(), &quota.NormalizedQuota{
+			AuthIndex:    authIndex,
+			Provider:     "claude",
+			Status:       "healthy",
+			ObservedAtMS: observedAtMS,
+			Plan: &quota.QuotaPlan{
+				PlanType:  "pro",
+				PlanLabel: "Claude Pro",
+				Tier:      "premium",
+				ExtraUsage: &quota.QuotaExtraUsage{
+					IsEnabled:         true,
+					MonthlyLimitCents: 2000,
+					UsedCreditsCents:  500,
+				},
+				Balances: []quota.QuotaBalance{{
+					ID:           "iguana_necktie",
+					LimitUSD:     &oldLimitUSD,
+					UsedUSD:      &oldUsedUSD,
+					RemainingUSD: &oldRemUSD,
+				}},
+			},
+			Windows: []quota.QuotaWindow{{
+				ID:               "five_hour",
+				RemainingPercent: &rem,
+				ResetAtMS:        &resetAtMS,
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setup := func(t *testing.T, fixture *claudeRateLimitFixture) (*Handler, *management.Client, *time.Time, *sync.Mutex) {
+		t.Helper()
+		handler := newClaudeRateLimitHandler(t, fixture)
+		var clockMu sync.Mutex
+		now := time.Now().UTC().Truncate(time.Second)
+		handler.nowFn = func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		}
+		seedOldPlan(t, handler, now.Add(-10*time.Minute).UnixMilli())
+		instance, err := handler.repo.GetInstance(context.Background(), defaultInstanceID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		client, err := handler.clientForInstance(context.Background(), instance)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return handler, client, &now, &clockMu
+	}
+
+	t.Run("preserves upgraded plan across queued refresh while updating usage and extra usage", func(t *testing.T) {
+		ctx := context.Background()
+		resetsAt := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
+		fixture := &claudeRateLimitFixture{
+			claudeRequests: map[string]int{},
+			claudeURLs:     map[string]int{},
+			codexReads:     map[string]int{},
+			usageResponseBody: fmt.Sprintf(`{"status_code": 200, "body": {
+				"five_hour": {"utilization": 10, "resets_at": %q},
+				"extra_usage": {"is_enabled": true, "monthly_limit": 5000, "used_credits": 1200},
+				"iguana_necktie": {"utilization": 10, "limit_dollars": 50, "used_dollars": 5, "remaining_dollars": 45, "resets_at": %q}
+			}}`, resetsAt, resetsAt),
+		}
+		handler, client, now, clockMu := setup(t, fixture)
+
+		priorFirst := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		priorQueued := handler.loadPriorNormalizedQuota(ctx, authIndex)
+
+		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, priorFirst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.persistNormalizedQuotaSnapshot(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		if first.Plan == nil || first.Plan.PlanType != "max" || first.Plan.PlanLabel != "Claude Max" || first.Plan.Tier != "elite" {
+			t.Fatalf("first read plan = %+v, want max/Claude Max/elite", first.Plan)
+		}
+		if first.Plan.ExtraUsage == nil || !first.Plan.ExtraUsage.IsEnabled || first.Plan.ExtraUsage.UsedCreditsCents != 1200 || len(first.Plan.Balances) != 1 {
+			t.Fatalf("first read usage-only fields = extra:%+v balances:%+v, want enabled 1200 and 1 balance", first.Plan.ExtraUsage, first.Plan.Balances)
+		}
+
+		// Second usage read changes utilization, disables extra_usage, and drops the dollar balance.
+		fixture.mu.Lock()
+		fixture.usageResponseBody = fmt.Sprintf(`{"status_code": 200, "body": {
+			"five_hour": {"utilization": 45, "resets_at": %q},
+			"extra_usage": {"is_enabled": false, "monthly_limit": 0, "used_credits": 0}
+		}}`, resetsAt)
+		fixture.mu.Unlock()
+
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+
+		queued, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, priorQueued)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.persistNormalizedQuotaSnapshot(ctx, queued); err != nil {
+			t.Fatal(err)
+		}
+		if queued.Plan == nil || queued.Plan.PlanType != "max" || queued.Plan.PlanLabel != "Claude Max" || queued.Plan.Tier != "elite" {
+			t.Fatalf("queued read plan = %+v, want max/Claude Max/elite", queued.Plan)
+		}
+		if len(queued.Windows) != 1 || queued.Windows[0].UsedPercent == nil || *queued.Windows[0].UsedPercent != 45 {
+			t.Fatalf("queued read windows = %+v, want five_hour used_percent=45", queued.Windows)
+		}
+		if queued.Plan.ExtraUsage == nil || queued.Plan.ExtraUsage.IsEnabled || queued.Plan.ExtraUsage.UsedCreditsCents != 0 || len(queued.Plan.Balances) != 0 {
+			t.Fatalf("queued read usage-only fields = extra:%+v balances:%+v, want disabled extra_usage and no balances", queued.Plan.ExtraUsage, queued.Plan.Balances)
+		}
+
+		persisted := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		if persisted == nil || persisted.ObservedAtMS != queued.ObservedAtMS ||
+			persisted.Plan == nil || persisted.Plan.PlanType != "max" || persisted.Plan.PlanLabel != "Claude Max" || persisted.Plan.Tier != "elite" ||
+			len(persisted.Windows) != 1 || persisted.Windows[0].UsedPercent == nil || *persisted.Windows[0].UsedPercent != 45 ||
+			persisted.Plan.ExtraUsage == nil || persisted.Plan.ExtraUsage.IsEnabled || len(persisted.Plan.Balances) != 0 {
+			t.Fatalf("persisted latest snapshot = %+v, want max at observed_at_ms=%d with updated usage", persisted, queued.ObservedAtMS)
+		}
+
+		// A normal refresh of an unchanged profile within the freshness window still skips
+		// the profile request and drops extra_usage when omitted by the usage response.
+		fixture.mu.Lock()
+		fixture.usageResponseBody = fmt.Sprintf(`{"status_code": 200, "body": {"five_hour": {"utilization": 60, "resets_at": %q}}}`, resetsAt)
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+
+		steady, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if steady.Plan == nil || steady.Plan.PlanType != "max" || steady.Plan.ExtraUsage != nil || len(steady.Plan.Balances) != 0 ||
+			len(steady.Windows) != 1 || steady.Windows[0].UsedPercent == nil || *steady.Windows[0].UsedPercent != 60 {
+			t.Fatalf("steady read = plan:%+v windows:%+v, want max without extra_usage and used_percent=60", steady.Plan, steady.Windows)
+		}
+
+		fixture.mu.Lock()
+		profileCalls := fixture.claudeURLs[quota.ClaudeProfileURL]
+		usageCalls := fixture.claudeURLs[quota.ClaudeUsageURL]
+		fixture.mu.Unlock()
+		if profileCalls != 1 || usageCalls != 3 {
+			t.Fatalf("Claude requests profile=%d usage=%d, want profile=1 usage=3", profileCalls, usageCalls)
+		}
+
+		// Past the profile freshness window, the profile is re-read and reflects a new plan.
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 200, "body": {"account": {"has_claude_pro": true}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(QUOTA_CLAUDE_PROFILE_MAX_AGE + time.Second)
+		clockMu.Unlock()
+
+		afterTTL, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterTTL.Plan == nil || afterTTL.Plan.PlanType != "pro" || afterTTL.Plan.PlanLabel != "Claude Pro" {
+			t.Fatalf("post-TTL read plan = %+v, want pro/Claude Pro", afterTTL.Plan)
+		}
+		fixture.mu.Lock()
+		profileCallsAfterTTL := fixture.claudeURLs[quota.ClaudeProfileURL]
+		fixture.mu.Unlock()
+		if profileCallsAfterTTL != 2 {
+			t.Fatalf("profile requests after TTL = %d, want 2", profileCallsAfterTTL)
+		}
+	})
+
+	t.Run("failed profile read does not lock out profile refresh for six hours", func(t *testing.T) {
+		ctx := context.Background()
+		resetsAt := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
+		fixture := &claudeRateLimitFixture{
+			claudeRequests:      map[string]int{},
+			claudeURLs:          map[string]int{},
+			codexReads:          map[string]int{},
+			profileResponseBody: `{"status_code": 500, "body": {"error": {"message": "profile unavailable"}}}`,
+			usageResponseBody:   fmt.Sprintf(`{"status_code": 200, "body": {"five_hour": {"utilization": 25, "resets_at": %q}}}`, resetsAt),
+		}
+		handler, client, now, clockMu := setup(t, fixture)
+
+		prior := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, prior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Before any live profile has been observed in-process (for example after a restart, when
+		// SQLite cannot prove credential ownership across auth_index reuse), a failed profile read
+		// must not carry forward the unverified SQLite prior plan or stale usage-only fields.
+		if first.Status != "healthy" || first.Plan != nil {
+			t.Fatalf("failed-profile read before in-process observation = status:%q plan:%+v, want healthy with nil plan", first.Status, first.Plan)
+		}
+
+		// Recovery on the very next refresh retries /api/oauth/profile rather than waiting 6 hours.
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 200, "body": {"account": {"has_claude_max": true}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+
+		recovered, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, prior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recovered.Plan == nil || recovered.Plan.PlanType != "max" {
+			t.Fatalf("recovered read plan = %+v, want max", recovered.Plan)
+		}
+
+		// Once profile succeeds, subsequent reads within 6h skip /api/oauth/profile.
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		cached, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, prior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cached.Plan == nil || cached.Plan.PlanType != "max" {
+			t.Fatalf("cached read plan = %+v, want max", cached.Plan)
+		}
+
+		// Past TTL, a transient profile 500 keeps the gate's last successful max plan over stale prior pro
+		// without stamping profileAtMS, so the next refresh retries and observes ultra.
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 500, "body": {"error": {"message": "profile unavailable"}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(QUOTA_CLAUDE_PROFILE_MAX_AGE + time.Second)
+		clockMu.Unlock()
+		postTTLFail, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, prior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if postTTLFail.Plan == nil || postTTLFail.Plan.PlanType != "max" {
+			t.Fatalf("post-TTL failed profile plan = %+v, want gate fallback max", postTTLFail.Plan)
+		}
+
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 200, "body": {"organization": {"rate_limit_tier": "default_claude_max_20x"}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		upgraded, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, prior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if upgraded.Plan == nil || upgraded.Plan.PlanType != "ultra" {
+			t.Fatalf("post-failure retry plan = %+v, want ultra", upgraded.Plan)
+		}
+
+		fixture.mu.Lock()
+		profileCalls := fixture.claudeURLs[quota.ClaudeProfileURL]
+		fixture.mu.Unlock()
+		if profileCalls != 4 {
+			t.Fatalf("profile requests = %d, want 4 (initial 500, max recovery, post-TTL 500, ultra retry)", profileCalls)
+		}
+	})
+
+	t.Run("preserves successful profile observation when usage fails", func(t *testing.T) {
+		ctx := context.Background()
+		resetsAt := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
+		fixture := &claudeRateLimitFixture{
+			claudeRequests:    map[string]int{},
+			claudeURLs:        map[string]int{},
+			codexReads:        map[string]int{},
+			usageResponseBody: fmt.Sprintf(`{"status_code": 200, "body": {"five_hour": {"utilization": 20, "resets_at": %q}}}`, resetsAt),
+		}
+		handler, client, now, clockMu := setup(t, fixture)
+
+		staleProPrior := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleProPrior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.persistNormalizedQuotaSnapshot(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		if first.Plan == nil || first.Plan.PlanType != "max" {
+			t.Fatalf("first read plan = %+v, want max", first.Plan)
+		}
+
+		// Expire the cached Max plan, return Ultra on live profile, then fail usage with 500.
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 200, "body": {"organization": {"rate_limit_tier": "default_claude_max_20x"}}}`
+		fixture.usageResponseBody = `{"status_code": 500, "body": {"error": {"message": "usage unavailable"}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(QUOTA_CLAUDE_PROFILE_MAX_AGE + time.Second)
+		clockMu.Unlock()
+
+		usageFailed, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.persistNormalizedQuotaSnapshot(ctx, usageFailed); err != nil {
+			t.Fatal(err)
+		}
+		if usageFailed.Status != "stale" || usageFailed.ObservedAtMS != first.ObservedAtMS ||
+			usageFailed.Plan == nil || usageFailed.Plan.PlanType != "ultra" {
+			t.Fatalf("usage-failed read = status:%q observed_at_ms:%d plan:%+v, want stale at %d with ultra",
+				usageFailed.Status, usageFailed.ObservedAtMS, usageFailed.Plan, first.ObservedAtMS)
+		}
+		// Failed usage read must not overwrite the persisted snapshot or advance its ObservedAtMS.
+		persistedAfterFail := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		if persistedAfterFail == nil || persistedAfterFail.ObservedAtMS != first.ObservedAtMS || persistedAfterFail.Plan.PlanType != "max" {
+			t.Fatalf("persisted snapshot changed after failed usage read: %+v", persistedAfterFail)
+		}
+
+		// Next refresh within the new profile TTL skips profile (even if profile would fail)
+		// and recovers usage while reporting Ultra.
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 500, "body": {"error": {"message": "profile unavailable"}}}`
+		fixture.usageResponseBody = fmt.Sprintf(`{"status_code": 200, "body": {"five_hour": {"utilization": 30, "resets_at": %q}}}`, resetsAt)
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+
+		recoveredWithinTTL, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleProPrior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recoveredWithinTTL.Status != "healthy" || recoveredWithinTTL.Plan == nil || recoveredWithinTTL.Plan.PlanType != "ultra" {
+			t.Fatalf("recovered read within TTL = status:%q plan:%+v, want healthy ultra", recoveredWithinTTL.Status, recoveredWithinTTL.Plan)
+		}
+
+		// Even after the Ultra profile cache expires again and profile fails (500) while usage recovers,
+		// the gate falls back to Ultra rather than regressing to Max or stale Pro.
+		clockMu.Lock()
+		*now = now.Add(QUOTA_CLAUDE_PROFILE_MAX_AGE + time.Second)
+		clockMu.Unlock()
+		recoveredPostTTL, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleProPrior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recoveredPostTTL.Status != "healthy" || recoveredPostTTL.Plan == nil || recoveredPostTTL.Plan.PlanType != "ultra" {
+			t.Fatalf("recovered read post-TTL with profile 500 = status:%q plan:%+v, want healthy ultra", recoveredPostTTL.Status, recoveredPostTTL.Plan)
+		}
+
+		fixture.mu.Lock()
+		profileCalls := fixture.claudeURLs[quota.ClaudeProfileURL]
+		fixture.mu.Unlock()
+		if profileCalls != 3 {
+			t.Fatalf("profile requests = %d, want 3 (initial max, live ultra before usage 500, post-TTL 500)", profileCalls)
+		}
+	})
+
+	t.Run("rejects malformed HTTP 200 profile payload instead of caching Free", func(t *testing.T) {
+		ctx := context.Background()
+		resetsAt := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
+		fixture := &claudeRateLimitFixture{
+			claudeRequests:    map[string]int{},
+			claudeURLs:        map[string]int{},
+			codexReads:        map[string]int{},
+			usageResponseBody: fmt.Sprintf(`{"status_code": 200, "body": {"five_hour": {"utilization": 20, "resets_at": %q}}}`, resetsAt),
+		}
+		handler, client, now, clockMu := setup(t, fixture)
+
+		staleProPrior := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleProPrior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first.Plan == nil || first.Plan.PlanType != "max" {
+			t.Fatalf("first read plan = %+v, want max", first.Plan)
+		}
+
+		// Past TTL, malformed or evidenceless HTTP 200 profile bodies must not be decoded as Free or cached for 6h.
+		for name, badProfileBody := range map[string]string{
+			"wrong bool type":    `{"status_code": 200, "body": {"account": {"has_claude_max": "invalid"}}}`,
+			"empty object":       `{"status_code": 200, "body": {}}`,
+			"null account flags": `{"status_code": 200, "body": {"account": {"has_claude_pro": null, "has_claude_max": null}}}`,
+		} {
+			fixture.mu.Lock()
+			fixture.profileResponseBody = badProfileBody
+			fixture.mu.Unlock()
+			clockMu.Lock()
+			*now = now.Add(QUOTA_CLAUDE_PROFILE_MAX_AGE + time.Second)
+			clockMu.Unlock()
+
+			malformed, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleProPrior)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if malformed.Plan == nil || malformed.Plan.PlanType != "max" {
+				t.Fatalf("%s: profile read plan = %+v, want preserved max (not free)", name, malformed.Plan)
+			}
+		}
+
+		// The next refresh immediately retries /api/oauth/profile and observes Ultra.
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 200, "body": {"organization": {"rate_limit_tier": "default_claude_max_20x"}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+
+		recovered, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleProPrior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recovered.Plan == nil || recovered.Plan.PlanType != "ultra" {
+			t.Fatalf("recovered read after malformed profile = %+v, want ultra", recovered.Plan)
+		}
+
+		// A valid Free profile response still resolves to Free and caches normally.
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 200, "body": {"account": {"has_claude_pro": false, "has_claude_max": false}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(QUOTA_CLAUDE_PROFILE_MAX_AGE + time.Second)
+		clockMu.Unlock()
+
+		validFree, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleProPrior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if validFree.Plan == nil || validFree.Plan.PlanType != "free" {
+			t.Fatalf("valid free profile read = %+v, want free", validFree.Plan)
+		}
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		cachedFree, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleProPrior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cachedFree.Plan == nil || cachedFree.Plan.PlanType != "free" {
+			t.Fatalf("cached free read = %+v, want free", cachedFree.Plan)
+		}
+
+		fixture.mu.Lock()
+		profileCalls := fixture.claudeURLs[quota.ClaudeProfileURL]
+		fixture.mu.Unlock()
+		if profileCalls != 6 {
+			t.Fatalf("profile requests = %d, want 6 (max, 3 malformed/empty 200s, ultra recovery, valid free)", profileCalls)
+		}
+	})
+
+	t.Run("replaces cached plan and suppresses stale prior fallback when credential identity changes at same auth_index", func(t *testing.T) {
+		ctx := context.Background()
+		resetsAt := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
+		fixture := &claudeRateLimitFixture{
+			claudeRequests: map[string]int{},
+			claudeURLs:     map[string]int{},
+			codexReads:     map[string]int{},
+			usageResponseBody: fmt.Sprintf(`{"status_code": 200, "body": {
+				"five_hour": {"utilization": 20, "resets_at": %q},
+				"extra_usage": {"is_enabled": false, "monthly_limit": 0, "used_credits": 0}
+			}}`, resetsAt),
+		}
+		handler, client, now, clockMu := setup(t, fixture)
+
+		originalFile := management.AuthFile{ID: "c1", AuthIndex: authIndex, Name: "claude-1.json", Email: "first@example.com", Type: "claude", Provider: "claude"}
+		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), originalFile, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.persistNormalizedQuotaSnapshot(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		if first.Plan == nil || first.Plan.PlanType != "max" {
+			t.Fatalf("original credential plan = %+v, want max", first.Plan)
+		}
+
+		// CPA swaps credential B into the same auth_index while SQLite still holds credential A's Max snapshot.
+		// When B's profile returns 500 and usage includes extra_usage, B must NOT inherit A's Max plan.
+		replacementFile := management.AuthFile{ID: "c2", AuthIndex: authIndex, Name: "claude-replacement.json", Email: "second@example.com", Type: "claude", Provider: "claude"}
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 500, "body": {"error": {"message": "profile unavailable"}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+
+		priorFromA := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		replacedFail, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), replacementFile, priorFromA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if replacedFail.Plan == nil || replacedFail.Plan.PlanType != "" || replacedFail.Plan.Tier != "unknown" || replacedFail.Plan.ExtraUsage == nil {
+			t.Fatalf("replacement credential with failed profile = %+v, want unknown tier carrying extra_usage without old credential plan", replacedFail.Plan)
+		}
+
+		// A queued/second refresh of B still carrying A's pre-gate prior must also suppress A's plan while B's profile remains unobserved.
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		replacedSecondFail, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), replacementFile, priorFromA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if replacedSecondFail.Plan == nil || replacedSecondFail.Plan.PlanType != "" || replacedSecondFail.Plan.Tier != "unknown" {
+			t.Fatalf("second replacement refresh with failed profile = %+v, want unknown tier without old credential plan", replacedSecondFail.Plan)
+		}
+
+		// When both profile and usage return 500 for replacement credential B, stale prior A's plan must also be suppressed.
+		fixture.mu.Lock()
+		prevUsageBody := fixture.usageResponseBody
+		fixture.usageResponseBody = `{"status_code": 500, "body": {"error": {"message": "usage unavailable"}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		replacedBothFail, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), replacementFile, priorFromA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if replacedBothFail.Status != "stale" || replacedBothFail.Plan != nil {
+			t.Fatalf("replacement credential with profile+usage 500 = status:%q plan:%+v, want stale with nil plan", replacedBothFail.Status, replacedBothFail.Plan)
+		}
+
+		// When replacement B's profile succeeds (Pro) while usage still fails (500), B caches Pro
+		// without treating profile success as proof that A's SQLite snapshot belongs to B. Even on
+		// a second consecutive usage failure carrying A's snapshot (with A's ExtraUsage/Balances),
+		// B keeps Pro without inheriting A's ExtraUsage or Balances.
+		priorAWithUsage := *priorFromA
+		priorAPlan := *priorFromA.Plan
+		aLimitUSD := 40.0
+		priorAPlan.ExtraUsage = &quota.QuotaExtraUsage{IsEnabled: true, MonthlyLimitCents: 3000, UsedCreditsCents: 700}
+		priorAPlan.Balances = []quota.QuotaBalance{{ID: "iguana_necktie", LimitUSD: &aLimitUSD}}
+		priorAWithUsage.Plan = &priorAPlan
+
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 200, "body": {"account": {"has_claude_pro": true}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		bProfileOkUsageFail1, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), replacementFile, &priorAWithUsage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bProfileOkUsageFail1.Status != "stale" || bProfileOkUsageFail1.Plan == nil || bProfileOkUsageFail1.Plan.PlanType != "pro" ||
+			bProfileOkUsageFail1.Plan.ExtraUsage != nil || len(bProfileOkUsageFail1.Plan.Balances) != 0 {
+			t.Fatalf("B profile-ok usage-fail #1 = status:%q plan:%+v, want stale pro without A's extra_usage/balances",
+				bProfileOkUsageFail1.Status, bProfileOkUsageFail1.Plan)
+		}
+
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		bProfileOkUsageFail2, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), replacementFile, &priorAWithUsage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bProfileOkUsageFail2.Status != "stale" || bProfileOkUsageFail2.Plan == nil || bProfileOkUsageFail2.Plan.PlanType != "pro" ||
+			bProfileOkUsageFail2.Plan.ExtraUsage != nil || len(bProfileOkUsageFail2.Plan.Balances) != 0 {
+			t.Fatalf("B profile-ok usage-fail #2 = status:%q plan:%+v, want stale pro without A's extra_usage/balances",
+				bProfileOkUsageFail2.Status, bProfileOkUsageFail2.Plan)
+		}
+
+		// Once B's usage succeeds, B's own usable reading clears suppression and reuses cached Pro (including for nil prior).
+		fixture.mu.Lock()
+		fixture.usageResponseBody = prevUsageBody
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		replaced, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), replacementFile, &priorAWithUsage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if replaced.Status != "healthy" || replaced.Plan == nil || replaced.Plan.PlanType != "pro" {
+			t.Fatalf("replacement credential plan = status:%q plan:%+v, want healthy pro", replaced.Status, replaced.Plan)
+		}
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		reusedNilPrior, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), replacementFile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reusedNilPrior.Plan == nil || reusedNilPrior.Plan.PlanType != "pro" {
+			t.Fatalf("nil-prior fresh read plan = %+v, want pro from gate cache", reusedNilPrior.Plan)
+		}
+
+		// Even if forgetExcept observes a swap to credential C before C's first refresh, C suppresses B's prior plan on profile 500.
+		thirdFile := management.AuthFile{ID: "c3", AuthIndex: authIndex, Name: "claude-third.json", Email: "third@example.com", Type: "claude", Provider: "claude"}
+		handler.quotaReadGates.forgetExcept(map[string]management.AuthFile{authIndex: thirdFile})
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 500, "body": {"error": {"message": "profile unavailable"}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		thirdFail, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), thirdFile, replaced)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if thirdFail.Plan == nil || thirdFail.Plan.PlanType != "" || thirdFail.Plan.Tier != "unknown" {
+			t.Fatalf("post-forgetExcept swapped credential with failed profile = %+v, want unknown tier without prior credential plan", thirdFail.Plan)
+		}
+
+		fixture.mu.Lock()
+		profileCalls := fixture.claudeURLs[quota.ClaudeProfileURL]
+		fixture.mu.Unlock()
+		if profileCalls != 6 {
+			t.Fatalf("profile requests across credential swaps = %d, want 6", profileCalls)
+		}
+	})
+
+	t.Run("forgetExcept replacement during in-flight refresh drops stale completion", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		inFirstGrants := make(chan struct{})
+		releaseFirstGrants := make(chan struct{})
+		var grantsOnce, releaseOnce sync.Once
+		releaseFirst := func() { releaseOnce.Do(func() { close(releaseFirstGrants) }) }
+		fixture := &claudeRateLimitFixture{
+			claudeRequests: map[string]int{},
+			claudeURLs:     map[string]int{},
+			codexReads:     map[string]int{},
+			onGrantsRequest: func() {
+				grantsOnce.Do(func() {
+					close(inFirstGrants)
+					<-releaseFirstGrants
+				})
+			},
+		}
+		handler, client, now, clockMu := setup(t, fixture)
+		t.Cleanup(releaseFirst)
+
+		fileA := management.AuthFile{ID: "c1", AuthIndex: authIndex, Name: "claude-a.json", Email: "a@example.com", Type: "claude", Provider: "claude"}
+		fileB := management.AuthFile{ID: "c2", AuthIndex: authIndex, Name: "claude-b.json", Email: "b@example.com", Type: "claude", Provider: "claude"}
+
+		type refreshResult struct {
+			reading *quota.NormalizedQuota
+			err     error
+		}
+		resACh := make(chan refreshResult, 1)
+		go func() {
+			reading, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), fileA, handler.loadPriorNormalizedQuota(ctx, authIndex))
+			resACh <- refreshResult{reading: reading, err: err}
+		}()
+
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-inFirstGrants:
+		case res := <-resACh:
+			t.Fatalf("A finished before blocking in grants: err=%v reading=%+v", res.err, res.reading)
+		case <-timer.C:
+			t.Fatal("timed out waiting for A to block in grants")
+		}
+
+		// Reconcile replacement credential B while A is still in flight, then release A.
+		handler.quotaReadGates.forgetExcept(map[string]management.AuthFile{authIndex: fileB})
+		releaseFirst()
+		select {
+		case resA := <-resACh:
+			if resA.err != nil {
+				t.Fatalf("A refresh error: %v", resA.err)
+			}
+		case <-timer.C:
+			cancel()
+			t.Fatal("timed out waiting for A to finish")
+		}
+
+		// Next refresh for B—even with sparse identity metadata—must NOT reuse A's Max plan.
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 200, "body": {"account": {"has_claude_pro": true}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+
+		sparseB := management.AuthFile{AuthIndex: authIndex, Type: "claude", Provider: "claude"}
+		resB, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), sparseB, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resB.Plan == nil || resB.Plan.PlanType != "pro" {
+			t.Fatalf("B after concurrent forgetExcept = %+v, want fresh pro (not A's max)", resB.Plan)
+		}
+		fixture.mu.Lock()
+		profileCalls := fixture.claudeURLs[quota.ClaudeProfileURL]
+		fixture.mu.Unlock()
+		if profileCalls != 2 {
+			t.Fatalf("profile requests = %d, want 2 (A and B both fetched profile)", profileCalls)
+		}
+	})
+
+	t.Run("concurrent queued refresh before first persistence preserves newest plan", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		resetsAt := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
+		inFirstGrants := make(chan struct{})
+		releaseFirstGrants := make(chan struct{})
+		var once, releaseOnce sync.Once
+		releaseFirst := func() { releaseOnce.Do(func() { close(releaseFirstGrants) }) }
+		fixture := &claudeRateLimitFixture{
+			claudeRequests:    map[string]int{},
+			claudeURLs:        map[string]int{},
+			codexReads:        map[string]int{},
+			usageResponseBody: fmt.Sprintf(`{"status_code": 200, "body": {"five_hour": {"utilization": 15, "resets_at": %q}}}`, resetsAt),
+			onGrantsRequest: func() {
+				once.Do(func() {
+					close(inFirstGrants)
+					<-releaseFirstGrants
+				})
+			},
+		}
+		handler, client, now, clockMu := setup(t, fixture)
+		t.Cleanup(releaseFirst)
+
+		priorFirst := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		priorQueued := handler.loadPriorNormalizedQuota(ctx, authIndex)
+
+		type refreshResult struct {
+			reading *quota.NormalizedQuota
+			err     error
+		}
+		firstCh := make(chan refreshResult, 1)
+		go func() {
+			reading, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, priorFirst)
+			firstCh <- refreshResult{reading: reading, err: err}
+		}()
+
+		waitTimer := time.NewTimer(5 * time.Second)
+		defer waitTimer.Stop()
+		select {
+		case <-inFirstGrants:
+		case res := <-firstCh:
+			t.Fatalf("first refresh finished before grants request: err=%v reading=%+v", res.err, res.reading)
+		case <-waitTimer.C:
+			t.Fatal("timed out waiting for first refresh to reach grants request")
+		}
+
+		queuedCh := make(chan refreshResult, 1)
+		go func() {
+			reading, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, priorQueued)
+			queuedCh <- refreshResult{reading: reading, err: err}
+		}()
+
+		fixture.mu.Lock()
+		fixture.usageResponseBody = fmt.Sprintf(`{"status_code": 200, "body": {"five_hour": {"utilization": 55, "resets_at": %q}}}`, resetsAt)
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		releaseFirst()
+
+		joinRefresh := func(label string, ch <-chan refreshResult) *quota.NormalizedQuota {
+			t.Helper()
+			joinTimer := time.NewTimer(5 * time.Second)
+			defer joinTimer.Stop()
+			select {
+			case res := <-ch:
+				if res.err != nil {
+					t.Fatalf("%s error: %v", label, res.err)
+				}
+				return res.reading
+			case <-joinTimer.C:
+				cancel()
+				t.Fatalf("timed out waiting for %s to finish", label)
+				return nil
+			}
+		}
+		firstReading := joinRefresh("first refresh", firstCh)
+		queuedReading := joinRefresh("queued refresh", queuedCh)
+
+		if err := handler.persistNormalizedQuotaSnapshot(ctx, queuedReading); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.persistNormalizedQuotaSnapshot(ctx, firstReading); err != nil {
+			t.Fatal(err)
+		}
+
+		if queuedReading.ObservedAtMS <= firstReading.ObservedAtMS {
+			t.Fatalf("queued ObservedAtMS = %d, want > first ObservedAtMS %d", queuedReading.ObservedAtMS, firstReading.ObservedAtMS)
+		}
+		if queuedReading.Plan == nil || queuedReading.Plan.PlanType != "max" {
+			t.Fatalf("queued concurrent read plan = %+v, want max", queuedReading.Plan)
+		}
+		if len(queuedReading.Windows) != 1 || queuedReading.Windows[0].UsedPercent == nil || *queuedReading.Windows[0].UsedPercent != 55 {
+			t.Fatalf("queued concurrent read windows = %+v, want used_percent=55", queuedReading.Windows)
+		}
+		persisted := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		if persisted == nil || persisted.ObservedAtMS != queuedReading.ObservedAtMS ||
+			persisted.Plan == nil || persisted.Plan.PlanType != "max" {
+			t.Fatalf("persisted snapshot after concurrent refresh = %+v, want max at observed_at_ms=%d", persisted, queuedReading.ObservedAtMS)
+		}
+		fixture.mu.Lock()
+		profileCalls := fixture.claudeURLs[quota.ClaudeProfileURL]
+		usageCalls := fixture.claudeURLs[quota.ClaudeUsageURL]
+		fixture.mu.Unlock()
+		if profileCalls != 1 || usageCalls != 2 {
+			t.Fatalf("Claude requests profile=%d usage=%d, want profile=1 usage=2", profileCalls, usageCalls)
+		}
+	})
+
+	t.Run("HTTP refresh wire response preserves new plan across queued requests", func(t *testing.T) {
+		reqCtx, cancelReqs := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancelReqs()
+		resetsAt := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
+		inFirstGrants := make(chan struct{})
+		releaseFirstGrants := make(chan struct{})
+		secondLoadedPrior := make(chan struct{})
+		var firstInGrants atomic.Bool
+		var grantsOnce, secondOnce, releaseOnce sync.Once
+		releaseFirst := func() { releaseOnce.Do(func() { close(releaseFirstGrants) }) }
+		fixture := &claudeRateLimitFixture{
+			claudeRequests:    map[string]int{},
+			claudeURLs:        map[string]int{},
+			codexReads:        map[string]int{},
+			usageResponseBody: fmt.Sprintf(`{"status_code": 200, "body": {"five_hour": {"utilization": 20, "resets_at": %q}}}`, resetsAt),
+			onGrantsRequest: func() {
+				grantsOnce.Do(func() {
+					firstInGrants.Store(true)
+					close(inFirstGrants)
+					<-releaseFirstGrants
+				})
+			},
+		}
+		handler, _, now, clockMu := setup(t, fixture)
+		t.Cleanup(releaseFirst)
+		baseNowFn := handler.nowFn
+		handler.nowFn = func() time.Time {
+			if firstInGrants.Load() {
+				secondOnce.Do(func() { close(secondLoadedPrior) })
+			}
+			return baseNowFn()
+		}
+
+		postRefresh := func() *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/management/quota/refresh", bytes.NewBufferString(`{"auth_index":"claude-1"}`)).WithContext(reqCtx)
+			handler.refreshCredentialQuota(rec, req)
+			return rec
+		}
+
+		assertWirePlanAndUsage := func(t *testing.T, label string, rawQuota map[string]any, wantUsedPercent float64) {
+			t.Helper()
+			for _, forbidden := range []string{"ClaudeProfileObserved", "claude_profile_observed"} {
+				if _, exists := rawQuota[forbidden]; exists {
+					t.Fatalf("%s: internal field %q leaked into wire JSON: %#v", label, forbidden, rawQuota)
+				}
+			}
+			plan, ok := rawQuota["plan"].(map[string]any)
+			if !ok {
+				t.Fatalf("%s: wire plan = %#v, want object", label, rawQuota["plan"])
+			}
+			if plan["plan_type"] != "max" || plan["plan_label"] != "Claude Max" || plan["tier"] != "elite" {
+				t.Fatalf("%s: wire plan = %#v, want max/Claude Max/elite", label, plan)
+			}
+			windows, ok := rawQuota["windows"].([]any)
+			if !ok || len(windows) == 0 {
+				t.Fatalf("%s: wire windows = %#v, want non-empty array", label, rawQuota["windows"])
+			}
+			foundFiveHour := false
+			for _, item := range windows {
+				win, ok := item.(map[string]any)
+				if !ok {
+					t.Fatalf("%s: wire window entry = %T, want object", label, item)
+				}
+				if win["id"] == "five_hour" {
+					foundFiveHour = true
+					used, ok := win["used_percent"].(float64)
+					if !ok || used != wantUsedPercent {
+						t.Fatalf("%s: wire five_hour used_percent = %#v, want %v", label, win["used_percent"], wantUsedPercent)
+					}
+				}
+			}
+			if !foundFiveHour {
+				t.Fatalf("%s: wire windows missing five_hour: %#v", label, windows)
+			}
+		}
+
+		firstRecCh := make(chan *httptest.ResponseRecorder, 1)
+		go func() { firstRecCh <- postRefresh() }()
+
+		firstTimer := time.NewTimer(5 * time.Second)
+		defer firstTimer.Stop()
+		select {
+		case <-inFirstGrants:
+		case rec := <-firstRecCh:
+			t.Fatalf("first HTTP refresh finished before grants request: status=%d body=%s", rec.Code, rec.Body.String())
+		case <-firstTimer.C:
+			t.Fatal("timed out waiting for first HTTP refresh to reach grants request")
+		}
+
+		queuedRecCh := make(chan *httptest.ResponseRecorder, 1)
+		go func() { queuedRecCh <- postRefresh() }()
+
+		secondTimer := time.NewTimer(5 * time.Second)
+		defer secondTimer.Stop()
+		select {
+		case <-secondLoadedPrior:
+		case rec := <-queuedRecCh:
+			t.Fatalf("queued HTTP refresh finished before reaching provider gate: status=%d body=%s", rec.Code, rec.Body.String())
+		case <-secondTimer.C:
+			t.Fatal("timed out waiting for queued HTTP refresh to load prior and enter gate")
+		}
+		fixture.mu.Lock()
+		fixture.usageResponseBody = fmt.Sprintf(`{"status_code": 200, "body": {"five_hour": {"utilization": 65, "resets_at": %q}}}`, resetsAt)
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		releaseFirst()
+
+		joinHTTP := func(label string, ch <-chan *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+			t.Helper()
+			joinTimer := time.NewTimer(5 * time.Second)
+			defer joinTimer.Stop()
+			select {
+			case rec := <-ch:
+				return rec
+			case <-joinTimer.C:
+				cancelReqs()
+				t.Fatalf("timed out waiting for %s to finish", label)
+				return nil
+			}
+		}
+		firstRec := joinHTTP("first HTTP refresh", firstRecCh)
+		queuedRec := joinHTTP("queued HTTP refresh", queuedRecCh)
+
+		for _, check := range []struct {
+			label           string
+			rec             *httptest.ResponseRecorder
+			wantUsedPercent float64
+		}{
+			{label: "first HTTP refresh", rec: firstRec, wantUsedPercent: 20},
+			{label: "queued HTTP refresh", rec: queuedRec, wantUsedPercent: 65},
+		} {
+			if check.rec.Code != http.StatusOK {
+				t.Fatalf("%s status = %d, want 200: %s", check.label, check.rec.Code, check.rec.Body.String())
+			}
+			var body struct {
+				Status string         `json:"status"`
+				Quota  map[string]any `json:"quota"`
+			}
+			if err := json.Unmarshal(check.rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("%s decode error: %v", check.label, err)
+			}
+			if body.Status != "ok" {
+				t.Fatalf("%s body.status = %q, want ok", check.label, body.Status)
+			}
+			assertWirePlanAndUsage(t, check.label, body.Quota, check.wantUsedPercent)
+		}
+
+		overviewRec := httptest.NewRecorder()
+		overviewReq := httptest.NewRequest(http.MethodGet, "/api/v1/management/quota", nil)
+		handler.getQuotaOverview(overviewRec, overviewReq)
+		if overviewRec.Code != http.StatusOK {
+			t.Fatalf("overview status = %d, want 200: %s", overviewRec.Code, overviewRec.Body.String())
+		}
+		var overviewBody struct {
+			Quotas []map[string]any `json:"quotas"`
+		}
+		if err := json.Unmarshal(overviewRec.Body.Bytes(), &overviewBody); err != nil {
+			t.Fatalf("overview decode error: %v", err)
+		}
+		foundClaude := false
+		for _, item := range overviewBody.Quotas {
+			if item["auth_index"] == authIndex {
+				foundClaude = true
+				assertWirePlanAndUsage(t, "overview HTTP wire response", item, 65)
+			}
+		}
+		if !foundClaude {
+			t.Fatalf("overview response missing %s", authIndex)
+		}
+
+		fixture.mu.Lock()
+		profileCalls := fixture.claudeURLs[quota.ClaudeProfileURL]
+		usageCalls := fixture.claudeURLs[quota.ClaudeUsageURL]
+		fixture.mu.Unlock()
+		if profileCalls != 1 || usageCalls != 2 {
+			t.Fatalf("Claude requests profile=%d usage=%d, want profile=1 usage=2", profileCalls, usageCalls)
+		}
+	})
 }

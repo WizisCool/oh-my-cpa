@@ -54,11 +54,54 @@ func CloneClaudeResetGrants(grants []ClaudeResetGrant) []ClaudeResetGrant {
 	return cloned
 }
 
+// CloneClaudeProfilePlan returns a deep copy of the subscription-identity fields
+// on plan while omitting usage-derived fields (ExtraUsage, Balances, Credits,
+// UsageBreakdown, Metrics) so every usage read derives those from its own response.
+// Returns nil when plan is nil or has no typed PlanType.
+func CloneClaudeProfilePlan(plan *QuotaPlan) *QuotaPlan {
+	if plan == nil || plan.PlanType == "" {
+		return nil
+	}
+	cloned := &QuotaPlan{
+		PlanType:      plan.PlanType,
+		PlanLabel:     plan.PlanLabel,
+		Tier:          plan.Tier,
+		BillingPeriod: plan.BillingPeriod,
+		ExpiresLabel:  plan.ExpiresLabel,
+		ExpiresSource: plan.ExpiresSource,
+	}
+	if plan.IsSubscriptionActive != nil {
+		active := *plan.IsSubscriptionActive
+		cloned.IsSubscriptionActive = &active
+	}
+	if plan.StartsAtMS != nil {
+		startsAtMS := *plan.StartsAtMS
+		cloned.StartsAtMS = &startsAtMS
+	}
+	if plan.ExpiresAtMS != nil {
+		expiresAtMS := *plan.ExpiresAtMS
+		cloned.ExpiresAtMS = &expiresAtMS
+	}
+	if plan.IsAutoRenewing != nil {
+		renews := *plan.IsAutoRenewing
+		cloned.IsAutoRenewing = &renews
+	}
+	return cloned
+}
+
 // ReadOptions names the supplementary reads a refresh may leave out because the caller holds a
 // recent answer for them. The zero value reads everything.
 type ReadOptions struct {
-	// IsClaudeProfileFresh reuses the prior reading's plan instead of reading the profile.
+	// IsClaudeProfileFresh reuses the cached Claude profile plan instead of reading the profile.
 	IsClaudeProfileFresh bool
+	// ClaudeProfilePlan is the gate's last observed Claude profile plan for this credential.
+	// When IsClaudeProfileFresh is true it is reused directly; when false it serves as the
+	// fallback preserved on a failed profile or primary usage read, superseding an older prior.
+	ClaudeProfilePlan *QuotaPlan
+	// SuppressPriorClaudeProfile withholds prior.Plan as a fallback when the gate knows a
+	// different credential replaced the previous one at the same auth_index and has not yet
+	// completed its own live profile observation.
+	SuppressPriorClaudeProfile bool
 	// IsClaudeResetGrantsFresh carries the cached reset grants instead of listing them.
 	IsClaudeResetGrantsFresh bool
 	// ClaudeResetGrants is the gate's last known grant state for this credential. When

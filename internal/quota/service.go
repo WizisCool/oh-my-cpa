@@ -138,10 +138,11 @@ const DefaultClaudeResetGrantsDelay = 2 * time.Second
 
 // Service manages live upstream quota fetching, normalization, and actions.
 type Service struct {
-	client            CPAClient
-	now               func() time.Time
-	warmupEvidence    *warmup.Observation
-	claudeGrantsDelay time.Duration
+	client                CPAClient
+	now                   func() time.Time
+	warmupEvidence        *warmup.Observation
+	claudeProfileObserved bool
+	claudeGrantsDelay     time.Duration
 }
 
 // NewService creates a quota service bound to a CPA management client.
@@ -387,6 +388,7 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 	}
 	nowMS := s.now().UnixMilli()
 	s.warmupEvidence = nil
+	s.claudeProfileObserved = false
 	result := newReading(file, prior, nowMS)
 	authIndex := result.AuthIndex
 	stdProvider := result.Provider
@@ -401,6 +403,7 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 	}
 
 	var fetchErr error
+	var observedClaudeProfilePlan *QuotaPlan
 
 	// Plugin-provided credentials resolve through the installed plugin list
 	// rather than the built-in readers below; built-ins win even when a plugin
@@ -428,18 +431,26 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 			}
 
 		case "claude":
-			var priorPlan *QuotaPlan
-			if options.IsClaudeProfileFresh && prior != nil {
-				priorPlan = prior.Plan
+			var freshPlan *QuotaPlan
+			fallbackPlan := CloneClaudeProfilePlan(options.ClaudeProfilePlan)
+			if options.IsClaudeProfileFresh {
+				freshPlan = fallbackPlan
+				if freshPlan == nil && !options.SuppressPriorClaudeProfile && prior != nil {
+					freshPlan = CloneClaudeProfilePlan(prior.Plan)
+				}
 			}
-			plan, windows, extraUsage, err := s.fetchClaudeQuota(ctx, file, nowMS, priorPlan)
+			plan, windows, extraUsage, err := s.fetchClaudeQuota(ctx, file, nowMS, freshPlan, fallbackPlan)
 			if err != nil {
 				fetchErr = err
+				if s.claudeProfileObserved {
+					observedClaudeProfilePlan = CloneClaudeProfilePlan(plan)
+				}
 			} else {
 				if plan != nil {
 					plan.ExtraUsage = extraUsage
-					result.Plan = plan
 				}
+				result.Plan = plan
+				result.ClaudeProfileObserved = s.claudeProfileObserved
 				result.Windows = windows
 				// Grant listing is supplementary: a failed, refused or malformed
 				// grants read preserves prior grants and records a short error
@@ -523,16 +534,31 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 
 	if fetchErr != nil {
 		applyReadFailure(result, prior, fetchErr)
-		if stdProvider == "claude" && options.ClaudeResetGrants != nil {
-			// Keep grants, observed status, and error paired with the gate's last
-			// authoritative observation (even past its fetch TTL) or active failure
-			// cooldown, while preserving stale status and the prior reading's observation time.
-			if options.ClaudeResetGrants.Observed {
-				result.ResetGrants = CloneClaudeResetGrants(options.ClaudeResetGrants.Grants)
-				result.ResetGrantsObserved = true
-				result.ResetGrantsError = options.ClaudeResetGrants.Error
-			} else if options.IsClaudeResetGrantsFresh {
-				result.ResetGrantsError = options.ClaudeResetGrants.Error
+		if stdProvider == "claude" {
+			if options.SuppressPriorClaudeProfile {
+				result.Plan = nil
+			}
+			profilePlan := observedClaudeProfilePlan
+			if profilePlan == nil {
+				profilePlan = CloneClaudeProfilePlan(options.ClaudeProfilePlan)
+			}
+			if profilePlan != nil {
+				result.Plan = applyClaudeProfileIdentity(result.Plan, profilePlan)
+			}
+			if observedClaudeProfilePlan != nil {
+				result.ClaudeProfileObserved = true
+			}
+			if options.ClaudeResetGrants != nil {
+				// Keep grants, observed status, and error paired with the gate's last
+				// authoritative observation (even past its fetch TTL) or active failure
+				// cooldown, while preserving stale status and the prior reading's observation time.
+				if options.ClaudeResetGrants.Observed {
+					result.ResetGrants = CloneClaudeResetGrants(options.ClaudeResetGrants.Grants)
+					result.ResetGrantsObserved = true
+					result.ResetGrantsError = options.ClaudeResetGrants.Error
+				} else if options.IsClaudeResetGrantsFresh {
+					result.ResetGrantsError = options.ClaudeResetGrants.Error
+				}
 			}
 		}
 	} else if len(result.Windows) == 0 {
@@ -718,10 +744,36 @@ func (s *Service) fetchCodexResetCredits(ctx context.Context, file management.Au
 	return merged
 }
 
-// fetchClaudeQuota reads the usage windows, and the profile for the plan unless priorPlan is
+// applyClaudeProfileIdentity overlays profile-derived subscription fields onto
+// a copy of existing without mutating prior plans or overwriting stale usage fields.
+func applyClaudeProfileIdentity(existing, profile *QuotaPlan) *QuotaPlan {
+	profileCopy := CloneClaudeProfilePlan(profile)
+	if profileCopy == nil {
+		return existing
+	}
+	if existing == nil {
+		return profileCopy
+	}
+	updated := *existing
+	updated.PlanType = profileCopy.PlanType
+	updated.PlanLabel = profileCopy.PlanLabel
+	updated.Tier = profileCopy.Tier
+	updated.BillingPeriod = profileCopy.BillingPeriod
+	updated.ExpiresLabel = profileCopy.ExpiresLabel
+	updated.ExpiresSource = profileCopy.ExpiresSource
+	updated.IsSubscriptionActive = profileCopy.IsSubscriptionActive
+	updated.StartsAtMS = profileCopy.StartsAtMS
+	updated.ExpiresAtMS = profileCopy.ExpiresAtMS
+	updated.IsAutoRenewing = profileCopy.IsAutoRenewing
+	return &updated
+}
+
+// fetchClaudeQuota reads the usage windows, and the profile for the plan unless freshPlan is
 // given: the plan changes with a subscription, not between two usage reads, and every request
-// spent on it counts against the same host-wide rate limit as the usage read.
-func (s *Service) fetchClaudeQuota(ctx context.Context, file management.AuthFile, nowMS int64, priorPlan *QuotaPlan) (*QuotaPlan, []QuotaWindow, *QuotaExtraUsage, error) {
+// spent on it counts against the same host-wide rate limit as the usage read. When a live
+// profile read fails while usage succeeds, fallbackPlan preserves the last known subscription
+// plan without carrying over stale usage-only fields.
+func (s *Service) fetchClaudeQuota(ctx context.Context, file management.AuthFile, nowMS int64, freshPlan, fallbackPlan *QuotaPlan) (*QuotaPlan, []QuotaWindow, *QuotaExtraUsage, error) {
 	headers := management.WithQuotaCredential(map[string]string{
 		"Accept":         "application/json",
 		"Content-Type":   "application/json",
@@ -729,10 +781,9 @@ func (s *Service) fetchClaudeQuota(ctx context.Context, file management.AuthFile
 	})
 
 	var plan *QuotaPlan
-	if priorPlan != nil {
-		// A copy, because balances and extra usage below are this reading's own.
-		reused := *priorPlan
-		plan = &reused
+	if freshPlan != nil {
+		// Profile-only copy, because balances and extra usage below are this reading's own.
+		plan = CloneClaudeProfilePlan(freshPlan)
 	} else {
 		profResp, profErr := s.SafeApiCall(ctx, file.AuthIndex, "GET", ClaudeProfileURL, headers, "")
 		// A 429 on the profile read means this host is being paced; the usage read sent right
@@ -744,7 +795,10 @@ func (s *Service) fetchClaudeQuota(ctx context.Context, file management.AuthFile
 		}
 		if profErr == nil && profResp.StatusCode == 200 {
 			if normProf, err := profResp.NormalizedBody(); err == nil {
-				plan = ParseClaudeProfile(normProf)
+				if parsed, parseErr := parseClaudeProfile(normProf); parseErr == nil && parsed != nil && parsed.PlanType != "" {
+					plan = parsed
+					s.claudeProfileObserved = true
+				}
 			}
 		}
 	}
@@ -771,8 +825,12 @@ func (s *Service) fetchClaudeQuota(ctx context.Context, file management.AuthFile
 		return plan, nil, nil, err
 	}
 	// Balances and extra usage come from the usage read, so a failed profile
-	// read must not drop them: they ride on a plan whose type stays unknown.
+	// read preserves the last known profile plan when available or rides on a
+	// plan whose type stays unknown.
 	balances := ParseClaudeBalances(normUsage)
+	if plan == nil && fallbackPlan != nil {
+		plan = CloneClaudeProfilePlan(fallbackPlan)
+	}
 	if plan == nil && (len(balances) > 0 || extraUsage != nil) {
 		plan = &QuotaPlan{Tier: "unknown"}
 	}

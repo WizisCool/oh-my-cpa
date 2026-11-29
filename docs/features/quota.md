@@ -10,6 +10,17 @@ times have passed. That release is credential-wide, so it is withheld while any 
 the credential is still resting. Claude quota reads serialize and respect `Retry-After`
 backoff; Meta Muse credentials refresh only on manual request.
 
+Each Claude credential reuses the subscription plan from its last successful profile
+read for six hours, while usage windows, extra usage, and balances update whenever a
+usage read succeeds. A live profile read runs on the first refresh after startup, after
+the six-hour window expires, or when CPA replaces the credential at the same runtime
+index. If the profile endpoint returns HTTP 429, the refresh stops before reading usage
+and enters the provider pause, during which refreshes contact neither endpoint. After a
+profile failure or invalid payload, the refresh keeps the last profile observed for that
+credential in the current process when available (or leaves the plan tier unknown before
+a live profile succeeds for the current credential, including after a restart or
+credential replacement) and retries the profile on the next refresh permitted by backoff.
+
 ## Cooldown scope
 
 CPA cools a credential or one of its models. The Quota page lists a
