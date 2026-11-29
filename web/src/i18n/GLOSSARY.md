@@ -18,6 +18,8 @@ does not enforce them, and a translator who settles one moves it up.
 | `zh-Hant` | credential | 憑證 | 憑據 | The majority: 147 against 35. 憑據 is understood but reads as a document, not as an access credential. |
 | `zh-Hant` | key | 金鑰 | 密鑰 | The catalog's majority: 136 against 1. Hong Kong sources split the two, so the catalog's own usage decides. |
 | `ms` | provider | penyedia | pembekal | The majority: 73 against 30. `pembekal` is the ordinary word for a shop's supplier and reads oddly for an API upstream. |
+| `vi` | client | client | máy khách | The console's other caller words (API key, token, Agent) stay in English; `máy khách` reads as a desktop program. |
+| `vi` | key | khóa | khoá | One accent placement across the catalog; the new placement is the one the catalog uses. |
 
 The machine-readable half of the table is the `glossary-enforced` block at the end of this file. A
 row here without a line there is a row the gate does not check.
@@ -61,4 +63,6 @@ zh-Hant	提供商	供應商
 zh-Hant	憑據	憑證
 zh-Hant	密鑰	金鑰
 ms	pembekal	penyedia
+vi	máy khách	client
+vi	khoá	khóa
 ```

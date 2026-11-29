@@ -8,6 +8,7 @@ const STORE_LOCALES: Record<Lang, readonly string[]> = {
   'zh-Hant': ['zh-HK', 'zh-Hant', 'zh-TW'],
   en: ['en'],
   ms: ['ms-MY', 'ms'],
+  vi: ['vi-VN', 'vi'],
 };
 
 type StoreMetadata = Pick<StorePluginItem, 'name' | 'description' | 'author' | 'homepage' | 'license' | 'tags'>;

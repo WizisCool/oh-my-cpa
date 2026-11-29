@@ -306,6 +306,7 @@ var LANGUAGES = map[string]string{
 	"zh-Hant": "Traditional Chinese",
 	"en":      "English",
 	"ms":      "Malay",
+	"vi":      "Vietnamese",
 }
 
 type ModelClient interface {

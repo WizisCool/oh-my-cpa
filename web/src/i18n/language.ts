@@ -37,6 +37,7 @@ export const LANGUAGES = [
   { id: 'zh-Hant', name: '繁體中文', code: '繁', locale: 'zh-HK' },
   { id: 'en', name: 'English', code: 'EN', locale: 'en' },
   { id: 'ms', name: 'Bahasa Melayu', code: 'MS', locale: 'ms-MY' },
+  { id: 'vi', name: 'Tiếng Việt', code: 'VI', locale: 'vi-VN' },
 ] as const satisfies readonly LanguageOption[];
 
 export type Lang = (typeof LANGUAGES)[number]['id'];

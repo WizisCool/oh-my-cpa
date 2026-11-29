@@ -258,7 +258,7 @@ const DefaultLanguageEnv = "OMCPA_DEFAULT_LANGUAGE"
 // language menu lists them. The console's registry (web/src/i18n/language.ts) is the
 // source of truth; a test reads it so this list cannot drift out of it and reject a
 // language the console already reads.
-var ConsoleLanguages = []string{"zh", "zh-Hant", "en", "ms"}
+var ConsoleLanguages = []string{"zh", "zh-Hant", "en", "ms", "vi"}
 
 // loadDefaultLanguage returns the language the operator pinned, or "" when the console
 // follows each visitor's browser.
