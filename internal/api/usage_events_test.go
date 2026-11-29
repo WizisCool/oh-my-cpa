@@ -15,6 +15,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
 )
 
@@ -747,6 +748,124 @@ func TestSanitizeLogNameCannotBreakHeader(t *testing.T) {
 		}
 		if len(name) > 90 {
 			t.Fatalf("log name too long: %d", len(name))
+		}
+	}
+}
+
+// The drawer's Client IP names the caller. Behind the tunnel the stored peer is the
+// connector's loopback, and a record written before the gateway resolved forwarded
+// headers carries the caller only in the chain, so the detail view reads the last hop
+// when the chain was not truncated at ingestion. A peer the gateway accepted directly
+// is the caller already and stays untouched, and an absent address stays JSON null.
+func TestUsageEventDetailNamesTheCallerBehindTheTunnel(t *testing.T) {
+	client, baseURL, repo := startDashboardTestServer(t, nil)
+	now := time.Now().UTC()
+
+	connectorPeer, forwarded := "127.0.0.1", "203.0.113.7, 198.51.100.9"
+	behindTunnel := eventFor("caller-tunnel", now.Add(-time.Minute), usage.TokenStats{TotalTokens: 3}, false)
+	behindTunnel.ClientIP = &connectorPeer
+	behindTunnel.XForwardedFor = &forwarded
+
+	directPeer, directForwarded := "203.0.113.50", "203.0.113.7"
+	direct := eventFor("caller-direct", now.Add(-2*time.Minute), usage.TokenStats{TotalTokens: 3}, false)
+	direct.ClientIP = &directPeer
+	direct.XForwardedFor = &directForwarded
+
+	oversizedHops := make([]string, security.MaxForwardedForHops+1)
+	for index := 0; index < security.MaxForwardedForHops; index++ {
+		oversizedHops[index] = "198.51.100.9"
+	}
+	oversizedHops[security.MaxForwardedForHops] = "203.0.113.7"
+	oversizedChain := strings.Join(oversizedHops, ", ")
+
+	truncatedRaw, err := json.Marshal(map[string]any{
+		"request_id":      "caller-truncated",
+		"timestamp":       now.Add(-3 * time.Minute),
+		"provider":        "openai",
+		"model":           "gpt-4.1",
+		"client_ip":       "127.0.0.1",
+		"x_forwarded_for": oversizedChain,
+		"tokens":          map[string]any{"total_tokens": 3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncatedEvent, err := usage.DecodeEvent(string(truncatedRaw), "default", now)
+	if err != nil {
+		t.Fatalf("decode truncated-chain event: %v", err)
+	}
+
+	resolvedRaw, err := json.Marshal(map[string]any{
+		"request_id":         "caller-resolved",
+		"timestamp":          now.Add(-4 * time.Minute),
+		"provider":           "openai",
+		"model":              "gpt-4.1",
+		"client_ip":          "127.0.0.1",
+		"resolved_client_ip": "203.0.113.7",
+		"x_forwarded_for":    oversizedChain,
+		"tokens":             map[string]any{"total_tokens": 3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedEvent, err := usage.DecodeEvent(string(resolvedRaw), "default", now)
+	if err != nil {
+		t.Fatalf("decode resolved-ip event: %v", err)
+	}
+
+	missingAddress := eventFor("caller-missing", now.Add(-5*time.Minute), usage.TokenStats{TotalTokens: 3}, false)
+
+	seedEvents(t, repo, now, []repository.UsageDecoded{
+		{Event: behindTunnel},
+		{Event: direct},
+		{Event: truncatedEvent},
+		{Event: resolvedEvent},
+		{Event: missingAddress},
+	})
+	page, err := repo.ListUsageEvents(context.Background(), repository.UsageEventFilter{
+		InstanceID: "default", FromMS: now.Add(-time.Hour).UnixMilli(), ToMS: now.UnixMilli(),
+	})
+	if err != nil {
+		t.Fatalf("seed listing failed: %v", err)
+	}
+	ids := make(map[string]int64, len(page.Items))
+	for _, item := range page.Items {
+		ids[item.EventKey] = item.ID
+	}
+
+	for _, test := range []struct {
+		eventKey   string
+		wantClient any
+		wantHops   int
+	}{
+		{"caller-tunnel", "198.51.100.9", 2},
+		{"caller-direct", directPeer, 1},
+		{"caller-truncated", "127.0.0.1", security.MaxForwardedForHops},
+		{"caller-resolved", "203.0.113.7", security.MaxForwardedForHops},
+		{"caller-missing", nil, 0},
+	} {
+		response, payload := getJSON(t, client, fmt.Sprintf("%s/omc/api/v1/usage/events/%d", baseURL, ids[test.eventKey]))
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status = %d body %s", test.eventKey, response.StatusCode, payload)
+		}
+		var detail struct {
+			Event map[string]any `json:"event"`
+		}
+		if err := json.Unmarshal(payload, &detail); err != nil {
+			t.Fatal(err)
+		}
+		gotClient, present := detail.Event["client_ip"]
+		if !present {
+			t.Fatalf("%s: response missing client_ip key: %s", test.eventKey, payload)
+		}
+		if gotClient != test.wantClient {
+			t.Fatalf("%s: client_ip = %#v, want %#v", test.eventKey, gotClient, test.wantClient)
+		}
+		if test.wantHops > 0 {
+			gotChain, _ := detail.Event["x_forwarded_for"].(string)
+			if hops := strings.Split(gotChain, ","); len(hops) != test.wantHops {
+				t.Fatalf("%s: stored x_forwarded_for has %d hops (%q), want %d", test.eventKey, len(hops), gotChain, test.wantHops)
+			}
 		}
 	}
 }
