@@ -97,7 +97,9 @@ type dashboardTokenHeatmapDay struct {
 // @Produce json
 // @Security CookieAuth
 // @Param tz query string false "IANA timezone override (defaults to OMC configured timezone)"
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} dashboardTokenHeatmapResponse
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -310,17 +312,31 @@ func (h *Handler) dashboardTokenHeatmap(writer http.ResponseWriter, request *htt
 				writeInternalError(writer, fmt.Errorf("query daily token totals: %w", freshErr))
 				return
 			}
+			if len(freshTotals) != len(repoDays) {
+				writeInternalError(writer, fmt.Errorf("daily token totals answered %d days for %d queried", len(freshTotals), len(repoDays)))
+				return
+			}
 			for index, total := range freshTotals {
-				if pos, ok := byDay[total.Day]; ok && index < len(repoDays) && total.Day == repoDays[index].Day {
-					day := &response.Days[pos]
-					day.Tokens, day.Requests, day.Failures = total.Tokens, total.Requests, total.Failures
-					day.Input, day.Output, day.Reasoning = total.Input, total.Output, total.Reasoning
-					day.CacheRead, day.CacheWrite = total.CacheRead, total.CacheWrite
+				if total.Day != repoDays[index].Day {
+					writeInternalError(writer, fmt.Errorf("daily token totals returned day %s at index %d (expected %s)", total.Day, index, repoDays[index].Day))
+					return
 				}
+				pos, exists := byDay[total.Day]
+				if !exists {
+					writeInternalError(writer, fmt.Errorf("daily token totals returned a day %s that the grid does not carry", total.Day))
+					return
+				}
+				day := &response.Days[pos]
+				day.Tokens, day.Requests, day.Failures = total.Tokens, total.Requests, total.Failures
+				day.Input, day.Output, day.Reasoning = total.Input, total.Output, total.Reasoning
+				day.CacheRead, day.CacheWrite = total.CacheRead, total.CacheWrite
 			}
-			if freshFirst, fErr := h.repo.FirstUsageRecordMS(ctx, defaultInstanceID()); fErr == nil {
-				response.FirstStoredMS = freshFirst
+			freshFirst, fErr := h.repo.FirstUsageRecordMS(ctx, defaultInstanceID())
+			if fErr != nil {
+				writeInternalError(writer, fmt.Errorf("query first usage record: %w", fErr))
+				return
 			}
+			response.FirstStoredMS = freshFirst
 		}
 		writeJSON(writer, http.StatusOK, response)
 		return

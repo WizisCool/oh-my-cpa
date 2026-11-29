@@ -105,6 +105,7 @@ func (h *Handler) insightsRangeFromRequest(ctx context.Context, request *http.Re
 	resolved, message, err := resolveInsightsRange(request.URL.Query(), h.now(), zone, func() (*int64, error) {
 		return h.repo.FirstUsageRecordMS(ctx, defaultInstanceID())
 	})
+	resolved.zone = zone
 	return resolved, message, err
 }
 
@@ -118,7 +119,9 @@ func (h *Handler) insightsRangeFromRequest(ctx context.Context, request *http.Re
 // @Param to query integer false "Custom window end timestamp in Unix milliseconds"
 // @Param compare query string false "Comparison window mode"
 // @Param client_agent query []string false "Client program filters; the window then starts no earlier than request-record retention" collectionFormat(multi)
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} insightsCubeResponse
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -227,8 +230,9 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 		}
 	}
 
-	buildCube := func(useCache bool) (insightsCubeResponse, []int64, bool, bool, bool, int, string, error) {
+	buildCube := func(useCache bool) (insightsCubeResponse, []int64, int64, bool, bool, bool, int, string, error) {
 		win := resolved.window
+		effectiveEndMS := max(resolved.window.ToMS, compToReq)
 		var current repository.UsageFactResult
 		var starts []int64
 		var rows [][]int64
@@ -249,8 +253,9 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 				current, qErr = h.repo.QueryUsageFacts(ctx, factQuery)
 			}
 			if qErr != nil {
-				return insightsCubeResponse{}, nil, false, false, false, http.StatusInternalServerError, "", fmt.Errorf("query insights cube: %w", qErr)
+				return insightsCubeResponse{}, nil, 0, false, false, false, http.StatusInternalServerError, "", fmt.Errorf("query insights cube: %w", qErr)
 			}
+			effectiveEndMS = max(effectiveEndMS, current.ToMS)
 			starts = win.Bucket.bucketStarts(current.FromMS, current.ToMS, zone)
 			rows = builder.bucketedRows(current.Rows, starts, win.Bucket, zone)
 			if len(rows) <= maxInsightsCubeRows {
@@ -258,7 +263,7 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 			}
 			coarser, canCoarsen := insightsCoarser[win.Bucket]
 			if !resolved.isAutoBucket || !canCoarsen {
-				return insightsCubeResponse{}, nil, false, false, false, http.StatusBadRequest, "the window holds too many combinations at this bucket; choose a coarser one", nil
+				return insightsCubeResponse{}, nil, 0, false, false, false, http.StatusBadRequest, "the window holds too many combinations at this bucket; choose a coarser one", nil
 			}
 			win.Bucket = coarser
 			builder = newInsightsDictionary()
@@ -291,8 +296,9 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 				previous, errPrevious = h.repo.QueryUsageFacts(ctx, prevQuery)
 			}
 			if errPrevious != nil {
-				return insightsCubeResponse{}, nil, false, false, false, http.StatusInternalServerError, "", fmt.Errorf("query insights comparison: %w", errPrevious)
+				return insightsCubeResponse{}, nil, 0, false, false, false, http.StatusInternalServerError, "", fmt.Errorf("query insights comparison: %w", errPrevious)
 			}
+			effectiveEndMS = max(effectiveEndMS, previous.ToMS)
 			// A client read's comparison reaching behind the request-record horizon has
 			// no records left to compare with; an empty period would read as zero usage.
 			if previous.Clipped {
@@ -325,8 +331,9 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 						previousCoarse, errCoarse = h.repo.QueryUsageFacts(ctx, coarseQuery)
 					}
 					if errCoarse != nil {
-						return insightsCubeResponse{}, nil, false, false, false, http.StatusInternalServerError, "", fmt.Errorf("query insights comparison: %w", errCoarse)
+						return insightsCubeResponse{}, nil, 0, false, false, false, http.StatusInternalServerError, "", fmt.Errorf("query insights comparison: %w", errCoarse)
 					}
+					effectiveEndMS = max(effectiveEndMS, previousCoarse.ToMS)
 					compareWidened = previousCoarse.FromMS != resolved.compare.FromMS || previousCoarse.ToMS != resolved.compare.ToMS
 					resp.Compare = &insightsCompareWindow{FromMS: previousCoarse.FromMS, ToMS: previousCoarse.ToMS}
 					prevStarts = prevBucket.bucketStarts(previousCoarse.FromMS, previousCoarse.ToMS, zone)
@@ -342,20 +349,20 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 				}
 			}
 			if len(resp.PreviousRows) > maxInsightsCubeRows {
-				return insightsCubeResponse{}, nil, false, false, false, http.StatusBadRequest, "the comparison window holds too many combinations; choose a narrower range", nil
+				return insightsCubeResponse{}, nil, 0, false, false, false, http.StatusBadRequest, "the comparison window holds too many combinations; choose a narrower range", nil
 			}
 		}
 		resp.Rows = builder.remap(resp.Rows, 1)
 		resp.PreviousRows = builder.remap(resp.PreviousRows, 1)
 		dims, errDims := builder.dimensions(ctx, h.repo)
 		if errDims != nil {
-			return insightsCubeResponse{}, nil, false, false, false, http.StatusInternalServerError, "", fmt.Errorf("name insights keys: %w", errDims)
+			return insightsCubeResponse{}, nil, 0, false, false, false, http.StatusInternalServerError, "", fmt.Errorf("name insights keys: %w", errDims)
 		}
 		resp.Dims = dims
-		return resp, starts, compareWidened, compCoarsened, reusedSeg, http.StatusOK, "", nil
+		return resp, starts, effectiveEndMS, compareWidened, compCoarsened, reusedSeg, http.StatusOK, "", nil
 	}
 
-	response, starts, compareWidened, compCoarsened, reusedSeg, status, errMsg, buildErr := buildCube(cacheEnabled)
+	response, starts, effectiveEndMS, compareWidened, compCoarsened, reusedSeg, status, errMsg, buildErr := buildCube(cacheEnabled)
 	if buildErr != nil {
 		writeInternalError(writer, buildErr)
 		return
@@ -369,19 +376,16 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
-		if reusedSeg {
-			freshResp, _, _, _, _, freshStatus, freshMsg, freshErr := buildCube(false)
-			if freshErr != nil {
-				writeInternalError(writer, freshErr)
-				return
-			}
-			if freshStatus != http.StatusOK {
-				writeError(writer, freshStatus, freshMsg)
-				return
-			}
-			response = freshResp
+		freshResp, _, _, _, _, _, freshStatus, freshMsg, freshErr := buildCube(false)
+		if freshErr != nil {
+			writeInternalError(writer, freshErr)
+			return
 		}
-		writeJSON(writer, http.StatusOK, response)
+		if freshStatus != http.StatusOK {
+			writeError(writer, freshStatus, freshMsg)
+			return
+		}
+		writeJSON(writer, http.StatusOK, freshResp)
 		return
 	}
 	outcome := "miss"
@@ -393,8 +397,7 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	if sealedWindow {
-		sealedEnd := max(resolved.window.ToMS, compToReq)
-		h.storeSealedResponse(sealedRespKey, wm, sealedEnd, false, filterDigest, payload)
+		h.storeSealedResponse(sealedRespKey, wm, effectiveEndMS, false, filterDigest, payload)
 		return
 	}
 	firstB, lastB := int64(0), int64(0)
@@ -688,7 +691,9 @@ func (h *Handler) insightsRhythmFilters(request *http.Request) map[repository.Us
 // @Param provider query []string false "Provider filters" collectionFormat(multi)
 // @Param auth_index query []string false "Credential auth_index filters" collectionFormat(multi)
 // @Param client_agent query []string false "Client program filters; the window then starts no earlier than request-record retention" collectionFormat(multi)
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} insightsRhythmResponse
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -760,45 +765,59 @@ func (h *Handler) insightsRhythm(writer http.ResponseWriter, request *http.Reque
 		}
 	}
 
-	factQuery := repository.UsageFactQuery{
-		InstanceID: defaultInstanceID(), FromMS: window.FromMS, ToMS: window.ToMS,
-		Calendar: &repository.UsageCalendar{Location: zone, Unit: repository.UsageCalendarHour},
-		Filters:  h.insightsRhythmFilters(request), ClientAgents: insightsClientAgents(request),
+	buildRhythm := func(useCache bool) (insightsRhythmResponse, int64, bool, error) {
+		win := resolved.window
+		factQuery := repository.UsageFactQuery{
+			InstanceID: defaultInstanceID(), FromMS: win.FromMS, ToMS: win.ToMS,
+			Calendar: &repository.UsageCalendar{Location: zone, Unit: repository.UsageCalendarHour},
+			Filters:  h.insightsRhythmFilters(request), ClientAgents: insightsClientAgents(request),
+		}
+		var result repository.UsageFactResult
+		reusedSeg := false
+		var qErr error
+		if useCache {
+			result, reusedSeg, qErr = h.queryUsageFactsCached(ctx, scope, filterDigest, wm, factQuery, isAnchoredInsightsWindow(win), sealedWindow)
+		} else {
+			result, qErr = h.repo.QueryUsageFacts(ctx, factQuery)
+		}
+		if qErr != nil {
+			return insightsRhythmResponse{}, 0, false, fmt.Errorf("query insights rhythm: %w", qErr)
+		}
+		win.Clipped = result.Clipped
+		win.Widened = !result.Clipped && (result.FromMS != win.FromMS || result.ToMS != win.ToMS)
+		win.FromMS, win.ToMS, win.Bucket = result.FromMS, result.ToMS, insightsBucketHour
+		cells := make([]insightsRhythmCell, 7*24)
+		for index := range cells {
+			cells[index].Weekday, cells[index].Hour = index/24, index%24
+		}
+		for _, row := range result.Rows {
+			local := time.UnixMilli(row.StartMS).In(zone)
+			cell := &cells[((int(local.Weekday())+6)%7)*24+local.Hour()]
+			normalized, netTokens := projectInsightsFactMeasures(row.UsageMeasures)
+			cell.Requests += normalized.Requests
+			cell.TotalTokens += normalized.TotalTokens
+			cell.NetTokens += netTokens
+			cell.CostNanos += normalized.CostNanos
+		}
+		return insightsRhythmResponse{Window: win, Cells: cells}, max(resolved.window.ToMS, result.ToMS), reusedSeg, nil
 	}
-	var result repository.UsageFactResult
-	reusedSeg := false
-	if cacheEnabled {
-		result, reusedSeg, err = h.queryUsageFactsCached(ctx, scope, filterDigest, wm, factQuery, isAnchoredInsightsWindow(window), sealedWindow)
-	} else {
-		result, err = h.repo.QueryUsageFacts(ctx, factQuery)
-	}
+
+	response, effectiveEndMS, reusedSeg, err := buildRhythm(cacheEnabled)
 	if err != nil {
-		writeInternalError(writer, fmt.Errorf("query insights rhythm: %w", err))
+		writeInternalError(writer, err)
 		return
 	}
-	window.Clipped = result.Clipped
-	window.Widened = !result.Clipped && (result.FromMS != window.FromMS || result.ToMS != window.ToMS)
-	window.FromMS, window.ToMS, window.Bucket = result.FromMS, result.ToMS, insightsBucketHour
-	cells := make([]insightsRhythmCell, 7*24)
-	for index := range cells {
-		cells[index].Weekday, cells[index].Hour = index/24, index%24
-	}
-	for _, row := range result.Rows {
-		local := time.UnixMilli(row.StartMS).In(zone)
-		cell := &cells[((int(local.Weekday())+6)%7)*24+local.Hour()]
-		normalized, netTokens := projectInsightsFactMeasures(row.UsageMeasures)
-		cell.Requests += normalized.Requests
-		cell.TotalTokens += normalized.TotalTokens
-		cell.NetTokens += netTokens
-		cell.CostNanos += normalized.CostNanos
-	}
-	response := insightsRhythmResponse{Window: window, Cells: cells}
 	if !cacheEnabled {
 		writeJSON(writer, http.StatusOK, response)
 		return
 	}
 	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
-		writeJSON(writer, http.StatusOK, response)
+		freshResp, _, _, freshErr := buildRhythm(false)
+		if freshErr != nil {
+			writeInternalError(writer, freshErr)
+			return
+		}
+		writeJSON(writer, http.StatusOK, freshResp)
 		return
 	}
 	outcome := "miss"
@@ -810,7 +829,7 @@ func (h *Handler) insightsRhythm(writer http.ResponseWriter, request *http.Reque
 		return
 	}
 	if sealedWindow {
-		h.storeSealedResponse(sealedRespKey, wm, resolved.window.ToMS, false, filterDigest, payload)
+		h.storeSealedResponse(sealedRespKey, wm, effectiveEndMS, false, filterDigest, payload)
 		return
 	}
 	h.analyticsCache.responses.set(slideKey, &insightsRhythmSlidingEntry{
@@ -871,7 +890,9 @@ type insightsClientsResponse struct {
 // @Param model_alias query []string false "Call point filters" collectionFormat(multi)
 // @Param provider query []string false "Provider filters" collectionFormat(multi)
 // @Param auth_index query []string false "Credential auth_index filters" collectionFormat(multi)
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} insightsClientsResponse
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -1020,15 +1041,12 @@ func (h *Handler) insightsClients(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
-		if reusedSeg {
-			freshResp, _, freshErr := buildClients(false)
-			if freshErr != nil {
-				writeInternalError(writer, freshErr)
-				return
-			}
-			response = freshResp
+		freshResp, _, freshErr := buildClients(false)
+		if freshErr != nil {
+			writeInternalError(writer, freshErr)
+			return
 		}
-		writeJSON(writer, http.StatusOK, response)
+		writeJSON(writer, http.StatusOK, freshResp)
 		return
 	}
 	outcome := "miss"
@@ -1040,7 +1058,7 @@ func (h *Handler) insightsClients(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	if sealedWindow {
-		h.storeSealedResponse(sealedRespKey, wm, resolved.window.ToMS, false, filterDigest, payload)
+		h.storeSealedResponse(sealedRespKey, wm, max(resolved.window.ToMS, response.Window.ToMS), false, filterDigest, payload)
 		return
 	}
 	h.analyticsCache.responses.set(slideKey, &insightsClientsSlidingEntry{

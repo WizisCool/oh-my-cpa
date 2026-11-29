@@ -7,9 +7,12 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
+	"log/slog"
 	"net/http"
 	"os"
 	"slices"
@@ -18,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/auth"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -78,6 +82,7 @@ type analyticsCache struct {
 	bypassed    atomic.Uint64
 	evictions   atomic.Uint64
 	observed    atomic.Uint64
+	warnedEnv   atomic.Pointer[string]
 }
 
 func newAnalyticsCache() *analyticsCache {
@@ -92,22 +97,22 @@ func newAnalyticsCache() *analyticsCache {
 	return c
 }
 
-func parseAnalyticsCacheEnv() bool {
+func parseAnalyticsCacheEnv() (enabled bool, invalidRaw string) {
 	raw, exists := os.LookupEnv(analyticsCacheEnvVar)
 	if !exists {
-		return true
+		return true, ""
 	}
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "1", "true", "on", "yes", "enabled":
-		return true
+		return true, ""
 	case "0", "false", "off", "no", "disabled":
-		return false
+		return false, ""
 	default:
-		return true
+		return true, raw
 	}
 }
 
-func (c *analyticsCache) isEnabled() bool {
+func (c *analyticsCache) isEnabled(logger *slog.Logger) bool {
 	if c == nil {
 		return false
 	}
@@ -117,7 +122,25 @@ func (c *analyticsCache) isEnabled() bool {
 	case -1:
 		return false
 	default:
-		return parseAnalyticsCacheEnv()
+		enabled, invalidRaw := parseAnalyticsCacheEnv()
+		if invalidRaw != "" {
+			prev := c.warnedEnv.Load()
+			if prev == nil || *prev != invalidRaw {
+				rawCopy := invalidRaw
+				c.warnedEnv.Store(&rawCopy)
+				l := logger
+				if l == nil {
+					l = slog.Default()
+				}
+				l.Warn("unrecognized analytics cache toggle; defaulting to enabled",
+					"env", analyticsCacheEnvVar,
+					"value", invalidRaw,
+				)
+			}
+		} else if c.warnedEnv.Load() != nil {
+			c.warnedEnv.Store(nil)
+		}
+		return enabled
 	}
 }
 
@@ -134,7 +157,7 @@ func (c *analyticsCache) setEnabled(enabled bool) {
 	c.segments.clear()
 }
 
-func (c *analyticsCache) stats() AnalyticsCacheStats {
+func (c *analyticsCache) stats(logger *slog.Logger) AnalyticsCacheStats {
 	if c == nil {
 		return AnalyticsCacheStats{}
 	}
@@ -149,7 +172,7 @@ func (c *analyticsCache) stats() AnalyticsCacheStats {
 	respEntries, respBytes := c.responses.usage()
 	segEntries, segBytes := c.segments.usage()
 	return AnalyticsCacheStats{
-		Enabled:     c.isEnabled(),
+		Enabled:     c.isEnabled(logger),
 		Hits:        hits,
 		Misses:      misses,
 		SealedHits:  c.sealedHits.Load(),
@@ -179,7 +202,7 @@ func (h *Handler) AnalyticsCacheStats() AnalyticsCacheStats {
 	if h == nil || h.analyticsCache == nil {
 		return AnalyticsCacheStats{}
 	}
-	return h.analyticsCache.stats()
+	return h.analyticsCache.stats(h.logger)
 }
 
 // LogAnalyticsCacheStats emits a structured info summary of analytics cache
@@ -205,7 +228,7 @@ func (h *Handler) LogAnalyticsCacheStats() {
 }
 
 func (h *Handler) analyticsCacheEnabled() bool {
-	return h != nil && h.analyticsCache != nil && h.analyticsCache.isEnabled()
+	return h != nil && h.analyticsCache != nil && h.analyticsCache.isEnabled(h.logger)
 }
 
 func (h *Handler) recordAnalyticsBypass(endpoint string) {
@@ -447,6 +470,14 @@ func (h *Handler) analyticsAPIKeyDigest(rawOrFingerprint string) string {
 	return h.analyticsCache.hmacHex("api-key-raw", normalized)
 }
 
+func writeHMACLenPrefixed(mac hash.Hash, tag byte, value string) {
+	var hdr [9]byte
+	hdr[0] = tag
+	binary.BigEndian.PutUint64(hdr[1:], uint64(len(value)))
+	_, _ = mac.Write(hdr[:])
+	_, _ = mac.Write([]byte(value))
+}
+
 // analyticsFilterDigest builds an order-independent keyed HMAC digest over all
 // Insights/Trends query filter parameters, normalizing every api_key value via
 // UsageClientKeyFingerprint + HMAC before hashing.
@@ -456,7 +487,7 @@ func (h *Handler) analyticsFilterDigest(request *http.Request) string {
 	}
 	query := request.URL.Query()
 	mac := hmac.New(sha256.New, h.analyticsCache.secret[:])
-	_, _ = mac.Write([]byte("analytics-filters-v1"))
+	_, _ = mac.Write([]byte("analytics-filters-v2"))
 
 	writeField := func(name string, values []string) {
 		if len(values) == 0 {
@@ -473,11 +504,12 @@ func (h *Handler) analyticsFilterDigest(request *http.Request) string {
 		}
 		slices.Sort(cleaned)
 		cleaned = slices.Compact(cleaned)
-		_, _ = mac.Write([]byte{0})
-		_, _ = mac.Write([]byte(name))
+		writeHMACLenPrefixed(mac, 0, name)
+		var countBuf [8]byte
+		binary.BigEndian.PutUint64(countBuf[:], uint64(len(cleaned)))
+		_, _ = mac.Write(countBuf[:])
 		for _, v := range cleaned {
-			_, _ = mac.Write([]byte{1})
-			_, _ = mac.Write([]byte(v))
+			writeHMACLenPrefixed(mac, 1, v)
 		}
 	}
 
@@ -824,7 +856,15 @@ type sealedFactSegmentEntry struct {
 }
 
 func estimateFactResultBytes(res repository.UsageFactResult) int64 {
-	return 256 + int64(len(res.Rows))*256
+	rowBase := int64(unsafe.Sizeof(repository.UsageFactRow{}))
+	total := int64(256) + int64(cap(res.Rows))*rowBase
+	for _, row := range res.Rows {
+		total += int64(cap(row.Keys)) * 16
+		for _, key := range row.Keys {
+			total += int64(len(key))
+		}
+	}
+	return total
 }
 
 func (h *Handler) getSealedFactSegment(ctx context.Context, key string, wm repository.AnalyticsWatermark) (repository.UsageFactResult, bool) {
@@ -847,8 +887,9 @@ func (h *Handler) putSealedFactSegment(key string, wm repository.AnalyticsWaterm
 	if !h.analyticsCacheEnabled() {
 		return
 	}
+	effectiveEnd := max(sealedEndMS, res.ToMS)
 	entry := &sealedFactSegmentEntry{
-		guard:  newSealedGuard(wm, sealedEndMS, false),
+		guard:  newSealedGuard(wm, effectiveEnd, false),
 		result: res,
 	}
 	h.analyticsCache.segments.set(key, entry, estimateFactResultBytes(res), analyticsSealedTTL, time.Now())
@@ -881,7 +922,7 @@ func (h *Handler) factQueryFilterDigest(query repository.UsageFactQuery) string 
 		return "none"
 	}
 	mac := hmac.New(sha256.New, h.analyticsCache.secret[:])
-	_, _ = mac.Write([]byte("fact-query-filters-v1"))
+	_, _ = mac.Write([]byte("fact-query-filters-v2"))
 	if len(query.Filters) > 0 {
 		dims := make([]string, 0, len(query.Filters))
 		for d, vals := range query.Filters {
@@ -890,19 +931,20 @@ func (h *Handler) factQueryFilterDigest(query repository.UsageFactQuery) string 
 			}
 		}
 		slices.Sort(dims)
+		var countBuf [8]byte
 		for _, dimName := range dims {
 			dim := repository.UsageDimension(dimName)
 			vals := slices.Clone(query.Filters[dim])
 			slices.Sort(vals)
 			vals = slices.Compact(vals)
-			_, _ = mac.Write([]byte{0})
-			_, _ = mac.Write([]byte(dimName))
+			writeHMACLenPrefixed(mac, 0, dimName)
+			binary.BigEndian.PutUint64(countBuf[:], uint64(len(vals)))
+			_, _ = mac.Write(countBuf[:])
 			for _, v := range vals {
-				_, _ = mac.Write([]byte{1})
 				if dim == repository.UsageDimensionKey {
-					_, _ = mac.Write([]byte(h.analyticsAPIKeyDigest(v)))
+					writeHMACLenPrefixed(mac, 1, h.analyticsAPIKeyDigest(v))
 				} else {
-					_, _ = mac.Write([]byte(v))
+					writeHMACLenPrefixed(mac, 1, v)
 				}
 			}
 		}
@@ -911,11 +953,12 @@ func (h *Handler) factQueryFilterDigest(query repository.UsageFactQuery) string 
 		agents := slices.Clone(query.ClientAgents)
 		slices.Sort(agents)
 		agents = slices.Compact(agents)
-		_, _ = mac.Write([]byte{0})
-		_, _ = mac.Write([]byte("client_agents"))
+		writeHMACLenPrefixed(mac, 0, "client_agents")
+		var countBuf [8]byte
+		binary.BigEndian.PutUint64(countBuf[:], uint64(len(agents)))
+		_, _ = mac.Write(countBuf[:])
 		for _, a := range agents {
-			_, _ = mac.Write([]byte{1})
-			_, _ = mac.Write([]byte(a))
+			writeHMACLenPrefixed(mac, 1, a)
 		}
 	}
 	return hex.EncodeToString(mac.Sum(nil))[:32]

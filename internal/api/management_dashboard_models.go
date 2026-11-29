@@ -111,7 +111,9 @@ type dashboardModelPoint struct {
 // @Param to query integer false "Custom window end timestamp in Unix milliseconds"
 // @Param open_end query boolean false "Whether custom window tracks current time"
 // @Param group_by query string false "Grouping mode" Enums(model, call, client)
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} dashboardModelsResponse
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -213,13 +215,19 @@ func (h *Handler) dashboardModels(writer http.ResponseWriter, request *http.Requ
 		if h.tryServeSealedResponse(ctx, writer, request, "dashboard_models", scope, filterDigest, respKey, wm) {
 			return
 		}
-		buckets, reusedSeg, err := h.queryDashboardModelBucketsCached(ctx, scope, filterDigest, wm, window, dimension, apiKey, true)
+		buckets, effectiveToMS, reusedSeg, err := h.queryDashboardModelBucketsCached(ctx, scope, filterDigest, wm, window, dimension, apiKey, true)
 		if err != nil {
 			writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", err))
 			return
 		}
 		if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
-			writeJSON(writer, http.StatusOK, buildResponse(buckets))
+			freshBuckets, freshErr := h.repo.QueryUsageModelBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, window.BucketMS,
+				repository.UsageModelBucketOptions{GroupBy: dimension, APIGroupKey: apiKey})
+			if freshErr != nil {
+				writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", freshErr))
+				return
+			}
+			writeJSON(writer, http.StatusOK, buildResponse(freshBuckets))
 			return
 		}
 		outcome := "miss"
@@ -227,7 +235,7 @@ func (h *Handler) dashboardModels(writer http.ResponseWriter, request *http.Requ
 			outcome = "partial_hit"
 		}
 		if payload, ok := h.writeAnalyticsResponse(writer, request, "dashboard_models", scope, filterDigest, wm, buildResponse(buckets), false, outcome); ok {
-			h.storeSealedResponse(respKey, wm, window.ToMS, false, filterDigest, payload)
+			h.storeSealedResponse(respKey, wm, max(window.ToMS, effectiveToMS), false, filterDigest, payload)
 		}
 		return
 	}
@@ -245,13 +253,19 @@ func (h *Handler) dashboardModels(writer http.ResponseWriter, request *http.Requ
 		}
 	}
 
-	buckets, reusedSeg, err := h.queryDashboardModelBucketsCached(ctx, scope, filterDigest, wm, window, dimension, apiKey, false)
+	buckets, _, reusedSeg, err := h.queryDashboardModelBucketsCached(ctx, scope, filterDigest, wm, window, dimension, apiKey, false)
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", err))
 		return
 	}
 	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
-		writeJSON(writer, http.StatusOK, buildResponse(buckets))
+		freshBuckets, freshErr := h.repo.QueryUsageModelBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, window.BucketMS,
+			repository.UsageModelBucketOptions{GroupBy: dimension, APIGroupKey: apiKey})
+		if freshErr != nil {
+			writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", freshErr))
+			return
+		}
+		writeJSON(writer, http.StatusOK, buildResponse(freshBuckets))
 		return
 	}
 	h.analyticsCache.responses.set(slideKey, &dashboardModelsSlidingEntry{
@@ -276,7 +290,7 @@ func (h *Handler) queryDashboardModelBucketsCached(
 	dimension repository.UsageDimension,
 	apiKey string,
 	sealedWhole bool,
-) (repository.UsageModelBuckets, bool, error) {
+) (repository.UsageModelBuckets, int64, bool, error) {
 	facts, reusedSeg, err := h.queryUsageFactsCached(ctx, scope, filterDigest, wm, repository.UsageFactQuery{
 		InstanceID: defaultInstanceID(),
 		FromMS:     window.FromMS,
@@ -286,7 +300,7 @@ func (h *Handler) queryDashboardModelBucketsCached(
 		Filters:    repository.ClientKeyFilter(apiKey),
 	}, isAnchoredDashboardWindow(window), sealedWhole)
 	if err != nil {
-		return repository.UsageModelBuckets{}, false, err
+		return repository.UsageModelBuckets{}, 0, false, err
 	}
 	result := repository.UsageModelBuckets{
 		Rows:          make([]repository.UsageModelBucketRow, 0, len(facts.Rows)),
@@ -313,7 +327,7 @@ func (h *Handler) queryDashboardModelBucketsCached(
 			PricedRequests: &pricedRequests,
 		})
 	}
-	return result, reusedSeg, nil
+	return result, facts.ToMS, reusedSeg, nil
 }
 
 // dashboardModelGroupings maps the `group_by` values the panels send to the dimension each

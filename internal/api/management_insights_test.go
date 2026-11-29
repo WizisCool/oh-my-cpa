@@ -135,6 +135,7 @@ func TestInsightsCubeCarriesEveryDimensionWithoutKeys(t *testing.T) {
 	now := time.Date(2026, 10, 21, 14, 30, 0, 0, shanghai)
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(handler *Handler) {
 		handler.nowFn = func() time.Time { return now }
+		handler.SetAnalyticsCacheEnabled(true)
 	})
 	repo.Timezone().Apply(shanghai)
 
@@ -420,6 +421,7 @@ func TestInsightsClientsAggregatesAgentsFiltersAndRetentionCoverage(t *testing.T
 	now := time.Date(2026, 10, 21, 14, 30, 0, 0, shanghai)
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(handler *Handler) {
 		handler.nowFn = func() time.Time { return now }
+		handler.SetAnalyticsCacheEnabled(true)
 	})
 	repo.Timezone().Apply(shanghai)
 

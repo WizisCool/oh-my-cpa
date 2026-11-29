@@ -69,7 +69,9 @@ const dashboardActivityBuckets = 24
 // @Param from query integer false "Custom window start timestamp in Unix milliseconds"
 // @Param to query integer false "Custom window end timestamp in Unix milliseconds"
 // @Param open_end query boolean false "Whether custom window tracks current time"
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} dashboardProvidersResponse
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -146,7 +148,7 @@ func (h *Handler) dashboardProviders(writer http.ResponseWriter, request *http.R
 		if h.tryServeSealedResponse(ctx, writer, request, "dashboard_providers", scope, filterDigest, respKey, wm) {
 			return
 		}
-		rows, bucketMS, reusedSeg, err := h.queryDashboardProviderBucketsCached(ctx, scope, wm, window, requestedBucketMS, true)
+		rows, bucketMS, effectiveToMS, reusedSeg, err := h.queryDashboardProviderBucketsCached(ctx, scope, wm, window, requestedBucketMS, true)
 		if err != nil {
 			response.Errors = append(response.Errors, fmt.Sprintf("provider_buckets: %v", err))
 			writeJSON(writer, http.StatusOK, response)
@@ -155,7 +157,22 @@ func (h *Handler) dashboardProviders(writer http.ResponseWriter, request *http.R
 		response.BucketMS = bucketMS
 		response.Providers, response.Credentials = foldProviderTraffic(rows)
 		if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
-			writeJSON(writer, http.StatusOK, response)
+			freshResp := dashboardProvidersResponse{
+				Window:      window,
+				BucketMS:    requestedBucketMS,
+				Providers:   []dashboardProviderTraffic{},
+				Credentials: []dashboardCredentialTraffic{},
+				Errors:      []string{},
+			}
+			freshRows, freshBucketMS, freshErr := h.repo.QueryUsageProviderBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, requestedBucketMS)
+			if freshErr != nil {
+				freshResp.Errors = append(freshResp.Errors, fmt.Sprintf("provider_buckets: %v", freshErr))
+				writeJSON(writer, http.StatusOK, freshResp)
+				return
+			}
+			freshResp.BucketMS = freshBucketMS
+			freshResp.Providers, freshResp.Credentials = foldProviderTraffic(freshRows)
+			writeJSON(writer, http.StatusOK, freshResp)
 			return
 		}
 		outcome := "miss"
@@ -163,7 +180,7 @@ func (h *Handler) dashboardProviders(writer http.ResponseWriter, request *http.R
 			outcome = "partial_hit"
 		}
 		if payload, ok := h.writeAnalyticsResponse(writer, request, "dashboard_providers", scope, filterDigest, wm, response, false, outcome); ok {
-			h.storeSealedResponse(respKey, wm, window.ToMS, false, filterDigest, payload)
+			h.storeSealedResponse(respKey, wm, max(window.ToMS, effectiveToMS), false, filterDigest, payload)
 		}
 		return
 	}
@@ -184,7 +201,7 @@ func (h *Handler) dashboardProviders(writer http.ResponseWriter, request *http.R
 		}
 	}
 
-	rows, bucketMS, reusedSeg, err := h.queryDashboardProviderBucketsCached(ctx, scope, wm, window, requestedBucketMS, false)
+	rows, bucketMS, _, reusedSeg, err := h.queryDashboardProviderBucketsCached(ctx, scope, wm, window, requestedBucketMS, false)
 	if err != nil {
 		response.Errors = append(response.Errors, fmt.Sprintf("provider_buckets: %v", err))
 		writeJSON(writer, http.StatusOK, response)
@@ -193,7 +210,22 @@ func (h *Handler) dashboardProviders(writer http.ResponseWriter, request *http.R
 	response.BucketMS = bucketMS
 	response.Providers, response.Credentials = foldProviderTraffic(rows)
 	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
-		writeJSON(writer, http.StatusOK, response)
+		freshResp := dashboardProvidersResponse{
+			Window:      window,
+			BucketMS:    requestedBucketMS,
+			Providers:   []dashboardProviderTraffic{},
+			Credentials: []dashboardCredentialTraffic{},
+			Errors:      []string{},
+		}
+		freshRows, freshBucketMS, freshErr := h.repo.QueryUsageProviderBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, requestedBucketMS)
+		if freshErr != nil {
+			freshResp.Errors = append(freshResp.Errors, fmt.Sprintf("provider_buckets: %v", freshErr))
+			writeJSON(writer, http.StatusOK, freshResp)
+			return
+		}
+		freshResp.BucketMS = freshBucketMS
+		freshResp.Providers, freshResp.Credentials = foldProviderTraffic(freshRows)
+		writeJSON(writer, http.StatusOK, freshResp)
 		return
 	}
 	h.analyticsCache.responses.set(slideKey, &dashboardProvidersSlidingEntry{
@@ -218,7 +250,7 @@ func (h *Handler) queryDashboardProviderBucketsCached(
 	window dashboardWindow,
 	bucketMS int64,
 	sealedWhole bool,
-) ([]repository.UsageProviderBucketRow, int64, bool, error) {
+) ([]repository.UsageProviderBucketRow, int64, int64, bool, error) {
 	facts, reusedSeg, err := h.queryUsageFactsCached(ctx, scope, "all", wm, repository.UsageFactQuery{
 		InstanceID: defaultInstanceID(),
 		FromMS:     window.FromMS,
@@ -227,7 +259,7 @@ func (h *Handler) queryDashboardProviderBucketsCached(
 		Dimensions: []repository.UsageDimension{repository.UsageDimensionProvider, repository.UsageDimensionServingKey},
 	}, isAnchoredDashboardWindow(window), sealedWhole)
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, 0, false, err
 	}
 	result := make([]repository.UsageProviderBucketRow, 0, len(facts.Rows))
 	for _, fact := range facts.Rows {
@@ -239,7 +271,7 @@ func (h *Handler) queryDashboardProviderBucketsCached(
 			Failures:        fact.Failures,
 		})
 	}
-	return result, facts.BucketMS, reusedSeg, nil
+	return result, facts.BucketMS, facts.ToMS, reusedSeg, nil
 }
 
 // foldProviderTraffic splits the window into API-key traffic, by auth index, and the rest, by

@@ -293,7 +293,9 @@ func trendsTelemetryBuckets(buckets map[int64]*trendsTelemetryStats, grid []int6
 // @Param provider query []string false "Provider filter" collectionFormat(multi)
 // @Param auth_index query []string false "Credential filter" collectionFormat(multi)
 // @Param client_agent query []string false "Client program filter" collectionFormat(multi)
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} TrendsTelemetryResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
@@ -321,12 +323,26 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 		writeInsightsRangeError(writer, message)
 		return
 	}
+	window := resolved.window
+	zone := resolved.zone
+	if zone == nil {
+		if loaded, loadErr := time.LoadLocation(window.Timezone); loadErr == nil {
+			zone = loaded
+		} else {
+			zone = time.UTC
+		}
+	}
+	zoneName := window.Timezone
+	if zoneName == "" {
+		zoneName = zone.String()
+	}
+
 	scope, cacheable := h.analyticsRequestCacheable(writer, request)
 	if !cacheable {
 		if !h.analyticsCacheEnabled() {
 			h.recordAnalyticsBypass("trends_telemetry")
 		}
-		result, err := h.readTrendsTelemetry(ctx, request, resolved.window, group, top)
+		result, _, err := h.readTrendsTelemetry(ctx, request, window, zone, group, top)
 		if err != nil {
 			writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
 			return
@@ -337,7 +353,7 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 
 	wm, wmErr := h.repo.AnalyticsWatermark(ctx, defaultInstanceID())
 	if wmErr != nil {
-		result, err := h.readTrendsTelemetry(ctx, request, resolved.window, group, top)
+		result, _, err := h.readTrendsTelemetry(ctx, request, window, zone, group, top)
 		if err != nil {
 			writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
 			return
@@ -347,17 +363,15 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 	}
 
 	filterDigest := h.analyticsFilterDigest(request)
-	zone := h.insightsZone()
-	window := resolved.window
 	refNowMS := h.now().UTC().UnixMilli()
 
 	if isSealedInsightsWindow(window, refNowMS) {
 		respKey := fmt.Sprintf("resp|trends_telemetry|%s|%s|%d|%s|%d|%d|%s|%s|%s",
-			scope, group, top, window.Preset, window.FromMS, window.ToMS, window.Bucket, zone.String(), filterDigest)
+			scope, group, top, window.Preset, window.FromMS, window.ToMS, window.Bucket, zoneName, filterDigest)
 		if h.tryServeSealedResponse(ctx, writer, request, "trends_telemetry", scope, filterDigest, respKey, wm) {
 			return
 		}
-		result, err := h.readTrendsTelemetry(ctx, request, window, group, top)
+		result, effectiveEndMS, err := h.readTrendsTelemetry(ctx, request, window, zone, group, top)
 		if err != nil {
 			writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
 			return
@@ -367,16 +381,16 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 			return
 		}
 		if payload, ok := h.writeAnalyticsResponse(writer, request, "trends_telemetry", scope, filterDigest, wm, result, false, "miss"); ok {
-			h.storeSealedResponse(respKey, wm, window.ToMS, false, filterDigest, payload)
+			h.storeSealedResponse(respKey, wm, effectiveEndMS, false, filterDigest, payload)
 		}
 		return
 	}
 
 	slideKey := fmt.Sprintf("slide|trends_telemetry|%s|%s|%d|%s|%t|%s|%s|%s",
-		scope, group, top, window.Preset, window.OpenEnd, window.Bucket, zone.String(), filterDigest)
+		scope, group, top, window.Preset, window.OpenEnd, window.Bucket, zoneName, filterDigest)
 	if window.Preset == "custom" {
 		slideKey = fmt.Sprintf("slide|trends_telemetry|%s|%s|%d|custom|%d|%t|%s|%s|%s",
-			scope, group, top, window.FromMS, window.OpenEnd, window.Bucket, zone.String(), filterDigest)
+			scope, group, top, window.FromMS, window.OpenEnd, window.Bucket, zoneName, filterDigest)
 	}
 	grid := window.Bucket.bucketStarts(window.FromMS, window.ToMS, zone)
 	firstB, lastB := int64(0), int64(0)
@@ -401,7 +415,7 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 		}
 	}
 
-	result, err := h.readTrendsTelemetry(ctx, request, window, group, top)
+	result, _, err := h.readTrendsTelemetry(ctx, request, window, zone, group, top)
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
 		return
@@ -425,21 +439,21 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 	}, estimateTrendsTelemetrySlidingBytes(result, len(payload)), analyticsSlidingTTL, time.Now())
 }
 
-func (h *Handler) readTrendsTelemetry(ctx context.Context, request *http.Request, window insightsWindow, group repository.UsageDimension, top int) (TrendsTelemetryResponseDTO, error) {
+func (h *Handler) readTrendsTelemetry(ctx context.Context, request *http.Request, window insightsWindow, zone *time.Location, group repository.UsageDimension, top int) (TrendsTelemetryResponseDTO, int64, error) {
 	const scatterLimit = 240
+	effectiveEndMS := window.ToMS
 	result := TrendsTelemetryResponseDTO{
 		Window: window, GroupBy: string(group), Series: []TrendsTelemetryGroupSeriesDTO{},
 		Scatter: []TrendsTelemetryScatterPointDTO{}, SubstitutionPairs: []TrendsSubstitutionPairDTO{},
 		FailureGroups: []TrendsFailureGroupDTO{},
 	}
-	zone := h.insightsZone()
 	query, err := h.trendsFactQuery(ctx, request, window, nil, zone)
 	if err != nil {
-		return result, err
+		return result, effectiveEndMS, err
 	}
 	mode, err := h.repo.ReadTpsCalculationMode(ctx)
 	if err != nil {
-		return result, err
+		return result, effectiveEndMS, err
 	}
 	result.TPSMode = string(mode)
 
@@ -547,7 +561,7 @@ func (h *Handler) readTrendsTelemetry(ctx context.Context, request *http.Request
 		}
 	})
 	if err != nil {
-		return result, err
+		return result, effectiveEndMS, err
 	}
 	if horizon > 0 {
 		result.Coverage.RetentionStartMS = &horizon
@@ -559,13 +573,14 @@ func (h *Handler) readTrendsTelemetry(ctx context.Context, request *http.Request
 	if includeFacts && result.Coverage.IsTruncatedByRetention {
 		result.Coverage.FactRequests = facts.FactRequests + facts.DetailRequests
 		result.Window.Widened = facts.FromMS != query.FromMS || facts.ToMS != query.ToMS
+		effectiveEndMS = max(effectiveEndMS, facts.ToMS)
 	} else {
 		result.Coverage.FactRequests = overall.TotalRequests
 	}
 	result.Buckets = trendsTelemetryBuckets(buckets, grid)
 	names, err := h.trendsGroupNames(ctx, group, listedIDs)
 	if err != nil {
-		return result, err
+		return result, effectiveEndMS, err
 	}
 	if len(listedIDs) > 0 {
 		result.Groups = make([]trendsGroupName, 0, len(listedIDs))
@@ -705,7 +720,7 @@ func (h *Handler) readTrendsTelemetry(ctx context.Context, request *http.Request
 		result.FailureGroups = append(result.FailureGroups, dto)
 	}
 	result.FailureGroups, result.FailureGroupsTruncated = boundFailureGroups(result.FailureGroups, maxTelemetryFailureGroups)
-	return result, nil
+	return result, effectiveEndMS, nil
 }
 
 // boundFailureGroups sorts failure attribution tuples by impact and caps the

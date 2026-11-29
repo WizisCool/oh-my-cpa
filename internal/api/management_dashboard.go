@@ -228,7 +228,9 @@ func (h *Handler) resolveDashboardAPIKey(request *http.Request) string {
 // @Param to query integer false "Custom window end timestamp in Unix milliseconds"
 // @Param open_end query boolean false "Whether custom window tracks current time"
 // @Param api_key query string false "Filter by client API key or hmac fingerprint"
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} dashboardResponse
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -305,7 +307,7 @@ func (h *Handler) dashboard(writer http.ResponseWriter, request *http.Request) {
 		if h.tryServeSealedResponse(ctx, writer, request, "dashboard", scope, filterDigest, respKey, wm) {
 			return
 		}
-		facts, _, _, reusedSeg, err := h.queryDashboardCached(ctx, scope, filterDigest, wm, window, apiKey, true)
+		facts, compEntry, analytics, reusedSeg, err := h.queryDashboardCached(ctx, scope, filterDigest, wm, window, apiKey, true)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				writeJSON(writer, http.StatusOK, response)
@@ -337,7 +339,11 @@ func (h *Handler) dashboard(writer http.ResponseWriter, request *http.Request) {
 			outcome = "partial_hit"
 		}
 		if payload, ok := h.writeAnalyticsResponse(writer, request, "dashboard", scope, filterDigest, wm, response, degraded, outcome); ok && !degraded {
-			h.storeSealedResponse(respKey, wm, window.ToMS, true, filterDigest, payload)
+			sealedEnd := max(window.ToMS, analytics.ToMS)
+			if compEntry != nil {
+				sealedEnd = max(sealedEnd, compEntry.toMS)
+			}
+			h.storeSealedResponse(respKey, wm, sealedEnd, true, filterDigest, payload)
 		}
 		return
 	}
@@ -367,7 +373,22 @@ func (h *Handler) dashboard(writer http.ResponseWriter, request *http.Request) {
 					response.Coverage.HasUsage = entry.hasUsage
 				} else {
 					h.populateDashboardResponse(ctx, &response, facts)
-					if _, unchanged := h.analyticsWatermarkUnchanged(ctx, wm); unchanged && len(response.Errors) == 0 {
+					if _, unchanged := h.analyticsWatermarkUnchanged(ctx, wm); !unchanged {
+						freshFacts, freshErr := h.queryDashboard(ctx, window, apiKey)
+						if freshErr != nil {
+							if errors.Is(freshErr, sql.ErrNoRows) {
+								writeJSON(writer, http.StatusOK, newDashboardResponse(window))
+								return
+							}
+							writeInternalError(writer, fmt.Errorf("query usage analytics: %w", freshErr))
+							return
+						}
+						response = newDashboardResponse(window)
+						h.populateDashboardResponse(ctx, &response, freshFacts)
+						writeJSON(writer, http.StatusOK, response)
+						return
+					}
+					if len(response.Errors) == 0 {
 						updated := *entry
 						updated.hasCoverage = true
 						updated.pendingInbox = response.Coverage.PendingInbox
@@ -471,7 +492,9 @@ func (h *Handler) populateDashboardResponse(ctx context.Context, response *dashb
 // @Param to query integer false "Custom window end timestamp in Unix milliseconds"
 // @Param open_end query boolean false "Whether custom window tracks current time"
 // @Param api_key query string false "Filter by client API key or hmac fingerprint"
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} dashboardTailResponse
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -571,7 +594,7 @@ func (h *Handler) dashboardTail(writer http.ResponseWriter, request *http.Reques
 		if h.tryServeSealedResponse(ctx, writer, request, "dashboard_tail", scope, filterDigest, respKey, wm) {
 			return
 		}
-		facts, _, _, reusedSeg, err := h.queryDashboardCached(ctx, scope, filterDigest, wm, window, apiKey, true)
+		facts, compEntry, analytics, reusedSeg, err := h.queryDashboardCached(ctx, scope, filterDigest, wm, window, apiKey, true)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				writeJSON(writer, http.StatusOK, response)
@@ -602,7 +625,11 @@ func (h *Handler) dashboardTail(writer http.ResponseWriter, request *http.Reques
 			outcome = "partial_hit"
 		}
 		if payload, ok := h.writeAnalyticsResponse(writer, request, "dashboard_tail", scope, filterDigest, wm, response, degraded, outcome); ok && !degraded {
-			h.storeSealedResponse(respKey, wm, window.ToMS, false, filterDigest, payload)
+			sealedEnd := max(window.ToMS, analytics.ToMS)
+			if compEntry != nil {
+				sealedEnd = max(sealedEnd, compEntry.toMS)
+			}
+			h.storeSealedResponse(respKey, wm, sealedEnd, false, filterDigest, payload)
 		}
 		return
 	}

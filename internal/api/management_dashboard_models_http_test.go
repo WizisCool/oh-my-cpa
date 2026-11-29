@@ -76,6 +76,7 @@ func TestDashboardModelsReportsNoStoreAndAnEmptyWindow(t *testing.T) {
 	var captured *Handler
 	client, baseURL, _ := startDashboardTestServer(t, nil, func(h *Handler) {
 		captured = h
+		h.SetAnalyticsCacheEnabled(true)
 	})
 	response, payload := getJSON(t, client, baseURL+modelsPath)
 	if response.StatusCode != http.StatusOK {

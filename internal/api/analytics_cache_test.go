@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,6 +43,19 @@ func getJSONWithHeaders(t *testing.T, client *http.Client, target string, header
 		t.Fatal(err)
 	}
 	return resp, body
+}
+
+func fetchJSONErr(client *http.Client, target string) (*http.Response, []byte, error) {
+	resp, err := client.Get(target)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp, nil, err
+	}
+	return resp, body, nil
 }
 
 func makeAnalyticsEvent(key, apiKey, authIndex, provider, model string, at time.Time, tokens int64) usage.Event {
@@ -76,6 +90,7 @@ func TestAnalyticsCacheFreshnessAfterInsert(t *testing.T) {
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
 	})
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -213,6 +228,7 @@ func TestAnalyticsCachePartialHitsSharedBetweenDashboardAndTail(t *testing.T) {
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
 		h.nowFn = func() time.Time { return fixedNow }
 	})
 	ctx := context.Background()
@@ -311,6 +327,7 @@ func TestAnalyticsCacheCredentialAndPrincipalIsolation(t *testing.T) {
 	var handler *Handler
 	clientA, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
 		h.logger = logger
 	})
 	clientB := signedInClient(t, baseURL+"/omc/api/auth/login", "management-secret-value")
@@ -439,6 +456,7 @@ func TestAnalyticsCacheSealedWindowAndETagNotModified(t *testing.T) {
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
 		h.nowFn = func() time.Time { return fixedNow }
 	})
 	ctx := context.Background()
@@ -606,6 +624,7 @@ func TestAnalyticsCacheRollbackSwitchRestoresNoStore(t *testing.T) {
 		var handler *Handler
 		client, baseURL, _ := startDashboardTestServer(t, nil, func(h *Handler) {
 			handler = h
+			h.SetAnalyticsCacheEnabled(true)
 		})
 		urlStr := baseURL + "/omc/api/v1/management/dashboard?preset=yesterday"
 		respOn, _ := getJSON(t, client, urlStr)
@@ -632,6 +651,30 @@ func TestAnalyticsCacheRollbackSwitchRestoresNoStore(t *testing.T) {
 			t.Fatalf("expected headers restored on re-enable, got CC=%q ETag=%q", respBack.Header.Get("Cache-Control"), respBack.Header.Get("ETag"))
 		}
 	})
+
+	t.Run("env_unrecognized_warns_and_defaults_enabled", func(t *testing.T) {
+		t.Setenv("OMCPA_ANALYTICS_CACHE", "maybe-typo")
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		var handler *Handler
+		client, baseURL, _ := startDashboardTestServer(t, nil, func(h *Handler) {
+			handler = h
+			h.logger = logger
+		})
+		urlStr := baseURL + "/omc/api/v1/management/dashboard?preset=yesterday"
+		for range 2 {
+			resp, _ := getJSON(t, client, urlStr)
+			if resp.Header.Get("Cache-Control") != "private, no-cache" || resp.Header.Get("ETag") == "" {
+				t.Fatalf("unrecognized env value must default enabled, got CC=%q ETag=%q", resp.Header.Get("Cache-Control"), resp.Header.Get("ETag"))
+			}
+		}
+		if !handler.AnalyticsCacheStats().Enabled {
+			t.Fatal("expected cache stats to report Enabled=true on unrecognized env value")
+		}
+		if count := strings.Count(logBuf.String(), "unrecognized analytics cache toggle"); count != 1 {
+			t.Fatalf("expected deduplicated warning log once, got count=%d logs=%s", count, logBuf.String())
+		}
+	})
 }
 
 // TestAnalyticsCacheOpenEndedWindowAndConcurrency checks that open-ended windows
@@ -641,6 +684,7 @@ func TestAnalyticsCacheOpenEndedWindowAndConcurrency(t *testing.T) {
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
 	})
 	ctx := context.Background()
 	start := time.Now().UTC().Add(-90 * time.Minute)
@@ -666,6 +710,7 @@ func TestAnalyticsCacheOpenEndedWindowAndConcurrency(t *testing.T) {
 
 	// Concurrent reads across multiple endpoints while inserting live events (run with -race).
 	var wg sync.WaitGroup
+	errCh := make(chan error, 32)
 	paths := []string{
 		"/omc/api/v1/management/dashboard?preset=24h",
 		"/omc/api/v1/management/dashboard/tail?preset=24h",
@@ -680,9 +725,13 @@ func TestAnalyticsCacheOpenEndedWindowAndConcurrency(t *testing.T) {
 			defer wg.Done()
 			for i := range 6 {
 				p := paths[(worker+i)%len(paths)]
-				resp, body := getJSON(t, client, baseURL+p)
+				resp, body, err := fetchJSONErr(client, baseURL+p)
+				if err != nil {
+					errCh <- fmt.Errorf("worker %d GET %s: %w", worker, p, err)
+					return
+				}
 				if resp.StatusCode != http.StatusOK {
-					t.Errorf("worker %d GET %s status=%d body=%s", worker, p, resp.StatusCode, body)
+					errCh <- fmt.Errorf("worker %d GET %s status=%d body=%s", worker, p, resp.StatusCode, body)
 					return
 				}
 			}
@@ -694,12 +743,16 @@ func TestAnalyticsCacheOpenEndedWindowAndConcurrency(t *testing.T) {
 		for i := range 4 {
 			ev := makeAnalyticsEvent(fmt.Sprintf("conc-%d", i), "sk-open-0001", "auth-open", "claude", "claude-sonnet", time.Now().UTC(), 50)
 			if _, err := repo.InsertUsageEvents(ctx, []usage.Event{ev}); err != nil {
-				t.Errorf("concurrent insert %d: %v", i, err)
+				errCh <- fmt.Errorf("concurrent insert %d: %w", i, err)
 				return
 			}
 		}
 	}()
 	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
 	stats := handler.AnalyticsCacheStats()
 	if stats.HitRatio <= 0 || stats.Entries == 0 {
 		t.Fatalf("expected observable cache metrics after concurrent traffic: %+v", stats)
@@ -740,6 +793,7 @@ func seedLargeAnalyticsFixture(t *testing.T, totalEvents int) (*http.Client, str
 	var captured *Handler
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		captured = h
+		h.SetAnalyticsCacheEnabled(true)
 	})
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1009,6 +1063,7 @@ func TestAnalyticsCachePrincipalIgnoresManagementAuthorization(t *testing.T) {
 	var handler *Handler
 	clientA, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
 	})
 	clientB := signedInClient(t, baseURL+"/omc/api/auth/login", "management-secret-value")
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1053,23 +1108,55 @@ func TestAnalyticsCachePrincipalIgnoresManagementAuthorization(t *testing.T) {
 		t.Fatalf("expected identical JSON payload across sessions")
 	}
 
-	// Set-Cookie on response or missing valid session must disable private caching.
-	rec := httptest.NewRecorder()
-	rec.Header().Add("Set-Cookie", "omc_session=rotated; HttpOnly")
-	unauthReq := httptest.NewRequest(http.MethodGet, "/omc/api/v1/management/dashboard?preset=yesterday", nil)
-	if scope, ok := handler.analyticsRequestCacheable(rec, unauthReq); ok || scope != "" {
-		t.Fatalf("expected Set-Cookie / unauthenticated request not cacheable, got scope=%q ok=%t", scope, ok)
+	// Authenticated session without Set-Cookie is cacheable; adding Set-Cookie disables caching.
+	parsedBase, err := url.Parse(baseURL + "/omc/")
+	if err != nil {
+		t.Fatal(err)
 	}
-	recNoCookie := httptest.NewRecorder()
+	sessionCookies := clientA.Jar.Cookies(parsedBase)
+	if len(sessionCookies) == 0 {
+		t.Fatal("expected authenticated clientA jar to carry session cookie")
+	}
+	authReq := httptest.NewRequest(http.MethodGet, "/omc/api/v1/management/dashboard?preset=yesterday", nil)
+	for _, c := range sessionCookies {
+		authReq.AddCookie(c)
+	}
+	recClean := httptest.NewRecorder()
+	if scope, ok := handler.analyticsRequestCacheable(recClean, authReq); !ok || !strings.HasPrefix(scope, "c:") {
+		t.Fatalf("expected authenticated session without Set-Cookie to be cacheable, got scope=%q ok=%t", scope, ok)
+	}
+	recSetCookie := httptest.NewRecorder()
+	recSetCookie.Header().Add("Set-Cookie", "omc_session=rotated; HttpOnly")
+	if scope, ok := handler.analyticsRequestCacheable(recSetCookie, authReq); ok || scope != "" {
+		t.Fatalf("expected authenticated session with Set-Cookie not cacheable, got scope=%q ok=%t", scope, ok)
+	}
+
+	// Independent unauthenticated control cases (with and without Authorization header).
+	unauthReq := httptest.NewRequest(http.MethodGet, "/omc/api/v1/management/dashboard?preset=yesterday", nil)
+	if scope, ok := handler.analyticsRequestCacheable(httptest.NewRecorder(), unauthReq); ok || scope != "" {
+		t.Fatalf("expected unauthenticated management request not cacheable, got scope=%q ok=%t", scope, ok)
+	}
 	unauthReq.Header.Set("Authorization", "Bearer bogus-token")
-	if scope, ok := handler.analyticsRequestCacheable(recNoCookie, unauthReq); ok || scope != "" {
+	if scope, ok := handler.analyticsRequestCacheable(httptest.NewRecorder(), unauthReq); ok || scope != "" {
 		t.Fatalf("expected unauthenticated management request with Authorization header not cacheable, got scope=%q ok=%t", scope, ok)
 	}
 	// Capability path still scopes Authorization cleanly.
 	capReq := httptest.NewRequest(http.MethodGet, "/omc/api/v1/capabilities/dashboard", nil)
 	capReq.Header.Set("Authorization", "Bearer cap-token-1")
-	if scope, ok := handler.analyticsRequestCacheable(recNoCookie, capReq); !ok || !strings.HasPrefix(scope, "b:") {
+	if scope, ok := handler.analyticsRequestCacheable(httptest.NewRecorder(), capReq); !ok || !strings.HasPrefix(scope, "b:") {
 		t.Fatalf("expected capability bearer request to get bearer scope, got scope=%q ok=%t", scope, ok)
+	}
+
+	// Length-prefixed filter digest prevents %00/%01 delimiter collisions.
+	r1 := httptest.NewRequest(http.MethodGet, "/omc/api/v1/management/trends/usage?model=a%01b", nil)
+	r2 := httptest.NewRequest(http.MethodGet, "/omc/api/v1/management/trends/usage?model=a&model=b", nil)
+	r3 := httptest.NewRequest(http.MethodGet, "/omc/api/v1/management/trends/usage?model=a%00provider%01b", nil)
+	r4 := httptest.NewRequest(http.MethodGet, "/omc/api/v1/management/trends/usage?model=a&provider=b", nil)
+	if handler.analyticsFilterDigest(r1) == handler.analyticsFilterDigest(r2) {
+		t.Fatalf("expected distinct filter digests for model=a%%01b vs model=a&model=b")
+	}
+	if handler.analyticsFilterDigest(r3) == handler.analyticsFilterDigest(r4) {
+		t.Fatalf("expected distinct filter digests for model=a%%00provider%%01b vs model=a&provider=b")
 	}
 }
 
@@ -1127,6 +1214,7 @@ func TestAnalyticsCacheSealedInvalidationTwoEventBackdatedThenLive(t *testing.T)
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
 	})
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Hour)
@@ -1261,19 +1349,17 @@ func TestAnalyticsCacheSealedInvalidationTwoEventBackdatedThenLive(t *testing.T)
 // merge) matches uncached QueryUsageProviderBuckets field-for-field, keeping OAuth
 // rows (even with non-empty auth_index) in Providers and out of Credentials.
 func TestAnalyticsCacheProvidersOAuthParity(t *testing.T) {
+	// Pin clock at 15:00 UTC so -4h..-1m all stay within the same UTC calendar day.
+	fixedNow := time.Date(2026, 10, 21, 15, 0, 0, 0, time.UTC)
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
+		h.nowFn = func() time.Time { return fixedNow }
 	})
+	repo.Timezone().Apply(time.UTC)
 	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Minute)
-	var clockMu sync.Mutex
-	curNow := now
-	handler.nowFn = func() time.Time {
-		clockMu.Lock()
-		defer clockMu.Unlock()
-		return curNow
-	}
+	now := fixedNow
 
 	oauthEv := makeAnalyticsEvent("prov-oauth-1", "sk-prov-1", "auth-oauth-99", "claude", "claude-sonnet", now.Add(-4*time.Hour), 300)
 	oauthEv.AuthType = "oauth"
@@ -1358,6 +1444,7 @@ func TestAnalyticsCacheOpenCustomCompareGridAndScaling(t *testing.T) {
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
 	})
 	ctx := context.Background()
 	// Anchor T0 at an exact hour boundary: 10:15:00Z -> T0-75m = 09:00:00Z (aligned
@@ -1460,6 +1547,7 @@ func TestAnalyticsCacheTrendsTelemetryWidenedAndRetentionBoundary(t *testing.T) 
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
 	})
 	ctx := context.Background()
 	base := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
@@ -1572,6 +1660,7 @@ func TestAnalyticsCacheSlidingETagUpdatesWhenWindowAdvances(t *testing.T) {
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
 		handler = h
+		h.SetAnalyticsCacheEnabled(true)
 	})
 	base := time.Date(2026, 4, 10, 12, 10, 0, 0, time.UTC)
 	var clockMu sync.Mutex
@@ -1588,6 +1677,19 @@ func TestAnalyticsCacheSlidingETagUpdatesWhenWindowAdvances(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	extractWindowTo := func(body []byte) int64 {
+		t.Helper()
+		var envelope struct {
+			Window struct {
+				To int64 `json:"to"`
+			} `json:"window"`
+		}
+		if err := json.Unmarshal(body, &envelope); err != nil {
+			t.Fatalf("unmarshal window envelope: %v body=%s", err, body)
+		}
+		return envelope.Window.To
+	}
+
 	endpoints := []string{
 		"/omc/api/v1/management/dashboard?preset=today",
 		"/omc/api/v1/management/insights/cube?preset=today",
@@ -1597,9 +1699,11 @@ func TestAnalyticsCacheSlidingETagUpdatesWhenWindowAdvances(t *testing.T) {
 		"/omc/api/v1/management/trends/telemetry?preset=today",
 	}
 
+	t1 := base
+	t2 := base.Add(5 * time.Second)
 	for _, ep := range endpoints {
 		clockMu.Lock()
-		curNow = base
+		curNow = t1
 		clockMu.Unlock()
 
 		resp1, body1 := getJSON(t, client, baseURL+ep)
@@ -1610,22 +1714,28 @@ func TestAnalyticsCacheSlidingETagUpdatesWhenWindowAdvances(t *testing.T) {
 		if etag1 == "" {
 			t.Fatalf("GET %s T1 missing ETag", ep)
 		}
+		if gotTo1 := extractWindowTo(body1); gotTo1 != t1.UnixMilli() {
+			t.Fatalf("GET %s T1 window.to=%d, want %d", ep, gotTo1, t1.UnixMilli())
+		}
 
 		// Advance clock by 5 seconds (watermark unchanged, same bucket grid).
 		clockMu.Lock()
-		curNow = base.Add(5 * time.Second)
+		curNow = t2
 		clockMu.Unlock()
 
 		resp2, body2 := getJSONWithHeaders(t, client, baseURL+ep, map[string]string{"If-None-Match": etag1})
 		if resp2.StatusCode != http.StatusOK {
-			t.Fatalf("GET %s T2 with stale etag1 returned %d, want 200 (window.to_ms changed)", ep, resp2.StatusCode)
+			t.Fatalf("GET %s T2 with stale etag1 returned %d, want 200 (window.to changed)", ep, resp2.StatusCode)
 		}
 		etag2 := resp2.Header.Get("ETag")
 		if etag2 == "" || etag2 == etag1 {
 			t.Fatalf("GET %s T2 expected updated ETag: etag1=%q etag2=%q", ep, etag1, etag2)
 		}
+		if gotTo2 := extractWindowTo(body2); gotTo2 != t2.UnixMilli() {
+			t.Fatalf("GET %s T2 window.to=%d, want %d", ep, gotTo2, t2.UnixMilli())
+		}
 		if bytes.Equal(body1, body2) {
-			t.Fatalf("GET %s expected body to reflect advanced window.to_ms", ep)
+			t.Fatalf("GET %s expected body to reflect advanced window.to", ep)
 		}
 
 		// Repeating at the exact same T2 with etag2 must return 304 Not Modified.
@@ -1641,7 +1751,9 @@ func TestAnalyticsCacheSlidingETagUpdatesWhenWindowAdvances(t *testing.T) {
 // must never race, error, or return torn responses where totals disagree with
 // their own bucket rows or coverage bounds.
 func TestAnalyticsCacheConcurrentWriteSnapshotConsistency(t *testing.T) {
-	client, baseURL, repo := startDashboardTestServer(t, nil)
+	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
+		h.SetAnalyticsCacheEnabled(true)
+	})
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
@@ -1654,18 +1766,27 @@ func TestAnalyticsCacheConcurrentWriteSnapshotConsistency(t *testing.T) {
 	}
 
 	stop := make(chan struct{})
-	var wg sync.WaitGroup
+	writerStarted := make(chan struct{})
+	readerValidated := make(chan struct{})
+	readersDone := make(chan struct{})
+	var validateOnce sync.Once
+	var verifiedCycles atomic.Int64
+	var writerWG, readersWG sync.WaitGroup
 	errCh := make(chan error, 64)
 
 	// Writer goroutine continuously inserts live events and folds usage facts.
-	wg.Add(1)
+	writerWG.Add(1)
 	go func() {
-		defer wg.Done()
+		defer writerWG.Done()
+		defer close(stop)
 		for i := range 30 {
 			ev := makeAnalyticsEvent(fmt.Sprintf("conc-snap-w-%d", i), "sk-conc-1", "auth-conc-1", "claude", "claude-sonnet", time.Now().UTC(), 100)
 			if _, err := repo.InsertUsageEvents(ctx, []usage.Event{ev}); err != nil {
 				errCh <- fmt.Errorf("insert %d: %w", i, err)
 				return
+			}
+			if i == 0 {
+				close(writerStarted)
 			}
 			if i%5 == 0 {
 				if _, err := repo.AggregateUsageFacts(ctx, 50); err != nil {
@@ -1673,22 +1794,37 @@ func TestAnalyticsCacheConcurrentWriteSnapshotConsistency(t *testing.T) {
 					return
 				}
 			}
+			// Keep writer active until at least one reader cycle completes after the first write.
+			if i == 15 {
+				select {
+				case <-readerValidated:
+				case <-readersDone:
+					return
+				}
+			}
 		}
-		close(stop)
+		select {
+		case <-readerValidated:
+		case <-readersDone:
+		}
 	}()
 
 	// Reader goroutines hammer dashboard, trends/usage, and insights/clients.
 	for range 3 {
-		wg.Add(1)
+		readersWG.Add(1)
 		go func() {
-			defer wg.Done()
+			defer readersWG.Done()
 			for {
 				select {
 				case <-stop:
 					return
 				default:
 				}
-				resp, body := getJSON(t, client, baseURL+"/omc/api/v1/management/trends/usage?preset=today")
+				resp, body, err := fetchJSONErr(client, baseURL+"/omc/api/v1/management/trends/usage?preset=today")
+				if err != nil {
+					errCh <- fmt.Errorf("trends/usage: %w", err)
+					return
+				}
 				if resp.StatusCode != http.StatusOK {
 					errCh <- fmt.Errorf("trends/usage status=%d body=%s", resp.StatusCode, body)
 					return
@@ -1707,7 +1843,11 @@ func TestAnalyticsCacheConcurrentWriteSnapshotConsistency(t *testing.T) {
 					return
 				}
 
-				resp, body = getJSON(t, client, baseURL+"/omc/api/v1/management/dashboard?preset=today")
+				resp, body, err = fetchJSONErr(client, baseURL+"/omc/api/v1/management/dashboard?preset=today")
+				if err != nil {
+					errCh <- fmt.Errorf("dashboard: %w", err)
+					return
+				}
 				if resp.StatusCode != http.StatusOK {
 					errCh <- fmt.Errorf("dashboard status=%d body=%s", resp.StatusCode, body)
 					return
@@ -1726,7 +1866,11 @@ func TestAnalyticsCacheConcurrentWriteSnapshotConsistency(t *testing.T) {
 					return
 				}
 
-				resp, body = getJSON(t, client, baseURL+"/omc/api/v1/management/insights/clients?preset=today")
+				resp, body, err = fetchJSONErr(client, baseURL+"/omc/api/v1/management/insights/clients?preset=today")
+				if err != nil {
+					errCh <- fmt.Errorf("insights/clients: %w", err)
+					return
+				}
 				if resp.StatusCode != http.StatusOK {
 					errCh <- fmt.Errorf("insights/clients status=%d body=%s", resp.StatusCode, body)
 					return
@@ -1740,13 +1884,190 @@ func TestAnalyticsCacheConcurrentWriteSnapshotConsistency(t *testing.T) {
 					errCh <- fmt.Errorf("torn insights/clients coverage: total=%d < retained=%d", ic.Coverage.TotalRequests, ic.Coverage.RetainedRequests)
 					return
 				}
+
+				select {
+				case <-writerStarted:
+					verifiedCycles.Add(1)
+					validateOnce.Do(func() { close(readerValidated) })
+				default:
+				}
 			}
 		}()
 	}
 
-	wg.Wait()
+	go func() {
+		readersWG.Wait()
+		close(readersDone)
+	}()
+
+	writerWG.Wait()
+	<-readersDone
 	close(errCh)
 	for err := range errCh {
 		t.Fatal(err)
+	}
+	if verifiedCycles.Load() == 0 {
+		t.Fatal("expected at least one full reader consistency verification cycle while writer was active")
+	}
+}
+
+// TestAnalyticsCacheTrendsUsageSealedWidenedHorizonInvalidation verifies that a
+// sealed /trends/usage response widened to a 15-minute fact boundary behind
+// DetailHorizonMS registers its sealed guard at the widened effective end so a
+// late event arriving inside the widened overhang invalidates the cache.
+func TestAnalyticsCacheTrendsUsageSealedWidenedHorizonInvalidation(t *testing.T) {
+	fixedNow := time.Date(2026, 4, 10, 15, 0, 0, 0, time.UTC)
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
+		handler = h
+		h.SetAnalyticsCacheEnabled(true)
+		h.nowFn = func() time.Time { return fixedNow }
+	})
+	repo.Timezone().Apply(time.UTC)
+	ctx := context.Background()
+
+	// Sealed pre-horizon window [10:00, 10:07] widens to [10:00, 10:15) behind horizon 12:00.
+	winFrom := time.Date(2026, 4, 8, 10, 0, 0, 0, time.UTC)
+	winTo := time.Date(2026, 4, 8, 10, 7, 0, 0, time.UTC)
+	horizon := time.Date(2026, 4, 8, 12, 0, 0, 0, time.UTC)
+
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{
+		makeAnalyticsEvent("twu-init", "sk-twu-1", "auth-twu-1", "claude", "claude-sonnet", winFrom.Add(2*time.Minute), 200),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AggregateUsageFacts(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	cutoffs := map[string]int64{repository.LifecycleUsageDetail: horizon.UnixMilli()}
+	for range 2 {
+		if _, err := repo.RunLifecycle(ctx, cutoffs, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	u := fmt.Sprintf("%s/omc/api/v1/management/trends/usage?from=%d&to=%d", baseURL, winFrom.UnixMilli(), winTo.UnixMilli())
+	readTotals := func() TrendsUsageResponseDTO {
+		t.Helper()
+		resp, body := getJSON(t, client, u)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", u, resp.StatusCode, body)
+		}
+		var out TrendsUsageResponseDTO
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// Warm sealed cache and verify sealed hit.
+	first := readTotals()
+	if first.Totals.Requests != 1 || !first.Window.Widened {
+		t.Fatalf("expected widened initial trends/usage with 1 request, got reqs=%d window=%+v", first.Totals.Requests, first.Window)
+	}
+	sealedBefore := handler.AnalyticsCacheStats().SealedHits
+	_ = readTotals()
+	if handler.AnalyticsCacheStats().SealedHits <= sealedBefore {
+		t.Fatalf("expected sealed hit on repeat trends/usage read, stats=%+v", handler.AnalyticsCacheStats())
+	}
+
+	// Insert late event at 10:10 (strictly after requested to=10:07, inside widened 15m bucket [10:00, 10:15)).
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{
+		makeAnalyticsEvent("twu-late-overhang", "sk-twu-1", "auth-twu-1", "claude", "claude-sonnet", winFrom.Add(10*time.Minute), 300),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	after := readTotals()
+	if after.Totals.Requests != 2 {
+		t.Fatalf("sealed trends/usage missed late event in 15m widened overhang: got totals.requests=%d, want 2", after.Totals.Requests)
+	}
+	handler.SetAnalyticsCacheEnabled(false)
+	uncached := readTotals()
+	if after.Totals.Requests != uncached.Totals.Requests {
+		t.Fatalf("cached vs uncached totals.requests mismatch: cached=%d uncached=%d", after.Totals.Requests, uncached.Totals.Requests)
+	}
+}
+
+// TestAnalyticsCacheTrendsTelemetrySealedWidenedHorizonInvalidation verifies that
+// a sealed /trends/telemetry response whose pre-horizon fact query widened to a
+// 15-minute boundary invalidates immediately when a late event lands inside the
+// widened overhang (updating coverage.fact_requests while keeping requested window.to).
+func TestAnalyticsCacheTrendsTelemetrySealedWidenedHorizonInvalidation(t *testing.T) {
+	fixedNow := time.Date(2026, 4, 10, 15, 0, 0, 0, time.UTC)
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
+		handler = h
+		h.SetAnalyticsCacheEnabled(true)
+		h.nowFn = func() time.Time { return fixedNow }
+	})
+	repo.Timezone().Apply(time.UTC)
+	ctx := context.Background()
+
+	winFrom := time.Date(2026, 4, 8, 10, 0, 0, 0, time.UTC)
+	winTo := time.Date(2026, 4, 8, 10, 7, 0, 0, time.UTC)
+	horizon := time.Date(2026, 4, 8, 12, 0, 0, 0, time.UTC)
+
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{
+		makeAnalyticsEvent("twt-init", "sk-twt-1", "auth-twt-1", "claude", "claude-sonnet", winFrom.Add(2*time.Minute), 200),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AggregateUsageFacts(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	cutoffs := map[string]int64{repository.LifecycleUsageDetail: horizon.UnixMilli()}
+	for range 2 {
+		if _, err := repo.RunLifecycle(ctx, cutoffs, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	u := fmt.Sprintf("%s/omc/api/v1/management/trends/telemetry?from=%d&to=%d", baseURL, winFrom.UnixMilli(), winTo.UnixMilli())
+	readTelemetry := func() TrendsTelemetryResponseDTO {
+		t.Helper()
+		resp, body := getJSON(t, client, u)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", u, resp.StatusCode, body)
+		}
+		var out TrendsTelemetryResponseDTO
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// Warm sealed cache and verify sealed hit.
+	first := readTelemetry()
+	if first.Coverage.FactRequests != 1 || !first.Coverage.IsTruncatedByRetention || !first.Window.Widened {
+		t.Fatalf("expected widened truncated telemetry with fact_requests=1, got cov=%+v win=%+v", first.Coverage, first.Window)
+	}
+	if first.Window.ToMS != winTo.UnixMilli() {
+		t.Fatalf("telemetry response window.to=%d, want requested %d", first.Window.ToMS, winTo.UnixMilli())
+	}
+	sealedBefore := handler.AnalyticsCacheStats().SealedHits
+	_ = readTelemetry()
+	if handler.AnalyticsCacheStats().SealedHits <= sealedBefore {
+		t.Fatalf("expected sealed hit on repeat trends/telemetry read, stats=%+v", handler.AnalyticsCacheStats())
+	}
+
+	// Insert late event at 10:10 (strictly past requested to=10:07, inside widened [10:00, 10:15)).
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{
+		makeAnalyticsEvent("twt-late-overhang", "sk-twt-1", "auth-twt-1", "claude", "claude-sonnet", winFrom.Add(10*time.Minute), 300),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	after := readTelemetry()
+	if after.Coverage.FactRequests != 2 {
+		t.Fatalf("sealed trends/telemetry missed late event in 15m widened overhang: got coverage.fact_requests=%d, want 2", after.Coverage.FactRequests)
+	}
+	if after.Window.ToMS != winTo.UnixMilli() {
+		t.Fatalf("telemetry response window.to changed to %d, want requested %d", after.Window.ToMS, winTo.UnixMilli())
+	}
+	handler.SetAnalyticsCacheEnabled(false)
+	uncached := readTelemetry()
+	if after.Coverage.FactRequests != uncached.Coverage.FactRequests {
+		t.Fatalf("cached vs uncached coverage.fact_requests mismatch: cached=%d uncached=%d", after.Coverage.FactRequests, uncached.Coverage.FactRequests)
 	}
 }

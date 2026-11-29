@@ -206,7 +206,9 @@ func foldTrendsUsage(rows []repository.UsageFactRow, bucket insightsBucket, zone
 // @Param provider query []string false "Provider filter" collectionFormat(multi)
 // @Param auth_index query []string false "Credential filter" collectionFormat(multi)
 // @Param client_agent query []string false "Client program filter" collectionFormat(multi)
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} TrendsUsageResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
@@ -278,7 +280,7 @@ func (h *Handler) trendsUsage(writer http.ResponseWriter, request *http.Request)
 		if h.tryServeSealedResponse(ctx, writer, request, "trends_usage", scope, filterDigest, respKey, wm) {
 			return
 		}
-		result, _, _, _, _, _, _, reusedSeg, err := h.readTrendsUsageCached(ctx, request, scope, filterDigest, wm, resolved, group, top, true)
+		result, facts, prior, baselineFacts, hasPrior, hasBaselineFacts, _, reusedSeg, err := h.readTrendsUsageCached(ctx, request, scope, filterDigest, wm, resolved, group, top, true)
 		if err != nil {
 			writeInternalError(writer, fmt.Errorf("read usage trends: %w", err))
 			return
@@ -298,7 +300,14 @@ func (h *Handler) trendsUsage(writer http.ResponseWriter, request *http.Request)
 			outcome = "partial_hit"
 		}
 		if payload, ok := h.writeAnalyticsResponse(writer, request, "trends_usage", scope, filterDigest, wm, result, false, outcome); ok {
-			h.storeSealedResponse(respKey, wm, max(window.ToMS, compToReq), false, filterDigest, payload)
+			sealedEnd := max(window.ToMS, result.Window.ToMS, facts.ToMS, compToReq)
+			if hasPrior {
+				sealedEnd = max(sealedEnd, prior.ToMS)
+			}
+			if hasBaselineFacts {
+				sealedEnd = max(sealedEnd, baselineFacts.ToMS)
+			}
+			h.storeSealedResponse(respKey, wm, sealedEnd, false, filterDigest, payload)
 		}
 		return
 	}
@@ -432,6 +441,10 @@ func (h *Handler) trendsUsage(writer http.ResponseWriter, request *http.Request)
 		actualFirst, actualLast = actualGrid[0], actualGrid[len(actualGrid)-1]
 	}
 	respCopy := result
+	entryBytes := int64(len(payload)) + estimateFactResultBytes(facts) + estimateFactResultBytes(prior) + 512
+	if hasBaselineFacts {
+		entryBytes += estimateFactResultBytes(baselineFacts)
+	}
 	h.analyticsCache.responses.set(slideKey, &trendsUsageSlidingEntry{
 		watermark:        wm,
 		fromMS:           window.FromMS,
@@ -452,7 +465,7 @@ func (h *Handler) trendsUsage(writer http.ResponseWriter, request *http.Request)
 		hasBaselineFacts: hasBaselineFacts,
 		names:            names,
 		response:         &respCopy,
-	}, int64(len(payload))+estimateFactResultBytes(facts)+estimateFactResultBytes(prior)+512, analyticsSlidingTTL, time.Now())
+	}, entryBytes, analyticsSlidingTTL, time.Now())
 }
 
 func isCalendarPreset(preset string) bool {
