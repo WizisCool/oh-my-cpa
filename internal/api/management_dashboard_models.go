@@ -174,8 +174,11 @@ func (h *Handler) dashboardModels(writer http.ResponseWriter, request *http.Requ
 	}
 
 	apiKey := h.resolveDashboardAPIKey(request)
-	if !h.analyticsCacheEnabled() {
-		h.recordAnalyticsBypass("dashboard_models")
+	scope, cacheable := h.analyticsRequestCacheable(writer, request)
+	if !cacheable {
+		if !h.analyticsCacheEnabled() {
+			h.recordAnalyticsBypass("dashboard_models")
+		}
 		buckets, err := h.repo.QueryUsageModelBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, window.BucketMS,
 			repository.UsageModelBucketOptions{GroupBy: dimension, APIGroupKey: apiKey})
 		if err != nil {
@@ -198,7 +201,6 @@ func (h *Handler) dashboardModels(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 
-	scope := h.analyticsPrincipalScope(request)
 	filterDigest := h.analyticsAPIKeyDigest(apiKey)
 	zoneName := h.insightsZone().String()
 	refNowMS := now.UnixMilli()
@@ -214,6 +216,10 @@ func (h *Handler) dashboardModels(writer http.ResponseWriter, request *http.Requ
 		buckets, reusedSeg, err := h.queryDashboardModelBucketsCached(ctx, scope, filterDigest, wm, window, dimension, apiKey, true)
 		if err != nil {
 			writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", err))
+			return
+		}
+		if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+			writeJSON(writer, http.StatusOK, buildResponse(buckets))
 			return
 		}
 		outcome := "miss"
@@ -242,6 +248,10 @@ func (h *Handler) dashboardModels(writer http.ResponseWriter, request *http.Requ
 	buckets, reusedSeg, err := h.queryDashboardModelBucketsCached(ctx, scope, filterDigest, wm, window, dimension, apiKey, false)
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", err))
+		return
+	}
+	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+		writeJSON(writer, http.StatusOK, buildResponse(buckets))
 		return
 	}
 	h.analyticsCache.responses.set(slideKey, &dashboardModelsSlidingEntry{

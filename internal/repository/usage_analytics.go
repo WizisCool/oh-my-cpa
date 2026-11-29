@@ -7,9 +7,15 @@ import (
 	"fmt"
 )
 
-// AnalyticsWatermark combines process-local mutation counters with lightweight
-// O(1) SQLite index edge probes so analytics caches detect both Repository
-// writes and any direct SQL mutations.
+// AnalyticsWatermark combines process-local Repository mutation counters with
+// lightweight O(1) SQLite index edge probes. Supported runtime writes (events,
+// inbox changes, fact folds, retention/lifecycle, pricing/backfills, timezone,
+// TPS mode, and client key aliases) bump the atomic revisions; startup schema
+// backfills run inside Open() before Repository is constructed. The SQLite edge
+// probes additionally detect direct SQL appends, head/tail truncations, fact
+// checkpoints, inbox appends, and lifecycle horizon updates. Out-of-band raw
+// SQL in-place UPDATEs or interior DELETEs that leave all edge watermarks
+// unchanged are bounded by cache TTL rather than detected synchronously.
 type AnalyticsWatermark struct {
 	Revision          uint64
 	MetaRevision      uint64
@@ -24,7 +30,9 @@ type AnalyticsWatermark struct {
 
 // SealedBaseMatches reports whether two watermarks share the same historical
 // base (no metadata/pricing/alias/tz/tps change, no retention shift, no fact
-// fold or deletion, and no decrease in max event id).
+// fold or deletion, and no decrease in max event id). When other.MaxEventID >
+// w.MaxEventID, callers must pair this check with MinUsageEventTimestampAfterID
+// to verify no late-arriving historical event landed at or before the sealed end.
 func (w AnalyticsWatermark) SealedBaseMatches(other AnalyticsWatermark) bool {
 	return w.MetaRevision == other.MetaRevision &&
 		w.MinEventID == other.MinEventID &&

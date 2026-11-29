@@ -257,8 +257,11 @@ func (h *Handler) dashboard(writer http.ResponseWriter, request *http.Request) {
 	response := newDashboardResponse(window)
 	apiKey := h.resolveDashboardAPIKey(request)
 
-	if !h.analyticsCacheEnabled() {
-		h.recordAnalyticsBypass("dashboard")
+	scope, cacheable := h.analyticsRequestCacheable(writer, request)
+	if !cacheable {
+		if !h.analyticsCacheEnabled() {
+			h.recordAnalyticsBypass("dashboard")
+		}
 		facts, err := h.queryDashboard(ctx, window, apiKey)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -289,7 +292,6 @@ func (h *Handler) dashboard(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 
-	scope := h.analyticsPrincipalScope(request)
 	filterDigest := h.analyticsAPIKeyDigest(apiKey)
 	zone := h.insightsZone()
 	zoneName := zone.String()
@@ -314,6 +316,22 @@ func (h *Handler) dashboard(writer http.ResponseWriter, request *http.Request) {
 		}
 		h.populateDashboardResponse(ctx, &response, facts)
 		degraded := len(response.Errors) > 0
+		_, consistent := h.analyticsWatermarkUnchanged(ctx, wm)
+		if !consistent {
+			freshFacts, freshErr := h.queryDashboard(ctx, window, apiKey)
+			if freshErr != nil {
+				if errors.Is(freshErr, sql.ErrNoRows) {
+					writeJSON(writer, http.StatusOK, newDashboardResponse(window))
+					return
+				}
+				writeInternalError(writer, fmt.Errorf("query usage analytics: %w", freshErr))
+				return
+			}
+			response = newDashboardResponse(window)
+			h.populateDashboardResponse(ctx, &response, freshFacts)
+			writeJSON(writer, http.StatusOK, response)
+			return
+		}
 		outcome := "miss"
 		if reusedSeg {
 			outcome = "partial_hit"
@@ -349,7 +367,7 @@ func (h *Handler) dashboard(writer http.ResponseWriter, request *http.Request) {
 					response.Coverage.HasUsage = entry.hasUsage
 				} else {
 					h.populateDashboardResponse(ctx, &response, facts)
-					if len(response.Errors) == 0 {
+					if _, unchanged := h.analyticsWatermarkUnchanged(ctx, wm); unchanged && len(response.Errors) == 0 {
 						updated := *entry
 						updated.hasCoverage = true
 						updated.pendingInbox = response.Coverage.PendingInbox
@@ -374,6 +392,22 @@ func (h *Handler) dashboard(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	h.populateDashboardResponse(ctx, &response, facts)
+	_, consistent := h.analyticsWatermarkUnchanged(ctx, wm)
+	if !consistent {
+		freshFacts, freshErr := h.queryDashboard(ctx, window, apiKey)
+		if freshErr != nil {
+			if errors.Is(freshErr, sql.ErrNoRows) {
+				writeJSON(writer, http.StatusOK, newDashboardResponse(window))
+				return
+			}
+			writeInternalError(writer, fmt.Errorf("query usage analytics: %w", freshErr))
+			return
+		}
+		response = newDashboardResponse(window)
+		h.populateDashboardResponse(ctx, &response, freshFacts)
+		writeJSON(writer, http.StatusOK, response)
+		return
+	}
 	degraded := len(response.Errors) > 0
 	if !degraded {
 		entry := &dashboardSlidingEntry{
@@ -489,8 +523,11 @@ func (h *Handler) dashboardTail(writer http.ResponseWriter, request *http.Reques
 		response.Live.TailFromMS = firstBucketMS(response.Requests.Series)
 	}
 
-	if !h.analyticsCacheEnabled() {
-		h.recordAnalyticsBypass("dashboard_tail")
+	scope, cacheable := h.analyticsRequestCacheable(writer, request)
+	if !cacheable {
+		if !h.analyticsCacheEnabled() {
+			h.recordAnalyticsBypass("dashboard_tail")
+		}
 		facts, err := h.queryDashboard(ctx, window, apiKey)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -521,7 +558,6 @@ func (h *Handler) dashboardTail(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 
-	scope := h.analyticsPrincipalScope(request)
 	filterDigest := h.analyticsAPIKeyDigest(apiKey)
 	zone := h.insightsZone()
 	zoneName := zone.String()
@@ -545,6 +581,21 @@ func (h *Handler) dashboardTail(writer http.ResponseWriter, request *http.Reques
 			return
 		}
 		applyTail(facts)
+		if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+			freshFacts, freshErr := h.queryDashboard(ctx, window, apiKey)
+			if freshErr != nil {
+				if errors.Is(freshErr, sql.ErrNoRows) {
+					writeJSON(writer, http.StatusOK, response)
+					return
+				}
+				writeInternalError(writer, fmt.Errorf("query usage analytics: %w", freshErr))
+				return
+			}
+			response.Errors = []string{}
+			applyTail(freshFacts)
+			writeJSON(writer, http.StatusOK, response)
+			return
+		}
 		degraded := len(response.Errors) > 0
 		outcome := "miss"
 		if reusedSeg {
@@ -587,6 +638,21 @@ func (h *Handler) dashboardTail(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 	applyTail(facts)
+	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+		freshFacts, freshErr := h.queryDashboard(ctx, window, apiKey)
+		if freshErr != nil {
+			if errors.Is(freshErr, sql.ErrNoRows) {
+				writeJSON(writer, http.StatusOK, response)
+				return
+			}
+			writeInternalError(writer, fmt.Errorf("query usage analytics: %w", freshErr))
+			return
+		}
+		response.Errors = []string{}
+		applyTail(freshFacts)
+		writeJSON(writer, http.StatusOK, response)
+		return
+	}
 	degraded := len(response.Errors) > 0
 	if !degraded {
 		entry := &dashboardSlidingEntry{
@@ -803,8 +869,18 @@ func (h *Handler) canReuseDashboardSliding(
 ) bool {
 	var extra []repository.UsageTimeRange
 	if hasComp {
+		if entry.comparison != nil && (entry.comparison.fromMS != entry.compFromMS || entry.comparison.toMS != entry.compToMS) &&
+			(compFrom != entry.compFromMS || compTo != entry.compToMS) {
+			return false
+		}
+		zone := h.insightsZone()
+		oldBucketMS, _, oldBucket := compareBucketSpec(entry.compFromMS, entry.compToMS, zone)
+		newBucketMS, _, newBucket := compareBucketSpec(compFrom, compTo, zone)
+		if oldBucketMS != newBucketMS || oldBucket != newBucket {
+			return false
+		}
 		var ok bool
-		extra, ok = comparisonSlivers(entry.compFromMS, entry.compToMS, compFrom, compTo, curWM.MaxTimestampMS)
+		extra, ok = comparisonSlivers(entry.compFromMS, entry.compToMS, compFrom, compTo, curWM)
 		if !ok {
 			return false
 		}
@@ -909,7 +985,9 @@ func (h *Handler) queryDashboardComparisonCached(
 		robustCostedReqs:  unscaled.baselineCostedRequests,
 	}
 	if compIsSealed {
-		h.analyticsCache.segments.set(compKey, entry, 256, analyticsSealedTTL, time.Now())
+		if _, unchanged := h.analyticsWatermarkUnchanged(ctx, wm); unchanged {
+			h.analyticsCache.segments.set(compKey, entry, 256, analyticsSealedTTL, time.Now())
+		}
 	}
 	return entry.project(entry.fromMS, entry.toMS, currentSpanMS, isSameStretch), entry, reusedSeg, nil
 }

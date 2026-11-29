@@ -321,8 +321,11 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 		writeInsightsRangeError(writer, message)
 		return
 	}
-	if !h.analyticsCacheEnabled() {
-		h.recordAnalyticsBypass("trends_telemetry")
+	scope, cacheable := h.analyticsRequestCacheable(writer, request)
+	if !cacheable {
+		if !h.analyticsCacheEnabled() {
+			h.recordAnalyticsBypass("trends_telemetry")
+		}
 		result, err := h.readTrendsTelemetry(ctx, request, resolved.window, group, top)
 		if err != nil {
 			writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
@@ -343,7 +346,6 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 
-	scope := h.analyticsPrincipalScope(request)
 	filterDigest := h.analyticsFilterDigest(request)
 	zone := h.insightsZone()
 	window := resolved.window
@@ -358,6 +360,10 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 		result, err := h.readTrendsTelemetry(ctx, request, window, group, top)
 		if err != nil {
 			writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
+			return
+		}
+		if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+			writeJSON(writer, http.StatusOK, result)
 			return
 		}
 		if payload, ok := h.writeAnalyticsResponse(writer, request, "trends_telemetry", scope, filterDigest, wm, result, false, "miss"); ok {
@@ -378,12 +384,16 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 		firstB, lastB = grid[0], grid[len(grid)-1]
 	}
 	if raw, ok := h.analyticsCache.responses.get(slideKey, time.Now()); ok {
-		if entry, ok := raw.(*trendsTelemetrySlidingEntry); ok {
+		if entry, ok := raw.(*trendsTelemetrySlidingEntry); ok && window.ToMS >= wm.DetailHorizonMS {
 			gridOK := len(grid) == entry.bucketCount && firstB == entry.firstBucketMS && lastB == entry.lastBucketMS
-			boundsOK := !entry.response.Window.Widened || entry.fromMS == window.FromMS
-			if gridOK && boundsOK && h.canReuseSlidingWatermark(ctx, entry.watermark, wm, entry.fromMS, entry.toMS, window.FromMS, window.ToMS) {
+			truncated := wm.DetailHorizonMS > 0 && window.FromMS < wm.DetailHorizonMS
+			truncOK := truncated == entry.response.Coverage.IsTruncatedByRetention
+			boundsOK := (!entry.response.Window.Widened && !truncated) || entry.fromMS == window.FromMS
+			if gridOK && truncOK && boundsOK && h.canReuseSlidingWatermark(ctx, entry.watermark, wm, entry.fromMS, entry.toMS, window.FromMS, window.ToMS) {
 				resp := entry.response
-				resp.Window.FromMS = window.FromMS
+				if !resp.Window.Widened {
+					resp.Window.FromMS = window.FromMS
+				}
 				resp.Window.ToMS = window.ToMS
 				h.writeAnalyticsResponse(writer, request, "trends_telemetry", scope, filterDigest, wm, resp, false, "hit")
 				return
@@ -394,6 +404,10 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 	result, err := h.readTrendsTelemetry(ctx, request, window, group, top)
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
+		return
+	}
+	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+		writeJSON(writer, http.StatusOK, result)
 		return
 	}
 	payload, ok := h.writeAnalyticsResponse(writer, request, "trends_telemetry", scope, filterDigest, wm, result, false, "miss")
@@ -408,7 +422,7 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 		lastBucketMS:  lastB,
 		bucketCount:   len(grid),
 		response:      result,
-	}, int64(len(payload))+512, analyticsSlidingTTL, time.Now())
+	}, estimateTrendsTelemetrySlidingBytes(result, len(payload)), analyticsSlidingTTL, time.Now())
 }
 
 func (h *Handler) readTrendsTelemetry(ctx context.Context, request *http.Request, window insightsWindow, group repository.UsageDimension, top int) (TrendsTelemetryResponseDTO, error) {

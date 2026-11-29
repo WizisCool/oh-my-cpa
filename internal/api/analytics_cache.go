@@ -28,7 +28,7 @@ const (
 
 	analyticsResponseMaxEntries    = 512
 	analyticsResponseMaxBytes      = 32 << 20 // 32 MiB
-	analyticsResponseMaxEntryBytes = 8 << 20  // 8 MiB
+	analyticsResponseMaxEntryBytes = 16 << 20 // 16 MiB (fits one 60k-row Insights cube, bounds cache at 32 MiB)
 	analyticsSegmentMaxEntries     = 1024
 	analyticsSegmentMaxBytes       = 32 << 20 // 32 MiB
 	analyticsSegmentMaxEntryBytes  = 4 << 20  // 4 MiB
@@ -380,19 +380,52 @@ func (c *analyticsCache) hmacHex(purpose, value string) string {
 	return hex.EncodeToString(mac.Sum(nil))[:32]
 }
 
-// analyticsPrincipalScope binds cache entries and ETags to the caller's
-// authentication domain without ever storing raw cookies or bearer tokens.
+// analyticsPrincipalScope binds cache entries and ETags to the identity
+// actually authenticated by the middleware without storing raw credentials.
+// Mirroring requireConsoleOrCapability, Authorization is honored only on
+// /api/v1/capabilities routes; all /api/v1/management/* analytics routes use
+// the validated session cookie exclusively so an arbitrary ignored Authorization
+// header can never merge two distinct cookie sessions.
 func (h *Handler) analyticsPrincipalScope(request *http.Request) string {
 	if h == nil || h.analyticsCache == nil || request == nil {
-		return "none"
+		return ""
 	}
-	if bearer := strings.TrimSpace(request.Header.Get("Authorization")); bearer != "" {
-		return "b:" + h.analyticsCache.hmacHex("principal-bearer", bearer)
+	capPrefix := strings.TrimRight(h.cfg.BasePath, "/") + "/api/v1/capabilities"
+	if request.URL != nil && (request.URL.Path == capPrefix || strings.HasPrefix(request.URL.Path, capPrefix+"/")) {
+		if bearer := strings.TrimSpace(request.Header.Get("Authorization")); bearer != "" {
+			return "b:" + h.analyticsCache.hmacHex("principal-bearer", bearer)
+		}
+	}
+	if h.auth != nil {
+		if !h.auth.Valid(request) {
+			return ""
+		}
+		if cookie, err := request.Cookie(auth.CookieName); err == nil && cookie.Value != "" {
+			return "c:" + h.analyticsCache.hmacHex("principal-cookie", cookie.Value)
+		}
+		return ""
 	}
 	if cookie, err := request.Cookie(auth.CookieName); err == nil && cookie.Value != "" {
 		return "c:" + h.analyticsCache.hmacHex("principal-cookie", cookie.Value)
 	}
 	return "a:" + h.analyticsCache.hmacHex("principal-anon", "anonymous")
+}
+
+// analyticsRequestCacheable returns the authenticated principal scope when the
+// cache is enabled and the response is eligible for private revalidation
+// (authenticated principal present and no Set-Cookie header issued on this turn).
+func (h *Handler) analyticsRequestCacheable(writer http.ResponseWriter, request *http.Request) (string, bool) {
+	if !h.analyticsCacheEnabled() {
+		return "", false
+	}
+	if writer != nil && len(writer.Header().Values("Set-Cookie")) > 0 {
+		return "", false
+	}
+	scope := h.analyticsPrincipalScope(request)
+	if scope == "" {
+		return "", false
+	}
+	return scope, true
 }
 
 // analyticsAPIKeyDigest converts an already-resolved or raw api_key into a
@@ -531,7 +564,7 @@ func (h *Handler) writeAnalyticsResponse(
 	degraded bool,
 	outcome string,
 ) ([]byte, bool) {
-	if !h.analyticsCacheEnabled() || degraded {
+	if !h.analyticsCacheEnabled() || degraded || scope == "" || len(writer.Header().Values("Set-Cookie")) > 0 {
 		writer.Header().Set("Cache-Control", "no-store")
 		writeJSON(writer, http.StatusOK, value)
 		return nil, false
@@ -570,6 +603,7 @@ type sealedGuard struct {
 	watermark          repository.AnalyticsWatermark
 	sealedEndMS        int64
 	verifiedMaxEventID int64
+	verifiedMaxTS      int64
 	requireExactInbox  bool
 }
 
@@ -578,6 +612,7 @@ func newSealedGuard(wm repository.AnalyticsWatermark, sealedEndMS int64, require
 		watermark:          wm,
 		sealedEndMS:        sealedEndMS,
 		verifiedMaxEventID: wm.MaxEventID,
+		verifiedMaxTS:      wm.MaxTimestampMS,
 		requireExactInbox:  requireExactInbox,
 	}
 }
@@ -586,6 +621,7 @@ func (g *sealedGuard) isValid(ctx context.Context, repo *repository.Repository, 
 	g.mu.Lock()
 	baseWM := g.watermark
 	verifiedID := g.verifiedMaxEventID
+	verifiedMaxTS := g.verifiedMaxTS
 	sealedEndMS := g.sealedEndMS
 	requireExactInbox := g.requireExactInbox
 	g.mu.Unlock()
@@ -597,7 +633,8 @@ func (g *sealedGuard) isValid(ctx context.Context, repo *repository.Repository, 
 		return false
 	}
 	if curWM.MaxEventID <= verifiedID {
-		return true
+		// Reject a raw SQL top-row replace that preserves MAX(id) while changing MAX(timestamp_ms).
+		return curWM.MaxTimestampMS == verifiedMaxTS
 	}
 	if repo == nil || curWM.MaxEventID-verifiedID > analyticsMaxVerifyDelta {
 		return false
@@ -612,6 +649,7 @@ func (g *sealedGuard) isValid(ctx context.Context, repo *repository.Repository, 
 	g.mu.Lock()
 	if curWM.MaxEventID > g.verifiedMaxEventID {
 		g.verifiedMaxEventID = curWM.MaxEventID
+		g.verifiedMaxTS = curWM.MaxTimestampMS
 	}
 	g.mu.Unlock()
 	return true
@@ -734,7 +772,7 @@ func (h *Handler) canReuseSlidingWatermark(
 	if curFromMS > prevFromMS {
 		slivers = append(slivers, repository.UsageTimeRange{FromMS: prevFromMS, ToMS: curFromMS - 1})
 	}
-	if curToMS > prevToMS && curWM.MaxTimestampMS > prevToMS {
+	if curToMS > prevToMS && (curWM.MaxTimestampMS > prevToMS || curWM.DetailHorizonMS > prevToMS) {
 		slivers = append(slivers, repository.UsageTimeRange{FromMS: prevToMS + 1, ToMS: curToMS})
 	}
 	for _, extra := range extraRanges {
@@ -745,11 +783,20 @@ func (h *Handler) canReuseSlidingWatermark(
 	if len(slivers) == 0 {
 		return true
 	}
+	// usage_events is purged below DetailHorizonMS (data lives in permanent rollups
+	// instead), so HasUsageEventsInRanges cannot prove a pre-horizon sliver is empty.
+	if curWM.DetailHorizonMS > 0 {
+		for _, span := range slivers {
+			if span.FromMS < curWM.DetailHorizonMS {
+				return false
+			}
+		}
+	}
 	hasEvents, err := h.repo.HasUsageEventsInRanges(ctx, defaultInstanceID(), slivers)
 	return err == nil && !hasEvents
 }
 
-func comparisonSlivers(prevFrom, prevTo, curFrom, curTo, maxTS int64) ([]repository.UsageTimeRange, bool) {
+func comparisonSlivers(prevFrom, prevTo, curFrom, curTo int64, wm repository.AnalyticsWatermark) ([]repository.UsageTimeRange, bool) {
 	if curTo < prevTo {
 		return nil, false
 	}
@@ -763,7 +810,7 @@ func comparisonSlivers(prevFrom, prevTo, curFrom, curTo, maxTS int64) ([]reposit
 	} else if curFrom < prevFrom {
 		slivers = append(slivers, repository.UsageTimeRange{FromMS: curFrom, ToMS: prevFrom - 1})
 	}
-	if curTo > prevTo && maxTS > prevTo {
+	if curTo > prevTo && (wm.MaxTimestampMS > prevTo || wm.DetailHorizonMS > prevTo) {
 		slivers = append(slivers, repository.UsageTimeRange{FromMS: prevTo + 1, ToMS: curTo})
 	}
 	return slivers, true
@@ -829,7 +876,52 @@ func factCalendarSignature(cal *repository.UsageCalendar) string {
 	return string(cal.Unit) + "@" + loc
 }
 
-func sealedFactSegmentKey(scope, filterDigest string, query repository.UsageFactQuery, fromMS, toMS int64) string {
+func (h *Handler) factQueryFilterDigest(query repository.UsageFactQuery) string {
+	if h == nil || h.analyticsCache == nil {
+		return "none"
+	}
+	mac := hmac.New(sha256.New, h.analyticsCache.secret[:])
+	_, _ = mac.Write([]byte("fact-query-filters-v1"))
+	if len(query.Filters) > 0 {
+		dims := make([]string, 0, len(query.Filters))
+		for d, vals := range query.Filters {
+			if len(vals) > 0 {
+				dims = append(dims, string(d))
+			}
+		}
+		slices.Sort(dims)
+		for _, dimName := range dims {
+			dim := repository.UsageDimension(dimName)
+			vals := slices.Clone(query.Filters[dim])
+			slices.Sort(vals)
+			vals = slices.Compact(vals)
+			_, _ = mac.Write([]byte{0})
+			_, _ = mac.Write([]byte(dimName))
+			for _, v := range vals {
+				_, _ = mac.Write([]byte{1})
+				if dim == repository.UsageDimensionKey {
+					_, _ = mac.Write([]byte(h.analyticsAPIKeyDigest(v)))
+				} else {
+					_, _ = mac.Write([]byte(v))
+				}
+			}
+		}
+	}
+	if len(query.ClientAgents) > 0 {
+		agents := slices.Clone(query.ClientAgents)
+		slices.Sort(agents)
+		agents = slices.Compact(agents)
+		_, _ = mac.Write([]byte{0})
+		_, _ = mac.Write([]byte("client_agents"))
+		for _, a := range agents {
+			_, _ = mac.Write([]byte{1})
+			_, _ = mac.Write([]byte(a))
+		}
+	}
+	return hex.EncodeToString(mac.Sum(nil))[:32]
+}
+
+func (h *Handler) sealedFactSegmentKey(scope string, query repository.UsageFactQuery, fromMS, toMS int64) string {
 	return fmt.Sprintf("fseg|%s|%s|%s|%s|%d|%d|%d|%s",
 		scope,
 		query.InstanceID,
@@ -838,8 +930,19 @@ func sealedFactSegmentKey(scope, filterDigest string, query repository.UsageFact
 		query.BucketMS,
 		fromMS,
 		toMS,
-		filterDigest,
+		h.factQueryFilterDigest(query),
 	)
+}
+
+func (h *Handler) analyticsWatermarkUnchanged(ctx context.Context, wm repository.AnalyticsWatermark) (repository.AnalyticsWatermark, bool) {
+	if h == nil || h.repo == nil {
+		return wm, false
+	}
+	after, err := h.repo.AnalyticsWatermark(ctx, defaultInstanceID())
+	if err != nil {
+		return wm, false
+	}
+	return after, after == wm
 }
 
 func calendarUnitToInsightsBucket(unit repository.UsageCalendarUnit) insightsBucket {
@@ -861,13 +964,13 @@ func isClientFactQuery(query repository.UsageFactQuery) bool {
 }
 
 // queryUsageFactsCached executes query while reusing cached sealed historical
-// sub-segments whenever possible. If the entire query is sealed (toMS < nowMS
-// and sealedWhole == true), it caches the whole result directly. Otherwise it
-// splits [fromMS, toMS] into [leftEdge] + [sealedCore] + [liveRightEdge] on
-// exact bucket/calendar boundaries so the live edge is always queried fresh.
+// sub-segments whenever possible. If a concurrent write advances the analytics
+// watermark during an uncached read, any mixed cached+live merge is discarded
+// in favor of a single consistent QueryUsageFacts snapshot and no segment is
+// stored under the stale watermark.
 func (h *Handler) queryUsageFactsCached(
 	ctx context.Context,
-	scope, filterDigest string,
+	scope, _ string,
 	wm repository.AnalyticsWatermark,
 	query repository.UsageFactQuery,
 	anchoredStart, sealedWhole bool,
@@ -877,27 +980,30 @@ func (h *Handler) queryUsageFactsCached(
 		return res, false, err
 	}
 	horizonMS := wm.DetailHorizonMS
-	query.HorizonMS = &horizonMS
+	pinnedQuery := query
+	pinnedQuery.HorizonMS = &horizonMS
 	// Sealed whole query (e.g. yesterday comparison window).
 	if sealedWhole {
-		key := sealedFactSegmentKey(scope, filterDigest, query, query.FromMS, query.ToMS)
+		key := h.sealedFactSegmentKey(scope, pinnedQuery, pinnedQuery.FromMS, pinnedQuery.ToMS)
 		if cached, ok := h.getSealedFactSegment(ctx, key, wm); ok {
 			return cached, true, nil
 		}
-		res, err = h.repo.QueryUsageFacts(ctx, query)
+		res, err = h.repo.QueryUsageFacts(ctx, pinnedQuery)
 		if err != nil {
 			return res, false, err
 		}
-		h.putSealedFactSegment(key, wm, query.ToMS, res)
+		if _, unchanged := h.analyticsWatermarkUnchanged(ctx, wm); unchanged {
+			h.putSealedFactSegment(key, wm, pinnedQuery.ToMS, res)
+		}
 		return res, false, nil
 	}
 
-	effectiveFrom := query.FromMS
-	effectiveTo := query.ToMS
+	effectiveFrom := pinnedQuery.FromMS
+	effectiveTo := pinnedQuery.ToMS
 	clipped := false
-	if isClientFactQuery(query) && horizonMS > 0 && effectiveFrom < horizonMS {
+	if isClientFactQuery(pinnedQuery) && horizonMS > 0 && effectiveFrom < horizonMS {
 		if effectiveTo < horizonMS {
-			res, err = h.repo.QueryUsageFacts(ctx, query)
+			res, err = h.repo.QueryUsageFacts(ctx, pinnedQuery)
 			return res, false, err
 		}
 		effectiveFrom = horizonMS
@@ -906,8 +1012,8 @@ func (h *Handler) queryUsageFactsCached(
 
 	var coreFrom, coreTo int64
 	canSplit := false
-	if query.Calendar == nil {
-		alignedFrom, alignedTo, alignedBucket := repository.AlignUsageWindow(horizonMS, effectiveFrom, effectiveTo, query.BucketMS)
+	if pinnedQuery.Calendar == nil {
+		alignedFrom, alignedTo, alignedBucket := repository.AlignUsageWindow(horizonMS, effectiveFrom, effectiveTo, pinnedQuery.BucketMS)
 		splitStep := alignedBucket
 		if splitStep <= 0 {
 			splitStep = repository.HourBucketMS
@@ -922,16 +1028,16 @@ func (h *Handler) queryUsageFactsCached(
 		if coreFrom <= coreTo && coreTo < alignedTo && (coreTo-coreFrom+1) >= splitStep {
 			if horizonMS == 0 || coreFrom >= horizonMS || ((coreTo+1)%repository.QuarterHourBucketMS == 0) {
 				effectiveFrom, effectiveTo = alignedFrom, alignedTo
-				query.BucketMS = alignedBucket
+				pinnedQuery.BucketMS = alignedBucket
 				canSplit = true
 			}
 		}
 	} else {
-		zone := query.Calendar.Location
+		zone := pinnedQuery.Calendar.Location
 		if zone == nil {
 			zone = time.UTC
 		}
-		bucket := calendarUnitToInsightsBucket(query.Calendar.Unit)
+		bucket := calendarUnitToInsightsBucket(pinnedQuery.Calendar.Unit)
 		liveStart := bucket.bucketStart(time.UnixMilli(effectiveTo), zone).UnixMilli()
 		coreEnd := liveStart - 1
 		if anchoredStart {
@@ -952,14 +1058,14 @@ func (h *Handler) queryUsageFactsCached(
 	}
 
 	if !canSplit {
-		res, err = h.repo.QueryUsageFacts(ctx, query)
+		res, err = h.repo.QueryUsageFacts(ctx, pinnedQuery)
 		return res, false, err
 	}
 
-	coreQuery := query
+	coreQuery := pinnedQuery
 	coreQuery.FromMS = coreFrom
 	coreQuery.ToMS = coreTo
-	coreKey := sealedFactSegmentKey(scope, filterDigest, coreQuery, coreFrom, coreTo)
+	coreKey := h.sealedFactSegmentKey(scope, coreQuery, coreFrom, coreTo)
 
 	coreResult, coreHit := h.getSealedFactSegment(ctx, coreKey, wm)
 
@@ -972,7 +1078,7 @@ func (h *Handler) queryUsageFactsCached(
 		err = h.repo.QueryUsageFactsSnapshot(ctx, func(queryFacts func(repository.UsageFactQuery) (repository.UsageFactResult, error)) error {
 			var qErr error
 			if hasLeft {
-				lq := query
+				lq := pinnedQuery
 				lq.FromMS = effectiveFrom
 				lq.ToMS = coreFrom - 1
 				leftResult, qErr = queryFacts(lq)
@@ -987,7 +1093,7 @@ func (h *Handler) queryUsageFactsCached(
 				}
 			}
 			if hasRight {
-				rq := query
+				rq := pinnedQuery
 				rq.FromMS = coreTo + 1
 				rq.ToMS = effectiveTo
 				rightResult, qErr = queryFacts(rq)
@@ -1000,7 +1106,20 @@ func (h *Handler) queryUsageFactsCached(
 		if err != nil {
 			return repository.UsageFactResult{}, false, err
 		}
-		if !coreHit {
+		_, unchanged := h.analyticsWatermarkUnchanged(ctx, wm)
+		if !unchanged {
+			if coreHit {
+				// Cached core (observed at wm) cannot be safely combined with live edges
+				// read after a concurrent write; fall back to a single read snapshot.
+				freshQuery := query
+				freshQuery.HorizonMS = nil
+				single, singleErr := h.repo.QueryUsageFacts(ctx, freshQuery)
+				return single, false, singleErr
+			}
+			// !coreHit: left, core, and right all came from the same QueryUsageFactsSnapshot
+			// transaction, so the merged result is snapshot-consistent; simply skip caching
+			// coreResult under the stale wm.
+		} else if !coreHit {
 			h.putSealedFactSegment(coreKey, wm, coreTo, coreResult)
 		}
 	}
@@ -1169,6 +1288,81 @@ type heatmapSlidingEntry struct {
 	days          []dashboardTokenHeatmapDay
 }
 
+type compareGridSig struct {
+	bucketMS      int64
+	bucket        insightsBucket
+	firstBucketMS int64
+	lastBucketMS  int64
+	bucketCount   int
+}
+
+func computeCompareGridSig(fromMS, toMS int64, zone *time.Location) compareGridSig {
+	if toMS < fromMS {
+		return compareGridSig{}
+	}
+	bucketMS, calendar, bucket := compareBucketSpec(fromMS, toMS, zone)
+	if calendar != nil {
+		starts := bucket.bucketStarts(fromMS, toMS, zone)
+		firstB, lastB := int64(0), int64(0)
+		if len(starts) > 0 {
+			firstB, lastB = starts[0], starts[len(starts)-1]
+		}
+		return compareGridSig{
+			bucket:        bucket,
+			firstBucketMS: firstB,
+			lastBucketMS:  lastB,
+			bucketCount:   len(starts),
+		}
+	}
+	firstStart := (fromMS / bucketMS) * bucketMS
+	lastStart := (toMS / bucketMS) * bucketMS
+	count := int((lastStart-firstStart)/bucketMS) + 1
+	return compareGridSig{
+		bucketMS:      bucketMS,
+		firstBucketMS: firstStart,
+		lastBucketMS:  lastStart,
+		bucketCount:   count,
+	}
+}
+
+func estimateInsightsCubeSlidingBytes(resp insightsCubeResponse, payloadLen int) int64 {
+	size := int64(512) + int64(payloadLen) + int64(len(resp.BucketStarts))*8
+	for _, row := range resp.Rows {
+		size += 24 + int64(cap(row))*8
+	}
+	for _, row := range resp.PreviousRows {
+		size += 24 + int64(cap(row))*8
+	}
+	for _, k := range resp.Dims.Keys {
+		size += 64 + int64(len(k.ID)+len(k.Alias)+len(k.Mask))
+	}
+	for _, s := range resp.Dims.CallPoints {
+		size += 16 + int64(len(s))
+	}
+	for _, s := range resp.Dims.Models {
+		size += 16 + int64(len(s))
+	}
+	for _, s := range resp.Dims.Providers {
+		size += 16 + int64(len(s))
+	}
+	for _, c := range resp.Dims.Credentials {
+		size += 32 + int64(len(c.AuthIndex)+len(c.AuthType))
+	}
+	return size
+}
+
+func estimateTrendsTelemetrySlidingBytes(resp TrendsTelemetryResponseDTO, payloadLen int) int64 {
+	size := int64(512) + int64(payloadLen) +
+		int64(len(resp.Buckets))*160 +
+		int64(len(resp.Scatter))*128 +
+		int64(len(resp.SubstitutionPairs))*96 +
+		int64(len(resp.FailureGroups))*160
+	for _, s := range resp.Series {
+		size += 192 + int64(len(s.Buckets))*160
+	}
+	return size
+}
+
 type insightsCubeSlidingEntry struct {
 	watermark      repository.AnalyticsWatermark
 	fromMS         int64
@@ -1177,6 +1371,8 @@ type insightsCubeSlidingEntry struct {
 	compToMS       int64
 	hasComp        bool
 	compareWidened bool
+	compCoarsened  bool
+	compGrid       compareGridSig
 	firstBucketMS  int64
 	lastBucketMS   int64
 	bucketCount    int
@@ -1204,6 +1400,8 @@ type trendsUsageSlidingEntry struct {
 	compFromMS       int64
 	compToMS         int64
 	hasComp          bool
+	compBucketMS     int64
+	compBucket       insightsBucket
 	bucket           insightsBucket
 	firstBucketMS    int64
 	lastBucketMS     int64

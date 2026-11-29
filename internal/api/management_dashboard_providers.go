@@ -103,8 +103,11 @@ func (h *Handler) dashboardProviders(writer http.ResponseWriter, request *http.R
 		Errors:      []string{},
 	}
 
-	if !h.analyticsCacheEnabled() {
-		h.recordAnalyticsBypass("dashboard_providers")
+	scope, cacheable := h.analyticsRequestCacheable(writer, request)
+	if !cacheable {
+		if !h.analyticsCacheEnabled() {
+			h.recordAnalyticsBypass("dashboard_providers")
+		}
 		rows, bucketMS, err := h.repo.QueryUsageProviderBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, requestedBucketMS)
 		if err != nil {
 			response.Errors = append(response.Errors, fmt.Sprintf("provider_buckets: %v", err))
@@ -131,7 +134,6 @@ func (h *Handler) dashboardProviders(writer http.ResponseWriter, request *http.R
 		return
 	}
 
-	scope := h.analyticsPrincipalScope(request)
 	const filterDigest = "all"
 	zoneName := h.insightsZone().String()
 	refNowMS := now.UnixMilli()
@@ -152,6 +154,10 @@ func (h *Handler) dashboardProviders(writer http.ResponseWriter, request *http.R
 		}
 		response.BucketMS = bucketMS
 		response.Providers, response.Credentials = foldProviderTraffic(rows)
+		if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+			writeJSON(writer, http.StatusOK, response)
+			return
+		}
 		outcome := "miss"
 		if reusedSeg {
 			outcome = "partial_hit"
@@ -186,6 +192,10 @@ func (h *Handler) dashboardProviders(writer http.ResponseWriter, request *http.R
 	}
 	response.BucketMS = bucketMS
 	response.Providers, response.Credentials = foldProviderTraffic(rows)
+	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+		writeJSON(writer, http.StatusOK, response)
+		return
+	}
 	h.analyticsCache.responses.set(slideKey, &dashboardProvidersSlidingEntry{
 		watermark:   wm,
 		fromMS:      window.FromMS,

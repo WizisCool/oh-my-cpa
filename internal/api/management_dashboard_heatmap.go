@@ -132,17 +132,15 @@ func (h *Handler) dashboardTokenHeatmap(writer http.ResponseWriter, request *htt
 	windows := heatmapDayWindows(asOf, zone)
 	today := localDay(asOf, zone)
 
-	cacheEnabled := h.analyticsCacheEnabled()
+	scope, cacheEnabled := h.analyticsRequestCacheable(writer, request)
 	var wm repository.AnalyticsWatermark
-	var scope string
 	if cacheEnabled {
 		if readWM, wmErr := h.repo.AnalyticsWatermark(ctx, defaultInstanceID()); wmErr == nil {
 			wm = readWM
-			scope = h.analyticsPrincipalScope(request)
 		} else {
 			cacheEnabled = false
 		}
-	} else {
+	} else if !h.analyticsCacheEnabled() {
 		h.recordAnalyticsBypass("dashboard_heatmap")
 	}
 
@@ -240,7 +238,7 @@ func (h *Handler) dashboardTokenHeatmap(writer http.ResponseWriter, request *htt
 				writeInternalError(writer, fmt.Errorf("query daily token totals: %w", err))
 				return
 			}
-			if len(totals) == len(repoDays) {
+			if _, unchanged := h.analyticsWatermarkUnchanged(ctx, wm); unchanged && len(totals) == len(repoDays) {
 				pastCopy := slices.Clone(totals[:pastCount])
 				h.analyticsCache.segments.set(pastKey, &heatmapPastDaysEntry{
 					guard:  newSealedGuard(wm, pastEndMS, false),
@@ -300,6 +298,30 @@ func (h *Handler) dashboardTokenHeatmap(writer http.ResponseWriter, request *htt
 	response.FirstStoredMS = first
 
 	if !cacheEnabled {
+		writeJSON(writer, http.StatusOK, response)
+		return
+	}
+	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+		if reusedPast {
+			// Concurrent write raced while combining cached past days with today;
+			// re-read all days cleanly without caching under the stale watermark.
+			freshTotals, freshErr := h.repo.QueryDailyTokenTotals(ctx, defaultInstanceID(), repoDays)
+			if freshErr != nil {
+				writeInternalError(writer, fmt.Errorf("query daily token totals: %w", freshErr))
+				return
+			}
+			for index, total := range freshTotals {
+				if pos, ok := byDay[total.Day]; ok && index < len(repoDays) && total.Day == repoDays[index].Day {
+					day := &response.Days[pos]
+					day.Tokens, day.Requests, day.Failures = total.Tokens, total.Requests, total.Failures
+					day.Input, day.Output, day.Reasoning = total.Input, total.Output, total.Reasoning
+					day.CacheRead, day.CacheWrite = total.CacheRead, total.CacheWrite
+				}
+			}
+			if freshFirst, fErr := h.repo.FirstUsageRecordMS(ctx, defaultInstanceID()); fErr == nil {
+				response.FirstStoredMS = freshFirst
+			}
+		}
 		writeJSON(writer, http.StatusOK, response)
 		return
 	}

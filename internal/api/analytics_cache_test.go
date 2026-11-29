@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -996,5 +998,755 @@ func TestAnalyticsLatencyProfile(t *testing.T) {
 		stats.Hits, stats.SealedHits, stats.PartialHits, stats.SegmentHits, stats.Misses, stats.Entries, stats.Bytes, stats.HitRatio)
 	if stats.HitRatio < 0.85 {
 		t.Fatalf("expected high cache hit ratio across latency profile, got %.4f (%+v)", stats.HitRatio, stats)
+	}
+}
+
+// TestAnalyticsCachePrincipalIgnoresManagementAuthorization verifies finding #3:
+// management routes authenticate solely via session cookie, so an arbitrary
+// Authorization header must never merge cache scopes or ETags across sessions,
+// and unauthenticated or Set-Cookie responses must stay non-cacheable (no-store).
+func TestAnalyticsCachePrincipalIgnoresManagementAuthorization(t *testing.T) {
+	var handler *Handler
+	clientA, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
+		handler = h
+	})
+	clientB := signedInClient(t, baseURL+"/omc/api/auth/login", "management-secret-value")
+	now := time.Now().UTC().Truncate(time.Second)
+	ev := makeAnalyticsEvent("auth-scope-1", "sk-scope-key-0001", "auth-scope-1", "claude", "claude-sonnet", now.Add(-36*time.Hour), 300)
+	if _, err := repo.InsertUsageEvents(context.Background(), []usage.Event{ev}); err != nil {
+		t.Fatal(err)
+	}
+
+	target := baseURL + "/omc/api/v1/management/dashboard?preset=yesterday"
+	spoofedHeaders := map[string]string{"Authorization": "Bearer identical-spoofed-header"}
+
+	respA, bodyA := getJSONWithHeaders(t, clientA, target, spoofedHeaders)
+	if respA.StatusCode != http.StatusOK {
+		t.Fatalf("clientA status=%d body=%s", respA.StatusCode, bodyA)
+	}
+	etagA := respA.Header.Get("ETag")
+	if etagA == "" {
+		t.Fatalf("expected non-empty ETag for clientA")
+	}
+	if cc := respA.Header.Get("Cache-Control"); cc != "private, no-cache" {
+		t.Fatalf("expected Cache-Control=private, no-cache, got %q", cc)
+	}
+	if vary := respA.Header.Get("Vary"); !strings.Contains(vary, "Cookie") {
+		t.Fatalf("expected Vary to include Cookie, got %q", vary)
+	}
+
+	// Session B sends the SAME spoofed Authorization header AND clientA's ETag:
+	// it must NOT share clientA's principal scope or receive 304 Not Modified.
+	headersB := map[string]string{
+		"Authorization": "Bearer identical-spoofed-header",
+		"If-None-Match": etagA,
+	}
+	respB, bodyB := getJSONWithHeaders(t, clientB, target, headersB)
+	if respB.StatusCode != http.StatusOK {
+		t.Fatalf("clientB with clientA ETag + shared spoofed Authorization returned status=%d, want 200", respB.StatusCode)
+	}
+	etagB := respB.Header.Get("ETag")
+	if etagB == "" || etagB == etagA {
+		t.Fatalf("expected distinct session-bound ETag for clientB: etagA=%q etagB=%q", etagA, etagB)
+	}
+	if !bytes.Equal(bodyA, bodyB) {
+		t.Fatalf("expected identical JSON payload across sessions")
+	}
+
+	// Set-Cookie on response or missing valid session must disable private caching.
+	rec := httptest.NewRecorder()
+	rec.Header().Add("Set-Cookie", "omc_session=rotated; HttpOnly")
+	unauthReq := httptest.NewRequest(http.MethodGet, "/omc/api/v1/management/dashboard?preset=yesterday", nil)
+	if scope, ok := handler.analyticsRequestCacheable(rec, unauthReq); ok || scope != "" {
+		t.Fatalf("expected Set-Cookie / unauthenticated request not cacheable, got scope=%q ok=%t", scope, ok)
+	}
+	recNoCookie := httptest.NewRecorder()
+	unauthReq.Header.Set("Authorization", "Bearer bogus-token")
+	if scope, ok := handler.analyticsRequestCacheable(recNoCookie, unauthReq); ok || scope != "" {
+		t.Fatalf("expected unauthenticated management request with Authorization header not cacheable, got scope=%q ok=%t", scope, ok)
+	}
+	// Capability path still scopes Authorization cleanly.
+	capReq := httptest.NewRequest(http.MethodGet, "/omc/api/v1/capabilities/dashboard", nil)
+	capReq.Header.Set("Authorization", "Bearer cap-token-1")
+	if scope, ok := handler.analyticsRequestCacheable(recNoCookie, capReq); !ok || !strings.HasPrefix(scope, "b:") {
+		t.Fatalf("expected capability bearer request to get bearer scope, got scope=%q ok=%t", scope, ok)
+	}
+}
+
+// TestAnalyticsCacheSlidingByteWeightAccountsForRetainedSlices verifies finding #2:
+// insightsCube and trendsTelemetry sliding cache entries charge retained Go slice
+// memory rather than only JSON payload bytes so the 32 MiB LRU budget holds.
+func TestAnalyticsCacheSlidingByteWeightAccountsForRetainedSlices(t *testing.T) {
+	rows := make([][]int64, 4000)
+	prevRows := make([][]int64, 2000)
+	for i := range rows {
+		rows[i] = make([]int64, len(insightsCubeColumns))
+	}
+	for i := range prevRows {
+		prevRows[i] = make([]int64, len(insightsCubeColumns))
+	}
+	cube := insightsCubeResponse{
+		BucketStarts: make([]int64, 720),
+		Rows:         rows,
+		PreviousRows: prevRows,
+		Dims: insightsDims{
+			Models:      []string{"m1", "m2"},
+			Providers:   []string{"p1"},
+			CallPoints:  []string{"POST /v1/messages"},
+			Credentials: []insightsCredential{{AuthIndex: "c1", AuthType: "oauth"}},
+			Keys:        []insightsKey{{ID: "k1", Alias: "alpha", Mask: "sk-al...0001", IsClientKey: true}},
+		},
+	}
+	const dummyPayloadLen = 100_000
+	cubeWeight := estimateInsightsCubeSlidingBytes(cube, dummyPayloadLen)
+	minExpected := int64(dummyPayloadLen) + int64(len(rows)+len(prevRows))*(24+int64(len(insightsCubeColumns))*8)
+	if cubeWeight < minExpected {
+		t.Fatalf("estimateInsightsCubeSlidingBytes = %d, want >= %d", cubeWeight, minExpected)
+	}
+
+	telemetry := TrendsTelemetryResponseDTO{
+		Buckets: make([]TrendsTelemetryBucketDTO, 200),
+		Scatter: make([]TrendsTelemetryScatterPointDTO, 240),
+		Series: []TrendsTelemetryGroupSeriesDTO{
+			{Buckets: make([]TrendsTelemetryBucketDTO, 200)},
+			{Buckets: make([]TrendsTelemetryBucketDTO, 200)},
+		},
+	}
+	teleWeight := estimateTrendsTelemetrySlidingBytes(telemetry, 50_000)
+	if teleWeight <= 100_000 {
+		t.Fatalf("estimateTrendsTelemetrySlidingBytes = %d, expected substantial retained-slice weight > 100000", teleWeight)
+	}
+}
+
+// TestAnalyticsCacheSealedInvalidationTwoEventBackdatedThenLive verifies finding #12:
+// when event 101 is backdated inside a sealed window and event 102 is inserted
+// after it (pushing MAX(timestamp_ms) past sealedEndMS), MinUsageEventTimestampAfterID
+// catches event 101 across all sealed endpoints. Also checks same-MAX(id) timestamp
+// mutation via raw SQL.
+func TestAnalyticsCacheSealedInvalidationTwoEventBackdatedThenLive(t *testing.T) {
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
+		handler = h
+	})
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Hour)
+	closedFrom := now.Add(-5 * 24 * time.Hour)
+	closedTo := now.Add(-3 * 24 * time.Hour)
+	midClosed := closedFrom.Add(12 * time.Hour)
+
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{
+		makeAnalyticsEvent("seal2-init", "sk-seal-0001", "auth-seal-1", "claude", "claude-sonnet", midClosed, 100),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	q := fmt.Sprintf("from=%d&to=%d", closedFrom.UnixMilli(), closedTo.UnixMilli())
+	dashURL := baseURL + "/omc/api/v1/management/dashboard?" + q
+	modelsURL := baseURL + "/omc/api/v1/management/dashboard/models?" + q
+	providersURL := baseURL + "/omc/api/v1/management/dashboard/providers?" + q
+	heatmapURL := baseURL + "/omc/api/v1/management/dashboard/token-heatmap?days=10"
+	cubeURL := baseURL + "/omc/api/v1/management/insights/cube?" + q
+	trendsURL := baseURL + "/omc/api/v1/management/trends/usage?" + q
+
+	// Warm all sealed caches and verify sealed hits.
+	for _, u := range []string{dashURL, modelsURL, providersURL, heatmapURL, cubeURL, trendsURL} {
+		for range 2 {
+			resp, body := getJSON(t, client, u)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s status=%d body=%s", u, resp.StatusCode, body)
+			}
+		}
+	}
+	if stats := handler.AnalyticsCacheStats(); stats.SealedHits < 4 {
+		t.Fatalf("expected sealed hits after warm-up, got %+v", stats)
+	}
+
+	// Insert TWO events before any read: event #101 backdated INSIDE the sealed window,
+	// followed by event #102 LIVE at now (so MAX(timestamp_ms) > closedTo).
+	backdated := makeAnalyticsEvent("seal2-backdated-101", "sk-seal-0001", "auth-seal-1", "claude", "claude-sonnet", midClosed.Add(time.Hour), 400)
+	live := makeAnalyticsEvent("seal2-live-102", "sk-seal-0001", "auth-seal-1", "claude", "claude-sonnet", now.Add(-5*time.Minute), 900)
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{backdated, live}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Every endpoint must observe the backdated event (total requests=2, tokens=500 in closed window).
+	_, body := getJSON(t, client, dashURL)
+	var dash dashboardResponse
+	if err := json.Unmarshal(body, &dash); err != nil {
+		t.Fatal(err)
+	}
+	if dash.Requests.Total != 2 || dash.Tokens.Total != 500 {
+		t.Fatalf("dashboard missed backdated 101 behind live 102: reqs=%d tokens=%d want (2,500)", dash.Requests.Total, dash.Tokens.Total)
+	}
+
+	_, body = getJSON(t, client, modelsURL)
+	var modelsRes dashboardModelsResponse
+	if err := json.Unmarshal(body, &modelsRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(modelsRes.Models) != 1 || modelsRes.Models[0].Requests != 2 || modelsRes.Models[0].Tokens != 500 {
+		t.Fatalf("dashboard/models missed backdated 101: %+v", modelsRes.Models)
+	}
+
+	_, body = getJSON(t, client, providersURL)
+	var provRes dashboardProvidersResponse
+	if err := json.Unmarshal(body, &provRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(provRes.Providers) != 1 || provRes.Providers[0].Total != 2 {
+		t.Fatalf("dashboard/providers missed backdated 101: %+v", provRes.Providers)
+	}
+
+	_, body = getJSON(t, client, heatmapURL)
+	var heatRes dashboardTokenHeatmapResponse
+	if err := json.Unmarshal(body, &heatRes); err != nil {
+		t.Fatal(err)
+	}
+	midDay := midClosed.UTC().Format("2006-01-02")
+	foundHeat := false
+	for _, day := range heatRes.Days {
+		if day.Day == midDay {
+			foundHeat = true
+			if day.Requests != 2 || day.Tokens != 500 {
+				t.Fatalf("heatmap past day %s missed backdated 101: reqs=%d tokens=%d want (2,500)", midDay, day.Requests, day.Tokens)
+			}
+		}
+	}
+	if !foundHeat {
+		t.Fatalf("expected day %s in heatmap response", midDay)
+	}
+
+	_, body = getJSON(t, client, cubeURL)
+	var cubeRes insightsCubeResponse
+	if err := json.Unmarshal(body, &cubeRes); err != nil {
+		t.Fatal(err)
+	}
+	var cubeReqs, cubeToks int64
+	for _, row := range cubeRes.Rows {
+		cubeReqs += row[6]
+		cubeToks += row[14]
+	}
+	if cubeReqs != 2 || cubeToks != 500 {
+		t.Fatalf("insights/cube missed backdated 101: reqs=%d tokens=%d want (2,500)", cubeReqs, cubeToks)
+	}
+
+	_, body = getJSON(t, client, trendsURL)
+	var trendsRes TrendsUsageResponseDTO
+	if err := json.Unmarshal(body, &trendsRes); err != nil {
+		t.Fatal(err)
+	}
+	if trendsRes.Totals.Requests != 2 || trendsRes.Totals.TotalTokens != 500 {
+		t.Fatalf("trends/usage missed backdated 101: reqs=%d tokens=%d want (2,500)", trendsRes.Totals.Requests, trendsRes.Totals.TotalTokens)
+	}
+
+	// Raw SQL update moving the top row's timestamp INTO the sealed window (MAX(id)
+	// unchanged, MAX(timestamp_ms) changed) must also invalidate sealed responses.
+	if _, err := repo.SQL().ExecContext(ctx, `
+		UPDATE usage_events SET timestamp_ms = ?1 WHERE event_key = 'seal2-live-102'`,
+		midClosed.Add(2*time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	_, body = getJSON(t, client, dashURL)
+	var dashAfterRaw dashboardResponse
+	if err := json.Unmarshal(body, &dashAfterRaw); err != nil {
+		t.Fatal(err)
+	}
+	if dashAfterRaw.Requests.Total != 3 || dashAfterRaw.Tokens.Total != 1400 {
+		t.Fatalf("sealed cache missed same-MAX(id) timestamp move: reqs=%d tokens=%d want (3,1400)", dashAfterRaw.Requests.Total, dashAfterRaw.Tokens.Total)
+	}
+}
+
+// TestAnalyticsCacheProvidersOAuthParity verifies finding #6:
+// cached /dashboard/providers (cold, warm, and partial sealed-prefix + live-tail
+// merge) matches uncached QueryUsageProviderBuckets field-for-field, keeping OAuth
+// rows (even with non-empty auth_index) in Providers and out of Credentials.
+func TestAnalyticsCacheProvidersOAuthParity(t *testing.T) {
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
+		handler = h
+	})
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Minute)
+	var clockMu sync.Mutex
+	curNow := now
+	handler.nowFn = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curNow
+	}
+
+	oauthEv := makeAnalyticsEvent("prov-oauth-1", "sk-prov-1", "auth-oauth-99", "claude", "claude-sonnet", now.Add(-4*time.Hour), 300)
+	oauthEv.AuthType = "oauth"
+	apiKeyEv := makeAnalyticsEvent("prov-key-1", "sk-prov-1", "auth-key-88", "openai-compatible-prod", "gpt-5", now.Add(-3*time.Hour), 500)
+	apiKeyEv.AuthType = "apikey"
+	legacyEv := makeAnalyticsEvent("prov-legacy-1", "sk-prov-1", "auth-legacy-77", "gemini", "gemini-2.5-pro", now.Add(-2*time.Hour), 200)
+	legacyEv.AuthType = ""
+
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{oauthEv, apiKeyEv, legacyEv}); err != nil {
+		t.Fatal(err)
+	}
+
+	path := baseURL + "/omc/api/v1/management/dashboard/providers?preset=today"
+	readProviders := func() dashboardProvidersResponse {
+		t.Helper()
+		resp, body := getJSON(t, client, path)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET providers status=%d body=%s", resp.StatusCode, body)
+		}
+		var out dashboardProvidersResponse
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// Warm sealed prefix cache, then add a live tail OAuth + API-key pair so the
+	// next read exercises sealed-prefix + live-tail merging via queryUsageFactsCached.
+	_ = readProviders()
+	liveOAuth := makeAnalyticsEvent("prov-oauth-live", "sk-prov-1", "auth-oauth-99", "claude", "claude-sonnet", now.Add(-2*time.Minute), 150)
+	liveOAuth.AuthType = "oauth"
+	liveAPIKey := makeAnalyticsEvent("prov-key-live", "sk-prov-1", "auth-key-88", "openai-compatible-prod", "gpt-5", now.Add(-1*time.Minute), 250)
+	liveAPIKey.AuthType = "apikey"
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{liveOAuth, liveAPIKey}); err != nil {
+		t.Fatal(err)
+	}
+
+	cachedMerged := readProviders()
+	cachedWarm := readProviders()
+
+	handler.SetAnalyticsCacheEnabled(false)
+	uncached := readProviders()
+
+	if !reflect.DeepEqual(cachedMerged, uncached) {
+		t.Fatalf("cached merged providers mismatch:\ngot:  %+v\nwant: %+v", cachedMerged, uncached)
+	}
+	if !reflect.DeepEqual(cachedWarm, uncached) {
+		t.Fatalf("cached warm providers mismatch:\ngot:  %+v\nwant: %+v", cachedWarm, uncached)
+	}
+	for _, cred := range cachedMerged.Credentials {
+		if cred.AuthIndex == "auth-oauth-99" {
+			t.Fatalf("OAuth auth_index must not leak into Credentials: %+v", cachedMerged.Credentials)
+		}
+	}
+	foundOAuthProvider := false
+	for _, prov := range cachedMerged.Providers {
+		if prov.ID == "claude" && prov.Total == 2 {
+			foundOAuthProvider = true
+		}
+	}
+	if !foundOAuthProvider {
+		t.Fatalf("expected OAuth claude traffic in Providers (2 reqs), got %+v", cachedMerged.Providers)
+	}
+	foundAPIKeyCred := false
+	for _, cred := range cachedMerged.Credentials {
+		if cred.AuthIndex == "auth-key-88" && cred.Total == 2 {
+			foundAPIKeyCred = true
+		}
+	}
+	if !foundAPIKeyCred {
+		t.Fatalf("expected API-key credential auth-key-88 (2 reqs), got %+v", cachedMerged.Credentials)
+	}
+}
+
+// TestAnalyticsCacheOpenCustomCompareGridAndScaling verifies findings #8 and #9:
+// on an open-ended custom window (`from` set, no `to`) as `now` advances:
+//   - insights/cube recomputes PreviousRows when the comparison bucket grid shifts
+//     across a 30m boundary (finding #8).
+//   - trends/usage updates the adjusted prior span so CompareWindow and
+//     baselineScale stay exact (finding #9, 77m/77m rather than stale 77m/75m).
+func TestAnalyticsCacheOpenCustomCompareGridAndScaling(t *testing.T) {
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
+		handler = h
+	})
+	ctx := context.Background()
+	// Anchor T0 at an exact hour boundary: 10:15:00Z -> T0-75m = 09:00:00Z (aligned
+	// on a 30m boundary), and advancing now by +2m shifts compare start to 08:58:00Z
+	// (crossing the 09:00 30m bucket boundary while staying inside the 08:45..09:00
+	// 15m quarter-hour band!).
+	t0 := time.Date(2026, 4, 10, 10, 15, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	curNow := t0.Add(75 * time.Minute) // 11:30:00Z -> span 75m, compare [09:00:00Z, 10:14:59.999Z]
+	handler.nowFn = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curNow
+	}
+
+	// Seed events inside compare window (at 09:35Z, well inside both [09:00,10:15) and [08:58,10:15))
+	// and inside current window (at 10:40Z).
+	compEv := makeAnalyticsEvent("open-cmp-1", "sk-open-1", "auth-open-1", "claude", "claude-sonnet", t0.Add(-40*time.Minute), 600)
+	curEv := makeAnalyticsEvent("open-cur-1", "sk-open-1", "auth-open-1", "claude", "claude-sonnet", t0.Add(25*time.Minute), 900)
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{compEv, curEv}); err != nil {
+		t.Fatal(err)
+	}
+
+	fromParam := strconv.FormatInt(t0.UnixMilli(), 10)
+	cubeURL := baseURL + "/omc/api/v1/management/insights/cube?from=" + fromParam
+	trendsURL := baseURL + "/omc/api/v1/management/trends/usage?from=" + fromParam
+
+	// Warm both caches at T1 = T0 + 75m.
+	if resp, body := getJSON(t, client, cubeURL); resp.StatusCode != http.StatusOK {
+		t.Fatalf("warm cube T1 status=%d body=%s", resp.StatusCode, body)
+	}
+	if resp, body := getJSON(t, client, trendsURL); resp.StatusCode != http.StatusOK {
+		t.Fatalf("warm trends T1 status=%d body=%s", resp.StatusCode, body)
+	}
+
+	// Advance clock by +2m to T2 = T0 + 77m -> compare window shifts to [08:58:00Z, 10:14:59.999Z].
+	clockMu.Lock()
+	curNow = t0.Add(77 * time.Minute)
+	clockMu.Unlock()
+
+	// Compare cached T2 vs uncached T2 for insights/cube (#8).
+	_, cubeCachedBytes := getJSON(t, client, cubeURL)
+	var cubeCached insightsCubeResponse
+	if err := json.Unmarshal(cubeCachedBytes, &cubeCached); err != nil {
+		t.Fatal(err)
+	}
+	// Compare cached T2 vs uncached T2 for trends/usage (#9), verifying it took
+	// the sliding cache rebuild hit path and still produced exact baseline scaling.
+	hitsBeforeTrendsT2 := handler.AnalyticsCacheStats().Hits
+	_, trendsCachedBytes := getJSON(t, client, trendsURL)
+	var trendsCached TrendsUsageResponseDTO
+	if err := json.Unmarshal(trendsCachedBytes, &trendsCached); err != nil {
+		t.Fatal(err)
+	}
+	if got := handler.AnalyticsCacheStats().Hits; got <= hitsBeforeTrendsT2 {
+		t.Fatalf("expected trends/usage T2 to take the sliding rebuild hit path (hits before=%d after=%d)", hitsBeforeTrendsT2, got)
+	}
+
+	handler.SetAnalyticsCacheEnabled(false)
+	_, cubeUncachedBytes := getJSON(t, client, cubeURL)
+	var cubeUncached insightsCubeResponse
+	if err := json.Unmarshal(cubeUncachedBytes, &cubeUncached); err != nil {
+		t.Fatal(err)
+	}
+	_, trendsUncachedBytes := getJSON(t, client, trendsURL)
+	var trendsUncached TrendsUsageResponseDTO
+	if err := json.Unmarshal(trendsUncachedBytes, &trendsUncached); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(cubeCached.PreviousRows, cubeUncached.PreviousRows) {
+		t.Fatalf("insights/cube PreviousRows bucket index drifted on open custom compare shift:\ncached:   %+v\nuncached: %+v",
+			cubeCached.PreviousRows, cubeUncached.PreviousRows)
+	}
+	if !reflect.DeepEqual(cubeCached.Compare, cubeUncached.Compare) {
+		t.Fatalf("insights/cube Compare mismatch: cached=%+v uncached=%+v", cubeCached.Compare, cubeUncached.Compare)
+	}
+
+	if !reflect.DeepEqual(trendsCached.CompareWindow, trendsUncached.CompareWindow) {
+		t.Fatalf("trends/usage CompareWindow mismatch: cached=%+v uncached=%+v", trendsCached.CompareWindow, trendsUncached.CompareWindow)
+	}
+	if trendsCached.CompareTotals == nil || trendsUncached.CompareTotals == nil {
+		t.Fatalf("expected non-nil CompareTotals in trends/usage: cached=%+v uncached=%+v", trendsCached.CompareTotals, trendsUncached.CompareTotals)
+	}
+	if !reflect.DeepEqual(trendsCached.CompareTotals, trendsUncached.CompareTotals) {
+		t.Fatalf("trends/usage baseline scaled with stale prior span:\ncached:   %+v\nuncached: %+v",
+			trendsCached.CompareTotals, trendsUncached.CompareTotals)
+	}
+	if !reflect.DeepEqual(trendsCached.Buckets, trendsUncached.Buckets) {
+		t.Fatalf("trends/usage buckets mismatch:\ncached:   %+v\nuncached: %+v",
+			trendsCached.Buckets, trendsUncached.Buckets)
+	}
+}
+
+// TestAnalyticsCacheTrendsTelemetryWidenedAndRetentionBoundary verifies finding #10:
+// sliding reuse of /trends/telemetry preserves retention truncation and widened
+// state when a window starts behind DetailHorizonMS, and recomputes immediately
+// when a rolling window's FromMS crosses DetailHorizonMS.
+func TestAnalyticsCacheTrendsTelemetryWidenedAndRetentionBoundary(t *testing.T) {
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
+		handler = h
+	})
+	ctx := context.Background()
+	base := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	curNow := base
+	handler.nowFn = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curNow
+	}
+
+	// Seed an old event (30h ago) and a retained event (2h ago), fold into facts,
+	// then run lifecycle with horizon = base - 23h58m so:
+	// - at T1 = base, preset=24h has FromMS = base - 24h < horizon (IsTruncatedByRetention = true)
+	// - at T2 = base + 3m, preset=24h has FromMS = base - 23h57m > horizon (IsTruncatedByRetention = false)
+	oldEv := makeAnalyticsEvent("tele-old", "sk-tele-1", "auth-tele-1", "claude", "claude-sonnet", base.Add(-30*time.Hour), 400)
+	nearOldEv := makeAnalyticsEvent("tele-pre-horizon", "sk-tele-1", "auth-tele-1", "claude", "claude-sonnet", base.Add(-23*time.Hour-59*time.Minute), 200)
+	retainedEv := makeAnalyticsEvent("tele-recent", "sk-tele-1", "auth-tele-1", "claude", "claude-sonnet", base.Add(-2*time.Hour), 800)
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{oldEv, nearOldEv, retainedEv}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AggregateUsageFacts(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	horizon := base.Add(-23*time.Hour - 58*time.Minute).UnixMilli()
+	cutoffs := map[string]int64{repository.LifecycleUsageDetail: horizon}
+	// Pass 1 publishes horizon, pass 2 deletes expired events below horizon.
+	for range 2 {
+		if _, err := repo.RunLifecycle(ctx, cutoffs, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Part A: Open custom window starting behind horizon (widened + truncated).
+	openFrom := base.Add(-36*time.Hour - 13*time.Minute).UnixMilli()
+	openURL := baseURL + "/omc/api/v1/management/trends/telemetry?from=" + strconv.FormatInt(openFrom, 10)
+	_, openT1Bytes := getJSON(t, client, openURL)
+	var openT1 TrendsTelemetryResponseDTO
+	if err := json.Unmarshal(openT1Bytes, &openT1); err != nil {
+		t.Fatal(err)
+	}
+	if !openT1.Coverage.IsTruncatedByRetention {
+		t.Fatalf("expected open telemetry window to be truncated by retention: %+v", openT1.Coverage)
+	}
+
+	// Advance clock by 2 minutes; cached T2 must match uncached T2 exactly.
+	clockMu.Lock()
+	curNow = base.Add(2 * time.Minute)
+	clockMu.Unlock()
+	_, openT2CachedBytes := getJSON(t, client, openURL)
+	var openT2Cached TrendsTelemetryResponseDTO
+	if err := json.Unmarshal(openT2CachedBytes, &openT2Cached); err != nil {
+		t.Fatal(err)
+	}
+	handler.SetAnalyticsCacheEnabled(false)
+	_, openT2UncachedBytes := getJSON(t, client, openURL)
+	var openT2Uncached TrendsTelemetryResponseDTO
+	if err := json.Unmarshal(openT2UncachedBytes, &openT2Uncached); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(openT2Cached.Window, openT2Uncached.Window) || !reflect.DeepEqual(openT2Cached.Coverage, openT2Uncached.Coverage) {
+		t.Fatalf("open widened telemetry mismatch:\ncached:   win=%+v cov=%+v\nuncached: win=%+v cov=%+v",
+			openT2Cached.Window, openT2Cached.Coverage, openT2Uncached.Window, openT2Uncached.Coverage)
+	}
+
+	// Part B: Rolling 24h window whose FromMS crosses horizon as now advances from base to base+3m.
+	handler.SetAnalyticsCacheEnabled(true)
+	clockMu.Lock()
+	curNow = base
+	clockMu.Unlock()
+	rollingURL := baseURL + "/omc/api/v1/management/trends/telemetry?preset=24h"
+	_, rollT1Bytes := getJSON(t, client, rollingURL)
+	var rollT1 TrendsTelemetryResponseDTO
+	if err := json.Unmarshal(rollT1Bytes, &rollT1); err != nil {
+		t.Fatal(err)
+	}
+	if !rollT1.Coverage.IsTruncatedByRetention {
+		t.Fatalf("expected rolling 24h at T1 to be truncated by retention: %+v", rollT1.Coverage)
+	}
+
+	clockMu.Lock()
+	curNow = base.Add(3 * time.Minute)
+	clockMu.Unlock()
+	_, rollT2CachedBytes := getJSON(t, client, rollingURL)
+	var rollT2Cached TrendsTelemetryResponseDTO
+	if err := json.Unmarshal(rollT2CachedBytes, &rollT2Cached); err != nil {
+		t.Fatal(err)
+	}
+	if rollT2Cached.Coverage.IsTruncatedByRetention {
+		t.Fatalf("rolling 24h crossed DetailHorizonMS at T2, expected IsTruncatedByRetention=false, got true (%+v)", rollT2Cached.Coverage)
+	}
+	handler.SetAnalyticsCacheEnabled(false)
+	_, rollT2UncachedBytes := getJSON(t, client, rollingURL)
+	var rollT2Uncached TrendsTelemetryResponseDTO
+	if err := json.Unmarshal(rollT2UncachedBytes, &rollT2Uncached); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(rollT2Cached.Coverage, rollT2Uncached.Coverage) {
+		t.Fatalf("rolling telemetry coverage mismatch after crossing horizon:\ncached:   %+v\nuncached: %+v",
+			rollT2Cached.Coverage, rollT2Uncached.Coverage)
+	}
+}
+
+// TestAnalyticsCacheSlidingETagUpdatesWhenWindowAdvances verifies finding #11:
+// when a sliding hit updates window.to_ms under an unchanged watermark, computeETag
+// hashes the freshly serialized payload so If-None-Match with the prior ETag
+// returns 200 OK with the new window.to_ms and a new ETag, while repeating at the
+// same timestamp returns 304 Not Modified.
+func TestAnalyticsCacheSlidingETagUpdatesWhenWindowAdvances(t *testing.T) {
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
+		handler = h
+	})
+	base := time.Date(2026, 4, 10, 12, 10, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	curNow := base
+	handler.nowFn = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curNow
+	}
+
+	if _, err := repo.InsertUsageEvents(context.Background(), []usage.Event{
+		makeAnalyticsEvent("etag-slide-1", "sk-etag-1", "auth-etag-1", "claude", "claude-sonnet", base.Add(-2*time.Hour), 250),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	endpoints := []string{
+		"/omc/api/v1/management/dashboard?preset=today",
+		"/omc/api/v1/management/insights/cube?preset=today",
+		"/omc/api/v1/management/insights/rhythm?preset=today",
+		"/omc/api/v1/management/insights/clients?preset=today",
+		"/omc/api/v1/management/trends/usage?preset=today",
+		"/omc/api/v1/management/trends/telemetry?preset=today",
+	}
+
+	for _, ep := range endpoints {
+		clockMu.Lock()
+		curNow = base
+		clockMu.Unlock()
+
+		resp1, body1 := getJSON(t, client, baseURL+ep)
+		if resp1.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s T1 status=%d body=%s", ep, resp1.StatusCode, body1)
+		}
+		etag1 := resp1.Header.Get("ETag")
+		if etag1 == "" {
+			t.Fatalf("GET %s T1 missing ETag", ep)
+		}
+
+		// Advance clock by 5 seconds (watermark unchanged, same bucket grid).
+		clockMu.Lock()
+		curNow = base.Add(5 * time.Second)
+		clockMu.Unlock()
+
+		resp2, body2 := getJSONWithHeaders(t, client, baseURL+ep, map[string]string{"If-None-Match": etag1})
+		if resp2.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s T2 with stale etag1 returned %d, want 200 (window.to_ms changed)", ep, resp2.StatusCode)
+		}
+		etag2 := resp2.Header.Get("ETag")
+		if etag2 == "" || etag2 == etag1 {
+			t.Fatalf("GET %s T2 expected updated ETag: etag1=%q etag2=%q", ep, etag1, etag2)
+		}
+		if bytes.Equal(body1, body2) {
+			t.Fatalf("GET %s expected body to reflect advanced window.to_ms", ep)
+		}
+
+		// Repeating at the exact same T2 with etag2 must return 304 Not Modified.
+		resp3, _ := getJSONWithHeaders(t, client, baseURL+ep, map[string]string{"If-None-Match": etag2})
+		if resp3.StatusCode != http.StatusNotModified {
+			t.Fatalf("GET %s T2 repeat with etag2 returned %d, want 304", ep, resp3.StatusCode)
+		}
+	}
+}
+
+// TestAnalyticsCacheConcurrentWriteSnapshotConsistency exercises finding #7:
+// concurrent usage ingestion + fact folding alongside multi-query cached reads
+// must never race, error, or return torn responses where totals disagree with
+// their own bucket rows or coverage bounds.
+func TestAnalyticsCacheConcurrentWriteSnapshotConsistency(t *testing.T) {
+	client, baseURL, repo := startDashboardTestServer(t, nil)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Seed an initial event inside the sealed prefix and one near the tail.
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{
+		makeAnalyticsEvent("conc-snap-0", "sk-conc-1", "auth-conc-1", "claude", "claude-sonnet", now.Add(-6*time.Hour), 100),
+		makeAnalyticsEvent("conc-snap-1", "sk-conc-1", "auth-conc-1", "claude", "claude-sonnet", now.Add(-5*time.Minute), 100),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	errCh := make(chan error, 64)
+
+	// Writer goroutine continuously inserts live events and folds usage facts.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 30 {
+			ev := makeAnalyticsEvent(fmt.Sprintf("conc-snap-w-%d", i), "sk-conc-1", "auth-conc-1", "claude", "claude-sonnet", time.Now().UTC(), 100)
+			if _, err := repo.InsertUsageEvents(ctx, []usage.Event{ev}); err != nil {
+				errCh <- fmt.Errorf("insert %d: %w", i, err)
+				return
+			}
+			if i%5 == 0 {
+				if _, err := repo.AggregateUsageFacts(ctx, 50); err != nil {
+					errCh <- fmt.Errorf("aggregate %d: %w", i, err)
+					return
+				}
+			}
+		}
+		close(stop)
+	}()
+
+	// Reader goroutines hammer dashboard, trends/usage, and insights/clients.
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				resp, body := getJSON(t, client, baseURL+"/omc/api/v1/management/trends/usage?preset=today")
+				if resp.StatusCode != http.StatusOK {
+					errCh <- fmt.Errorf("trends/usage status=%d body=%s", resp.StatusCode, body)
+					return
+				}
+				var tr TrendsUsageResponseDTO
+				if err := json.Unmarshal(body, &tr); err != nil {
+					errCh <- err
+					return
+				}
+				var bucketSum int64
+				for _, b := range tr.Buckets {
+					bucketSum += b.Requests
+				}
+				if bucketSum != tr.Totals.Requests {
+					errCh <- fmt.Errorf("torn trends/usage snapshot: bucketSum=%d totals=%d", bucketSum, tr.Totals.Requests)
+					return
+				}
+
+				resp, body = getJSON(t, client, baseURL+"/omc/api/v1/management/dashboard?preset=today")
+				if resp.StatusCode != http.StatusOK {
+					errCh <- fmt.Errorf("dashboard status=%d body=%s", resp.StatusCode, body)
+					return
+				}
+				var d dashboardResponse
+				if err := json.Unmarshal(body, &d); err != nil {
+					errCh <- err
+					return
+				}
+				var reqSeriesSum int64
+				for _, pt := range d.Requests.Series {
+					reqSeriesSum += pt.Requests
+				}
+				if reqSeriesSum != d.Requests.Total {
+					errCh <- fmt.Errorf("torn dashboard snapshot: seriesSum=%d total=%d", reqSeriesSum, d.Requests.Total)
+					return
+				}
+
+				resp, body = getJSON(t, client, baseURL+"/omc/api/v1/management/insights/clients?preset=today")
+				if resp.StatusCode != http.StatusOK {
+					errCh <- fmt.Errorf("insights/clients status=%d body=%s", resp.StatusCode, body)
+					return
+				}
+				var ic insightsClientsResponse
+				if err := json.Unmarshal(body, &ic); err != nil {
+					errCh <- err
+					return
+				}
+				if ic.Coverage.TotalRequests < ic.Coverage.RetainedRequests {
+					errCh <- fmt.Errorf("torn insights/clients coverage: total=%d < retained=%d", ic.Coverage.TotalRequests, ic.Coverage.RetainedRequests)
+					return
+				}
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
 	}
 }
