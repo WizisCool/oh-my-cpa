@@ -1,7 +1,7 @@
 # Translating the console
 
 The console's copy lives in `web/src/i18n/locales/`, one file per product area per language.
-Adding or changing a sentence is a text edit in four files — no TypeScript knowledge and no build
+Adding or changing a sentence is a text edit in five files — no TypeScript knowledge and no build
 step beyond the checks below.
 
 ```
@@ -10,13 +10,14 @@ locales/
   en/<area>.ts        typed against zh/<area>.ts
   zh-Hant/<area>.ts   typed against zh/<area>.ts
   ms/<area>.ts        typed against zh/<area>.ts
+  vi/<area>.ts        typed against zh/<area>.ts
 ```
 
 ## Changing a sentence
 
 1. Find the id. `grep -rn "the sentence" web/src/i18n/locales/zh` names the file and the id, and
    `grep -rn "id.you.found" web/src --include=*.tsx` shows where it is rendered.
-2. Edit the value in all four language files of that area, keeping the id.
+2. Edit the value in all five language files of that area, keeping the id.
 3. Run `pnpm check-i18n`.
 
 What the gate decides without a reader: every language defines every id, no id is defined twice,
@@ -30,8 +31,8 @@ use. What it cannot decide is whether a sentence reads well — that is `STYLE.m
 1. Add the id and the Simplified Chinese sentence to the area file that holds its siblings — a
    prefix can span files (`af.*` lives in `authFiles.ts`, `pg.*` in `agent.ts`), so place an id
    beside the ones it belongs with rather than guessing from its prefix.
-2. Add the same id to the same area file under `en/`, `zh-Hant/` and `ms/`.
-3. Run `pnpm check-i18n` and `pnpm type-check`. The three translations are typed against the source
+2. Add the same id to the same area file under `en/`, `zh-Hant/`, `ms/` and `vi/`.
+3. Run `pnpm check-i18n` and `pnpm type-check`. The four translations are typed against the source
    file (`satisfies Translation<typeof source>`), so a missing id is a compile error at the file
    where it is missing.
 4. Write it where it is rendered with `t('your.id')`. The key is a `MessageKey`, so a typo does not

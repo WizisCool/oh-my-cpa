@@ -165,6 +165,9 @@ export default defineConfig(({ command }) => ({
           if (id.includes('/i18n/locales/ms/')) {
             return 'ms';
           }
+          if (id.includes('/i18n/locales/vi/')) {
+            return 'vi';
+          }
         },
       },
     },

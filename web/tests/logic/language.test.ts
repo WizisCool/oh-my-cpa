@@ -33,6 +33,7 @@ test('a browser asking for a language the console does not read reads Simplified
 test('a browser tag is matched by its primary subtag', () => {
   assert.equal(matchBrowserLanguage(['en-GB']), 'en');
   assert.equal(matchBrowserLanguage(['ms-SG']), 'ms');
+  assert.equal(matchBrowserLanguage(['vi']), 'vi');
   assert.equal(matchBrowserLanguage(['ZH-cn']), 'zh');
   assert.equal(matchBrowserLanguage(['ja-JP', 'en-US']), 'en', 'the order of preference decides');
   assert.equal(matchBrowserLanguage(['ja-JP']), undefined);
