@@ -685,8 +685,13 @@ func (h *Handler) deleteRankingRegisterPending(writer http.ResponseWriter, reque
 	if !h.rankingReady(writer) {
 		return
 	}
+	if err := h.recordAudit(request, "ranking.register.cancel", "ranking", "default", "attempt", nil); err != nil {
+		writeAuditFailure(writer, "audit log failure; ranking registration cancellation aborted")
+		return
+	}
 	status, err := h.ranking.CancelPendingRegistration(request.Context())
 	if err != nil {
+		_ = h.recordAudit(request, "ranking.register.cancel", "ranking", "default", "failure", nil)
 		h.writeRankingError(writer, err)
 		return
 	}

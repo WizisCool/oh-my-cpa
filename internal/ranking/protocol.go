@@ -265,6 +265,9 @@ func (c *Client) StartRegistration(ctx context.Context, serviceURL, secret, serv
 	if err := validateAuthorizeURL(serviceURL, result.AuthorizeURL); err != nil {
 		return RegisterStartResult{}, fmt.Errorf("%w: %v", ErrUpstreamProtocol, err)
 	}
+	if secret != "" && (strings.Contains(result.RequestID, secret) || strings.Contains(result.AuthorizeURL, secret)) {
+		return RegisterStartResult{}, fmt.Errorf("%w: registration start response contained sensitive credential material", ErrUpstreamProtocol)
+	}
 	return result, nil
 }
 

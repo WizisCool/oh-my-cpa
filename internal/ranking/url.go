@@ -139,11 +139,10 @@ func resolveServiceTarget(ctx context.Context, target *url.URL, resolver *net.Re
 	if target.Scheme == "https" {
 		return nil, nil
 	}
-	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
-		return nil, nil
-	}
-	// Plaintext HTTP hostname: resolve and require every resolved IP to be
-	// loopback or RFC1918/ULA private, then pin those exact IPs on the transport.
+	// Plaintext HTTP hostname (including localhost): resolve and require every
+	// resolved IP to be loopback or RFC1918/ULA private (loopback-only for localhost),
+	// then pin those exact IPs on the transport.
+	isLocalhost := strings.EqualFold(strings.TrimSuffix(host, "."), "localhost")
 	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	addresses, err := resolver.LookupIPAddr(lookupCtx, host)
@@ -152,7 +151,13 @@ func resolveServiceTarget(ctx context.Context, target *url.URL, resolver *net.Re
 	}
 	for _, address := range addresses {
 		addr, ok := netip.AddrFromSlice(address.IP)
-		if !ok || isBlockedIP(addr) || (!addr.IsLoopback() && !addr.IsPrivate()) {
+		if !ok || isBlockedIP(addr) {
+			return nil, fmt.Errorf("%w: public ranking endpoints must use HTTPS", ErrInvalidServiceURL)
+		}
+		if isLocalhost && !addr.IsLoopback() {
+			return nil, fmt.Errorf("%w: localhost must resolve only to loopback addresses", ErrInvalidServiceURL)
+		}
+		if !addr.IsLoopback() && !addr.IsPrivate() {
 			return nil, fmt.Errorf("%w: public ranking endpoints must use HTTPS", ErrInvalidServiceURL)
 		}
 	}

@@ -738,10 +738,15 @@ func (s *Service) CompleteRegistrationWithGates(
 			cfg.LastErrorMessage = upErr.Message
 			cfg.LastErrorAtMS = &nowMS
 			cfg.UpdatedAtMS = nowMS
-			if newRev, saveErr := s.repo.UpsertRankingConfig(ctx, cfg); saveErr == nil {
-				cfg.ConfigRevision = newRev
+			newRev, saveErr := s.repo.UpsertRankingConfig(ctx, cfg)
+			if saveErr != nil {
+				return CompleteRegistrationOutcome{}, saveErr
 			}
-			status, _ := s.buildStatus(ctx, cfg, cpaServerID, checked)
+			cfg.ConfigRevision = newRev
+			status, statusErr := s.buildStatus(ctx, cfg, cpaServerID, checked)
+			if statusErr != nil {
+				return CompleteRegistrationOutcome{}, statusErr
+			}
 			outcome.Status = status
 			return outcome, nil
 		}

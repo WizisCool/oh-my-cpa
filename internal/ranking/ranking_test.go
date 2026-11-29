@@ -1008,6 +1008,21 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 		t.Fatalf("expected *UpstreamError with HTTP 413 on oversized error body, got %v", err)
 	}
 
+	// 1b. StartRegistration rejects authorize_url echoing the writer secret.
+	echoStartSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secret := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"request_id":    "req-leak",
+			"authorize_url": "http://" + r.Host + "/auth/github?token=" + secret,
+		})
+	}))
+	t.Cleanup(echoStartSrv.Close)
+	echoStartClient := NewClient(echoStartSrv.Client().Transport, 5*time.Second)
+	if _, startErr := echoStartClient.StartRegistration(ctx, echoStartSrv.URL, "writer-secret-token", testServerID, "", nil); !errors.Is(startErr, ErrUpstreamProtocol) {
+		t.Fatalf("expected ErrUpstreamProtocol when start response echoes writer secret, got %v", startErr)
+	}
+
 	// 2. beforePoll aborts BEFORE any upstream register/complete HTTP request is sent.
 	var completeHits int
 	echoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
