@@ -96,15 +96,23 @@ func tierOutranks(candidate, current PriceTier) bool {
 	return candidate.HasWindow() && !current.HasWindow()
 }
 
-// windowHolds reports whether the instant falls inside the tier's window. A
-// zone that cannot be loaded never applies rather than silently reading UTC.
+// windowHolds reports whether the instant falls inside the tier's window,
+// allowed weekdays, and non-excluded civil dates on the tier's billing clock.
+// A zone or calendar that cannot be resolved never applies rather than silently
+// falling back.
 func (t PriceTier) windowHolds(timestampMS int64) bool {
 	location, err := t.windowLocation()
 	if err != nil {
 		return false
 	}
 	local := time.UnixMilli(timestampMS).In(location)
-	return inWindow(local.Hour()*60+local.Minute(), *t.UTCStart, *t.UTCEnd)
+	if !inWindow(local.Hour()*60+local.Minute(), *t.UTCStart, *t.UTCEnd) {
+		return false
+	}
+	if !matchesWeekday(local.Weekday(), t.Weekdays) {
+		return false
+	}
+	return excludeDatesAllow(local, t.HolidayCalendar, t.ExcludeDates)
 }
 
 // inWindow tests a half-open HHMM window; a malformed or empty window never
@@ -272,6 +280,9 @@ func CanonicalTiers(tiers []PriceTier) []PriceTier {
 	copy(sorted, tiers)
 	for i := range sorted {
 		sorted[i].ServiceTiers = canonicalServiceTiers(sorted[i].ServiceTiers)
+		sorted[i].Weekdays = canonicalWeekdays(sorted[i].Weekdays)
+		sorted[i].HolidayCalendar = NormalizeHolidayCalendar(sorted[i].HolidayCalendar)
+		sorted[i].ExcludeDates = canonicalExcludeDates(sorted[i].ExcludeDates)
 	}
 	sort.SliceStable(sorted, func(i, j int) bool {
 		left, right := sorted[i], sorted[j]

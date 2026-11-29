@@ -23,6 +23,7 @@ import {
   formatMultiplier,
   formatRatePer1M,
   formatUsdPreview,
+  hasTimeWindow,
   modeOf,
   parseRateText,
   parseTokenCount,
@@ -663,11 +664,12 @@ const PreviewRows: React.FC<{
   next: PreviewPrice | null;
   basis: string | null;
 }> = ({ profile, current, next, basis }) => {
-  useTimeZone();
+  const consoleZone = useTimeZone();
   const t = useT();
   const { style: tokenStyle } = useTokenDisplayStyle();
   const [trialInput, setTrialInput] = React.useState('');
   const [trialOutput, setTrialOutput] = React.useState('');
+  const [trialTime, setTrialTime] = React.useState('');
   const hasSamples = profile.samples > 0;
   const typical = { input: profile.input, output: profile.output, cache_read: profile.cache_read, cache_write: profile.cache_write };
   // The largest prompt is scaled from the median's mix, since only its prompt size is sampled.
@@ -695,9 +697,20 @@ const PreviewRows: React.FC<{
     });
   }
   const laneTiers = canonicalServiceTiers([...(current?.tiers ?? []), ...(next?.tiers ?? [])].flatMap((tier) => tier.service_tiers ?? []));
+  const hasWindowTiers = Boolean([...(current?.tiers ?? []), ...(next?.tiers ?? [])].some(hasTimeWindow));
   const [previewServiceTier, setPreviewServiceTier] = React.useState('');
   const serviceTier = laneTiers.includes(previewServiceTier) ? previewServiceTier : '';
-  const quote = (price: PreviewPrice | null, tokens: typeof typical) => (price ? previewCostUsd(price, tokens, { serviceTier }) : null);
+  // Re-evaluate against the active console time zone whenever either the typed
+  // wall time or the console's time zone setting changes.
+  const trialTimestampMs = React.useMemo(() => {
+    if (!trialTime) return undefined;
+    void consoleZone;
+    const parsed = dayjs(trialTime);
+    return parsed.isValid() ? parsed.valueOf() : undefined;
+  }, [trialTime, consoleZone]);
+  const quote = (price: PreviewPrice | null, tokens: typeof typical) => (
+    price ? previewCostUsd(price, tokens, { serviceTier, timestampMs: trialTimestampMs }) : null
+  );
   const tierLabel = (price: PreviewPrice, tierIndex: number) => (
     tierIndex >= 0 && price.tiers ? describeTier(t, price.tiers[tierIndex]) : t('pricing.schedule.base')
   );
@@ -716,6 +729,25 @@ const PreviewRows: React.FC<{
             options={[{ value: '', label: t('pricing.editor.lane_standard') }, ...laneTiers.map((name) => ({ value: name, label: name }))]}
             data-testid="pricing-preview-service-tier"
           />
+        </div>
+      )}
+      {hasWindowTiers && (
+        <div className={styles.calculator}>
+          <span className={styles['calculator-label']}>{t('pricing.editor.preview_time')}</span>
+          <Input
+            type="datetime-local"
+            size="sm"
+            value={trialTime}
+            onChange={(event) => setTrialTime(event.target.value)}
+            aria-label={t('pricing.editor.preview_time')}
+            className={styles['calculator-datetime']}
+            data-testid="pricing-preview-time"
+          />
+          {trialTime && (
+            <Button size="sm" variant="ghost" onClick={() => setTrialTime('')} data-testid="pricing-preview-time-reset">
+              {t('pricing.editor.preview_time_reset')}
+            </Button>
+          )}
         </div>
       )}
       {rows.length > 0 && (

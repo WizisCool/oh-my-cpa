@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildPriceBook, compareModelNames, filterPriceBook, modelScopes, multiplierDelta, priceBookCounts } from '../../src/types/pricingBook.ts';
 import { pricingProviderIdentity, pricingModelIdentity } from '../../src/components/pricing/pricingIdentity.ts';
 import type { PricedModel, PricingProvider, PricingResponse, UpstreamModel } from '../../src/types/pricing.ts';
+import {
+  CHINA_HOLIDAY_RANGES,
+  canonicalExcludeDates,
+  groupContiguousWeekdays,
+} from '../../src/types/pricingHolidays.ts';
 import {
   billedServiceTier,
   convertTierDraftUnit,
@@ -441,6 +449,142 @@ test('pricing display', () => {
     assert.deepEqual(rows.map((row) => row.tierIndex), [-1, 1, 2, 0]);
     assert.equal(rows[0].upTo, 200_000, 'a lane step sets no bound on the standard rates');
   });
+
+  check('weekday and China public holiday schedules match DeepSeek peak/off-peak rules', () => {
+    // Asia/Shanghai is UTC+8 without DST.
+    const bj = (year: number, month: number, day: number, hour: number, minute = 0) =>
+      Date.UTC(year, month - 1, day, hour - 8, minute);
+    const deepseek = {
+      prompt_price_per_1m: 0.15,
+      completion_price_per_1m: 0.6,
+      cache_read_price_per_1m: 0.003,
+      cache_write_price_per_1m: 0.15,
+      price_multiplier: 1,
+      tiers: [
+        {
+          utc_start: 900,
+          utc_end: 1200,
+          time_zone: 'Asia/Shanghai',
+          weekdays: [1, 2, 3, 4, 5],
+          holiday_calendar: 'cn',
+          prompt_price_per_1m: 0.3,
+          completion_price_per_1m: 1.2,
+          cache_read_price_per_1m: 0.006,
+          cache_write_price_per_1m: 0.3,
+        },
+        {
+          utc_start: 1400,
+          utc_end: 1800,
+          time_zone: 'Asia/Shanghai',
+          weekdays: [1, 2, 3, 4, 5],
+          holiday_calendar: 'cn',
+          prompt_price_per_1m: 0.3,
+          completion_price_per_1m: 1.2,
+          cache_read_price_per_1m: 0.006,
+          cache_write_price_per_1m: 0.3,
+        },
+      ] satisfies PriceTier[],
+    };
+    const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 };
+    const expectRate = (label: string, timestampMs: number, expectedUsd: number, expectedTier: number) => {
+      const result = previewCostUsd(deepseek, tokens, { timestampMs });
+      assert.equal(result.tierIndex, expectedTier, `${label}: tierIndex`);
+      assert.ok(Math.abs(result.usd - expectedUsd) < 1e-12, `${label}: usd=${result.usd}, want ${expectedUsd}`);
+    };
+
+    expectRate('ordinary Monday 10:00', bj(2026, 4, 13, 10), 0.3, 0);
+    expectRate('ordinary Monday 13:00', bj(2026, 4, 13, 13), 0.15, -1);
+    expectRate('ordinary Monday 15:00', bj(2026, 4, 13, 15), 0.3, 1);
+    expectRate('ordinary Saturday 10:00', bj(2026, 4, 18, 10), 0.15, -1);
+    expectRate('Saturday makeup workday 2026-02-14 10:00', bj(2026, 2, 14, 10), 0.15, -1);
+    expectRate('Saturday makeup workday 2026-05-09 15:00', bj(2026, 5, 9, 15), 0.15, -1);
+    expectRate('Sunday makeup workday 2026-09-20 10:00', bj(2026, 9, 20, 10), 0.15, -1);
+    expectRate('Qingming Monday 2026-04-06 10:00', bj(2026, 4, 6, 10), 0.15, -1);
+    expectRate('National Day Monday 2026-10-05 15:00', bj(2026, 10, 5, 15), 0.15, -1);
+    expectRate('Dragon Boat Wednesday 2027-06-09 10:00', bj(2027, 6, 9, 10), 0.15, -1);
+    expectRate('working Tuesday after Qingming 2026-04-07 10:00', bj(2026, 4, 7, 10), 0.3, 0);
+    expectRate('2030-01-04 Friday outside bundled cn years remains weekday peak', bj(2030, 1, 4, 10), 0.3, 0);
+
+    // Custom exclude dates and fail-closed guards.
+    const customEx: PriceTier[] = [{
+      utc_start: 2200,
+      utc_end: 200,
+      time_zone: 'Asia/Shanghai',
+      weekdays: [1, 2, 3, 4, 5],
+      exclude_dates: ['2026-11-11', '2026-11-16..2026-11-18'],
+    }];
+    assert.equal(selectTier(customEx, 1, bj(2026, 11, 6, 23)), 0);
+    assert.equal(selectTier(customEx, 1, bj(2026, 11, 7, 0, 30)), -1, 'Saturday 00:30 excluded');
+    assert.equal(selectTier(customEx, 1, bj(2026, 11, 11, 0, 30)), -1, 'excluded date 00:30');
+    assert.equal(selectTier(customEx, 1, bj(2026, 11, 17, 23)), -1, 'excluded range');
+    assert.equal(selectTier(customEx, 1, bj(2026, 11, 19, 1)), 0, 'day after range resumes');
+    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, weekdays: [] }], 1, bj(2026, 4, 13, 10)), -1);
+    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'unknown' }], 1, bj(2026, 4, 13, 10)), -1);
+    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'constructor' }], 1, bj(2026, 4, 13, 10)), -1);
+    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'toString' }], 1, bj(2026, 4, 13, 10)), -1);
+    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, exclude_dates: ['2026-02-30'] }], 1, bj(2026, 4, 13, 10)), -1);
+  });
+
+  check('weekday and exclude-date tier drafts round-trip, canonicalize, and validate', () => {
+    const deepseekTier: PriceTier = {
+      utc_start: 900,
+      utc_end: 1200,
+      time_zone: 'Asia/Shanghai',
+      weekdays: [1, 2, 3, 4, 5],
+      holiday_calendar: 'cn',
+      exclude_dates: ['2026-10-01..2026-10-07', '2026-12-25'],
+      prompt_price_per_1m: 6,
+    };
+    const drafts = tierDraftsFrom([deepseekTier], BASE);
+    assert.deepEqual(drafts[0].weekdays, [1, 2, 3, 4, 5]);
+    assert.equal(drafts[0].holidayCalendar, 'cn');
+    assert.deepEqual(drafts[0].excludeDates, ['2026-10-01..2026-10-07', '2026-12-25']);
+    assert.deepEqual(tiersFromDrafts(drafts, BASE), { tiers: [deepseekTier] });
+
+    // All 7 weekdays save without `weekdays` so existing/default tiers remain byte-identical.
+    const allDays = newTierDraft({ kind: 'window', windowStart: '09:00', windowEnd: '12:00', timeZone: 'UTC', weekdays: [7, 1, 2, 3, 4, 5, 6] });
+    assert.deepEqual(tiersFromDrafts([allDays], BASE), { tiers: [{ utc_start: 900, utc_end: 1200 }] });
+
+    // Overlapping and adjacent exclude dates merge canonically.
+    assert.deepEqual(
+      canonicalExcludeDates(['2026-10-02..2026-10-07', '2026-10-01', '2026-01-31', '2026-02-01', '2026-05-01..2026-05-01']),
+      ['2026-01-31..2026-02-01', '2026-05-01', '2026-10-01..2026-10-07'],
+    );
+    assert.equal(canonicalExcludeDates(['2026-02-30']), null);
+    assert.equal(canonicalExcludeDates(['2026-10-07..2026-10-01']), null);
+
+    // Validation errors for empty weekdays and bad exclude dates.
+    assert.deepEqual(
+      tiersFromDrafts([newTierDraft({ kind: 'window', windowStart: '09:00', windowEnd: '12:00', weekdays: [] })], BASE),
+      { error: 'weekdays', index: 0 },
+    );
+    assert.deepEqual(
+      tiersFromDrafts([newTierDraft({ kind: 'window', windowStart: '09:00', windowEnd: '12:00', excludeDates: ['2026-02-30'] })], BASE),
+      { error: 'exclude_dates', index: 0 },
+    );
+
+    // Same hours on different weekdays are distinct conditions, while identical weekday/holiday schedules are duplicates.
+    const weekdayDraft = newTierDraft({ kind: 'window', windowStart: '09:00', windowEnd: '12:00', timeZone: 'Asia/Shanghai', weekdays: [1, 2, 3, 4, 5], holidayCalendar: 'cn', prompt: '2' });
+    const weekendDraft = newTierDraft({ kind: 'window', windowStart: '09:00', windowEnd: '12:00', timeZone: 'Asia/Shanghai', weekdays: [6, 7], prompt: '0.5' });
+    assert.ok('tiers' in tiersFromDrafts([weekdayDraft, weekendDraft], BASE));
+    assert.deepEqual(tiersFromDrafts([weekdayDraft, { ...weekdayDraft, key: 'dup' }], BASE), { error: 'duplicate', index: 1 });
+
+    // Contiguous weekday grouping for concise condition display.
+    assert.deepEqual(groupContiguousWeekdays([1, 2, 3, 4, 5]), [[1, 5]]);
+    assert.deepEqual(groupContiguousWeekdays([6, 7]), [[6, 7]]);
+    assert.deepEqual(groupContiguousWeekdays([1, 2, 3, 6, 7]), [[1, 3], [6, 7]]);
+    assert.deepEqual(groupContiguousWeekdays([1, 3, 5]), [[1, 1], [3, 3], [5, 5]]);
+  });
+});
+
+test('built-in China holiday table matches internal/pricing/holidays.go exactly', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+  const goSource = fs.readFileSync(path.join(repoRoot, 'internal/pricing/holidays.go'), 'utf8');
+  const blockMatch = /var\s+chinaHolidayRanges\s*=\s*\[\]string\{([\s\S]*?)\n\}/.exec(goSource);
+  assert.ok(blockMatch, 'chinaHolidayRanges table found in internal/pricing/holidays.go');
+  const goRanges = [...blockMatch[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(goRanges.length > 0, 'chinaHolidayRanges is non-empty');
+  assert.deepEqual([...CHINA_HOLIDAY_RANGES], goRanges);
 });
 
 test('clauses of one description join with the reading language\'s comma', async () => {

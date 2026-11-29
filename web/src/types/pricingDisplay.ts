@@ -5,6 +5,15 @@
  */
 import type { ModelPrice, PriceTier, PricingMode, UpstreamModel } from './pricing';
 import { formatCurrency, USD_CURRENCY } from './currencyDisplay';
+import {
+  ALL_ISO_WEEKDAYS,
+  canonicalExcludeDates,
+  civilYMD,
+  excludeDatesAllowYMD,
+  isValidHolidayCalendar,
+  normalizeHolidayCalendar,
+  normalizeWeekdays,
+} from './pricingHolidays';
 
 /** Trims trailing zeros while keeping at least `minDecimals`, so $3 reads "$3.00" and $0.075 stays exact. */
 function trimDecimals(value: number, maxDecimals: number, minDecimals: number): string {
@@ -77,17 +86,43 @@ export function tierTimeZone(tier: Pick<PriceTier, 'time_zone'>): string {
   return tier.time_zone || 'UTC';
 }
 
+export interface WallClock {
+  minute: number;
+  isoWeekday: number; // 1 (Mon) .. 7 (Sun)
+  ymd: number; // YYYYMMDD
+}
+
+const WEEKDAY_TO_ISO: Readonly<Record<string, number>> = {
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+  Sun: 7,
+};
+
 const CLOCK_FORMATS = new Map<string, Intl.DateTimeFormat | null>();
 
 /**
- * The minute of the day an instant falls on in a zone, or null for a zone the runtime does not
- * know. Reading the zone's own wall clock is what makes a window follow daylight saving.
+ * Wall-clock minute of day, ISO weekday (1=Mon..7=Sun), and civil date (YYYYMMDD) in a zone,
+ * or null for a zone the runtime does not know. Reading the zone's own wall clock is what makes
+ * a window follow daylight saving and evaluate weekdays/holidays on the vendor's billing calendar.
  */
-export function minuteOfDayIn(timestampMs: number, zone: string): number | null {
+export function wallClockIn(timestampMs: number, zone: string): WallClock | null {
   let format = CLOCK_FORMATS.get(zone);
   if (format === undefined) {
     try {
-      format = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+      format = new Intl.DateTimeFormat('en-US', {
+        timeZone: zone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        weekday: 'short',
+        hourCycle: 'h23',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
     } catch {
       format = null;
     }
@@ -95,9 +130,34 @@ export function minuteOfDayIn(timestampMs: number, zone: string): number | null 
   }
   if (!format) return null;
   const parts = format.formatToParts(timestampMs);
-  const read = (type: string) => Number(parts.find((part) => part.type === type)?.value);
-  const minute = (read('hour') % 24) * 60 + read('minute');
-  return Number.isFinite(minute) ? minute : null;
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  let hour = 0;
+  let minute = 0;
+  let isoWeekday = 0;
+  for (const part of parts) {
+    switch (part.type) {
+      case 'year': year = Number(part.value); break;
+      case 'month': month = Number(part.value); break;
+      case 'day': day = Number(part.value); break;
+      case 'hour': hour = Number(part.value) % 24; break;
+      case 'minute': minute = Number(part.value); break;
+      case 'weekday': isoWeekday = WEEKDAY_TO_ISO[part.value] ?? 0; break;
+      default: break;
+    }
+  }
+  const totalMinute = hour * 60 + minute;
+  if (!Number.isFinite(totalMinute) || !year || !month || !day || !isoWeekday) return null;
+  return { minute: totalMinute, isoWeekday, ymd: civilYMD(year, month, day) };
+}
+
+/**
+ * The minute of the day an instant falls on in a zone, or null for a zone the runtime does not
+ * know. Reading the zone's own wall clock is what makes a window follow daylight saving.
+ */
+export function minuteOfDayIn(timestampMs: number, zone: string): number | null {
+  return wallClockIn(timestampMs, zone)?.minute ?? null;
 }
 
 /**
@@ -163,8 +223,12 @@ export function selectTier(
     if (laned && (billed === '' || !tier.service_tiers!.some((name) => normalizeServiceTier(name) === billed))) return;
     if (threshold > 0 && Math.max(inputTokens, 0) < threshold) return;
     if (windowed) {
-      const minute = minuteOfDayIn(timestampMs, tierTimeZone(tier));
-      if (minute === null || !inWindow(minute, tier.utc_start, tier.utc_end)) return;
+      const wall = wallClockIn(timestampMs, tierTimeZone(tier));
+      if (wall === null || !inWindow(wall.minute, tier.utc_start, tier.utc_end)) return;
+      if (tier.weekdays !== undefined) {
+        if (tier.weekdays.length === 0 || !tier.weekdays.includes(wall.isoWeekday)) return;
+      }
+      if (!excludeDatesAllowYMD(wall.ymd, tier.holiday_calendar, tier.exclude_dates)) return;
     }
     if (best < 0) {
       best = index;
@@ -327,6 +391,12 @@ export interface TierDraft {
   windowEnd: string;
   /** IANA zone the window is read in; "UTC" is saved as a tier without a zone. */
   timeZone: string;
+  /** Selected ISO weekdays 1 (Mon) .. 7 (Sun); all 7 saves as omitted. */
+  weekdays: number[];
+  /** Built-in holiday calendar to exclude (`'cn'` or `''`). */
+  holidayCalendar: string;
+  /** Custom excluded civil dates or ranges (`YYYY-MM-DD` / `YYYY-MM-DD..YYYY-MM-DD`). */
+  excludeDates: string[];
   rateUnit: TierRateUnit;
   prompt: string;
   completion: string;
@@ -361,6 +431,9 @@ export function newTierDraft(partial: Partial<TierDraft> = {}): TierDraft {
     windowStart: '',
     windowEnd: '',
     timeZone: 'UTC',
+    weekdays: [...ALL_ISO_WEEKDAYS],
+    holidayCalendar: '',
+    excludeDates: [],
     rateUnit: 'multiple',
     prompt: '',
     completion: '',
@@ -458,6 +531,9 @@ export function tierDraftsFrom(tiers: readonly PriceTier[] | null | undefined, b
       windowStart: hhmmText(tier.utc_start),
       windowEnd: hhmmText(tier.utc_end),
       timeZone: tierTimeZone(tier),
+      weekdays: tier.weekdays && tier.weekdays.length > 0 ? [...tier.weekdays] : [...ALL_ISO_WEEKDAYS],
+      holidayCalendar: normalizeHolidayCalendar(tier.holiday_calendar),
+      excludeDates: tier.exclude_dates ? [...tier.exclude_dates] : [],
       rateUnit: isMultiple ? 'multiple' : 'price',
       prompt: rateText('prompt'),
       completion: rateText('completion'),
@@ -585,7 +661,7 @@ export const MAX_TIERS = 16;
 /** The server's bound on one tier's service-tier names. */
 export const MAX_SERVICE_TIERS_PER_TIER = 8;
 
-export type TierDraftError = 'condition' | 'window' | 'rate' | 'base' | 'duplicate' | 'service';
+export type TierDraftError = 'condition' | 'window' | 'weekdays' | 'exclude_dates' | 'rate' | 'base' | 'duplicate' | 'service';
 
 /**
  * Converts the editor's tiers, refusing what the server would refuse and what could never apply:
@@ -637,11 +713,20 @@ export function tiersFromDrafts(
       const start = parseHHMMText(draft.windowStart);
       const end = parseHHMMText(draft.windowEnd);
       if (start === null || end === null || start === end) return { error: 'window', index };
+      const normalizedDays = normalizeWeekdays(draft.weekdays);
+      if (!normalizedDays.valid) return { error: 'weekdays', index };
+      const calendar = normalizeHolidayCalendar(draft.holidayCalendar);
+      if (calendar !== '' && !isValidHolidayCalendar(calendar)) return { error: 'exclude_dates', index };
+      const excludes = canonicalExcludeDates(draft.excludeDates);
+      if (excludes === null) return { error: 'exclude_dates', index };
       tier.utc_start = start;
       tier.utc_end = end;
       // A UTC window is written without a zone, the spelling every tier had before zones: an
       // untouched tier then saves byte-identical and mints no price version.
       if (draft.timeZone && draft.timeZone !== 'UTC') tier.time_zone = draft.timeZone;
+      if (normalizedDays.weekdays) tier.weekdays = normalizedDays.weekdays;
+      if (calendar) tier.holiday_calendar = calendar;
+      if (excludes.length > 0) tier.exclude_dates = excludes;
     }
     const isLaneStep = draft.lane !== '' && draft.kind !== 'service';
     const reference = isLaneStep ? laneRates(drafts, draft.lane, base) : base;
@@ -655,7 +740,16 @@ export function tiersFromDrafts(
       if (price !== undefined) tier[field] = price;
     }
     if (draft.kind === 'service' && RATE_KEYS.every((key) => tier[RATE_FIELD[key]] === undefined)) continue;
-    const condition = `${(tier.service_tiers ?? []).join(',')}|${tier.min_prompt_tokens ?? 0}|${tier.utc_start ?? ''}|${tier.utc_end ?? ''}|${tier.time_zone ?? ''}`;
+    const condition = [
+      (tier.service_tiers ?? []).join(','),
+      tier.min_prompt_tokens ?? 0,
+      tier.utc_start ?? '',
+      tier.utc_end ?? '',
+      tier.time_zone ?? '',
+      (tier.weekdays ?? []).join(','),
+      tier.holiday_calendar ?? '',
+      (tier.exclude_dates ?? []).join(','),
+    ].join('|');
     if (conditions.has(condition)) return { error: 'duplicate', index };
     conditions.add(condition);
     converted.push({ order: order(draft), tier });
