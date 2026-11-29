@@ -34,8 +34,17 @@ import {
   unregisterTheme,
 } from '../../src/theme/palette.ts';
 import { validateThemeManifest } from '../../src/theme/themeContract.ts';
-import { migrateLegacyThemeValue, parseThemePreferences, THEME_STORAGE_KEY } from '../../src/theme/themePreference.ts';
-import { mixSrgb, oklchLightness } from '../../src/theme/colorMath.ts';
+import {
+  DEFAULT_THEME_PREFERENCES,
+  migrateLegacyThemeValue,
+  parseThemePreferences,
+  readStoredThemePreferences,
+  sameThemePreferences,
+  THEME_STORAGE_KEY,
+  writeStoredThemePreferences,
+  type ThemePreferences,
+} from '../../src/theme/themePreference.ts';
+import { mixOklab, mixSrgb, oklchHue, oklchLightness } from '../../src/theme/colorMath.ts';
 import { RADIUS } from '../../src/theme/radius.ts';
 
 const indexHTML = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
@@ -133,6 +142,109 @@ test('an unreadable preference leaves the shipped ground rather than taking the 
   assert.equal(groundedMode('{'), undefined);
   assert.equal(groundedMode(JSON.stringify({ mode: 'purple' })), undefined);
   assert.equal(groundedMode(JSON.stringify({ mode: 'light' }), { storageThrows: true }), undefined);
+});
+
+/**
+ * The delta convention is one field of the theme document, so a stored document that predates it
+ * reads as the console's default, and a choice made here survives the write/read the console
+ * performs on every change. `sameThemePreferences` has to see the field as well: it is what decides
+ * whether the deployment is owed the new value.
+ */
+test('the delta convention defaults to a rise in the danger hue and survives a stored round trip', () => {
+  assert.equal(DEFAULT_THEME_PREFERENCES.riseHue, 'danger');
+  assert.equal(parseThemePreferences({ mode: 'dark' })?.riseHue, 'danger');
+  assert.equal(parseThemePreferences({ mode: 'dark', riseHue: 'success' })?.riseHue, 'success');
+  assert.equal(parseThemePreferences({ mode: 'dark', riseHue: 'purple' })?.riseHue, 'danger');
+  assert.equal(migrateLegacyThemeValue('omc-dark')?.riseHue, 'danger');
+
+  const written = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => written.get(key) ?? null,
+    setItem: (key: string, value: string) => { written.set(key, value); },
+  } as unknown as Storage;
+  const inverted: ThemePreferences = { ...DEFAULT_THEME_PREFERENCES, riseHue: 'success' };
+  writeStoredThemePreferences(inverted, false, storage);
+  assert.equal(readStoredThemePreferences(storage)?.preferences.riseHue, 'success');
+  assert.equal(sameThemePreferences(inverted, DEFAULT_THEME_PREFERENCES), false);
+});
+
+/**
+ * One choice, applied once: the stylesheet derives the muted danger/success trend pair once in
+ * rectangular OKLab (with a light-mode ink mix) and swaps `--trend-up` / `--trend-down` at the
+ * root, so Dashboard, Insights, Trends baseline tiles and tooltips follow without duplicating mix
+ * formulas or knowing which convention is in force.
+ */
+test('the other convention swaps the two state hues in the token pair', () => {
+  const css = readSource('index.css');
+  const rootBlock = /:root \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+  const lightBlock = /:root\[data-theme-mode='light'\] \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+  const swapped = /:root\[data-trend-rise='success'\] \{([^}]*)\}/.exec(css)?.[1] ?? '';
+
+  assert.match(rootBlock, /--trend-danger:\s*color-mix\(in oklab, var\(--danger\) \d+%, var\(--fg-2\)\);/);
+  assert.match(rootBlock, /--trend-success:\s*color-mix\(in oklab, var\(--success\) \d+%, var\(--fg-2\)\);/);
+  assert.match(rootBlock, /--trend-up:\s*var\(--trend-danger\);/);
+  assert.match(rootBlock, /--trend-down:\s*var\(--trend-success\);/);
+  assert.match(lightBlock, /--trend-danger:\s*color-mix\(in oklab, var\(--danger\) \d+%, var\(--fg\)\);/);
+  assert.match(lightBlock, /--trend-success:\s*color-mix\(in oklab, var\(--success\) \d+%, var\(--fg\)\);/);
+  assert.match(swapped, /--trend-up:\s*var\(--trend-success\);/);
+  assert.match(swapped, /--trend-down:\s*var\(--trend-danger\);/);
+
+  const trendsCss = readSource('pages/trends/trends.module.css');
+  assert.match(trendsCss, /\.tile-foot \[data-trend='up'\]\s*\{\s*color:\s*var\(--trend-up\);/);
+  assert.match(trendsCss, /\.tile-foot \[data-trend='down'\]\s*\{\s*color:\s*var\(--trend-down\);/);
+});
+
+/**
+ * Rectangular OKLab mixing desaturates `--danger` and `--success` toward the palette ink without
+ * swinging hue angles on tinted palettes (e.g. Forest's green `fg-2` turning polar OKLCH red into
+ * amber, or Fog's cool `fg-2` turning red into magenta), while clearing WCAG AA across every
+ * built-in palette's page, card and tooltip surfaces.
+ */
+test('trend colours hold their hue and clear WCAG AA contrast in every built-in palette', () => {
+  const css = readSource('index.css');
+  const rootBlock = /:root \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+  const lightBlock = /:root\[data-theme-mode='light'\] \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+  const parseShare = (block: string, token: string, ink: string): number => {
+    const match = new RegExp(`${token}:\\s*color-mix\\(in oklab, var\\(--(?:danger|success)\\) (\\d+)%, var\\(${ink}\\)\\);`).exec(block);
+    assert.ok(match, `missing ${token} oklab mix against ${ink}`);
+    return Number(match[1]) / 100;
+  };
+  const shares = {
+    dark: {
+      danger: parseShare(rootBlock, '--trend-danger', '--fg-2'),
+      success: parseShare(rootBlock, '--trend-success', '--fg-2'),
+    },
+    light: {
+      danger: parseShare(lightBlock, '--trend-danger', '--fg'),
+      success: parseShare(lightBlock, '--trend-success', '--fg'),
+    },
+  };
+  const floor = CONTRAST_FLOORS.text ?? 4.5;
+  for (const definition of BUILT_IN_PALETTES) {
+    const { palette } = resolvedBuiltInPalette(definition.id);
+    const ink = definition.mode === 'light' ? palette.fg : palette.fg2;
+    const dangerTrend = mixOklab(palette.danger, ink, 1 - shares[definition.mode].danger);
+    const successTrend = mixOklab(palette.success, ink, 1 - shares[definition.mode].success);
+    const dangerHue = oklchHue(dangerTrend);
+    const successHue = oklchHue(successTrend);
+    assert.ok(
+      dangerHue >= 15 && dangerHue <= 38,
+      `${definition.id} --trend-danger (${dangerTrend}, hue ${dangerHue.toFixed(1)}°) drifted away from red`,
+    );
+    assert.ok(
+      successHue >= 145 && successHue <= 178,
+      `${definition.id} --trend-success (${successTrend}, hue ${successHue.toFixed(1)}°) drifted away from green`,
+    );
+    for (const [groundName, ground] of [['bg', palette.bg], ['surface', palette.surface], ['elevated', palette.elevated]] as const) {
+      for (const [toneName, color] of [['danger', dangerTrend], ['success', successTrend]] as const) {
+        const ratio = contrastRatio(color, ground);
+        assert.ok(
+          ratio >= floor,
+          `${definition.id} --trend-${toneName} (${color}) on ${groundName} (${ratio.toFixed(2)}) < ${floor}`,
+        );
+      }
+    }
+  }
 });
 
 /*
