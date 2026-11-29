@@ -121,17 +121,20 @@ export const RankingPage: React.FC = () => {
     placeholderData: (prev) => prev,
   });
 
+  // A refresh writes back to the board it asked for, and never over a status a seat action
+  // published while it was on its way.
   const refreshAllMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (target: { board: RankingBoard; period: RankingPeriod; startedAt: number }) => {
       const [nextStatus, nextBoard] = await Promise.all([
         api.getRankingStatus(),
-        api.getRankingLeaderboard(board, period, true),
+        api.getRankingLeaderboard(target.board, target.period, true),
       ]);
       return { nextStatus, nextBoard };
     },
-    onSuccess: ({ nextStatus, nextBoard }) => {
-      queryClient.setQueryData(QUERY_KEYS.rankingStatus, nextStatus);
-      queryClient.setQueryData(QUERY_KEYS.rankingLeaderboard(board, period), nextBoard);
+    onSuccess: ({ nextStatus, nextBoard }, target) => {
+      const statusUpdatedAt = queryClient.getQueryState(QUERY_KEYS.rankingStatus)?.dataUpdatedAt ?? 0;
+      if (statusUpdatedAt <= target.startedAt) queryClient.setQueryData(QUERY_KEYS.rankingStatus, nextStatus);
+      queryClient.setQueryData(QUERY_KEYS.rankingLeaderboard(target.board, target.period), nextBoard);
     },
     onError: (err) => toast.error(describeError(err)),
   });
@@ -362,7 +365,7 @@ export const RankingPage: React.FC = () => {
               />
             )}
             <RefreshButton
-              onRefresh={() => refreshAllMutation.mutate()}
+              onRefresh={() => refreshAllMutation.mutate({ board, period, startedAt: Date.now() })}
               isRefreshing={refreshAllMutation.isPending || leaderboardQuery.isFetching}
             />
             {manageAction}
