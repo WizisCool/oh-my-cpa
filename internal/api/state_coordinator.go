@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -29,13 +30,134 @@ const (
 	stateDomainOAuthExclusionsPrefix                      = "oauth_exclusions:"
 	stateDomainOAuthErrorRulesPrefix                      = "oauth_error_rules:"
 	stateDomainAuthFileStatusPrefix                       = "auth_file_status:"
+
+	// envStateConditionalRefresh controls whether periodic state reconciliation uses
+	// lightweight ETag probes instead of full ConfigYAML + RuntimeConfigRevision fetches.
+	// Set to "false" or "0" to force the legacy full two-request check.
+	envStateConditionalRefresh = "OMCPA_STATE_CONDITIONAL_REFRESH"
+
+	// delayedRuntimeReloadMaxChecks bounds how many fast 5s ticks poll RuntimeConfigRevision
+	// after a stored-config change before returning to steady-state single-request cadence.
+	delayedRuntimeReloadMaxChecks = 6
 )
 
 // StateCoordinatorOptions allows tests to tune worker timing while production uses defaults.
 type StateCoordinatorOptions struct {
-	DebounceWindow  time.Duration
-	MaxBatchWait    time.Duration
-	RefreshInterval time.Duration
+	DebounceWindow            time.Duration
+	MaxBatchWait              time.Duration
+	RefreshInterval           time.Duration
+	DisableConditionalRefresh bool
+}
+
+func isConditionalStateRefreshEnabled(opts StateCoordinatorOptions) bool {
+	if opts.DisableConditionalRefresh {
+		return false
+	}
+	raw := strings.TrimSpace(os.Getenv(envStateConditionalRefresh))
+	if raw == "" {
+		return true
+	}
+	enabled, err := strconv.ParseBool(raw)
+	if err != nil {
+		return true
+	}
+	return enabled
+}
+
+type stateRefreshProbe struct {
+	revision        string
+	runtimeRevision string
+	storedETag      string
+	needsReload     bool
+}
+
+func extractStateRefreshProbe(state projectedConfigState) stateRefreshProbe {
+	return stateRefreshProbe{
+		revision:        state.Revision,
+		runtimeRevision: state.RuntimeRevision,
+		storedETag:      state.StoredETag,
+		needsReload: state.RuntimeRevision == "" ||
+			state.ProviderSliceFailed ||
+			state.OAuthAliasesUnavailable ||
+			state.OAuthExcludedUnavailable ||
+			state.OAuthErrorRulesUnavailable ||
+			state.AuthFilesUnavailable,
+	}
+}
+
+// runtimeReloadWatch tracks whether a persisted config change may still be awaiting
+// CPA's asynchronous runtime hot reload, limiting RuntimeConfigRevision polling to
+// that bounded post-save transition window so steady state stays on one cheap ETag probe.
+type runtimeReloadWatch struct {
+	mu                  sync.Mutex
+	initialized         bool
+	hasPolled           bool
+	seededVersion       uint64
+	lastRevision        string
+	lastStoredETag      string
+	lastRuntimeRevision string
+	remainingChecks     int
+}
+
+func newRuntimeReloadWatch() *runtimeReloadWatch {
+	return &runtimeReloadWatch{}
+}
+
+func (w *runtimeReloadWatch) seedInitial(state projectedConfigState, version uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	// Seed only before the first refresh poll, preferring the earliest committed version
+	// if concurrent OnCommit callbacks arrive out of order.
+	if w.hasPolled || (w.initialized && version >= w.seededVersion) {
+		return
+	}
+	w.initialized = true
+	w.seededVersion = version
+	w.lastRevision = state.Revision
+	w.lastStoredETag = state.StoredETag
+	w.lastRuntimeRevision = state.RuntimeRevision
+	w.remainingChecks = 0
+}
+
+func (w *runtimeReloadWatch) shouldCheckRuntime(probe stateRefreshProbe) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.hasPolled = true
+	if !w.initialized {
+		w.initialized = true
+		w.lastRevision = probe.revision
+		w.lastStoredETag = probe.storedETag
+		w.lastRuntimeRevision = probe.runtimeRevision
+		w.remainingChecks = 0
+		return false
+	}
+	fileChanged := probe.revision != w.lastRevision || probe.storedETag != w.lastStoredETag
+	runtimeChanged := probe.runtimeRevision != w.lastRuntimeRevision
+	if fileChanged {
+		// Arm the fast watch whenever the stored file changes, even if RuntimeRevision
+		// also changed: the observed runtime revision may correspond to an earlier save
+		// while the newest file is still hot-reloading asynchronously.
+		w.lastRevision = probe.revision
+		w.lastStoredETag = probe.storedETag
+		w.lastRuntimeRevision = probe.runtimeRevision
+		w.remainingChecks = delayedRuntimeReloadMaxChecks
+	} else if runtimeChanged {
+		// A runtime-only advance against the same file identity confirms the reload settled.
+		w.lastRuntimeRevision = probe.runtimeRevision
+		w.remainingChecks = 0
+	}
+	return w.remainingChecks > 0
+}
+
+func (w *runtimeReloadWatch) consumeRuntimeCheck(probe stateRefreshProbe) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.remainingChecks > 0 &&
+		w.lastRevision == probe.revision &&
+		w.lastStoredETag == probe.storedETag &&
+		w.lastRuntimeRevision == probe.runtimeRevision {
+		w.remainingChecks--
+	}
 }
 
 // Configuration changes can affect every projection derived from CPA, including
@@ -306,8 +428,26 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 		return nil
 	}
 	var stateSecretsMu sync.Mutex
+	var lastSecretVersion uint64
 	var lastViewYAML string
 	var knownSecrets []string
+	conditionalRefresh := isConditionalStateRefreshEnabled(opts)
+	reloadWatch := newRuntimeReloadWatch()
+
+	fullConfigCheck := func(ctx context.Context, client *management.Client, probe stateRefreshProbe) (bool, error) {
+		yamlDoc, err := client.ConfigYAML(ctx)
+		if err != nil {
+			return false, err
+		}
+		runtimeRevision, err := client.RuntimeConfigRevision(ctx)
+		if err != nil {
+			return false, err
+		}
+		return configyaml.ComputeRevision(yamlDoc) != probe.revision ||
+			runtimeRevision != probe.runtimeRevision ||
+			runtimeRevision == "" ||
+			probe.needsReload, nil
+	}
 
 	collectSecrets := func(s projectedConfigState) []string {
 		seen := make(map[string]struct{})
@@ -365,15 +505,18 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 		RefreshScopes:   slices.Clone(stateConfigScopes),
 		Logger:          h.logger,
 		Load: func(loadCtx context.Context) (projectedConfigState, error) {
-			loaded, err := h.loadUpstreamProjectedState(loadCtx)
-			if err == nil {
-				secrets := collectSecrets(loaded)
-				stateSecretsMu.Lock()
-				lastViewYAML = loaded.ViewYAML
+			return h.loadUpstreamProjectedState(loadCtx)
+		},
+		OnCommit: func(committed projectedConfigState, version uint64) {
+			reloadWatch.seedInitial(committed, version)
+			secrets := collectSecrets(committed)
+			stateSecretsMu.Lock()
+			if version >= lastSecretVersion {
+				lastSecretVersion = version
+				lastViewYAML = committed.ViewYAML
 				knownSecrets = secrets
-				stateSecretsMu.Unlock()
 			}
-			return loaded, err
+			stateSecretsMu.Unlock()
 		},
 		Clone: cloneProjectedConfigState,
 		ProjectSafe: func(state projectedConfigState, _ uint64) any {
@@ -418,6 +561,9 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 			defer h.configMu.Unlock()
 			return fn(h.trackCoordinatorWrites(gateCtx))
 		},
+		IsWriteActive: func() bool {
+			return len(h.providerWrites.permits) > 0
+		},
 		OnDomainOutcome: func(rec statecoord.PendingAuditRecord, flushErr error, _ projectedConfigState) {
 			h.recordDeferredDomainAudit(rec, flushErr)
 		},
@@ -447,23 +593,59 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 			h.afterConfigWriteSideEffects()
 			h.refreshCoordinatorBaseline(ctx)
 		},
-		HasChanged: func(ctx context.Context, snapshot projectedConfigState) (bool, error) {
-			client, err := h.capabilityClient(ctx)
-			if err != nil {
-				return false, err
+		PrepareHasChanged: func(state projectedConfigState) func(context.Context) (bool, error) {
+			probe := extractStateRefreshProbe(state)
+			if !conditionalRefresh {
+				return func(ctx context.Context) (bool, error) {
+					client, err := h.capabilityClient(ctx)
+					if err != nil {
+						return false, err
+					}
+					return fullConfigCheck(ctx, client, probe)
+				}
 			}
-			yaml, err := client.ConfigYAML(ctx)
-			if err != nil {
-				return false, err
+			checkRuntime := reloadWatch.shouldCheckRuntime(probe)
+			return func(ctx context.Context) (bool, error) {
+				if probe.needsReload {
+					return true, nil
+				}
+				client, err := h.capabilityClient(ctx)
+				if err != nil {
+					return false, err
+				}
+				if !management.IsStrongETag(probe.storedETag) {
+					changed, checkErr := fullConfigCheck(ctx, client, probe)
+					if checkErr == nil && !changed && checkRuntime {
+						reloadWatch.consumeRuntimeCheck(probe)
+					}
+					return changed, checkErr
+				}
+				etagResult, err := client.ConfigETagCheck(ctx, probe.storedETag)
+				if err != nil {
+					return false, err
+				}
+				if !etagResult.Reliable {
+					changed, checkErr := fullConfigCheck(ctx, client, probe)
+					if checkErr == nil && !changed && checkRuntime {
+						reloadWatch.consumeRuntimeCheck(probe)
+					}
+					return changed, checkErr
+				}
+				if etagResult.Changed {
+					return true, nil
+				}
+				if checkRuntime {
+					runtimeRevision, err := client.RuntimeConfigRevision(ctx)
+					if err != nil {
+						return false, err
+					}
+					if runtimeRevision == "" || runtimeRevision != probe.runtimeRevision {
+						return true, nil
+					}
+					reloadWatch.consumeRuntimeCheck(probe)
+				}
+				return false, nil
 			}
-			runtimeRevision, err := client.RuntimeConfigRevision(ctx)
-			if err != nil {
-				return false, err
-			}
-			return configyaml.ComputeRevision(yaml) != snapshot.Revision || runtimeRevision != snapshot.RuntimeRevision ||
-				runtimeRevision == "" || snapshot.ProviderSliceFailed ||
-				snapshot.OAuthAliasesUnavailable || snapshot.OAuthExcludedUnavailable ||
-				snapshot.OAuthErrorRulesUnavailable || snapshot.AuthFilesUnavailable, nil
 		},
 		AfterRefresh: h.afterConfigWriteSideEffects,
 	})

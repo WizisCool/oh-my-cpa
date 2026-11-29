@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -697,5 +698,221 @@ func TestApplyConfigChangesValidatesServerID(t *testing.T) {
 		{Path: []string{"server"}, Value: map[string]any{"port": 8318, "server-id": "20fb88e4-73ab-44db-b5b5-4e7120ba3368"}},
 	}); err != nil {
 		t.Fatalf("server replacement preserving valid server-id failed: %v", err)
+	}
+}
+
+func TestConfigETagCheck(t *testing.T) {
+	t.Run("strong ETag validation", func(t *testing.T) {
+		for _, valid := range []string{`"abc123"`, `"deadbeef"`} {
+			if !IsStrongETag(valid) {
+				t.Errorf("IsStrongETag(%q) = false, want true", valid)
+			}
+		}
+		for _, invalid := range []string{"", `""`, `"   "`, `"a b"`, "\"a\tb\"", "\"a\x7fb\"", `W/"abc123"`, `w/"abc123"`, `abc123`, `"abc`, `"a"b"`} {
+			if IsStrongETag(invalid) {
+				t.Errorf("IsStrongETag(%q) = true, want false", invalid)
+			}
+		}
+	})
+
+	cases := []struct {
+		name            string
+		expectedETag    string
+		status          int
+		responseETag    string
+		responseBody    string
+		wantIfNoneMatch string
+		wantChanged     bool
+		wantReliable    bool
+		wantErrStatus   int
+	}{
+		{
+			name:            "200 matching strong ETag",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusOK,
+			responseETag:    `"sha256-aaa"`,
+			responseBody:    "8",
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantChanged:     false,
+			wantReliable:    true,
+		},
+		{
+			name:            "200 changed strong ETag",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusOK,
+			responseETag:    `"sha256-bbb"`,
+			responseBody:    "8",
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantChanged:     true,
+			wantReliable:    true,
+		},
+		{
+			name:            "304 Not Modified without ETag",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusNotModified,
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantChanged:     false,
+			wantReliable:    true,
+		},
+		{
+			name:            "304 Not Modified with matching strong ETag",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusNotModified,
+			responseETag:    `"sha256-aaa"`,
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantChanged:     false,
+			wantReliable:    true,
+		},
+		{
+			name:            "304 with weak ETag degrades to unreliable",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusNotModified,
+			responseETag:    `W/"sha256-aaa"`,
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantReliable:    false,
+		},
+		{
+			name:            "304 with conflicting ETag degrades to unreliable",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusNotModified,
+			responseETag:    `"sha256-bbb"`,
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantReliable:    false,
+		},
+		{
+			name:            "200 missing ETag degrades to unreliable",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusOK,
+			responseBody:    "8",
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantReliable:    false,
+		},
+		{
+			name:            "200 weak ETag degrades to unreliable",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusOK,
+			responseETag:    `W/"sha256-aaa"`,
+			responseBody:    "8",
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantReliable:    false,
+		},
+		{
+			name:            "200 non-v8 body degrades to unreliable",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusOK,
+			responseETag:    `"sha256-aaa"`,
+			responseBody:    "<html>proxy</html>",
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantReliable:    false,
+		},
+		{
+			name:            "empty expected ETag omits If-None-Match and degrades",
+			expectedETag:    "",
+			status:          http.StatusOK,
+			responseETag:    `"sha256-aaa"`,
+			responseBody:    "8",
+			wantIfNoneMatch: "",
+			wantReliable:    false,
+		},
+		{
+			name:            "404 Not Found degrades to unreliable",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusNotFound,
+			responseBody:    `{"error":"not_found"}`,
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantReliable:    false,
+		},
+		{
+			name:            "405 Method Not Allowed degrades to unreliable",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusMethodNotAllowed,
+			responseBody:    `{"error":"method_not_allowed"}`,
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantReliable:    false,
+		},
+		{
+			name:            "501 Not Implemented degrades to unreliable",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusNotImplemented,
+			responseBody:    `{"error":"not_implemented"}`,
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantReliable:    false,
+		},
+		{
+			name:            "503 propagates HTTP error",
+			expectedETag:    `"sha256-aaa"`,
+			status:          http.StatusServiceUnavailable,
+			responseBody:    `{"error":"unavailable"}`,
+			wantIfNoneMatch: `"sha256-aaa"`,
+			wantErrStatus:   http.StatusServiceUnavailable,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				mu              sync.Mutex
+				v8ProbeDone     bool
+				seenPath        string
+				seenIfNoneMatch string
+			)
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				mu.Lock()
+				isGateProbe := !v8ProbeDone
+				v8ProbeDone = true
+				mu.Unlock()
+				if isGateProbe {
+					// Answer the initial requireManagementV8 probe cleanly so each
+					// subtest exercises ConfigETagCheck itself.
+					_, _ = writer.Write([]byte("8"))
+					return
+				}
+				mu.Lock()
+				seenPath = request.URL.Path
+				seenIfNoneMatch = request.Header.Get("If-None-Match")
+				mu.Unlock()
+				if tc.responseETag != "" {
+					writer.Header().Set("ETag", tc.responseETag)
+				}
+				writer.WriteHeader(tc.status)
+				if tc.status != http.StatusNotModified {
+					_, _ = writer.Write([]byte(tc.responseBody))
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			client, err := NewClient(server.URL, "management-secret", time.Second, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Warm the v8 gate cache once (matching production after Bootstrap).
+			if ok, err := client.SupportsManagementV8(context.Background()); err != nil || !ok {
+				t.Fatalf("SupportsManagementV8 = (%t, %v), want (true, nil)", ok, err)
+			}
+
+			res, err := client.ConfigETagCheck(context.Background(), tc.expectedETag)
+			mu.Lock()
+			gotPath, gotINM := seenPath, seenIfNoneMatch
+			mu.Unlock()
+			if gotPath != "/v8/management/config/config-version" {
+				t.Fatalf("path = %q, want /v8/management/config/config-version", gotPath)
+			}
+			if gotINM != tc.wantIfNoneMatch {
+				t.Fatalf("If-None-Match = %q, want %q", gotINM, tc.wantIfNoneMatch)
+			}
+			if tc.wantErrStatus != 0 {
+				var httpErr *HTTPError
+				if !errors.As(err, &httpErr) || httpErr.StatusCode != tc.wantErrStatus {
+					t.Fatalf("err = %v, want *HTTPError status %d", err, tc.wantErrStatus)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ConfigETagCheck failed: %v", err)
+			}
+			if res.Changed != tc.wantChanged || res.Reliable != tc.wantReliable {
+				t.Fatalf("result = %+v, want changed=%t reliable=%t", res, tc.wantChanged, tc.wantReliable)
+			}
+		})
 	}
 }
