@@ -37,8 +37,14 @@ const (
 	envStateConditionalRefresh = "OMCPA_STATE_CONDITIONAL_REFRESH"
 
 	// delayedRuntimeReloadMaxChecks bounds how many fast 5s ticks poll RuntimeConfigRevision
-	// after a stored-config change before returning to steady-state single-request cadence.
+	// alongside ETag checks after a stored-config change before returning to single-request cadence.
 	delayedRuntimeReloadMaxChecks = 6
+
+	// steadyRuntimeAuditEveryTicks schedules one runtime-only fingerprint check every N
+	// steady-state ticks (default 12 = 60s at 5s cadence) instead of an ETag check on that
+	// tick, keeping every steady tick at <=1 CPA call and 0 YAML bytes while ensuring late
+	// runtime-only hot reloads cannot remain hidden indefinitely behind an unchanged ETag.
+	steadyRuntimeAuditEveryTicks = 12
 )
 
 // StateCoordinatorOptions allows tests to tune worker timing while production uses defaults.
@@ -85,9 +91,24 @@ func extractStateRefreshProbe(state projectedConfigState) stateRefreshProbe {
 	}
 }
 
+type runtimeCheckMode uint8
+
+const (
+	// runtimeCheckModeETagOnly issues only the 1-byte ETag probe (steady-state fast tick).
+	runtimeCheckModeETagOnly runtimeCheckMode = iota
+	// runtimeCheckModeFastWatch issues the ETag probe plus RuntimeConfigRevision during
+	// the bounded post-save transition window.
+	runtimeCheckModeFastWatch
+	// runtimeCheckModeSlowAudit issues only RuntimeConfigRevision on the slower periodic
+	// cadence, avoiding full projection loads when unchanged while keeping every steady
+	// tick at <=1 CPA request and 0 YAML bytes.
+	runtimeCheckModeSlowAudit
+)
+
 // runtimeReloadWatch tracks whether a persisted config change may still be awaiting
-// CPA's asynchronous runtime hot reload, limiting RuntimeConfigRevision polling to
-// that bounded post-save transition window so steady state stays on one cheap ETag probe.
+// CPA's asynchronous runtime hot reload and schedules a slower runtime-only audit tick
+// in steady state so neither fast nor late runtime hot reloads remain hidden behind an
+// unchanged stored-file ETag.
 type runtimeReloadWatch struct {
 	mu                  sync.Mutex
 	initialized         bool
@@ -97,6 +118,7 @@ type runtimeReloadWatch struct {
 	lastStoredETag      string
 	lastRuntimeRevision string
 	remainingChecks     int
+	steadyETagTicks     int
 }
 
 func newRuntimeReloadWatch() *runtimeReloadWatch {
@@ -117,9 +139,10 @@ func (w *runtimeReloadWatch) seedInitial(state projectedConfigState, version uin
 	w.lastStoredETag = state.StoredETag
 	w.lastRuntimeRevision = state.RuntimeRevision
 	w.remainingChecks = 0
+	w.steadyETagTicks = 0
 }
 
-func (w *runtimeReloadWatch) shouldCheckRuntime(probe stateRefreshProbe) bool {
+func (w *runtimeReloadWatch) nextCheckMode(probe stateRefreshProbe) runtimeCheckMode {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.hasPolled = true
@@ -129,7 +152,8 @@ func (w *runtimeReloadWatch) shouldCheckRuntime(probe stateRefreshProbe) bool {
 		w.lastStoredETag = probe.storedETag
 		w.lastRuntimeRevision = probe.runtimeRevision
 		w.remainingChecks = 0
-		return false
+		w.steadyETagTicks = 0
+		return runtimeCheckModeETagOnly
 	}
 	fileChanged := probe.revision != w.lastRevision || probe.storedETag != w.lastStoredETag
 	runtimeChanged := probe.runtimeRevision != w.lastRuntimeRevision
@@ -141,22 +165,40 @@ func (w *runtimeReloadWatch) shouldCheckRuntime(probe stateRefreshProbe) bool {
 		w.lastStoredETag = probe.storedETag
 		w.lastRuntimeRevision = probe.runtimeRevision
 		w.remainingChecks = delayedRuntimeReloadMaxChecks
+		w.steadyETagTicks = 0
 	} else if runtimeChanged {
 		// A runtime-only advance against the same file identity confirms the reload settled.
 		w.lastRuntimeRevision = probe.runtimeRevision
 		w.remainingChecks = 0
+		w.steadyETagTicks = 0
 	}
-	return w.remainingChecks > 0
+	if w.remainingChecks > 0 {
+		return runtimeCheckModeFastWatch
+	}
+	if w.steadyETagTicks >= steadyRuntimeAuditEveryTicks-1 {
+		return runtimeCheckModeSlowAudit
+	}
+	return runtimeCheckModeETagOnly
 }
 
-func (w *runtimeReloadWatch) consumeRuntimeCheck(probe stateRefreshProbe) {
+func (w *runtimeReloadWatch) recordUnchanged(probe stateRefreshProbe, mode runtimeCheckMode) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.remainingChecks > 0 &&
-		w.lastRevision == probe.revision &&
-		w.lastStoredETag == probe.storedETag &&
-		w.lastRuntimeRevision == probe.runtimeRevision {
-		w.remainingChecks--
+	if w.lastRevision != probe.revision ||
+		w.lastStoredETag != probe.storedETag ||
+		w.lastRuntimeRevision != probe.runtimeRevision {
+		return
+	}
+	switch mode {
+	case runtimeCheckModeFastWatch:
+		if w.remainingChecks > 0 {
+			w.remainingChecks--
+		}
+		w.steadyETagTicks = 0
+	case runtimeCheckModeSlowAudit:
+		w.steadyETagTicks = 0
+	case runtimeCheckModeETagOnly:
+		w.steadyETagTicks++
 	}
 }
 
@@ -604,7 +646,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					return fullConfigCheck(ctx, client, probe)
 				}
 			}
-			checkRuntime := reloadWatch.shouldCheckRuntime(probe)
+			checkMode := reloadWatch.nextCheckMode(probe)
 			return func(ctx context.Context) (bool, error) {
 				if probe.needsReload {
 					return true, nil
@@ -615,26 +657,12 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 				}
 				if !management.IsStrongETag(probe.storedETag) {
 					changed, checkErr := fullConfigCheck(ctx, client, probe)
-					if checkErr == nil && !changed && checkRuntime {
-						reloadWatch.consumeRuntimeCheck(probe)
+					if checkErr == nil && !changed {
+						reloadWatch.recordUnchanged(probe, checkMode)
 					}
 					return changed, checkErr
 				}
-				etagResult, err := client.ConfigETagCheck(ctx, probe.storedETag)
-				if err != nil {
-					return false, err
-				}
-				if !etagResult.Reliable {
-					changed, checkErr := fullConfigCheck(ctx, client, probe)
-					if checkErr == nil && !changed && checkRuntime {
-						reloadWatch.consumeRuntimeCheck(probe)
-					}
-					return changed, checkErr
-				}
-				if etagResult.Changed {
-					return true, nil
-				}
-				if checkRuntime {
+				if checkMode == runtimeCheckModeSlowAudit {
 					runtimeRevision, err := client.RuntimeConfigRevision(ctx)
 					if err != nil {
 						return false, err
@@ -642,8 +670,33 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					if runtimeRevision == "" || runtimeRevision != probe.runtimeRevision {
 						return true, nil
 					}
-					reloadWatch.consumeRuntimeCheck(probe)
+					reloadWatch.recordUnchanged(probe, checkMode)
+					return false, nil
 				}
+				etagResult, err := client.ConfigETagCheck(ctx, probe.storedETag)
+				if err != nil {
+					return false, err
+				}
+				if !etagResult.Reliable {
+					changed, checkErr := fullConfigCheck(ctx, client, probe)
+					if checkErr == nil && !changed {
+						reloadWatch.recordUnchanged(probe, checkMode)
+					}
+					return changed, checkErr
+				}
+				if etagResult.Changed {
+					return true, nil
+				}
+				if checkMode == runtimeCheckModeFastWatch {
+					runtimeRevision, err := client.RuntimeConfigRevision(ctx)
+					if err != nil {
+						return false, err
+					}
+					if runtimeRevision == "" || runtimeRevision != probe.runtimeRevision {
+						return true, nil
+					}
+				}
+				reloadWatch.recordUnchanged(probe, checkMode)
 				return false, nil
 			}
 		},

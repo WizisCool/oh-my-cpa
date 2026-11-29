@@ -1144,6 +1144,7 @@ type conditionalCPAFixture struct {
 	configVersionMode   string // "strong" (default), "304", "missing_etag", "weak_etag", "404_conditional", "405_conditional", "501_conditional", "503_conditional"
 	onConfigVersionHook func()
 	onCredentialsHook   func()
+	onRuntimeConfigHook func()
 
 	counting          atomic.Bool
 	totalGetReqs      atomic.Int64
@@ -1175,6 +1176,7 @@ func newConditionalCPAFixture(t *testing.T) (*conditionalCPAFixture, *Handler, *
 		mode := f.configVersionMode
 		hook := f.onConfigVersionHook
 		credHook := f.onCredentialsHook
+		runtimeHook := f.onRuntimeConfigHook
 		sum := sha256.Sum256([]byte(doc))
 		etag := `"` + hex.EncodeToString(sum[:]) + `"`
 		f.mu.Unlock()
@@ -1290,6 +1292,9 @@ func newConditionalCPAFixture(t *testing.T) (*conditionalCPAFixture, *Handler, *
 			writer.Header().Set("Content-Type", "application/json")
 			_, _ = writer.Write([]byte(`{"status":"ok","config-version":8}`))
 		case request.Method == http.MethodGet && request.URL.Path == "/v0/management/config":
+			if runtimeHook != nil {
+				runtimeHook()
+			}
 			if isCounting {
 				f.runtimeConfigReqs.Add(1)
 			}
@@ -1617,45 +1622,111 @@ func TestStateCoordinatorConditionalRefreshDelayedRuntimeReloadWithStrongETag(t 
 		t.Fatalf("subsequent runtime reload after simultaneous file+runtime advance was missed: %+v %v",
 			afterSimultaneous.Data.ConfigFamilies[management.ConfigFamilyCodex], err)
 	}
+
+	// 9. Late runtime-only hot reload occurring AFTER the 6-tick fast watch ends must
+	// still be discovered on the slower steady-state runtime audit cadence without full
+	// reloads on unchanged ticks, and reflected on GET /omc/api/v1/management/providers.
+	f.mu.Lock()
+	f.yamlData += "# file saved before late runtime reload\n"
+	f.mu.Unlock()
+	if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Exhaust the 6-tick fast watch while runtime stays unchanged.
+	for range delayedRuntimeReloadMaxChecks {
+		if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Advance one full steady cycle while runtime is still unchanged: verify the slow
+	// runtime audit tick does not trigger a full projection load (zero config.yaml fetches).
+	f.resetCounters()
+	f.counting.Store(true)
+	for range steadyRuntimeAuditEveryTicks {
+		if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.counting.Store(false)
+	if f.configYAMLReqs.Load() != 0 {
+		t.Fatalf("unchanged slow runtime audit triggered full Load: yamlReqs=%d", f.configYAMLReqs.Load())
+	}
+	if f.runtimeConfigReqs.Load() != 1 || f.totalGetReqs.Load() != steadyRuntimeAuditEveryTicks {
+		t.Fatalf("steady cycle reqs: total=%d runtime=%d, want %d/1",
+			f.totalGetReqs.Load(), f.runtimeConfigReqs.Load(), steadyRuntimeAuditEveryTicks)
+	}
+
+	// Now advance ONLY the runtime generation (file ETag unchanged) and run steady ticks
+	// until the slow runtime audit fires.
+	f.mu.Lock()
+	f.runtimeGeneration = 6
+	f.mu.Unlock()
+	for range steadyRuntimeAuditEveryTicks {
+		if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lateProvResp, lateProvRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/providers")
+	if lateProvResp.StatusCode != http.StatusOK || !strings.Contains(string(lateProvRaw), `"auth_index":"idx-6"`) {
+		t.Fatalf("late runtime-only reload after fast watch was not reflected on /management/providers: status=%d body=%s",
+			lateProvResp.StatusCode, lateProvRaw)
+	}
 }
 
 func TestStateCoordinatorRuntimeReloadWatchTransitions(t *testing.T) {
 	w := newRuntimeReloadWatch()
 
 	// Seed initial baseline (and verify an out-of-order later version does not overwrite
-	// an earlier baseline before the first poll). Steady state stays on single cheap checks.
+	// an earlier baseline before the first poll). Steady state runs ETag-only for N-1 ticks
+	// and schedules a single slow runtime audit on tick N, then resets.
 	w.seedInitial(projectedConfigState{Revision: "rev-2", StoredETag: `"etag-2"`, RuntimeRevision: "rt-1"}, 2)
 	w.seedInitial(projectedConfigState{Revision: "rev-1", StoredETag: `"etag-1"`, RuntimeRevision: "rt-1"}, 1)
 	p1 := stateRefreshProbe{revision: "rev-1", storedETag: `"etag-1"`, runtimeRevision: "rt-1"}
-	for range 12 {
-		if w.shouldCheckRuntime(p1) {
-			t.Fatal("expected steady state to skip RuntimeConfigRevision")
+	for i := range steadyRuntimeAuditEveryTicks - 1 {
+		mode := w.nextCheckMode(p1)
+		if mode != runtimeCheckModeETagOnly {
+			t.Fatalf("steady tick %d mode = %v, want ETagOnly", i+1, mode)
 		}
+		w.recordUnchanged(p1, mode)
+	}
+	if mode := w.nextCheckMode(p1); mode != runtimeCheckModeSlowAudit {
+		t.Fatalf("tick %d mode = %v, want SlowAudit", steadyRuntimeAuditEveryTicks, mode)
+	} else {
+		w.recordUnchanged(p1, mode)
+	}
+	if mode := w.nextCheckMode(p1); mode != runtimeCheckModeETagOnly {
+		t.Fatalf("tick after SlowAudit reset = %v, want ETagOnly", mode)
 	}
 
-	// Simultaneous file + runtime change (F1/R1 -> F2/R2) must still arm the transition watch.
+	// Simultaneous file + runtime change (F1/R1 -> F2/R2) must still arm the fast transition watch.
 	p2 := stateRefreshProbe{revision: "rev-2", storedETag: `"etag-2"`, runtimeRevision: "rt-2"}
-	if !w.shouldCheckRuntime(p2) {
-		t.Fatal("expected simultaneous file+runtime change to arm transition runtime watch")
+	if mode := w.nextCheckMode(p2); mode != runtimeCheckModeFastWatch {
+		t.Fatalf("simultaneous file+runtime change mode = %v, want FastWatch", mode)
 	}
-	// Runtime-only change on the same file (F2/R2 -> F2/R3) disarms the watch immediately.
+	// Runtime-only change on the same file (F2/R2 -> F2/R3) disarms the fast watch immediately.
 	p3 := stateRefreshProbe{revision: "rev-2", storedETag: `"etag-2"`, runtimeRevision: "rt-3"}
-	if w.shouldCheckRuntime(p3) {
-		t.Fatal("expected runtime-only advance on unchanged file to disarm transition watch")
+	if mode := w.nextCheckMode(p3); mode != runtimeCheckModeETagOnly {
+		t.Fatalf("runtime-only advance mode = %v, want ETagOnly", mode)
 	}
 
-	// Exhausting bounded transition checks returns permanently to steady-state single requests.
+	// Exhausting bounded fast-watch checks transitions back to steady ETag-only then slow audit.
 	p4 := stateRefreshProbe{revision: "rev-3", storedETag: `"etag-3"`, runtimeRevision: "rt-3"}
 	for range delayedRuntimeReloadMaxChecks {
-		if !w.shouldCheckRuntime(p4) {
-			t.Fatal("expected transition watch to remain active across bounded checks")
+		mode := w.nextCheckMode(p4)
+		if mode != runtimeCheckModeFastWatch {
+			t.Fatalf("fast watch mode = %v, want FastWatch", mode)
 		}
-		w.consumeRuntimeCheck(p4)
+		w.recordUnchanged(p4, mode)
 	}
-	for range 12 {
-		if w.shouldCheckRuntime(p4) {
-			t.Fatal("expected steady state after transition window to skip RuntimeConfigRevision")
+	for i := range steadyRuntimeAuditEveryTicks - 1 {
+		mode := w.nextCheckMode(p4)
+		if mode != runtimeCheckModeETagOnly {
+			t.Fatalf("post-watch steady tick %d mode = %v, want ETagOnly", i+1, mode)
 		}
+		w.recordUnchanged(p4, mode)
+	}
+	if mode := w.nextCheckMode(p4); mode != runtimeCheckModeSlowAudit {
+		t.Fatalf("post-watch slow audit tick mode = %v, want SlowAudit", mode)
 	}
 }
 
@@ -1971,15 +2042,22 @@ func TestStateCoordinatorRefreshDoesNotBlockConcurrentWriteGate(t *testing.T) {
 		loadEntered := make(chan struct{})
 		releaseLoad := make(chan struct{})
 		var loadEnterOnce, loadReleaseOnce sync.Once
+		var runtimeCalls atomic.Int32
 		releaseStaleLoad := func() { loadReleaseOnce.Do(func() { close(releaseLoad) }) }
 		t.Cleanup(releaseStaleLoad)
 		f2.mu.Lock()
 		f2.authFilesError = 0
-		f2.onCredentialsHook = func() {
-			loadEnterOnce.Do(func() {
-				close(loadEntered)
-				<-releaseLoad
-			})
+		// Pause on the 2nd RuntimeConfigRevision call in loadUpstreamProjectedState,
+		// AFTER the final ConfigYAMLWithMeta comparison has already passed, so the
+		// stale load returns (fresh, nil) and directly exercises the coordinator's
+		// commit guard rather than failing early with ErrConfigChanged.
+		f2.onRuntimeConfigHook = func() {
+			if runtimeCalls.Add(1) == 2 {
+				loadEnterOnce.Do(func() {
+					close(loadEntered)
+					<-releaseLoad
+				})
+			}
 		}
 		f2.mu.Unlock()
 
@@ -1988,13 +2066,13 @@ func TestStateCoordinatorRefreshDoesNotBlockConcurrentWriteGate(t *testing.T) {
 		select {
 		case <-loadEntered:
 		case <-time.After(2 * time.Second):
-			t.Fatal("RefreshNow did not enter Load")
+			t.Fatal("RefreshNow did not reach post-YAML verification in Load")
 		}
 
 		// Clear hook for the write's own baseline refresh, then perform a real HTTP write
 		// that flips debug=true while the stale refresh Load (debug=false) is paused.
 		f2.mu.Lock()
-		f2.onCredentialsHook = nil
+		f2.onRuntimeConfigHook = nil
 		f2.mu.Unlock()
 
 		putReq, err := http.NewRequestWithContext(t.Context(), http.MethodPut, baseURL2+"/omc/api/v1/management/config/debug", strings.NewReader(`{"value":true}`))
@@ -2018,10 +2096,15 @@ func TestStateCoordinatorRefreshDoesNotBlockConcurrentWriteGate(t *testing.T) {
 			t.Fatalf("concurrent PUT status = %d body = %s", putResp.StatusCode, putBody)
 		}
 
-		// Release the paused stale refresh Load and verify on the wire API that debug remains true.
+		// Release the paused stale refresh Load: Load succeeds without ErrConfigChanged,
+		// and the coordinator's commit guard discards it cleanly (returning nil) while
+		// preserving debug=true on the wire API.
 		releaseStaleLoad()
 		select {
-		case <-staleRefreshDone:
+		case err := <-staleRefreshDone:
+			if err != nil {
+				t.Fatalf("stale RefreshNow err = %v, want nil (commit guard should discard cleanly)", err)
+			}
 		case <-time.After(2 * time.Second):
 			t.Fatal("stale RefreshNow did not finish after Load release")
 		}

@@ -214,7 +214,11 @@ func (c *Client) sendAccepting(request *http.Request, acceptedStatus int) (*http
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 16*1024))
 	httpErr := &HTTPError{StatusCode: response.StatusCode, Body: redactSecret(strings.TrimSpace(string(body)), c.management)}
 	if IsMissingCapability(httpErr) && strings.Contains(request.URL.Path, "/"+string(APIGenerationV8)+"/management/") {
-		c.forgetManagementV8()
+		// Refusal of a conditional If-None-Match probe (405/501) does not indicate
+		// that the v8 management tree disappeared; keep 404 eviction intact for rollback detection.
+		if request.Header.Get("If-None-Match") == "" || httpErr.StatusCode == http.StatusNotFound {
+			c.forgetManagementV8()
+		}
 	}
 	return nil, meta, httpErr
 }

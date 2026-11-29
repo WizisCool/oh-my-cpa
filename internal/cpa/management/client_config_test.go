@@ -915,4 +915,98 @@ func TestConfigETagCheck(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("202 Accepted returns unreliable without reading stalled body", func(t *testing.T) {
+		releaseBody := make(chan struct{})
+		t.Cleanup(func() { close(releaseBody) })
+		var v8ProbeDone bool
+		var mu sync.Mutex
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			mu.Lock()
+			isProbe := !v8ProbeDone
+			v8ProbeDone = true
+			mu.Unlock()
+			if isProbe {
+				_, _ = writer.Write([]byte("8"))
+				return
+			}
+			writer.Header().Set("ETag", `"sha256-aaa"`)
+			writer.WriteHeader(http.StatusAccepted)
+			if flusher, ok := writer.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			select {
+			case <-releaseBody:
+			case <-request.Context().Done():
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		client, err := NewClient(server.URL, "management-secret", 300*time.Millisecond, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := client.SupportsManagementV8(context.Background()); err != nil || !ok {
+			t.Fatalf("SupportsManagementV8 = (%t, %v), want (true, nil)", ok, err)
+		}
+
+		res, err := client.ConfigETagCheck(context.Background(), `"sha256-aaa"`)
+		if err != nil {
+			t.Fatalf("ConfigETagCheck timed out or erred on 202: %v", err)
+		}
+		if res.Reliable {
+			t.Fatalf("202 Accepted result = %+v, want Reliable=false", res)
+		}
+	})
+
+	t.Run("405 or 501 on conditional probe preserves v8 capability cache without extra probe", func(t *testing.T) {
+		for _, status := range []int{http.StatusMethodNotAllowed, http.StatusNotImplemented} {
+			t.Run(http.StatusText(status), func(t *testing.T) {
+				var plainProbeCount, condProbeCount int
+				var mu sync.Mutex
+				server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+					switch request.URL.Path {
+					case "/v8/management/config/config-version":
+						mu.Lock()
+						if request.Header.Get("If-None-Match") != "" {
+							condProbeCount++
+							mu.Unlock()
+							writer.WriteHeader(status)
+							return
+						}
+						plainProbeCount++
+						mu.Unlock()
+						_, _ = writer.Write([]byte("8"))
+					case "/v8/management/config.yaml":
+						_, _ = writer.Write([]byte("config-version: 8\n"))
+					default:
+						http.NotFound(writer, request)
+					}
+				}))
+				t.Cleanup(server.Close)
+
+				client, err := NewClient(server.URL, "management-secret", time.Second, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ok, err := client.SupportsManagementV8(context.Background()); err != nil || !ok {
+					t.Fatalf("SupportsManagementV8 = (%t, %v), want (true, nil)", ok, err)
+				}
+
+				res, err := client.ConfigETagCheck(context.Background(), `"sha256-aaa"`)
+				if err != nil || res.Reliable {
+					t.Fatalf("ConfigETagCheck = (%+v, %v), want (Reliable=false, nil)", res, err)
+				}
+				if _, err := client.ConfigYAML(context.Background()); err != nil {
+					t.Fatalf("fallback ConfigYAML failed: %v", err)
+				}
+				mu.Lock()
+				gotPlain, gotCond := plainProbeCount, condProbeCount
+				mu.Unlock()
+				if gotPlain != 1 || gotCond != 1 {
+					t.Fatalf("plain probes=%d cond probes=%d, want 1/1 (no redundant capability re-probe)", gotPlain, gotCond)
+				}
+			})
+		}
+	})
 }

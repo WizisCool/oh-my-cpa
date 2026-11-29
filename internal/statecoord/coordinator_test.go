@@ -891,14 +891,28 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 
 		// Mutate and FlushNow BOTH finish while RefreshNow is blocked in Load,
 		// so dirtyGen is empty again when RefreshNow attempts to commit.
-		if _, err := coord.Mutate(t.Context(), "keys", func(s *fakeConfigState) error {
-			s.Keys = []string{"v2-flushed"}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if err := coord.FlushNow(t.Context()); err != nil {
-			t.Fatal(err)
+		// Run in a goroutine with a bounded wait so a regression that holds flushMu
+		// during Load fails fast instead of hanging until the package timeout.
+		writeDone := make(chan error, 1)
+		go func() {
+			if _, err := coord.Mutate(t.Context(), "keys", func(s *fakeConfigState) error {
+				s.Keys = []string{"v2-flushed"}
+				return nil
+			}); err != nil {
+				writeDone <- err
+				return
+			}
+			writeDone <- coord.FlushNow(t.Context())
+		}()
+		select {
+		case err := <-writeDone:
+			if err != nil {
+				release()
+				t.Fatal(err)
+			}
+		case <-time.After(2 * time.Second):
+			release()
+			t.Fatal("Mutate+FlushNow blocked while RefreshNow held Load")
 		}
 		if coord.IsDirty() {
 			t.Fatal("expected FlushNow to clear dirty state")
@@ -1182,17 +1196,26 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 		}
 
 		// Refresh #2 observes v2 (since c.mu is unlocked before AfterRefresh), finishes Load #3,
-		// and parks waiting on publishMu. Cancel its context before releasing publishMu.
-		ctx2, cancel2 := context.WithCancel(t.Context())
+		// passes the pre-publishMu ctx.Err() check cleanly, and parks waiting on publishMu.
+		// Signal deterministically on that first nil Err() check, then cancel ctx2 and release publishMu
+		// so the post-publishMu cancellation check is strictly exercised.
+		ctx2Base, cancel2 := context.WithCancel(t.Context())
+		firstNilErrSeen := make(chan struct{})
+		ctx2 := &firstNilErrSignalingContext{Context: ctx2Base, onFirstNilErr: firstNilErrSeen}
 		secondDone := make(chan error, 1)
 		go func() { secondDone <- coord.RefreshNow(ctx2) }()
 		select {
 		case <-load2Done:
 		case <-time.After(2 * time.Second):
+			release()
 			t.Fatal("second RefreshNow did not finish Load")
 		}
-		// Give goroutine a moment to reach publishMu.Lock, then cancel and release publishMu.
-		time.Sleep(15 * time.Millisecond)
+		select {
+		case <-firstNilErrSeen:
+		case <-time.After(2 * time.Second):
+			release()
+			t.Fatal("second RefreshNow did not reach pre-publishMu ctx.Err() check")
+		}
 		cancel2()
 		release()
 
@@ -1218,4 +1241,20 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 			t.Fatalf("canceled RefreshNow committed state: version=%d keys=%v", env.Version, env.Data.Keys)
 		}
 	})
+}
+
+// firstNilErrSignalingContext closes onFirstNilErr the first time Err() returns nil,
+// letting tests pause deterministically between the pre-lock and post-lock ctx.Err() checks.
+type firstNilErrSignalingContext struct {
+	context.Context
+	once          sync.Once
+	onFirstNilErr chan struct{}
+}
+
+func (c *firstNilErrSignalingContext) Err() error {
+	err := c.Context.Err()
+	if err == nil {
+		c.once.Do(func() { close(c.onFirstNilErr) })
+	}
+	return err
 }

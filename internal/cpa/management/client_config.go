@@ -297,11 +297,15 @@ func (c *Client) ConfigETagCheck(ctx context.Context, expectedETag string) (Conf
 		return ConfigETagCheckResult{Changed: false, Reliable: true, ETag: expectedETag}, nil
 	}
 
+	if response.StatusCode != http.StatusOK {
+		return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
+	}
+
 	data, readErr := io.ReadAll(io.LimitReader(response.Body, 4*1024+1))
 	if readErr != nil {
 		return ConfigETagCheckResult{}, fmt.Errorf("read CPA config-version response: %w", readErr)
 	}
-	if response.StatusCode != http.StatusOK || len(data) > 4*1024 {
+	if len(data) > 4*1024 {
 		return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
 	}
 	var version int
