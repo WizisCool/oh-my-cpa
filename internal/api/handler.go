@@ -110,6 +110,9 @@ type Handler struct {
 
 	siwcBindings siwcBindingStore
 
+	rankingAuditMu       sync.Mutex
+	rankingAdmittedReqID string
+
 	configMu       sync.Mutex
 	startTime      time.Time
 	limiter        *loginLimiter

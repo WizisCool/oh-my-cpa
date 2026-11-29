@@ -991,3 +991,169 @@ func TestRankingLeaderboardRejectsMismatchedBoardOrPeriod(t *testing.T) {
 		t.Fatalf("expected whitespace-only board/period to default cleanly, got %+v err=%v", lb, err)
 	}
 }
+
+func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Oversized (100 KiB) HTTP 413 error page preserves HTTP 413 *UpstreamError instead of transport error.
+	oversizedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		_, _ = w.Write([]byte(strings.Repeat("x", 100*1024)))
+	}))
+	t.Cleanup(oversizedSrv.Close)
+	client := NewClient(oversizedSrv.Client().Transport, 5*time.Second)
+	_, err := client.PutDailyReport(ctx, oversizedSrv.URL, "writer-secret-token", "2026-06-15", 1, []byte(`{"schema_version":1,"revision":"1","items":[]}`))
+	var upErr *UpstreamError
+	if !errors.As(err, &upErr) || upErr.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected *UpstreamError with HTTP 413 on oversized error body, got %v", err)
+	}
+
+	// 2. beforePoll aborts BEFORE any upstream register/complete HTTP request is sent.
+	var completeHits int
+	echoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/clients/register/start":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"request_id":    "req-gate-1",
+				"authorize_url": "http://" + r.Host + "/auth/github?request_id=req-gate-1",
+			})
+		case "/v1/clients/register/complete":
+			completeHits++
+			secret := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			// Echo the Bearer credential inside display_name!
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"client_id":    "88",
+				"display_name": "leaked-" + secret,
+				"avatar_id":    "1",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(echoSrv.Close)
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	serverID := testServerID
+	ingestActive := true
+	svc, repo := setupTestRankingService(t, echoSrv.URL, &now, &serverID, &ingestActive)
+
+	// 3. GetStatus skips usage_events aggregation while not_joined.
+	seedUsageEvent(t, repo, "nj-1", "gpt-5", now.Add(-time.Hour), 1000, nil, 300, false)
+	stNotJoined, err := svc.GetStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stNotJoined.Today.LocalRequests != 0 || stNotJoined.Today.LocalTokens != 0 {
+		t.Fatalf("expected not_joined GetStatus to skip full daily usage scan, got %+v", stNotJoined.Today)
+	}
+
+	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	pollGateErr := errors.New("pre-poll audit failed")
+	if _, err := svc.CompleteRegistrationWithGates(ctx, func(reqID string) error {
+		if reqID != "req-gate-1" {
+			t.Fatalf("unexpected reqID %q", reqID)
+		}
+		return pollGateErr
+	}, nil); !errors.Is(err, pollGateErr) {
+		t.Fatalf("expected pollGateErr, got %v", err)
+	}
+	if completeHits != 0 {
+		t.Fatalf("beforePoll failure must abort BEFORE upstream HTTP request, hits=%d", completeHits)
+	}
+
+	// 4. Successful profile echoing writer secret in display_name is rejected BEFORE activation gate or save.
+	activateCalled := false
+	_, err = svc.CompleteRegistrationWithGates(ctx, nil, func(RegisterCompleteResult) error {
+		activateCalled = true
+		return nil
+	})
+	if !errors.Is(err, ErrUpstreamProtocol) || activateCalled {
+		t.Fatalf("expected echoed writer credential rejected with ErrUpstreamProtocol before gate, err=%v activateCalled=%v", err, activateCalled)
+	}
+	cfg, _ := repo.GetRankingConfig(ctx)
+	if cfg.DisplayName != "" || cfg.ClientID != "" {
+		t.Fatalf("echoed credential must never be stored in config, got %+v", cfg)
+	}
+
+	// 5. SummarizeRankingModels matches BuildDailyReport uncapped totals.
+	aggs := []repository.RankingModelAggregate{
+		{Model: "provider/gpt-5", TotalTokens: 1000, InputTokens: 600, OutputTokens: 400, RequestCount: 3, SuccessCount: 3},
+		{Model: "GPT-5", TotalTokens: 500, InputTokens: 300, OutputTokens: 200, RequestCount: 2, SuccessCount: 2},
+		{Model: "unknown", TotalTokens: 999, RequestCount: 1},
+	}
+	built, err := BuildDailyReport(aggs, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqs, toks, mods := SummarizeRankingModels(aggs)
+	if reqs != built.SourceTotalRequests || toks != built.SourceTotalTokens || mods != built.ModelCount {
+		t.Fatalf("SummarizeRankingModels (%d,%d,%d) != BuildDailyReport (%d,%d,%d)", reqs, toks, mods, built.SourceTotalRequests, built.SourceTotalTokens, built.ModelCount)
+	}
+}
+
+func TestRankingUnsavedConflictHoldBlocksResendUntilPersisted(t *testing.T) {
+	ctx := context.Background()
+	fake := newFakeRankingServer(t)
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	serverID := testServerID
+	ingestActive := true
+	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
+
+	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CompleteRegistration(ctx); err != nil {
+		t.Fatal(err)
+	}
+	seedUsageEvent(t, repo, "c-1", "gpt-5", now.Add(-time.Hour), 1000, nil, 300, false)
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed an unsaved conflict hold directly as if 409 hold persistence failed while DB still has a pending payload.
+	remoteRev := int64(7)
+	holdKey := fake.server.URL + "|" + testServerID + "|2026-06-15"
+	svc.unsavedConflictHolds[holdKey] = repository.RankingDayState{
+		UTCDay:                 "2026-06-15",
+		ServiceURL:             fake.server.URL,
+		ServerID:               testServerID,
+		CommittedRevision:      1,
+		RemoteConflictRevision: &remoteRev,
+		LastStatus:             repository.RankingDayConflict,
+		LastErrorCode:          "revision_conflict",
+		LastErrorMessage:       "conflict",
+		UpdatedAtMS:            now.UnixMilli(),
+	}
+	// Put a stale pending payload in DB that must NOT be replayed.
+	staleRev := int64(2)
+	if err := repo.UpsertRankingDayState(ctx, repository.RankingDayState{
+		UTCDay:             "2026-06-15",
+		ServiceURL:         fake.server.URL,
+		ServerID:           testServerID,
+		PendingRevision:    &staleRev,
+		PendingDigest:      "stale",
+		PendingPayloadJSON: `{"schema_version":1,"revision":"2","items":[]}`,
+		CommittedRevision:  1,
+		LastStatus:         repository.RankingDayRetrying,
+		UpdatedAtMS:        now.UnixMilli(),
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	before := fake.reportAttempts
+	res, err := svc.SyncNow(ctx, SyncOptions{Manual: false, TargetDay: "today"})
+	if err != nil {
+		t.Fatalf("SyncNow after unsaved hold: %v", err)
+	}
+	if fake.reportAttempts != before || len(res.SkippedDays) != 1 {
+		t.Fatalf("unsaved conflict hold must persist and block resend without hitting upstream: delta=%d res=%+v", fake.reportAttempts-before, res)
+	}
+	persisted, found, err := repo.GetRankingDayState(ctx, "2026-06-15")
+	if err != nil || !found || persisted.LastStatus != repository.RankingDayConflict || persisted.PendingRevision != nil {
+		t.Fatalf("expected conflict hold persisted with pending cleared, got %+v found=%v err=%v", persisted, found, err)
+	}
+}

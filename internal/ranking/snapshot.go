@@ -68,6 +68,59 @@ type mergedModelBucket struct {
 	latencySamples   int64
 }
 
+// SummarizeRankingModels computes uncapped total requests, tokens, and distinct
+// eligible model count without JSON serialization or SHA-256 digest work.
+func SummarizeRankingModels(aggregates []repository.RankingModelAggregate) (requests, tokens, modelCount int64) {
+	type summaryBucket struct {
+		totalTokens      int64
+		inputTokens      int64
+		outputTokens     int64
+		cacheReadTokens  int64
+		cacheWriteTokens int64
+		reasoningTokens  int64
+		requestCount     int64
+	}
+	merged := make(map[string]*summaryBucket, len(aggregates))
+	for _, agg := range aggregates {
+		if agg.RequestCount <= 0 {
+			continue
+		}
+		name, ok := NormalizePreCatalogModel(agg.Model)
+		if !ok {
+			continue
+		}
+		key := asciiLower(name)
+		b := merged[key]
+		if b == nil {
+			b = &summaryBucket{}
+			merged[key] = b
+		}
+		b.totalTokens = saturatingAdd(b.totalTokens, max(0, agg.TotalTokens))
+		b.inputTokens = saturatingAdd(b.inputTokens, max(0, agg.InputTokens))
+		b.outputTokens = saturatingAdd(b.outputTokens, max(0, agg.OutputTokens))
+		b.cacheReadTokens = saturatingAdd(b.cacheReadTokens, max(0, agg.CacheReadTokens))
+		b.cacheWriteTokens = saturatingAdd(b.cacheWriteTokens, max(0, agg.CacheWriteTokens))
+		b.reasoningTokens = saturatingAdd(b.reasoningTokens, max(0, agg.ReasoningTokens))
+		b.requestCount = saturatingAdd(b.requestCount, max(0, agg.RequestCount))
+	}
+	for _, b := range merged {
+		cacheSum := saturatingAdd(b.cacheReadTokens, b.cacheWriteTokens)
+		if b.inputTokens < cacheSum {
+			b.inputTokens = cacheSum
+		}
+		if b.outputTokens < b.reasoningTokens {
+			b.outputTokens = b.reasoningTokens
+		}
+		classified := saturatingAdd(b.inputTokens, b.outputTokens)
+		if b.totalTokens < classified {
+			b.totalTokens = classified
+		}
+		requests = saturatingAdd(requests, b.requestCount)
+		tokens = saturatingAdd(tokens, b.totalTokens)
+	}
+	return requests, tokens, int64(len(merged))
+}
+
 // BuildDailyReport folds local per-model aggregates into a protocol-compliant
 // UTC daily snapshot with deterministic ordering, weighted timing averages,
 // content digest (independent of revision), and item/size ceiling enforcement.

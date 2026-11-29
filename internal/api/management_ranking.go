@@ -606,18 +606,39 @@ func (h *Handler) postRankingRegisterComplete(writer http.ResponseWriter, reques
 		return
 	}
 	var auditFailed bool
+	var polledReqID string
 	var activatedClientID string
-	outcome, err := h.ranking.CompleteRegistrationWithGate(request.Context(), func(res ranking.RegisterCompleteResult) error {
-		activatedClientID = res.ClientID
-		if auditErr := h.recordAudit(request, "ranking.register.complete", "ranking", res.ClientID, "attempt", map[string]any{
-			"created":   res.Created,
-			"avatar_id": res.AvatarID,
-		}); auditErr != nil {
-			auditFailed = true
-			return auditErr
-		}
-		return nil
-	})
+	outcome, err := h.ranking.CompleteRegistrationWithGates(
+		request.Context(),
+		func(requestID string) error {
+			polledReqID = requestID
+			h.rankingAuditMu.Lock()
+			alreadyAdmitted := requestID != "" && h.rankingAdmittedReqID == requestID
+			h.rankingAuditMu.Unlock()
+			if alreadyAdmitted {
+				return nil
+			}
+			if auditErr := h.recordAudit(request, "ranking.register.complete", "ranking", "default", "attempt", nil); auditErr != nil {
+				auditFailed = true
+				return auditErr
+			}
+			h.rankingAuditMu.Lock()
+			h.rankingAdmittedReqID = requestID
+			h.rankingAuditMu.Unlock()
+			return nil
+		},
+		func(res ranking.RegisterCompleteResult) error {
+			activatedClientID = res.ClientID
+			if auditErr := h.recordAudit(request, "ranking.register.complete", "ranking", res.ClientID, "admitted", map[string]any{
+				"created":   res.Created,
+				"avatar_id": res.AvatarID,
+			}); auditErr != nil {
+				auditFailed = true
+				return auditErr
+			}
+			return nil
+		},
+	)
 	if auditFailed {
 		writeAuditFailure(writer, "audit log failure; ranking registration completion aborted")
 		return
@@ -628,6 +649,13 @@ func (h *Handler) postRankingRegisterComplete(writer http.ResponseWriter, reques
 		}
 		h.writeRankingError(writer, err)
 		return
+	}
+	if outcome.Outcome != "pending" && polledReqID != "" {
+		h.rankingAuditMu.Lock()
+		if h.rankingAdmittedReqID == polledReqID {
+			h.rankingAdmittedReqID = ""
+		}
+		h.rankingAuditMu.Unlock()
 	}
 	if outcome.Outcome == "completed" {
 		_ = h.recordAudit(request, "ranking.register.complete", "ranking", outcome.Status.ClientID, "success", map[string]any{
@@ -662,6 +690,9 @@ func (h *Handler) deleteRankingRegisterPending(writer http.ResponseWriter, reque
 		h.writeRankingError(writer, err)
 		return
 	}
+	h.rankingAuditMu.Lock()
+	h.rankingAdmittedReqID = ""
+	h.rankingAuditMu.Unlock()
 	_ = h.recordAudit(request, "ranking.register.cancel", "ranking", "default", "success", nil)
 	writeJSON(writer, http.StatusOK, status)
 }

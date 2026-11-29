@@ -248,12 +248,12 @@ func (c *Client) StartRegistration(ctx context.Context, serviceURL, secret, serv
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return RegisterStartResult{}, parseUpstreamError(resp, readErrorPrefix(resp.Body, maxControlResponseBytes), secret)
+	}
 	raw, err := readBounded(resp.Body, maxControlResponseBytes)
 	if err != nil {
 		return RegisterStartResult{}, sanitizeTransportErr(err, secret)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return RegisterStartResult{}, parseUpstreamError(resp, raw, secret)
 	}
 	var result RegisterStartResult
 	if err := json.Unmarshal(raw, &result); err != nil {
@@ -304,12 +304,12 @@ func (c *Client) CompleteRegistration(ctx context.Context, serviceURL, secret, r
 		}, nil
 	}
 
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return RegisterCompleteResult{}, parseUpstreamError(resp, readErrorPrefix(resp.Body, maxControlResponseBytes), secret)
+	}
 	raw, err := readBounded(resp.Body, maxControlResponseBytes)
 	if err != nil {
 		return RegisterCompleteResult{}, sanitizeTransportErr(err, secret)
-	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return RegisterCompleteResult{}, parseUpstreamError(resp, raw, secret)
 	}
 	var result RegisterCompleteResult
 	if err := json.Unmarshal(raw, &result); err != nil {
@@ -386,12 +386,12 @@ func (c *Client) PutDailyReport(ctx context.Context, serviceURL, secret, utcDay 
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return 0, parseUpstreamError(resp, readErrorPrefix(resp.Body, maxControlResponseBytes), secret)
+	}
 	raw, err := readBounded(resp.Body, maxControlResponseBytes)
 	if err != nil {
 		return 0, sanitizeTransportErr(err, secret)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return 0, parseUpstreamError(resp, raw, secret)
 	}
 	var ack struct {
 		Revision json.RawMessage `json:"revision"`
@@ -438,12 +438,12 @@ func (c *Client) GetLeaderboard(ctx context.Context, serviceURL, board, period, 
 			NotModified: true,
 		}, nil
 	}
+	if resp.StatusCode != http.StatusOK {
+		return LeaderboardResponse{}, parseUpstreamError(resp, readErrorPrefix(resp.Body, maxControlResponseBytes))
+	}
 	raw, err := readBounded(resp.Body, maxLeaderboardResponseBytes)
 	if err != nil {
 		return LeaderboardResponse{}, sanitizeTransportErr(err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return LeaderboardResponse{}, parseUpstreamError(resp, raw)
 	}
 	var out LeaderboardResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -481,12 +481,12 @@ func (c *Client) GetAvatarCatalog(ctx context.Context, serviceURL string) (Avata
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return AvatarCatalog{}, parseUpstreamError(resp, readErrorPrefix(resp.Body, maxControlResponseBytes))
+	}
 	raw, err := readBounded(resp.Body, maxCatalogResponseBytes)
 	if err != nil {
 		return AvatarCatalog{}, sanitizeTransportErr(err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return AvatarCatalog{}, parseUpstreamError(resp, raw)
 	}
 	var catalog AvatarCatalog
 	if err := json.Unmarshal(raw, &catalog); err != nil {
@@ -542,12 +542,12 @@ func (c *Client) GetAvatarImage(ctx context.Context, serviceURL, relPath string)
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return AvatarImage{}, parseUpstreamError(resp, readErrorPrefix(resp.Body, maxControlResponseBytes))
+	}
 	data, err := readBounded(resp.Body, maxAvatarImageBytes)
 	if err != nil {
 		return AvatarImage{}, sanitizeTransportErr(err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return AvatarImage{}, parseUpstreamError(resp, data)
 	}
 	if !isValidWebP(data) {
 		return AvatarImage{}, fmt.Errorf("%w: avatar response is not a valid WebP image", ErrUpstreamProtocol)
@@ -615,6 +615,14 @@ func originOf(raw string) (string, error) {
 
 func joinEndpoint(serviceURL, suffix string) string {
 	return strings.TrimRight(strings.TrimSpace(serviceURL), "/") + "/" + strings.TrimLeft(suffix, "/")
+}
+
+func readErrorPrefix(r io.Reader, limit int64) []byte {
+	if r == nil || limit <= 0 {
+		return nil
+	}
+	data, _ := io.ReadAll(io.LimitReader(r, limit))
+	return data
 }
 
 func readBounded(r io.Reader, limit int64) ([]byte, error) {

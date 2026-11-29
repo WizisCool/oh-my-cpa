@@ -36,6 +36,7 @@ const (
 	defaultLeaderboardTTL   = 30 * time.Second
 	defaultAvatarCatalogTTL = 15 * time.Minute
 	defaultServerIDCacheTTL = 2 * time.Minute
+	defaultDaySummaryTTL    = 15 * time.Second
 	registrationRequestTTL  = 10 * time.Minute
 	maxSyncBackoff          = 30 * time.Minute
 	baseSyncBackoff         = 30 * time.Second
@@ -83,6 +84,9 @@ type Service struct {
 	// opMu serializes all state mutations and sync passes so manual actions and
 	// background ticks never race on credentials, revisions, or PUT requests.
 	opMu sync.Mutex
+	// unsavedConflictHolds retains any 409 revision_conflict hold whose SQLite write
+	// failed, ensuring later passes retry persisting the hold before ever resending.
+	unsavedConflictHolds map[string]repository.RankingDayState
 
 	wakeCh chan struct{}
 
@@ -90,6 +94,7 @@ type Service struct {
 	leaderboardCache map[string]cachedLeaderboard
 	catalogCache     map[string]cachedCatalog
 	avatarImageCache map[string]AvatarImage
+	daySummaryCache  map[string]cachedDaySummary
 
 	serverIDMu      sync.Mutex
 	cachedServerID  string
@@ -104,6 +109,16 @@ type cachedLeaderboard struct {
 type cachedCatalog struct {
 	catalog   AvatarCatalog
 	fetchedAt time.Time
+}
+
+type cachedDaySummary struct {
+	source            string
+	pendingInboxCount int64
+	hasIngestGap      bool
+	requests          int64
+	tokens            int64
+	models            int64
+	fetchedAt         time.Time
 }
 
 // PendingOAuthStatus describes an in-flight GitHub registration transaction.
@@ -237,20 +252,22 @@ func NewService(opts Options) (*Service, error) {
 		nowFn = time.Now
 	}
 	return &Service{
-		repo:             opts.Repo,
-		cipher:           opts.Cipher,
-		client:           NewClient(opts.Transport, opts.HTTPTimeout),
-		logger:           opts.Logger,
-		instanceID:       opts.InstanceID,
-		resolveServerID:  opts.ResolveServerID,
-		isIngestActive:   opts.IsIngestActive,
-		syncInterval:     opts.SyncInterval,
-		startupDelay:     opts.StartupDelay,
-		nowFn:            nowFn,
-		wakeCh:           make(chan struct{}, 1),
-		leaderboardCache: make(map[string]cachedLeaderboard),
-		catalogCache:     make(map[string]cachedCatalog),
-		avatarImageCache: make(map[string]AvatarImage),
+		repo:                 opts.Repo,
+		cipher:               opts.Cipher,
+		client:               NewClient(opts.Transport, opts.HTTPTimeout),
+		logger:               opts.Logger,
+		instanceID:           opts.InstanceID,
+		resolveServerID:      opts.ResolveServerID,
+		isIngestActive:       opts.IsIngestActive,
+		syncInterval:         opts.SyncInterval,
+		startupDelay:         opts.StartupDelay,
+		nowFn:                nowFn,
+		wakeCh:               make(chan struct{}, 1),
+		unsavedConflictHolds: make(map[string]repository.RankingDayState),
+		leaderboardCache:     make(map[string]cachedLeaderboard),
+		catalogCache:         make(map[string]cachedCatalog),
+		avatarImageCache:     make(map[string]AvatarImage),
+		daySummaryCache:      make(map[string]cachedDaySummary),
 	}, nil
 }
 
@@ -630,13 +647,25 @@ func (s *Service) StartRegistration(ctx context.Context, avatarID *string, retur
 // CompleteRegistration polls POST /v1/clients/register/complete for the stored
 // pending_request_id using the encrypted writer credential.
 func (s *Service) CompleteRegistration(ctx context.Context) (CompleteRegistrationOutcome, error) {
-	return s.CompleteRegistrationWithGate(ctx, nil)
+	return s.CompleteRegistrationWithGates(ctx, nil, nil)
 }
 
 // CompleteRegistrationWithGate polls POST /v1/clients/register/complete and
 // invokes beforeActivate right before persisting an approved seat. Pending
 // polls return without invoking beforeActivate.
 func (s *Service) CompleteRegistrationWithGate(ctx context.Context, beforeActivate func(RegisterCompleteResult) error) (CompleteRegistrationOutcome, error) {
+	return s.CompleteRegistrationWithGates(ctx, nil, beforeActivate)
+}
+
+// CompleteRegistrationWithGates runs beforePoll(pendingRequestID) before contacting
+// upstream POST /v1/clients/register/complete (so fail-closed audit admission runs
+// before any remote seat-creating call) and invokes beforeActivate right before
+// persisting an approved seat locally.
+func (s *Service) CompleteRegistrationWithGates(
+	ctx context.Context,
+	beforePoll func(requestID string) error,
+	beforeActivate func(RegisterCompleteResult) error,
+) (CompleteRegistrationOutcome, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
@@ -650,6 +679,11 @@ func (s *Service) CompleteRegistrationWithGate(ctx context.Context, beforeActiva
 	secret, err := repository.DecryptRankingSecret(s.cipher, cfg)
 	if err != nil {
 		return CompleteRegistrationOutcome{}, fmt.Errorf("decrypt ranking credential: %w", err)
+	}
+	if beforePoll != nil {
+		if err := beforePoll(cfg.PendingRequestID); err != nil {
+			return CompleteRegistrationOutcome{}, err
+		}
 	}
 
 	result, err := s.client.CompleteRegistration(ctx, cfg.ServiceURL, secret, cfg.PendingRequestID)
@@ -724,6 +758,10 @@ func (s *Service) CompleteRegistrationWithGate(ctx context.Context, beforeActiva
 			RetryAfterSeconds: result.RetryAfterSeconds,
 			Status:            status,
 		}, nil
+	}
+
+	if secret != "" && (strings.Contains(result.DisplayName, secret) || strings.Contains(result.ClientID, secret) || strings.Contains(result.AvatarID, secret)) {
+		return CompleteRegistrationOutcome{}, fmt.Errorf("%w: registration profile contained sensitive credential material", ErrUpstreamProtocol)
 	}
 
 	if beforeActivate != nil {
@@ -879,6 +917,7 @@ func (s *Service) ResetLocal(ctx context.Context, nextServiceURL *string) (Statu
 	if err != nil {
 		return Status{}, err
 	}
+	clear(s.unsavedConflictHolds)
 	s.invalidateCaches()
 	cpaServerID, checked := s.liveServerID(ctx, false)
 	return s.buildStatus(ctx, resetCfg, cpaServerID, checked)
@@ -990,6 +1029,16 @@ func (s *Service) SyncNow(ctx context.Context, opts SyncOptions) (SyncResult, er
 func (s *Service) syncOneDayLocked(ctx context.Context, cfg *repository.RankingConfig, secret, utcDay string, opts SyncOptions) (outcome string, haltSeat bool, err error) {
 	now := s.nowFn().UTC()
 	nowMS := now.UnixMilli()
+	holdKey := cfg.ServiceURL + "|" + cfg.BoundServerID + "|" + utcDay
+
+	// If an earlier 409 revision_conflict hold failed to save to SQLite, retry
+	// persisting that hold before allowing any pending payload resend.
+	if unsavedHold, hasUnsaved := s.unsavedConflictHolds[holdKey]; hasUnsaved {
+		if saveErr := s.repo.UpsertRankingDayState(ctx, unsavedHold, now); saveErr != nil {
+			return "failed", false, fmt.Errorf("persist ranking conflict hold: %w", saveErr)
+		}
+		delete(s.unsavedConflictHolds, holdKey)
+	}
 
 	dayState, found, err := s.repo.GetRankingDayState(ctx, utcDay)
 	if err != nil {
@@ -1151,7 +1200,12 @@ func (s *Service) sendPersistedDayLocked(ctx context.Context, cfg *repository.Ra
 			dayState.NextRetryAtMS = nil
 			dayState.ConsecutiveFailures++
 			dayState.UpdatedAtMS = nowMS
-			_ = s.repo.UpsertRankingDayState(ctx, *dayState, now)
+			if saveErr := s.repo.UpsertRankingDayState(ctx, *dayState, now); saveErr != nil {
+				holdKey := cfg.ServiceURL + "|" + cfg.BoundServerID + "|" + dayState.UTCDay
+				s.unsavedConflictHolds[holdKey] = *dayState
+				s.recordConfigErrorLocked(ctx, cfg, upErr)
+				return "failed", false, fmt.Errorf("persist ranking conflict hold: %w", saveErr)
+			}
 			s.recordConfigErrorLocked(ctx, cfg, upErr)
 			return "failed", false, upErr
 
@@ -1364,15 +1418,41 @@ func (s *Service) buildDayStatus(ctx context.Context, cfg repository.RankingConf
 		out.LastErrorCode = persisted.LastErrorCode
 		out.LastErrorMessage = persisted.LastErrorMessage
 	}
+	if cfg.ParticipationState == repository.RankingStateNotJoined {
+		return out
+	}
+	now := s.nowFn()
+	s.cacheMu.RLock()
+	cached, hasCached := s.daySummaryCache[utcDay]
+	s.cacheMu.RUnlock()
+	if hasCached && now.Sub(cached.fetchedAt) < defaultDaySummaryTTL {
+		out.LocalSource = cached.source
+		out.PendingInboxCount = cached.pendingInboxCount
+		out.HasIngestGap = cached.hasIngestGap
+		out.LocalRequests = cached.requests
+		out.LocalTokens = cached.tokens
+		out.LocalModels = cached.models
+		return out
+	}
 	if snap, err := s.repo.ReadRankingDailySnapshot(ctx, s.instanceID, utcDay); err == nil {
+		reqs, tokens, models := SummarizeRankingModels(snap.Models)
 		out.LocalSource = snap.Source
 		out.PendingInboxCount = snap.PendingInboxCount
 		out.HasIngestGap = snap.HasIngestGap
-		if built, bErr := BuildDailyReport(snap.Models, 1); bErr == nil {
-			out.LocalRequests = built.SourceTotalRequests
-			out.LocalTokens = built.SourceTotalTokens
-			out.LocalModels = built.ModelCount
+		out.LocalRequests = reqs
+		out.LocalTokens = tokens
+		out.LocalModels = models
+		s.cacheMu.Lock()
+		s.daySummaryCache[utcDay] = cachedDaySummary{
+			source:            snap.Source,
+			pendingInboxCount: snap.PendingInboxCount,
+			hasIngestGap:      snap.HasIngestGap,
+			requests:          reqs,
+			tokens:            tokens,
+			models:            models,
+			fetchedAt:         now,
 		}
+		s.cacheMu.Unlock()
 	}
 	return out
 }
@@ -1460,6 +1540,7 @@ func (s *Service) targetSyncDays(target string) ([]string, error) {
 func (s *Service) invalidateLeaderboardCache() {
 	s.cacheMu.Lock()
 	s.leaderboardCache = make(map[string]cachedLeaderboard)
+	s.daySummaryCache = make(map[string]cachedDaySummary)
 	s.cacheMu.Unlock()
 }
 
@@ -1468,6 +1549,7 @@ func (s *Service) invalidateCaches() {
 	s.leaderboardCache = make(map[string]cachedLeaderboard)
 	s.catalogCache = make(map[string]cachedCatalog)
 	s.avatarImageCache = make(map[string]AvatarImage)
+	s.daySummaryCache = make(map[string]cachedDaySummary)
 	s.cacheMu.Unlock()
 }
 

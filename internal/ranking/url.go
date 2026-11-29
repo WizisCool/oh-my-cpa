@@ -213,6 +213,11 @@ func buildScopedHTTPClient(ctx context.Context, baseTransport http.RoundTripper,
 }
 
 func applyTransportGuards(ctx context.Context, transport *http.Transport, target *url.URL) error {
+	// Clear custom TLS dial hooks so direct HTTPS connections always traverse
+	// the guarded DialContext below.
+	transport.DialTLSContext = nil
+	transport.DialTLS = nil
+
 	pinned, err := resolveServiceTarget(ctx, target, nil)
 	if err != nil {
 		return err
