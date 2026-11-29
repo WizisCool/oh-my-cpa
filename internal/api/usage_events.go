@@ -466,10 +466,15 @@ type UsageEventListResponseDTO struct {
 // UsageEventDetailDTO documents the single-record detail projection returned by GET /v1/usage/events/{id}.
 type UsageEventDetailDTO struct {
 	usageEventResponse
-	FailBody        string                          `json:"fail_body"`
-	ResponseHeaders []usage.ResponseHeader          `json:"response_headers"`
-	AccessProvider  string                          `json:"access_provider"`
-	IsNativeKey     bool                            `json:"is_native_key"`
+	FailBody        string                 `json:"fail_body"`
+	ResponseHeaders []usage.ResponseHeader `json:"response_headers"`
+	AccessProvider  string                 `json:"access_provider"`
+	IsNativeKey     bool                   `json:"is_native_key"`
+	// ClientIP is the address that names the caller, not the peer that delivered the
+	// request: it is the address CPA resolved from the forwarded headers when it
+	// publishes one, and otherwise the stored peer, except that a record holding only
+	// the tunnel connector's loopback is read as the last forwarded hop (see
+	// usage.ClientAddress).
 	ClientIP        string                          `json:"client_ip"`
 	XForwardedFor   string                          `json:"x_forwarded_for"`
 	FailCode        string                          `json:"fail_code,omitempty"`
@@ -748,6 +753,14 @@ func (h *Handler) getUsageEvent(writer http.ResponseWriter, request *http.Reques
 // already enriched the way the list enriches it, plus the endpoint and client
 // metadata the list view deliberately omits.
 func projectUsageEventDetail(row repository.UsageEventRow, item usageEventResponse) map[string]any {
+	clientIP := ""
+	if row.ClientIP != nil {
+		clientIP = *row.ClientIP
+	}
+	forwardedFor := ""
+	if row.XForwardedFor != nil {
+		forwardedFor = *row.XForwardedFor
+	}
 	detail := map[string]any{
 		"id":                           item.ID,
 		"event_key":                    item.EventKey,
@@ -791,7 +804,7 @@ func projectUsageEventDetail(row repository.UsageEventRow, item usageEventRespon
 		"cost_usd":                     row.CostUSD,
 		"pricing_status":               row.PricingStatus,
 		"price_version_id":             row.PriceVersionID,
-		"client_ip":                    row.ClientIP,
+		"client_ip":                    usage.ClientAddress(clientIP, forwardedFor),
 		"x_forwarded_for":              row.XForwardedFor,
 		"user_agent":                   row.UserAgent,
 	}

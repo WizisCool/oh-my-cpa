@@ -179,3 +179,53 @@ func TestStructuredUsageBoundsAndInvalidCounters(t *testing.T) {
 		t.Fatal("kept sensitive metadata")
 	}
 }
+
+// A gateway behind a tunnel connects from loopback and resolves the caller from the
+// forwarded headers. The resolved address names who called; the peer only names the
+// connector, so it must not be what a record keeps when both are published.
+func TestDecodeEventKeepsTheCallerNotTheConnector(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"resolved wins", `{"request_id":"a","client_ip":"127.0.0.1","resolved_client_ip":"203.0.113.7"}`, "203.0.113.7"},
+		{"older gateway publishes only the peer", `{"request_id":"b","client_ip":"198.51.100.9"}`, "198.51.100.9"},
+		{"unusable resolved address falls back to the peer", `{"request_id":"c","client_ip":"198.51.100.9","resolved_client_ip":"not an address"}`, "198.51.100.9"},
+		{"neither published", `{"request_id":"d"}`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			event, err := DecodeEvent(test.raw, "default", time.Now())
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if test.want == "" {
+				if event.ClientIP != nil {
+					t.Fatalf("client IP = %q, want none", *event.ClientIP)
+				}
+				return
+			}
+			if event.ClientIP == nil || *event.ClientIP != test.want {
+				t.Fatalf("client IP = %v, want %q", event.ClientIP, test.want)
+			}
+		})
+	}
+}
+
+// Records written before the gateway resolved forwarded headers kept only the connector's
+// loopback peer. The caller is then the last hop of the stored chain, because each proxy
+// appends the peer it accepted and anything a caller wrote itself sits to its left.
+func TestClientAddressReadsTheCallerFromTheForwardedChain(t *testing.T) {
+	for _, test := range []struct{ peer, forwardedFor, want string }{
+		{"127.0.0.1", "203.0.113.7, 198.51.100.9", "198.51.100.9"},
+		{"::1", "203.0.113.7", "203.0.113.7"},
+		{"127.0.0.1", "", "127.0.0.1"},
+		{"127.0.0.1", " , 203.0.113.7 , ", "203.0.113.7"},
+		{"198.51.100.9", "203.0.113.7", "198.51.100.9"},
+		{"", "", ""},
+	} {
+		if got := ClientAddress(test.peer, test.forwardedFor); got != test.want {
+			t.Fatalf("ClientAddress(%q, %q) = %q, want %q", test.peer, test.forwardedFor, got, test.want)
+		}
+	}
+}

@@ -750,3 +750,56 @@ func TestSanitizeLogNameCannotBreakHeader(t *testing.T) {
 		}
 	}
 }
+
+// The drawer's Client IP names the caller. Behind the tunnel the stored peer is the
+// connector's loopback, and a record written before the gateway resolved forwarded
+// headers carries the caller only in the chain, so the detail view reads the last hop.
+// A peer the gateway accepted directly is the caller already and stays untouched.
+func TestUsageEventDetailNamesTheCallerBehindTheTunnel(t *testing.T) {
+	client, baseURL, repo := startDashboardTestServer(t, nil)
+	now := time.Now().UTC()
+
+	connectorPeer, forwarded := "127.0.0.1", "203.0.113.7, 198.51.100.9"
+	behindTunnel := eventFor("caller-tunnel", now.Add(-time.Minute), usage.TokenStats{TotalTokens: 3}, false)
+	behindTunnel.ClientIP = &connectorPeer
+	behindTunnel.XForwardedFor = &forwarded
+
+	directPeer, directForwarded := "203.0.113.50", "203.0.113.7"
+	direct := eventFor("caller-direct", now.Add(-2*time.Minute), usage.TokenStats{TotalTokens: 3}, false)
+	direct.ClientIP = &directPeer
+	direct.XForwardedFor = &directForwarded
+
+	seedEvents(t, repo, now, []repository.UsageDecoded{{Event: behindTunnel}, {Event: direct}})
+	page, err := repo.ListUsageEvents(context.Background(), repository.UsageEventFilter{
+		InstanceID: "default", FromMS: now.Add(-time.Hour).UnixMilli(), ToMS: now.UnixMilli(),
+	})
+	if err != nil {
+		t.Fatalf("seed listing failed: %v", err)
+	}
+	ids := make(map[string]int64, len(page.Items))
+	for _, item := range page.Items {
+		ids[item.EventKey] = item.ID
+	}
+
+	for _, test := range []struct{ eventKey, want string }{
+		{"caller-tunnel", "198.51.100.9"},
+		{"caller-direct", directPeer},
+	} {
+		response, payload := getJSON(t, client, fmt.Sprintf("%s/omc/api/v1/usage/events/%d", baseURL, ids[test.eventKey]))
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status = %d body %s", test.eventKey, response.StatusCode, payload)
+		}
+		var detail struct {
+			Event struct {
+				ClientIP      string `json:"client_ip"`
+				XForwardedFor string `json:"x_forwarded_for"`
+			} `json:"event"`
+		}
+		if err := json.Unmarshal(payload, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if detail.Event.ClientIP != test.want {
+			t.Fatalf("%s: client IP = %q, want %q", test.eventKey, detail.Event.ClientIP, test.want)
+		}
+	}
+}
