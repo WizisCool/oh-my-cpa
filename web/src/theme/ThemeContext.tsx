@@ -183,7 +183,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     root.dataset.theme = theme.id;
     root.dataset.themeMode = themeMode;
     root.dataset.themePreference = preferences.mode;
-    root.dataset.trendRise = preferences.riseHue;
     if (previewMode) root.dataset.themePreview = previewMode;
     else delete root.dataset.themePreview;
     root.style.colorScheme = themeMode;
@@ -196,7 +195,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         detail: { id: theme.id, mode: themeMode, isCustom: theme.isCustom, variables },
       }));
     }
-  }, [preferences.mode, preferences.riseHue, previewMode, theme, themeMode]);
+  }, [preferences.mode, previewMode, theme, themeMode]);
+
+  // Isolated from the palette effect above so flipping the delta convention touches only its root
+  // attribute without rewriting palette CSS variables or broadcasting `omc:theme-change`.
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset.trendRise = preferences.riseHue;
+  }, [preferences.riseHue]);
 
   React.useEffect(() => {
     writeStoredThemePreferences(preferences, isDirty);

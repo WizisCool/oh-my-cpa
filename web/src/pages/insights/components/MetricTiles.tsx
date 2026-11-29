@@ -30,8 +30,8 @@ interface MetricTilesProps {
  * The window's four headline numbers, each also the switch for what the trend plots.
  *
  * The figures roll to a new reading the way the dashboard's do; the page groups them with the token
- * parts, so a filter that moves them all sweeps them together. The change against the comparison window carries an arrow and a
- * muted red for a rise or green for a fall, unless it is within chance. The tones are mixed well
+ * parts, so a filter that moves them all sweeps them together. The change against the comparison window carries an arrow and the
+ * directional trend hue (`--trend-up` / `--trend-down`), unless it is within chance. The tones are mixed well
  * toward the ink: they say which way a figure moved, and stay clear of the saturated state colours
  * that mark a failure.
  */

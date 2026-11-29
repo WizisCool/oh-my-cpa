@@ -10,8 +10,9 @@
  *   Fog by day and Pewter at night sets both once and then only flips the mode.
  * - **custom** - the palettes they authored, each with the built-in it started from (which is what
  *   "reset" means) and an optional name.
- * - **riseHue** - which of the palette's two state hues a rise is drawn in. It is the same kind of
- *   decision as the mode: how the operator reads the console, applied to every figure it colours.
+ * - **riseHue** - which of the palette's two state hues marks an upward delta in period comparisons.
+ *   It is a directional reading convention (red-up vs green-up), applied to every comparison figure
+ *   the console colours.
  *
  * The document is stored twice on purpose: in `localStorage` under `omc-theme` so the console is
  * painted correctly in the first frame and on the sign-in screen where there is no session to read
@@ -67,8 +68,8 @@ export interface ThemePreferences {
  * that inherited the operating system would show a different product to two operators reading the
  * same documentation. Following the system is offered, not assumed.
  *
- * A rise takes the danger hue, which is how the console has always read a comparison: most of the
- * figures it colours measure more usage, more cost or more failures.
+ * A rise takes the danger hue by default (red-up, green-down), preserving the console's shipped
+ * comparison convention while allowing operators who prefer green-up to flip the directional pair.
  */
 export const DEFAULT_THEME_PREFERENCES: ThemePreferences = {
   mode: 'dark',

@@ -9,7 +9,7 @@ import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Segmented } from '@/components/ui/segmented';
 import { Switch } from '../components/common/Switch';
-import { PlusOutlined } from '../components/icons';
+import { ArrowDownOutlined, ArrowUpOutlined, PlusOutlined } from '../components/icons';
 import { isChineseLanguage, useT, useI18n } from '../i18n';
 import { LanguageSelect } from '../components/common/LanguageSelect';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport';
@@ -124,6 +124,18 @@ const REDUCED_MOTION_LABEL_KEYS: Record<ReducedMotionPreference, MessageKey> = {
 const RISE_HUE_LABEL_KEYS: Record<RiseHue, MessageKey> = {
   danger: 'omc.trend_rise_red',
   success: 'omc.trend_rise_green',
+};
+
+/** Live arrow-pair swatch for the change-colour convention picker, reading the active palette's mixed trend tokens. */
+const TrendConventionGlyphs: React.FC<{ riseHue: RiseHue }> = ({ riseHue }) => {
+  const upClass = riseHue === 'danger' ? 'trend-convention-glyph-danger' : 'trend-convention-glyph-success';
+  const downClass = riseHue === 'danger' ? 'trend-convention-glyph-success' : 'trend-convention-glyph-danger';
+  return (
+    <span className="trend-convention-glyphs">
+      <ArrowUpOutlined className={upClass} />
+      <ArrowDownOutlined className={downClass} />
+    </span>
+  );
 };
 
 export const OmcSettingsPage: React.FC = () => {
@@ -271,7 +283,11 @@ export const OmcSettingsPage: React.FC = () => {
           control={
             <Segmented
               value={preferences.riseHue}
-              options={RISE_HUES.map((value) => ({ value, label: t(RISE_HUE_LABEL_KEYS[value]) }))}
+              options={RISE_HUES.map((value) => ({
+                value,
+                icon: <TrendConventionGlyphs riseHue={value} />,
+                label: t(RISE_HUE_LABEL_KEYS[value]),
+              }))}
               onChange={(next) => setRiseHue(next as RiseHue)}
               aria-label={t('omc.trend_colour')}
               vertical={isNarrow}

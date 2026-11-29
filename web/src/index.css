@@ -221,11 +221,14 @@
   --effort-5: #f08dee;
   --effort-6: #ff8cc1;
   --effort-tint: 14%;
-  /* A change's direction: the state hues mixed well toward the ink, so a rise or a fall is legible
-     without reading as the saturated red and green that mark a failure or a success. Global because
-     the same figure is drawn in a tile and again in its portalled tooltip. */
-  --trend-up: color-mix(in oklch, var(--danger) 64%, var(--fg-2));
-  --trend-down: color-mix(in oklch, var(--success) 64%, var(--fg-2));
+  /* A change's direction: the state hues mixed in rectangular OKLab toward the ink, so a rise or a
+     fall stays legible and holds its hue across tinted palettes (Forest, Fog, Sandstone) without
+     reading as the saturated red and green that mark a failure or a success. Global because the
+     same figure is drawn in a tile, its portalled tooltip, and the Settings preview. */
+  --trend-danger: color-mix(in oklab, var(--danger) 64%, var(--fg-2));
+  --trend-success: color-mix(in oklab, var(--success) 64%, var(--fg-2));
+  --trend-up: var(--trend-danger);
+  --trend-down: var(--trend-success);
   /* A rule inside a floating surface (a tooltip card's heading and notes). It is mixed from the ink
      rather than taken from the border steps, which are tuned against the page and fall below the
      raised popover fill in the dark palettes. */
@@ -409,12 +412,12 @@
   }
 }
 
-/* The other delta convention, chosen in Settings → Appearance: a reader who counts a rise as good
-   reads the same pair with the two state hues swapped. Swapped once here, so every tile, comparison
-   and tooltip follows the setting without knowing which convention is in force. */
+/* The green-up delta convention, chosen in Settings → Appearance: swaps which state hue marks a
+   rise and which marks a fall once at the root, so every tile, comparison and tooltip follows the
+   convention without knowing which one is in force. */
 :root[data-trend-rise='success'] {
-  --trend-up: color-mix(in oklch, var(--success) 64%, var(--fg-2));
-  --trend-down: color-mix(in oklch, var(--danger) 64%, var(--fg-2));
+  --trend-up: var(--trend-success);
+  --trend-down: var(--trend-danger);
 }
 
 :root[data-theme-mode='light'] {
@@ -515,6 +518,10 @@
   --effort-5: #8a2b8a;
   --effort-6: #9b2065;
   --effort-tint: 12%;
+  /* On a light page, mixing toward primary ink at 70% keeps both trend hues muted while clearing
+     4.5:1 across page, card and elevated surfaces in every built-in light palette. */
+  --trend-danger: color-mix(in oklab, var(--danger) 70%, var(--fg));
+  --trend-success: color-mix(in oklab, var(--success) 70%, var(--fg));
 }
 
 @layer base {
@@ -3374,6 +3381,24 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   color: var(--warn);
   font-size: var(--text-sm);
 }
+/* Live directional arrow pair inside Settings → Appearance's change-colour picker: reads the
+   palette's actual mixed trend tokens so the preview matches Dashboard, Insights and Trends. */
+.trend-convention-glyphs {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0.85;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+[data-slot='segmented-item'][data-checked] .trend-convention-glyphs {
+  opacity: 1;
+}
+.trend-convention-glyphs > svg {
+  width: 12px;
+  height: 12px;
+}
+.trend-convention-glyph-danger { color: var(--trend-danger); }
+.trend-convention-glyph-success { color: var(--trend-success); }
 /* The picker becomes a vertical list once the row stacks (see the page), and antd's `block` variant
    only sets `display: flex` - it does not stretch the root. Left as-is the list shrank to its widest
    label and sat in a narrow column beside empty space, so it is given the row's whole width here:

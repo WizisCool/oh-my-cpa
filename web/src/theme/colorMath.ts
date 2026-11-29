@@ -116,6 +116,33 @@ export function oklchLightness(hex: string): number {
   return toOklch(hex).lightness;
 }
 
+/** OKLCH hue angle in degrees `[0, 360)`. */
+export function oklchHue(hex: string): number {
+  const degrees = (toOklch(hex).hue * 180) / Math.PI;
+  return ((degrees % 360) + 360) % 360;
+}
+
+/**
+ * mixOklab blends `from` toward `to` in rectangular OKLab, which is what
+ * `color-mix(in oklab, from (1-amount), to amount)` draws on screen.
+ *
+ * Unlike polar OKLCH interpolation, a tinted neutral endpoint (`fg-2` on Forest, Fog or Sandstone)
+ * desaturates the source hue along a straight line instead of rotating its hue angle around the
+ * wheel into amber or magenta.
+ */
+export function mixOklab(from: string, to: string, amount: number): string {
+  const start = toOklch(from);
+  const end = toOklch(to);
+  const startA = Math.cos(start.hue) * start.chroma;
+  const startB = Math.sin(start.hue) * start.chroma;
+  const endA = Math.cos(end.hue) * end.chroma;
+  const endB = Math.sin(end.hue) * end.chroma;
+  const lightness = start.lightness + (end.lightness - start.lightness) * amount;
+  const a = startA + (endA - startA) * amount;
+  const b = startB + (endB - startB) * amount;
+  return fromOklch({ lightness, chroma: Math.hypot(a, b), hue: Math.atan2(b, a) });
+}
+
 /**
  * Below this chroma a colour is a true neutral, and its hue is numerically meaningless.
  *
