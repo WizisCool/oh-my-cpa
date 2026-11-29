@@ -130,5 +130,6 @@ func (r *Repository) SetUsageRetention(ctx context.Context, requestRecordDays in
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit usage retention transaction: %w", err)
 	}
+	r.bumpAnalyticsMetaRevision()
 	return nil
 }

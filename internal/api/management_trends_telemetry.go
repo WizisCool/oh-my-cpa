@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
@@ -320,12 +321,94 @@ func (h *Handler) trendsTelemetry(writer http.ResponseWriter, request *http.Requ
 		writeInsightsRangeError(writer, message)
 		return
 	}
-	result, err := h.readTrendsTelemetry(ctx, request, resolved.window, group, top)
+	if !h.analyticsCacheEnabled() {
+		h.recordAnalyticsBypass("trends_telemetry")
+		result, err := h.readTrendsTelemetry(ctx, request, resolved.window, group, top)
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
+			return
+		}
+		writeJSON(writer, http.StatusOK, result)
+		return
+	}
+
+	wm, wmErr := h.repo.AnalyticsWatermark(ctx, defaultInstanceID())
+	if wmErr != nil {
+		result, err := h.readTrendsTelemetry(ctx, request, resolved.window, group, top)
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
+			return
+		}
+		writeJSON(writer, http.StatusOK, result)
+		return
+	}
+
+	scope := h.analyticsPrincipalScope(request)
+	filterDigest := h.analyticsFilterDigest(request)
+	zone := h.insightsZone()
+	window := resolved.window
+	refNowMS := h.now().UTC().UnixMilli()
+
+	if isSealedInsightsWindow(window, refNowMS) {
+		respKey := fmt.Sprintf("resp|trends_telemetry|%s|%s|%d|%s|%d|%d|%s|%s|%s",
+			scope, group, top, window.Preset, window.FromMS, window.ToMS, window.Bucket, zone.String(), filterDigest)
+		if h.tryServeSealedResponse(ctx, writer, request, "trends_telemetry", scope, filterDigest, respKey, wm) {
+			return
+		}
+		result, err := h.readTrendsTelemetry(ctx, request, window, group, top)
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
+			return
+		}
+		if payload, ok := h.writeAnalyticsResponse(writer, request, "trends_telemetry", scope, filterDigest, wm, result, false, "miss"); ok {
+			h.storeSealedResponse(respKey, wm, window.ToMS, false, filterDigest, payload)
+		}
+		return
+	}
+
+	slideKey := fmt.Sprintf("slide|trends_telemetry|%s|%s|%d|%s|%t|%s|%s|%s",
+		scope, group, top, window.Preset, window.OpenEnd, window.Bucket, zone.String(), filterDigest)
+	if window.Preset == "custom" {
+		slideKey = fmt.Sprintf("slide|trends_telemetry|%s|%s|%d|custom|%d|%t|%s|%s|%s",
+			scope, group, top, window.FromMS, window.OpenEnd, window.Bucket, zone.String(), filterDigest)
+	}
+	grid := window.Bucket.bucketStarts(window.FromMS, window.ToMS, zone)
+	firstB, lastB := int64(0), int64(0)
+	if len(grid) > 0 {
+		firstB, lastB = grid[0], grid[len(grid)-1]
+	}
+	if raw, ok := h.analyticsCache.responses.get(slideKey, time.Now()); ok {
+		if entry, ok := raw.(*trendsTelemetrySlidingEntry); ok {
+			gridOK := len(grid) == entry.bucketCount && firstB == entry.firstBucketMS && lastB == entry.lastBucketMS
+			boundsOK := !entry.response.Window.Widened || entry.fromMS == window.FromMS
+			if gridOK && boundsOK && h.canReuseSlidingWatermark(ctx, entry.watermark, wm, entry.fromMS, entry.toMS, window.FromMS, window.ToMS) {
+				resp := entry.response
+				resp.Window.FromMS = window.FromMS
+				resp.Window.ToMS = window.ToMS
+				h.writeAnalyticsResponse(writer, request, "trends_telemetry", scope, filterDigest, wm, resp, false, "hit")
+				return
+			}
+		}
+	}
+
+	result, err := h.readTrendsTelemetry(ctx, request, window, group, top)
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("read telemetry trends: %w", err))
 		return
 	}
-	writeJSON(writer, http.StatusOK, result)
+	payload, ok := h.writeAnalyticsResponse(writer, request, "trends_telemetry", scope, filterDigest, wm, result, false, "miss")
+	if !ok {
+		return
+	}
+	h.analyticsCache.responses.set(slideKey, &trendsTelemetrySlidingEntry{
+		watermark:     wm,
+		fromMS:        window.FromMS,
+		toMS:          window.ToMS,
+		firstBucketMS: firstB,
+		lastBucketMS:  lastB,
+		bucketCount:   len(grid),
+		response:      result,
+	}, int64(len(payload))+512, analyticsSlidingTTL, time.Now())
 }
 
 func (h *Handler) readTrendsTelemetry(ctx context.Context, request *http.Request, window insightsWindow, group repository.UsageDimension, top int) (TrendsTelemetryResponseDTO, error) {

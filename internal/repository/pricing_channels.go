@@ -47,6 +47,7 @@ func (r *Repository) UpsertChannelMultiplier(ctx context.Context, channel pricin
 	if err != nil {
 		return fmt.Errorf("save channel multiplier: %w", err)
 	}
+	r.bumpAnalyticsMetaRevision()
 	return nil
 }
 
@@ -61,6 +62,9 @@ func (r *Repository) DeleteChannelMultiplier(ctx context.Context, channel string
 		return false, fmt.Errorf("delete channel multiplier: %w", err)
 	}
 	deleted, _ := result.RowsAffected()
+	if deleted > 0 {
+		r.bumpAnalyticsMetaRevision()
+	}
 	return deleted > 0, nil
 }
 
@@ -89,5 +93,9 @@ func (r *Repository) SeedChannelHistoryBackfill(ctx context.Context, channels []
 			return fmt.Errorf("backfill channel %q: %w", channel.Channel, err)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.bumpAnalyticsMetaRevision()
+	return nil
 }

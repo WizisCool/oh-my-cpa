@@ -144,16 +144,97 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 	window := resolved.window
 	clientAgents := insightsClientAgents(request)
 
+	cacheEnabled := h.analyticsCacheEnabled()
+	var wm repository.AnalyticsWatermark
+	var scope, filterDigest string
+	if cacheEnabled {
+		if readWM, wmErr := h.repo.AnalyticsWatermark(ctx, defaultInstanceID()); wmErr == nil {
+			wm = readWM
+			scope = h.analyticsPrincipalScope(request)
+			filterDigest = h.analyticsFilterDigest(request)
+		} else {
+			cacheEnabled = false
+		}
+	} else {
+		h.recordAnalyticsBypass("insights_cube")
+	}
+
+	refNowMS := h.now().UTC().UnixMilli()
+	var compFromReq, compToReq int64
+	hasCompReq := resolved.compare != nil
+	if hasCompReq {
+		compFromReq, compToReq = resolved.compare.FromMS, resolved.compare.ToMS
+	}
+	sealedWindow := cacheEnabled && isSealedInsightsWindow(window, refNowMS)
+	var sealedRespKey string
+	if sealedWindow {
+		sealedRespKey = fmt.Sprintf("resp|insights_cube|%s|%s|%d|%d|%s|%t|%d|%d|%s|%s",
+			scope, window.Preset, window.FromMS, window.ToMS, window.Bucket, resolved.isAutoBucket, compFromReq, compToReq, zone.String(), filterDigest)
+		if h.tryServeSealedResponse(ctx, writer, request, "insights_cube", scope, filterDigest, sealedRespKey, wm) {
+			return
+		}
+	}
+
+	var slideKey string
+	if cacheEnabled && !sealedWindow {
+		slideKey = fmt.Sprintf("slide|insights_cube|%s|%s|%t|%s|%t|%s|%s",
+			scope, window.Preset, window.OpenEnd, window.Bucket, resolved.isAutoBucket, zone.String(), filterDigest)
+		if window.Preset == "custom" {
+			slideKey = fmt.Sprintf("slide|insights_cube|%s|custom|%d|%t|%s|%t|%s|%s",
+				scope, window.FromMS, window.OpenEnd, window.Bucket, resolved.isAutoBucket, zone.String(), filterDigest)
+		}
+		if raw, ok := h.analyticsCache.responses.get(slideKey, time.Now()); ok {
+			if entry, ok := raw.(*insightsCubeSlidingEntry); ok && entry.hasComp == hasCompReq {
+				starts := entry.response.Window.Bucket.bucketStarts(window.FromMS, window.ToMS, zone)
+				firstB, lastB := int64(0), int64(0)
+				if len(starts) > 0 {
+					firstB, lastB = starts[0], starts[len(starts)-1]
+				}
+				gridOK := len(starts) == entry.bucketCount && firstB == entry.firstBucketMS && lastB == entry.lastBucketMS
+				boundsOK := (!entry.response.Window.Widened && !entry.response.Window.Clipped && !entry.compareWidened) ||
+					(entry.fromMS == window.FromMS && (!hasCompReq || (entry.compFromMS == compFromReq && entry.compToMS == compToReq)))
+				if gridOK && boundsOK {
+					var compSlivers []repository.UsageTimeRange
+					compOK := true
+					if hasCompReq {
+						compSlivers, compOK = comparisonSlivers(entry.compFromMS, entry.compToMS, compFromReq, compToReq, wm.MaxTimestampMS)
+					}
+					if compOK && h.canReuseSlidingWatermark(ctx, entry.watermark, wm, entry.fromMS, entry.toMS, window.FromMS, window.ToMS, compSlivers...) {
+						resp := entry.response
+						if !resp.Window.Widened && !resp.Window.Clipped {
+							resp.Window.FromMS = window.FromMS
+							resp.Window.ToMS = window.ToMS
+						}
+						if resp.Compare != nil && resolved.compare != nil && !entry.compareWidened {
+							c := *resolved.compare
+							resp.Compare = &c
+						}
+						h.writeAnalyticsResponse(writer, request, "insights_cube", scope, filterDigest, wm, resp, false, "hit")
+						return
+					}
+				}
+			}
+		}
+	}
+
 	var current repository.UsageFactResult
 	var starts []int64
 	var rows [][]int64
+	reusedSeg := false
 	builder := newInsightsDictionary()
 	for {
-		current, err = h.repo.QueryUsageFacts(ctx, repository.UsageFactQuery{
+		factQuery := repository.UsageFactQuery{
 			InstanceID: defaultInstanceID(), FromMS: window.FromMS, ToMS: window.ToMS,
 			Calendar:   &repository.UsageCalendar{Location: zone, Unit: window.Bucket.calendarUnit()},
 			Dimensions: insightsCubeDimensions, ClientAgents: clientAgents,
-		})
+		}
+		if cacheEnabled {
+			var segHit bool
+			current, segHit, err = h.queryUsageFactsCached(ctx, scope, filterDigest, wm, factQuery, isAnchoredInsightsWindow(window), sealedWindow)
+			reusedSeg = reusedSeg || segHit
+		} else {
+			current, err = h.repo.QueryUsageFacts(ctx, factQuery)
+		}
 		if err != nil {
 			writeInternalError(writer, fmt.Errorf("query insights cube: %w", err))
 			return
@@ -180,12 +261,23 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 		Rows: rows, PreviousRows: [][]int64{},
 		Coverage: insightsCoverage{FactRequests: current.FactRequests, DetailRequests: current.DetailRequests},
 	}
+	compareWidened := false
 	if resolved.compare != nil {
 		prevBucketMS, prevCalendar, prevBucket := compareBucketSpec(resolved.compare.FromMS, resolved.compare.ToMS, zone)
-		previous, errPrevious := h.repo.QueryUsageFacts(ctx, repository.UsageFactQuery{
+		compIsSealed := sealedWindow || isCalendarPreset(window.Preset)
+		prevQuery := repository.UsageFactQuery{
 			InstanceID: defaultInstanceID(), FromMS: resolved.compare.FromMS, ToMS: resolved.compare.ToMS,
 			BucketMS: prevBucketMS, Calendar: prevCalendar, Dimensions: insightsCubeDimensions, ClientAgents: clientAgents,
-		})
+		}
+		var previous repository.UsageFactResult
+		var errPrevious error
+		if cacheEnabled {
+			var segHit bool
+			previous, segHit, errPrevious = h.queryUsageFactsCached(ctx, scope, filterDigest, wm, prevQuery, compIsSealed, compIsSealed)
+			reusedSeg = reusedSeg || segHit
+		} else {
+			previous, errPrevious = h.repo.QueryUsageFacts(ctx, prevQuery)
+		}
 		if errPrevious != nil {
 			writeInternalError(writer, fmt.Errorf("query insights comparison: %w", errPrevious))
 			return
@@ -195,6 +287,7 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 		if previous.Clipped {
 			response.Compare = nil
 		} else if prevCalendar != nil {
+			compareWidened = previous.FromMS != resolved.compare.FromMS || previous.ToMS != resolved.compare.ToMS
 			response.Compare = &insightsCompareWindow{FromMS: previous.FromMS, ToMS: previous.ToMS}
 			prevStarts := prevBucket.bucketStarts(previous.FromMS, previous.ToMS, zone)
 			response.PreviousRows = builder.bucketedRows(previous.Rows, prevStarts, prevBucket, zone)
@@ -206,19 +299,30 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 					prevBucket = insightsBucketWeek
 					prevCalendar.Unit = repository.UsageCalendarWeek
 				}
-				previousCoarse, errCoarse := h.repo.QueryUsageFacts(ctx, repository.UsageFactQuery{
+				coarseQuery := repository.UsageFactQuery{
 					InstanceID: defaultInstanceID(), FromMS: resolved.compare.FromMS, ToMS: resolved.compare.ToMS,
 					Calendar: prevCalendar, Dimensions: insightsCubeDimensions, ClientAgents: clientAgents,
-				})
+				}
+				var previousCoarse repository.UsageFactResult
+				var errCoarse error
+				if cacheEnabled {
+					var segHit bool
+					previousCoarse, segHit, errCoarse = h.queryUsageFactsCached(ctx, scope, filterDigest, wm, coarseQuery, compIsSealed, compIsSealed)
+					reusedSeg = reusedSeg || segHit
+				} else {
+					previousCoarse, errCoarse = h.repo.QueryUsageFacts(ctx, coarseQuery)
+				}
 				if errCoarse != nil {
 					writeInternalError(writer, fmt.Errorf("query insights comparison: %w", errCoarse))
 					return
 				}
+				compareWidened = previousCoarse.FromMS != resolved.compare.FromMS || previousCoarse.ToMS != resolved.compare.ToMS
 				response.Compare = &insightsCompareWindow{FromMS: previousCoarse.FromMS, ToMS: previousCoarse.ToMS}
 				prevStarts = prevBucket.bucketStarts(previousCoarse.FromMS, previousCoarse.ToMS, zone)
 				response.PreviousRows = builder.bucketedRows(previousCoarse.Rows, prevStarts, prevBucket, zone)
 			}
 		} else {
+			compareWidened = previous.FromMS != resolved.compare.FromMS || previous.ToMS != resolved.compare.ToMS
 			response.Compare = &insightsCompareWindow{FromMS: previous.FromMS, ToMS: previous.ToMS}
 			firstStart := (previous.FromMS / prevBucketMS) * prevBucketMS
 			for _, row := range previous.Rows {
@@ -239,7 +343,41 @@ func (h *Handler) insightsCube(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	response.Dims = dims
-	writeJSON(writer, http.StatusOK, response)
+
+	if !cacheEnabled {
+		writeJSON(writer, http.StatusOK, response)
+		return
+	}
+	outcome := "miss"
+	if reusedSeg {
+		outcome = "partial_hit"
+	}
+	payload, ok := h.writeAnalyticsResponse(writer, request, "insights_cube", scope, filterDigest, wm, response, false, outcome)
+	if !ok {
+		return
+	}
+	if sealedWindow {
+		sealedEnd := max(resolved.window.ToMS, compToReq)
+		h.storeSealedResponse(sealedRespKey, wm, sealedEnd, false, filterDigest, payload)
+		return
+	}
+	firstB, lastB := int64(0), int64(0)
+	if len(starts) > 0 {
+		firstB, lastB = starts[0], starts[len(starts)-1]
+	}
+	h.analyticsCache.responses.set(slideKey, &insightsCubeSlidingEntry{
+		watermark:      wm,
+		fromMS:         resolved.window.FromMS,
+		toMS:           resolved.window.ToMS,
+		compFromMS:     compFromReq,
+		compToMS:       compToReq,
+		hasComp:        hasCompReq,
+		compareWidened: compareWidened,
+		firstBucketMS:  firstB,
+		lastBucketMS:   lastB,
+		bucketCount:    len(starts),
+		response:       response,
+	}, int64(len(payload))+512, analyticsSlidingTTL, time.Now())
 }
 
 // insightsDictionary assigns each dimension value an index while rows are built,
@@ -536,11 +674,66 @@ func (h *Handler) insightsRhythm(writer http.ResponseWriter, request *http.Reque
 	}
 	zone := h.insightsZone()
 	window := resolved.window
-	result, err := h.repo.QueryUsageFacts(ctx, repository.UsageFactQuery{
+
+	cacheEnabled := h.analyticsCacheEnabled()
+	var wm repository.AnalyticsWatermark
+	var scope, filterDigest string
+	if cacheEnabled {
+		if readWM, wmErr := h.repo.AnalyticsWatermark(ctx, defaultInstanceID()); wmErr == nil {
+			wm = readWM
+			scope = h.analyticsPrincipalScope(request)
+			filterDigest = h.analyticsFilterDigest(request)
+		} else {
+			cacheEnabled = false
+		}
+	} else {
+		h.recordAnalyticsBypass("insights_rhythm")
+	}
+
+	refNowMS := h.now().UTC().UnixMilli()
+	sealedWindow := cacheEnabled && isSealedInsightsWindow(window, refNowMS)
+	var sealedRespKey string
+	if sealedWindow {
+		sealedRespKey = fmt.Sprintf("resp|insights_rhythm|%s|%s|%d|%d|%s|%s", scope, window.Preset, window.FromMS, window.ToMS, zone.String(), filterDigest)
+		if h.tryServeSealedResponse(ctx, writer, request, "insights_rhythm", scope, filterDigest, sealedRespKey, wm) {
+			return
+		}
+	}
+
+	var slideKey string
+	if cacheEnabled && !sealedWindow {
+		slideKey = fmt.Sprintf("slide|insights_rhythm|%s|%s|%t|%s|%s", scope, window.Preset, window.OpenEnd, zone.String(), filterDigest)
+		if window.Preset == "custom" {
+			slideKey = fmt.Sprintf("slide|insights_rhythm|%s|custom|%d|%t|%s|%s", scope, window.FromMS, window.OpenEnd, zone.String(), filterDigest)
+		}
+		if raw, ok := h.analyticsCache.responses.get(slideKey, time.Now()); ok {
+			if entry, ok := raw.(*insightsRhythmSlidingEntry); ok {
+				boundsOK := (!entry.response.Window.Widened && !entry.response.Window.Clipped) || entry.fromMS == window.FromMS
+				if boundsOK && h.canReuseSlidingWatermark(ctx, entry.watermark, wm, entry.fromMS, entry.toMS, window.FromMS, window.ToMS) {
+					resp := entry.response
+					if !resp.Window.Widened && !resp.Window.Clipped {
+						resp.Window.FromMS = window.FromMS
+						resp.Window.ToMS = window.ToMS
+					}
+					h.writeAnalyticsResponse(writer, request, "insights_rhythm", scope, filterDigest, wm, resp, false, "hit")
+					return
+				}
+			}
+		}
+	}
+
+	factQuery := repository.UsageFactQuery{
 		InstanceID: defaultInstanceID(), FromMS: window.FromMS, ToMS: window.ToMS,
 		Calendar: &repository.UsageCalendar{Location: zone, Unit: repository.UsageCalendarHour},
 		Filters:  h.insightsRhythmFilters(request), ClientAgents: insightsClientAgents(request),
-	})
+	}
+	var result repository.UsageFactResult
+	reusedSeg := false
+	if cacheEnabled {
+		result, reusedSeg, err = h.queryUsageFactsCached(ctx, scope, filterDigest, wm, factQuery, isAnchoredInsightsWindow(window), sealedWindow)
+	} else {
+		result, err = h.repo.QueryUsageFacts(ctx, factQuery)
+	}
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("query insights rhythm: %w", err))
 		return
@@ -561,7 +754,29 @@ func (h *Handler) insightsRhythm(writer http.ResponseWriter, request *http.Reque
 		cell.NetTokens += netTokens
 		cell.CostNanos += normalized.CostNanos
 	}
-	writeJSON(writer, http.StatusOK, insightsRhythmResponse{Window: window, Cells: cells})
+	response := insightsRhythmResponse{Window: window, Cells: cells}
+	if !cacheEnabled {
+		writeJSON(writer, http.StatusOK, response)
+		return
+	}
+	outcome := "miss"
+	if reusedSeg {
+		outcome = "partial_hit"
+	}
+	payload, ok := h.writeAnalyticsResponse(writer, request, "insights_rhythm", scope, filterDigest, wm, response, false, outcome)
+	if !ok {
+		return
+	}
+	if sealedWindow {
+		h.storeSealedResponse(sealedRespKey, wm, resolved.window.ToMS, false, filterDigest, payload)
+		return
+	}
+	h.analyticsCache.responses.set(slideKey, &insightsRhythmSlidingEntry{
+		watermark: wm,
+		fromMS:    resolved.window.FromMS,
+		toMS:      resolved.window.ToMS,
+		response:  response,
+	}, int64(len(payload))+512, analyticsSlidingTTL, time.Now())
 }
 
 type insightsClientsCoverage struct {
@@ -639,12 +854,66 @@ func (h *Handler) insightsClients(writer http.ResponseWriter, request *http.Requ
 	window := resolved.window
 	filters := h.insightsRhythmFilters(request)
 
-	factSummary, err := h.repo.QueryUsageFacts(ctx, repository.UsageFactQuery{
+	cacheEnabled := h.analyticsCacheEnabled()
+	var wm repository.AnalyticsWatermark
+	var scope, filterDigest string
+	if cacheEnabled {
+		if readWM, wmErr := h.repo.AnalyticsWatermark(ctx, defaultInstanceID()); wmErr == nil {
+			wm = readWM
+			scope = h.analyticsPrincipalScope(request)
+			filterDigest = h.analyticsFilterDigest(request)
+		} else {
+			cacheEnabled = false
+		}
+	} else {
+		h.recordAnalyticsBypass("insights_clients")
+	}
+
+	refNowMS := h.now().UTC().UnixMilli()
+	sealedWindow := cacheEnabled && isSealedInsightsWindow(window, refNowMS)
+	var sealedRespKey string
+	if sealedWindow {
+		sealedRespKey = fmt.Sprintf("resp|insights_clients|%s|%s|%s|%d|%d|%s|%s", scope, window.Preset, window.Bucket, window.FromMS, window.ToMS, window.Timezone, filterDigest)
+		if h.tryServeSealedResponse(ctx, writer, request, "insights_clients", scope, filterDigest, sealedRespKey, wm) {
+			return
+		}
+	}
+
+	var slideKey string
+	if cacheEnabled && !sealedWindow {
+		slideKey = fmt.Sprintf("slide|insights_clients|%s|%s|%s|%t|%s|%s", scope, window.Preset, window.Bucket, window.OpenEnd, window.Timezone, filterDigest)
+		if window.Preset == "custom" {
+			slideKey = fmt.Sprintf("slide|insights_clients|%s|custom|%s|%d|%t|%s|%s", scope, window.Bucket, window.FromMS, window.OpenEnd, window.Timezone, filterDigest)
+		}
+		if raw, ok := h.analyticsCache.responses.get(slideKey, time.Now()); ok {
+			if entry, ok := raw.(*insightsClientsSlidingEntry); ok {
+				boundsOK := !entry.response.Window.Widened || entry.fromMS == window.FromMS
+				if boundsOK && h.canReuseSlidingWatermark(ctx, entry.watermark, wm, entry.fromMS, entry.toMS, window.FromMS, window.ToMS) {
+					resp := entry.response
+					if !resp.Window.Widened {
+						resp.Window.FromMS = window.FromMS
+						resp.Window.ToMS = window.ToMS
+					}
+					h.writeAnalyticsResponse(writer, request, "insights_clients", scope, filterDigest, wm, resp, false, "hit")
+					return
+				}
+			}
+		}
+	}
+
+	factQuery := repository.UsageFactQuery{
 		InstanceID: defaultInstanceID(),
 		FromMS:     window.FromMS,
 		ToMS:       window.ToMS,
 		Filters:    filters,
-	})
+	}
+	var factSummary repository.UsageFactResult
+	reusedSeg := false
+	if cacheEnabled {
+		factSummary, reusedSeg, err = h.queryUsageFactsCached(ctx, scope, filterDigest, wm, factQuery, isAnchoredInsightsWindow(window), sealedWindow)
+	} else {
+		factSummary, err = h.repo.QueryUsageFacts(ctx, factQuery)
+	}
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("query insights client coverage: %w", err))
 		return
@@ -688,12 +957,34 @@ func (h *Handler) insightsClients(writer http.ResponseWriter, request *http.Requ
 		})
 	}
 
-	writeJSON(writer, http.StatusOK, insightsClientsResponse{
+	response := insightsClientsResponse{
 		Window: window,
 		Coverage: insightsClientsCoverage{
 			TotalRequests:    totalRequests,
 			RetainedRequests: clientsResult.RetainedRequests,
 		},
 		Clients: items,
-	})
+	}
+	if !cacheEnabled {
+		writeJSON(writer, http.StatusOK, response)
+		return
+	}
+	outcome := "miss"
+	if reusedSeg {
+		outcome = "partial_hit"
+	}
+	payload, ok := h.writeAnalyticsResponse(writer, request, "insights_clients", scope, filterDigest, wm, response, false, outcome)
+	if !ok {
+		return
+	}
+	if sealedWindow {
+		h.storeSealedResponse(sealedRespKey, wm, resolved.window.ToMS, false, filterDigest, payload)
+		return
+	}
+	h.analyticsCache.responses.set(slideKey, &insightsClientsSlidingEntry{
+		watermark: wm,
+		fromMS:    resolved.window.FromMS,
+		toMS:      resolved.window.ToMS,
+		response:  response,
+	}, int64(len(payload))+512, analyticsSlidingTTL, time.Now())
 }

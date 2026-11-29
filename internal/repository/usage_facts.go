@@ -1314,6 +1314,9 @@ func (r *Repository) AggregateUsageFacts(ctx context.Context, batchSize int) (in
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit usage fold: %w", err)
 	}
+	if absorbed > 0 {
+		r.bumpAnalyticsMetaRevision()
+	}
 	return absorbed, nil
 }
 
@@ -1575,6 +1578,7 @@ func (r *Repository) EnsureLocalUsageFacts(ctx context.Context) (bool, error) {
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit local usage rebuild: %w", err)
 	}
+	r.bumpAnalyticsMetaRevision()
 	return true, nil
 }
 

@@ -161,8 +161,11 @@ func TestInsightsCubeCarriesEveryDimensionWithoutKeys(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status %d: %s", response.StatusCode, payload)
 	}
-	if response.Header.Get("Cache-Control") != "no-store" {
-		t.Fatal("the cube must not be cached")
+	if response.Header.Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("cube Cache-Control = %q, want private, no-cache", response.Header.Get("Cache-Control"))
+	}
+	if response.Header.Get("ETag") == "" || !strings.Contains(strings.Join(response.Header.Values("Vary"), ","), "Cookie") {
+		t.Fatalf("cube must set ETag and Vary: Cookie, got ETag=%q Vary=%v", response.Header.Get("ETag"), response.Header.Values("Vary"))
 	}
 	for _, secret := range []string{"sk-alpha-secret", "sk-beta-secret"} {
 		if strings.Contains(string(payload), secret) {
@@ -460,8 +463,11 @@ func TestInsightsClientsAggregatesAgentsFiltersAndRetentionCoverage(t *testing.T
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status %d: %s", response.StatusCode, payload)
 	}
-	if response.Header.Get("Cache-Control") != "no-store" {
-		t.Fatal("clients endpoint must set Cache-Control: no-store")
+	if response.Header.Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("clients endpoint Cache-Control = %q, want private, no-cache", response.Header.Get("Cache-Control"))
+	}
+	if response.Header.Get("ETag") == "" || !strings.Contains(strings.Join(response.Header.Values("Vary"), ","), "Cookie") {
+		t.Fatalf("clients endpoint must set ETag and Vary: Cookie, got ETag=%q Vary=%v", response.Header.Get("ETag"), response.Header.Values("Vary"))
 	}
 	for _, secret := range []string{"sk-alpha-secret", "sk-beta-secret"} {
 		if strings.Contains(string(payload), secret) {

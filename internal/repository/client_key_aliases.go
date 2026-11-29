@@ -285,6 +285,7 @@ func (r *Repository) SetClientKeyAlias(ctx context.Context, instanceID, keyFinge
 		if errCommit := tx.Commit(); errCommit != nil {
 			return stored, fmt.Errorf("commit client key alias clear: %w", errCommit)
 		}
+		r.bumpAnalyticsMetaRevision()
 		return ClientKeyAlias{}, nil
 	}
 
@@ -314,6 +315,7 @@ func (r *Repository) SetClientKeyAlias(ctx context.Context, instanceID, keyFinge
 	if errCommit := tx.Commit(); errCommit != nil {
 		return stored, fmt.Errorf("commit client key alias write: %w", errCommit)
 	}
+	r.bumpAnalyticsMetaRevision()
 	return stored, nil
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
 )
 
 var repoTestDBCounter atomic.Uint64
@@ -356,5 +357,124 @@ func TestOutboundProxyStore(t *testing.T) {
 	}
 	if _, err := store.Save(ctx, revision, OutboundProxySettings{Mode: "direct"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAnalyticsRevisionAndWatermark(t *testing.T) {
+	repo, _ := testRepository(t)
+	ctx := context.Background()
+	if err := repo.UpsertInstance(ctx, domain.CPAInstance{
+		ID: "default", Name: "Default", BaseURL: "http://localhost", UsageAddr: "localhost",
+		ManagementKeyCiphertext: []byte{1}, ManagementKeyNonce: []byte{2}, Status: "ok",
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wm0, err := repo.AnalyticsWatermark(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wm0.Revision != 0 || wm0.MetaRevision != 0 || wm0.MaxEventID != 0 {
+		t.Fatalf("initial watermark = %+v", wm0)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	ev1 := usage.Event{
+		InstanceID: "default", EventKey: "rev-1", RequestID: "req-1",
+		APIGroupKey: "sk-rev-alpha-0001", Provider: "openai", Model: "gpt-5",
+		TimestampMS: now.Add(-2 * time.Hour).UnixMilli(),
+		InputTokens: 100, OutputTokens: 50, TotalTokens: 150,
+	}
+	id1, err := repo.InsertUsageEvents(ctx, []usage.Event{ev1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wm1, err := repo.AnalyticsWatermark(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wm1.Revision <= wm0.Revision || wm1.MetaRevision != wm0.MetaRevision || wm1.MaxEventID != id1 {
+		t.Fatalf("after insert watermark = %+v (prev %+v)", wm1, wm0)
+	}
+
+	// Second live append after id1 should be discoverable via MinUsageEventTimestampAfterID.
+	ev2TS := now.UnixMilli()
+	ev2 := usage.Event{
+		InstanceID: "default", EventKey: "rev-2", RequestID: "req-2",
+		APIGroupKey: "sk-rev-alpha-0001", Provider: "openai", Model: "gpt-5",
+		TimestampMS: ev2TS,
+		InputTokens: 20, OutputTokens: 10, TotalTokens: 30,
+	}
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{ev2}); err != nil {
+		t.Fatal(err)
+	}
+	minTS, found, err := repo.MinUsageEventTimestampAfterID(ctx, "default", id1)
+	if err != nil || !found || minTS != ev2TS {
+		t.Fatalf("MinUsageEventTimestampAfterID = (%d, %v, %v), want (%d, true, nil)", minTS, found, err, ev2TS)
+	}
+
+	// Range probe distinguishes occupied vs empty windows.
+	hasHit, err := repo.HasUsageEventsInRanges(ctx, "default", []UsageTimeRange{{FromMS: ev2TS - 1000, ToMS: ev2TS + 1000}})
+	if err != nil || !hasHit {
+		t.Fatalf("expected hit in occupied range, got (%v, %v)", hasHit, err)
+	}
+	hasEmpty, err := repo.HasUsageEventsInRanges(ctx, "default", []UsageTimeRange{{FromMS: ev2TS + 10_000, ToMS: ev2TS + 20_000}})
+	if err != nil || hasEmpty {
+		t.Fatalf("expected empty range probe, got (%v, %v)", hasEmpty, err)
+	}
+
+	// Meta mutations (facts fold, retention, pricing, timezone, TPS mode, client alias)
+	// must bump both AnalyticsRevision and AnalyticsMetaRevision.
+	prevMeta := repo.AnalyticsMetaRevision()
+	if _, err := repo.AggregateUsageFacts(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	if repo.AnalyticsMetaRevision() <= prevMeta {
+		t.Fatal("AggregateUsageFacts must bump AnalyticsMetaRevision")
+	}
+
+	prevMeta = repo.AnalyticsMetaRevision()
+	if err := repo.SetUsageRetention(ctx, 30, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if repo.AnalyticsMetaRevision() <= prevMeta {
+		t.Fatal("SetUsageRetention must bump AnalyticsMetaRevision")
+	}
+
+	prevMeta = repo.AnalyticsMetaRevision()
+	if err := repo.PutPreference(ctx, PreferenceTimezone, `"Asia/Shanghai"`); err != nil {
+		t.Fatal(err)
+	}
+	if repo.AnalyticsMetaRevision() <= prevMeta {
+		t.Fatal("timezone preference change must bump AnalyticsMetaRevision")
+	}
+
+	prevMeta = repo.AnalyticsMetaRevision()
+	if err := repo.PutPreference(ctx, PreferenceTpsCalculationMode, `"exclude_ttft"`); err != nil {
+		t.Fatal(err)
+	}
+	if repo.AnalyticsMetaRevision() <= prevMeta {
+		t.Fatal("TPS mode preference change must bump AnalyticsMetaRevision")
+	}
+
+	const fp = "hmac:0123456789abcdef0123456789abcdef"
+	prevMeta = repo.AnalyticsMetaRevision()
+	if _, err := repo.SetClientKeyAlias(ctx, "default", fp, "Alpha Key", 0); err != nil {
+		t.Fatal(err)
+	}
+	if repo.AnalyticsMetaRevision() <= prevMeta {
+		t.Fatal("SetClientKeyAlias must bump AnalyticsMetaRevision")
+	}
+
+	prevMeta = repo.AnalyticsMetaRevision()
+	if err := repo.UpsertModelPrices(ctx, []ModelPrice{{
+		Model: "gpt-5", PromptPricePer1M: 1.0, CompletionPer1M: 2.0,
+		PriceMultiplier: 1.0, Source: "manual",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if repo.AnalyticsMetaRevision() <= prevMeta {
+		t.Fatal("UpsertModelPrices must bump AnalyticsMetaRevision")
 	}
 }

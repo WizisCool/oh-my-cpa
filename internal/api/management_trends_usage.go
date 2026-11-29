@@ -234,12 +234,147 @@ func (h *Handler) trendsUsage(writer http.ResponseWriter, request *http.Request)
 		writeInsightsRangeError(writer, message)
 		return
 	}
-	result, err := h.readTrendsUsage(ctx, request, resolved, group, top)
+	if !h.analyticsCacheEnabled() {
+		h.recordAnalyticsBypass("trends_usage")
+		result, err := h.readTrendsUsage(ctx, request, resolved, group, top)
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("read usage trends: %w", err))
+			return
+		}
+		writeJSON(writer, http.StatusOK, result)
+		return
+	}
+
+	wm, wmErr := h.repo.AnalyticsWatermark(ctx, defaultInstanceID())
+	if wmErr != nil {
+		result, err := h.readTrendsUsage(ctx, request, resolved, group, top)
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("read usage trends: %w", err))
+			return
+		}
+		writeJSON(writer, http.StatusOK, result)
+		return
+	}
+
+	scope := h.analyticsPrincipalScope(request)
+	filterDigest := h.analyticsFilterDigest(request)
+	zone := h.insightsZone()
+	window := resolved.window
+	refNowMS := h.now().UTC().UnixMilli()
+	var compFromReq, compToReq int64
+	hasCompReq := resolved.compare != nil
+	if hasCompReq {
+		compFromReq, compToReq = resolved.compare.FromMS, resolved.compare.ToMS
+	}
+
+	if isSealedInsightsWindow(window, refNowMS) {
+		respKey := fmt.Sprintf("resp|trends_usage|%s|%s|%d|%s|%d|%d|%s|%d|%d|%s|%s",
+			scope, group, top, window.Preset, window.FromMS, window.ToMS, window.Bucket, compFromReq, compToReq, zone.String(), filterDigest)
+		if h.tryServeSealedResponse(ctx, writer, request, "trends_usage", scope, filterDigest, respKey, wm) {
+			return
+		}
+		result, _, _, _, _, _, _, reusedSeg, err := h.readTrendsUsageCached(ctx, request, scope, filterDigest, wm, resolved, group, top, true)
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("read usage trends: %w", err))
+			return
+		}
+		outcome := "miss"
+		if reusedSeg {
+			outcome = "partial_hit"
+		}
+		if payload, ok := h.writeAnalyticsResponse(writer, request, "trends_usage", scope, filterDigest, wm, result, false, outcome); ok {
+			h.storeSealedResponse(respKey, wm, max(window.ToMS, compToReq), false, filterDigest, payload)
+		}
+		return
+	}
+
+	slideKey := fmt.Sprintf("slide|trends_usage|%s|%s|%d|%s|%t|%s|%s|%s",
+		scope, group, top, window.Preset, window.OpenEnd, window.Bucket, zone.String(), filterDigest)
+	if window.Preset == "custom" {
+		slideKey = fmt.Sprintf("slide|trends_usage|%s|%s|%d|custom|%d|%t|%s|%s|%s",
+			scope, group, top, window.FromMS, window.OpenEnd, window.Bucket, zone.String(), filterDigest)
+	}
+	grid := window.Bucket.bucketStarts(window.FromMS, window.ToMS, zone)
+	firstB, lastB := int64(0), int64(0)
+	if len(grid) > 0 {
+		firstB, lastB = grid[0], grid[len(grid)-1]
+	}
+	if raw, ok := h.analyticsCache.responses.get(slideKey, time.Now()); ok {
+		if entry, ok := raw.(*trendsUsageSlidingEntry); ok && entry.bucket == window.Bucket && entry.hasComp == hasCompReq {
+			gridOK := len(grid) == entry.bucketCount && firstB == entry.firstBucketMS && lastB == entry.lastBucketMS
+			boundsOK := (!entry.facts.Clipped && entry.facts.FromMS == entry.fromMS && entry.facts.ToMS == entry.toMS) || entry.fromMS == window.FromMS
+			if gridOK && boundsOK {
+				var compSlivers []repository.UsageTimeRange
+				compOK := true
+				if hasCompReq {
+					compSlivers, compOK = comparisonSlivers(entry.compFromMS, entry.compToMS, compFromReq, compToReq, wm.MaxTimestampMS)
+				}
+				if compOK && h.canReuseSlidingWatermark(ctx, entry.watermark, wm, entry.fromMS, entry.toMS, window.FromMS, window.ToMS, compSlivers...) {
+					sameSpan := (window.ToMS - window.FromMS) == (entry.toMS - entry.fromMS)
+					if sameSpan && entry.response != nil && !entry.response.Window.Widened && !entry.response.Window.Clipped {
+						resp := *entry.response
+						resp.Window.FromMS = window.FromMS
+						resp.Window.ToMS = window.ToMS
+						if resp.CompareWindow != nil && resolved.compare != nil {
+							cw := *resolved.compare
+							if cw.ToMS >= resp.Window.FromMS {
+								cw.ToMS = resp.Window.FromMS - 1
+							}
+							resp.CompareWindow = &cw
+						}
+						h.writeAnalyticsResponse(writer, request, "trends_usage", scope, filterDigest, wm, resp, false, "hit")
+						return
+					}
+					rebuiltWindow := window
+					rebuiltWindow.Clipped = entry.facts.Clipped
+					if entry.facts.Clipped || entry.facts.FromMS != entry.fromMS || entry.facts.ToMS != entry.toMS {
+						rebuiltWindow.Widened = !entry.facts.Clipped
+						rebuiltWindow.FromMS = entry.facts.FromMS
+						rebuiltWindow.ToMS = max(entry.facts.ToMS, window.ToMS)
+					}
+					rebuilt, _, buildErr := h.buildTrendsUsageResponse(ctx, rebuiltWindow, zone, group, top, entry.facts, entry.prior, entry.baselineFacts, entry.hasPrior, entry.hasBaselineFacts, entry.names)
+					if buildErr == nil {
+						h.writeAnalyticsResponse(writer, request, "trends_usage", scope, filterDigest, wm, rebuilt, false, "hit")
+						return
+					}
+				}
+			}
+		}
+	}
+
+	result, facts, prior, baselineFacts, hasPrior, hasBaselineFacts, names, reusedSeg, err := h.readTrendsUsageCached(ctx, request, scope, filterDigest, wm, resolved, group, top, false)
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("read usage trends: %w", err))
 		return
 	}
-	writeJSON(writer, http.StatusOK, result)
+	outcome := "miss"
+	if reusedSeg {
+		outcome = "partial_hit"
+	}
+	payload, ok := h.writeAnalyticsResponse(writer, request, "trends_usage", scope, filterDigest, wm, result, false, outcome)
+	if !ok {
+		return
+	}
+	respCopy := result
+	h.analyticsCache.responses.set(slideKey, &trendsUsageSlidingEntry{
+		watermark:        wm,
+		fromMS:           window.FromMS,
+		toMS:             window.ToMS,
+		compFromMS:       compFromReq,
+		compToMS:         compToReq,
+		hasComp:          hasCompReq,
+		bucket:           window.Bucket,
+		firstBucketMS:    firstB,
+		lastBucketMS:     lastB,
+		bucketCount:      len(grid),
+		facts:            facts,
+		prior:            prior,
+		baselineFacts:    baselineFacts,
+		hasPrior:         hasPrior,
+		hasBaselineFacts: hasBaselineFacts,
+		names:            names,
+		response:         &respCopy,
+	}, int64(len(payload))+estimateFactResultBytes(facts)+estimateFactResultBytes(prior)+512, analyticsSlidingTTL, time.Now())
 }
 
 func isCalendarPreset(preset string) bool {
@@ -316,9 +451,95 @@ func (h *Handler) readTrendsUsage(ctx context.Context, request *http.Request, re
 	if err != nil {
 		return result, err
 	}
-	window = priorSpanWindow
-	result.Window = window
-	result.Coverage = insightsCoverage{FactRequests: facts.FactRequests, DetailRequests: facts.DetailRequests}
+	built, _, err := h.buildTrendsUsageResponse(ctx, priorSpanWindow, zone, group, top, facts, prior, baselineFacts, hasPrior, hasBaselineFacts, nil)
+	return built, err
+}
+
+func (h *Handler) readTrendsUsageCached(
+	ctx context.Context,
+	request *http.Request,
+	scope, filterDigest string,
+	wm repository.AnalyticsWatermark,
+	resolved insightsRange,
+	group repository.UsageDimension,
+	top int,
+	sealedWhole bool,
+) (
+	result TrendsUsageResponseDTO,
+	facts, prior, baselineFacts repository.UsageFactResult,
+	hasPrior, hasBaselineFacts bool,
+	names map[string]trendsGroupName,
+	reusedSeg bool,
+	err error,
+) {
+	window, zone := resolved.window, h.insightsZone()
+	query, err := h.trendsFactQuery(ctx, request, window, resolved.compare, zone)
+	if err != nil {
+		return result, facts, prior, baselineFacts, false, false, nil, false, err
+	}
+	query.Dimensions = []repository.UsageDimension{group}
+
+	var segHit bool
+	facts, segHit, err = h.queryUsageFactsCached(ctx, scope, filterDigest, wm, query, isAnchoredInsightsWindow(window), sealedWhole)
+	if err != nil {
+		return result, facts, prior, baselineFacts, false, false, nil, false, err
+	}
+	reusedSeg = reusedSeg || segHit
+
+	priorSpanWindow := window
+	priorSpanWindow.Clipped = facts.Clipped
+	priorSpanWindow.Widened = !facts.Clipped && (facts.FromMS != window.FromMS || facts.ToMS != window.ToMS)
+	priorSpanWindow.FromMS, priorSpanWindow.ToMS = facts.FromMS, facts.ToMS
+
+	if compare := resolved.compare; compare != nil {
+		compareFrom, compareTo := compare.FromMS, min(compare.ToMS, priorSpanWindow.FromMS-1)
+		if compareFrom <= compareTo {
+			compIsSealed := sealedWhole || isCalendarPreset(window.Preset)
+			priorQuery := query
+			priorQuery.FromMS, priorQuery.ToMS = compareFrom, compareTo
+			prior, segHit, err = h.queryUsageFactsCached(ctx, scope, filterDigest, wm, priorQuery, compIsSealed, compIsSealed)
+			if err != nil {
+				return result, facts, prior, baselineFacts, false, false, nil, false, err
+			}
+			reusedSeg = reusedSeg || segHit
+			if !prior.Clipped && prior.ToMS < priorSpanWindow.FromMS {
+				hasPrior = true
+				bucketMS, calendar, groupBucket := compareBucketSpec(prior.FromMS, prior.ToMS, zone)
+				if groupBucket != window.Bucket {
+					baseQuery := query
+					baseQuery.FromMS, baseQuery.ToMS = prior.FromMS, prior.ToMS
+					baseQuery.BucketMS, baseQuery.Calendar = bucketMS, calendar
+					baselineFacts, segHit, err = h.queryUsageFactsCached(ctx, scope, filterDigest, wm, baseQuery, compIsSealed, compIsSealed)
+					if err != nil {
+						return result, facts, prior, baselineFacts, false, false, nil, false, err
+					}
+					reusedSeg = reusedSeg || segHit
+					hasBaselineFacts = true
+				}
+			}
+		}
+	}
+	result, names, err = h.buildTrendsUsageResponse(ctx, priorSpanWindow, zone, group, top, facts, prior, baselineFacts, hasPrior, hasBaselineFacts, nil)
+	return result, facts, prior, baselineFacts, hasPrior, hasBaselineFacts, names, reusedSeg, err
+}
+
+func (h *Handler) buildTrendsUsageResponse(
+	ctx context.Context,
+	window insightsWindow,
+	zone *time.Location,
+	group repository.UsageDimension,
+	top int,
+	facts, prior, baselineFacts repository.UsageFactResult,
+	hasPrior, hasBaselineFacts bool,
+	cachedNames map[string]trendsGroupName,
+) (TrendsUsageResponseDTO, map[string]trendsGroupName, error) {
+	result := TrendsUsageResponseDTO{
+		Window:   window,
+		GroupBy:  string(group),
+		Series:   []TrendsUsageGroupSeriesDTO{},
+		Movers:   TrendsMoversDTO{Metric: "net_tokens", Risers: []TrendsMoverItemDTO{}, Fallers: []TrendsMoverItemDTO{}},
+		Coverage: insightsCoverage{FactRequests: facts.FactRequests, DetailRequests: facts.DetailRequests},
+	}
 	current := foldTrendsUsage(facts.Rows, window.Bucket, zone)
 	result.Totals = current.totals
 	grid := window.Bucket.bucketStarts(window.FromMS, window.ToMS, zone)
@@ -408,9 +629,22 @@ func (h *Handler) readTrendsUsage(ctx context.Context, request *http.Request, re
 			nameIDs = append(nameIDs, item.ID)
 		}
 	}
-	names, err := h.trendsGroupNames(ctx, group, nameIDs)
-	if err != nil {
-		return result, err
+	names := cachedNames
+	missingNames := names == nil
+	if !missingNames {
+		for _, id := range nameIDs {
+			if _, ok := names[id]; !ok {
+				missingNames = true
+				break
+			}
+		}
+	}
+	if missingNames {
+		var err error
+		names, err = h.trendsGroupNames(ctx, group, nameIDs)
+		if err != nil {
+			return result, nil, err
+		}
 	}
 	if len(listedIDs) > 0 {
 		result.Groups = make([]TrendsUsageGroupOptionDTO, 0, len(listedIDs))
@@ -441,7 +675,7 @@ func (h *Handler) readTrendsUsage(ctx context.Context, request *http.Request, re
 			result.Movers.Fallers = append(result.Movers.Fallers, mover)
 		}
 	}
-	return result, nil
+	return result, names, nil
 }
 
 func trendsUsageSeries(grid []int64, name trendsGroupName, group *trendsUsageGroup, isFolded bool) TrendsUsageGroupSeriesDTO {

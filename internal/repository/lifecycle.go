@@ -248,6 +248,7 @@ func (r *Repository) RunLifecycle(ctx context.Context, cutoffs map[string]int64,
 		published[policy] = max(cutoffMS, 0)
 	}
 	nowMS := time.Now().UnixMilli()
+	changed := false
 	for policy, cutoffMS := range published {
 		if cutoffMS == 0 && deletedByPolicy[policy] == 0 {
 			continue
@@ -264,6 +265,10 @@ func (r *Repository) RunLifecycle(ctx context.Context, cutoffs map[string]int64,
 			policy, cutoffMS, deletedByPolicy[policy], nowMS); err != nil {
 			return report, fmt.Errorf("publish lifecycle horizon %s: %w", policy, err)
 		}
+		changed = true
+	}
+	if changed || len(report.Deleted) > 0 || len(report.DeletedRollups) > 0 {
+		r.bumpAnalyticsMetaRevision()
 	}
 	return report, nil
 }
