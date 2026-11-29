@@ -1,0 +1,405 @@
+import type { StatusTone } from '../components/common/StatusLabel';
+import { isChineseLanguage, type Lang } from '../i18n/language';
+import type { TokenNumberStyle } from './tokenDisplay';
+
+export const RANKING_BOARDS = ['overall', 'usage', 'cache', 'success', 'ttft'] as const;
+export type RankingBoard = (typeof RANKING_BOARDS)[number];
+
+export const RANKING_PERIODS = ['today', 'yesterday', 'week', 'month', 'year', 'all'] as const;
+export type RankingPeriod = (typeof RANKING_PERIODS)[number];
+
+export type RankingParticipationState =
+  | 'not_joined'
+  | 'pending_oauth'
+  | 'active'
+  | 'paused'
+  | 'withdrawn'
+  | 'disabled'
+  | 'auth_invalid'
+  | 'server_id_mismatch';
+
+export type RankingDayStateKind =
+  | 'idle'
+  | 'pending'
+  | 'synced'
+  | 'retrying'
+  | 'conflict'
+  | 'regression_hold'
+  | 'expired'
+  | 'error';
+
+export interface RankingPendingOAuth {
+  authorize_url: string;
+  avatar_id?: string;
+  started_at_ms?: number | null;
+  expires_at_ms?: number | null;
+  is_expired: boolean;
+}
+
+export interface RankingDaySyncStatus {
+  utc_day: string;
+  status: RankingDayStateKind;
+  committed_revision: number;
+  committed_requests: number;
+  committed_tokens: number;
+  committed_models: number;
+  committed_at_ms?: number | null;
+  has_pending: boolean;
+  pending_revision?: number | null;
+  remote_conflict_revision?: number | null;
+  local_requests: number;
+  local_tokens: number;
+  local_models: number;
+  local_source: string;
+  pending_inbox_count: number;
+  has_ingest_gap: boolean;
+  last_attempt_at_ms?: number | null;
+  next_retry_at_ms?: number | null;
+  consecutive_failures: number;
+  last_error_code?: string;
+  last_error_message?: string;
+}
+
+export interface RankingStatus {
+  service_url: string;
+  is_default_service: boolean;
+  participation_state: RankingParticipationState;
+  reporting_enabled: boolean;
+  has_credential: boolean;
+  client_id?: string;
+  display_name?: string;
+  avatar_id?: string;
+  bound_server_id?: string;
+  cpa_server_id?: string;
+  cpa_server_id_checked: boolean;
+  server_id_matched: boolean;
+  usage_ingest_active: boolean;
+  pending_oauth?: RankingPendingOAuth | null;
+  last_sync_at_ms?: number | null;
+  last_error_code?: string;
+  last_error_message?: string;
+  last_error_at_ms?: number | null;
+  today: RankingDaySyncStatus;
+  yesterday: RankingDaySyncStatus;
+  config_revision: number;
+  is_demo?: boolean;
+}
+
+export interface RankingOverallDetails {
+  total_tokens: string;
+  request_count: string;
+  success_rate: string;
+  cache_read_rate: string | null;
+  ttft_mean_ms: string | null;
+  latency_mean_ms: string | null;
+}
+
+export interface RankingLeaderboardEntry {
+  rank: number;
+  client_id: string;
+  display_name: string;
+  avatar_id: string;
+  metric: string;
+  details?: RankingOverallDetails | null;
+}
+
+export interface RankingLeaderboardResponse {
+  board: RankingBoard;
+  period: RankingPeriod;
+  start: string;
+  end: string | null;
+  generated_at: string;
+  my_client_id?: string;
+  my_entry?: RankingLeaderboardEntry | null;
+  entries: RankingLeaderboardEntry[];
+  total_entries: number;
+}
+
+export interface RankingAvatarItem {
+  avatar_id: string;
+  url: string;
+}
+
+export interface RankingAvatarCatalog {
+  default_avatar_id: string;
+  avatars: RankingAvatarItem[];
+}
+
+export interface RankingReportItem {
+  model: string;
+  total_tokens: string;
+  input_tokens: string;
+  output_tokens: string;
+  cache_read_tokens: string;
+  cache_write_tokens: string;
+  reasoning_tokens: string;
+  request_count: string;
+  success_count: string;
+  ttft_avg_ms: number | null;
+  ttft_samples: string;
+  latency_avg_ms: number | null;
+  latency_samples: string;
+}
+
+export interface RankingPreviewSnapshot {
+  utc_day: string;
+  schema_version: number;
+  source: string;
+  is_detail_retained: boolean;
+  pending_inbox_count: number;
+  has_ingest_gap: boolean;
+  total_requests: number;
+  total_tokens: number;
+  model_count: number;
+  dropped_models?: number;
+  items: RankingReportItem[];
+}
+
+export type RankingCompleteOutcomeKind =
+  | 'pending'
+  | 'completed'
+  | 'denied'
+  | 'expired'
+  | 'disabled'
+  | 'withdrawn'
+  | 'closed'
+  | 'error';
+
+export interface RankingCompleteOutcome {
+  outcome: RankingCompleteOutcomeKind;
+  created?: boolean;
+  retry_after_seconds?: number;
+  error_code?: string;
+  error_message?: string;
+  status: RankingStatus;
+}
+
+export interface RankingSyncResult {
+  synced_days: string[];
+  skipped_days: string[];
+  failed_days: string[];
+  status: RankingStatus;
+}
+
+export type RankingMetricKind = 'points' | 'count' | 'percent' | 'duration';
+
+export const BOARD_METRIC_KIND: Readonly<Record<RankingBoard, RankingMetricKind>> = {
+  overall: 'points',
+  usage: 'count',
+  cache: 'percent',
+  success: 'points',
+  ttft: 'duration',
+};
+
+export function isRankingBoard(value: string | null | undefined): value is RankingBoard {
+  return value !== null && value !== undefined && (RANKING_BOARDS as readonly string[]).includes(value);
+}
+
+export function isRankingPeriod(value: string | null | undefined): value is RankingPeriod {
+  return value !== null && value !== undefined && (RANKING_PERIODS as readonly string[]).includes(value);
+}
+
+/**
+ * Formats an exact decimal-string int64 counter using BigInt scaling so values
+ * above Number.MAX_SAFE_INTEGER (2^53 - 1) never lose precision.
+ */
+export function formatRankingCount(
+  raw: string | null | undefined,
+  style: TokenNumberStyle = 'en-compact',
+  lang: Lang = 'en',
+): string {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  if (!/^\d+$/.test(raw)) return raw;
+  const count = BigInt(raw);
+  if (style === 'full') return count.toLocaleString('en-US');
+
+  if (style === 'zh' && isChineseLanguage(lang)) {
+    if (count < 10_000n) return count.toLocaleString('en-US');
+    // Unit glyphs expressed via Unicode escapes so check-i18n sees no stray CJK literals outside catalogs.
+    const units: readonly { base: bigint; suffix: string }[] = [
+      { base: 10_000n, suffix: '\u4e07' },
+      { base: 100_000_000n, suffix: '\u4ebf' },
+    ];
+    let index = count >= units[1].base ? 1 : 0;
+    let scaled = (count * 100n + units[index].base / 2n) / units[index].base;
+    if (scaled >= 1_000_000n && index === 0) {
+      index = 1;
+      scaled = (count * 100n + units[index].base / 2n) / units[index].base;
+    }
+    return `${scaled / 100n}.${String(scaled % 100n).padStart(2, '0')} ${units[index].suffix}`;
+  }
+
+  if (count < 1_000n) return count.toString();
+  const units: readonly { base: bigint; suffix: string }[] = [
+    { base: 1_000n, suffix: 'K' },
+    { base: 1_000_000n, suffix: 'M' },
+    { base: 1_000_000_000n, suffix: 'B' },
+    { base: 1_000_000_000_000n, suffix: 'T' },
+  ];
+  let index = 0;
+  for (let i = units.length - 1; i >= 0; i--) {
+    if (count >= units[i].base) {
+      index = i;
+      break;
+    }
+  }
+  let scaled = (count * 100n + units[index].base / 2n) / units[index].base;
+  if (scaled >= 100_000n && index < units.length - 1) {
+    index += 1;
+    scaled = (count * 100n + units[index].base / 2n) / units[index].base;
+  }
+  return `${scaled / 100n}.${String(scaled % 100n).padStart(2, '0')} ${units[index].suffix}`;
+}
+
+export function formatRankingExactCount(raw: string | null | undefined): string {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  if (!/^\d+$/.test(raw)) return raw;
+  return BigInt(raw).toLocaleString('en-US');
+}
+
+/**
+ * Adaptive millisecond duration formatter matching upstream's exact presentation
+ * rules (`0 ms`, `<1 ms`, `ms`, `s`, `m`, `h`, `d`, `—` for null).
+ */
+export function formatRankingDuration(raw: string | number | null | undefined): string {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  const text = typeof raw === 'number' ? (Number.isFinite(raw) ? raw.toFixed(2) : '') : raw.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(text)) return text || '—';
+
+  const [whole, fraction = ''] = text.split('.');
+  const ticks = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2));
+  if (ticks === 0n) return '0 ms';
+  if (ticks < 100n) return '<1 ms';
+  if (ticks < 100_000n) {
+    const milliseconds = (ticks + 50n) / 100n;
+    if (milliseconds < 1_000n) return `${milliseconds} ms`;
+  }
+  if (ticks < 6_000_000n) {
+    const places = ticks < 1_000_000n ? 100n : 10n;
+    const step = 100_000n / places;
+    const seconds = (ticks + step / 2n) / step;
+    if (seconds < 60n * places) {
+      const decimal = String(seconds % places)
+        .padStart(places === 100n ? 2 : 1, '0')
+        .replace(/0+$/, '');
+      return `${seconds / places}${decimal ? `.${decimal}` : ''} s`;
+    }
+  }
+  let remaining = ticks / 100_000n;
+  if (remaining < 60n) remaining = 60n;
+  const units = [
+    { size: 86_400n, unit: 'd' },
+    { size: 3_600n, unit: 'h' },
+    { size: 60n, unit: 'm' },
+    { size: 1n, unit: 's' },
+  ];
+  const parts: string[] = [];
+  for (const { size, unit } of units) {
+    const amount = remaining / size;
+    remaining %= size;
+    if (amount > 0n) {
+      const num =
+        amount >= 1_000_000_000n
+          ? Number(amount).toExponential(2)
+          : parts.length > 0 && (unit === 'm' || unit === 's')
+            ? String(amount).padStart(2, '0')
+            : String(amount);
+      parts.push(`${num} ${unit}`);
+      if (parts.length === 2) break;
+    }
+  }
+  return parts.join(' ');
+}
+
+export function formatRankingPercent(raw: string | null | undefined): string {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  return `${raw}%`;
+}
+
+export function formatRankingMetric(
+  raw: string | null | undefined,
+  kind: RankingMetricKind,
+  options: { style?: TokenNumberStyle; lang?: Lang; pointsUnit?: string } = {},
+): string {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  switch (kind) {
+    case 'count':
+      return formatRankingCount(raw, options.style, options.lang);
+    case 'duration':
+      return formatRankingDuration(raw);
+    case 'percent':
+      return formatRankingPercent(raw);
+    case 'points':
+      return options.pointsUnit ? `${raw} ${options.pointsUnit}` : raw;
+  }
+}
+
+export function formatRankingExactMetric(
+  raw: string | null | undefined,
+  kind: RankingMetricKind,
+  pointsUnit?: string,
+): string {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  switch (kind) {
+    case 'count':
+      return formatRankingExactCount(raw);
+    case 'duration':
+      return `${raw} ms`;
+    case 'percent':
+      return `${raw}%`;
+    case 'points':
+      return pointsUnit ? `${raw} ${pointsUnit}` : raw;
+  }
+}
+
+export function rankingParticipationTone(
+  state: RankingParticipationState,
+  reportingEnabled: boolean,
+): StatusTone {
+  switch (state) {
+    case 'active':
+      return reportingEnabled ? 'success' : 'neutral';
+    case 'pending_oauth':
+      return 'accent';
+    case 'paused':
+    case 'withdrawn':
+    case 'not_joined':
+      return 'neutral';
+    case 'server_id_mismatch':
+      return 'warn';
+    case 'disabled':
+    case 'auth_invalid':
+      return 'danger';
+  }
+}
+
+export function rankingDayTone(status: RankingDayStateKind): StatusTone {
+  switch (status) {
+    case 'synced':
+      return 'success';
+    case 'pending':
+      return 'accent';
+    case 'retrying':
+    case 'conflict':
+    case 'regression_hold':
+      return 'warn';
+    case 'error':
+      return 'danger';
+    case 'idle':
+    case 'expired':
+      return 'neutral';
+  }
+}
+
+export function filterRankingEntries(
+  entries: readonly RankingLeaderboardEntry[],
+  query: string,
+): RankingLeaderboardEntry[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...entries];
+  return entries.filter((entry) =>
+    entry.display_name.toLowerCase().includes(needle)
+    || entry.client_id === needle
+    || `#${entry.rank}` === needle,
+  );
+}

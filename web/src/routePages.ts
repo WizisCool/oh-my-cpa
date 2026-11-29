@@ -28,6 +28,9 @@ export const InsightsPage = lazyRoute(loadInsightsPage);
 export const loadTrendsPage = createNamedLoader(() => import('./pages/trends/TrendsPage'), 'TrendsPage');
 export const TrendsPage = lazyRoute(loadTrendsPage);
 
+export const loadRankingPage = createNamedLoader(() => import('./pages/ranking/RankingPage'), 'RankingPage');
+export const RankingPage = lazyRoute(loadRankingPage);
+
 export const loadAgentPage = createNamedLoader(() => import('./pages/agent/AgentPage'), 'AgentPage');
 export const AgentPage = lazyRoute(loadAgentPage);
 

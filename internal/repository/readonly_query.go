@@ -86,12 +86,14 @@ var QUERY_READABLE_TABLES = map[string][]string{
 	"usage_facts_15m":               nil,
 	"usage_facts_daily":             nil,
 	"usage_facts_local_daily":       nil,
+	"usage_ranking_day_state":       {"pending_payload_json"},
 	"usage_retention_settings":      nil,
 }
 
 // QUERY_HIDDEN_TABLES are never readable, with the reason recorded for the next reviewer.
 var QUERY_HIDDEN_TABLES = map[string]string{
 	"outbound_proxy_settings":    "encrypted outbound proxy credentials",
+	"usage_ranking_config":       "encrypted ranking writer bearer credential",
 	"database_backup_automation": "encrypted cloud credentials and automatic backup passphrase",
 	"custom_icons":               "operator-uploaded artwork is only returned by the authenticated image endpoint",
 	"fonts":                      "the font library is read through its own endpoint",

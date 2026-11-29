@@ -226,4 +226,11 @@ export default {
   "audit.action.warmup.task.delete": "刪除視窗預熱任務",
   "audit.action.warmup.task.run": "立即執行視窗預熱",
   "audit.action.warmup.runs.clear": "清除視窗預熱紀錄",
+  "audit.action.ranking.settings.update": "修改社群排行榜設定",
+  "audit.action.ranking.register.start": "發起社群排行榜 GitHub 授權",
+  "audit.action.ranking.register.complete": "完成社群排行榜席位綁定",
+  "audit.action.ranking.register.cancel": "取消社群排行榜授權",
+  "audit.action.ranking.sync": "手動同步社群排行榜快照",
+  "audit.action.ranking.withdraw": "退出社群排行榜",
+  "audit.action.ranking.reset": "重設本機社群排行榜綁定",
 } satisfies Translation<typeof source>;

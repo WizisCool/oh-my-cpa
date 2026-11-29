@@ -855,7 +855,11 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       return;
     }
     if (request.method === 'GET' && path === '/server/latest-version') {
-      json(response, 200, { 'latest-version': '8.0.3' });
+      json(response, 200, { 'latest-version': '8.1.0' });
+      return;
+    }
+    if (request.method === 'GET' && path === '/server/server-id') {
+      json(response, 200, { 'server-id': '11111111-2222-4333-8444-555555555555' });
       return;
     }
     if (request.method === 'GET' && path === '/oauth/auth-url') {

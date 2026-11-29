@@ -5,6 +5,16 @@ import type { OutboundProxyInput, OutboundProxySettings } from '../types/outboun
 import type { GitHubTokenInput, GitHubTokenStatus, GitHubTokenTestResult } from '../types/githubToken';
 import type { InsightsClientsResponse, InsightsCubeResponse, InsightsRhythmResponse } from '../types/insights';
 import type { TrendsQuotaResponse, TrendsTelemetryResponse, TrendsUsageResponse } from '../types/trends';
+import type {
+  RankingAvatarCatalog,
+  RankingBoard,
+  RankingCompleteOutcome,
+  RankingLeaderboardResponse,
+  RankingPeriod,
+  RankingPreviewSnapshot,
+  RankingStatus,
+  RankingSyncResult,
+} from '../types/ranking';
 import type { WarmupRunResponse, WarmupStateView, WarmupTaskInput } from '../types/warmup';
 import type { ModelCatalogRefreshResult, ModelSquareDirectory } from '../types/modelSquare';
 import type { CustomIcon } from '../types/customIcons';
@@ -1711,6 +1721,91 @@ export const api = {
     return request<PricingSyncScheduleResponse>('/pricing/sync-schedule', {
       method: 'PUT',
       body: JSON.stringify({ interval_hours: intervalHours }),
+    });
+  },
+
+  async getRankingStatus(): Promise<RankingStatus> {
+    return request<RankingStatus>('/management/ranking/status', { method: 'GET' });
+  },
+
+  async getRankingLeaderboard(
+    board: RankingBoard,
+    period: RankingPeriod,
+    refresh = false,
+  ): Promise<RankingLeaderboardResponse> {
+    const params = new URLSearchParams({ board, period });
+    if (refresh) params.set('refresh', 'true');
+    return request<RankingLeaderboardResponse>(`/management/ranking/leaderboard?${params.toString()}`, {
+      method: 'GET',
+    });
+  },
+
+  async getRankingAvatars(refresh = false): Promise<RankingAvatarCatalog> {
+    const query = refresh ? '?refresh=true' : '';
+    return request<RankingAvatarCatalog>(`/management/ranking/avatars${query}`, { method: 'GET' });
+  },
+
+  async getRankingPreview(day: 'today' | 'yesterday' | string = 'today'): Promise<RankingPreviewSnapshot> {
+    const params = new URLSearchParams({ day });
+    return request<RankingPreviewSnapshot>(`/management/ranking/preview?${params.toString()}`, {
+      method: 'GET',
+    });
+  },
+
+  async updateRankingSettings(payload: {
+    service_url?: string;
+    reporting_enabled?: boolean;
+    config_revision?: number;
+  }): Promise<RankingStatus> {
+    return request<RankingStatus>('/management/ranking/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async startRankingRegistration(payload?: { avatar_id?: string | null }): Promise<RankingStatus> {
+    const body: Record<string, unknown> = {};
+    if (payload?.avatar_id) body.avatar_id = payload.avatar_id;
+    return request<RankingStatus>('/management/ranking/register/start', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  async completeRankingRegistration(): Promise<RankingCompleteOutcome> {
+    return request<RankingCompleteOutcome>('/management/ranking/register/complete', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async cancelRankingPendingRegistration(): Promise<RankingStatus> {
+    return request<RankingStatus>('/management/ranking/register/pending', {
+      method: 'DELETE',
+    });
+  },
+
+  async syncRankingNow(payload?: {
+    force_conflict_override?: boolean;
+    target_day?: string;
+  }): Promise<RankingSyncResult> {
+    return request<RankingSyncResult>('/management/ranking/sync', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    });
+  },
+
+  async withdrawRanking(): Promise<RankingStatus> {
+    return request<RankingStatus>('/management/ranking/withdraw', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  async resetRankingLocal(payload?: { service_url?: string }): Promise<RankingStatus> {
+    return request<RankingStatus>('/management/ranking/reset', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
     });
   },
 };

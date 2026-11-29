@@ -4,6 +4,7 @@ import agent from './agent';
 import dashboard from './dashboard';
 import insights from './insights';
 import trends from './trends';
+import ranking from './ranking';
 import logs from './logs';
 import usageEvents from './usageEvents';
 import providers from './providers';
@@ -25,6 +26,7 @@ export default {
   ...dashboard,
   ...insights,
   ...trends,
+  ...ranking,
   ...logs,
   ...usageEvents,
   ...providers,

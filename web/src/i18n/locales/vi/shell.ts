@@ -119,6 +119,7 @@ export default {
   'nav.dashboard': 'Bảng điều khiển',
   'nav.insights': 'Phân tích',
   'nav.trends': 'Xu hướng',
+  'nav.ranking': 'Bảng xếp hạng',
   'nav.providers': 'Nhà cung cấp AI',
   'nav.api_keys': 'Quản lý khóa',
   'nav.routing': 'Định tuyến',

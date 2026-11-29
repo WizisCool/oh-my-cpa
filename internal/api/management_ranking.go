@@ -1,0 +1,798 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/demo"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/ranking"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
+)
+
+const managementRankingBodyLimit = 16 * 1024
+
+// SetRanking wires the background CPA Usage Ranking service into the HTTP handler.
+func (h *Handler) SetRanking(service *ranking.Service) {
+	h.ranking = service
+}
+
+// RankingStatusDTO is the safe status projection for CPA Usage Ranking.
+type RankingStatusDTO = ranking.Status
+
+// RankingLeaderboardResponseDTO projects a public leaderboard together with the
+// current deployment's bound seat rank when present.
+type RankingLeaderboardResponseDTO struct {
+	Board        string                     `json:"board"`
+	Period       string                     `json:"period"`
+	Start        string                     `json:"start"`
+	End          *string                    `json:"end"`
+	GeneratedAt  string                     `json:"generated_at"`
+	MyClientID   string                     `json:"my_client_id,omitempty"`
+	MyEntry      *ranking.LeaderboardEntry  `json:"my_entry,omitempty"`
+	Entries      []ranking.LeaderboardEntry `json:"entries"`
+	TotalEntries int                        `json:"total_entries"`
+}
+
+// RankingAvatarItemDTO names one selectable avatar proxied through OMC.
+type RankingAvatarItemDTO struct {
+	AvatarID string `json:"avatar_id"`
+	URL      string `json:"url"`
+}
+
+// RankingAvatarCatalogDTO lists selectable avatars from the configured Ranking service.
+type RankingAvatarCatalogDTO struct {
+	DefaultAvatarID string                 `json:"default_avatar_id"`
+	Avatars         []RankingAvatarItemDTO `json:"avatars"`
+}
+
+// RankingPreviewResponseDTO exposes the exact anonymized UTC daily snapshot OMC reports.
+type RankingPreviewResponseDTO = ranking.PreviewSnapshot
+
+// RankingUpdateSettingsRequestDTO updates the ranking endpoint URL or pause/resume switch.
+type RankingUpdateSettingsRequestDTO struct {
+	ServiceURL       *string `json:"service_url,omitempty"`
+	ReportingEnabled *bool   `json:"reporting_enabled,omitempty"`
+	ConfigRevision   *int64  `json:"config_revision,omitempty"`
+}
+
+// RankingStartRegistrationRequestDTO begins GitHub OAuth registration or avatar/profile re-sync.
+type RankingStartRegistrationRequestDTO struct {
+	AvatarID *string `json:"avatar_id,omitempty"`
+}
+
+// RankingCompleteRegistrationResponseDTO reports the outcome of polling register/complete.
+type RankingCompleteRegistrationResponseDTO = ranking.CompleteRegistrationOutcome
+
+// RankingSyncRequestDTO triggers an immediate bounded snapshot sync pass.
+type RankingSyncRequestDTO struct {
+	ForceConflictOverride bool   `json:"force_conflict_override,omitempty"`
+	TargetDay             string `json:"target_day,omitempty"`
+}
+
+// RankingSyncResponseDTO summarizes the synced, skipped, and failed UTC days.
+type RankingSyncResponseDTO = ranking.SyncResult
+
+// RankingResetRequestDTO resets the local writer credential and sync state, optionally updating service_url.
+type RankingResetRequestDTO struct {
+	ServiceURL *string `json:"service_url,omitempty"`
+}
+
+func (h *Handler) rankingReady(writer http.ResponseWriter) bool {
+	writer.Header().Set("Cache-Control", "no-store")
+	if h.ranking == nil {
+		writeErrorCode(writer, http.StatusServiceUnavailable, "ranking_unavailable", "ranking service is unavailable")
+		return false
+	}
+	return true
+}
+
+func (h *Handler) writeRankingError(writer http.ResponseWriter, err error) {
+	if err == nil {
+		return
+	}
+	var upErr *ranking.UpstreamError
+	if errors.As(err, &upErr) {
+		status := http.StatusBadGateway
+		switch {
+		case upErr.StatusCode == http.StatusBadRequest || upErr.StatusCode == http.StatusUnprocessableEntity:
+			status = upErr.StatusCode
+		case upErr.StatusCode == http.StatusUnauthorized:
+			// Upstream rejected the Ranking writer credential, not the OMC console session.
+			// Never emit HTTP 401 here or the SPA's global unauthorized handler will log the operator out.
+			status = http.StatusBadGateway
+		case upErr.StatusCode == http.StatusForbidden:
+			status = http.StatusForbidden
+		case upErr.StatusCode == http.StatusConflict:
+			status = http.StatusConflict
+		case upErr.StatusCode == http.StatusGone:
+			status = http.StatusGone
+		case upErr.StatusCode == http.StatusTooManyRequests:
+			status = http.StatusTooManyRequests
+		case upErr.StatusCode == http.StatusServiceUnavailable:
+			status = http.StatusServiceUnavailable
+		}
+		if upErr.RetryAfterSeconds > 0 {
+			writer.Header().Set("Retry-After", strconv.Itoa(upErr.RetryAfterSeconds))
+		}
+		code := upErr.Code
+		if code == "" {
+			code = "ranking_upstream_error"
+		}
+		writeErrorCode(writer, status, code, security.RedactText(upErr.Message))
+		return
+	}
+	switch {
+	case errors.Is(err, ranking.ErrInvalidServiceURL):
+		writeErrorCode(writer, http.StatusBadRequest, "invalid_service_url", err.Error())
+	case errors.Is(err, ranking.ErrInvalidParameter):
+		writeErrorCode(writer, http.StatusBadRequest, "invalid_parameter", err.Error())
+	case errors.Is(err, ranking.ErrInvalidAvatar):
+		writeErrorCode(writer, http.StatusUnprocessableEntity, "invalid_avatar", err.Error())
+	case errors.Is(err, ranking.ErrServiceURLChangeRequiresReset):
+		writeErrorCode(writer, http.StatusConflict, "service_url_change_requires_reset", err.Error())
+	case errors.Is(err, ranking.ErrCPAServerIDUnavailable):
+		writeErrorCode(writer, http.StatusServiceUnavailable, "cpa_server_id_unavailable", err.Error())
+	case errors.Is(err, ranking.ErrServerIDMismatch):
+		writeErrorCode(writer, http.StatusConflict, "server_id_mismatch", err.Error())
+	case errors.Is(err, ranking.ErrNoPendingRegistration):
+		writeErrorCode(writer, http.StatusNotFound, "no_pending_registration", err.Error())
+	case errors.Is(err, ranking.ErrNotJoined):
+		writeErrorCode(writer, http.StatusConflict, "not_joined", err.Error())
+	case errors.Is(err, ranking.ErrUsageIngestDisabled):
+		writeErrorCode(writer, http.StatusConflict, "usage_ingest_disabled", err.Error())
+	case errors.Is(err, ranking.ErrResetWhileActive):
+		writeErrorCode(writer, http.StatusConflict, "ranking_reset_while_active", err.Error())
+	case errors.Is(err, repository.ErrRankingConfigConflict):
+		writeErrorCode(writer, http.StatusConflict, "ranking_config_conflict", "ranking settings changed; reload and retry")
+	case errors.Is(err, ranking.ErrRedirectBlocked):
+		if h.logger != nil {
+			h.logger.Warn("ranking service redirect blocked", "error", security.RedactText(err.Error()))
+		}
+		writeErrorCode(writer, http.StatusBadGateway, "ranking_redirect_blocked", "ranking service redirect blocked")
+	case errors.Is(err, ranking.ErrUpstreamProtocol):
+		if h.logger != nil {
+			h.logger.Warn("ranking service returned invalid response", "error", security.RedactText(err.Error()))
+		}
+		writeErrorCode(writer, http.StatusBadGateway, "ranking_protocol_error", "invalid response from ranking service")
+	case errors.Is(err, ranking.ErrUpstreamRequestFailed):
+		if h.logger != nil {
+			h.logger.Warn("ranking service request failed", "error", security.RedactText(err.Error()))
+		}
+		writeErrorCode(writer, http.StatusBadGateway, "ranking_request_failed", "ranking service request failed")
+	default:
+		if h.logger != nil {
+			h.logger.Error("ranking internal error", "error", security.RedactText(err.Error()))
+		}
+		writeErrorCode(writer, http.StatusInternalServerError, "ranking_internal_error", "internal ranking error")
+	}
+}
+
+func (h *Handler) rankingAvatarURL(avatarID int64) string {
+	return joinURLPath(h.cfg.BasePath, "/api/v1/management/ranking/avatars/"+strconv.FormatInt(avatarID, 10))
+}
+
+func (h *Handler) rankingReturnToURL(request *http.Request) string {
+	originRaw := strings.TrimSpace(request.Header.Get("Origin"))
+	if originRaw != "" {
+		if parsed, err := url.Parse(originRaw); err == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User == nil {
+			return parsed.Scheme + "://" + parsed.Host + joinURLPath(h.cfg.BasePath, "/ranking?oauth=returned")
+		}
+	}
+	if pub := strings.TrimSpace(h.cfg.PublicURL); pub != "" {
+		if parsed, err := url.Parse(pub); err == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User == nil {
+			return parsed.Scheme + "://" + parsed.Host + joinURLPath(h.cfg.BasePath, "/ranking?oauth=returned")
+		}
+	}
+	return ""
+}
+
+// @Summary Get CPA Usage Ranking status
+// @Description Return the current participation state, bound seat metadata, CPA server_id alignment, and UTC today/yesterday sync progress without exposing credentials.
+// @Tags Ranking
+// @Produce json
+// @Security CookieAuth
+// @Success 200 {object} RankingStatusDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/status [get]
+func (h *Handler) getRankingStatus(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if h.cfg.IsDemoMode {
+		writeJSON(writer, http.StatusOK, demo.RankingStatus(h.now().UTC()))
+		return
+	}
+	if !h.rankingReady(writer) {
+		return
+	}
+	status, err := h.ranking.GetStatus(request.Context())
+	if err != nil {
+		h.writeRankingError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, status)
+}
+
+// @Summary Get public CPA Usage Ranking leaderboard
+// @Description Proxy and cache a public leaderboard for any supported board (overall, usage, cache, success, ttft) and period (today, yesterday, week, month, year, all).
+// @Tags Ranking
+// @Produce json
+// @Security CookieAuth
+// @Param board query string false "Leaderboard type (overall|usage|cache|success|ttft)"
+// @Param period query string false "UTC period (today|yesterday|week|month|year|all)"
+// @Param refresh query boolean false "Bypass local short-TTL cache and revalidate upstream"
+// @Success 200 {object} RankingLeaderboardResponseDTO
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/leaderboard [get]
+func (h *Handler) getRankingLeaderboard(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	board := strings.ToLower(strings.TrimSpace(request.URL.Query().Get("board")))
+	if board == "" {
+		board = ranking.BoardOverall
+	}
+	period := strings.ToLower(strings.TrimSpace(request.URL.Query().Get("period")))
+	if period == "" {
+		period = ranking.PeriodToday
+	}
+	if !ranking.IsValidBoard(board) || !ranking.IsValidPeriod(period) {
+		writeErrorCode(writer, http.StatusBadRequest, "invalid_parameter", "invalid leaderboard board or period")
+		return
+	}
+
+	var (
+		lb         ranking.LeaderboardResponse
+		myClientID string
+		err        error
+	)
+	if h.cfg.IsDemoMode {
+		lb, myClientID = demo.RankingLeaderboard(board, period, h.now().UTC())
+	} else {
+		if !h.rankingReady(writer) {
+			return
+		}
+		forceRefresh := strings.EqualFold(request.URL.Query().Get("refresh"), "true")
+		lb, myClientID, err = h.ranking.GetLeaderboard(request.Context(), board, period, forceRefresh)
+		if err != nil {
+			h.writeRankingError(writer, err)
+			return
+		}
+	}
+
+	var myEntry *ranking.LeaderboardEntry
+	if myClientID != "" {
+		for i := range lb.Entries {
+			if lb.Entries[i].ClientID == myClientID {
+				copied := lb.Entries[i]
+				myEntry = &copied
+				break
+			}
+		}
+	}
+	entries := lb.Entries
+	if entries == nil {
+		entries = []ranking.LeaderboardEntry{}
+	}
+	writeJSON(writer, http.StatusOK, RankingLeaderboardResponseDTO{
+		Board:        lb.Board,
+		Period:       lb.Period,
+		Start:        lb.Start,
+		End:          lb.End,
+		GeneratedAt:  lb.GeneratedAt,
+		MyClientID:   myClientID,
+		MyEntry:      myEntry,
+		Entries:      entries,
+		TotalEntries: len(entries),
+	})
+}
+
+// @Summary List selectable ranking avatars
+// @Description Return the configured ranking service's avatar catalog with OMC-proxied image URLs.
+// @Tags Ranking
+// @Produce json
+// @Security CookieAuth
+// @Param refresh query boolean false "Bypass local catalog cache"
+// @Success 200 {object} RankingAvatarCatalogDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/avatars [get]
+func (h *Handler) getRankingAvatars(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	var (
+		catalog ranking.AvatarCatalog
+		err     error
+	)
+	if h.cfg.IsDemoMode {
+		catalog = demo.RankingAvatarCatalog()
+	} else {
+		if !h.rankingReady(writer) {
+			return
+		}
+		forceRefresh := strings.EqualFold(request.URL.Query().Get("refresh"), "true")
+		catalog, err = h.ranking.GetAvatarCatalog(request.Context(), forceRefresh)
+		if err != nil {
+			h.writeRankingError(writer, err)
+			return
+		}
+	}
+	items := make([]RankingAvatarItemDTO, 0, len(catalog.Avatars))
+	for _, av := range catalog.Avatars {
+		items = append(items, RankingAvatarItemDTO{
+			AvatarID: strconv.FormatInt(av.AvatarID, 10),
+			URL:      h.rankingAvatarURL(av.AvatarID),
+		})
+	}
+	writeJSON(writer, http.StatusOK, RankingAvatarCatalogDTO{
+		DefaultAvatarID: strconv.FormatInt(catalog.DefaultAvatarID, 10),
+		Avatars:         items,
+	})
+}
+
+// @Summary Fetch one ranking avatar image
+// @Description Proxy and cache one validated ranking avatar image by its catalog ID.
+// @Tags Ranking
+// @Produce image/webp
+// @Security CookieAuth
+// @Param id path string true "Positive numeric avatar ID"
+// @Success 200 {file} binary "Avatar image"
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 404 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/avatars/{id} [get]
+func (h *Handler) getRankingAvatarImage(writer http.ResponseWriter, request *http.Request) {
+	idRaw := strings.TrimSpace(chi.URLParam(request, "id"))
+	avatarID, err := strconv.ParseInt(idRaw, 10, 64)
+	if err != nil || avatarID <= 0 {
+		writeErrorCode(writer, http.StatusBadRequest, "invalid_parameter", "invalid avatar id")
+		return
+	}
+	if h.cfg.IsDemoMode {
+		svg := demo.RankingAvatarSVG(avatarID)
+		sum := sha256.Sum256(svg)
+		etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+		writer.Header().Set("Content-Type", "image/svg+xml")
+		writer.Header().Set("Cache-Control", "public, max-age=3600")
+		writer.Header().Set("ETag", etag)
+		writer.Header().Set("Content-Length", strconv.Itoa(len(svg)))
+		if request.Header.Get("If-None-Match") == etag {
+			writer.WriteHeader(http.StatusNotModified)
+			return
+		}
+		writer.WriteHeader(http.StatusOK)
+		if request.Method != http.MethodHead {
+			_, _ = writer.Write(svg)
+		}
+		return
+	}
+	if h.ranking == nil {
+		writeErrorCode(writer, http.StatusServiceUnavailable, "ranking_unavailable", "ranking service is unavailable")
+		return
+	}
+	img, err := h.ranking.GetAvatarImage(request.Context(), idRaw)
+	if err != nil {
+		if errors.Is(err, ranking.ErrInvalidAvatar) {
+			writeErrorCode(writer, http.StatusNotFound, "not_found", "avatar not found")
+			return
+		}
+		h.writeRankingError(writer, err)
+		return
+	}
+	etag := img.ETag
+	if etag == "" {
+		sum := sha256.Sum256(img.Data)
+		etag = `"` + hex.EncodeToString(sum[:8]) + `"`
+	}
+	writer.Header().Set("Content-Type", img.ContentType)
+	writer.Header().Set("Cache-Control", "public, max-age=3600, must-revalidate")
+	writer.Header().Set("ETag", etag)
+	writer.Header().Set("Content-Length", strconv.Itoa(len(img.Data)))
+	if request.Header.Get("If-None-Match") == etag {
+		writer.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writer.WriteHeader(http.StatusOK)
+	if request.Method != http.MethodHead {
+		_, _ = writer.Write(img.Data)
+	}
+}
+
+// @Summary Check ranking avatar image headers
+// @Description Return headers and cache validator for one validated ranking avatar image.
+// @Tags Ranking
+// @Produce image/webp
+// @Security CookieAuth
+// @Param id path string true "Positive numeric avatar ID"
+// @Success 200 {string} string "OK"
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 404 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/avatars/{id} [head]
+func (h *Handler) headRankingAvatarImage(writer http.ResponseWriter, request *http.Request) {
+	h.getRankingAvatarImage(writer, request)
+}
+
+// @Summary Preview anonymized UTC daily ranking snapshot
+// @Description Return the exact anonymized per-model daily aggregate payload OMC prepares for the specified UTC day (today or yesterday) without uploading anything.
+// @Tags Ranking
+// @Produce json
+// @Security CookieAuth
+// @Param day query string false "UTC day selector (today|yesterday|YYYY-MM-DD)"
+// @Success 200 {object} RankingPreviewResponseDTO
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/preview [get]
+func (h *Handler) previewRankingDay(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	daySelector := strings.TrimSpace(request.URL.Query().Get("day"))
+	if h.cfg.IsDemoMode {
+		now := h.now().UTC()
+		target := now.Format("2006-01-02")
+		if strings.EqualFold(daySelector, "yesterday") {
+			target = now.AddDate(0, 0, -1).Format("2006-01-02")
+		}
+		snap, err := h.repo.ReadRankingDailySnapshot(request.Context(), defaultInstanceID(), target)
+		if err != nil {
+			writeInternalError(writer, err)
+			return
+		}
+		built, err := ranking.BuildDailyReport(snap.Models, 1)
+		if err != nil {
+			writeInternalError(writer, err)
+			return
+		}
+		items := built.Payload.Items
+		if items == nil {
+			items = []ranking.ReportItem{}
+		}
+		writeJSON(writer, http.StatusOK, RankingPreviewResponseDTO{
+			UTCDay:            target,
+			SchemaVersion:     ranking.SchemaVersion,
+			Source:            snap.Source,
+			IsDetailRetained:  snap.IsDetailRetained,
+			PendingInboxCount: snap.PendingInboxCount,
+			HasIngestGap:      snap.HasIngestGap,
+			TotalRequests:     built.TotalRequests,
+			TotalTokens:       built.TotalTokens,
+			ModelCount:        built.ModelCount,
+			DroppedModels:     built.DroppedModels,
+			Items:             items,
+		})
+		return
+	}
+	if !h.rankingReady(writer) {
+		return
+	}
+	preview, err := h.ranking.PreviewDay(request.Context(), daySelector)
+	if err != nil {
+		h.writeRankingError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, preview)
+}
+
+// @Summary Update CPA Usage Ranking settings
+// @Description Update the custom Ranking service URL (when unbound) or pause/resume background daily snapshot reporting.
+// @Tags Ranking
+// @Accept json
+// @Produce json
+// @Security CookieAuth
+// @Param body body RankingUpdateSettingsRequestDTO true "Ranking settings update"
+// @Success 200 {object} RankingStatusDTO
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 409 {object} ErrorResponseDTO
+// @Failure 413 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/settings [put]
+func (h *Handler) putRankingSettings(writer http.ResponseWriter, request *http.Request) {
+	if !h.rankingReady(writer) {
+		return
+	}
+	var input RankingUpdateSettingsRequestDTO
+	if err := decodeManagementJSON(writer, request, managementRankingBodyLimit, &input); err != nil {
+		return
+	}
+	details := map[string]any{}
+	if input.ServiceURL != nil {
+		details["service_url"] = security.PublicURL(*input.ServiceURL)
+	}
+	if input.ReportingEnabled != nil {
+		details["reporting_enabled"] = *input.ReportingEnabled
+	}
+	if err := h.recordAudit(request, "ranking.settings.update", "ranking", "default", "attempt", details); err != nil {
+		writeAuditFailure(writer, "audit log failure; ranking settings update aborted")
+		return
+	}
+	status, err := h.ranking.UpdateSettings(request.Context(), ranking.UpdateSettingsInput{
+		ServiceURL:       input.ServiceURL,
+		ReportingEnabled: input.ReportingEnabled,
+		ConfigRevision:   input.ConfigRevision,
+	})
+	if err != nil {
+		_ = h.recordAudit(request, "ranking.settings.update", "ranking", "default", "failure", details)
+		h.writeRankingError(writer, err)
+		return
+	}
+	_ = h.recordAudit(request, "ranking.settings.update", "ranking", "default", "success", map[string]any{
+		"service_url":       status.ServiceURL,
+		"reporting_enabled": status.ReportingEnabled,
+		"state":             status.ParticipationState,
+	})
+	writeJSON(writer, http.StatusOK, status)
+}
+
+// @Summary Start GitHub OAuth ranking registration
+// @Description Generate or reuse the encrypted writer credential, verify live CPA server_id, and start GitHub OAuth registration with the configured Ranking service.
+// @Tags Ranking
+// @Accept json
+// @Produce json
+// @Security CookieAuth
+// @Param body body RankingStartRegistrationRequestDTO false "Optional explicit avatar selection"
+// @Success 200 {object} RankingStatusDTO
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 409 {object} ErrorResponseDTO
+// @Failure 413 {object} ErrorResponseDTO
+// @Failure 422 {object} ErrorResponseDTO
+// @Failure 429 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/register/start [post]
+func (h *Handler) postRankingRegisterStart(writer http.ResponseWriter, request *http.Request) {
+	if !h.rankingReady(writer) {
+		return
+	}
+	var input RankingStartRegistrationRequestDTO
+	if request.ContentLength != 0 {
+		if err := decodeManagementJSON(writer, request, managementRankingBodyLimit, &input); err != nil {
+			return
+		}
+	}
+	auditDetails := map[string]any{}
+	if input.AvatarID != nil && strings.TrimSpace(*input.AvatarID) != "" {
+		auditDetails["avatar_id"] = strings.TrimSpace(*input.AvatarID)
+	}
+	if err := h.recordAudit(request, "ranking.register.start", "ranking", "default", "attempt", auditDetails); err != nil {
+		writeAuditFailure(writer, "audit log failure; ranking registration aborted")
+		return
+	}
+	status, err := h.ranking.StartRegistration(request.Context(), input.AvatarID, h.rankingReturnToURL(request))
+	if err != nil {
+		_ = h.recordAudit(request, "ranking.register.start", "ranking", "default", "failure", auditDetails)
+		h.writeRankingError(writer, err)
+		return
+	}
+	_ = h.recordAudit(request, "ranking.register.start", "ranking", "default", "success", map[string]any{
+		"service_url":     status.ServiceURL,
+		"bound_server_id": status.BoundServerID,
+	})
+	writeJSON(writer, http.StatusOK, status)
+}
+
+// @Summary Complete GitHub OAuth ranking registration
+// @Description Poll POST /v1/clients/register/complete for the pending registration request and activate participation once approved.
+// @Tags Ranking
+// @Produce json
+// @Security CookieAuth
+// @Success 200 {object} RankingCompleteRegistrationResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 404 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/register/complete [post]
+func (h *Handler) postRankingRegisterComplete(writer http.ResponseWriter, request *http.Request) {
+	if !h.rankingReady(writer) {
+		return
+	}
+	var auditFailed bool
+	var activatedClientID string
+	outcome, err := h.ranking.CompleteRegistrationWithGate(request.Context(), func(res ranking.RegisterCompleteResult) error {
+		activatedClientID = res.ClientID
+		if auditErr := h.recordAudit(request, "ranking.register.complete", "ranking", res.ClientID, "attempt", map[string]any{
+			"created":   res.Created,
+			"avatar_id": res.AvatarID,
+		}); auditErr != nil {
+			auditFailed = true
+			return auditErr
+		}
+		return nil
+	})
+	if auditFailed {
+		writeAuditFailure(writer, "audit log failure; ranking registration completion aborted")
+		return
+	}
+	if err != nil {
+		if activatedClientID != "" {
+			_ = h.recordAudit(request, "ranking.register.complete", "ranking", activatedClientID, "failure", nil)
+		}
+		h.writeRankingError(writer, err)
+		return
+	}
+	if outcome.Outcome == "completed" {
+		_ = h.recordAudit(request, "ranking.register.complete", "ranking", outcome.Status.ClientID, "success", map[string]any{
+			"created":   outcome.Created,
+			"avatar_id": outcome.Status.AvatarID,
+		})
+	} else if outcome.Outcome != "pending" {
+		_ = h.recordAudit(request, "ranking.register.complete", "ranking", "default", "failure", map[string]any{
+			"outcome":    outcome.Outcome,
+			"error_code": outcome.ErrorCode,
+		})
+	}
+	writeJSON(writer, http.StatusOK, outcome)
+}
+
+// @Summary Cancel pending ranking registration
+// @Description Clear an in-progress GitHub OAuth registration attempt locally without discarding an existing seat or preserved credential.
+// @Tags Ranking
+// @Produce json
+// @Security CookieAuth
+// @Success 200 {object} RankingStatusDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/register/pending [delete]
+func (h *Handler) deleteRankingRegisterPending(writer http.ResponseWriter, request *http.Request) {
+	if !h.rankingReady(writer) {
+		return
+	}
+	status, err := h.ranking.CancelPendingRegistration(request.Context())
+	if err != nil {
+		h.writeRankingError(writer, err)
+		return
+	}
+	_ = h.recordAudit(request, "ranking.register.cancel", "ranking", "default", "success", nil)
+	writeJSON(writer, http.StatusOK, status)
+}
+
+// @Summary Synchronize ranking snapshots now
+// @Description Trigger an immediate serialized UTC daily snapshot upload for yesterday and today (or a targeted UTC day), optionally resolving an explicit revision conflict or regression hold.
+// @Tags Ranking
+// @Accept json
+// @Produce json
+// @Security CookieAuth
+// @Param body body RankingSyncRequestDTO false "Optional sync options"
+// @Success 200 {object} RankingSyncResponseDTO
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 409 {object} ErrorResponseDTO
+// @Failure 413 {object} ErrorResponseDTO
+// @Failure 429 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/sync [post]
+func (h *Handler) postRankingSync(writer http.ResponseWriter, request *http.Request) {
+	if !h.rankingReady(writer) {
+		return
+	}
+	var input RankingSyncRequestDTO
+	if request.ContentLength != 0 {
+		if err := decodeManagementJSON(writer, request, managementRankingBodyLimit, &input); err != nil {
+			return
+		}
+	}
+	if err := h.recordAudit(request, "ranking.sync", "ranking", "default", "attempt", map[string]any{
+		"force_conflict_override": input.ForceConflictOverride,
+		"target_day":              input.TargetDay,
+	}); err != nil {
+		writeAuditFailure(writer, "audit log failure; ranking sync aborted")
+		return
+	}
+	result, err := h.ranking.SyncNow(request.Context(), ranking.SyncOptions{
+		Manual:                true,
+		ForceConflictOverride: input.ForceConflictOverride,
+		TargetDay:             input.TargetDay,
+	})
+	if err != nil {
+		_ = h.recordAudit(request, "ranking.sync", "ranking", "default", "failure", map[string]any{
+			"force_conflict_override": input.ForceConflictOverride,
+			"target_day":              input.TargetDay,
+		})
+		h.writeRankingError(writer, err)
+		return
+	}
+	_ = h.recordAudit(request, "ranking.sync", "ranking", result.Status.ClientID, "success", map[string]any{
+		"synced_days":             result.SyncedDays,
+		"skipped_days":            result.SkippedDays,
+		"failed_days":             result.FailedDays,
+		"force_conflict_override": input.ForceConflictOverride,
+	})
+	writeJSON(writer, http.StatusOK, result)
+}
+
+// @Summary Withdraw from CPA Usage Ranking
+// @Description Call POST /v1/clients/withdraw to remove the entire seat from all public leaderboards while preserving the local credential for optional future rejoin.
+// @Tags Ranking
+// @Produce json
+// @Security CookieAuth
+// @Success 200 {object} RankingStatusDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 409 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/withdraw [post]
+func (h *Handler) postRankingWithdraw(writer http.ResponseWriter, request *http.Request) {
+	if !h.rankingReady(writer) {
+		return
+	}
+	if err := h.recordAudit(request, "ranking.withdraw", "ranking", "default", "attempt", nil); err != nil {
+		writeAuditFailure(writer, "audit log failure; ranking withdrawal aborted")
+		return
+	}
+	status, err := h.ranking.Withdraw(request.Context())
+	if err != nil {
+		_ = h.recordAudit(request, "ranking.withdraw", "ranking", "default", "failure", nil)
+		h.writeRankingError(writer, err)
+		return
+	}
+	_ = h.recordAudit(request, "ranking.withdraw", "ranking", status.ClientID, "success", nil)
+	writeJSON(writer, http.StatusOK, status)
+}
+
+// @Summary Reset local ranking binding and credentials
+// @Description Clear the locally stored encrypted writer credential, seat binding, and per-day sync cursors when paused, withdrawn, mismatched, or switching Ranking servers.
+// @Tags Ranking
+// @Accept json
+// @Produce json
+// @Security CookieAuth
+// @Param body body RankingResetRequestDTO false "Optional next ranking service URL"
+// @Success 200 {object} RankingStatusDTO
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 409 {object} ErrorResponseDTO
+// @Failure 413 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/reset [post]
+func (h *Handler) postRankingReset(writer http.ResponseWriter, request *http.Request) {
+	if !h.rankingReady(writer) {
+		return
+	}
+	var input RankingResetRequestDTO
+	if request.ContentLength != 0 {
+		if err := decodeManagementJSON(writer, request, managementRankingBodyLimit, &input); err != nil {
+			return
+		}
+	}
+	details := map[string]any{}
+	if input.ServiceURL != nil {
+		details["service_url"] = security.PublicURL(*input.ServiceURL)
+	}
+	if err := h.recordAudit(request, "ranking.reset", "ranking", "default", "attempt", details); err != nil {
+		writeAuditFailure(writer, "audit log failure; ranking reset aborted")
+		return
+	}
+	status, err := h.ranking.ResetLocal(request.Context(), input.ServiceURL)
+	if err != nil {
+		_ = h.recordAudit(request, "ranking.reset", "ranking", "default", "failure", details)
+		h.writeRankingError(writer, err)
+		return
+	}
+	_ = h.recordAudit(request, "ranking.reset", "ranking", "default", "success", map[string]any{
+		"service_url": status.ServiceURL,
+	})
+	writeJSON(writer, http.StatusOK, status)
+}

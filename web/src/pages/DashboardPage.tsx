@@ -7,7 +7,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
-import { AppstoreOutlined, ArrowDownOutlined, ArrowUpOutlined, HistoryOutlined, KeyOutlined, QuestionCircleOutlined, ReceiptOutlined, RightOutlined, SwapOutlined } from '../components/icons';
+import { AppstoreOutlined, ArrowDownOutlined, ArrowUpOutlined, HistoryOutlined, KeyOutlined, QuestionCircleOutlined, ReceiptOutlined, RightOutlined, SwapOutlined, TrophyOutlined } from '../components/icons';
 import { calendarPresetLabel } from '../components/common/timeRange/presetGroups';
 import { changeTrend, formatChange, formatCountBaseline } from '../types/insightsFormat';
 import { useComparisonTip } from '../hooks/useCompareWindowLabel';
@@ -463,6 +463,13 @@ export const DashboardPage: React.FC = () => {
               disabled={!canDrillDown}
             />
             <ToolButton
+              icon={<TrophyOutlined />}
+              label={t('nav.ranking')}
+              onMouseEnter={() => preloadRegisteredRoute('/ranking')}
+              onFocus={() => preloadRegisteredRoute('/ranking')}
+              onClick={() => navigateTo('/ranking')}
+            />
+            <ToolButton
               icon={<AppstoreOutlined />}
               label={t('dash.layout.arrange')}
               onMouseEnter={preloadDashboardBoardEditor}
@@ -507,6 +514,14 @@ export const DashboardPage: React.FC = () => {
             onFocus={() => preloadRegisteredRoute('/usage/events')}
             onClick={handleDrillDown}
             disabled={!canDrillDown}
+          />
+          <ToolButton
+            icon={<TrophyOutlined />}
+            label={t('nav.ranking')}
+            onMouseEnter={() => preloadRegisteredRoute('/ranking')}
+            onFocus={() => preloadRegisteredRoute('/ranking')}
+            onClick={() => navigateTo('/ranking')}
+            data-testid="dashboard-open-ranking"
           />
           <ToolButton
             icon={<AppstoreOutlined />}

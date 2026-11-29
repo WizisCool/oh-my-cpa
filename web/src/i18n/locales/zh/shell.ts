@@ -116,6 +116,7 @@ export default {
   'nav.dashboard': '仪表盘',
   'nav.insights': '洞察',
   'nav.trends': '趋势',
+  'nav.ranking': '排行榜',
   'nav.providers': 'AI 提供商',
   'nav.api_keys': '密钥管理',
   'nav.routing': '路由编排',

@@ -31,6 +31,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/exchangerate"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/fontasset"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/ranking"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
@@ -66,6 +67,7 @@ type Handler struct {
 	// pricing serves model prices and the OpenRouter sync; nil until SetPricing.
 	pricing       PricingManager
 	exchangeRates *exchangerate.Service
+	ranking       *ranking.Service
 	// release observes both products' published versions; nil until SetRelease. Nil
 	// means the page reports "not checked yet" rather than failing.
 	release ReleaseManager
@@ -296,6 +298,19 @@ func (h *Handler) routes() chi.Router {
 				v1.Get("/management/trends/quota", h.trendsQuota)
 				v1.Get("/management/trends/usage", h.trendsUsage)
 				v1.Get("/management/trends/telemetry", h.trendsTelemetry)
+				v1.Get("/management/ranking/status", h.getRankingStatus)
+				v1.Get("/management/ranking/leaderboard", h.getRankingLeaderboard)
+				v1.Get("/management/ranking/avatars", h.getRankingAvatars)
+				v1.Get("/management/ranking/avatars/{id}", h.getRankingAvatarImage)
+				v1.Head("/management/ranking/avatars/{id}", h.headRankingAvatarImage)
+				v1.Get("/management/ranking/preview", h.previewRankingDay)
+				v1.Put("/management/ranking/settings", h.putRankingSettings)
+				v1.Post("/management/ranking/register/start", h.postRankingRegisterStart)
+				v1.Post("/management/ranking/register/complete", h.postRankingRegisterComplete)
+				v1.Delete("/management/ranking/register/pending", h.deleteRankingRegisterPending)
+				v1.Post("/management/ranking/sync", h.postRankingSync)
+				v1.Post("/management/ranking/withdraw", h.postRankingWithdraw)
+				v1.Post("/management/ranking/reset", h.postRankingReset)
 				v1.Get("/management/logs", h.managementLogs)
 				v1.Delete("/management/logs", h.clearManagementLogs)
 				v1.Get("/management/logs/status", h.managementLogsStatus)

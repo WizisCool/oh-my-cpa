@@ -1,0 +1,52 @@
+-- Native CPA Usage Ranking participation state, encrypted writer credential,
+-- and persisted-before-send per-UTC-day snapshot synchronization cursors.
+
+CREATE TABLE usage_ranking_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    service_url TEXT NOT NULL DEFAULT 'https://ranking.router-for.ai',
+    reporting_enabled INTEGER NOT NULL DEFAULT 0 CHECK (reporting_enabled IN (0, 1)),
+    participation_state TEXT NOT NULL DEFAULT 'not_joined',
+    credential_ciphertext BLOB,
+    credential_nonce BLOB,
+    bound_server_id TEXT NOT NULL DEFAULT '',
+    client_id TEXT NOT NULL DEFAULT '',
+    display_name TEXT NOT NULL DEFAULT '',
+    avatar_id TEXT NOT NULL DEFAULT '',
+    pending_request_id TEXT NOT NULL DEFAULT '',
+    pending_authorize_url TEXT NOT NULL DEFAULT '',
+    pending_avatar_id TEXT NOT NULL DEFAULT '',
+    pending_started_at_ms INTEGER,
+    pending_expires_at_ms INTEGER,
+    last_sync_at_ms INTEGER,
+    last_error_code TEXT NOT NULL DEFAULT '',
+    last_error_message TEXT NOT NULL DEFAULT '',
+    last_error_at_ms INTEGER,
+    config_revision INTEGER NOT NULL DEFAULT 1,
+    updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE usage_ranking_day_state (
+    utc_day TEXT PRIMARY KEY,
+    service_url TEXT NOT NULL DEFAULT '',
+    server_id TEXT NOT NULL DEFAULT '',
+    pending_revision INTEGER,
+    pending_digest TEXT NOT NULL DEFAULT '',
+    pending_payload_json TEXT NOT NULL DEFAULT '',
+    pending_requests INTEGER NOT NULL DEFAULT 0,
+    pending_tokens INTEGER NOT NULL DEFAULT 0,
+    pending_models INTEGER NOT NULL DEFAULT 0,
+    committed_revision INTEGER NOT NULL DEFAULT 0,
+    committed_digest TEXT NOT NULL DEFAULT '',
+    committed_requests INTEGER NOT NULL DEFAULT 0,
+    committed_tokens INTEGER NOT NULL DEFAULT 0,
+    committed_models INTEGER NOT NULL DEFAULT 0,
+    committed_at_ms INTEGER,
+    remote_conflict_revision INTEGER,
+    last_attempt_at_ms INTEGER,
+    last_status TEXT NOT NULL DEFAULT 'idle',
+    last_error_code TEXT NOT NULL DEFAULT '',
+    last_error_message TEXT NOT NULL DEFAULT '',
+    next_retry_at_ms INTEGER,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    updated_at_ms INTEGER NOT NULL
+) WITHOUT ROWID;

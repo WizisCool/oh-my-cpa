@@ -226,4 +226,11 @@ export default {
   'audit.action.warmup.task.delete': 'Xóa tác vụ làm nóng cửa sổ',
   'audit.action.warmup.task.run': 'Chạy làm nóng cửa sổ',
   'audit.action.warmup.runs.clear': 'Xóa lịch sử chạy làm nóng cửa sổ',
+  'audit.action.ranking.settings.update': 'Thay đổi cài đặt bảng xếp hạng cộng đồng',
+  'audit.action.ranking.register.start': 'Bắt đầu ủy quyền GitHub bảng xếp hạng cộng đồng',
+  'audit.action.ranking.register.complete': 'Hoàn tất liên kết vị trí bảng xếp hạng cộng đồng',
+  'audit.action.ranking.register.cancel': 'Hủy ủy quyền bảng xếp hạng cộng đồng',
+  'audit.action.ranking.sync': 'Đồng bộ bản chụp bảng xếp hạng cộng đồng',
+  'audit.action.ranking.withdraw': 'Rời khỏi bảng xếp hạng cộng đồng',
+  'audit.action.ranking.reset': 'Đặt lại liên kết bảng xếp hạng cục bộ',
 } satisfies Translation<typeof source>;

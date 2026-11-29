@@ -119,6 +119,7 @@ export default {
   "nav.dashboard": "Papan pemuka",
   "nav.insights": "Wawasan",
   "nav.trends": "Trend",
+  "nav.ranking": "Kedudukan",
   "nav.providers": "Penyedia AI",
   "nav.api_keys": "Pengurusan kunci",
   "nav.routing": "Penghalaan",

@@ -77,7 +77,7 @@ export const AUDIT_CATEGORIES: Readonly<Record<string, readonly string[]>> = {
   pricing: ['pricing'],
   plugins: ['plugin'],
   agent: ['capability'],
-  system: ['system', 'logs', 'request_log', 'audit', 'warmup'],
+  system: ['system', 'logs', 'request_log', 'audit', 'warmup', 'ranking'],
 };
 
 export type AuditCategory = keyof typeof AUDIT_CATEGORIES;

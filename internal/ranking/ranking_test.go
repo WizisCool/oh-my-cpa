@@ -1,0 +1,993 @@
+package ranking
+
+import (
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	appcrypto "github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
+)
+
+const testServerID = "550e8400-e29b-41d4-a716-446655440000"
+const testServerID2 = "660e8400-e29b-41d4-a716-446655440000"
+
+var minimalWebP = []byte{'R', 'I', 'F', 'F', 0x1a, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P', 'V', 'P', '8', ' ', 0x0e, 0x00, 0x00, 0x00, 0x30, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x01, 0x00, 0x01, 0x00}
+
+func TestValidateAndNormalizeServiceURL(t *testing.T) {
+	validCases := map[string]string{
+		"":                                   DefaultServiceURL,
+		"  ":                                 DefaultServiceURL,
+		"https://ranking.router-for.ai/":     "https://ranking.router-for.ai",
+		"HTTPS://Rank.Example.COM/sub/path/": "https://rank.example.com/sub/path",
+		"http://127.0.0.1:8080/":             "http://127.0.0.1:8080",
+		"http://localhost:8080":              "http://localhost:8080",
+		"http://192.168.1.50:9000/ranking/":  "http://192.168.1.50:9000/ranking",
+		"http://[::1]:8080":                  "http://[::1]:8080",
+	}
+	for input, want := range validCases {
+		got, err := ValidateAndNormalizeServiceURL(input)
+		if err != nil {
+			t.Errorf("ValidateAndNormalizeServiceURL(%q) unexpected error: %v", input, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("ValidateAndNormalizeServiceURL(%q) = %q, want %q", input, got, want)
+		}
+	}
+
+	invalidCases := []string{
+		"ftp://ranking.example.com",
+		"file:///etc/passwd",
+		"http://8.8.8.8:8080",
+		"http://169.254.169.254/latest/meta-data",
+		"https://169.254.169.254",
+		"https://[fe80::1]/",
+		"http://0.0.0.0:8080",
+		"https://user:pass@ranking.example.com",
+		"https://ranking.example.com?token=1",
+		"https://ranking.example.com#frag",
+		"https://ranking.example.com\\evil",
+		"https://ranking.example.com/\n",
+	}
+	for _, raw := range invalidCases {
+		if got, err := ValidateAndNormalizeServiceURL(raw); err == nil {
+			t.Errorf("ValidateAndNormalizeServiceURL(%q) = %q, want error", raw, got)
+		}
+	}
+}
+
+func TestBuildDailyReportModelFoldingAndWeightedAverages(t *testing.T) {
+	agg := []repository.RankingModelAggregate{
+		{
+			Model:           "openai/GPT-5",
+			TotalTokens:     1500,
+			InputTokens:     1000,
+			OutputTokens:    500,
+			CacheReadTokens: 400,
+			ReasoningTokens: 100,
+			RequestCount:    10,
+			SuccessCount:    9,
+			TTFTSumMS:       2000, // 200ms over 10
+			TTFTSamples:     10,
+			LatencySumMS:    10000, // 1000ms over 10
+			LatencySamples:  10,
+		},
+		{
+			Model:           "  gpt-5 ",
+			TotalTokens:     300,
+			InputTokens:     200,
+			OutputTokens:    100,
+			CacheReadTokens: 100,
+			RequestCount:    2,
+			SuccessCount:    2,
+			TTFTSumMS:       1000, // 500ms over 2 -> combined weighted avg = 3000/12 = 250ms (NOT (200+500)/2 = 350!)
+			TTFTSamples:     2,
+			LatencySumMS:    0,
+			LatencySamples:  0, // unmeasured -> combined latency avg = 10000/10 = 1000ms (NOT 10000/12!)
+		},
+		{
+			// Must NOT strip "-high" because upstream catalog keeps explicit aliases like gemini-4-carbon-high.
+			Model:          "gemini-4-carbon-high",
+			TotalTokens:    500,
+			InputTokens:    300,
+			OutputTokens:   200,
+			RequestCount:   1,
+			SuccessCount:   1,
+			TTFTSamples:    0,
+			LatencySamples: 0,
+		},
+		{
+			Model:        "unknown",
+			TotalTokens:  9999,
+			RequestCount: 5,
+			SuccessCount: 5,
+		},
+	}
+
+	built, err := BuildDailyReport(agg, 1)
+	if err != nil {
+		t.Fatalf("BuildDailyReport: %v", err)
+	}
+	if built.ModelCount != 2 || built.TotalRequests != 13 || built.TotalTokens != 2300 {
+		t.Fatalf("unexpected totals: models=%d req=%d tok=%d", built.ModelCount, built.TotalRequests, built.TotalTokens)
+	}
+	byModel := map[string]ReportItem{}
+	for _, item := range built.Payload.Items {
+		byModel[item.Model] = item
+	}
+	gpt, ok := byModel["GPT-5"]
+	if !ok {
+		t.Fatalf("expected merged GPT-5 entry (highest-token spelling), got %+v", built.Payload.Items)
+	}
+	if gpt.TotalTokens != "1800" || gpt.InputTokens != "1200" || gpt.OutputTokens != "600" || gpt.CacheReadTokens != "500" || gpt.RequestCount != "12" || gpt.SuccessCount != "11" {
+		t.Fatalf("unexpected merged gpt counts: %+v", gpt)
+	}
+	if gpt.TTFTAvgMS == nil || *gpt.TTFTAvgMS != 250 || gpt.TTFTSamples != "12" {
+		t.Fatalf("expected weighted TTFT 250ms over 12, got avg=%v samples=%s", gpt.TTFTAvgMS, gpt.TTFTSamples)
+	}
+	if gpt.LatencyAvgMS == nil || *gpt.LatencyAvgMS != 1000 || gpt.LatencySamples != "10" {
+		t.Fatalf("expected weighted latency 1000ms over 10, got avg=%v samples=%s", gpt.LatencyAvgMS, gpt.LatencySamples)
+	}
+	gem, ok := byModel["gemini-4-carbon-high"]
+	if !ok {
+		t.Fatalf("expected gemini-4-carbon-high preserved verbatim, got %+v", built.Payload.Items)
+	}
+	if gem.TTFTAvgMS != nil || gem.TTFTSamples != "0" || gem.LatencyAvgMS != nil || gem.LatencySamples != "0" {
+		t.Fatalf("missing timing samples must remain null / '0': %+v", gem)
+	}
+
+	// ContentDigest must stay identical across different revision numbers.
+	builtRev2, err := BuildDailyReport(agg, 2)
+	if err != nil {
+		t.Fatalf("BuildDailyReport rev 2: %v", err)
+	}
+	if built.ContentDigest != builtRev2.ContentDigest {
+		t.Fatalf("content digest changed across revisions: %s vs %s", built.ContentDigest, builtRev2.ContentDigest)
+	}
+}
+
+func TestBuildDailyReportCapsAt1024Models(t *testing.T) {
+	agg := make([]repository.RankingModelAggregate, 0, 1100)
+	for i := 0; i < 1100; i++ {
+		agg = append(agg, repository.RankingModelAggregate{
+			Model:        fmt.Sprintf("model-%04d", i),
+			TotalTokens:  int64(i + 1),
+			InputTokens:  int64(i + 1),
+			RequestCount: 1,
+			SuccessCount: 1,
+		})
+	}
+	built, err := BuildDailyReport(agg, 1)
+	if err != nil {
+		t.Fatalf("BuildDailyReport: %v", err)
+	}
+	if len(built.Payload.Items) != MaxReportItems || built.DroppedModels != 76 {
+		t.Fatalf("got %d items (dropped %d), want %d (dropped 76)", len(built.Payload.Items), built.DroppedModels, MaxReportItems)
+	}
+	// Highest-volume model must be kept.
+	if built.Payload.Items[0].Model != "model-1099" {
+		t.Fatalf("expected model-1099 first, got %s", built.Payload.Items[0].Model)
+	}
+}
+
+type fakeRankingServer struct {
+	server *httptest.Server
+	mu     sync.Mutex
+
+	startCalls     int
+	lastStartBody  map[string]any
+	lastAuthHeader string
+	completeMode   string // pending | created | ok | denied | expired | disabled | withdrawn | closed
+	completeName   string
+	completeAvatar string
+	completeID     string
+	withdrawn      bool
+	disabled       bool
+
+	// Per UTC day state on server
+	dayRevisions     map[string]int64
+	dayDigests       map[string][32]byte
+	dayPayloads      map[string]ReportPayload
+	reportAttempts   int
+	nextReportErr    func(attempt int, utcDay string, rev int64) (int, map[string]any, string)
+	leaderboardCalls atomic.Int32
+	avatarBytes      []byte
+	redirectAll      bool
+}
+
+func newFakeRankingServer(t *testing.T) *fakeRankingServer {
+	t.Helper()
+	f := &fakeRankingServer{
+		completeMode:   "created",
+		completeName:   "Alice",
+		completeAvatar: "1",
+		completeID:     "42",
+		dayRevisions:   make(map[string]int64),
+		dayDigests:     make(map[string][32]byte),
+		dayPayloads:    make(map[string]ReportPayload),
+		avatarBytes:    minimalWebP,
+	}
+	f.server = httptest.NewServer(http.HandlerFunc(f.handle))
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+func (f *fakeRankingServer) handle(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.redirectAll {
+		http.Redirect(w, r, "https://evil.example.test/steal", http.StatusTemporaryRedirect)
+		return
+	}
+
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/clients/register/start":
+		f.startCalls++
+		f.lastAuthHeader = r.Header.Get("Authorization")
+		if !validFakeBearer(f.lastAuthHeader) {
+			writeFakeErr(w, http.StatusUnauthorized, "invalid_credential", "Invalid credential")
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.lastStartBody = body
+		if av, ok := body["avatar_id"]; ok && av != nil {
+			f.completeAvatar = fmt.Sprintf("%v", av)
+		}
+		reqID := fmt.Sprintf("req-%d", f.startCalls)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"request_id":    reqID,
+			"authorize_url": f.server.URL + "/auth/github/authorize?request_id=" + reqID,
+		})
+
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/clients/register/complete":
+		if !validFakeBearer(r.Header.Get("Authorization")) {
+			writeFakeErr(w, http.StatusUnauthorized, "invalid_credential", "Invalid credential")
+			return
+		}
+		switch f.completeMode {
+		case "pending":
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusAccepted)
+		case "denied":
+			writeFakeErr(w, http.StatusForbidden, "github_authorization_denied", "GitHub authorization was denied")
+		case "expired":
+			writeFakeErr(w, http.StatusGone, "registration_request_expired", "Registration request has expired")
+		case "disabled":
+			writeFakeErr(w, http.StatusForbidden, "client_disabled", "Client is disabled")
+		case "withdrawn":
+			writeFakeErr(w, http.StatusForbidden, "client_withdrawn", "Client has withdrawn")
+		case "closed":
+			writeFakeErr(w, http.StatusServiceUnavailable, "registration_closed", "Registration closed")
+		case "ok":
+			f.withdrawn = false
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"client_id":    f.completeID,
+				"display_name": f.completeName,
+				"avatar_id":    f.completeAvatar,
+			})
+		default:
+			f.withdrawn = false
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"client_id":    f.completeID,
+				"display_name": f.completeName,
+				"avatar_id":    f.completeAvatar,
+			})
+		}
+
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/clients/withdraw":
+		if !validFakeBearer(r.Header.Get("Authorization")) {
+			writeFakeErr(w, http.StatusUnauthorized, "invalid_credential", "Invalid credential")
+			return
+		}
+		f.withdrawn = true
+		w.WriteHeader(http.StatusNoContent)
+
+	case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/clients/report/"):
+		f.reportAttempts++
+		if !validFakeBearer(r.Header.Get("Authorization")) {
+			writeFakeErr(w, http.StatusUnauthorized, "invalid_credential", "Invalid credential")
+			return
+		}
+		if f.withdrawn {
+			writeFakeErr(w, http.StatusForbidden, "client_withdrawn", "Client has withdrawn")
+			return
+		}
+		if f.disabled {
+			writeFakeErr(w, http.StatusForbidden, "client_disabled", "Client is disabled")
+			return
+		}
+		utcDay := strings.TrimPrefix(r.URL.Path, "/v1/clients/report/")
+		var reader io.Reader = r.Body
+		if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+			gz, err := gzip.NewReader(r.Body)
+			if err != nil {
+				writeFakeErr(w, http.StatusUnprocessableEntity, "invalid_report", "bad gzip")
+				return
+			}
+			defer gz.Close()
+			reader = gz
+		}
+		raw, _ := io.ReadAll(reader)
+		var payload ReportPayload
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			writeFakeErr(w, http.StatusUnprocessableEntity, "invalid_report", "bad json")
+			return
+		}
+		rev, _ := strconv.ParseInt(payload.Revision, 10, 64)
+		if f.nextReportErr != nil {
+			status, body, retryAfter := f.nextReportErr(f.reportAttempts, utcDay, rev)
+			if status > 0 {
+				if retryAfter != "" {
+					w.Header().Set("Retry-After", retryAfter)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_ = json.NewEncoder(w).Encode(body)
+				return
+			}
+		}
+		digest := sha256.Sum256(raw)
+		if cur, ok := f.dayRevisions[utcDay]; ok {
+			if rev < cur || (rev == cur && f.dayDigests[utcDay] != digest) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error":    map[string]string{"code": "revision_conflict", "message": "Report revision conflicts"},
+					"revision": strconv.FormatInt(cur, 10),
+				})
+				return
+			}
+			if rev == cur && f.dayDigests[utcDay] == digest {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]string{"revision": strconv.FormatInt(cur, 10)})
+				return
+			}
+		}
+		f.dayRevisions[utcDay] = rev
+		f.dayDigests[utcDay] = digest
+		f.dayPayloads[utcDay] = payload
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"revision": strconv.FormatInt(rev, 10)})
+
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/leaderboards/"):
+		f.leaderboardCalls.Add(1)
+		const etag = `"board-v1"`
+		if r.Header.Get("If-None-Match") == etag {
+			w.Header().Set("ETag", etag)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/leaderboards/"), "/")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", etag)
+		end := "2026-06-16"
+		cacheRate := "45.50"
+		ttft := "210.00"
+		lat := "1200.00"
+		entry := LeaderboardEntry{
+			Rank:        1,
+			ClientID:    f.completeID,
+			DisplayName: f.completeName,
+			AvatarID:    f.completeAvatar,
+			Metric:      "88.50",
+		}
+		if parts[0] == BoardOverall {
+			entry.Details = &OverallDetails{
+				TotalTokens:   "9007199254740993",
+				RequestCount:  "128",
+				SuccessRate:   "99.22",
+				CacheReadRate: &cacheRate,
+				TTFTMeanMS:    &ttft,
+				LatencyMeanMS: &lat,
+			}
+		}
+		_ = json.NewEncoder(w).Encode(LeaderboardResponse{
+			Board:       parts[0],
+			Period:      parts[1],
+			Start:       "2026-06-15",
+			End:         &end,
+			GeneratedAt: "2026-06-15T12:00:00Z",
+			Entries:     []LeaderboardEntry{entry},
+		})
+
+	case r.Method == http.MethodGet && r.URL.Path == "/avatars/catalog.json":
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"default_avatar_id": 1,
+			"avatars": []map[string]any{
+				{"avatar_id": 1, "path": "images/001.webp"},
+				{"avatar_id": 12, "path": "images/012.webp"},
+				{"avatar_id": 99, "path": "../etc/passwd"}, // must be filtered out
+			},
+		})
+
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/avatars/images/"):
+		w.Header().Set("Content-Type", "image/webp")
+		w.Header().Set("ETag", `"avatar-1"`)
+		_, _ = w.Write(f.avatarBytes)
+
+	default:
+		writeFakeErr(w, http.StatusNotFound, "not_found", "Not found")
+	}
+}
+
+func validFakeBearer(header string) bool {
+	if !strings.HasPrefix(header, "Bearer ") {
+		return false
+	}
+	token := strings.TrimPrefix(header, "Bearer ")
+	if len(token) != 43 {
+		return false
+	}
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	return err == nil && len(decoded) == 32
+}
+
+func writeFakeErr(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]string{"code": code, "message": msg},
+	})
+}
+
+func setupTestRankingService(t *testing.T, serverURL string, nowRef *time.Time, serverIDRef *string, ingestActive *bool) (*Service, *repository.Repository) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := repository.Open(ctx, filepath.Join(t.TempDir(), "ranking-svc.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	cipher, err := appcrypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatalf("cipher: %v", err)
+	}
+	repo := repository.New(db)
+	ct, nonce, _ := cipher.Encrypt([]byte("cpa-key"))
+	_ = repo.UpsertInstance(ctx, domain.CPAInstance{
+		ID: "default", Name: "Default", BaseURL: "http://127.0.0.1:8317",
+		ManagementKeyCiphertext: ct, ManagementKeyNonce: nonce,
+		CreatedAt: *nowRef, UpdatedAt: *nowRef,
+	})
+	svc, err := NewService(Options{
+		Repo:   repo,
+		Cipher: cipher,
+		ResolveServerID: func(context.Context) (string, error) {
+			return *serverIDRef, nil
+		},
+		IsIngestActive: func() bool {
+			return *ingestActive
+		},
+		Now: func() time.Time { return *nowRef },
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	if serverURL != "" {
+		if _, err := svc.UpdateSettings(ctx, UpdateSettingsInput{ServiceURL: &serverURL}); err != nil {
+			t.Fatalf("set service URL: %v", err)
+		}
+	}
+	return svc, repo
+}
+
+func seedUsageEvent(t *testing.T, repo *repository.Repository, id, model string, ts time.Time, tokens int64, ttftMS *int64, latencyMS int64, failed bool) {
+	t.Helper()
+	if _, err := repo.InsertUsageEvents(context.Background(), []usage.Event{{
+		InstanceID:   "default",
+		EventKey:     id,
+		APIGroupKey:  "key-1",
+		Provider:     "openai",
+		Model:        model,
+		RequestID:    id,
+		TimestampMS:  ts.UnixMilli(),
+		Generate:     true,
+		Failed:       failed,
+		LatencyMS:    latencyMS,
+		TTFTMS:       ttftMS,
+		InputTokens:  tokens / 2,
+		OutputTokens: tokens - tokens/2,
+		TotalTokens:  tokens,
+	}}); err != nil {
+		t.Fatalf("seedUsageEvent: %v", err)
+	}
+}
+
+func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T) {
+	ctx := context.Background()
+	fake := newFakeRankingServer(t)
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	serverID := testServerID
+	ingestActive := true
+	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
+
+	// 1. Default opt-out: no network calls on background sync.
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: false}); err != nil {
+		t.Fatalf("background sync while not_joined: %v", err)
+	}
+	if fake.reportAttempts != 0 {
+		t.Fatalf("expected 0 report attempts before opt-in, got %d", fake.reportAttempts)
+	}
+
+	// 2. Start registration WITHOUT explicit avatar_id -> must OMIT avatar_id from request body!
+	status, err := svc.StartRegistration(ctx, nil, "http://127.0.0.1:8080/ranking?oauth=returned")
+	if err != nil {
+		t.Fatalf("StartRegistration: %v", err)
+	}
+	if _, hasAvatar := fake.lastStartBody["avatar_id"]; hasAvatar {
+		t.Fatalf("expected avatar_id omitted when user did not select one, got %+v", fake.lastStartBody)
+	}
+	if status.ParticipationState != repository.RankingStatePendingOAuth || status.PendingOAuth == nil {
+		t.Fatalf("expected pending_oauth status, got %+v", status)
+	}
+	firstAuth := fake.lastAuthHeader
+
+	// 3. Poll complete: 202 Pending -> then 201 Created.
+	fake.completeMode = "pending"
+	pendingOut, err := svc.CompleteRegistration(ctx)
+	if err != nil || pendingOut.Outcome != "pending" || pendingOut.RetryAfterSeconds != 2 {
+		t.Fatalf("expected pending(2s), got %+v err=%v", pendingOut, err)
+	}
+	fake.completeMode = "created"
+	doneOut, err := svc.CompleteRegistration(ctx)
+	if err != nil || doneOut.Outcome != "completed" || !doneOut.Created || doneOut.Status.ClientID != "42" || !doneOut.Status.ReportingEnabled {
+		t.Fatalf("expected completed(created), got %+v err=%v", doneOut, err)
+	}
+
+	// 4. Changing service URL while bound must be refused to prevent credential leakage.
+	otherURL := "https://other.ranking.example"
+	if _, err := svc.UpdateSettings(ctx, UpdateSettingsInput{ServiceURL: &otherURL}); !errors.Is(err, ErrServiceURLChangeRequiresReset) {
+		t.Fatalf("expected ErrServiceURLChangeRequiresReset, got %v", err)
+	}
+
+	// 5. Seed both UTC yesterday and UTC today usage -> dual-day sync uploads both at revision 1!
+	ttft200 := int64(200)
+	seedUsageEvent(t, repo, "y-1", "claude-sonnet-4-5", now.Add(-20*time.Hour), 1000, &ttft200, 900, false)
+	seedUsageEvent(t, repo, "t-1", "gpt-5", now.Add(-1*time.Hour), 2000, &ttft200, 1100, false)
+
+	syncRes, err := svc.SyncNow(ctx, SyncOptions{Manual: true})
+	if err != nil {
+		t.Fatalf("SyncNow dual-day: %v", err)
+	}
+	if len(syncRes.SyncedDays) != 2 {
+		t.Fatalf("expected 2 synced days (yesterday + today), got %+v", syncRes)
+	}
+	if fake.dayRevisions["2026-06-14"] != 1 || fake.dayRevisions["2026-06-15"] != 1 {
+		t.Fatalf("unexpected server revisions: %+v", fake.dayRevisions)
+	}
+
+	// 6. Repeat sync with unchanged usage -> skipped (0 extra PUTs).
+	attemptsBefore := fake.reportAttempts
+	syncRes, err = svc.SyncNow(ctx, SyncOptions{Manual: true})
+	if err != nil || len(syncRes.SyncedDays) != 0 || fake.reportAttempts != attemptsBefore {
+		t.Fatalf("expected unchanged days skipped: res=%+v attempts %d->%d err=%v", syncRes, attemptsBefore, fake.reportAttempts, err)
+	}
+
+	// 7. Add new event on today, simulate transient 503 on first attempt -> persists pending revision 2 -> retries EXACT revision 2 idempotently!
+	seedUsageEvent(t, repo, "t-2", "gpt-5", now.Add(-10*time.Minute), 500, &ttft200, 800, false)
+	failOnce := true
+	fake.nextReportErr = func(attempt int, utcDay string, rev int64) (int, map[string]any, string) {
+		if failOnce {
+			failOnce = false
+			return http.StatusServiceUnavailable, map[string]any{
+				"error": map[string]string{"code": "report_overloaded", "message": "busy"},
+			}, "1"
+		}
+		return 0, nil, ""
+	}
+	_, _ = svc.SyncNow(ctx, SyncOptions{Manual: true})
+	dayAfter503, found, _ := repo.GetRankingDayState(ctx, "2026-06-15")
+	if !found || dayAfter503.PendingRevision == nil || *dayAfter503.PendingRevision != 2 || dayAfter503.LastStatus != repository.RankingDayRetrying {
+		t.Fatalf("expected pending revision 2 retained after 503, got %+v", dayAfter503)
+	}
+	// Retry succeeds with exact revision 2.
+	fake.nextReportErr = nil
+	retryRes, err := svc.SyncNow(ctx, SyncOptions{Manual: true})
+	if err != nil || len(retryRes.SyncedDays) != 1 || fake.dayRevisions["2026-06-15"] != 2 {
+		t.Fatalf("expected idempotent retry of revision 2, res=%+v serverRevs=%+v err=%v", retryRes, fake.dayRevisions, err)
+	}
+
+	// 8. Simulate server-side 409 revision_conflict (server at revision 5) -> enters conflict hold, refuses auto-overwrite; ForceConflictOverride sends revision 6!
+	fake.mu.Lock()
+	fake.dayRevisions["2026-06-15"] = 5
+	fake.mu.Unlock()
+	seedUsageEvent(t, repo, "t-3", "gpt-5", now.Add(-5*time.Minute), 300, &ttft200, 700, false)
+	_, _ = svc.SyncNow(ctx, SyncOptions{Manual: true})
+	conflictState, _, _ := repo.GetRankingDayState(ctx, "2026-06-15")
+	if conflictState.LastStatus != repository.RankingDayConflict || conflictState.RemoteConflictRevision == nil || *conflictState.RemoteConflictRevision != 5 {
+		t.Fatalf("expected conflict hold with remote rev 5, got %+v", conflictState)
+	}
+	// Normal sync must respect hold and NOT overwrite.
+	beforeHold := fake.reportAttempts
+	_, _ = svc.SyncNow(ctx, SyncOptions{Manual: false})
+	if fake.reportAttempts != beforeHold {
+		t.Fatalf("background sync should hold on conflict, but made %d extra attempts", fake.reportAttempts-beforeHold)
+	}
+	// Explicit ForceConflictOverride advances to 6 and succeeds.
+	forceRes, err := svc.SyncNow(ctx, SyncOptions{Manual: true, ForceConflictOverride: true, TargetDay: "today"})
+	if err != nil || len(forceRes.SyncedDays) != 1 || fake.dayRevisions["2026-06-15"] != 6 {
+		t.Fatalf("expected force conflict override at rev 6, res=%+v revs=%+v err=%v", forceRes, fake.dayRevisions, err)
+	}
+
+	// 9. CPA server_id change immediately halts reporting with server_id_mismatch.
+	serverID = testServerID2
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: true}); !errors.Is(err, ErrServerIDMismatch) {
+		t.Fatalf("expected ErrServerIDMismatch, got %v", err)
+	}
+	stMismatch, _ := svc.GetStatus(ctx)
+	if stMismatch.ParticipationState != repository.RankingStateServerIDMismatch || stMismatch.ReportingEnabled {
+		t.Fatalf("expected paused server_id_mismatch state, got %+v", stMismatch)
+	}
+
+	// Restore serverID, pause/resume check, then Withdraw -> preserves credential -> Rejoin with explicit avatar_id="12" reuses SAME credential!
+	serverID = testServerID
+	cfg, _ := repo.GetRankingConfig(ctx)
+	cfg.ParticipationState = repository.RankingStateActive
+	cfg.ReportingEnabled = true
+	_, _ = repo.UpsertRankingConfig(ctx, cfg)
+
+	stWithdrawn, err := svc.Withdraw(ctx)
+	if err != nil || stWithdrawn.ParticipationState != repository.RankingStateWithdrawn || !stWithdrawn.HasCredential || stWithdrawn.ReportingEnabled {
+		t.Fatalf("unexpected withdrawn status: %+v err=%v", stWithdrawn, err)
+	}
+	avatar12 := "12"
+	if _, err := svc.StartRegistration(ctx, &avatar12, ""); err != nil {
+		t.Fatalf("rejoin StartRegistration: %v", err)
+	}
+	if fake.lastAuthHeader != firstAuth {
+		t.Fatal("rejoin must reuse preserved writer credential instead of minting a new one")
+	}
+	if fake.lastStartBody["avatar_id"] != "12" {
+		t.Fatalf("expected explicit avatar_id '12', got %+v", fake.lastStartBody)
+	}
+	fake.completeMode = "ok"
+	fake.completeName = "Alice Updated"
+	rejoinOut, err := svc.CompleteRegistration(ctx)
+	if err != nil || rejoinOut.Outcome != "completed" || rejoinOut.Status.DisplayName != "Alice Updated" || rejoinOut.Status.AvatarID != "12" {
+		t.Fatalf("unexpected rejoin outcome: %+v err=%v", rejoinOut, err)
+	}
+
+	// 10. Public leaderboard caching + ETag 304 + avatar catalog path traversal filtering + WebP validation.
+	lb1, myID, err := svc.GetLeaderboard(ctx, BoardOverall, PeriodToday, false)
+	if err != nil || myID != "42" || len(lb1.Entries) != 1 || lb1.Entries[0].Details == nil || lb1.Entries[0].Details.TotalTokens != "9007199254740993" {
+		t.Fatalf("unexpected leaderboard: %+v myID=%q err=%v", lb1, myID, err)
+	}
+	// Cached hit -> no upstream call.
+	callsAfterFirst := fake.leaderboardCalls.Load()
+	if _, _, err := svc.GetLeaderboard(ctx, BoardOverall, PeriodToday, false); err != nil || fake.leaderboardCalls.Load() != callsAfterFirst {
+		t.Fatalf("expected cached leaderboard hit, calls %d -> %d err=%v", callsAfterFirst, fake.leaderboardCalls.Load(), err)
+	}
+	// Force refresh hits upstream with If-None-Match and handles 304 cleanly.
+	lb2, _, err := svc.GetLeaderboard(ctx, BoardOverall, PeriodToday, true)
+	if err != nil || fake.leaderboardCalls.Load() != callsAfterFirst+1 || len(lb2.Entries) != 1 {
+		t.Fatalf("expected 304 revalidated leaderboard, got %+v err=%v", lb2, err)
+	}
+
+	cat, err := svc.GetAvatarCatalog(ctx, false)
+	if err != nil || len(cat.Avatars) != 2 {
+		t.Fatalf("expected 2 valid avatars (path traversal filtered out), got %+v err=%v", cat, err)
+	}
+	img, err := svc.GetAvatarImage(ctx, "1")
+	if err != nil || img.ContentType != "image/webp" || len(img.Data) == 0 {
+		t.Fatalf("unexpected avatar image: ct=%q len=%d err=%v", img.ContentType, len(img.Data), err)
+	}
+
+	// 11. Authenticated endpoint redirects must be refused so Bearer secret never leaks!
+	fake.mu.Lock()
+	fake.redirectAll = true
+	fake.mu.Unlock()
+	if _, err := svc.Withdraw(ctx); err == nil || !strings.Contains(err.Error(), "redirect") {
+		t.Fatalf("expected redirect refusal on authenticated endpoint, got %v", err)
+	}
+}
+
+func TestRankingRegressionHoldAndExpiredDayAndIngestDisabled(t *testing.T) {
+	ctx := context.Background()
+	fake := newFakeRankingServer(t)
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	serverID := testServerID
+	ingestActive := true
+	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
+
+	// Register and sync 2 events on today.
+	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CompleteRegistration(ctx); err != nil {
+		t.Fatal(err)
+	}
+	seedUsageEvent(t, repo, "r-1", "gpt-5", now.Add(-2*time.Hour), 1000, nil, 500, false)
+	seedUsageEvent(t, repo, "r-2", "gpt-5", now.Add(-1*time.Hour), 1000, nil, 500, false)
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate local DB regression (delete 1 event directly) -> must enter regression_hold and NOT overwrite remote!
+	if _, err := repo.SQL().ExecContext(ctx, `DELETE FROM usage_events WHERE request_id = 'r-2'`); err != nil {
+		t.Fatal(err)
+	}
+	beforeReg := fake.reportAttempts
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: true}); err != nil {
+		t.Fatalf("SyncNow regression: %v", err)
+	}
+	if fake.reportAttempts != beforeReg {
+		t.Fatalf("regression guard failed: sent %d PUT(s)", fake.reportAttempts-beforeReg)
+	}
+	st, _, _ := repo.GetRankingDayState(ctx, "2026-06-15")
+	if st.LastStatus != repository.RankingDayRegressionHold {
+		t.Fatalf("expected regression_hold, got %+v", st)
+	}
+
+	// 410 expired_day on yesterday marks yesterday expired and stops retrying.
+	seedUsageEvent(t, repo, "y-exp", "gpt-5", now.Add(-25*time.Hour), 500, nil, 500, false)
+	fake.nextReportErr = func(attempt int, utcDay string, rev int64) (int, map[string]any, string) {
+		if utcDay == "2026-06-14" {
+			return http.StatusGone, map[string]any{"error": map[string]string{"code": "expired_day", "message": "closed"}}, ""
+		}
+		return 0, nil, ""
+	}
+	_, _ = svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "yesterday"})
+	ySt, _, _ := repo.GetRankingDayState(ctx, "2026-06-14")
+	if ySt.LastStatus != repository.RankingDayExpired {
+		t.Fatalf("expected expired status for yesterday, got %+v", ySt)
+	}
+	attemptsAfterExpire := fake.reportAttempts
+	_, _ = svc.SyncNow(ctx, SyncOptions{Manual: false})
+	if fake.reportAttempts != attemptsAfterExpire {
+		t.Fatal("expired day must not be retried")
+	}
+
+	// Usage ingest disabled blocks reporting cleanly.
+	ingestActive = false
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: true}); !errors.Is(err, ErrUsageIngestDisabled) {
+		t.Fatalf("expected ErrUsageIngestDisabled, got %v", err)
+	}
+}
+
+func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
+	ctx := context.Background()
+	fake := newFakeRankingServer(t)
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	serverID := testServerID
+	ingestActive := true
+	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
+
+	// Denied and expired OAuth outcomes preserve local credential and reset pending state.
+	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	fake.completeMode = "denied"
+	outDenied, err := svc.CompleteRegistration(ctx)
+	if err != nil || outDenied.Outcome != "denied" || outDenied.Status.PendingOAuth != nil || !outDenied.Status.HasCredential {
+		t.Fatalf("unexpected denied outcome: %+v err=%v", outDenied, err)
+	}
+	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	fake.completeMode = "expired"
+	outExpired, err := svc.CompleteRegistration(ctx)
+	if err != nil || outExpired.Outcome != "expired" || outExpired.Status.PendingOAuth != nil || !outExpired.Status.HasCredential {
+		t.Fatalf("unexpected expired outcome: %+v err=%v", outExpired, err)
+	}
+
+	// Complete registration and seed enough distinct models to exercise gzip (>1024 bytes).
+	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	fake.completeMode = "created"
+	if _, err := svc.CompleteRegistration(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		seedUsageEvent(t, repo, fmt.Sprintf("gz-%d", i), fmt.Sprintf("claude-sonnet-4-5-variant-%02d", i), now.Add(-time.Hour), 1000, nil, 400, false)
+	}
+	res, err := svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today"})
+	if err != nil || len(res.SyncedDays) != 1 || len(fake.dayPayloads["2026-06-15"].Items) != 12 {
+		t.Fatalf("gzip report sync failed: res=%+v items=%d err=%v", res, len(fake.dayPayloads["2026-06-15"].Items), err)
+	}
+
+	// 422 future_day keeps pending payload and sets retrying status.
+	seedUsageEvent(t, repo, "future-1", "gpt-5", now.Add(-10*time.Minute), 100, nil, 200, false)
+	fake.nextReportErr = func(attempt int, utcDay string, rev int64) (int, map[string]any, string) {
+		return http.StatusUnprocessableEntity, map[string]any{"error": map[string]string{"code": "future_day", "message": "future"}}, ""
+	}
+	_, _ = svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today"})
+	stFuture, _, _ := repo.GetRankingDayState(ctx, "2026-06-15")
+	if stFuture.LastStatus != repository.RankingDayRetrying || stFuture.PendingRevision == nil || stFuture.NextRetryAtMS == nil {
+		t.Fatalf("expected retrying with pending preserved on future_day, got %+v", stFuture)
+	}
+
+	// 403 client_disabled halts seat immediately.
+	fake.nextReportErr = nil
+	fake.disabled = true
+	_, _ = svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today"})
+	stDis, _ := svc.GetStatus(ctx)
+	if stDis.ParticipationState != repository.RankingStateDisabled || stDis.ReportingEnabled {
+		t.Fatalf("expected disabled seat state, got %+v", stDis)
+	}
+
+	// ResetLocal clears binding and switches service URL cleanly when not active.
+	nextURL := "https://ranking.custom.test"
+	stReset, err := svc.ResetLocal(ctx, &nextURL)
+	if err != nil || stReset.HasCredential || stReset.ClientID != "" || stReset.ServiceURL != nextURL || stReset.ParticipationState != repository.RankingStateNotJoined {
+		t.Fatalf("unexpected reset status: %+v err=%v", stReset, err)
+	}
+}
+
+func TestRankingSyncResendsPendingOverrideAndSkipsPrunedDays(t *testing.T) {
+	ctx := context.Background()
+	fake := newFakeRankingServer(t)
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	serverID := testServerID
+	ingestActive := true
+	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
+
+	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CompleteRegistration(ctx); err != nil {
+		t.Fatal(err)
+	}
+	seedUsageEvent(t, repo, "p-1", "gpt-5", now.Add(-time.Hour), 1000, nil, 400, false)
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate remote conflict at rev 5 -> operator forces override to rev 6 -> transient 503 on rev 6 ->
+	// next ForceConflictOverride retry MUST resend exact persisted rev 6 (not recompute a lower revision).
+	fake.mu.Lock()
+	fake.dayRevisions["2026-06-15"] = 5
+	fake.mu.Unlock()
+	seedUsageEvent(t, repo, "p-2", "gpt-5", now.Add(-30*time.Minute), 500, nil, 300, false)
+	_, _ = svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today"})
+
+	var attemptedRevs []int64
+	fake.nextReportErr = func(attempt int, utcDay string, rev int64) (int, map[string]any, string) {
+		attemptedRevs = append(attemptedRevs, rev)
+		if len(attemptedRevs) == 1 {
+			return http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "internal_error", "message": "temporary"}}, "1"
+		}
+		return 0, nil, ""
+	}
+	_, _ = svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today", ForceConflictOverride: true})
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today", ForceConflictOverride: true}); err != nil {
+		t.Fatalf("second force override retry failed: %v", err)
+	}
+	if len(attemptedRevs) != 2 || attemptedRevs[0] != 6 || attemptedRevs[1] != 6 {
+		t.Fatalf("expected persisted pending override revision 6 to be resent identically, got %v", attemptedRevs)
+	}
+
+	// Advance usage detail lifecycle horizon past yesterday so yesterday is pruned -> must skip upload cleanly.
+	dayStartYesterday := time.Date(2026, 6, 14, 0, 0, 0, 0, time.UTC)
+	seedUsageEvent(t, repo, "y-pruned", "gpt-5", dayStartYesterday.Add(2*time.Hour), 800, nil, 300, false)
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO data_lifecycle_state (policy, horizon_ms, deleted_rows, last_run_at_ms)
+		VALUES (?, ?, 0, ?)
+		ON CONFLICT(policy) DO UPDATE SET horizon_ms = excluded.horizon_ms`,
+		repository.LifecycleUsageDetail, dayStartYesterday.Add(24*time.Hour).UnixMilli(), now.UnixMilli(),
+	); err != nil {
+		t.Fatal(err)
+	}
+	beforePruned := fake.reportAttempts
+	resPruned, err := svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "yesterday"})
+	if err != nil || len(resPruned.SkippedDays) != 1 || fake.reportAttempts != beforePruned {
+		t.Fatalf("expected pruned yesterday to skip upload without upstream call, res=%+v delta=%d err=%v", resPruned, fake.reportAttempts-beforePruned, err)
+	}
+
+	// Background sync must also notice live CPA server_id changes immediately (bypassing GetStatus cache).
+	_, _ = svc.GetStatus(ctx)
+	serverID = testServerID2
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: false}); !errors.Is(err, ErrServerIDMismatch) {
+		t.Fatalf("expected background sync to detect live server_id change immediately, got %v", err)
+	}
+}
+
+func TestRankingUpstreamErrorCodeSanitization(t *testing.T) {
+	resp := &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{}}
+	up := parseUpstreamError(resp, []byte(`{"error":{"code":"unknown_custom_leak_secret","message":"Bearer sk-secret"}}`), "sk-secret")
+	if up.Code != "ranking_upstream_error" {
+		t.Fatalf("expected unknown upstream error code to normalize to ranking_upstream_error, got %q", up.Code)
+	}
+	if strings.Contains(up.Message, "sk-secret") {
+		t.Fatalf("expected secret redacted from upstream error message, got %q", up.Message)
+	}
+	// sanitizeTransportErr must preserve ErrRedirectBlocked and ErrUpstreamRequestFailed sentinels.
+	redErr := sanitizeTransportErr(fmt.Errorf("Get: %w: cross-origin", ErrRedirectBlocked))
+	if !errors.Is(redErr, ErrRedirectBlocked) {
+		t.Fatalf("expected ErrRedirectBlocked preserved, got %v", redErr)
+	}
+	netErr := sanitizeTransportErr(errors.New("dial tcp timeout Bearer sk-secret"), "sk-secret")
+	if !errors.Is(netErr, ErrUpstreamRequestFailed) || strings.Contains(netErr.Error(), "sk-secret") {
+		t.Fatalf("expected ErrUpstreamRequestFailed with redaction, got %v", netErr)
+	}
+}
+
+func TestRankingRegistrationGateSkipsPendingAndAbortsActivationOnGateFailure(t *testing.T) {
+	ctx := context.Background()
+	fake := newFakeRankingServer(t)
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	serverID := testServerID
+	ingestActive := true
+	svc, _ := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
+
+	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	gateCalls := 0
+	fake.completeMode = "pending"
+	outPending, err := svc.CompleteRegistrationWithGate(ctx, func(RegisterCompleteResult) error {
+		gateCalls++
+		return nil
+	})
+	if err != nil || outPending.Outcome != "pending" || gateCalls != 0 {
+		t.Fatalf("pending poll must not invoke activation gate: out=%+v calls=%d err=%v", outPending, gateCalls, err)
+	}
+
+	fake.completeMode = "created"
+	gateErr := errors.New("audit unavailable")
+	if _, err := svc.CompleteRegistrationWithGate(ctx, func(RegisterCompleteResult) error {
+		gateCalls++
+		return gateErr
+	}); !errors.Is(err, gateErr) {
+		t.Fatalf("expected gate error, got %v", err)
+	}
+	if gateCalls != 1 {
+		t.Fatalf("expected 1 gate call, got %d", gateCalls)
+	}
+	st, err := svc.GetStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ParticipationState == repository.RankingStateActive || st.ClientID != "" {
+		t.Fatalf("seat must not activate when gate fails, got %+v", st)
+	}
+}
+
+func TestRankingLeaderboardRejectsMismatchedBoardOrPeriod(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/leaderboards/overall/today":
+			_, _ = w.Write([]byte(`{"board":"usage","period":"today","start":"2026-06-15","generated_at":"2026-06-15T00:00:00Z","entries":[]}`))
+		case "/v1/leaderboards/overall/week":
+			_, _ = w.Write([]byte(`{"board":"   ","period":"  ","start":"2026-06-15","generated_at":"2026-06-15T00:00:00Z","entries":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client := NewClient(srv.Client().Transport, 5*time.Second)
+
+	if _, err := client.GetLeaderboard(context.Background(), srv.URL, BoardOverall, PeriodToday, ""); !errors.Is(err, ErrUpstreamProtocol) {
+		t.Fatalf("expected ErrUpstreamProtocol for mismatched board, got %v", err)
+	}
+	lb, err := client.GetLeaderboard(context.Background(), srv.URL, BoardOverall, PeriodWeek, "")
+	if err != nil || lb.Board != BoardOverall || lb.Period != PeriodWeek {
+		t.Fatalf("expected whitespace-only board/period to default cleanly, got %+v err=%v", lb, err)
+	}
+}

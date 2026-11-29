@@ -115,6 +115,7 @@ import {
   Timer,
   TimerReset,
   Trash2,
+  Trophy,
   Type,
   Undo2,
   Upload,
@@ -283,6 +284,7 @@ export const SlidersOutlined = /*#__PURE__*/ createIcon(SlidersHorizontal, 'omc-
 export const StopOutlined = /*#__PURE__*/ createIcon(Ban, 'omc-icon-stop');
 export const SunOutlined = /*#__PURE__*/ createIcon(Sun, 'omc-icon-sun');
 export const TimerResetOutlined = /*#__PURE__*/ createIcon(TimerReset, 'omc-icon-timer-reset');
+export const TrophyOutlined = /*#__PURE__*/ createIcon(Trophy, 'omc-icon-trophy');
 export const UpgradeOutlined = /*#__PURE__*/ createIcon(CircleArrowUp, 'omc-icon-upgrade');
 export const SyncOutlined = /*#__PURE__*/ createIcon(RefreshCw, 'omc-icon-sync');
 export const TableOutlined = /*#__PURE__*/ createIcon(Table2, 'omc-icon-table');
