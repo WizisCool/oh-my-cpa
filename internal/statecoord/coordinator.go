@@ -77,9 +77,18 @@ type Options[S any] struct {
 	// ScrubError extracts a machine-readable code and secret-redacted message from a flush error,
 	// receiving the attempted snapshot so secrets introduced since the last Load are scrubbed too.
 	ScrubError func(err error, snapshot S) (code string, message string)
-	// WithWriteGate optionally wraps upstream flush/reload I/O inside an external write gate
-	// (such as Handler.providerWrites + configMu) to serialize against structural writes.
+	// WithWriteGate optionally wraps upstream write-behind flushes (FlushNow) and
+	// flush-failure reloads inside an external write gate (such as Handler.providerWrites +
+	// configMu) to serialize against synchronous structural writes. Read-only loads
+	// (Bootstrap, ensureLoaded, and RefreshNow) intentionally bypass WithWriteGate so
+	// periodic reconciliation never stalls writers; RefreshNow guards commits with
+	// (isClosed, isFlushing, IsWriteActive, dirtyGen, invalidationEpoch, version) and
+	// structural writes advance invalidationEpoch/version via Invalidate.
 	WithWriteGate func(ctx context.Context, fn func(context.Context) error) error
+	// IsWriteActive optionally reports whether an external structural write currently
+	// holds the write gate without acquiring any blocking lock. Must be non-blocking
+	// and must not acquire coordinator locks or perform I/O.
+	IsWriteActive func() bool
 	// OnDomainOutcome is invoked asynchronously per pending audit entry once a domain's
 	// write-behind flush either succeeds (flushErr == nil) or fails (flushErr != nil).
 	OnDomainOutcome func(record PendingAuditRecord, flushErr error, snapshot S)
@@ -89,6 +98,18 @@ type Options[S any] struct {
 	AfterFlush func(ctx context.Context, domains []DomainKey)
 	// HasChanged checks the upstream baseline without rebuilding an unchanged projection.
 	HasChanged func(ctx context.Context, snapshot S) (bool, error)
+	// PrepareHasChanged extracts a lightweight check closure from live state under RLock
+	// without cloning S, then runs the closure outside all coordinator locks. Callers
+	// must not mutate state or perform I/O inside PrepareHasChanged. Returning nil
+	// triggers Load immediately. When set, PrepareHasChanged takes precedence over HasChanged.
+	PrepareHasChanged func(state S) func(ctx context.Context) (bool, error)
+	// OnCommit is invoked outside mu and publishMu whenever a baseline state is committed
+	// (Bootstrap, ensureLoaded, RefreshNow, reconcileFlushFailure, UpdateBaseline), receiving
+	// the committed state snapshot and its strictly monotonic coordinator version. Discarded
+	// loads never invoke OnCommit. Because callbacks run unlocked, concurrent commits may
+	// arrive out of version order; observers maintaining shared state should guard updates
+	// using version.
+	OnCommit func(state S, version uint64)
 	// AfterRefresh invalidates dependent caches before subscribers observe the refreshed state.
 	AfterRefresh  func()
 	RefreshScopes []string
@@ -140,7 +161,7 @@ type Coordinator[S any] struct {
 	// SSE clients' monotonic version guard to drop distinct scope invalidations.
 	publishMu sync.Mutex
 
-	// mu protects state, version, invalidationEpoch, isReady, isClosed, pendingInvalidation, dirtyGen, and pendingAudits.
+	// mu protects state, version, invalidationEpoch, isReady, isClosed, isFlushing, pendingInvalidation, dirtyGen, and pendingAudits.
 	// CRITICAL: Never perform network or disk I/O while holding mu.
 	mu                  sync.RWMutex
 	state               S
@@ -148,6 +169,7 @@ type Coordinator[S any] struct {
 	invalidationEpoch   uint64
 	isReady             bool
 	isClosed            bool
+	isFlushing          bool
 	pendingInvalidation bool
 	// dirtyGen maps each dirty DomainKey to the state version that last mutated it.
 	// Comparing generation numbers on flush completion prevents clearing a newer
@@ -269,9 +291,13 @@ func (c *Coordinator[S]) Bootstrap(ctx context.Context) error {
 	} else {
 		c.version++
 	}
+	version := c.version
 	c.isReady = true
 	clear(c.dirtyGen)
 	c.mu.Unlock()
+	if c.opts.OnCommit != nil {
+		c.opts.OnCommit(loaded, version)
+	}
 	return nil
 }
 
@@ -280,7 +306,7 @@ func (c *Coordinator[S]) Start() {
 	c.startOnce.Do(func() {
 		c.loopWG.Add(1)
 		go c.writeBehindLoop()
-		if c.opts.HasChanged != nil {
+		if c.opts.PrepareHasChanged != nil || c.opts.HasChanged != nil {
 			c.loopWG.Add(1)
 			go c.refreshLoop()
 		}
@@ -408,6 +434,7 @@ func (c *Coordinator[S]) ensureLoaded(ctx context.Context) error {
 			return nil, err
 		}
 
+		var committedVersion uint64
 		c.mu.Lock()
 		// Re-check under write lock: if a mutation populated dirty state or Invalidate()
 		// advanced invalidationEpoch while we were reading upstream, discard the stale snapshot.
@@ -418,10 +445,14 @@ func (c *Coordinator[S]) ensureLoaded(ctx context.Context) error {
 			} else {
 				c.version++
 			}
+			committedVersion = c.version
 			c.isReady = true
 		}
 		stillCold := !c.isReady && len(c.dirtyGen) == 0
 		c.mu.Unlock()
+		if committedVersion > 0 && c.opts.OnCommit != nil {
+			c.opts.OnCommit(loaded, committedVersion)
+		}
 
 		// If Invalidate raced with our load, do one fresh read so callers receive post-write state.
 		if stillCold {
@@ -434,6 +465,7 @@ func (c *Coordinator[S]) ensureLoaded(ctx context.Context) error {
 			if freshErr != nil {
 				return nil, freshErr
 			}
+			var retryVersion uint64
 			c.mu.Lock()
 			if !c.isReady && len(c.dirtyGen) == 0 && c.invalidationEpoch == retryEpoch {
 				c.state = c.opts.Clone(fresh)
@@ -442,9 +474,13 @@ func (c *Coordinator[S]) ensureLoaded(ctx context.Context) error {
 				} else {
 					c.version++
 				}
+				retryVersion = c.version
 				c.isReady = true
 			}
 			c.mu.Unlock()
+			if retryVersion > 0 && c.opts.OnCommit != nil {
+				c.opts.OnCommit(fresh, retryVersion)
+			}
 		}
 		return nil, nil
 	})
@@ -605,58 +641,86 @@ func (c *Coordinator[S]) writeBehindLoop() {
 	}
 }
 
-// RefreshNow reconciles a clean projection under the same gate as configuration writes.
-// Mutations arriving during I/O stay pending; their batch validates the old baseline
-// before persisting instead of being overwritten by this background read.
+// RefreshNow reconciles a clean projection without acquiring the external write gate
+// or flushMu, so periodic upstream probes never block concurrent configuration writes.
+// When PrepareHasChanged is configured, probe metadata is extracted under RLock without
+// deep-cloning state. Any concurrent mutation, flush, invalidation, or state version
+// advance during upstream I/O causes this stale refresh to be discarded safely at commit.
 func (c *Coordinator[S]) RefreshNow(ctx context.Context) error {
-	refresh := func(ctx context.Context) error {
-		c.flushMu.Lock()
-		defer c.flushMu.Unlock()
-		c.mu.RLock()
-		if c.isClosed || len(c.dirtyGen) > 0 {
-			c.mu.RUnlock()
-			return nil
-		}
-		snapshot := c.opts.Clone(c.state)
-		isReady, epoch := c.isReady, c.invalidationEpoch
+	if c.opts.IsWriteActive != nil && c.opts.IsWriteActive() {
+		return nil
+	}
+	c.mu.RLock()
+	if c.isClosed || c.isFlushing || len(c.dirtyGen) > 0 {
 		c.mu.RUnlock()
-		if isReady && c.opts.HasChanged != nil {
+		return nil
+	}
+	isReady, epoch, observedVersion := c.isReady, c.invalidationEpoch, c.version
+	var checkFn func(context.Context) (bool, error)
+	var snapshot S
+	useSnapshotCheck := false
+	if isReady {
+		if c.opts.PrepareHasChanged != nil {
+			checkFn = c.opts.PrepareHasChanged(c.state)
+		} else if c.opts.HasChanged != nil {
+			snapshot = c.opts.Clone(c.state)
+			useSnapshotCheck = true
+		}
+	}
+	c.mu.RUnlock()
+
+	if isReady {
+		switch {
+		case checkFn != nil:
+			hasChanged, err := checkFn(ctx)
+			if err != nil || !hasChanged {
+				return err
+			}
+		case useSnapshotCheck:
 			hasChanged, err := c.opts.HasChanged(ctx, snapshot)
 			if err != nil || !hasChanged {
 				return err
 			}
 		}
-		fresh, err := c.opts.Load(ctx)
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		c.publishMu.Lock()
-		defer c.publishMu.Unlock()
-		c.mu.Lock()
-		if c.isClosed || len(c.dirtyGen) > 0 || c.invalidationEpoch != epoch {
-			c.mu.Unlock()
-			return nil
-		}
-		c.state = c.opts.Clone(fresh)
-		c.isReady = true
-		c.pendingInvalidation = false
-		c.invalidationEpoch++
-		c.version++
-		version := c.version
+	}
+
+	fresh, err := c.opts.Load(ctx)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	c.publishMu.Lock()
+	c.mu.Lock()
+	if err := ctx.Err(); err != nil {
 		c.mu.Unlock()
-		if c.opts.AfterRefresh != nil {
-			c.opts.AfterRefresh()
-		}
-		c.opts.Broker.Publish(Event{Type: EventStateSync, Version: version, Scopes: c.opts.RefreshScopes})
+		c.publishMu.Unlock()
+		return err
+	}
+	if c.isClosed || c.isFlushing || len(c.dirtyGen) > 0 || c.invalidationEpoch != epoch || c.version != observedVersion ||
+		(c.opts.IsWriteActive != nil && c.opts.IsWriteActive()) {
+		c.mu.Unlock()
+		c.publishMu.Unlock()
 		return nil
 	}
-	if c.opts.WithWriteGate != nil {
-		return c.opts.WithWriteGate(ctx, refresh)
+	c.state = c.opts.Clone(fresh)
+	c.isReady = true
+	c.pendingInvalidation = false
+	c.invalidationEpoch++
+	c.version++
+	version := c.version
+	c.mu.Unlock()
+	if c.opts.AfterRefresh != nil {
+		c.opts.AfterRefresh()
 	}
-	return refresh(ctx)
+	c.opts.Broker.Publish(Event{Type: EventStateSync, Version: version, Scopes: c.opts.RefreshScopes})
+	c.publishMu.Unlock()
+	if c.opts.OnCommit != nil {
+		c.opts.OnCommit(fresh, version)
+	}
+	return nil
 }
 
 func (c *Coordinator[S]) refreshLoop() {
@@ -724,9 +788,9 @@ func (c *Coordinator[S]) FlushWithinGate(ctx context.Context) error {
 
 func (c *Coordinator[S]) flushUngatedLocked(ctx context.Context) error {
 	// Step 1: Snapshot dirty domains and clone state under leaf lock; release mu BEFORE I/O.
-	c.mu.RLock()
+	c.mu.Lock()
 	if !c.isReady || len(c.dirtyGen) == 0 {
-		c.mu.RUnlock()
+		c.mu.Unlock()
 		return nil
 	}
 	snapshot := c.opts.Clone(c.state)
@@ -738,11 +802,17 @@ func (c *Coordinator[S]) flushUngatedLocked(ctx context.Context) error {
 			pending = append(pending, pendingDomainFlush[S]{key: key, gen: gen, spec: spec, audits: audits})
 		}
 	}
-	c.mu.RUnlock()
-
 	if len(pending) == 0 {
+		c.mu.Unlock()
 		return nil
 	}
+	c.isFlushing = true
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.isFlushing = false
+		c.mu.Unlock()
+	}()
 
 	if c.opts.BeforeFlush != nil {
 		domains := make([]DomainKey, 0, len(pending))
@@ -935,6 +1005,7 @@ func (c *Coordinator[S]) reconcileFlushFailure(ctx context.Context, flushErr err
 	var lateAudits []PendingAuditRecord
 	var latestSnapshot S
 
+	c.publishMu.Lock()
 	c.mu.Lock()
 	latestSnapshot = c.opts.Clone(c.state)
 	// Include scopes for any domain that became dirty during Flush/Load I/O so SSE
@@ -955,12 +1026,17 @@ func (c *Coordinator[S]) reconcileFlushFailure(ctx context.Context, flushErr err
 		}
 	}
 	c.invalidationEpoch++
+	c.version++
+	newVersion = c.version
 	clear(c.dirtyGen)
 	clear(c.pendingAudits)
 	c.pendingInvalidation = false
 	if reloadErr == nil {
 		c.state = c.opts.Clone(authoritative)
 		c.isReady = true
+		if c.opts.ProjectSafe != nil {
+			safePayload = c.opts.ProjectSafe(c.state, newVersion)
+		}
 	} else {
 		// Upstream is still unreachable: mark projection unready so the next read
 		// re-fetches via singleflight instead of serving the rejected optimistic state.
@@ -971,22 +1047,7 @@ func (c *Coordinator[S]) reconcileFlushFailure(ctx context.Context, flushErr err
 	}
 	c.mu.Unlock()
 
-	if c.opts.OnDomainOutcome != nil && len(lateAudits) > 0 {
-		supersededErr := fmt.Errorf("superseded by upstream reconciliation: %w", flushErr)
-		for _, rec := range lateAudits {
-			c.opts.OnDomainOutcome(rec, supersededErr, latestSnapshot)
-		}
-	}
-
 	sortedScopes := sortedScopeList(scopeSet)
-	c.publishMu.Lock()
-	c.mu.Lock()
-	c.version++
-	newVersion = c.version
-	if reloadErr == nil && c.isReady && c.opts.ProjectSafe != nil {
-		safePayload = c.opts.ProjectSafe(c.state, newVersion)
-	}
-	c.mu.Unlock()
 	if reloadErr == nil && c.opts.AfterRefresh != nil {
 		c.opts.AfterRefresh()
 	}
@@ -999,6 +1060,16 @@ func (c *Coordinator[S]) reconcileFlushFailure(ctx context.Context, flushErr err
 		Data:    safePayload,
 	})
 	c.publishMu.Unlock()
+
+	if reloadErr == nil && c.opts.OnCommit != nil {
+		c.opts.OnCommit(authoritative, newVersion)
+	}
+	if c.opts.OnDomainOutcome != nil && len(lateAudits) > 0 {
+		supersededErr := fmt.Errorf("superseded by upstream reconciliation: %w", flushErr)
+		for _, rec := range lateAudits {
+			c.opts.OnDomainOutcome(rec, supersededErr, latestSnapshot)
+		}
+	}
 }
 
 // UpdateBaseline updates upstream-owned state while exposing dirty domains so callers
@@ -1006,8 +1077,8 @@ func (c *Coordinator[S]) reconcileFlushFailure(ctx context.Context, flushErr err
 // Advancing the generation also rejects in-flight recovery reads of the old baseline.
 func (c *Coordinator[S]) UpdateBaseline(updateFn func(state *S, dirtyDomains []DomainKey)) bool {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.isClosed || !c.isReady {
+		c.mu.Unlock()
 		return false
 	}
 	candidate := c.opts.Clone(c.state)
@@ -1018,6 +1089,16 @@ func (c *Coordinator[S]) UpdateBaseline(updateFn func(state *S, dirtyDomains []D
 	updateFn(&candidate, dirtyDomains)
 	c.state = candidate
 	c.version++
+	version := c.version
+	var committed S
+	shouldNotifyCommit := c.opts.OnCommit != nil
+	if shouldNotifyCommit {
+		committed = c.opts.Clone(candidate)
+	}
+	c.mu.Unlock()
+	if shouldNotifyCommit {
+		c.opts.OnCommit(committed, version)
+	}
 	return true
 }
 

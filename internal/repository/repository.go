@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +27,44 @@ type Repository struct {
 	pricingReviewReady    bool
 	upstreamMetadataReady bool
 	pricingSchemaCacheMu  sync.Mutex
+	analyticsRev          atomic.Uint64
+	analyticsMetaRev      atomic.Uint64
+}
+
+// AnalyticsRevision returns a monotonically increasing process-local revision
+// bumped after every committed write that can affect usage analytics, pricing,
+// retention, timezone, TPS mode, or client key labels.
+func (r *Repository) AnalyticsRevision() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.analyticsRev.Load()
+}
+
+// AnalyticsMetaRevision returns a monotonically increasing revision bumped only
+// on writes that can alter already-sealed historical windows (fact folds,
+// retention/lifecycle deletion, pricing or backfill changes, timezone, TPS
+// mode, or client key aliases), excluding pure live event/inbox appends.
+func (r *Repository) AnalyticsMetaRevision() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.analyticsMetaRev.Load()
+}
+
+func (r *Repository) bumpAnalyticsRevision() {
+	if r == nil {
+		return
+	}
+	r.analyticsRev.Add(1)
+}
+
+func (r *Repository) bumpAnalyticsMetaRevision() {
+	if r == nil {
+		return
+	}
+	r.analyticsRev.Add(1)
+	r.analyticsMetaRev.Add(1)
 }
 
 func New(db *DB) *Repository {

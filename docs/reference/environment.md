@@ -44,7 +44,7 @@ These are read by the supplied Compose files, not by OMC itself.
 | `OMCPA_VERSION` | embedded stable tag; `v0.1.0-dev` for untagged source builds | Optional display/User-Agent version override; does not change the installed build |
 | `OMCPA_LISTEN_ADDR` | `:8080` | Process listen address (`deploy/native.env.example` sets `127.0.0.1:8080`; Docker bridge deployments change the host port with `OMCPA_BIND` instead, see [Changing the port](../operate/ports-storage.md#changing-the-port)) |
 | `OMCPA_BASE_PATH` | `/` | URL prefix. The default serves the console at the root; a configured sub-path is normalised without a trailing slash |
-| `OMCPA_DEFAULT_LANGUAGE` | unset: each visitor's browser | Pins the console's reading language for every visitor: `zh`, `zh-Hant`, `en`, `ms`, or `auto` to follow each visitor's browser. A language chosen in the console is saved in that browser and outranks it, so changing the pin reaches every visitor who never chose one and leaves the others alone. Any other value stops start-up |
+| `OMCPA_DEFAULT_LANGUAGE` | unset: each visitor's browser | Pins the console's reading language for every visitor: any registered console language ID (for example `zh` or `en`; see [`LANGUAGES`](../../web/src/i18n/language.ts)), or `auto` to follow each visitor's browser. A language chosen in the console is saved in that browser and outranks it, so changing the pin reaches every visitor who never chose one and leaves the others alone. Any other value stops start-up and lists the supported IDs |
 | `OMCPA_DATA_DIR` | `/data` (image) / `./data` (binary) | Directory holding `oh-my-cpa.db`. Local disk only |
 | `OMCPA_PUBLIC_URL` | unset | The address browsers use. An `https://` value marks the session cookie `Secure` |
 | `OMCPA_TRUSTED_PROXY_CIDRS` | unset | Comma-separated CIDRs of reverse proxies whose forwarding headers may be trusted for login throttling |
@@ -68,6 +68,7 @@ These are read by the supplied Compose files, not by OMC itself.
 | `OMCPA_USAGE_BATCH_SIZE` | `1000` | Records read per poll (1–10000) |
 | `OMCPA_USAGE_RETENTION_DAYS` | `90` | Days of request records (the request list and its detail) kept, `0` to keep them all. Ninety matches the request list's longest preset. Dashboard statistics do not depend on it: they are kept permanently as usage facts. A retention saved in OMC Settings → Data retention replaces it without a restart |
 | `OMCPA_USAGE_INBOX_RETENTION_DAYS` | `7` | Days a captured payload is kept after it was decoded into a request record, `0` to keep it as long as the record. Payloads are the largest part of the database and nothing reads them once decoded except a re-decode after a decoder fix. |
+| `OMCPA_ANALYTICS_CACHE` | `true` | Server-side in-memory cache and conditional ETag (`304 Not Modified`) revalidation for dashboard, insights, and usage/telemetry trend endpoints. Set to `0` or `false` (`off`, `no`, `disabled`) in the OMC process environment (including container `environment:`) to disable caching and restore `Cache-Control: no-store` |
 
 ## Update checks and demo
 

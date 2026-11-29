@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/gateway"
 	appcrypto "github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -926,5 +929,21 @@ func TestRuntimeStoresTheEndpointInItsCanonicalForm(t *testing.T) {
 	err := runtime.Run(context.Background(), Input{ConversationID: current.ID, Revision: current.Revision, Message: "hi", Model: "fixture", Fingerprint: "key", Endpoint: "/v1/embeddings"}, func(Event) error { return nil })
 	if err == nil || err.Error() != "invalid_parameters" {
 		t.Errorf("an endpoint outside the three gave %v", err)
+	}
+}
+
+// TestAgentLanguagesMatchConsoleLanguages ensures the Agent prompt's language map stays in lockstep
+// with config.ConsoleLanguages (which itself is verified against web/src/i18n/language.ts), so
+// adding a console language never leaves the Agent refusing it as invalid_parameters.
+func TestAgentLanguagesMatchConsoleLanguages(t *testing.T) {
+	want := slices.Sorted(slices.Values(config.ConsoleLanguages))
+	got := slices.Sorted(maps.Keys(LANGUAGES))
+	if !slices.Equal(got, want) {
+		t.Fatalf("agent LANGUAGES keys = %v, want %v (from config.ConsoleLanguages)", got, want)
+	}
+	for id, name := range LANGUAGES {
+		if strings.TrimSpace(name) == "" {
+			t.Fatalf("agent LANGUAGES[%q] is empty", id)
+		}
 	}
 }

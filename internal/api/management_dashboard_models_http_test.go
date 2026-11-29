@@ -73,14 +73,24 @@ func TestDashboardModelsRejectsInvalidWindows(t *testing.T) {
 }
 
 func TestDashboardModelsReportsNoStoreAndAnEmptyWindow(t *testing.T) {
-	client, baseURL, _ := startDashboardTestServer(t, nil)
+	var captured *Handler
+	client, baseURL, _ := startDashboardTestServer(t, nil, func(h *Handler) {
+		captured = h
+		h.SetAnalyticsCacheEnabled(true)
+	})
 	response, payload := getJSON(t, client, baseURL+modelsPath)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d body %s", response.StatusCode, payload)
 	}
-	// The body is a window over mutable request history, so a cached copy would outlive the data.
-	if got := response.Header.Get("Cache-Control"); got != "no-store" {
-		t.Fatalf("Cache-Control = %q, want no-store", got)
+	// With server-side analytics caching enabled by default, responses use private revalidation.
+	if got := response.Header.Get("Cache-Control"); got != "private, no-cache" {
+		t.Fatalf("Cache-Control = %q, want private, no-cache", got)
+	}
+	if response.Header.Get("ETag") == "" {
+		t.Fatal("expected strong ETag when analytics cache is enabled")
+	}
+	if !strings.Contains(strings.Join(response.Header.Values("Vary"), ","), "Cookie") {
+		t.Fatalf("Vary = %v, want Cookie", response.Header.Values("Vary"))
 	}
 	var body dashboardModelsResponse
 	if err := json.Unmarshal(payload, &body); err != nil {
@@ -99,6 +109,18 @@ func TestDashboardModelsReportsNoStoreAndAnEmptyWindow(t *testing.T) {
 	}
 	if body.Errors == nil {
 		t.Fatalf("partial_errors must be present as an empty list")
+	}
+	// Disabling the rollback switch must restore Cache-Control: no-store without an ETag.
+	captured.SetAnalyticsCacheEnabled(false)
+	disabledResp, disabledPayload := getJSON(t, client, baseURL+modelsPath)
+	if disabledResp.StatusCode != http.StatusOK {
+		t.Fatalf("disabled status = %d body %s", disabledResp.StatusCode, disabledPayload)
+	}
+	if got := disabledResp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("disabled Cache-Control = %q, want no-store", got)
+	}
+	if got := disabledResp.Header.Get("ETag"); got != "" {
+		t.Fatalf("disabled ETag = %q, want empty", got)
 	}
 }
 

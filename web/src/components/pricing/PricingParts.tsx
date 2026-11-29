@@ -8,14 +8,25 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Segmented } from '@/components/ui/segmented';
+import { ResponsiveSegmented } from '../common/ResponsiveSegmented';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { NumberInput } from '../common/NumberInput';
 import { ParagraphPlaceholder } from '../common/ContentPlaceholder';
 import { timeZoneOptions } from '../../utils/time';
 import clsx from 'clsx';
-import { ClockCircleOutlined, DeleteOutlined, PlusOutlined, ThunderboltOutlined } from '../icons';
+import { ClockCircleOutlined, CloseOutlined, DeleteOutlined, PlusOutlined, ThunderboltOutlined } from '../icons';
 import { useT, type TFunc } from '../../i18n';
 import { formatTokensFull } from '../../types/tokenDisplay';
 import type { PriceTier, UpstreamModel } from '../../types/pricing';
+import {
+  ALL_ISO_WEEKDAYS,
+  HOLIDAY_CALENDAR_CN,
+  MAX_EXCLUDE_DATES_PER_TIER,
+  canonicalExcludeDates,
+  groupContiguousWeekdays,
+  normalizeHolidayCalendar,
+  parseExcludeDateSpec,
+} from '../../types/pricingHolidays';
 import {
   MAX_TIERS,
   RATE_KEYS,
@@ -53,13 +64,52 @@ import { Pager } from '../common/Pager';
 import { Tooltip } from '../common/Tooltip';
 import { Tag } from '../common/Tag';
 
+function formatTierWeekdays(t: TFunc, weekdays: readonly number[] | undefined): string {
+  if (!weekdays || weekdays.length === 0) return '';
+  const runs = groupContiguousWeekdays(weekdays);
+  if (runs.length === 1 && runs[0][0] === 1 && runs[0][1] === 7) return '';
+  const dayLabel = (isoDay: number) => t(`insights.weekday.${isoDay - 1}` as MessageKey);
+  const parts: string[] = [];
+  for (const [start, end] of runs) {
+    if (end - start >= 2) {
+      parts.push(t('pricing.tier.weekday_range', { start: dayLabel(start), end: dayLabel(end) }));
+    } else if (end > start) {
+      parts.push(dayLabel(start), dayLabel(end));
+    } else {
+      parts.push(dayLabel(start));
+    }
+  }
+  return joinPhrases(t, parts);
+}
+
+function formatExcludeSpec(spec: string): string {
+  return spec.replace('..', '–');
+}
+
+function formatTierExclusions(t: TFunc, tier: PriceTier): string[] {
+  const parts: string[] = [];
+  if (normalizeHolidayCalendar(tier.holiday_calendar) === HOLIDAY_CALENDAR_CN) {
+    parts.push(t('pricing.tier.holiday_cn'));
+  }
+  const dates = tier.exclude_dates ?? [];
+  if (dates.length > 0 && dates.length <= 2) {
+    parts.push(t('pricing.tier.exclude_dates', { dates: joinPhrases(t, dates.map(formatExcludeSpec)) }));
+  } else if (dates.length > 2) {
+    parts.push(t('pricing.tier.exclude_dates_more', { first: formatExcludeSpec(dates[0]), rest: dates.length - 1 }));
+  }
+  return parts;
+}
+
 /** The words for one tier's condition, which every surface that names a tier shares. */
 export function describeTier(t: TFunc, tier: PriceTier): string {
   const parts: string[] = [];
   if (tier.service_tiers?.length) parts.push(t('pricing.tier.service', { tiers: tier.service_tiers.join(' / ') }));
   if (tier.min_prompt_tokens) parts.push(t('pricing.tier.long_context', { n: formatTokenCount(tier.min_prompt_tokens) }));
   if (hasTimeWindow(tier)) {
+    const weekdays = formatTierWeekdays(t, tier.weekdays);
+    if (weekdays) parts.push(weekdays);
     parts.push(t('pricing.tier.window', { start: formatHHMM(tier.utc_start), end: formatHHMM(tier.utc_end), zone: tierTimeZone(tier) }));
+    parts.push(...formatTierExclusions(t, tier));
   }
   return joinPhrases(t, parts);
 }
@@ -229,6 +279,8 @@ function useScheduleCondition() {
     if (tier.service_tiers?.length) parts.push(t('pricing.tier.service', { tiers: tier.service_tiers.join(' / ') }));
     if (tier.min_prompt_tokens) parts.push(t('pricing.schedule.context', { n: formatTokenCount(tier.min_prompt_tokens) }));
     if (hasTimeWindow(tier)) {
+      const weekdays = formatTierWeekdays(t, tier.weekdays);
+      if (weekdays) parts.push(weekdays);
       const start = formatHHMM(tier.utc_start);
       const end = formatHHMM(tier.utc_end);
       let window = t('pricing.tier.window', { start, end, zone: tierTimeZone(tier) });
@@ -237,6 +289,7 @@ function useScheduleCondition() {
         window += ` (${t('pricing.schedule.window_local', { start: shiftClockText(start, shift), end: shiftClockText(end, shift) })})`;
       }
       parts.push(window);
+      parts.push(...formatTierExclusions(t, tier));
     }
     return joinPhrases(t, parts);
   }, [t, consoleZone]);
@@ -298,50 +351,175 @@ export const PriceSchedule: React.FC<{
 };
 
 /**
- * A tier's window and the clock it is read on. The times are the ones the vendor publishes, in the
- * vendor's zone; nothing is converted on the way to the server.
+ * A tier's window, billing clock, active weekdays, and holiday/date exclusions.
+ * Hours, weekdays, and dates are read on the vendor's billing clock; nothing is
+ * converted on the way to the server.
  */
 const WindowField: React.FC<{
   draft: TierDraft;
   onChange: (patch: Partial<TierDraft>) => void;
-}> = ({ draft, onChange }) => {
+  action?: React.ReactNode;
+}> = ({ draft, onChange, action }) => {
   const t = useT();
   const consoleZone = useTimeZone();
+  const [isAddingDates, setIsAddingDates] = React.useState(false);
+  const [startDate, setStartDate] = React.useState('');
+  const [endDate, setEndDate] = React.useState('');
 
   const zones = React.useMemo(() => timeZoneOptions(consoleZone, draft.timeZone, t('pricing.editor.window_zone_console')), [consoleZone, draft.timeZone, t]);
   const shift = clockShiftMinutes(draft.timeZone, consoleZone, Date.now());
   const isComplete = draft.windowStart !== '' && draft.windowEnd !== '';
+  const candidateSpec = startDate ? (endDate ? `${startDate}..${endDate}` : startDate) : '';
+  const isCandidateInvalid = candidateSpec !== '' && parseExcludeDateSpec(candidateSpec) === null;
+  const isExcludeLimitReached = draft.excludeDates.length >= MAX_EXCLUDE_DATES_PER_TIER;
+  const canAddDate = candidateSpec !== '' && !isCandidateInvalid && !isExcludeLimitReached;
+
+  const addExcludeDate = () => {
+    if (!canAddDate) return;
+    const merged = canonicalExcludeDates([...draft.excludeDates, candidateSpec]);
+    if (!merged) return;
+    onChange({ excludeDates: merged });
+    setStartDate('');
+    setEndDate('');
+  };
+
   return (
-    <div className={styles['tier-window']}>
-      <div className={styles['tier-field']}>
-        <span>{t('pricing.editor.window_range')}</span>
-        <TimeRangeField
-          startValue={draft.windowStart}
-          endValue={draft.windowEnd}
-          aria-label={t('pricing.editor.window_range')}
-          onChange={({ start, end }) => onChange({ windowStart: start, windowEnd: end })}
-        />
+    <div className={styles['tier-window-block']}>
+      <div className={styles['tier-condition']}>
+        <div className={styles['tier-window']}>
+          <div className={styles['tier-field']}>
+            <span>{t('pricing.editor.window_range')}</span>
+            <TimeRangeField
+              startValue={draft.windowStart}
+              endValue={draft.windowEnd}
+              aria-label={t('pricing.editor.window_range')}
+              onChange={({ start, end }) => onChange({ windowStart: start, windowEnd: end })}
+            />
+          </div>
+          <div className={styles['tier-field']}>
+            <span>{t('pricing.editor.window_zone')}</span>
+            <SearchSelect
+              label={t('pricing.editor.window_zone')}
+              showSearch={{ filterOption: (input, option) => String(option?.searchText ?? '').includes(input.replace(/_/g, ' ').toLowerCase()) }}
+              // Virtualized explicitly: a fixed popup width alone would switch antd to a plain list of
+              // every zone, which the console's wheel smoothing does not drive.
+              virtual
+              popupMatchSelectWidth={320}
+              value={draft.timeZone}
+              onChange={(timeZone) => onChange({ timeZone })}
+              options={zones}
+              data-testid="pricing-tier-time-zone"
+            />
+          </div>
+          {isComplete && shift !== 0 && (
+            <span className={styles['tier-note']}>
+              {t('pricing.editor.window_as_local', { start: shiftClockText(draft.windowStart, shift), end: shiftClockText(draft.windowEnd, shift) })}
+            </span>
+          )}
+        </div>
+        {action}
       </div>
+
       <div className={styles['tier-field']}>
-        <span>{t('pricing.editor.window_zone')}</span>
-        <SearchSelect
-          label={t('pricing.editor.window_zone')}
-          showSearch={{ filterOption: (input, option) => String(option?.searchText ?? '').includes(input.replace(/_/g, ' ').toLowerCase()) }}
-          // Virtualized explicitly: a fixed popup width alone would switch antd to a plain list of
-          // every zone, which the console's wheel smoothing does not drive.
-          virtual
-          popupMatchSelectWidth={320}
-          value={draft.timeZone}
-          onChange={(timeZone) => onChange({ timeZone })}
-          options={zones}
-          data-testid="pricing-tier-time-zone"
-        />
+        <span>{t('pricing.editor.window_weekdays')}</span>
+        <ToggleGroup
+          multiple
+          size="sm"
+          block
+          className={styles['tier-weekdays']}
+          value={draft.weekdays.map(String)}
+          onValueChange={(values) => onChange({ weekdays: values.map(Number).sort((a, b) => a - b) })}
+          aria-label={t('pricing.editor.window_weekdays')}
+          data-testid="pricing-tier-weekdays"
+        >
+          {ALL_ISO_WEEKDAYS.map((day) => (
+            <ToggleGroupItem key={day} value={String(day)} className={styles['tier-weekday-item']}>
+              {t(`insights.weekday.${day - 1}` as MessageKey)}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
       </div>
-      {isComplete && shift !== 0 && (
-        <span className={styles['tier-note']}>
-          {t('pricing.editor.window_as_local', { start: shiftClockText(draft.windowStart, shift), end: shiftClockText(draft.windowEnd, shift) })}
-        </span>
-      )}
+
+      <div className={styles['tier-exclusions']}>
+        <div className={styles['tier-exclusion-controls']}>
+          <Checkbox
+            checked={draft.holidayCalendar === HOLIDAY_CALENDAR_CN}
+            onCheckedChange={(checked) => onChange({ holidayCalendar: checked ? HOLIDAY_CALENDAR_CN : '' })}
+            data-testid="pricing-tier-holiday-cn"
+          >
+            {t('pricing.editor.exclude_cn_holidays')}
+          </Checkbox>
+          {!isAddingDates && !isExcludeLimitReached && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<PlusOutlined />}
+              onClick={() => setIsAddingDates(true)}
+              data-testid="pricing-tier-add-exclude-dates"
+            >
+              {t('pricing.editor.exclude_dates_add')}
+            </Button>
+          )}
+        </div>
+
+        {draft.excludeDates.length > 0 && (
+          <div className={styles['tier-exclude-tags']} data-testid="pricing-tier-exclude-tags">
+            {draft.excludeDates.map((spec) => {
+              const display = formatExcludeSpec(spec);
+              return (
+                <Tag key={spec} size="small" className={styles['tier-exclude-tag']}>
+                  <span>{display}</span>
+                  <button
+                    type="button"
+                    className={styles['tier-exclude-remove']}
+                    aria-label={t('pricing.editor.exclude_date_remove', { date: display })}
+                    onClick={() => onChange({ excludeDates: draft.excludeDates.filter((item) => item !== spec) })}
+                  >
+                    <CloseOutlined />
+                  </button>
+                </Tag>
+              );
+            })}
+          </div>
+        )}
+
+        {isAddingDates && !isExcludeLimitReached && (
+          <div className={styles['tier-exclude-adder']} data-testid="pricing-tier-exclude-adder">
+            <Input
+              type="date"
+              size="sm"
+              value={startDate}
+              onChange={(event) => setStartDate(event.target.value)}
+              aria-label={t('pricing.editor.exclude_date_start')}
+              className={styles['tier-date-input']}
+              data-testid="pricing-tier-exclude-start"
+            />
+            <span className={styles['tier-date-sep']} aria-hidden="true">–</span>
+            <Input
+              type="date"
+              size="sm"
+              value={endDate}
+              min={startDate || undefined}
+              status={isCandidateInvalid ? 'error' : undefined}
+              onChange={(event) => setEndDate(event.target.value)}
+              aria-label={t('pricing.editor.exclude_date_end')}
+              className={styles['tier-date-input']}
+              data-testid="pricing-tier-exclude-end"
+            />
+            <Button
+              size="sm"
+              disabled={!canAddDate}
+              onClick={addExcludeDate}
+              data-testid="pricing-tier-exclude-confirm"
+            >
+              {t('pricing.editor.exclude_date_confirm')}
+            </Button>
+          </div>
+        )}
+        {isCandidateInvalid && (
+          <p className={styles['field-error']} role="alert">{t('pricing.editor.tier_error_exclude_dates')}</p>
+        )}
+      </div>
     </div>
   );
 };
@@ -466,8 +644,8 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
   const errorFor = (index: number) => (invalid?.index === index ? (
     <p className={styles['field-error']} role="alert">{t(`pricing.editor.tier_error_${invalid.error}`)}</p>
   ) : null);
-  const windowField = (draft: TierDraft) => (
-    <WindowField draft={draft} onChange={(patch) => update(draft.key, patch)} />
+  const windowField = (draft: TierDraft, action?: React.ReactNode) => (
+    <WindowField draft={draft} onChange={(patch) => update(draft.key, patch)} action={action} />
   );
   const removeButton = (draft: TierDraft) => (
     <Tooltip title={t('pricing.editor.tier_remove')}>
@@ -497,10 +675,12 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
   return (
     <div className={styles['tier-sections']}>
       {lanes.length > 0 && (
-        <Segmented<string>
+        <ResponsiveSegmented<string>
           block
+          maxInline={3}
           value={lane}
           onChange={setActiveLane}
+          aria-label={t('pricing.editor.lane_title')}
           options={[
             { value: '', label: t('pricing.editor.lane_standard') },
             ...lanes.map((id) => ({ value: id, label: laneLabel(id) })),
@@ -606,10 +786,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
         <p className={styles['mode-hint']}>{t('pricing.editor.window_hint')}</p>
         {sectionDrafts('window').map(({ draft, index }) => (
           <div key={draft.key} className={clsx(styles['tier-row'], invalid?.index === index && styles['tier-row-invalid'])} data-testid="pricing-tier-row">
-            <div className={styles['tier-condition']}>
-              {windowField(draft)}
-              {removeButton(draft)}
-            </div>
+            {windowField(draft, removeButton(draft))}
             {rates(draft, laneBase, stepBlankHint)}
             {errorFor(index)}
           </div>

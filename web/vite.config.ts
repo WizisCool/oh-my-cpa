@@ -159,11 +159,9 @@ export default defineConfig(({ command }) => ({
           }
           // A deferred catalog keeps its language's name: the acceptance probes fail one language's
           // chunk by that name, which a shared `index-*` name cannot express.
-          if (id.includes('/i18n/locales/zh-Hant/')) {
-            return 'zh-Hant';
-          }
-          if (id.includes('/i18n/locales/ms/')) {
-            return 'ms';
+          const localeChunk = id.match(/\/i18n\/locales\/([^/]+)\//)?.[1];
+          if (localeChunk && localeChunk !== 'zh' && localeChunk !== 'en') {
+            return localeChunk;
           }
         },
       },

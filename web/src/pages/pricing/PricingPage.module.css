@@ -55,6 +55,11 @@
   gap: 6px;
 }
 
+.filter-select {
+  min-width: 160px;
+  max-width: 100%;
+}
+
 /* The unit every rate column is in, said once beside the list instead of in each header. */
 .unit {
   color: var(--meta);
@@ -329,13 +334,8 @@ button.usage-unpriced:hover {
     min-width: 0;
   }
 
-  /* Five filters do not fit a phone. They swipe inside their own strip rather than widening the
-     page, which made a sideways swipe drag the whole price list. */
-  .filters {
-    max-width: 100%;
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
+  .filter-select {
+    width: 100%;
   }
 
   /* On a phone the models are one framed list, the cards split by hairlines. */

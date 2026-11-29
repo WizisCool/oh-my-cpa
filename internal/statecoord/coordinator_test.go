@@ -747,3 +747,514 @@ func TestCoordinatorRefreshLoopAndCancellation(t *testing.T) {
 		synctest.Wait()
 	})
 }
+
+func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
+	t.Run("PrepareHasChanged skips Clone and WriteGate without blocking FlushNow", func(t *testing.T) {
+		var cloneCount atomic.Int32
+		var gateCount atomic.Int32
+		probeStarted := make(chan struct{})
+		releaseProbe := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseProbe) }) }
+		t.Cleanup(release)
+		var gateMu sync.Mutex
+
+		coord := New(Options[fakeConfigState]{
+			Load: func(context.Context) (fakeConfigState, error) {
+				return fakeConfigState{Debug: false, Keys: []string{"k1"}}, nil
+			},
+			Clone: func(s fakeConfigState) fakeConfigState {
+				cloneCount.Add(1)
+				return cloneFakeConfigState(s)
+			},
+			WithWriteGate: func(ctx context.Context, fn func(context.Context) error) error {
+				gateCount.Add(1)
+				gateMu.Lock()
+				defer gateMu.Unlock()
+				return fn(ctx)
+			},
+			PrepareHasChanged: func(state fakeConfigState) func(context.Context) (bool, error) {
+				debugSnapshot := state.Debug
+				return func(context.Context) (bool, error) {
+					close(probeStarted)
+					<-releaseProbe
+					return debugSnapshot, nil
+				}
+			},
+		})
+		coord.RegisterDomain("scalars", DomainSpec[fakeConfigState]{
+			Order: 1,
+			Flush: func(context.Context, DomainKey, fakeConfigState) error { return nil },
+		})
+
+		if err := coord.Bootstrap(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = coord.Close(context.Background()) }()
+
+		clonesBefore := cloneCount.Load()
+		refreshDone := make(chan error, 1)
+		go func() { refreshDone <- coord.RefreshNow(t.Context()) }()
+		select {
+		case <-probeStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("RefreshNow did not enter PrepareHasChanged probe")
+		}
+
+		// PrepareHasChanged must not clone state or enter WithWriteGate.
+		if got := cloneCount.Load() - clonesBefore; got != 0 {
+			t.Fatalf("PrepareHasChanged cloned state %d times, want 0", got)
+		}
+		if got := gateCount.Load(); got != 0 {
+			t.Fatalf("RefreshNow acquired WithWriteGate %d times, want 0", got)
+		}
+
+		// While RefreshNow is stalled in probe I/O, Mutate + FlushNow must proceed immediately.
+		writeDone := make(chan error, 1)
+		go func() {
+			if _, err := coord.Mutate(t.Context(), "scalars", func(s *fakeConfigState) error {
+				s.Debug = true
+				return nil
+			}); err != nil {
+				writeDone <- err
+				return
+			}
+			writeDone <- coord.FlushNow(t.Context())
+		}()
+		select {
+		case err := <-writeDone:
+			if err != nil {
+				t.Fatalf("Mutate/FlushNow failed while RefreshNow was in flight: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			release()
+			t.Fatal("Mutate/FlushNow blocked behind in-flight RefreshNow")
+		}
+
+		release()
+		select {
+		case err := <-refreshDone:
+			if err != nil {
+				t.Fatalf("RefreshNow returned error: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("RefreshNow did not exit after probe release")
+		}
+	})
+
+	t.Run("stale Load discarded after Mutate and FlushNow complete cleanly without invoking OnCommit", func(t *testing.T) {
+		loadStarted := make(chan struct{})
+		releaseLoad := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseLoad) }) }
+		t.Cleanup(release)
+		var loadCalls atomic.Int32
+		var committedMu sync.Mutex
+		var committedKeys [][]string
+
+		coord := New(Options[fakeConfigState]{
+			Load: func(context.Context) (fakeConfigState, error) {
+				if loadCalls.Add(1) == 1 {
+					return fakeConfigState{Debug: false, Keys: []string{"v1"}}, nil
+				}
+				close(loadStarted)
+				<-releaseLoad
+				return fakeConfigState{Debug: false, Keys: []string{"stale-load"}}, nil
+			},
+			Clone: cloneFakeConfigState,
+			OnCommit: func(state fakeConfigState, _ uint64) {
+				committedMu.Lock()
+				committedKeys = append(committedKeys, slices.Clone(state.Keys))
+				committedMu.Unlock()
+			},
+			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+				return func(context.Context) (bool, error) { return true, nil }
+			},
+		})
+		coord.RegisterDomain("keys", DomainSpec[fakeConfigState]{
+			Order: 1,
+			Flush: func(context.Context, DomainKey, fakeConfigState) error { return nil },
+		})
+
+		if err := coord.Bootstrap(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = coord.Close(context.Background()) }()
+
+		refreshDone := make(chan error, 1)
+		go func() { refreshDone <- coord.RefreshNow(t.Context()) }()
+		select {
+		case <-loadStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("RefreshNow did not enter Load")
+		}
+
+		// Mutate and FlushNow BOTH finish while RefreshNow is blocked in Load,
+		// so dirtyGen is empty again when RefreshNow attempts to commit.
+		// Run in a goroutine with a bounded wait so a regression that holds flushMu
+		// during Load fails fast instead of hanging until the package timeout.
+		writeDone := make(chan error, 1)
+		go func() {
+			if _, err := coord.Mutate(t.Context(), "keys", func(s *fakeConfigState) error {
+				s.Keys = []string{"v2-flushed"}
+				return nil
+			}); err != nil {
+				writeDone <- err
+				return
+			}
+			writeDone <- coord.FlushNow(t.Context())
+		}()
+		select {
+		case err := <-writeDone:
+			if err != nil {
+				release()
+				t.Fatal(err)
+			}
+		case <-time.After(2 * time.Second):
+			release()
+			t.Fatal("Mutate+FlushNow blocked while RefreshNow held Load")
+		}
+		if coord.IsDirty() {
+			t.Fatal("expected FlushNow to clear dirty state")
+		}
+		versionAfterFlush := coord.Version()
+
+		release()
+		select {
+		case err := <-refreshDone:
+			if err != nil {
+				t.Fatalf("RefreshNow failed: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("RefreshNow did not exit after Load release")
+		}
+
+		env, err := coord.Read(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.Version != versionAfterFlush || !slices.Equal(env.Data.Keys, []string{"v2-flushed"}) {
+			t.Fatalf("stale RefreshNow overwrote flushed state: version=%d keys=%v", env.Version, env.Data.Keys)
+		}
+		committedMu.Lock()
+		gotCommitted := slices.Clone(committedKeys)
+		committedMu.Unlock()
+		for _, keys := range gotCommitted {
+			if slices.Contains(keys, "stale-load") {
+				t.Fatalf("discarded RefreshNow invoked OnCommit with stale state: %v", gotCommitted)
+			}
+		}
+	})
+
+	t.Run("stale Load discarded after concurrent Invalidate without invoking OnCommit", func(t *testing.T) {
+		loadStarted := make(chan struct{})
+		releaseLoad := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseLoad) }) }
+		t.Cleanup(release)
+		var loadCalls atomic.Int32
+		var staleCommitted atomic.Bool
+
+		coord := New(Options[fakeConfigState]{
+			Load: func(context.Context) (fakeConfigState, error) {
+				switch loadCalls.Add(1) {
+				case 1:
+					return fakeConfigState{Keys: []string{"v1"}}, nil
+				case 2:
+					close(loadStarted)
+					<-releaseLoad
+					return fakeConfigState{Keys: []string{"stale-pre-invalidate"}}, nil
+				default:
+					return fakeConfigState{Keys: []string{"v2-post-structural-write"}}, nil
+				}
+			},
+			Clone: cloneFakeConfigState,
+			OnCommit: func(state fakeConfigState, _ uint64) {
+				if slices.Contains(state.Keys, "stale-pre-invalidate") {
+					staleCommitted.Store(true)
+				}
+			},
+			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+				return func(context.Context) (bool, error) { return true, nil }
+			},
+		})
+		if err := coord.Bootstrap(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = coord.Close(context.Background()) }()
+
+		refreshDone := make(chan error, 1)
+		go func() { refreshDone <- coord.RefreshNow(t.Context()) }()
+		select {
+		case <-loadStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("RefreshNow did not enter Load")
+		}
+
+		// Simulate a synchronous structural write calling Invalidate while RefreshNow is loading.
+		coord.Invalidate("management-config")
+		release()
+		select {
+		case err := <-refreshDone:
+			if err != nil {
+				t.Fatalf("RefreshNow failed: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("RefreshNow did not exit after Load release")
+		}
+
+		if staleCommitted.Load() {
+			t.Fatal("discarded RefreshNow invoked OnCommit after Invalidate")
+		}
+		env, err := coord.Read(t.Context())
+		if err != nil || !slices.Equal(env.Data.Keys, []string{"v2-post-structural-write"}) {
+			t.Fatalf("expected post-invalidate Read to load fresh state, got %+v err=%v", env.Data.Keys, err)
+		}
+	})
+
+	t.Run("RefreshNow skips during AfterFlush while isFlushing is active", func(t *testing.T) {
+		afterFlushEntered := make(chan struct{})
+		releaseAfterFlush := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseAfterFlush) }) }
+		t.Cleanup(release)
+		var probeCalls atomic.Int32
+
+		coord := New(Options[fakeConfigState]{
+			Load: func(context.Context) (fakeConfigState, error) {
+				return fakeConfigState{Debug: false}, nil
+			},
+			Clone: cloneFakeConfigState,
+			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+				probeCalls.Add(1)
+				return func(context.Context) (bool, error) { return true, nil }
+			},
+			AfterFlush: func(context.Context, []DomainKey) {
+				close(afterFlushEntered)
+				<-releaseAfterFlush
+			},
+		})
+		coord.RegisterDomain("scalars", DomainSpec[fakeConfigState]{
+			Order: 1,
+			Flush: func(context.Context, DomainKey, fakeConfigState) error { return nil },
+		})
+		if err := coord.Bootstrap(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = coord.Close(context.Background()) }()
+
+		if _, err := coord.Mutate(t.Context(), "scalars", func(s *fakeConfigState) error {
+			s.Debug = true
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		flushDone := make(chan error, 1)
+		go func() { flushDone <- coord.FlushNow(t.Context()) }()
+		select {
+		case <-afterFlushEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("FlushNow did not enter AfterFlush")
+		}
+
+		// dirtyGen is already cleared before AfterFlush, yet RefreshNow must return immediately without blocking.
+		refreshDone := make(chan error, 1)
+		go func() { refreshDone <- coord.RefreshNow(t.Context()) }()
+		select {
+		case err := <-refreshDone:
+			if err != nil {
+				t.Fatalf("RefreshNow during AfterFlush returned error: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("RefreshNow blocked while AfterFlush was active")
+		}
+		if got := probeCalls.Load(); got != 0 {
+			t.Fatalf("RefreshNow probed %d times during active AfterFlush, want 0", got)
+		}
+
+		release()
+		select {
+		case err := <-flushDone:
+			if err != nil {
+				t.Fatalf("FlushNow failed: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("FlushNow did not finish after AfterFlush release")
+		}
+	})
+
+	t.Run("IsWriteActive skips entry probe and rejects commit while external write is active", func(t *testing.T) {
+		var writeActive atomic.Bool
+		var probeCalls atomic.Int32
+		loadEntered := make(chan struct{})
+		releaseLoad := make(chan struct{})
+		var loadReleaseOnce sync.Once
+		release := func() { loadReleaseOnce.Do(func() { close(releaseLoad) }) }
+		t.Cleanup(release)
+		var loadCount atomic.Int32
+
+		coord := New(Options[fakeConfigState]{
+			Load: func(context.Context) (fakeConfigState, error) {
+				if loadCount.Add(1) == 1 {
+					return fakeConfigState{Keys: []string{"v1"}}, nil
+				}
+				close(loadEntered)
+				<-releaseLoad
+				return fakeConfigState{Keys: []string{"intermediate-write"}}, nil
+			},
+			Clone:         cloneFakeConfigState,
+			IsWriteActive: func() bool { return writeActive.Load() },
+			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+				probeCalls.Add(1)
+				return func(context.Context) (bool, error) { return true, nil }
+			},
+		})
+		if err := coord.Bootstrap(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = coord.Close(context.Background()) }()
+
+		// When an external structural write is already active, RefreshNow skips probing.
+		writeActive.Store(true)
+		if err := coord.RefreshNow(t.Context()); err != nil {
+			t.Fatalf("RefreshNow failed: %v", err)
+		}
+		if got := probeCalls.Load(); got != 0 {
+			t.Fatalf("RefreshNow probed %d times while IsWriteActive=true, want 0", got)
+		}
+
+		// When an external write starts while RefreshNow is mid-Load, RefreshNow must not commit.
+		writeActive.Store(false)
+		refreshDone := make(chan error, 1)
+		go func() { refreshDone <- coord.RefreshNow(t.Context()) }()
+		select {
+		case <-loadEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("RefreshNow did not enter Load")
+		}
+		writeActive.Store(true)
+		release()
+		select {
+		case err := <-refreshDone:
+			if err != nil {
+				t.Fatalf("RefreshNow failed: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("RefreshNow did not finish after Load release")
+		}
+
+		env, err := coord.Read(t.Context())
+		if err != nil || !slices.Equal(env.Data.Keys, []string{"v1"}) || env.Version != 1 {
+			t.Fatalf("RefreshNow committed intermediate baseline while external write was active: version=%d keys=%v", env.Version, env.Data.Keys)
+		}
+	})
+
+	t.Run("RefreshNow aborts commit when context is canceled while waiting on publishMu", func(t *testing.T) {
+		afterRefreshEntered := make(chan struct{})
+		releaseAfterRefresh := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseAfterRefresh) }) }
+		t.Cleanup(release)
+
+		load2Done := make(chan struct{})
+		var loadCalls atomic.Int32
+		coord := New(Options[fakeConfigState]{
+			Load: func(context.Context) (fakeConfigState, error) {
+				switch loadCalls.Add(1) {
+				case 1:
+					return fakeConfigState{Keys: []string{"v1"}}, nil
+				case 2:
+					return fakeConfigState{Keys: []string{"v2-first"}}, nil
+				default:
+					close(load2Done)
+					return fakeConfigState{Keys: []string{"v3-canceled"}}, nil
+				}
+			},
+			Clone: cloneFakeConfigState,
+			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+				return func(context.Context) (bool, error) { return true, nil }
+			},
+			AfterRefresh: func() {
+				if loadCalls.Load() == 2 {
+					close(afterRefreshEntered)
+					<-releaseAfterRefresh
+				}
+			},
+		})
+		if err := coord.Bootstrap(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = coord.Close(context.Background()) }()
+
+		// Refresh #1 commits v2 and holds publishMu inside AfterRefresh.
+		firstDone := make(chan error, 1)
+		go func() { firstDone <- coord.RefreshNow(t.Context()) }()
+		select {
+		case <-afterRefreshEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("first RefreshNow did not enter AfterRefresh")
+		}
+
+		// Refresh #2 observes v2 (since c.mu is unlocked before AfterRefresh), finishes Load #3,
+		// passes the pre-publishMu ctx.Err() check cleanly, and parks waiting on publishMu.
+		// Signal deterministically on that first nil Err() check, then cancel ctx2 and release publishMu
+		// so the post-publishMu cancellation check is strictly exercised.
+		ctx2Base, cancel2 := context.WithCancel(t.Context())
+		firstNilErrSeen := make(chan struct{})
+		ctx2 := &firstNilErrSignalingContext{Context: ctx2Base, onFirstNilErr: firstNilErrSeen}
+		secondDone := make(chan error, 1)
+		go func() { secondDone <- coord.RefreshNow(ctx2) }()
+		select {
+		case <-load2Done:
+		case <-time.After(2 * time.Second):
+			release()
+			t.Fatal("second RefreshNow did not finish Load")
+		}
+		select {
+		case <-firstNilErrSeen:
+		case <-time.After(2 * time.Second):
+			release()
+			t.Fatal("second RefreshNow did not reach pre-publishMu ctx.Err() check")
+		}
+		cancel2()
+		release()
+
+		select {
+		case err := <-firstDone:
+			if err != nil {
+				t.Fatalf("first RefreshNow failed: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("first RefreshNow did not finish")
+		}
+		select {
+		case err := <-secondDone:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("second RefreshNow err = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("second RefreshNow did not finish")
+		}
+
+		env, err := coord.Read(t.Context())
+		if err != nil || !slices.Equal(env.Data.Keys, []string{"v2-first"}) {
+			t.Fatalf("canceled RefreshNow committed state: version=%d keys=%v", env.Version, env.Data.Keys)
+		}
+	})
+}
+
+// firstNilErrSignalingContext closes onFirstNilErr the first time Err() returns nil,
+// letting tests pause deterministically between the pre-lock and post-lock ctx.Err() checks.
+type firstNilErrSignalingContext struct {
+	context.Context
+	once          sync.Once
+	onFirstNilErr chan struct{}
+}
+
+func (c *firstNilErrSignalingContext) Err() error {
+	err := c.Context.Err()
+	if err == nil {
+		c.once.Do(func() { close(c.onFirstNilErr) })
+	}
+	return err
+}

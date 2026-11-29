@@ -40,7 +40,11 @@ func (r *Repository) LoadTimezone(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return r.timezone.Set(name)
+	if err := r.timezone.Set(name); err != nil {
+		return err
+	}
+	r.bumpAnalyticsMetaRevision()
+	return nil
 }
 func parseTimezone(raw string) (string, error) {
 	var name string

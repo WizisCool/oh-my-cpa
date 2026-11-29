@@ -83,6 +83,9 @@ type PriceTier struct {
 	UTCStart         *int     `json:"utc_start,omitempty" jsonschema:"Window start as HHMM (830 is 08:30) on the time_zone clock; set with utc_end"`
 	UTCEnd           *int     `json:"utc_end,omitempty" jsonschema:"Exclusive window end as HHMM on the time_zone clock; an end not after the start wraps past midnight"`
 	TimeZone         string   `json:"time_zone,omitempty" jsonschema:"IANA zone the window is read in, such as Asia/Shanghai; omit for UTC"`
+	Weekdays         []int    `json:"weekdays,omitempty" jsonschema:"ISO weekdays 1 (Mon) through 7 (Sun) on the time_zone clock; omit for every day"`
+	HolidayCalendar  string   `json:"holiday_calendar,omitempty" jsonschema:"Built-in offline public holiday calendar whose off-days are excluded on the time_zone clock (currently cn)"`
+	ExcludeDates     []string `json:"exclude_dates,omitempty" jsonschema:"Excluded civil dates (YYYY-MM-DD) or inclusive ranges (YYYY-MM-DD..YYYY-MM-DD) on the time_zone clock"`
 	PromptPricePer1M *float64 `json:"prompt_price_per_1m,omitempty" jsonschema:"USD per 1M tokens inside the tier; omit to inherit the base rate"`
 	CompletionPer1M  *float64 `json:"completion_price_per_1m,omitempty"`
 	CacheReadPer1M   *float64 `json:"cache_read_price_per_1m,omitempty"`
@@ -213,8 +216,40 @@ func ValidateTiers(tiers []PriceTier) error {
 			if _, err := tier.windowLocation(); err != nil {
 				return fmt.Errorf("tier %d: time_zone must be an IANA time zone name such as Asia/Shanghai", i)
 			}
-		} else if tier.TimeZone != "" {
-			return fmt.Errorf("tier %d: time_zone needs utc_start and utc_end", i)
+			if tier.Weekdays != nil {
+				if len(tier.Weekdays) == 0 || len(tier.Weekdays) > 7 {
+					return fmt.Errorf("tier %d: weekdays must contain 1 to 7 ISO weekday numbers (1=Mon..7=Sun) or be omitted", i)
+				}
+				for _, day := range tier.Weekdays {
+					if day < 1 || day > 7 {
+						return fmt.Errorf("tier %d: weekdays must be ISO weekday numbers between 1 (Mon) and 7 (Sun)", i)
+					}
+				}
+			}
+			if tier.HolidayCalendar != "" && !IsValidHolidayCalendar(tier.HolidayCalendar) {
+				return fmt.Errorf("tier %d: holiday_calendar %q is not supported (supported: %s)", i, tier.HolidayCalendar, HolidayCalendarCN)
+			}
+			if len(tier.ExcludeDates) > maxExcludeDatesPerTier {
+				return fmt.Errorf("tier %d: at most %d exclude_dates entries are allowed", i, maxExcludeDatesPerTier)
+			}
+			for _, spec := range tier.ExcludeDates {
+				if _, ok := parseExcludeDateSpec(spec); !ok {
+					return fmt.Errorf("tier %d: exclude_dates entries must be YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD", i)
+				}
+			}
+		} else {
+			if tier.TimeZone != "" {
+				return fmt.Errorf("tier %d: time_zone needs utc_start and utc_end", i)
+			}
+			if tier.Weekdays != nil {
+				return fmt.Errorf("tier %d: weekdays needs utc_start and utc_end", i)
+			}
+			if tier.HolidayCalendar != "" {
+				return fmt.Errorf("tier %d: holiday_calendar needs utc_start and utc_end", i)
+			}
+			if len(tier.ExcludeDates) > 0 {
+				return fmt.Errorf("tier %d: exclude_dates needs utc_start and utc_end", i)
+			}
 		}
 		if len(tier.ServiceTiers) > maxServiceTiersPerTier {
 			return fmt.Errorf("tier %d: at most %d service tiers are allowed", i, maxServiceTiersPerTier)

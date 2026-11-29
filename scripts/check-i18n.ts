@@ -4,7 +4,7 @@
  * The compiler already proves the per-file key sets (`satisfies Translation<typeof source>`). What
  * this automated gate verifies:
  *
- * - The registry, locale directories and language-switcher flags strictly agree;
+ * - The registry and locale directories strictly agree;
  * - No id is defined in multiple domain files (preventing silent overwrite during catalog assembly);
  * - Balanced braces, valid ICU plural structures (mandatory `other` branch, valid category names);
  * - Each translation reads the exact same placeholders as its source sentence;
@@ -114,7 +114,7 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
   const report: string[] = [];
   const fail = (kind: string, message: string) => problems.push({ kind, message });
 
-  // Registry, directories and flags.
+  // Registry and locale directories.
   const registered = LANGUAGES.map((language) => language.id as string);
   const directories = fs.readdirSync(LOCALES, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -285,7 +285,7 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
   }
 
   // Review hints: a translation identical to its most likely origin may simply not be translated yet.
-  const origins: Record<string, string> = { 'zh-Hant': 'zh', ms: 'en' };
+  const origins: Record<string, string> = { 'zh-Hant': 'zh', ms: 'en', vi: 'en' };
   for (const [lang, origin] of Object.entries(origins)) {
     const catalog = catalogs.get(lang);
     const base = catalogs.get(origin);

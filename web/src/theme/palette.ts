@@ -1092,10 +1092,10 @@ export function getBuiltInPalette(id: BuiltInPaletteId): BuiltInPalette {
  * "reset" means: the nine tokens go back to the values the operator originally picked, not to a
  * hardcoded default they never saw.
  *
- * It carries no name. The console calls it "custom" in the reading language - one dictionary entry,
- * four catalogues - because a palette is identified by what it looks like, and the swatch beside the
- * label already says that. A name would be a second label for one thing, and the one label in the
- * console that could not be translated.
+ * It carries no name. The console calls it "custom" in the reading language - one dictionary entry
+ * across every registered locale catalog - because a palette is identified by what it looks like,
+ * and the swatch beside the label already says that. A name would be a second label for one thing,
+ * and the one label in the console that could not be translated.
  */
 export interface CustomPalette {
   base: BuiltInPaletteId;

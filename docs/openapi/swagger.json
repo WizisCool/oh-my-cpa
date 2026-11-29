@@ -4841,6 +4841,12 @@
             "description": "Filter by client API key or hmac fingerprint",
             "name": "api_key",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -4849,6 +4855,9 @@
             "schema": {
               "$ref": "#/definitions/api.dashboardResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -4921,6 +4930,12 @@
             "description": "Grouping mode",
             "name": "group_by",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -4929,6 +4944,9 @@
             "schema": {
               "$ref": "#/definitions/api.dashboardModelsResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -4990,6 +5008,12 @@
             "description": "Whether custom window tracks current time",
             "name": "open_end",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -4998,6 +5022,9 @@
             "schema": {
               "$ref": "#/definitions/api.dashboardProvidersResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -5065,6 +5092,12 @@
             "description": "Filter by client API key or hmac fingerprint",
             "name": "api_key",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -5073,6 +5106,9 @@
             "schema": {
               "$ref": "#/definitions/api.dashboardTailResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -5116,6 +5152,12 @@
             "description": "IANA timezone override (defaults to OMC configured timezone)",
             "name": "tz",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -5124,6 +5166,9 @@
             "schema": {
               "$ref": "#/definitions/api.dashboardTokenHeatmapResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -5444,6 +5489,12 @@
             "description": "Credential auth_index filters",
             "name": "auth_index",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -5452,6 +5503,9 @@
             "schema": {
               "$ref": "#/definitions/api.insightsClientsResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -5523,6 +5577,12 @@
             "description": "Client program filters; the window then starts no earlier than request-record retention",
             "name": "client_agent",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -5531,6 +5591,9 @@
             "schema": {
               "$ref": "#/definitions/api.insightsCubeResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -5646,6 +5709,12 @@
             "description": "Client program filters; the window then starts no earlier than request-record retention",
             "name": "client_agent",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -5654,6 +5723,9 @@
             "schema": {
               "$ref": "#/definitions/api.insightsRhythmResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -11150,6 +11222,12 @@
             "description": "Client program filter",
             "name": "client_agent",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -11158,6 +11236,9 @@
             "schema": {
               "$ref": "#/definitions/api.TrendsTelemetryResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -11316,6 +11397,12 @@
             "description": "Client program filter",
             "name": "client_agent",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -11324,6 +11411,9 @@
             "schema": {
               "$ref": "#/definitions/api.TrendsUsageResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -22355,6 +22445,15 @@
         "completion_price_per_1m": {
           "type": "number"
         },
+        "exclude_dates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "holiday_calendar": {
+          "type": "string"
+        },
         "min_prompt_tokens": {
           "type": "integer"
         },
@@ -22375,6 +22474,12 @@
         },
         "utc_start": {
           "type": "integer"
+        },
+        "weekdays": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
         }
       }
     },
@@ -23952,6 +24057,15 @@
         "completion_price_per_1m": {
           "type": "number"
         },
+        "exclude_dates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "holiday_calendar": {
+          "type": "string"
+        },
         "min_prompt_tokens": {
           "type": "integer"
         },
@@ -23972,6 +24086,12 @@
         },
         "utc_start": {
           "type": "integer"
+        },
+        "weekdays": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
         }
       }
     },

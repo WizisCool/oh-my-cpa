@@ -12,8 +12,8 @@
  * Chinese" would be unusable by exactly the reader who needs it: someone who
  * cannot read the console's current language cannot recognize their own behind a
  * translation of it, and would have no way back out. `id` and `code` are likewise
- * stable in every reading, which is what lets the header's trigger - a flag and a
- * two-glyph code - be the same width in every language.
+ * stable in every reading, which is what lets the header's trigger - a globe and a
+ * short code - keep the same width in every language.
  *
  * `locale` is the BCP 47 tag used for `Intl` and `document.documentElement.lang`.
  * It is separate from `id` because a stored id is a stable internal key, not a
@@ -37,6 +37,7 @@ export const LANGUAGES = [
   { id: 'zh-Hant', name: '繁體中文', code: '繁', locale: 'zh-HK' },
   { id: 'en', name: 'English', code: 'EN', locale: 'en' },
   { id: 'ms', name: 'Bahasa Melayu', code: 'MS', locale: 'ms-MY' },
+  { id: 'vi', name: 'Tiếng Việt', code: 'VI', locale: 'vi-VN' },
 ] as const satisfies readonly LanguageOption[];
 
 export type Lang = (typeof LANGUAGES)[number]['id'];
@@ -109,4 +110,94 @@ export function isChineseLanguage(lang: Lang): boolean {
 /** The BCP 47 tag for a reading language, for Intl and the document element. */
 export function languageLocale(lang: Lang): string {
   return LANGUAGES.find((language) => language.id === lang)?.locale ?? 'en';
+}
+
+const displayNameCache = new Map<string, Intl.DisplayNames | null>();
+
+function getLanguageDisplayNames(locale: string): Intl.DisplayNames | null {
+  if (displayNameCache.has(locale)) return displayNameCache.get(locale) ?? null;
+  if (typeof Intl === 'undefined' || typeof Intl.DisplayNames !== 'function') {
+    displayNameCache.set(locale, null);
+    return null;
+  }
+  try {
+    const names = new Intl.DisplayNames([locale], { type: 'language' });
+    displayNameCache.set(locale, names);
+    return names;
+  } catch {
+    displayNameCache.set(locale, null);
+    return null;
+  }
+}
+
+/**
+ * Region-free BCP 47 tag for `Intl.DisplayNames` so language labels never carry country names.
+ * Simplified Chinese uses `zh-Hans` explicitly so it is distinguished from Traditional Chinese
+ * (`zh-Hant`) rather than collapsing to generic "Chinese".
+ */
+function displayLanguageTag(language: LanguageOption): string {
+  if (language.id === 'zh') return 'zh-Hans';
+  const idParts = language.id.split('-');
+  if (idParts.length >= 2 && /^[a-zA-Z]{4}$/.test(idParts[1])) {
+    return `${idParts[0]}-${idParts[1]}`;
+  }
+  const localeParts = language.locale.split('-');
+  if (localeParts.length >= 2 && /^[a-zA-Z]{4}$/.test(localeParts[1])) {
+    return `${localeParts[0]}-${localeParts[1]}`;
+  }
+  return localeParts[0] || language.id;
+}
+
+function normalizeLanguageSearch(text: string): string {
+  return text
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/đ/g, 'd');
+}
+
+/**
+ * The target language's name written in `displayLang` (its exonym), without country suffixes.
+ * Returns `undefined` when `target` is already the active reading language, when the exonym
+ * matches the endonym, or when `Intl.DisplayNames` cannot resolve it.
+ */
+export function languageExonym(target: LanguageOption, displayLang: Lang): string | undefined {
+  if (target.id === displayLang) return undefined;
+  const names = getLanguageDisplayNames(languageLocale(displayLang));
+  if (!names) return undefined;
+  let resolved: string | undefined;
+  try {
+    resolved = names.of(displayLanguageTag(target));
+  } catch {
+    return undefined;
+  }
+  if (!resolved) return undefined;
+  const trimmed = resolved.trim();
+  if (!trimmed || normalizeLanguageSearch(trimmed) === normalizeLanguageSearch(target.name)) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+/**
+ * Diacritic-insensitive match against a language's endonym, localized exonym, English exonym,
+ * registry id, trigger code, and BCP 47 locale tag.
+ */
+export function matchesLanguageQuery(
+  language: LanguageOption,
+  query: string,
+  displayLang: Lang,
+): boolean {
+  const needle = normalizeLanguageSearch(query);
+  if (!needle) return true;
+  const candidates = [
+    language.name,
+    language.id,
+    language.code,
+    language.locale,
+    languageExonym(language, displayLang),
+    displayLang === 'en' ? undefined : languageExonym(language, 'en'),
+  ];
+  return candidates.some((candidate) => candidate !== undefined && normalizeLanguageSearch(candidate).includes(needle));
 }

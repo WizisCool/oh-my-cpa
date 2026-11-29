@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DownOutlined, RightOutlined, UpOutlined } from '../icons';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { useT } from '../../i18n';
 import { ProviderBrandIcon } from '../LobeIcon';
@@ -25,8 +24,15 @@ import { useRankedSortableList } from '../../hooks/useSortableList';
 import { DASHBOARD_PROVIDER_ORDER_PREFERENCE } from '../../types/dashboardLayout';
 import { useTimeZone } from '../../utils/TimeZoneProvider';
 import { formatMinuteSpan } from '../../utils/dateTimeFormat';
-import { useIsRouteActive, useIsRoutePollingActive } from '../../performance/routeContract';
+import { defineSwrQuery, useSwrQuery } from '../../performance/swrContract';
 import './dashboard.css';
+
+const dashboardProvidersSwr = defineSwrQuery({
+  scope: 'dashboard-providers',
+  staleTime: 15_000,
+  key: (query: string | undefined) => ['dashboard-providers', query] as const,
+  fetcher: (query: string | undefined) => api.getDashboardProviders(query),
+});
 
 const PLAIN_NUMBER_FORMAT = new Intl.NumberFormat('en');
 
@@ -80,8 +86,6 @@ export const DashboardProviders = React.memo(function DashboardProviders({
   const navigate = useNavigate();
   const [isExpanded, setIsExpanded] = useState(false);
   const isPhone = useIsPhoneViewport();
-  const isRouteActive = useIsRouteActive();
-  const isPollingActive = useIsRoutePollingActive();
   const sliding = range ? isSlidingRange(range) : true;
 
   const {
@@ -95,38 +99,12 @@ export const DashboardProviders = React.memo(function DashboardProviders({
 
   // Windowed provider traffic controlled by the top time selector
   const windowProvidersEnabled = Boolean(query && enabled !== false);
-  const windowProvidersQuery = useQuery({
-    queryKey: ['dashboard-providers', query],
-    queryFn: () => api.getDashboardProviders(query),
+  const windowProvidersQuery = useSwrQuery(dashboardProvidersSwr, query, {
     enabled: windowProvidersEnabled,
-    refetchInterval: isPollingActive && sliding ? 30000 : false,
-    refetchOnWindowFocus: isPollingActive,
-    staleTime: 15_000,
-    placeholderData: keepPreviousData,
+    refetchInterval: sliding ? 30_000 : false,
+    refetchOnWindowFocus: true,
   });
   const windowProvidersData = windowProvidersQuery.data;
-
-  // Revalidate stale windowed provider traffic (including closed calendar presets such as
-  // `yesterday` across midnight) whenever the cached Dashboard route resumes active visibility.
-  const wasRouteActiveRef = React.useRef(isRouteActive);
-  React.useEffect(() => {
-    const becameActive = isRouteActive && !wasRouteActiveRef.current;
-    wasRouteActiveRef.current = isRouteActive;
-    if (
-      becameActive &&
-      windowProvidersEnabled &&
-      windowProvidersQuery.isStale &&
-      !windowProvidersQuery.isFetching
-    ) {
-      void windowProvidersQuery.refetch();
-    }
-  }, [
-    isRouteActive,
-    windowProvidersEnabled,
-    windowProvidersQuery.isStale,
-    windowProvidersQuery.isFetching,
-    windowProvidersQuery.refetch,
-  ]);
 
   const configuredProviders = brandingProviders ?? [];
   const overviewProviders: ManagementOverviewProvider[] = overview.providers || [];

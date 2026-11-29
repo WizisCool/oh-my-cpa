@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { MetaLine } from '../../components/common/MetaLine';
 import { Button } from '@/components/ui/button';
-import { Segmented } from '@/components/ui/segmented';
 import { useQuery } from '@tanstack/react-query';
 import { api, apiErrorCode } from '../../api/client';
 import { ConfirmAction } from '../../components/common/ConfirmAction';
 import { FileDropzone } from '../../components/common/FileDropzone';
+import { ResponsiveSegmented } from '../../components/common/ResponsiveSegmented';
 import { SecretInput } from '../../components/common/SecretInput';
 import { ToolButton } from '../../components/common/ToolButton';
 import { CheckOutlined, DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined } from '../../components/icons';
@@ -147,7 +147,7 @@ export function BackupRestore({ destinations, jobs, isBusy, onInspected, onSched
   return (
     <section className={styles['restore']}>
       {steps}
-      <Segmented
+      <ResponsiveSegmented
         block
         className={styles['sources']}
         aria-label={t('sys.backup_archive_source')}

@@ -146,7 +146,11 @@ func (r *Repository) UpsertModelPrices(ctx context.Context, rows []ModelPrice) e
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.bumpAnalyticsMetaRevision()
+	return nil
 }
 
 // ApplyModelPrice is an operator's mode change: the row replaces whatever is
@@ -175,7 +179,11 @@ func (r *Repository) ApplyModelPrice(ctx context.Context, row ModelPrice, link s
 	if err != nil {
 		return fmt.Errorf("save model link %q: %w", row.Model, err)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.bumpAnalyticsMetaRevision()
+	return nil
 }
 
 // ListModelLinks returns every operator pin, model → OpenRouter id.
@@ -246,7 +254,11 @@ func (r *Repository) SeedModelPriceHistoryBackfill(ctx context.Context, rows []M
 			return fmt.Errorf("backfill model price version %q: %w", row.Model, errExec)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.bumpAnalyticsMetaRevision()
+	return nil
 }
 
 // DeleteModelPrice retires the current price and the model's pin together; the
@@ -277,7 +289,13 @@ func (r *Repository) DeleteModelPrice(ctx context.Context, model string) (bool, 
 		}
 	}
 	deleted, _ := result.RowsAffected()
-	return deleted > 0, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	if deleted > 0 {
+		r.bumpAnalyticsMetaRevision()
+	}
+	return deleted > 0, nil
 }
 
 // GetPricingSyncState returns the OpenRouter sync bookkeeping; sql.ErrNoRows

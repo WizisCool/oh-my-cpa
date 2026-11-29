@@ -53,6 +53,7 @@ import {
 } from '../../src/routePreload.ts';
 import { readTrendsView, trendsQuotaParams } from '../../src/pages/trends/trendsLogic.ts';
 import { buildNavGroupSpecs } from '../../src/types/sidebarNav.ts';
+import { dashboardHeatmapSwr } from '../../src/components/dashboard/dashboardQueries.ts';
 
 test('frame scheduler separates priority tiers across slices, caps per-slice jobs, and yields across frames', () => {
   let clock = 0;
@@ -1371,4 +1372,62 @@ test('settlePendingRouteLoaders stays pending until in-flight imports settle and
   assert.equal(rejectSettled, true);
   assert.equal((await firstAttempt) instanceof Error, true);
   assert.equal(typeof (await loadFlaky()).default, 'function');
+});
+
+test('SWR query contract forwards route-gating overrides without clobbering defaults and keeps heatmap staleTime <= 30s', async () => {
+  assert.ok(
+    dashboardHeatmapSwr.descriptor.staleTime <= 30_000,
+    `dashboardHeatmapSwr staleTime (${dashboardHeatmapSwr.descriptor.staleTime}ms) must be <= 30s so 120s off-screen returns revalidate immediately`,
+  );
+
+  let fetches = 0;
+  const contract = defineSwrQuery<string, { rev: number }>({
+    scope: 'perf-test-gating',
+    staleTime: 60_000,
+    key: (scope) => ['perf-test-gating', scope] as const,
+    fetcher: async () => {
+      fetches += 1;
+      return { rev: fetches };
+    },
+  });
+
+  const activeOpts = contract.queryOptions('main', {
+    enabled: undefined,
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: undefined,
+  });
+  assert.equal('enabled' in activeOpts, false, 'undefined overrides must be omitted so QueryClient defaults survive');
+  assert.equal('refetchOnWindowFocus' in activeOpts, false);
+  assert.equal(activeOpts.refetchInterval, 30_000);
+
+  const pausedOpts = contract.queryOptions('main', {
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    subscribed: false,
+  });
+  assert.equal(pausedOpts.refetchInterval, false);
+  assert.equal(pausedOpts.refetchOnWindowFocus, false);
+  assert.equal(pausedOpts.refetchOnReconnect, false);
+  assert.equal(pausedOpts.subscribed, false);
+
+  // Detaching the observer (matching `subscribed: false`) prevents background invalidation fetches
+  // while marking the cache invalidated so re-subscribing immediately revalidates.
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const observer = new QueryObserver(queryClient, contract.queryOptions('main'));
+  const unsubscribe = observer.subscribe(() => undefined);
+  await observer.refetch();
+  assert.equal(fetches, 1);
+
+  unsubscribe();
+  await queryClient.invalidateQueries({ queryKey: ['perf-test-gating'] });
+  assert.equal(fetches, 1, 'detached off-screen query must not fetch on invalidation');
+  assert.equal(queryClient.getQueryState(['perf-test-gating', 'main'])?.isInvalidated, true);
+
+  const resubscribe = observer.subscribe(() => undefined);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(fetches, 2, 're-subscribing an invalidated query must immediately revalidate');
+  resubscribe();
+  queryClient.clear();
 });

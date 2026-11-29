@@ -139,6 +139,8 @@ type Handler struct {
 	refreshWaker func(string)
 	// githubRateLimitURL overrides GitHub's /rate_limit endpoint in tests; empty uses api.github.com.
 	githubRateLimitURL string
+	// analyticsCache caches sealed and sliding analytics segments/responses; see analytics_cache.go.
+	analyticsCache *analyticsCache
 }
 
 // now is the handler's view of the clock.
@@ -173,6 +175,7 @@ func NewHandler(cfg config.Config, repo *repository.Repository, cipher *appcrypt
 		providerWrites:   newProviderWriteGate(),
 		providerKeyMasks: newProviderKeyMaskCache(),
 		pluginIdentities: newPluginIdentityCache(),
+		analyticsCache:   newAnalyticsCache(),
 	}
 	if handler.logger == nil {
 		// A handler built without a logger - which several tests do - must still be able

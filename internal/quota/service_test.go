@@ -1323,3 +1323,323 @@ func TestRefreshClaudeResetGrantsWithGateState(t *testing.T) {
 			usageFailedPostTTLRes.Status, usageFailedPostTTLRes.ObservedAtMS, usageFailedPostTTLRes.ResetGrants, usageFailedPostTTLRes.ResetGrantsObserved, usageFailedPostTTLRes.ResetGrantsError, priorObservedAtMS)
 	}
 }
+
+func TestRefreshClaudeProfilePlanWithGateState(t *testing.T) {
+	file := management.AuthFile{AuthIndex: "cl-profile-gate", Name: "claude.json", Type: "claude", Provider: "claude"}
+
+	// CloneClaudeProfilePlan rejects untyped plans, deep-copies pointer metadata, and omits usage-only fields.
+	if got := CloneClaudeProfilePlan(nil); got != nil {
+		t.Fatalf("CloneClaudeProfilePlan(nil) = %+v, want nil", got)
+	}
+	if got := CloneClaudeProfilePlan(&QuotaPlan{Tier: "unknown"}); got != nil {
+		t.Fatalf("CloneClaudeProfilePlan(empty PlanType) = %+v, want nil", got)
+	}
+	active, renews := true, false
+	startsAt, expiresAt := int64(1770000000000), int64(1773000000000)
+	srcPlan := &QuotaPlan{
+		IsSubscriptionActive: &active,
+		PlanType:             "max",
+		PlanLabel:            "Claude Max",
+		Tier:                 "elite",
+		StartsAtMS:           &startsAt,
+		ExpiresAtMS:          &expiresAt,
+		BillingPeriod:        BillingPeriodMonthly,
+		ExpiresLabel:         "2026-03-01",
+		ExpiresSource:        PlanSourceLiveSubscription,
+		IsAutoRenewing:       &renews,
+		ExtraUsage:           &QuotaExtraUsage{IsEnabled: true, MonthlyLimitCents: 5000, UsedCreditsCents: 1200},
+		Balances:             []QuotaBalance{{ID: "iguana_necktie"}},
+		Credits:              &QuotaCredits{Balance: "10.00"},
+		UsageBreakdown:       []QuotaUsageShare{{Name: "claude"}},
+		Metrics:              []QuotaMetric{{Key: "k", Value: 1}},
+	}
+	clonedPlan := CloneClaudeProfilePlan(srcPlan)
+	if clonedPlan == nil || clonedPlan.PlanType != "max" || clonedPlan.PlanLabel != "Claude Max" || clonedPlan.Tier != "elite" {
+		t.Fatalf("CloneClaudeProfilePlan = %+v, want max/Claude Max/elite", clonedPlan)
+	}
+	if clonedPlan.ExtraUsage != nil || len(clonedPlan.Balances) != 0 || clonedPlan.Credits != nil || len(clonedPlan.UsageBreakdown) != 0 || len(clonedPlan.Metrics) != 0 {
+		t.Fatalf("CloneClaudeProfilePlan retained usage-only fields: %+v", clonedPlan)
+	}
+	*clonedPlan.StartsAtMS = 0
+	*clonedPlan.ExpiresAtMS = 0
+	*clonedPlan.IsSubscriptionActive = false
+	*clonedPlan.IsAutoRenewing = true
+	if *srcPlan.StartsAtMS != 1770000000000 || *srcPlan.ExpiresAtMS != 1773000000000 || !*srcPlan.IsSubscriptionActive || *srcPlan.IsAutoRenewing {
+		t.Fatalf("CloneClaudeProfilePlan shared pointer fields with source: %+v", srcPlan)
+	}
+
+	priorObservedAtMS := int64(1775000000000)
+	rem := 70.0
+	oldLimitUSD := 30.0
+	stalePrior := &NormalizedQuota{
+		AuthIndex:    "cl-profile-gate",
+		Provider:     "claude",
+		ObservedAtMS: priorObservedAtMS,
+		Windows:      []QuotaWindow{{ID: "five_hour", RemainingPercent: &rem}},
+		Plan: &QuotaPlan{
+			PlanType:   "pro",
+			PlanLabel:  "Claude Pro",
+			Tier:       "premium",
+			ExtraUsage: &QuotaExtraUsage{IsEnabled: true, MonthlyLimitCents: 2000, UsedCreditsCents: 400},
+			Balances:   []QuotaBalance{{ID: "iguana_necktie", LimitUSD: &oldLimitUSD}},
+		},
+	}
+
+	profileCalls := 0
+	profileStatus := http.StatusOK
+	usageBody := `{"five_hour":{"utilization":35},"extra_usage":{"is_enabled":false,"monthly_limit":0,"used_credits":0}}`
+	client := &mockCPAClient{apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
+		switch {
+		case strings.Contains(req.URL, "cedar_ember"):
+			return management.ApiCallResponse{StatusCode: http.StatusOK, Body: json.RawMessage(`{"cedar_ember":{"eligible":true,"grants":[]}}`)}, nil
+		case strings.Contains(req.URL, "oauth/usage"):
+			return management.ApiCallResponse{StatusCode: http.StatusOK, Body: json.RawMessage(usageBody)}, nil
+		case strings.Contains(req.URL, "oauth/profile"):
+			profileCalls++
+			if profileStatus != http.StatusOK {
+				return management.ApiCallResponse{StatusCode: profileStatus, Body: json.RawMessage(`{"error":"unavailable"}`)}, nil
+			}
+			return management.ApiCallResponse{StatusCode: http.StatusOK, Body: json.RawMessage(`{"organization":{"rate_limit_tier":"default_claude_max_20x"}}`)}, nil
+		}
+		return management.ApiCallResponse{StatusCode: http.StatusNotFound}, nil
+	}}
+	svc := NewService(client).WithClaudeResetGrantsDelay(0)
+
+	// Fresh gate ClaudeProfilePlan overrides stale prior plan, skips /api/oauth/profile,
+	// derives usage-only fields strictly from the current usage payload, and works for nil prior.
+	cachedPlan := &QuotaPlan{
+		PlanType:   "max",
+		PlanLabel:  "Claude Max",
+		Tier:       "elite",
+		ExtraUsage: &QuotaExtraUsage{IsEnabled: true, MonthlyLimitCents: 9999, UsedCreditsCents: 8888},
+		Balances:   []QuotaBalance{{ID: "stale_balance"}},
+	}
+	for name, prior := range map[string]*NormalizedQuota{"stale prior": stalePrior, "nil prior": nil} {
+		res, err := svc.RefreshCredentialQuotaWith(context.Background(), file, prior, ReadOptions{
+			IsClaudeProfileFresh:     true,
+			ClaudeProfilePlan:        cachedPlan,
+			IsClaudeResetGrantsFresh: true,
+			ClaudeResetGrants:        &ClaudeResetGrantsState{Grants: []ClaudeResetGrant{}, Observed: true},
+		})
+		if err != nil {
+			t.Fatalf("%s: RefreshCredentialQuotaWith error: %v", name, err)
+		}
+		if res.ClaudeProfileObserved {
+			t.Fatalf("%s: ClaudeProfileObserved = true on cached profile hit, want false", name)
+		}
+		if res.Plan == nil || res.Plan.PlanType != "max" || res.Plan.PlanLabel != "Claude Max" || res.Plan.Tier != "elite" {
+			t.Fatalf("%s: plan = %+v, want max/Claude Max/elite", name, res.Plan)
+		}
+		if res.Plan.ExtraUsage == nil || res.Plan.ExtraUsage.IsEnabled || res.Plan.ExtraUsage.UsedCreditsCents != 0 || len(res.Plan.Balances) != 0 {
+			t.Fatalf("%s: usage-only fields = extra:%+v balances:%+v, want current usage values only", name, res.Plan.ExtraUsage, res.Plan.Balances)
+		}
+		if len(res.Windows) != 1 || res.Windows[0].UsedPercent == nil || *res.Windows[0].UsedPercent != 35 {
+			t.Fatalf("%s: windows = %+v, want used_percent=35", name, res.Windows)
+		}
+	}
+	if profileCalls != 0 {
+		t.Fatalf("profileCalls = %d, want 0 when fresh", profileCalls)
+	}
+	// Cached gate plan must remain untouched by usage-only attachment on returned readings.
+	if cachedPlan.ExtraUsage == nil || cachedPlan.ExtraUsage.UsedCreditsCents != 8888 || len(cachedPlan.Balances) != 1 {
+		t.Fatalf("cachedPlan mutated through returned reading: %+v", cachedPlan)
+	}
+
+	// Direct caller setting IsClaudeProfileFresh without ClaudeProfilePlan falls back to prior.Plan
+	// while still deriving usage-only fields from the current usage response.
+	usageBody = `{"five_hour":{"utilization":50}}`
+	fallbackFreshRes, err := svc.RefreshCredentialQuotaWith(context.Background(), file, stalePrior, ReadOptions{
+		IsClaudeProfileFresh:     true,
+		IsClaudeResetGrantsFresh: true,
+		ClaudeResetGrants:        &ClaudeResetGrantsState{Grants: []ClaudeResetGrant{}, Observed: true},
+	})
+	if err != nil {
+		t.Fatalf("fallback fresh error: %v", err)
+	}
+	if profileCalls != 0 || fallbackFreshRes.ClaudeProfileObserved ||
+		fallbackFreshRes.Plan == nil || fallbackFreshRes.Plan.PlanType != "pro" ||
+		fallbackFreshRes.Plan.ExtraUsage != nil || len(fallbackFreshRes.Plan.Balances) != 0 {
+		t.Fatalf("fallback fresh result = calls:%d observed:%v plan:%+v, want 0 calls and pro without stale usage fields",
+			profileCalls, fallbackFreshRes.ClaudeProfileObserved, fallbackFreshRes.Plan)
+	}
+
+	// Post-TTL failed profile read (500) prefers gate's ClaudeProfilePlan over stale prior,
+	// omits stale usage-only fields, and leaves ClaudeProfileObserved false.
+	profileStatus = http.StatusInternalServerError
+	failedProfileRes, err := svc.RefreshCredentialQuotaWith(context.Background(), file, stalePrior, ReadOptions{
+		IsClaudeProfileFresh:     false,
+		ClaudeProfilePlan:        &QuotaPlan{PlanType: "max", PlanLabel: "Claude Max", Tier: "elite"},
+		IsClaudeResetGrantsFresh: true,
+		ClaudeResetGrants:        &ClaudeResetGrantsState{Grants: []ClaudeResetGrant{}, Observed: true},
+	})
+	if err != nil {
+		t.Fatalf("failed profile error: %v", err)
+	}
+	if profileCalls != 1 || failedProfileRes.ClaudeProfileObserved ||
+		failedProfileRes.Plan == nil || failedProfileRes.Plan.PlanType != "max" ||
+		failedProfileRes.Plan.ExtraUsage != nil || len(failedProfileRes.Plan.Balances) != 0 {
+		t.Fatalf("failed profile result = calls:%d observed:%v plan:%+v, want 1 call, observed=false, and max without stale usage fields",
+			profileCalls, failedProfileRes.ClaudeProfileObserved, failedProfileRes.Plan)
+	}
+
+	// Malformed or evidenceless HTTP 200 profile payloads (invalid field type, empty object,
+	// null flags, or non-object JSON) must not decode as Free or mark ClaudeProfileObserved;
+	// they preserve the gate fallback plan.
+	for name, malformedBody := range map[string]string{
+		"wrong bool type":    `{"account":{"has_claude_max":"invalid"}}`,
+		"empty object":       `{}`,
+		"empty account":      `{"account":{}}`,
+		"null account flags": `{"account":{"has_claude_pro":null,"has_claude_max":null}}`,
+		"partial null flags": `{"account":{"has_claude_pro":false,"has_claude_max":null}}`,
+		"json null":          `null`,
+		"json array":         `[]`,
+	} {
+		malformedClient := &mockCPAClient{apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
+			switch {
+			case strings.Contains(req.URL, "oauth/profile"):
+				return management.ApiCallResponse{StatusCode: http.StatusOK, Body: json.RawMessage(malformedBody)}, nil
+			case strings.Contains(req.URL, "oauth/usage"):
+				return management.ApiCallResponse{StatusCode: http.StatusOK, Body: json.RawMessage(`{"five_hour":{"utilization":25}}`)}, nil
+			}
+			return management.ApiCallResponse{StatusCode: http.StatusNotFound}, nil
+		}}
+		res, err := NewService(malformedClient).WithClaudeResetGrantsDelay(0).RefreshCredentialQuotaWith(context.Background(), file, stalePrior, ReadOptions{
+			IsClaudeProfileFresh:     false,
+			ClaudeProfilePlan:        &QuotaPlan{PlanType: "max", PlanLabel: "Claude Max", Tier: "elite"},
+			IsClaudeResetGrantsFresh: true,
+			ClaudeResetGrants:        &ClaudeResetGrantsState{Grants: []ClaudeResetGrant{}, Observed: true},
+		})
+		if err != nil {
+			t.Fatalf("malformed profile (%s) error: %v", name, err)
+		}
+		if res.ClaudeProfileObserved || res.Plan == nil || res.Plan.PlanType != "max" {
+			t.Fatalf("malformed profile (%s) = observed:%v plan:%+v, want observed=false and preserved max", name, res.ClaudeProfileObserved, res.Plan)
+		}
+	}
+
+	// Without an identity-verified gate ClaudeProfilePlan (for example after restart), a failed live
+	// profile request must not fall back to unverified SQLite prior.Plan; it preserves only usage-derived data.
+	profileStatus = http.StatusInternalServerError
+	usageBody = `{"five_hour":{"utilization":40},"extra_usage":{"is_enabled":false,"monthly_limit":0,"used_credits":0}}`
+	unverifiedPriorRes, err := svc.RefreshCredentialQuotaWith(context.Background(), file, stalePrior, ReadOptions{
+		IsClaudeProfileFresh:     false,
+		IsClaudeResetGrantsFresh: true,
+		ClaudeResetGrants:        &ClaudeResetGrantsState{Grants: []ClaudeResetGrant{}, Observed: true},
+	})
+	if err != nil {
+		t.Fatalf("unverified prior profile error: %v", err)
+	}
+	if unverifiedPriorRes.ClaudeProfileObserved || unverifiedPriorRes.Plan == nil || unverifiedPriorRes.Plan.PlanType != "" ||
+		unverifiedPriorRes.Plan.Tier != "unknown" || unverifiedPriorRes.Plan.ExtraUsage == nil {
+		t.Fatalf("unverified prior result = observed:%v plan:%+v, want observed=false and unknown tier with extra_usage",
+			unverifiedPriorRes.ClaudeProfileObserved, unverifiedPriorRes.Plan)
+	}
+
+	// Successful live profile read sets ClaudeProfileObserved true and replaces the plan.
+	profileStatus = http.StatusOK
+	usageBody = `{"five_hour":{"utilization":50}}`
+	liveProfileRes, err := svc.RefreshCredentialQuotaWith(context.Background(), file, stalePrior, ReadOptions{
+		IsClaudeProfileFresh:     false,
+		ClaudeProfilePlan:        &QuotaPlan{PlanType: "max", PlanLabel: "Claude Max", Tier: "elite"},
+		IsClaudeResetGrantsFresh: true,
+		ClaudeResetGrants:        &ClaudeResetGrantsState{Grants: []ClaudeResetGrant{}, Observed: true},
+	})
+	if err != nil {
+		t.Fatalf("live profile error: %v", err)
+	}
+	if profileCalls != 3 || !liveProfileRes.ClaudeProfileObserved ||
+		liveProfileRes.Plan == nil || liveProfileRes.Plan.PlanType != "ultra" {
+		t.Fatalf("live profile result = calls:%d observed:%v plan:%+v, want 3 calls, observed=true, ultra",
+			profileCalls, liveProfileRes.ClaudeProfileObserved, liveProfileRes.Plan)
+	}
+
+	// When primary usage fails on a queued refresh:
+	// - fresh hit or failed post-TTL profile keeps gate's ClaudeProfilePlan (observed=false)
+	// - successful post-TTL profile preserves the newly observed plan (observed=true)
+	// without mutating prior.Plan or advancing ObservedAtMS.
+	usageFailProfileStatus := http.StatusInternalServerError
+	usageFailClient := &mockCPAClient{apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
+		if strings.Contains(req.URL, "oauth/usage") {
+			return management.ApiCallResponse{StatusCode: http.StatusInternalServerError, Body: json.RawMessage(`{"error":"server_error"}`)}, nil
+		}
+		if usageFailProfileStatus != http.StatusOK {
+			return management.ApiCallResponse{StatusCode: usageFailProfileStatus, Body: json.RawMessage(`{"error":"profile_error"}`)}, nil
+		}
+		return management.ApiCallResponse{StatusCode: http.StatusOK, Body: json.RawMessage(`{"organization":{"rate_limit_tier":"default_claude_max_20x"}}`)}, nil
+	}}
+	usageFailSvc := NewService(usageFailClient).WithClaudeResetGrantsDelay(0)
+	for _, tc := range []struct {
+		name          string
+		isFresh       bool
+		profileStatus int
+		wantType      string
+		wantLabel     string
+		wantTier      string
+		wantObserved  bool
+	}{
+		{name: "fresh cached max", isFresh: true, profileStatus: http.StatusInternalServerError, wantType: "max", wantLabel: "Claude Max", wantTier: "elite", wantObserved: false},
+		{name: "post-TTL profile 500 keeps gate max", isFresh: false, profileStatus: http.StatusInternalServerError, wantType: "max", wantLabel: "Claude Max", wantTier: "elite", wantObserved: false},
+		{name: "post-TTL live ultra preserved despite usage 500", isFresh: false, profileStatus: http.StatusOK, wantType: "ultra", wantLabel: "Claude Ultra", wantTier: "elite", wantObserved: true},
+	} {
+		usageFailProfileStatus = tc.profileStatus
+		usageFailRes, err := usageFailSvc.RefreshCredentialQuotaWith(context.Background(), file, stalePrior, ReadOptions{
+			IsClaudeProfileFresh:     tc.isFresh,
+			ClaudeProfilePlan:        &QuotaPlan{PlanType: "max", PlanLabel: "Claude Max", Tier: "elite"},
+			IsClaudeResetGrantsFresh: true,
+			ClaudeResetGrants:        &ClaudeResetGrantsState{Grants: []ClaudeResetGrant{}, Observed: true},
+		})
+		if err != nil {
+			t.Fatalf("%s usage failure error: %v", tc.name, err)
+		}
+		if usageFailRes.Status != "stale" || usageFailRes.ObservedAtMS != priorObservedAtMS ||
+			usageFailRes.ClaudeProfileObserved != tc.wantObserved ||
+			usageFailRes.Plan == nil || usageFailRes.Plan.PlanType != tc.wantType || usageFailRes.Plan.PlanLabel != tc.wantLabel || usageFailRes.Plan.Tier != tc.wantTier ||
+			usageFailRes.Plan.ExtraUsage == nil || usageFailRes.Plan.ExtraUsage.UsedCreditsCents != 400 || len(usageFailRes.Plan.Balances) != 1 {
+			t.Fatalf("%s usage failure result = status:%q observed_at_ms:%d profile_observed:%v plan:%+v, want stale at %d observed=%v with %s identity and prior usage fields",
+				tc.name, usageFailRes.Status, usageFailRes.ObservedAtMS, usageFailRes.ClaudeProfileObserved, usageFailRes.Plan, priorObservedAtMS, tc.wantObserved, tc.wantType)
+		}
+		if stalePrior.Plan.PlanType != "pro" {
+			t.Fatalf("%s usage failure mutated stalePrior.Plan: %+v", tc.name, stalePrior.Plan)
+		}
+	}
+
+	// When SuppressPriorClaudeProfile is set (replaced credential) and usage also fails:
+	// - replaced credential's windows, ObservedAtMS, and stale status are excluded (status becomes error)
+	// - failed profile leaves Plan nil instead of returning the previous credential's plan
+	// - successful live profile populates the replacement credential's plan without prior windows or usage fields
+	usageFailProfileStatus = http.StatusInternalServerError
+	suppressedBothFail, err := usageFailSvc.RefreshCredentialQuotaWith(context.Background(), file, stalePrior, ReadOptions{
+		IsClaudeProfileFresh:       false,
+		SuppressPriorClaudeProfile: true,
+		IsClaudeResetGrantsFresh:   true,
+		ClaudeResetGrants:          &ClaudeResetGrantsState{Grants: []ClaudeResetGrant{}, Observed: true},
+	})
+	if err != nil {
+		t.Fatalf("suppressed both-fail error: %v", err)
+	}
+	if suppressedBothFail.Status != "error" || suppressedBothFail.ObservedAtMS == priorObservedAtMS ||
+		len(suppressedBothFail.Windows) != 0 || suppressedBothFail.Plan != nil || suppressedBothFail.ClaudeProfileObserved ||
+		suppressedBothFail.Error == "" {
+		t.Fatalf("suppressed both-fail = status:%q observed_at_ms:%d windows:%d observed:%v err:%q plan:%+v, want error without prior windows/time/plan",
+			suppressedBothFail.Status, suppressedBothFail.ObservedAtMS, len(suppressedBothFail.Windows), suppressedBothFail.ClaudeProfileObserved, suppressedBothFail.Error, suppressedBothFail.Plan)
+	}
+
+	usageFailProfileStatus = http.StatusOK
+	suppressedLiveProfileUsageFail, err := usageFailSvc.RefreshCredentialQuotaWith(context.Background(), file, stalePrior, ReadOptions{
+		IsClaudeProfileFresh:       false,
+		SuppressPriorClaudeProfile: true,
+		IsClaudeResetGrantsFresh:   true,
+		ClaudeResetGrants:          &ClaudeResetGrantsState{Grants: []ClaudeResetGrant{}, Observed: true},
+	})
+	if err != nil {
+		t.Fatalf("suppressed live-profile usage-fail error: %v", err)
+	}
+	if suppressedLiveProfileUsageFail.Status != "error" || suppressedLiveProfileUsageFail.ObservedAtMS == priorObservedAtMS ||
+		len(suppressedLiveProfileUsageFail.Windows) != 0 || !suppressedLiveProfileUsageFail.ClaudeProfileObserved ||
+		suppressedLiveProfileUsageFail.Error == "" ||
+		suppressedLiveProfileUsageFail.Plan == nil || suppressedLiveProfileUsageFail.Plan.PlanType != "ultra" ||
+		suppressedLiveProfileUsageFail.Plan.ExtraUsage != nil || len(suppressedLiveProfileUsageFail.Plan.Balances) != 0 {
+		t.Fatalf("suppressed live-profile usage-fail = status:%q observed_at_ms:%d windows:%d observed:%v err:%q plan:%+v, want error observed=true ultra with no prior windows/time/usage fields",
+			suppressedLiveProfileUsageFail.Status, suppressedLiveProfileUsageFail.ObservedAtMS, len(suppressedLiveProfileUsageFail.Windows), suppressedLiveProfileUsageFail.ClaudeProfileObserved, suppressedLiveProfileUsageFail.Error, suppressedLiveProfileUsageFail.Plan)
+	}
+}

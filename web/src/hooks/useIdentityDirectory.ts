@@ -1,8 +1,8 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { QUERY_KEYS } from '../api/queryKeys';
-import { useIsRouteActive } from '../performance/routeContract';
+import { DEFAULT_SWR_STALE_TIME_MS, QUERY_KEYS } from '../api/queryKeys';
+import { useIsRouteActive, useIsRoutePollingActive } from '../performance/routeContract';
 import type {
   ArchivedCredentialItem,
   ArchivedProviderItem,
@@ -228,6 +228,39 @@ export function getIdentityDirectoryProjection(
   return cached;
 }
 
+function shouldRevalidateIdentityOnReturn(
+  query: { state: { isInvalidated: boolean; dataUpdatedAt: number } },
+): boolean {
+  return query.state.isInvalidated || Date.now() - query.state.dataUpdatedAt >= DEFAULT_SWR_STALE_TIME_MS;
+}
+
+/**
+ * Route-gated subscription to the shared `management-identity-directory` cache entry.
+ *
+ * Cold mounts preserve `staleTime: 0` freshness, parked hot routes unsubscribe completely so
+ * off-screen `state_sync` / reconnect events do not trigger background reads, and warm returns
+ * revalidate only when invalidated or past the 30s SWR window.
+ */
+export function useIdentityDirectoryQuery(isEnabled = true) {
+  const isRouteActive = useIsRouteActive();
+  const isPollingActive = useIsRoutePollingActive();
+  const hasMountedRef = useRef(false);
+  useEffect(() => {
+    hasMountedRef.current = true;
+  }, []);
+  return useQuery({
+    queryKey: QUERY_KEYS.identityDirectory,
+    queryFn: ({ signal }) => api.getIdentityDirectory({ signal }),
+    enabled: isEnabled,
+    staleTime: 0,
+    subscribed: isPollingActive,
+    refetchOnMount: hasMountedRef.current ? shouldRevalidateIdentityOnReturn : true,
+    refetchOnWindowFocus: isRouteActive && isPollingActive,
+    refetchOnReconnect: isPollingActive,
+    meta: { silent: true },
+  });
+}
+
 /**
  * Shared consolidated identity directory across all console pages.
  *
@@ -236,7 +269,6 @@ export function getIdentityDirectoryProjection(
  * query key (`management-identity-directory`) synchronized via SSE `state_sync`.
  */
 export function useIdentityDirectory() {
-  const isRouteActive = useIsRouteActive();
   // Preferences stay subscribed so optimistic local icon edits reflect in 0ms
   // before the directory query round-trip settles.
   const { data: prefIcons } = useQuery({
@@ -255,13 +287,7 @@ export function useIdentityDirectory() {
     meta: { silent: true },
   });
 
-  const directoryQuery = useQuery({
-    queryKey: QUERY_KEYS.identityDirectory,
-    queryFn: ({ signal }) => api.getIdentityDirectory({ signal }),
-    staleTime: 0,
-    refetchOnWindowFocus: isRouteActive,
-    meta: { silent: true },
-  });
+  const directoryQuery = useIdentityDirectoryQuery();
 
   const { data, isError, refetch } = directoryQuery;
 

@@ -232,6 +232,9 @@ type NormalizedQuota struct {
 	HasFailedRead bool `json:"-"`
 	// IsDeferred marks a reading answered without a read; see Service.DeferredReading.
 	IsDeferred bool `json:"-"`
+	// ClaudeProfileObserved reports that this reading received a live response from
+	// Claude's profile endpoint, so the provider gate only stamps profile freshness on success.
+	ClaudeProfileObserved bool `json:"-"`
 }
 
 // QuotaOverviewSummary provides fleet-wide counts and stats.

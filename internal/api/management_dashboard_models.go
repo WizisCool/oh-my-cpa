@@ -111,7 +111,9 @@ type dashboardModelPoint struct {
 // @Param to query integer false "Custom window end timestamp in Unix milliseconds"
 // @Param open_end query boolean false "Whether custom window tracks current time"
 // @Param group_by query string false "Grouping mode" Enums(model, call, client)
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} dashboardModelsResponse
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -119,7 +121,8 @@ type dashboardModelPoint struct {
 func (h *Handler) dashboardModels(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 
-	window, windowErr, resolveErr := h.dashboardWindow(request, time.Now().UTC())
+	now := time.Now().UTC()
+	window, windowErr, resolveErr := h.dashboardWindow(request, now)
 	if resolveErr != nil {
 		writeInternalError(writer, fmt.Errorf("resolve dashboard window: %w", resolveErr))
 		return
@@ -147,35 +150,184 @@ func (h *Handler) dashboardModels(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 
-	response := dashboardModelsResponse{Window: window, Models: []dashboardModelUsage{}, Errors: []string{}}
+	buildResponse := func(buckets repository.UsageModelBuckets) dashboardModelsResponse {
+		resp := dashboardModelsResponse{Window: window, Models: []dashboardModelUsage{}, Errors: []string{}}
+		// A clipped client read lays its series on the grid it actually read, so the trend starts
+		// where attribution does instead of drawing the unattributed past as a stretch of zeros.
+		grid := window
+		if buckets.CoveredFromMS > window.FromMS {
+			covered := buckets.CoveredFromMS
+			resp.CoveredFromMS = &covered
+			if buckets.CoveredFromMS <= window.ToMS {
+				grid.FromMS = buckets.CoveredFromMS
+			}
+		}
+		models := buildModelUsage(grid, buckets.Rows)
+		if dimension == repository.UsageDimensionClientAgent {
+			for index := range models.groups {
+				if !models.groups[index].Folded {
+					models.groups[index].Category = string(usage.ClientAgentCategoryForID(models.groups[index].Model))
+				}
+			}
+		}
+		resp.TokenTotal = models.total
+		resp.Models = models.groups
+		return resp
+	}
+
 	apiKey := h.resolveDashboardAPIKey(request)
-	buckets, err := h.repo.QueryUsageModelBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, window.BucketMS,
-		repository.UsageModelBucketOptions{GroupBy: dimension, APIGroupKey: apiKey})
+	scope, cacheable := h.analyticsRequestCacheable(writer, request)
+	if !cacheable {
+		if !h.analyticsCacheEnabled() {
+			h.recordAnalyticsBypass("dashboard_models")
+		}
+		buckets, err := h.repo.QueryUsageModelBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, window.BucketMS,
+			repository.UsageModelBucketOptions{GroupBy: dimension, APIGroupKey: apiKey})
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", err))
+			return
+		}
+		writeJSON(writer, http.StatusOK, buildResponse(buckets))
+		return
+	}
+
+	wm, wmErr := h.repo.AnalyticsWatermark(ctx, defaultInstanceID())
+	if wmErr != nil {
+		buckets, err := h.repo.QueryUsageModelBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, window.BucketMS,
+			repository.UsageModelBucketOptions{GroupBy: dimension, APIGroupKey: apiKey})
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", err))
+			return
+		}
+		writeJSON(writer, http.StatusOK, buildResponse(buckets))
+		return
+	}
+
+	filterDigest := h.analyticsAPIKeyDigest(apiKey)
+	zoneName := h.insightsZone().String()
+	refNowMS := now.UnixMilli()
+	if isCalendarPreset(window.Preset) || window.Preset == dashboardPresetAll {
+		refNowMS = h.now().UTC().UnixMilli()
+	}
+
+	if isSealedDashboardWindow(window, refNowMS) {
+		respKey := fmt.Sprintf("resp|dash_models|%s|%s|%s|%d|%d|%d|%s|%s", scope, group, window.Preset, window.FromMS, window.ToMS, window.BucketMS, zoneName, filterDigest)
+		if h.tryServeSealedResponse(ctx, writer, request, "dashboard_models", scope, filterDigest, respKey, wm) {
+			return
+		}
+		buckets, effectiveToMS, reusedSeg, err := h.queryDashboardModelBucketsCached(ctx, scope, filterDigest, wm, window, dimension, apiKey, true)
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", err))
+			return
+		}
+		if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+			freshBuckets, freshErr := h.repo.QueryUsageModelBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, window.BucketMS,
+				repository.UsageModelBucketOptions{GroupBy: dimension, APIGroupKey: apiKey})
+			if freshErr != nil {
+				writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", freshErr))
+				return
+			}
+			writeJSON(writer, http.StatusOK, buildResponse(freshBuckets))
+			return
+		}
+		outcome := "miss"
+		if reusedSeg {
+			outcome = "partial_hit"
+		}
+		if payload, ok := h.writeAnalyticsResponse(writer, request, "dashboard_models", scope, filterDigest, wm, buildResponse(buckets), false, outcome); ok {
+			h.storeSealedResponse(respKey, wm, max(window.ToMS, effectiveToMS), false, filterDigest, payload)
+		}
+		return
+	}
+
+	slideKey := fmt.Sprintf("slide|dash_models|%s|%s|%s|%t|%d|%s|%s", scope, group, window.Preset, window.OpenEnd, window.BucketMS, zoneName, filterDigest)
+	if window.Preset == "custom" {
+		slideKey = fmt.Sprintf("slide|dash_models|%s|%s|custom|%d|%t|%d|%s|%s", scope, group, window.FromMS, window.OpenEnd, window.BucketMS, zoneName, filterDigest)
+	}
+	if raw, ok := h.analyticsCache.responses.get(slideKey, time.Now()); ok {
+		if entry, ok := raw.(*dashboardModelsSlidingEntry); ok && entry.bucketMS == window.BucketMS {
+			if h.canReuseSlidingWatermark(ctx, entry.watermark, wm, entry.fromMS, entry.toMS, window.FromMS, window.ToMS) {
+				h.writeAnalyticsResponse(writer, request, "dashboard_models", scope, filterDigest, wm, buildResponse(entry.buckets), false, "hit")
+				return
+			}
+		}
+	}
+
+	buckets, _, reusedSeg, err := h.queryDashboardModelBucketsCached(ctx, scope, filterDigest, wm, window, dimension, apiKey, false)
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", err))
 		return
 	}
+	if _, consistent := h.analyticsWatermarkUnchanged(ctx, wm); !consistent {
+		freshBuckets, freshErr := h.repo.QueryUsageModelBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, window.BucketMS,
+			repository.UsageModelBucketOptions{GroupBy: dimension, APIGroupKey: apiKey})
+		if freshErr != nil {
+			writeInternalError(writer, fmt.Errorf("query usage model buckets: %w", freshErr))
+			return
+		}
+		writeJSON(writer, http.StatusOK, buildResponse(freshBuckets))
+		return
+	}
+	h.analyticsCache.responses.set(slideKey, &dashboardModelsSlidingEntry{
+		watermark: wm,
+		fromMS:    window.FromMS,
+		toMS:      window.ToMS,
+		bucketMS:  window.BucketMS,
+		buckets:   buckets,
+	}, 256+int64(len(buckets.Rows))*96, analyticsSlidingTTL, time.Now())
+	outcome := "miss"
+	if reusedSeg {
+		outcome = "partial_hit"
+	}
+	h.writeAnalyticsResponse(writer, request, "dashboard_models", scope, filterDigest, wm, buildResponse(buckets), false, outcome)
+}
 
-	// A clipped client read lays its series on the grid it actually read, so the trend starts
-	// where attribution does instead of drawing the unattributed past as a stretch of zeros.
-	grid := window
-	if buckets.CoveredFromMS > window.FromMS {
-		response.CoveredFromMS = &buckets.CoveredFromMS
-		if buckets.CoveredFromMS <= window.ToMS {
-			grid.FromMS = buckets.CoveredFromMS
-		}
+func (h *Handler) queryDashboardModelBucketsCached(
+	ctx context.Context,
+	scope, filterDigest string,
+	wm repository.AnalyticsWatermark,
+	window dashboardWindow,
+	dimension repository.UsageDimension,
+	apiKey string,
+	sealedWhole bool,
+) (repository.UsageModelBuckets, int64, bool, error) {
+	facts, reusedSeg, err := h.queryUsageFactsCached(ctx, scope, filterDigest, wm, repository.UsageFactQuery{
+		InstanceID: defaultInstanceID(),
+		FromMS:     window.FromMS,
+		ToMS:       window.ToMS,
+		BucketMS:   window.BucketMS,
+		Dimensions: []repository.UsageDimension{dimension},
+		Filters:    repository.ClientKeyFilter(apiKey),
+	}, isAnchoredDashboardWindow(window), sealedWhole)
+	if err != nil {
+		return repository.UsageModelBuckets{}, 0, false, err
 	}
-	models := buildModelUsage(grid, buckets.Rows)
-	if dimension == repository.UsageDimensionClientAgent {
-		for index := range models.groups {
-			if !models.groups[index].Folded {
-				models.groups[index].Category = string(usage.ClientAgentCategoryForID(models.groups[index].Model))
-			}
-		}
+	result := repository.UsageModelBuckets{
+		Rows:          make([]repository.UsageModelBucketRow, 0, len(facts.Rows)),
+		CoveredFromMS: window.FromMS,
 	}
-	response.TokenTotal = models.total
-	response.Models = models.groups
-	writeJSON(writer, http.StatusOK, response)
+	switch {
+	case facts.Clipped && facts.HorizonMS > window.ToMS:
+		result.CoveredFromMS = facts.HorizonMS
+	case facts.Clipped:
+		result.CoveredFromMS = facts.FromMS
+	}
+	for _, fact := range facts.Rows {
+		costNanos, pricedRequests := fact.CostNanos, fact.CostedRequests
+		tokens := fact.TotalTokens
+		if dimension == repository.UsageDimensionClientAgent {
+			tokens = fact.Accounting.EffectiveTotalTokens
+		}
+		result.Rows = append(result.Rows, repository.UsageModelBucketRow{
+			Model:          fact.Keys[0],
+			StartMS:        fact.StartMS,
+			Tokens:         tokens,
+			Requests:       fact.Requests,
+			CostNanos:      &costNanos,
+			PricedRequests: &pricedRequests,
+		})
+	}
+	return result, facts.ToMS, reusedSeg, nil
 }
 
 // dashboardModelGroupings maps the `group_by` values the panels send to the dimension each

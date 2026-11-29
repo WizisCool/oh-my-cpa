@@ -212,7 +212,7 @@ the healthy green, and the side the knob sits on states the value without the co
 switch stays beside its setting's name at every width; a phone does not drop it under the
 description.
 
-The language picker is a globe and the language's own name (its endonym), never a flag: a flag
+The language picker ([`LanguageSelect`](../../web/src/components/common/LanguageSelect.tsx)) is a globe and the language's own name (its endonym), never a flag: a flag
 names a country, and the console's languages are not countries. Flags are kept for currencies,
 where the issuer is the fact.
 

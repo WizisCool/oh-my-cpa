@@ -1,22 +1,21 @@
 # Translating the console
 
 The console's copy lives in `web/src/i18n/locales/`, one file per product area per language.
-Adding or changing a sentence is a text edit in four files — no TypeScript knowledge and no build
-step beyond the checks below.
+Adding or changing a sentence is a text edit across every registered locale file for that area —
+no TypeScript knowledge and no build step beyond the checks below.
 
 ```
 locales/
   zh/<area>.ts        the source: its ids are the message ids
-  en/<area>.ts        typed against zh/<area>.ts
-  zh-Hant/<area>.ts   typed against zh/<area>.ts
-  ms/<area>.ts        typed against zh/<area>.ts
+  <id>/<area>.ts      each registered translation, typed against zh/<area>.ts
 ```
 
 ## Changing a sentence
 
 1. Find the id. `grep -rn "the sentence" web/src/i18n/locales/zh` names the file and the id, and
    `grep -rn "id.you.found" web/src --include=*.tsx` shows where it is rendered.
-2. Edit the value in all four language files of that area, keeping the id.
+2. Edit the value in every registered language file of that area (see `LANGUAGES` in
+   `language.ts`), keeping the id.
 3. Run `pnpm check-i18n`.
 
 What the gate decides without a reader: every language defines every id, no id is defined twice,
@@ -30,8 +29,9 @@ use. What it cannot decide is whether a sentence reads well — that is `STYLE.m
 1. Add the id and the Simplified Chinese sentence to the area file that holds its siblings — a
    prefix can span files (`af.*` lives in `authFiles.ts`, `pg.*` in `agent.ts`), so place an id
    beside the ones it belongs with rather than guessing from its prefix.
-2. Add the same id to the same area file under `en/`, `zh-Hant/` and `ms/`.
-3. Run `pnpm check-i18n` and `pnpm type-check`. The three translations are typed against the source
+2. Add the same id to the same area file under every other registered locale directory in
+   `locales/`.
+3. Run `pnpm check-i18n` and `pnpm type-check`. Every translation file is typed against the source
    file (`satisfies Translation<typeof source>`), so a missing id is a compile error at the file
    where it is missing.
 4. Write it where it is rendered with `t('your.id')`. The key is a `MessageKey`, so a typo does not
@@ -61,17 +61,17 @@ capabilities; other families are not, so adding the sentence is part of the serv
 ## Adding a language
 
 1. Add a row to `web/src/i18n/language.ts`. The registry is the only place a language is listed;
-   the compiler then names what else must learn about it, and a Go test in `internal/config` fails
-   until `OMCPA_DEFAULT_LANGUAGE` accepts the new id. `matchBrowserLanguage` in the same file decides
+   the compiler then names what else must learn about it, and Go tests in `internal/config` and
+   `internal/agent` fail until `OMCPA_DEFAULT_LANGUAGE` (`ConsoleLanguages`) and Agent prompt
+   language names (`LANGUAGES`) accept the new id. `matchBrowserLanguage` in the same file decides
    which `Accept-Language` tags read it, so a language whose script or region varies must be taught
    there too.
 2. Add its catalog under `locales/<id>/`, one file per source area, each typed against `zh/`.
-3. Add the antd locale and the deferral decision to `resources.ts` if the language's catalog should
-   not be part of the first paint (see `CATALOGS`, and `web/vite.config.ts` for the chunk name the
-   acceptance probe looks for).
-4. Add the language's `Intl` locale to `LANGUAGES`; dates and message counts follow it. Counting
-   numbers in tables and charts do not — `web/src/types/tokenDisplay.ts` groups them the same way in
-   every language, for the reason `GLOSSARY.md` gives.
+3. Register its direct or deferred loader in `resources.ts`; deferred catalogs under
+   `locales/<id>/` are split into named chunks automatically by `web/vite.config.ts`.
+4. Add the language's `Intl` locale to `LANGUAGES`; dates, message counts and picker exonyms follow
+   it. Counting numbers in tables and charts do not — `web/src/types/tokenDisplay.ts` groups them
+   the same way in every language, for the reason `GLOSSARY.md` gives.
 
 ## Files
 
@@ -79,8 +79,8 @@ capabilities; other families are not, so adding the sentence is part of the serv
 | --- | --- |
 | `catalog.ts` | `MessageKey`, `Catalog`, `Translation`, `TFunc`, and the helpers that answer a key or `undefined` |
 | `format.ts` | Placeholder filling and ICU plural selection, in the reading language's rules |
-| `language.ts` | The registry: id, endonym, glyph, flag, `Intl` locale, and the rule that picks the language a visit starts in |
-| `resources.ts` | Which catalog and antd locale each language loads, and whether it is deferred |
+| `language.ts` | The registry: id, endonym, trigger code, `Intl` locale, exonym/search helpers, and the rule that picks the language a visit starts in |
+| `resources.ts` | Which catalog each language loads, and whether it is deferred |
 | `index.tsx` | The provider that resolves and stores a reading language, the translator, and the `hasMessage`/`messageKey`/`translateOr` helpers |
 | `GLOSSARY.md` | The word for each concept, and the variants the gate refuses |
 | `STYLE.md` | How a sentence reads |

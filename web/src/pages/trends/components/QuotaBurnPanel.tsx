@@ -2,6 +2,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Segmented } from '@/components/ui/segmented';
+import { ResponsiveSegmented } from '../../../components/common/ResponsiveSegmented';
 import { Panel } from '../../../components/common/Panel';
 import { PanelTitle } from '../../../components/common/PanelTitle';
 import { ToolButton } from '../../../components/common/ToolButton';
@@ -216,8 +217,9 @@ export const QuotaBurnPanel: React.FC<QuotaBurnPanelProps> = ({
           />
           {windows.length > 1 && (
             <div className={`${styles['quota-windows']} scroll-fade-x`}>
-              <Segmented
+              <ResponsiveSegmented
                 size="sm"
+                phoneMaxInline={3}
                 value={window.window_id}
                 onChange={(next) => onChange({ quotaCredential: credential.auth_index, quotaWindow: String(next) })}
                 aria-label={t('trends.quota.window_label')}

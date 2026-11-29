@@ -16,6 +16,8 @@ does and what a control changes; it does not congratulate, apologise, or explain
   `GLOSSARY.md` for the terms.
 - `ms`: sentence case, Latin punctuation, and the standard Malaysian spelling (the catalog writes
   `tetapan`, not `setelan`).
+- `vi`: sentence case, Latin punctuation, and full diacritics. Product, protocol and contract names
+  stay in English (API key, token, model, plugin, upstream); `GLOSSARY.md` lists the settled terms.
 
 ## What a sentence may contain
 
@@ -25,7 +27,7 @@ does and what a control changes; it does not congratulate, apologise, or explain
 - **The same placeholders as the source sentence, exactly once each.** `pnpm check-i18n` compares
   the sets; a translation that drops `{n}` silently loses the number.
 - **An ICU plural only where the language inflects.** English and Malay take `one`/`other`; Chinese
-  takes `other` alone, because it has no plural form. Every plural keeps `other`.
+  and Vietnamese take `other` alone, because it has no plural form. Every plural keeps `other`.
 - **No leading or trailing whitespace**, and no double space. The layout owns spacing.
 - **No middle dot (`\u00b7`) between parts.** A catalog sentence relates its parts in words, a
   comma or parentheses: `第 {page} 页，共 {n} 条记录`, `Auto ({model})`, `缓存写入（5 分钟）`. Two facts
