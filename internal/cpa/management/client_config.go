@@ -219,6 +219,109 @@ func (c *Client) ConfigYAMLWithMeta(ctx context.Context) (string, ResponseMeta, 
 	return string(data), meta, err
 }
 
+// ConfigETagCheckResult summarizes a lightweight conditional probe against CPA's
+// stored-config entity tag. Reliable is false when the gateway or an intermediary
+// does not return a usable strong ETag (or 304 Not Modified), signalling callers
+// to fall back to a full configuration comparison.
+type ConfigETagCheckResult struct {
+	Changed  bool
+	Reliable bool
+	ETag     string
+}
+
+// IsStrongETag reports whether tag is a non-empty RFC 9110 strong entity tag
+// (quoted opaque-tag of valid etagc bytes without the weak W/ prefix).
+func IsStrongETag(tag string) bool {
+	tag = strings.TrimSpace(tag)
+	if len(tag) <= 2 || tag[0] != '"' || tag[len(tag)-1] != '"' {
+		return false
+	}
+	inner := tag[1 : len(tag)-1]
+	for i := range len(inner) {
+		b := inner[i]
+		// RFC 9110 section 8.8.3: etagc = %x21 / %x23-7E / obs-text (%x80-FF).
+		if b != 0x21 && (b < 0x23 || b > 0x7E) && b < 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// ConfigETagCheck issues a lightweight GET to /v8/management/config/config-version
+// (1-byte response body on CPA v8, zero YAML or secrets) to check whether the
+// stored configuration's strong ETag still matches expectedETag.
+//
+// CPA v8.0.31+ serves both /v8/management/config.yaml and /v8/management/config/config-version
+// through the same ConfigV8 handler, tagging both responses with the SHA-256 of the
+// on-disk configuration bytes. When expectedETag is a strong ETag, If-None-Match is
+// also sent so gateways or intermediaries that support conditional 304 responses can
+// answer with no body.
+func (c *Client) ConfigETagCheck(ctx context.Context, expectedETag string) (ConfigETagCheckResult, error) {
+	if c == nil {
+		return ConfigETagCheckResult{}, errors.New("CPA client is not initialized")
+	}
+	if err := c.requireManagementV8(ctx); err != nil {
+		return ConfigETagCheckResult{}, err
+	}
+	request, err := c.newRequest(ctx, http.MethodGet, MANAGEMENT_V8_PROBE_ENDPOINT, nil, "")
+	if err != nil {
+		return ConfigETagCheckResult{}, err
+	}
+	expectedETag = strings.TrimSpace(expectedETag)
+	hasStrongExpected := IsStrongETag(expectedETag)
+	if hasStrongExpected {
+		request.Header.Set("If-None-Match", expectedETag)
+	}
+	request.Header.Set("Accept", "application/json")
+	response, meta, err := c.sendAccepting(request, http.StatusNotModified)
+	if err != nil {
+		// An intermediary that rejects conditional probes with 404/405/501 still
+		// allows full YAML/runtime reads; degrade to unreliable rather than failing
+		// every periodic refresh tick, while keeping transient errors (e.g. 503) intact.
+		if IsMissingCapability(err) {
+			return ConfigETagCheckResult{Reliable: false}, nil
+		}
+		return ConfigETagCheckResult{}, err
+	}
+	defer response.Body.Close()
+
+	respETag := strings.TrimSpace(meta.Header.Get("ETag"))
+	if response.StatusCode == http.StatusNotModified {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4*1024))
+		if !hasStrongExpected {
+			return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
+		}
+		if respETag != "" && (!IsStrongETag(respETag) || respETag != expectedETag) {
+			return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
+		}
+		return ConfigETagCheckResult{Changed: false, Reliable: true, ETag: expectedETag}, nil
+	}
+
+	if response.StatusCode != http.StatusOK {
+		return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
+	}
+
+	data, readErr := io.ReadAll(io.LimitReader(response.Body, 4*1024+1))
+	if readErr != nil {
+		return ConfigETagCheckResult{}, fmt.Errorf("read CPA config-version response: %w", readErr)
+	}
+	if len(data) > 4*1024 {
+		return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
+	}
+	var version int
+	if json.Unmarshal(bytes.TrimSpace(data), &version) != nil || version != 8 {
+		return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
+	}
+	if !IsStrongETag(respETag) || !hasStrongExpected {
+		return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
+	}
+	return ConfigETagCheckResult{
+		Changed:  respETag != expectedETag,
+		Reliable: true,
+		ETag:     respETag,
+	}, nil
+}
+
 type configWriteObserverKey struct{}
 
 // WithConfigWriteObserver reports each accepted configuration write's stored-file

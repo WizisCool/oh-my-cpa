@@ -84,10 +84,14 @@ write-behind batch under the same serialized backup-and-write gate (callers requ
 synchronous persistence pass `X-OMC-Sync: 1`); structural saves and Agent writes flush
 pending batches first so revisions and readbacks never observe unpersisted drift.
 
-External file edits and writes through other management clients are reconciled by
-periodically checking CPA's persisted configuration and a fingerprint of its applied
-runtime configuration. A changed baseline replaces the full
-in-memory projection before connected consoles are notified; failed reads retain the
+External file edits and writes through other management clients are reconciled outside
+the write gate by periodically probing CPA's stored-file strong `ETag` via the lightweight
+`/v8/management/config/config-version` endpoint and checking a fingerprint of its applied
+runtime configuration (rapidly during the post-save reload window, and on a slower periodic
+audit cadence in steady state). When a gateway omits strong ETags or refuses conditional
+probes, or when `OMCPA_STATE_CONDITIONAL_REFRESH=false` is set, reconciliation falls back
+to full YAML and runtime-fingerprint checks on every tick. A changed baseline replaces the
+full in-memory projection before connected consoles are notified; failed reads retain the
 last successful baseline and are retried. Pending batches validate their baseline
 before their first write, and a stale batch reports a conflict and reloads upstream
 state. The configuration revision identifies the persisted document, not completion
