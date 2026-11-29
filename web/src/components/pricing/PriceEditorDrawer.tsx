@@ -4,6 +4,7 @@ import { Collapse } from '@/components/ui/accordion';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
+import { ResponsiveSegmented } from '../common/ResponsiveSegmented';
 import { Tabs } from '@/components/ui/tabs';
 import { NumberInput } from '../common/NumberInput';
 import { ParagraphPlaceholder } from '../common/ContentPlaceholder';
@@ -722,10 +723,11 @@ const PreviewRows: React.FC<{
       {laneTiers.length > 0 && (
         <div className={styles.calculator}>
           <span className={styles['calculator-label']}>{t('pricing.editor.preview_service_tier')}</span>
-          <Segmented<string>
+          <ResponsiveSegmented<string>
             size="sm"
             value={serviceTier}
             onChange={setPreviewServiceTier}
+            aria-label={t('pricing.editor.preview_service_tier')}
             options={[{ value: '', label: t('pricing.editor.lane_standard') }, ...laneTiers.map((name) => ({ value: name, label: name }))]}
             data-testid="pricing-preview-service-tier"
           />

@@ -15,6 +15,7 @@ import { useViewSearchParams } from '../../hooks/useViewSearchParams';
 import { useProviderBranding } from '../../hooks/useProviderBranding';
 import { ActionMenu } from '../../components/common/ActionMenu';
 import { PageHeader } from '../../components/common/PageHeader';
+import { ResponsiveSegmented } from '../../components/common/ResponsiveSegmented';
 import { SummaryStrip } from '../../components/common/SummaryStrip';
 import { FactList } from '../../components/common/FactList';
 import { SearchInput } from '../../components/common/SearchInput';
@@ -397,8 +398,8 @@ export const PricingPage: React.FC = () => {
               value={search}
               onChange={setSearch}
             />
-            <Segmented<BookFilter>
-              className={styles.filters}
+            <ResponsiveSegmented<BookFilter>
+              selectClassName={styles['filter-select']}
               aria-label={t('pricing.filter.label')}
               value={activeFilter}
               onChange={(value) => setParam('filter', value, 'all')}

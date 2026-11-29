@@ -116,7 +116,7 @@ export function SearchSelect<
       >
         <SheetContent
           side="bottom"
-          zIndex={1055}
+          zIndex={1150}
           destroyOnHidden
           className={styles['sheet']}
           style={{

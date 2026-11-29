@@ -52,7 +52,7 @@ export function Popover({ onOpenChange, afterOpenChange, ...props }: PopoverProp
           !next &&
           details.reason === 'outside-press' &&
           details.event.target instanceof Element &&
-          details.event.target.closest('[data-slot="select-content"], [data-slot="combobox-content"]')
+          details.event.target.closest('[data-slot="select-content"], [data-slot="combobox-content"], [data-slot="sheet-content"], [data-slot="sheet-backdrop"]')
         ) {
           details.cancel();
           return;

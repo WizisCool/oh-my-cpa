@@ -78,8 +78,8 @@ export function ActionMenu({ children, label }: ActionMenuProps) {
           onClick={(event) => {
             const target = event.target;
             const action = target instanceof Element ? target.closest('button, a[href]') : null;
-            // A select opens its own list from inside the menu; closing the menu would take it away.
-            if (action && !action.hasAttribute('disabled') && !action.matches('[data-slot="select-trigger"]')) {
+            // A select or combobox opens its own list from inside the menu; closing the menu would take it away.
+            if (action && !action.hasAttribute('disabled') && !action.matches('[data-slot="select-trigger"], [data-slot="combobox-trigger"]')) {
               setIsOpen(false);
             }
           }}

@@ -3251,7 +3251,7 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   height: 100%;
 }
 
-/* Both language codes occupy the same slot, so the trigger keeps one width in every
+/* Every language code occupies the same slot, so the trigger keeps one width in every
    reading language. */
 .language-trigger-code {
   display: inline-block;

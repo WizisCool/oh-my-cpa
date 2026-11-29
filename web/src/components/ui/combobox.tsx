@@ -36,6 +36,7 @@ export interface ComboboxProps<
   value?: ValueType;
   options?: OptionType[];
   placeholder?: React.ReactNode;
+  prefix?: React.ReactNode;
   disabled?: boolean;
   loading?: boolean;
   allowClear?: boolean;
@@ -100,6 +101,7 @@ export function Combobox<
   value,
   options = [],
   placeholder,
+  prefix,
   disabled,
   loading,
   allowClear,
@@ -730,7 +732,10 @@ export function Combobox<
                 )}
               </span>
             ) : (
-              renderSingleDisplay()
+              <>
+                {prefix ? <span className="inline-flex shrink-0 items-center text-muted-foreground" aria-hidden="true">{prefix}</span> : null}
+                {renderSingleDisplay()}
+              </>
             )}
             <span className="inline-flex shrink-0 items-center gap-1">
               {loading ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
