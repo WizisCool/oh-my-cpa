@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 )
 
 // Decoded rows are asserted whole by the golden cases under testdata/golden/; the
@@ -213,14 +215,33 @@ func TestDecodeEventKeepsTheCallerNotTheConnector(t *testing.T) {
 }
 
 // Records written before the gateway resolved forwarded headers kept only the connector's
-// loopback peer. The caller is then the last hop of the stored chain, because each proxy
-// appends the peer it accepted and anything a caller wrote itself sits to its left.
+// loopback peer. The caller is then the last valid hop of an untruncated stored chain,
+// because each proxy appends the peer it accepted and anything a caller wrote itself sits
+// to its left. A chain at security.MaxForwardedForHops may have lost trailing hops at
+// ingestion, so it falls back to the stored loopback peer.
 func TestClientAddressReadsTheCallerFromTheForwardedChain(t *testing.T) {
+	belowCap := make([]string, security.MaxForwardedForHops-1)
+	for index := range belowCap {
+		belowCap[index] = "198.51.100.9"
+	}
+	belowCap[len(belowCap)-1] = "203.0.113.7"
+
+	atCap := make([]string, security.MaxForwardedForHops)
+	for index := range atCap {
+		atCap[index] = "198.51.100.9"
+	}
+
 	for _, test := range []struct{ peer, forwardedFor, want string }{
 		{"127.0.0.1", "203.0.113.7, 198.51.100.9", "198.51.100.9"},
 		{"::1", "203.0.113.7", "203.0.113.7"},
+		{"[::1]:8080", "203.0.113.7", "203.0.113.7"},
+		{"127.0.0.1", "203.0.113.7, [2001:db8::1]:443", "2001:db8::1"},
 		{"127.0.0.1", "", "127.0.0.1"},
 		{"127.0.0.1", " , 203.0.113.7 , ", "203.0.113.7"},
+		{"127.0.0.1", "203.0.113.7, unknown", "127.0.0.1"},
+		{"127.0.0.1", "unknown, 203.0.113.7", "203.0.113.7"},
+		{"127.0.0.1", strings.Join(belowCap, ", "), "203.0.113.7"},
+		{"127.0.0.1", strings.Join(atCap, ", "), "127.0.0.1"},
 		{"198.51.100.9", "203.0.113.7", "198.51.100.9"},
 		{"", "", ""},
 	} {

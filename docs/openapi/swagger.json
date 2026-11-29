@@ -19659,7 +19659,7 @@
           ]
         },
         "client_ip": {
-          "description": "ClientIP is the address that names the caller, not the peer that delivered the\nrequest: it is the address CPA resolved from the forwarded headers when it\npublishes one, and otherwise the stored peer, except that a record holding only\nthe tunnel connector's loopback is read as the last forwarded hop (see\nusage.ClientAddress).",
+          "description": "ClientIP is the address that names the caller, not the peer that delivered the\nrequest: it is the address CPA resolved from the forwarded headers when it\npublishes one, and otherwise the stored peer, except that a record holding only\nthe tunnel connector's loopback is read as the last valid hop of an untruncated\nforwarded chain (see usage.ClientAddress).",
           "type": "string"
         },
         "cost_usd": {

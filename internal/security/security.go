@@ -455,17 +455,19 @@ func NormalizeClientIP(value string) *string {
 	return &normalized
 }
 
+// MaxForwardedForHops bounds how many valid hops NormalizeForwardedFor keeps.
+// A stored chain with this many hops may have had trailing proxy-appended hops
+// dropped at ingestion.
+const MaxForwardedForHops = 32
+
 // NormalizeForwardedFor preserves every valid hop in a proxy chain, in the order
 // the upstream sent it. Invalid or empty hops are omitted rather than allowing a
 // malformed diagnostic header to become an unbounded stored string.
 func NormalizeForwardedFor(value string) *string {
-	const (
-		maxHops  = 32
-		maxRunes = 2048
-	)
-	hops := make([]string, 0, maxHops)
+	const maxRunes = 2048
+	hops := make([]string, 0, MaxForwardedForHops)
 	for _, part := range strings.Split(value, ",") {
-		if len(hops) >= maxHops {
+		if len(hops) >= MaxForwardedForHops {
 			break
 		}
 		if normalized := NormalizeClientIP(strings.TrimSpace(part)); normalized != nil {
