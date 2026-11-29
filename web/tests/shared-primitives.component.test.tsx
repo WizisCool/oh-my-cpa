@@ -24,6 +24,7 @@ import { EmptyState } from '../src/components/common/EmptyState';
 import { Meter } from '../src/components/common/Meter';
 import { NumberInput } from '../src/components/common/NumberInput';
 import { Pager } from '../src/components/common/Pager';
+import { ResponsiveSegmented } from '../src/components/common/ResponsiveSegmented';
 import { SearchInput } from '../src/components/common/SearchInput';
 import { SectionHeading } from '../src/components/common/SectionHeading';
 import { SelectionBar } from '../src/components/common/SelectionBar';
@@ -1855,5 +1856,105 @@ describe('ShellLoading and LoadingRegion continuity', () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+});
+
+describe('ResponsiveSegmented', () => {
+  const makeOptions = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      value: `opt-${index + 1}`,
+      label: `Option ${index + 1}`,
+      selectLabel: `Compact ${index + 1}`,
+    }));
+
+  it('keeps Segmented within the inline limit and collapses to Select once options exceed it', async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ResponsiveSegmented
+        aria-label="Archive source"
+        value="opt-1"
+        options={makeOptions(4)}
+        onChange={onChange}
+      />,
+    );
+
+    expect(screen.getByRole('radiogroup', { name: 'Archive source' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: 'Archive source' })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Option 3' }));
+    expect(onChange).toHaveBeenCalledWith('opt-3');
+
+    rerender(
+      <ResponsiveSegmented
+        aria-label="Archive source"
+        value="opt-1"
+        options={makeOptions(5)}
+        onChange={onChange}
+      />,
+    );
+
+    expect(screen.queryByRole('radiogroup', { name: 'Archive source' })).toBeNull();
+    const trigger = screen.getByRole('combobox', { name: 'Archive source' });
+    expect(trigger.textContent).toContain('Compact 1');
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('option', { name: 'Compact 5' }));
+    expect(onChange).toHaveBeenCalledWith('opt-5');
+  });
+
+  it('collapses 3+ options to Select on phone viewports while keeping binary choices inline', () => {
+    const originalMatchMedia = window.matchMedia;
+    vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+      matches: query.includes('max-width: 640px'),
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    } as MediaQueryList));
+
+    try {
+      const { rerender } = render(
+        <ResponsiveSegmented aria-label="Scope" value="opt-1" options={makeOptions(2)} />,
+      );
+      expect(screen.getByRole('radiogroup', { name: 'Scope' })).toBeTruthy();
+
+      rerender(<ResponsiveSegmented aria-label="Scope" value="opt-1" options={makeOptions(3)} />);
+      expect(screen.queryByRole('radiogroup', { name: 'Scope' })).toBeNull();
+      expect(screen.getByRole('combobox', { name: 'Scope' })).toBeTruthy();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('preserves uncontrolled defaultValue and selections across Segmented and Select representations', async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ResponsiveSegmented
+        aria-label="Uncontrolled"
+        defaultValue="opt-2"
+        options={makeOptions(5)}
+        onChange={onChange}
+      />,
+    );
+
+    const trigger = screen.getByRole('combobox', { name: 'Uncontrolled' });
+    expect(trigger.textContent).toContain('Compact 2');
+
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('option', { name: 'Compact 4' }));
+    expect(onChange).toHaveBeenCalledWith('opt-4');
+    expect(screen.getByRole('combobox', { name: 'Uncontrolled' }).textContent).toContain('Compact 4');
+
+    // Shrinking back within maxInline preserves the uncontrolled selection inside Segmented.
+    rerender(
+      <ResponsiveSegmented
+        aria-label="Uncontrolled"
+        defaultValue="opt-2"
+        options={makeOptions(4)}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByRole('radio', { name: 'Option 4' }).getAttribute('aria-checked')).toBe('true');
   });
 });

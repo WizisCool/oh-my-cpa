@@ -7,6 +7,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
+import { ResponsiveSegmented } from '../common/ResponsiveSegmented';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, describeError } from '../../api/client';
 import { QUERY_KEYS } from '../../api/queryKeys';
@@ -140,6 +141,18 @@ function WindowOption({ id, account, t }: { id: string; account: WarmupCatalogAc
   return (
     <span className={styles['window-option']}>
       <span>{windowLabel(id, account, t)}</span>
+      {group && <span className={styles['window-option-group']}>{group}</span>}
+    </span>
+  );
+}
+
+/** Single-line window label used when the picker collapses to `Select` for many windows. */
+function WindowSelectOption({ id, account, t }: { id: string; account: WarmupCatalogAccount | undefined; t: TFunc }) {
+  const label = account?.windows.find((w) => w.id === id)?.label;
+  const group = label ? quotaWindowParts(toWarmupQuotaWindow(id, label)).group : null;
+  return (
+    <span className={styles['window-select-option']}>
+      <span className={styles['window-select-name']}>{windowLabel(id, account, t)}</span>
       {group && <span className={styles['window-option-group']}>{group}</span>}
     </span>
   );
@@ -318,14 +331,20 @@ function TaskEditorModal({
             {/* A grouped window names its model group too ("5小时限制" in "Gemini Models"), so the
                 options do not fit one row at any dialog width: laid out as a row each one was
                 truncated to its middle, which left two families' five-hour windows reading alike. */}
-            <Segmented
+            <ResponsiveSegmented
               block
               vertical
+              maxInline={4}
+              phoneMaxInline={4}
               classNames={{ label: styles['window-option-label'] }}
               aria-label={t('warmup.window_select')}
               value={draft.trigger.window || windows[0]}
               disabled={isDisabled}
-              options={windows.map((id) => ({ value: id, label: <WindowOption id={id} account={account} t={t} /> }))}
+              options={windows.map((id) => ({
+                value: id,
+                label: <WindowOption id={id} account={account} t={t} />,
+                selectLabel: <WindowSelectOption id={id} account={account} t={t} />,
+              }))}
               onChange={(win) => setTrigger({ window: String(win) })}
             />
           </div>

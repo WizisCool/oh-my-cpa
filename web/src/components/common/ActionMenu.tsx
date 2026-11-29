@@ -77,9 +77,11 @@ export function ActionMenu({ children, label }: ActionMenuProps) {
           aria-label={label ?? t('common.more')}
           onClick={(event) => {
             const target = event.target;
-            const action = target instanceof Element ? target.closest('button, a[href]') : null;
-            // A select opens its own list from inside the menu; closing the menu would take it away.
-            if (action && !action.hasAttribute('disabled') && !action.matches('[data-slot="select-trigger"]')) {
+            // Ignore clicks that bubbled through React portals (e.g. a SearchSelect bottom sheet or nested dialog).
+            if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
+            const action = target.closest('button, a[href]');
+            // A select or combobox opens its own list from inside the menu; closing the menu would take it away.
+            if (action && !action.hasAttribute('disabled') && !action.matches('[data-slot="select-trigger"], [data-slot="combobox-trigger"]')) {
               setIsOpen(false);
             }
           }}

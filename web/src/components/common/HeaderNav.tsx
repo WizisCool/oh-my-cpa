@@ -4,11 +4,11 @@ import { Button } from '@/components/ui/button';
 import { api } from '../../api/client';
 import { BookOpenOutlined, GithubOutlined, LogoutOutlined, ReloadOutlined, RollbackOutlined, Star } from '../icons';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
-import { useI18n, LANGUAGES } from '../../i18n';
 import { useTheme } from '../../theme/ThemeContext';
 import { ActionMenu } from './ActionMenu';
 import { ConfirmAction } from './ConfirmAction';
 import { HeaderAction } from './HeaderAction';
+import { LanguageSelect } from './LanguageSelect';
 import { PreferenceMenus } from './PreferenceMenus';
 import { useT } from '../../i18n';
 import { getAppConfig, resolveApiDocsUrl } from '../../types/config';
@@ -76,7 +76,6 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   const isDemo = isDemoMode();
   const apiDocsUrl = resolveApiDocsUrl(getAppConfig().basePath);
   const isPhone = useIsPhoneViewport();
-  const { lang, setLang } = useI18n();
   const { modePreference, setModePreference } = useTheme();
   const [demoSandboxChangeCount, setDemoSandboxChangeCount] = React.useState(0);
   React.useEffect(() => {
@@ -156,11 +155,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             </Button>
           ))}
           <span className="action-menu-label">{t('header.language')}</span>
-          {LANGUAGES.map((language) => (
-            <Button key={language.id} variant="ghost" aria-pressed={lang === language.id} onClick={() => setLang(language.id)}>
-              {language.name}
-            </Button>
-          ))}
+          <LanguageSelect block aria-label={t('header.language')} />
           {isDemo && (
             <Button variant="ghost" icon={<BookOpenOutlined />} href={apiDocsUrl} target="_blank" rel="noopener noreferrer" data-testid="demo-api-docs-link">
               {t('header.open_api_docs')}

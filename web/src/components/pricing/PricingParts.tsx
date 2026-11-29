@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Segmented } from '@/components/ui/segmented';
+import { ResponsiveSegmented } from '../common/ResponsiveSegmented';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { NumberInput } from '../common/NumberInput';
 import { ParagraphPlaceholder } from '../common/ContentPlaceholder';
@@ -674,10 +675,12 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
   return (
     <div className={styles['tier-sections']}>
       {lanes.length > 0 && (
-        <Segmented<string>
+        <ResponsiveSegmented<string>
           block
+          maxInline={3}
           value={lane}
           onChange={setActiveLane}
+          aria-label={t('pricing.editor.lane_title')}
           options={[
             { value: '', label: t('pricing.editor.lane_standard') },
             ...lanes.map((id) => ({ value: id, label: laneLabel(id) })),
