@@ -285,7 +285,9 @@ func applyTransportGuards(ctx context.Context, transport *http.Transport, target
 			if isBlockedIP(ip) {
 				return nil, fmt.Errorf("%w: blocked target IP", ErrInvalidServiceURL)
 			}
-			return baseDial(dialCtx, network, address)
+			// Dial the address that passed the check, not a spelling (such as a trailing dot) the
+			// dialer would send through name resolution.
+			return baseDial(dialCtx, network, net.JoinHostPort(ip.String(), port))
 		}
 		addrs, err := net.DefaultResolver.LookupIPAddr(dialCtx, host)
 		if err != nil || len(addrs) == 0 {
