@@ -32,7 +32,7 @@ use. What it cannot decide is whether a sentence reads well — that is `STYLE.m
    prefix can span files (`af.*` lives in `authFiles.ts`, `pg.*` in `agent.ts`), so place an id
    beside the ones it belongs with rather than guessing from its prefix.
 2. Add the same id to the same area file under `en/`, `zh-Hant/`, `ms/` and `vi/`.
-3. Run `pnpm check-i18n` and `pnpm type-check`. The three translations are typed against the source
+3. Run `pnpm check-i18n` and `pnpm type-check`. The four translations are typed against the source
    file (`satisfies Translation<typeof source>`), so a missing id is a compile error at the file
    where it is missing.
 4. Write it where it is rendered with `t('your.id')`. The key is a `MessageKey`, so a typo does not
