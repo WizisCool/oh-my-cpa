@@ -1,16 +1,14 @@
 import React from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import clsx from 'clsx';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { api, describeError } from '../../api/client';
 import { QUERY_KEYS } from '../../api/queryKeys';
 import { AppDrawer } from '../../components/common/AppDrawer';
 import { ConfirmAction } from '../../components/common/ConfirmAction';
 import { CopyButton } from '../../components/common/CopyButton';
-import { EmptyState } from '../../components/common/EmptyState';
 import { FactList } from '../../components/common/FactList';
 import { MetaLine } from '../../components/common/MetaLine';
-import { ResponsiveSegmented } from '../../components/common/ResponsiveSegmented';
 import { SectionHeading } from '../../components/common/SectionHeading';
 import { StatusLabel } from '../../components/common/StatusLabel';
 import { Switch } from '../../components/common/Switch';
@@ -19,19 +17,16 @@ import { Notice, useToast } from '../../components/feedback';
 import {
   EditOutlined,
   ExternalLinkOutlined,
+  EyeOutlined,
   RollbackOutlined,
-  SaveOutlined,
   StopOutlined,
   SyncOutlined,
 } from '../../components/icons';
 import { useI18n } from '../../i18n';
 import { useTokenDisplayStyle } from '../../types/tokenDisplayContext';
 import {
-  computePreviewModelShares,
   formatCompactServerId,
   formatRankingCount,
-  formatRankingDuration,
-  formatRankingExactCount,
   rankingDayTone,
   rankingParticipationTone,
   type RankingDaySyncStatus,
@@ -39,6 +34,7 @@ import {
 } from '../../types/ranking';
 import dayjs from '../../utils/time';
 import { RankingAvatar } from './RankingAvatar';
+import { RankingPreviewModal } from './RankingPreviewModal';
 import styles from './RankingPage.module.css';
 
 export interface RankingManageDrawerProps {
@@ -61,21 +57,11 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
   const queryClient = useQueryClient();
   const { style: tokenStyle } = useTokenDisplayStyle();
 
-  const [previewDay, setPreviewDay] = React.useState<'today' | 'yesterday'>('today');
-  const [serviceUrlDraft, setServiceUrlDraft] = React.useState(status.service_url);
+  const [isPreviewOpen, setIsPreviewOpen] = React.useState(false);
 
   React.useEffect(() => {
-    if (open) {
-      setServiceUrlDraft(status.service_url);
-    }
-  }, [open, status.service_url]);
-
-  const previewQuery = useQuery({
-    queryKey: QUERY_KEYS.rankingPreview(previewDay),
-    queryFn: () => api.getRankingPreview(previewDay),
-    enabled: open,
-    staleTime: 15_000,
-  });
+    if (!open) setIsPreviewOpen(false);
+  }, [open]);
 
   const toggleReportingMutation = useMutation({
     mutationFn: (enabled: boolean) => api.updateRankingSettings({
@@ -85,20 +71,6 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
     onSuccess: (next, enabled) => {
       onStatusUpdated(next);
       toast.success(enabled ? t('ranking.toast.resumed') : t('ranking.toast.paused'));
-    },
-    onError: (err) => toast.error(describeError(err)),
-  });
-
-  const saveServiceMutation = useMutation({
-    mutationFn: (serviceUrl: string) => api.updateRankingSettings({
-      service_url: serviceUrl.trim(),
-      config_revision: status.config_revision,
-    }),
-    onSuccess: (next) => {
-      onStatusUpdated(next);
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingAvatars });
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingLeaderboardPrefix });
-      toast.success(t('ranking.toast.service_saved'));
     },
     onError: (err) => toast.error(describeError(err)),
   });
@@ -140,8 +112,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
     onError: (err) => toast.error(describeError(err)),
   });
 
-  const canEditService = !status.has_credential && !status.pending_oauth;
-  const serviceChanged = serviceUrlDraft.trim() !== status.service_url;
+  const canResetBinding = status.has_credential || status.participation_state === 'service_url_mismatch';
   const canToggleReporting = status.participation_state === 'active' || status.participation_state === 'paused';
   const canWithdraw = status.has_credential && status.participation_state !== 'withdrawn';
   const canSync = status.has_credential
@@ -149,84 +120,20 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
     && status.reporting_enabled
     && status.participation_state === 'active';
 
-  const previewShares = React.useMemo(
-    () => computePreviewModelShares(previewQuery.data?.items ?? []),
-    [previewQuery.data?.items],
-  );
-
-  const renderDayCard = (label: string, day: RankingDaySyncStatus) => {
-    const needsForceOverride = day.status === 'conflict' || day.status === 'regression_hold';
-    const progressRatio = day.local_tokens > 0
-      ? Math.min(1, Math.max(0, day.committed_tokens / day.local_tokens))
-      : day.committed_revision > 0
-        ? 1
-        : 0;
-    return (
-      <div className={styles['ranking-day-card']} key={day.utc_day} data-testid={`ranking-day-${day.utc_day}`}>
-        <div className={styles['ranking-day-head']}>
-          <div className={styles['ranking-day-heading']}>
-            <span className={styles['ranking-day-title']}>{label}</span>
-            <span className={styles['ranking-day-date']}>{day.utc_day}</span>
-          </div>
-          <StatusLabel tone={rankingDayTone(day.status)}>
-            {t(`ranking.day_status.${day.status}` as Parameters<typeof t>[0])}
-          </StatusLabel>
-        </div>
-
-        <div className={styles['ranking-day-grid']}>
-          <div className={styles['ranking-day-stat']}>
-            <span className={styles['ranking-day-stat-label']}>{t('ranking.drawer.local_stats')}</span>
-            <span className={styles['ranking-day-stat-value']}>
-              {formatRankingCount(String(day.local_tokens), tokenStyle, lang)}
-            </span>
-            <span className={styles['ranking-day-stat-sub']}>
-              {t('ranking.strip.today_requests', { requests: day.local_requests.toLocaleString('en-US') })}
-            </span>
-          </div>
-
-          <div className={styles['ranking-day-stat']}>
-            <span className={styles['ranking-day-stat-label']}>{t('ranking.drawer.committed_stats')}</span>
-            {day.committed_revision > 0 ? (
-              <>
-                <span className={styles['ranking-day-stat-value']}>
-                  {formatRankingCount(String(day.committed_tokens), tokenStyle, lang)}
-                </span>
-                <span className={styles['ranking-day-stat-sub']}>
-                  {t('ranking.drawer.revision_tag', { rev: String(day.committed_revision) })}
-                </span>
-              </>
-            ) : (
-              <span className={styles['ranking-day-stat-empty']}>{t('ranking.drawer.not_synced_yet')}</span>
-            )}
-          </div>
-        </div>
-
-        {day.local_tokens > 0 && (
-          <progress
-            className={styles['ranking-sync-progress']}
-            value={Math.round(progressRatio * 100)}
-            max={100}
-            aria-label={`${label} ${t('ranking.drawer.committed_stats')}`}
-          />
-        )}
-
-        {day.has_ingest_gap && (
-          <Notice tone="info" title={t('ranking.drawer.ingest_gap_note')} />
-        )}
-        {day.status === 'conflict' && (
-          <Notice
-            tone="warning"
-            title={t('ranking.drawer.conflict_note', { remote: String(day.remote_conflict_revision ?? day.committed_revision) })}
-          />
-        )}
-        {day.status === 'regression_hold' && (
-          <Notice tone="warning" title={t('ranking.drawer.regression_note')} />
-        )}
-        {day.last_error_message && day.status !== 'conflict' && day.status !== 'regression_hold' && (
-          <Notice tone="error" title={day.last_error_message} />
-        )}
-        {needsForceOverride && canSync && (
-          <div>
+  const dayNotes = (day: RankingDaySyncStatus): React.ReactNode[] => {
+    const notes: React.ReactNode[] = [];
+    if (day.has_ingest_gap) {
+      notes.push(<Notice key="gap" tone="info" title={t('ranking.drawer.ingest_gap_note')} />);
+    }
+    if (day.status === 'conflict' || day.status === 'regression_hold') {
+      notes.push(
+        <Notice
+          key="hold"
+          tone="warning"
+          title={day.status === 'conflict'
+            ? t('ranking.drawer.conflict_note', { remote: String(day.remote_conflict_revision ?? day.committed_revision) })
+            : t('ranking.drawer.regression_note')}
+          action={canSync ? (
             <ConfirmAction
               title={t('ranking.drawer.force_sync_confirm_title')}
               description={t('ranking.drawer.force_sync_confirm_desc')}
@@ -235,16 +142,51 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
                 await syncMutation.mutateAsync({ force_conflict_override: true, target_day: day.utc_day });
               }}
             >
-              <Button size="sm" variant="secondary" icon={<SyncOutlined />} loading={syncMutation.isPending}>
+              <Button size="sm" icon={<SyncOutlined />} loading={syncMutation.isPending}>
                 {t('ranking.action.force_sync')}
               </Button>
             </ConfirmAction>
-          </div>
-        )}
-      </div>
-    );
+          ) : undefined}
+        />,
+      );
+    } else if (day.last_error_message) {
+      notes.push(<Notice key="error" tone="error" title={day.last_error_message} />);
+    }
+    return notes;
   };
 
+  const renderDay = (label: string, day: RankingDaySyncStatus) => (
+    <React.Fragment key={day.utc_day}>
+      <div role="row" className={styles['day-row']} data-testid={`ranking-day-${day.utc_day}`}>
+        <span role="cell" className={styles['day-name']}>
+          <span>{label}</span>
+          <span className={styles['day-date']}>{day.utc_day}</span>
+        </span>
+        <span role="cell" className={styles['day-num']} data-tip={t('ranking.strip.today_requests', { requests: day.local_requests.toLocaleString('en-US') })}>
+          {formatRankingCount(String(day.local_tokens), tokenStyle, lang)}
+        </span>
+        <span role="cell" className={styles['day-num']}>
+          {day.committed_revision > 0 ? (
+            <span data-tip={t('ranking.drawer.revision_tag', { rev: String(day.committed_revision) })}>
+              {formatRankingCount(String(day.committed_tokens), tokenStyle, lang)}
+            </span>
+          ) : (
+            <span className={styles['day-none']}>—</span>
+          )}
+        </span>
+        <span role="cell" className={styles['day-state']}>
+          <StatusLabel tone={rankingDayTone(day.status)}>
+            {t(`ranking.day_status.${day.status}` as Parameters<typeof t>[0])}
+          </StatusLabel>
+        </span>
+      </div>
+      {dayNotes(day).map((note, index) => (
+        <div key={index} className={styles['day-note']}>{note}</div>
+      ))}
+    </React.Fragment>
+  );
+
+  const canEditProfile = status.has_credential && status.participation_state !== 'disabled';
   const fullServerId = status.cpa_server_id || status.bound_server_id || '';
   const identityFacts = [
     ...(status.client_id
@@ -252,7 +194,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
           key: 'seat',
           label: t('ranking.drawer.seat_id'),
           value: (
-            <span className={styles['ranking-fact-inline']}>
+            <span className={styles['fact-inline']}>
               <code>{status.client_id}</code>
               <CopyButton text={status.client_id} />
             </span>
@@ -264,7 +206,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
           key: 'server',
           label: t('ranking.drawer.cpa_server_id'),
           value: (
-            <span className={styles['ranking-fact-inline']}>
+            <span className={styles['fact-inline']}>
               <code data-tip={fullServerId}>{formatCompactServerId(fullServerId)}</code>
               <CopyButton text={fullServerId} />
             </span>
@@ -275,8 +217,8 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
       key: 'service',
       label: t('ranking.drawer.service_url'),
       value: (
-        <span className={styles['ranking-fact-inline']}>
-          <span className={styles['ranking-service-text']}>{status.service_url}</span>
+        <span className={styles['fact-inline']}>
+          <span className={styles['fact-text']} data-tip={status.service_url} data-tip-overflow="">{status.service_url}</span>
           <ToolButton
             variant="ghost"
             size="icon-sm"
@@ -300,95 +242,64 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
       widthKey="ranking-manage"
       data-testid="ranking-manage-drawer"
     >
-      <div className={styles['ranking-drawer-body']}>
-        <section className={styles['ranking-drawer-section']}>
-          <SectionHeading
-            title={t('ranking.drawer.identity_section')}
-            extra={(
-              <StatusLabel tone={rankingParticipationTone(status.participation_state, status.reporting_enabled)}>
-                {t(`ranking.status.${status.participation_state}` as Parameters<typeof t>[0])}
-              </StatusLabel>
-            )}
-          />
-          {status.display_name && (
-            <div className={styles['ranking-drawer-identity-card']}>
-              <div className={styles['ranking-participant-cell']}>
-                <RankingAvatar avatarId={status.avatar_id} name={status.display_name} size={40} />
-                <div className={styles['ranking-status-body']}>
-                  <span className={styles['ranking-status-name']}>{status.display_name}</span>
-                  {status.last_sync_at_ms && (
-                    <MetaLine>
-                      <span>{t('ranking.strip.last_sync', { time: dayjs(status.last_sync_at_ms).format('MM-DD HH:mm') })}</span>
-                    </MetaLine>
-                  )}
-                </div>
-              </div>
-              {status.has_credential && status.participation_state !== 'disabled' && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<EditOutlined />}
-                  onClick={onOpenProfileModal}
-                  data-testid="ranking-update-profile"
-                >
-                  {t('ranking.action.update_profile')}
-                </Button>
-              )}
-            </div>
-          )}
-          <FactList facts={identityFacts} emphasis="quiet" />
-          {!status.display_name && status.has_credential && status.participation_state !== 'disabled' && (
-            <div>
-              <Button
-                size="sm"
+      <div className={styles['drawer']}>
+        <section className={styles['drawer-section']}>
+          <div className={styles['seat-head']}>
+            <RankingAvatar avatarId={status.avatar_id} name={status.display_name} size={40} />
+            <span className={styles['seat-head-text']}>
+              {status.display_name && <span className={styles['seat-head-name']}>{status.display_name}</span>}
+              <MetaLine>
+                <StatusLabel tone={rankingParticipationTone(status.participation_state, status.reporting_enabled)}>
+                  {t(`ranking.status.${status.participation_state}` as Parameters<typeof t>[0])}
+                </StatusLabel>
+                {status.last_sync_at_ms && (
+                  <span>{t('ranking.strip.last_sync', { time: dayjs(status.last_sync_at_ms).format('MM-DD HH:mm') })}</span>
+                )}
+              </MetaLine>
+            </span>
+            {canEditProfile && (
+              <ToolButton
+                variant="ghost"
                 icon={<EditOutlined />}
+                label={t('ranking.action.update_profile')}
                 onClick={onOpenProfileModal}
                 data-testid="ranking-update-profile"
-              >
-                {t('ranking.action.update_profile')}
-              </Button>
-            </div>
-          )}
-          {canEditService && (
-            <div className={styles['ranking-service-row']}>
-              <Input
-                value={serviceUrlDraft}
-                onChange={(event) => setServiceUrlDraft(event.target.value)}
-                placeholder={t('ranking.modal.service_placeholder')}
-                className={styles['ranking-service-input']}
-                data-testid="ranking-drawer-service-url"
               />
-              <Button
-                icon={<SaveOutlined />}
-                disabled={!serviceChanged || !serviceUrlDraft.trim()}
-                loading={saveServiceMutation.isPending}
-                onClick={() => saveServiceMutation.mutate(serviceUrlDraft)}
-                data-testid="ranking-drawer-save-service"
-              >
-                {t('ranking.action.save_service')}
-              </Button>
-            </div>
-          )}
+            )}
+          </div>
+          <FactList facts={identityFacts} emphasis="quiet" />
         </section>
 
-        <section className={styles['ranking-drawer-section']}>
+        <section className={styles['drawer-section']}>
           <SectionHeading
             title={t('ranking.drawer.reporting_section')}
-            extra={canSync ? (
-              <Button
-                size="sm"
-                icon={<SyncOutlined spin={syncMutation.isPending} />}
-                loading={syncMutation.isPending}
-                onClick={() => syncMutation.mutate({})}
-                data-testid="ranking-drawer-sync-now"
-              >
-                {t('ranking.action.sync_now')}
-              </Button>
-            ) : undefined}
+            extra={(
+              <span className={styles['drawer-tools']}>
+                <ToolButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<EyeOutlined />}
+                  label={t('ranking.action.open_preview')}
+                  onClick={() => setIsPreviewOpen(true)}
+                  data-testid="ranking-open-preview-btn"
+                />
+                {canSync && (
+                  <ToolButton
+                    size="sm"
+                    variant="ghost"
+                    icon={<SyncOutlined spin={syncMutation.isPending} />}
+                    label={t('ranking.action.sync_now')}
+                    disabled={syncMutation.isPending}
+                    onClick={() => syncMutation.mutate({})}
+                    data-testid="ranking-drawer-sync-now"
+                  />
+                )}
+              </span>
+            )}
           />
           {canToggleReporting && (
-            <div className={styles['ranking-setting-surface']}>
-              <span className={styles['ranking-setting-label']}>{t('ranking.drawer.reporting_switch')}</span>
+            <label className={styles['setting-row']}>
+              <span>{t('ranking.drawer.reporting_switch')}</span>
               <Switch
                 checked={status.reporting_enabled}
                 disabled={!status.usage_ingest_active && !status.reporting_enabled}
@@ -397,76 +308,24 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
                 aria-label={t('ranking.drawer.reporting_switch')}
                 data-testid="ranking-reporting-switch"
               />
+            </label>
+          )}
+          <div role="table" className={styles['days']} aria-label={t('ranking.drawer.reporting_section')}>
+            <div role="row" className={clsx(styles['day-row'], styles['day-head'])}>
+              <span role="columnheader" />
+              <span role="columnheader" className={styles['day-num']}>{t('ranking.drawer.local_stats')}</span>
+              <span role="columnheader" className={styles['day-num']}>{t('ranking.drawer.committed_stats')}</span>
+              <span role="columnheader" />
             </div>
-          )}
-          {renderDayCard(t('ranking.drawer.today_label'), status.today)}
-          {renderDayCard(t('ranking.drawer.yesterday_label'), status.yesterday)}
+            {renderDay(t('ranking.drawer.today_label'), status.today)}
+            {renderDay(t('ranking.drawer.yesterday_label'), status.yesterday)}
+          </div>
         </section>
 
-        <section className={styles['ranking-drawer-section']}>
-          <SectionHeading
-            title={t('ranking.drawer.preview_section')}
-            extra={(
-              <ResponsiveSegmented
-                size="small"
-                value={previewDay}
-                onChange={(val) => setPreviewDay(val as 'today' | 'yesterday')}
-                options={[
-                  { value: 'today', label: t('ranking.periods.today') },
-                  { value: 'yesterday', label: t('ranking.periods.yesterday') },
-                ]}
-              />
-            )}
-          />
-          {previewQuery.data && previewShares.length > 0 ? (
-            <>
-              <MetaLine>
-                <span>{previewQuery.data.utc_day}</span>
-                <span>
-                  {previewQuery.data.source === 'usage_facts_daily'
-                    ? t('ranking.drawer.preview_source_facts')
-                    : t('ranking.drawer.preview_source_events')}
-                </span>
-                <span>{`${t('ranking.table.tokens')} ${formatRankingCount(String(previewQuery.data.total_tokens), tokenStyle, lang)}`}</span>
-              </MetaLine>
-              <div className={styles['ranking-preview-list']} data-testid="ranking-preview-list">
-                {previewShares.map(({ item, barRatio, sharePercent }) => (
-                  <div key={item.model} className={styles['ranking-preview-row']}>
-                    <div className={styles['ranking-preview-head']}>
-                      <span className={styles['ranking-preview-model']}>{item.model}</span>
-                      <span className={styles['ranking-preview-volume']}>
-                        <span>{formatRankingCount(item.total_tokens, tokenStyle, lang)}</span>
-                        <span className={styles['ranking-preview-share']}>{sharePercent}</span>
-                      </span>
-                    </div>
-                    <span className={styles['ranking-preview-track']} aria-hidden="true">
-                      <span
-                        className={styles['ranking-preview-fill']}
-                        style={{ transform: `scaleX(${barRatio})` }}
-                      />
-                    </span>
-                    <MetaLine className={styles['ranking-preview-meta']}>
-                      <span>{`${t('ranking.table.requests')} ${formatRankingExactCount(item.request_count)}`}</span>
-                      {item.ttft_avg_ms !== null && (
-                        <span>{`${t('ranking.table.ttft')} ${formatRankingDuration(item.ttft_avg_ms)}`}</span>
-                      )}
-                      {item.latency_avg_ms !== null && (
-                        <span>{`${t('ranking.table.latency')} ${formatRankingDuration(item.latency_avg_ms)}`}</span>
-                      )}
-                    </MetaLine>
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <EmptyState size="compact" title={t('ranking.drawer.preview_empty')} />
-          )}
-        </section>
-
-        {(canWithdraw || status.has_credential) && (
-          <section className={styles['ranking-drawer-section']}>
+        {canResetBinding && (
+          <section className={styles['drawer-section']}>
             <SectionHeading title={t('ranking.drawer.danger_section')} />
-            <div className={styles['ranking-danger-actions']}>
+            <div className={styles['danger-actions']}>
               {canWithdraw && (
                 <ConfirmAction
                   title={t('ranking.drawer.withdraw_confirm_title')}
@@ -488,31 +347,34 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
                 </ConfirmAction>
               )}
 
-              {status.has_credential && (
-                <ConfirmAction
-                  title={t('ranking.drawer.reset_confirm_title')}
-                  description={t('ranking.drawer.reset_confirm_desc')}
-                  confirmLabel={t('ranking.action.reset')}
-                  isDanger
-                  onConfirm={async () => {
-                    await resetMutation.mutateAsync();
-                  }}
+              <ConfirmAction
+                title={t('ranking.drawer.reset_confirm_title')}
+                description={t('ranking.drawer.reset_confirm_desc')}
+                confirmLabel={t('ranking.action.reset')}
+                isDanger
+                onConfirm={async () => {
+                  await resetMutation.mutateAsync();
+                }}
+              >
+                <Button
+                  variant="ghost"
+                  icon={<RollbackOutlined />}
+                  disabled={status.reporting_enabled && status.participation_state === 'active'}
+                  loading={resetMutation.isPending}
+                  data-testid="ranking-reset-btn"
                 >
-                  <Button
-                    variant="ghost"
-                    icon={<RollbackOutlined />}
-                    disabled={status.reporting_enabled && status.participation_state === 'active'}
-                    loading={resetMutation.isPending}
-                    data-testid="ranking-reset-btn"
-                  >
-                    {t('ranking.action.reset')}
-                  </Button>
-                </ConfirmAction>
-              )}
+                  {t('ranking.action.reset')}
+                </Button>
+              </ConfirmAction>
             </div>
           </section>
         )}
       </div>
+
+      <RankingPreviewModal
+        open={open && isPreviewOpen}
+        onClose={() => setIsPreviewOpen(false)}
+      />
     </AppDrawer>
   );
 };

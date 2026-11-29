@@ -1753,7 +1753,6 @@ export const api = {
   },
 
   async updateRankingSettings(payload: {
-    service_url?: string;
     reporting_enabled?: boolean;
     config_revision?: number;
   }): Promise<RankingStatus> {
@@ -1802,10 +1801,9 @@ export const api = {
     });
   },
 
-  async resetRankingLocal(payload?: { service_url?: string }): Promise<RankingStatus> {
+  async resetRankingLocal(): Promise<RankingStatus> {
     return request<RankingStatus>('/management/ranking/reset', {
       method: 'POST',
-      body: JSON.stringify(payload ?? {}),
     });
   },
 };

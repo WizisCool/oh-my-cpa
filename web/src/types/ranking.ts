@@ -16,7 +16,8 @@ export type RankingParticipationState =
   | 'withdrawn'
   | 'disabled'
   | 'auth_invalid'
-  | 'server_id_mismatch';
+  | 'server_id_mismatch'
+  | 'service_url_mismatch';
 
 export type RankingDayStateKind =
   | 'idle'
@@ -366,6 +367,7 @@ export function rankingParticipationTone(
     case 'not_joined':
       return 'neutral';
     case 'server_id_mismatch':
+    case 'service_url_mismatch':
       return 'warn';
     case 'disabled':
     case 'auth_invalid':

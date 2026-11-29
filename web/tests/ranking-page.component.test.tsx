@@ -1,9 +1,11 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes } from 'react-router-dom';
 import { installOmcApi, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 import { RankingPage } from '../src/pages/ranking/RankingPage';
+import { RankingGitHubReturnPage } from '../src/pages/ranking/RankingGitHubReturnPage';
+import { announceAuthorizationOutcome, subscribeAuthorizationOutcome } from '../src/pages/ranking/githubAuthorization';
 import { ThemeProvider } from '../src/theme/ThemeContext';
 import type {
   RankingAvatarCatalog,
@@ -164,6 +166,7 @@ function mount(route = '/ranking') {
   return renderWithOmc(
     <Routes>
       <Route path="/ranking" element={<ThemeProvider><RankingPage /></ThemeProvider>} />
+      <Route path="/ranking/github-return" element={<ThemeProvider><RankingGitHubReturnPage /></ThemeProvider>} />
     </Routes>,
     { route },
   );
@@ -208,9 +211,18 @@ describe('RankingPage workflows', () => {
 
     mount('/ranking');
 
-    expect(await screen.findByText('TopLeader')).toBeTruthy();
+    // The leader stands on the podium and keeps its row in the full standings below it.
+    expect(await screen.findAllByText('TopLeader')).toHaveLength(2);
     fireEvent.click(await screen.findByTestId('ranking-join-btn'));
-    expect(await screen.findByTestId('ranking-join-modal')).toBeTruthy();
+    const join = await screen.findByRole('dialog', { name: 'Join Community Ranking' });
+    expect(within(join).queryByRole('textbox')).toBeNull();
+
+    // The terms come first, and only an explicit agreement opens the next step.
+    const proceed = await screen.findByTestId('ranking-terms-continue');
+    expect(proceed.hasAttribute('disabled') || proceed.getAttribute('aria-disabled') === 'true').toBe(true);
+    fireEvent.click(screen.getByTestId('ranking-terms-agree'));
+    await waitFor(() => expect(screen.getByTestId('ranking-terms-continue').hasAttribute('disabled')).toBe(false));
+    fireEvent.click(screen.getByTestId('ranking-terms-continue'));
 
     const avatarOpt = await screen.findByTestId('ranking-avatar-opt-02');
     fireEvent.click(avatarOpt);
@@ -226,11 +238,127 @@ describe('RankingPage workflows', () => {
     expect((await screen.findAllByText('SelfRunner')).length).toBeGreaterThan(0);
   });
 
+  it('opens GitHub in its own window on the click and finishes when the return page hands back the outcome', async () => {
+    let currentStatus = NOT_JOINED_STATUS;
+    const pending: RankingStatus = {
+      ...NOT_JOINED_STATUS,
+      participation_state: 'pending_oauth',
+      has_credential: true,
+      pending_oauth: { authorize_url: 'https://ranking.example/auth/github/start?request_id=r1', is_expired: false },
+      config_revision: 2,
+    };
+    const authWindow = { closed: false, opener: {} as unknown, location: { replace: vi.fn() }, close: vi.fn() };
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
+    const complete = vi.fn(() => ({ outcome: 'completed', created: true, status: ACTIVE_STATUS }));
+    api.on('GET', '/management/ranking/status', () => currentStatus);
+    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+    api.on('GET', '/management/ranking/avatars', () => AVATARS);
+    api.on('POST', '/management/ranking/register/start', () => {
+      // The window is already open while the service is still being asked for the address.
+      expect(openSpy).toHaveBeenCalledWith('', 'omc-ranking-github', expect.stringContaining('popup'));
+      currentStatus = pending;
+      return pending;
+    });
+    api.on('POST', '/management/ranking/register/complete', complete);
+
+    mount('/ranking');
+    fireEvent.click(await screen.findByTestId('ranking-join-btn'));
+    fireEvent.click(await screen.findByTestId('ranking-terms-agree'));
+    fireEvent.click(screen.getByTestId('ranking-terms-continue'));
+    fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
+
+    expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
+    await waitFor(() => expect(authWindow.location.replace).toHaveBeenCalledWith(pending.pending_oauth!.authorize_url));
+    expect(authWindow.opener).toBeNull();
+
+    currentStatus = ACTIVE_STATUS;
+    await expect(announceAuthorizationOutcome({ outcome: 'completed', created: true, status: ACTIVE_STATUS })).resolves.toBe(true);
+    await waitFor(() => {
+      const modal = screen.queryByTestId('ranking-join-modal');
+      expect(modal === null || modal.hasAttribute('data-closed') || modal.hasAttribute('hidden')).toBe(true);
+    });
+    // Holding its own window, the tab waited for the outcome instead of asking on a timer.
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('finishes the registration on the return page, hands the outcome over and closes the window', async () => {
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    api.on('POST', '/management/ranking/register/complete', () => ({ outcome: 'completed', created: true, status: ACTIVE_STATUS }));
+    const received = vi.fn();
+    const unsubscribe = subscribeAuthorizationOutcome(received);
+
+    mount('/ranking/github-return');
+
+    await waitFor(() => expect(received).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'completed' })));
+    await waitFor(() => expect(closeSpy).toHaveBeenCalled());
+    expect(await screen.findByText('SelfRunner')).toBeTruthy();
+    unsubscribe();
+  });
+
+  it('offers the way back and a retry when GitHub has still not answered once polling stops', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let pending = true;
+      api.on('POST', '/management/ranking/register/complete', () => (pending
+        ? { outcome: 'pending', retry_after_seconds: 1, status: ACTIVE_STATUS }
+        : { outcome: 'completed', created: true, status: ACTIVE_STATUS }));
+
+      mount('/ranking/github-return');
+
+      const retry = await (async () => {
+        for (let step = 0; step < 20; step += 1) {
+          const button = screen.queryByTestId('ranking-github-return-retry');
+          if (button) return button;
+          await vi.advanceTimersByTimeAsync(1000);
+        }
+        throw new Error('retry never offered');
+      })();
+      expect(screen.getByTestId('ranking-github-return-back').closest('[data-hidden]')).toBeNull();
+
+      pending = false;
+      fireEvent.click(retry);
+      expect(await screen.findByText('SelfRunner')).toBeTruthy();
+      expect(screen.queryByTestId('ranking-github-return-retry')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('loads snapshots on demand in a dialog and returns to the drawer on close', async () => {
+    api.on('GET', '/management/ranking/status', () => NOT_JOINED_STATUS);
+    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+    api.on('GET', '/management/ranking/preview', ({ query }) => query.get('day') === 'yesterday' ? {
+      ...PREVIEW,
+      utc_day: '2026-04-19',
+      items: [{ ...PREVIEW.items[0], model: 'yesterday-model' }],
+    } : PREVIEW);
+
+    mount('/ranking');
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Participation & Sync' });
+    expect(within(drawer).queryByRole('textbox')).toBeNull();
+    expect(within(drawer).queryByText('claude-sonnet-4-6')).toBeNull();
+    expect(api.requests.some((r) => r.path === '/management/ranking/preview')).toBe(false);
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'View Preview' }));
+    const preview = within(await screen.findByRole('dialog', { name: 'Snapshot Preview' }));
+    expect(await preview.findByText('claude-sonnet-4-6')).toBeTruthy();
+
+    fireEvent.click(preview.getByRole('radio', { name: 'Yesterday' }));
+    expect(await preview.findByText('yesterday-model')).toBeTruthy();
+    expect(preview.queryByText('claude-sonnet-4-6')).toBeNull();
+
+    fireEvent.click(preview.getByRole('button', { name: 'Close' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Snapshot Preview' })).toBeNull();
+      expect(screen.getByRole('dialog', { name: 'Participation & Sync' })).toBe(drawer);
+    });
+  });
+
   it('toggles reporting switch and runs manual sync from participation management drawer', async () => {
     let currentStatus = ACTIVE_STATUS;
     api.on('GET', '/management/ranking/status', () => currentStatus);
     api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
-    api.on('GET', '/management/ranking/preview', () => PREVIEW);
     api.on('PUT', '/management/ranking/settings', ({ body }) => {
       const payload = body as { reporting_enabled?: boolean };
       currentStatus = {
@@ -253,7 +381,6 @@ describe('RankingPage workflows', () => {
 
     fireEvent.click(screen.getByTestId('ranking-manage-btn'));
     expect(await screen.findByTestId('ranking-manage-drawer')).toBeTruthy();
-    expect(await screen.findByText('claude-sonnet-4-6')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('ranking-drawer-sync-now'));
     await waitFor(() => {

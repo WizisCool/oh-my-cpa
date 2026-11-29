@@ -16,7 +16,7 @@ it('sends Ranking API requests under configured basePath with expected verbs and
   await api.getRankingLeaderboard('ttft', 'month', true);
   await api.getRankingAvatars(true);
   await api.getRankingPreview('yesterday');
-  await api.updateRankingSettings({ service_url: 'https://ranking.router-for.ai', reporting_enabled: false, config_revision: 3 });
+  await api.updateRankingSettings({ reporting_enabled: false, config_revision: 3 });
   await api.startRankingRegistration({ avatar_id: null });
   await api.startRankingRegistration({ avatar_id: '04' });
   await api.completeRankingRegistration();
@@ -38,7 +38,6 @@ it('sends Ranking API requests under configured basePath with expected verbs and
   expect(new URL(calls[3]!.url, 'http://127.0.0.1').searchParams.get('day')).toBe('yesterday');
   expect(calls[4]!.method).toBe('PUT');
   expect(JSON.parse(calls[4]!.body!)).toEqual({
-    service_url: 'https://ranking.router-for.ai',
     reporting_enabled: false,
     config_revision: 3,
   });
@@ -50,6 +49,7 @@ it('sends Ranking API requests under configured basePath with expected verbs and
   expect(JSON.parse(calls[9]!.body!)).toEqual({ force_conflict_override: true, target_day: '2026-04-20' });
   expect(calls[10]!.url).toContain('/management/ranking/withdraw');
   expect(calls[11]!.url).toContain('/management/ranking/reset');
+  expect(calls[11]!.body).toBeUndefined();
 });
 
 it('propagates ranking_unavailable structured error code cleanly', async () => {

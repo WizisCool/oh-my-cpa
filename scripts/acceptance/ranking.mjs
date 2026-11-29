@@ -33,6 +33,7 @@ export function createFakeRankingServer() {
   let pendingRequestId = null;
   let boundCredential = null;
   let avatarId = '1';
+  let returnTo = '';
   const clientId = '10002';
   const displayName = 'E2E-Operator';
 
@@ -62,7 +63,14 @@ export function createFakeRankingServer() {
       return;
     }
 
+    // Stands in for GitHub's consent and the service's callback: the browser goes straight back
+    // to the console's return address, as the service does once GitHub has answered.
     if (request.method === 'GET' && url.pathname === '/v1/auth/github/start') {
+      if (returnTo) {
+        response.writeHead(302, { Location: returnTo, 'Referrer-Policy': 'no-referrer' });
+        response.end();
+        return;
+      }
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       response.end('<!doctype html><title>OAuth OK</title><p>Authorized</p>');
       return;
@@ -129,6 +137,7 @@ export function createFakeRankingServer() {
       }
       boundCredential = auth.slice('Bearer '.length).trim();
       if (body.avatar_id) avatarId = String(body.avatar_id);
+      returnTo = typeof body.return_to === 'string' ? body.return_to : '';
       pendingRequestId = 'e2e-reg-req-1';
       const addr = server.address();
       json(response, 200, {
@@ -195,27 +204,9 @@ export function createFakeRankingServer() {
 }
 
 export async function runRankingAcceptance({ appURL, page, check, checkEventually, fakeRanking, fakeRankingURL }) {
-  const initial = await page.evaluate(async ({ base, target }) => {
-    const cookieMatch = document.cookie.match(/(?:^|;\s*)omc_csrf=([^;]+)/);
-    const csrf = cookieMatch ? decodeURIComponent(cookieMatch[1]) : '';
-    const statusResp = await fetch(`${base}/api/v1/management/ranking/status`, { credentials: 'include' });
-    const status = await statusResp.json();
-    const putResp = await fetch(`${base}/api/v1/management/ranking/settings`, {
-      method: 'PUT',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-      },
-      body: JSON.stringify({
-        service_url: target,
-        config_revision: status.config_revision,
-      }),
-    });
-    return { status: putResp.status };
-  }, { base: appURL, target: fakeRankingURL });
-  check('ranking service URL updates to controlled local fake server', initial.status === 200, `status=${initial.status}`);
+  const response = await page.request.get(`${appURL}/api/v1/management/ranking/status`);
+  const status = await response.json();
+  check('ranking uses the local service configured at startup', response.ok() && status.service_url === fakeRankingURL);
 
   await page.goto(`${appURL}/ranking`, { waitUntil: 'domcontentloaded' });
   await page.getByTestId('ranking-page').waitFor({ state: 'visible', timeout: 15000 });
@@ -223,22 +214,38 @@ export async function runRankingAcceptance({ appURL, page, check, checkEventuall
     (await page.getByTestId('ranking-page').innerText()).includes('AlphaGateway'),
   );
 
-  // Switch board tab to TTFT and back to Overall.
-  await page.getByTestId('ranking-board-tabs').getByText(/首字延迟|First-Token Latency/).click();
-  await checkEventually('ranking switches to TTFT board cleanly', () =>
-    fakeRanking.requests.some((req) => req.path === '/v1/leaderboards/ttft/today'),
+  // The overall board's specialty boards stand under its podium; one opens its full standings.
+  await checkEventually('overall board shows the TTFT leader among its specialty boards', async () =>
+    fakeRanking.requests.some((req) => req.path === '/v1/leaderboards/ttft/today')
+      && (await page.getByTestId('ranking-specialty-ttft').innerText()).includes('AlphaGateway'),
   );
-  await page.getByTestId('ranking-board-tabs').getByText(/综合总榜|Overall/).click();
+  await page.getByTestId('ranking-specialty-ttft').click();
+  await page.getByTestId('ranking-specialty-modal').waitFor({ state: 'visible' });
+  check('specialty board opens its full standings in a modal',
+    new URL(page.url()).searchParams.get('board') === 'ttft'
+      && (await page.getByTestId('ranking-specialty-modal').innerText()).includes('AlphaGateway'));
+  await page.keyboard.press('Escape');
+  await page.getByTestId('ranking-specialty-modal').waitFor({ state: 'hidden' });
 
   // Join via GitHub OAuth flow against controlled local server with explicit avatar choice.
   await page.getByTestId('ranking-join-btn').click();
   await page.getByTestId('ranking-join-modal').waitFor({ state: 'visible' });
+  check('join terms hold the next step until the reader agrees', await page.getByTestId('ranking-terms-continue').isDisabled());
+  await page.getByTestId('ranking-terms-agree').click();
+  await page.getByTestId('ranking-terms-continue').click();
   await page.getByTestId('ranking-avatar-opt-2').waitFor({ state: 'visible' });
   await page.getByTestId('ranking-avatar-opt-2').click();
+  const authWindowPromise = page.waitForEvent('popup');
   await page.getByTestId('ranking-start-oauth').click();
-  await page.getByTestId('ranking-oauth-waiting').waitFor({ state: 'visible' });
-  await page.getByTestId('ranking-check-oauth').click();
-  await page.getByTestId('ranking-join-modal').waitFor({ state: 'hidden' });
+  const authWindow = await authWindowPromise;
+  await checkEventually('GitHub return page finishes registration and hands the outcome to the starting tab', async () =>
+    !(await page.getByTestId('ranking-join-modal').isVisible().catch(() => false)),
+  );
+  await checkEventually('authorization window closes itself after handing back the outcome', () => authWindow.isClosed(), {
+    detail: async () => (authWindow.isClosed()
+      ? 'closed'
+      : `left open at ${authWindow.url()}: ${await authWindow.locator('body').innerText().catch(() => '')}`.slice(0, 400)),
+  });
 
   await checkEventually('completed OAuth registration binds seat and highlights self on leaderboard', async () => {
     const text = await page.getByTestId('ranking-page').innerText();
@@ -258,6 +265,24 @@ export async function runRankingAcceptance({ appURL, page, check, checkEventuall
   await page.getByTestId('ranking-manage-drawer').waitFor({ state: 'visible' });
   check('reporting switch is disabled while usage ingestion is off',
     await page.getByTestId('ranking-reporting-switch').isDisabled(),
+  );
+
+  const previewButton = page.getByTestId('ranking-open-preview-btn');
+  const previewDialog = page.getByTestId('ranking-preview-modal');
+  await previewButton.click();
+  const [yesterdayResponse] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith('/management/ranking/preview') && url.searchParams.get('day') === 'yesterday';
+    }),
+    previewDialog.getByRole('radio', { name: /^(昨日|Yesterday)$/ }).click(),
+  ]);
+  check('snapshot preview loads yesterday from the running console', yesterdayResponse.ok());
+  await page.keyboard.press('Escape');
+  await previewDialog.waitFor({ state: 'hidden' });
+  await checkEventually('closing the snapshot preview returns keyboard focus to the drawer', async () =>
+    await page.getByTestId('ranking-manage-drawer').isVisible()
+    && await previewButton.evaluate((button) => document.activeElement === button),
   );
 
   await page.getByTestId('ranking-withdraw-btn').click();
