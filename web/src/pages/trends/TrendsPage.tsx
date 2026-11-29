@@ -498,7 +498,7 @@ export const TrendsPage: React.FC = () => {
       foot: usage ? (
         <MetaLine className={styles['tile-foot']}>
           {changeText !== null && (
-            <span data-trend={change! > 0 ? 'up' : change! < 0 ? 'down' : undefined}>{t('trends.tile.vs_baseline', { value: changeText })}</span>
+            <span data-trend={Math.abs(change!) >= 0.0005 ? (change! > 0 ? 'up' : 'down') : undefined}>{t('trends.tile.vs_baseline', { value: changeText })}</span>
           )}
         </MetaLine>
       ) : null,

@@ -1,6 +1,6 @@
 /* Trends: where the deployment is heading. One column of panels; hue appears where it names a
-   series, a measured duration or a state, every other mark is ink. A change in volume is a
-   quantity, so its direction is told by sign and placement, never by the failure and success hues. */
+   series, a measured duration, a baseline delta or a state, every other mark is ink. In the volume
+   movers panel below, direction is told by sign and placement rather than by the state hues. */
 
 .page {
   max-width: 1440px;
@@ -716,6 +716,8 @@
 .tile-foot { flex-wrap: nowrap; column-gap: 10px; max-width: 100%; overflow: hidden; color: var(--fg-2); }
 .tile-foot > :global(.meta-line-item) { flex: none; }
 .tile-foot > :global(.meta-line-item:last-child) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-foot [data-trend='up'] { color: var(--trend-up); }
+.tile-foot [data-trend='down'] { color: var(--trend-down); }
 
 /* ── Identities ──────────────────────────────────────────────────────────── */
 /* A value's mark in a fixed box, then its name, which alone is cut short. */

@@ -21,6 +21,7 @@ import {
   resolveModePreference,
   sameThemePreferences,
   writeStoredThemePreferences,
+  type RiseHue,
   type ThemeModePreference,
   type ThemePreferences,
 } from './themePreference';
@@ -49,6 +50,8 @@ export interface ThemeContextValue {
   revision: number;
   setModePreference: (next: ThemeModePreference) => void;
   cycleModePreference: () => void;
+  /** Choose which state hue marks a rise; a fall takes the other. */
+  setRiseHue: (next: RiseHue) => void;
   setPaletteRef: (mode: ThemeMode, ref: PaletteRef) => void;
   openCustomEditor: (mode: ThemeMode) => void;
   closeCustomEditor: () => void;
@@ -194,6 +197,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [preferences.mode, previewMode, theme, themeMode]);
 
+  // Isolated from the palette effect above so flipping the delta convention touches only its root
+  // attribute without rewriting palette CSS variables or broadcasting `omc:theme-change`.
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset.trendRise = preferences.riseHue;
+  }, [preferences.riseHue]);
+
   React.useEffect(() => {
     writeStoredThemePreferences(preferences, isDirty);
   }, [preferences, isDirty]);
@@ -213,6 +222,17 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const cycleModePreference = React.useCallback(() => {
     setModePreference(nextModePreference(preferences.mode));
   }, [preferences.mode, setModePreference]);
+
+  /**
+   * setRiseHue flips the delta convention.
+   *
+   * It moves no palette token: the two state hues stay the palette's, and only which of them marks a
+   * rise changes, so a custom palette keeps the colours its author chose under either convention.
+   */
+  const setRiseHue = React.useCallback(
+    (next: RiseHue) => commit((current) => ({ ...current, riseHue: next })),
+    [commit],
+  );
 
   const setPaletteRef = React.useCallback(
     (mode: ThemeMode, ref: PaletteRef) => {
@@ -365,6 +385,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       revision,
       setModePreference,
       cycleModePreference,
+      setRiseHue,
       setPaletteRef,
       openCustomEditor,
       closeCustomEditor: leaveCustomEditor,
@@ -380,7 +401,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [
       adoptServerPreferences, commitCustomPalette, customFor, cycleModePreference, editingCustomMode, isDirty,
       leaveCustomEditor, openCustomEditor, preferences, previewMode, resetCustomPalette, revision, setDirty,
-      setModePreference, setPaletteRef, systemMode, theme, themeMode, updateCustomBase, updateCustomCore,
+      setModePreference, setPaletteRef, setRiseHue, systemMode, theme, themeMode, updateCustomBase, updateCustomCore,
     ],
   );
 

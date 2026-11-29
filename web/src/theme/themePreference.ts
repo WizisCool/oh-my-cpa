@@ -2,7 +2,7 @@
  * The theme preference: what the operator chose, how it is stored, and how a stored document
  * that predates this shape is read.
  *
- * Three things live in one document because they are one decision:
+ * Four things live in one document because they are one decision:
  *
  * - **mode** - light, dark, or following the operating system. This is what the header's single
  *   control cycles and what a reader means by "switch to dark".
@@ -10,6 +10,9 @@
  *   Fog by day and Pewter at night sets both once and then only flips the mode.
  * - **custom** - the palettes they authored, each with the built-in it started from (which is what
  *   "reset" means) and an optional name.
+ * - **riseHue** - which of the palette's two state hues marks an upward delta in period comparisons.
+ *   It is a directional reading convention (red-up vs green-up), applied to every comparison figure
+ *   the console colours.
  *
  * The document is stored twice on purpose: in `localStorage` under `omc-theme` so the console is
  * painted correctly in the first frame and on the sign-in screen where there is no session to read
@@ -35,6 +38,15 @@ export type ThemeModePreference = ThemeMode | 'system';
 
 export const THEME_MODE_PREFERENCES: readonly ThemeModePreference[] = ['light', 'dark', 'system'];
 
+/**
+ * The hue a rise is drawn in. A fall takes the other one, so the whole delta pair is one choice
+ * rather than two.
+ */
+export type RiseHue = 'danger' | 'success';
+
+/** The two conventions, in the order the settings row lists them: the shipped one first. */
+export const RISE_HUES: readonly RiseHue[] = ['danger', 'success'];
+
 /** The server-stored preference key, mirrored in `internal/repository/preferences.go`. */
 export const THEME_PREFERENCE_KEY = 'omc_theme';
 
@@ -45,6 +57,7 @@ export interface ThemePreferences {
   mode: ThemeModePreference;
   palettes: Record<ThemeMode, PaletteRef>;
   custom: Partial<Record<ThemeMode, CustomPalette>>;
+  riseHue: RiseHue;
 }
 
 /**
@@ -54,15 +67,23 @@ export interface ThemePreferences {
  * Explicit rather than `system` because the console's shipped look is OMC Dark, and a first visit
  * that inherited the operating system would show a different product to two operators reading the
  * same documentation. Following the system is offered, not assumed.
+ *
+ * A rise takes the danger hue by default (red-up, green-down), preserving the console's shipped
+ * comparison convention while allowing operators who prefer green-up to flip the directional pair.
  */
 export const DEFAULT_THEME_PREFERENCES: ThemePreferences = {
   mode: 'dark',
   palettes: { dark: 'omc-dark', light: 'omc-light' },
   custom: {},
+  riseHue: 'danger',
 };
 
 function isThemeModePreference(value: unknown): value is ThemeModePreference {
   return value === 'light' || value === 'dark' || value === 'system';
+}
+
+function isRiseHue(value: unknown): value is RiseHue {
+  return value === 'danger' || value === 'success';
 }
 
 /** A complete, valid nine-token core, or undefined. Partial palettes would fail at derivation. */
@@ -121,6 +142,7 @@ export function parseThemePreferences(value: unknown): ThemePreferences | undefi
     mode: isThemeModePreference(candidate.mode) ? candidate.mode : DEFAULT_THEME_PREFERENCES.mode,
     palettes,
     custom,
+    riseHue: isRiseHue(candidate.riseHue) ? candidate.riseHue : DEFAULT_THEME_PREFERENCES.riseHue,
   };
 }
 
@@ -142,6 +164,7 @@ export function migrateLegacyThemeValue(raw: string | null | undefined): ThemePr
     mode,
     palettes: { ...DEFAULT_THEME_PREFERENCES.palettes, [mode]: normalized },
     custom: {},
+    riseHue: DEFAULT_THEME_PREFERENCES.riseHue,
   };
 }
 
@@ -218,6 +241,7 @@ export function sameThemePreferences(left: ThemePreferences, right: ThemePrefere
 function sortPreferences(preferences: ThemePreferences): unknown {
   return {
     mode: preferences.mode,
+    riseHue: preferences.riseHue,
     palettes: { dark: preferences.palettes.dark, light: preferences.palettes.light },
     custom: {
       dark: sortCustomPalette(preferences.custom.dark),
