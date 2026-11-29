@@ -209,6 +209,7 @@ export function excludeDatesAllowYMD(
   const calendar = normalizeHolidayCalendar(holidayCalendar);
   if (calendar === '' && (!excludeDates || excludeDates.length === 0)) return true;
   if (calendar !== '') {
+    if (!isValidHolidayCalendar(calendar)) return false;
     const ranges = COMPILED_HOLIDAY_CALENDARS[calendar];
     if (!ranges || inCivilDateRanges(ymd, ranges)) return false;
   }

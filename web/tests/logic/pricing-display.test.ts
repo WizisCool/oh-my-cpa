@@ -520,6 +520,8 @@ test('pricing display', () => {
     assert.equal(selectTier(customEx, 1, bj(2026, 11, 19, 1)), 0, 'day after range resumes');
     assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, weekdays: [] }], 1, bj(2026, 4, 13, 10)), -1);
     assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'unknown' }], 1, bj(2026, 4, 13, 10)), -1);
+    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'constructor' }], 1, bj(2026, 4, 13, 10)), -1);
+    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'toString' }], 1, bj(2026, 4, 13, 10)), -1);
     assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, exclude_dates: ['2026-02-30'] }], 1, bj(2026, 4, 13, 10)), -1);
   });
 
