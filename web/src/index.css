@@ -409,6 +409,14 @@
   }
 }
 
+/* The other delta convention, chosen in Settings → Appearance: a reader who counts a rise as good
+   reads the same pair with the two state hues swapped. Swapped once here, so every tile, comparison
+   and tooltip follows the setting without knowing which convention is in force. */
+:root[data-trend-rise='success'] {
+  --trend-up: color-mix(in oklch, var(--success) 64%, var(--fg-2));
+  --trend-down: color-mix(in oklch, var(--danger) 64%, var(--fg-2));
+}
+
 :root[data-theme-mode='light'] {
   color-scheme: light;
   --bg: #f7f7f8;

@@ -29,7 +29,7 @@ import {
 } from '../theme/palette';
 import { contrastRatio } from '../theme/colorMath';
 import { resolveThemeText } from '../theme/themeContract';
-import { THEME_MODE_PREFERENCES, resolveModePreference, type ThemeModePreference } from '../theme/themePreference';
+import { THEME_MODE_PREFERENCES, RISE_HUES, resolveModePreference, type RiseHue, type ThemeModePreference } from '../theme/themePreference';
 import { ThemeSwatch } from '../components/common/ThemeSwatch';
 import { useTokenDisplayStyle } from '../types/tokenDisplayContext';
 import type { TpsCalculationMode } from '../types/tpsCalculation';
@@ -120,6 +120,11 @@ const REDUCED_MOTION_LABEL_KEYS: Record<ReducedMotionPreference, MessageKey> = {
   off: 'omc.reduced_motion_off',
 };
 
+const RISE_HUE_LABEL_KEYS: Record<RiseHue, MessageKey> = {
+  danger: 'omc.trend_rise_red',
+  success: 'omc.trend_rise_green',
+};
+
 export const OmcSettingsPage: React.FC = () => {
   const t = useT();
   const location = useLocation();
@@ -133,7 +138,7 @@ export const OmcSettingsPage: React.FC = () => {
     showModelIcons,
     setShowModelIcons,
   } = useTokenDisplayStyle();
-  const { modePreference, setModePreference, systemMode, previewMode, themeMode } = useTheme();
+  const { modePreference, setModePreference, systemMode, previewMode, themeMode, preferences, setRiseHue } = useTheme();
   // A multi-option picker cannot fit a phone's card as a row: its track is the sum of its labels,
   // and the items do not wrap, so later options paint past the card's edge. Below the console's
   // narrow breakpoint it becomes a vertical list instead, which is the shape that fits.
@@ -259,6 +264,20 @@ export const OmcSettingsPage: React.FC = () => {
         )}
         <PaletteSetting mode="light" />
         <PaletteSetting mode="dark" />
+        <SettingRow
+          label={t('omc.trend_colour')}
+          description={t('omc.trend_colour_desc')}
+          control={
+            <Segmented
+              value={preferences.riseHue}
+              options={RISE_HUES.map((value) => ({ value, label: t(RISE_HUE_LABEL_KEYS[value]) }))}
+              onChange={(next) => setRiseHue(next as RiseHue)}
+              aria-label={t('omc.trend_colour')}
+              vertical={isNarrow}
+              block={isNarrow}
+            />
+          }
+        />
         <FontSettings />
         <SettingRow
           label={t('omc.language')}

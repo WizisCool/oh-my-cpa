@@ -34,7 +34,16 @@ import {
   unregisterTheme,
 } from '../../src/theme/palette.ts';
 import { validateThemeManifest } from '../../src/theme/themeContract.ts';
-import { migrateLegacyThemeValue, parseThemePreferences, THEME_STORAGE_KEY } from '../../src/theme/themePreference.ts';
+import {
+  DEFAULT_THEME_PREFERENCES,
+  migrateLegacyThemeValue,
+  parseThemePreferences,
+  readStoredThemePreferences,
+  sameThemePreferences,
+  THEME_STORAGE_KEY,
+  writeStoredThemePreferences,
+  type ThemePreferences,
+} from '../../src/theme/themePreference.ts';
 import { mixSrgb, oklchLightness } from '../../src/theme/colorMath.ts';
 import { RADIUS } from '../../src/theme/radius.ts';
 
@@ -133,6 +142,42 @@ test('an unreadable preference leaves the shipped ground rather than taking the 
   assert.equal(groundedMode('{'), undefined);
   assert.equal(groundedMode(JSON.stringify({ mode: 'purple' })), undefined);
   assert.equal(groundedMode(JSON.stringify({ mode: 'light' }), { storageThrows: true }), undefined);
+});
+
+/**
+ * The delta convention is one field of the theme document, so a stored document that predates it
+ * reads as the console's default, and a choice made here survives the write/read the console
+ * performs on every change. `sameThemePreferences` has to see the field as well: it is what decides
+ * whether the deployment is owed the new value.
+ */
+test('the delta convention defaults to a rise in the danger hue and survives a stored round trip', () => {
+  assert.equal(DEFAULT_THEME_PREFERENCES.riseHue, 'danger');
+  assert.equal(parseThemePreferences({ mode: 'dark' })?.riseHue, 'danger');
+  assert.equal(parseThemePreferences({ mode: 'dark', riseHue: 'success' })?.riseHue, 'success');
+  assert.equal(parseThemePreferences({ mode: 'dark', riseHue: 'purple' })?.riseHue, 'danger');
+  assert.equal(migrateLegacyThemeValue('omc-dark')?.riseHue, 'danger');
+
+  const written = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => written.get(key) ?? null,
+    setItem: (key: string, value: string) => { written.set(key, value); },
+  } as unknown as Storage;
+  const inverted: ThemePreferences = { ...DEFAULT_THEME_PREFERENCES, riseHue: 'success' };
+  writeStoredThemePreferences(inverted, false, storage);
+  assert.equal(readStoredThemePreferences(storage)?.preferences.riseHue, 'success');
+  assert.equal(sameThemePreferences(inverted, DEFAULT_THEME_PREFERENCES), false);
+});
+
+/**
+ * One choice, applied once: the stylesheet swaps the pair the token definitions mix, so every tile,
+ * comparison and tooltip that reads `--trend-up` / `--trend-down` follows the setting without
+ * knowing which convention is in force.
+ */
+test('the other convention swaps the two state hues in the token pair', () => {
+  const css = readSource('index.css');
+  const swapped = /:root\[data-trend-rise='success'\] \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(swapped, /--trend-up:\s*color-mix\(in oklch, var\(--success\) [^,]+, var\(--fg-2\)\);/);
+  assert.match(swapped, /--trend-down:\s*color-mix\(in oklch, var\(--danger\) [^,]+, var\(--fg-2\)\);/);
 });
 
 /*
