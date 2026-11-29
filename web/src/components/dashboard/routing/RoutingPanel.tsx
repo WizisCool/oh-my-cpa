@@ -9,7 +9,7 @@ import { LoadFailure } from '../../feedback';
 import { useLiveRevision } from '../../../hooks/useLiveRevision';
 import { useProviderBranding } from '../../../hooks/useProviderBranding';
 import { useT } from '../../../i18n';
-import { useIsRouteActive } from '../../../performance/routeContract';
+import { useIsRouteActive, useIsRoutePollingActive } from '../../../performance/routeContract';
 import { EVENT_AUTO_REFRESH_MS } from '../../../types/usageEventCadence';
 import type { UsageEvent } from '../../../types/usageEvents';
 import {
@@ -153,6 +153,7 @@ export const RoutingPanel = React.memo(function RoutingPanel() {
   const t = useT();
   const queryClient = useQueryClient();
   const isRouteActive = useIsRouteActive();
+  const isPollingActive = useIsRoutePollingActive();
 
   const cachedWindow = queryClient.getQueryData<RoutingWindow>(ROUTING_WINDOW_CACHE_KEY);
   const [rolling, setRolling] = React.useState<RoutingWindow | undefined>(() => {
@@ -173,7 +174,7 @@ export const RoutingPanel = React.memo(function RoutingPanel() {
 
   const isFetchingRef = React.useRef(false);
   const { revision, liveState, notifySettled } = useLiveRevision({
-    isEnabled: true,
+    isEnabled: isPollingActive,
     fallbackPollMs: EVENT_AUTO_REFRESH_MS,
     isBusyRef: isFetchingRef,
   });
@@ -185,19 +186,34 @@ export const RoutingPanel = React.memo(function RoutingPanel() {
       const response = await api.getUsageRouting(after);
       return { response, after, skewMs: response.as_of_ms - Date.now() };
     },
-    refetchOnWindowFocus: isRouteActive,
+    subscribed: isPollingActive,
+    refetchOnWindowFocus: isPollingActive,
+    refetchOnReconnect: isPollingActive,
     staleTime: 15_000,
-    gcTime: 2 * 60_000,
+    gcTime: 5 * 60_000,
     meta: { silent: revision > 0 || Boolean(cachedWindow) },
   });
 
   const refetchRouting = routing.refetch;
   const lastRevisionRef = React.useRef(revision);
   React.useEffect(() => {
+    if (!isPollingActive) {
+      lastRevisionRef.current = revision;
+      return;
+    }
     if (revision === lastRevisionRef.current) return;
     lastRevisionRef.current = revision;
     void refetchRouting();
-  }, [revision, refetchRouting]);
+  }, [isPollingActive, revision, refetchRouting]);
+
+  const wasRouteActiveRef = React.useRef(isRouteActive);
+  React.useEffect(() => {
+    const becameActive = isRouteActive && !wasRouteActiveRef.current;
+    wasRouteActiveRef.current = isRouteActive;
+    if (becameActive && isPollingActive && routing.isStale && !routing.isFetching) {
+      void refetchRouting();
+    }
+  }, [isRouteActive, isPollingActive, routing.isStale, routing.isFetching, refetchRouting]);
 
   React.useLayoutEffect(() => {
     isFetchingRef.current = routing.isFetching;

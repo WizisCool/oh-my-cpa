@@ -39,6 +39,8 @@ export interface SwrQueryRuntimeOverrides<TData, TKey extends QueryKey = QueryKe
   readonly enabled?: boolean;
   readonly refetchInterval?: UseQueryOptions<TData, Error, TData, TKey>['refetchInterval'];
   readonly refetchOnWindowFocus?: boolean;
+  readonly refetchOnReconnect?: UseQueryOptions<TData, Error, TData, TKey>['refetchOnReconnect'];
+  readonly subscribed?: boolean;
   readonly silent?: boolean;
   readonly staleTime?: number;
 }
@@ -70,10 +72,7 @@ function registerScopeTags(scope: string, tags: readonly string[] | undefined): 
   if (!tags) return;
   for (const tag of tags) {
     let scopes = TAG_REGISTRY.get(tag);
-    if (!scopes) {
-      scopes = new Set();
-      TAG_REGISTRY.set(tag, scopes);
-    }
+    if (!scopes) TAG_REGISTRY.set(tag, (scopes = new Set()));
     scopes.add(scope);
   }
 }
@@ -109,32 +108,27 @@ export function defineSwrQuery<TParams, TData, TKey extends QueryKey = QueryKey>
           : undefined;
     }
 
-    const isSilent = overrides.silent ?? descriptor.silent;
-
-    return {
+    const { silent, staleTime, ...queryOverrides } = overrides;
+    const isSilent = silent ?? descriptor.silent;
+    const options: UseQueryOptions<TData, Error, TData, TKey> = {
       queryKey,
       queryFn: () => descriptor.fetcher(params),
-      staleTime: overrides.staleTime ?? descriptor.staleTime,
+      staleTime: staleTime ?? descriptor.staleTime,
       ...(descriptor.gcTime !== undefined ? { gcTime: descriptor.gcTime } : {}),
       ...(placeholderData !== undefined ? { placeholderData } : {}),
-      ...(overrides.enabled !== undefined ? { enabled: overrides.enabled } : {}),
-      ...(overrides.refetchInterval !== undefined ? { refetchInterval: overrides.refetchInterval } : {}),
-      ...(overrides.refetchOnWindowFocus !== undefined ? { refetchOnWindowFocus: overrides.refetchOnWindowFocus } : {}),
       ...(isSilent !== undefined ? { meta: { silent: isSilent } } : {}),
     };
+    for (const [key, value] of Object.entries(queryOverrides)) {
+      if (value !== undefined) Object.assign(options, { [key]: value });
+    }
+    return options;
   };
 
   return {
     descriptor,
     queryOptions: buildOptions,
     async prefetch(queryClient, params) {
-      await queryClient.prefetchQuery({
-        queryKey: descriptor.key(params),
-        queryFn: () => descriptor.fetcher(params),
-        staleTime: descriptor.staleTime,
-        ...(descriptor.gcTime !== undefined ? { gcTime: descriptor.gcTime } : {}),
-        meta: { silent: true },
-      });
+      await queryClient.prefetchQuery(buildOptions(params, { silent: true }));
     },
     readSnapshot(queryClient, params) {
       return queryClient.getQueryData<TData>(descriptor.key(params));
@@ -166,25 +160,29 @@ export function useSwrQuery<TParams, TData, TKey extends QueryKey = QueryKey>(
 ): UseQueryResult<TData, Error> {
   const isRouteActive = useIsRouteActive();
   const isPollingActive = useIsRoutePollingActive();
-  const effectiveOverrides: SwrQueryRuntimeOverrides<TData, TKey> | undefined = isPollingActive
-    ? overrides
-    : {
-        ...overrides,
-        refetchInterval: false,
-        refetchOnWindowFocus: false,
-      };
-  const result = useQuery(contract.queryOptions(params, effectiveOverrides));
+  const baseOptions = contract.queryOptions(params, overrides);
+  const result = useQuery(
+    isPollingActive
+      ? baseOptions
+      : {
+          ...baseOptions,
+          refetchInterval: false,
+          refetchOnWindowFocus: false,
+          refetchOnReconnect: false,
+          subscribed: false,
+        },
+  );
   const wasRouteActiveRef = React.useRef(isRouteActive);
   React.useEffect(() => {
     const becameActive = isRouteActive && !wasRouteActiveRef.current;
     wasRouteActiveRef.current = isRouteActive;
-    // When a cached hot route resumes after being parked off-screen, revalidate stale data
-    // (including closed calendar presets whose server-resolved bounds advance across midnight)
-    // just as a fresh mount or window focus would.
-    if (becameActive && overrides?.enabled !== false && result.isStale && !result.isFetching) {
+    // Re-subscribing (`subscribed: false -> true`) already revalidates stale/invalidated entries
+    // via TanStack Query's `onSubscribe`; this check covers rapid `<180ms` bounces where
+    // `isPollingActive` never dropped.
+    if (becameActive && isPollingActive && overrides?.enabled !== false && result.isStale && !result.isFetching) {
       void result.refetch();
     }
-  }, [isRouteActive, overrides?.enabled, result.isStale, result.isFetching, result.refetch]);
+  }, [isRouteActive, isPollingActive, overrides?.enabled, result.isStale, result.isFetching, result.refetch]);
   return result;
 }
 
@@ -195,14 +193,10 @@ export async function invalidateSwrScopes(
   queryClient: QueryClient,
   scopesOrTags: string | readonly string[],
 ): Promise<void> {
-  const list = typeof scopesOrTags === 'string' ? [scopesOrTags] : scopesOrTags;
   const prefixes = new Set<string>();
-  for (const entry of list) {
+  for (const entry of typeof scopesOrTags === 'string' ? [scopesOrTags] : scopesOrTags) {
     prefixes.add(entry);
-    const tagged = TAG_REGISTRY.get(entry);
-    if (tagged) {
-      for (const scope of tagged) prefixes.add(scope);
-    }
+    for (const scope of TAG_REGISTRY.get(entry) ?? []) prefixes.add(scope);
   }
   await Promise.all(
     [...prefixes].map((scope) => queryClient.invalidateQueries({ queryKey: [scope] })),
