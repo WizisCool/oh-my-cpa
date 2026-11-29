@@ -1657,7 +1657,8 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 			t.Fatalf("second replacement refresh with failed profile = %+v, want unknown tier without old credential plan", replacedSecondFail.Plan)
 		}
 
-		// When both profile and usage return 500 for replacement credential B, stale prior A's plan must also be suppressed.
+		// When both profile and usage return 500 for replacement credential B, stale prior A's plan,
+		// windows, and ObservedAtMS must all be withheld.
 		fixture.mu.Lock()
 		prevUsageBody := fixture.usageResponseBody
 		fixture.usageResponseBody = `{"status_code": 500, "body": {"error": {"message": "usage unavailable"}}}`
@@ -1669,14 +1670,16 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if replacedBothFail.Status != "stale" || replacedBothFail.Plan != nil {
-			t.Fatalf("replacement credential with profile+usage 500 = status:%q plan:%+v, want stale with nil plan", replacedBothFail.Status, replacedBothFail.Plan)
+		if replacedBothFail.Status != "error" || replacedBothFail.ObservedAtMS == priorFromA.ObservedAtMS ||
+			len(replacedBothFail.Windows) != 0 || replacedBothFail.Plan != nil {
+			t.Fatalf("replacement credential with profile+usage 500 = status:%q observed_at_ms:%d windows:%d plan:%+v, want error with no prior windows/time/plan",
+				replacedBothFail.Status, replacedBothFail.ObservedAtMS, len(replacedBothFail.Windows), replacedBothFail.Plan)
 		}
 
 		// When replacement B's profile succeeds (Pro) while usage still fails (500), B caches Pro
 		// without treating profile success as proof that A's SQLite snapshot belongs to B. Even on
-		// a second consecutive usage failure carrying A's snapshot (with A's ExtraUsage/Balances),
-		// B keeps Pro without inheriting A's ExtraUsage or Balances.
+		// a second consecutive usage failure carrying A's snapshot (with A's ExtraUsage/Balances
+		// and Windows), B keeps Pro without inheriting A's windows, ExtraUsage, or Balances.
 		priorAWithUsage := *priorFromA
 		priorAPlan := *priorFromA.Plan
 		aLimitUSD := 40.0
@@ -1694,10 +1697,11 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bProfileOkUsageFail1.Status != "stale" || bProfileOkUsageFail1.Plan == nil || bProfileOkUsageFail1.Plan.PlanType != "pro" ||
+		if bProfileOkUsageFail1.Status != "error" || bProfileOkUsageFail1.ObservedAtMS == priorAWithUsage.ObservedAtMS ||
+			len(bProfileOkUsageFail1.Windows) != 0 || bProfileOkUsageFail1.Plan == nil || bProfileOkUsageFail1.Plan.PlanType != "pro" ||
 			bProfileOkUsageFail1.Plan.ExtraUsage != nil || len(bProfileOkUsageFail1.Plan.Balances) != 0 {
-			t.Fatalf("B profile-ok usage-fail #1 = status:%q plan:%+v, want stale pro without A's extra_usage/balances",
-				bProfileOkUsageFail1.Status, bProfileOkUsageFail1.Plan)
+			t.Fatalf("B profile-ok usage-fail #1 = status:%q observed_at_ms:%d windows:%d plan:%+v, want error pro without A's windows/extra_usage/balances",
+				bProfileOkUsageFail1.Status, bProfileOkUsageFail1.ObservedAtMS, len(bProfileOkUsageFail1.Windows), bProfileOkUsageFail1.Plan)
 		}
 
 		clockMu.Lock()
@@ -1707,10 +1711,11 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bProfileOkUsageFail2.Status != "stale" || bProfileOkUsageFail2.Plan == nil || bProfileOkUsageFail2.Plan.PlanType != "pro" ||
+		if bProfileOkUsageFail2.Status != "error" || bProfileOkUsageFail2.ObservedAtMS == priorAWithUsage.ObservedAtMS ||
+			len(bProfileOkUsageFail2.Windows) != 0 || bProfileOkUsageFail2.Plan == nil || bProfileOkUsageFail2.Plan.PlanType != "pro" ||
 			bProfileOkUsageFail2.Plan.ExtraUsage != nil || len(bProfileOkUsageFail2.Plan.Balances) != 0 {
-			t.Fatalf("B profile-ok usage-fail #2 = status:%q plan:%+v, want stale pro without A's extra_usage/balances",
-				bProfileOkUsageFail2.Status, bProfileOkUsageFail2.Plan)
+			t.Fatalf("B profile-ok usage-fail #2 = status:%q observed_at_ms:%d windows:%d plan:%+v, want error pro without A's windows/extra_usage/balances",
+				bProfileOkUsageFail2.Status, bProfileOkUsageFail2.ObservedAtMS, len(bProfileOkUsageFail2.Windows), bProfileOkUsageFail2.Plan)
 		}
 
 		// Once B's usage succeeds, B's own usable reading clears suppression and reuses cached Pro (including for nil prior).
@@ -1760,6 +1765,87 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		fixture.mu.Unlock()
 		if profileCalls != 6 {
 			t.Fatalf("profile requests across credential swaps = %d, want 6", profileCalls)
+		}
+	})
+
+	t.Run("deferred reading during provider pause returns cached profile plan", func(t *testing.T) {
+		ctx := context.Background()
+		resetsAt := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
+		fixture := &claudeRateLimitFixture{
+			claudeRequests:    map[string]int{},
+			claudeURLs:        map[string]int{},
+			codexReads:        map[string]int{},
+			usageResponseBody: fmt.Sprintf(`{"status_code": 200, "body": {"five_hour": {"utilization": 20, "resets_at": %q}}}`, resetsAt),
+		}
+		handler, client, now, clockMu := setup(t, fixture)
+
+		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.persistNormalizedQuotaSnapshot(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		if first.Plan == nil || first.Plan.PlanType != "max" {
+			t.Fatalf("first read plan = %+v, want max", first.Plan)
+		}
+
+		// Expire the cached Max plan: live profile returns Ultra, then /api/oauth/usage returns HTTP 429,
+		// atomically publishing the provider pause and the cached Ultra profile plan.
+		fixture.mu.Lock()
+		fixture.profileResponseBody = `{"status_code": 200, "body": {"organization": {"rate_limit_tier": "default_claude_max_20x"}}}`
+		fixture.usageResponseBody = `{"status_code": 429, "header": {"retry-after": ["60"]}, "body": {"type": "error", "error": {"type": "rate_limit_error", "message": "Rate limited"}}}`
+		fixture.mu.Unlock()
+		clockMu.Lock()
+		*now = now.Add(QUOTA_CLAUDE_PROFILE_MAX_AGE + time.Second)
+		clockMu.Unlock()
+
+		staleMaxPrior := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		rateLimited, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleMaxPrior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rateLimited.Status != "stale" || rateLimited.Plan == nil || rateLimited.Plan.PlanType != "ultra" {
+			t.Fatalf("rate-limited read = status:%q plan:%+v, want stale ultra", rateLimited.Status, rateLimited.Plan)
+		}
+
+		requestsBeforeDeferred := fixture.totalClaudeRequests()
+
+		// A manual refresh inside the provider pause is deferred without upstream calls, keeps stale
+		// usage windows from prior, and reflects the gate's cached Ultra plan without mutating prior.Plan.
+		clockMu.Lock()
+		*now = now.Add(time.Second)
+		clockMu.Unlock()
+		deferredManual, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleMaxPrior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !deferredManual.IsDeferred || deferredManual.Status != "stale" || deferredManual.ObservedAtMS != staleMaxPrior.ObservedAtMS ||
+			len(deferredManual.Windows) != 1 || deferredManual.Plan == nil || deferredManual.Plan.PlanType != "ultra" {
+			t.Fatalf("deferred manual read = deferred:%v status:%q observed_at_ms:%d windows:%d plan:%+v, want deferred stale ultra at %d with 1 window",
+				deferredManual.IsDeferred, deferredManual.Status, deferredManual.ObservedAtMS, len(deferredManual.Windows), deferredManual.Plan, staleMaxPrior.ObservedAtMS)
+		}
+		if staleMaxPrior.Plan.PlanType != "max" {
+			t.Fatalf("deferred read mutated staleMaxPrior.Plan: %+v", staleMaxPrior.Plan)
+		}
+
+		// After the provider pause expires, an automatic refresh still inside credential backoff is
+		// also deferred and returns the cached Ultra plan without upstream calls.
+		clockMu.Lock()
+		*now = now.Add(QUOTA_RATE_LIMIT_PROVIDER_PAUSE + time.Second)
+		clockMu.Unlock()
+		deferredAuto, err := handler.refreshAutomaticQuotaReading(ctx, handler.newQuotaService(client), file, staleMaxPrior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !deferredAuto.IsDeferred || deferredAuto.Status != "stale" || deferredAuto.Plan == nil || deferredAuto.Plan.PlanType != "ultra" {
+			t.Fatalf("deferred automatic read = deferred:%v status:%q plan:%+v, want deferred stale ultra",
+				deferredAuto.IsDeferred, deferredAuto.Status, deferredAuto.Plan)
+		}
+
+		requestsAfterDeferred := fixture.totalClaudeRequests()
+		if requestsAfterDeferred != requestsBeforeDeferred {
+			t.Fatalf("deferred reads sent upstream requests: before=%d after=%d", requestsBeforeDeferred, requestsAfterDeferred)
 		}
 	})
 

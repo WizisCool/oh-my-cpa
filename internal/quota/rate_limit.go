@@ -89,6 +89,30 @@ func CloneClaudeProfilePlan(plan *QuotaPlan) *QuotaPlan {
 	return cloned
 }
 
+// ApplyClaudeProfileIdentity overlays profile-derived subscription fields onto
+// a copy of existing without mutating prior plans or overwriting stale usage fields.
+func ApplyClaudeProfileIdentity(existing, profile *QuotaPlan) *QuotaPlan {
+	profileCopy := CloneClaudeProfilePlan(profile)
+	if profileCopy == nil {
+		return existing
+	}
+	if existing == nil {
+		return profileCopy
+	}
+	updated := *existing
+	updated.PlanType = profileCopy.PlanType
+	updated.PlanLabel = profileCopy.PlanLabel
+	updated.Tier = profileCopy.Tier
+	updated.BillingPeriod = profileCopy.BillingPeriod
+	updated.ExpiresLabel = profileCopy.ExpiresLabel
+	updated.ExpiresSource = profileCopy.ExpiresSource
+	updated.IsSubscriptionActive = profileCopy.IsSubscriptionActive
+	updated.StartsAtMS = profileCopy.StartsAtMS
+	updated.ExpiresAtMS = profileCopy.ExpiresAtMS
+	updated.IsAutoRenewing = profileCopy.IsAutoRenewing
+	return &updated
+}
+
 // ReadOptions names the supplementary reads a refresh may leave out because the caller holds a
 // recent answer for them. The zero value reads everything.
 type ReadOptions struct {

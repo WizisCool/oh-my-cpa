@@ -171,14 +171,30 @@ func (g *quotaProviderGate) acquire(ctx context.Context) (release func(), err er
 	}
 }
 
-// pausedUntil is when the provider may be read again, or zero when it may be read now.
-func (g *quotaProviderGate) pausedUntil(nowMS int64) int64 {
+// deferredState checks whether file's read must be deferred under the provider pause (or the
+// credential's own backoff when includeBackoff is true) and pairs the deferral deadline with the
+// gate's identity-checked cached profile plan under the same lock.
+func (g *quotaProviderGate) deferredState(authIndex string, file management.AuthFile, prior *quota.NormalizedQuota, nowMS int64, includeBackoff bool) (untilMS int64, profilePlan *quota.QuotaPlan, suppressPrior bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.pausedUntilMS > nowMS {
-		return g.pausedUntilMS
+	untilMS = g.pausedUntilMS
+	if includeBackoff {
+		untilMS = max(untilMS, g.backoffs[authIndex].untilMS)
 	}
-	return 0
+	if untilMS <= nowMS {
+		return 0, nil, false
+	}
+	identity := credentialIdentityOf(file)
+	if reads, ok := g.supplementary[authIndex]; ok {
+		if !reads.identity.matches(identity) {
+			return untilMS, nil, true
+		}
+		if reads.profileAtMS > 0 {
+			profilePlan = quota.CloneClaudeProfilePlan(reads.profilePlan)
+		}
+		suppressPrior = reads.priorOwnedFromMS > 0 && (prior == nil || prior.ObservedAtMS < reads.priorOwnedFromMS)
+	}
+	return untilMS, profilePlan, suppressPrior
 }
 
 // scheduledReadAt is the earliest instant an automatic read may be sent for authIndex: the
@@ -261,16 +277,16 @@ func (g *quotaProviderGate) readOptions(authIndex string, file management.AuthFi
 	}, reads.generation
 }
 
-// recordSupplementary stamps the supplementary reads a refresh just made. A live profile
+// completeRead publishes a read's pacing outcome and supplementary observations atomically under
+// one lock so a concurrent deferred reader cannot observe a provider pause without also seeing
+// the live profile plan observed before the refusal. A refused read pauses the provider and
+// backs the credential off; a usable one ends the credential's backoff. A live profile
 // observation is recorded whenever /api/oauth/profile succeeded—even if the subsequent usage
-// read failed—so the observed plan is not lost and does not need to be re-read immediately,
-// while failed or malformed profile reads remain retryable. Suppression of stale SQLite prior
-// usage fields is cleared only when a usable usage reading succeeds, and completions whose
-// generation was superseded by a credential removal or replacement are discarded. Reset grants
-// are updated only on usable readings: a failed grants listing enters a short failure cooldown
-// and keeps its error code without discarding the last successful grant list (also preserving
-// any observed prior fallback during the first cooldown after restart).
-func (g *quotaProviderGate) recordSupplementary(authIndex string, file management.AuthFile, expectedGen uint64, options quota.ReadOptions, reading *quota.NormalizedQuota, nowMS int64) {
+// read failed or was rate-limited—while failed or malformed profile reads remain retryable.
+// Suppression of stale SQLite prior snapshots converges to the replacement's first usable usage
+// read, and completions whose generation was superseded by a credential removal or replacement
+// are discarded. Reset grants are updated only on usable readings.
+func (g *quotaProviderGate) completeRead(authIndex string, file management.AuthFile, expectedGen uint64, options quota.ReadOptions, reading *quota.NormalizedQuota, nowMS int64) {
 	if reading == nil {
 		return
 	}
@@ -279,11 +295,24 @@ func (g *quotaProviderGate) recordSupplementary(authIndex string, file managemen
 	if !options.IsClaudeProfileFresh && reading.ClaudeProfileObserved {
 		observedProfilePlan = quota.CloneClaudeProfilePlan(reading.Plan)
 	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if reading.RateLimit != nil {
+		retryAfterMS := reading.RateLimit.RetryAfter.Milliseconds()
+		g.pausedUntilMS = max(g.pausedUntilMS, nowMS+max(retryAfterMS, QUOTA_RATE_LIMIT_PROVIDER_PAUSE.Milliseconds()))
+		backoff := g.backoffs[authIndex]
+		backoff.consecutive++
+		backoff.untilMS = nowMS + max(retryAfterMS, quotaRateLimitBackoff(backoff.consecutive).Milliseconds())
+		g.backoffs[authIndex] = backoff
+	} else if isUsable {
+		delete(g.backoffs, authIndex)
+	}
+
 	if !isUsable && observedProfilePlan == nil {
 		return
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	identity := credentialIdentityOf(file)
 	reads, ok := g.supplementary[authIndex]
 	if !ok || reads.generation != expectedGen || !reads.identity.matches(identity) {
@@ -342,29 +371,6 @@ func (g *quotaProviderGate) resetGrantsErrorForFile(file management.AuthFile) st
 	return reads.resetGrantsError
 }
 
-// observe updates the pacing from one read's outcome. A refused read pauses the provider and
-// backs the credential off; a usable one ends the credential's backoff. Any other failure says
-// nothing about the rate and leaves both alone.
-func (g *quotaProviderGate) observe(authIndex string, reading *quota.NormalizedQuota, nowMS int64) {
-	if reading == nil {
-		return
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if reading.RateLimit != nil {
-		retryAfterMS := reading.RateLimit.RetryAfter.Milliseconds()
-		g.pausedUntilMS = max(g.pausedUntilMS, nowMS+max(retryAfterMS, QUOTA_RATE_LIMIT_PROVIDER_PAUSE.Milliseconds()))
-		backoff := g.backoffs[authIndex]
-		backoff.consecutive++
-		backoff.untilMS = nowMS + max(retryAfterMS, quotaRateLimitBackoff(backoff.consecutive).Milliseconds())
-		g.backoffs[authIndex] = backoff
-		return
-	}
-	if isUsable, _ := quota.ReadOutcome(reading, nil); isUsable {
-		delete(g.backoffs, authIndex)
-	}
-}
-
 // quotaRateLimitBackoff is the wait after the given number of consecutive 429s.
 func quotaRateLimitBackoff(consecutive int) time.Duration {
 	backoff := QUOTA_RATE_LIMIT_BACKOFF_BASE
@@ -403,9 +409,22 @@ func (g *quotaProviderGate) forgetExcept(current map[string]management.AuthFile)
 	}
 }
 
+func deferredReadingWithGateState(svc *quota.Service, file management.AuthFile, prior *quota.NormalizedQuota, untilMS int64, profilePlan *quota.QuotaPlan, suppressPrior bool) *quota.NormalizedQuota {
+	effectivePrior := prior
+	if suppressPrior {
+		effectivePrior = nil
+	}
+	deferred := svc.DeferredReading(file, effectivePrior, time.UnixMilli(untilMS))
+	if profilePlan != nil {
+		deferred.Plan = quota.ApplyClaudeProfileIdentity(deferred.Plan, profilePlan)
+	}
+	return deferred
+}
+
 // readThroughGate runs read under file's provider gate. While the provider is paused it sends
-// nothing and answers with the previous reading marked stale, so a manual click inside a
-// Retry-After cannot spend the request the provider asked us to hold.
+// nothing and answers with the previous reading marked stale (with the gate's cached profile
+// plan applied when available), so a manual click inside a Retry-After cannot spend the request
+// the provider asked us to hold.
 //
 // An automatic read also waits out the credential's own backoff. A warmup probe, a pending
 // activation confirmation and the background loop are all questions nobody is waiting on, and
@@ -415,8 +434,9 @@ func (h *Handler) readThroughGate(ctx context.Context, svc *quota.Service, file 
 	if gate == nil {
 		return read(quota.ReadOptions{})
 	}
-	if untilMS := gate.pausedUntil(h.now().UnixMilli()); untilMS > 0 {
-		return svc.DeferredReading(file, prior, time.UnixMilli(untilMS)), nil
+	authIndex := strings.TrimSpace(file.AuthIndex)
+	if untilMS, profilePlan, suppressPrior := gate.deferredState(authIndex, file, prior, h.now().UnixMilli(), false); untilMS > 0 {
+		return deferredReadingWithGateState(svc, file, prior, untilMS, profilePlan, suppressPrior), nil
 	}
 	release, err := gate.acquire(ctx)
 	if err != nil {
@@ -424,19 +444,14 @@ func (h *Handler) readThroughGate(ctx context.Context, svc *quota.Service, file 
 	}
 	defer release()
 	// The read that held the slot may have been the one refused.
-	if untilMS := gate.pausedUntil(h.now().UnixMilli()); untilMS > 0 {
-		return svc.DeferredReading(file, prior, time.UnixMilli(untilMS)), nil
-	}
-	authIndex := strings.TrimSpace(file.AuthIndex)
-	if untilMS := gate.scheduledReadAt(authIndex); isAutomatic && untilMS > h.now().UnixMilli() {
-		return svc.DeferredReading(file, prior, time.UnixMilli(untilMS)), nil
+	if untilMS, profilePlan, suppressPrior := gate.deferredState(authIndex, file, prior, h.now().UnixMilli(), isAutomatic); untilMS > 0 {
+		return deferredReadingWithGateState(svc, file, prior, untilMS, profilePlan, suppressPrior), nil
 	}
 	options, generation := gate.readOptions(authIndex, file, prior, h.now().UnixMilli())
 	reading, err := read(options)
 	if err == nil {
 		nowMS := h.now().UnixMilli()
-		gate.observe(authIndex, reading, nowMS)
-		gate.recordSupplementary(authIndex, file, generation, options, reading, nowMS)
+		gate.completeRead(authIndex, file, generation, options, reading, nowMS)
 	}
 	return reading, err
 }

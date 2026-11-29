@@ -15,11 +15,15 @@ read for six hours, while usage windows, extra usage, and balances update whenev
 usage read succeeds. A live profile read runs on the first refresh after startup, after
 the six-hour window expires, or when CPA replaces the credential at the same runtime
 index. If the profile endpoint returns HTTP 429, the refresh stops before reading usage
-and enters the provider pause, during which refreshes contact neither endpoint. After a
-profile failure or invalid payload, the refresh keeps the last profile observed for that
-credential in the current process when available (or leaves the plan tier unknown before
-a live profile succeeds for the current credential, including after a restart or
-credential replacement) and retries the profile on the next refresh permitted by backoff.
+and enters the provider pause, during which deferred refreshes contact neither endpoint
+and keep the credential's cached profile plan when available. After a profile failure or
+invalid payload, the refresh keeps the last profile observed for that credential in the
+current process when available. Without such an observation, a refresh whose usage read
+succeeds leaves the plan tier unknown until a live profile succeeds for the current
+credential. After a restart, a refresh whose usage read also fails retains the stored
+snapshot's stale plan. After a detected credential replacement, the replaced credential's
+stored plan and usage windows are withheld until live reads succeed for the replacement.
+The refresh retries the profile on the next refresh permitted by backoff.
 
 ## Cooldown scope
 

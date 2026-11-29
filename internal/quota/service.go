@@ -533,17 +533,24 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 	}
 
 	if fetchErr != nil {
-		applyReadFailure(result, prior, fetchErr)
+		failurePrior := prior
+		if stdProvider == "claude" && options.SuppressPriorClaudeProfile {
+			failurePrior = nil
+			result.Plan = nil
+			result.Windows = nil
+			result.ResetCredits = nil
+			result.ResetGrants = nil
+			result.ResetGrantsObserved = false
+			result.ResetGrantsError = ""
+		}
+		applyReadFailure(result, failurePrior, fetchErr)
 		if stdProvider == "claude" {
-			if options.SuppressPriorClaudeProfile {
-				result.Plan = nil
-			}
 			profilePlan := observedClaudeProfilePlan
 			if profilePlan == nil {
 				profilePlan = CloneClaudeProfilePlan(options.ClaudeProfilePlan)
 			}
 			if profilePlan != nil {
-				result.Plan = applyClaudeProfileIdentity(result.Plan, profilePlan)
+				result.Plan = ApplyClaudeProfileIdentity(result.Plan, profilePlan)
 			}
 			if observedClaudeProfilePlan != nil {
 				result.ClaudeProfileObserved = true
@@ -742,30 +749,6 @@ func (s *Service) fetchCodexResetCredits(ctx context.Context, file management.Au
 		merged.ApplicableAvailableCount = dedicated.ApplicableAvailableCount
 	}
 	return merged
-}
-
-// applyClaudeProfileIdentity overlays profile-derived subscription fields onto
-// a copy of existing without mutating prior plans or overwriting stale usage fields.
-func applyClaudeProfileIdentity(existing, profile *QuotaPlan) *QuotaPlan {
-	profileCopy := CloneClaudeProfilePlan(profile)
-	if profileCopy == nil {
-		return existing
-	}
-	if existing == nil {
-		return profileCopy
-	}
-	updated := *existing
-	updated.PlanType = profileCopy.PlanType
-	updated.PlanLabel = profileCopy.PlanLabel
-	updated.Tier = profileCopy.Tier
-	updated.BillingPeriod = profileCopy.BillingPeriod
-	updated.ExpiresLabel = profileCopy.ExpiresLabel
-	updated.ExpiresSource = profileCopy.ExpiresSource
-	updated.IsSubscriptionActive = profileCopy.IsSubscriptionActive
-	updated.StartsAtMS = profileCopy.StartsAtMS
-	updated.ExpiresAtMS = profileCopy.ExpiresAtMS
-	updated.IsAutoRenewing = profileCopy.IsAutoRenewing
-	return &updated
 }
 
 // fetchClaudeQuota reads the usage windows, and the profile for the plan unless freshPlan is

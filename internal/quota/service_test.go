@@ -1604,8 +1604,9 @@ func TestRefreshClaudeProfilePlanWithGateState(t *testing.T) {
 	}
 
 	// When SuppressPriorClaudeProfile is set (replaced credential) and usage also fails:
+	// - replaced credential's windows, ObservedAtMS, and stale status are excluded (status becomes error)
 	// - failed profile leaves Plan nil instead of returning the previous credential's plan
-	// - successful live profile populates the replacement credential's plan without prior usage fields
+	// - successful live profile populates the replacement credential's plan without prior windows or usage fields
 	usageFailProfileStatus = http.StatusInternalServerError
 	suppressedBothFail, err := usageFailSvc.RefreshCredentialQuotaWith(context.Background(), file, stalePrior, ReadOptions{
 		IsClaudeProfileFresh:       false,
@@ -1616,9 +1617,11 @@ func TestRefreshClaudeProfilePlanWithGateState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("suppressed both-fail error: %v", err)
 	}
-	if suppressedBothFail.Status != "stale" || suppressedBothFail.Plan != nil || suppressedBothFail.ClaudeProfileObserved {
-		t.Fatalf("suppressed both-fail = status:%q observed:%v plan:%+v, want stale with nil plan and observed=false",
-			suppressedBothFail.Status, suppressedBothFail.ClaudeProfileObserved, suppressedBothFail.Plan)
+	if suppressedBothFail.Status != "error" || suppressedBothFail.ObservedAtMS == priorObservedAtMS ||
+		len(suppressedBothFail.Windows) != 0 || suppressedBothFail.Plan != nil || suppressedBothFail.ClaudeProfileObserved ||
+		suppressedBothFail.Error == "" {
+		t.Fatalf("suppressed both-fail = status:%q observed_at_ms:%d windows:%d observed:%v err:%q plan:%+v, want error without prior windows/time/plan",
+			suppressedBothFail.Status, suppressedBothFail.ObservedAtMS, len(suppressedBothFail.Windows), suppressedBothFail.ClaudeProfileObserved, suppressedBothFail.Error, suppressedBothFail.Plan)
 	}
 
 	usageFailProfileStatus = http.StatusOK
@@ -1631,10 +1634,12 @@ func TestRefreshClaudeProfilePlanWithGateState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("suppressed live-profile usage-fail error: %v", err)
 	}
-	if suppressedLiveProfileUsageFail.Status != "stale" || !suppressedLiveProfileUsageFail.ClaudeProfileObserved ||
+	if suppressedLiveProfileUsageFail.Status != "error" || suppressedLiveProfileUsageFail.ObservedAtMS == priorObservedAtMS ||
+		len(suppressedLiveProfileUsageFail.Windows) != 0 || !suppressedLiveProfileUsageFail.ClaudeProfileObserved ||
+		suppressedLiveProfileUsageFail.Error == "" ||
 		suppressedLiveProfileUsageFail.Plan == nil || suppressedLiveProfileUsageFail.Plan.PlanType != "ultra" ||
 		suppressedLiveProfileUsageFail.Plan.ExtraUsage != nil || len(suppressedLiveProfileUsageFail.Plan.Balances) != 0 {
-		t.Fatalf("suppressed live-profile usage-fail = status:%q observed:%v plan:%+v, want stale observed=true ultra without prior usage fields",
-			suppressedLiveProfileUsageFail.Status, suppressedLiveProfileUsageFail.ClaudeProfileObserved, suppressedLiveProfileUsageFail.Plan)
+		t.Fatalf("suppressed live-profile usage-fail = status:%q observed_at_ms:%d windows:%d observed:%v err:%q plan:%+v, want error observed=true ultra with no prior windows/time/usage fields",
+			suppressedLiveProfileUsageFail.Status, suppressedLiveProfileUsageFail.ObservedAtMS, len(suppressedLiveProfileUsageFail.Windows), suppressedLiveProfileUsageFail.ClaudeProfileObserved, suppressedLiveProfileUsageFail.Error, suppressedLiveProfileUsageFail.Plan)
 	}
 }
