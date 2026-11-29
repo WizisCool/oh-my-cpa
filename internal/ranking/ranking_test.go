@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -1021,6 +1022,21 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 	echoStartClient := NewClient(echoStartSrv.Client().Transport, 5*time.Second)
 	if _, startErr := echoStartClient.StartRegistration(ctx, echoStartSrv.URL, "writer-secret-token", testServerID, "", nil); !errors.Is(startErr, ErrUpstreamProtocol) {
 		t.Fatalf("expected ErrUpstreamProtocol when start response echoes writer secret, got %v", startErr)
+	}
+
+	// 1c. Plaintext http://localhost:<port> dials a 127.0.0.1 listener cleanly even on dual-stack hosts.
+	localhostSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"board":"overall","period":"today","start":"2026-06-15","generated_at":"2026-06-15T00:00:00Z","entries":[]}`))
+	}))
+	t.Cleanup(localhostSrv.Close)
+	_, port, splitErr := net.SplitHostPort(localhostSrv.Listener.Addr().String())
+	if splitErr != nil {
+		t.Fatal(splitErr)
+	}
+	localhostClient := NewClient(localhostSrv.Client().Transport, 5*time.Second)
+	if _, lhErr := localhostClient.GetLeaderboard(ctx, "http://localhost:"+port, BoardOverall, PeriodToday, ""); lhErr != nil {
+		t.Fatalf("expected http://localhost:%s to dial 127.0.0.1 listener cleanly, got %v", port, lhErr)
 	}
 
 	// 2. beforePoll aborts BEFORE any upstream register/complete HTTP request is sent.

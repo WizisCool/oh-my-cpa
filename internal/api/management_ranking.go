@@ -629,7 +629,7 @@ func (h *Handler) postRankingRegisterComplete(writer http.ResponseWriter, reques
 		},
 		func(res ranking.RegisterCompleteResult) error {
 			activatedClientID = res.ClientID
-			if auditErr := h.recordAudit(request, "ranking.register.complete", "ranking", res.ClientID, "admitted", map[string]any{
+			if auditErr := h.recordAudit(request, "ranking.register.complete", "ranking", res.ClientID, "attempt", map[string]any{
 				"created":   res.Created,
 				"avatar_id": res.AvatarID,
 			}); auditErr != nil {

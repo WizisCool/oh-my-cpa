@@ -1014,6 +1014,7 @@ func (s *Service) SyncNow(ctx context.Context, opts SyncOptions) (SyncResult, er
 			break
 		}
 		if syncErr != nil && opts.Manual && len(days) == 1 {
+			s.invalidateDaySummaryCache()
 			status, _ := s.buildStatus(ctx, cfg, liveID, checked)
 			result.Status = status
 			return result, syncErr
@@ -1021,6 +1022,8 @@ func (s *Service) SyncNow(ctx context.Context, opts SyncOptions) (SyncResult, er
 	}
 	if stopLoop {
 		s.invalidateLeaderboardCache()
+	} else {
+		s.invalidateDaySummaryCache()
 	}
 
 	status, err := s.buildStatus(ctx, cfg, liveID, checked)
@@ -1540,6 +1543,12 @@ func (s *Service) targetSyncDays(target string) ([]string, error) {
 		now.AddDate(0, 0, -1).Format("2006-01-02"),
 		now.Format("2006-01-02"),
 	}, nil
+}
+
+func (s *Service) invalidateDaySummaryCache() {
+	s.cacheMu.Lock()
+	s.daySummaryCache = make(map[string]cachedDaySummary)
+	s.cacheMu.Unlock()
 }
 
 func (s *Service) invalidateLeaderboardCache() {
