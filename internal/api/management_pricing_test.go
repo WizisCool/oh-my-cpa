@@ -527,8 +527,9 @@ func TestPricingModelPriceWireShape(t *testing.T) {
 		{name: "empty tiers", mode: pricing.ModeAuto, tiers: []pricing.PriceTier{}, tiersJSON: "[]", optionalJSON: `,"mode":"auto"`},
 		{name: "channel and nested tier fields", channel: "relay/us", mode: pricing.ModeCustom,
 			tiers: []pricing.PriceTier{{MinPromptTokens: 128000, UTCStart: &start, UTCEnd: &end, TimeZone: "Asia/Shanghai",
+				Weekdays: []int{1, 2, 3, 4, 5}, HolidayCalendar: pricing.HolidayCalendarCN, ExcludeDates: []string{"2026-12-25"},
 				PromptPricePer1M: &prompt, CompletionPer1M: &completion, CacheReadPer1M: &cacheRead, CacheWritePer1M: &cacheWrite}, {}},
-			tiersJSON:    `[{"min_prompt_tokens":128000,"utc_start":0,"utc_end":830,"time_zone":"Asia/Shanghai","prompt_price_per_1m":1.5,"completion_price_per_1m":2.5,"cache_read_price_per_1m":0,"cache_write_price_per_1m":3.5},{}]`,
+			tiersJSON:    `[{"min_prompt_tokens":128000,"utc_start":0,"utc_end":830,"time_zone":"Asia/Shanghai","weekdays":[1,2,3,4,5],"holiday_calendar":"cn","exclude_dates":["2026-12-25"],"prompt_price_per_1m":1.5,"completion_price_per_1m":2.5,"cache_read_price_per_1m":0,"cache_write_price_per_1m":3.5},{}]`,
 			optionalJSON: `,"channel":"relay/us","mode":"custom"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1020,5 +1021,61 @@ func TestObservedModelPricingEndToEndHTTP(t *testing.T) {
 	if detail.Price.Model != "legacy-variant" || detail.Price.Mode != pricing.ModeCustom ||
 		detail.Price.PromptPricePer1M != 1 || detail.Price.CompletionPer1M != 2 || detail.Price.PriceMultiplier != 1 {
 		t.Fatalf("GET /pricing/models/legacy-variant price = %+v, want legacy-variant custom 1/2 x1", detail.Price)
+	}
+}
+
+func TestPricingWeekdayAndHolidayRoundTripHTTP(t *testing.T) {
+	client, baseURL, _ := startChannelPricingTestServer(t)
+	endpoint := baseURL + "/omc/api/v1/pricing/models/vendor%2Fmodel"
+
+	// Invalid weekday/holiday/exclude_dates payloads are rejected with 400.
+	for _, bad := range []string{
+		`{"mode":"custom","prompt_price_per_1m":0.15,"completion_price_per_1m":0.6,"tiers":[{"utc_start":900,"utc_end":1200,"weekdays":[]}]}`,
+		`{"mode":"custom","prompt_price_per_1m":0.15,"completion_price_per_1m":0.6,"tiers":[{"utc_start":900,"utc_end":1200,"holiday_calendar":"us"}]}`,
+		`{"mode":"custom","prompt_price_per_1m":0.15,"completion_price_per_1m":0.6,"tiers":[{"utc_start":900,"utc_end":1200,"exclude_dates":["2026-02-30"]}]}`,
+	} {
+		if resp, body := doJSON(t, client, http.MethodPut, endpoint, bad); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("invalid tier %s: status=%d body=%s", bad, resp.StatusCode, body)
+		}
+	}
+
+	// Valid DeepSeek-style tier persists canonicalized weekdays, holiday_calendar, and merged exclude_dates.
+	payload := `{"mode":"custom","prompt_price_per_1m":0.15,"completion_price_per_1m":0.6,"price_multiplier":1,"tiers":[{"utc_start":900,"utc_end":1200,"time_zone":"Asia/Shanghai","weekdays":[5,1,2,3,4],"holiday_calendar":"CN","exclude_dates":["2026-10-02..2026-10-07","2026-10-01"],"prompt_price_per_1m":0.3},{"utc_start":1400,"utc_end":1800,"time_zone":"Asia/Shanghai","weekdays":[1,2,3,4,5,6,7],"prompt_price_per_1m":0.3}]}`
+	resp, body := doJSON(t, client, http.MethodPut, endpoint, payload)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT status=%d body=%s", resp.StatusCode, body)
+	}
+	wantTiers := `[{"utc_start":900,"utc_end":1200,"time_zone":"Asia/Shanghai","weekdays":[1,2,3,4,5],"holiday_calendar":"cn","exclude_dates":["2026-10-01..2026-10-07"],"prompt_price_per_1m":0.3},{"utc_start":1400,"utc_end":1800,"time_zone":"Asia/Shanghai","prompt_price_per_1m":0.3}]`
+
+	for _, target := range []string{endpoint, baseURL + "/omc/api/v1/pricing"} {
+		getResp, raw := getJSON(t, client, target)
+		if getResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", target, getResp.StatusCode, raw)
+		}
+		if target == endpoint {
+			var detail struct {
+				Price struct {
+					Tiers json.RawMessage `json:"tiers"`
+				} `json:"price"`
+			}
+			if err := json.Unmarshal(raw, &detail); err != nil {
+				t.Fatal(err)
+			}
+			assertPricingJSON(t, detail.Price.Tiers, wantTiers)
+		} else {
+			var book struct {
+				Models []struct {
+					Model string          `json:"model"`
+					Tiers json.RawMessage `json:"tiers"`
+				} `json:"models"`
+			}
+			if err := json.Unmarshal(raw, &book); err != nil {
+				t.Fatal(err)
+			}
+			if len(book.Models) != 1 {
+				t.Fatalf("book models = %s", raw)
+			}
+			assertPricingJSON(t, book.Models[0].Tiers, wantTiers)
+		}
 	}
 }

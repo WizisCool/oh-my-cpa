@@ -355,3 +355,249 @@ func TestTierTimeZoneValidationAndEncoding(t *testing.T) {
 		t.Fatalf("round trip: %+v %v", decoded, err)
 	}
 }
+
+func shanghaiMS(year int, month time.Month, day, hour, minute int) int64 {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		panic(err)
+	}
+	return time.Date(year, month, day, hour, minute, 0, 0, loc).UnixMilli()
+}
+
+// DeepSeek's peak/off-peak schedule in Asia/Shanghai: 09:00-12:00 and
+// 14:00-18:00 Mon-Fri excluding Chinese public holidays cost 2x the off-peak
+// base rate; all weekend hours (including State Council makeup workdays) and
+// public holidays in full stay at 1x.
+func TestQuoteWeekdayAndChinaHolidaySchedule(t *testing.T) {
+	price := ModelPrice{
+		Model:            "deepseek-flash",
+		PromptPricePer1M: 0.15,
+		CompletionPer1M:  0.60,
+		CacheReadPer1M:   0.003,
+		CacheWritePer1M:  0.15,
+		PriceMultiplier:  1,
+		Source:           SourceManual,
+		Tiers: []PriceTier{
+			{
+				UTCStart:         ptr(900),
+				UTCEnd:           ptr(1200),
+				TimeZone:         "Asia/Shanghai",
+				Weekdays:         []int{1, 2, 3, 4, 5},
+				HolidayCalendar:  HolidayCalendarCN,
+				PromptPricePer1M: ptr(0.30),
+				CompletionPer1M:  ptr(1.20),
+				CacheReadPer1M:   ptr(0.006),
+				CacheWritePer1M:  ptr(0.30),
+			},
+			{
+				UTCStart:         ptr(1400),
+				UTCEnd:           ptr(1800),
+				TimeZone:         "Asia/Shanghai",
+				Weekdays:         []int{1, 2, 3, 4, 5},
+				HolidayCalendar:  HolidayCalendarCN,
+				PromptPricePer1M: ptr(0.30),
+				CompletionPer1M:  ptr(1.20),
+				CacheReadPer1M:   ptr(0.006),
+				CacheWritePer1M:  ptr(0.30),
+			},
+		},
+	}
+
+	cases := []struct {
+		name     string
+		atMS     int64
+		wantPeak bool
+	}{
+		{"ordinary Monday 10:00", shanghaiMS(2026, 4, 13, 10, 0), true},
+		{"ordinary Monday 13:00", shanghaiMS(2026, 4, 13, 13, 0), false},
+		{"ordinary Monday 15:00", shanghaiMS(2026, 4, 13, 15, 0), true},
+		{"ordinary Friday 09:00 inclusive", shanghaiMS(2026, 4, 17, 9, 0), true},
+		{"ordinary Friday 12:00 exclusive", shanghaiMS(2026, 4, 17, 12, 0), false},
+		{"ordinary Saturday 10:00", shanghaiMS(2026, 4, 18, 10, 0), false},
+		{"ordinary Sunday 10:00", shanghaiMS(2026, 4, 19, 10, 0), false},
+		// State Council weekend makeup workdays remain Sat/Sun -> off-peak (1x).
+		{"2026-01-04 Sunday makeup workday 10:00", shanghaiMS(2026, 1, 4, 10, 0), false},
+		{"2026-02-14 Saturday makeup workday 10:00", shanghaiMS(2026, 2, 14, 10, 0), false},
+		{"2026-05-09 Saturday makeup workday 15:00", shanghaiMS(2026, 5, 9, 15, 0), false},
+		{"2026-09-20 Sunday makeup workday 10:00", shanghaiMS(2026, 9, 20, 10, 0), false},
+		{"2026-10-10 Saturday makeup workday 10:00", shanghaiMS(2026, 10, 10, 10, 0), false},
+		// Chinese public holidays on Mon-Fri -> off-peak (1x) across 2025-2027.
+		{"2025-01-01 New Year Wednesday 10:00", shanghaiMS(2025, 1, 1, 10, 0), false},
+		{"2025-10-06 National Day Monday 10:00", shanghaiMS(2025, 10, 6, 10, 0), false},
+		{"2026-02-16 Spring Festival Monday 10:00", shanghaiMS(2026, 2, 16, 10, 0), false},
+		{"2026-04-06 Qingming Monday 10:00", shanghaiMS(2026, 4, 6, 10, 0), false},
+		{"2026-05-04 Labor Day Monday 15:00", shanghaiMS(2026, 5, 4, 15, 0), false},
+		{"2026-10-05 National Day Monday 10:00", shanghaiMS(2026, 10, 5, 10, 0), false},
+		{"2027-02-08 Spring Festival Monday 10:00", shanghaiMS(2027, 2, 8, 10, 0), false},
+		{"2027-04-05 Qingming Monday 10:00", shanghaiMS(2027, 4, 5, 10, 0), false},
+		{"2027-06-09 Dragon Boat Wednesday 10:00", shanghaiMS(2027, 6, 9, 10, 0), false},
+		{"2027-09-15 Mid-Autumn Wednesday 15:00", shanghaiMS(2027, 9, 15, 15, 0), false},
+		// First working day right after holiday resumes peak pricing.
+		{"2026-04-07 Tuesday after Qingming 10:00", shanghaiMS(2026, 4, 7, 10, 0), true},
+		{"2026-10-08 Thursday after National Day 15:00", shanghaiMS(2026, 10, 8, 15, 0), true},
+		// Dates outside the bundled 2025-2027 cn table are treated as ordinary calendar days
+		// unless supplemented with exclude_dates (so future years keep weekday peak pricing).
+		{"2030-01-04 Friday outside bundled years 10:00", shanghaiMS(2030, 1, 4, 10, 0), true},
+	}
+
+	for _, tc := range cases {
+		breakdown, err := Quote(price, 1, Tokens{Input: 1_000_000}, tc.atMS, "")
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", tc.name, err)
+		}
+		gotPeak := breakdown.TierIndex != nil
+		if gotPeak != tc.wantPeak {
+			t.Errorf("%s: peak=%v, want %v (nanos=%d)", tc.name, gotPeak, tc.wantPeak, breakdown.TotalNanos)
+		}
+		wantNanos := int64(150_000_000)
+		if tc.wantPeak {
+			wantNanos = 300_000_000
+		}
+		if breakdown.TotalNanos != wantNanos {
+			t.Errorf("%s: nanos=%d, want %d", tc.name, breakdown.TotalNanos, wantNanos)
+		}
+	}
+}
+
+func TestQuoteCustomExcludeDatesAndCrossMidnight(t *testing.T) {
+	// Cross-midnight window 22:00-02:00 in Asia/Shanghai, Mon-Fri, excluding 2026-11-11 and 2026-11-16..2026-11-18.
+	// Weekday and excluded-date checks read the instant's own civil date in Asia/Shanghai so
+	// weekends and excluded dates stay excluded in full (00:00-24:00).
+	tiers := []PriceTier{{
+		UTCStart:     ptr(2200),
+		UTCEnd:       ptr(200),
+		TimeZone:     "Asia/Shanghai",
+		Weekdays:     []int{1, 2, 3, 4, 5},
+		ExcludeDates: []string{"2026-11-11", "2026-11-16..2026-11-18"},
+	}}
+	for _, tc := range []struct {
+		name  string
+		atMS  int64
+		match bool
+	}{
+		{"Friday 23:00 applies", shanghaiMS(2026, 11, 6, 23, 0), true},
+		{"Saturday 00:30 excluded by Saturday weekday", shanghaiMS(2026, 11, 7, 0, 30), false},
+		{"Monday 01:00 applies on Monday civil date", shanghaiMS(2026, 11, 9, 1, 0), true},
+		{"excluded single date 2026-11-11 00:30", shanghaiMS(2026, 11, 11, 0, 30), false},
+		{"excluded single date 2026-11-11 23:30", shanghaiMS(2026, 11, 11, 23, 30), false},
+		{"day after excluded date 2026-11-12 00:30 applies", shanghaiMS(2026, 11, 12, 0, 30), true},
+		{"excluded range middle 2026-11-17 22:30", shanghaiMS(2026, 11, 17, 22, 30), false},
+		{"excluded range end inclusive 2026-11-18 01:00", shanghaiMS(2026, 11, 18, 1, 0), false},
+		{"day after range 2026-11-19 01:00 applies", shanghaiMS(2026, 11, 19, 1, 0), true},
+	} {
+		if _, ok := SelectTier(tiers, 1, tc.atMS, ""); ok != tc.match {
+			t.Errorf("%s: match=%v, want %v", tc.name, ok, tc.match)
+		}
+	}
+
+	// Fail closed on unvalidated/corrupt stored calendar or date specs in SelectTier.
+	if _, ok := SelectTier([]PriceTier{{UTCStart: ptr(0), UTCEnd: ptr(2359), HolidayCalendar: "unknown"}}, 1, shanghaiMS(2026, 4, 13, 10, 0), ""); ok {
+		t.Error("unknown stored holiday_calendar must fail closed")
+	}
+	if _, ok := SelectTier([]PriceTier{{UTCStart: ptr(0), UTCEnd: ptr(2359), Weekdays: []int{}}}, 1, shanghaiMS(2026, 4, 13, 10, 0), ""); ok {
+		t.Error("explicit empty weekdays must fail closed")
+	}
+	if _, ok := SelectTier([]PriceTier{{UTCStart: ptr(0), UTCEnd: ptr(2359), ExcludeDates: []string{"bad-date"}}}, 1, shanghaiMS(2026, 4, 13, 10, 0), ""); ok {
+		t.Error("malformed stored exclude_dates must fail closed")
+	}
+}
+
+func TestTierWeekdayAndExcludeDateValidationAndCanonicalEncoding(t *testing.T) {
+	// All 7 weekdays normalize to omitted so default all-day windows keep byte-identical tiers_json.
+	allDays, err := EncodeTiers([]PriceTier{{UTCStart: ptr(900), UTCEnd: ptr(1200), Weekdays: []int{7, 6, 5, 4, 3, 2, 1}}})
+	if err != nil || allDays != `[{"utc_start":900,"utc_end":1200}]` {
+		t.Fatalf("all-7 weekdays encoding = %s (%v), want omitted weekdays", allDays, err)
+	}
+
+	// Unsorted/duplicate weekdays, mixed-case calendar, and overlapping/adjacent dates canonicalize deterministically.
+	encoded, err := EncodeTiers([]PriceTier{{
+		UTCStart:        ptr(900),
+		UTCEnd:          ptr(1200),
+		TimeZone:        "Asia/Shanghai",
+		Weekdays:        []int{5, 1, 3, 1, 2, 4},
+		HolidayCalendar: " CN ",
+		ExcludeDates:    []string{"2026-10-02..2026-10-07", "2026-10-01", "2026-01-31", "2026-02-01", "2026-12-31", "2027-01-01", "2026-05-01..2026-05-01"},
+	}})
+	want := `[{"utc_start":900,"utc_end":1200,"time_zone":"Asia/Shanghai","weekdays":[1,2,3,4,5],"holiday_calendar":"cn","exclude_dates":["2026-01-31..2026-02-01","2026-05-01","2026-10-01..2026-10-07","2026-12-31..2027-01-01"]}]`
+	if err != nil || encoded != want {
+		t.Fatalf("canonical encoding =\n%s\nwant\n%s\nerr=%v", encoded, want, err)
+	}
+
+	// Overlapping equal-start windows keep their stored order so SelectTier's
+	// list-order tie-breaker (and weekday-specific rules ahead of an all-day
+	// fallback at the same start hour) never flips on save or round-trip.
+	overlapping := []PriceTier{
+		{UTCStart: ptr(900), UTCEnd: ptr(1800), TimeZone: "Asia/Shanghai", PromptPricePer1M: ptr(2.0)},
+		{UTCStart: ptr(900), UTCEnd: ptr(1200), TimeZone: "Asia/Shanghai", PromptPricePer1M: ptr(3.0)},
+	}
+	encodedOverlap, err := EncodeTiers(overlapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedOverlap, err := DecodeTiers(encodedOverlap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decodedOverlap) != 2 || *decodedOverlap[0].UTCEnd != 1800 || *decodedOverlap[0].PromptPricePer1M != 2.0 {
+		t.Fatalf("equal-start overlapping windows reordered: %s", encodedOverlap)
+	}
+	if idx, ok := SelectTier(decodedOverlap, 1, shanghaiMS(2026, 4, 13, 10, 0), ""); !ok || idx != 0 {
+		t.Fatalf("overlapping equal-start tier selected %d (%v), want stored index 0 ($2)", idx, ok)
+	}
+
+	// A weekday-specific tier placed before an all-days fallback with the same window stays first.
+	fallback := []PriceTier{
+		{UTCStart: ptr(900), UTCEnd: ptr(1200), TimeZone: "Asia/Shanghai", Weekdays: []int{1, 2, 3, 4, 5}, PromptPricePer1M: ptr(4.0)},
+		{UTCStart: ptr(900), UTCEnd: ptr(1200), TimeZone: "Asia/Shanghai", PromptPricePer1M: ptr(3.0)},
+	}
+	encodedFallback, err := EncodeTiers(fallback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedFallback, err := DecodeTiers(encodedFallback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idx, ok := SelectTier(decodedFallback, 1, shanghaiMS(2026, 4, 13, 10, 0), ""); !ok || idx != 0 {
+		t.Fatalf("weekday tier shadowed by fallback: selected %d (%v), encoded=%s", idx, ok, encodedFallback)
+	}
+	if idx, ok := SelectTier(decodedFallback, 1, shanghaiMS(2026, 4, 18, 10, 0), ""); !ok || idx != 1 {
+		t.Fatalf("weekend fallback not chosen: selected %d (%v)", idx, ok)
+	}
+
+	// Empty exclude_dates slice is harmless and canonicalizes to omitted.
+	emptyEx, err := EncodeTiers([]PriceTier{{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: []string{}}})
+	if err != nil || emptyEx != `[{"utc_start":900,"utc_end":1200}]` {
+		t.Fatalf("empty exclude_dates = %s (%v)", emptyEx, err)
+	}
+
+	tooManyDates := make([]string, maxExcludeDatesPerTier+1)
+	for i := range tooManyDates {
+		tooManyDates[i] = fmt.Sprintf("2026-01-%02d", (i%28)+1)
+	}
+
+	for name, tiers := range map[string][]PriceTier{
+		"empty weekdays slice":              {{UTCStart: ptr(900), UTCEnd: ptr(1200), Weekdays: []int{}}},
+		"weekday below 1":                   {{UTCStart: ptr(900), UTCEnd: ptr(1200), Weekdays: []int{0}}},
+		"weekday above 7":                   {{UTCStart: ptr(900), UTCEnd: ptr(1200), Weekdays: []int{8}}},
+		"more than 7 weekdays":              {{UTCStart: ptr(900), UTCEnd: ptr(1200), Weekdays: []int{1, 1, 2, 3, 4, 5, 6, 7}}},
+		"weekdays without window":           {{MinPromptTokens: 200_000, Weekdays: []int{1, 2, 3, 4, 5}}},
+		"holiday_calendar without window":   {{MinPromptTokens: 200_000, HolidayCalendar: HolidayCalendarCN}},
+		"exclude_dates without window":      {{MinPromptTokens: 200_000, ExcludeDates: []string{"2026-01-01"}}},
+		"unknown holiday_calendar":          {{UTCStart: ptr(900), UTCEnd: ptr(1200), HolidayCalendar: "us"}},
+		"nonexistent calendar date":         {{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: []string{"2026-02-30"}}},
+		"reversed date range":               {{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: []string{"2026-10-07..2026-10-01"}}},
+		"unpadded date":                     {{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: []string{"2026-1-1"}}},
+		"triple-dot range":                  {{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: []string{"2026-01-01..2026-01-02..2026-01-03"}}},
+		"too many exclude_dates":            {{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: tooManyDates}},
+		"weekdays alone is not a condition": {{Weekdays: []int{1, 2, 3, 4, 5}, PromptPricePer1M: ptr(2.0)}},
+	} {
+		if err := ValidateTiers(tiers); err == nil {
+			t.Errorf("%s: expected validation error", name)
+		}
+		// CanonicalTiers must not silently repair invalid tiers before ValidateTiers runs.
+		if err := ValidateTiers(CanonicalTiers(tiers)); err == nil {
+			t.Errorf("%s: CanonicalTiers masked invalid tier from ValidateTiers", name)
+		}
+	}
+}

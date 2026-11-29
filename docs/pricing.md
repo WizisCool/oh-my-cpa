@@ -51,7 +51,14 @@ the base policy; explicit zero remains zero.
 
 Time windows are half-open and can cross midnight. They use the request timestamp
 and the tier's IANA billing zone (UTC when absent), not the browser or deployment's
-display clock. A malformed or unavailable zone must not silently become UTC.
+display clock. A time window can optionally restrict active ISO weekdays (`1`–`7`,
+Monday–Sunday), exclude a built-in offline public holiday calendar (`cn`, covering
+announced statutory off-days for 2025–2027 while leaving weekends as Saturday/Sunday;
+dates outside those bundled years are treated as ordinary calendar days unless also
+listed in `exclude_dates`), and exclude custom civil dates or inclusive date ranges
+(`YYYY-MM-DD` or `YYYY-MM-DD..YYYY-MM-DD`) evaluated against the request instant's
+own civil date in that billing zone. A malformed or unrecognized zone, calendar
+name, or date rule fails closed rather than silently falling back.
 
 Service-tier evidence is provider-aware. For Codex, a nonempty final outbound tier
 wins, followed by a nonempty client tier; explicit `auto` selects no lane and does

@@ -1,7 +1,8 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { PriceEditorDrawer } from '../src/components/pricing/PriceEditorDrawer';
 import type { ModelPrice, PricingModelDetail, PricingResponse } from '../src/types/pricing';
+import { configureTimeZone } from '../src/utils/time';
 import { installOmcApi, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 
@@ -72,6 +73,111 @@ it('asks before a scope change discards an edit', async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(await screen.findByTestId('pricing-scope-inherited')).toBeTruthy();
     expect(api.writes('/pricing/models/gpt-5')).toHaveLength(0);
+  } finally {
+    view.unmount();
+  }
+});
+
+it('configures weekday, China holiday, and custom excluded dates on a time window, previews by timestamp, and saves them', async () => {
+  const api = installOmcApi();
+  servePricing(api);
+  const view = renderWithOmc(<PriceEditorDrawer model="gpt-5" isOpen onClose={vi.fn()} />);
+  try {
+    await screen.findByTestId('pricing-rate-prompt');
+    fireEvent.click(screen.getByTestId('pricing-add-window-tier'));
+
+    const windowRow = await screen.findByTestId('pricing-tier-row');
+    const timeInputs = windowRow.querySelectorAll<HTMLInputElement>('input[type="time"]');
+    expect(timeInputs).toHaveLength(2);
+    fireEvent.change(timeInputs[0], { target: { value: '09:00' } });
+    fireEvent.change(timeInputs[1], { target: { value: '12:00' } });
+
+    // Default has all 7 weekdays pressed; unselect Sat and Sun for Mon–Fri peak schedule.
+    const weekdayGroup = within(windowRow).getByTestId('pricing-tier-weekdays');
+    fireEvent.click(within(weekdayGroup).getByRole('button', { name: 'Sat' }));
+    fireEvent.click(within(weekdayGroup).getByRole('button', { name: 'Sun' }));
+
+    // Enable built-in China public holiday exclusion.
+    fireEvent.click(within(windowRow).getByTestId('pricing-tier-holiday-cn'));
+
+    // Add a custom excluded date range and a single date.
+    fireEvent.click(within(windowRow).getByTestId('pricing-tier-add-exclude-dates'));
+    fireEvent.change(within(windowRow).getByTestId('pricing-tier-exclude-start'), { target: { value: '2026-10-01' } });
+    fireEvent.change(within(windowRow).getByTestId('pricing-tier-exclude-end'), { target: { value: '2026-10-07' } });
+    fireEvent.click(within(windowRow).getByTestId('pricing-tier-exclude-confirm'));
+
+    fireEvent.change(within(windowRow).getByTestId('pricing-tier-exclude-start'), { target: { value: '2026-12-25' } });
+    fireEvent.click(within(windowRow).getByTestId('pricing-tier-exclude-confirm'));
+
+    const tags = within(windowRow).getByTestId('pricing-tier-exclude-tags');
+    expect(tags.textContent).toContain('2026-10-01–2026-10-07');
+    expect(tags.textContent).toContain('2026-12-25');
+
+    // Double input rate inside the peak window (base is $2 -> peak is $4).
+    const tierPrompt = within(windowRow).getByTestId('pricing-tier-prompt');
+    fireEvent.change(tierPrompt.querySelector('input') ?? tierPrompt, { target: { value: '2' } });
+
+    // Price overview ladder summarizes the weekday, holiday, and custom exclusions.
+    const schedule = await screen.findByTestId('pricing-schedule');
+    expect(schedule.textContent).toContain('Mon–Fri');
+    expect(schedule.textContent).toContain('Excludes Chinese public holidays');
+
+    // Trial preview updates live when varying timestamp across workday peak vs Qingming holiday vs Saturday makeup workday.
+    fireEvent.change(screen.getByTestId('pricing-calc-input'), { target: { value: '1M' } });
+    const afterSavingCell = () => screen.getByTestId('pricing-preview-trial').querySelectorAll('td')[1]?.textContent;
+    const previewTime = screen.getByTestId('pricing-preview-time');
+    fireEvent.change(previewTime, { target: { value: '2026-04-13T10:00' } });
+    expect(afterSavingCell()).toBe('$4.00');
+    // Changing the console time zone reinterprets the unchanged wall time: 10:00 Asia/Shanghai is 02:00 UTC (outside 09:00–12:00 UTC).
+    act(() => { configureTimeZone('Asia/Shanghai', 'UTC'); });
+    expect(afterSavingCell()).toBe('$2.00');
+    act(() => { configureTimeZone('UTC', 'UTC'); });
+    expect(afterSavingCell()).toBe('$4.00');
+    fireEvent.change(previewTime, { target: { value: '2026-04-06T10:00' } });
+    expect(afterSavingCell()).toBe('$2.00');
+    fireEvent.change(previewTime, { target: { value: '2026-05-09T10:00' } });
+    expect(afterSavingCell()).toBe('$2.00');
+
+    // Save and verify the persisted tier wire payload.
+    fireEvent.click(screen.getByTestId('pricing-editor-save'));
+    await waitFor(() => expect(api.writes('/pricing/models/gpt-5')).toHaveLength(1));
+    const [write] = api.writes('/pricing/models/gpt-5');
+    expect(write.body).toMatchObject({
+      mode: 'custom',
+      tiers: [{
+        utc_start: 900,
+        utc_end: 1200,
+        weekdays: [1, 2, 3, 4, 5],
+        holiday_calendar: 'cn',
+        exclude_dates: ['2026-10-01..2026-10-07', '2026-12-25'],
+        prompt_price_per_1m: 4,
+      }],
+    });
+  } finally {
+    configureTimeZone('UTC', 'UTC');
+    view.unmount();
+  }
+});
+
+it('blocks saving when all weekdays are deselected on a time window', async () => {
+  const api = installOmcApi();
+  servePricing(api);
+  const view = renderWithOmc(<PriceEditorDrawer model="gpt-5" isOpen onClose={vi.fn()} />);
+  try {
+    await screen.findByTestId('pricing-rate-prompt');
+    fireEvent.click(screen.getByTestId('pricing-add-window-tier'));
+    const windowRow = await screen.findByTestId('pricing-tier-row');
+    const timeInputs = windowRow.querySelectorAll<HTMLInputElement>('input[type="time"]');
+    fireEvent.change(timeInputs[0], { target: { value: '09:00' } });
+    fireEvent.change(timeInputs[1], { target: { value: '12:00' } });
+
+    const weekdayGroup = within(windowRow).getByTestId('pricing-tier-weekdays');
+    for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
+      fireEvent.click(within(weekdayGroup).getByRole('button', { name: day }));
+    }
+
+    expect((await within(windowRow).findByRole('alert')).textContent).toContain('Select at least one active day of the week');
+    expect((screen.getByTestId('pricing-editor-save') as HTMLButtonElement).disabled).toBe(true);
   } finally {
     view.unmount();
   }

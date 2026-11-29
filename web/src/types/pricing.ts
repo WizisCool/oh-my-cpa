@@ -31,6 +31,12 @@ export interface PriceTier {
   utc_end?: number;
   /** IANA zone the window is read in; absent means UTC. */
   time_zone?: string;
+  /** ISO weekdays 1 (Mon) through 7 (Sun) on the `time_zone` clock; absent means every day. */
+  weekdays?: number[];
+  /** Built-in offline public holiday calendar whose off-days are excluded (currently `"cn"`). */
+  holiday_calendar?: string;
+  /** Excluded civil dates (`YYYY-MM-DD`) or inclusive ranges (`YYYY-MM-DD..YYYY-MM-DD`). */
+  exclude_dates?: string[];
   prompt_price_per_1m?: number;
   completion_price_per_1m?: number;
   cache_read_price_per_1m?: number;

@@ -445,3 +445,77 @@ func TestPriceUnpricedUsagePricesLegacyRecordsOnTheirReadbackTier(t *testing.T) 
 		t.Fatalf("legacy record priced off its readback tier: %+v %v", breakdown, err)
 	}
 }
+
+func TestPriceUnpricedUsageAppliesWeekdayAndHolidaySchedule(t *testing.T) {
+	r := usageTestRepository(t)
+	ctx := context.Background()
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const model = "deepseek-flash"
+	mondayPeakTS := time.Date(2026, 4, 13, 10, 0, 0, 0, shanghai).UnixMilli()
+	saturdayMakeupTS := time.Date(2026, 5, 9, 10, 0, 0, 0, shanghai).UnixMilli()
+	holidayMondayTS := time.Date(2026, 4, 6, 10, 0, 0, 0, shanghai).UnixMilli()
+
+	peakID, err := r.InsertUsageEvents(ctx, []usage.Event{{InstanceID: "default", EventKey: "mon-peak", Model: model, TimestampMS: mondayPeakTS, InputTokens: 1_000_000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	weekendID, err := r.InsertUsageEvents(ctx, []usage.Event{{InstanceID: "default", EventKey: "sat-makeup", Model: model, TimestampMS: saturdayMakeupTS, InputTokens: 1_000_000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holidayID, err := r.InsertUsageEvents(ctx, []usage.Event{{InstanceID: "default", EventKey: "cn-holiday", Model: model, TimestampMS: holidayMondayTS, InputTokens: 1_000_000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start, end := 900, 1200
+	price := pricing.ModelPrice{
+		Model: model, PromptPricePer1M: 0.15, CompletionPer1M: 0.60, PriceMultiplier: 1, Source: pricing.SourceManual,
+		Tiers: []pricing.PriceTier{{
+			UTCStart: &start, UTCEnd: &end, TimeZone: "Asia/Shanghai",
+			Weekdays: []int{1, 2, 3, 4, 5}, HolidayCalendar: pricing.HolidayCalendarCN,
+			PromptPricePer1M: float(0.30), CompletionPer1M: float(1.20),
+		}},
+	}
+	if err := r.ApplyModelPrice(ctx, price, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.PriceUnpricedUsage(ctx, model, time.Now().UnixMilli()); err != nil || n != 3 {
+		t.Fatalf("priced %d %v, want 3", n, err)
+	}
+	for _, tc := range []struct {
+		name      string
+		id        int64
+		wantNanos int64
+		wantTier  bool
+	}{
+		{"ordinary Monday peak", peakID, 300_000_000, true},
+		{"Saturday makeup workday off-peak", weekendID, 150_000_000, false},
+		{"Qingming Monday holiday off-peak", holidayID, 150_000_000, false},
+	} {
+		bd, err := r.GetUsageEventCostBreakdown(ctx, tc.id)
+		if err != nil || bd.StoredNanos == nil || *bd.StoredNanos != tc.wantNanos || !bd.RecomputedMatches || (bd.StoredTier != nil) != tc.wantTier {
+			t.Fatalf("%s: breakdown=%+v err=%v", tc.name, bd, err)
+		}
+	}
+
+	// Saving a tier with all 7 weekdays emits the same tiers_json as omitted weekdays, minting no extra version.
+	plain := pricing.ModelPrice{
+		Model: "all-days-model", PromptPricePer1M: 1, PriceMultiplier: 1, Source: pricing.SourceManual,
+		Tiers: []pricing.PriceTier{{UTCStart: &start, UTCEnd: &end, TimeZone: "Asia/Shanghai", PromptPricePer1M: float(2)}},
+	}
+	if err := r.ApplyModelPrice(ctx, plain, ""); err != nil {
+		t.Fatal(err)
+	}
+	plain.Tiers[0].Weekdays = []int{1, 2, 3, 4, 5, 6, 7}
+	if err := r.ApplyModelPrice(ctx, plain, ""); err != nil {
+		t.Fatal(err)
+	}
+	versions, err := r.ListModelPriceVersions(ctx, "all-days-model", 10)
+	if err != nil || len(versions) != 1 {
+		t.Fatalf("all-7 weekdays minted redundant version: len=%d err=%v", len(versions), err)
+	}
+}

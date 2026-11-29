@@ -22355,6 +22355,15 @@
         "completion_price_per_1m": {
           "type": "number"
         },
+        "exclude_dates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "holiday_calendar": {
+          "type": "string"
+        },
         "min_prompt_tokens": {
           "type": "integer"
         },
@@ -22375,6 +22384,12 @@
         },
         "utc_start": {
           "type": "integer"
+        },
+        "weekdays": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
         }
       }
     },
@@ -23952,6 +23967,15 @@
         "completion_price_per_1m": {
           "type": "number"
         },
+        "exclude_dates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "holiday_calendar": {
+          "type": "string"
+        },
         "min_prompt_tokens": {
           "type": "integer"
         },
@@ -23972,6 +23996,12 @@
         },
         "utc_start": {
           "type": "integer"
+        },
+        "weekdays": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
         }
       }
     },

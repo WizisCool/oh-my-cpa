@@ -153,6 +153,9 @@ func TestPricingSetRefusalsNameWhatToChange(t *testing.T) {
 		}{
 			{`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":30,"utc_end":830,"time_zone":"Beijing"}]}`, "time_zone"},
 			{`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":30}]}`, "utc_start and utc_end"},
+			{`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"weekdays":[]}]}`, "weekdays"},
+			{`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"holiday_calendar":"us"}]}`, "holiday_calendar"},
+			{`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"exclude_dates":["2026-02-30"]}]}`, "exclude_dates"},
 			{`{"model":"deepseek-chat","mode":"linked"}`, "upstream_id"},
 			{`{"model":"deepseek-chat","mode":"linked","upstream_id":"deepseek/nope"}`, "OpenRouter price list"},
 			{`{"model":"house-model","mode":"auto"}`, "automatically"},
@@ -164,9 +167,9 @@ func TestPricingSetRefusalsNameWhatToChange(t *testing.T) {
 			}
 		}
 		result, err := executor.Invoke(context.Background(), principal, "pricing_set",
-			json.RawMessage(`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":30,"utc_end":830,"time_zone":"Asia/Shanghai","prompt_price_per_1m":1}]}`), "")
+			json.RawMessage(`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"time_zone":"Asia/Shanghai","weekdays":[1,2,3,4,5],"holiday_calendar":"cn","exclude_dates":["2026-12-25"],"prompt_price_per_1m":4}]}`), "")
 		if err != nil || result.Status != "pending" || result.OperationID == "" {
-			t.Errorf("%s: a valid zoned tier was not prepared for approval: %+v %v", adapter, result, err)
+			t.Errorf("%s: a valid zoned weekday/holiday tier was not prepared for approval: %+v %v", adapter, result, err)
 		}
 	}
 }
@@ -185,6 +188,29 @@ func TestPricingQuoteDryRunsAProposalOnItsOwnClock(t *testing.T) {
 	peak, err := service.QuotePrice(context.Background(), QuoteInput{Proposed: proposed, InputTokens: 1_000_000, TimestampMS: at(4), Channel: "relay"})
 	if err != nil || peak.Breakdown.TierIndex != nil || peak.CostUSD != 1 || peak.Breakdown.ChannelMultiplier != 0.5 {
 		t.Fatalf("12:00 in Beijing through a 0.5x channel: %+v %v, want base $2 halved", peak, err)
+	}
+	// Weekday and holiday exclusions apply in pricing_quote dry-runs as well.
+	peakStart, peakEnd, peakRate := 900, 1200, 4.0
+	weekdayProposal := &PriceInput{
+		Model: "deepseek-chat", Mode: pricing.ModeCustom, Prompt: 2, Completion: 8,
+		Tiers: []pricing.PriceTier{{
+			UTCStart: &peakStart, UTCEnd: &peakEnd, TimeZone: "Asia/Shanghai",
+			Weekdays: []int{1, 2, 3, 4, 5}, HolidayCalendar: pricing.HolidayCalendarCN,
+			PromptPricePer1M: &peakRate,
+		}},
+	}
+	shanghai, _ := time.LoadLocation("Asia/Shanghai")
+	weekdayPeak, err := service.QuotePrice(context.Background(), QuoteInput{Proposed: weekdayProposal, InputTokens: 1_000_000, TimestampMS: time.Date(2026, 4, 13, 10, 0, 0, 0, shanghai).UnixMilli()})
+	if err != nil || weekdayPeak.Breakdown.TierIndex == nil || weekdayPeak.CostUSD != 4 {
+		t.Fatalf("Monday 10:00 Beijing: %+v %v, want peak $4", weekdayPeak, err)
+	}
+	holidayOffPeak, err := service.QuotePrice(context.Background(), QuoteInput{Proposed: weekdayProposal, InputTokens: 1_000_000, TimestampMS: time.Date(2026, 4, 6, 10, 0, 0, 0, shanghai).UnixMilli()})
+	if err != nil || holidayOffPeak.Breakdown.TierIndex != nil || holidayOffPeak.CostUSD != 2 {
+		t.Fatalf("Qingming Monday 10:00 Beijing: %+v %v, want off-peak $2", holidayOffPeak, err)
+	}
+	weekendMakeupOffPeak, err := service.QuotePrice(context.Background(), QuoteInput{Proposed: weekdayProposal, InputTokens: 1_000_000, TimestampMS: time.Date(2026, 5, 9, 10, 0, 0, 0, shanghai).UnixMilli()})
+	if err != nil || weekendMakeupOffPeak.Breakdown.TierIndex != nil || weekendMakeupOffPeak.CostUSD != 2 {
+		t.Fatalf("Saturday makeup workday 10:00 Beijing: %+v %v, want off-peak $2", weekendMakeupOffPeak, err)
 	}
 	stored, err := service.QuotePrice(context.Background(), QuoteInput{Model: "gpt-5", InputTokens: 1_000_000, OutputTokens: 1_000_000})
 	if err != nil || stored.CostUSD != 11.25 {

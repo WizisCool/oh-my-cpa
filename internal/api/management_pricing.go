@@ -83,6 +83,9 @@ type pricingPriceTierDTO struct {
 	UTCStart         *int     `json:"utc_start,omitempty"`
 	UTCEnd           *int     `json:"utc_end,omitempty"`
 	TimeZone         string   `json:"time_zone,omitempty"`
+	Weekdays         []int    `json:"weekdays,omitempty"`
+	HolidayCalendar  string   `json:"holiday_calendar,omitempty"`
+	ExcludeDates     []string `json:"exclude_dates,omitempty"`
 	PromptPricePer1M *float64 `json:"prompt_price_per_1m,omitempty"`
 	CompletionPer1M  *float64 `json:"completion_price_per_1m,omitempty"`
 	CacheReadPer1M   *float64 `json:"cache_read_price_per_1m,omitempty"`
@@ -118,6 +121,9 @@ func projectPricingTiers(src []pricing.PriceTier) []pricingPriceTierDTO {
 			UTCStart:         tier.UTCStart,
 			UTCEnd:           tier.UTCEnd,
 			TimeZone:         tier.TimeZone,
+			Weekdays:         slices.Clone(tier.Weekdays),
+			HolidayCalendar:  tier.HolidayCalendar,
+			ExcludeDates:     slices.Clone(tier.ExcludeDates),
 			PromptPricePer1M: tier.PromptPricePer1M,
 			CompletionPer1M:  tier.CompletionPer1M,
 			CacheReadPer1M:   tier.CacheReadPer1M,

@@ -625,7 +625,7 @@ func (s *Service) registerPricing(registry *capability.Registry) error {
 	if err := read(registry, "pricing_catalog_search", "Search the stored OpenRouter price list by id or name, 20 per page, to find the upstream_id for a linked price or published rates and tiers to copy into a custom one.", s.SearchPricingCatalog); err != nil {
 		return err
 	}
-	if err := read(registry, "pricing_quote", "Price one hypothetical request with the rule recorded requests are billed by, against a model's stored price or a proposed pricing_set input that is not saved. The breakdown names the governing tier, so vary service_tier, timestamp_ms or input_tokens to check a service-tier price, time-of-day window or long-context threshold before asking for approval.", s.QuotePrice); err != nil {
+	if err := read(registry, "pricing_quote", "Price one hypothetical request with the rule recorded requests are billed by, against a model's stored price or a proposed pricing_set input that is not saved. The breakdown names the governing tier, so vary service_tier, timestamp_ms (including weekday/weekend/holiday instants) or input_tokens to check a service-tier price, time-of-day window or long-context threshold before asking for approval.", s.QuotePrice); err != nil {
 		return err
 	}
 	metadata := Meta("pricing_sync", "Request a price refresh from OpenRouter, the configured pricing source.", "write", "high")
@@ -661,7 +661,7 @@ func (s *Service) registerPricing(registry *capability.Registry) error {
 		}
 		return s.revision(rows), nil
 	}
-	metadata = Meta("pricing_set", "Decide how one model is priced for future requests: mode custom (operator rates in USD per 1M tokens and optional tiers), linked (follow one OpenRouter model id) or auto (automatic OpenRouter match). A time-of-day tier is read on its own time_zone, the vendor's billing clock, so off-peak hours published in Beijing time take Asia/Shanghai as written rather than a conversion to UTC. Verify with pricing_quote first. Historical snapshots never change.", "write", "high")
+	metadata = Meta("pricing_set", "Decide how one model is priced for future requests: mode custom (operator rates in USD per 1M tokens and optional tiers), linked (follow one OpenRouter model id) or auto (automatic OpenRouter match). A time-of-day tier is read on its own time_zone, the vendor's billing clock, and can optionally limit ISO weekdays (1=Mon..7=Sun), exclude a built-in public holiday calendar (cn), or exclude custom civil dates/ranges (YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD). Verify with pricing_quote first. Historical snapshots never change.", "write", "high")
 	metadata.Invalidates = []string{"pricing"}
 	if err := capability.Register(registry, metadata, func(ctx context.Context, input PriceInput) (capability.Preview, error) {
 		if s.Pricing == nil {

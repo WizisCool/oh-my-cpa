@@ -310,6 +310,14 @@
 }
 
 /* A window and its clock sit side by side, and stack when the row cannot hold both. */
+.tier-window-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
 .tier-window {
   display: grid;
   flex: 1;
@@ -325,6 +333,82 @@
 
 .tier-window .tier-note {
   grid-column: 1 / -1;
+}
+
+.tier-weekdays {
+  gap: 2px;
+}
+
+.tier-weekday-item {
+  min-width: 0;
+  padding-inline: 4px;
+}
+
+.tier-exclusions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tier-exclusion-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.tier-exclude-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tier-exclude-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tier-exclude-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.tier-exclude-remove:hover {
+  color: var(--fg);
+}
+
+.tier-exclude-remove:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.tier-exclude-adder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tier-date-input {
+  width: 148px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tier-date-sep {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  user-select: none;
 }
 
 .tier-row {
@@ -546,6 +630,14 @@
   width: 140px;
 }
 
+.calculator-datetime {
+  font-variant-numeric: tabular-nums;
+}
+
+.calculator .calculator-datetime {
+  width: 196px;
+}
+
 .history {
   display: flex;
   flex-direction: column;
@@ -639,6 +731,11 @@
   .tier-threshold :global([data-slot='input']),
   .tier-threshold :global([data-slot='time-picker']) {
     max-width: none;
+  }
+
+  .tier-date-input {
+    flex: 1 1 130px;
+    width: auto;
   }
 }
 
