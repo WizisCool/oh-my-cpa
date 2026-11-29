@@ -1071,19 +1071,29 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 		t.Fatalf("expected *UpstreamError with HTTP 413 on oversized error body, got %v", err)
 	}
 
-	// 1b. StartRegistration rejects authorize_url echoing the writer secret.
-	echoStartSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		secret := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"request_id":    "req-leak",
-			"authorize_url": "http://" + r.Host + "/auth/github?token=" + secret,
-		})
-	}))
-	t.Cleanup(echoStartSrv.Close)
-	echoStartClient := NewClient(echoStartSrv.Client().Transport, 5*time.Second)
-	if _, startErr := echoStartClient.StartRegistration(ctx, echoStartSrv.URL, "writer-secret-token", testServerID, "", nil); !errors.Is(startErr, ErrUpstreamProtocol) {
-		t.Fatalf("expected ErrUpstreamProtocol when start response echoes writer secret, got %v", startErr)
+	// 1b. StartRegistration rejects authorize_url echoing the writer secret, plainly or percent-encoded.
+	percentEncoded := func(value string) string {
+		var encoded strings.Builder
+		for _, b := range []byte(value) {
+			fmt.Fprintf(&encoded, "%%%02X", b)
+		}
+		return encoded.String()
+	}
+	malformedTail := func(value string) string { return percentEncoded(value) + "&unused=%ZZ" }
+	for _, encode := range []func(string) string{func(value string) string { return value }, percentEncoded, malformedTail} {
+		echoStartSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			secret := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"request_id":    "req-leak",
+				"authorize_url": "http://" + r.Host + "/auth/github?token=" + encode(secret),
+			})
+		}))
+		t.Cleanup(echoStartSrv.Close)
+		echoStartClient := NewClient(echoStartSrv.Client().Transport, 5*time.Second)
+		if _, startErr := echoStartClient.StartRegistration(ctx, echoStartSrv.URL, "writer-secret-token", testServerID, "", nil); !errors.Is(startErr, ErrUpstreamProtocol) {
+			t.Fatalf("expected ErrUpstreamProtocol when start response echoes writer secret, got %v", startErr)
+		}
 	}
 
 	// 1c. Plaintext http://localhost:<port> dials a 127.0.0.1 listener cleanly even on dual-stack hosts.
