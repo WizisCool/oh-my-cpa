@@ -209,7 +209,7 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   const seatName = status.display_name || t('ranking.modal.seat_preview_placeholder');
 
   const previewShares = React.useMemo(
-    () => computePreviewModelShares((previewQuery.data?.items ?? []).slice(0, 8)),
+    () => computePreviewModelShares(previewQuery.data?.items ?? []).slice(0, 8),
     [previewQuery.data?.items],
   );
 
