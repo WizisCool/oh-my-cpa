@@ -1030,12 +1030,18 @@ func (s *Service) SyncNow(ctx context.Context, opts SyncOptions) (SyncResult, er
 		return result, fmt.Errorf("decrypt ranking credential: %w", err)
 	}
 
+	// An override re-sends one named day; without a target it would force every
+	// default day past its conflict hold at once.
+	if opts.ForceConflictOverride && strings.TrimSpace(opts.TargetDay) == "" {
+		return result, ErrInvalidParameter
+	}
 	days, err := s.targetSyncDays(opts.TargetDay)
 	if err != nil {
 		return result, err
 	}
 
 	var stopLoop bool
+	var manualErr error
 	for _, utcDay := range days {
 		outcome, haltSeat, syncErr := s.syncOneDayLocked(ctx, &cfg, secret, utcDay, opts)
 		switch outcome {
@@ -1046,15 +1052,12 @@ func (s *Service) SyncNow(ctx context.Context, opts SyncOptions) (SyncResult, er
 		default:
 			result.FailedDays = append(result.FailedDays, utcDay)
 		}
+		if syncErr != nil && opts.Manual && len(days) == 1 {
+			manualErr = syncErr
+		}
 		if haltSeat {
 			stopLoop = true
 			break
-		}
-		if syncErr != nil && opts.Manual && len(days) == 1 {
-			s.invalidateDaySummaryCache()
-			status, _ := s.buildStatus(ctx, cfg, liveID, checked)
-			result.Status = status
-			return result, syncErr
 		}
 	}
 	if stopLoop {
@@ -1064,6 +1067,10 @@ func (s *Service) SyncNow(ctx context.Context, opts SyncOptions) (SyncResult, er
 	}
 
 	status, err := s.buildStatus(ctx, cfg, liveID, checked)
+	if manualErr != nil {
+		result.Status = status
+		return result, manualErr
+	}
 	if err != nil {
 		return result, err
 	}
