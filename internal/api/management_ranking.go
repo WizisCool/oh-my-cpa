@@ -42,13 +42,15 @@ type RankingLeaderboardResponseDTO struct {
 
 // RankingLeaderboardEntryDTO is one public leaderboard seat as the console shows it.
 type RankingLeaderboardEntryDTO struct {
-	Rank        int                           `json:"rank"`
-	ClientID    string                        `json:"client_id"`
-	DisplayName string                        `json:"display_name"`
-	AvatarID    string                        `json:"avatar_id"`
-	AvatarURL   *string                       `json:"avatar_url"`
-	Metric      string                        `json:"metric"`
-	Details     *RankingLeaderboardDetailsDTO `json:"details,omitempty"`
+	Rank        int     `json:"rank"`
+	ClientID    string  `json:"client_id"`
+	DisplayName string  `json:"display_name"`
+	AvatarID    string  `json:"avatar_id"`
+	AvatarURL   *string `json:"avatar_url"`
+	// ReportingClients are the public slugs of the management panels reporting for the seat.
+	ReportingClients []string                      `json:"reporting_clients"`
+	Metric           string                        `json:"metric"`
+	Details          *RankingLeaderboardDetailsDTO `json:"details,omitempty"`
 }
 
 // RankingLeaderboardDetailsDTO carries the overall board's per-seat metrics as decimal strings.
@@ -68,7 +70,9 @@ func projectRankingLeaderboardEntry(entry ranking.LeaderboardEntry) RankingLeade
 		DisplayName: entry.DisplayName,
 		AvatarID:    entry.AvatarID,
 		AvatarURL:   entry.AvatarURL,
-		Metric:      entry.Metric,
+		// A board cached before the service listed panels has none rather than null.
+		ReportingClients: append([]string{}, entry.ReportingClients...),
+		Metric:           entry.Metric,
 	}
 	if details := entry.Details; details != nil {
 		dto.Details = &RankingLeaderboardDetailsDTO{
@@ -495,6 +499,7 @@ func (h *Handler) previewRankingDay(writer http.ResponseWriter, request *http.Re
 		writeJSON(writer, http.StatusOK, RankingPreviewResponseDTO{
 			UTCDay:            target,
 			SchemaVersion:     ranking.SchemaVersion,
+			ReportingClient:   built.Payload.ReportingClient,
 			Source:            snap.Source,
 			IsDetailRetained:  snap.IsDetailRetained,
 			PendingInboxCount: snap.PendingInboxCount,

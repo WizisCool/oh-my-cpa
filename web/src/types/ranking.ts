@@ -101,6 +101,8 @@ export interface RankingLeaderboardEntry {
   display_name: string;
   avatar_id: string;
   avatar_url?: string | null;
+  /** Public slugs of the management panels reporting for the seat, in the service's order. */
+  reporting_clients?: string[];
   metric: string;
   details?: RankingOverallDetails | null;
 }
@@ -136,6 +138,8 @@ export interface RankingReportItem {
 export interface RankingPreviewSnapshot {
   utc_day: string;
   schema_version: number;
+  /** The panel slug this console names on every report. */
+  reporting_client: string;
   source: string;
   is_detail_retained: boolean;
   pending_inbox_count: number;

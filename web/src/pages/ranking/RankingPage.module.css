@@ -491,8 +491,9 @@
   width: 20px;
   height: 20px;
   border-radius: 9999px;
-  background: var(--ranking-fill);
-  box-shadow: 0 0 0 2px var(--bg);
+  background-color: var(--ranking-fill);
+  background-image: var(--medal-face);
+  box-shadow: var(--medal-rim), 0 0 0 2px var(--bg);
   color: var(--ranking-ink);
   font-size: var(--text-xs);
   font-weight: 700;
@@ -525,14 +526,34 @@
 }
 
 .medal-disc {
-  fill: var(--ranking-fill);
   stroke: var(--bg);
   stroke-width: 2;
   paint-order: stroke;
 }
 
+.medal-shine {
+  stop-color: var(--medal-shine);
+}
+
+.medal-metal {
+  stop-color: var(--ranking-fill);
+}
+
+.medal-deep {
+  stop-color: var(--medal-deep);
+}
+
+.medal-groove {
+  fill: none;
+  stroke: color-mix(in oklch, var(--medal-deep) 70%, transparent);
+  stroke-width: 0.75;
+}
+
 .medal-place {
   fill: var(--ranking-ink);
+  paint-order: stroke;
+  stroke: color-mix(in oklch, var(--medal-shine) 45%, transparent);
+  stroke-width: 0.6;
   font-family: inherit;
   font-size: 11px;
   font-weight: 700;
@@ -724,16 +745,31 @@
   text-align: center;
 }
 
+/* A podium place is a struck coin: the metal's face lit from the top left, a rim of its deeper
+   shade, a ring pressed in a little inside the rim, and the figure raised off the face. */
 .rank[data-medal] {
+  position: relative;
   display: inline-grid;
   place-items: center;
   width: 24px;
   height: 24px;
   border-radius: 9999px;
-  background: var(--ranking-fill);
+  background-color: var(--ranking-fill);
+  background-image: var(--medal-face);
+  box-shadow: var(--medal-rim), var(--medal-drop);
   color: var(--ranking-ink);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 700;
+  text-shadow: var(--medal-emboss);
+}
+
+.rank[data-medal]::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: inherit;
+  box-shadow: var(--medal-groove);
+  pointer-events: none;
 }
 
 /* The three places wear gold, silver and bronze, the colours every reader already ranks by. They
@@ -761,6 +797,23 @@
 .stand-vacant[data-place='3'] {
   --ranking-fill: oklch(0.68 0.12 52);
   --ranking-ink: oklch(0.26 0.06 45);
+}
+
+/* Every medal on the page is cut from one material, derived from its metal: a shine and a deeper
+   shade either side of the fill, so gold, silver and bronze light and shade alike. */
+.rank[data-medal],
+.stand-medal {
+  --medal-shine: color-mix(in oklch, var(--ranking-fill) 50%, white);
+  --medal-deep: color-mix(in oklch, var(--ranking-fill) 68%, var(--ranking-ink));
+  --medal-face:
+    radial-gradient(90% 70% at 32% 20%, color-mix(in oklch, var(--medal-shine) 80%, transparent), transparent 60%),
+    linear-gradient(155deg, var(--medal-shine), var(--ranking-fill) 48%, var(--medal-deep));
+  --medal-rim: inset 0 0 0 1px color-mix(in oklch, var(--medal-deep) 85%, transparent);
+  --medal-drop: 0 1px 2px color-mix(in oklch, var(--ranking-ink) 40%, transparent);
+  --medal-groove:
+    inset 0 1px 0 color-mix(in oklch, var(--medal-deep) 60%, transparent),
+    0 1px 0 color-mix(in oklch, var(--medal-shine) 70%, transparent);
+  --medal-emboss: 0 1px 0 color-mix(in oklch, var(--medal-shine) 75%, transparent);
 }
 
 /* A standing that moves into or out of the podium turns its medal over rather than swapping it. */
@@ -801,6 +854,30 @@
 
 .row[data-self] .who-name {
   font-weight: 600;
+}
+
+/* A seat's panels ride its name's line, each mark in a tile of one size, corner and ground, so marks
+   drawn in any style read as a set of equals. The tile is the height of the tag beside it. */
+.clients {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.client-tile {
+  display: inline-flex;
+}
+
+.client-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  box-shadow: var(--shadow-edge);
 }
 
 .who-sub {
@@ -1002,6 +1079,11 @@
   .who-sub {
     display: flex;
     font-size: var(--text-sm);
+  }
+
+  /* A phone row keeps to the seat and its figures. */
+  .who-clients {
+    display: none;
   }
 
   .board-search {

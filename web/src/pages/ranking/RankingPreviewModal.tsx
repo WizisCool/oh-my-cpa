@@ -17,6 +17,7 @@ import {
   formatRankingExactCount,
   type PreviewModelShare,
 } from '../../types/ranking';
+import { resolveRankingClient } from './rankingClients';
 import styles from './RankingPage.module.css';
 
 /**
@@ -92,6 +93,7 @@ export function RankingPreviewModal({ open, onClose }: RankingPreviewModalProps)
   });
 
   const preview = previewQuery.data;
+  const previewClient = preview?.reporting_client ? resolveRankingClient(preview.reporting_client) : undefined;
   const previewShares = React.useMemo(
     () => computePreviewModelShares(preview?.items ?? []),
     [preview?.items],
@@ -123,6 +125,9 @@ export function RankingPreviewModal({ open, onClose }: RankingPreviewModalProps)
             <MetaLine tone="quiet">
               <span>{preview.utc_day}</span>
               <span>{`${t('ranking.table.tokens')} ${formatRankingCount(String(preview.total_tokens), tokenStyle, lang)}`}</span>
+              {previewClient && (
+                <span>{t('ranking.drawer.preview_client', { client: previewClient.name })}</span>
+              )}
               {preview.is_detail_retained && (
                 <span>
                   {preview.source === 'usage_facts_daily'

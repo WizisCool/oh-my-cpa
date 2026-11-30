@@ -37,6 +37,7 @@ interface RankingPodiumProps {
 export const RankingPlaceBadge: React.FC<{ place: number }> = ({ place }) => {
   const { t } = useI18n();
   const label = t('ranking.specialty.rank', { rank: String(place) });
+  const faceId = React.useId();
   if (place === 1) {
     return (
       <span className={styles['stand-medal']} role="img" aria-label={label}>
@@ -47,8 +48,16 @@ export const RankingPlaceBadge: React.FC<{ place: number }> = ({ place }) => {
   return (
     <span className={styles['stand-medal']} data-shape="medal" role="img" aria-label={label}>
       <svg viewBox="0 0 24 26" aria-hidden="true">
+        <defs>
+          <linearGradient id={faceId} x1="0.2" y1="0" x2="0.8" y2="1">
+            <stop offset="0" className={styles['medal-shine']} />
+            <stop offset="0.48" className={styles['medal-metal']} />
+            <stop offset="1" className={styles['medal-deep']} />
+          </linearGradient>
+        </defs>
         <path className={styles['medal-ribbon']} d="M4.5 1h5.5l3 8.5h-5.5zM14 1h5.5l-3 8.5h-5.5z" />
-        <circle className={styles['medal-disc']} cx="12" cy="16.5" r="8" />
+        <circle className={styles['medal-disc']} cx="12" cy="16.5" r="8" fill={`url(#${faceId})`} />
+        <circle className={styles['medal-groove']} cx="12" cy="16.5" r="6.1" />
         <text className={styles['medal-place']} x="12" y="16.5" textAnchor="middle" dominantBaseline="central">
           {place}
         </text>

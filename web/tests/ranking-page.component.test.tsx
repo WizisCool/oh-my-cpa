@@ -126,6 +126,7 @@ const LEADERBOARD_OVERALL: RankingLeaderboardResponse = {
 const PREVIEW: RankingPreviewSnapshot = {
   utc_day: '2026-04-20',
   schema_version: 2,
+  reporting_client: 'oh-my-cpa',
   source: 'usage_events',
   is_detail_retained: true,
   pending_inbox_count: 0,

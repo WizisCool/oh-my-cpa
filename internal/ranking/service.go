@@ -192,6 +192,7 @@ type Status struct {
 type PreviewSnapshot struct {
 	UTCDay            string       `json:"utc_day"`
 	SchemaVersion     int          `json:"schema_version"`
+	ReportingClient   string       `json:"reporting_client"`
 	Source            string       `json:"source"`
 	IsDetailRetained  bool         `json:"is_detail_retained"`
 	PendingInboxCount int64        `json:"pending_inbox_count"`
@@ -386,6 +387,7 @@ func (s *Service) PreviewDay(ctx context.Context, daySelector string) (PreviewSn
 	return PreviewSnapshot{
 		UTCDay:            utcDay,
 		SchemaVersion:     SchemaVersion,
+		ReportingClient:   built.Payload.ReportingClient,
 		Source:            snap.Source,
 		IsDetailRetained:  snap.IsDetailRetained,
 		PendingInboxCount: snap.PendingInboxCount,

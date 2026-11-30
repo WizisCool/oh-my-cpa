@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -406,7 +407,9 @@ func (f *fakeRankingServer) handle(w http.ResponseWriter, r *http.Request) {
 			DisplayName: f.completeName,
 			AvatarID:    f.completeAvatar,
 			AvatarURL:   &f.completeAvatarURL,
-			Metric:      "88.50",
+			// One malformed slug and one repeat, both dropped on the way in.
+			ReportingClients: []string{"keeper", "Not A Slug", "oh-my-cpa", "oh-my-cpa"},
+			Metric:           "88.50",
 		}
 		if parts[0] == BoardOverall {
 			entry.Details = &OverallDetails{
@@ -692,7 +695,7 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 	// 10. Public leaderboard caching + ETag 304 + avatar catalog path traversal filtering + WebP validation.
 	lb1, myID, err := svc.GetLeaderboard(ctx, BoardOverall, PeriodToday, false)
 	if err != nil || myID != "42" || len(lb1.Entries) != 1 || lb1.Entries[0].Details == nil || lb1.Entries[0].Details.TotalTokens != "9007199254740993" ||
-		lb1.Entries[0].AvatarURL != nil {
+		lb1.Entries[0].AvatarURL != nil || !slices.Equal(lb1.Entries[0].ReportingClients, []string{"keeper", "oh-my-cpa"}) {
 		t.Fatalf("unexpected leaderboard: %+v myID=%q err=%v", lb1, myID, err)
 	}
 	// Cached hit -> no upstream call.
@@ -833,7 +836,8 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 		seedUsageEvent(t, repo, fmt.Sprintf("gz-%d", i), fmt.Sprintf("claude-sonnet-4-5-variant-%02d", i), now.Add(-time.Hour), 1000, nil, 400, false)
 	}
 	res, err := svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today"})
-	if err != nil || len(res.SyncedDays) != 1 || fake.reportEncoding != "gzip" || len(fake.dayPayloads["2026-06-15"].Items) != 12 {
+	if err != nil || len(res.SyncedDays) != 1 || fake.reportEncoding != "gzip" || len(fake.dayPayloads["2026-06-15"].Items) != 12 ||
+		fake.dayPayloads["2026-06-15"].ReportingClient != ReportingClient {
 		t.Fatalf("gzip report sync failed: res=%+v encoding=%q items=%d err=%v", res, fake.reportEncoding, len(fake.dayPayloads["2026-06-15"].Items), err)
 	}
 

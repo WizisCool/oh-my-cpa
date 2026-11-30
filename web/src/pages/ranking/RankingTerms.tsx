@@ -15,6 +15,7 @@ const SENT: readonly MessageKey[] = [
   'ranking.terms.sent_usage',
   'ranking.terms.sent_requests',
   'ranking.terms.sent_profile',
+  'ranking.terms.sent_client',
   'ranking.terms.sent_identity',
 ];
 

@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,12 @@ const (
 	SchemaVersion  = 1
 	MaxReportItems = 1024
 	MaxReportBytes = 512 * 1024
+
+	// ReportingClient is the public product slug every report names, so a seat's standing
+	// says which management panel reported it.
+	ReportingClient = "oh-my-cpa"
+	// maxReportingClients bounds the panels kept per seat; a seat has one per writer.
+	maxReportingClients = 8
 
 	maxLeaderboardResponseBytes = 2 * 1024 * 1024
 	maxCatalogResponseBytes     = 256 * 1024
@@ -158,9 +165,12 @@ type LeaderboardEntry struct {
 	AvatarID    string `json:"avatar_id"`
 	// AvatarURL is the seat's GitHub avatar in its canonical form, or nil when the seat has none;
 	// the catalog avatar named by AvatarID stands in for it.
-	AvatarURL *string         `json:"avatar_url"`
-	Metric    string          `json:"metric"`
-	Details   *OverallDetails `json:"details,omitempty"`
+	AvatarURL *string `json:"avatar_url"`
+	// ReportingClients are the public product slugs of the panels that report for the seat,
+	// in the service's lexical order; empty when none named itself.
+	ReportingClients []string        `json:"reporting_clients"`
+	Metric           string          `json:"metric"`
+	Details          *OverallDetails `json:"details,omitempty"`
 }
 
 // LeaderboardResponse is the upstream public leaderboard payload.
@@ -214,9 +224,10 @@ type ReportItem struct {
 
 // ReportPayload is the top-level PUT /v1/clients/report/{utc_day} JSON body.
 type ReportPayload struct {
-	SchemaVersion int          `json:"schema_version"`
-	Revision      string       `json:"revision"`
-	Items         []ReportItem `json:"items"`
+	SchemaVersion   int          `json:"schema_version"`
+	Revision        string       `json:"revision"`
+	ReportingClient string       `json:"reporting_client"`
+	Items           []ReportItem `json:"items"`
 }
 
 // Client speaks the CPA Usage Ranking HTTP JSON protocol.
@@ -488,6 +499,7 @@ func (c *Client) GetLeaderboard(ctx context.Context, serviceURL, board, period, 
 	}
 	for i := range out.Entries {
 		out.Entries[i].AvatarURL = normalizeGitHubAvatarURLPtr(out.Entries[i].AvatarURL)
+		out.Entries[i].ReportingClients = normalizeReportingClients(out.Entries[i].ReportingClients)
 	}
 	out.ETag = strings.TrimSpace(resp.Header.Get("ETag"))
 	return out, nil
@@ -634,6 +646,23 @@ func (r GitHubAvatarRef) String() string {
 		out += "?v=" + r.Version
 	}
 	return out
+}
+
+var reportingClientPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+// normalizeReportingClients keeps the well-formed, distinct product slugs a seat lists, in
+// the service's order and within maxReportingClients; the slugs are self-reported text.
+func normalizeReportingClients(raw []string) []string {
+	clients := make([]string, 0, min(len(raw), maxReportingClients))
+	for _, slug := range raw {
+		if len(clients) == maxReportingClients {
+			break
+		}
+		if reportingClientPattern.MatchString(slug) && !slices.Contains(clients, slug) {
+			clients = append(clients, slug)
+		}
+	}
+	return clients
 }
 
 func normalizeGitHubAvatarURLPtr(raw *string) *string {

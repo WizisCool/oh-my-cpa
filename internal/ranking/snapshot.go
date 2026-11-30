@@ -246,9 +246,10 @@ func BuildDailyReport(aggregates []repository.RankingModelAggregate, revision in
 	truncatedBySize := false
 	for {
 		payload := ReportPayload{
-			SchemaVersion: SchemaVersion,
-			Revision:      strconv.FormatInt(revision, 10),
-			Items:         items,
+			SchemaVersion:   SchemaVersion,
+			Revision:        strconv.FormatInt(revision, 10),
+			ReportingClient: ReportingClient,
+			Items:           items,
 		}
 		encoded, err := json.Marshal(payload)
 		if err != nil {
