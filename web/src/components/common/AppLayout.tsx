@@ -43,7 +43,11 @@ import {
   NAV_FOLDED_PREFERENCE,
   navEntryLabel,
   parseFoldedNavGroups,
+  parseSiderWidth,
   setNavGroupFolded,
+  SIDER_COLLAPSED_WIDTH,
+  SIDER_WIDTH,
+  SIDER_WIDTH_PREFERENCE,
   type NavEntry,
   type NavGroup,
 } from '../../types/sidebarNav';
@@ -53,6 +57,7 @@ import { usePendingUpdates } from '../../hooks/useUpdateNotice';
 import { Tooltip } from './Tooltip';
 import { NavSelectionHighlight } from './NavSelectionHighlight';
 import { CollapsedNavGroups } from './CollapsedNavGroups';
+import { PanelResizeHandle } from './PanelResizeHandle';
 import {
   clearReloadRecoveryState,
   consumeScrollSnapshot,
@@ -285,6 +290,8 @@ export const AppLayout: React.FC = () => {
     // A toggle derived from the fallback must not overwrite a stored choice still being read.
     if (sidebarPreference.loaded) void sidebarPreference.set(next);
   };
+  const siderWidthPreference = usePreference<number>(SIDER_WIDTH_PREFERENCE, SIDER_WIDTH.default, parseSiderWidth);
+  const siderRef = React.useRef<HTMLElement>(null);
   const [isMobile, setIsMobile] = React.useState(isNarrowViewport);
   const [isMobileNavOpen, setIsMobileNavOpen] = React.useState(false);
 
@@ -770,10 +777,18 @@ export const AppLayout: React.FC = () => {
     </button>
   );
 
+  const siderWidth = isMobile ? 0 : isCollapsed ? SIDER_COLLAPSED_WIDTH : siderWidthPreference.value;
+  const latestSiderWidth = React.useRef(siderWidthPreference);
+  latestSiderWidth.current = siderWidthPreference;
+  const siderBounds = React.useCallback(() => ({ min: SIDER_WIDTH.min, max: SIDER_WIDTH.max }), []);
+  const siderDefaultWidth = React.useCallback(() => SIDER_WIDTH.default, []);
+  const commitSiderWidth = React.useCallback((width: number) => { void latestSiderWidth.current.set(width); }, []);
+  const resetSiderWidth = React.useCallback(() => { void latestSiderWidth.current.set(SIDER_WIDTH.default); }, []);
+  const describeSiderWidth = React.useCallback((px: number) => t('common.drawer_width', { px }), [t]);
+
   React.useLayoutEffect(() => {
-    const width = isMobile ? 0 : isCollapsed ? 58 : 236;
-    document.documentElement.style.setProperty('--app-sider-width', `${width}px`);
-  }, [isMobile, isCollapsed]);
+    document.documentElement.style.setProperty('--app-sider-width', `${siderWidth}px`);
+  }, [siderWidth]);
 
   const isCpaUnsupported = health?.cpa_management_api === 'unsupported';
   const isCpaManagementDisabled = health?.cpa_management_api === 'disabled';
@@ -807,10 +822,10 @@ export const AppLayout: React.FC = () => {
   return (
     <div
       className="app-shell"
-      style={{ '--sider-width': isMobile ? '0px' : isCollapsed ? '58px' : '236px' } as React.CSSProperties}
+      style={{ '--sider-width': `${siderWidth}px` } as React.CSSProperties}
     >
       {!isMobile && (
-        <aside className={clsx('app-sider', isCollapsed && 'app-sider-collapsed')}>
+        <aside ref={siderRef} className={clsx('app-sider', isCollapsed && 'app-sider-collapsed')}>
           {isCollapsed ? (
             <button
               type="button"
@@ -825,6 +840,22 @@ export const AppLayout: React.FC = () => {
           ) : brand}
           {menu}
         </aside>
+      )}
+      {/* The handle sits beside the rail rather than in it: the rail clips its contents, and the
+          grip straddles the seam with the page. The live width goes on the shell, which the rail
+          and the handle both read. */}
+      {!isMobile && !isCollapsed && siderWidthPreference.loaded && (
+        <PanelResizeHandle
+          edge="right"
+          liveProperty="--sider-live"
+          panel={() => siderRef.current}
+          label={t('header.resize_sidebar')}
+          describe={describeSiderWidth}
+          bounds={siderBounds}
+          defaultWidth={siderDefaultWidth}
+          onCommit={commitSiderWidth}
+          onReset={resetSiderWidth}
+        />
       )}
       <div className="app-body">
         <header className="app-header">

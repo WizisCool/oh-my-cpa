@@ -115,6 +115,28 @@ describe('desktop sidebar preference', () => {
     await act(async () => { read.release(); });
     await waitFor(() => expect((screen.getByRole('button', { name: 'Expand sidebar' }) as HTMLButtonElement).disabled).toBe(false));
   });
+
+  it('draws the rail at its stored width, resizes it within its range, and forgets it on a click', async () => {
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+    api.state.preferences.omc_sidebar_width = 280;
+    const surface = renderWithOmc(<ThemeProvider><AppLayout /></ThemeProvider>, { route: '/dashboard', isStrict: true });
+    const edge = await screen.findByRole('separator', { name: 'Resize sidebar' });
+    const shell = surface.container.querySelector<HTMLElement>('.app-shell')!;
+    expect(shell.style.getPropertyValue('--sider-width')).toBe('280px');
+    expect(edge.getAttribute('aria-valuemin')).toBe('200');
+    expect(edge.getAttribute('aria-valuemax')).toBe('320');
+
+    fireEvent.keyDown(edge, { key: 'Home' });
+    await waitFor(() => expect(api.preferenceWrites()).toContainEqual({ key: 'omc_sidebar_width', value: 320 }));
+    await waitFor(() => expect(shell.style.getPropertyValue('--sider-width')).toBe('320px'));
+    // Enter is the keyboard's click on the edge.
+    fireEvent.keyDown(edge, { key: 'Enter' });
+    await waitFor(() => expect(api.preferenceWrites().at(-1)).toEqual({ key: 'omc_sidebar_width', value: 236 }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    await waitFor(() => expect(screen.queryByRole('separator', { name: 'Resize sidebar' })).toBeNull());
+  });
 });
 
 it('keeps plugin and system update reminders independent as observations change', async () => {

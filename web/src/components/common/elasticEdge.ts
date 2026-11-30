@@ -1,11 +1,11 @@
 /**
- * The physics behind a panel's resizable leading edge: the edge follows the pointer inside its
+ * The physics behind a panel's resizable edge: the edge follows the pointer inside its
  * bounds, gives at most a short rubber band past them and springs back on release. The grip is the
  * panel's own hairline swelling where the pointer is: one quadratic curve drawn over the border,
  * fading into it at both ends, that bows the way the edge is moving and draws out long and thin
  * when pulled past a bound. Nothing is laid on top of the edge; the edge itself gives.
  *
- * It knows nothing of React or of the drawer it serves. The host owns the width - where it lives,
+ * It knows nothing of React or of the panel it serves. The host owns the width - where it lives,
  * how it is clamped in CSS and where it is saved - and the engine only drives a live width while
  * the edge is in motion, then hands the settled one back. Everything is in CSS pixels of the
  * panel's width; the edge's on-screen x only matters for the grip's lean, which is the negation.
@@ -94,8 +94,13 @@ export interface ElasticEdgeHost {
   glyph: SVGSVGElement;
   /** The panel's rendered width, read whenever the edge starts from rest. */
   readWidth(): number;
-  /** The panel's right edge in viewport coordinates; the edge being dragged is `right - width`. */
-  readRight(): number;
+  /**
+   * Which of the panel's sides is the dragged edge: a panel docked right (a drawer) is resized
+   * from its left side, one docked left (the rail) from its right.
+   */
+  edge: 'left' | 'right';
+  /** The panel's docked side in viewport coordinates, which stays put while the edge moves. */
+  readAnchor(): number;
   bounds(): ElasticEdgeBounds;
   /** The width the panel takes when nothing is saved. */
   defaultWidth(): number;
@@ -117,9 +122,9 @@ interface Drag {
   startY: number;
   startedAt: number;
   hasMoved: boolean;
-  /** Pointer distance from the right edge minus the panel width at grab time. */
+  /** Pointer distance from the anchor minus the panel width at grab time. */
   grab: number;
-  right: number;
+  anchor: number;
   startTarget: number;
   bounds: ElasticEdgeBounds;
   rawWidth: number;
@@ -132,6 +137,8 @@ interface Drag {
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+/** +1 when moving the edge right widens the panel, -1 when moving it left does. */
+const widening = (edge: ElasticEdgeHost['edge']) => (edge === 'right' ? 1 : -1);
 
 export class ElasticEdge {
   private readonly host: ElasticEdgeHost;
@@ -304,7 +311,7 @@ export class ElasticEdge {
     this.aimAt(event.clientY);
     if (!this.isShown && this.reveal < 0.05) this.gripY = this.gripYTarget;
     this.beginMotion();
-    const right = this.host.readRight();
+    const anchor = this.host.readAnchor();
     this.drag = {
       pointerId: event.pointerId,
       pointerType: event.pointerType,
@@ -312,8 +319,8 @@ export class ElasticEdge {
       startY: event.clientY,
       startedAt: event.timeStamp,
       hasMoved: false,
-      grab: right - event.clientX - this.width,
-      right,
+      grab: widening(this.host.edge) * (event.clientX - anchor) - this.width,
+      anchor,
       startTarget: this.target,
       bounds: this.host.bounds(),
       rawWidth: this.width,
@@ -337,7 +344,7 @@ export class ElasticEdge {
     this.gripYTarget = event.clientY - this.host.handle.getBoundingClientRect().top;
     if (!drag.hasMoved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < CLICK_SLOP_PX) return;
     drag.hasMoved = true;
-    const rawWidth = drag.right - event.clientX - drag.grab;
+    const rawWidth = widening(this.host.edge) * (event.clientX - drag.anchor) - drag.grab;
     const seconds = Math.max((event.timeStamp - drag.lastMoveAt) / 1000, 0.008);
     drag.speed = clamp((event.clientX - drag.lastX) / seconds, -SPEED_LIMIT, SPEED_LIMIT);
     drag.lastX = event.clientX;
@@ -346,7 +353,7 @@ export class ElasticEdge {
     const target = clamp(rawWidth, drag.bounds.min, drag.bounds.max);
     const excess = rawWidth - target;
     this.target = target;
-    drag.overshootX = -excess;
+    drag.overshootX = widening(this.host.edge) * excess;
     this.width = this.host.isReducedMotion()
       ? target
       : target + Math.sign(excess) * RUBBER_MAX * (1 - Math.exp(-Math.abs(excess) / RUBBER_DECAY));
@@ -412,9 +419,9 @@ export class ElasticEdge {
     const from = this.isMoving ? this.target : this.host.readWidth();
     let next: number;
     switch (event.key) {
-      // The panel opens from the right, so moving its edge left widens it.
-      case 'ArrowLeft': next = from + step; break;
-      case 'ArrowRight': next = from - step; break;
+      // The arrows move the edge itself, so which one widens depends on the docked side.
+      case 'ArrowLeft': next = from - widening(this.host.edge) * step; break;
+      case 'ArrowRight': next = from + widening(this.host.edge) * step; break;
       case 'Home': next = bounds.max; break;
       case 'End': next = bounds.min; break;
       // The keyboard's click: back to the opening width.

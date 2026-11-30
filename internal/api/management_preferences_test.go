@@ -198,6 +198,36 @@ func TestTimezonePreferenceControlsCalendarAndMetadata(t *testing.T) {
 	}
 }
 
+// The rail width is a bare number; the console clamps it when it reads, so the server only
+// refuses what is not a number and keeps the stored width when it does.
+func TestSidebarWidthPreferenceAcceptsOnlyANumber(t *testing.T) {
+	client, baseURL, repo := startDashboardTestServer(t, nil)
+	endpoint := baseURL + "/omc/api/v1/preferences/" + repository.PreferenceSidebarWidth
+	if response, payload := doJSON(t, client, http.MethodPut, endpoint, `260.4`); response.StatusCode != http.StatusOK {
+		t.Fatalf("write: status=%d body=%s", response.StatusCode, payload)
+	}
+	for _, invalid := range []string{`null`, `"260"`, `true`, `1e400`} {
+		response, payload := doJSON(t, client, http.MethodPut, endpoint, invalid)
+		var body struct {
+			Error string `json:"error"`
+		}
+		if response.StatusCode != http.StatusBadRequest || json.Unmarshal(payload, &body) != nil || body.Error == "" {
+			t.Fatalf("%s: status=%d body=%s", invalid, response.StatusCode, payload)
+		}
+	}
+	stored, isStored, err := repo.GetPreference(context.Background(), repository.PreferenceSidebarWidth)
+	if err != nil || !isStored || stored != `260.4` {
+		t.Fatalf("stored=%s found=%t err=%v", stored, isStored, err)
+	}
+	response, payload := getJSON(t, client, baseURL+"/omc/api/v1/preferences")
+	var listed struct {
+		Preferences map[string]json.RawMessage `json:"preferences"`
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal(payload, &listed) != nil || string(listed.Preferences[repository.PreferenceSidebarWidth]) != `260.4` {
+		t.Fatalf("read: status=%d body=%s", response.StatusCode, payload)
+	}
+}
+
 func TestTpsCalculationPreferenceRoundTrip(t *testing.T) {
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	base := baseURL + "/omc/api/v1/preferences"

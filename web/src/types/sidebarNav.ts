@@ -393,3 +393,19 @@ export function setNavGroupFolded(folded: readonly string[], groupKey: string, i
   else keys.delete(groupKey);
   return [...keys].sort();
 }
+
+/** The stored preference key holding the width, in pixels, the operator dragged the rail to. */
+export const SIDER_WIDTH_PREFERENCE = 'omc_sidebar_width';
+
+/**
+ * The expanded rail's width range. The floor keeps the longest English entry on one line; the
+ * ceiling stops the rail from taking the page's room, since past it the labels gain nothing.
+ */
+export const SIDER_WIDTH = { min: 200, default: 236, max: 320 } as const;
+export const SIDER_COLLAPSED_WIDTH = 58;
+
+/** parseSiderWidth reads a stored rail width, pulled into today's range. */
+export function parseSiderWidth(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  return Math.min(SIDER_WIDTH.max, Math.max(SIDER_WIDTH.min, Math.round(raw)));
+}

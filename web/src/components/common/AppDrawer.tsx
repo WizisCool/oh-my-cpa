@@ -10,7 +10,7 @@ import {
 import { useT } from '../../i18n';
 import { useIsNarrowViewport } from '../../hooks/useIsNarrowViewport';
 import { usePreference } from '../../hooks/usePreference';
-import { DrawerResizeHandle } from './DrawerResizeHandle';
+import { PanelResizeHandle } from './PanelResizeHandle';
 import type { ElasticEdgeBounds } from './elasticEdge';
 
 const DRAWER_WIDTHS = {
@@ -109,6 +109,7 @@ export function AppDrawer({
 
   const bounds = React.useCallback(() => drawerBounds(preset, window.innerWidth), [preset]);
   const defaultWidth = React.useCallback(() => Math.min(preset, window.innerWidth), [preset]);
+  const describeWidth = React.useCallback((px: number) => t('common.drawer_width', { px }), [t]);
 
   const lastOpen = React.useRef({ children, title, extra, footer, footerStart });
   if (open) lastOpen.current = { children, title, extra, footer, footerStart };
@@ -151,8 +152,12 @@ export function AppDrawer({
           </SheetFooter>
         )}
         {isResizable && (
-          <DrawerResizeHandle
+          <PanelResizeHandle
+            edge="left"
+            liveProperty="--app-drawer-live"
             controls={sectionId}
+            label={t('common.drawer_resize')}
+            describe={describeWidth}
             bounds={bounds}
             defaultWidth={defaultWidth}
             onCommit={commitWidth}

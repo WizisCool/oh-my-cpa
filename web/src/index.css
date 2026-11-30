@@ -867,7 +867,7 @@
 }
 .omc-sheet-surface[data-nested-dialog-open] { scale: 0.985; }
 .omc-sheet-surface[data-nested-dialog-open]::after { opacity: 1; }
-[data-slot='sheet-content']:has(> .app-drawer-resize[data-dragging]) { user-select: none; }
+:is([data-slot='sheet-content'], .app-shell):has(> .panel-resize[data-dragging]) { user-select: none; }
 a[data-slot='button']:not([data-variant='link']) { color: var(--fg); }
 a[data-slot='button'][data-variant='primary'] { color: var(--primary-on); }
 
@@ -1305,14 +1305,13 @@ h1, h2, h3, h4 { font-family: inherit; }
   margin-inline-start: auto;
 }
 
-/* DrawerResizeHandle (components/common/DrawerResizeHandle.tsx): a hit zone straddling the panel's
-   leading edge along its whole height, and the grip, which is that edge's own hairline swelling
+/* PanelResizeHandle (components/common/PanelResizeHandle.tsx): a hit zone straddling the panel's
+   resizable edge along its whole height, and the grip, which is that edge's own hairline swelling
    where the pointer has settled (elasticEdge.ts). It is drawn right over the 1px border and fades
    into it at both ends, so it reads as the edge giving under the hand, not a part laid on it. */
-.app-drawer-resize {
+.panel-resize {
   position: absolute;
   inset-block: 0;
-  left: -12px;
   z-index: 2;
   width: 24px;
   /* antd's wrapper passes pointers through to the mask; only its section takes them back. */
@@ -1321,8 +1320,11 @@ h1, h2, h3, h4 { font-family: inherit; }
   -webkit-tap-highlight-color: transparent;
 }
 /* The resize cursor arrives with the grip, not before it (elasticEdge.ts arms both at once). */
-.app-drawer-resize[data-armed] { cursor: ew-resize; }
-.app-drawer-resize-grip {
+.panel-resize[data-armed] { cursor: ew-resize; }
+/* A drawer's handle is its own child on its left side; the rail's is the shell's, on the seam. */
+.panel-resize[data-edge='left'] { left: -12px; }
+.app-shell > .panel-resize { left: calc(var(--sider-live, var(--sider-width)) - 12px); }
+.panel-resize-grip {
   position: absolute;
   top: 0;
   /* The hit zone's centre is the panel's outer edge; the border's 1px runs half a pixel in. */
@@ -1332,15 +1334,16 @@ h1, h2, h3, h4 { font-family: inherit; }
   pointer-events: none;
   transform: translate(-50%, -100%);
 }
-.app-drawer-resize-ink {
+.panel-resize-ink {
   fill: none;
   stroke-linecap: round;
   stroke-width: 0;
 }
-.app-drawer-resize-grip { color: color-mix(in oklab, var(--muted) 70%, var(--border)); }
-/* The ring encloses the swell, which a keyboard visit puts at the edge's middle. */
-.app-drawer-resize:focus-visible { box-shadow: none !important; }
-.app-drawer-resize:focus-visible::after {
+.panel-resize-grip { color: color-mix(in oklab, var(--muted) 70%, var(--border)); }
+/* The ring encloses the swell, which a keyboard visit puts at the edge's middle; the handle opts
+   out of the console's own focus ring (`data-focus-ring="outer"`), which would frame the whole edge. */
+.panel-resize:focus-visible { outline: none; }
+.panel-resize:focus-visible::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -1351,6 +1354,10 @@ h1, h2, h3, h4 { font-family: inherit; }
   box-shadow: 0 0 0 2px var(--accent);
   transform: translate(-50%, -50%);
   pointer-events: none;
+}
+/* Forced colours drop the ring's shadow, so the swell's focus mark becomes a system outline. */
+@media (forced-colors: active) {
+  .panel-resize:focus-visible::after { outline: 2px solid Highlight; }
 }
 
 
@@ -1785,6 +1792,7 @@ input:focus-visible, textarea:focus-visible { outline: none; }
    panel's rounded edge is what separates the two, so neither the rail nor the header carries a
    border of its own. */
 .app-shell {
+  position: relative;
   display: flex;
   flex-direction: row;
   width: 100%;
@@ -1806,12 +1814,16 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   background: var(--bg);
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
+  /* The rail's paint containment makes it a stacking context, which paints after an in-flow
+     sibling's box shadow and so covered the panel's leading ring and drop with the canvas. As a
+     stacking context of its own the panel paints later in tree order, over the rail. */
+  isolation: isolate;
 }
 .app-sider {
   flex: none;
   display: flex;
   flex-direction: column;
-  width: var(--sider-width, 236px);
+  width: var(--sider-live, var(--sider-width, 236px));
   height: 100%;
   overflow: hidden;
   padding-left: env(safe-area-inset-left);
@@ -1819,6 +1831,8 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   transition: width var(--motion-base) var(--ease-standard);
   contain: layout style paint;
 }
+/* A dragged edge is driven frame by frame; a transition would trail behind the hand. */
+.app-shell[data-resizing] > .app-sider { transition: none; }
 /* The wordmark is left-aligned with the navigation's own text axis rather than centred.
    Every other row in this rail starts on that axis, so a centred mark is the only element
    off it and reads as detached from the list below it. 20px puts the artwork's ink (which
@@ -1889,16 +1903,37 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .app-menu-group:first-child .app-menu-group-title { padding-top: 4px; }
 button.app-menu-group-title { cursor: pointer; }
 .app-menu-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* An open group's chevron surfaces only as the hand nears it, so a resting rail shows just
+   captions: a faint mark while the pointer is over the group's rows, full ink on the heading
+   itself. It slides out from the name and leaves after a short linger, slower than it came, so
+   passing over the rail does not flicker. A folded group keeps its turned chevron, since nothing
+   else says its pages are tucked away. Its slot stays reserved, so nothing beside it moves.
+   `translate` and `rotate` are separate properties, so revealing it never fights the fold's turn.
+   A touch screen has no hand to approach with, so there it always shows. */
 .app-menu-group-chevron {
   flex: none;
   font-size: 10px;
   opacity: 0.8;
-  transition: transform var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease-standard);
+  rotate: 0deg;
+  transition:
+    rotate var(--motion-base) var(--ease-out),
+    opacity var(--motion-slow) var(--ease-standard) 80ms,
+    translate var(--motion-slow) var(--ease-standard) 80ms;
 }
-.app-menu-group-title:not([data-panel-open]) .app-menu-group-chevron { transform: rotate(-90deg); }
+.app-menu-group-title:not([data-panel-open]) .app-menu-group-chevron { rotate: -90deg; }
 @media (hover: hover) {
+  .app-menu-group-title[data-panel-open] .app-menu-group-chevron { opacity: 0; translate: -4px 0; }
+  .app-menu-group:hover .app-menu-group-chevron,
+  button.app-menu-group-title:focus-visible .app-menu-group-chevron {
+    opacity: 0.5;
+    translate: 0 0;
+    transition:
+      rotate var(--motion-base) var(--ease-out),
+      opacity var(--motion-base) var(--ease-out),
+      translate var(--motion-base) var(--ease-out);
+  }
+  button.app-menu-group-title:is(:hover, :focus-visible) .app-menu-group-chevron { opacity: 1; }
   button.app-menu-group-title:hover { color: var(--fg-2); }
-  button.app-menu-group-title:hover .app-menu-group-chevron { opacity: 1; }
 }
 /* The heading over the current page reads one step stronger, so the rail says which section the
    reader is in as well as which page; folded, it carries the page's own ink, since the row is away. */

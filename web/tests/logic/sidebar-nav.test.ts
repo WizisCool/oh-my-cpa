@@ -24,6 +24,7 @@ import {
   parseFoldedNavGroups,
   parseHiddenNavKeys,
   parseNavOrder,
+  parseSiderWidth,
   retainVisibleGroups,
   setNavGroupFolded,
   showNavKey,
@@ -272,6 +273,10 @@ test('sidebar nav', () => {
   assert.deepEqual(setNavGroupFolded(['plugins'], 'records', true), ['plugins', 'records'], 'the fold set is kept sorted');
   assert.deepEqual(setNavGroupFolded(['plugins', 'records'], 'plugins', false), ['records']);
   assert.deepEqual(setNavGroupFolded([], 'records', false), [], 'unfolding an open group changes nothing');
+  assert.equal(parseSiderWidth(260.4), 260);
+  assert.equal(parseSiderWidth(900), 320, 'a stored width past the ceiling is pulled back into range');
+  assert.equal(parseSiderWidth(120), 200);
+  assert.equal(parseSiderWidth('260'), undefined);
 
   // ── demo header API documentation target ────────────────────────────────────
 

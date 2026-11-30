@@ -137,6 +137,7 @@ export default {
   'nav.update_available': 'Có bản cập nhật',
   'header.collapse_sidebar': 'Thu gọn thanh bên',
   'header.expand_sidebar': 'Mở rộng thanh bên',
+  'header.resize_sidebar': 'Đổi độ rộng thanh bên',
   'header.open_nav': 'Mở điều hướng',
   'header.nav_sheet': 'Điều hướng',
   'header.open_api_docs': 'Mở tài liệu API',
