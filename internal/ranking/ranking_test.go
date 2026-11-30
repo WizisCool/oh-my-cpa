@@ -213,6 +213,8 @@ type fakeRankingServer struct {
 	reportAttempts   int
 	nextReportErr    func(attempt int, utcDay string, rev int64) (int, map[string]any, string)
 	leaderboardCalls atomic.Int32
+	leaderboard304s  atomic.Int32
+	reportEncoding   string
 	avatarBytes      []byte
 	redirectAll      bool
 }
@@ -329,6 +331,7 @@ func (f *fakeRankingServer) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		utcDay := strings.TrimPrefix(r.URL.Path, "/v1/clients/report/")
 		var reader io.Reader = r.Body
+		f.reportEncoding = r.Header.Get("Content-Encoding")
 		if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
 			gz, err := gzip.NewReader(r.Body)
 			if err != nil {
@@ -384,6 +387,7 @@ func (f *fakeRankingServer) handle(w http.ResponseWriter, r *http.Request) {
 		f.leaderboardCalls.Add(1)
 		const etag = `"board-v1"`
 		if r.Header.Get("If-None-Match") == etag {
+			f.leaderboard304s.Add(1)
 			w.Header().Set("ETag", etag)
 			w.WriteHeader(http.StatusNotModified)
 			return
@@ -638,6 +642,10 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 	if fake.reportAttempts != beforeHold {
 		t.Fatalf("background sync should hold on conflict, but made %d extra attempts", fake.reportAttempts-beforeHold)
 	}
+	// An override names its day: it never forces every default day at once.
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: true, ForceConflictOverride: true}); !errors.Is(err, ErrInvalidParameter) || fake.reportAttempts != beforeHold {
+		t.Fatalf("expected an untargeted override refused before any upload, got %v", err)
+	}
 	// Explicit ForceConflictOverride advances to 6 and succeeds.
 	forceRes, err := svc.SyncNow(ctx, SyncOptions{Manual: true, ForceConflictOverride: true, TargetDay: "today"})
 	if err != nil || len(forceRes.SyncedDays) != 1 || fake.dayRevisions["2026-06-15"] != 6 {
@@ -693,7 +701,7 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 	}
 	// Force refresh hits upstream with If-None-Match and handles 304 cleanly.
 	lb2, _, err := svc.GetLeaderboard(ctx, BoardOverall, PeriodToday, true)
-	if err != nil || fake.leaderboardCalls.Load() != callsAfterFirst+1 || len(lb2.Entries) != 1 {
+	if err != nil || fake.leaderboardCalls.Load() != callsAfterFirst+1 || fake.leaderboard304s.Load() != 1 || len(lb2.Entries) != 1 {
 		t.Fatalf("expected 304 revalidated leaderboard, got %+v err=%v", lb2, err)
 	}
 
@@ -824,8 +832,8 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 		seedUsageEvent(t, repo, fmt.Sprintf("gz-%d", i), fmt.Sprintf("claude-sonnet-4-5-variant-%02d", i), now.Add(-time.Hour), 1000, nil, 400, false)
 	}
 	res, err := svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today"})
-	if err != nil || len(res.SyncedDays) != 1 || len(fake.dayPayloads["2026-06-15"].Items) != 12 {
-		t.Fatalf("gzip report sync failed: res=%+v items=%d err=%v", res, len(fake.dayPayloads["2026-06-15"].Items), err)
+	if err != nil || len(res.SyncedDays) != 1 || fake.reportEncoding != "gzip" || len(fake.dayPayloads["2026-06-15"].Items) != 12 {
+		t.Fatalf("gzip report sync failed: res=%+v encoding=%q items=%d err=%v", res, fake.reportEncoding, len(fake.dayPayloads["2026-06-15"].Items), err)
 	}
 
 	// 422 future_day keeps pending payload and sets retrying status.
@@ -842,7 +850,10 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 	// 403 client_disabled halts seat immediately.
 	fake.nextReportErr = nil
 	fake.disabled = true
-	_, _ = svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today"})
+	var disabledErr *UpstreamError
+	if _, err := svc.SyncNow(ctx, SyncOptions{Manual: true, TargetDay: "today"}); !errors.As(err, &disabledErr) || disabledErr.Code != "client_disabled" {
+		t.Fatalf("expected the manual sync that halts the seat to report client_disabled, got %v", err)
+	}
 	stDis, _ := svc.GetStatus(ctx)
 	if stDis.ParticipationState != repository.RankingStateDisabled || stDis.ReportingEnabled {
 		t.Fatalf("expected disabled seat state, got %+v", stDis)
@@ -1145,6 +1156,8 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 			_, _ = w.Write([]byte("<svg xmlns='http://www.w3.org/2000/svg'/>"))
 		case "/u/6":
 			_, _ = w.Write(minimalWebP)
+		case "/u/5":
+			_, _ = w.Write(pngAvatar.Bytes()[:pngAvatar.Len()-16])
 		default:
 			http.NotFound(w, r)
 		}
@@ -1156,9 +1169,9 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 	if err != nil || avatar.ContentType != "image/png" || avatarQuery != "/u/9919?s=112&v=4" {
 		t.Fatalf("expected a sniffed PNG fetched at the proxy size, got %q from %q err=%v", avatar.ContentType, avatarQuery, err)
 	}
-	for _, userID := range []string{"7", "6"} {
+	for _, userID := range []string{"7", "6", "5"} {
 		if _, err := githubClient.GetGitHubAvatar(ctx, GitHubAvatarRef{UserID: userID}); !errors.Is(err, ErrUpstreamProtocol) {
-			t.Fatalf("expected avatar %s refused as neither PNG, JPEG nor GIF, got %v", userID, err)
+			t.Fatalf("expected avatar %s refused as not a whole PNG, JPEG or GIF, got %v", userID, err)
 		}
 	}
 	if _, err := githubClient.GetGitHubAvatar(ctx, GitHubAvatarRef{UserID: "8"}); !errors.As(err, &upErr) || upErr.StatusCode != http.StatusNotFound {
