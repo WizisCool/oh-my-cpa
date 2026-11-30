@@ -74,7 +74,7 @@ const GitHubAvatarOrigin = "https://avatars.githubusercontent.com"
 // draws one, so it stays sharp on a dense screen.
 const githubAvatarFetchSize = "112"
 
-const maxGitHubAvatarDimension = 4096
+const maxGitHubAvatarDimension = 1024
 
 func IsValidBoard(board string) bool {
 	switch board {
@@ -696,20 +696,26 @@ func (c *Client) GetGitHubAvatar(ctx context.Context, ref GitHubAvatarRef) (Avat
 // rasterAvatarType names the image type of an avatar body by its own header, never by what the
 // response claimed, and refuses anything that is not a well-formed raster of a sane size.
 func rasterAvatarType(data []byte) (string, bool) {
-	var decode func(io.Reader) (image.Config, error)
+	var decodeConfig func(io.Reader) (image.Config, error)
+	var decode func(io.Reader) (image.Image, error)
 	var contentType string
 	switch {
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
-		decode, contentType = png.DecodeConfig, "image/png"
+		decodeConfig, decode, contentType = png.DecodeConfig, png.Decode, "image/png"
 	case bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}):
-		decode, contentType = jpeg.DecodeConfig, "image/jpeg"
+		decodeConfig, decode, contentType = jpeg.DecodeConfig, jpeg.Decode, "image/jpeg"
 	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
-		decode, contentType = gif.DecodeConfig, "image/gif"
+		decodeConfig, decode, contentType = gif.DecodeConfig, gif.Decode, "image/gif"
 	default:
 		return "", false
 	}
-	cfg, err := decode(bytes.NewReader(data))
+	// The header bounds the pixel budget before the full decode proves the body is
+	// a whole image rather than a valid header over truncated or foreign bytes.
+	cfg, err := decodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxGitHubAvatarDimension || cfg.Height > maxGitHubAvatarDimension {
+		return "", false
+	}
+	if _, err := decode(bytes.NewReader(data)); err != nil {
 		return "", false
 	}
 	return contentType, true
