@@ -803,6 +803,30 @@
   font-weight: 600;
 }
 
+/* A seat's panels ride its name's line, each mark in a tile of one size, corner and ground, so marks
+   drawn in any style read as a set of equals. The tile is the height of the tag beside it. */
+.clients {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.client-tile {
+  display: inline-flex;
+}
+
+.client-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  box-shadow: var(--shadow-edge);
+}
+
 .who-sub {
   display: none;
 }
@@ -1002,6 +1026,11 @@
   .who-sub {
     display: flex;
     font-size: var(--text-sm);
+  }
+
+  /* A phone row keeps to the seat and its figures. */
+  .who-clients {
+    display: none;
   }
 
   .board-search {

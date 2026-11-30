@@ -19,6 +19,7 @@ import {
   type RankingLeaderboardEntry,
 } from '../../types/ranking';
 import { RankingAvatar } from './RankingAvatar';
+import { RankingClientList } from './rankingClients';
 import styles from './RankingPage.module.css';
 
 export const BOARD_LABEL_KEYS: Record<RankingBoard, MessageKey> = {
@@ -94,6 +95,7 @@ const RankingRowCells: React.FC<{ entry: RankingLeaderboardEntry; context: RowCo
           {/* The reader's tag rides the name's own line, so a phone's second line of facts never pulls it adrift. */}
           <span className={styles['who-line']}>
             <span className={styles['who-name']} data-tip={entry.display_name} data-tip-overflow="">{entry.display_name}</span>
+            <RankingClientList slugs={entry.reporting_clients} className={styles['who-clients']} />
             {isSelf && <Tag tone="accent" size="small">{t('ranking.table.you_tag')}</Tag>}
           </span>
           {details && (
