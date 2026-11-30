@@ -6,13 +6,19 @@ function makeChunk(file, modules, { imports = [], dynamicImports = [] } = {}) {
   return { file, modules, imports, dynamicImports, css: [] };
 }
 
+const SEARCHABLE_LANGUAGE_MODULES = [
+  'web/src/components/common/LanguageSelect.tsx',
+  'web/src/components/common/SearchSelect.tsx',
+  'web/src/components/ui/combobox.tsx',
+];
+
 function validGraph() {
   return [
     makeChunk('assets/index.js', ['web/src/main.tsx', 'web/src/App.tsx'], {
       dynamicImports: ['assets/AppLayout.js', 'assets/ConfigPage.js', 'assets/sandbox.js'],
     }),
     makeChunk('assets/AppLayout.js', ['web/src/components/common/AppLayout.tsx', 'web/src/components/common/HeaderNav.tsx'], {
-      imports: ['assets/index.js'],
+      imports: ['assets/index.js', 'assets/language-picker.js'],
       dynamicImports: ['assets/sandbox.js'],
     }),
     makeChunk('assets/ConfigPage.js', ['web/src/pages/ConfigPage.tsx'], {
@@ -24,13 +30,23 @@ function validGraph() {
       'node_modules/monaco-editor/esm/vs/editor/editor.api.js',
     ]),
     makeChunk('assets/sandbox.js', ['web/src/demo/sandbox.ts']),
+    makeChunk('assets/language-picker.js', SEARCHABLE_LANGUAGE_MODULES),
   ];
 }
 
-test('allows deferred demo sandbox and YAML editor when reached only through dynamic imports', () => {
+test('allows deferred demo sandbox, YAML editor, and searchable language picker outside startup', () => {
   const chunks = validGraph();
   const initialFiles = walkStaticGraph(chunks, ['assets/index.js']);
   assert.deepEqual(findLoadingViolations(chunks, initialFiles), []);
+});
+
+test('rejects the searchable language picker in the initial startup graph', () => {
+  const chunks = validGraph();
+  chunks[0].imports.push('assets/language-picker.js');
+  const initialFiles = walkStaticGraph(chunks, ['assets/index.js']);
+  assert.deepEqual(findLoadingViolations(chunks, initialFiles), SEARCHABLE_LANGUAGE_MODULES.map(
+    (moduleId) => `${moduleId} is eager through assets/language-picker.js`,
+  ));
 });
 
 test('rejects web/src/demo/sandbox.ts in the initial startup graph', () => {

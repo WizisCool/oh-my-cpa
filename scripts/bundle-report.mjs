@@ -68,6 +68,9 @@ export function walkStaticGraph(chunks, roots) {
 function isDeferredModule(moduleId) {
   return moduleId.startsWith('web/src/pages/')
     || moduleId === 'web/src/components/common/AppLayout.tsx'
+    || moduleId === 'web/src/components/common/LanguageSelect.tsx'
+    || moduleId === 'web/src/components/common/SearchSelect.tsx'
+    || moduleId === 'web/src/components/ui/combobox.tsx'
     || moduleId === 'web/src/components/config/YamlSourceEditor.tsx'
     || moduleId === 'web/src/demo/sandbox.ts'
     || /^node_modules\/(?:recharts\/|d3-[^/]+\/|monaco-editor\/|react-markdown\/|remark-gfm\/)/.test(moduleId);

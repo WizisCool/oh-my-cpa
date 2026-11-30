@@ -3,7 +3,6 @@ import clsx from 'clsx';
 import type { ComboboxOption } from '@/components/ui/combobox';
 import {
   LANGUAGES,
-  languageExonym,
   matchesLanguageQuery,
   useI18n,
   useT,
@@ -11,6 +10,7 @@ import {
   type LanguageOption,
 } from '../../i18n';
 import { GlobalOutlined } from '../icons';
+import { LanguageOptionLabel } from './LanguageOptionLabel';
 import { SearchSelect } from './SearchSelect';
 import styles from './LanguageSelect.module.css';
 
@@ -19,26 +19,6 @@ interface LanguageSelectOption extends ComboboxOption {
   label: string;
   language: LanguageOption;
 }
-
-/**
- * Renders one language entry: its endonym in its own script (tagged with `lang` for assistive
- * tech and CJK glyph shaping), paired with its region-free exonym in the active reading language
- * when distinct. Shared by `LanguageSelect` and the header's compact language menu.
- */
-export const LanguageOptionLabel: React.FC<{
-  language: LanguageOption;
-  displayLang: Lang;
-}> = ({ language, displayLang }) => {
-  const exonym = languageExonym(language, displayLang);
-  return (
-    <span className={styles['language-option']}>
-      <span className={styles['language-endonym']} lang={language.locale}>
-        {language.name}
-      </span>
-      {exonym && <span className={styles['language-exonym']}>{exonym}</span>}
-    </span>
-  );
-};
 
 export interface LanguageSelectProps {
   /** Controlled reading language; defaults to the active console language from `useI18n()`. */

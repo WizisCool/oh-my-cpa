@@ -364,6 +364,19 @@ try {
     `report-only=${initialHeaders['content-security-policy-report-only'] ?? ''} enforced=${initialHeaders['content-security-policy'] ?? ''} referrer=${initialHeaders['referrer-policy'] ?? ''}`);
   await page.locator('input[type="password"]').waitFor({ state: 'visible' });
   check('unauthenticated route shows sign-in', await page.locator('input[type="password"]').isVisible());
+
+  const loginLanguage = page.getByRole('button', { name: '界面语言', exact: true });
+  const loginLanguageMenu = page.getByRole('menu');
+  await loginLanguage.press('ArrowDown');
+  await loginLanguageMenu.waitFor({ state: 'visible' });
+  await page.keyboard.press('Escape');
+  await checkEventually('closing the sign-in language menu returns keyboard focus to its trigger',
+    () => loginLanguage.and(page.locator(':focus')).isVisible());
+  await loginLanguage.press('ArrowDown');
+  await loginLanguageMenu.getByRole('menuitemradio', { name: /English/ }).click();
+  await checkEventually('the sign-in language menu switches the document language',
+    () => page.locator('html[lang="en"]').count());
+
   await page.locator('input[type="password"]').fill('wrong-fixture-key');
   await page.locator('button[type="submit"]').click();
   await page.locator('.auth-alert').waitFor({ state: 'visible' });
@@ -372,6 +385,26 @@ try {
   await page.locator('button[type="submit"]').click();
   await page.locator('.app-shell:not(.shell-loading)').waitFor({ state: 'visible', timeout: 15000 });
   check('valid sign-in creates an administrator session', await page.locator('.app-shell:not(.shell-loading)').isVisible());
+
+  await page.goto(`${appURL}/omc-settings`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('combobox', { name: 'Language', exact: true }).click();
+  await page.getByPlaceholder('Search', { exact: true }).fill('tieng');
+  const languageOptions = page.getByRole('listbox', { name: 'Language' }).getByRole('option');
+  await checkEventually('the settings language search filters to the matching option',
+    async () => (await languageOptions.count()) === 1 && await languageOptions.filter({ hasText: 'Tiếng Việt' }).isVisible());
+  await languageOptions.filter({ hasText: 'Tiếng Việt' }).click();
+  await checkEventually('settings can switch to the on-demand Vietnamese catalog',
+    () => page.locator('html[lang="vi-VN"]').count());
+
+  const desktopViewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Công cụ console' }).click();
+  await page.getByRole('group', { name: 'Công cụ console' }).getByRole('combobox', { name: 'Ngôn ngữ' }).click();
+  const languageSheet = page.getByRole('dialog', { name: /^(Ngôn ngữ|界面语言)$/ });
+  await languageSheet.getByRole('option', { name: /简体中文/ }).click();
+  await checkEventually('selecting a language in the phone tools sheet applies it and closes the sheet',
+    async () => (await page.locator('html[lang="zh-CN"]').count()) === 1 && !(await languageSheet.isVisible()));
+  await page.setViewportSize(desktopViewport);
 
   const withProviderSecrets = { pageSecrets: providerSecrets };
   await auditRoutes(page, responseBodies, [

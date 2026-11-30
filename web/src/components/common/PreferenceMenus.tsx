@@ -11,7 +11,7 @@ import { LANGUAGES, useI18n, useT, type Lang, type MessageKey } from '../../i18n
 import { useTheme } from '../../theme/ThemeContext';
 import type { ThemeModePreference } from '../../theme/themePreference';
 import { HeaderAction } from './HeaderAction';
-import { LanguageOptionLabel } from './LanguageSelect';
+import { LanguageOptionLabel } from './LanguageOptionLabel';
 
 const MODE_ICONS: Record<ThemeModePreference, React.ReactNode> = {
   light: <SunOutlined />,
