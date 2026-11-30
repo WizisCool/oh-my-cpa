@@ -208,6 +208,13 @@
   gap: 12px;
 }
 
+/* The modal's period line keeps its height while the board loads. */
+.specialty-modal-meta-pending {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+}
+
 .specialty-head {
   display: flex;
   align-items: center;
@@ -1546,6 +1553,13 @@ a.terms-destination-name:focus-visible {
 
 :global(:root:not([data-reduced-motion='true'])) .preview-bar > span {
   transition: transform var(--motion-slow) var(--ease-out);
+}
+
+/* A placeholder line stands in the line box of the text it replaces. */
+.preview-pending {
+  display: flex;
+  align-items: center;
+  min-height: 1lh;
 }
 
 .preview-meta {

@@ -9,7 +9,8 @@ import { QUERY_KEYS } from '../../api/queryKeys';
 import { MetaLine } from '../../components/common/MetaLine';
 import { PageHeader } from '../../components/common/PageHeader';
 import { Panel } from '../../components/common/Panel';
-import { ListPlaceholder, LoadingRegion } from '../../components/common/Placeholder';
+import { RankingBoardPlaceholder } from '../../components/common/PageLoading';
+import { LoadingRegion, Placeholder } from '../../components/common/Placeholder';
 import { RefreshButton } from '../../components/common/RefreshButton';
 import { ResponsiveSegmented } from '../../components/common/ResponsiveSegmented';
 import { SearchInput } from '../../components/common/SearchInput';
@@ -258,6 +259,11 @@ export const RankingPage: React.FC = () => {
       )}
       {!status.is_default_service && <span>{t('ranking.modal.service_custom')}</span>}
     </MetaLine>
+  ) : statusQuery.isPending ? (
+    // The seat line holds its row while the status loads, so the board below never moves.
+    <span className="placeholder-seat-line">
+      <Placeholder width={232} className="placeholder-line is-meta" />
+    </span>
   ) : undefined;
 
   const boardMeta = leaderboard ? (
@@ -352,7 +358,9 @@ export const RankingPage: React.FC = () => {
         subtitle={seatLine}
         // A phone's top bar already refreshes the page, and the service's site is a desktop errand:
         // the head keeps the one action about the reader's own seat, on the status line's row.
-        mobileActions={primaryAction ?? manageAction}
+        mobileActions={primaryAction ?? manageAction ?? (statusQuery.isPending ? (
+          <Placeholder width={32} height={32} className="is-control" />
+        ) : null)}
         actions={(
           <>
             {status?.service_url && (
@@ -402,7 +410,7 @@ export const RankingPage: React.FC = () => {
           />
         ) : !leaderboard ? (
           <LoadingRegion>
-            <ListPlaceholder rows={8} />
+            <RankingBoardPlaceholder board={board === 'overall' ? 'overall' : 'single'} barEnd={isPhone ? periodControl : undefined} />
           </LoadingRegion>
         ) : (
           <div className={styles['board-body']} data-fetching={leaderboardQuery.isFetching ? 'true' : undefined}>

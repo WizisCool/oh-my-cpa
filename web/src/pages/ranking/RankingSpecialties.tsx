@@ -4,7 +4,8 @@ import { api } from '../../api/client';
 import { QUERY_KEYS } from '../../api/queryKeys';
 import { AppModal } from '../../components/common/AppModal';
 import { MetaLine } from '../../components/common/MetaLine';
-import { ListPlaceholder } from '../../components/common/Placeholder';
+import { RankingStandingsPlaceholder } from '../../components/common/PageLoading';
+import { LoadingRegion, Placeholder } from '../../components/common/Placeholder';
 import { Tag } from '../../components/common/Tag';
 import { LoadFailure } from '../../components/feedback';
 import { RightOutlined } from '../../components/icons';
@@ -87,7 +88,7 @@ export const RankingSpecialties: React.FC<RankingSpecialtiesProps> = ({ period, 
                   )}
                   <RightOutlined className={styles['specialty-cue']} aria-hidden="true" />
                 </span>
-                {/* The leader's line keeps its height while the board loads or stands empty. */}
+                {/* The leader's line keeps its height while the board loads, stands empty or fails. */}
                 <span className={styles['specialty-leader']}>
                   {leader ? (
                     <>
@@ -100,10 +101,19 @@ export const RankingSpecialties: React.FC<RankingSpecialtiesProps> = ({ period, 
                         {formatRankingMetric(leader.metric, BOARD_METRIC_KIND[board], { style: tokenStyle, lang, pointsUnit })}
                       </span>
                     </>
+                  ) : data ? (
+                    <span className={styles['specialty-empty']}>{t('ranking.specialty.empty')}</span>
+                  ) : queries[index]?.isError ? (
+                    // The card still opens its board, whose own read offers the retry.
+                    <span className={styles['specialty-empty']}>{t('ranking.table.load_error_title')}</span>
                   ) : (
-                    <span className={styles['specialty-empty']}>
-                      {data ? t('ranking.specialty.empty') : '\u00a0'}
-                    </span>
+                    <>
+                      <Placeholder width={28} height={28} className="is-circle" />
+                      <span className={styles['specialty-name']}>
+                        <Placeholder width="64%" className="placeholder-line" />
+                      </span>
+                      <Placeholder width={48} className="placeholder-line" />
+                    </>
                   )}
                 </span>
               </button>
@@ -159,6 +169,11 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = ({
       data-testid="ranking-specialty-modal"
     >
       <div className={styles['specialty-modal']}>
+        {!data && !query.isError && (
+          <span className={styles['specialty-modal-meta-pending']}>
+            <Placeholder width={160} className="placeholder-line is-meta" />
+          </span>
+        )}
         {data && (
           <MetaLine tone="quiet">
             <span>{periodLabel}</span>
@@ -172,7 +187,9 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = ({
         {query.isError && !data ? (
           <LoadFailure title={t('ranking.table.load_error_title')} error={query.error} onRetry={() => void query.refetch()} />
         ) : !data ? (
-          <ListPlaceholder rows={6} />
+          <LoadingRegion>
+            <RankingStandingsPlaceholder board="single" rows={6} />
+          </LoadingRegion>
         ) : (
           <RankingBoardList
             board={shownBoard}

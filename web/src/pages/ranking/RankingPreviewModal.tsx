@@ -5,7 +5,7 @@ import { QUERY_KEYS } from '../../api/queryKeys';
 import { AppModal } from '../../components/common/AppModal';
 import { EmptyState } from '../../components/common/EmptyState';
 import { MetaLine } from '../../components/common/MetaLine';
-import { ListPlaceholder, LoadingRegion } from '../../components/common/Placeholder';
+import { LoadingRegion, Placeholder } from '../../components/common/Placeholder';
 import { ResponsiveSegmented } from '../../components/common/ResponsiveSegmented';
 import { LoadFailure } from '../../components/feedback';
 import { useI18n } from '../../i18n';
@@ -43,6 +43,30 @@ export function RankingPreviewRows({ shares }: { shares: readonly PreviewModelSh
             {item.ttft_avg_ms !== null && <span>{`${t('ranking.table.ttft')} ${formatRankingDuration(item.ttft_avg_ms)}`}</span>}
             {item.latency_avg_ms !== null && <span>{`${t('ranking.table.latency')} ${formatRankingDuration(item.latency_avg_ms)}`}</span>}
           </MetaLine>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const PREVIEW_PLACEHOLDER_WIDTHS = ['52%', '38%', '46%'] as const;
+
+/** The preview rows' own shape, standing in while a day's report loads. */
+function RankingPreviewPlaceholder() {
+  return (
+    <ul className={styles['preview-list']} aria-hidden="true">
+      {PREVIEW_PLACEHOLDER_WIDTHS.map((width, index) => (
+        <li key={width} className={styles['preview-row']}>
+          <span className={styles['preview-pending']}>
+            <Placeholder width={width} row={index} className="placeholder-line" />
+          </span>
+          <span className={styles['preview-pending']}>
+            <Placeholder width={96} row={index} className="placeholder-line" />
+          </span>
+          <Placeholder width={`${88 - index * 24}%`} height={4} row={index} className={`is-pill ${styles['preview-bar']}`} />
+          <span className={`${styles['preview-pending']} ${styles['preview-meta']}`}>
+            <Placeholder width="44%" row={index} className="placeholder-line is-meta" />
+          </span>
         </li>
       ))}
     </ul>
@@ -119,7 +143,7 @@ export function RankingPreviewModal({ open, onClose }: RankingPreviewModalProps)
             />
           ) : !preview ? (
             <LoadingRegion>
-              <ListPlaceholder rows={3} />
+              <RankingPreviewPlaceholder />
             </LoadingRegion>
           ) : previewShares.length > 0 ? (
             <RankingPreviewRows shares={previewShares} />

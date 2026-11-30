@@ -23,6 +23,7 @@ export type RouteLoadingBody =
   | 'dashboard'
   | 'insights'
   | 'trends'
+  | 'ranking'
   | 'workspace'
   | 'catalog'
   | 'directory'
@@ -434,6 +435,184 @@ export function InsightsSkeleton({
             </Panel>
           ))}
         </div>
+      </LoadingRegion>
+    </div>
+  );
+}
+
+const STAND_PLACES = [1, 2, 3] as const;
+const STANDING_NAME_WIDTHS = ['46%', '58%', '40%', '64%', '52%', '36%', '60%', '44%'] as const;
+
+/**
+ * One board's standings: the column heads and rows at the board's own grid, which gives up its
+ * detail columns as the board narrows. `overall` carries the detail columns; `single` is a name and
+ * its one reading.
+ */
+export function RankingStandingsPlaceholder({
+  board = 'overall',
+  rows = 8,
+  row = 0,
+}: {
+  board?: 'overall' | 'single';
+  rows?: number;
+  row?: number;
+}) {
+  const details = board === 'overall' ? ['tokens', 'requests', 'success', 'cache', 'ttft', 'latency'] : [];
+  return (
+    <div className="placeholder-standings" data-board={board} aria-hidden="true">
+      <div className="placeholder-standing is-head">
+        <Placeholder width={24} row={row} className="placeholder-line is-meta placeholder-standing-rank" />
+        <Placeholder width={48} row={row} className="placeholder-line is-meta" />
+        <Placeholder width={40} row={row} className="placeholder-line is-meta placeholder-standing-end" />
+        {details.map((col) => (
+          <Placeholder key={col} width={40} row={row} className={`placeholder-line is-meta placeholder-standing-end is-${col}`} />
+        ))}
+      </div>
+      {Array.from({ length: rows }, (_, index) => {
+        const rowIndex = row + 1 + index;
+        return (
+          <div key={index} className="placeholder-standing">
+            {index < 3 ? (
+              <Placeholder width={24} height={24} row={rowIndex} className="is-circle placeholder-standing-rank" />
+            ) : (
+              <Placeholder width={12} row={rowIndex} className="placeholder-line placeholder-standing-rank" />
+            )}
+            <span className="placeholder-standing-who">
+              <Placeholder width={24} height={24} row={rowIndex} className="is-circle" />
+              <span className="placeholder-standing-text">
+                <Placeholder width={STANDING_NAME_WIDTHS[index % STANDING_NAME_WIDTHS.length]} row={rowIndex} className="placeholder-line" />
+                {board === 'overall' && (
+                  <Placeholder width="64%" row={rowIndex} className="placeholder-line is-meta placeholder-standing-sub" />
+                )}
+              </span>
+            </span>
+            <span className="placeholder-standing-metric">
+              <Placeholder width={64} height={4} row={rowIndex} className="is-pill placeholder-standing-bar" />
+              <Placeholder width={48} row={rowIndex} className="placeholder-line" />
+            </span>
+            {details.map((col) => (
+              <Placeholder key={col} width={44} row={rowIndex} className={`placeholder-line placeholder-standing-end is-${col}`} />
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The ranking board's body: the podium's three stands with the champion raised in the middle, the
+ * specialty leaders under an overall board, the board's line and its standings. `barEnd` is a real
+ * control the board's line already carries while the standings load.
+ */
+export function RankingBoardPlaceholder({
+  board = 'overall',
+  barEnd,
+}: {
+  board?: 'overall' | 'single';
+  barEnd?: ReactNode;
+}) {
+  return (
+    <div className="placeholder-board">
+      <div className="placeholder-podium" aria-hidden="true">
+        {STAND_PLACES.map((place) => (
+          <div key={place} className="placeholder-stand" data-place={place}>
+            <div className="placeholder-stand-head">
+              <Placeholder width={place === 1 ? 48 : 40} height={place === 1 ? 48 : 40} row={0} className="is-circle" />
+              <span className="placeholder-stand-who">
+                <Placeholder width={place === 1 ? '64%' : '56%'} row={0} className="placeholder-line" />
+                <Placeholder width="36%" row={0} className="placeholder-line is-meta" />
+              </span>
+            </div>
+            <div className="placeholder-stand-reading">
+              <Placeholder width="38%" height={18} row={1} className="placeholder-stand-value" />
+              <Placeholder width="100%" height={4} row={1} className="is-pill" />
+            </div>
+            <div className="placeholder-stand-facts">
+              {[0, 1, 2].map((fact) => (
+                <span key={fact} className="placeholder-stand-fact">
+                  <Placeholder width="56%" row={2} className="placeholder-line is-meta" />
+                  <Placeholder width="68%" row={2} className="placeholder-line" />
+                </span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      {board === 'overall' && (
+        <div className="placeholder-leaders" aria-hidden="true">
+          <span className="placeholder-leaders-heading">
+            <Placeholder width={48} row={3} className="placeholder-line is-meta" />
+          </span>
+          <div className="placeholder-leader-list">
+            {[0, 1, 2].map((leader) => (
+              <div key={leader} className="placeholder-leader">
+                <span className="placeholder-leader-head">
+                  <Placeholder width={64 + (leader % 2) * 16} row={3} className="placeholder-line is-meta" />
+                </span>
+                <span className="placeholder-leader-line">
+                  <Placeholder width={28} height={28} row={4} className="is-circle" />
+                  <Placeholder width={`${40 + leader * 8}%`} row={4} className="placeholder-line" />
+                  <Placeholder width={48} row={4} className="placeholder-line placeholder-standing-end" />
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="placeholder-board-bar">
+        <Placeholder width={220} row={5} className="placeholder-line is-meta" />
+        {barEnd}
+      </div>
+      <RankingStandingsPlaceholder board={board} row={5} />
+    </div>
+  );
+}
+
+/** Community ranking (`/ranking`): the seat line, then the board panel with its tabs and period. */
+export function RankingSkeleton({
+  hasHeader = true,
+  isImmediate = false,
+}: {
+  hasHeader?: boolean;
+  isImmediate?: boolean;
+}) {
+  return (
+    <div className={clsx(hasHeader && 'terminal-page')}>
+      <LoadingRegion isImmediate={isImmediate} className="placeholder-stack">
+        {/* The real head's own boxes: the title in its line, the seat line under it, and on a phone
+            the seat line alone beside the one action, as the page draws them. */}
+        {hasHeader && (
+          <div className="terminal-page-head">
+            <div className="terminal-page-heading">
+              <div className="terminal-title placeholder-head-line">
+                <Placeholder width={96} className="placeholder-title" />
+              </div>
+              <div className="terminal-subtitle placeholder-seat-line">
+                <Placeholder width={232} row={1} className="placeholder-line is-meta" />
+              </div>
+            </div>
+            <div className="terminal-page-actions">
+              <Placeholder width={32} height={32} className="is-control placeholder-desktop-only" />
+              <Placeholder width={32} height={32} className="is-control" />
+            </div>
+          </div>
+        )}
+        <Panel
+          className="placeholder-board-panel"
+          title={(
+            <span className="placeholder-board-tabs">
+              <Placeholder width={64} className="placeholder-line" />
+              <Placeholder width={48} className="placeholder-line is-meta" />
+            </span>
+          )}
+          extra={<Placeholder width={280} height={28} className="is-control placeholder-desktop-only" />}
+        >
+          <RankingBoardPlaceholder />
+          <span className="placeholder-board-credit">
+            <Placeholder width={180} row={8} className="placeholder-line is-meta" />
+          </span>
+        </Panel>
       </LoadingRegion>
     </div>
   );
@@ -941,6 +1120,7 @@ export const PAGE_SKELETON_REGISTRY: Record<RouteLoadingBody, React.FC<{ isImmed
   dashboard: ({ isImmediate }) => <DashboardSkeleton isImmediate={isImmediate} />,
   insights: ({ isImmediate }) => <InsightsSkeleton isImmediate={isImmediate} />,
   trends: ({ isImmediate }) => <TrendsSkeleton isImmediate={isImmediate} />,
+  ranking: ({ isImmediate }) => <RankingSkeleton isImmediate={isImmediate} />,
   workspace: ({ isImmediate }) => <ThreadPlaceholder hasHeader hasComposer isImmediate={isImmediate} />,
   catalog: ({ isImmediate }) => <CatalogSkeleton isImmediate={isImmediate} />,
   directory: ({ isImmediate }) => <DirectorySkeleton isImmediate={isImmediate} />,

@@ -2569,6 +2569,109 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .placeholder-ranking-rows { display: flex; flex-direction: column; gap: 14px; }
 .placeholder-ranking-row { display: flex; flex-direction: column; gap: 6px; }
 .placeholder-ranking-copy { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+/* Community ranking: the board's own geometry, so the podium, the leaders and the standings land
+   where their placeholders stood. The stands and leaders take the panel's neutral edge; their medal
+   hues arrive with the people who earned them. */
+.placeholder-head-line { display: flex; align-items: center; min-height: 32px; }
+/* The ranking seat line's height: its state label is the tallest thing on it. */
+.placeholder-seat-line { display: flex; align-items: center; min-height: 22px; }
+.placeholder-board-panel { container: board / inline-size; }
+.placeholder-board-panel [data-slot='panel-head'] { align-items: stretch; padding-block: 0; }
+.placeholder-board-panel [data-slot='panel-head-title'] { display: flex; min-width: 0; }
+.placeholder-board-panel [data-slot='panel-head-extra'] { align-self: center; padding-block: 8px; }
+.placeholder-board-panel [data-slot='panel-body'] { padding-block: 12px 16px; }
+.placeholder-board-tabs { display: flex; align-items: center; gap: 28px; min-height: 48px; }
+.placeholder-board { display: flex; flex-direction: column; gap: 8px; }
+.placeholder-podium {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px;
+  margin: 4px 0 12px;
+}
+.placeholder-stand,
+.placeholder-leader {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-edge);
+}
+.placeholder-stand { gap: 14px; padding: 16px; }
+.placeholder-stand[data-place='1'] { order: 2; padding-block: 24px 20px; }
+.placeholder-stand[data-place='2'] { order: 1; }
+.placeholder-stand[data-place='3'] { order: 3; }
+.placeholder-stand-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.placeholder-stand-who { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-width: 0; }
+.placeholder-stand-reading { display: flex; flex-direction: column; gap: 8px; }
+.placeholder-stand-value { margin-block: 3px; }
+.placeholder-stand-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.placeholder-stand-fact { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding-block: 5px; }
+.placeholder-leaders { display: flex; flex-direction: column; gap: 8px; margin-block-end: 12px; }
+.placeholder-leaders-heading { display: flex; align-items: center; min-height: 18px; }
+.placeholder-leader-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.placeholder-leader { gap: 10px; padding: 12px 16px; }
+.placeholder-leader-head { display: flex; align-items: center; min-height: 20px; }
+.placeholder-leader-line { display: flex; align-items: center; gap: 12px; min-height: 32px; padding-inline-start: 2px; }
+.placeholder-board-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  min-height: 32px;
+}
+.placeholder-board-credit { display: flex; align-items: center; justify-content: center; min-height: 24px; margin-block-start: 16px; }
+.placeholder-standings { display: flex; flex-direction: column; min-width: 0; }
+.placeholder-standing {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(168px, 1.6fr) minmax(136px, 1fr) repeat(6, minmax(64px, 0.6fr));
+  align-items: center;
+  column-gap: 16px;
+  min-height: 44px;
+  padding: 0 16px;
+}
+.placeholder-standings[data-board='single'] .placeholder-standing {
+  grid-template-columns: 32px minmax(168px, 280px) minmax(0, 1fr);
+}
+.placeholder-standing.is-head { min-height: 32px; }
+.placeholder-standing:not(.is-head) + .placeholder-standing::before {
+  content: '';
+  position: absolute;
+  inset: 0 8px auto;
+  height: var(--hairline);
+  background: var(--border-soft);
+}
+.placeholder-standing-rank { justify-self: center; }
+.placeholder-standing-end { justify-self: end; margin-inline-start: auto; }
+.placeholder-standing-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.placeholder-standing-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-width: 0; }
+.placeholder-standing-sub { display: none; }
+.placeholder-standing-metric { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
+.placeholder-standings[data-board='single'] .placeholder-standing-bar { flex: 1 1 auto; }
+@container board (max-width: 960px) {
+  .placeholder-standings[data-board='overall'] .placeholder-standing {
+    grid-template-columns: 32px minmax(144px, 1.4fr) minmax(128px, 1fr) repeat(4, minmax(60px, 0.6fr));
+  }
+  .placeholder-standing .is-requests,
+  .placeholder-standing .is-latency { display: none; }
+}
+@container board (max-width: 760px) {
+  .placeholder-standings[data-board='overall'] .placeholder-standing {
+    grid-template-columns: 32px minmax(136px, 1fr) minmax(120px, 1fr) repeat(2, minmax(60px, auto));
+  }
+  .placeholder-standing .is-cache,
+  .placeholder-standing .is-ttft { display: none; }
+}
+@container board (max-width: 720px) {
+  .placeholder-podium { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 8px; }
+  .placeholder-stand { gap: 12px; padding: 12px; }
+  .placeholder-stand[data-place='1'] { grid-column: 1 / -1; order: 0; padding-block: 16px; }
+  .placeholder-stand:not([data-place='1']) .placeholder-stand-facts { display: none; }
+  .placeholder-leader-list { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
 .placeholder-routing-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(280px, 320px);
@@ -2698,6 +2801,15 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   .placeholder-routing-tier { grid-template-columns: 1fr; }
   .placeholder-routing-lens { display: none; }
   .placeholder-chart-rhythm { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .placeholder-standings[data-board] .placeholder-standing {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    column-gap: 12px;
+    min-height: 48px;
+  }
+  .placeholder-standing.is-head,
+  .placeholder-standing .placeholder-standing-bar,
+  .placeholder-standing > .placeholder-standing-end { display: none; }
+  .placeholder-standing-sub { display: block; }
   .placeholder-rhythm-cell:nth-child(n+85) { display: none; }
   .thread-placeholder-head { padding: 0 16px; }
   .thread-placeholder { padding: 18px 16px 14px; }

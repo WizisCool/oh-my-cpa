@@ -136,7 +136,7 @@ export const ROUTE_DESCRIPTORS: readonly RouteDescriptor[] = [
   {
     path: '/ranking',
     priority: 'normal',
-    loadingBody: 'table',
+    loadingBody: 'ranking',
     preloadChunk: loadRankingPage,
   },
   {
