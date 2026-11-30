@@ -29,15 +29,58 @@ type RankingStatusDTO = ranking.Status
 // RankingLeaderboardResponseDTO projects a public leaderboard together with the
 // current deployment's bound seat rank when present.
 type RankingLeaderboardResponseDTO struct {
-	Board        string                     `json:"board"`
-	Period       string                     `json:"period"`
-	Start        string                     `json:"start"`
-	End          *string                    `json:"end"`
-	GeneratedAt  string                     `json:"generated_at"`
-	MyClientID   string                     `json:"my_client_id,omitempty"`
-	MyEntry      *ranking.LeaderboardEntry  `json:"my_entry,omitempty"`
-	Entries      []ranking.LeaderboardEntry `json:"entries"`
-	TotalEntries int                        `json:"total_entries"`
+	Board        string                       `json:"board"`
+	Period       string                       `json:"period"`
+	Start        string                       `json:"start"`
+	End          *string                      `json:"end"`
+	GeneratedAt  string                       `json:"generated_at"`
+	MyClientID   string                       `json:"my_client_id,omitempty"`
+	MyEntry      *RankingLeaderboardEntryDTO  `json:"my_entry,omitempty"`
+	Entries      []RankingLeaderboardEntryDTO `json:"entries"`
+	TotalEntries int                          `json:"total_entries"`
+}
+
+// RankingLeaderboardEntryDTO is one public leaderboard seat as the console shows it.
+type RankingLeaderboardEntryDTO struct {
+	Rank        int                           `json:"rank"`
+	ClientID    string                        `json:"client_id"`
+	DisplayName string                        `json:"display_name"`
+	AvatarID    string                        `json:"avatar_id"`
+	AvatarURL   *string                       `json:"avatar_url"`
+	Metric      string                        `json:"metric"`
+	Details     *RankingLeaderboardDetailsDTO `json:"details,omitempty"`
+}
+
+// RankingLeaderboardDetailsDTO carries the overall board's per-seat metrics as decimal strings.
+type RankingLeaderboardDetailsDTO struct {
+	TotalTokens   string  `json:"total_tokens"`
+	RequestCount  string  `json:"request_count"`
+	SuccessRate   string  `json:"success_rate"`
+	CacheReadRate *string `json:"cache_read_rate"`
+	TTFTMeanMS    *string `json:"ttft_mean_ms"`
+	LatencyMeanMS *string `json:"latency_mean_ms"`
+}
+
+func projectRankingLeaderboardEntry(entry ranking.LeaderboardEntry) RankingLeaderboardEntryDTO {
+	dto := RankingLeaderboardEntryDTO{
+		Rank:        entry.Rank,
+		ClientID:    entry.ClientID,
+		DisplayName: entry.DisplayName,
+		AvatarID:    entry.AvatarID,
+		AvatarURL:   entry.AvatarURL,
+		Metric:      entry.Metric,
+	}
+	if details := entry.Details; details != nil {
+		dto.Details = &RankingLeaderboardDetailsDTO{
+			TotalTokens:   details.TotalTokens,
+			RequestCount:  details.RequestCount,
+			SuccessRate:   details.SuccessRate,
+			CacheReadRate: details.CacheReadRate,
+			TTFTMeanMS:    details.TTFTMeanMS,
+			LatencyMeanMS: details.LatencyMeanMS,
+		}
+	}
+	return dto
 }
 
 // RankingPreviewResponseDTO exposes the exact anonymized UTC daily snapshot OMC reports.
@@ -242,19 +285,15 @@ func (h *Handler) getRankingLeaderboard(writer http.ResponseWriter, request *htt
 		}
 	}
 
-	var myEntry *ranking.LeaderboardEntry
-	if myClientID != "" {
-		for i := range lb.Entries {
-			if lb.Entries[i].ClientID == myClientID {
-				copied := lb.Entries[i]
-				myEntry = &copied
-				break
-			}
+	var myEntry *RankingLeaderboardEntryDTO
+	entries := make([]RankingLeaderboardEntryDTO, 0, len(lb.Entries))
+	for _, entry := range lb.Entries {
+		projected := projectRankingLeaderboardEntry(entry)
+		if myEntry == nil && myClientID != "" && entry.ClientID == myClientID {
+			mine := projected
+			myEntry = &mine
 		}
-	}
-	entries := lb.Entries
-	if entries == nil {
-		entries = []ranking.LeaderboardEntry{}
+		entries = append(entries, projected)
 	}
 	writeJSON(writer, http.StatusOK, RankingLeaderboardResponseDTO{
 		Board:        lb.Board,
@@ -363,7 +402,7 @@ func (h *Handler) headRankingAvatarImage(writer http.ResponseWriter, request *ht
 // @Summary Fetch a seat's GitHub avatar
 // @Description Proxy and cache the GitHub avatar the ranking service names for a seat, validated as a PNG, JPEG or GIF image.
 // @Tags Ranking
-// @Produce image/png
+// @Produce image/png,image/jpeg,image/gif
 // @Security CookieAuth
 // @Param user_id path string true "Positive numeric GitHub user ID"
 // @Param v query string false "GitHub avatar version"
@@ -403,7 +442,7 @@ func (h *Handler) getRankingGitHubAvatar(writer http.ResponseWriter, request *ht
 // @Summary Check a seat's GitHub avatar headers
 // @Description Return headers and cache validator for the GitHub avatar the ranking service names for a seat.
 // @Tags Ranking
-// @Produce image/png
+// @Produce image/png,image/jpeg,image/gif
 // @Security CookieAuth
 // @Param user_id path string true "Positive numeric GitHub user ID"
 // @Param v query string false "GitHub avatar version"

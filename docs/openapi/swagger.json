@@ -8893,7 +8893,9 @@
         ],
         "description": "Proxy and cache the GitHub avatar the ranking service names for a seat, validated as a PNG, JPEG or GIF image.",
         "produces": [
-          "image/png"
+          "image/png",
+          "image/jpeg",
+          "image/gif"
         ],
         "tags": [
           "Ranking"
@@ -8961,7 +8963,9 @@
         ],
         "description": "Return headers and cache validator for the GitHub avatar the ranking service names for a seat.",
         "produces": [
-          "image/png"
+          "image/png",
+          "image/jpeg",
+          "image/gif"
         ],
         "tags": [
           "Ranking"
@@ -18381,6 +18385,55 @@
         }
       }
     },
+    "api.RankingLeaderboardDetailsDTO": {
+      "type": "object",
+      "properties": {
+        "cache_read_rate": {
+          "type": "string"
+        },
+        "latency_mean_ms": {
+          "type": "string"
+        },
+        "request_count": {
+          "type": "string"
+        },
+        "success_rate": {
+          "type": "string"
+        },
+        "total_tokens": {
+          "type": "string"
+        },
+        "ttft_mean_ms": {
+          "type": "string"
+        }
+      }
+    },
+    "api.RankingLeaderboardEntryDTO": {
+      "type": "object",
+      "properties": {
+        "avatar_id": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "details": {
+          "$ref": "#/definitions/api.RankingLeaderboardDetailsDTO"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "rank": {
+          "type": "integer"
+        }
+      }
+    },
     "api.RankingLeaderboardResponseDTO": {
       "type": "object",
       "properties": {
@@ -18393,7 +18446,7 @@
         "entries": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/ranking.LeaderboardEntry"
+            "$ref": "#/definitions/api.RankingLeaderboardEntryDTO"
           }
         },
         "generated_at": {
@@ -18403,7 +18456,7 @@
           "type": "string"
         },
         "my_entry": {
-          "$ref": "#/definitions/ranking.LeaderboardEntry"
+          "$ref": "#/definitions/api.RankingLeaderboardEntryDTO"
         },
         "period": {
           "type": "string"
@@ -25845,56 +25898,6 @@
           "type": "string"
         },
         "utc_day": {
-          "type": "string"
-        }
-      }
-    },
-    "ranking.LeaderboardEntry": {
-      "type": "object",
-      "properties": {
-        "avatar_id": {
-          "type": "string"
-        },
-        "avatar_url": {
-          "description": "AvatarURL is the seat's GitHub avatar in its canonical form, or nil when the seat has none;\nthe catalog avatar named by AvatarID stands in for it.",
-          "type": "string"
-        },
-        "client_id": {
-          "type": "string"
-        },
-        "details": {
-          "$ref": "#/definitions/ranking.OverallDetails"
-        },
-        "display_name": {
-          "type": "string"
-        },
-        "metric": {
-          "type": "string"
-        },
-        "rank": {
-          "type": "integer"
-        }
-      }
-    },
-    "ranking.OverallDetails": {
-      "type": "object",
-      "properties": {
-        "cache_read_rate": {
-          "type": "string"
-        },
-        "latency_mean_ms": {
-          "type": "string"
-        },
-        "request_count": {
-          "type": "string"
-        },
-        "success_rate": {
-          "type": "string"
-        },
-        "total_tokens": {
-          "type": "string"
-        },
-        "ttft_mean_ms": {
           "type": "string"
         }
       }
