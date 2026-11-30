@@ -1,3 +1,4 @@
+import { eventClientId } from './clientAgents';
 import type { UsageEvent } from './usageEvents';
 
 /**
@@ -81,8 +82,7 @@ export function modelIdOf(event: Pick<UsageEvent, 'model' | 'model_alias'>): str
 
 /** The client program a record names; a caller without a recognisable User-Agent is one `unknown` client. */
 export function clientKeyOf(event: Pick<UsageEvent, 'client_agent'>): string {
-  const id = event.client_agent?.trim();
-  return id && id !== 'unknown' ? id : UNKNOWN_CLIENT;
+  return eventClientId(event) ?? UNKNOWN_CLIENT;
 }
 
 export const UNKNOWN_CLIENT = 'unknown';

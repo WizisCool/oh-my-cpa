@@ -6,6 +6,17 @@ import { formatRemaining } from './routingIdentity';
 
 const UNIT_KEYS = { s: 'routing.unit_s', min: 'routing.unit_min', h: 'routing.unit_h' } as const;
 
+/** A rest's cause and countdown as one sentence, for a label and for a compact card's readout. */
+export function cooldownText(t: ReturnType<typeof useT>, cooldown: UsageRoutingCooldown, nowMs: number): string {
+  const remaining = formatRemaining(cooldown.until_at_ms - nowMs);
+  const cause = cooldown.quota_exceeded
+    ? t('routing.quota_exceeded')
+    : cooldown.status_code === 429
+      ? t('routing.rate_limited')
+      : t('routing.resting');
+  return t('routing.back_in', { cause, value: remaining.value, unit: t(UNIT_KEYS[remaining.unit]) });
+}
+
 /**
  * Local visibility-aware ticker scoped strictly to mounted cooldown badges so the parent
  * `RoutingPanel` and `RoutingMap` never re-render every second just to advance a countdown label.
@@ -63,15 +74,9 @@ export const CooldownLabel = React.memo(function CooldownLabel({
 }) {
   const t = useT();
   const liveNowMs = useCooldownNow(nowMs, skewMs, cooldown.until_at_ms);
-  const remaining = formatRemaining(cooldown.until_at_ms - liveNowMs);
-  const cause = cooldown.quota_exceeded
-    ? t('routing.quota_exceeded')
-    : cooldown.status_code === 429
-      ? t('routing.rate_limited')
-      : t('routing.resting');
   return (
     <StatusLabel tone="warn" size={size}>
-      {t('routing.back_in', { cause, value: remaining.value, unit: t(UNIT_KEYS[remaining.unit]) })}
+      {cooldownText(t, cooldown, liveNowMs)}
     </StatusLabel>
   );
 });

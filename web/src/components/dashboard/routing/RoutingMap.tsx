@@ -22,7 +22,8 @@ import {
   type RoutingRoute,
   type RoutingTopology,
 } from '../../../types/usageRouting';
-import { CooldownLabel } from './CooldownLabel';
+import { tipCard } from '../../common/tipCard';
+import { CooldownLabel, cooldownText } from './CooldownLabel';
 import { createPacketPlayer } from './routingPackets';
 import { targetIdentity, type IdentitySources } from './routingIdentity';
 import { computeRoutingLayout, easingOf, laneBetween, routingMetrics, type RoutingLayout, type RoutingMetrics } from './routingLayout';
@@ -90,8 +91,14 @@ function useRegistry<T extends Element>() {
         let callback = callbacks.get(key);
         if (!callback) {
           callback = (element: T | null) => {
-            if (element) elements.set(key, element);
-            else elements.delete(key);
+            if (element) {
+              elements.set(key, element);
+              return;
+            }
+            // A detached card or lane leaves no lookup and no callback behind, so a long-lived map
+            // holds only what it draws.
+            elements.delete(key);
+            callbacks.delete(key);
           };
           callbacks.set(key, callback);
         }
@@ -227,17 +234,26 @@ export const RoutingMap = React.memo(function RoutingMap({ topology, nowMs, skew
   const metricsRef = React.useRef(metrics);
   metricsRef.current = metrics;
   const frameRef = React.useRef(0);
-  // Cards fading out, which stay where they were last shown until they unmount.
+  // Cards fading out, which stay where they were last shown until they unmount. One whose place a
+  // present card now takes goes at once instead - a fade there would show two cards in one slot -
+  // and so do its lanes.
   const leavingRef = React.useRef(new Set<string>());
   const withLeaving = React.useCallback((positions: RoutingLayout, shown: RoutingLayout): RoutingLayout => {
     if (leavingRef.current.size === 0) return positions;
     const result = new Map(positions);
+    const { cardWidth, cardHeight } = metricsRef.current;
     for (const id of leavingRef.current) {
       const point = shown.get(id);
-      if (point && !result.has(id)) result.set(id, point);
+      if (!point || result.has(id)) continue;
+      const isCovered = [...positions].some(([other, at]) => other !== id
+        && Math.abs(at.x - point.x) < cardWidth && Math.abs(at.y - point.y) < cardHeight);
+      const element = tiles.get(id);
+      if (element) element.style.visibility = isCovered ? 'hidden' : '';
+      if (isCovered) continue;
+      result.set(id, point);
     }
     return result;
-  }, []);
+  }, [tiles]);
 
   const tick = React.useCallback((now: number) => {
     frameRef.current = 0;
@@ -262,7 +278,14 @@ export const RoutingMap = React.memo(function RoutingMap({ topology, nowMs, skew
   const kick = React.useCallback(() => {
     if (!frameRef.current) frameRef.current = requestAnimationFrame(tick);
   }, [tick]);
-  React.useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
+  const settleBreaths = React.useCallback(() => {
+    for (const animation of breathsRef.current.values()) animation.cancel();
+    breathsRef.current.clear();
+  }, []);
+  React.useEffect(() => () => {
+    cancelAnimationFrame(frameRef.current);
+    settleBreaths();
+  }, [settleBreaths]);
 
   /** A request reached `nodeId`: an outer card breathes, unless motion is reduced or it already is. */
   const breathe = React.useCallback((nodeId: string) => {
@@ -313,11 +336,10 @@ export const RoutingMap = React.memo(function RoutingMap({ topology, nowMs, skew
     cancelAnimationFrame(frameRef.current);
     frameRef.current = 0;
     glideRef.current = undefined;
-    for (const animation of breathsRef.current.values()) animation.cancel();
-    breathsRef.current.clear();
+    settleBreaths();
     shownRef.current = targetRef.current;
     if (targetRef.current.size > 0) paint(targetRef.current, metricsRef.current);
-  }, [isRouteActive, isReducedMotion, paint]);
+  }, [isRouteActive, isReducedMotion, paint, settleBreaths]);
 
   const playerRef = React.useRef<ReturnType<typeof createPacketPlayer> | undefined>(undefined);
   React.useEffect(() => {
@@ -378,6 +400,7 @@ export const RoutingMap = React.memo(function RoutingMap({ topology, nowMs, skew
                 key={id}
                 node={item}
                 phase={phase}
+                isCompact={metrics.isCompact}
                 nowMs={nowMs}
                 skewMs={skewMs}
                 sources={sources}
@@ -431,6 +454,8 @@ function nodeFace(node: RoutingNode, sources: IdentitySources, t: ReturnType<typ
 interface NodeProps {
   node: RoutingNode;
   phase: PresencePhase;
+  /** A phone: the card is its mark alone, and says the rest in a readout it opens by focus or tap. */
+  isCompact: boolean;
   nowMs: number;
   skewMs: number;
   sources: IdentitySources;
@@ -448,7 +473,7 @@ interface NodeProps {
  * the same request passed through. Traffic itself is not a state to badge; it is what travels the
  * lanes and lights the cards it reaches.
  */
-const Node = React.memo(function Node({ node, phase, nowMs, skewMs, sources, tileRef, washRef, haloRef }: NodeProps) {
+const Node = React.memo(function Node({ node, phase, isCompact, nowMs, skewMs, sources, tileRef, washRef, haloRef }: NodeProps) {
   const t = useT();
   const ref = React.useRef<HTMLDivElement | null>(null);
   usePresenceMotion(ref, phase, 0, `0 ${ENTER_RISE_PX}px`);
@@ -460,6 +485,18 @@ const Node = React.memo(function Node({ node, phase, nowMs, skewMs, sources, til
   const rate = t('routing.rate', { count: node.count.toLocaleString() });
   const isResting = node.stage === 'target' && Boolean(node.cooldown && node.cooldown.until_at_ms > nowMs);
   const isRefusing = node.stage === 'target' && node.failures > 0 && !isResting;
+  // A compact card shows its mark alone, so everything the wide card says is one focus or tap away,
+  // through the console's shared tooltip layer.
+  const readout = isCompact
+    ? tipCard({
+      heading: face.name,
+      rows: [
+        { value: face.meta || rate },
+        ...(isResting && node.cooldown ? [{ value: cooldownText(t, node.cooldown, Date.now() + skewMs), tone: 'warn' as const }] : []),
+        ...(isRefusing ? [{ value: t('routing.failed_count', { count: node.failures }), tone: 'danger' as const }] : []),
+      ],
+    })
+    : {};
   return (
     <div
       ref={setRef}
@@ -468,18 +505,22 @@ const Node = React.memo(function Node({ node, phase, nowMs, skewMs, sources, til
       data-testid={`routing-${node.stage}`}
       data-node={node.id}
       data-phase={phase}
+      tabIndex={isCompact ? 0 : undefined}
+      {...readout}
     >
       <span ref={haloRef} className={clsx(wire['halo'], styles['card-halo'])} aria-hidden="true" />
       <span ref={washRef} className={clsx(wire['wash'], styles['card-wash'])} aria-hidden="true" />
       <span className={clsx(wire['tile'], styles['mark-well'])} aria-hidden="true">{face.mark}</span>
+      {isCompact && (isResting || isRefusing) && (
+        <span className={clsx(styles['corner-mark'], isResting ? styles['corner-resting'] : styles['corner-refusing'])} aria-hidden="true" />
+      )}
       <span className={styles['row-text']}>
         <span className={styles['row-name']} data-tip={face.name} data-tip-overflow="">{face.name}</span>
         {/* A phone hides the text from sight only (.plane-compact .row-text), so a screen reader still
             hears a credential's state and countdown. */}
         <span className={styles['row-meta']}>
-          {isResting && node.cooldown
-            ? <CooldownLabel cooldown={node.cooldown} nowMs={nowMs} skewMs={skewMs} size="small" />
-            : <span data-tip={face.meta || undefined} data-tip-overflow="">{face.meta || rate}</span>}
+          <span data-tip={face.meta || undefined} data-tip-overflow="">{face.meta || rate}</span>
+          {isResting && node.cooldown && <CooldownLabel cooldown={node.cooldown} nowMs={nowMs} skewMs={skewMs} size="small" />}
           {isRefusing && <span className={styles['row-failures']}>{t('routing.failed_count', { count: node.failures })}</span>}
         </span>
       </span>

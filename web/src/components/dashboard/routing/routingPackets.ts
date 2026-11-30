@@ -333,9 +333,12 @@ export function createPacketPlayer(stage: PacketStage) {
     if (!packet) return;
     inFlight++;
     setBusy();
-    // The live map's hub is the request's model; the showcase's is the gateway.
+    // The live map's hub is the request's model; the showcase's is the gateway. On the live map a
+    // verdict belongs to the credential alone: the model and client the packet returns through only
+    // catch its light, while the packet itself still carries the verdict's colour home.
     const origin = route.clientId ?? route.modelId;
     const hub = route.clientId ? route.modelId : GATEWAY_NODE;
+    const passing = (tone: PacketTone): PacketTone => (route.clientId ? 'request' : tone);
     try {
       const home = stage.lane ? stage.lane(route) : laneKey(route.modelId);
       acknowledge(origin, 'request');
@@ -356,7 +359,7 @@ export function createPacketPlayer(stage: PacketStage) {
           if (!isCurrent(trip)) return;
           if (!isLast) {
             if (!(await fly(trip, packet, edge, VERDICT_COLORS.failure, true, REFUSAL_HOP_MS))) return;
-            acknowledge(hub, 'failure');
+            acknowledge(hub, passing('failure'));
             continue;
           }
         } else {
@@ -364,9 +367,9 @@ export function createPacketPlayer(stage: PacketStage) {
         }
         const tone = attempt.event.failed ? 'failure' : 'success';
         if (!(await fly(trip, packet, edge, VERDICT_COLORS[tone], true, EDGE_HOP_MS))) return;
-        acknowledge(hub, tone);
+        acknowledge(hub, passing(tone));
         if (!(await fly(trip, packet, home, VERDICT_COLORS[tone], true, LANE_HOP_MS))) return;
-        acknowledge(origin, tone);
+        acknowledge(origin, passing(tone));
         break;
       }
     } finally {
@@ -407,7 +410,11 @@ export function createPacketPlayer(stage: PacketStage) {
   return {
     play(routes: readonly PacketRoute[]) {
       if (isDisposed || isPageHidden() || isMotionReduced()) return;
-      routes.slice(-MAX_REPLAYED_ROUTES).forEach((route, index) => {
+      // Only a request whose every lane is drawn can make its trip, so the limit counts those alone.
+      const playable = routes.filter((route) =>
+        stage.path(stage.lane ? stage.lane(route) : laneKey(route.modelId))
+        && route.attempts.every((attempt) => stage.path(stage.edge ? stage.edge(route, attempt.targetId) : edgeKey(attempt.targetId))));
+      playable.slice(-MAX_REPLAYED_ROUTES).forEach((route, index) => {
         const timer = setTimeout(() => {
           timers.delete(timer);
           if (isDisposed || isPageHidden() || isMotionReduced() || inFlight >= MAX_LIVE_PACKETS) return;

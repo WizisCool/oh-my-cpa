@@ -145,7 +145,7 @@ export const COPY = {
         ['relay', 'openai', 'OpenAI compatible', 'relay-de••••••••mary'],
       ],
       stats: ['Requests', 'Spent'],
-      caption: 'Clients call models through Oh My CPA, and each call is routed to an OAuth credential or an OpenAI-compatible endpoint.',
+      caption: 'A sample of live routing: clients call models through CLIProxyAPI, which sends each call to an OAuth credential or an OpenAI-compatible endpoint, and Oh My CPA shows the route as it happens.',
     },
     features: {
       title: 'Everything your gateway does, in plain sight',
@@ -349,7 +349,7 @@ export const COPY = {
         ['relay', 'openai', 'OpenAI 兼容', 'relay-de••••••••mary'],
       ],
       stats: ['请求', '花费'],
-      caption: '客户端经 Oh My CPA 调用模型，每次调用实时分配到对应的 OAuth 凭据或 OpenAI 兼容端点。',
+      caption: '实时路由示意：客户端经 CLIProxyAPI 调用模型，每次调用被分配到对应的 OAuth 凭据或 OpenAI 兼容端点，Oh My CPA 实时展示这条路径。',
     },
     features: {
       title: '网关的一切，尽在眼前',

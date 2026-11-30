@@ -5,7 +5,6 @@
    attempt to. The plane keeps one height whatever the traffic, so the board under it never moves. */
 
 .panel {
-  container: routingmap / inline-size;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -181,14 +180,26 @@
   white-space: nowrap;
 }
 
-.row-meta > span {
+/* The identifier gives way first, so a rest's countdown and a refusal count always read whole. */
+.row-meta > span:first-child {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.row-meta > :not(:first-child) {
+  flex: none;
 }
 
 .row-failures {
   flex: none;
   color: var(--danger);
+}
+
+/* The map measures the panel's body, so the body is the box its width queries read: the empty
+   state below then picks its height by the same width the map picks its metrics by. */
+.panel :global([data-slot='panel-body']) {
+  container: routingmap / inline-size;
 }
 
 /* A quiet minute keeps the map's place, so the board under it never moves as traffic stops and
@@ -231,6 +242,35 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* A compact credential that rests or refuses says so on its mark as well as in its readout: a ring
+   for a rest (the mark is also dimmed), a filled dot for a refusal, so the state is a shape and not
+   only a colour. */
+.corner-mark {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+  pointer-events: none;
+}
+
+.corner-resting {
+  border: 2px solid var(--warn);
+  background: var(--bg);
+}
+
+.corner-refusing {
+  background: var(--danger);
+}
+
+/* A compact card opens its readout by keyboard as well as by tap. */
+.plane-compact .node:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 :global(:root[data-reduced-motion='true']) {

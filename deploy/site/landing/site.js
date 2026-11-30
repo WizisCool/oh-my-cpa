@@ -588,6 +588,9 @@
   var EDGE_HOP_MS = 460;
   var GLOW_MS = 1200;
   var GLIDE_MS = 420;
+  // A scene change runs in three beats, so two cards never share a place: what leaves fades where it
+  // stands (site.css, 300ms), then what stays glides, then what joins fades in where it now belongs.
+  var LEAVE_MS = 300;
   var SCENE_MS = 6400;
   var HEAD_PX = 18;
   var TAIL_PX = 56;
@@ -666,6 +669,7 @@
     // nothing ever travels to a card that has gone.
     var busy = {};
     var isDraining = false;
+    var joining = [];
 
     function scene() {
       return scenes[sceneIndex];
@@ -678,12 +682,14 @@
         nodes[id].el.style.setProperty('--y', shown[id][1].toFixed(2));
       });
       Object.keys(lanes).forEach(function (id) {
+        var lane = lanes[id];
+        // A lane fading out keeps the shape it had, rather than following cards that move on.
+        if (lane.el.classList.contains('is-out')) return;
         var ends = id.split('>');
         var a = shown[ends[0]];
         var b = shown[ends[1]];
         if (!a || !b) return;
         var d = laneD(a, b, size);
-        var lane = lanes[id];
         if (lane.d === d) return;
         lane.d = d;
         lane.length = 0;
@@ -735,19 +741,41 @@
       var current = scene();
       var live = liveLanes();
       from = {};
+      joining = [];
       Object.keys(nodes).forEach(function (id) {
         var el = nodes[id].el;
         var wasOut = el.classList.contains('is-out');
         var isIn = Boolean(current.at[id]);
-        el.classList.toggle('is-out', !isIn);
-        if (isIn && (wasOut || !shown[id])) shown[id] = current.at[id];
+        if (!isIn) el.classList.add('is-out');
+        // A card that joins takes its place unseen and fades in once the glide has made room for it.
+        if (isIn && (wasOut || !shown[id])) {
+          shown[id] = current.at[id];
+          joining.push(id);
+        }
         if (shown[id]) from[id] = shown[id];
       });
       Object.keys(lanes).forEach(function (id) {
-        lanes[id].el.classList.toggle('is-out', !live[id]);
+        var lane = lanes[id].el;
+        var ends = id.split('>');
+        if (!live[id]) lane.classList.add('is-out');
+        else if (joining.indexOf(ends[0]) < 0 && joining.indexOf(ends[1]) < 0) lane.classList.remove('is-out');
       });
       paint();
-      glideElapsed = 0;
+      glideElapsed = -LEAVE_MS;
+    }
+
+    /** Fades in what joined the scene, with its lanes, once the cards around it have moved clear. */
+    function revealJoining() {
+      if (joining.length === 0) return;
+      var live = liveLanes();
+      joining.forEach(function (id) {
+        nodes[id].el.classList.remove('is-out');
+      });
+      joining = [];
+      Object.keys(lanes).forEach(function (id) {
+        if (live[id]) lanes[id].el.classList.remove('is-out');
+      });
+      paint();
     }
 
     function hold(ids, by) {
@@ -760,7 +788,10 @@
     function glide(delta) {
       if (glideElapsed >= GLIDE_MS) return;
       glideElapsed = Math.min(GLIDE_MS, glideElapsed + delta);
-      var progress = easeLand(glideElapsed / GLIDE_MS);
+      if (glideElapsed <= 0) return;
+      // The glide eases out, so by two thirds of its time the cards stand clear of a joining card's slot.
+      if (glideElapsed >= GLIDE_MS * 0.66) revealJoining();
+      var progress = easeLand(Math.max(0, glideElapsed) / GLIDE_MS);
       var target = scene().at;
       Object.keys(from).forEach(function (id) {
         var to = target[id] || from[id];
@@ -829,7 +860,11 @@
 
     function request() {
       if (inFlight >= MAX_LIVE) return;
-      var routes = isDraining ? scene().routes.filter(carriesOn) : scene().routes;
+      // A request sets out only on lanes the reader can see: not on one waiting for its card to join.
+      var routes = (isDraining ? scene().routes.filter(carriesOn) : scene().routes).filter(function (route) {
+        return !lanes[route[0] + '>' + route[1]].el.classList.contains('is-out')
+          && !lanes[route[1] + '>' + route[2]].el.classList.contains('is-out');
+      });
       if (routes.length === 0) return;
       var route = routes[Math.floor(Math.random() * routes.length)];
       var client = route[0];
@@ -917,6 +952,7 @@
       glows.clear();
       busy = {};
       isDraining = false;
+      joining = [];
       flights = [];
       timers = [];
       inFlight = 0;
@@ -928,6 +964,8 @@
       });
       enter(0);
       glideElapsed = GLIDE_MS;
+      // The first scene has nothing to make room for: it assembles at once (site.css staggers it).
+      revealJoining();
     }
 
     reset();

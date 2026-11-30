@@ -44,6 +44,8 @@ import { ThemeProvider } from '../src/theme/ThemeContext';
 import { DashboardTrendChart } from '../src/charts/DashboardTrendChart';
 import { formatCacheRate } from '../src/theme/cacheScale';
 import { RoutingPanel } from '../src/components/dashboard/routing/RoutingPanel';
+import { createPacketPlayer, type PacketRoute } from '../src/components/dashboard/routing/routingPackets';
+import type { UsageEvent } from '../src/types/usageEvents';
 import { LoadingRegion, Placeholder } from '../src/components/common/Placeholder';
 import { PAGE_SKELETON_REGISTRY, RouteSkeleton, type RouteLoadingBody } from '../src/components/common/PageLoading';
 import { ShellLoading } from '../src/components/common/ShellLoading';
@@ -1452,6 +1454,77 @@ describe('RoutingPanel', () => {
     });
     await waitFor(() => expect(packets()).toBe(1));
     expect(screen.getByTestId('routing-rate').textContent).toContain('3');
+
+  });
+
+  it('washes a verdict on the credential alone, and plays only requests whose every lane is drawn', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const nodes = ['client:a', 'model:m', 'auth:k'];
+    const washes = new Map(nodes.map((id) => [id, document.createElement('span')]));
+    const layer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    const pathOf = (d: string) => {
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      return path;
+    };
+    const lanes = new Map([['a>m', pathOf('M 0 0 C 50 0, 50 40, 100 40')], ['m>k', pathOf('M 100 40 C 150 40, 150 0, 200 0')]]);
+    const player = createPacketPlayer({
+      layer: () => layer,
+      path: (key) => lanes.get(key) ?? null,
+      wash: (key) => washes.get(key) ?? null,
+      halo: () => null,
+      gateway: () => null,
+      lane: (route) => `${route.clientId === 'client:a' ? 'a' : 'x'}>m`,
+      edge: () => 'm>k',
+      classNames: { packet: 'p', packetHead: 'h', packetTail: 't', gatewayBusy: 'b', washRequest: 'wr', washSuccess: 'ws', washFailure: 'wf' },
+    });
+    onTestFinished(() => player.dispose());
+    const event = { id: 1, latency_ms: 100, failed: false } as UsageEvent;
+    const route = (clientId: string) => ({ key: clientId, clientId, modelId: 'model:m', attempts: [{ event, targetId: 'auth:k' }] }) as unknown as PacketRoute;
+
+    // Eight requests from a client that is not drawn would fill the replay limit; the one that can
+    // make its trip still plays.
+    player.play([route('client:a'), ...Array.from({ length: 8 }, (_, index) => route(`client:hidden-${index}`))]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(washes.get('auth:k')?.dataset.tone).toBe('success');
+    expect(washes.get('model:m')?.dataset.tone).toBe('request');
+    expect(washes.get('client:a')?.dataset.tone).toBe('request');
+  });
+
+  it('keeps a phone card\'s name and state one focus away when the card is its mark alone', async () => {
+    const api = installOmcApi();
+    const asOf = Date.now();
+    api.on('GET', '/usage/routing', () => json({
+      as_of_ms: Date.now(), window_ms: 60_000, cooldowns: [], has_more: false,
+      records: [{
+        id: 1, event_key: 'e1', timestamp_ms: asOf - 1_000, latency_ms: 100, provider: 'codex', auth_index: 'auth-2',
+        model: 'gpt-5', client_agent: 'codex-cli', failed: true, fail_status_code: 500, generate: true, tokens: {}, has_request_log: false,
+      }],
+    }));
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      () => ({ left: 0, right: 360, top: 0, bottom: 300, width: 360, height: 300, x: 0, y: 0, toJSON() {} }) as DOMRect,
+    );
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.callback([{ target, contentRect: { width: 360, height: 300 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    onTestFinished(() => box.mockRestore());
+
+    renderWithOmc(<ThemeProvider><RoutingPanel /></ThemeProvider>, { route: '/' });
+    const map = await screen.findByTestId('routing-map');
+    await waitFor(() => expect(map.querySelectorAll('[data-node]')).toHaveLength(3));
+    const credential = map.querySelector<HTMLElement>('[data-node="auth:auth-2"]')!;
+    expect(credential.tabIndex).toBe(0);
+    expect(credential.getAttribute('data-tip')).toContain('failed');
+    // The refusal is also a shape on the mark, so it never rests on colour alone.
+    expect(credential.querySelector('[class*="corner-refusing"]')).not.toBeNull();
+    const model = map.querySelector<HTMLElement>('[data-node="model:gpt-5"]')!;
+    expect(model.getAttribute('data-tip')).not.toContain('failed');
   });
 });
 
