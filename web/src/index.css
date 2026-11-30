@@ -1984,7 +1984,8 @@ button.app-menu-group-title { cursor: pointer; }
 .app-menu-item:focus-visible { border-radius: var(--radius-md); }
 @media (forced-colors: active) {
   .app-menu-highlight { border: 1px solid Highlight; }
-  :is(.app-menu-item, button.app-menu-group-title):focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+  /* `!important` because the console's global focus rule removes outlines with a heavier selector. */
+  :is(.app-menu-item, button.app-menu-group-title):focus-visible { outline: 2px solid Highlight !important; outline-offset: -2px; }
 }
 /* A plugin page's artwork can have any intrinsic size. The nav model hands the
    same element to the rail and to the sidebar-visibility dialog, so the glyph box belongs to the
