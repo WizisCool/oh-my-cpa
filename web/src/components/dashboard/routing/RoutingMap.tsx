@@ -23,7 +23,8 @@ import {
   type RoutingTopology,
 } from '../../../types/usageRouting';
 import { tipCard } from '../../common/tipCard';
-import { CooldownLabel, cooldownText } from './CooldownLabel';
+import { useTimeZone } from '../../../utils/TimeZoneProvider';
+import { CooldownLabel, cooldownUntilText } from './CooldownLabel';
 import { createPacketPlayer } from './routingPackets';
 import { targetIdentity, type IdentitySources } from './routingIdentity';
 import { computeRoutingLayout, easingOf, laneBetween, routingMetrics, type RoutingLayout, type RoutingMetrics } from './routingLayout';
@@ -124,7 +125,7 @@ function usePresenceMotion(ref: React.RefObject<Element | null>, phase: Presence
   const entranceRef = React.useRef<Animation | undefined>(undefined);
   React.useLayoutEffect(() => {
     const element = ref.current;
-    if (!element || phase !== 'entering' || isMotionReduced()) return undefined;
+    if (!element || phase !== 'entering' || isMotionReduced() || typeof element.animate !== 'function') return undefined;
     // `translate` composes with the transform the map places the tile by, so the drift and the
     // placement never fight.
     const rest = restingOpacityOf(element);
@@ -141,7 +142,7 @@ function usePresenceMotion(ref: React.RefObject<Element | null>, phase: Presence
   }, [isReducedMotion]);
   React.useLayoutEffect(() => {
     const element = ref.current;
-    if (!element || phase !== 'exiting' || isReducedMotion) return undefined;
+    if (!element || phase !== 'exiting' || isReducedMotion || typeof element.animate !== 'function') return undefined;
     const animation = element.animate(
       [{ opacity: restingOpacityOf(element), translate: '0' }, { opacity: 0, translate: away === 'none' ? '0' : away }],
       { duration: MOTION_ROUTE_EXIT.duration, easing: MOTION_ROUTE_EXIT.easing, fill: 'forwards' },
@@ -238,7 +239,15 @@ export const RoutingMap = React.memo(function RoutingMap({ topology, nowMs, skew
   // present card now takes goes at once instead - a fade there would show two cards in one slot -
   // and so do its lanes.
   const leavingRef = React.useRef(new Set<string>());
+  const hiddenRef = React.useRef(new Set<string>());
   const withLeaving = React.useCallback((positions: RoutingLayout, shown: RoutingLayout): RoutingLayout => {
+    // A card hidden while it left is seen again the moment it is back in the map.
+    for (const id of hiddenRef.current) {
+      if (leavingRef.current.has(id)) continue;
+      const element = tiles.get(id);
+      if (element) element.style.visibility = '';
+      hiddenRef.current.delete(id);
+    }
     if (leavingRef.current.size === 0) return positions;
     const result = new Map(positions);
     const { cardWidth, cardHeight } = metricsRef.current;
@@ -249,6 +258,8 @@ export const RoutingMap = React.memo(function RoutingMap({ topology, nowMs, skew
         && Math.abs(at.x - point.x) < cardWidth && Math.abs(at.y - point.y) < cardHeight);
       const element = tiles.get(id);
       if (element) element.style.visibility = isCovered ? 'hidden' : '';
+      if (isCovered) hiddenRef.current.add(id);
+      else hiddenRef.current.delete(id);
       if (isCovered) continue;
       result.set(id, point);
     }
@@ -475,6 +486,7 @@ interface NodeProps {
  */
 const Node = React.memo(function Node({ node, phase, isCompact, nowMs, skewMs, sources, tileRef, washRef, haloRef }: NodeProps) {
   const t = useT();
+  const timeZone = useTimeZone();
   const ref = React.useRef<HTMLDivElement | null>(null);
   usePresenceMotion(ref, phase, 0, `0 ${ENTER_RISE_PX}px`);
   const setRef = React.useCallback((element: HTMLDivElement | null) => {
@@ -492,7 +504,7 @@ const Node = React.memo(function Node({ node, phase, isCompact, nowMs, skewMs, s
       heading: face.name,
       rows: [
         { value: face.meta || rate },
-        ...(isResting && node.cooldown ? [{ value: cooldownText(t, node.cooldown, Date.now() + skewMs), tone: 'warn' as const }] : []),
+        ...(isResting && node.cooldown ? [{ value: cooldownUntilText(t, node.cooldown, skewMs, timeZone), tone: 'warn' as const }] : []),
         ...(isRefusing ? [{ value: t('routing.failed_count', { count: node.failures }), tone: 'danger' as const }] : []),
       ],
     })

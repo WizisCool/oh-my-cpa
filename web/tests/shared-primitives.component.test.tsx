@@ -1,5 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider, useRouteError } from 'react-router-dom';
 import { DeferredMount } from '../src/components/common/DeferredMount';
@@ -1525,6 +1526,90 @@ describe('RoutingPanel', () => {
     expect(credential.querySelector('[class*="corner-refusing"]')).not.toBeNull();
     const model = map.querySelector<HTMLElement>('[data-node="model:gpt-5"]')!;
     expect(model.getAttribute('data-tip')).not.toContain('failed');
+  });
+
+  it('names when a resting phone card comes back as a clock time, which cannot go stale while its readout is open', async () => {
+    const api = installOmcApi();
+    const asOf = Date.now();
+    api.on('GET', '/usage/routing', () => json({
+      as_of_ms: Date.now(), window_ms: 60_000, has_more: false,
+      cooldowns: [{ auth_index: 'auth-2', provider: 'codex', status_code: 429, quota_exceeded: false, until_at_ms: asOf + 90_000 }],
+      records: [{
+        id: 1, event_key: 'e1', timestamp_ms: asOf - 1_000, latency_ms: 100, provider: 'codex', auth_index: 'auth-2',
+        model: 'gpt-5', client_agent: 'codex-cli', failed: false, generate: true, tokens: {}, has_request_log: false,
+      }],
+    }));
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      () => ({ left: 0, right: 360, top: 0, bottom: 300, width: 360, height: 300, x: 0, y: 0, toJSON() {} }) as DOMRect,
+    );
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.callback([{ target, contentRect: { width: 360, height: 300 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    onTestFinished(() => box.mockRestore());
+
+    renderWithOmc(<ThemeProvider><RoutingPanel /></ThemeProvider>, { route: '/' });
+    const map = await screen.findByTestId('routing-map');
+    const credential = await waitFor(() => {
+      const element = map.querySelector<HTMLElement>('[data-node="auth:auth-2"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    await waitFor(() => expect(credential.getAttribute('data-tip')).toMatch(/\d{2}:\d{2}/));
+    const readout = credential.getAttribute('data-tip')!;
+    // A clock time, not "back in 1 min": the same text stays true for as long as it is open.
+    expect(readout).not.toMatch(/back in|后恢复/);
+    expect(credential.querySelector('[class*="corner-resting"]')).not.toBeNull();
+  });
+
+  it('shows a card again when it returns while it was fading out under its replacement', async () => {
+    const { RoutingMap } = await import('../src/components/dashboard/routing/RoutingMap');
+    const { buildRoutingTopology } = await import('../src/types/usageRouting');
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      () => ({ left: 0, right: 1200, top: 0, bottom: 320, width: 1200, height: 320, x: 0, y: 0, toJSON() {} }) as DOMRect,
+    );
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.callback([{ target, contentRect: { width: 1200, height: 320 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    onTestFinished(() => box.mockRestore());
+    const now = Date.now();
+    const topologyOf = (model: string) => buildRoutingTopology([{
+      id: 1, event_key: 'e1', timestamp_ms: now - 1_000, latency_ms: 100, provider: 'codex', auth_index: 'auth-1',
+      model, client_agent: 'codex-cli', failed: false, generate: true, tokens: {}, has_request_log: false,
+    } as unknown as UsageEvent], [], now);
+    const sources = { credentials: new Map(), providerIcons: {}, pluginLogos: {} } as unknown as Parameters<typeof RoutingMap>[0]['sources'];
+    const arrivals = { id: 0, routes: [] };
+    const client = createTestQueryClient();
+    const view = (model: string) => (
+      <QueryClientProvider client={client}>
+        <I18nProvider>
+          <ThemeProvider><RoutingMap topology={topologyOf(model)} nowMs={now} skewMs={0} sources={sources} arrivals={arrivals} /></ThemeProvider>
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(view('model-a'));
+    const map = await screen.findByTestId('routing-map');
+    await waitFor(() => expect(map.querySelector('[data-node="model:model-a"]')).not.toBeNull());
+    const first = map.querySelector<HTMLElement>('[data-node="model:model-a"]')!;
+
+    // B takes A's slot: A, fading out there, is hidden rather than drawn under B.
+    rerender(view('model-b'));
+    await waitFor(() => expect(first.style.visibility).toBe('hidden'));
+
+    // A comes back before its fade ends and reuses its card: it must be seen again.
+    rerender(view('model-a'));
+    await waitFor(() => expect(map.querySelector('[data-node="model:model-a"]')?.getAttribute('data-phase')).not.toBe('exiting'));
+    expect(map.querySelector<HTMLElement>('[data-node="model:model-a"]')!.style.visibility).toBe('');
   });
 });
 

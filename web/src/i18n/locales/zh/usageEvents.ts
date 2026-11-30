@@ -390,6 +390,7 @@ export default {
   'routing.rate_limited': '限流',
   'routing.resting': '冷却中',
   'routing.back_in': '{cause}，{value} {unit}后恢复',
+  'routing.back_at': '{cause}，{time} 恢复',
   'routing.unit_s': '秒',
   'routing.unit_min': '分钟',
   'routing.unit_h': '小时',

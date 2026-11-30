@@ -2,19 +2,35 @@ import React from 'react';
 import { StatusLabel } from '../../common/StatusLabel';
 import { useT } from '../../../i18n';
 import type { UsageRoutingCooldown } from '../../../types/usageRouting';
+import { getDateTimeFormatter } from '../../../utils/dateTimeFormat';
 import { formatRemaining } from './routingIdentity';
 
 const UNIT_KEYS = { s: 'routing.unit_s', min: 'routing.unit_min', h: 'routing.unit_h' } as const;
 
-/** A rest's cause and countdown as one sentence, for a label and for a compact card's readout. */
-export function cooldownText(t: ReturnType<typeof useT>, cooldown: UsageRoutingCooldown, nowMs: number): string {
-  const remaining = formatRemaining(cooldown.until_at_ms - nowMs);
-  const cause = cooldown.quota_exceeded
+function causeOf(t: ReturnType<typeof useT>, cooldown: UsageRoutingCooldown): string {
+  return cooldown.quota_exceeded
     ? t('routing.quota_exceeded')
     : cooldown.status_code === 429
       ? t('routing.rate_limited')
       : t('routing.resting');
-  return t('routing.back_in', { cause, value: remaining.value, unit: t(UNIT_KEYS[remaining.unit]) });
+}
+
+/** A rest's cause and countdown as one sentence, for the label that ticks on the card. */
+function cooldownText(t: ReturnType<typeof useT>, cooldown: UsageRoutingCooldown, nowMs: number): string {
+  const remaining = formatRemaining(cooldown.until_at_ms - nowMs);
+  return t('routing.back_in', { cause: causeOf(t, cooldown), value: remaining.value, unit: t(UNIT_KEYS[remaining.unit]) });
+}
+
+/**
+ * A rest's cause and the clock time it ends, in the console's time zone, for a compact card's readout.
+ * A readout is drawn when it opens and holds still while open, so it names the time the credential
+ * comes back rather than a countdown that would go stale on screen. `skewMs` moves the server's
+ * instant onto this browser's clock.
+ */
+export function cooldownUntilText(t: ReturnType<typeof useT>, cooldown: UsageRoutingCooldown, skewMs: number, timeZone: string): string {
+  const time = getDateTimeFormatter('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .format(cooldown.until_at_ms - skewMs);
+  return t('routing.back_at', { cause: causeOf(t, cooldown), time });
 }
 
 /**

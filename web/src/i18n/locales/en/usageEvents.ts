@@ -393,6 +393,7 @@ export default {
   'routing.rate_limited': 'Rate limited',
   'routing.resting': 'Cooling down',
   'routing.back_in': '{cause}, back in {value} {unit}',
+  'routing.back_at': '{cause}, back at {time}',
   'routing.unit_s': 's',
   'routing.unit_min': 'min',
   'routing.unit_h': 'h',

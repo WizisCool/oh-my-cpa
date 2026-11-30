@@ -393,6 +393,7 @@ export default {
   'routing.rate_limited': 'Bị giới hạn tốc độ',
   'routing.resting': 'Đang trong thời gian chờ',
   'routing.back_in': '{cause}, quay lại sau {value} {unit}',
+  'routing.back_at': '{cause}, quay lại lúc {time}',
   'routing.unit_s': 's',
   'routing.unit_min': 'phút',
   'routing.unit_h': 'giờ',

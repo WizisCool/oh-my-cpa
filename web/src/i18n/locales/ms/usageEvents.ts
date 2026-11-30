@@ -393,6 +393,7 @@ export default {
   "routing.rate_limited": "Had kadar",
   "routing.resting": "Bertenang",
   "routing.back_in": "{cause}, kembali dalam {value} {unit}",
+  "routing.back_at": "{cause}, kembali pada {time}",
   "routing.unit_s": "s",
   "routing.unit_min": "min",
   "routing.unit_h": "j",
