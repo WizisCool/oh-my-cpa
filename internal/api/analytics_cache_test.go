@@ -1232,7 +1232,9 @@ func TestAnalyticsCacheSealedInvalidationTwoEventBackdatedThenLive(t *testing.T)
 	dashURL := baseURL + "/omc/api/v1/management/dashboard?" + q
 	modelsURL := baseURL + "/omc/api/v1/management/dashboard/models?" + q
 	providersURL := baseURL + "/omc/api/v1/management/dashboard/providers?" + q
-	heatmapURL := baseURL + "/omc/api/v1/management/dashboard/token-heatmap?days=10"
+	// The heatmap buckets by the deployment's zone, which defaults to the machine's own, so the
+	// days asserted below are pinned to UTC like every other heatmap read in this file.
+	heatmapURL := baseURL + "/omc/api/v1/management/dashboard/token-heatmap?days=10&tz=UTC"
 	cubeURL := baseURL + "/omc/api/v1/management/insights/cube?" + q
 	trendsURL := baseURL + "/omc/api/v1/management/trends/usage?" + q
 
@@ -1290,18 +1292,26 @@ func TestAnalyticsCacheSealedInvalidationTwoEventBackdatedThenLive(t *testing.T)
 	if err := json.Unmarshal(body, &heatRes); err != nil {
 		t.Fatal(err)
 	}
-	midDay := midClosed.UTC().Format("2006-01-02")
-	foundHeat := false
+	// The backdated event is an hour after the first, so the two straddle midnight when the
+	// first lands at 23:00; the assertion sums the days they fall on rather than assuming one.
+	eventDays := map[string]bool{
+		midClosed.UTC().Format("2006-01-02"):                true,
+		midClosed.Add(time.Hour).UTC().Format("2006-01-02"): true,
+	}
+	var heatReqs, heatToks int64
+	foundHeat := 0
 	for _, day := range heatRes.Days {
-		if day.Day == midDay {
-			foundHeat = true
-			if day.Requests != 2 || day.Tokens != 500 {
-				t.Fatalf("heatmap past day %s missed backdated 101: reqs=%d tokens=%d want (2,500)", midDay, day.Requests, day.Tokens)
-			}
+		if eventDays[day.Day] {
+			foundHeat++
+			heatReqs += int64(day.Requests)
+			heatToks += int64(day.Tokens)
 		}
 	}
-	if !foundHeat {
-		t.Fatalf("expected day %s in heatmap response", midDay)
+	if foundHeat != len(eventDays) {
+		t.Fatalf("expected days %v in heatmap response, found %d", eventDays, foundHeat)
+	}
+	if heatReqs != 2 || heatToks != 500 {
+		t.Fatalf("heatmap past days %v missed backdated 101: reqs=%d tokens=%d want (2,500)", eventDays, heatReqs, heatToks)
 	}
 
 	_, body = getJSON(t, client, cubeURL)
