@@ -191,18 +191,28 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = ({
             <RankingStandingsPlaceholder board="single" rows={6} />
           </LoadingRegion>
         ) : (
-          <RankingBoardList
-            board={shownBoard}
-            entries={entries}
-            isSelfListed={Boolean(myClientId && entries.some((entry) => entry.client_id === myClientId))}
-            leaderMetric={entries[0]?.metric}
-            myClientId={myClientId}
-            myEntry={data.my_entry ?? null}
-            isSearching={false}
-            onClearSearch={() => undefined}
-            emptyText={t('ranking.table.empty_title')}
-            canDock={false}
-          />
+          <>
+            {query.isError && (
+              <LoadFailure
+                tone="warning"
+                title={t('ranking.table.load_error_title')}
+                error={query.error}
+                onRetry={() => void query.refetch()}
+              />
+            )}
+            <RankingBoardList
+              board={shownBoard}
+              entries={entries}
+              isSelfListed={Boolean(myClientId && entries.some((entry) => entry.client_id === myClientId))}
+              leaderMetric={entries[0]?.metric}
+              myClientId={myClientId}
+              myEntry={data.my_entry ?? null}
+              isSearching={false}
+              onClearSearch={() => undefined}
+              emptyText={t('ranking.table.empty_title')}
+              canDock={false}
+            />
+          </>
         )}
       </div>
     </AppModal>

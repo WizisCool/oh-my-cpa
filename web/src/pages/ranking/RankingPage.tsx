@@ -120,7 +120,9 @@ export const RankingPage: React.FC = () => {
     queryKey: QUERY_KEYS.rankingLeaderboard(board, period),
     queryFn: () => api.getRankingLeaderboard(board, period, false),
     staleTime: 30_000,
-    placeholderData: (prev) => prev,
+    // Only the same board may stand in while another period loads: a usage board's
+    // token counts must never be drawn as overall points.
+    placeholderData: (prev) => (prev?.board === board ? prev : undefined),
   });
 
   // A refresh writes back to the board it asked for, and never over a status a seat action
@@ -142,6 +144,8 @@ export const RankingPage: React.FC = () => {
   });
 
   const handleStatusUpdated = React.useCallback((next: RankingStatus) => {
+    // A read already on its way predates the action; cancelling it keeps it from landing over this.
+    void queryClient.cancelQueries({ queryKey: QUERY_KEYS.rankingStatus, exact: true });
     queryClient.setQueryData(QUERY_KEYS.rankingStatus, next);
   }, [queryClient]);
 
