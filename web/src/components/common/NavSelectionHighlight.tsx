@@ -15,8 +15,14 @@ interface HighlightState {
   layerPlacements: [Placement | null, Placement | null];
 }
 
+/** A page row, or a mark standing in for one (a folded group's icon on the collapsed rail). */
+function findRow(frame: HTMLElement, key: string): HTMLElement | null {
+  const escaped = CSS.escape(key);
+  return frame.querySelector<HTMLElement>(`[data-route-path="${escaped}"], [data-highlight-key="${escaped}"]`);
+}
+
 function measureRow(frame: HTMLElement, key: string): Placement | null {
-  const row = frame.querySelector<HTMLElement>(`[data-route-path="${CSS.escape(key)}"]`);
+  const row = findRow(frame, key);
   if (!row) return null;
   const frameBox = frame.getBoundingClientRect();
   const box = row.getBoundingClientRect();
@@ -24,21 +30,31 @@ function measureRow(frame: HTMLElement, key: string): Placement | null {
   return { top: box.top - frameBox.top, height: box.height };
 }
 
-/** Keeps an externally selected or freshly revealed row inside the rail's scroll viewport. */
-function revealRowIfClipped(frame: HTMLElement, key: string) {
+/**
+ * Keeps an externally selected or freshly revealed row inside the rail's scroll viewport. The
+ * viewport glides there, so the eye can follow the list to the row rather than find it moved.
+ */
+function revealRowIfClipped(frame: HTMLElement, key: string, isFirstPlacement: boolean) {
   const viewport = frame.parentElement;
   if (!viewport || viewport.clientHeight === 0 || viewport.scrollHeight <= viewport.clientHeight) return;
-  const row = frame.querySelector<HTMLElement>(`[data-route-path="${CSS.escape(key)}"]`);
+  const row = findRow(frame, key);
   if (!row) return;
   const viewBox = viewport.getBoundingClientRect();
   const box = row.getBoundingClientRect();
   if (box.height === 0) return;
-  const edgeGap = 4;
-  if (box.top < viewBox.top) {
-    viewport.scrollTop = Math.max(0, viewport.scrollTop - (viewBox.top + edgeGap - box.top));
-  } else if (box.bottom > viewBox.bottom) {
-    viewport.scrollTop += box.bottom - (viewBox.bottom - edgeGap);
+  // Clear of the viewport's edge fade, so the row lands fully legible.
+  const edgeGap = 20;
+  let top: number | null = null;
+  if (box.top < viewBox.top + edgeGap) {
+    top = Math.max(0, viewport.scrollTop - (viewBox.top + edgeGap - box.top));
+  } else if (box.bottom > viewBox.bottom - edgeGap) {
+    top = viewport.scrollTop + box.bottom - (viewBox.bottom - edgeGap);
   }
+  if (top === null) return;
+  // The rail's first frame opens already showing the current page: a glide on load is motion the
+  // reader did not cause and would only watch.
+  const isReduced = document.documentElement.dataset.reducedMotion === 'true';
+  viewport.scrollTo({ top, behavior: isReduced || isFirstPlacement ? 'auto' : 'smooth' });
 }
 
 function samePlacement(a: Placement | null, b: Placement | null): boolean {
@@ -104,8 +120,11 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
     const layers = [layerRefs[0].current, layerRefs[1].current];
     if (!frame || !layers[0] || !layers[1]) return;
     const state = stateRef.current;
-    if (state.key !== selectedKey || state.layoutKey !== layoutKey) {
-      revealRowIfClipped(frame, selectedKey);
+    // Only a new selection, or its row appearing (the rail's first frame, its group opening), brings
+    // the row into view. A layout change elsewhere - another group folding - re-measures the wash
+    // but leaves the scroll where the operator put it.
+    if (state.key !== selectedKey) {
+      revealRowIfClipped(frame, selectedKey, state.layoutKey === null);
     }
     const placement = measureRow(frame, selectedKey);
     const currentIndex = state.active;
@@ -114,8 +133,9 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
     const other = layers[otherIndex]!;
 
     if (!placement) {
-      // The selected page is hidden from the rail or sits inside a closed sheet: nothing to mark.
-      hideImmediate(current);
+      // The selected page is hidden, folded away, in another column or inside a closed sheet:
+      // nothing to mark here, so the wash fades where it stood rather than blinking out.
+      current.style.opacity = '0';
       hideImmediate(other);
       state.placement = null;
       state.key = null;
@@ -125,7 +145,15 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
       return;
     }
 
-    if (state.placement === null || state.key === selectedKey || state.layoutKey !== layoutKey) {
+    if (state.placement === null) {
+      // A wash arriving from nowhere - the rail's first frame, or the current page's group opening
+      // again - fades in on its row instead of appearing.
+      hideImmediate(other);
+      snap(current, placement, '0');
+      current.style.opacity = '1';
+      state.layerPlacements[otherIndex] = null;
+      state.layerPlacements[currentIndex] = placement;
+    } else if (state.key === selectedKey || state.layoutKey !== layoutKey) {
       hideImmediate(other);
       snap(current, placement, '1');
       state.layerPlacements[otherIndex] = null;
@@ -164,7 +192,7 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
       const placement = measureRow(frame, selectionRef.current.selectedKey);
       if (!placement) {
         if (state.placement !== null) {
-          hideImmediate(layer);
+          layer.style.opacity = '0';
           hideImmediate(other);
           state.placement = null;
           state.layerPlacements = [null, null];

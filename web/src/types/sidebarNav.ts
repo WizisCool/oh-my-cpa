@@ -14,8 +14,9 @@ import type { TFunc } from '../i18n';
  * what order it is in are pure functions the logic suite can pin without a browser.
  *
  * The groups themselves keep their membership and their headings. An entry is in a group because
- * of what it is - what the console runs, the gateway, what it observed, how it is controlled - so
- * ordering is a choice inside a group, never a way to reclassify an entry by dragging it.
+ * of what it is - what the console runs, the gateway, what it recorded, what its usage adds up to,
+ * how it is controlled - so ordering is a choice inside a group, never a way to reclassify an entry
+ * by dragging it.
  */
 
 /** Pure serializable specification of a static navigation entry (icon-free for boot skeletons). */
@@ -35,7 +36,8 @@ export interface NavGroupSpec {
 
 /**
  * The rail's fixed destinations, grouped the way the console reasons about them: what it runs,
- * the gateway in front of those models, what it observed, and how it is controlled.
+ * the gateway in front of those models, the records of each request and action, what its usage
+ * adds up to, and how it is controlled.
  *
  * Kept icon-free here so both `navigation.tsx` (live sidebar) and `ShellLoading.tsx` (boot
  * skeleton) read one canonical list without importing icon components into the entry shell.
@@ -62,16 +64,23 @@ export const STATIC_NAV_GROUP_SPECS: readonly NavGroupSpec[] = [
     ],
   },
   {
+    key: 'records',
+    labelKey: 'nav.group.records',
+    items: [
+      { key: '/usage/events', labelKey: 'nav.usage_events', skeletonWidth: 60 },
+      { key: '/logs', labelKey: 'nav.logs', skeletonWidth: 54 },
+      { key: '/audit', labelKey: 'nav.audit', skeletonWidth: 58 },
+    ],
+  },
+  {
+    // Shown as Analytics since the records moved out; the key stays so an order stored for it holds.
     key: 'observe',
-    labelKey: 'nav.group.observe',
+    labelKey: 'nav.group.analytics',
     items: [
       { key: '/insights', labelKey: 'nav.insights', skeletonWidth: 44 },
       { key: '/trends', labelKey: 'nav.trends', skeletonWidth: 44 },
       { key: '/ranking', labelKey: 'nav.ranking', skeletonWidth: 48 },
-      { key: '/usage/events', labelKey: 'nav.usage_events', skeletonWidth: 60 },
       { key: '/pricing', labelKey: 'nav.pricing', skeletonWidth: 56 },
-      { key: '/logs', labelKey: 'nav.logs', skeletonWidth: 54 },
-      { key: '/audit', labelKey: 'nav.audit', skeletonWidth: 58 },
     ],
   },
   {
@@ -357,4 +366,30 @@ export function retainVisibleGroups(groups: readonly NavGroup[], hidden: Readonl
     if (items.length > 0) visible.push({ ...group, items });
   }
   return visible;
+}
+
+/** The stored preference key holding the rail groups the operator has folded. */
+export const NAV_FOLDED_PREFERENCE = 'omc_nav_folded';
+
+/**
+ * Every group starts open and the rail scrolls; folding is the operator's own choice. Module-scope
+ * so `usePreference` sees one stable fallback reference.
+ */
+export const DEFAULT_FOLDED_NAV: readonly string[] = Object.freeze([]);
+
+/**
+ * parseFoldedNavGroups validates a stored folded set: JSON the browser wrote, so anything that is
+ * not a bounded group key is dropped and a repeated key is kept once.
+ */
+export function parseFoldedNavGroups(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return [...new Set(raw.filter(isNavKey))];
+}
+
+/** The folded set after folding or opening one group. The result is sorted for stability. */
+export function setNavGroupFolded(folded: readonly string[], groupKey: string, isFolded: boolean): string[] {
+  const keys = new Set(folded);
+  if (isFolded) keys.add(groupKey);
+  else keys.delete(groupKey);
+  return [...keys].sort();
 }

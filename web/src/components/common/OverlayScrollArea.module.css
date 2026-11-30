@@ -17,32 +17,43 @@
   scrollbar-width: none !important;
 }
 .viewport::-webkit-scrollbar { display: none !important; }
+/* The track is wider than the thumb it carries, so the thumb is easy to catch, and the thumb hugs
+   the outer edge. It arrives quickly and leaves slowly: a thumb that blinks out the moment the
+   wheel stops reads as a glitch. */
 .track {
   position: absolute;
-  inset-block: 3px;
-  inset-inline-end: 2px;
-  width: 6px;
+  inset-block: 4px;
+  inset-inline-end: 1px;
+  width: 9px;
+  display: flex;
+  justify-content: flex-end;
   opacity: 0;
-  transition: opacity var(--motion-base) var(--ease-standard);
+  transition: opacity var(--motion-slow) var(--ease-standard) 120ms;
 }
 .track[hidden] { display: none; }
-/* Shown while the region is being used - pointed at, scrolled or dragged - and gone otherwise,
-   so a resting rail carries no chrome. */
-.root:hover > .track,
-.root:focus-within > .track,
+/* Shown only while the hand is on the scroll itself - scrolling, dragging, or resting on the edge
+   the thumb lives on - and never merely for pointing at the content: reaching for an entry should
+   not raise a bar beside it. The transparent track still takes the pointer, so the edge is found. */
+.track:hover,
 .root[data-scrolling] > .track,
-.root[data-dragging] > .track { opacity: 1; }
+.root[data-dragging] > .track {
+  opacity: 1;
+  transition-duration: var(--motion-fast);
+  transition-delay: 0s;
+}
 .thumb {
-  width: 100%;
+  flex: none;
+  align-self: flex-start;
+  width: 4px;
   min-height: 24px;
   border-radius: var(--radius-xs);
-  background: var(--border);
-  transition: background-color var(--motion-fast) var(--ease-standard);
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  transition: background-color var(--motion-fast) var(--ease-standard), width var(--motion-fast) var(--ease-out);
   will-change: transform;
   touch-action: none;
 }
-.thumb:hover,
-.root[data-dragging] .thumb { background: var(--meta); }
+.track:hover > .thumb,
+.root[data-dragging] .thumb { width: 6px; background: color-mix(in srgb, var(--fg) 28%, transparent); }
 /* Touch scrolls the content itself; the thumb there only reports position. */
 @media (hover: none) {
   .track { pointer-events: none; }

@@ -1,6 +1,12 @@
 import {
+  ApiOutlined,
+  BarChartOutlined,
+  GaugeOutlined,
+  ListOutlined,
+  NodeIndexOutlined,
   PuzzleOutlined,
   ShopOutlined,
+  ToolOutlined,
   AuditOutlined,
   CloudServerOutlined,
   CodeSandboxOutlined,
@@ -53,6 +59,20 @@ const NAV_ENTRY_ICONS: Readonly<Record<string, React.ReactNode>> = {
   '/config': <ControlOutlined />,
   '/omc-settings': <SettingOutlined />,
   '/system': <InfoCircleOutlined />,
+};
+
+/**
+ * Each foldable group's mark, drawn on the collapsed rail where a folded group has no page rows to
+ * show. It names the kind of page inside, so it is never one of its own pages' icons: the mark
+ * would then read as a shortcut to that page rather than as the group.
+ */
+export const NAV_GROUP_ICONS: Readonly<Record<string, React.ReactNode>> = {
+  operate: <GaugeOutlined />,
+  gateway: <NodeIndexOutlined />,
+  observe: <BarChartOutlined />,
+  records: <ListOutlined />,
+  plugins: <ApiOutlined />,
+  control: <ToolOutlined />,
 };
 
 function toNavEntry(spec: NavEntrySpec): NavEntry {

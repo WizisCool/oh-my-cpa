@@ -95,6 +95,10 @@ const (
 	// own order, so a release that adds a group or an entry needs no rewrite of what is stored.
 	PreferenceNavOrder = "omc_nav_order"
 
+	// PreferenceNavFolded is the console rail's folded groups, as an array of group keys. A folded
+	// group shows only its heading; an absent document leaves the console's own default folds.
+	PreferenceNavFolded = "omc_nav_folded"
+
 	// PreferenceDashboardOrder is the display order of the dashboard's own lists: each list's name
 	// mapped to its row keys in the order the operator dragged them into. A row the document does
 	// not name follows the named ones in the list's own order, so new rows need no rewrite, and a
