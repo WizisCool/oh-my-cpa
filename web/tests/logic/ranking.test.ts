@@ -4,6 +4,7 @@ import {
   BOARD_METRIC_KIND,
   computePreviewModelShares,
   computeRankingMetricRatio,
+  describeRankingWindow,
   filterRankingEntries,
   formatCompactServerId,
   formatRankingCount,
@@ -34,6 +35,21 @@ test('formatRankingCount scales decimal int64 strings with BigInt precision abov
   assert.equal(formatRankingCount('25000', 'zh', 'zh'), '2.50 万');
   assert.equal(formatRankingCount('25000', 'zh', 'en'), '25.00 K');
   assert.equal(formatRankingCount(null), '—');
+});
+
+test('describeRankingWindow names the covered UTC days from the service\'s half-open bounds', () => {
+  // `end` is exclusive: a day is one date, a closed period ends the day before `end`.
+  assert.deepEqual(describeRankingWindow('today', '2026-11-30', '2026-12-01', '2026'),
+    { key: 'ranking.table.utc_day', params: { day: '11-30' } });
+  assert.deepEqual(describeRankingWindow('week', '2026-11-23', '2026-11-30', '2026'),
+    { key: 'ranking.table.utc_window', params: { start: '11-23', end: '11-29' } });
+  // A period outside the reference year keeps its years; the running year is named as a year.
+  assert.deepEqual(describeRankingWindow('month', '2026-12-01', '2027-01-01', '2027'),
+    { key: 'ranking.table.utc_window', params: { start: '2026-12-01', end: '2026-12-31' } });
+  assert.deepEqual(describeRankingWindow('year', '2026-01-01', '2027-01-01', '2026'),
+    { key: 'ranking.table.utc_year', params: { year: '2026' } });
+  // `all` starts at the 0001-01-01 sentinel and names no window.
+  assert.equal(describeRankingWindow('all', '0001-01-01', null, '2026'), null);
 });
 
 test('formatRankingDuration mirrors upstream adaptive millisecond formatting', () => {

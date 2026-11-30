@@ -191,6 +191,37 @@ export function isRankingPeriod(value: string | null | undefined): value is Rank
   return value !== null && value !== undefined && (RANKING_PERIODS as readonly string[]).includes(value);
 }
 
+/** How a board names the UTC days it covers, as a catalog key and its values. */
+export type RankingWindowLabel =
+  | { key: 'ranking.table.utc_day'; params: { day: string } }
+  | { key: 'ranking.table.utc_window'; params: { start: string; end: string } }
+  | { key: 'ranking.table.utc_year'; params: { year: string } };
+
+const RANKING_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 86_400_000;
+
+/**
+ * Names the UTC days a board covers. The service sends `[start, end)`, so a closed period ends the
+ * day before `end`; a single day is one date, the running year is the year, and `all` (whose start
+ * is the `0001-01-01` sentinel) names no window at all. A date in `referenceYear` drops its year.
+ */
+export function describeRankingWindow(
+  period: RankingPeriod,
+  start: string,
+  end: string | null,
+  referenceYear: string,
+): RankingWindowLabel | null {
+  if (period === 'all' || !RANKING_DAY_PATTERN.test(start)) return null;
+  const shortDay = (day: string) => (day.slice(0, 4) === referenceYear ? day.slice(5) : day);
+  if (period === 'year') return { key: 'ranking.table.utc_year', params: { year: start.slice(0, 4) } };
+  if (period === 'today' || period === 'yesterday' || !end || !RANKING_DAY_PATTERN.test(end)) {
+    return { key: 'ranking.table.utc_day', params: { day: shortDay(start) } };
+  }
+  const lastDay = new Date(Date.parse(`${end}T00:00:00Z`) - DAY_MS).toISOString().slice(0, 10);
+  if (lastDay <= start) return { key: 'ranking.table.utc_day', params: { day: shortDay(start) } };
+  return { key: 'ranking.table.utc_window', params: { start: shortDay(start), end: shortDay(lastDay) } };
+}
+
 /**
  * Formats an exact decimal-string int64 counter using BigInt scaling so values
  * above Number.MAX_SAFE_INTEGER (2^53 - 1) never lose precision.

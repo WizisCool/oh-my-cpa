@@ -33,6 +33,7 @@ import { isDemoMode } from '../../types/demoMode';
 import { useTokenDisplayStyle } from '../../types/tokenDisplayContext';
 import {
   RANKING_PERIODS,
+  describeRankingWindow,
   filterRankingEntries,
   formatRankingCount,
   formatRankingExactCount,
@@ -266,6 +267,9 @@ export const RankingPage: React.FC = () => {
     </span>
   ) : undefined;
 
+  const boardWindow = leaderboard
+    ? describeRankingWindow(leaderboard.period, leaderboard.start, leaderboard.end, leaderboard.generated_at.slice(0, 4))
+    : null;
   const boardMeta = leaderboard ? (
     <MetaLine tone="quiet" className={styles['board-meta']}>
       <span>
@@ -274,13 +278,7 @@ export const RankingPage: React.FC = () => {
           : t('ranking.table.participants_count', { count: String(leaderboard.total_entries) })}
       </span>
       {/* A phone keeps the count beside the period; the window and the update time stay on wider screens. */}
-      {!isPhone && (
-        <span>
-          {leaderboard.end
-            ? t('ranking.table.utc_window', { start: leaderboard.start, end: leaderboard.end })
-            : t('ranking.table.utc_since', { start: leaderboard.start })}
-        </span>
-      )}
+      {!isPhone && boardWindow && <span>{t(boardWindow.key, boardWindow.params)}</span>}
       {leaderboard.generated_at && !isPhone && (
         <span>{t('ranking.table.updated_at', { time: dayjs(leaderboard.generated_at).format('HH:mm') })}</span>
       )}
