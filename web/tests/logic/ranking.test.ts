@@ -50,6 +50,8 @@ test('describeRankingWindow names the covered UTC days from the service\'s half-
     { key: 'ranking.table.utc_year', params: { year: '2026' } });
   // `all` starts at the 0001-01-01 sentinel and names no window.
   assert.equal(describeRankingWindow('all', '0001-01-01', null, '2026'), null);
+  // A bound shaped like a date that no calendar has names no window instead of throwing.
+  assert.equal(describeRankingWindow('week', '2026-11-23', '2026-13-40', '2026'), null);
 });
 
 test('formatRankingDuration mirrors upstream adaptive millisecond formatting', () => {

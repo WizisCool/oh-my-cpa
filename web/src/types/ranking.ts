@@ -217,7 +217,10 @@ export function describeRankingWindow(
   if (period === 'today' || period === 'yesterday' || !end || !RANKING_DAY_PATTERN.test(end)) {
     return { key: 'ranking.table.utc_day', params: { day: shortDay(start) } };
   }
-  const lastDay = new Date(Date.parse(`${end}T00:00:00Z`) - DAY_MS).toISOString().slice(0, 10);
+  const endMS = Date.parse(`${end}T00:00:00Z`);
+  // The pattern admits dates no calendar has (`2026-13-40`); such a bound names no window.
+  if (!Number.isFinite(endMS)) return null;
+  const lastDay = new Date(endMS - DAY_MS).toISOString().slice(0, 10);
   if (lastDay <= start) return { key: 'ranking.table.utc_day', params: { day: shortDay(start) } };
   return { key: 'ranking.table.utc_window', params: { start: shortDay(start), end: shortDay(lastDay) } };
 }
