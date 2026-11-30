@@ -46,6 +46,7 @@ async function settleRegistration(isAlive: () => boolean): Promise<Exclude<Settl
     } catch (error) {
       // Another tab already settled it; the status says how it stands now.
       if (apiErrorCode(error) === 'no_pending_registration') {
+        if (!isAlive()) return null;
         try {
           return { kind: 'settled', status: await api.getRankingStatus() };
         } catch (statusError) {
@@ -55,6 +56,7 @@ async function settleRegistration(isAlive: () => boolean): Promise<Exclude<Settl
       return { kind: 'failed', error };
     }
     if (last.outcome !== 'pending') return { kind: 'outcome', outcome: last };
+    if (!isAlive()) return null;
     await sleep(Math.min(5, Math.max(1, last.retry_after_seconds ?? 1.5)) * 1000);
   }
   return last ? { kind: 'outcome', outcome: last } : { kind: 'failed', error: null };
