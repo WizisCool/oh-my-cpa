@@ -741,7 +741,12 @@ func (h *Handler) postRankingSync(writer http.ResponseWriter, request *http.Requ
 		h.writeRankingError(writer, err)
 		return
 	}
-	_ = h.recordAudit(request, "ranking.sync", "ranking", result.Status.ClientID, "success", map[string]any{
+	// A pass that left a day unsent did not succeed, though the request itself completed.
+	outcome := "success"
+	if len(result.FailedDays) > 0 {
+		outcome = "failure"
+	}
+	_ = h.recordAudit(request, "ranking.sync", "ranking", result.Status.ClientID, outcome, map[string]any{
 		"synced_days":             result.SyncedDays,
 		"skipped_days":            result.SkippedDays,
 		"failed_days":             result.FailedDays,
