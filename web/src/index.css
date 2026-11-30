@@ -1356,13 +1356,16 @@ h1, h2, h3, h4 { font-family: inherit; }
 
 /* SectionHeading (components/common/SectionHeading.tsx): one head at three weights. The frame
    around it - padding, a rule, a tinted strip - is the caller's; the type is not. */
+/* A head of one line centres its extra on the title, whatever the control's height; a head with a
+   description keeps the extra beside the title rather than beside the pair. */
 .section-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
 }
+.section-head.has-description { align-items: flex-start; }
 .section-head-main { min-width: 0; }
 .section-head-title {
   display: flex;
@@ -1375,7 +1378,6 @@ h1, h2, h3, h4 { font-family: inherit; }
   line-height: 1.4;
 }
 .section-head.is-section .section-head-title { font-size: var(--text-lg); }
-.section-head.is-label { align-items: center; }
 .section-head.is-label .section-head-title {
   color: var(--muted);
   font-size: var(--text-xs);
