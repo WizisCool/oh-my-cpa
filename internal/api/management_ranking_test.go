@@ -241,7 +241,10 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("register start = %d %s", resp.StatusCode, body)
 	}
-	if *capturedSecret != "" && strings.Contains(string(body), *capturedSecret) {
+	if *capturedSecret == "" {
+		t.Fatal("register start sent no writer credential to the ranking service")
+	}
+	if strings.Contains(string(body), *capturedSecret) {
 		t.Fatal("register start response exposed writer secret")
 	}
 
@@ -254,7 +257,7 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 		!strings.Contains(string(body), `"avatar_url":"https://avatars.githubusercontent.com/u/9919?v=4"`) {
 		t.Fatalf("second complete = %d %s, want completed with the GitHub avatar", resp.StatusCode, body)
 	}
-	if *capturedSecret != "" && strings.Contains(string(body), *capturedSecret) {
+	if strings.Contains(string(body), *capturedSecret) {
 		t.Fatal("register complete response exposed writer secret")
 	}
 
@@ -307,14 +310,12 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 	}
 
 	// 8. Verify writer secret never appears in audit events!
-	if *capturedSecret != "" {
-		resp, body = doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/audit/events?limit=50", "")
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("audit GET = %d", resp.StatusCode)
-		}
-		if strings.Contains(string(body), *capturedSecret) {
-			t.Fatal("audit trail exposed ranking writer secret")
-		}
+	resp, body = doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/audit/events?limit=50", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("audit GET = %d", resp.StatusCode)
+	}
+	if strings.Contains(string(body), *capturedSecret) {
+		t.Fatal("audit trail exposed ranking writer secret")
 	}
 }
 
