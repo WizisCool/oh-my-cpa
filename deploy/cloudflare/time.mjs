@@ -103,14 +103,7 @@ const MILLIS_THRESHOLD = 1e11;
  */
 function rebaseCalendarCell(cell, deltaMs) {
   const wholeDays = Math.trunc(deltaMs / 86_400_000) * 86_400_000;
-  const moved = { ...cell };
-  const key = cell.day;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
-    const at = Date.parse(`${key}T00:00:00Z`);
-    if (!Number.isNaN(at)) {
-      moved.day = new Date(at + wholeDays).toISOString().slice(0, 10);
-    }
-  }
+  const moved = { ...cell, day: shiftDayKey(cell.day, deltaMs) };
   for (const name of ['from_ms', 'to_ms']) {
     const value = cell[name];
     // A bound the capture left empty stays empty: it says the day is not part of the
@@ -120,6 +113,14 @@ function rebaseCalendarCell(cell, deltaMs) {
     }
   }
   return moved;
+}
+
+/** Moves a `YYYY-MM-DD` key by the delta's whole days, leaving anything else as it was. */
+function shiftDayKey(key, deltaMs) {
+  if (typeof key !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return key;
+  const at = Date.parse(`${key}T00:00:00Z`);
+  if (Number.isNaN(at)) return key;
+  return new Date(at + Math.trunc(deltaMs / 86_400_000) * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** Parses a string only when it is entirely an instant. */
@@ -173,7 +174,10 @@ export function rebase(value, deltaMs) {
     }
     const moved = {};
     for (const [name, item] of Object.entries(value)) {
-      if (INSTANT_BY_NAME.test(name) || INSTANT_NAMED.has(name)) {
+      if (name === 'utc_day') {
+        // A ranking day names a whole UTC day, so it moves by whole days like a calendar key.
+        moved[name] = shiftDayKey(item, deltaMs);
+      } else if (INSTANT_BY_NAME.test(name) || INSTANT_NAMED.has(name)) {
         moved[name] = shiftNumber(item, deltaMs);
       } else if (INSTANT_TEXT_NAMED.has(name)) {
         moved[name] = shiftText(item, deltaMs);

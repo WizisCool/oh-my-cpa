@@ -599,6 +599,12 @@ describe('re-basing onto the viewer’s clock', () => {
     assert.equal(rebase({ effective_from_ms: REFERENCE_MS }, 3_600_000).effective_from_ms, REFERENCE_MS + 3_600_000);
   });
 
+  it('moves a ranking UTC day by whole days with its instants', () => {
+    const moved = rebase({ utc_day: '2026-01-01', committed_at_ms: REFERENCE_MS }, 3 * 86_400_000 + 3_600_000);
+    assert.equal(moved.utc_day, '2026-01-04');
+    assert.equal(moved.committed_at_ms, REFERENCE_MS + 3 * 86_400_000 + 3_600_000);
+  });
+
   it('leaves an unset instant unset', () => {
     assert.equal(rebase({ updated_at_ms: 0 }, 3_600_000).updated_at_ms, 0);
   });
