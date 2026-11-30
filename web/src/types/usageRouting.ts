@@ -1,7 +1,9 @@
+import { eventClientId } from './clientAgents';
 import type { UsageEvent } from './usageEvents';
 
 /**
- * The live routing panel's wire types and the pure model drawn from them.
+ * The live routing panel's wire types and the pure topology drawn from them: the clients that
+ * called in the last minute, the models they named, and the credentials CPA sent each attempt to.
  *
  * The panel holds a rolling minute of attempts in the browser. CPA writes one
  * request record per attempt, so a record is a route a request actually took,
@@ -78,6 +80,17 @@ export function modelIdOf(event: Pick<UsageEvent, 'model' | 'model_alias'>): str
   return `model:${callModelOf(event)}`;
 }
 
+/** The client program a record names; a caller without a recognisable User-Agent is one `unknown` client. */
+export function clientKeyOf(event: Pick<UsageEvent, 'client_agent'>): string {
+  return eventClientId(event) ?? UNKNOWN_CLIENT;
+}
+
+export const UNKNOWN_CLIENT = 'unknown';
+
+export function clientIdOf(event: Pick<UsageEvent, 'client_agent'>): string {
+  return `client:${clientKeyOf(event)}`;
+}
+
 /** A credential is the runtime auth index CPA reported, else the provider that answered. */
 export function targetIdOf(event: Pick<UsageEvent, 'auth_index' | 'provider'>): string {
   return event.auth_index?.trim() ? `auth:${event.auth_index.trim()}` : `provider:${event.provider || ''}`;
@@ -92,6 +105,7 @@ export interface RoutingAttempt {
 export interface RoutingRoute {
   key: string;
   requestId?: string;
+  clientId: string;
   modelId: string;
   attempts: RoutingAttempt[];
   /** The newest record id of the route, which is what orders arrivals. */
@@ -120,6 +134,7 @@ export function groupRoutes(records: readonly UsageEvent[]): RoutingRoute[] {
     routes.push({
       key,
       requestId: events[0].request_id?.trim() || undefined,
+      clientId: clientIdOf(events[0]),
       modelId: modelIdOf(events[0]),
       attempts: events.map((event) => ({ event, targetId: targetIdOf(event) })),
       lastId: last.id,
@@ -130,93 +145,155 @@ export function groupRoutes(records: readonly UsageEvent[]): RoutingRoute[] {
   return routes.sort((left, right) => right.lastId - left.lastId);
 }
 
-export interface RoutingModelRow {
-  id: string;
-  name: string;
-  /** Logical requests that started from this model in the window. */
-  requests: number;
-  /** Requests whose last attempt failed: errors the caller saw. */
-  failures: number;
-  lastAtMs: number;
-  latencyMs: number;
-}
 
-export interface RoutingTarget {
+export type RoutingStage = 'client' | 'model' | 'target';
+
+/**
+ * One node of the map. A client or a model counts requests (what a caller sent); a credential counts
+ * attempts (what CPA sent it), so a request CPA moved on counts once on the left and once per
+ * credential it reached on the right.
+ */
+export interface RoutingNode {
   id: string;
-  /** The newest attempt this credential answered, for the identity the request list prints. */
-  sample: UsageEvent;
-  attempts: number;
+  stage: RoutingStage;
+  /** Requests (client, model) or attempts (credential) that finished in the window. */
+  count: number;
+  /**
+   * Attempts a credential refused. A client or model counts requests whose newest attempt so far
+   * failed, which a retry still running may yet recover; the map shows failures on credentials only.
+   */
   failures: number;
   lastAtMs: number;
   latencyMs: number;
+  /** The newest record behind the node, which is what names it. */
+  sample: UsageEvent;
   cooldown?: UsageRoutingCooldown;
 }
 
-export interface RoutingModel {
-  models: RoutingModelRow[];
-  targets: RoutingTarget[];
-  routes: RoutingRoute[];
-  /** Attempts in the window: every credential CPA tried, rerouted ones included. */
-  attempts: number;
-  /** Models and credentials past the drawn limit, folded into one count each. */
-  hiddenModels: number;
-  hiddenTargets: number;
+/** A link between two drawn nodes of neighbouring stages and the traffic it carried this minute. */
+export interface RoutingEdge {
+  id: string;
+  from: string;
+  to: string;
+  count: number;
 }
 
-export const MAX_DRAWN_MODELS = 4;
-export const MAX_DRAWN_TARGETS = 4;
+export interface RoutingTopology {
+  clients: RoutingNode[];
+  models: RoutingNode[];
+  targets: RoutingNode[];
+  edges: RoutingEdge[];
+  /** Requests and attempts in the window; with a one-minute window both are per-minute rates. */
+  requests: number;
+  attempts: number;
+  /** Nodes past the drawn limit, per stage, folded into one count each. */
+  hidden: Record<RoutingStage, number>;
+}
+
+/** Four nodes a column: the map keeps one height (`routingLayout.ts`), so the board never moves. */
+export const MAX_DRAWN_PER_STAGE = 4;
+
+/** A link's key. The endpoints travel with the link, so the key is never split back apart. */
+export function edgeIdOf(from: string, to: string): string {
+  return JSON.stringify([from, to]);
+}
+
+interface Tally {
+  node: RoutingNode;
+  latencyTotal: number;
+}
+
+function tally(nodes: Map<string, Tally>, id: string, stage: RoutingStage, event: UsageEvent, isFailed: boolean) {
+  const finished = finishedAt(event);
+  const entry = nodes.get(id);
+  if (!entry) {
+    nodes.set(id, {
+      node: { id, stage, count: 1, failures: isFailed ? 1 : 0, lastAtMs: finished, latencyMs: event.latency_ms, sample: event },
+      latencyTotal: event.latency_ms,
+    });
+    return;
+  }
+  const { node } = entry;
+  node.count += 1;
+  node.failures += isFailed ? 1 : 0;
+  entry.latencyTotal += event.latency_ms;
+  node.latencyMs = Math.round(entry.latencyTotal / node.count);
+  node.lastAtMs = Math.max(node.lastAtMs, finished);
+  if (event.id > node.sample.id) node.sample = event;
+}
+
+function nameOf(node: RoutingNode): string {
+  if (node.stage === 'client') return clientKeyOf(node.sample);
+  if (node.stage === 'model') return callModelOf(node.sample);
+  return `${node.sample.provider}\u0000${node.id}`;
+}
 
 /**
- * Builds what the panel draws from the window's attempts.
+ * Orders the three columns so links cross as little as they can.
  *
- * Rows are ordered by name, never by volume: a row that jumped every time a
- * count overtook another would be impossible to follow, and with rows entering
- * and leaving every few seconds a stable order is what lets the motion read as
- * "this one arrived" rather than "everything moved". Volume only decides which
- * rows are drawn when there are more than fit; a resting credential always is.
+ * Each column starts in name order and is then sorted by the mean position of the nodes it links to
+ * in the neighbouring column (the barycentre heuristic), down the map and back up, twice. Positions
+ * are unweighted: the layout follows who talks to whom, never how much, so a count overtaking
+ * another does not reshuffle the map every read. Ties keep name order, so the result is stable.
  */
-export function buildRoutingModel(
+function orderColumns(columns: RoutingNode[][], edges: readonly RoutingEdge[]): RoutingNode[][] {
+  const neighbours = new Map<string, string[]>();
+  for (const edge of edges) {
+    (neighbours.get(edge.from) ?? neighbours.set(edge.from, []).get(edge.from)!).push(edge.to);
+    (neighbours.get(edge.to) ?? neighbours.set(edge.to, []).get(edge.to)!).push(edge.from);
+  }
+  const ordered = columns.map((column) => [...column].sort((left, right) => nameOf(left).localeCompare(nameOf(right))));
+  const sortBy = (column: RoutingNode[], reference: RoutingNode[]) => {
+    const position = new Map(reference.map((node, index) => [node.id, index]));
+    const current = new Map(column.map((node, index) => [node.id, index]));
+    const centre = (node: RoutingNode) => {
+      const linked = (neighbours.get(node.id) ?? []).filter((id) => position.has(id));
+      if (linked.length === 0) return current.get(node.id)!;
+      return linked.reduce((sum, id) => sum + position.get(id)!, 0) / linked.length;
+    };
+    const centres = new Map(column.map((node) => [node.id, centre(node)]));
+    column.sort((left, right) => centres.get(left.id)! - centres.get(right.id)! || current.get(left.id)! - current.get(right.id)!);
+  };
+  for (let sweep = 0; sweep < 2; sweep++) {
+    for (let index = 1; index < ordered.length; index++) sortBy(ordered[index], ordered[index - 1]);
+    for (let index = ordered.length - 2; index >= 0; index--) sortBy(ordered[index], ordered[index + 1]);
+  }
+  for (let index = 1; index < ordered.length; index++) sortBy(ordered[index], ordered[index - 1]);
+  return ordered;
+}
+
+/**
+ * Builds the map from the window's attempts: who called (client), what they named (model), and
+ * which credential or provider CPA sent each attempt to.
+ *
+ * Volume decides only which nodes are drawn when a column holds more than fit; a resting credential
+ * always is. A link is drawn between drawn nodes only; its count is what it carried this minute.
+ */
+export function buildRoutingTopology(
   records: readonly UsageEvent[],
   cooldowns: readonly UsageRoutingCooldown[],
   nowMs: number,
-): RoutingModel {
+): RoutingTopology {
   const routes = groupRoutes(records);
-  const models = new Map<string, RoutingModelRow & { latencyTotal: number }>();
+  const clients = new Map<string, Tally>();
+  const models = new Map<string, Tally>();
+  const targets = new Map<string, Tally>();
+  const edgeCounts = new Map<string, RoutingEdge>();
+  const bump = (from: string, to: string) => {
+    const id = edgeIdOf(from, to);
+    const edge = edgeCounts.get(id);
+    if (edge) edge.count += 1;
+    else edgeCounts.set(id, { id, from, to, count: 1 });
+  };
+
   for (const route of routes) {
     const last = route.attempts[route.attempts.length - 1].event;
-    const finished = finishedAt(last);
-    const row = models.get(route.modelId);
-    if (!row) {
-      models.set(route.modelId, {
-        id: route.modelId, name: callModelOf(last), requests: 1, failures: route.isFailed ? 1 : 0,
-        lastAtMs: finished, latencyMs: last.latency_ms, latencyTotal: last.latency_ms,
-      });
-    } else {
-      row.requests += 1;
-      row.failures += route.isFailed ? 1 : 0;
-      row.lastAtMs = Math.max(row.lastAtMs, finished);
-      row.latencyTotal += last.latency_ms;
-      row.latencyMs = Math.round(row.latencyTotal / row.requests);
-    }
-  }
-
-  const targets = new Map<string, Omit<RoutingTarget, 'cooldown'> & { latencyTotal: number }>();
-  for (const record of records) {
-    const targetId = targetIdOf(record);
-    const finished = finishedAt(record);
-    const target = targets.get(targetId);
-    if (!target) {
-      targets.set(targetId, {
-        id: targetId, sample: record, attempts: 1, failures: record.failed ? 1 : 0,
-        lastAtMs: finished, latencyMs: record.latency_ms, latencyTotal: record.latency_ms,
-      });
-    } else {
-      target.attempts += 1;
-      target.failures += record.failed ? 1 : 0;
-      target.latencyTotal += record.latency_ms;
-      target.latencyMs = Math.round(target.latencyTotal / target.attempts);
-      if (record.id > target.sample.id) target.sample = record;
-      target.lastAtMs = Math.max(target.lastAtMs, finished);
+    tally(clients, route.clientId, 'client', last, route.isFailed);
+    tally(models, route.modelId, 'model', last, route.isFailed);
+    bump(route.clientId, route.modelId);
+    for (const attempt of route.attempts) {
+      tally(targets, attempt.targetId, 'target', attempt.event, attempt.event.failed);
+      bump(route.modelId, attempt.targetId);
     }
   }
 
@@ -225,29 +302,34 @@ export function buildRoutingModel(
     if (cooldown.until_at_ms > nowMs) resting.set(`auth:${cooldown.auth_index}`, cooldown);
   }
 
-  const byVolume = <T extends { lastAtMs: number }>(count: (value: T) => number) => (left: T, right: T) =>
-    count(right) - count(left) || right.lastAtMs - left.lastAtMs;
-  const drawnModels = [...models.values()].sort(byVolume((row) => row.requests)).slice(0, MAX_DRAWN_MODELS);
-  const allTargets = [...targets.values()].sort(byVolume((target) => target.attempts));
-  const drawnTargets = [
-    ...allTargets.filter((target) => resting.has(target.id)),
-    ...allTargets.filter((target) => !resting.has(target.id)),
-  ].slice(0, MAX_DRAWN_TARGETS);
+  const busiest = (left: RoutingNode, right: RoutingNode) => right.count - left.count || right.lastAtMs - left.lastAtMs;
+  const drawn = (nodes: Map<string, Tally>, isPinned: (node: RoutingNode) => boolean = () => false) => {
+    const all = [...nodes.values()].map((entry) => entry.node).sort(busiest);
+    return [...all.filter(isPinned), ...all.filter((node) => !isPinned(node))].slice(0, MAX_DRAWN_PER_STAGE);
+  };
+  const drawnClients = drawn(clients);
+  const drawnModels = drawn(models);
+  const drawnTargets = drawn(targets, (node) => resting.has(node.id)).map((node) => ({ ...node, cooldown: resting.get(node.id) }));
+
+  const isDrawn = new Set([...drawnClients, ...drawnModels, ...drawnTargets].map((node) => node.id));
+  const edges: RoutingEdge[] = [];
+  for (const edge of edgeCounts.values()) {
+    if (isDrawn.has(edge.from) && isDrawn.has(edge.to)) edges.push(edge);
+  }
+  const [orderedClients, orderedModels, orderedTargets] = orderColumns([drawnClients, drawnModels, drawnTargets], edges);
 
   return {
-    models: drawnModels
-      .sort((left, right) => left.name.localeCompare(right.name))
-      .map(({ latencyTotal: _latencyTotal, ...row }) => row),
-    targets: drawnTargets
-      .sort((left, right) => `${left.sample.provider}\u0000${left.id}`.localeCompare(`${right.sample.provider}\u0000${right.id}`))
-      .map(({ latencyTotal: _latencyTotal, ...target }) => ({
-        ...target,
-        cooldown: resting.get(target.id),
-      })),
-    routes,
+    clients: orderedClients,
+    models: orderedModels,
+    targets: orderedTargets,
+    edges,
+    requests: routes.length,
     attempts: records.length,
-    hiddenModels: models.size - drawnModels.length,
-    hiddenTargets: targets.size - drawnTargets.length,
+    hidden: {
+      client: clients.size - drawnClients.length,
+      model: models.size - drawnModels.length,
+      target: targets.size - drawnTargets.length,
+    },
   };
 }
 
@@ -281,13 +363,12 @@ export interface Presence<T> {
 }
 
 /**
- * Reconciles what is on screen with what should be, so a row can animate out
- * before it is removed.
+ * Reconciles what is on screen with what should be, so a node or a link can animate out before it
+ * is removed.
  *
- * A key that is new enters; one still wanted stays (and takes the newest item);
- * one no longer wanted keeps its last item and exits in the place it was, so the
- * rows around it close the gap only once it has gone. A key that returns while
- * it is still exiting is simply present again.
+ * A key that is new enters; one still wanted stays (and takes the newest item); one no longer
+ * wanted keeps its last item and exits in the place it was, so the nodes around it close the gap
+ * only once it has gone. A key that returns while it is still exiting is simply present again.
  */
 export function reconcilePresence<T>(
   previous: readonly Presence<T>[],

@@ -1,212 +1,97 @@
 import React from 'react';
 import clsx from 'clsx';
 
-import { brandDrawing, brandMarkup } from '../../../assets/brand/markup';
 import { sharedResizeObserverHub } from '../../../performance/resizeObserverHub';
+import { Panel } from '../../common/Panel';
 import { LoadingRegion, Placeholder } from '../../common/Placeholder';
-import styles from './RoutingMapSkeleton.module.css';
+import { computeRoutingLayout, laneBetween, routingMetrics } from './routingLayout';
+import wire from './RoutingWire.module.css';
+import styles from './RoutingPanel.module.css';
 
-interface Point {
-  x: number;
-  y: number;
-}
-
-const MODEL_PLACEHOLDER_ROWS = [
-  { name: 108, meta: 56 },
-  { name: 84, meta: 68 },
-  { name: 122, meta: 48 },
-] as const;
-
-const TARGET_PLACEHOLDER_ROWS = [
-  { name: 96, meta: 76 },
-  { name: 120, meta: 58 },
-  { name: 88, meta: 82 },
-] as const;
-
-const ORBIT_BOX = 184;
-const MARK_DRAWING = brandDrawing('mark');
-const MARK_MARKUP = brandMarkup('mark', { ink: 'var(--fg)', accent: 'var(--accent)' });
-
-function curve(from: Point, to: Point): string {
-  const dx = (to.x - from.x) * 0.55;
-  return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} C ${(from.x + dx).toFixed(1)} ${from.y.toFixed(1)}, ${(to.x - dx).toFixed(1)} ${to.y.toFixed(1)}, ${to.x.toFixed(1)} ${to.y.toFixed(1)}`;
-}
-
-export interface RoutingMapSkeletonProps {
-  className?: string;
-}
+/** A typical quiet minute: two clients, three models, three credentials. */
+const COLUMNS = {
+  client: ['client:a', 'client:b'],
+  model: ['model:a', 'model:b', 'model:c'],
+  target: ['auth:a', 'auth:b', 'auth:c'],
+} as const;
+const LINKS: ReadonlyArray<readonly [string, string]> = [
+  ['client:a', 'model:a'], ['client:a', 'model:b'], ['client:b', 'model:c'],
+  ['model:a', 'auth:a'], ['model:b', 'auth:b'], ['model:c', 'auth:c'], ['model:c', 'auth:b'],
+];
+const NAME_WIDTHS = [96, 120, 84, 108];
 
 /**
- * First-load topology placeholder matching `RoutingMap`'s three-column wire geometry
- * (model nodes, central gateway hub, and credential targets) across desktop and narrow
- * container breakpoints.
+ * The live map while its first read is pending: the same plane, fan and lanes as the loaded map, laid
+ * out by the same function, in placeholder ink, so the map that replaces it lands where it stood.
  */
-export const RoutingMapSkeleton = React.memo(function RoutingMapSkeleton({ className }: RoutingMapSkeletonProps) {
-  const containerRef = React.useRef<HTMLDivElement>(null);
-  const gatewayRef = React.useRef<HTMLSpanElement>(null);
-  const modelTileRefs = React.useRef<Array<HTMLSpanElement | null>>([]);
-  const targetTileRefs = React.useRef<Array<HTMLSpanElement | null>>([]);
-  const inPathRefs = React.useRef<Array<SVGPathElement | null>>([]);
-  const outPathRefs = React.useRef<Array<SVGPathElement | null>>([]);
-
-  const draw = React.useCallback(() => {
-    const container = containerRef.current;
-    const gateway = gatewayRef.current;
-    if (!container || !gateway) return;
-
-    // Phase 1: Batch geometry reads before updating SVG path strings.
-    const box = container.getBoundingClientRect();
-    if (!(box.width > 0 && box.height > 0)) return;
-    const node = gateway.getBoundingClientRect();
-    const middle = node.top + node.height / 2 - box.top;
-    const gatewayLeftX = node.left - box.left;
-    const gatewayRightX = node.right - box.left;
-    const gatewayMidX = gatewayLeftX + node.width / 2;
-
-    const modelAnchors = modelTileRefs.current.map((element) => {
-      if (!element) return null;
-      const rect = element.getBoundingClientRect();
-      return { x: rect.right - box.left, y: rect.top + rect.height / 2 - box.top };
-    });
-
-    let isSpineLayout = false;
-    const targetAnchors = targetTileRefs.current.map((element) => {
-      if (!element) return null;
-      const rect = element.getBoundingClientRect();
-      const targetMidX = rect.left - box.left + rect.width / 2;
-      const isLeftOfGateway = targetMidX < gatewayMidX;
-      if (isLeftOfGateway) isSpineLayout = true;
-      return {
-        x: (isLeftOfGateway ? rect.right : rect.left) - box.left,
-        y: rect.top + rect.height / 2 - box.top,
-      };
-    });
-
-    const portSpread = Math.min(10, node.height * 0.16);
-    const hubIn: Point = isSpineLayout
-      ? { x: gatewayLeftX, y: middle - portSpread }
-      : { x: gatewayLeftX, y: middle };
-    const hubOut: Point = isSpineLayout
-      ? { x: gatewayLeftX, y: middle + portSpread }
-      : { x: gatewayRightX, y: middle };
-
-    // Phase 2: Write only changed SVG path strings.
-    for (let i = 0; i < MODEL_PLACEHOLDER_ROWS.length; i += 1) {
-      const path = inPathRefs.current[i];
-      const from = modelAnchors[i];
-      if (!path) continue;
-      const d = from ? curve(from, hubIn) : '';
-      if (path.getAttribute('d') !== d) path.setAttribute('d', d);
-    }
-    for (let i = 0; i < TARGET_PLACEHOLDER_ROWS.length; i += 1) {
-      const path = outPathRefs.current[i];
-      const to = targetAnchors[i];
-      if (!path) continue;
-      const d = to ? curve(hubOut, to) : '';
-      if (path.getAttribute('d') !== d) path.setAttribute('d', d);
-    }
-  }, []);
-
-  React.useLayoutEffect(() => {
-    draw();
-  }, [draw]);
-
+export const RoutingMapSkeleton = React.memo(function RoutingMapSkeleton({ className }: { className?: string }) {
+  const planeRef = React.useRef<HTMLDivElement>(null);
+  const [width, setWidth] = React.useState(0);
   React.useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return undefined;
-    return sharedResizeObserverHub.observe(container, () => draw(), { freezeOnTransition: false });
-  }, [draw]);
+    const plane = planeRef.current;
+    if (!plane) return undefined;
+    return sharedResizeObserverHub.observe(plane, (size) => setWidth(Math.round(size.width)), { freezeOnTransition: false, allowZeroHeight: true });
+  }, []);
+  const metrics = routingMetrics(width);
+  const layout = computeRoutingLayout({ width, columns: COLUMNS, links: LINKS });
 
   return (
-    <LoadingRegion className={clsx(styles['scope'], className)}>
-      <div ref={containerRef} className={styles['map']} data-testid="routing-skeleton" aria-hidden="true">
-        <svg className={styles['map-edges']}>
-          {MODEL_PLACEHOLDER_ROWS.map((_, index) => (
-            <path
-              key={`in:${index}`}
-              ref={(element) => {
-                inPathRefs.current[index] = element;
-              }}
-              className={styles['edge']}
-              style={{ '--placeholder-row': index + 1 } as React.CSSProperties}
-            />
-          ))}
-          {TARGET_PLACEHOLDER_ROWS.map((_, index) => (
-            <path
-              key={`out:${index}`}
-              ref={(element) => {
-                outPathRefs.current[index] = element;
-              }}
-              className={styles['edge']}
-              style={{ '--placeholder-row': index + 1 } as React.CSSProperties}
-            />
-          ))}
-        </svg>
-
-        <div className={clsx(styles['map-column'], styles['column-models'])}>
-          <div className={styles['column-head']}>
-            <Placeholder width={36} row={0} className="placeholder-line is-meta" />
-          </div>
-          {MODEL_PLACEHOLDER_ROWS.map((row, index) => (
-            <div key={index} className={styles['node']}>
-              <span className={styles['row-text']}>
-                <Placeholder width={row.name} row={index + 1} className="placeholder-line" />
-                <Placeholder width={row.meta} row={index + 1} className="placeholder-line is-meta" />
-              </span>
-              <span
-                ref={(element) => {
-                  modelTileRefs.current[index] = element;
-                }}
-                className={styles['tile']}
-              >
-                <Placeholder width={18} height={18} row={index + 1} />
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <div className={styles['map-center']}>
-          <div className={styles['hub']}>
-            <svg className={styles['orbits']} viewBox={`0 0 ${ORBIT_BOX} ${ORBIT_BOX}`}>
-              <circle className={styles['orbit-outer']} cx={ORBIT_BOX / 2} cy={ORBIT_BOX / 2} r={ORBIT_BOX / 2 - 1} />
-              <circle className={styles['orbit-inner']} cx={ORBIT_BOX / 2} cy={ORBIT_BOX / 2} r={ORBIT_BOX / 2 - 26} />
-            </svg>
-            <span className={styles['hub-glow']} />
-            <span ref={gatewayRef} className={clsx(styles['tile'], styles['gateway'])}>
-              <svg
-                className={styles['gateway-mark']}
-                viewBox={MARK_DRAWING.viewBox}
-                height={30}
-                width={Math.round((30 * MARK_DRAWING.width) / MARK_DRAWING.height)}
-                focusable="false"
-                dangerouslySetInnerHTML={{ __html: MARK_MARKUP }}
-              />
-            </span>
-          </div>
-        </div>
-
-        <div className={clsx(styles['map-column'], styles['column-targets'])}>
-          <div className={styles['column-head']}>
-            <Placeholder width={44} row={0} className="placeholder-line is-meta" />
-          </div>
-          {TARGET_PLACEHOLDER_ROWS.map((row, index) => (
-            <div key={index} className={styles['node']}>
-              <span
-                ref={(element) => {
-                  targetTileRefs.current[index] = element;
-                }}
-                className={styles['tile']}
-              >
-                <Placeholder width={18} height={18} row={index + 1} />
-              </span>
-              <span className={styles['row-text']}>
-                <Placeholder width={row.name} row={index + 1} className="placeholder-line" />
-                <Placeholder width={row.meta} row={index + 1} className="placeholder-line is-meta" />
-              </span>
-            </div>
-          ))}
+    <LoadingRegion className={className}>
+      <div className={clsx(wire['wire'], styles['map'])} data-testid="routing-skeleton" aria-hidden="true">
+        <div
+          ref={planeRef}
+          className={clsx(styles['plane'], metrics.isCompact && styles['plane-compact'])}
+          style={{
+            height: metrics.planeHeight,
+            '--tile-size': `${metrics.tile}px`,
+            '--card-width': `${metrics.cardWidth}px`,
+            '--card-height': `${metrics.cardHeight}px`,
+          } as React.CSSProperties}
+        >
+          {width > 0 && (
+            <>
+              <svg className={styles['lanes']}>
+                {LINKS.map(([from, to], index) => (
+                  <path
+                    key={`${from}>${to}`}
+                    className={clsx(wire['edge'], styles['lane-placeholder'])}
+                    d={laneBetween(layout.get(from)!, layout.get(to)!, metrics)}
+                    style={{ '--placeholder-row': index % 3 } as React.CSSProperties}
+                  />
+                ))}
+              </svg>
+              {(['client', 'model', 'target'] as const).flatMap((stage) => COLUMNS[stage].map((id, index) => {
+                const point = layout.get(id)!;
+                return (
+                  <div key={id} className={styles['node']} style={{ transform: `translate3d(${point.x}px, ${point.y}px, 0)` }}>
+                    <Placeholder width={metrics.tile} height={metrics.tile} row={index + 1} className="is-control" />
+                    <span className={styles['row-text']}>
+                      <Placeholder width={Math.min(NAME_WIDTHS[index % NAME_WIDTHS.length], metrics.cardWidth - metrics.tile - 32)} row={index + 1} className="placeholder-line" />
+                      {!metrics.isCompact && <Placeholder width={48} row={index + 1} className="placeholder-line is-meta" />}
+                    </span>
+                  </div>
+                );
+              }))}
+            </>
+          )}
         </div>
       </div>
     </LoadingRegion>
   );
 });
+
+/**
+ * The whole card before its module or its first read arrives: the head's title and rate in placeholder
+ * ink over the map, standing exactly where the loaded card lands.
+ */
+export function RoutingPanelPlaceholder({ row = 0 }: { row?: number }) {
+  return (
+    <Panel className={clsx('dashboard-tile', styles['panel'])}>
+      <div className={styles['head']} aria-hidden="true">
+        <Placeholder width={120} row={row} className="placeholder-line is-meta" />
+        <Placeholder width={72} row={row} className="placeholder-line is-meta" />
+      </div>
+      <RoutingMapSkeleton />
+    </Panel>
+  );
+}

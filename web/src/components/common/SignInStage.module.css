@@ -1,4 +1,4 @@
-/* The sign-in showcase: the dashboard's routing map set on a stage of its own - a faint dot
+/* The sign-in showcase: a client-to-gateway-to-provider wire drawing set on a stage of its own - a faint dot
    grid, two slow washes of colour and a lean toward the pointer. */
 
 .stage {
@@ -105,9 +105,8 @@
   overflow: visible;
 }
 
-/* The drawing itself is the live map's (RoutingPanel.module.css); the stage only places its
-   tiles. The scene's widest is 600px, where the tiles, gateway, orbits and glow take the map's
-   own sizes; narrower, they scale with the scene so the lanes still meet them. Two classes, so
+/* The drawing itself is `RoutingWire.module.css`; the stage only places its tiles. The scene's
+   widest is 600px, where the tiles, gateway, orbits and glow take the drawing's own sizes; narrower, they scale with the scene so the lanes still meet them. Two classes, so
    the scale wins over the map's sizes whichever stylesheet loads last. */
 .stage .scene {
   --tile-size: calc(100cqi * 40 / 600);

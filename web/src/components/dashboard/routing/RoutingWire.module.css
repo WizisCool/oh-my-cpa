@@ -1,0 +1,210 @@
+/* The routing wire language, shared by the live map and the sign-in showcase: tiles, hairline
+   lanes of the page's own ink, and each request a short stroke of light along its lane, sent out in
+   the map's light and coming back green or red. The showcase adds its gateway hub. `.wire` carries
+   the drawing's tokens on their own so each surface places its tiles itself. Every change is an
+   opacity or a moving stroke, never an animated shadow.
+
+   The light differs by theme. Dark pages take the accent as it is; light pages darken the accent
+   for legible text, and a glow of that navy only greys the page, so the light theme lifts the
+   light back to a vivid step of the same hue. Nothing that carries text uses it. */
+
+.wire {
+  --map-light: var(--accent);
+  --map-glow: color-mix(in srgb, var(--map-light) 22%, transparent);
+  --map-track: var(--fg);
+  --map-track-rest: 0.16;
+  --tile-size: 40px;
+  --hub-size: 80px;
+  /* How long the gateway takes to settle once the last request on the map has gone home:
+     a slow fade, so the hub dims after the traffic rather than switching off. */
+  --motion-route-cool: 600ms;
+}
+
+:global(:root[data-theme-mode='light']) .wire {
+  --map-light: oklch(from var(--accent) calc(l + 0.2) calc(c + 0.06) h);
+  --map-glow: color-mix(in srgb, var(--map-light) 30%, transparent);
+  --map-track-rest: 0.2;
+}
+
+/* A lane is a hairline of the page's own ink. It never takes a hue: a green or red line reads as
+   the state of the connection, which is not what a lane means. */
+.edge {
+  fill: none;
+  stroke: var(--map-track);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  opacity: var(--map-track-rest);
+}
+
+/* A request is two dashes on a copy of its lane: a bright head and a fainter tail behind it, in
+   the colour routingPackets.ts gives the hop. It moves their dash offset each frame. */
+.packet {
+  filter: drop-shadow(0 0 3px var(--packet-color));
+}
+
+:global(:root[data-theme-mode='light']) .packet {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--packet-color) 70%, transparent));
+}
+
+.packet path {
+  fill: none;
+  stroke: var(--packet-color);
+  stroke-linecap: round;
+}
+
+.packet-head {
+  stroke-width: 2;
+}
+
+.packet-tail {
+  stroke-width: 1.5;
+  opacity: 0.35;
+}
+
+.tile {
+  border: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--tile-size);
+  height: var(--tile-size);
+  border-radius: var(--radius-md);
+  background: var(--elevated);
+  color: var(--fg);
+  box-shadow: var(--shadow-raised);
+}
+
+:global(:root[data-theme-mode='light']) .tile {
+  box-shadow: var(--shadow-float);
+}
+
+/* A tile catching the light as a request docks in it, then settling back (routingPackets.ts
+   drives the opacity over the glow beat): its top edge lights and a soft pool spreads beneath,
+   so the tile stays a solid object rather than gaining an outline. */
+.halo {
+  position: absolute;
+  inset: 0;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--map-light) 50%, transparent),
+    0 6px 18px -8px color-mix(in srgb, var(--map-light) 55%, transparent);
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The light a docked request spreads across a tile. The tone class sets the colour and
+   routingPackets.ts drives the opacity, so the row itself never repaints. */
+.wash {
+  --wash-color: transparent;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(closest-side, var(--wash-color), transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wash-request {
+  --wash-color: color-mix(in oklch, var(--map-light) 14%, transparent);
+}
+
+.wash-success {
+  --wash-color: color-mix(in oklch, var(--success) 18%, transparent);
+}
+
+.wash-failure {
+  --wash-color: color-mix(in oklch, var(--danger) 18%, transparent);
+}
+
+/* The one tile every request passes through: a raised tile with the product's mark, two faint
+   orbits around it and a soft glow behind it that warms a little while requests are on the map.
+   It carries no caption: the mark names it, and the rows say what matters. */
+.hub {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: var(--hub-size);
+}
+
+.orbits {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 184px;
+  height: 184px;
+  overflow: visible;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.orbits circle {
+  fill: none;
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+}
+
+.orbit-outer {
+  stroke: color-mix(in srgb, var(--fg) 7%, transparent);
+  stroke-width: 1;
+}
+
+.orbit-inner {
+  stroke: color-mix(in srgb, var(--fg) 12%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 7;
+  animation: orbit-turn 40s linear infinite;
+}
+
+.hub-glow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--map-glow) 0%, transparent 68%);
+  opacity: 0.6;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.hub-glow::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--map-light) 16%, transparent) 0%, transparent 64%);
+  content: '';
+  opacity: 0;
+  transition: opacity var(--motion-route-cool) ease-out;
+}
+
+.hub-busy .hub-glow::after {
+  opacity: 1;
+  transition-duration: var(--motion-base);
+}
+
+.gateway {
+  width: var(--hub-size);
+  height: var(--hub-size);
+  border-radius: var(--radius-xl);
+  /* Traffic is told by the glow behind the hub; the hub itself keeps the floating material. */
+  box-shadow: var(--shadow-float);
+}
+
+.gateway > svg {
+  width: 44%;
+  height: auto;
+}
+
+@keyframes orbit-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+:global(:root[data-reduced-motion='true']) {
+  .orbit-inner {
+    animation: none;
+  }
+}

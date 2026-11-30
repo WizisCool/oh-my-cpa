@@ -1,7 +1,8 @@
 /**
  * The live routing panel's model: how a rolling minute of request records, one
- * per attempt, becomes models, credentials, lanes and routes, which arrivals the
- * map replays, and how rows enter and leave.
+ * per attempt, becomes the client, model and credential columns and the links
+ * between them, which recorded requests the map replays and along which links,
+ * and how nodes and links enter and leave.
  *
  * The server's half (which records are inside the minute, what `after` returns,
  * which cooldowns are still running) is pinned in
@@ -17,11 +18,10 @@ import { I18nProvider } from '../../src/i18n/index.tsx';
 import { DEFAULT_DASHBOARD_LAYOUT } from '../../src/types/dashboardLayout.ts';
 
 import {
-  MAX_DRAWN_MODELS,
-  MAX_DRAWN_TARGETS,
+  MAX_DRAWN_PER_STAGE,
   arrivedRoutes,
-  routesFinishedSince,
-  buildRoutingModel,
+  buildRoutingTopology,
+  edgeIdOf,
   finishedAt,
   groupRoutes,
   liveRecords,
@@ -29,9 +29,20 @@ import {
   newestRecordIdOf,
   pruneRoutingRecords,
   reconcilePresence,
+  routesFinishedSince,
   type Presence,
+  type RoutingNode,
+  type RoutingTopology,
 } from '../../src/types/usageRouting.ts';
 import { nextRoutingExpiryDelayMs } from '../../src/components/dashboard/routing/RoutingPanel.tsx';
+import fs from 'node:fs';
+
+import {
+  COMPACT_MAP_WIDTH,
+  computeRoutingLayout,
+  laneBetween,
+  routingMetrics,
+} from '../../src/components/dashboard/routing/routingLayout.ts';
 import type { UsageEvent } from '../../src/types/usageEvents.ts';
 
 const NOW = 1_000_000;
@@ -84,46 +95,141 @@ test('attempts sharing a request id are one request, in the order CPA made them'
   assert.equal(single.isRerouted, false);
 });
 
-test('the left column is the model a caller named, and the right the credential that answered', () => {
-  const model = buildRoutingModel([
-    event(4, { model: 'claude-sonnet-5', provider: 'claude', auth_index: 'auth-c' }),
-    event(3, { model_alias: 'fast', model: 'gpt-5-mini' }),
-    event(2, { request_id: 'req-r', auth_index: '', provider: 'openai-compat' }),
-    event(1, { request_id: 'req-r', failed: true }),
+const ids = (topology: RoutingTopology, stage: 'clients' | 'models' | 'targets') => topology[stage].map((node) => node.id);
+const routingNodeOf = (topology: RoutingTopology, id: string): RoutingNode | undefined =>
+  [...topology.clients, ...topology.models, ...topology.targets].find((node) => node.id === id);
+
+test('the columns are the client that called, the model it named and the credential that answered', () => {
+  const topology = buildRoutingTopology([
+    event(4, { model: 'claude-sonnet-5', provider: 'claude', auth_index: 'auth-c', client_agent: 'claude-code' }),
+    event(3, { model_alias: 'fast', model: 'gpt-5-mini', client_agent: 'codex-cli' }),
+    event(2, { request_id: 'req-r', auth_index: '', provider: 'openai-compat', client_agent: 'codex-cli' }),
+    event(1, { request_id: 'req-r', failed: true, client_agent: 'codex-cli' }),
   ], [], NOW);
-  assert.deepEqual(model.models.map((row) => row.name), ['claude-sonnet-5', 'fast', 'gpt-5']);
-  assert.deepEqual(model.models.map((row) => row.requests), [1, 1, 1]);
-  assert.deepEqual(model.targets.map((target) => target.id).sort(), ['auth:auth-1', 'auth:auth-c', 'provider:openai-compat']);
-  assert.equal(model.attempts, 4, 'the rerouted request counts once per model and once per attempt');
-  const gpt = model.routes.filter((route) => route.modelId === 'model:gpt-5');
-  assert.deepEqual(gpt.flatMap((route) => route.attempts.map((attempt) => attempt.targetId)), ['auth:auth-1', 'provider:openai-compat']);
+  assert.deepEqual(ids(topology, 'clients').sort(), ['client:claude-code', 'client:codex-cli']);
+  assert.deepEqual(ids(topology, 'models').sort(), ['model:claude-sonnet-5', 'model:fast', 'model:gpt-5']);
+  assert.deepEqual(ids(topology, 'targets').sort(), ['auth:auth-1', 'auth:auth-c', 'provider:openai-compat']);
+  assert.equal(topology.requests, 3, 'the rerouted request counts once on the left');
+  assert.equal(topology.attempts, 4, 'and once per credential it reached on the right');
+  const codex = routingNodeOf(topology, 'client:codex-cli');
+  assert.equal(codex?.count, 2);
+  assert.equal(codex?.failures, 0, 'a request CPA recovered by rerouting is not an error the caller saw');
+  const edges = new Map(topology.edges.map((edge) => [edge.id, edge.count]));
+  assert.equal(edges.get(edgeIdOf('client:codex-cli', 'model:gpt-5')), 1);
+  assert.equal(edges.get(edgeIdOf('model:gpt-5', 'auth:auth-1')), 1);
+  assert.equal(edges.get(edgeIdOf('model:gpt-5', 'provider:openai-compat')), 1);
 });
 
-test('rows keep their order by name while volume decides only which are drawn', () => {
+test('a model alias with any characters in it keeps its links', () => {
+  const topology = buildRoutingTopology([event(1, { model_alias: 'chat>preview', client_agent: 'codex-cli' })], [], NOW);
+  assert.deepEqual(
+    topology.edges.map((edge) => [edge.from, edge.to]).sort(),
+    [['client:codex-cli', 'model:chat>preview'], ['model:chat>preview', 'auth:auth-1']],
+  );
+});
+
+test('callers without a recognisable client are one unidentified client', () => {
+  const topology = buildRoutingTopology([event(2, { client_agent: 'unknown' }), event(1)], [], NOW);
+  assert.deepEqual(ids(topology, 'clients'), ['client:unknown']);
+  assert.equal(topology.clients[0].count, 2);
+});
+
+test('columns are ordered so links do not cross, whatever the volume', () => {
+  // a -> zeta -> auth-z and b -> alpha -> auth-a: name order alone would cross both pairs of links.
+  const records = [
+    event(1, { client_agent: 'a', model: 'zeta', auth_index: 'auth-z' }),
+    event(2, { client_agent: 'b', model: 'alpha', auth_index: 'auth-a' }),
+    event(3, { client_agent: 'b', model: 'alpha', auth_index: 'auth-a' }),
+  ];
+  const topology = buildRoutingTopology(records, [], NOW);
+  assert.deepEqual(ids(topology, 'clients'), ['client:a', 'client:b']);
+  assert.deepEqual(ids(topology, 'models'), ['model:zeta', 'model:alpha']);
+  assert.deepEqual(ids(topology, 'targets'), ['auth:auth-z', 'auth:auth-a']);
+  const busier = buildRoutingTopology([...records, ...[4, 5, 6].map((id) => event(id, { client_agent: 'a', model: 'zeta', auth_index: 'auth-z' }))], [], NOW);
+  assert.deepEqual(ids(busier, 'models'), ids(topology, 'models'), 'traffic overtaking another node does not reorder the map');
+});
+
+test('volume decides only which nodes are drawn, and a resting credential always is', () => {
   const records: UsageEvent[] = [];
   let id = 0;
-  for (let index = 0; index <= MAX_DRAWN_MODELS; index++) {
+  for (let index = 0; index <= MAX_DRAWN_PER_STAGE; index++) {
     // model-0 is called once and higher-indexed models more often: the least called one is folded away.
-    for (let call = 0; call <= index; call++) records.push(event(++id, { model: `model-${index}` }));
+    for (let call = 0; call <= index; call++) records.push(event(++id, { model: `model-${index}`, auth_index: `busy-${index}` }));
   }
-  const model = buildRoutingModel(records, [], NOW);
-  assert.equal(model.models.length, MAX_DRAWN_MODELS);
-  assert.equal(model.hiddenModels, 1);
-  assert.ok(!model.models.some((row) => row.name === 'model-0'));
-  assert.deepEqual(model.models.map((row) => row.name), [...model.models.map((row) => row.name)].sort());
+  records.push(event(++id, { model: `model-${MAX_DRAWN_PER_STAGE}`, auth_index: 'resting', failed: true, fail_status_code: 429 }));
+  const cooldown = { auth_index: 'resting', provider: 'codex', status_code: 429, quota_exceeded: false, until_at_ms: NOW + 5_000 };
+  const topology = buildRoutingTopology(records, [cooldown], NOW);
+  assert.equal(topology.models.length, MAX_DRAWN_PER_STAGE);
+  assert.equal(topology.hidden.model, 1);
+  assert.ok(!topology.models.some((node) => node.id === 'model:model-0'));
+  const resting = routingNodeOf(topology, 'auth:resting');
+  assert.equal(resting?.cooldown?.until_at_ms, NOW + 5_000);
+  assert.ok(topology.edges.every((edge) => edge.from !== 'model:model-0'), 'a link to a folded node is not drawn');
+  const later = buildRoutingTopology(records, [cooldown], NOW + 6_000);
+  assert.equal(routingNodeOf(later, 'auth:resting')?.cooldown, undefined);
 });
 
-test('a resting credential is always drawn, and its cooldown ends on the clock', () => {
-  const records: UsageEvent[] = [];
-  for (let index = 0; index <= MAX_DRAWN_TARGETS; index++) {
-    records.push(event(index * 2 + 1, { auth_index: `busy-${index}` }), event(index * 2 + 2, { auth_index: `busy-${index}` }));
+test('the plane keeps one height whatever the traffic, so the board under it never moves', () => {
+  for (const width of [360, 760, 1400]) {
+    const height = routingMetrics(width).planeHeight;
+    const quiet = computeRoutingLayout({ width, columns: { client: ['client:a'], model: ['model:a'], target: ['auth:a'] }, links: [] });
+    const busy = computeRoutingLayout({
+      width,
+      columns: { client: ['c1', 'c2', 'c3', 'c4'], model: ['m1', 'm2', 'm3', 'm4'], target: ['t1', 't2', 't3', 't4'] },
+      links: [],
+    });
+    for (const point of [...quiet.values(), ...busy.values()]) {
+      assert.ok(point.y >= 0 && point.y + routingMetrics(width).cardHeight <= height, `every card stands inside the ${height}px plane at ${width}px`);
+    }
   }
-  records.push(event(100, { auth_index: 'resting', failed: true, fail_status_code: 429 }));
-  const cooldown = { auth_index: 'resting', provider: 'codex', status_code: 429, quota_exceeded: false, until_at_ms: NOW + 5_000 };
-  const resting = buildRoutingModel(records, [cooldown], NOW).targets.find((target) => target.id === 'auth:resting');
-  assert.equal(resting?.cooldown?.until_at_ms, NOW + 5_000);
-  const later = buildRoutingModel(records, [cooldown], NOW + 6_000);
-  assert.equal(later.targets.find((target) => target.id === 'auth:resting')?.cooldown, undefined);
+  // The empty state holds the same place (RoutingPanel.module.css), so traffic stopping moves nothing.
+  const css = fs.readFileSync(new URL('../../src/components/dashboard/routing/RoutingPanel.module.css', import.meta.url), 'utf8');
+  const empty = css.match(/\.empty \{[^}]*min-height: (\d+)px/);
+  const compact = css.match(new RegExp(`@container routingmap \\(width < ${COMPACT_MAP_WIDTH}px\\) \\{\\s*\\.empty \\{\\s*min-height: (\\d+)px`));
+  assert.equal(Number(empty?.[1]), routingMetrics(COMPACT_MAP_WIDTH).planeHeight);
+  assert.equal(Number(compact?.[1]), routingMetrics(COMPACT_MAP_WIDTH - 1).planeHeight);
+});
+
+test('the models hold the centre and every lane bends, with each side shaped by its own links', () => {
+  const width = 1200;
+  const metrics = routingMetrics(width);
+  const range = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}:${index}`);
+  const shapes: Array<[number, number, number, Array<[number, number]>, Array<[number, number]>]> = [
+    [1, 1, 1, [[0, 0]], [[0, 0]]],
+    [2, 2, 2, [[0, 0], [1, 1]], [[0, 0], [0, 1], [1, 1]]],
+    [2, 2, 3, [[0, 0], [1, 1]], [[0, 0], [0, 1], [1, 2]]],
+    [2, 2, 4, [[0, 0], [1, 1]], [[0, 0], [0, 1], [1, 2], [1, 3]]],
+    [1, 3, 4, [[0, 0], [0, 1], [0, 2]], [[0, 0], [1, 1], [2, 2], [2, 3]]],
+    [4, 4, 4, [[0, 0], [1, 1], [2, 2], [3, 3]], [[0, 0], [1, 1], [2, 2], [3, 3]]],
+  ];
+  const centres: number[] = [];
+  for (const [clients, models, targets, clientLinks, targetLinks] of shapes) {
+    const columns = { client: range('client', clients), model: range('model', models), target: range('auth', targets) };
+    const links = [
+      ...clientLinks.map(([from, to]) => [`client:${from}`, `model:${to}`] as const),
+      ...targetLinks.map(([from, to]) => [`model:${from}`, `auth:${to}`] as const),
+    ];
+    const layout = computeRoutingLayout({ width, columns, links });
+    const label = `${clients}/${models}/${targets}`;
+    const ys = (ids: string[]) => ids.map((id) => layout.get(id)!.y);
+    const modelYs = ys(columns.model);
+    centres.push((modelYs[0] + modelYs[modelYs.length - 1]) / 2);
+    for (const [from, to] of links) {
+      assert.ok(Math.abs(layout.get(from)!.y - layout.get(to)!.y) >= metrics.pitch / 3, `${label}: ${from} > ${to} bends`);
+    }
+    for (const column of [ys(columns.client), modelYs, ys(columns.target)]) {
+      column.slice(1).forEach((y, index) => assert.ok(y - column[index] >= metrics.pitch - 1, `${label}: cards keep a full gap`));
+    }
+    assert.ok([...layout.values()].every((card) => card.y >= 0 && card.y + metrics.cardHeight <= metrics.planeHeight), `${label}: inside the plane`);
+    if (clients === 2 && models === 2) {
+      const clientOffsets = ys(columns.client).map((y, index) => y - modelYs[index]);
+      const targetOffsets = ys(columns.target).slice(0, 2).map((y, index) => y - modelYs[index]);
+      assert.notDeepEqual(clientOffsets, targetOffsets, `${label}: the two sides do not mirror each other`);
+    }
+  }
+  assert.ok(centres.every((centre) => Math.abs(centre - centres[0]) < 1), 'the models stay centred whatever the traffic');
+  const layout = computeRoutingLayout({ width, columns: { client: ['c'], model: ['m'], target: ['t'] }, links: [['c', 'm'], ['m', 't']] });
+  assert.match(laneBetween(layout.get('c')!, layout.get('m')!, metrics), /^M [\d.]+ [\d.]+ C /, 'lanes are S-curves');
 });
 
 test('only requests past the newest one already seen replay, oldest first, and never on opening', () => {
@@ -144,15 +250,13 @@ test('a request that finished while the page was hidden does not replay on retur
   assert.deepEqual(routesFinishedSince(routes, Infinity), [], 'nothing replays while the page is hidden');
 });
 
-test('a row that left the window exits from where it was, and one that returns is simply present', () => {
+test('a node or link that left the window exits from where it was, and one that returns is simply present', () => {
   const keyOf = (item: string) => item;
   const start: Presence<string>[] = ['a', 'b', 'c'].map((key) => ({ key, item: key, phase: 'present' }));
   const next = reconcilePresence(start, ['a', 'c', 'd'], keyOf);
   assert.deepEqual(next.map((entry) => `${entry.key}:${entry.phase}`), ['a:present', 'b:exiting', 'c:present', 'd:entering']);
   const back = reconcilePresence(next, ['a', 'b', 'c', 'd'], keyOf);
   assert.deepEqual(back.map((entry) => `${entry.key}:${entry.phase}`), ['a:present', 'b:present', 'c:present', 'd:present']);
-  const first = reconcilePresence(start, ['b', 'c'], keyOf);
-  assert.deepEqual(first.map((entry) => `${entry.key}:${entry.phase}`), ['a:exiting', 'b:present', 'c:present']);
 });
 
 test('routing expiry scheduler sleeps when idle and wakes right after the earliest record or cooldown expires', () => {

@@ -40,7 +40,7 @@ import { TimeRangeControl } from '../components/dashboard/TimeRangeControl';
 import { RollingNumber, RollingNumberGroup } from '../components/dashboard/RollingNumber';
 import { TokenHeatmap, TOKEN_HEATMAP_QUERY_KEY } from '../components/dashboard/TokenHeatmap';
 import { RoutingPanel } from '../components/dashboard/routing/RoutingPanel';
-import { RoutingMapSkeleton } from '../components/dashboard/routing/RoutingMapSkeleton';
+import { RoutingPanelPlaceholder } from '../components/dashboard/routing/RoutingMapSkeleton';
 import {
   CredentialQuota,
   CREDENTIAL_FILES_QUERY_KEY,
@@ -98,7 +98,7 @@ import {
 import { LoadFailure, Notice, useToast } from '../components/feedback';
 import { EmptyState } from '../components/common/EmptyState';
 import { Panel } from '../components/common/Panel';
-import { LoadingRegion, Placeholder } from '../components/common/Placeholder';
+import { LoadingRegion } from '../components/common/Placeholder';
 import { ToolButton } from '../components/common/ToolButton';
 import '../components/dashboard/dashboard.css';
 import { Tooltip } from '../components/common/Tooltip';
@@ -810,15 +810,7 @@ export const DashboardPage: React.FC = () => {
           <DeferredPanel
             priority="p1"
             immediate={isArranging}
-            fallback={(
-              <Panel className="dashboard-tile">
-                <div className="dash-skeleton-tile-head" aria-hidden="true">
-                  <Placeholder width={88} className="placeholder-line is-meta" />
-                  <Placeholder width={56} className="placeholder-line is-meta" />
-                </div>
-                <RoutingMapSkeleton className="tile-placeholder-spark" />
-              </Panel>
-            )}
+            fallback={<RoutingPanelPlaceholder />}
           >
             <RoutingPanel />
           </DeferredPanel>

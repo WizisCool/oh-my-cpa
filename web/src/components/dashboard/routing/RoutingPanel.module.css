@@ -1,8 +1,13 @@
+/* The live routing card. The drawing - tiles, hairline lanes, travelling requests, the light a
+   request leaves on a tile - is the routing wire language (`RoutingWire.module.css`), shared with
+   the sign-in showcase; this sheet places it. Three columns stand on one plane: the clients that
+   called, the models they named (where the gateway once stood), and the credentials CPA sent each
+   attempt to. The plane keeps one height whatever the traffic, so the board under it never moves. */
+
 .panel {
-  container: routingmap / inline-size;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
   min-width: 0;
   overflow-x: clip;
 }
@@ -13,11 +18,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
-}
-
-/* Between the head and the map, clear of both. */
-.alert {
-  margin-block: 12px 8px;
 }
 
 .title {
@@ -46,65 +46,33 @@
   background: var(--success);
 }
 
-.window {
-  border: 0;
-  padding: 1px 8px;
-  box-shadow: var(--shadow-edge);
-  border-radius: var(--radius-sm);
-  color: var(--meta);
-  font-size: var(--text-xs);
+/* The minute's request rate, the one figure the card leads with. */
+.rate {
+  color: var(--muted);
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rate b {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.alert {
+  margin-block: 0;
 }
 
 /* ---- Map ---- */
 
-/* The sign-in showcase's language, carrying the live minute: tiles facing a gateway tile,
-   hairline tracks between them, and each request a short stroke of light along its lane. It is
-   quiet on purpose - neutral lanes, one faint glow behind the gateway, a dot grid - so colour is
-   left to what travels: a request sets out in the map's light and comes back green or red.
-   Every change is an opacity or a moving stroke, never an animated shadow.
-
-   The light differs by theme. Dark pages take the accent as it is; light pages darken the accent
-   for legible text, and a glow of that navy only greys the page, so the light theme lifts the
-   map's light back to a vivid step of the same hue. Nothing that carries text uses it.
-
-   `.wire` carries the drawing's tokens on their own, so the sign-in showcase draws with the
-   same tiles, gateway, lanes and requests as the live map without taking its layout. */
-.wire {
-  --map-light: var(--accent);
-  --map-glow: color-mix(in srgb, var(--map-light) 22%, transparent);
-  --map-track: var(--fg);
-  --map-track-rest: 0.16;
-  --tile-size: 40px;
-  --hub-size: 80px;
-  /* How long the gateway takes to settle once the last request on the map has gone home:
-     a slow fade, so the hub dims after the traffic rather than switching off. */
-  --motion-route-cool: 600ms;
-}
-
-:global(:root[data-theme-mode='light']) .wire {
-  --map-light: oklch(from var(--accent) calc(l + 0.2) calc(c + 0.06) h);
-  --map-glow: color-mix(in srgb, var(--map-light) 30%, transparent);
-  --map-track-rest: 0.2;
-}
-
 .map {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 184px minmax(0, 1fr);
-  column-gap: clamp(40px, 6vw, 104px);
-  align-items: center;
-  min-height: 272px;
-  padding: 6px 4px 10px;
+  min-width: 0;
   isolation: isolate;
 }
 
-.map-dense {
-  --tile-size: 34px;
-}
-
 /* A faint dot grid gives the lanes a plane to travel on; it fades out toward the edges so the
-   panel's border stays the only hard line. */
+   panel's edge stays the only hard line. */
 .map::before {
   position: absolute;
   z-index: -1;
@@ -117,7 +85,11 @@
   mask-image: radial-gradient(ellipse 62% 70% at 50% 50%, #000 25%, transparent 100%);
 }
 
-.map-edges {
+.plane {
+  position: relative;
+}
+
+.lanes {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -126,423 +98,62 @@
   pointer-events: none;
 }
 
-/* A lane is a hairline of the page's own ink. It never takes a hue: a green or red line reads as
-   the state of the connection, which is not what a lane means. */
-.edge {
-  fill: none;
-  stroke: var(--map-track);
-  stroke-width: 1.25;
-  stroke-linecap: round;
-  opacity: var(--map-track-rest);
-}
-
-.edge-failing {
-  stroke-dasharray: 2 5;
-}
-
-/* A resting credential's lane says so with a dash rather than a hue, so the line cannot be read
-   as a warning about the connection itself. */
-.edge-resting {
-  stroke-dasharray: 4 4;
-}
-
-.edge-ghost {
-  stroke-dasharray: 3 6;
-}
-
-/* ---- Travelling requests ---- */
-
-/* A request is two dashes on a copy of its lane: a bright head and a fainter tail behind it, in
-   the colour routingPackets.ts gives the hop. It moves their dash offset each frame. */
-.packet {
-  filter: drop-shadow(0 0 3px var(--packet-color));
-}
-
-:global(:root[data-theme-mode='light']) .packet {
-  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--packet-color) 70%, transparent));
-}
-
-.packet path {
-  fill: none;
-  stroke: var(--packet-color);
-  stroke-linecap: round;
-}
-
-.packet-head {
-  stroke-width: 2;
-}
-
-.packet-tail {
-  stroke-width: 1.5;
-  opacity: 0.35;
-}
-
-/* ---- Columns ---- */
-
-.map-column {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.map-dense .map-column {
-  gap: 6px;
-}
-
-.column-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 4px;
-  color: var(--meta);
-  font-size: var(--text-xs);
-  font-weight: 500;
-}
-
-/* Both columns gather on the gateway: a row is as wide as its tile and label, set against the
-   column's inner edge, so the two sides weigh the same and the gateway stays at the centre. The
-   models' labels read away from the gateway, so their column aligns on the tiles. */
-.column-models {
-  align-items: flex-end;
-}
-
-.column-targets {
-  align-items: flex-start;
-}
-
-.column-models .column-more {
-  text-align: right;
-}
-
-.column-more {
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-
-/* ---- Rows ---- */
-
-/* A row is a tile facing the gateway and its label reading outward: no card around it, so the
-   drawing is tiles and lanes, as on the sign-in page. */
+/* A card is placed by a transform to its corner (RoutingMap.tsx), so a reflow glides it on the
+   compositor while its lanes are redrawn from the same numbers in the same frame. Every column draws
+   the same card: the mark on its leading edge, the name, and one quiet line under it. */
 .node {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
   display: grid;
-  grid-template-columns: var(--tile-size) minmax(0, auto);
+  grid-template-columns: var(--tile-size) minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
-  max-width: 100%;
-  min-height: calc(var(--tile-size) + 10px);
-  min-width: 0;
+  gap: 10px;
+  width: var(--card-width);
+  height: var(--card-height);
+  padding: 4px 12px 4px 4px;
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-edge);
+  will-change: transform;
 }
 
-.column-models .node {
-  grid-template-columns: minmax(0, auto) var(--tile-size);
-  text-align: right;
-}
-
-.tile {
-  border: 0;
-  position: relative;
-  display: grid;
-  place-items: center;
+/* The mark sits on a quiet well 4px inside the card, its corner concentric with the card's. The
+   shared wire tile is raised for the sign-in stage; a card's mark is set into the card instead. */
+.mark-well,
+:global(:root[data-theme-mode='light']) .mark-well {
+  position: static;
   width: var(--tile-size);
   height: var(--tile-size);
   border-radius: var(--radius-md);
-  background: var(--elevated);
-  color: var(--fg);
-  box-shadow: var(--shadow-raised);
-}
-
-:global(:root[data-theme-mode='light']) .tile {
-  box-shadow: var(--shadow-float);
-}
-
-.node-resting .tile {
+  background: var(--thread-field);
   box-shadow: none;
 }
 
-.node-resting .tile > svg,
-.node-resting .tile > span:last-child {
-  opacity: 0.6;
+/* A resting credential steps back while CPA sends it nothing. */
+.node-resting .mark-well > *,
+.node-resting .row-name {
+  opacity: 0.55;
 }
 
-.tile-ghost {
-  background: var(--thread-field);
-  box-shadow: var(--shadow-well);
-}
-
-:global(:root[data-theme-mode='light']) .tile-ghost {
-  box-shadow: var(--shadow-well);
-}
-
-.node-ghost .row-name {
-  color: var(--fg-2);
-}
-
-/* A tile catching the light as a request docks in it, then settling back (routingPackets.ts
-   drives the opacity over the glow beat): its top edge lights and a soft pool spreads beneath,
-   so the tile stays a solid object rather than gaining an outline. */
-.halo {
-  position: absolute;
-  inset: 0;
+/* The light a request leaves on a card as it docks, and the verdict it comes back with, held inside
+   the card: its edge catches the light and its face takes a flat wash of the tone. A tile's drop glow
+   would spill under a card this wide. routingPackets.ts drives the opacity, so the card never
+   repaints. */
+.card-halo {
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--map-light) 50%, transparent),
-    0 6px 18px -8px color-mix(in srgb, var(--map-light) 55%, transparent);
-  border-radius: inherit;
-  opacity: 0;
-  pointer-events: none;
+    inset 0 0 0 1px color-mix(in srgb, var(--map-light) 60%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--map-light) 12%, transparent);
 }
 
-/* The light a docked request spreads across a tile. The tone class sets the colour and
-   routingPackets.ts drives the opacity, so the row itself never repaints. */
-.wash {
-  --wash-color: transparent;
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: radial-gradient(closest-side, var(--wash-color), transparent);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.wash-request {
-  --wash-color: color-mix(in oklch, var(--map-light) 14%, transparent);
-}
-
-.wash-success {
-  --wash-color: color-mix(in oklch, var(--success) 18%, transparent);
-}
-
-.wash-failure {
-  --wash-color: color-mix(in oklch, var(--danger) 18%, transparent);
-}
-
-/* ---- Gateway ---- */
-
-.map-center {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  justify-content: center;
-}
-
-/* The one tile every request passes through: a raised tile with the product's mark, two faint
-   orbits around it and a soft glow behind it that warms a little while requests are on the map.
-   It carries no caption: the mark names it, and the rows say what matters. */
-.hub {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: var(--hub-size);
-}
-
-.orbits {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 184px;
-  height: 184px;
-  overflow: visible;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-.orbits circle {
-  fill: none;
-  transform-box: view-box;
-  transform-origin: 50% 50%;
-}
-
-.orbit-outer {
-  stroke: color-mix(in srgb, var(--fg) 7%, transparent);
-  stroke-width: 1;
-}
-
-.orbit-inner {
-  stroke: color-mix(in srgb, var(--fg) 12%, transparent);
-  stroke-width: 1;
-  stroke-dasharray: 2 7;
-  animation: orbit-turn 40s linear infinite;
-}
-
-.hub-glow {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 150px;
-  height: 150px;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--map-glow) 0%, transparent 68%);
-  opacity: 0.6;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-.hub-glow::after {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--map-light) 16%, transparent) 0%, transparent 64%);
-  content: '';
-  opacity: 0;
-  transition: opacity var(--motion-route-cool) ease-out;
-}
-
-.hub-busy .hub-glow::after {
-  opacity: 1;
-  transition-duration: var(--motion-base);
-}
-
-.gateway {
-  width: var(--hub-size);
-  height: var(--hub-size);
-  border-radius: var(--radius-xl);
-  /* Traffic is told by the glow behind the hub; the hub itself keeps the floating material. */
-  box-shadow: var(--shadow-float);
-}
-
-.gateway > svg {
-  width: 44%;
-  height: auto;
-}
-
-/* An empty minute: the gateway rests, with only the dot grid left lit. */
-.map-idle .gateway > svg {
-  opacity: 0.7;
-}
-
-.map-idle .hub-glow,
-.map-idle .orbit-inner {
-  opacity: 0.35;
-}
-
-@keyframes orbit-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* The map's three columns need about 900px to keep a credential's state beside its
-   name. Narrower - the rail open beside a laptop window - the lanes shorten and the
-   state drops under the name, rather than the name being cut to a letter. A
-   container query, because the panel's width, not the viewport's, is the question. */
-@container routingmap (max-width: 940px) {
-  .map {
-    grid-template-columns: minmax(0, 1fr) 140px minmax(0, 1.15fr);
-    column-gap: 28px;
-  }
-
-  .hub {
-    --hub-size: 64px;
-  }
-
-  .orbits {
-    width: 148px;
-    height: 148px;
-  }
-
-  .hub-glow {
-    width: 120px;
-    height: 120px;
-  }
-
-  .map .row-meta {
-    white-space: normal;
-  }
-
-  .row-title {
-    flex-wrap: wrap;
-  }
-}
-
-/* On phone and narrow half-width panels, both columns stack on the left with their tiles aligned
-   along one inner spine facing the gateway hub in a dedicated right-hand corridor: model and
-   credential names keep full legible width while every lane and travelling packet stays unobstructed. */
-@container routingmap (max-width: 620px) {
-  .map {
-    --tile-size: 34px;
-
-    grid-template-columns: minmax(0, 1fr) 80px;
-    grid-template-rows: auto auto;
-    column-gap: 34px;
-    row-gap: 18px;
-    min-height: 216px;
-    padding: 4px 10px 6px 0;
-  }
-
-  .column-models {
-    grid-column: 1;
-    grid-row: 1;
-    align-items: flex-end;
-  }
-
-  .column-targets {
-    grid-column: 1;
-    grid-row: 2;
-    align-items: flex-end;
-  }
-
-  .column-targets .column-more {
-    text-align: right;
-  }
-
-  .column-targets .node {
-    grid-template-columns: minmax(0, auto) var(--tile-size);
-    text-align: right;
-  }
-
-  .column-targets .node > .tile {
-    order: 2;
-  }
-
-  .column-targets .row-title {
-    justify-content: flex-end;
-  }
-
-  .map-center {
-    grid-column: 2;
-    grid-row: 1 / 3;
-    align-self: center;
-  }
-
-  .hub {
-    --hub-size: 52px;
-  }
-
-  .orbits {
-    width: 92px;
-    height: 92px;
-  }
-
-  .hub-glow {
-    width: 86px;
-    height: 86px;
-  }
-
-  .node {
-    gap: 10px;
-    min-height: calc(var(--tile-size) + 6px);
-  }
-}
-
-/* ---- Text shared by the map and the lists ---- */
-
-.row-title {
-  display: flex;
-  align-items: center;
-  gap: 4px 10px;
-  min-width: 0;
-  font-size: var(--text-xs);
-  white-space: nowrap;
+.card-wash {
+  background: linear-gradient(to right, var(--wash-color), transparent 70%);
 }
 
 .row-text {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -550,26 +161,120 @@
   overflow: hidden;
   color: var(--fg);
   font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .row-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 16px;
   overflow: hidden;
   color: var(--muted);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* The identifier gives way first, so a rest's countdown and a refusal count always read whole. */
+.row-meta > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-meta > :not(:first-child) {
+  flex: none;
+}
+
 .row-failures {
-  margin-inline-start: 10px;
+  flex: none;
   color: var(--danger);
 }
 
+/* The map measures the panel's body, so the body is the box its width queries read: the empty
+   state below then picks its height by the same width the map picks its metrics by. */
+.panel :global([data-slot='panel-body']) {
+  container: routingmap / inline-size;
+}
+
+/* A quiet minute keeps the map's place, so the board under it never moves as traffic stops and
+   returns. The heights are routingMetrics(width).planeHeight on either side of COMPACT_MAP_WIDTH. */
+.empty {
+  justify-content: center;
+  min-height: 320px;
+}
+
+@container routingmap (width < 480px) {
+  .empty {
+    min-height: 272px;
+  }
+}
+
+/* ---- First read ---- */
+
+.lane-placeholder {
+  stroke-dasharray: 4 5;
+  animation: lane-breathe 1600ms ease-in-out infinite alternate both;
+  animation-delay: calc(var(--placeholder-epoch, 0ms) + var(--placeholder-row, 0) * 85ms);
+}
+
+@keyframes lane-breathe {
+  to { opacity: calc(var(--map-track-rest) * 0.45); }
+}
+
+
+/* A phone: each card is its mark alone, so three columns keep their lanes' run; the name is read
+   by a screen reader and shown by the tooltip. */
+.plane-compact .node {
+  grid-template-columns: var(--tile-size);
+  padding: 4px;
+}
+
+.plane-compact .row-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A compact credential that rests or refuses says so on its mark as well as in its readout: a ring
+   for a rest (the mark is also dimmed), a filled dot for a refusal, so the state is a shape and not
+   only a colour. */
+.corner-mark {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+  pointer-events: none;
+}
+
+.corner-resting {
+  border: 2px solid var(--warn);
+  background: var(--bg);
+}
+
+.corner-refusing {
+  background: var(--danger);
+}
+
+/* A compact card opens its readout by keyboard as well as by tap. */
+.plane-compact .node:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 :global(:root[data-reduced-motion='true']) {
-  .orbit-inner {
+  .lane-placeholder {
     animation: none;
   }
 }

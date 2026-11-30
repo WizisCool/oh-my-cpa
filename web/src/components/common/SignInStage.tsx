@@ -4,14 +4,14 @@ import { BrandArtwork } from './BrandArtwork';
 import { LobeIcon } from '../LobeIcon';
 import { isMotionReduced } from '../../utils/motionPreference';
 import { GATEWAY_NODE, createPacketPlayer, edgeKey, laneKey, type PacketRoute } from '../dashboard/routing/routingPackets';
-import routeStyles from '../dashboard/routing/RoutingPanel.module.css';
+import routeStyles from '../dashboard/routing/RoutingWire.module.css';
 import styles from './SignInStage.module.css';
 
 /**
  * The sign-in page's showcase: what the console is, drawn rather than described. Coding clients
- * on the left send requests into the gateway, which routes each one on to a model provider. It is
- * the dashboard's live routing map with a scripted minute: the same tiles, gateway, lanes and
- * travelling requests (its stylesheet and packet player), only without labels or real traffic.
+ * on the left send requests into the gateway, which routes each one on to a model provider. It
+ * draws with the live routing map's wire language (`RoutingWire.module.css`) and its packet player,
+ * on a scripted minute and with a gateway in the middle.
  * It carries no caption: the form beside it names the product, and the drawing shows what it does.
  *
  * It is decorative and desktop-only: the parent does not mount it on a narrow viewport, where a
@@ -20,7 +20,7 @@ import styles from './SignInStage.module.css';
 
 // One drawing space shared by the lanes and the nodes laid over them, so the two stay aligned at
 // every width: nodes are positioned in percentages of this box. Its width is the scene's widest,
-// so at full size a unit is a pixel and the tiles take the live map's sizes; narrower, the whole
+// so at full size a unit is a pixel and the tiles take the wire's own sizes; narrower, the whole
 // scene scales down together (see `.scene`).
 const VIEW = { width: 600, height: 376 };
 const GATEWAY = { x: 300, y: 188, half: 40 };
@@ -40,7 +40,7 @@ const PROVIDERS = [
   { iconId: 'DeepSeek', y: 304 },
 ];
 
-// The live map's lane: a horizontal-tangent S-curve from a tile's gateway-facing edge.
+// A lane: a horizontal-tangent S-curve from a tile's gateway-facing edge.
 function curve(fromX: number, fromY: number, toX: number, toY: number): string {
   const dx = (toX - fromX) * 0.55;
   return `M${fromX} ${fromY} C${fromX + dx} ${fromY}, ${toX - dx} ${toY}, ${toX} ${toY}`;

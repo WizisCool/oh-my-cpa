@@ -577,17 +577,24 @@
 
   /* ---------------------------------------------------------------- routing map */
 
-  // The console's packet player (web/src/components/dashboard/routing/routingPackets.ts) on a
-  // made-up minute of traffic: a stroke of light leaves the model, passes the gateway to a
-  // credential, waits while it answers and comes back green. Everything runs on the map's own
-  // clock, so it freezes off screen.
+  // The console's live map (web/src/components/dashboard/routing/) on a made-up stream of traffic:
+  // a stroke of light leaves a client for its model, goes on to a credential, waits while it
+  // answers and comes back green. Every few seconds the map moves to its next scene (render.mjs):
+  // a card or lane that joins fades in where it stands, one that leaves fades out, and the rest
+  // glide to their new places with their lanes in the same frame. Everything runs on the map's
+  // own clock, so it freezes off screen.
   var SVG_NS = 'http://www.w3.org/2000/svg';
   var LANE_HOP_MS = 391;
   var EDGE_HOP_MS = 460;
   var GLOW_MS = 1200;
+  var GLIDE_MS = 420;
+  // A scene change runs in three beats, so two cards never share a place: what leaves fades where it
+  // stands (site.css, 300ms), then what stays glides, then what joins fades in where it now belongs.
+  var LEAVE_MS = 300;
+  var SCENE_MS = 6400;
   var HEAD_PX = 18;
   var TAIL_PX = 56;
-  var MAX_LIVE = 16;
+  var MAX_LIVE = 12;
   var LIGHT = 'var(--map-light)';
   var ANSWER = 'var(--success)';
 
@@ -595,41 +602,203 @@
     return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
   }
 
+  // The console's glide curve, cubic-bezier(0.2, 0, 0, 1), solved for its progress at time x.
+  function easeLand(x) {
+    var low = 0;
+    var high = 1;
+    var t = x;
+    for (var i = 0; i < 20; i++) {
+      t = (low + high) / 2;
+      var at = 0.6 * t * (1 - t) * (1 - t) + t * t * t;
+      if (at < x) low = t;
+      else high = t;
+    }
+    return 3 * t * t * (1 - t) + t * t * t;
+  }
+
+  /** A lane between two cards' top-left corners, as routingLayout.ts draws it. */
+  function laneD(from, to, card) {
+    var x1 = from[0] + card.width;
+    var y1 = from[1] + card.height / 2;
+    var x2 = to[0];
+    var y2 = to[1] + card.height / 2;
+    var dx = (x2 - x1) * 0.5;
+    return 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' C ' + (x1 + dx).toFixed(1) + ' ' + y1.toFixed(1) + ', ' +
+      (x2 - dx).toFixed(1) + ' ' + y2.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1);
+  }
+
   function playMap(card) {
+    var plane = card.querySelector('.map-plane');
     var layer = card.querySelector('[data-pulses]');
-    var hub = card.querySelector('[data-hub]');
-    var gateway = card.querySelector('[data-node="gateway"]');
+    var scenes = JSON.parse(card.getAttribute('data-scenes'));
     var requestsText = card.getAttribute('data-requests-text');
     var showRequests = rollingCounter(card.querySelector('[data-stat="requests"]'));
     var showCost = rollingCounter(card.querySelector('[data-stat="cost"]'));
     var tally = { requests: 1284, cost: 18.42 };
-    var weights = [3, 4, 2, 3, 2];
+    var style = getComputedStyle(plane);
+    var size = { width: Number(style.getPropertyValue('--card-w')), height: Number(style.getPropertyValue('--card-h')) };
 
-    function lane(id) {
-      var path = card.querySelector('[data-lane="' + id + '"]');
-      var length = path.getTotalLength();
-      var gap = (length + 2 * TAIL_PX).toFixed(1);
-      return { d: path.getAttribute('d'), length: length, dash: [HEAD_PX + ' ' + gap, TAIL_PX + ' ' + gap] };
-    }
-
-    var models = Array.prototype.map.call(card.querySelectorAll('.route-node.is-model'), function (el, index) {
-      return {
+    var nodes = {};
+    Array.prototype.forEach.call(card.querySelectorAll('.route-node'), function (el) {
+      var count = el.querySelector('[data-count]');
+      nodes[el.getAttribute('data-node')] = {
         el: el,
-        lane: lane('c' + index),
-        count: Number(el.getAttribute('data-requests')),
-        countEl: el.querySelector('[data-count]'),
-        targets: el.getAttribute('data-targets').split(',').map(Number),
+        count: count ? Number(count.getAttribute('data-requests')) : 0,
+        countEl: count,
       };
     });
-    var keys = Array.prototype.map.call(card.querySelectorAll('.route-node.is-credential'), function (el, index) {
-      return { el: el, lane: lane('k' + index) };
+    var lanes = {};
+    Array.prototype.forEach.call(card.querySelectorAll('[data-lane]'), function (path) {
+      lanes[path.getAttribute('data-lane')] = { el: path, d: path.getAttribute('d'), length: 0 };
     });
 
+    var sceneIndex = 0;
+    var shown = {};
+    var from = {};
+    var glideElapsed = GLIDE_MS;
+    var sceneElapsed = 0;
     var timers = [];
     var flights = [];
     var packets = new Set();
     var clock = 0;
     var inFlight = 0;
+    var untilNext = 300;
+    var holdUntil = 0;
+    // Requests out on each card and lane. At a scene's end, new requests keep to the routes the next
+    // scene shares, and the map moves on once nothing is out on a card or lane that is leaving, so
+    // nothing ever travels to a card that has gone.
+    var busy = {};
+    var isDraining = false;
+    var joining = [];
+
+    function scene() {
+      return scenes[sceneIndex];
+    }
+
+    /** Places every shown card and redraws every lane between shown cards. */
+    function paint() {
+      Object.keys(shown).forEach(function (id) {
+        nodes[id].el.style.setProperty('--x', shown[id][0].toFixed(2));
+        nodes[id].el.style.setProperty('--y', shown[id][1].toFixed(2));
+      });
+      Object.keys(lanes).forEach(function (id) {
+        var lane = lanes[id];
+        // A lane fading out keeps the shape it had, rather than following cards that move on.
+        if (lane.el.classList.contains('is-out')) return;
+        var ends = id.split('>');
+        var a = shown[ends[0]];
+        var b = shown[ends[1]];
+        if (!a || !b) return;
+        var d = laneD(a, b, size);
+        if (lane.d === d) return;
+        lane.d = d;
+        lane.length = 0;
+        lane.el.setAttribute('d', d);
+      });
+    }
+
+    function lengthOf(lane) {
+      if (!lane.length) lane.length = lane.el.getTotalLength();
+      return lane.length;
+    }
+
+    function liveLanes() {
+      var live = {};
+      scene().routes.forEach(function (route) {
+        live[route[0] + '>' + route[1]] = true;
+        live[route[1] + '>' + route[2]] = true;
+      });
+      return live;
+    }
+
+    function nextScene() {
+      return scenes[(sceneIndex + 1) % scenes.length];
+    }
+
+    /** Whether a route's cards and lanes all carry on into the next scene. */
+    function carriesOn(route) {
+      return nextScene().routes.some(function (next) {
+        return next[0] === route[0] && next[1] === route[1] && next[2] === route[2];
+      });
+    }
+
+    /** Whether no request is still out on a card or lane the next scene drops. */
+    function isDrained() {
+      var next = nextScene();
+      var nextLanes = {};
+      next.routes.forEach(function (route) {
+        nextLanes[route[0] + '>' + route[1]] = true;
+        nextLanes[route[1] + '>' + route[2]] = true;
+      });
+      return Object.keys(busy).every(function (id) {
+        return next.at[id] || nextLanes[id];
+      });
+    }
+
+    /** Shows scene `index`: what joins fades in where it stands, what leaves fades out, the rest glide. */
+    function enter(index) {
+      sceneIndex = index;
+      var current = scene();
+      var live = liveLanes();
+      from = {};
+      joining = [];
+      Object.keys(nodes).forEach(function (id) {
+        var el = nodes[id].el;
+        var wasOut = el.classList.contains('is-out');
+        var isIn = Boolean(current.at[id]);
+        if (!isIn) el.classList.add('is-out');
+        // A card that joins takes its place unseen and fades in once the glide has made room for it.
+        if (isIn && (wasOut || !shown[id])) {
+          shown[id] = current.at[id];
+          joining.push(id);
+        }
+        if (shown[id]) from[id] = shown[id];
+      });
+      Object.keys(lanes).forEach(function (id) {
+        var lane = lanes[id].el;
+        var ends = id.split('>');
+        if (!live[id]) lane.classList.add('is-out');
+        else if (joining.indexOf(ends[0]) < 0 && joining.indexOf(ends[1]) < 0) lane.classList.remove('is-out');
+      });
+      paint();
+      glideElapsed = -LEAVE_MS;
+    }
+
+    /** Fades in what joined the scene, with its lanes, once the cards around it have moved clear. */
+    function revealJoining() {
+      if (joining.length === 0) return;
+      var live = liveLanes();
+      joining.forEach(function (id) {
+        nodes[id].el.classList.remove('is-out');
+      });
+      joining = [];
+      Object.keys(lanes).forEach(function (id) {
+        if (live[id]) lanes[id].el.classList.remove('is-out');
+      });
+      paint();
+    }
+
+    function hold(ids, by) {
+      ids.forEach(function (id) {
+        busy[id] = (busy[id] || 0) + by;
+        if (busy[id] <= 0) delete busy[id];
+      });
+    }
+
+    function glide(delta) {
+      if (glideElapsed >= GLIDE_MS) return;
+      glideElapsed = Math.min(GLIDE_MS, glideElapsed + delta);
+      if (glideElapsed <= 0) return;
+      // The glide eases out, so by two thirds of its time the cards stand clear of a joining card's slot.
+      if (glideElapsed >= GLIDE_MS * 0.66) revealJoining();
+      var progress = easeLand(Math.max(0, glideElapsed) / GLIDE_MS);
+      var target = scene().at;
+      Object.keys(from).forEach(function (id) {
+        var to = target[id] || from[id];
+        shown[id] = [from[id][0] + (to[0] - from[id][0]) * progress, from[id][1] + (to[1] - from[id][1]) * progress];
+      });
+      paint();
+    }
 
     function wait(ms) {
       return new Promise(function (resolve) {
@@ -637,22 +806,23 @@
       });
     }
 
+    var glows = new Map();
     function glow(element, peak) {
-      var from = Number(getComputedStyle(element).opacity) || 0;
-      element.getAnimations().forEach(function (running) {
-        running.cancel();
-      });
-      element.animate(
+      var running = glows.get(element);
+      var current = running ? Number(getComputedStyle(element).opacity) || 0 : 0;
+      if (running) running.cancel();
+      glows.set(element, element.animate(
         [
-          { opacity: from, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
-          { opacity: Math.max(from, peak), offset: 1 / 6, easing: 'cubic-bezier(0.3, 0, 0.2, 1)' },
+          { opacity: current, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+          { opacity: Math.max(current, peak), offset: 1 / 6, easing: 'cubic-bezier(0.3, 0, 0.2, 1)' },
           { opacity: 0 },
         ],
         { duration: GLOW_MS },
-      );
+      ));
     }
 
-    function acknowledge(node, isAnswer, isWashed) {
+    function acknowledge(id, isAnswer, isWashed) {
+      var node = nodes[id].el;
       glow(node.querySelector('.route-halo'), 0.85);
       if (isWashed === false) return;
       var wash = node.querySelector('.route-wash');
@@ -660,28 +830,11 @@
       glow(wash, 1);
     }
 
-    function fly(packet, route, color, isBack, duration) {
+    function fly(packet, laneId, color, isBack, duration) {
       packet.holder.style.setProperty('--packet-color', color);
-      packet.strokes.forEach(function (stroke, index) {
-        stroke.setAttribute('d', route.d);
-        stroke.style.strokeDasharray = route.dash[index];
-      });
       return new Promise(function (resolve) {
-        flights.push({ packet: packet, route: route, isBack: isBack, elapsed: 0, duration: duration, resolve: resolve });
+        flights.push({ packet: packet, lane: lanes[laneId], isBack: isBack, elapsed: 0, duration: duration, resolve: resolve });
       });
-    }
-
-    function pickKey(pool) {
-      var total = 0;
-      pool.forEach(function (index) {
-        total += weights[index];
-      });
-      var roll = Math.random() * total;
-      for (var i = 0; i < pool.length; i++) {
-        roll -= weights[pool[i]];
-        if (roll <= 0) return pool[i];
-      }
-      return pool[0];
     }
 
     function launch() {
@@ -698,45 +851,59 @@
       return { holder: holder, strokes: strokes };
     }
 
-    function setBusy() {
-      hub.classList.toggle('is-busy', inFlight > 0);
+    function count(id) {
+      var node = nodes[id];
+      if (!node.countEl) return;
+      node.count += 1;
+      node.countEl.textContent = requestsText.replace('{count}', node.count.toLocaleString('en-US'));
     }
 
     function request() {
       if (inFlight >= MAX_LIVE) return;
-      var model = models[Math.floor(Math.random() * models.length)];
-      var key = keys[pickKey(model.targets)];
+      // A request sets out only on lanes the reader can see: not on one waiting for its card to join.
+      var routes = (isDraining ? scene().routes.filter(carriesOn) : scene().routes).filter(function (route) {
+        return !lanes[route[0] + '>' + route[1]].el.classList.contains('is-out')
+          && !lanes[route[1] + '>' + route[2]].el.classList.contains('is-out');
+      });
+      if (routes.length === 0) return;
+      var route = routes[Math.floor(Math.random() * routes.length)];
+      var client = route[0];
+      var model = route[1];
+      var key = route[2];
+      var inbound = client + '>' + model;
+      var outbound = model + '>' + key;
       var packet = launch();
+      var held = [client, model, key, inbound, outbound];
       inFlight += 1;
-      setBusy();
-      acknowledge(model.el, false);
-      fly(packet, model.lane, LIGHT, false, LANE_HOP_MS)
+      hold(held, 1);
+      acknowledge(client, false);
+      fly(packet, inbound, LIGHT, false, LANE_HOP_MS)
         .then(function () {
-          acknowledge(gateway, false);
-          return fly(packet, key.lane, LIGHT, false, EDGE_HOP_MS);
+          acknowledge(model, false);
+          return fly(packet, outbound, LIGHT, false, EDGE_HOP_MS);
         })
         .then(function () {
-          acknowledge(key.el, false, false);
+          acknowledge(key, false, false);
           return wait(Math.round(120 + Math.random() * 360));
         })
         .then(function () {
-          acknowledge(key.el, true);
-          return fly(packet, key.lane, ANSWER, true, EDGE_HOP_MS);
+          acknowledge(key, true);
+          return fly(packet, outbound, ANSWER, true, EDGE_HOP_MS);
         })
         .then(function () {
-          acknowledge(gateway, true);
-          return fly(packet, model.lane, ANSWER, true, LANE_HOP_MS);
+          acknowledge(model, true);
+          return fly(packet, inbound, ANSWER, true, LANE_HOP_MS);
         })
         .then(function () {
-          acknowledge(model.el, true);
-          model.count += 1;
-          model.countEl.textContent = requestsText.replace('{count}', model.count.toLocaleString('en-US'));
+          acknowledge(client, true);
+          count(client);
+          count(model);
           tally.requests += 1;
           tally.cost += 0.004 + Math.random() * 0.16;
           showRequests(tally.requests.toLocaleString('en-US'));
           showCost('$' + tally.cost.toFixed(2));
           inFlight -= 1;
-          setBusy();
+          hold(held, -1);
           packet.holder.remove();
           packets.delete(packet.holder);
         });
@@ -744,6 +911,7 @@
 
     function advance(delta) {
       clock += delta;
+      glide(delta);
       var due = timers.filter(function (timer) {
         return timer.at <= clock;
       });
@@ -755,11 +923,16 @@
       });
       flights = flights.filter(function (flight) {
         flight.elapsed += delta;
+        var lane = flight.lane;
+        var length = lengthOf(lane);
+        var gap = (length + 2 * TAIL_PX).toFixed(1);
         var progress = Math.min(1, flight.elapsed / flight.duration);
-        var travelled = easeInOutQuad(progress) * (flight.route.length + TAIL_PX);
+        var travelled = easeInOutQuad(progress) * (length + TAIL_PX);
         flight.packet.strokes.forEach(function (stroke, index) {
           var dash = index === 0 ? HEAD_PX : TAIL_PX;
-          stroke.style.strokeDashoffset = (flight.isBack ? travelled - flight.route.length : dash - travelled).toFixed(1);
+          if (stroke.getAttribute('d') !== lane.d) stroke.setAttribute('d', lane.d);
+          stroke.style.strokeDasharray = dash + ' ' + gap;
+          stroke.style.strokeDashoffset = (flight.isBack ? travelled - length : dash - travelled).toFixed(1);
         });
         if (progress < 1) return true;
         flight.resolve();
@@ -767,16 +940,52 @@
       });
     }
 
-    var untilNext = 300;
-    var holdUntil = 0;
+    /** Back to the first scene, every card on its place, nothing in flight and nothing lit. */
+    function reset() {
+      packets.forEach(function (holder) {
+        holder.remove();
+      });
+      packets.clear();
+      glows.forEach(function (animation) {
+        animation.cancel();
+      });
+      glows.clear();
+      busy = {};
+      isDraining = false;
+      joining = [];
+      flights = [];
+      timers = [];
+      inFlight = 0;
+      untilNext = 300;
+      sceneElapsed = 0;
+      shown = {};
+      Object.keys(nodes).forEach(function (id) {
+        nodes[id].el.classList.add('is-out');
+      });
+      enter(0);
+      glideElapsed = GLIDE_MS;
+      // The first scene has nothing to make room for: it assembles at once (site.css staggers it).
+      revealJoining();
+    }
+
+    reset();
     visibleLoop(
       card,
       function (delta, now) {
-        if (now < holdUntil) return;
+        // Playback waits for the map to have assembled, however little of it the loop sees.
+        if (now < holdUntil || !card.classList.contains('is-in')) return;
+        card.classList.add('is-playing');
         advance(delta);
+        sceneElapsed += delta;
+        if (sceneElapsed >= SCENE_MS && glideElapsed >= GLIDE_MS) isDraining = true;
+        if (isDraining && isDrained()) {
+          isDraining = false;
+          sceneElapsed = 0;
+          enter((sceneIndex + 1) % scenes.length);
+        }
         untilNext -= delta;
         if (untilNext > 0) return;
-        untilNext = 520 + Math.random() * 520;
+        untilNext = 420 + Math.random() * 520;
         request();
       },
       0.25,
@@ -787,17 +996,10 @@
       hold: function (ms) {
         holdUntil = performance.now() + ms;
       },
-      /** Clears the map as it leaves, so it comes back empty and assembles again. */
+      /** Clears the map as it leaves, so it comes back on its first scene and assembles again. */
       clear: function () {
-        packets.forEach(function (holder) {
-          holder.remove();
-        });
-        packets.clear();
-        flights = [];
-        timers = [];
-        inFlight = 0;
-        setBusy();
-        untilNext = 300;
+        card.classList.remove('is-playing');
+        reset();
       },
     };
   }

@@ -41,34 +41,47 @@ describe('the simulated live traffic', () => {
     assert.ok(expected.length > 0, 'five seconds passed without a request');
   });
 
-  it('calls three models through four credentials, with a reroute and a rest within the hour', () => {
+  it('rotates short routes beside a standing one, so the map stays small and every request succeeds', () => {
     const hour = attemptsBetween(NOW - 3_600_000, NOW, DATASET);
+    assert.ok(hour.every((record) => !record.failed), 'a demonstration request failed');
     assert.deepEqual(
       [...new Set(hour.map((record) => record.model))].sort(),
-      ['claude-opus-5.5', 'deepseek-v4.1-flash-1017', 'gpt-6-astra'],
+      ['claude-opus-5.5', 'deepseek-v4.1-flash-1017', 'gemini-4-hydrogen', 'gpt-6-astra'],
     );
     assert.deepEqual(
-      [...new Set(hour.map((record) => record.auth_index))].sort(),
-      ['auth-claude-01', 'auth-codex-01', 'auth-codex-02', 'auth-ds-01'],
+      [...new Set(hour.map((record) => record.client_agent))].sort(),
+      ['claude-code', 'codex-cli', 'opencode', 'python-httpx'],
     );
-    const attemptsPerRequest = new Map();
-    for (const record of hour) attemptsPerRequest.set(record.request_id, (attemptsPerRequest.get(record.request_id) ?? 0) + 1);
-    assert.ok([...attemptsPerRequest.values()].some((count) => count > 1), 'no request was moved to another credential');
-    const rests = [];
-    for (let at = NOW - 3_600_000; at <= NOW; at += 10_000) rests.push(...routingAt(at, undefined, DATASET).cooldowns);
-    assert.ok(rests.length > 0, 'no credential rested');
-  });
-
-  it('never starts a request on a credential while it rests', () => {
-    for (let at = NOW; at < NOW + 1_800_000; at += 15_000) {
-      const { cooldowns, records } = routingAt(at, undefined, DATASET);
-      for (const rest of cooldowns) {
-        const sent = records.filter((record) => record.auth_index === rest.auth_index
-          && record.timestamp_ms >= rest.until_at_ms - 28_000 && record.timestamp_ms < rest.until_at_ms
-          && !(record.failed && record.fail_status_code === 429));
-        assert.deepEqual(sent.map((record) => record.request_id), [], `${rest.auth_index} served while resting`);
-      }
+    const credentialsOf = (records, model) => new Set(records.filter((record) => record.model === model).map((record) => record.auth_index));
+    const modelsOn = (records, authIndex) => new Set(records.filter((record) => record.auth_index === authIndex).map((record) => record.model));
+    let isSpread = false;
+    let isShared = false;
+    let isJoined = false;
+    let isLeft = false;
+    let previous;
+    // The map can only grow when a request lands, so every landing is a moment to check.
+    const landings = [...new Set(hour.map(finished))].sort((left, right) => left - right);
+    for (const at of landings) {
+      // The whole minute the Worker answers with, reaching back before the hour began.
+      const { records } = routingAt(at, undefined, DATASET);
+      const count = (key) => new Set(records.map((record) => record[key])).size;
+      assert.ok(count('client_agent') <= 3 && count('model') <= 3 && count('auth_index') <= 4, `a crowded minute at ${at}`);
     }
+    for (let at = NOW - 3_600_000; at <= NOW; at += 5_000) {
+      const { records, cooldowns } = routingAt(at, undefined, DATASET);
+      assert.deepEqual(cooldowns, []);
+      isSpread ||= [...new Set(records.map((record) => record.model))].some((model) => model !== 'gpt-6-astra' && credentialsOf(records, model).size > 1);
+      isShared ||= [...new Set(records.map((record) => record.auth_index))].some((authIndex) => modelsOn(records, authIndex).size > 1);
+      const clients = new Set(records.map((record) => record.client_agent));
+      if (previous) {
+        isJoined ||= [...clients].some((client) => !previous.has(client));
+        isLeft ||= [...previous].some((client) => !clients.has(client));
+      }
+      previous = clients;
+    }
+    assert.ok(isSpread, 'no model spread over two credentials');
+    assert.ok(isShared, 'no credential served two models');
+    assert.ok(isJoined && isLeft, 'no client joined and left');
   });
 
   it('keeps concurrency small', () => {
