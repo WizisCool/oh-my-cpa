@@ -73,7 +73,7 @@ const PERIOD_LABEL_KEYS: Record<RankingPeriod, MessageKey> = {
 /** Past this many standings the board can be searched; a short board is read by eye. */
 const SEARCH_THRESHOLD = 12;
 
-type JoinMode = 'join' | 'rejoin' | 'profile';
+type JoinMode = 'join' | 'rejoin' | 'sync';
 
 export const RankingPage: React.FC = () => {
   const { t, lang } = useI18n();
@@ -332,7 +332,7 @@ export const RankingPage: React.FC = () => {
       size={isPhone ? 'icon' : 'default'}
       icon={(
         <span className={styles['seat-button-avatar']} data-tone={seatTone}>
-          <RankingAvatar avatarId={status.avatar_id} name={status.display_name ?? ''} size={20} />
+          <RankingAvatar avatarUrl={status.avatar_url} avatarId={status.avatar_id} name={status.display_name ?? ''} size={20} />
         </span>
       )}
       onClick={() => setIsManageOpen(true)}
@@ -477,9 +477,9 @@ export const RankingPage: React.FC = () => {
             status={status}
             onClose={() => setIsManageOpen(false)}
             onStatusUpdated={handleStatusUpdated}
-            onOpenProfileModal={() => {
+            onOpenSyncModal={() => {
               setIsManageOpen(false);
-              setJoinModalMode('profile');
+              setJoinModalMode('sync');
             }}
           />
         </>

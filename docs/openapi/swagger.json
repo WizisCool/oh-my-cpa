@@ -8884,34 +8884,47 @@
         }
       }
     },
-    "/v1/management/ranking/avatars": {
+    "/v1/management/ranking/avatars/github/{user_id}": {
       "get": {
         "security": [
           {
             "CookieAuth": []
           }
         ],
-        "description": "Return the configured ranking service's avatar catalog with OMC-proxied image URLs.",
+        "description": "Proxy and cache the GitHub avatar the ranking service names for a seat, validated as a PNG, JPEG or GIF image.",
         "produces": [
-          "application/json"
+          "image/png"
         ],
         "tags": [
           "Ranking"
         ],
-        "summary": "List selectable ranking avatars",
+        "summary": "Fetch a seat's GitHub avatar",
         "parameters": [
           {
-            "type": "boolean",
-            "description": "Bypass local catalog cache",
-            "name": "refresh",
+            "type": "string",
+            "description": "Positive numeric GitHub user ID",
+            "name": "user_id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "GitHub avatar version",
+            "name": "v",
             "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "OK",
+            "description": "Avatar image",
             "schema": {
-              "$ref": "#/definitions/api.RankingAvatarCatalogDTO"
+              "type": "file"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
             }
           },
           "401": {
@@ -8920,8 +8933,76 @@
               "$ref": "#/definitions/api.ErrorResponseDTO"
             }
           },
-          "500": {
-            "description": "Internal Server Error",
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      },
+      "head": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Return headers and cache validator for the GitHub avatar the ranking service names for a seat.",
+        "produces": [
+          "image/png"
+        ],
+        "tags": [
+          "Ranking"
+        ],
+        "summary": "Check a seat's GitHub avatar headers",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "Positive numeric GitHub user ID",
+            "name": "user_id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "GitHub avatar version",
+            "name": "v",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
             "schema": {
               "$ref": "#/definitions/api.ErrorResponseDTO"
             }
@@ -9305,9 +9386,6 @@
           }
         ],
         "description": "Generate or reuse the encrypted writer credential, verify live CPA server_id, and start GitHub OAuth registration with the configured Ranking service.",
-        "consumes": [
-          "application/json"
-        ],
         "produces": [
           "application/json"
         ],
@@ -9315,16 +9393,6 @@
           "Ranking"
         ],
         "summary": "Start GitHub OAuth ranking registration",
-        "parameters": [
-          {
-            "description": "Optional explicit avatar selection",
-            "name": "body",
-            "in": "body",
-            "schema": {
-              "$ref": "#/definitions/api.RankingStartRegistrationRequestDTO"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -18289,31 +18357,6 @@
         }
       }
     },
-    "api.RankingAvatarCatalogDTO": {
-      "type": "object",
-      "properties": {
-        "avatars": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/api.RankingAvatarItemDTO"
-          }
-        },
-        "default_avatar_id": {
-          "type": "string"
-        }
-      }
-    },
-    "api.RankingAvatarItemDTO": {
-      "type": "object",
-      "properties": {
-        "avatar_id": {
-          "type": "string"
-        },
-        "url": {
-          "type": "string"
-        }
-      }
-    },
     "api.RankingCompleteRegistrationResponseDTO": {
       "type": "object",
       "properties": {
@@ -18414,18 +18457,13 @@
         }
       }
     },
-    "api.RankingStartRegistrationRequestDTO": {
-      "type": "object",
-      "properties": {
-        "avatar_id": {
-          "type": "string"
-        }
-      }
-    },
     "api.RankingStatusDTO": {
       "type": "object",
       "properties": {
         "avatar_id": {
+          "type": "string"
+        },
+        "avatar_url": {
           "type": "string"
         },
         "bound_server_id": {
@@ -25817,6 +25855,10 @@
         "avatar_id": {
           "type": "string"
         },
+        "avatar_url": {
+          "description": "AvatarURL is the seat's GitHub avatar in its canonical form, or nil when the seat has none;\nthe catalog avatar named by AvatarID stands in for it.",
+          "type": "string"
+        },
         "client_id": {
           "type": "string"
         },
@@ -25861,9 +25903,6 @@
       "type": "object",
       "properties": {
         "authorize_url": {
-          "type": "string"
-        },
-        "avatar_id": {
           "type": "string"
         },
         "expires_at_ms": {
@@ -25925,6 +25964,9 @@
       "type": "object",
       "properties": {
         "avatar_id": {
+          "type": "string"
+        },
+        "avatar_url": {
           "type": "string"
         },
         "bound_server_id": {

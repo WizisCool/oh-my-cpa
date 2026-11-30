@@ -213,9 +213,10 @@ var demoPolicy = []demoPolicyRule{
 	// never contacts an external ranking service or initiates OAuth.
 	{http.MethodGet, "/api/v1/management/ranking/status", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/ranking/leaderboard", demoAllow, ""},
-	{http.MethodGet, "/api/v1/management/ranking/avatars", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/ranking/avatars/{id}", demoAllow, ""},
 	{http.MethodHead, "/api/v1/management/ranking/avatars/{id}", demoAllow, ""},
+	{http.MethodGet, "/api/v1/management/ranking/avatars/github/{user_id}", demoRefuse, "loading GitHub avatars is disabled in the demo"},
+	{http.MethodHead, "/api/v1/management/ranking/avatars/github/{user_id}", demoRefuse, "loading GitHub avatars is disabled in the demo"},
 	{http.MethodGet, "/api/v1/management/ranking/preview", demoAllow, ""},
 	{http.MethodPut, "/api/v1/management/ranking/settings", demoRefuse, "changing ranking settings is disabled in the demo"},
 	{http.MethodPost, "/api/v1/management/ranking/register/start", demoRefuse, "joining the public ranking via GitHub OAuth is disabled in the demo"},

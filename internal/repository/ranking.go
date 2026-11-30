@@ -52,9 +52,9 @@ type RankingConfig struct {
 	ClientID             string
 	DisplayName          string
 	AvatarID             string
+	AvatarURL            string
 	PendingRequestID     string
 	PendingAuthorizeURL  string
-	PendingAvatarID      string
 	PendingStartedAtMS   *int64
 	PendingExpiresAtMS   *int64
 	LastSyncAtMS         *int64
@@ -181,8 +181,8 @@ func (r *Repository) GetRankingConfig(ctx context.Context) (RankingConfig, error
 	err := r.SQL().QueryRowContext(ctx, `
 		SELECT service_url, reporting_enabled, participation_state,
 		       credential_ciphertext, credential_nonce, bound_server_id,
-		       client_id, display_name, avatar_id,
-		       pending_request_id, pending_authorize_url, pending_avatar_id,
+		       client_id, display_name, avatar_id, avatar_url,
+		       pending_request_id, pending_authorize_url,
 		       pending_started_at_ms, pending_expires_at_ms,
 		       last_sync_at_ms, last_error_code, last_error_message, last_error_at_ms,
 		       config_revision, updated_at_ms
@@ -190,8 +190,8 @@ func (r *Repository) GetRankingConfig(ctx context.Context) (RankingConfig, error
 		WHERE id = 1`).Scan(
 		&cfg.ServiceURL, &reportingInt, &cfg.ParticipationState,
 		&ciphertext, &nonce, &cfg.BoundServerID,
-		&cfg.ClientID, &cfg.DisplayName, &cfg.AvatarID,
-		&cfg.PendingRequestID, &cfg.PendingAuthorizeURL, &cfg.PendingAvatarID,
+		&cfg.ClientID, &cfg.DisplayName, &cfg.AvatarID, &cfg.AvatarURL,
+		&cfg.PendingRequestID, &cfg.PendingAuthorizeURL,
 		&pendingStarted, &pendingExpires,
 		&lastSync, &cfg.LastErrorCode, &cfg.LastErrorMessage, &lastErrAt,
 		&cfg.ConfigRevision, &cfg.UpdatedAtMS,
@@ -253,8 +253,8 @@ func (r *Repository) SaveRankingConfig(ctx context.Context, cfg RankingConfig, e
 			INSERT INTO usage_ranking_config (
 				id, service_url, reporting_enabled, participation_state,
 				credential_ciphertext, credential_nonce, bound_server_id,
-				client_id, display_name, avatar_id,
-				pending_request_id, pending_authorize_url, pending_avatar_id,
+				client_id, display_name, avatar_id, avatar_url,
+				pending_request_id, pending_authorize_url,
 				pending_started_at_ms, pending_expires_at_ms,
 				last_sync_at_ms, last_error_code, last_error_message, last_error_at_ms,
 				config_revision, updated_at_ms
@@ -262,8 +262,8 @@ func (r *Repository) SaveRankingConfig(ctx context.Context, cfg RankingConfig, e
 			ON CONFLICT(id) DO NOTHING`,
 			cfg.ServiceURL, reportingInt, cfg.ParticipationState,
 			nullableBytes(cfg.CredentialCiphertext), nullableBytes(cfg.CredentialNonce), cfg.BoundServerID,
-			cfg.ClientID, cfg.DisplayName, cfg.AvatarID,
-			cfg.PendingRequestID, cfg.PendingAuthorizeURL, cfg.PendingAvatarID,
+			cfg.ClientID, cfg.DisplayName, cfg.AvatarID, cfg.AvatarURL,
+			cfg.PendingRequestID, cfg.PendingAuthorizeURL,
 			cfg.PendingStartedAtMS, cfg.PendingExpiresAtMS,
 			cfg.LastSyncAtMS, cfg.LastErrorCode, cfg.LastErrorMessage, cfg.LastErrorAtMS,
 			cfg.UpdatedAtMS,
@@ -273,16 +273,16 @@ func (r *Repository) SaveRankingConfig(ctx context.Context, cfg RankingConfig, e
 			UPDATE usage_ranking_config
 			SET service_url = ?, reporting_enabled = ?, participation_state = ?,
 			    credential_ciphertext = ?, credential_nonce = ?, bound_server_id = ?,
-			    client_id = ?, display_name = ?, avatar_id = ?,
-			    pending_request_id = ?, pending_authorize_url = ?, pending_avatar_id = ?,
+			    client_id = ?, display_name = ?, avatar_id = ?, avatar_url = ?,
+			    pending_request_id = ?, pending_authorize_url = ?,
 			    pending_started_at_ms = ?, pending_expires_at_ms = ?,
 			    last_sync_at_ms = ?, last_error_code = ?, last_error_message = ?, last_error_at_ms = ?,
 			    config_revision = config_revision + 1, updated_at_ms = ?
 			WHERE id = 1 AND config_revision = ?`,
 			cfg.ServiceURL, reportingInt, cfg.ParticipationState,
 			nullableBytes(cfg.CredentialCiphertext), nullableBytes(cfg.CredentialNonce), cfg.BoundServerID,
-			cfg.ClientID, cfg.DisplayName, cfg.AvatarID,
-			cfg.PendingRequestID, cfg.PendingAuthorizeURL, cfg.PendingAvatarID,
+			cfg.ClientID, cfg.DisplayName, cfg.AvatarID, cfg.AvatarURL,
+			cfg.PendingRequestID, cfg.PendingAuthorizeURL,
 			cfg.PendingStartedAtMS, cfg.PendingExpiresAtMS,
 			cfg.LastSyncAtMS, cfg.LastErrorCode, cfg.LastErrorMessage, cfg.LastErrorAtMS,
 			cfg.UpdatedAtMS, expectedRevision,
@@ -317,8 +317,8 @@ func (r *Repository) UpsertRankingConfig(ctx context.Context, cfg RankingConfig)
 		INSERT INTO usage_ranking_config (
 			id, service_url, reporting_enabled, participation_state,
 			credential_ciphertext, credential_nonce, bound_server_id,
-			client_id, display_name, avatar_id,
-			pending_request_id, pending_authorize_url, pending_avatar_id,
+			client_id, display_name, avatar_id, avatar_url,
+			pending_request_id, pending_authorize_url,
 			pending_started_at_ms, pending_expires_at_ms,
 			last_sync_at_ms, last_error_code, last_error_message, last_error_at_ms,
 			config_revision, updated_at_ms
@@ -333,9 +333,9 @@ func (r *Repository) UpsertRankingConfig(ctx context.Context, cfg RankingConfig)
 			client_id = excluded.client_id,
 			display_name = excluded.display_name,
 			avatar_id = excluded.avatar_id,
+			avatar_url = excluded.avatar_url,
 			pending_request_id = excluded.pending_request_id,
 			pending_authorize_url = excluded.pending_authorize_url,
-			pending_avatar_id = excluded.pending_avatar_id,
 			pending_started_at_ms = excluded.pending_started_at_ms,
 			pending_expires_at_ms = excluded.pending_expires_at_ms,
 			last_sync_at_ms = excluded.last_sync_at_ms,
@@ -347,8 +347,8 @@ func (r *Repository) UpsertRankingConfig(ctx context.Context, cfg RankingConfig)
 		RETURNING config_revision`,
 		cfg.ServiceURL, reportingInt, cfg.ParticipationState,
 		nullableBytes(cfg.CredentialCiphertext), nullableBytes(cfg.CredentialNonce), cfg.BoundServerID,
-		cfg.ClientID, cfg.DisplayName, cfg.AvatarID,
-		cfg.PendingRequestID, cfg.PendingAuthorizeURL, cfg.PendingAvatarID,
+		cfg.ClientID, cfg.DisplayName, cfg.AvatarID, cfg.AvatarURL,
+		cfg.PendingRequestID, cfg.PendingAuthorizeURL,
 		cfg.PendingStartedAtMS, cfg.PendingExpiresAtMS,
 		cfg.LastSyncAtMS, cfg.LastErrorCode, cfg.LastErrorMessage, cfg.LastErrorAtMS,
 		cfg.UpdatedAtMS,
@@ -384,8 +384,8 @@ func (r *Repository) ResetRankingState(ctx context.Context, serviceURL string) (
 		INSERT INTO usage_ranking_config (
 			id, service_url, reporting_enabled, participation_state,
 			credential_ciphertext, credential_nonce, bound_server_id,
-			client_id, display_name, avatar_id,
-			pending_request_id, pending_authorize_url, pending_avatar_id,
+			client_id, display_name, avatar_id, avatar_url,
+			pending_request_id, pending_authorize_url,
 			pending_started_at_ms, pending_expires_at_ms,
 			last_sync_at_ms, last_error_code, last_error_message, last_error_at_ms,
 			config_revision, updated_at_ms
@@ -400,9 +400,9 @@ func (r *Repository) ResetRankingState(ctx context.Context, serviceURL string) (
 			client_id = '',
 			display_name = '',
 			avatar_id = '',
+			avatar_url = '',
 			pending_request_id = '',
 			pending_authorize_url = '',
-			pending_avatar_id = '',
 			pending_started_at_ms = NULL,
 			pending_expires_at_ms = NULL,
 			last_sync_at_ms = NULL,

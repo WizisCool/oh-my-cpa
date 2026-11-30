@@ -32,7 +32,7 @@ export function createFakeRankingServer() {
   let withdrawn = false;
   let pendingRequestId = null;
   let boundCredential = null;
-  let avatarId = '1';
+  let startNamedAvatar = false;
   let returnTo = '';
   const clientId = '10002';
   const displayName = 'E2E-Operator';
@@ -104,7 +104,8 @@ export function createFakeRankingServer() {
           rank: 2,
           client_id: clientId,
           display_name: displayName,
-          avatar_id: avatarId,
+          avatar_id: '1',
+          avatar_url: null,
           metric: board === 'ttft' ? '320.00' : board === 'usage' ? '920000' : board === 'cache' ? '48.20' : '91.20',
           ...(board === 'overall' ? {
             details: {
@@ -136,7 +137,7 @@ export function createFakeRankingServer() {
         return;
       }
       boundCredential = auth.slice('Bearer '.length).trim();
-      if (body.avatar_id) avatarId = String(body.avatar_id);
+      if ('avatar_id' in body) startNamedAvatar = true;
       returnTo = typeof body.return_to === 'string' ? body.return_to : '';
       pendingRequestId = 'e2e-reg-req-1';
       const addr = server.address();
@@ -160,7 +161,9 @@ export function createFakeRankingServer() {
       json(response, created ? 201 : 200, {
         client_id: clientId,
         display_name: displayName,
-        avatar_id: avatarId,
+        avatar_id: '1',
+        // A seat without a GitHub avatar keeps the service's own, so acceptance never reaches GitHub.
+        avatar_url: null,
       });
       return;
     }
@@ -200,7 +203,7 @@ export function createFakeRankingServer() {
     json(response, 404, { error: { code: 'not_found', message: `unhandled ${request.method} ${url.pathname}` } });
   });
 
-  return { server, requests, reports };
+  return { server, requests, reports, get startNamedAvatar() { return startNamedAvatar; } };
 }
 
 export async function runRankingAcceptance({ appURL, page, check, checkEventually, fakeRanking, fakeRankingURL }) {
@@ -227,14 +230,11 @@ export async function runRankingAcceptance({ appURL, page, check, checkEventuall
   await page.keyboard.press('Escape');
   await page.getByTestId('ranking-specialty-modal').waitFor({ state: 'hidden' });
 
-  // Join via GitHub OAuth flow against controlled local server with explicit avatar choice.
+  // Join via GitHub OAuth flow against controlled local server; the seat takes its GitHub avatar.
   await page.getByTestId('ranking-join-btn').click();
   await page.getByTestId('ranking-join-modal').waitFor({ state: 'visible' });
-  check('join terms hold the next step until the reader agrees', await page.getByTestId('ranking-terms-continue').isDisabled());
+  check('join terms hold GitHub authorization until the reader agrees', await page.getByTestId('ranking-start-oauth').isDisabled());
   await page.getByTestId('ranking-terms-agree').click();
-  await page.getByTestId('ranking-terms-continue').click();
-  await page.getByTestId('ranking-avatar-opt-2').waitFor({ state: 'visible' });
-  await page.getByTestId('ranking-avatar-opt-2').click();
   const authWindowPromise = page.waitForEvent('popup');
   await page.getByTestId('ranking-start-oauth').click();
   const authWindow = await authWindowPromise;
@@ -251,6 +251,7 @@ export async function runRankingAcceptance({ appURL, page, check, checkEventuall
     const text = await page.getByTestId('ranking-page').innerText();
     return text.includes('E2E-Operator');
   });
+  check('registration start names no avatar', !fakeRanking.startNamedAvatar);
 
   // Browser acceptance runs with OMCPA_USAGE_INGEST_ENABLED=false, so the UI must
   // surface the ingest-disabled guardrail and suppress manual sync rather than issuing a failing 409.

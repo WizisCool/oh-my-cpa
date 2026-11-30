@@ -29,7 +29,7 @@ import styles from './RankingPage.module.css';
 
 export interface RankingJoinModalProps {
   open: boolean;
-  mode: 'join' | 'rejoin' | 'profile';
+  mode: 'join' | 'rejoin' | 'sync';
   status: RankingStatus;
   onClose: () => void;
   onStatusUpdated: (next: RankingStatus) => void;
@@ -50,10 +50,9 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const [selectedAvatarId, setSelectedAvatarId] = React.useState<string | null>(null);
   const [isPreviewExpanded, setIsPreviewExpanded] = React.useState(false);
-  // Joining or rejoining starts with the terms; a seat changing its profile has already agreed.
-  const [step, setStep] = React.useState<'terms' | 'profile'>(mode === 'profile' ? 'profile' : 'terms');
+  // Joining or rejoining asks for the terms first; a seat syncing from GitHub has already agreed.
+  const isSync = mode === 'sync';
   const [isAgreed, setIsAgreed] = React.useState(false);
   // The authorization window this tab opened, while it is open; and whether the reader closed it
   // before GitHub answered.
@@ -62,13 +61,11 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
 
   React.useEffect(() => {
     if (open) {
-      setSelectedAvatarId(null);
       setIsPreviewExpanded(false);
       setIsWindowClosed(false);
-      setStep(mode === 'profile' ? 'profile' : 'terms');
       setIsAgreed(false);
     }
-  }, [open, mode]);
+  }, [open]);
 
   /** Opens the authorization window on the reader's click and, once the address is known, sends it to GitHub. */
   const openAuthorization = React.useCallback((authorizeURL?: string) => {
@@ -80,14 +77,6 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
     return opened;
   }, []);
 
-  const avatarsQuery = useQuery({
-    queryKey: QUERY_KEYS.rankingAvatars,
-    queryFn: () => api.getRankingAvatars(false),
-    enabled: open,
-    staleTime: 10 * 60_000,
-    retry: 1,
-  });
-
   const previewQuery = useQuery({
     queryKey: QUERY_KEYS.rankingPreview('today'),
     queryFn: () => api.getRankingPreview('today'),
@@ -96,7 +85,7 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   });
 
   const startMutation = useMutation({
-    mutationFn: (_opened: Window | null) => api.startRankingRegistration(selectedAvatarId ? { avatar_id: selectedAvatarId } : undefined),
+    mutationFn: (_opened: Window | null) => api.startRankingRegistration(),
     onSuccess: (next, opened) => {
       onStatusUpdated(next);
       const authorizeURL = next.pending_oauth?.authorize_url;
@@ -117,7 +106,7 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
     if (result.outcome === 'completed') {
       isCompletedRef.current = true;
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingLeaderboardPrefix });
-      toast.success(mode === 'profile' ? t('ranking.toast.profile_updated') : t('ranking.toast.joined'));
+      toast.success(isSync ? t('ranking.toast.profile_synced') : t('ranking.toast.joined'));
       onClose();
       return;
     }
@@ -130,7 +119,7 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
     } else if (result.outcome === 'disabled' || result.outcome === 'withdrawn' || result.outcome === 'error') {
       toast.error(result.error_message || describeError(result.error_code));
     }
-  }, [mode, onClose, onStatusUpdated, queryClient, t, toast]);
+  }, [isSync, onClose, onStatusUpdated, queryClient, t, toast]);
 
   const completeMutation = useMutation({
     mutationFn: () => api.completeRankingRegistration(),
@@ -209,18 +198,15 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
     return () => window.clearInterval(timer);
   }, [open, isPendingActive, authWindow, checkNow]);
 
-  const title = mode === 'profile'
-    ? t('ranking.modal.profile_title')
+  const title = isSync
+    ? t('ranking.modal.sync_title')
     : mode === 'rejoin'
       ? t('ranking.modal.rejoin_title')
       : t('ranking.modal.join_title');
 
   const missingServerID = status.cpa_server_id_checked && !status.cpa_server_id;
 
-  const previewAvatarId = selectedAvatarId
-    ?? (mode === 'profile' ? status.avatar_id : undefined)
-    ?? avatarsQuery.data?.default_avatar_id;
-  const previewDisplayName = status.display_name || t('ranking.modal.seat_preview_placeholder');
+  const seatName = status.display_name || t('ranking.modal.seat_preview_placeholder');
 
   const previewShares = React.useMemo(
     () => computePreviewModelShares((previewQuery.data?.items ?? []).slice(0, 8)),
@@ -254,21 +240,12 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
         {t('ranking.action.open_authorize')}
       </Button>
     </>
-  ) : step === 'terms' ? (
-    <Button
-      variant="primary"
-      disabled={!isAgreed}
-      onClick={() => setStep('profile')}
-      data-testid="ranking-terms-continue"
-    >
-      {t('ranking.terms.continue')}
-    </Button>
   ) : (
     <Button
       variant="primary"
       icon={<GithubOutlined />}
       loading={startMutation.isPending}
-      disabled={missingServerID}
+      disabled={missingServerID || (!isSync && !isAgreed)}
       onClick={() => {
         // Opened on the click itself, so the browser does not take it for an unrequested popup.
         const opened = openAuthorization();
@@ -287,8 +264,7 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
       onCancel={onClose}
       size="medium"
       footer={footer}
-      onBack={!isPendingActive && step === 'profile' && mode !== 'profile' ? () => setStep('terms') : undefined}
-      footerStart={isPendingActive || step !== 'terms' ? undefined : (
+      footerStart={isPendingActive || isSync ? undefined : (
         <Button
           variant="link"
           onClick={() => setIsPreviewExpanded((prev) => !prev)}
@@ -319,7 +295,16 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
             </StatusLabel>
             <p className={styles['join-note']}>{t('ranking.modal.oauth_hint')}</p>
           </div>
-        ) : step === 'terms' ? (
+        ) : isSync ? (
+          <>
+            <div className={styles['join-seat']}>
+              <RankingAvatar avatarUrl={status.avatar_url} avatarId={status.avatar_id} name={seatName} size={32} />
+              <span className={styles['join-seat-name']}>{seatName}</span>
+              <Tag tone="accent" size="small">{t('ranking.table.you_tag')}</Tag>
+            </div>
+            <p className={styles['join-note']}>{t('ranking.modal.sync_note')}</p>
+          </>
+        ) : (
           <RankingTerms
             serviceURL={status.service_url}
             isDefaultService={status.is_default_service}
@@ -329,53 +314,6 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
             previewShares={previewShares}
             isPreviewLoaded={Boolean(previewQuery.data)}
           />
-        ) : (
-          <>
-            <div className={styles['join-seat']} aria-live="polite">
-              <RankingAvatar avatarId={previewAvatarId} name={previewDisplayName} size={32} />
-              <span className={styles['join-seat-name']}>{previewDisplayName}</span>
-              <Tag tone="accent" size="small">{t('ranking.table.you_tag')}</Tag>
-            </div>
-
-            {avatarsQuery.isError ? (
-              <Notice
-                tone="info"
-                title={t('ranking.modal.avatar_load_failed')}
-                action={(
-                  <Button size="sm" icon={<ReloadOutlined />} onClick={() => void avatarsQuery.refetch()}>
-                    {t('common.retry')}
-                  </Button>
-                )}
-              />
-            ) : (
-              <div
-                className={styles['avatar-grid']}
-                role="radiogroup"
-                aria-label={t('ranking.modal.avatar_heading')}
-                data-testid="ranking-avatar-grid"
-              >
-                {(avatarsQuery.data?.avatars ?? []).map((item) => {
-                  const isSelected = selectedAvatarId === item.avatar_id;
-                  return (
-                    <button
-                      key={item.avatar_id}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      aria-label={`#${item.avatar_id}`}
-                      data-selected={isSelected ? 'true' : undefined}
-                      className={styles['avatar-option']}
-                      onClick={() => setSelectedAvatarId(isSelected ? null : item.avatar_id)}
-                      data-testid={`ranking-avatar-opt-${item.avatar_id}`}
-                    >
-                      <RankingAvatar avatarId={item.avatar_id} name={item.avatar_id} size={36} />
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-          </>
         )}
       </div>
     </AppModal>

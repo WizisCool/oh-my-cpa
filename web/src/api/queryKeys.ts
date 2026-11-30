@@ -38,7 +38,6 @@ export const QUERY_KEYS = {
   rankingStatus: ['management-ranking-status'] as const,
   rankingLeaderboard: (board: string, period: string) => ['management-ranking-leaderboard', board, period] as const,
   rankingLeaderboardPrefix: ['management-ranking-leaderboard'] as const,
-  rankingAvatars: ['management-ranking-avatars'] as const,
   rankingPreview: (day: string) => ['management-ranking-preview', day] as const,
   overview: ['management-overview'] as const,
   preferences: ['preferences'] as const,

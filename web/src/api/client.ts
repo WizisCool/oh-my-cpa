@@ -6,7 +6,6 @@ import type { GitHubTokenInput, GitHubTokenStatus, GitHubTokenTestResult } from 
 import type { InsightsClientsResponse, InsightsCubeResponse, InsightsRhythmResponse } from '../types/insights';
 import type { TrendsQuotaResponse, TrendsTelemetryResponse, TrendsUsageResponse } from '../types/trends';
 import type {
-  RankingAvatarCatalog,
   RankingBoard,
   RankingCompleteOutcome,
   RankingLeaderboardResponse,
@@ -1740,11 +1739,6 @@ export const api = {
     });
   },
 
-  async getRankingAvatars(refresh = false): Promise<RankingAvatarCatalog> {
-    const query = refresh ? '?refresh=true' : '';
-    return request<RankingAvatarCatalog>(`/management/ranking/avatars${query}`, { method: 'GET' });
-  },
-
   async getRankingPreview(day: 'today' | 'yesterday' | string = 'today'): Promise<RankingPreviewSnapshot> {
     const params = new URLSearchParams({ day });
     return request<RankingPreviewSnapshot>(`/management/ranking/preview?${params.toString()}`, {
@@ -1762,12 +1756,10 @@ export const api = {
     });
   },
 
-  async startRankingRegistration(payload?: { avatar_id?: string | null }): Promise<RankingStatus> {
-    const body: Record<string, unknown> = {};
-    if (payload?.avatar_id) body.avatar_id = payload.avatar_id;
+  async startRankingRegistration(): Promise<RankingStatus> {
     return request<RankingStatus>('/management/ranking/register/start', {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({}),
     });
   },
 

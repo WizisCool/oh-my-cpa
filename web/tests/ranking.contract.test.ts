@@ -14,18 +14,16 @@ it('sends Ranking API requests under configured basePath with expected verbs and
 
   await api.getRankingStatus();
   await api.getRankingLeaderboard('ttft', 'month', true);
-  await api.getRankingAvatars(true);
   await api.getRankingPreview('yesterday');
   await api.updateRankingSettings({ reporting_enabled: false, config_revision: 3 });
-  await api.startRankingRegistration({ avatar_id: null });
-  await api.startRankingRegistration({ avatar_id: '04' });
+  await api.startRankingRegistration();
   await api.completeRankingRegistration();
   await api.cancelRankingPendingRegistration();
   await api.syncRankingNow({ force_conflict_override: true, target_day: '2026-04-20' });
   await api.withdrawRanking();
   await api.resetRankingLocal();
 
-  expect(calls).toHaveLength(12);
+  expect(calls).toHaveLength(10);
   expect(new URL(calls[0]!.url, 'http://127.0.0.1').pathname).toBe('/omc/api/v1/management/ranking/status');
 
   const lbUrl = new URL(calls[1]!.url, 'http://127.0.0.1');
@@ -34,22 +32,20 @@ it('sends Ranking API requests under configured basePath with expected verbs and
   expect(lbUrl.searchParams.get('period')).toBe('month');
   expect(lbUrl.searchParams.get('refresh')).toBe('true');
 
-  expect(new URL(calls[2]!.url, 'http://127.0.0.1').pathname).toBe('/omc/api/v1/management/ranking/avatars');
-  expect(new URL(calls[3]!.url, 'http://127.0.0.1').searchParams.get('day')).toBe('yesterday');
-  expect(calls[4]!.method).toBe('PUT');
-  expect(JSON.parse(calls[4]!.body!)).toEqual({
+  expect(new URL(calls[2]!.url, 'http://127.0.0.1').searchParams.get('day')).toBe('yesterday');
+  expect(calls[3]!.method).toBe('PUT');
+  expect(JSON.parse(calls[3]!.body!)).toEqual({
     reporting_enabled: false,
     config_revision: 3,
   });
-  // Unchanged/default avatar MUST omit avatar_id from the registration body.
-  expect(JSON.parse(calls[5]!.body!)).toEqual({});
-  expect(JSON.parse(calls[6]!.body!)).toEqual({ avatar_id: '04' });
-  expect(calls[7]!.method).toBe('POST');
-  expect(calls[8]!.method).toBe('DELETE');
-  expect(JSON.parse(calls[9]!.body!)).toEqual({ force_conflict_override: true, target_day: '2026-04-20' });
-  expect(calls[10]!.url).toContain('/management/ranking/withdraw');
-  expect(calls[11]!.url).toContain('/management/ranking/reset');
-  expect(calls[11]!.body).toBeUndefined();
+  // Registration never names an avatar: the seat shows its GitHub one.
+  expect(JSON.parse(calls[4]!.body!)).toEqual({});
+  expect(calls[5]!.method).toBe('POST');
+  expect(calls[6]!.method).toBe('DELETE');
+  expect(JSON.parse(calls[7]!.body!)).toEqual({ force_conflict_override: true, target_day: '2026-04-20' });
+  expect(calls[8]!.url).toContain('/management/ranking/withdraw');
+  expect(calls[9]!.url).toContain('/management/ranking/reset');
+  expect(calls[9]!.body).toBeUndefined();
 });
 
 it('propagates ranking_unavailable structured error code cleanly', async () => {

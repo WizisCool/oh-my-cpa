@@ -89,7 +89,7 @@ const RankingRowCells: React.FC<{ entry: RankingLeaderboardEntry; context: RowCo
         {entry.rank}
       </span>
       <span role="cell" className={styles['who']}>
-        <RankingAvatar avatarId={entry.avatar_id} name={entry.display_name} size={24} />
+        <RankingAvatar avatarUrl={entry.avatar_url} avatarId={entry.avatar_id} name={entry.display_name} size={24} />
         <span className={styles['who-text']}>
           {/* The reader's tag rides the name's own line, so a phone's second line of facts never pulls it adrift. */}
           <span className={styles['who-line']}>

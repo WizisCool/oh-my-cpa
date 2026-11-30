@@ -188,7 +188,6 @@ func demoExportCases() []demoExportCase {
 		{Name: "quota-codex", Path: "/api/v1/management/quota/auth-codex-01"},
 		{Name: "trends-quota", Path: "/api/v1/management/trends/quota"},
 		{Name: "ranking-status", Path: "/api/v1/management/ranking/status"},
-		{Name: "ranking-avatars", Path: "/api/v1/management/ranking/avatars"},
 		{Name: "ranking-preview-today", Path: "/api/v1/management/ranking/preview?day=today", Route: "/api/v1/management/ranking/preview"},
 		{Name: "ranking-preview-yesterday", Path: "/api/v1/management/ranking/preview?day=yesterday", Route: "/api/v1/management/ranking/preview"},
 		// Consumption details for observable windows. Every

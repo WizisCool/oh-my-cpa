@@ -15,9 +15,9 @@ import { Switch } from '../../components/common/Switch';
 import { ToolButton } from '../../components/common/ToolButton';
 import { Notice, useToast } from '../../components/feedback';
 import {
-  EditOutlined,
   ExternalLinkOutlined,
   EyeOutlined,
+  GithubOutlined,
   RollbackOutlined,
   StopOutlined,
   SyncOutlined,
@@ -42,7 +42,7 @@ export interface RankingManageDrawerProps {
   status: RankingStatus;
   onClose: () => void;
   onStatusUpdated: (next: RankingStatus) => void;
-  onOpenProfileModal: () => void;
+  onOpenSyncModal: () => void;
 }
 
 export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
@@ -50,7 +50,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
   status,
   onClose,
   onStatusUpdated,
-  onOpenProfileModal,
+  onOpenSyncModal,
 }) => {
   const { t, lang } = useI18n();
   const toast = useToast();
@@ -186,7 +186,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
     </React.Fragment>
   );
 
-  const canEditProfile = status.has_credential && status.participation_state !== 'disabled';
+  const canSyncProfile = status.has_credential && status.participation_state !== 'disabled';
   const fullServerId = status.cpa_server_id || status.bound_server_id || '';
   const identityFacts = [
     ...(status.client_id
@@ -245,7 +245,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
       <div className={styles['drawer']}>
         <section className={styles['drawer-section']}>
           <div className={styles['seat-head']}>
-            <RankingAvatar avatarId={status.avatar_id} name={status.display_name} size={40} />
+            <RankingAvatar avatarUrl={status.avatar_url} avatarId={status.avatar_id} name={status.display_name} size={40} />
             <span className={styles['seat-head-text']}>
               {status.display_name && <span className={styles['seat-head-name']}>{status.display_name}</span>}
               <MetaLine>
@@ -257,13 +257,13 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
                 )}
               </MetaLine>
             </span>
-            {canEditProfile && (
+            {canSyncProfile && (
               <ToolButton
                 variant="ghost"
-                icon={<EditOutlined />}
-                label={t('ranking.action.update_profile')}
-                onClick={onOpenProfileModal}
-                data-testid="ranking-update-profile"
+                icon={<GithubOutlined />}
+                label={t('ranking.action.sync_profile')}
+                onClick={onOpenSyncModal}
+                data-testid="ranking-sync-profile"
               />
             )}
           </div>

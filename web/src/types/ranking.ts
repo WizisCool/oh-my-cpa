@@ -31,7 +31,6 @@ export type RankingDayStateKind =
 
 export interface RankingPendingOAuth {
   authorize_url: string;
-  avatar_id?: string;
   started_at_ms?: number | null;
   expires_at_ms?: number | null;
   is_expired: boolean;
@@ -70,6 +69,7 @@ export interface RankingStatus {
   client_id?: string;
   display_name?: string;
   avatar_id?: string;
+  avatar_url?: string;
   bound_server_id?: string;
   cpa_server_id?: string;
   cpa_server_id_checked: boolean;
@@ -100,6 +100,7 @@ export interface RankingLeaderboardEntry {
   client_id: string;
   display_name: string;
   avatar_id: string;
+  avatar_url?: string | null;
   metric: string;
   details?: RankingOverallDetails | null;
 }
@@ -114,16 +115,6 @@ export interface RankingLeaderboardResponse {
   my_entry?: RankingLeaderboardEntry | null;
   entries: RankingLeaderboardEntry[];
   total_entries: number;
-}
-
-export interface RankingAvatarItem {
-  avatar_id: string;
-  url: string;
-}
-
-export interface RankingAvatarCatalog {
-  default_avatar_id: string;
-  avatars: RankingAvatarItem[];
 }
 
 export interface RankingReportItem {

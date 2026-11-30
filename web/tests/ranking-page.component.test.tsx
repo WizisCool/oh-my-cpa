@@ -8,7 +8,6 @@ import { RankingGitHubReturnPage } from '../src/pages/ranking/RankingGitHubRetur
 import { announceAuthorizationOutcome, subscribeAuthorizationOutcome } from '../src/pages/ranking/githubAuthorization';
 import { ThemeProvider } from '../src/theme/ThemeContext';
 import type {
-  RankingAvatarCatalog,
   RankingLeaderboardResponse,
   RankingPreviewSnapshot,
   RankingStatus,
@@ -94,6 +93,7 @@ const LEADERBOARD_OVERALL: RankingLeaderboardResponse = {
       client_id: 'cli_top',
       display_name: 'TopLeader',
       avatar_id: '01',
+      avatar_url: 'https://avatars.githubusercontent.com/u/9919?v=4',
       metric: '96.25',
       details: {
         total_tokens: '12000000',
@@ -121,14 +121,6 @@ const LEADERBOARD_OVERALL: RankingLeaderboardResponse = {
     },
   ],
   total_entries: 2,
-};
-
-const AVATARS: RankingAvatarCatalog = {
-  default_avatar_id: '01',
-  avatars: [
-    { avatar_id: '01', url: '/avatars/01.webp' },
-    { avatar_id: '02', url: '/avatars/02.webp' },
-  ],
 };
 
 const PREVIEW: RankingPreviewSnapshot = {
@@ -178,7 +170,7 @@ beforeEach(() => {
 });
 
 describe('RankingPage workflows', () => {
-  it('completes opt-in GitHub OAuth join with avatar selection and refreshes participation status', async () => {
+  it('goes from the agreed terms straight to GitHub and refreshes participation status', async () => {
     let currentStatus = NOT_JOINED_STATUS;
     api.on('GET', '/management/ranking/status', () => currentStatus);
     api.on('GET', '/management/ranking/leaderboard', () => ({
@@ -186,18 +178,15 @@ describe('RankingPage workflows', () => {
       my_client_id: currentStatus.client_id,
       my_entry: currentStatus.client_id ? LEADERBOARD_OVERALL.my_entry : null,
     }));
-    api.on('GET', '/management/ranking/avatars', () => AVATARS);
     api.on('GET', '/management/ranking/preview', () => PREVIEW);
     api.on('POST', '/management/ranking/register/start', ({ body }) => {
-      const payload = (body ?? {}) as { avatar_id?: string };
-      expect(payload.avatar_id).toBe('02');
+      expect(body ?? {}).toEqual({});
       currentStatus = {
         ...NOT_JOINED_STATUS,
         participation_state: 'pending_oauth',
         has_credential: true,
         pending_oauth: {
           authorize_url: 'https://github.com/login/oauth/authorize?state=test',
-          avatar_id: '02',
           is_expired: false,
         },
         config_revision: 2,
@@ -213,19 +202,21 @@ describe('RankingPage workflows', () => {
 
     // The leader stands on the podium and keeps its row in the full standings below it.
     expect(await screen.findAllByText('TopLeader')).toHaveLength(2);
+    // A seat shows its GitHub avatar through the console, and the service's own when that fails.
+    const podiumAvatar = screen.getByTestId('ranking-podium').querySelector('img')!;
+    expect(podiumAvatar.getAttribute('src')).toBe('/api/v1/management/ranking/avatars/github/9919?v=4');
+    fireEvent.error(podiumAvatar);
+    await waitFor(() => expect(screen.getByTestId('ranking-podium').querySelector('img')?.getAttribute('src'))
+      .toBe('/api/v1/management/ranking/avatars/01'));
     fireEvent.click(await screen.findByTestId('ranking-join-btn'));
     const join = await screen.findByRole('dialog', { name: 'Join Community Ranking' });
     expect(within(join).queryByRole('textbox')).toBeNull();
 
-    // The terms come first, and only an explicit agreement opens the next step.
-    const proceed = await screen.findByTestId('ranking-terms-continue');
-    expect(proceed.hasAttribute('disabled') || proceed.getAttribute('aria-disabled') === 'true').toBe(true);
+    // The terms come first, and only an explicit agreement lets GitHub be asked.
+    const start = await screen.findByTestId('ranking-start-oauth');
+    expect(start.hasAttribute('disabled') || start.getAttribute('aria-disabled') === 'true').toBe(true);
     fireEvent.click(screen.getByTestId('ranking-terms-agree'));
-    await waitFor(() => expect(screen.getByTestId('ranking-terms-continue').hasAttribute('disabled')).toBe(false));
-    fireEvent.click(screen.getByTestId('ranking-terms-continue'));
-
-    const avatarOpt = await screen.findByTestId('ranking-avatar-opt-02');
-    fireEvent.click(avatarOpt);
+    await waitFor(() => expect(screen.getByTestId('ranking-start-oauth').hasAttribute('disabled')).toBe(false));
     fireEvent.click(screen.getByTestId('ranking-start-oauth'));
 
     expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
@@ -252,7 +243,6 @@ describe('RankingPage workflows', () => {
     const complete = vi.fn(() => ({ outcome: 'completed', created: true, status: ACTIVE_STATUS }));
     api.on('GET', '/management/ranking/status', () => currentStatus);
     api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
-    api.on('GET', '/management/ranking/avatars', () => AVATARS);
     api.on('POST', '/management/ranking/register/start', () => {
       // The window is already open while the service is still being asked for the address.
       expect(openSpy).toHaveBeenCalledWith('', 'omc-ranking-github', expect.stringContaining('popup'));
@@ -264,7 +254,6 @@ describe('RankingPage workflows', () => {
     mount('/ranking');
     fireEvent.click(await screen.findByTestId('ranking-join-btn'));
     fireEvent.click(await screen.findByTestId('ranking-terms-agree'));
-    fireEvent.click(screen.getByTestId('ranking-terms-continue'));
     fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
 
     expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();

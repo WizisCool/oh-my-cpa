@@ -86,6 +86,7 @@ func startRankingAPITestServer(t *testing.T, serverID string) (*http.Client, str
 				"client_id":    "77",
 				"display_name": "Console Pilot",
 				"avatar_id":    "3",
+				"avatar_url":   "https://avatars.githubusercontent.com/u/9919?v=4",
 			})
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/clients/report/"):
 			var payload struct {
@@ -236,7 +237,7 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 	}
 
 	// 4. Register start -> complete (pending -> created).
-	resp, body = doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/ranking/register/start", `{"avatar_id":"3"}`)
+	resp, body = doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/ranking/register/start", "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("register start = %d %s", resp.StatusCode, body)
 	}
@@ -249,14 +250,15 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 		t.Fatalf("first complete = %d %s, want pending", resp.StatusCode, body)
 	}
 	resp, body = doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/ranking/register/complete", `{}`)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"outcome":"completed"`) {
-		t.Fatalf("second complete = %d %s, want completed", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"outcome":"completed"`) ||
+		!strings.Contains(string(body), `"avatar_url":"https://avatars.githubusercontent.com/u/9919?v=4"`) {
+		t.Fatalf("second complete = %d %s, want completed with the GitHub avatar", resp.StatusCode, body)
 	}
 	if *capturedSecret != "" && strings.Contains(string(body), *capturedSecret) {
 		t.Fatal("register complete response exposed writer secret")
 	}
 
-	// 5. Leaderboard annotates my_entry and avatars proxy returns WebP + 304.
+	// 5. Leaderboard annotates my_entry, and the avatar proxies refuse what they cannot name.
 	resp, body = doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/ranking/leaderboard?board=overall&period=today", "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("leaderboard GET = %d %s", resp.StatusCode, body)
@@ -266,9 +268,9 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 		t.Fatalf("unexpected leaderboard DTO: %+v err=%v", lb, err)
 	}
 
-	resp, body = doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/ranking/avatars", "")
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "/omc/api/v1/management/ranking/avatars/3") {
-		t.Fatalf("avatars catalog = %d %s", resp.StatusCode, body)
+	resp, body = doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/ranking/avatars/github/0?v=4", "")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("GitHub avatar with a malformed user id = %d %s, want 400", resp.StatusCode, body)
 	}
 	imgResp, err := client.Get(baseURL + "/omc/api/v1/management/ranking/avatars/3")
 	if err != nil {
@@ -329,7 +331,6 @@ func TestManagementRankingDemoModeIsolation(t *testing.T) {
 		"/omc/api/v1/management/ranking/status",
 		"/omc/api/v1/management/ranking/leaderboard?board=overall&period=today",
 		"/omc/api/v1/management/ranking/leaderboard?board=ttft&period=all",
-		"/omc/api/v1/management/ranking/avatars",
 		"/omc/api/v1/management/ranking/avatars/4",
 		"/omc/api/v1/management/ranking/preview?day=today",
 	} {
@@ -357,6 +358,7 @@ func TestManagementRankingDemoModeIsolation(t *testing.T) {
 		{http.MethodPost, "/omc/api/v1/management/ranking/sync", `{}`},
 		{http.MethodPost, "/omc/api/v1/management/ranking/withdraw", `{}`},
 		{http.MethodPost, "/omc/api/v1/management/ranking/reset", `{}`},
+		{http.MethodGet, "/omc/api/v1/management/ranking/avatars/github/9919", ``},
 	}
 	for _, tc := range mutations {
 		resp, body := doJSON(t, client, tc.method, srv.URL+tc.path, tc.body)

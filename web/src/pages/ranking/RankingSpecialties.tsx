@@ -93,7 +93,7 @@ export const RankingSpecialties: React.FC<RankingSpecialtiesProps> = ({ period, 
                   {leader ? (
                     <>
                       <span className={styles['stand-avatar']}>
-                        <RankingAvatar avatarId={leader.avatar_id} name={leader.display_name} size={28} />
+                        <RankingAvatar avatarUrl={leader.avatar_url} avatarId={leader.avatar_id} name={leader.display_name} size={28} />
                         <RankingPlaceBadge place={1} />
                       </span>
                       <span className={styles['specialty-name']}>{leader.display_name}</span>

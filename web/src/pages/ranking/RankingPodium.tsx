@@ -89,7 +89,7 @@ export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, my
             <span className={styles['stand-place']} aria-hidden="true">{place}</span>
             <div className={styles['stand-head']}>
               <span className={styles['stand-avatar']}>
-                <RankingAvatar avatarId={entry.avatar_id} name={entry.display_name} size={place === 1 ? 48 : 40} />
+                <RankingAvatar avatarUrl={entry.avatar_url} avatarId={entry.avatar_id} name={entry.display_name} size={place === 1 ? 48 : 40} />
                 <RankingPlaceBadge place={place} />
               </span>
               <div className={styles['stand-who']}>

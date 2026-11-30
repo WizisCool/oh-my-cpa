@@ -10,6 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"net/http"
 	"net/url"
@@ -58,7 +62,19 @@ var (
 	ErrUpstreamProtocol      = errors.New("invalid response from ranking service")
 
 	avatarRelPathPattern = regexp.MustCompile(`^images/[a-zA-Z0-9_./-]+$`)
+
+	githubUserIDPattern      = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+	githubAvatarVersionMatch = regexp.MustCompile(`^[0-9]{1,6}$`)
 )
+
+// GitHubAvatarOrigin is the one host GitHub serves account avatars from.
+const GitHubAvatarOrigin = "https://avatars.githubusercontent.com"
+
+// githubAvatarFetchSize is the edge GitHub scales an avatar to: twice the largest place the console
+// draws one, so it stays sharp on a dense screen.
+const githubAvatarFetchSize = "112"
+
+const maxGitHubAvatarDimension = 4096
 
 func IsValidBoard(board string) bool {
 	switch board {
@@ -118,9 +134,10 @@ type RegisterCompleteResult struct {
 	Pending           bool
 	RetryAfterSeconds int
 	Created           bool
-	ClientID          string `json:"client_id"`
-	DisplayName       string `json:"display_name"`
-	AvatarID          string `json:"avatar_id"`
+	ClientID          string  `json:"client_id"`
+	DisplayName       string  `json:"display_name"`
+	AvatarID          string  `json:"avatar_id"`
+	AvatarURL         *string `json:"avatar_url"`
 }
 
 // OverallDetails carries the six overall-board breakdown metrics.
@@ -135,12 +152,15 @@ type OverallDetails struct {
 
 // LeaderboardEntry is one public row from GET /v1/leaderboards/{board}/{period}.
 type LeaderboardEntry struct {
-	Rank        int             `json:"rank"`
-	ClientID    string          `json:"client_id"`
-	DisplayName string          `json:"display_name"`
-	AvatarID    string          `json:"avatar_id"`
-	Metric      string          `json:"metric"`
-	Details     *OverallDetails `json:"details,omitempty"`
+	Rank        int    `json:"rank"`
+	ClientID    string `json:"client_id"`
+	DisplayName string `json:"display_name"`
+	AvatarID    string `json:"avatar_id"`
+	// AvatarURL is the seat's GitHub avatar in its canonical form, or nil when the seat has none;
+	// the catalog avatar named by AvatarID stands in for it.
+	AvatarURL *string         `json:"avatar_url"`
+	Metric    string          `json:"metric"`
+	Details   *OverallDetails `json:"details,omitempty"`
 }
 
 // LeaderboardResponse is the upstream public leaderboard payload.
@@ -203,6 +223,8 @@ type ReportPayload struct {
 type Client struct {
 	transport http.RoundTripper
 	timeout   time.Duration
+	// githubAvatarOrigin is GitHubAvatarOrigin, replaced only by tests.
+	githubAvatarOrigin string
 }
 
 func NewClient(transport http.RoundTripper, timeout time.Duration) *Client {
@@ -210,15 +232,16 @@ func NewClient(transport http.RoundTripper, timeout time.Duration) *Client {
 		timeout = defaultHTTPTimeout
 	}
 	return &Client{
-		transport: transport,
-		timeout:   timeout,
+		transport:          transport,
+		timeout:            timeout,
+		githubAvatarOrigin: GitHubAvatarOrigin,
 	}
 }
 
-// StartRegistration calls POST /v1/clients/register/start.
-// avatarID must be nil when the user did not explicitly choose an avatar so
-// upstream preserves existing seats' avatars or picks the catalog default.
-func (c *Client) StartRegistration(ctx context.Context, serviceURL, secret, serverID, returnTo string, avatarID *string) (RegisterStartResult, error) {
+// StartRegistration calls POST /v1/clients/register/start. It never names a fallback avatar, so
+// the service keeps a seat's own or gives a new seat the catalog default; the seat shows its
+// GitHub avatar.
+func (c *Client) StartRegistration(ctx context.Context, serviceURL, secret, serverID, returnTo string) (RegisterStartResult, error) {
 	httpClient, err := buildScopedHTTPClient(ctx, c.transport, serviceURL, false, c.timeout)
 	if err != nil {
 		return RegisterStartResult{}, err
@@ -228,9 +251,6 @@ func (c *Client) StartRegistration(ctx context.Context, serviceURL, secret, serv
 	}
 	if trimmedReturn := strings.TrimSpace(returnTo); trimmedReturn != "" {
 		bodyMap["return_to"] = trimmedReturn
-	}
-	if avatarID != nil && strings.TrimSpace(*avatarID) != "" {
-		bodyMap["avatar_id"] = strings.TrimSpace(*avatarID)
 	}
 	encoded, err := json.Marshal(bodyMap)
 	if err != nil {
@@ -326,6 +346,7 @@ func (c *Client) CompleteRegistration(ctx context.Context, serviceURL, secret, r
 	if _, ok := parsePositiveInt64(result.AvatarID); !ok {
 		return RegisterCompleteResult{}, fmt.Errorf("%w: invalid avatar_id in registration completion response", ErrUpstreamProtocol)
 	}
+	result.AvatarURL = normalizeGitHubAvatarURLPtr(result.AvatarURL)
 	result.Created = resp.StatusCode == http.StatusCreated
 	return result, nil
 }
@@ -465,6 +486,9 @@ func (c *Client) GetLeaderboard(ctx context.Context, serviceURL, board, period, 
 	if out.Entries == nil {
 		out.Entries = []LeaderboardEntry{}
 	}
+	for i := range out.Entries {
+		out.Entries[i].AvatarURL = normalizeGitHubAvatarURLPtr(out.Entries[i].AvatarURL)
+	}
 	out.ETag = strings.TrimSpace(resp.Header.Get("ETag"))
 	return out, nil
 }
@@ -562,6 +586,133 @@ func (c *Client) GetAvatarImage(ctx context.Context, serviceURL, relPath string)
 		ContentType: "image/webp",
 		ETag:        strings.TrimSpace(resp.Header.Get("ETag")),
 	}, nil
+}
+
+// GitHubAvatarRef names one GitHub account avatar: the account's numeric ID and the version GitHub
+// stamps on its URL, which changes whenever the picture does.
+type GitHubAvatarRef struct {
+	UserID  string
+	Version string
+}
+
+// ParseGitHubAvatarURL reads the canonical account avatar URL GitHub reports for a user,
+// https://avatars.githubusercontent.com/u/<id>[?v=<n>]. Any other shape is not an account avatar.
+func ParseGitHubAvatarURL(raw string) (GitHubAvatarRef, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 512 || strings.ContainsAny(trimmed, " \\#") {
+		return GitHubAvatarRef{}, false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || !strings.EqualFold(parsed.Host, "avatars.githubusercontent.com") ||
+		parsed.User != nil || parsed.Opaque != "" || parsed.Fragment != "" {
+		return GitHubAvatarRef{}, false
+	}
+	userID, found := strings.CutPrefix(parsed.EscapedPath(), "/u/")
+	if !found || !githubUserIDPattern.MatchString(userID) {
+		return GitHubAvatarRef{}, false
+	}
+	ref := GitHubAvatarRef{UserID: userID}
+	if parsed.RawQuery != "" {
+		version, isVersion := strings.CutPrefix(parsed.RawQuery, "v=")
+		if !isVersion || !githubAvatarVersionMatch.MatchString(version) {
+			return GitHubAvatarRef{}, false
+		}
+		ref.Version = version
+	}
+	return ref, true
+}
+
+// IsValid reports whether the ref names an account and, when it carries one, a version.
+func (r GitHubAvatarRef) IsValid() bool {
+	return githubUserIDPattern.MatchString(r.UserID) && (r.Version == "" || githubAvatarVersionMatch.MatchString(r.Version))
+}
+
+// String is the canonical avatar URL the ref was read from.
+func (r GitHubAvatarRef) String() string {
+	out := GitHubAvatarOrigin + "/u/" + r.UserID
+	if r.Version != "" {
+		out += "?v=" + r.Version
+	}
+	return out
+}
+
+func normalizeGitHubAvatarURLPtr(raw *string) *string {
+	if raw == nil {
+		return nil
+	}
+	ref, ok := ParseGitHubAvatarURL(*raw)
+	if !ok {
+		return nil
+	}
+	canonical := ref.String()
+	return &canonical
+}
+
+// GetGitHubAvatar fetches one account avatar from GitHub's avatar host, scaled to the size the
+// console draws, and accepts it only as a PNG, JPEG or GIF raster.
+func (c *Client) GetGitHubAvatar(ctx context.Context, ref GitHubAvatarRef) (AvatarImage, error) {
+	if !ref.IsValid() {
+		return AvatarImage{}, errors.New("invalid github avatar reference")
+	}
+	origin := c.githubAvatarOrigin
+	httpClient, err := buildScopedHTTPClient(ctx, c.transport, origin, true, c.timeout)
+	if err != nil {
+		return AvatarImage{}, err
+	}
+	query := url.Values{"s": {githubAvatarFetchSize}}
+	if ref.Version != "" {
+		query.Set("v", ref.Version)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, joinEndpoint(origin, "/u/"+ref.UserID)+"?"+query.Encode(), nil)
+	if err != nil {
+		return AvatarImage{}, err
+	}
+	req.Header.Set("Accept", "image/png,image/jpeg,image/gif")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return AvatarImage{}, sanitizeTransportErr(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return AvatarImage{}, &UpstreamError{StatusCode: resp.StatusCode, Code: "github_avatar_unavailable", Message: "GitHub avatar unavailable"}
+	}
+	data, err := readBounded(resp.Body, maxAvatarImageBytes)
+	if err != nil {
+		return AvatarImage{}, sanitizeTransportErr(err)
+	}
+	contentType, ok := rasterAvatarType(data)
+	if !ok {
+		return AvatarImage{}, fmt.Errorf("%w: GitHub avatar is not a supported image", ErrUpstreamProtocol)
+	}
+	return AvatarImage{
+		Data:        data,
+		ContentType: contentType,
+		ETag:        strings.TrimSpace(resp.Header.Get("ETag")),
+	}, nil
+}
+
+// rasterAvatarType names the image type of an avatar body by its own header, never by what the
+// response claimed, and refuses anything that is not a well-formed raster of a sane size.
+func rasterAvatarType(data []byte) (string, bool) {
+	var decode func(io.Reader) (image.Config, error)
+	var contentType string
+	switch {
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		decode, contentType = png.DecodeConfig, "image/png"
+	case bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}):
+		decode, contentType = jpeg.DecodeConfig, "image/jpeg"
+	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
+		decode, contentType = gif.DecodeConfig, "image/gif"
+	default:
+		return "", false
+	}
+	cfg, err := decode(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxGitHubAvatarDimension || cfg.Height > maxGitHubAvatarDimension {
+		return "", false
+	}
+	return contentType, true
 }
 
 func isValidAvatarRelPath(rel string) bool {

@@ -85,7 +85,6 @@ const FIXED_ROUTES = new Map([
   ['/api/v1/management/overview', 'overview'],
   [`${TRENDS_PATH_PREFIX}quota`, 'trends-quota'],
   ['/api/v1/management/ranking/status', 'ranking-status'],
-  ['/api/v1/management/ranking/avatars', 'ranking-avatars'],
   ['/api/v1/management/system', 'system'],
   ['/api/v1/management/system/releases', 'system-releases'],
   ['/api/v1/management/system/repository', 'system-repository'],

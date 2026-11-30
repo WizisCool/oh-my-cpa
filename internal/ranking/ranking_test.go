@@ -1,6 +1,7 @@
 package ranking
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -8,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -192,15 +195,16 @@ type fakeRankingServer struct {
 	server *httptest.Server
 	mu     sync.Mutex
 
-	startCalls     int
-	lastStartBody  map[string]any
-	lastAuthHeader string
-	completeMode   string // pending | created | ok | denied | expired | disabled | withdrawn | closed | rate_limited
-	completeName   string
-	completeAvatar string
-	completeID     string
-	withdrawn      bool
-	disabled       bool
+	startCalls        int
+	lastStartBody     map[string]any
+	lastAuthHeader    string
+	completeMode      string // pending | created | ok | denied | expired | disabled | withdrawn | closed | rate_limited
+	completeName      string
+	completeAvatar    string
+	completeAvatarURL string
+	completeID        string
+	withdrawn         bool
+	disabled          bool
 
 	// Per UTC day state on server
 	dayRevisions     map[string]int64
@@ -216,14 +220,15 @@ type fakeRankingServer struct {
 func newFakeRankingServer(t *testing.T) *fakeRankingServer {
 	t.Helper()
 	f := &fakeRankingServer{
-		completeMode:   "created",
-		completeName:   "Alice",
-		completeAvatar: "1",
-		completeID:     "42",
-		dayRevisions:   make(map[string]int64),
-		dayDigests:     make(map[string][32]byte),
-		dayPayloads:    make(map[string]ReportPayload),
-		avatarBytes:    minimalWebP,
+		completeMode:      "created",
+		completeName:      "Alice",
+		completeAvatar:    "1",
+		completeAvatarURL: "https://avatars.githubusercontent.com/u/9919?v=4",
+		completeID:        "42",
+		dayRevisions:      make(map[string]int64),
+		dayDigests:        make(map[string][32]byte),
+		dayPayloads:       make(map[string]ReportPayload),
+		avatarBytes:       minimalWebP,
 	}
 	f.server = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.server.Close)
@@ -250,9 +255,6 @@ func (f *fakeRankingServer) handle(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.lastStartBody = body
-		if av, ok := body["avatar_id"]; ok && av != nil {
-			f.completeAvatar = fmt.Sprintf("%v", av)
-		}
 		reqID := fmt.Sprintf("req-%d", f.startCalls)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{
@@ -289,6 +291,7 @@ func (f *fakeRankingServer) handle(w http.ResponseWriter, r *http.Request) {
 				"client_id":    f.completeID,
 				"display_name": f.completeName,
 				"avatar_id":    f.completeAvatar,
+				"avatar_url":   f.completeAvatarURL,
 			})
 		default:
 			f.withdrawn = false
@@ -298,6 +301,7 @@ func (f *fakeRankingServer) handle(w http.ResponseWriter, r *http.Request) {
 				"client_id":    f.completeID,
 				"display_name": f.completeName,
 				"avatar_id":    f.completeAvatar,
+				"avatar_url":   f.completeAvatarURL,
 			})
 		}
 
@@ -396,6 +400,7 @@ func (f *fakeRankingServer) handle(w http.ResponseWriter, r *http.Request) {
 			ClientID:    f.completeID,
 			DisplayName: f.completeName,
 			AvatarID:    f.completeAvatar,
+			AvatarURL:   &f.completeAvatarURL,
 			Metric:      "88.50",
 		}
 		if parts[0] == BoardOverall {
@@ -533,13 +538,13 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 		t.Fatalf("expected 0 report attempts before opt-in, got %d", fake.reportAttempts)
 	}
 
-	// 2. Start registration WITHOUT explicit avatar_id -> must OMIT avatar_id from request body!
-	status, err := svc.StartRegistration(ctx, nil, "http://127.0.0.1:8080/ranking?oauth=returned")
+	// 2. Start registration never names an avatar, so the service shows the GitHub one.
+	status, err := svc.StartRegistration(ctx, "http://127.0.0.1:8080/ranking?oauth=returned")
 	if err != nil {
 		t.Fatalf("StartRegistration: %v", err)
 	}
 	if _, hasAvatar := fake.lastStartBody["avatar_id"]; hasAvatar {
-		t.Fatalf("expected avatar_id omitted when user did not select one, got %+v", fake.lastStartBody)
+		t.Fatalf("expected avatar_id omitted from register/start, got %+v", fake.lastStartBody)
 	}
 	if status.ParticipationState != repository.RankingStatePendingOAuth || status.PendingOAuth == nil {
 		t.Fatalf("expected pending_oauth status, got %+v", status)
@@ -554,8 +559,9 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 	}
 	fake.completeMode = "created"
 	doneOut, err := svc.CompleteRegistration(ctx)
-	if err != nil || doneOut.Outcome != "completed" || !doneOut.Created || doneOut.Status.ClientID != "42" || !doneOut.Status.ReportingEnabled {
-		t.Fatalf("expected completed(created), got %+v err=%v", doneOut, err)
+	if err != nil || doneOut.Outcome != "completed" || !doneOut.Created || doneOut.Status.ClientID != "42" || !doneOut.Status.ReportingEnabled ||
+		doneOut.Status.AvatarURL != "https://avatars.githubusercontent.com/u/9919?v=4" {
+		t.Fatalf("expected completed(created) with the GitHub avatar, got %+v err=%v", doneOut, err)
 	}
 
 	// 5. Seed both UTC yesterday and UTC today usage -> dual-day sync uploads both at revision 1!
@@ -648,7 +654,7 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 		t.Fatalf("expected paused server_id_mismatch state, got %+v", stMismatch)
 	}
 
-	// Restore serverID, pause/resume check, then Withdraw -> preserves credential -> Rejoin with explicit avatar_id="12" reuses SAME credential!
+	// Restore serverID, pause/resume check, then Withdraw -> preserves credential -> Rejoin reuses SAME credential!
 	serverID = testServerID
 	cfg, _ := repo.GetRankingConfig(ctx)
 	cfg.ParticipationState = repository.RankingStateActive
@@ -659,26 +665,25 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 	if err != nil || stWithdrawn.ParticipationState != repository.RankingStateWithdrawn || !stWithdrawn.HasCredential || stWithdrawn.ReportingEnabled {
 		t.Fatalf("unexpected withdrawn status: %+v err=%v", stWithdrawn, err)
 	}
-	avatar12 := "12"
-	if _, err := svc.StartRegistration(ctx, &avatar12, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx, ""); err != nil {
 		t.Fatalf("rejoin StartRegistration: %v", err)
 	}
 	if fake.lastAuthHeader != firstAuth {
 		t.Fatal("rejoin must reuse preserved writer credential instead of minting a new one")
 	}
-	if fake.lastStartBody["avatar_id"] != "12" {
-		t.Fatalf("expected explicit avatar_id '12', got %+v", fake.lastStartBody)
-	}
+	// An avatar URL off GitHub's account-avatar shape is dropped rather than stored or proxied.
 	fake.completeMode = "ok"
 	fake.completeName = "Alice Updated"
+	fake.completeAvatarURL = "https://evil.example.test/u/9919"
 	rejoinOut, err := svc.CompleteRegistration(ctx)
-	if err != nil || rejoinOut.Outcome != "completed" || rejoinOut.Status.DisplayName != "Alice Updated" || rejoinOut.Status.AvatarID != "12" {
+	if err != nil || rejoinOut.Outcome != "completed" || rejoinOut.Status.DisplayName != "Alice Updated" || rejoinOut.Status.AvatarURL != "" {
 		t.Fatalf("unexpected rejoin outcome: %+v err=%v", rejoinOut, err)
 	}
 
 	// 10. Public leaderboard caching + ETag 304 + avatar catalog path traversal filtering + WebP validation.
 	lb1, myID, err := svc.GetLeaderboard(ctx, BoardOverall, PeriodToday, false)
-	if err != nil || myID != "42" || len(lb1.Entries) != 1 || lb1.Entries[0].Details == nil || lb1.Entries[0].Details.TotalTokens != "9007199254740993" {
+	if err != nil || myID != "42" || len(lb1.Entries) != 1 || lb1.Entries[0].Details == nil || lb1.Entries[0].Details.TotalTokens != "9007199254740993" ||
+		lb1.Entries[0].AvatarURL != nil {
 		t.Fatalf("unexpected leaderboard: %+v myID=%q err=%v", lb1, myID, err)
 	}
 	// Cached hit -> no upstream call.
@@ -719,7 +724,7 @@ func TestRankingRegressionHoldAndExpiredDayAndIngestDisabled(t *testing.T) {
 	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
 
 	// Register and sync 2 events on today.
-	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.CompleteRegistration(ctx); err != nil {
@@ -782,7 +787,7 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
 
 	// Denied and expired OAuth outcomes preserve local credential and reset pending state.
-	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	fake.completeMode = "denied"
@@ -790,7 +795,7 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 	if err != nil || outDenied.Outcome != "denied" || outDenied.Status.PendingOAuth != nil || !outDenied.Status.HasCredential {
 		t.Fatalf("unexpected denied outcome: %+v err=%v", outDenied, err)
 	}
-	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	fake.completeMode = "expired"
@@ -800,7 +805,7 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 	}
 
 	// An ordinary upstream error keeps the pending registration and the settings revision.
-	started, err := svc.StartRegistration(ctx, nil, "")
+	started, err := svc.StartRegistration(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -856,7 +861,7 @@ func TestRankingDeploymentEndpointDoesNotReuseOldBinding(t *testing.T) {
 	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
 	serverID, ingestActive := testServerID, true
 	original, repo := setupTestRankingService(t, oldServer.server.URL, &now, &serverID, &ingestActive)
-	if _, err := original.StartRegistration(ctx, nil, ""); err != nil {
+	if _, err := original.StartRegistration(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := original.CompleteRegistration(ctx); err != nil {
@@ -890,7 +895,7 @@ func TestRankingDeploymentEndpointDoesNotReuseOldBinding(t *testing.T) {
 	if _, myID, err := switched.GetLeaderboard(ctx, BoardOverall, PeriodToday, false); err != nil || myID != "" || newServer.leaderboardCalls.Load() != 1 {
 		t.Fatalf("expected public leaderboard from new service without old seat, myID=%q err=%v", myID, err)
 	}
-	if _, err := switched.StartRegistration(ctx, nil, ""); !errors.Is(err, ErrServiceURLMismatch) {
+	if _, err := switched.StartRegistration(ctx, ""); !errors.Is(err, ErrServiceURLMismatch) {
 		t.Fatalf("start on changed endpoint: %v", err)
 	}
 	if _, err := switched.CompleteRegistration(ctx); !errors.Is(err, ErrServiceURLMismatch) {
@@ -915,7 +920,7 @@ func TestRankingDeploymentEndpointDoesNotReuseOldBinding(t *testing.T) {
 		reset.ParticipationState != repository.RankingStateNotJoined {
 		t.Fatalf("reset on changed endpoint: status=%+v err=%v", reset, err)
 	}
-	if _, err := switched.StartRegistration(ctx, nil, ""); err != nil {
+	if _, err := switched.StartRegistration(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	if newServer.startCalls != 1 || newServer.lastAuthHeader == oldServer.lastAuthHeader {
@@ -931,7 +936,7 @@ func TestRankingSyncResendsPendingOverrideAndSkipsPrunedDays(t *testing.T) {
 	ingestActive := true
 	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
 
-	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.CompleteRegistration(ctx); err != nil {
@@ -1019,7 +1024,7 @@ func TestRankingRegistrationGateSkipsPendingAndAbortsActivationOnGateFailure(t *
 	ingestActive := true
 	svc, _ := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
 
-	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	gateCalls := 0
@@ -1099,6 +1104,80 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 	if !isValidWebP(minimalWebP) || isValidWebP(headerOnly) || isValidWebP(minimalWebP[:len(minimalWebP)-4]) || isValidWebP(overlongChunk) {
 		t.Fatal("expected the complete WebP accepted and header-only, truncated or overlong-chunk payloads refused")
 	}
+	// 1b. Only GitHub's canonical account avatar URL is read, and the proxy asks for its own size.
+	for raw, want := range map[string]GitHubAvatarRef{
+		"https://avatars.githubusercontent.com/u/9919":     {UserID: "9919"},
+		"https://avatars.githubusercontent.com/u/9919?v=4": {UserID: "9919", Version: "4"},
+	} {
+		if got, ok := ParseGitHubAvatarURL(raw); !ok || got != want || got.String() != raw {
+			t.Fatalf("ParseGitHubAvatarURL(%q) = %+v, %v", raw, got, ok)
+		}
+	}
+	for _, raw := range []string{
+		"http://avatars.githubusercontent.com/u/9919",
+		"https://avatars.githubusercontent.com.evil.test/u/9919",
+		"https://user@avatars.githubusercontent.com/u/9919",
+		"https://avatars.githubusercontent.com/u/0",
+		"https://avatars.githubusercontent.com/u/9919/../1",
+		"https://avatars.githubusercontent.com/u/9919?s=4000",
+		"https://avatars.githubusercontent.com/u/9919?v=4&s=1",
+		"https://avatars.githubusercontent.com/u/9919#v=4",
+		"https://avatars.githubusercontent.com/in/15368",
+	} {
+		if _, ok := ParseGitHubAvatarURL(raw); ok {
+			t.Fatalf("expected %q refused", raw)
+		}
+	}
+	var pngAvatar bytes.Buffer
+	if err := png.Encode(&pngAvatar, image.NewGray(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	var avatarQuery string
+	var avatarFetches atomic.Int32
+	githubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		avatarQuery = r.URL.RequestURI()
+		avatarFetches.Add(1)
+		switch r.URL.Path {
+		case "/u/9919":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write(pngAvatar.Bytes())
+		case "/u/7":
+			_, _ = w.Write([]byte("<svg xmlns='http://www.w3.org/2000/svg'/>"))
+		case "/u/6":
+			_, _ = w.Write(minimalWebP)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(githubSrv.Close)
+	githubClient := NewClient(githubSrv.Client().Transport, 5*time.Second)
+	githubClient.githubAvatarOrigin = githubSrv.URL
+	avatar, err := githubClient.GetGitHubAvatar(ctx, GitHubAvatarRef{UserID: "9919", Version: "4"})
+	if err != nil || avatar.ContentType != "image/png" || avatarQuery != "/u/9919?s=112&v=4" {
+		t.Fatalf("expected a sniffed PNG fetched at the proxy size, got %q from %q err=%v", avatar.ContentType, avatarQuery, err)
+	}
+	for _, userID := range []string{"7", "6"} {
+		if _, err := githubClient.GetGitHubAvatar(ctx, GitHubAvatarRef{UserID: userID}); !errors.Is(err, ErrUpstreamProtocol) {
+			t.Fatalf("expected avatar %s refused as neither PNG, JPEG nor GIF, got %v", userID, err)
+		}
+	}
+	if _, err := githubClient.GetGitHubAvatar(ctx, GitHubAvatarRef{UserID: "8"}); !errors.As(err, &upErr) || upErr.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected a missing avatar reported as upstream 404, got %v", err)
+	}
+	// Only a versioned avatar is kept: GitHub changes the version whenever the image changes.
+	avatarNow := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	avatarServerID, avatarIngest := testServerID, true
+	avatarSvc, _ := setupTestRankingService(t, githubSrv.URL, &avatarNow, &avatarServerID, &avatarIngest)
+	avatarSvc.client.githubAvatarOrigin = githubSrv.URL
+	avatarFetches.Store(0)
+	for _, ref := range []GitHubAvatarRef{{UserID: "9919", Version: "4"}, {UserID: "9919", Version: "4"}, {UserID: "9919"}, {UserID: "9919"}} {
+		if _, err := avatarSvc.GetGitHubAvatar(ctx, ref); err != nil {
+			t.Fatalf("GetGitHubAvatar(%+v): %v", ref, err)
+		}
+	}
+	if got := avatarFetches.Load(); got != 3 {
+		t.Fatalf("expected the versioned avatar fetched once and the unversioned one each time, got %d fetches", got)
+	}
 	if err := validateAuthorizeURL("https://rank.example:443", "https://rank.example/auth/github?state=1"); err != nil {
 		t.Fatalf("expected the default port to match an origin that omits it: %v", err)
 	}
@@ -1126,7 +1205,7 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 		}))
 		t.Cleanup(echoStartSrv.Close)
 		echoStartClient := NewClient(echoStartSrv.Client().Transport, 5*time.Second)
-		if _, startErr := echoStartClient.StartRegistration(ctx, echoStartSrv.URL, "writer-secret-token", testServerID, "", nil); !errors.Is(startErr, ErrUpstreamProtocol) {
+		if _, startErr := echoStartClient.StartRegistration(ctx, echoStartSrv.URL, "writer-secret-token", testServerID, ""); !errors.Is(startErr, ErrUpstreamProtocol) {
 			t.Fatalf("expected ErrUpstreamProtocol when start response echoes writer secret, got %v", startErr)
 		}
 	}
@@ -1187,7 +1266,7 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 		t.Fatalf("expected not_joined GetStatus to skip full daily usage scan, got %+v", stNotJoined.Today)
 	}
 
-	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	pollGateErr := errors.New("pre-poll audit failed")
@@ -1241,7 +1320,7 @@ func TestRankingUnsavedConflictHoldBlocksResendUntilPersisted(t *testing.T) {
 	ingestActive := true
 	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
 
-	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.CompleteRegistration(ctx); err != nil {

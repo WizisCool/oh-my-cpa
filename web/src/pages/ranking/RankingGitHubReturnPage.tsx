@@ -168,7 +168,7 @@ export function RankingGitHubReturnPage() {
           <div className={styles['return-mark']} aria-hidden="true">
             {seat ? (
               <span key="seat" className={styles['return-seat']}>
-                <RankingAvatar avatarId={seat.avatar_id} name={seat.display_name ?? ''} size={56} />
+                <RankingAvatar avatarUrl={seat.avatar_url} avatarId={seat.avatar_id} name={seat.display_name ?? ''} size={56} />
                 <span className={styles['return-badge']}><CheckOutlined /></span>
               </span>
             ) : (

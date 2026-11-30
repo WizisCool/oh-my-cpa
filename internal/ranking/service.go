@@ -130,7 +130,6 @@ type cachedDaySummary struct {
 // PendingOAuthStatus describes an in-flight GitHub registration transaction.
 type PendingOAuthStatus struct {
 	AuthorizeURL string `json:"authorize_url"`
-	AvatarID     string `json:"avatar_id,omitempty"`
 	StartedAtMS  *int64 `json:"started_at_ms,omitempty"`
 	ExpiresAtMS  *int64 `json:"expires_at_ms,omitempty"`
 	IsExpired    bool   `json:"is_expired"`
@@ -171,6 +170,7 @@ type Status struct {
 	ClientID           string              `json:"client_id,omitempty"`
 	DisplayName        string              `json:"display_name,omitempty"`
 	AvatarID           string              `json:"avatar_id,omitempty"`
+	AvatarURL          string              `json:"avatar_url,omitempty"`
 	BoundServerID      string              `json:"bound_server_id,omitempty"`
 	CPAServerID        string              `json:"cpa_server_id,omitempty"`
 	CPAServerIDChecked bool                `json:"cpa_server_id_checked"`
@@ -510,6 +510,38 @@ func (s *Service) GetAvatarImage(ctx context.Context, avatarIDRaw string) (Avata
 	return img, nil
 }
 
+// GetGitHubAvatar fetches and caches one GitHub account avatar.
+func (s *Service) GetGitHubAvatar(ctx context.Context, ref GitHubAvatarRef) (AvatarImage, error) {
+	if !ref.IsValid() {
+		return AvatarImage{}, ErrInvalidParameter
+	}
+	// A versioned avatar never changes, since GitHub bumps the version with the image; an
+	// unversioned one is fetched each time and left to the browser's own cache.
+	key := "github|" + ref.String()
+	isImmutable := ref.Version != ""
+	s.cacheMu.RLock()
+	if img, found := s.avatarImageCache[key]; found {
+		s.cacheMu.RUnlock()
+		return img, nil
+	}
+	s.cacheMu.RUnlock()
+
+	img, err := s.client.GetGitHubAvatar(ctx, ref)
+	if err != nil {
+		return AvatarImage{}, err
+	}
+	if !isImmutable {
+		return img, nil
+	}
+	s.cacheMu.Lock()
+	if len(s.avatarImageCache) > 256 {
+		s.avatarImageCache = make(map[string]AvatarImage)
+	}
+	s.avatarImageCache[key] = img
+	s.cacheMu.Unlock()
+	return img, nil
+}
+
 // UpdateSettings pauses or resumes background reporting.
 func (s *Service) UpdateSettings(ctx context.Context, input UpdateSettingsInput) (Status, error) {
 	s.opMu.Lock()
@@ -566,8 +598,7 @@ func (s *Service) UpdateSettings(ctx context.Context, input UpdateSettingsInput)
 
 // StartRegistration prepares or reuses an encrypted 32-byte writer credential,
 // validates live CPA server_id, and calls POST /v1/clients/register/start.
-// avatarID must be nil when the user did not explicitly select an avatar.
-func (s *Service) StartRegistration(ctx context.Context, avatarID *string, returnTo string) (Status, error) {
+func (s *Service) StartRegistration(ctx context.Context, returnTo string) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
@@ -581,17 +612,6 @@ func (s *Service) StartRegistration(ctx context.Context, avatarID *string, retur
 	}
 	if cfg.BoundServerID != "" && !strings.EqualFold(cfg.BoundServerID, cpaServerID) {
 		return Status{}, ErrServerIDMismatch
-	}
-
-	var validatedAvatar *string
-	if avatarID != nil {
-		trimmed := strings.TrimSpace(*avatarID)
-		if trimmed != "" {
-			if _, ok := parsePositiveInt64(trimmed); !ok {
-				return Status{}, ErrInvalidAvatar
-			}
-			validatedAvatar = &trimmed
-		}
 	}
 
 	var secret string
@@ -623,7 +643,7 @@ func (s *Service) StartRegistration(ctx context.Context, avatarID *string, retur
 		cfg.ConfigRevision = newRev
 	}
 
-	startResult, err := s.client.StartRegistration(ctx, cfg.ServiceURL, secret, cpaServerID, returnTo, validatedAvatar)
+	startResult, err := s.client.StartRegistration(ctx, cfg.ServiceURL, secret, cpaServerID, returnTo)
 	if err != nil {
 		s.recordConfigErrorLocked(ctx, &cfg, err)
 		return Status{}, err
@@ -634,11 +654,6 @@ func (s *Service) StartRegistration(ctx context.Context, avatarID *string, retur
 	cfg.BoundServerID = cpaServerID
 	cfg.PendingRequestID = startResult.RequestID
 	cfg.PendingAuthorizeURL = startResult.AuthorizeURL
-	if validatedAvatar != nil {
-		cfg.PendingAvatarID = *validatedAvatar
-	} else {
-		cfg.PendingAvatarID = ""
-	}
 	cfg.PendingStartedAtMS = &nowMS
 	cfg.PendingExpiresAtMS = &expiresMS
 	if cfg.ParticipationState == repository.RankingStateNotJoined {
@@ -788,7 +803,8 @@ func (s *Service) CompleteRegistrationWithGates(
 		}, nil
 	}
 
-	if secret != "" && (strings.Contains(result.DisplayName, secret) || strings.Contains(result.ClientID, secret) || strings.Contains(result.AvatarID, secret)) {
+	if secret != "" && (strings.Contains(result.DisplayName, secret) || strings.Contains(result.ClientID, secret) || strings.Contains(result.AvatarID, secret) ||
+		(result.AvatarURL != nil && strings.Contains(*result.AvatarURL, secret))) {
 		return CompleteRegistrationOutcome{}, fmt.Errorf("%w: registration profile contained sensitive credential material", ErrUpstreamProtocol)
 	}
 
@@ -803,9 +819,13 @@ func (s *Service) CompleteRegistrationWithGates(
 	cfg.ClientID = result.ClientID
 	cfg.DisplayName = result.DisplayName
 	cfg.AvatarID = result.AvatarID
+	cfg.AvatarURL = ""
+	if result.AvatarURL != nil {
+		cfg.AvatarURL = *result.AvatarURL
+	}
 	clearPendingRegistration(&cfg)
 	if wasPaused {
-		// Re-authorizing solely to update avatar/nickname while paused stays paused.
+		// Re-authorizing solely to sync the GitHub name and avatar while paused stays paused.
 		cfg.ParticipationState = repository.RankingStatePaused
 		cfg.ReportingEnabled = false
 	} else {
@@ -1382,7 +1402,6 @@ func (s *Service) buildStatus(ctx context.Context, cfg repository.RankingConfig,
 		isExpired := cfg.PendingExpiresAtMS != nil && now.UnixMilli() >= *cfg.PendingExpiresAtMS
 		pending = &PendingOAuthStatus{
 			AuthorizeURL: cfg.PendingAuthorizeURL,
-			AvatarID:     cfg.PendingAvatarID,
 			StartedAtMS:  cfg.PendingStartedAtMS,
 			ExpiresAtMS:  cfg.PendingExpiresAtMS,
 			IsExpired:    isExpired,
@@ -1405,6 +1424,7 @@ func (s *Service) buildStatus(ctx context.Context, cfg repository.RankingConfig,
 		ClientID:           cfg.ClientID,
 		DisplayName:        cfg.DisplayName,
 		AvatarID:           cfg.AvatarID,
+		AvatarURL:          cfg.AvatarURL,
 		BoundServerID:      cfg.BoundServerID,
 		CPAServerID:        cpaServerID,
 		CPAServerIDChecked: checked,
@@ -1586,7 +1606,6 @@ func (s *Service) invalidateCaches() {
 func clearPendingRegistration(cfg *repository.RankingConfig) {
 	cfg.PendingRequestID = ""
 	cfg.PendingAuthorizeURL = ""
-	cfg.PendingAvatarID = ""
 	cfg.PendingStartedAtMS = nil
 	cfg.PendingExpiresAtMS = nil
 }

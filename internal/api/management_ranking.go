@@ -40,18 +40,6 @@ type RankingLeaderboardResponseDTO struct {
 	TotalEntries int                        `json:"total_entries"`
 }
 
-// RankingAvatarItemDTO names one selectable avatar proxied through OMC.
-type RankingAvatarItemDTO struct {
-	AvatarID string `json:"avatar_id"`
-	URL      string `json:"url"`
-}
-
-// RankingAvatarCatalogDTO lists selectable avatars from the configured Ranking service.
-type RankingAvatarCatalogDTO struct {
-	DefaultAvatarID string                 `json:"default_avatar_id"`
-	Avatars         []RankingAvatarItemDTO `json:"avatars"`
-}
-
 // RankingPreviewResponseDTO exposes the exact anonymized UTC daily snapshot OMC reports.
 type RankingPreviewResponseDTO = ranking.PreviewSnapshot
 
@@ -59,11 +47,6 @@ type RankingPreviewResponseDTO = ranking.PreviewSnapshot
 type RankingUpdateSettingsRequestDTO struct {
 	ReportingEnabled *bool  `json:"reporting_enabled,omitempty"`
 	ConfigRevision   *int64 `json:"config_revision,omitempty"`
-}
-
-// RankingStartRegistrationRequestDTO begins GitHub OAuth registration or avatar/profile re-sync.
-type RankingStartRegistrationRequestDTO struct {
-	AvatarID *string `json:"avatar_id,omitempty"`
 }
 
 // RankingCompleteRegistrationResponseDTO reports the outcome of polling register/complete.
@@ -127,8 +110,6 @@ func (h *Handler) writeRankingError(writer http.ResponseWriter, err error) {
 		writeErrorCode(writer, http.StatusBadRequest, "invalid_service_url", err.Error())
 	case errors.Is(err, ranking.ErrInvalidParameter):
 		writeErrorCode(writer, http.StatusBadRequest, "invalid_parameter", err.Error())
-	case errors.Is(err, ranking.ErrInvalidAvatar):
-		writeErrorCode(writer, http.StatusUnprocessableEntity, "invalid_avatar", err.Error())
 	case errors.Is(err, ranking.ErrServiceURLMismatch):
 		writeErrorCode(writer, http.StatusConflict, "service_url_mismatch", err.Error())
 	case errors.Is(err, ranking.ErrCPAServerIDUnavailable):
@@ -166,10 +147,6 @@ func (h *Handler) writeRankingError(writer http.ResponseWriter, err error) {
 		}
 		writeErrorCode(writer, http.StatusInternalServerError, "ranking_internal_error", "internal ranking error")
 	}
-}
-
-func (h *Handler) rankingAvatarURL(avatarID int64) string {
-	return joinURLPath(h.cfg.BasePath, "/api/v1/management/ranking/avatars/"+strconv.FormatInt(avatarID, 10))
 }
 
 // rankingGitHubReturnPath is the console page the ranking service sends the browser back to once
@@ -292,50 +269,6 @@ func (h *Handler) getRankingLeaderboard(writer http.ResponseWriter, request *htt
 	})
 }
 
-// @Summary List selectable ranking avatars
-// @Description Return the configured ranking service's avatar catalog with OMC-proxied image URLs.
-// @Tags Ranking
-// @Produce json
-// @Security CookieAuth
-// @Param refresh query boolean false "Bypass local catalog cache"
-// @Success 200 {object} RankingAvatarCatalogDTO
-// @Failure 401 {object} ErrorResponseDTO
-// @Failure 500 {object} ErrorResponseDTO
-// @Failure 502 {object} ErrorResponseDTO
-// @Failure 503 {object} ErrorResponseDTO
-// @Router /v1/management/ranking/avatars [get]
-func (h *Handler) getRankingAvatars(writer http.ResponseWriter, request *http.Request) {
-	writer.Header().Set("Cache-Control", "no-store")
-	var (
-		catalog ranking.AvatarCatalog
-		err     error
-	)
-	if h.cfg.IsDemoMode {
-		catalog = demo.RankingAvatarCatalog()
-	} else {
-		if !h.rankingReady(writer) {
-			return
-		}
-		forceRefresh := strings.EqualFold(request.URL.Query().Get("refresh"), "true")
-		catalog, err = h.ranking.GetAvatarCatalog(request.Context(), forceRefresh)
-		if err != nil {
-			h.writeRankingError(writer, err)
-			return
-		}
-	}
-	items := make([]RankingAvatarItemDTO, 0, len(catalog.Avatars))
-	for _, av := range catalog.Avatars {
-		items = append(items, RankingAvatarItemDTO{
-			AvatarID: strconv.FormatInt(av.AvatarID, 10),
-			URL:      h.rankingAvatarURL(av.AvatarID),
-		})
-	}
-	writeJSON(writer, http.StatusOK, RankingAvatarCatalogDTO{
-		DefaultAvatarID: strconv.FormatInt(catalog.DefaultAvatarID, 10),
-		Avatars:         items,
-	})
-}
-
 // @Summary Fetch one ranking avatar image
 // @Description Proxy and cache one validated ranking avatar image by its catalog ID.
 // @Tags Ranking
@@ -387,6 +320,10 @@ func (h *Handler) getRankingAvatarImage(writer http.ResponseWriter, request *htt
 		h.writeRankingError(writer, err)
 		return
 	}
+	writeRankingAvatarImage(writer, request, img)
+}
+
+func writeRankingAvatarImage(writer http.ResponseWriter, request *http.Request, img ranking.AvatarImage) {
 	etag := img.ETag
 	if etag == "" {
 		sum := sha256.Sum256(img.Data)
@@ -421,6 +358,64 @@ func (h *Handler) getRankingAvatarImage(writer http.ResponseWriter, request *htt
 // @Router /v1/management/ranking/avatars/{id} [head]
 func (h *Handler) headRankingAvatarImage(writer http.ResponseWriter, request *http.Request) {
 	h.getRankingAvatarImage(writer, request)
+}
+
+// @Summary Fetch a seat's GitHub avatar
+// @Description Proxy and cache the GitHub avatar the ranking service names for a seat, validated as a PNG, JPEG or GIF image.
+// @Tags Ranking
+// @Produce image/png
+// @Security CookieAuth
+// @Param user_id path string true "Positive numeric GitHub user ID"
+// @Param v query string false "GitHub avatar version"
+// @Success 200 {file} binary "Avatar image"
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 404 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/avatars/github/{user_id} [get]
+func (h *Handler) getRankingGitHubAvatar(writer http.ResponseWriter, request *http.Request) {
+	ref := ranking.GitHubAvatarRef{
+		UserID:  strings.TrimSpace(chi.URLParam(request, "user_id")),
+		Version: strings.TrimSpace(request.URL.Query().Get("v")),
+	}
+	if !ref.IsValid() {
+		writeErrorCode(writer, http.StatusBadRequest, "invalid_parameter", "invalid GitHub avatar reference")
+		return
+	}
+	if h.ranking == nil {
+		writeErrorCode(writer, http.StatusServiceUnavailable, "ranking_unavailable", "ranking service is unavailable")
+		return
+	}
+	img, err := h.ranking.GetGitHubAvatar(request.Context(), ref)
+	if err != nil {
+		var upErr *ranking.UpstreamError
+		if errors.As(err, &upErr) && upErr.StatusCode == http.StatusNotFound {
+			writeErrorCode(writer, http.StatusNotFound, "not_found", "avatar not found")
+			return
+		}
+		h.writeRankingError(writer, err)
+		return
+	}
+	writeRankingAvatarImage(writer, request, img)
+}
+
+// @Summary Check a seat's GitHub avatar headers
+// @Description Return headers and cache validator for the GitHub avatar the ranking service names for a seat.
+// @Tags Ranking
+// @Produce image/png
+// @Security CookieAuth
+// @Param user_id path string true "Positive numeric GitHub user ID"
+// @Param v query string false "GitHub avatar version"
+// @Success 200 {string} string "OK"
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 404 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/ranking/avatars/github/{user_id} [head]
+func (h *Handler) headRankingGitHubAvatar(writer http.ResponseWriter, request *http.Request) {
+	h.getRankingGitHubAvatar(writer, request)
 }
 
 // @Summary Preview anonymized UTC daily ranking snapshot
@@ -535,10 +530,8 @@ func (h *Handler) putRankingSettings(writer http.ResponseWriter, request *http.R
 // @Summary Start GitHub OAuth ranking registration
 // @Description Generate or reuse the encrypted writer credential, verify live CPA server_id, and start GitHub OAuth registration with the configured Ranking service.
 // @Tags Ranking
-// @Accept json
 // @Produce json
 // @Security CookieAuth
-// @Param body body RankingStartRegistrationRequestDTO false "Optional explicit avatar selection"
 // @Success 200 {object} RankingStatusDTO
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
@@ -554,23 +547,13 @@ func (h *Handler) postRankingRegisterStart(writer http.ResponseWriter, request *
 	if !h.rankingReady(writer) {
 		return
 	}
-	var input RankingStartRegistrationRequestDTO
-	if request.ContentLength != 0 {
-		if err := decodeManagementJSON(writer, request, managementRankingBodyLimit, &input); err != nil {
-			return
-		}
-	}
-	auditDetails := map[string]any{}
-	if input.AvatarID != nil && strings.TrimSpace(*input.AvatarID) != "" {
-		auditDetails["avatar_id"] = strings.TrimSpace(*input.AvatarID)
-	}
-	if err := h.recordAudit(request, "ranking.register.start", "ranking", "default", "attempt", auditDetails); err != nil {
+	if err := h.recordAudit(request, "ranking.register.start", "ranking", "default", "attempt", nil); err != nil {
 		writeAuditFailure(writer, "audit log failure; ranking registration aborted")
 		return
 	}
-	status, err := h.ranking.StartRegistration(request.Context(), input.AvatarID, h.rankingReturnToURL(request))
+	status, err := h.ranking.StartRegistration(request.Context(), h.rankingReturnToURL(request))
 	if err != nil {
-		_ = h.recordAudit(request, "ranking.register.start", "ranking", "default", "failure", auditDetails)
+		_ = h.recordAudit(request, "ranking.register.start", "ranking", "default", "failure", nil)
 		h.writeRankingError(writer, err)
 		return
 	}
