@@ -14,6 +14,8 @@ import { MOTION_ARRIVAL } from '../src/theme/themeConfig';
 import type { UsageEvent } from '../src/types/usageEvents';
 import { useOAuthManagementViewState } from '../src/pages/oauthManagement/useOAuthManagementViewState';
 import { parseOAuthManagementView } from '../src/pages/oauthManagement/oauthWorkspaceLogic';
+import { useProviderOrder } from '../src/components/providers/useProviderOrder';
+import type { ProviderItem } from '../src/types/providers';
 
 let api: OmcApi;
 const writes = () => api.preferenceWrites();
@@ -35,6 +37,21 @@ function RequestView() {
     <output aria-label="view">{JSON.stringify({ grouping: view.grouping, query: view.query })}</output>
     <button disabled={!view.isEnabled} onClick={() => view.changeGrouping('source')}>Group requests</button>
     <button disabled={!view.isEnabled} onClick={() => view.commit({ auth_type: ['oauth'], latency_min: ['300'] })}>Filter requests</button>
+  </>;
+}
+
+const PROVIDER_ROWS = [
+  { id: 'openai-compat-0', name: 'Low', priority: 1 },
+  { id: 'openai-compat-1', name: 'Unset' },
+  { id: 'openai-compat-2', name: 'High', priority: 9 },
+] as ProviderItem[];
+
+function ProviderView() {
+  const order = useProviderOrder(PROVIDER_ROWS);
+  return <>
+    <output aria-label="view">{JSON.stringify({ sort: order.sort, ids: order.ordered.map((row) => row.id) })}</output>
+    <button disabled={!order.loaded} onClick={() => void order.setSort('priority-desc')}>Sort providers</button>
+    <button disabled={!order.loaded} onClick={() => order.move('openai-compat-1', 'openai-compat-2', 'before')}>Move provider</button>
   </>;
 }
 
@@ -478,5 +495,87 @@ describe('request column visibility and ordering preferences', () => {
     } finally {
       setReducedMotionPreference('system');
     }
+  });
+
+  it('sorts providers by priority over the custom order and turns a drag under it into the custom order', async () => {
+    api.state.preferences.provider_order = { 'openai-compat-0': '0', 'openai-compat-1': '1', 'openai-compat-2': '2' };
+    const first = mount(<ProviderView />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Sort providers' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(readView()).toEqual({ sort: 'custom', ids: ['openai-compat-0', 'openai-compat-1', 'openai-compat-2'] });
+    fireEvent.click(screen.getByRole('button', { name: 'Sort providers' }));
+    await waitFor(() => expect(api.state.preferences.provider_list_view).toEqual({ sort: 'priority-desc' }));
+    expect(readView()).toEqual({ sort: 'priority-desc', ids: ['openai-compat-2', 'openai-compat-0', 'openai-compat-1'] });
+    first.unmount();
+    mount(<ProviderView />);
+    await waitFor(() => expect(readView().sort).toBe('priority-desc'));
+    // The drop is placed in the order on screen, which then becomes the stored custom order.
+    fireEvent.click(screen.getByRole('button', { name: 'Move provider' }));
+    await waitFor(() => expect(api.state.preferences.provider_list_view).toEqual({ sort: 'custom' }));
+    expect(api.state.preferences.provider_order).toEqual({ 'openai-compat-1': '0', 'openai-compat-2': '1', 'openai-compat-0': '2' });
+    expect(readView()).toEqual({ sort: 'custom', ids: ['openai-compat-1', 'openai-compat-2', 'openai-compat-0'] });
+  });
+
+  it('keeps the priority sort when a drag under it cannot store the order', async () => {
+    api.state.preferences.provider_list_view = { sort: 'priority-desc' };
+    mount(<ProviderView />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Move provider' }) as HTMLButtonElement).disabled).toBe(false));
+    api.on('PUT', /^\/preferences\/provider_order$/, () => json({ error: 'write_busy' }, 503));
+    fireEvent.click(screen.getByRole('button', { name: 'Move provider' }));
+    await screen.findByText('write_busy');
+    await waitFor(() => expect(readView()).toEqual({ sort: 'priority-desc', ids: ['openai-compat-2', 'openai-compat-0', 'openai-compat-1'] }));
+    expect(writes().map((write) => write.key)).toEqual(['provider_order']);
+  });
+
+  it('draws a drop under the priority sort where it landed while the order is still saving', async () => {
+    api.state.preferences.provider_order = { 'openai-compat-0': '0', 'openai-compat-1': '1', 'openai-compat-2': '2' };
+    api.state.preferences.provider_list_view = { sort: 'priority-desc' };
+    const rows = [
+      { id: 'openai-compat-0', name: 'First', priority: 5 },
+      { id: 'openai-compat-1', name: 'Second', priority: 5 },
+      { id: 'openai-compat-2', name: 'Low', priority: 1 },
+    ] as ProviderItem[];
+    function EqualPriorityView() {
+      const order = useProviderOrder(rows);
+      return <>
+        <output aria-label="view">{JSON.stringify(order.ordered.map((row) => row.id))}</output>
+        <button disabled={!order.loaded} onClick={() => order.move('openai-compat-0', 'openai-compat-2', 'after')}>Drop below</button>
+      </>;
+    }
+    mount(<EqualPriorityView />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Drop below' }) as HTMLButtonElement).disabled).toBe(false));
+    const rankWrite = api.hold('PUT', /^\/preferences\/provider_order$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Drop below' }));
+    await rankWrite.arrived;
+    // The stored ranks already put Second ahead of First; the drop keeps First below Low regardless.
+    expect(readView()).toEqual(['openai-compat-1', 'openai-compat-2', 'openai-compat-0']);
+    await act(async () => { rankWrite.release(); });
+    await waitFor(() => expect(api.state.preferences.provider_list_view).toEqual({ sort: 'custom' }));
+    expect(readView()).toEqual(['openai-compat-1', 'openai-compat-2', 'openai-compat-0']);
+  });
+
+  it('keeps a sort the operator chose while a drag under the priority sort was still saving', async () => {
+    api.state.preferences.provider_list_view = { sort: 'priority-desc' };
+    function ChoosingView() {
+      const order = useProviderOrder(PROVIDER_ROWS);
+      return <>
+        <output aria-label="view">{JSON.stringify(order.sort)}</output>
+        <button disabled={!order.loaded} onClick={() => order.move('openai-compat-1', 'openai-compat-2', 'before')}>Move provider</button>
+        <button onClick={() => void order.setSort('custom')}>Choose custom</button>
+        <button onClick={() => void order.setSort('priority-desc')}>Choose priority</button>
+      </>;
+    }
+    mount(<ChoosingView />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Move provider' }) as HTMLButtonElement).disabled).toBe(false));
+    const rankWrite = api.hold('PUT', /^\/preferences\/provider_order$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Move provider' }));
+    await rankWrite.arrived;
+    fireEvent.click(screen.getByRole('button', { name: 'Choose custom' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose priority' }));
+    await waitFor(() => expect(writes().filter((write) => write.key === 'provider_list_view')).toHaveLength(2));
+    await act(async () => { rankWrite.release(); });
+    await waitFor(() => expect(writes().some((write) => write.key === 'provider_order')).toBe(true));
+    expect(writes().filter((write) => write.key === 'provider_list_view')).toHaveLength(2);
+    expect(api.state.preferences.provider_list_view).toEqual({ sort: 'priority-desc' });
+    expect(readView()).toBe('priority-desc');
   });
 });

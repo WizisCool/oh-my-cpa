@@ -33,6 +33,10 @@ const (
 	// which provider serves a request is the routing arrangement's business, never this order.
 	PreferenceProviderOrder = "provider_order"
 
+	// PreferenceProviderListView is the AI providers list's stored view: the order it is drawn in,
+	// the custom order above or CPA's routing priority. It only reads priority; it never writes it.
+	PreferenceProviderListView = "provider_list_view"
+
 	// PreferenceCredentialOrder is the OAuth list's display order: each provider section mapped
 	// to its credential file names in the order the operator arranged them. A credential the
 	// document does not name follows the named ones, so an added credential needs no rewrite.
