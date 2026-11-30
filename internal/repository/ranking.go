@@ -722,6 +722,25 @@ func parseRankingUTCDay(raw string) (time.Time, error) {
 	return parsed.UTC(), nil
 }
 
+// RecordRankingSyncOutcome stores when reporting last succeeded and its last error without
+// advancing config_revision: an outcome is not a settings change, so it must not invalidate a
+// settings edit the operator already has open.
+func (r *Repository) RecordRankingSyncOutcome(ctx context.Context, cfg RankingConfig) error {
+	if r == nil || r.SQL() == nil {
+		return errors.New("repository is not initialized")
+	}
+	cfg = normalizeRankingConfigForWrite(cfg)
+	if _, err := r.SQL().ExecContext(ctx, `
+		UPDATE usage_ranking_config
+		SET last_sync_at_ms = ?, last_error_code = ?, last_error_message = ?, last_error_at_ms = ?, updated_at_ms = ?
+		WHERE id = 1`,
+		cfg.LastSyncAtMS, cfg.LastErrorCode, cfg.LastErrorMessage, cfg.LastErrorAtMS, cfg.UpdatedAtMS,
+	); err != nil {
+		return fmt.Errorf("record usage ranking sync outcome: %w", err)
+	}
+	return nil
+}
+
 func normalizeRankingConfigForWrite(cfg RankingConfig) RankingConfig {
 	cfg.ServiceURL = strings.TrimSpace(cfg.ServiceURL)
 	if cfg.ServiceURL == "" {

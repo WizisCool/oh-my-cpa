@@ -561,12 +561,23 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 	seedUsageEvent(t, repo, "y-1", "claude-sonnet-4-5", now.Add(-20*time.Hour), 1000, &ttft200, 900, false)
 	seedUsageEvent(t, repo, "t-1", "gpt-5", now.Add(-1*time.Hour), 2000, &ttft200, 1100, false)
 
+	beforeSync := doneOut.Status.ConfigRevision
 	syncRes, err := svc.SyncNow(ctx, SyncOptions{Manual: true})
 	if err != nil {
 		t.Fatalf("SyncNow dual-day: %v", err)
 	}
 	if len(syncRes.SyncedDays) != 2 {
 		t.Fatalf("expected 2 synced days (yesterday + today), got %+v", syncRes)
+	}
+	// A report is not a settings change: a pause sent with the revision read before it still applies.
+	reportingOff, reportingOn := false, true
+	paused, err := svc.UpdateSettings(ctx, UpdateSettingsInput{ReportingEnabled: &reportingOff, ConfigRevision: &beforeSync})
+	if err != nil {
+		t.Fatalf("pause with the revision read before a sync: %v", err)
+	}
+	afterPause := paused.ConfigRevision
+	if _, err := svc.UpdateSettings(ctx, UpdateSettingsInput{ReportingEnabled: &reportingOn, ConfigRevision: &afterPause}); err != nil {
+		t.Fatalf("resume after pause: %v", err)
 	}
 	if fake.dayRevisions["2026-06-14"] != 1 || fake.dayRevisions["2026-06-15"] != 1 {
 		t.Fatalf("unexpected server revisions: %+v", fake.dayRevisions)

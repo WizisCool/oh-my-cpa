@@ -1188,9 +1188,7 @@ func (s *Service) sendPersistedDayLocked(ctx context.Context, cfg *repository.Ra
 		cfg.LastErrorMessage = ""
 		cfg.LastErrorAtMS = nil
 		cfg.UpdatedAtMS = nowMS
-		if newRev, saveErr := s.repo.UpsertRankingConfig(ctx, *cfg); saveErr == nil {
-			cfg.ConfigRevision = newRev
-		}
+		_ = s.repo.RecordRankingSyncOutcome(ctx, *cfg)
 		return "synced", false, nil
 	}
 
@@ -1327,11 +1325,14 @@ func (s *Service) haltSeatOnErrorLocked(ctx context.Context, cfg *repository.Ran
 	cfg.LastErrorMessage = upErr.Message
 	cfg.LastErrorAtMS = &nowMS
 	cfg.UpdatedAtMS = nowMS
+	// The seat itself changed state, which is a settings change an open edit must not overwrite.
 	if newRev, err := s.repo.UpsertRankingConfig(ctx, *cfg); err == nil {
 		cfg.ConfigRevision = newRev
 	}
 }
 
+// recordConfigErrorLocked notes the last error on the seat without counting it as a settings
+// change, so an operator's open edit stays valid.
 func (s *Service) recordConfigErrorLocked(ctx context.Context, cfg *repository.RankingConfig, err error) {
 	nowMS := s.nowFn().UnixMilli()
 	code := "ranking_error"
@@ -1345,9 +1346,7 @@ func (s *Service) recordConfigErrorLocked(ctx context.Context, cfg *repository.R
 	cfg.LastErrorMessage = msg
 	cfg.LastErrorAtMS = &nowMS
 	cfg.UpdatedAtMS = nowMS
-	if newRev, saveErr := s.repo.UpsertRankingConfig(ctx, *cfg); saveErr == nil {
-		cfg.ConfigRevision = newRev
-	}
+	_ = s.repo.RecordRankingSyncOutcome(ctx, *cfg)
 }
 
 func (s *Service) buildStatus(ctx context.Context, cfg repository.RankingConfig, cpaServerID string, checked bool) (Status, error) {
