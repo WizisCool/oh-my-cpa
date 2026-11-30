@@ -1806,6 +1806,10 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   background: var(--bg);
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
+  /* The rail's paint containment makes it a stacking context, which paints after an in-flow
+     sibling's box shadow and so covered the panel's leading ring and drop with the canvas. As a
+     stacking context of its own the panel paints later in tree order, over the rail. */
+  isolation: isolate;
 }
 .app-sider {
   flex: none;
