@@ -84,6 +84,7 @@ const FIXED_ROUTES = new Map([
   ['/api/v1/management/model-square', 'model-square'],
   ['/api/v1/management/overview', 'overview'],
   [`${TRENDS_PATH_PREFIX}quota`, 'trends-quota'],
+  ['/api/v1/management/ranking/status', 'ranking-status'],
   ['/api/v1/management/system', 'system'],
   ['/api/v1/management/system/releases', 'system-releases'],
   ['/api/v1/management/system/repository', 'system-repository'],
@@ -187,6 +188,28 @@ const PARAMETERISED_ROUTES = [
   { path: '/api/v1/management/insights/clients', resolve: (url) => `insights-clients-${insightsPresetOf(url)}` },
   { path: `${TRENDS_PATH_PREFIX}usage`, resolve: (url) => trendsResponseName(url, 'usage') },
   { path: `${TRENDS_PATH_PREFIX}telemetry`, resolve: (url) => trendsResponseName(url, 'telemetry') },
+  {
+    path: '/api/v1/management/ranking/leaderboard',
+    resolve: (url) => {
+      const board = (url.searchParams.get('board') ?? 'overall').toLowerCase();
+      const period = (url.searchParams.get('period') ?? 'today').toLowerCase();
+      const name = `ranking-leaderboard-${board}-${period}`;
+      return Object.hasOwn(dataset.responses, name) ? name : 'ranking-leaderboard-overall-today';
+    },
+  },
+  {
+    path: '/api/v1/management/ranking/preview',
+    resolve: (url) => ((url.searchParams.get('day') ?? '').toLowerCase() === 'yesterday' ? 'ranking-preview-yesterday' : 'ranking-preview-today'),
+  },
+  {
+    path: '/api/v1/management/ranking/avatars/{id}',
+    pattern: /^\/api\/v1\/management\/ranking\/avatars\/(\d+)$/,
+    resolve: (url) => {
+      const id = url.pathname.split('/').at(-1);
+      const name = `ranking-avatar-${id}`;
+      return Object.hasOwn(dataset.responses, name) ? name : 'ranking-avatar-1';
+    },
+  },
   {
     path: '/api/v1/management/dashboard/models',
     resolve: (url) => {

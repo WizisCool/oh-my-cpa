@@ -21,6 +21,7 @@ export const RECOVERABLE_CONSOLE_ROUTES: ReadonlySet<string> = new Set([
   '/dashboard',
   '/insights',
   '/trends',
+  '/ranking',
   '/usage/events',
   '/pricing',
   '/ai-providers',

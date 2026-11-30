@@ -26,6 +26,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/exchangerate"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/outbound"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/ranking"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/refresh"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/release"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -52,6 +53,7 @@ type App struct {
 	// pricing keeps model prices fresh from OpenRouter; nil-safe service.
 	pricing       *pricing.Service
 	exchangeRates *exchangerate.Service
+	ranking       *ranking.Service
 	// release observes both products' published versions. It is nil in demo mode,
 	// where nothing may leave the process at all.
 	release *release.Service
@@ -252,6 +254,30 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		db.Close()
 		return nil, err
 	}
+
+	var rankingService *ranking.Service
+	if !cfg.IsDemoMode {
+		hasUsagePipeline := pipeline != nil && pipeline.Runner() != nil
+		rankingService, err = ranking.NewService(ranking.Options{
+			Repo:       repo,
+			Cipher:     cipher,
+			Transport:  outboundTransport,
+			Logger:     logger,
+			InstanceID: "default",
+			ServiceURL: cfg.RankingServiceURL,
+			ResolveServerID: func(resolveCtx context.Context) (string, error) {
+				return resolveDefaultCPAServerID(resolveCtx, repo, cipher, cfg)
+			},
+			IsIngestActive: func() bool {
+				return hasUsagePipeline && cfg.Usage.Enabled && !strings.EqualFold(strings.TrimSpace(cfg.Usage.Mode), string(ingest.ModeOff))
+			},
+		})
+		if err != nil {
+			db.Close()
+			return nil, fmt.Errorf("configure ranking service (OMCPA_RANKING_SERVICE_URL): %w", err)
+		}
+		handler.SetRanking(rankingService)
+	}
 	if pipeline != nil && pipeline.Runner() != nil {
 		pipeline.Runner().SetRefreshHandler(pricingService.NotifyModelsChanged)
 	}
@@ -359,6 +385,9 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		refreshScheduler = refresh.New(logger)
 		refreshScheduler.Add(refresh.Task{Name: "pricing_sync", Run: pricingService.Run})
 		refreshScheduler.Add(refresh.Task{Name: "exchange_rates", Run: exchangeRateService.Run, Wake: exchangeRateService.Wake})
+		if rankingService != nil {
+			refreshScheduler.Add(refresh.Task{Name: "ranking_reporter", Run: rankingService.Run, Wake: rankingService.Wake})
+		}
 		refreshScheduler.Add(refresh.Task{Name: "model_provenance", Run: handler.RunModelSquareProvenance})
 		refreshScheduler.Add(refresh.Task{Name: "quota_auto_refresh", Run: handler.RunQuotaAutoRefresh})
 		if releaseService != nil && cfg.Release.Enabled {
@@ -402,6 +431,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 
 		pricing:          pricingService,
 		exchangeRates:    exchangeRateService,
+		ranking:          rankingService,
 		release:          releaseService,
 		refreshScheduler: refreshScheduler,
 		maintenance:      maintenanceService,
@@ -433,6 +463,39 @@ func (u usageUpstream) PopUsageQueue(ctx context.Context, count int) ([]string, 
 
 func (u usageUpstream) UsageQueueJSON(ctx context.Context, count int) ([]string, error) {
 	return u.client.UsageQueueJSON(ctx, count)
+}
+
+func resolveDefaultCPAServerID(ctx context.Context, repo *repository.Repository, cipher *crypto.Cipher, cfg config.Config) (string, error) {
+	instance, err := repo.GetInstance(ctx, "default")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(instance.BaseURL) == "" {
+		return "", nil
+	}
+	key, err := cipher.Decrypt(instance.ManagementKeyCiphertext, instance.ManagementKeyNonce)
+	if err != nil {
+		return "", fmt.Errorf("decrypt CPA management key: %w", err)
+	}
+	defer func() {
+		for i := range key {
+			key[i] = 0
+		}
+	}()
+	client, err := management.NewClient(instance.BaseURL, string(key), cfg.RequestTimeout, cfg.TLSSkipVerify)
+	if err != nil {
+		return "", err
+	}
+	identity, _, err := client.ServerID(ctx)
+	if err != nil {
+		// Only accept deployment identities from authenticated CPA responses;
+		// never trust X-CPA-SERVER-ID carried on failed/unauthenticated responses.
+		if management.IsMissingCapability(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	return identity.ServerID, nil
 }
 
 // cpaModelLister satisfies pricing.ModelLister by discovering all models and

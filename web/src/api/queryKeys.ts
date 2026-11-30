@@ -35,6 +35,10 @@ export const QUERY_KEYS = {
   pluginSettings: ['management-plugin-settings'] as const,
   quota: ['management-quota'] as const,
   trendsQuota: ['trends-quota'] as const,
+  rankingStatus: ['management-ranking-status'] as const,
+  rankingLeaderboard: (board: string, period: string) => ['management-ranking-leaderboard', board, period] as const,
+  rankingLeaderboardPrefix: ['management-ranking-leaderboard'] as const,
+  rankingPreview: (day: string) => ['management-ranking-preview', day] as const,
   overview: ['management-overview'] as const,
   preferences: ['preferences'] as const,
 } as const;

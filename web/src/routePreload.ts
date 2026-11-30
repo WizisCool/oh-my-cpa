@@ -25,6 +25,7 @@ import {
   loadDashboardPage,
   loadInsightsPage,
   loadTrendsPage,
+  loadRankingPage,
   loadAgentPage,
   loadAuthorizePage,
   loadPlaygroundPage,
@@ -131,6 +132,12 @@ export const ROUTE_DESCRIPTORS: readonly RouteDescriptor[] = [
     priority: 'high',
     loadingBody: 'trends',
     preloadChunk: () => Promise.all([loadTrendsPage(), preloadTrendsCharts()]),
+  },
+  {
+    path: '/ranking',
+    priority: 'normal',
+    loadingBody: 'ranking',
+    preloadChunk: loadRankingPage,
   },
   {
     path: '/pricing',

@@ -5,6 +5,7 @@ import config from './config';
 import dashboard from './dashboard';
 import insights from './insights';
 import trends from './trends';
+import ranking from './ranking';
 import logs from './logs';
 import models from './models';
 import oauth from './oauth';
@@ -26,6 +27,7 @@ export default {
   ...dashboard,
   ...insights,
   ...trends,
+  ...ranking,
   ...logs,
   ...models,
   ...oauth,

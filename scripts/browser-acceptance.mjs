@@ -30,6 +30,7 @@ import { runRequestListAcceptance } from './acceptance/request-list.mjs';
 import { runAddProviderAcceptance } from './acceptance/add-provider.mjs';
 import { runMcpAcceptance } from './acceptance/mcp.mjs';
 import { auditNativePluginHostResponse, isNativePluginHostResponse, settleNativeResponseAudits, runPluginHostedPageAcceptance } from './acceptance/plugin-host.mjs';
+import { createFakeRankingServer, runRankingAcceptance } from './acceptance/ranking.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -56,6 +57,7 @@ let appProcess;
 let browser;
 let network;
 let fakeCpa;
+let fakeRanking;
 let appURL;
 let page;
 const nativeResponseAudits = [];
@@ -189,6 +191,13 @@ try {
     fakeCpa.server.listen(0, '127.0.0.1', resolve);
   });
   const cpaPort = fakeCpa.server.address().port;
+  fakeRanking = createFakeRankingServer();
+  await new Promise((resolve, reject) => {
+    fakeRanking.server.once('error', reject);
+    fakeRanking.server.listen(0, '127.0.0.1', resolve);
+  });
+  const rankingPort = fakeRanking.server.address().port;
+  const fakeRankingURL = `http://127.0.0.1:${rankingPort}`;
   const appPort = await freePort();
   appURL = `http://127.0.0.1:${appPort}/omc`;
 
@@ -243,6 +252,7 @@ try {
       // runner's locale rather than anything this suite asserts. Pinning it keeps a run
       // reproducible on a developer's machine and in CI alike.
       OMCPA_DEFAULT_LANGUAGE: 'zh',
+      OMCPA_RANKING_SERVICE_URL: fakeRankingURL,
       OMCPA_MASTER_KEY: MASTER_KEY,
       OMCPA_CPA_BASE_URL: `http://127.0.0.1:${cpaPort}`,
       OMCPA_CPA_MANAGEMENT_KEY: FAKE_CPA_MANAGEMENT_KEY,
@@ -299,7 +309,7 @@ try {
 
   cancellation.signal.throwIfAborted();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
-  network = await guardBrowserContext(context, [appURL, FAKE_INSTALLED_PLUGIN_LOGO_URL, FAKE_UNINSTALLED_PLUGIN_LOGO_URL]);
+  network = await guardBrowserContext(context, [appURL, fakeRankingURL, FAKE_INSTALLED_PLUGIN_LOGO_URL, FAKE_UNINSTALLED_PLUGIN_LOGO_URL]);
   page = await context.newPage();
   const externalImageReferers = new Map();
   // These two declared images are synthetic; no publisher is contacted by acceptance.
@@ -410,6 +420,7 @@ try {
   await runRequestListAcceptance({ appURL, page, check });
   await runMcpAcceptance({ appURL, page, check });
   if (!smokeOnly) {
+    await runRankingAcceptance({ appURL, page, check, checkEventually, fakeRanking, fakeRankingURL });
     await runAddProviderAcceptance({ appURL, page, check, checkEventually, fakeCpa });
     await runPluginHostedPageAcceptance({ appURL, page, check });
   }
@@ -466,7 +477,10 @@ try {
     finally {
       try { await stopApp().catch(error => { failures.push(`App teardown: ${error.message}`); throw error; }); }
       finally {
-        try { if (fakeCpa) await closeServer(fakeCpa.server).catch(error => { failures.push(`Fixture teardown: ${error.message}`); throw error; }); }
+        try {
+          if (fakeCpa) await closeServer(fakeCpa.server).catch(error => { failures.push(`Fixture teardown: ${error.message}`); throw error; });
+          if (fakeRanking) await closeServer(fakeRanking.server).catch(error => { failures.push(`Ranking fixture teardown: ${error.message}`); throw error; });
+        }
         finally {
           fs.rmSync(temporary, { recursive: true, force: true });
           process.removeListener('SIGINT', onInterrupt);

@@ -223,4 +223,11 @@ export default {
   'audit.action.warmup.task.delete': '删除窗口预热任务',
   'audit.action.warmup.task.run': '立即运行窗口预热',
   'audit.action.warmup.runs.clear': '清除窗口预热记录',
+  'audit.action.ranking.settings.update': '修改社区排行榜设置',
+  'audit.action.ranking.register.start': '发起社区排行榜 GitHub 授权',
+  'audit.action.ranking.register.complete': '完成社区排行榜席位绑定',
+  'audit.action.ranking.register.cancel': '取消社区排行榜授权',
+  'audit.action.ranking.sync': '手动同步社区排行榜快照',
+  'audit.action.ranking.withdraw': '退出社区排行榜',
+  'audit.action.ranking.reset': '重置本地社区排行榜绑定',
 };

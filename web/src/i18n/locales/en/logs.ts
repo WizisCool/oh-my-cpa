@@ -226,4 +226,11 @@ export default {
   'audit.action.warmup.task.delete': 'Deleted a window warmup task',
   'audit.action.warmup.task.run': 'Ran a window warmup',
   'audit.action.warmup.runs.clear': 'Cleared window warmup runs',
+  'audit.action.ranking.settings.update': 'Changed community ranking settings',
+  'audit.action.ranking.register.start': 'Started community ranking GitHub authorization',
+  'audit.action.ranking.register.complete': 'Completed community ranking seat binding',
+  'audit.action.ranking.register.cancel': 'Cancelled community ranking authorization',
+  'audit.action.ranking.sync': 'Synced community ranking snapshots',
+  'audit.action.ranking.withdraw': 'Withdrew from community ranking',
+  'audit.action.ranking.reset': 'Reset local community ranking binding',
 } satisfies Translation<typeof source>;

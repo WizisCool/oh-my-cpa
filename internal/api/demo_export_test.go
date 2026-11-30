@@ -30,6 +30,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/ranking"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/testkit"
 )
@@ -186,6 +187,9 @@ func demoExportCases() []demoExportCase {
 		// One credential's quota detail, for the page the quota list links into.
 		{Name: "quota-codex", Path: "/api/v1/management/quota/auth-codex-01"},
 		{Name: "trends-quota", Path: "/api/v1/management/trends/quota"},
+		{Name: "ranking-status", Path: "/api/v1/management/ranking/status"},
+		{Name: "ranking-preview-today", Path: "/api/v1/management/ranking/preview?day=today", Route: "/api/v1/management/ranking/preview"},
+		{Name: "ranking-preview-yesterday", Path: "/api/v1/management/ranking/preview?day=yesterday", Route: "/api/v1/management/ranking/preview"},
 		// Consumption details for observable windows. Every
 		// sibling window of each demo credential is exported so switching periods inside
 		// the consumption dialog works on the static demo Worker too.
@@ -227,6 +231,23 @@ func demoExportCases() []demoExportCase {
 	for _, model := range demo.PricingCatalogModels() {
 		cases = append(cases, demoExportCase{Name: "pricing-model-" + model, Route: "/api/v1/pricing/models/{model}",
 			Path: "/api/v1/pricing/models/" + url.PathEscape(model)})
+	}
+	for _, board := range ranking.AllBoards {
+		for _, period := range ranking.AllPeriods {
+			cases = append(cases, demoExportCase{
+				Name:  "ranking-leaderboard-" + board + "-" + period,
+				Route: "/api/v1/management/ranking/leaderboard",
+				Path:  "/api/v1/management/ranking/leaderboard?board=" + board + "&period=" + period,
+			})
+		}
+	}
+	for _, av := range demo.RankingAvatarCatalog().Avatars {
+		idStr := strconv.FormatInt(av.AvatarID, 10)
+		cases = append(cases, demoExportCase{
+			Name:  "ranking-avatar-" + idStr,
+			Route: "/api/v1/management/ranking/avatars/{id}",
+			Path:  "/api/v1/management/ranking/avatars/" + idStr,
+		})
 	}
 	// The dashboard's window picker. Each position is a distinct response and the
 	// console offers all of them, so exporting only the default would leave the rest
@@ -703,6 +724,11 @@ func demoExportRebase(value any, deltaMS int64, requestIDs map[string]int) any {
 		// fixture's clock too, so the export's delta would move every reset bound by however
 		// long the export ran after the seed, and the dataset would differ on each run.
 		if typed["auth_index"] != nil && typed["snapshot_at"] != nil && typed["windows"] != nil {
+			deltaMS = 0
+		}
+		// A leaderboard is generated on the pinned handler clock, and its window is named
+		// from that clock too; the Worker re-derives both for the viewer.
+		if typed["board"] != nil && typed["period"] != nil && typed["entries"] != nil {
 			deltaMS = 0
 		}
 		// The FX cache is seeded reference data, not an attempt made during export.

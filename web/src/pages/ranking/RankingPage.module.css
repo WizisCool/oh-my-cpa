@@ -1,0 +1,1678 @@
+/* Community ranking: one board panel whose list is the page, with the reader's seat in the head. */
+
+.ranking-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ── Seat line (page subtitle) ───────────────────────────────────────────── */
+
+.seat-today {
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+/* ── The reader's seat in the page head: who they are on the board ──────── */
+
+.seat-button {
+  max-width: 200px;
+  padding-left: 6px;
+}
+
+.seat-button-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seat-button-avatar {
+  position: relative;
+  display: inline-flex;
+}
+
+/* Healthy seats stay quiet; a seat that needs attention marks the avatar's corner in its tone. */
+.seat-button-avatar[data-tone='warn']::after,
+.seat-button-avatar[data-tone='danger']::after {
+  content: '';
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.seat-button-avatar[data-tone='danger']::after {
+  background: var(--danger);
+}
+
+/* ── Board panel: the board is the panel's title, its tabs ride the head rule ── */
+
+.board-panel {
+  container: board / inline-size;
+}
+
+.board-panel :global([data-slot='panel-head']) {
+  align-items: stretch;
+  padding-block: 0;
+}
+
+.board-panel :global([data-slot='panel-head-title']) {
+  display: flex;
+  min-width: 0;
+}
+
+.board-panel :global([data-slot='panel-head-extra']) {
+  align-self: center;
+  padding-block: 8px;
+}
+
+.board-panel :global([data-slot='panel-body']) {
+  padding-block: 12px 16px;
+}
+
+.board-title {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+}
+
+.board-tabs-root {
+  display: flex;
+  min-width: 0;
+}
+
+.board-tabs.board-tabs {
+  width: auto;
+  min-width: 0;
+  align-items: stretch;
+  gap: 2px;
+  margin-inline-start: -12px;
+  margin-block-end: calc(-1 * var(--hairline));
+  border-bottom: 0;
+}
+
+.board-tab.board-tab {
+  min-height: 48px;
+  padding-block: 0;
+  border-radius: 0;
+  color: var(--muted);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.board-tab.board-tab:hover {
+  background: transparent;
+  color: var(--fg-2);
+}
+
+.board-tab.board-tab[data-active] {
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.formula {
+  flex: none;
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  cursor: help;
+}
+
+.formula:hover {
+  color: var(--fg-2);
+}
+
+.formula:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* ── Specialty boards: the overall score's quality parts, as category leaders ── */
+
+/* Under the podium, a step quieter than it: one row of leaders on the page's ground, each a way
+   into its full board. A leader names a board, so the row reads as content, not as a filter. */
+.specialties {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block-end: 12px;
+}
+
+.specialties-heading {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.specialty-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.specialty {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-edge);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+:global(:root:not([data-reduced-motion='true'])) .specialty {
+  transition: var(--select-transition), transform var(--motion-fast) var(--ease-standard);
+}
+
+.specialty:active {
+  transform: scale(var(--press-scale));
+}
+
+.specialty:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.specialty-item {
+  display: flex;
+  min-width: 0;
+}
+
+.specialty-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The modal's period line keeps its height while the board loads. */
+.specialty-modal-meta-pending {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+}
+
+.specialty-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 20px;
+}
+
+.specialty-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.specialty-mine {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The cue brightens under the pointer and turns down while the card is open; the card never moves. */
+.specialty-cue {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+:global(:root:not([data-reduced-motion='true'])) .specialty-cue {
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-out);
+}
+
+.specialty:hover .specialty-cue {
+  color: var(--fg);
+}
+
+.specialty-leader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding-inline-start: 2px;
+}
+
+/* The leader wears the podium's gold: a ring on the avatar and the place on its corner. */
+.specialty-leader .stand-medal {
+  inset-block-end: -4px;
+  inset-inline-end: -5px;
+  width: 18px;
+  height: 18px;
+}
+
+.specialty-name {
+  margin-inline-start: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.specialty-value {
+  flex: none;
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.specialty-empty {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+@container board (max-width: 720px) {
+  .specialty-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
+/* The standings being replaced stay in place, dimmed, until the next ones land. */
+.board-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+:global(:root:not([data-reduced-motion='true'])) .board-body {
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.board-body[data-fetching='true'] {
+  opacity: 0.6;
+}
+
+.board-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  min-height: 32px;
+}
+
+.board-meta {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.board-search {
+  flex: 0 1 220px;
+  min-width: 140px;
+}
+
+/* ── Podium: the top three as a stand of cards above the list ───────────── */
+
+/* Each stand is a block inside the panel (`lg`, the page's own ground under the resting edge),
+   washed from its medal's hue at the top and ringed in that hue the way a state recolours a ring.
+   The champion stands in the middle, a step taller and a shade warmer. */
+.podium {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px;
+  margin: 4px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.stand,
+.stand-vacant {
+  --stand-wash: 10%;
+  --stand-ring: 32%;
+  min-width: 0;
+}
+
+.stand[data-place='2'],
+.stand-vacant[data-place='2'] {
+  order: 1;
+}
+
+.stand[data-place='1'] {
+  order: 2;
+  --stand-wash: 16%;
+  --stand-ring: 48%;
+}
+
+.stand[data-place='3'],
+.stand-vacant[data-place='3'] {
+  order: 3;
+}
+
+.stand {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in oklch, var(--ranking-fill) var(--stand-wash), var(--bg)),
+      var(--bg) 72%
+    );
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--ranking-fill) var(--stand-ring), transparent), var(--edge-drop);
+}
+
+.stand[data-place='1'] {
+  padding-block: 24px 20px;
+}
+
+/* The place, set large and faint whole inside the card's top corner: a figure the eye reads
+   before the badge, and one that stays behind everything on the card. */
+.stand {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.stand-place {
+  --stand-place-ink: 0.12;
+  position: absolute;
+  z-index: -1;
+  inset-block-start: 12px;
+  inset-inline-end: 20px;
+  color: var(--ranking-fill);
+  font-family: var(--font-mono);
+  font-size: 64px;
+  font-weight: 800;
+  font-style: italic;
+  line-height: 1;
+  opacity: var(--stand-place-ink);
+  pointer-events: none;
+  user-select: none;
+}
+
+.stand[data-place='1'] .stand-place {
+  --stand-place-ink: 0.16;
+}
+
+/* A light ground lets the same metal recede further before it fades, so it takes more ink there. */
+:global(:root[data-theme-mode='light']) .stand-place {
+  --stand-place-ink: 0.22;
+}
+
+:global(:root[data-theme-mode='light']) .stand[data-place='1'] .stand-place {
+  --stand-place-ink: 0.3;
+}
+
+.stand-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.stand-avatar {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+}
+
+.stand-avatar > .ranking-avatar {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ranking-fill);
+}
+
+.stand-who {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stand-name {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--fg);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stand[data-place='1'] .stand-name {
+  font-size: var(--text-lg);
+}
+
+.stand-label {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+/* The place badge sits on the avatar's corner, cut from it by the card's ground. */
+.stand-medal {
+  position: absolute;
+  inset-block-end: -4px;
+  inset-inline-end: -6px;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--ranking-fill);
+  box-shadow: 0 0 0 2px var(--bg);
+  color: var(--ranking-ink);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A ribboned medal is its own shape: no disc behind it, a little larger than the crown's, its
+   ribbon a deeper shade of its metal, and both parts cut from the card by the card's ground. */
+.stand-medal[data-shape='medal'] {
+  inset-block-end: -6px;
+  inset-inline-end: -9px;
+  width: 24px;
+  height: 26px;
+  background: none;
+  box-shadow: none;
+}
+
+.stand-medal[data-shape='medal'] > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.medal-ribbon {
+  fill: color-mix(in oklch, var(--ranking-fill) 62%, var(--ranking-ink));
+  stroke: var(--bg);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.medal-disc {
+  fill: var(--ranking-fill);
+  stroke: var(--bg);
+  stroke-width: 2;
+  paint-order: stroke;
+}
+
+.medal-place {
+  fill: var(--ranking-ink);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.stand-medal:not([data-shape]) > svg {
+  width: 62%;
+  height: 62%;
+  stroke-width: 2.25;
+}
+
+.stand[data-place='1'] .stand-medal:not([data-shape]) {
+  width: 22px;
+  height: 22px;
+}
+
+.stand-reading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stand-value {
+  color: var(--fg);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.stand-bar {
+  height: 4px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklch, var(--ranking-fill) 14%, var(--series-track));
+  overflow: hidden;
+}
+
+.stand-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-xs);
+  background: var(--ranking-fill);
+  transform-origin: left center;
+}
+
+.stand-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.stand-facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stand-facts dt {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stand-facts dd {
+  margin: 0;
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@keyframes ranking-stand-enter {
+  from {
+    opacity: 0;
+  }
+}
+
+:global(:root:not([data-reduced-motion='true'])) .stand {
+  animation: ranking-stand-enter var(--motion-slow) var(--ease-out) both;
+}
+
+:global(:root:not([data-reduced-motion='true'])) .stand-bar > span {
+  transition: transform var(--motion-slow) var(--ease-out);
+}
+
+@container board (max-width: 720px) {
+  .podium {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .stand[data-place='1'] {
+    grid-column: 1 / -1;
+    order: 0;
+    padding-block: 16px;
+  }
+
+  .stand-vacant {
+    display: none;
+  }
+
+  .stand {
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .stand:not([data-place='1']) .stand-facts {
+    display: none;
+  }
+
+  .stand-place {
+    inset-block-start: 10px;
+    inset-inline-end: 16px;
+    font-size: 48px;
+  }
+}
+
+/* ── Standings ───────────────────────────────────────────────────────────── */
+
+/* Rows share the edges of the cards above them and inset their text as the cards do, so a lifted
+   row, a podium stand and a specialty card line up on both sides and in their content. */
+.board {
+  min-width: 0;
+}
+
+.row {
+  position: relative;
+  display: grid;
+  align-items: center;
+  column-gap: 16px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-md);
+}
+
+.board[data-board='overall'] .row {
+  grid-template-columns: 32px minmax(168px, 1.6fr) minmax(136px, 1fr) repeat(6, minmax(64px, 0.6fr));
+}
+
+.board[data-board='single'] .row {
+  grid-template-columns: 32px minmax(168px, 280px) minmax(0, 1fr);
+}
+
+.row-head {
+  min-height: 32px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+/* Soft rules between standings travel with their rows; the lifted seat needs none around it. */
+.rows > .row + .row::before {
+  content: '';
+  position: absolute;
+  inset: 0 8px auto;
+  height: var(--hairline);
+  background: var(--border-soft);
+}
+
+.rows > .row[data-self] + .row::before,
+.rows > .row[data-self]::before {
+  display: none;
+}
+
+.row[data-self] {
+  background: var(--select-surface);
+  box-shadow: var(--shadow-selected);
+}
+
+@keyframes ranking-located {
+  from {
+    background: color-mix(in oklch, var(--accent) 22%, var(--select-surface));
+  }
+}
+
+:global(:root:not([data-reduced-motion='true'])) .row[data-located] {
+  animation: ranking-located 1200ms var(--ease-out);
+}
+
+.rank {
+  justify-self: center;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.rank[data-medal] {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: var(--ranking-fill);
+  color: var(--ranking-ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* The three places wear gold, silver and bronze, the colours every reader already ranks by. They
+   are metals rather than palette hues, so they keep their own values in every palette: each fill is
+   set at a step that reads as a disc, ring and bar on a dark ground and a light one, and its glyph
+   takes a deep ink of the same metal. Silver is cooler and brighter than the plain bars of the rows
+   below it, so it never reads as an unranked standing. */
+.row[data-podium='1'],
+.stand[data-place='1'],
+.stand-vacant[data-place='1'],
+.specialty-leader {
+  --ranking-fill: oklch(0.8 0.15 82);
+  --ranking-ink: oklch(0.32 0.07 70);
+}
+
+.row[data-podium='2'],
+.stand[data-place='2'],
+.stand-vacant[data-place='2'] {
+  --ranking-fill: oklch(0.8 0.025 250);
+  --ranking-ink: oklch(0.3 0.02 250);
+}
+
+.row[data-podium='3'],
+.stand[data-place='3'],
+.stand-vacant[data-place='3'] {
+  --ranking-fill: oklch(0.68 0.12 52);
+  --ranking-ink: oklch(0.26 0.06 45);
+}
+
+/* A standing that moves into or out of the podium turns its medal over rather than swapping it. */
+:global(:root:not([data-reduced-motion='true'])) .rank {
+  transition:
+    background-color var(--motion-base) var(--ease-out),
+    color var(--motion-base) var(--ease-out);
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.who-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.who-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.who-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row[data-self] .who-name {
+  font-weight: 600;
+}
+
+.who-sub {
+  display: none;
+}
+
+.metric {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bar {
+  flex: 1 1 auto;
+  max-width: 64px;
+  height: 4px;
+  border-radius: var(--radius-xs);
+  background: var(--series-track);
+  overflow: hidden;
+}
+
+.board[data-board='single'] .bar {
+  max-width: none;
+}
+
+.bar > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-xs);
+  background: var(--muted);
+  transform-origin: left center;
+}
+
+/* Another board or period moves the same people: their bars stretch to the new reading. */
+:global(:root:not([data-reduced-motion='true'])) .bar > span {
+  transition:
+    transform var(--motion-slow) var(--ease-out),
+    background-color var(--motion-base) var(--ease-out);
+}
+
+.row[data-self] .bar > span {
+  background: var(--accent);
+}
+
+/* A medal outranks the reader's own accent: the seat already reads by its lift and its tag. */
+.row[data-podium] .bar > span {
+  background: var(--ranking-fill);
+}
+
+.metric-value {
+  flex: none;
+  min-width: 64px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.row-head .metric {
+  justify-content: flex-end;
+}
+
+.num {
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.row-head .num,
+.row-head .metric {
+  color: var(--muted);
+}
+
+.board-empty {
+  padding: 32px 8px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* A seat outside the published standings follows them, apart by space alone. */
+.rows-detached {
+  margin-top: 12px;
+}
+
+/* ── The reader's own standing, docked while its row is out of view ──────── */
+
+.dock {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dock[data-visible] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+:global(:root:not([data-reduced-motion='true'])) .dock {
+  transition:
+    grid-template-rows var(--motion-base) var(--ease-out),
+    opacity var(--motion-base) var(--ease-out);
+}
+
+.dock-clip {
+  min-height: 0;
+  overflow: hidden;
+  margin-inline: -16px;
+  padding: 0 16px;
+}
+
+.dock-row {
+  width: 100%;
+  margin-block: 16px 4px;
+  border: 0;
+  background: var(--select-surface);
+  box-shadow: var(--shadow-float);
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  transform: translateY(8px);
+}
+
+.dock[data-visible] .dock-row {
+  transform: none;
+}
+
+:global(:root:not([data-reduced-motion='true'])) .dock-row {
+  transition: transform var(--motion-slow) var(--ease-out), box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.dock-row:active {
+  transform: scale(var(--press-scale));
+}
+
+.dock-row:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-float);
+}
+
+/* ── Narrower boards give up detail columns before the names lose room ──── */
+
+@container board (max-width: 960px) {
+  .board[data-board='overall'] .row {
+    grid-template-columns: 32px minmax(144px, 1.4fr) minmax(128px, 1fr) repeat(4, minmax(60px, 0.6fr));
+  }
+
+  .board[data-board='overall'] [data-col='requests'],
+  .board[data-board='overall'] [data-col='latency'] {
+    display: none;
+  }
+}
+
+@container board (max-width: 760px) {
+  .board[data-board='overall'] .row {
+    grid-template-columns: 32px minmax(136px, 1fr) minmax(120px, 1fr) repeat(2, minmax(60px, auto));
+  }
+
+  .board[data-board='overall'] [data-col='cache'],
+  .board[data-board='overall'] [data-col='ttft'] {
+    display: none;
+  }
+}
+
+/* A phone reads a standing by its name and one figure; the overall board adds tokens and success
+   rate under the name rather than a table packed into small type. */
+@media (max-width: 640px) {
+  .board[data-board] .row {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    column-gap: 12px;
+    min-height: 48px;
+  }
+
+  .board .num,
+  .board .bar {
+    display: none;
+  }
+
+  /* The headings leave the screen but stay with the table, so a screen reader still names each cell. */
+  .row-head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .who-sub {
+    display: flex;
+    font-size: var(--text-sm);
+  }
+
+  .board-search {
+    flex: 1 1 100%;
+  }
+}
+
+/* ── Attribution: the service the standings come from ────────────────────── */
+
+/* A credit line, centred under the standings in the footnote's size. It is a link, so it starts at
+   the hint ink and brightens under the pointer; the mark keeps its own colours. */
+.attribution {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 24px;
+  margin: 16px auto 0;
+  padding: 0 6px;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+:global(:root:not([data-reduced-motion='true'])) .attribution {
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.attribution:hover {
+  color: var(--fg-2);
+}
+
+.attribution:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* ── Avatar ──────────────────────────────────────────────────────────────── */
+
+.ranking-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--thread-field);
+  box-shadow: var(--shadow-well);
+  color: var(--muted);
+  font-weight: 600;
+  user-select: none;
+}
+
+.ranking-avatar-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ── Join and sync dialog ────────────────────────────────────────────────── */
+
+.join {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* The seat as the board draws it, before GitHub is asked for its latest name and avatar. */
+.join-seat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  background: var(--select-surface);
+  box-shadow: var(--shadow-selected);
+}
+
+.join-seat-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.join-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.join-waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 0 8px;
+  text-align: center;
+}
+
+.join-waiting-pulse {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+  background: var(--select-surface);
+  box-shadow: var(--shadow-selected);
+  color: var(--fg);
+  font-size: 22px;
+}
+
+@keyframes ranking-waiting {
+  50% {
+    box-shadow: var(--shadow-selected), 0 0 0 8px color-mix(in oklch, var(--accent) 12%, transparent);
+  }
+}
+
+:global(:root:not([data-reduced-motion='true'])) .join-waiting-pulse {
+  animation: ranking-waiting 2.4s var(--ease-standard) infinite;
+}
+
+/* ── Terms: what joining means, read before the GitHub authorization ─────── */
+
+/* Three labelled sections apart by space alone; the agreement closes them as the step's answer. */
+.terms {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.terms-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The destination leads with the service's own mark, as a sign-in names the provider it asks. */
+.terms-destination {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.terms-destination > svg {
+  flex: none;
+}
+
+.terms-destination-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.terms-destination-name {
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  color: var(--fg);
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The repository is the one link here, so it takes the page's link ink. */
+a.terms-destination-name {
+  color: var(--accent);
+}
+
+a.terms-destination-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+a.terms-destination-name:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.terms-destination-host {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+/* What leaves and what stays, side by side so each line is read against its opposite. */
+.terms-scope {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+
+.terms-scope-title {
+  margin: 0 0 8px;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.terms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.terms-list li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.terms-list li > svg {
+  align-self: center;
+  width: 12px;
+  height: 12px;
+}
+
+.terms-list[data-kind='sent'] li > svg {
+  color: var(--success);
+}
+
+.terms-list[data-kind='withheld'] li > svg {
+  color: var(--muted);
+}
+
+.terms-preview {
+  padding-top: 4px;
+}
+
+/* Each rule is one line: its name, then what it forbids. */
+.terms-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.terms-rules li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.terms-rules strong {
+  flex: none;
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.terms-penalty {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.terms-agree {
+  align-self: flex-start;
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 640px) {
+  .terms-scope {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── GitHub return page (the sign-in page's frame, `auth-*` in index.css) ─── */
+
+/* A pass-through, drawn as the sign-in page is: one centred column of a mark, a title, one line
+   and the way back. Every part keeps its slot, so the outcome replaces the wait without moving it. */
+.return-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.return-mark {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 20px;
+}
+
+@keyframes ranking-return-arrive {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
+.return-glyph {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 9999px;
+  background: var(--select-surface);
+  box-shadow: var(--shadow-selected);
+  color: var(--fg);
+  font-size: 22px;
+}
+
+.return-card[data-tone='success'] .return-glyph {
+  color: var(--success);
+}
+
+.return-card[data-tone='warn'] .return-glyph {
+  color: var(--warn);
+}
+
+.return-card[data-tone='danger'] .return-glyph {
+  color: var(--danger);
+}
+
+.return-card[data-tone='neutral'] .return-glyph {
+  color: var(--muted);
+}
+
+.return-seat {
+  position: relative;
+  display: inline-grid;
+}
+
+/* The seat it bound, with the outcome on its corner as a step number sits on a podium avatar. */
+.return-badge {
+  position: absolute;
+  inset-block-end: -2px;
+  inset-inline-end: -4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: var(--success);
+  box-shadow: 0 0 0 2px var(--bg);
+  color: var(--bg);
+  font-size: var(--text-xs);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .return-glyph,
+:global(:root:not([data-reduced-motion='true'])) .return-seat {
+  animation: ranking-return-arrive var(--motion-base) var(--ease-out);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .return-glyph[data-working] {
+  animation:
+    ranking-return-arrive var(--motion-base) var(--ease-out),
+    ranking-waiting 2.4s var(--ease-standard) infinite;
+}
+
+.return-title.return-title {
+  margin-bottom: 8px;
+}
+
+.return-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 22px;
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.return-detail > :not(.return-seat-line, .return-retry) {
+  align-self: stretch;
+  text-align: start;
+}
+
+/* The retry is one action, so it keeps its own width under the centred title. */
+.return-retry {
+  align-self: center;
+}
+
+.return-seat-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.return-action {
+  margin-top: 28px;
+}
+
+.return-action[data-hidden] {
+  visibility: hidden;
+}
+
+.return-back.return-back {
+  text-decoration: none;
+}
+
+/* ── Snapshot preview ────────────────────────────────────────────────────── */
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.preview-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+
+:global(:root:not([data-reduced-motion='true'])) .preview-body {
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.preview-body[data-fetching='true'] {
+  opacity: 0.6;
+}
+
+.preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.preview-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+}
+
+.preview-model {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-volume {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.preview-share {
+  min-width: 44px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: right;
+}
+
+.preview-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: var(--radius-xs);
+  background: var(--series-track);
+  overflow: hidden;
+}
+
+.preview-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-xs);
+  background: var(--muted);
+  transform-origin: left center;
+}
+
+:global(:root:not([data-reduced-motion='true'])) .preview-bar > span {
+  transition: transform var(--motion-slow) var(--ease-out);
+}
+
+/* A placeholder line stands in the line box of the text it replaces. */
+.preview-pending {
+  display: flex;
+  align-items: center;
+  min-height: 1lh;
+}
+
+.preview-meta {
+  grid-column: 1 / -1;
+  font-size: var(--text-sm);
+}
+
+/* ── Manage drawer ───────────────────────────────────────────────────────── */
+
+.drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drawer-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.seat-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.seat-head-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.seat-head-name {
+  overflow: hidden;
+  color: var(--fg);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fact-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fact-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  color: var(--fg);
+}
+
+.days {
+  display: flex;
+  flex-direction: column;
+}
+
+.day-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px 88px 112px;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 44px;
+}
+
+.day-row + .day-row:not(.day-head) {
+  box-shadow: inset 0 var(--hairline) 0 var(--border-soft);
+}
+
+.day-head {
+  min-height: 24px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.day-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.day-date {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-num {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.day-head .day-num {
+  color: var(--muted);
+}
+
+.day-none {
+  color: var(--muted);
+}
+
+.day-state {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.day-note {
+  padding-bottom: 8px;
+}
+
+.danger-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .day-row {
+    grid-template-columns: minmax(0, 1fr) 72px 72px auto;
+  }
+
+  .day-date {
+    display: none;
+  }
+}
+
+/* In the modal the standings sit on the dialog's own text line, their lifted row reaching a step
+   past it, as a list in a dialog does. */
+.specialty-modal .board {
+  margin-inline: -8px;
+}
+
+.specialty-modal .row {
+  padding-inline: 8px;
+}

@@ -50,6 +50,23 @@ These are read by the supplied Compose files, not by OMC itself.
 | `OMCPA_TRUSTED_PROXY_CIDRS` | unset | Comma-separated CIDRs of reverse proxies whose forwarding headers may be trusted for login throttling |
 | `TZ` | system zone | Server calendar; see [Time zone](../operate/time-zone.md) |
 
+## CPA Usage Ranking
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OMCPA_RANKING_SERVICE_URL` | `https://ranking.router-for.ai` | Ranking endpoint read at startup. Unset and blank values use the default. Use HTTPS for public endpoints; HTTP is supported on loopback and private networks, over a direct connection that the outbound proxy's exclusions must allow. |
+
+Set the variable in the process environment, the native `.env` file, or the
+OMC service's Compose `environment:` block. The supplied Compose files also
+forward it from the Compose project’s `.env`. A native deployment applies a
+change on restart; a Compose deployment applies it when the OMC container is
+recreated (`docker compose up -d`).
+
+The leaderboard uses the new address immediately after restart. An existing seat
+stays bound to its original address, so reporting pauses on a mismatch. To join
+the new service, reset the local binding in Participation & Sync and join again.
+To keep the old seat, restore the original address instead.
+
 ## Gateway connection
 
 | Variable | Default | Purpose |

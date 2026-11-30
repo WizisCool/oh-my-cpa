@@ -208,6 +208,23 @@ var demoPolicy = []demoPolicyRule{
 	{http.MethodGet, "/api/v1/management/trends/quota", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/trends/usage", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/trends/telemetry", demoAllow, ""},
+	// CPA Usage Ranking: read surfaces serve offline deterministic fixtures in demo mode;
+	// registration, settings, reporting, withdrawal, and resets are refused so the demo
+	// never contacts an external ranking service or initiates OAuth.
+	{http.MethodGet, "/api/v1/management/ranking/status", demoAllow, ""},
+	{http.MethodGet, "/api/v1/management/ranking/leaderboard", demoAllow, ""},
+	{http.MethodGet, "/api/v1/management/ranking/avatars/{id}", demoAllow, ""},
+	{http.MethodHead, "/api/v1/management/ranking/avatars/{id}", demoAllow, ""},
+	{http.MethodGet, "/api/v1/management/ranking/avatars/github/{user_id}", demoRefuse, "loading GitHub avatars is disabled in the demo"},
+	{http.MethodHead, "/api/v1/management/ranking/avatars/github/{user_id}", demoRefuse, "loading GitHub avatars is disabled in the demo"},
+	{http.MethodGet, "/api/v1/management/ranking/preview", demoAllow, ""},
+	{http.MethodPut, "/api/v1/management/ranking/settings", demoRefuse, "changing ranking settings is disabled in the demo"},
+	{http.MethodPost, "/api/v1/management/ranking/register/start", demoRefuse, "joining the public ranking via GitHub OAuth is disabled in the demo"},
+	{http.MethodPost, "/api/v1/management/ranking/register/complete", demoRefuse, "joining the public ranking via GitHub OAuth is disabled in the demo"},
+	{http.MethodDelete, "/api/v1/management/ranking/register/pending", demoRefuse, "changing ranking registration state is disabled in the demo"},
+	{http.MethodPost, "/api/v1/management/ranking/sync", demoRefuse, "uploading usage reports to a ranking service is disabled in the demo"},
+	{http.MethodPost, "/api/v1/management/ranking/withdraw", demoRefuse, "withdrawing from a ranking service is disabled in the demo"},
+	{http.MethodPost, "/api/v1/management/ranking/reset", demoRefuse, "resetting ranking credentials is disabled in the demo"},
 	{http.MethodGet, "/api/v1/management/logs", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/logs/status", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/service-logs", demoAllow, ""},

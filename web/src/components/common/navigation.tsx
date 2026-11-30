@@ -17,6 +17,7 @@ import {
   ProfileOutlined,
   RobotOutlined,
   SettingOutlined,
+  TrophyOutlined,
   BlockOutlined,
 } from '../icons';
 import { PLUGIN_PAGE_ROUTE_PREFIX, type PluginPageEntry } from '../plugins/pluginPages';
@@ -42,6 +43,7 @@ const NAV_ENTRY_ICONS: Readonly<Record<string, React.ReactNode>> = {
   '/routing': <LayersOutlined />,
   '/insights': <InsightsOutlined />,
   '/trends': <LineChartOutlined />,
+  '/ranking': <TrophyOutlined />,
   '/usage/events': <HistoryOutlined />,
   '/pricing': <DollarOutlined />,
   '/logs': <ProfileOutlined />,

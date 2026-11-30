@@ -226,4 +226,11 @@ export default {
   "audit.action.warmup.task.delete": "Memadam tugas pemanasan tetingkap",
   "audit.action.warmup.task.run": "Menjalankan pemanasan tetingkap",
   "audit.action.warmup.runs.clear": "Mengosongkan rekod pemanasan tetingkap",
+  "audit.action.ranking.settings.update": "Menukar tetapan kedudukan komuniti",
+  "audit.action.ranking.register.start": "Memulakan kebenaran GitHub kedudukan komuniti",
+  "audit.action.ranking.register.complete": "Melengkapkan pengikatan tempat duduk kedudukan komuniti",
+  "audit.action.ranking.register.cancel": "Membatalkan kebenaran kedudukan komuniti",
+  "audit.action.ranking.sync": "Menyegerakkan syot kedudukan komuniti",
+  "audit.action.ranking.withdraw": "Menarik diri daripada kedudukan komuniti",
+  "audit.action.ranking.reset": "Menetapkan semula ikatan kedudukan komuniti tempatan",
 } satisfies Translation<typeof source>;

@@ -1779,8 +1779,8 @@ describe('ShellLoading and LoadingRegion continuity', () => {
         { client },
       );
 
-      // 19 static items minus 2 hidden (`/agent`, `/playground`) = 17 rendered rail rows.
-      expect(container.querySelectorAll('.shell-loading-nav-item')).toHaveLength(17);
+      // 20 static items minus 2 hidden (`/agent`, `/playground`) = 18 rendered rail rows.
+      expect(container.querySelectorAll('.shell-loading-nav-item')).toHaveLength(18);
       expect(container.querySelector('.placeholder-insights-rankings')).not.toBeNull();
     } finally {
       window.history.replaceState(null, '', originalPath);
