@@ -726,6 +726,11 @@ func demoExportRebase(value any, deltaMS int64, requestIDs map[string]int) any {
 		if typed["auth_index"] != nil && typed["snapshot_at"] != nil && typed["windows"] != nil {
 			deltaMS = 0
 		}
+		// A leaderboard is generated on the pinned handler clock, and its window is named
+		// from that clock too; the Worker re-derives both for the viewer.
+		if typed["board"] != nil && typed["period"] != nil && typed["entries"] != nil {
+			deltaMS = 0
+		}
 		// The FX cache is seeded reference data, not an attempt made during export.
 		if typed["base_currency"] == "USD" && typed["source"] == "frankfurter_v2" && typed["rates"] != nil {
 			deltaMS = 0

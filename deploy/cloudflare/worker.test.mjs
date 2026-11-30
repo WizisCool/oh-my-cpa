@@ -605,6 +605,18 @@ describe('re-basing onto the viewer’s clock', () => {
     assert.equal(moved.committed_at_ms, REFERENCE_MS + 3 * 86_400_000 + 3_600_000);
   });
 
+  it('names a ranking board window for the viewer day', () => {
+    // 2026-01-01 plus 333 days and an hour is Monday 2026-11-30, 01:00 UTC.
+    const delta = 333 * 86_400_000 + 3_600_000;
+    const board = (period, start, end) => rebase({ board: 'overall', period, start, end, generated_at: '2026-01-01T00:00:00Z', entries: [] }, delta);
+    assert.deepEqual([board('today', '2026-01-01', '2026-01-02').start, board('today').end], ['2026-11-30', '2026-12-01']);
+    assert.deepEqual([board('week').start, board('week').end], ['2026-11-23', '2026-11-30']);
+    assert.deepEqual([board('month').start, board('month').end], ['2026-10-01', '2026-11-01']);
+    assert.deepEqual([board('year').start, board('year').end], ['2026-01-01', '2027-01-01']);
+    const all = board('all', '0001-01-01', null);
+    assert.deepEqual([all.start, all.end, all.generated_at], ['0001-01-01', null, '2026-11-30T01:00:00.000Z']);
+  });
+
   it('leaves an unset instant unset', () => {
     assert.equal(rebase({ updated_at_ms: 0 }, 3_600_000).updated_at_ms, 0);
   });

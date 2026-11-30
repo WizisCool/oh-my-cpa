@@ -123,6 +123,33 @@ function shiftDayKey(key, deltaMs) {
   return new Date(at + Math.trunc(deltaMs / 86_400_000) * 86_400_000).toISOString().slice(0, 10);
 }
 
+/**
+ * A leaderboard's half-open UTC window, named again for the viewer's day.
+ *
+ * Its bounds are calendar dates: a month or a year is not a fixed number of days, so a
+ * shifted capture would name the wrong one. They are derived from the moved
+ * `generated_at` exactly as the demo fixture derives them, and the all-time sentinel
+ * keeps its open end.
+ */
+function rebaseRankingBoard(board, deltaMs) {
+  const moved = { ...board, generated_at: shiftText(board.generated_at, deltaMs) };
+  const generatedAt = parseInstant(moved.generated_at);
+  if (generatedAt === undefined || board.period === 'all') return moved;
+  const now = new Date(generatedAt);
+  const day = (year, month, date) => new Date(Date.UTC(year, month, date)).toISOString().slice(0, 10);
+  const [y, m, d] = [now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()];
+  const monday = d - ((now.getUTCDay() + 6) % 7);
+  const bounds = {
+    today: [day(y, m, d), day(y, m, d + 1)],
+    yesterday: [day(y, m, d - 1), day(y, m, d)],
+    week: [day(y, m, monday - 7), day(y, m, monday)],
+    month: [day(y, m - 1, 1), day(y, m, 1)],
+    year: [day(y, 0, 1), day(y + 1, 0, 1)],
+  }[board.period];
+  if (bounds) [moved.start, moved.end] = bounds;
+  return moved;
+}
+
 /** Parses a string only when it is entirely an instant. */
 function parseInstant(text) {
   if (!RFC3339.test(text)) return undefined;
@@ -171,6 +198,9 @@ export function rebase(value, deltaMs) {
   if (value !== null && typeof value === 'object') {
     if (typeof value.day === 'string') {
       return rebaseCalendarCell(value, deltaMs);
+    }
+    if (typeof value.board === 'string' && typeof value.period === 'string' && Array.isArray(value.entries)) {
+      return rebaseRankingBoard(value, deltaMs);
     }
     const moved = {};
     for (const [name, item] of Object.entries(value)) {
