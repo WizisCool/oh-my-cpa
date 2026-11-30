@@ -1355,6 +1355,10 @@ h1, h2, h3, h4 { font-family: inherit; }
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
+/* Forced colours drop the ring's shadow, so the swell's focus mark becomes a system outline. */
+@media (forced-colors: active) {
+  .panel-resize:focus-visible::after { outline: 2px solid Highlight; }
+}
 
 
 /* SectionHeading (components/common/SectionHeading.tsx): one head at three weights. The frame
