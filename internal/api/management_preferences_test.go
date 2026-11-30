@@ -219,6 +219,13 @@ func TestSidebarWidthPreferenceAcceptsOnlyANumber(t *testing.T) {
 	if err != nil || !isStored || stored != `260.4` {
 		t.Fatalf("stored=%s found=%t err=%v", stored, isStored, err)
 	}
+	response, payload := getJSON(t, client, baseURL+"/omc/api/v1/preferences")
+	var listed struct {
+		Preferences map[string]json.RawMessage `json:"preferences"`
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal(payload, &listed) != nil || string(listed.Preferences[repository.PreferenceSidebarWidth]) != `260.4` {
+		t.Fatalf("read: status=%d body=%s", response.StatusCode, payload)
+	}
 }
 
 func TestTpsCalculationPreferenceRoundTrip(t *testing.T) {
