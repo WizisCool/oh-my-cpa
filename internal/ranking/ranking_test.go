@@ -195,7 +195,7 @@ type fakeRankingServer struct {
 	startCalls     int
 	lastStartBody  map[string]any
 	lastAuthHeader string
-	completeMode   string // pending | created | ok | denied | expired | disabled | withdrawn | closed
+	completeMode   string // pending | created | ok | denied | expired | disabled | withdrawn | closed | rate_limited
 	completeName   string
 	completeAvatar string
 	completeID     string
@@ -279,6 +279,8 @@ func (f *fakeRankingServer) handle(w http.ResponseWriter, r *http.Request) {
 			writeFakeErr(w, http.StatusForbidden, "client_withdrawn", "Client has withdrawn")
 		case "closed":
 			writeFakeErr(w, http.StatusServiceUnavailable, "registration_closed", "Registration closed")
+		case "rate_limited":
+			writeFakeErr(w, http.StatusTooManyRequests, "rate_limited", "Too many requests")
 		case "ok":
 			f.withdrawn = false
 			w.Header().Set("Content-Type", "application/json")
@@ -797,10 +799,18 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 		t.Fatalf("unexpected expired outcome: %+v err=%v", outExpired, err)
 	}
 
-	// Complete registration and seed enough distinct models to exercise gzip (>1024 bytes).
-	if _, err := svc.StartRegistration(ctx, nil, ""); err != nil {
+	// An ordinary upstream error keeps the pending registration and the settings revision.
+	started, err := svc.StartRegistration(ctx, nil, "")
+	if err != nil {
 		t.Fatal(err)
 	}
+	fake.completeMode = "rate_limited"
+	outLimited, err := svc.CompleteRegistration(ctx)
+	if err != nil || outLimited.Outcome != "error" || outLimited.Status.PendingOAuth == nil || outLimited.Status.ConfigRevision != started.ConfigRevision {
+		t.Fatalf("unexpected rate-limited outcome: %+v err=%v", outLimited, err)
+	}
+
+	// Complete registration and seed enough distinct models to exercise gzip (>1024 bytes).
 	fake.completeMode = "created"
 	if _, err := svc.CompleteRegistration(ctx); err != nil {
 		t.Fatal(err)

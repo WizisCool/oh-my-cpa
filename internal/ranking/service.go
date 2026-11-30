@@ -709,6 +709,7 @@ func (s *Service) CompleteRegistrationWithGates(
 				ErrorCode:    upErr.Code,
 				ErrorMessage: upErr.Message,
 			}
+			isErrorOnly := false
 			switch {
 			case upErr.StatusCode == http.StatusForbidden && upErr.Code == "github_authorization_denied":
 				outcome.Outcome = "denied"
@@ -746,16 +747,25 @@ func (s *Service) CompleteRegistrationWithGates(
 			default:
 				outcome.Outcome = "error"
 				outcome.RetryAfterSeconds = upErr.RetryAfterSeconds
+				isErrorOnly = true
 			}
 			cfg.LastErrorCode = upErr.Code
 			cfg.LastErrorMessage = upErr.Message
 			cfg.LastErrorAtMS = &nowMS
 			cfg.UpdatedAtMS = nowMS
-			newRev, saveErr := s.repo.UpsertRankingConfig(ctx, cfg)
-			if saveErr != nil {
-				return CompleteRegistrationOutcome{}, saveErr
+			// Only a change to the seat or its pending registration counts as a settings change; an
+			// error the next poll may clear leaves an operator's open edit valid.
+			if isErrorOnly {
+				if saveErr := s.repo.RecordRankingSyncOutcome(ctx, cfg); saveErr != nil {
+					return CompleteRegistrationOutcome{}, saveErr
+				}
+			} else {
+				newRev, saveErr := s.repo.UpsertRankingConfig(ctx, cfg)
+				if saveErr != nil {
+					return CompleteRegistrationOutcome{}, saveErr
+				}
+				cfg.ConfigRevision = newRev
 			}
-			cfg.ConfigRevision = newRev
 			status, statusErr := s.buildStatus(ctx, cfg, cpaServerID, checked)
 			if statusErr != nil {
 				return CompleteRegistrationOutcome{}, statusErr
