@@ -36,9 +36,11 @@ type Settlement =
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-async function settleRegistration(): Promise<Exclude<Settlement, { kind: 'working' }>> {
+/** Settles the registration, or gives up with null once the page that asked has gone. */
+async function settleRegistration(isAlive: () => boolean): Promise<Exclude<Settlement, { kind: 'working' }> | null> {
   let last: RankingCompleteOutcome | null = null;
   for (let poll = 0; poll < MAX_PENDING_POLLS; poll += 1) {
+    if (!isAlive()) return null;
     try {
       last = await api.completeRankingRegistration();
     } catch (error) {
@@ -100,10 +102,22 @@ export function RankingGitHubReturnPage() {
   const isDemo = isDemoMode();
   const [settlement, setSettlement] = React.useState<Settlement>({ kind: 'working' });
   const startedRef = React.useRef(false);
+  // Cleared on unmount and set again by StrictMode's second setup, so the single run that
+  // startedRef allows survives the rehearsal but stops polling once the page is really gone.
+  const aliveRef = React.useRef(true);
+
+  React.useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const run = React.useCallback(async () => {
+    const isAlive = () => aliveRef.current;
     setSettlement({ kind: 'working' });
-    const next = await settleRegistration();
+    const next = await settleRegistration(isAlive);
+    if (!next || !isAlive()) return;
     const status = next.kind === 'outcome' ? next.outcome.status : next.kind === 'settled' ? next.status : null;
     if (status) queryClient.setQueryData(QUERY_KEYS.rankingStatus, status);
     if (next.kind === 'outcome' && next.outcome.outcome === 'completed') {
@@ -111,6 +125,7 @@ export function RankingGitHubReturnPage() {
     }
     if (next.kind === 'outcome' && next.outcome.outcome !== 'pending') {
       const isTaken = await announceAuthorizationOutcome(next.outcome);
+      if (!isAlive()) return;
       if (isTaken) window.close();
     } else if (next.kind === 'settled') {
       // The tab that settled it has already said how; a window it opened has nothing left to show.
