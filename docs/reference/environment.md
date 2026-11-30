@@ -54,7 +54,7 @@ These are read by the supplied Compose files, not by OMC itself.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OMCPA_RANKING_SERVICE_URL` | `https://ranking.router-for.ai` | Ranking endpoint read at startup. Unset and blank values use the default. Use HTTPS for public endpoints; HTTP is supported on loopback and private networks. |
+| `OMCPA_RANKING_SERVICE_URL` | `https://ranking.router-for.ai` | Ranking endpoint read at startup. Unset and blank values use the default. Use HTTPS for public endpoints; HTTP is supported on loopback and private networks, over a direct connection that the outbound proxy's exclusions must allow. |
 
 Set the variable in the process environment, the native `.env` file, or the
 OMC service's Compose `environment:` block. The supplied Compose files also

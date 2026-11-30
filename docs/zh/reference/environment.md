@@ -47,7 +47,7 @@ Docker 容器仅能读取其 Compose `environment:` 段显式传入的变量。�
 
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `OMCPA_RANKING_SERVICE_URL` | `https://ranking.router-for.ai` | 启动时读取的排行榜服务地址。未设置或留空均使用默认地址。公网地址须使用 HTTPS；回环地址和私有网络可使用 HTTP。 |
+| `OMCPA_RANKING_SERVICE_URL` | `https://ranking.router-for.ai` | 启动时读取的排行榜服务地址。未设置或留空均使用默认地址。公网地址须使用 HTTPS；回环地址和私有网络可使用 HTTP，此时直接连接，需在出站代理的排除列表中放行该地址。 |
 
 可在进程环境变量、原生部署的 `.env`，或 OMC 的 Compose `environment:`
 配置中设置。项目提供的 Compose 文件也会从 Compose 项目的 `.env` 传入该变量。
