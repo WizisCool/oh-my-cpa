@@ -104,18 +104,6 @@ func isBlockedIP(addr netip.Addr) bool {
 		addr.IsInterfaceLocalMulticast()
 }
 
-func isLoopbackOrPrivateLiteral(host string) bool {
-	clean := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	if clean == "localhost" {
-		return true
-	}
-	ip := parseHostIP(clean)
-	if !ip.IsValid() || isBlockedIP(ip) {
-		return false
-	}
-	return ip.IsLoopback() || ip.IsPrivate()
-}
-
 // resolveAndValidateTarget ensures DNS targets for plaintext HTTP resolve solely
 // to loopback/private addresses (returning pinned IPs) and rejects link-local/metadata
 // targets on direct dials.
@@ -221,10 +209,9 @@ func buildScopedHTTPClient(ctx context.Context, baseTransport http.RoundTripper,
 }
 
 func applyTransportGuards(ctx context.Context, transport *http.Transport, target *url.URL) error {
-	// Clear custom TLS dial hooks so direct HTTPS connections always traverse
+	// Clear a custom TLS dial hook so direct HTTPS connections always traverse
 	// the guarded DialContext below.
 	transport.DialTLSContext = nil
-	transport.DialTLS = nil
 
 	pinned, err := resolveServiceTarget(ctx, target, nil)
 	if err != nil {

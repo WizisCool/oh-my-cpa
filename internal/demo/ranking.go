@@ -113,7 +113,6 @@ func RankingLeaderboard(board, period string, nowUTC time.Time) (ranking.Leaderb
 		success float64
 		ttft    float64
 		latency float64
-		primary float64
 	}
 
 	rows := make([]scoredRow, 0, len(demoSeats))
