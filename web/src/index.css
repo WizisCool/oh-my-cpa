@@ -1893,16 +1893,37 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .app-menu-group:first-child .app-menu-group-title { padding-top: 4px; }
 button.app-menu-group-title { cursor: pointer; }
 .app-menu-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* An open group's chevron surfaces only as the hand nears it, so a resting rail shows just
+   captions: a faint mark while the pointer is over the group's rows, full ink on the heading
+   itself. It slides out from the name and leaves after a short linger, slower than it came, so
+   passing over the rail does not flicker. A folded group keeps its turned chevron, since nothing
+   else says its pages are tucked away. Its slot stays reserved, so nothing beside it moves.
+   `translate` and `rotate` are separate properties, so revealing it never fights the fold's turn.
+   A touch screen has no hand to approach with, so there it always shows. */
 .app-menu-group-chevron {
   flex: none;
   font-size: 10px;
   opacity: 0.8;
-  transition: transform var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease-standard);
+  rotate: 0deg;
+  transition:
+    rotate var(--motion-base) var(--ease-out),
+    opacity var(--motion-slow) var(--ease-standard) 80ms,
+    translate var(--motion-slow) var(--ease-standard) 80ms;
 }
-.app-menu-group-title:not([data-panel-open]) .app-menu-group-chevron { transform: rotate(-90deg); }
+.app-menu-group-title:not([data-panel-open]) .app-menu-group-chevron { rotate: -90deg; }
 @media (hover: hover) {
+  .app-menu-group-title[data-panel-open] .app-menu-group-chevron { opacity: 0; translate: -4px 0; }
+  .app-menu-group:hover .app-menu-group-chevron,
+  button.app-menu-group-title:focus-visible .app-menu-group-chevron {
+    opacity: 0.5;
+    translate: 0 0;
+    transition:
+      rotate var(--motion-base) var(--ease-out),
+      opacity var(--motion-base) var(--ease-out),
+      translate var(--motion-base) var(--ease-out);
+  }
+  button.app-menu-group-title:is(:hover, :focus-visible) .app-menu-group-chevron { opacity: 1; }
   button.app-menu-group-title:hover { color: var(--fg-2); }
-  button.app-menu-group-title:hover .app-menu-group-chevron { opacity: 1; }
 }
 /* The heading over the current page reads one step stronger, so the rail says which section the
    reader is in as well as which page; folded, it carries the page's own ink, since the row is away. */
