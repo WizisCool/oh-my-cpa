@@ -114,6 +114,10 @@ func TestRankingConfigLifecycleAndEncryption(t *testing.T) {
 	if _, found, err := repo.GetRankingDayState(ctx, "2026-06-10"); err != nil || found {
 		t.Fatalf("day state survived reset: found=%v err=%v", found, err)
 	}
+	stored, err := repo.GetRankingConfig(ctx)
+	if err != nil || stored.HasCredential || len(stored.CredentialCiphertext) != 0 || len(stored.CredentialNonce) != 0 || stored.ClientID != "" {
+		t.Fatalf("stored credential survived reset: %+v err=%v", stored, err)
+	}
 }
 
 func TestRankingDayStatePersistenceAndPruning(t *testing.T) {
