@@ -56,6 +56,9 @@ export function OverlayScrollArea({ className, viewportClassName, children }: Ov
     let frame = 0;
     let idleTimer = 0;
     let intentAt = -Infinity;
+    // A scroll the hand started stays the hand's until it goes idle, so a touch fling's momentum,
+    // which outlasts the last touch, keeps its thumb.
+    let isUserScrolling = false;
     const markIntent = () => {
       intentAt = performance.now();
     };
@@ -76,10 +79,14 @@ export function OverlayScrollArea({ className, viewportClassName, children }: Ov
     };
     const handleScroll = () => {
       scheduleDraw();
-      if (performance.now() - intentAt > SCROLL_INTENT_MS) return;
+      if (!isUserScrolling && performance.now() - intentAt > SCROLL_INTENT_MS) return;
+      isUserScrolling = true;
       root.dataset.scrolling = '';
       window.clearTimeout(idleTimer);
-      idleTimer = window.setTimeout(() => delete root.dataset.scrolling, SCROLL_IDLE_MS);
+      idleTimer = window.setTimeout(() => {
+        isUserScrolling = false;
+        delete root.dataset.scrolling;
+      }, SCROLL_IDLE_MS);
     };
 
     const handleThumbPointerDown = (event: PointerEvent) => {

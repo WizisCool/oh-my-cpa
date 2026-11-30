@@ -287,6 +287,27 @@ describe('sidebar selection highlight', () => {
     expect(layer1?.style.opacity).toBe('0');
   });
 
+  it('brings a new selection into view but leaves the scroll alone when another group folds', () => {
+    const { container, rerenderState } = mountHighlight('/dashboard', 'operate');
+    // Draw the selection once with geometry attached, as the live rail has on its first frame.
+    rerenderState('/dashboard', 'operate', 'expanded|ready');
+    // The render container stands in for the rail's scroll viewport: 100px tall over 300px of rows.
+    const scrollTo = vi.fn();
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 100 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 300 });
+    container.getBoundingClientRect = () => mockBox(0, 100);
+    container.scrollTo = scrollTo as unknown as typeof container.scrollTo;
+    container.querySelector<HTMLElement>('[data-route-path="/dashboard"]')!.getBoundingClientRect = () => mockBox(150);
+    container.querySelector<HTMLElement>('[data-route-path="/logs"]')!.getBoundingClientRect = () => mockBox(220);
+
+    // A fold elsewhere changes the layout key while the selection stays put and was already drawn.
+    rerenderState('/dashboard', 'operate', 'expanded|plugins-folded');
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    rerenderState('/logs', 'records', 'expanded|plugins-folded');
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
   it('answers brand logo clicks and preserves slide vs cross-fade in collapsed rail mode', async () => {
     vi.spyOn(consoleRouteRegistry, 'scheduleIdlePrewarm').mockReturnValue(() => undefined);
     vi.spyOn(consoleRouteRegistry, 'preloadChunk').mockResolvedValue(undefined);

@@ -1908,7 +1908,7 @@ button.app-menu-group-title { cursor: pointer; }
 /* The collapsed rail keeps a breath between groups in place of their captions. */
 .app-menu-rail-gap { flex: none; height: 10px; }
 /* The collapsed rail's flyout: a folded group's pages, one click away, on the floating surface. */
-.app-menu-flyout { min-width: 200px; padding: 4px; }
+.app-menu-flyout { min-width: 200px; max-height: var(--available-height); overflow-y: auto; padding: 4px; }
 .app-menu-flyout-title { padding: 6px 10px 4px; color: var(--muted); font-size: var(--text-sm); font-weight: 500; }
 .app-menu-flyout .app-menu-item { padding-inline: 10px; }
 .app-menu-flyout .app-menu-item-selected { background: var(--select-surface); box-shadow: var(--shadow-selected); }
@@ -1984,7 +1984,7 @@ button.app-menu-group-title { cursor: pointer; }
 .app-menu-item:focus-visible { border-radius: var(--radius-md); }
 @media (forced-colors: active) {
   .app-menu-highlight { border: 1px solid Highlight; }
-  .app-menu-item:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is(.app-menu-item, button.app-menu-group-title):focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 /* A plugin page's artwork can have any intrinsic size. The nav model hands the
    same element to the rail and to the sidebar-visibility dialog, so the glyph box belongs to the

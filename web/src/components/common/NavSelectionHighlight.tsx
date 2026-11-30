@@ -120,7 +120,10 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
     const layers = [layerRefs[0].current, layerRefs[1].current];
     if (!frame || !layers[0] || !layers[1]) return;
     const state = stateRef.current;
-    if (state.key !== selectedKey || state.layoutKey !== layoutKey) {
+    // Only a new selection, or its row appearing (the rail's first frame, its group opening), brings
+    // the row into view. A layout change elsewhere - another group folding - re-measures the wash
+    // but leaves the scroll where the operator put it.
+    if (state.key !== selectedKey) {
       revealRowIfClipped(frame, selectedKey, state.layoutKey === null);
     }
     const placement = measureRow(frame, selectedKey);

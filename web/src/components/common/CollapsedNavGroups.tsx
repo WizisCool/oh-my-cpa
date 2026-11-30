@@ -74,7 +74,13 @@ export function CollapsedNavGroups({ groups, folded, currentGroupKey, flaggedGro
   const scheduleClose = () => {
     if (openTimer.current !== null) window.clearTimeout(openTimer.current);
     openTimer.current = null;
-    if (closeTimer.current === null) closeTimer.current = window.setTimeout(closeFlyout, FLYOUT_CLOSE_DELAY_MS);
+    if (closeTimer.current !== null) return;
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null;
+      // The pointer left, but the keyboard may have moved into the flyout meanwhile: keep it.
+      if (popupRef.current?.contains(document.activeElement)) return;
+      closeFlyout();
+    }, FLYOUT_CLOSE_DELAY_MS);
   };
   const openFor = (key: string, anchor: HTMLElement, delay: number) => {
     clearTimers();
@@ -110,7 +116,7 @@ export function CollapsedNavGroups({ groups, folded, currentGroupKey, flaggedGro
             data-nav-group={group.key}
             data-highlight-key={`group:${group.key}`}
             aria-label={isFlagged ? `${label} (${t('nav.update_available')})` : label}
-            aria-haspopup="true"
+            aria-haspopup="dialog"
             aria-expanded={isOpen}
             onClick={(event) => {
               if (isOpen) closeFlyout();
