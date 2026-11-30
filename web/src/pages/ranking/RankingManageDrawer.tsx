@@ -284,15 +284,15 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
                   data-testid="ranking-open-preview-btn"
                 />
                 {canSync && (
-                  <ToolButton
+                  <Button
                     size="sm"
-                    variant="ghost"
-                    icon={<SyncOutlined spin={syncMutation.isPending} />}
-                    label={t('ranking.action.sync_now')}
-                    disabled={syncMutation.isPending}
+                    icon={<SyncOutlined />}
+                    loading={syncMutation.isPending}
                     onClick={() => syncMutation.mutate({})}
                     data-testid="ranking-drawer-sync-now"
-                  />
+                  >
+                    {t('ranking.action.report_now')}
+                  </Button>
                 )}
               </span>
             )}
