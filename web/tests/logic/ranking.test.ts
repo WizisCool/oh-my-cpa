@@ -40,6 +40,8 @@ test('formatRankingDuration mirrors upstream adaptive millisecond formatting', (
   assert.equal(formatRankingDuration(null), '—');
   assert.equal(formatRankingDuration('0'), '0 ms');
   assert.equal(formatRankingDuration('0.45'), '<1 ms');
+  assert.equal(formatRankingDuration('0.004'), '<1 ms');
+  assert.equal(formatRankingDuration('0.00'), '0 ms');
   assert.equal(formatRankingDuration('312.40'), '312 ms');
   assert.equal(formatRankingDuration('1540.00'), '1.54 s');
   assert.equal(formatRankingDuration('12450.00'), '12.5 s');
@@ -99,6 +101,7 @@ test('computeRankingMetricRatio and computePreviewModelShares stay truthful acro
   assert.equal(computeRankingMetricRatio('1152921504606846976', 'usage', '2305843009213693952'), 0.5);
   assert.equal(computeRankingMetricRatio('200.00', 'ttft', '200.00'), 1);
   assert.equal(computeRankingMetricRatio('400.00', 'ttft', '200.00'), 0.5);
+  assert.equal(computeRankingMetricRatio('0', 'ttft', '0'), 1);
 
   const shares = computePreviewModelShares([
     {

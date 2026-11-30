@@ -269,7 +269,7 @@ export function formatRankingDuration(raw: string | number | null | undefined): 
 
   const [whole, fraction = ''] = text.split('.');
   const ticks = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2));
-  if (ticks === 0n) return '0 ms';
+  if (ticks === 0n) return /[1-9]/.test(text) ? '<1 ms' : '0 ms';
   if (ticks < 100n) return '<1 ms';
   if (ticks < 100_000n) {
     const milliseconds = (ticks + 50n) / 100n;
@@ -439,8 +439,10 @@ export function computeRankingMetricRatio(
   // ttft: lower latency yields a fuller bar relative to the fastest leader.
   const valMs = Number.parseFloat(entryMetric);
   const leaderMs = leaderMetric ? Number.parseFloat(leaderMetric) : Number.NaN;
-  if (!Number.isFinite(valMs) || valMs <= 0) return 0;
-  if (!Number.isFinite(leaderMs) || leaderMs <= 0) return 1;
+  if (!Number.isFinite(valMs) || valMs < 0) return 0;
+  // Nothing is faster than an instant answer, so 0 ms fills the bar.
+  if (valMs === 0) return 1;
+  if (!Number.isFinite(leaderMs) || leaderMs < 0) return 1;
   if (valMs <= leaderMs) return 1;
   return Math.max(0.06, clampUnit(leaderMs / valMs));
 }
