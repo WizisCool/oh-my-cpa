@@ -137,7 +137,6 @@ body {
      it back to a vivid step of the same hue, kept inside sRGB (a step past it renders lime in
      shadows). Nothing that carries text uses it. */
   --map-light: oklch(from var(--accent) calc(l + 0.16) calc(c + 0.03) h);
-  --map-glow: color-mix(in srgb, var(--map-light) 30%, transparent);
   --map-track-rest: 0.2;
   --pulse-blur: 2px;
   --pulse-glow: 70%;
@@ -220,7 +219,6 @@ body {
   --hm-ink-foot: color-mix(in srgb, var(--fg) 86%, var(--bg));
   --hm-edge-opacity: 0.7;
   --map-light: var(--accent);
-  --map-glow: color-mix(in srgb, var(--map-light) 22%, transparent);
   --map-track-rest: 0.16;
   --pulse-blur: 3px;
   --pulse-glow: 100%;
@@ -304,8 +302,7 @@ body {
     --hm-ink-foot: color-mix(in srgb, var(--fg) 86%, var(--bg));
     --hm-edge-opacity: 0.7;
     --map-light: var(--accent);
-    --map-glow: color-mix(in srgb, var(--map-light) 22%, transparent);
-    --map-track-rest: 0.16;
+      --map-track-rest: 0.16;
     --pulse-blur: 3px;
     --pulse-glow: 100%;
     --route-tile-shadow: var(--shadow-raised);
@@ -1987,11 +1984,11 @@ h3 {
 
 /* ------------------------------------------------------------------ routing map */
 
-/* The console's live routing map (RoutingPanel.module.css), in the same language: tiles facing a
-   gateway tile, hairline lanes of the page's own ink, and each request a short stroke of light.
-   A request sets out in the map's light and comes back green or red; lanes never take a hue.
-   The plane is --w units wide and one unit scales with the card, so the HTML tiles and the SVG
-   lanes (render.mjs) share one set of coordinates. */
+/* The console's live routing map (RoutingPanel.module.css) in the same language: client, model and
+   credential cards on a dot grid, hairline lanes of the page's own ink, and each request a short
+   stroke of light that sets out in the map's light and comes back green. The plane is --w units
+   wide and one unit scales with the card, so the cards (placed by render.mjs and moved by site.js)
+   and the SVG lanes share one set of coordinates. */
 .map-card {
   position: relative;
   container-type: inline-size;
@@ -2038,6 +2035,10 @@ h3 {
   opacity: var(--map-track-rest);
 }
 
+.lane.is-out {
+  opacity: 0;
+}
+
 /* A request: a bright head and a fainter tail on a copy of its lane, coloured per hop. */
 .pulse {
   filter: drop-shadow(0 0 var(--pulse-blur) color-mix(in srgb, var(--packet-color) var(--pulse-glow), transparent));
@@ -2058,51 +2059,45 @@ h3 {
   opacity: 0.35;
 }
 
-.route-node,
-.route-hub,
-.route-head {
-  position: absolute;
-  left: calc(var(--x) * var(--u));
-  top: calc(var(--y) * var(--u));
-}
-
+/* A card: the mark on a quiet well, a name and one line under it. */
 .route-node {
-  width: calc(var(--tile) * var(--u));
-  height: calc(var(--tile) * var(--u));
-  margin: calc(var(--tile) * var(--u) / -2) 0 0 calc(var(--tile) * var(--u) / -2);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: calc(var(--tile) * var(--u)) minmax(0, 1fr);
+  align-items: center;
+  gap: calc(10 * var(--u));
+  width: calc(var(--card-w) * var(--u));
+  height: calc(var(--card-h) * var(--u));
+  padding: calc(4 * var(--u)) calc(12 * var(--u)) calc(4 * var(--u)) calc(4 * var(--u));
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--route-tile-shadow);
+  transform: translate(calc(var(--x) * var(--u)), calc(var(--y) * var(--u)));
 }
 
-.route-head {
-  color: var(--muted);
-  font-size: max(10px, calc(12 * var(--u)));
-  font-weight: 500;
-  white-space: nowrap;
-  translate: 0 -50%;
-}
-
-.route-head.is-model {
-  translate: -100% -50%;
+.route-node.is-out {
+  opacity: 0;
 }
 
 .route-tile {
-  position: absolute;
-  inset: 0;
   display: grid;
   place-items: center;
+  width: calc(var(--tile) * var(--u));
+  height: calc(var(--tile) * var(--u));
   border-radius: var(--radius-md);
-  background: var(--raised);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
   color: var(--fg);
-  box-shadow: var(--route-tile-shadow);
 }
 
 .route-mark {
-  position: relative;
   width: calc(20 * var(--u));
   height: calc(20 * var(--u));
 }
 
-/* A tile catching the light as a request docks: its top edge lights and a soft pool spreads
-   beneath, so it stays a solid object rather than gaining an outline. site.js drives opacity. */
+/* A card catching the light as a request docks: its edge lights and its face takes a soft wash
+   from the mark's side, held inside the card. site.js drives the opacity. */
 .route-halo,
 .route-wash {
   position: absolute;
@@ -2114,13 +2109,13 @@ h3 {
 
 .route-halo {
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--map-light) 50%, transparent),
-    0 6px 18px -8px color-mix(in srgb, var(--map-light) 55%, transparent);
+    inset 0 0 0 1px color-mix(in srgb, var(--map-light) 60%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--map-light) 12%, transparent);
 }
 
 .route-wash {
   --wash-color: color-mix(in oklch, var(--map-light) 14%, transparent);
-  background: radial-gradient(closest-side, var(--wash-color), transparent);
+  background: linear-gradient(to right, var(--wash-color), transparent 70%);
 }
 
 .route-wash.is-success {
@@ -2128,22 +2123,17 @@ h3 {
 }
 
 .route-text {
-  position: absolute;
-  top: 50%;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: calc(2 * var(--u));
+  min-width: 0;
+}
+
+.route-name,
+.route-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  translate: 0 -50%;
-}
-
-.is-model .route-text {
-  right: calc(100% + 12 * var(--u));
-  align-items: flex-end;
-}
-
-.is-credential .route-text {
-  left: calc(100% + 12 * var(--u));
 }
 
 .route-name {
@@ -2154,7 +2144,7 @@ h3 {
 
 .route-meta {
   color: var(--muted);
-  font-size: max(10px, calc(12.5 * var(--u)));
+  font-size: max(10px, calc(12 * var(--u)));
   font-variant-numeric: tabular-nums;
 }
 
@@ -2162,79 +2152,6 @@ h3 {
 .route-meta.is-mono {
   font-family: var(--font-mono);
   font-weight: 400;
-}
-
-/* The one tile every request passes through: the product's mark on a floating tile, two faint
-   orbits and a soft glow behind it that warms while requests are on the map. */
-.route-hub {
-  width: calc(var(--hub) * var(--u));
-  height: calc(var(--hub) * var(--u));
-  margin: calc(var(--hub) * var(--u) / -2) 0 0 calc(var(--hub) * var(--u) / -2);
-}
-
-.route-orbits {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: calc(184 * var(--u));
-  height: calc(184 * var(--u));
-  max-width: none;
-  overflow: visible;
-  translate: -50% -50%;
-}
-
-.route-orbits circle {
-  fill: none;
-  stroke-width: 1;
-  transform-box: view-box;
-  transform-origin: 50% 50%;
-}
-
-.orbit-outer {
-  stroke: color-mix(in srgb, var(--fg) 7%, transparent);
-}
-
-.orbit-inner {
-  stroke: color-mix(in srgb, var(--fg) 12%, transparent);
-  stroke-dasharray: 2 7;
-}
-
-.route-hub-glow {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: calc(150 * var(--u));
-  height: calc(150 * var(--u));
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--map-glow) 0%, transparent 68%);
-  opacity: 0.6;
-  translate: -50% -50%;
-}
-
-.route-hub-glow::after {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--map-light) 16%, transparent) 0%, transparent 64%);
-  content: '';
-  opacity: 0;
-  transition: opacity 600ms ease-out;
-}
-
-.route-hub.is-busy .route-hub-glow::after {
-  opacity: 1;
-  transition-duration: 200ms;
-}
-
-.route-tile.is-gateway {
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-float);
-}
-
-.route-gateway-mark {
-  position: relative;
-  width: 44%;
-  height: auto;
 }
 
 .map-stats {
@@ -2283,46 +2200,29 @@ h3 {
   transition: translate 720ms var(--ease-settle);
 }
 
-/* The map assembles in the order a request travels it: models, their lanes, the gateway, the
-   credentials' lanes and the credentials, each row drifting in from its own side. */
+/* The map assembles column by column, the way a request travels it, and between scenes a card
+   or lane fades in or out where it stands while the rest glide (site.js). */
 @media (prefers-reduced-motion: no-preference) {
-  .orbit-inner {
-    animation: spin 40s linear infinite;
-  }
-
-  .js .route-node {
-    transition:
-      opacity 300ms var(--ease-land),
-      translate 300ms var(--ease-land);
-    transition-delay: calc(var(--i) * 45ms + 120ms);
-  }
-
+  .js .route-node,
   .js .lane {
-    transition: opacity 360ms var(--ease-land);
-    transition-delay: calc(var(--i) * 45ms + 220ms);
+    transition: opacity 300ms var(--ease-land);
   }
 
-  .js .route-hub,
-  .js .route-head {
-    transition:
-      opacity 360ms var(--ease-land) 300ms,
-      scale 420ms var(--ease-settle) 300ms;
-  }
-
-  .js .map-card:not(.is-in) :is(.route-node, .lane, .route-hub, .route-head) {
+  .js .map-card:not(.is-in) :is(.route-node, .lane) {
     opacity: 0;
+    transition-duration: 0ms;
   }
 
-  .js .map-card:not(.is-in) .route-node.is-model {
-    translate: -12px 0;
+  .js .map-card.is-in .route-node {
+    transition-delay: calc(var(--col, 0) * 110ms + 120ms);
   }
 
-  .js .map-card:not(.is-in) .route-node.is-credential {
-    translate: 12px 0;
+  .js .map-card.is-in .lane {
+    transition-delay: calc(var(--col, 0) * 110ms + 200ms);
   }
 
-  .js .map-card:not(.is-in) .route-hub {
-    scale: 0.94;
+  .js .map-card.is-playing :is(.route-node, .lane) {
+    transition-delay: 0ms;
   }
 }
 
@@ -3147,8 +3047,7 @@ h3 {
   .p-tile,
   .p-tile .pmark,
   .text-link .icon,
-  .o-row .c-bar i,
-  .route-hub-glow::after {
+  .o-row .c-bar i {
     transition-duration: 0.01ms !important;
   }
 

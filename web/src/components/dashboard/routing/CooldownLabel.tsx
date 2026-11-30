@@ -54,10 +54,12 @@ export const CooldownLabel = React.memo(function CooldownLabel({
   cooldown,
   nowMs,
   skewMs = 0,
+  size,
 }: {
   cooldown: UsageRoutingCooldown;
   nowMs: number;
   skewMs?: number;
+  size?: 'default' | 'small';
 }) {
   const t = useT();
   const liveNowMs = useCooldownNow(nowMs, skewMs, cooldown.until_at_ms);
@@ -68,7 +70,7 @@ export const CooldownLabel = React.memo(function CooldownLabel({
       ? t('routing.rate_limited')
       : t('routing.resting');
   return (
-    <StatusLabel tone="warn">
+    <StatusLabel tone="warn" size={size}>
       {t('routing.back_in', { cause, value: remaining.value, unit: t(UNIT_KEYS[remaining.unit]) })}
     </StatusLabel>
   );

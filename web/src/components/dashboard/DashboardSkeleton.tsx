@@ -10,7 +10,7 @@ import {
 } from '../../types/dashboardLayout';
 import { LoadingRegion, PageHeadPlaceholder, Placeholder } from '../common/Placeholder';
 import { Panel } from '../common/Panel';
-import { RoutingMapSkeleton } from './routing/RoutingMapSkeleton';
+import { RoutingPanelPlaceholder } from './routing/RoutingMapSkeleton';
 import './dashboardGrid.css';
 
 const SPARKLINE_PATHS: Record<DashboardWidgetId, { line: string; area: string }> = {
@@ -377,15 +377,7 @@ export function DashboardTilesPlaceholder({ layout }: { layout: DashboardLayout 
         } else {
           switch (item.id) {
             case 'routing':
-              widget = (
-                <Panel className="dashboard-tile">
-                  <div className="dash-skeleton-tile-head" aria-hidden="true">
-                    <Placeholder width={88} row={index} className="placeholder-line is-meta" />
-                    <Placeholder width={56} row={index} className="placeholder-line is-meta" />
-                  </div>
-                  <RoutingMapSkeleton className="tile-placeholder-spark" />
-                </Panel>
-              );
+              widget = <RoutingPanelPlaceholder row={index} />;
               break;
             case 'model_trend':
               widget = <ModelTrendPlaceholder index={index} />;

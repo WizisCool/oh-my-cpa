@@ -14,11 +14,15 @@
  * the console's `after` cursor and its rolling minute work against it exactly as they
  * work against CPA. There is no state to keep and nothing to drift.
  *
- * What it imitates is a modest deployment under light concurrency: three models, four
- * credentials, a request every second or so with a few in flight at once, a rate that
- * ebbs and swells, the occasional upstream error answered on a sibling credential, and
- * now and then a credential resting after a rate limit while its sibling carries the
- * load.
+ * What it imitates is a small team's gateway, told as a slow rotation so the map is never a
+ * tangle. One route always runs - the Codex CLI on gpt-6-astra, spread over two Codex
+ * accounts - and beside it a cast of short routes takes turns: every 36 seconds one
+ * starts and the one before it falls quiet. A route that falls quiet stays on the map
+ * until its last request leaves the rolling minute and then fades, so at any moment the
+ * map holds the standing route and the last three turns: at most three clients, three
+ * models and four credentials. Between them the turns show a client joining and leaving,
+ * one model spread over two credentials and two models sharing one. Every request
+ * succeeds: the demonstration shows routing, not upstream incidents.
  */
 
 /** The window the panel holds, as CPA's routing read reports it. */
@@ -28,15 +32,10 @@ export const WINDOW_MS = 60_000;
 const SLOT_MS = 500;
 
 /**
- * The longest a request can take, every attempt included. A read looks back this far
- * past the window, so a request that started before the window but finished inside it
- * is still found.
+ * The longest a request can take. A read looks back this far past the window, so a
+ * request that started before the window but finished inside it is still found.
  */
-const MAX_REQUEST_MS = 12_000;
-
-/** How far apart rate-limit rests are scheduled, and how long one lasts. */
-const COOLDOWN_EPOCH_MS = 150_000;
-const COOLDOWN_MS = 28_000;
+const MAX_REQUEST_MS = 6_000;
 
 /**
  * The credentials, as the rest of the dataset names them: the auth indexes are the ones
@@ -50,59 +49,76 @@ const CREDENTIALS = {
     provider_key_mask: 'relay-de••••••••mary',
   },
   'auth-claude-01': { provider: 'claude', auth_type: 'oauth' },
+  'auth-antigravity-01': { provider: 'antigravity', auth_type: 'oauth' },
   'auth-codex-01': { provider: 'codex', auth_type: 'oauth' },
   'auth-codex-02': { provider: 'codex', auth_type: 'oauth' },
 };
 
 /**
- * The models callers ask for, with the credentials CPA may send each to and the shape
- * of a typical answer. Prices are per million tokens, taken from the price book the
- * demonstration serves; a model the book does not list is recorded as unpriced, as it
- * would be on a real deployment.
+ * The models callers ask for and the shape of a typical answer. Prices are per million
+ * tokens, taken from the price book the demonstration serves; a model the book does not
+ * list is recorded as unpriced, as it would be on a real deployment.
  */
-const MODELS = [
-  {
-    model: 'claude-opus-5.5',
-    weight: 0.34,
-    pool: ['auth-claude-01'],
-    latency: [1400, 5200],
+const MODELS = {
+  'claude-opus-5.5': {
+    latency: [1400, 4600],
     ttftShare: [0.25, 0.45],
     input: [9000, 42000],
     output: [400, 2600],
     reasoningEffort: 'xhigh',
     price: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, versionId: 20 },
   },
-  {
-    model: 'gpt-6-astra',
-    weight: 0.38,
-    pool: ['auth-codex-01', 'auth-codex-02'],
-    latency: [900, 4200],
+  'gpt-6-astra': {
+    latency: [900, 3800],
     ttftShare: [0.2, 0.4],
     input: [6000, 36000],
     output: [300, 2200],
     reasoningEffort: 'high',
     price: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5, versionId: 28 },
   },
-  {
-    model: 'deepseek-v4.1-flash-1017',
-    weight: 0.28,
-    pool: ['auth-ds-01'],
+  'gemini-4-hydrogen': {
+    latency: [800, 3200],
+    ttftShare: [0.15, 0.35],
+    input: [5000, 30000],
+    output: [300, 2000],
+  },
+  'deepseek-v4.1-flash-1017': {
     latency: [450, 1900],
     ttftShare: [0.15, 0.3],
     input: [3000, 24000],
     output: [200, 1800],
     price: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0.15, versionId: 12 },
   },
+};
+
+/** A route: who calls, which model, and the credentials CPA spreads it over. */
+const STANDING_ROUTE = { client: 'codex-cli', model: 'gpt-6-astra', pool: ['auth-codex-01', 'auth-codex-02'] };
+
+/**
+ * The routes that take turns beside the standing one, in order. Any three in a row, with
+ * the standing route, stay within three clients, three models and four credentials.
+ */
+const TURNS = [
+  { client: 'claude-code', model: 'claude-opus-5.5', pool: ['auth-claude-01'] },
+  // Claude Opus now also reaches Antigravity: one model, two credentials.
+  { client: 'claude-code', model: 'claude-opus-5.5', pool: ['auth-antigravity-01'] },
+  // OpenCode joins on Gemini, which Antigravity also serves: two models, one credential.
+  { client: 'opencode', model: 'gemini-4-hydrogen', pool: ['auth-antigravity-01'] },
+  // OpenCode moves to the standing model: two clients on one model.
+  { client: 'opencode', model: 'gpt-6-astra', pool: ['auth-codex-01'] },
+  { client: 'python-httpx', model: 'deepseek-v4.1-flash-1017', pool: ['auth-ds-01'] },
+  { client: 'python-httpx', model: 'gpt-6-astra', pool: ['auth-codex-02'] },
 ];
 
 /**
- * The credentials that rest after a rate limit, in turn. Each has a sibling to take its
- * traffic, so a rest shows as a lane going quiet rather than as errors.
+ * How long each turn runs before the next starts. A minute's window, plus the longest a
+ * request takes, must never reach back into a fourth turn: (60 + 6) / 36 < 2, so it
+ * spans at most three.
  */
-const RESTING_IN_TURN = ['auth-codex-02', 'auth-codex-01'];
+const TURN_MS = 36_000;
 
-/** Upstream errors an attempt can end with, other than a rate limit. */
-const TRANSIENT_STATUSES = [500, 502, 503];
+/** The share of requests the standing route carries. */
+const STANDING_SHARE = 0.5;
 
 /** mulberry32: small, fast, and good enough to make traffic look unplanned. */
 function generator(seed) {
@@ -137,37 +153,14 @@ function intensityAt(ms) {
   return Math.min(0.85, Math.max(0.18, 0.46 + 0.22 * slow + 0.12 * quick));
 }
 
-/** The rest scheduled in an epoch: which credential, and when. */
-function cooldownOfEpoch(epoch) {
-  const random = generator(seedOf(epoch, 0x51ed));
-  const authIndex = RESTING_IN_TURN[((epoch % RESTING_IN_TURN.length) + RESTING_IN_TURN.length) % RESTING_IN_TURN.length];
-  const startMs = epoch * COOLDOWN_EPOCH_MS + Math.round(between(random, [10_000, COOLDOWN_EPOCH_MS - COOLDOWN_MS - 10_000]));
-  return {
-    authIndex,
-    startMs,
-    untilMs: startMs + COOLDOWN_MS,
-    // A codex account that ran out of its window says so; an API key is merely throttled.
-    isQuotaExceeded: authIndex.startsWith('auth-codex') && random() < 0.5,
-  };
-}
-
-/** The rests that touch [fromMs, toMs]. */
-function cooldownsBetween(fromMs, toMs) {
-  const rests = [];
-  for (let epoch = Math.floor(fromMs / COOLDOWN_EPOCH_MS) - 1; epoch <= Math.floor(toMs / COOLDOWN_EPOCH_MS); epoch++) {
-    const rest = cooldownOfEpoch(epoch);
-    if (rest.untilMs >= fromMs && rest.startMs <= toMs) rests.push(rest);
-  }
-  return rests;
-}
-
-function isResting(rests, authIndex, atMs) {
-  return rests.some((rest) => rest.authIndex === authIndex && rest.startMs <= atMs && atMs < rest.untilMs);
+function turnAt(ms) {
+  const index = Math.floor(ms / TURN_MS) % TURNS.length;
+  return TURNS[(index + TURNS.length) % TURNS.length];
 }
 
 const callersByDataset = new WeakMap();
 
-/** The callers, taken from the captured traffic so the keys match the key table. */
+/** The callers by client, taken from the captured traffic so the keys match the key table. */
 function callersOf(dataset) {
   const known = callersByDataset.get(dataset);
   if (known) return known;
@@ -181,9 +174,11 @@ function callersOf(dataset) {
       api_key_mask: record.api_key_mask,
       api_key_alias: record.api_key_alias,
       user_agent: record.user_agent,
+      client_agent: record.client_agent,
+      client_agent_category: record.client_agent_category,
     });
   }
-  const callers = [...seen.values()];
+  const callers = new Map([...seen.values()].map((caller) => [caller.client_agent, caller]));
   callersByDataset.set(dataset, callers);
   return callers;
 }
@@ -193,16 +188,15 @@ function callersOf(dataset) {
  *
  * CPA numbers records in the order they are stored, which is the order attempts finish,
  * and the console's cursor depends on that: it asks for everything after the newest id
- * it holds. So the id leads with the finishing instant, and the slot and attempt make it
+ * it holds. So the id leads with the finishing instant, and the slot makes it
  * unique - two slots sixteen apart are eight seconds apart, longer than any two
  * latencies differ, so they cannot finish on the same millisecond.
  */
-function recordIdOf(finishedMs, slot, attempt) {
-  return finishedMs * 32 + (slot % 16) * 2 + attempt;
+function recordIdOf(finishedMs, slot) {
+  return finishedMs * 32 + (slot % 16) * 2;
 }
 
-function tokensFor(random, spec, isFailed) {
-  if (isFailed) return { input: 0, output: 0, reasoning: 0, cached: 0, cache_read: 0, cache_creation: 0, total: 0 };
+function tokensFor(random, spec) {
   const input = integerBetween(random, spec.input);
   const output = integerBetween(random, spec.output);
   const cacheRead = Math.round(input * between(random, [0.3, 0.75]));
@@ -228,97 +222,51 @@ function pricingFor(spec, tokens) {
 }
 
 /**
- * The request a slot starts, as the attempts CPA records for it, or nothing.
- *
- * A rest is caused by something: the attempt that met the rate limit. So when a rest
- * begins inside a slot, that slot's request is the one that met it - it reached the
- * credential, came back 429, and was answered by the sibling. Otherwise the slot draws
- * from the rate, the model mix and the credential pool, skipping a credential that is
- * resting, as CPA's scheduler does.
+ * The request a slot starts, as the attempt CPA records for it, or nothing: the slot
+ * draws from the rate, then between the standing route and the turn under way, then a
+ * credential from the route's pool.
  */
-function requestOfSlot(slot, rests, callers) {
+function requestOfSlot(slot, callers) {
   const slotStartMs = slot * SLOT_MS;
   const random = generator(seedOf(slot, 0x2b7f));
-  const trigger = rests.find((rest) => rest.startMs >= slotStartMs && rest.startMs < slotStartMs + SLOT_MS);
-  if (!trigger && random() >= intensityAt(slotStartMs)) return [];
-
-  const spec = trigger
-    ? MODELS.find((candidate) => candidate.pool.includes(trigger.authIndex))
-    : (() => {
-      let roll = random();
-      for (const candidate of MODELS) {
-        roll -= candidate.weight;
-        if (roll < 0) return candidate;
-      }
-      return MODELS[MODELS.length - 1];
-    })();
-  const caller = pick(random, callers);
+  if (random() >= intensityAt(slotStartMs)) return [];
+  const startedMs = slotStartMs + Math.floor(random() * SLOT_MS);
+  const route = random() < STANDING_SHARE ? STANDING_ROUTE : turnAt(startedMs);
+  const spec = MODELS[route.model];
+  const caller = callers.get(route.client);
+  const authIndex = pick(random, route.pool);
+  const credential = CREDENTIALS[authIndex];
   const requestId = `req_live_${slot.toString(36)}`;
-  const startedMs = trigger ? trigger.startMs - integerBetween(random, [260, 420]) : slotStartMs + Math.floor(random() * SLOT_MS);
-
-  // The plan: which credentials are tried, and how each attempt ends.
-  const plan = [];
-  if (trigger) {
-    plan.push({ authIndex: trigger.authIndex, status: 429, latencyMs: trigger.startMs - startedMs });
-    plan.push({ authIndex: spec.pool.find((index) => index !== trigger.authIndex), status: 200 });
-  } else {
-    const open = spec.pool.filter((index) => !isResting(rests, index, startedMs));
-    const candidates = open.length > 0 ? open : spec.pool;
-    const first = pick(random, candidates);
-    const sibling = candidates.find((index) => index !== first);
-    const errorRoll = random();
-    if (errorRoll < 0.05 && sibling) {
-      // An upstream error on a credential with a sibling: CPA moves the request on.
-      plan.push({ authIndex: first, status: pick(random, TRANSIENT_STATUSES), latencyMs: integerBetween(random, [180, 700]) });
-      plan.push({ authIndex: sibling, status: 200 });
-    } else if (errorRoll < 0.07) {
-      // An error with nowhere left to go reaches the caller.
-      plan.push({ authIndex: first, status: pick(random, [...TRANSIENT_STATUSES, 529]), latencyMs: integerBetween(random, [600, 2400]) });
-    } else {
-      plan.push({ authIndex: first, status: 200 });
-    }
-  }
-
-  const records = [];
-  let attemptStartMs = startedMs;
-  plan.forEach((step, attempt) => {
-    const isFailed = step.status !== 200;
-    const latencyMs = step.latencyMs ?? integerBetween(random, spec.latency);
-    const finishedMs = attemptStartMs + latencyMs;
-    const tokens = tokensFor(random, spec, isFailed);
-    const credential = CREDENTIALS[step.authIndex];
-    records.push({
-      id: recordIdOf(finishedMs, slot, attempt),
-      event_key: `${requestId}_${attempt}`,
-      request_id: requestId,
-      timestamp_ms: attemptStartMs,
-      latency_ms: latencyMs,
-      ttft_ms: isFailed ? null : Math.round(latencyMs * between(random, spec.ttftShare)),
-      model: spec.model,
-      response_model: isFailed ? undefined : spec.model,
-      provider: credential.provider,
-      auth_index: step.authIndex,
-      auth_type: credential.auth_type,
-      provider_key_mask: credential.provider_key_mask,
-      executor_type: 'gateway',
-      ...caller,
-      reasoning_effort: spec.reasoningEffort,
-      service_tier: 'default',
-      response_service_tier: isFailed ? undefined : 'default',
-      resolved_service_tier: 'default',
-      resolved_service_tier_source: credential.provider === 'codex' || isFailed ? 'request' : 'response',
-      failed: isFailed,
-      fail_status_code: isFailed ? step.status : undefined,
-      generate: true,
-      stream: true,
-      tokens,
-      // The detail view answers from the captured record, so a live record offers none.
-      has_request_log: false,
-      ...pricingFor(spec, tokens),
-    });
-    attemptStartMs = finishedMs;
-  });
-  return records;
+  const latencyMs = integerBetween(random, spec.latency);
+  const tokens = tokensFor(random, spec);
+  return [{
+    id: recordIdOf(startedMs + latencyMs, slot),
+    event_key: `${requestId}_0`,
+    request_id: requestId,
+    timestamp_ms: startedMs,
+    latency_ms: latencyMs,
+    ttft_ms: Math.round(latencyMs * between(random, spec.ttftShare)),
+    model: route.model,
+    response_model: route.model,
+    provider: credential.provider,
+    auth_index: authIndex,
+    auth_type: credential.auth_type,
+    provider_key_mask: credential.provider_key_mask,
+    executor_type: 'gateway',
+    ...caller,
+    reasoning_effort: spec.reasoningEffort,
+    service_tier: 'default',
+    response_service_tier: 'default',
+    resolved_service_tier: 'default',
+    resolved_service_tier_source: credential.provider === 'codex' ? 'request' : 'response',
+    failed: false,
+    generate: true,
+    stream: true,
+    tokens,
+    // The detail view answers from the captured record, so a live record offers none.
+    has_request_log: false,
+    ...pricingFor(spec, tokens),
+  }];
 }
 
 /**
@@ -329,12 +277,11 @@ function requestOfSlot(slot, rests, callers) {
  */
 export function attemptsBetween(fromMs, toMs, dataset) {
   const callers = callersOf(dataset);
-  const rests = cooldownsBetween(fromMs - MAX_REQUEST_MS, toMs);
   const records = [];
   const firstSlot = Math.floor((fromMs - MAX_REQUEST_MS) / SLOT_MS);
   const lastSlot = Math.floor(toMs / SLOT_MS);
   for (let slot = firstSlot; slot <= lastSlot; slot++) {
-    for (const record of requestOfSlot(slot, rests, callers)) {
+    for (const record of requestOfSlot(slot, callers)) {
       const finishedMs = record.timestamp_ms + record.latency_ms;
       if (finishedMs >= fromMs && finishedMs <= toMs) records.push(record);
     }
@@ -343,22 +290,13 @@ export function attemptsBetween(fromMs, toMs, dataset) {
 }
 
 /**
- * The routing read: the last minute's attempts, or those recorded after `afterId`, and
- * the credentials resting now - the shape `GET /usage/routing` answers with.
+ * The routing read: the last minute's attempts, or those recorded after `afterId` - the
+ * shape `GET /usage/routing` answers with. No credential is ever resting.
  */
 export function routingAt(nowMs, afterId, dataset) {
   const all = attemptsBetween(nowMs - WINDOW_MS, nowMs, dataset);
   const records = afterId === undefined ? all : all.filter((record) => record.id > afterId);
-  const cooldowns = cooldownsBetween(nowMs, nowMs)
-    .filter((rest) => rest.startMs <= nowMs && nowMs < rest.untilMs)
-    .map((rest) => ({
-      auth_index: rest.authIndex,
-      provider: CREDENTIALS[rest.authIndex].provider,
-      status_code: 429,
-      quota_exceeded: rest.isQuotaExceeded,
-      until_at_ms: rest.untilMs,
-    }));
-  return { as_of_ms: nowMs, window_ms: WINDOW_MS, records, has_more: false, cooldowns };
+  return { as_of_ms: nowMs, window_ms: WINDOW_MS, records, has_more: false, cooldowns: [] };
 }
 
 /**

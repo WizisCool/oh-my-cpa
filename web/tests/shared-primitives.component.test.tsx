@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider, useRouteError } from 'react-router-dom';
 import { DeferredMount } from '../src/components/common/DeferredMount';
 import { AuthGate } from '../src/components/common/AuthGate';
@@ -1370,12 +1370,12 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
   });
 });
 
-describe('RoutingPanel loading topology', () => {
+describe('RoutingPanel', () => {
   it('renders the topology skeleton inside RoutingPanel while initial routing data is pending and swaps to the live map on resolve', async () => {
     const api = installOmcApi();
     const held = api.hold('GET', '/usage/routing');
 
-    renderWithOmc(<ThemeProvider><RoutingPanel /></ThemeProvider>);
+    renderWithOmc(<ThemeProvider><RoutingPanel /></ThemeProvider>, { route: '/' });
 
     const panel = screen.getByTestId('dashboard-routing');
     const skeleton = screen.getByTestId('routing-skeleton');
@@ -1394,8 +1394,64 @@ describe('RoutingPanel loading topology', () => {
 
     await waitFor(() => {
       expect(screen.queryByTestId('routing-skeleton')).toBeNull();
-      expect(screen.getByTestId('routing-map')).toBeTruthy();
+      expect(screen.getByTestId('routing-empty')).toBeTruthy();
     });
+  });
+
+  it('plays each request a later read brings along the lanes it took, nothing on the first read, and states a refusal only where it happened', async () => {
+    const api = installOmcApi();
+    const asOf = Date.now();
+    const record = (id: number, client: string, auth: string, fields: Record<string, unknown> = {}) => ({
+      id, event_key: `e${id}`, timestamp_ms: asOf - 2_000 + id, latency_ms: 100, provider: 'codex', auth_index: auth,
+      model: 'gpt-5', client_agent: client, failed: false, generate: true, tokens: {}, has_request_log: false, ...fields,
+    });
+    const reads = [
+      { records: [record(2, 'claude-code', 'auth-2', { failed: true, fail_status_code: 500 }), record(1, 'codex-cli', 'auth-1')] },
+      { records: [record(3, 'codex-cli', 'auth-1')] },
+    ];
+    api.on('GET', '/usage/routing', () => json({
+      as_of_ms: Date.now(), window_ms: 60_000, cooldowns: [], has_more: false, ...(reads.shift() ?? { records: [] }),
+    }));
+    // jsdom lays nothing out: give the plane a width and lanes a length, so the layout places the
+    // nodes and a request travels its lanes for real hops instead of landing on the first frame.
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      () => ({ left: 0, right: 1200, top: 0, bottom: 300, width: 1200, height: 300, x: 0, y: 0, toJSON() {} }) as DOMRect,
+    );
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.callback([{ target, contentRect: { width: 1200, height: 300 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    Object.defineProperty(SVGElement.prototype, 'getTotalLength', { configurable: true, value: () => 100 });
+    onTestFinished(() => {
+      box.mockRestore();
+      delete (SVGElement.prototype as { getTotalLength?: unknown }).getTotalLength;
+    });
+
+    const { client } = renderWithOmc(<ThemeProvider><RoutingPanel /></ThemeProvider>, { route: '/' });
+    const map = await screen.findByTestId('routing-map');
+    await waitFor(() => expect(map.querySelectorAll('[data-node]')).toHaveLength(5));
+    expect(map.querySelectorAll('[data-testid="routing-lane"]')).toHaveLength(4);
+    expect(map.querySelector('[data-testid="routing-lane"]')?.getAttribute('d')).toMatch(/^M .* C /);
+    expect(screen.queryByRole('button')).toBeNull();
+
+    // The refused attempt is stated on the credential that refused it, not on its client or model.
+    const failures = [...map.querySelectorAll('[data-node]')].filter((node) => node.textContent?.includes('failed'));
+    expect(failures.map((node) => node.getAttribute('data-node'))).toEqual(['auth:auth-2']);
+
+    // Nothing travels on the first read: it is the minute so far, not the moment it ran.
+    const packets = () => map.querySelectorAll('[data-testid="routing-packets"] g').length;
+    expect(packets()).toBe(0);
+
+    // The live stream's signal re-reads the window; the record it brings is what the map plays.
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['usage-routing'] });
+    });
+    await waitFor(() => expect(packets()).toBe(1));
+    expect(screen.getByTestId('routing-rate').textContent).toContain('3');
   });
 });
 

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { brandDrawing, brandMarkup } from '../../../web/src/assets/brand/markup.ts';
+import { computeRoutingLayout, laneBetween, routingMetrics } from '../../../web/src/components/dashboard/routing/routingLayout.ts';
 import { CPA_URL, GITHUB_URL, SITE_ORIGIN } from '../site-meta.mjs';
 import {
   COPY,
@@ -33,6 +34,7 @@ const PROVIDER_DIR = path.join(path.dirname(webRequire.resolve('@lobehub/icons-s
 // Provider marks the page draws, keyed by the id the markup refers to.
 const PROVIDER_FILES = {
   claude: 'claude-color',
+  claudecode: 'claudecode-color',
   codex: 'codex-color',
   gemini: 'gemini-color',
   antigravity: 'antigravity-color',
@@ -206,75 +208,86 @@ function consoleWindow(text) {
 /* ------------------------------------------------------------------ routing map */
 
 /**
- * The console's live routing map (`web/src/components/dashboard/routing/`), drawn on a fixed
- * plane so it is complete without the script: model tiles face a gateway tile, credential
- * tiles face it from the other side, and hairline lanes join each tile to the gateway. The
- * plane is MAP units wide; CSS scales one unit with the card, so the HTML tiles and the SVG
- * lanes share coordinates. `site.js` sends requests along the lanes.
+ * The console's live routing map (`web/src/components/dashboard/routing/`): clients, the models
+ * they call and the credentials CPA sends each call to, placed by the console's own layout
+ * function. The map plays a short rotation of scenes - a client joining, a model spread over two
+ * credentials, two models sharing one, a client leaving - and each scene's places are worked out
+ * here, so the page is complete without the script and `site.js` only glides between them. The
+ * plane is MAP_WIDTH units wide and one unit scales with the card, so the HTML cards and the SVG
+ * lanes share coordinates.
  */
-const MAP = { width: 1000, height: 356, hub: 80, tile: 40, modelX: 290, credentialX: 710, pitch: 60 };
+const MAP_WIDTH = 1000;
 
-/** The console's lane: a horizontal-tangent curve whose handles reach 55% of the way across. */
-function lanePath(from, to) {
-  const dx = (to.x - from.x) * 0.55;
-  return `M ${from.x} ${from.y} C ${from.x + dx} ${from.y}, ${to.x - dx} ${to.y}, ${to.x} ${to.y}`;
-}
+/** The scenes, as the routes (client, model, credential) that carry traffic in each. */
+const MAP_SCENES = [
+  [['codex-cli', 'astra', 'team-3'], ['codex-cli', 'astra', 'team-2'], ['claude-code', 'opus', 'claude']],
+  // OpenCode joins on Gemini.
+  [['codex-cli', 'astra', 'team-3'], ['codex-cli', 'astra', 'team-2'], ['claude-code', 'opus', 'claude'], ['opencode', 'gemini', 'antigravity']],
+  // Opus spills onto Antigravity as well, which Gemini already uses: two models on one credential.
+  [['codex-cli', 'astra', 'team-3'], ['codex-cli', 'astra', 'team-2'], ['claude-code', 'opus', 'claude'], ['claude-code', 'opus', 'antigravity'], ['opencode', 'gemini', 'antigravity']],
+  // OpenCode moves to the Codex model; a script joins on DeepSeek; Claude Code goes quiet.
+  [['codex-cli', 'astra', 'team-3'], ['codex-cli', 'astra', 'team-2'], ['opencode', 'astra', 'team-2'], ['python-httpx', 'deepseek', 'relay']],
+];
 
-/** Row centres for `count` rows stacked at the map's pitch around its middle. */
-function rowYs(count) {
-  return Array.from({ length: count }, (_, index) => MAP.height / 2 + (index - (count - 1) / 2) * MAP.pitch);
+const mapNodeId = (stage, key) => `${stage}:${key}`;
+
+/** The columns and links a scene draws, in the copy's order (which keeps every scene free of crossings). */
+function sceneShape(scene, m) {
+  const routes = scene.map(([client, model, credential]) => [mapNodeId('c', client), mapNodeId('m', model), mapNodeId('k', credential)]);
+  const inScene = new Set(routes.flat());
+  const column = (stage, rows) => rows.map(([key]) => mapNodeId(stage, key)).filter((id) => inScene.has(id));
+  const links = new Map();
+  for (const [client, model, credential] of routes) {
+    links.set(`${client}>${model}`, [client, model]);
+    links.set(`${model}>${credential}`, [model, credential]);
+  }
+  return { routes, columns: { client: column('c', m.clients), model: column('m', m.models), target: column('k', m.credentials) }, links: [...links.values()] };
 }
 
 function routingMap(text) {
   const m = text.map;
   const fill = (template, count) => escapeHtml(template.replace('{count}', count));
-  const mid = MAP.height / 2;
-  const half = MAP.tile / 2;
-  const hubIn = { x: MAP.width / 2 - MAP.hub / 2, y: mid };
-  const hubOut = { x: MAP.width / 2 + MAP.hub / 2, y: mid };
-  const modelYs = rowYs(m.clients.length);
-  const credentialYs = rowYs(m.credentials.length);
-  const lanes = [];
-  let order = 0;
-  const models = m.clients
-    .map(([id, label, count, targets], index) => {
-      const y = modelYs[index];
-      lanes.push(`<path class="lane" data-lane="c${index}" style="--i: ${index}" d="${lanePath({ x: MAP.modelX + half, y }, hubIn)}"/>`);
-      return `<div class="route-node is-model" data-node="c${index}" data-targets="${targets}" data-requests="${count}" style="--x: ${MAP.modelX}; --y: ${y}; --i: ${order++}">
-              <span class="route-tile"><span class="route-halo"></span><span class="route-wash"></span>${pmark(id, 'route-mark')}</span>
-              <span class="route-text"><span class="route-name is-mono">${escapeHtml(label)}</span><span class="route-meta"><span data-count>${fill(m.requests, count)}</span></span></span>
+  const wide = routingMetrics(MAP_WIDTH);
+  const scenes = MAP_SCENES.map((scene) => {
+    const shape = sceneShape(scene, m);
+    const at = computeRoutingLayout({ width: MAP_WIDTH, columns: shape.columns, links: shape.links });
+    return { ...shape, at };
+  });
+  const first = scenes[0];
+  // A card waits, hidden, where it first appears; a lane is drawn where it first carries traffic.
+  const homeOf = (id) => scenes.find((scene) => scene.at.has(id)).at.get(id);
+  const laneIds = [...new Set(scenes.flatMap((scene) => scene.links.map(([from, to]) => `${from}>${to}`)))];
+  const lanes = laneIds.map((id) => {
+    const [from, to] = id.split('>');
+    const scene = scenes.find((candidate) => candidate.links.some(([a, b]) => a === from && b === to));
+    const isOut = scene !== first;
+    const col = from.startsWith('c:') ? 0 : 1;
+    return `<path class="lane${isOut ? ' is-out' : ''}" data-lane="${id}" style="--col: ${col}" d="${laneBetween(scene.at.get(from), scene.at.get(to), wide)}"/>`;
+  });
+  const node = (stage, [key, mark, name, detail], isCounted) => {
+    const id = mapNodeId(stage, key);
+    const home = homeOf(id);
+    const place = `--col: ${'cmk'.indexOf(stage)}; --x: ${home.x}; --y: ${home.y}`;
+    const meta = isCounted ? `<span data-count data-requests="${detail}">${fill(m.requests, detail)}</span>` : escapeHtml(detail);
+    return `<div class="route-node${first.at.has(id) ? '' : ' is-out'}" data-node="${id}" style="${place}">
+              <span class="route-halo"></span><span class="route-wash"></span>
+              <span class="route-tile">${pmark(mark, 'route-mark')}</span>
+              <span class="route-text"><span class="route-name${stage === 'm' ? ' is-mono' : ''}">${escapeHtml(name)}</span><span class="route-meta${stage === 'k' ? ' is-mono' : ''}">${meta}</span></span>
             </div>`;
-    })
-    .join('');
-  const credentials = m.credentials
-    .map(([id, name, detail], index) => {
-      const y = credentialYs[index];
-      lanes.push(`<path class="lane" data-lane="k${index}" style="--i: ${index + 4}" d="${lanePath(hubOut, { x: MAP.credentialX - half, y })}"/>`);
-      return `<div class="route-node is-credential" data-node="k${index}" style="--x: ${MAP.credentialX}; --y: ${y}; --i: ${order++ + 2}">
-              <span class="route-tile"><span class="route-halo"></span><span class="route-wash"></span>${pmark(id, 'route-mark')}</span>
-              <span class="route-text">
-                <span class="route-name">${escapeHtml(name)}</span>
-                <span class="route-meta is-mono">${escapeHtml(detail)}</span>
-              </span>
-            </div>`;
-    })
-    .join('');
-  const orbit = 184;
-  return `<div class="map-card" data-map data-requests-text="${escapeHtml(m.requests)}">
-          <div class="map-plane" role="img" aria-label="${escapeHtml(m.caption)}" style="--w: ${MAP.width}; --h: ${MAP.height}; --tile: ${MAP.tile}; --hub: ${MAP.hub}">
-            <svg class="map-lanes" viewBox="0 0 ${MAP.width} ${MAP.height}" aria-hidden="true">
+  };
+  const nodes = [
+    ...m.clients.map((row) => node('c', row, true)),
+    ...m.models.map((row) => node('m', row, true)),
+    ...m.credentials.map(([key, mark, name, detail]) => node('k', [key, mark, name, detail], false)),
+  ].join('');
+  const sceneData = scenes.map((scene) => ({ routes: scene.routes, at: Object.fromEntries([...scene.at].map(([id, { x, y }]) => [id, [x, y]])) }));
+  return `<div class="map-card" data-map data-requests-text="${escapeHtml(m.requests)}" data-scenes="${escapeHtml(JSON.stringify(sceneData))}">
+          <div class="map-plane" role="img" aria-label="${escapeHtml(m.caption)}" style="--w: ${MAP_WIDTH}; --h: ${wide.planeHeight}; --card-w: ${wide.cardWidth}; --card-h: ${wide.cardHeight}; --tile: ${wide.tile}">
+            <svg class="map-lanes" viewBox="0 0 ${MAP_WIDTH} ${wide.planeHeight}" aria-hidden="true">
               <g class="lanes">${lanes.join('')}</g>
               <g class="pulses" data-pulses></g>
             </svg>
-            <div class="route-head is-model" style="--x: ${MAP.modelX + half}; --y: ${modelYs[0] - half - 22}" aria-hidden="true">${escapeHtml(m.modelsHead)}</div>
-            <div class="route-head is-credential" style="--x: ${MAP.credentialX - half}; --y: ${credentialYs[0] - half - 22}" aria-hidden="true">${escapeHtml(m.credentialsHead)}</div>
-            <div class="route-hub" data-hub style="--x: ${MAP.width / 2}; --y: ${mid}" aria-hidden="true">
-              <svg class="route-orbits" viewBox="0 0 ${orbit} ${orbit}"><circle class="orbit-outer" cx="${orbit / 2}" cy="${orbit / 2}" r="${orbit / 2 - 1}"/><circle class="orbit-inner" cx="${orbit / 2}" cy="${orbit / 2}" r="${orbit / 2 - 26}"/></svg>
-              <span class="route-hub-glow"></span>
-              <span class="route-tile is-gateway" data-node="gateway"><span class="route-halo"></span><span class="route-wash"></span>${brand('mark', 'route-gateway-mark')}</span>
-            </div>
-            <div class="route-column" aria-hidden="true">${models}</div>
-            <div class="route-column" aria-hidden="true">${credentials}</div>
+            <div class="route-nodes" aria-hidden="true">${nodes}</div>
           </div>
           <dl class="map-stats">
             <div><dt>${escapeHtml(m.stats[0])}</dt><dd data-stat="requests">1,284</dd></div>
