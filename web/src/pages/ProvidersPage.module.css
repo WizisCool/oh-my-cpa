@@ -23,6 +23,10 @@
   width: 180px;
 }
 
+.provider-sort {
+  width: 168px;
+}
+
 .family-option {
   display: flex;
   align-items: center;
@@ -51,7 +55,8 @@
     width: 100%;
   }
 
-  .provider-family-filter {
+  .provider-family-filter,
+  .provider-sort {
     flex: 1 1 140px;
   }
 

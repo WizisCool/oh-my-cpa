@@ -33,6 +33,7 @@ import {
   summarizeProviders,
   totalProviderTraffic,
   type ProviderListFilters,
+  type ProviderSortKey,
   type ProviderStatusFilter,
 } from '../components/providers/providerOverview';
 import { api } from '../api/client';
@@ -60,6 +61,11 @@ const STATUS_TILES: readonly { key: ProviderStatusFilter; tone: StatusTone; labe
   { key: 'disabled', tone: 'warn', labelKey: 'pro.status_disabled' },
   { key: 'attention', tone: 'danger', labelKey: 'pro.stat_attention' },
 ];
+
+const SORT_LABELS: Record<ProviderSortKey, MessageKey> = {
+  custom: 'omc.sort_custom',
+  'priority-desc': 'af.sort_priority',
+};
 
 export const ProvidersPage: React.FC = () => {
   const t = useT();
@@ -333,7 +339,12 @@ export const ProvidersPage: React.FC = () => {
             value={filters.search}
             onChange={(text) => updateFilters({ search: text })}
           />
-          <FilterDisclosure activeLabel={filters.family !== 'all' ? familyDisplayNames[filters.family] ?? filters.family : undefined}>
+          <FilterDisclosure
+            activeLabel={[
+              filters.family !== 'all' && (familyDisplayNames[filters.family] ?? filters.family),
+              providerOrder.sort !== 'custom' && t(SORT_LABELS[providerOrder.sort]),
+            ]}
+          >
             <Select
               className={styles['provider-family-filter']}
               value={filters.family}
@@ -352,6 +363,18 @@ export const ProvidersPage: React.FC = () => {
                   ),
                 })),
               ]}
+            />
+            {/* An order, not a filter: clearing the filters keeps it. Under the priority sort a drag
+                still works and makes the drawn order the custom one. */}
+            <Select<ProviderSortKey>
+              className={styles['provider-sort']}
+              value={providerOrder.sort}
+              aria-label={t('af.sort_label')}
+              disabled={!providerOrder.isSortReady}
+              popupMatchSelectWidth={false}
+              onChange={(sort) => void providerOrder.setSort(sort)}
+              options={(Object.keys(SORT_LABELS) as ProviderSortKey[]).map((sort) => ({ value: sort, label: t(SORT_LABELS[sort]) }))}
+              data-testid="provider-sort"
             />
             {isFiltered && (
               <Button variant="link" size="sm" onClick={() => setFilters(DEFAULT_PROVIDER_FILTERS)}>

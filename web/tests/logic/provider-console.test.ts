@@ -20,6 +20,9 @@ import {
   providerTrafficById,
   summarizeProviders,
   totalProviderTraffic,
+  sortProviders,
+  parseProviderListView,
+  DEFAULT_PROVIDER_LIST_VIEW,
 } from '../../src/components/providers/providerOverview.ts';
 import {
   isOpenCodeEndpoint,
@@ -397,6 +400,25 @@ test('provider console', () => {
   assert.deepEqual(attentionOnly.familyCounts, { 'openai-compatibility': 1, claude: 1 });
   const relaysOnly = summarizeProviders(overviewRows, { ...DEFAULT_PROVIDER_FILTERS, family: 'openai-compatibility' }, enabledOf, overviewTraffic);
   assert.deepEqual(relaysOnly.statusCounts, { all: 2, active: 2, disabled: 0, attention: 1 });
+
+  // ---- the list's order: the operator's own, or CPA's priority over it ----
+
+  const ranked = [
+    { ...overviewRows[0], id: 'a', priority: 1 },
+    { ...overviewRows[0], id: 'b' },
+    { ...overviewRows[0], id: 'c', priority: 5 },
+    { ...overviewRows[0], id: 'd', priority: 1 },
+    { ...overviewRows[0], id: 'e', priority: -2 },
+  ];
+  assert.deepEqual(sortProviders(ranked, 'custom').map((row) => row.id), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(
+    sortProviders(ranked, 'priority-desc').map((row) => row.id),
+    ['c', 'a', 'd', 'b', 'e'],
+    'highest priority first, an unset priority is 0, and equal priorities keep the custom order',
+  );
+  assert.deepEqual(parseProviderListView({ sort: 'priority-desc' }), { sort: 'priority-desc' });
+  assert.deepEqual(parseProviderListView({ sort: 'bogus' }), DEFAULT_PROVIDER_LIST_VIEW, 'an unknown order reads as the custom one');
+  assert.equal(parseProviderListView(['priority-desc']), undefined);
 
 
 

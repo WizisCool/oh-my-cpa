@@ -25,6 +25,33 @@ export interface ProviderListFilters {
 
 export const DEFAULT_PROVIDER_FILTERS: ProviderListFilters = { status: 'all', family: 'all', search: '' };
 
+/** The list's orders: the operator's dragged order, or CPA's routing priority, highest first. */
+export const PROVIDER_SORTS = ['custom', 'priority-desc'] as const;
+export type ProviderSortKey = (typeof PROVIDER_SORTS)[number];
+
+/** The list's stored view. Filters stay per visit; the order is how the operator reads the list. */
+export interface ProviderListView {
+  sort: ProviderSortKey;
+}
+
+export const DEFAULT_PROVIDER_LIST_VIEW: ProviderListView = { sort: 'custom' };
+
+export function parseProviderListView(raw: unknown): ProviderListView | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const sort = (raw as Record<string, unknown>).sort;
+  return { sort: PROVIDER_SORTS.find((key) => key === sort) ?? DEFAULT_PROVIDER_LIST_VIEW.sort };
+}
+
+/**
+ * sortProviders orders an already custom-ordered list. Rows of equal priority keep that order, so
+ * the operator's arrangement still decides within a priority. A row without a priority is CPA's
+ * default, 0.
+ */
+export function sortProviders(providers: readonly ProviderItem[], sort: ProviderSortKey): ProviderItem[] {
+  if (sort === 'custom') return [...providers];
+  return [...providers].sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0));
+}
+
 /** A model a row publishes: the name a client requests, and the request model it maps onto. */
 export interface ProviderCallPoint {
   name: string;
