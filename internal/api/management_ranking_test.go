@@ -342,10 +342,13 @@ func TestManagementRankingDemoModeIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GET %s: %v", path, err)
 		}
-		_, _ = io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("demo GET %s = %d, want 200", path, resp.StatusCode)
+		}
+		if strings.Contains(path, "/preview") && !strings.Contains(string(body), `"reporting_client":"`+ranking.ReportingClient+`"`) {
+			t.Fatalf("demo preview omits the reporting client: %s", body)
 		}
 	}
 

@@ -58,8 +58,16 @@ export function resolveRankingClient(slug: string): RankingClientIdentity | unde
 // The artwork inside a 20px tile, the height of the tag that can sit beside it.
 const MARK_SIZE = 14;
 
-/** The known panels a seat reports through, in the service's order, each as its mark in a tile. */
-export const RankingClientList: React.FC<{ slugs?: readonly string[]; className?: string }> = ({ slugs, className }) => {
+/**
+ * The known panels a seat reports through, in the service's order, each as its mark in a tile. A
+ * mark is a focus stop so its name reads from the keyboard as from the pointer; inside a control that
+ * already answers for the whole row it is a picture only.
+ */
+export const RankingClientList: React.FC<{ slugs?: readonly string[]; className?: string; isStatic?: boolean }> = ({
+  slugs,
+  className,
+  isStatic = false,
+}) => {
   const { t } = useI18n();
   const clients = (slugs ?? []).flatMap((slug) => {
     const client = resolveRankingClient(slug);
@@ -75,7 +83,13 @@ export const RankingClientList: React.FC<{ slugs?: readonly string[]; className?
     >
       {clients.map(({ slug, name, Mark }) => (
         <span key={slug} role="listitem" className={styles['client-tile']}>
-          <span role="img" aria-label={name} data-tip={name} className={styles['client-mark']}>
+          <span
+            role="img"
+            aria-label={name}
+            data-tip={isStatic ? undefined : name}
+            tabIndex={isStatic ? undefined : 0}
+            className={styles['client-mark']}
+          >
             <Mark size={MARK_SIZE} />
           </span>
         </span>

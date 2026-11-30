@@ -68,7 +68,11 @@ function exactTip(exact: string, formatted: string): string | undefined {
  * One standing, drawn on the list's grid. The overall board reads across its detail columns; every
  * other board ranks one figure, so its bar takes the free width and the list reads as a bar chart.
  */
-const RankingRowCells: React.FC<{ entry: RankingLeaderboardEntry; context: RowContext }> = ({ entry, context }) => {
+const RankingRowCells: React.FC<{ entry: RankingLeaderboardEntry; context: RowContext; isStatic?: boolean }> = ({
+  entry,
+  context,
+  isStatic = false,
+}) => {
   const { t, lang } = useI18n();
   const { style: tokenStyle } = useTokenDisplayStyle();
   const { board, leaderMetric, myClientId } = context;
@@ -95,7 +99,7 @@ const RankingRowCells: React.FC<{ entry: RankingLeaderboardEntry; context: RowCo
           {/* The reader's tag rides the name's own line, so a phone's second line of facts never pulls it adrift. */}
           <span className={styles['who-line']}>
             <span className={styles['who-name']} data-tip={entry.display_name} data-tip-overflow="">{entry.display_name}</span>
-            <RankingClientList slugs={entry.reporting_clients} className={styles['who-clients']} />
+            <RankingClientList slugs={entry.reporting_clients} className={styles['who-clients']} isStatic={isStatic} />
             {isSelf && <Tag tone="accent" size="small">{t('ranking.table.you_tag')}</Tag>}
           </span>
           {details && (
@@ -273,7 +277,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = ({
               aria-label={t('ranking.table.locate_me')}
               data-testid="ranking-locate-me"
             >
-              <RankingRowCells entry={myEntry} context={context} />
+              <RankingRowCells entry={myEntry} context={context} isStatic />
             </button>
           </div>
         </div>

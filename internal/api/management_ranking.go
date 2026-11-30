@@ -499,6 +499,7 @@ func (h *Handler) previewRankingDay(writer http.ResponseWriter, request *http.Re
 		writeJSON(writer, http.StatusOK, RankingPreviewResponseDTO{
 			UTCDay:            target,
 			SchemaVersion:     ranking.SchemaVersion,
+			ReportingClient:   built.Payload.ReportingClient,
 			Source:            snap.Source,
 			IsDetailRetained:  snap.IsDetailRetained,
 			PendingInboxCount: snap.PendingInboxCount,
