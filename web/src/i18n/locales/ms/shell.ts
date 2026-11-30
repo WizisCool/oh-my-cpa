@@ -137,6 +137,7 @@ export default {
   "nav.update_available": "Kemas kini tersedia",
   "header.collapse_sidebar": "Runtuhkan bar sisi",
   "header.expand_sidebar": "Kembangkan bar sisi",
+  "header.resize_sidebar": "Ubah saiz bar sisi",
   "header.open_nav": "Buka navigasi",
   "header.nav_sheet": "Navigasi",
   "header.open_api_docs": "Buka dokumentasi API",

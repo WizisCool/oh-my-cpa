@@ -137,6 +137,7 @@ export default {
   "nav.update_available": "有可用更新",
   "header.collapse_sidebar": "收起側欄",
   "header.expand_sidebar": "展開側欄",
+  "header.resize_sidebar": "調整側欄寬度",
   "header.open_nav": "開啟導航",
   "header.nav_sheet": "導航",
   "header.open_api_docs": "開啟 API 文件",

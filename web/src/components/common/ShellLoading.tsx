@@ -14,6 +14,10 @@ import {
   parseFoldedNavGroups,
   parseHiddenNavKeys,
   parseNavOrder,
+  parseSiderWidth,
+  SIDER_COLLAPSED_WIDTH,
+  SIDER_WIDTH,
+  SIDER_WIDTH_PREFERENCE,
   type NavGroupSpec,
 } from '../../types/sidebarNav';
 import { consoleRouteRegistry, currentConsolePathname } from '../../routePreload';
@@ -65,6 +69,14 @@ function readCachedFoldedGroups(queryClient: React.ContextType<typeof QueryClien
   return new Set(parseFoldedNavGroups(stored) ?? DEFAULT_FOLDED_NAV);
 }
 
+function readCachedSiderWidth(queryClient: React.ContextType<typeof QueryClientContext>): number {
+  const stored = parseSiderWidth(queryClient?.getQueryData<Record<string, unknown>>(['preferences'])?.[SIDER_WIDTH_PREFERENCE]);
+  if (stored !== undefined) return stored;
+  // A shell that has already drawn in this page left its width on the document.
+  const drawn = typeof document === 'undefined' ? NaN : Number.parseFloat(document.documentElement.style.getPropertyValue('--app-sider-width'));
+  return drawn > SIDER_COLLAPSED_WIDTH ? (parseSiderWidth(drawn) ?? SIDER_WIDTH.default) : SIDER_WIDTH.default;
+}
+
 function readCachedCollapsedState(queryClient: React.ContextType<typeof QueryClientContext>): boolean {
   const stored = queryClient?.getQueryData<Record<string, unknown>>(['preferences'])?.omc_sidebar_collapsed;
   if (typeof stored === 'boolean') return stored;
@@ -110,6 +122,7 @@ export const ShellLoading: React.FC = () => {
   }
 
   const isCollapsed = readCachedCollapsedState(queryClient);
+  const siderWidth = isCollapsed ? SIDER_COLLAPSED_WIDTH : readCachedSiderWidth(queryClient);
   const isDemo = isDemoMode();
   const navGroups = readCachedNavLayout(queryClient);
   const { groupKey: selectedGroupKey, itemKey: selectedKey } = resolveSelectedNavItem(navGroups, pathname);
@@ -141,7 +154,7 @@ export const ShellLoading: React.FC = () => {
   return (
     <div
       className="app-shell shell-loading"
-      style={{ '--sider-width': isCollapsed ? '58px' : '236px' } as React.CSSProperties}
+      style={{ '--sider-width': `${siderWidth}px` } as React.CSSProperties}
     >
       <aside
         className={clsx('app-sider shell-loading-sider', isCollapsed && 'app-sider-collapsed')}

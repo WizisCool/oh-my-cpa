@@ -134,6 +134,7 @@ export default {
   'nav.update_available': '有可用更新',
   'header.collapse_sidebar': '收起侧栏',
   'header.expand_sidebar': '展开侧栏',
+  'header.resize_sidebar': '调整侧栏宽度',
   'header.open_nav': '打开导航',
   'header.nav_sheet': '导航',
   'header.open_api_docs': '打开 API 文档',

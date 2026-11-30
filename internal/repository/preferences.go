@@ -110,6 +110,11 @@ const (
 	// PreferenceSidebarCollapsed remembers the desktop rail independently of the transient phone drawer.
 	PreferenceSidebarCollapsed = "omc_sidebar_collapsed"
 
+	// PreferenceSidebarWidth is the width in pixels the operator dragged the expanded desktop rail
+	// to. The console pulls it into the rail's own range when it draws, so a later release that
+	// changes the range needs no rewrite.
+	PreferenceSidebarWidth = "omc_sidebar_width"
+
 	// PreferenceDrawerWidths maps a side panel's width key to the width in pixels the operator
 	// dragged it to. It records the width asked for; the console clamps it to the window when it
 	// draws the panel, so a narrower window does not overwrite a wide monitor's choice.

@@ -137,6 +137,7 @@ export default {
   'nav.update_available': 'Update available',
   'header.collapse_sidebar': 'Collapse sidebar',
   'header.expand_sidebar': 'Expand sidebar',
+  'header.resize_sidebar': 'Resize sidebar',
   'header.open_nav': 'Open navigation',
   'header.nav_sheet': 'Navigation',
   'header.open_api_docs': 'Open API documentation',
