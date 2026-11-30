@@ -1625,6 +1625,9 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
 .meta-line.is-quiet { color: var(--meta); }
 .meta-line-item { min-width: 0; }
 .meta-line b { color: var(--fg-2); font-weight: 500; }
+/* A state among the facts sits on their baseline; its own middle alignment, meant for a row of
+   controls, would drop the word below its neighbours. */
+.meta-line .status-label { vertical-align: baseline; }
 
 /* A label/value list (`FactList`). */
 .fact-list { margin: 0; }
