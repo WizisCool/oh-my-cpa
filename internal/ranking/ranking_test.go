@@ -29,7 +29,7 @@ import (
 const testServerID = "550e8400-e29b-41d4-a716-446655440000"
 const testServerID2 = "660e8400-e29b-41d4-a716-446655440000"
 
-var minimalWebP = []byte{'R', 'I', 'F', 'F', 0x1a, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P', 'V', 'P', '8', ' ', 0x0e, 0x00, 0x00, 0x00, 0x30, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x01, 0x00, 0x01, 0x00}
+var minimalWebP = []byte{'R', 'I', 'F', 'F', 0x16, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P', 'V', 'P', '8', ' ', 0x0e, 0x00, 0x00, 0x00, 0x30, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x01, 0x00, 0x01, 0x00}
 
 func TestValidateAndNormalizeServiceURL(t *testing.T) {
 	validCases := map[string]string{
@@ -1080,6 +1080,18 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 	var upErr *UpstreamError
 	if !errors.As(err, &upErr) || upErr.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected *UpstreamError with HTTP 413 on oversized error body, got %v", err)
+	}
+
+	// 1a. An avatar must carry the image its RIFF header declares, and an origin names its default port.
+	headerOnly := []byte{'R', 'I', 'F', 'F', 0x04, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P'}
+	if !isValidWebP(minimalWebP) || isValidWebP(headerOnly) || isValidWebP(minimalWebP[:len(minimalWebP)-4]) {
+		t.Fatal("expected the complete WebP accepted and header-only or truncated payloads refused")
+	}
+	if err := validateAuthorizeURL("https://rank.example:443", "https://rank.example/auth/github?state=1"); err != nil {
+		t.Fatalf("expected the default port to match an origin that omits it: %v", err)
+	}
+	if err := validateAuthorizeURL("https://rank.example", "https://rank.example:8443/auth/github"); err == nil {
+		t.Fatal("expected a different port to be refused")
 	}
 
 	// 1b. StartRegistration rejects authorize_url echoing the writer secret, plainly or percent-encoded.

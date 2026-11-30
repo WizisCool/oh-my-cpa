@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -573,8 +574,22 @@ func isValidAvatarRelPath(rel string) bool {
 	return path.Clean(rel) == rel
 }
 
+// isValidWebP accepts a RIFF WebP container that holds every byte its header declares and whose
+// first chunk is an image (VP8, VP8L) or the extended header (VP8X), so a truncated image or a
+// header alone fails.
 func isValidWebP(data []byte) bool {
-	return len(data) >= 12 && bytes.Equal(data[0:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP"))
+	if len(data) < 20 || !bytes.Equal(data[0:4], []byte("RIFF")) || !bytes.Equal(data[8:12], []byte("WEBP")) {
+		return false
+	}
+	if riffSize := int64(binary.LittleEndian.Uint32(data[4:8])); riffSize < 12 || riffSize+8 > int64(len(data)) {
+		return false
+	}
+	switch string(data[12:16]) {
+	case "VP8 ", "VP8L", "VP8X":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateAuthorizeURL(serviceURL, authorizeURL string) error {
@@ -614,7 +629,12 @@ func originOf(raw string) (string, error) {
 	if rest == "" || strings.ContainsAny(rest, "@?#") {
 		return "", errors.New("invalid authority")
 	}
-	return scheme + "://" + strings.ToLower(rest), nil
+	authority := strings.ToLower(rest)
+	// An origin names its scheme's default port whether or not the URL spells it out.
+	if (scheme == "https" && strings.HasSuffix(authority, ":443")) || (scheme == "http" && strings.HasSuffix(authority, ":80")) {
+		authority = authority[:strings.LastIndexByte(authority, ':')]
+	}
+	return scheme + "://" + authority, nil
 }
 
 func joinEndpoint(serviceURL, suffix string) string {
