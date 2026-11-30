@@ -316,6 +316,19 @@ func TestReadRankingDailySnapshotAccountingAndFallback(t *testing.T) {
 		LatencyMS:       40,
 		CacheReadTokens: 400,
 	})
+	// 8. Non-generation event carrying only reasoning tokens -> counted like the cache-only one.
+	insertEvent(usage.Event{
+		InstanceID:      "default",
+		EventKey:        "req-reasoning-only",
+		APIGroupKey:     "key-1",
+		Provider:        "openai",
+		Model:           "o3",
+		RequestID:       "req-reasoning-only",
+		TimestampMS:     dayStart.Add(6*time.Hour + 2*time.Minute).UnixMilli(),
+		Generate:        false,
+		LatencyMS:       40,
+		ReasoningTokens: 30,
+	})
 	// 6. Next UTC day event (00:00:00.000 next day) -> MUST NOT bleed into 2026-06-15.
 	insertEvent(usage.Event{
 		InstanceID:  "default",
@@ -373,6 +386,9 @@ func TestReadRankingDailySnapshotAccountingAndFallback(t *testing.T) {
 	haiku := byModel["claude-haiku-4-5"]
 	if haiku.RequestCount != 1 || haiku.CacheReadTokens != 400 || haiku.TotalTokens != 400 {
 		t.Fatalf("unexpected cache-only aggregate: %+v", haiku)
+	}
+	if o3 := byModel["o3"]; o3.RequestCount != 1 || o3.ReasoningTokens != 30 {
+		t.Fatalf("unexpected reasoning-only aggregate: %+v", o3)
 	}
 
 	// Advance lifecycle horizon past dayStart and verify pruned detail days
