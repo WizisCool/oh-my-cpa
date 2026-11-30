@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1112,8 +1113,11 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 	headerOnly := []byte{'R', 'I', 'F', 'F', 0x04, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P'}
 	overlongChunk := append([]byte(nil), minimalWebP...)
 	overlongChunk[16] = 0x0e
-	if !isValidWebP(minimalWebP) || isValidWebP(headerOnly) || isValidWebP(minimalWebP[:len(minimalWebP)-4]) || isValidWebP(overlongChunk) {
-		t.Fatal("expected the complete WebP accepted and header-only, truncated or overlong-chunk payloads refused")
+	// A whole image chunk followed by a chunk that declares bytes the body does not hold.
+	truncatedTail := append(append([]byte(nil), minimalWebP...), 'J', 'U', 'N', 'K', 0x04, 0x00, 0x00, 0x00)
+	binary.LittleEndian.PutUint32(truncatedTail[4:8], uint32(len(truncatedTail)-8))
+	if !isValidWebP(minimalWebP) || isValidWebP(headerOnly) || isValidWebP(minimalWebP[:len(minimalWebP)-4]) || isValidWebP(overlongChunk) || isValidWebP(truncatedTail) {
+		t.Fatal("expected the complete WebP accepted and header-only, truncated, overlong-chunk or truncated-tail payloads refused")
 	}
 	// 1b. Only GitHub's canonical account avatar URL is read, and the proxy asks for its own size.
 	for raw, want := range map[string]GitHubAvatarRef{

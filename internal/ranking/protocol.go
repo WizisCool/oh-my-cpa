@@ -745,24 +745,25 @@ func isValidWebP(data []byte) bool {
 	if first := string(data[12:16]); first != "VP8 " && first != "VP8L" && first != "VP8X" {
 		return false
 	}
-	// Walk the chunks inside the RIFF body: every declared chunk must fit, and one must carry
-	// image data (a still frame, or an animation frame behind a VP8X header).
+	// Walk every chunk inside the RIFF body: each declared chunk and its padding must fit,
+	// the chunks must fill the body exactly, and one must carry image data (a still frame,
+	// or an animation frame behind a VP8X header).
 	end := riffSize + 8
-	for offset := int64(12); offset+8 <= end; {
+	hasImage := false
+	offset := int64(12)
+	for offset+8 <= end {
 		size := int64(binary.LittleEndian.Uint32(data[offset+4 : offset+8]))
 		body := offset + 8
-		if size > end-body {
+		if size+size&1 > end-body {
 			return false
 		}
 		switch string(data[offset : offset+4]) {
 		case "VP8 ", "VP8L", "ANMF":
-			if size > 0 {
-				return true
-			}
+			hasImage = hasImage || size > 0
 		}
 		offset = body + size + size&1
 	}
-	return false
+	return hasImage && offset == end
 }
 
 func validateAuthorizeURL(serviceURL, authorizeURL string) error {
