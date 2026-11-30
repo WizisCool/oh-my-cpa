@@ -222,7 +222,8 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 		t.Fatalf("preview GET = %d %s", resp.StatusCode, body)
 	}
 	var preview RankingPreviewResponseDTO
-	if err := json.Unmarshal(body, &preview); err != nil || preview.TotalRequests != 1 || preview.TotalTokens != 1000 || len(preview.Items) != 1 {
+	if err := json.Unmarshal(body, &preview); err != nil || preview.TotalRequests != 1 || preview.TotalTokens != 1000 || len(preview.Items) != 1 ||
+		preview.ReportingClient != ranking.ReportingClient {
 		t.Fatalf("unexpected preview: %+v err=%v", preview, err)
 	}
 
@@ -267,7 +268,9 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 		t.Fatalf("leaderboard GET = %d %s", resp.StatusCode, body)
 	}
 	var lb RankingLeaderboardResponseDTO
-	if err := json.Unmarshal(body, &lb); err != nil || lb.MyEntry == nil || lb.MyEntry.ClientID != "77" || lb.MyEntry.Rank != 1 {
+	// A seat whose panels named none still lists them, as an empty array the console can map over.
+	if err := json.Unmarshal(body, &lb); err != nil || lb.MyEntry == nil || lb.MyEntry.ClientID != "77" || lb.MyEntry.Rank != 1 ||
+		!strings.Contains(string(body), `"reporting_clients":[]`) {
 		t.Fatalf("unexpected leaderboard DTO: %+v err=%v", lb, err)
 	}
 

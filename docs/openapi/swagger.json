@@ -18431,6 +18431,13 @@
         },
         "rank": {
           "type": "integer"
+        },
+        "reporting_clients": {
+          "description": "ReportingClients are the public slugs of the management panels reporting for the seat.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -18492,6 +18499,9 @@
         },
         "pending_inbox_count": {
           "type": "integer"
+        },
+        "reporting_client": {
+          "type": "string"
         },
         "schema_version": {
           "type": "integer"
