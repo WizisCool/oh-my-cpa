@@ -1693,16 +1693,31 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   animation-range: 0 var(--scroll-fade-size), calc(100% - var(--scroll-fade-size)) 100%;
 }
 .scroll-fade-x::-webkit-scrollbar { display: none; }
+/* The same cue down a column that scrolls under an overlay thumb (`OverlayScrollArea`): its top
+   edge fades once something has scrolled behind it and its bottom edge while more lies below.
+   That column draws its own thumb, so where the timeline is missing it simply has no fade. */
+.scroll-fade-y {
+  --scroll-fade-size: 20px;
+  scroll-padding-block: var(--scroll-fade-size);
+  mask:
+    linear-gradient(#000, #000) no-clip subtract,
+    linear-gradient(to bottom, #000, transparent) 0 0 / 100% var(--scroll-fade-start) no-repeat no-clip,
+    linear-gradient(to bottom, transparent, #000) 0 100% / 100% var(--scroll-fade-end) no-repeat no-clip;
+  animation: scroll-fade-start linear both, scroll-fade-end linear both;
+  animation-timeline: scroll(self block);
+  animation-range: 0 var(--scroll-fade-size), calc(100% - var(--scroll-fade-size)) 100%;
+}
 @keyframes scroll-fade-start { to { --scroll-fade-start: var(--scroll-fade-size); } }
 @keyframes scroll-fade-end { from { --scroll-fade-end: var(--scroll-fade-size); } }
 @supports not (animation-timeline: scroll()) {
   .scroll-fade-x { mask: none; scrollbar-width: thin !important; }
   .scroll-fade-x::-webkit-scrollbar { display: block; }
+  .scroll-fade-y { mask: none; }
 }
 /* The fade is a reading of the scroll position, not motion: reduced motion keeps it. The console's
    reduced-motion rule zeroes every animation's duration, which would leave the fade at its first
    frame, so the strip keeps its own timeline here. */
-:root[data-reduced-motion='true'] .scroll-fade-x { animation-duration: auto !important; }
+:root[data-reduced-motion='true'] :is(.scroll-fade-x, .scroll-fade-y) { animation-duration: auto !important; }
 .responsive-list [data-slot="pager"] { margin-top: 12px; }
 .list-pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 /* A phone row inside a card takes the card's own inset rather than adding its own on top: the
@@ -1827,25 +1842,76 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 /* The navigation scrolls under an overlay thumb (`OverlayScrollArea`): a native bar took 8px
    out of one side of a 236px rail, so the rows sat off the brand's axis whenever the list
    overflowed and jumped back when it did not. */
+.app-menu-nav { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .app-sider-scroll { flex: 1 1 0; }
 .app-sider-viewport { padding: 2px 10px 12px; }
 .app-menu { display: flex; flex-direction: column; margin: 0; padding: 0; background: transparent; }
 .app-menu-group-list { display: flex; flex-direction: column; }
+/* Rows never yield height: while a group's panel grows or shrinks it clips them, and a flex
+   column would otherwise squeeze every row to fit the frame and spring them back at the end. */
+.app-menu > *,
+.app-menu-group-list > * { flex: none; }
+/* As a group opens its rows settle down from just under the heading while the panel grows, and
+   rise back into it as it folds, so the motion reads as the list unrolling rather than a curtain
+   wiping over still rows. */
+:root:not([data-reduced-motion='true']) .app-menu-group-list.omc-fold-panel > .app-menu-item {
+  transition:
+    background-color var(--motion-base) var(--ease-standard),
+    color var(--motion-base) var(--ease-standard),
+    transform var(--motion-slow) var(--ease-out);
+}
+.app-menu-group-list.omc-fold-panel:is([data-starting-style], [data-ending-style]) > .app-menu-item {
+  transform: translateY(-6px);
+}
 /* A group's name is a quiet caption over its entries, in the reading case: it orients, it does
-   not compete with the entries for the eye. */
+   not compete with the entries for the eye. Pressing it folds the group; the chevron right after
+   the name is the only sign it can, and it turns rather than swaps. */
 .app-menu-group-title {
-  color: var(--meta);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
   font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.4;
+  text-align: start;
   padding: 16px 10px 4px;
   /* One line while the rail's width animates, so the list below never reflows mid-transition. */
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   user-select: none;
+  transition: color var(--motion-base) var(--ease-standard);
 }
 .app-menu-group:first-child .app-menu-group-title { padding-top: 4px; }
+button.app-menu-group-title { cursor: pointer; }
+.app-menu-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app-menu-group-chevron {
+  flex: none;
+  font-size: 10px;
+  opacity: 0.8;
+  transition: transform var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease-standard);
+}
+.app-menu-group-title:not([data-panel-open]) .app-menu-group-chevron { transform: rotate(-90deg); }
+@media (hover: hover) {
+  button.app-menu-group-title:hover { color: var(--fg-2); }
+  button.app-menu-group-title:hover .app-menu-group-chevron { opacity: 1; }
+}
+/* The heading over the current page reads one step stronger, so the rail says which section the
+   reader is in as well as which page; folded, it carries the page's own ink, since the row is away. */
+.app-menu-group-title[data-has-current] { color: var(--fg-2); }
+.app-menu-group-title[data-has-current]:not([data-panel-open]) { color: var(--fg); }
+.app-menu-group-dot { display: inline-flex; align-items: center; flex: none; margin-inline-start: 2px; }
+/* The collapsed rail keeps a breath between groups in place of their captions. */
+.app-menu-rail-gap { flex: none; height: 10px; }
+/* The collapsed rail's flyout: a folded group's pages, one click away, on the floating surface. */
+.app-menu-flyout { min-width: 200px; padding: 4px; }
+.app-menu-flyout-title { padding: 6px 10px 4px; color: var(--muted); font-size: var(--text-sm); font-weight: 500; }
+.app-menu-flyout .app-menu-item { padding-inline: 10px; }
+.app-menu-flyout .app-menu-item-selected { background: var(--select-surface); box-shadow: var(--shadow-selected); }
 /* An entry is a soft row: hover lifts it with a quiet foreground wash, and the selected
    wash lives on `NavSelectionHighlight`'s layer under the menu so it can slide within a
    group and cross-fade between groups. Entries sit indented under their group's caption, so the

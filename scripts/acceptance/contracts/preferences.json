@@ -29,6 +29,7 @@
     "omc_reduced_motion",
     "omc_nav_hidden",
     "omc_nav_order",
+    "omc_nav_folded",
     "omc_sidebar_collapsed",
     "omc_drawer_widths",
     "omc_dashboard_layout",

@@ -52,6 +52,7 @@ var knownPreferences = map[string]bool{
 	repository.PreferenceFonts:                  true,
 	repository.PreferenceNavHidden:              true,
 	repository.PreferenceNavOrder:               true,
+	repository.PreferenceNavFolded:              true,
 	repository.PreferenceSidebarCollapsed:       true,
 	repository.PreferenceDrawerWidths:           true,
 	repository.PreferenceDashboardLayout:        true,

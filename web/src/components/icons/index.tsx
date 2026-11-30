@@ -49,6 +49,7 @@ import {
   Filter,
   Flame,
   FlaskConical,
+  Gauge,
   GitBranch,
   Globe,
   GripVertical,
@@ -203,6 +204,7 @@ export const CompressOutlined = /*#__PURE__*/ createIcon(Minimize2, 'omc-icon-co
 export const ControlOutlined = /*#__PURE__*/ createIcon(Sliders, 'omc-icon-control');
 export const CopyOutlined = /*#__PURE__*/ createIcon(Copy, 'omc-icon-copy');
 export const CrownOutlined = /*#__PURE__*/ createIcon(Crown, 'omc-icon-crown');
+export const GaugeOutlined = /*#__PURE__*/ createIcon(Gauge, 'omc-icon-gauge');
 export const DashboardOutlined = /*#__PURE__*/ createIcon(LayoutDashboard, 'omc-icon-dashboard');
 export const DatabaseOutlined = /*#__PURE__*/ createIcon(Database, 'omc-icon-database');
 export const DeleteOutlined = /*#__PURE__*/ createIcon(Trash2, 'omc-icon-delete');
