@@ -552,4 +552,30 @@ describe('request column visibility and ordering preferences', () => {
     await waitFor(() => expect(api.state.preferences.provider_list_view).toEqual({ sort: 'custom' }));
     expect(readView()).toEqual(['openai-compat-1', 'openai-compat-2', 'openai-compat-0']);
   });
+
+  it('keeps a sort the operator chose while a drag under the priority sort was still saving', async () => {
+    api.state.preferences.provider_list_view = { sort: 'priority-desc' };
+    function ChoosingView() {
+      const order = useProviderOrder(PROVIDER_ROWS);
+      return <>
+        <output aria-label="view">{JSON.stringify(order.sort)}</output>
+        <button disabled={!order.loaded} onClick={() => order.move('openai-compat-1', 'openai-compat-2', 'before')}>Move provider</button>
+        <button onClick={() => void order.setSort('custom')}>Choose custom</button>
+        <button onClick={() => void order.setSort('priority-desc')}>Choose priority</button>
+      </>;
+    }
+    mount(<ChoosingView />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Move provider' }) as HTMLButtonElement).disabled).toBe(false));
+    const rankWrite = api.hold('PUT', /^\/preferences\/provider_order$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Move provider' }));
+    await rankWrite.arrived;
+    fireEvent.click(screen.getByRole('button', { name: 'Choose custom' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose priority' }));
+    await waitFor(() => expect(writes().filter((write) => write.key === 'provider_list_view')).toHaveLength(2));
+    await act(async () => { rankWrite.release(); });
+    await waitFor(() => expect(writes().some((write) => write.key === 'provider_order')).toBe(true));
+    expect(writes().filter((write) => write.key === 'provider_list_view')).toHaveLength(2);
+    expect(api.state.preferences.provider_list_view).toEqual({ sort: 'priority-desc' });
+    expect(readView()).toBe('priority-desc');
+  });
 });

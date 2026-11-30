@@ -41,7 +41,15 @@ export function useProviderOrder(providers: readonly ProviderItem[]) {
     return pending ? applyKeyOrder(sorted, (provider) => provider.id, pending) : sorted;
   }, [providers, ranks, sort, pending]);
   const setView = view.set;
-  const setSort = React.useCallback((next: ProviderSortKey) => setView({ ...view.value, sort: next }), [setView, view.value]);
+  const writeSort = React.useCallback((next: ProviderSortKey) => setView({ ...view.value, sort: next }), [setView, view.value]);
+  // Counts the operator's own choices of sort, so a drag's automatic return to the custom order
+  // never overrides one made while the drag's ranks were still saving.
+  const selectionRef = React.useRef(0);
+  const setSort = React.useCallback((next: ProviderSortKey) => {
+    selectionRef.current += 1;
+    setPending(null);
+    return writeSort(next);
+  }, [writeSort]);
   const move = React.useCallback((key: string, target: string, side: DropSide) => {
     if (!loaded) return undefined;
     const order = ordered.map((provider) => provider.id);
@@ -49,10 +57,11 @@ export function useProviderOrder(providers: readonly ProviderItem[]) {
     if (next === order) return undefined;
     // The two documents roll back independently, so the list turns custom only once the ranks are
     // stored; a refused save leaves the sort it had, and releasing the hold shows the restored order.
+    const selection = selectionRef.current;
     setPending(next);
     return set(ranksOf(next))
-      .then((saved) => (saved.ok && sort !== 'custom' ? setSort('custom') : saved))
+      .then((saved) => (saved.ok && sort !== 'custom' && selectionRef.current === selection ? writeSort('custom') : saved))
       .finally(() => setPending((current) => (current === next ? null : current)));
-  }, [loaded, ordered, set, sort, setSort]);
+  }, [loaded, ordered, set, sort, writeSort]);
   return { ordered, move, loaded, sort, setSort, isSortReady: view.ready };
 }
