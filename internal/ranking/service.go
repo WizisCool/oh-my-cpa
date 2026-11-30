@@ -429,7 +429,11 @@ func (s *Service) GetLeaderboard(ctx context.Context, board, period string, forc
 	if err != nil {
 		return LeaderboardResponse{}, cfg.ClientID, err
 	}
-	if resp.NotModified && hasCached {
+	if resp.NotModified {
+		// A 304 confirms a copy this service holds; without one it carries no standings to keep.
+		if !hasCached {
+			return LeaderboardResponse{}, cfg.ClientID, fmt.Errorf("%w: not modified without a cached leaderboard", ErrUpstreamProtocol)
+		}
 		s.cacheMu.Lock()
 		cached.fetchedAt = now
 		s.leaderboardCache[cacheKey] = cached
@@ -468,14 +472,6 @@ func (s *Service) GetAvatarImage(ctx context.Context, avatarIDRaw string) (Avata
 	if !ok {
 		return AvatarImage{}, ErrInvalidParameter
 	}
-	imgKey := s.serviceURL + "|" + strconv.FormatInt(avatarID, 10)
-	s.cacheMu.RLock()
-	if img, found := s.avatarImageCache[imgKey]; found {
-		s.cacheMu.RUnlock()
-		return img, nil
-	}
-	s.cacheMu.RUnlock()
-
 	catalog, err := s.GetAvatarCatalog(ctx, false)
 	if err != nil {
 		return AvatarImage{}, err
@@ -490,6 +486,16 @@ func (s *Service) GetAvatarImage(ctx context.Context, avatarIDRaw string) (Avata
 	if relPath == "" {
 		return AvatarImage{}, ErrInvalidAvatar
 	}
+	// Keyed by the catalog's path as well as the ID, so a catalog that redraws an avatar is
+	// fetched afresh rather than served the old image.
+	imgKey := s.serviceURL + "|" + strconv.FormatInt(avatarID, 10) + "|" + relPath
+	s.cacheMu.RLock()
+	if img, found := s.avatarImageCache[imgKey]; found {
+		s.cacheMu.RUnlock()
+		return img, nil
+	}
+	s.cacheMu.RUnlock()
+
 	img, err := s.client.GetAvatarImage(ctx, s.serviceURL, relPath)
 	if err != nil {
 		return AvatarImage{}, err

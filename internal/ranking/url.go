@@ -177,10 +177,12 @@ func buildScopedHTTPClient(ctx context.Context, baseTransport http.RoundTripper,
 		timeout = defaultHTTPTimeout
 	}
 
+	// Each client serves one operation and is then dropped, so it keeps no idle connections behind.
 	var transport http.RoundTripper
 	if baseTransport != nil {
 		if concrete, ok := baseTransport.(*http.Transport); ok {
 			cloned := concrete.Clone()
+			cloned.DisableKeepAlives = true
 			if err := applyTransportGuards(ctx, cloned, target); err != nil {
 				return nil, err
 			}
@@ -191,6 +193,7 @@ func buildScopedHTTPClient(ctx context.Context, baseTransport http.RoundTripper,
 		}
 	} else {
 		cloned := http.DefaultTransport.(*http.Transport).Clone()
+		cloned.DisableKeepAlives = true
 		if err := applyTransportGuards(ctx, cloned, target); err != nil {
 			return nil, err
 		}
