@@ -80,10 +80,11 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
     onSuccess: (res) => {
       onStatusUpdated(res.status);
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingLeaderboardPrefix });
-      if (res.synced_days.length > 0) {
-        toast.success(t('ranking.toast.synced'));
-      } else if (res.failed_days.length > 0) {
+      // A day that failed outweighs one that went up; each day's row shows which is which.
+      if (res.failed_days.length > 0) {
         toast.error(res.status.last_error_message || t('ranking.day_status.error'));
+      } else if (res.synced_days.length > 0) {
+        toast.success(t('ranking.toast.synced'));
       } else {
         toast.info(t('ranking.toast.synced_noop'));
       }

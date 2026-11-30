@@ -376,9 +376,13 @@ describe('RankingPage workflows', () => {
       expect(api.requests.some((r) => r.method === 'POST' && r.path === '/management/ranking/sync')).toBe(true);
     });
 
-    fireEvent.click(screen.getByTestId('ranking-reporting-switch'));
+    const reportingSwitch = screen.getByTestId('ranking-reporting-switch');
+    expect(reportingSwitch.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(reportingSwitch);
     await waitFor(() => {
-      expect(api.requests.some((r) => r.method === 'PUT' && r.path === '/management/ranking/settings')).toBe(true);
+      const put = api.requests.find((r) => r.method === 'PUT' && r.path === '/management/ranking/settings');
+      expect((put?.body as { reporting_enabled?: boolean } | undefined)?.reporting_enabled).toBe(false);
+      expect(screen.getByTestId('ranking-reporting-switch').getAttribute('aria-checked')).toBe('false');
     });
   });
 });
