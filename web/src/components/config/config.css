@@ -255,8 +255,38 @@
 }
 /* Variant 2: Settings List (Toggle switches) */
 .settings-list-rows {
+  container: settings-list / inline-size;
   display: flex;
   flex-direction: column;
+}
+/* Stack wide text/select controls when the card column itself narrows (for example
+   901px-1080px viewports where the sidebar and section rail sit beside the card),
+   while keeping lone switches inline beside their label. */
+@container settings-list (max-width: 560px) {
+  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']:only-child)) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']:only-child)) > .settings-toggle-control {
+    width: 100%;
+    justify-content: flex-start;
+    min-width: 0;
+  }
+  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']:only-child)) > .settings-toggle-control.is-number {
+    width: auto;
+  }
+  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']:only-child)) > .settings-toggle-control:is(
+    .is-string,
+    .is-string_list,
+    .is-string_map,
+    .is-pattern_rules,
+    .is-select,
+    .is-textarea,
+    .is-json_editor
+  ) {
+    width: 100%;
+    max-width: 100%;
+  }
 }
 /* Variant 3: TLS Accordion */
 .settings-tls-body {

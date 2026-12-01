@@ -3243,7 +3243,7 @@ button.app-menu-group-title { cursor: pointer; }
 }
 
 .settings-toggle-row.is-stacked { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.settings-toggle-row.is-stacked .settings-toggle-control { width: 100%; justify-content: flex-start; }
+.settings-toggle-row.is-stacked .settings-toggle-control { width: 100%; min-width: 0; justify-content: flex-start; }
 .settings-toggle-row.is-stacked .theme-preset-grid { width: 100%; }
 
 .settings-toggle-title {
@@ -3416,7 +3416,8 @@ button.app-menu-group-title { cursor: pointer; }
   .settings-toggle-control.is-string_map,
   .settings-toggle-control.is-pattern_rules,
   .settings-toggle-control.is-select,
-  .settings-toggle-control.is-textarea {
+  .settings-toggle-control.is-textarea,
+  .settings-toggle-control.is-json_editor {
     width: 100%;
     max-width: 100%;
   }

@@ -322,3 +322,69 @@ test('Session-affinity never-rebind models prunes absent routing parent and trea
   assert.equal(emptyDraft.toString(), explicitEmptyYaml);
   assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, ALL_CONFIG_FIELDS), true);
 });
+
+test('Claude cloak entrypoint normalizes padded/mixed-case/blank server values and round-trips cleanly', () => {
+  const field = schemaField('claudeCloakEntrypoint');
+  const paddedYaml = 'upstream:\n  claude:\n    cloak:\n      entrypoint: " SDK-CLI "\n';
+  const serverDoc = parseDocument(paddedYaml);
+  const currentDoc = parseDocument(paddedYaml);
+
+  assert.equal(getFieldSemanticValue(serverDoc, field), 'sdk-cli');
+  assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), true);
+
+  updateFieldWithBaseline(currentDoc, serverDoc, field, 'cli');
+  assert.equal(getFieldSemanticValue(currentDoc, field), 'cli');
+  assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), false);
+
+  // Reverting to the normalized baseline value restores the original server node cleanly.
+  updateFieldWithBaseline(currentDoc, serverDoc, field, 'sdk-cli');
+  assert.equal(currentDoc.toString(), serverDoc.toString());
+  assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), true);
+
+  // A blank string falls back to cli without marking the draft dirty.
+  const blankYaml = 'upstream:\n  claude:\n    cloak:\n      entrypoint: "   "\n';
+  const blankDoc = parseDocument(blankYaml);
+  assert.equal(getFieldSemanticValue(blankDoc, field), 'cli');
+  assert.equal(isConfigSemanticallyEqual(blankDoc.clone(), blankDoc, [field]), true);
+
+  // An omitted setting defaults to cli and prunes empty ancestors on revert.
+  const emptyYaml = 'server:\n  port: 8317\n';
+  const emptyServer = parseDocument(emptyYaml);
+  const emptyDraft = parseDocument(emptyYaml);
+  assert.equal(getFieldSemanticValue(emptyServer, field), 'cli');
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, 'sdk-cli');
+  assert.equal(emptyDraft.getIn(field.yamlPath), 'sdk-cli');
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, 'cli');
+  assert.equal(emptyDraft.has('upstream'), false);
+  assert.equal(emptyDraft.toString(), emptyServer.toString());
+});
+
+test('Claude cloak system-prompt prefix and prefix file round-trip and prune empty ancestors cleanly', () => {
+  const prefixField = schemaField('claudeCloakSystemPromptPrefix');
+  const fileField = schemaField('claudeCloakSystemPromptPrefixFile');
+  const originalYaml = 'server:\n  port: 8317\n';
+  const serverDoc = parseDocument(originalYaml);
+  const currentDoc = parseDocument(originalYaml);
+
+  const multilinePrefix = 'Line 1: internal policy\nLine 2: keep answers concise';
+  assert.equal(getFieldSemanticValue(serverDoc, prefixField), undefined);
+  updateFieldWithBaseline(currentDoc, serverDoc, prefixField, multilinePrefix);
+  assert.equal(getFieldSemanticValue(currentDoc, prefixField), multilinePrefix);
+  assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [prefixField]), false);
+
+  const jsonBlocks = '[{"type":"text","text":"Workspace instruction"}]';
+  updateFieldWithBaseline(currentDoc, serverDoc, prefixField, jsonBlocks);
+  assert.equal(getFieldSemanticValue(currentDoc, prefixField), jsonBlocks);
+
+  updateFieldWithBaseline(currentDoc, serverDoc, prefixField, '');
+  assert.equal(currentDoc.has('upstream'), false);
+  assert.equal(currentDoc.toString(), serverDoc.toString());
+
+  updateFieldWithBaseline(currentDoc, serverDoc, fileField, '/etc/cliproxyapi/claude-prefix.txt');
+  assert.equal(getFieldSemanticValue(currentDoc, fileField), '/etc/cliproxyapi/claude-prefix.txt');
+  assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [fileField]), false);
+
+  updateFieldWithBaseline(currentDoc, serverDoc, fileField, '');
+  assert.equal(currentDoc.has('upstream'), false);
+  assert.equal(currentDoc.toString(), serverDoc.toString());
+});
