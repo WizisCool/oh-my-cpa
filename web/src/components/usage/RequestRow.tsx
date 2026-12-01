@@ -452,15 +452,23 @@ export const RequestRow = React.memo<RequestRowProps>(
               ],
             })}
           >
-            <span data-request-tooltip={`${t('events.input_tokens')}: ${formatTokensFull(event.tokens.input)}`}>
-              ↑ {formatTokens(event.tokens.input, tokenStyle)}
+            <span
+              className="req-tokens-part"
+              data-request-tooltip={`${t('events.input_tokens')}: ${formatTokensFull(event.tokens.input)}`}
+            >
+              <span className="req-token-symbol" aria-hidden="true">↑</span>
+              {formatTokens(event.tokens.input, tokenStyle)}
             </span>
-            <span data-request-tooltip={`${t('events.output_tokens')}: ${formatTokensFull(event.tokens.output)}`}>
-              ↓ {formatTokens(event.tokens.output, tokenStyle)}
+            <span
+              className="req-tokens-part"
+              data-request-tooltip={`${t('events.output_tokens')}: ${formatTokensFull(event.tokens.output)}`}
+            >
+              <span className="req-token-symbol" aria-hidden="true">↓</span>
+              {formatTokens(event.tokens.output, tokenStyle)}
             </span>
             {event.tokens.reasoning > 0 && (
               <span
-                className="req-tokens-reasoning"
+                className="req-tokens-part req-tokens-reasoning"
                 data-request-tooltip={`${t('events.reasoning_tokens')}: ${formatTokensFull(event.tokens.reasoning)}`}
               >
                 <BulbOutlined className="req-token-icon-reasoning" />

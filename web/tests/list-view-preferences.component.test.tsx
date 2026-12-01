@@ -271,7 +271,7 @@ describe('request column visibility and ordering preferences', () => {
     expect(rowCols[0].textContent).toContain('Success');
     expect(rowCols[1].className).toContain('req-col-time');
     expect(rowCols[1].textContent).toContain('req-001');
-    expect(stream.style.getPropertyValue('--req-grid-columns')).toMatch(/^0px 76px 96px /);
+    expect(stream.style.getPropertyValue('--req-grid-columns')).toMatch(/^0px 82px 108px /);
 
     // Remount with fresh query cache restores visibility, order, and preserved widths.
     first.unmount();

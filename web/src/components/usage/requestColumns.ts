@@ -34,11 +34,14 @@ export interface RequestColumnDefinition {
 
 export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
   {
+    // Holds `MM-DD HH:MM:SS` (14 tabular chars at 12px) on one line across both the
+    // bundled 0.5em Sarasa Mono SC and wider 0.6em–0.62em monospace faces (SF Mono,
+    // Menlo, JetBrains Mono, Fira Code) without wrapping.
     id: 'time',
     labelKey: 'events.col_time',
     align: 'left',
-    defaultWidth: 96,
-    minWidth: 88,
+    defaultWidth: 108,
+    minWidth: 96,
     maxWidth: 200,
     flexGrow: 0,
     resizable: true,
@@ -47,8 +50,8 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     id: 'result',
     labelKey: 'events.col_result',
     align: 'left',
-    defaultWidth: 76,
-    minWidth: 64,
+    defaultWidth: 82,
+    minWidth: 68,
     maxWidth: 130,
     flexGrow: 0,
     resizable: true,
@@ -58,7 +61,7 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     labelKey: 'events.provider',
     align: 'left',
     defaultWidth: 210,
-    minWidth: 136,
+    minWidth: 124,
     maxWidth: 480,
     flexGrow: 1,
     resizable: true,
@@ -75,7 +78,7 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     labelKey: 'events.col_model',
     align: 'left',
     defaultWidth: 250,
-    minWidth: 126,
+    minWidth: 116,
     maxWidth: 440,
     flexGrow: 1,
     resizable: true,
@@ -97,26 +100,28 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     foldOrder: 4,
   },
   {
+    // Holds up to 4-digit throughput (`1234.56 t/s`, 11 chars at 13px) on one line
+    // across standard 0.6em–0.62em monospace fonts so 3+ digit rates never wrap `t/s`.
     id: 'tps',
     labelKey: 'events.col_tps',
     align: 'right',
-    defaultWidth: 78,
-    minWidth: 68,
+    defaultWidth: 92,
+    minWidth: 76,
     maxWidth: 140,
     flexGrow: 0,
     resizable: true,
     foldOrder: 5,
   },
   {
-    // The total sits over the time to first token, the longer line: a
-    // first token minutes late is `TTFT 1234.56 s` (84px at the 12px size), and the
-    // track keeps it clear of the throughput beside it.
+    // The total sits over the time to first token, the longer line: `TTFT 123.45 s`
+    // (13 chars at 12px) stays clear of the throughput beside it even in 0.6em–0.62em
+    // monospace faces.
     id: 'latency',
     labelKey: 'events.col_latency',
     align: 'right',
-    defaultWidth: 88,
-    minWidth: 80,
-    maxWidth: 140,
+    defaultWidth: 98,
+    minWidth: 84,
+    maxWidth: 160,
     flexGrow: 0,
     resizable: true,
   },
@@ -124,13 +129,13 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     // Rigid like every other figure: its counts have a known width, and a share
     // of the spare room here would be taken from the provider and model names,
     // which are the two cells that actually truncate. The breakdown never wraps,
-    // so the track holds its widest ordinary line at the 12px detail size
-    // (`↑ 999.9K ↓ 99.9K` plus reasoning is 140px).
+    // so the track holds a full compact breakdown (`↑999.9K ↓99.9K 💡99.9K`) at
+    // 12px across both Sarasa Mono SC and 0.6em–0.62em monospace faces.
     id: 'tokens',
     labelKey: 'events.col_tokens',
     align: 'right',
-    defaultWidth: 140,
-    minWidth: 128,
+    defaultWidth: 166,
+    minWidth: 136,
     maxWidth: 280,
     flexGrow: 0,
     resizable: true,
@@ -139,8 +144,8 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     id: 'cost',
     labelKey: 'events.col_cost',
     align: 'right',
-    defaultWidth: 56,
-    minWidth: 52,
+    defaultWidth: 64,
+    minWidth: 56,
     maxWidth: 140,
     flexGrow: 0,
     resizable: true,
@@ -149,8 +154,8 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     id: 'cache',
     labelKey: 'events.col_cache_rate',
     align: 'right',
-    defaultWidth: 52,
-    minWidth: 48,
+    defaultWidth: 56,
+    minWidth: 52,
     maxWidth: 130,
     flexGrow: 0,
     resizable: true,
@@ -160,14 +165,14 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     // Who called is secondary to what the request did, so the caller's key and
     // client keep fixed tracks and leave the spare room to the request's own
     // facts. The key's track holds a full key mask (20 characters at the 12px
-    // size) after its leading space; a longer alias truncates with its full value
-    // in the tooltip. The leading space is the seam after the right-aligned cache
-    // rate, where a short alias would otherwise sit against the figure
+    // size) after its leading seam space; a longer alias truncates with its full
+    // value in the tooltip. The leading space is the seam after the right-aligned
+    // cache rate, where a short alias would otherwise sit against the figure
     // (`UsageEventsPage.css`).
     id: 'key',
     labelKey: 'events.col_key',
     align: 'left',
-    defaultWidth: 136,
+    defaultWidth: 132,
     minWidth: 96,
     maxWidth: 320,
     flexGrow: 0,
@@ -200,8 +205,8 @@ export const CHEVRON_TRACK_WIDTH = 14;
  * right-aligned cache rate meets the left-aligned caller key, the key's column
  * adds a space of its own (`UsageEventsPage.css`).
  */
-export const REQUEST_GRID_GAP = 16;
-export const REQUEST_PAD_INLINE = 20;
+export const REQUEST_GRID_GAP = 12;
+export const REQUEST_PAD_INLINE = 16;
 
 /** The leading track that holds each row's selection checkbox. */
 export const SELECT_TRACK_WIDTH = 20;
