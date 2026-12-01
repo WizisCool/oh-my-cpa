@@ -528,8 +528,18 @@ const PaletteTokenRow: React.FC<{
             : t('omc.contrast_floor', { floor: String(floor), role: t(ROLE_LABEL_KEYS[role]) })
         }
       >
-        {status === 'ok' && <CheckOutlined className="palette-token-ratio-icon" aria-hidden="true" />}
-        {status === 'low' && <WarningOutlined className="palette-token-ratio-icon" aria-hidden="true" />}
+        {status === 'ok' && (
+          <>
+            <CheckOutlined className="palette-token-ratio-icon" aria-hidden="true" />
+            <span className="sr-only">{t('omc.contrast_pass')} </span>
+          </>
+        )}
+        {status === 'low' && (
+          <>
+            <WarningOutlined className="palette-token-ratio-icon" aria-hidden="true" />
+            <span className="sr-only">{t('omc.contrast_low')} </span>
+          </>
+        )}
         <span>{ratio.toFixed(1)}:1</span>
       </span>
     </div>

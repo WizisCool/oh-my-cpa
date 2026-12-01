@@ -133,6 +133,8 @@ export default {
   "omc.token_accent": "Aksen",
   "omc.contrast_floor": "Perlu ≥ {floor}:1 ({role})",
   "omc.contrast_layer": "Lapisan sahaja; tiada had kontras teks",
+  "omc.contrast_pass": "Memenuhi had kontras",
+  "omc.contrast_low": "Di bawah had kontras",
   "omc.contrast_role_text": "teks utama",
   "omc.contrast_role_hint": "teks petunjuk",
   "omc.contrast_role_quiet": "nota kaki",

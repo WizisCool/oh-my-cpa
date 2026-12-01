@@ -130,6 +130,8 @@ export default {
   'omc.token_accent': '强调色',
   'omc.contrast_floor': '需 ≥ {floor}:1（{role}）',
   'omc.contrast_layer': '层次差异，无文字对比度要求',
+  'omc.contrast_pass': '对比度达标',
+  'omc.contrast_low': '对比度不足',
   'omc.contrast_role_text': '正文',
   'omc.contrast_role_hint': '提示',
   'omc.contrast_role_quiet': '注脚',
