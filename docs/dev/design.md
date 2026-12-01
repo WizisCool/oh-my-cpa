@@ -11,7 +11,7 @@ This guide explains design intent. Theme values and component APIs live in code.
 | Motion tokens and CSS variable projection | [`themeConfig.ts`](../../web/src/theme/themeConfig.ts) |
 | Global CSS, Tailwind token bridge and initial render | [`index.css`](../../web/src/index.css) |
 | Corner scale for UI primitives, canvas painters and exports | [`radius.ts`](../../web/src/theme/radius.ts) |
-| Typeface selection and assets | [`web/src/theme`](../../web/src/theme) |
+| Typefaces and platform stacks | [`web/src/types/fonts.ts`](../../web/src/types/fonts.ts), [`web/src/theme/fontLibrary.ts`](../../web/src/theme/fontLibrary.ts) |
 | Headless Base UI / shadcn primitives | [`web/src/components/ui`](../../web/src/components/ui) |
 | Shared console primitives | [`web/src/components/common`](../../web/src/components/common) |
 | Event and state feedback | [`web/src/components/feedback`](../../web/src/components/feedback) |
@@ -37,9 +37,9 @@ Surfaces are edged by soft layered shadows rather than drawn borders (see
 than a stack of headings and dividers.
 
 Use the UI font role for interface prose, the mono role for code and aligned values,
-and tabular numerals for changing measurements. The default typeface is
-Sarasa Mono SC: its Latin side is bundled and hinted, the CJK glyphs it leaves out come from Google
-Fonts' Noto Sans SC, the same Source Han Sans design (`web/src/theme/cjkFont.ts`).
+and tabular numerals for changing measurements. The console ships no typeface; each role defaults
+to the platform's own stack (`data-font-platform`) and an operator may choose a built-in, a library
+family, or a family installed on their device (`types/fonts.ts`).
 Operator-selected fonts must preserve readability.
 Publisher-owned plugin logos are optional assets, as described below.
 

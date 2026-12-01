@@ -252,10 +252,9 @@ keep unsaved drafts separate from server refreshes. See [Design](design.md).
 
 The production SPA ships with the application. Preserve the configured base path
 through routing, assets, API calls and reverse proxies. Public CDNs are optional and
-require a local fallback so an offline deployment still renders the console: the
-browser CJK font path (`web/src/theme/cjkFont.ts`) loads Noto Sans SC slices from
-Google Fonts and falls back to platform CJK fonts when unreachable, separate from the
-optional server-side font installer (`OMCPA_GOOGLE_FONTS_URL`) that stores installed
+require a local fallback so an offline deployment still renders the console. The
+console draws in the platform's own fonts and requests none from the browser; the
+optional server-side font installer (`OMCPA_GOOGLE_FONTS_URL`) stores installed
 library families locally. Plugin publishers may declare optional HTTP(S) logos; the
 browser loads those directly, with bundled or neutral fallbacks when unavailable,
 while the public demo withholds external plugin logos. On the server side, the console

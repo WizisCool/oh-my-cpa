@@ -269,11 +269,6 @@ export async function stageSite({
         await cp(join(readmeImagesDir, name), join(outDir, 'images', name));
       }
     }
-    const landingFont = join(repoRoot, 'web', 'src', 'assets', 'fonts', 'sarasa', 'sarasa-mono-sc-400-000.woff2');
-    if (existsSync(landingFont)) {
-      await mkdir(join(outDir, 'fonts'), { recursive: true });
-      await cp(landingFont, join(outDir, 'fonts', 'sarasa-mono-sc-400.woff2'));
-    }
   }
   if (existsSync(socialCardsDir)) {
     await cp(socialCardsDir, join(outDir, 'og'), { recursive: true });

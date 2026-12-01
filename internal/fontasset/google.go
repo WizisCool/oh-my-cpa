@@ -20,9 +20,8 @@ import (
 // rather than by the browser: installed families are served from the console's own
 // origin so a deployment keeps rendering them offline once installed. The server
 // fetches the family's stylesheet once, downloads every file the stylesheet names -
-// for a CJK family that is about a hundred `unicode-range` slices per weight, the
-// same cut the built-in typeface uses - and serves them locally from then on. (The
-// default typeface's separate optional browser CJK path is in `web/src/theme/cjkFont.ts`.)
+// for a CJK family that is about a hundred `unicode-range` slices per weight - and
+// serves them locally from then on.
 
 // DefaultGoogleFontsURL is the stylesheet API the installer reads. A deployment that
 // cannot reach it can name a compatible mirror with OMCPA_GOOGLE_FONTS_URL.

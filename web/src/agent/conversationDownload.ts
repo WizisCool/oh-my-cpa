@@ -1,5 +1,4 @@
-import { embeddedCJKFontCSS } from '../theme/cjkFont';
-import { embeddedFontCSS } from '../theme/sarasaFont';
+import { currentFontStack } from '../theme/fontLibrary';
 import { saveBlob } from '../utils/download';
 import type { Theme, ThemeMode } from '@openuidev/react-ui';
 import { exportFileName } from './export';
@@ -76,8 +75,15 @@ async function snapshotImages(html: string): Promise<Blob[]> {
   } finally { window.clearTimeout(loadTimer); frame.remove(); }
 }
 
-/** Stands in for the font in a rendered document until its text has chosen the shards. */
-const FONT_PLACEHOLDER = '/*omc-snapshot-font*/';
+/**
+ * The page's two typefaces, lent to the snapshot by name. The file embeds no font: it is drawn by
+ * the faces of whichever device opens it, and a family that device lacks falls through to the
+ * platform stack the role ends in.
+ */
+function snapshotFontCSS(): string {
+  const clean = (stack: string) => stack.replace(/[<>{};\\]/g, '');
+  return `:root{--font-ui:${clean(currentFontStack('ui'))};--font-mono:${clean(currentFontStack('mono'))}}`;
+}
 
 /** The width an interface is laid out at in the saved document: its reading column. */
 const INTERFACE_WIDTH = 760;
@@ -100,17 +106,7 @@ async function drawInterfaces(options: SnapshotDocumentOptions, openui: { theme:
 
 export async function downloadConversation(options: SnapshotDocumentOptions, format: 'html' | 'image', prefix: string, openui: { theme: Theme; mode: ThemeMode }): Promise<void> {
   const interfaceCSS = await drawInterfaces(options, openui);
-  const draftAppearance = { ...options.appearance, fontCSS: FONT_PLACEHOLDER, interfaceCSS };
-  // The embedded font holds only the shards this export draws: the document's own copy and the
-  // conversation as drawn.
-  const withFont = async (draft: string) => {
-    const text = draft + JSON.stringify(options.snapshot);
-    const [latin, cjk] = await Promise.all([embeddedFontCSS(text, 'OMC Snapshot'), embeddedCJKFontCSS(text, 'OMC Snapshot CJK')]);
-    const fontCSS = latin + cjk;
-    // The head's style is the placeholder's first occurrence, before any conversation text.
-    return { fontCSS, html: draft.replace(FONT_PLACEHOLDER, () => fontCSS) };
-  };
-  const { html } = await withFont(conversationHTML({ ...options, appearance: draftAppearance }));
+  const html = conversationHTML({ ...options, appearance: { ...options.appearance, fontCSS: snapshotFontCSS(), interfaceCSS } });
   if (format === 'html') {
     saveBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), exportFileName(prefix, 'html', options.exportedAt));
     return;

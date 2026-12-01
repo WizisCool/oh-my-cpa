@@ -1,5 +1,11 @@
 import { RADIUS } from '../theme/radius';
 
+/**
+ * The two typefaces a snapshot is drawn in when the exporting page does not lend its own: the
+ * platform stacks of macOS, Linux and Windows together, since the file is read on any of them.
+ */
+export const SNAPSHOT_FONT_CSS = ':root{--font-ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--font-mono:ui-monospace,"SF Mono",Menlo,"Cascadia Mono",Consolas,monospace}';
+
 // Mirrors the conversation workspace hierarchy using only resolved OMC tokens. The four tokens a
 // caller may leave out fall back to their nearest authored neighbour, so a partial palette still reads.
 export const SNAPSHOT_CSS = `
@@ -15,7 +21,7 @@ export const SNAPSHOT_CSS = `
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.65 "OMC Snapshot","OMC Snapshot CJK",ui-monospace,"SF Mono",Menlo,Consolas,monospace;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.65 var(--font-ui);-webkit-font-smoothing:antialiased}
 button,input{font:inherit;color:inherit}
 button{display:inline-flex;align-items:center;gap:6px;margin:0;padding:0;border:0;border-radius:var(--radius-md);background:none;cursor:pointer}
 button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -143,7 +149,7 @@ details[open]>summary>.caret{transform:rotate(90deg)}
 .markdown hr{border:0;border-top:1px solid var(--border);margin:16px 0}
 .markdown :not(pre)>code{padding:1px 5px;border-radius:var(--radius-sm);background:var(--surface);font-size:.92em}
 .markdown input[type=checkbox]{margin:0 6px 0 0;accent-color:var(--accent)}
-pre,code{font-family:inherit}
+pre,code{font-family:var(--font-mono)}
 .code-frame{margin:0 0 10px;box-shadow:var(--shadow-edge);border-radius:var(--radius-lg);background:var(--surface);overflow:hidden}
 .code-head{display:flex;align-items:center;min-height:30px;padding:0 4px 0 12px;border-bottom:1px solid var(--border-soft,var(--border));color:var(--muted);font-size:12px}
 .code-lang{flex:1;letter-spacing:.04em}
@@ -165,8 +171,8 @@ th[aria-sort] button{color:var(--fg)}
 figure{display:flex;flex-direction:column;gap:8px;min-width:0;margin:0;padding:12px;box-shadow:var(--shadow-edge);border-radius:var(--radius-lg);background:var(--surface)}
 figure[data-frame=none]{padding:0;border:0;background:none}
 figure .table-scroll{margin:0}
-/* An interface keeps OpenUI's own stylesheet; the document lends it the console's two typefaces. */
-.interface{--font-ui:"OMC Snapshot","OMC Snapshot CJK",ui-monospace,"SF Mono",Menlo,Consolas,monospace;--font-mono:var(--font-ui);display:block;min-width:0}
+/* An interface keeps OpenUI's own stylesheet and inherits the document's two typefaces. */
+.interface{display:block;min-width:0}
 
 .snapshot-foot{display:flex;flex-direction:column;gap:4px;padding-top:14px;border-top:1px solid var(--border-soft,var(--border));font-size:12px;color:var(--muted)}
 .snapshot-foot p{margin:0}
