@@ -627,6 +627,7 @@ export const OAuthManagementPage: React.FC = () => {
     onRename: (record, displayName) => renameCredential(record.file, displayName),
     onRefreshQuota: (record) => void actions.refreshQuotaForRecord(record),
     onClearCooldown: (record) => void actions.clearCooldown(record),
+    onReleaseSessionAffinity: (record) => void actions.releaseSessionAffinity(record),
     onRedeemCredit: (record, creditId) => actions.redeemCredit(record, creditId),
     onReauthenticate: openConnectForRecord,
     onOpenSIWC: (record) => {

@@ -29,8 +29,8 @@ import { ActionMenu } from '../../components/common/ActionMenu';
 import { MaskedText } from '../../components/common/MaskedText';
 import { ToolButton } from '../../components/common/ToolButton';
 import { StatusLabel } from '../../components/common/StatusLabel';
-import { ArrowDownOutlined, ArrowLeftOutlined, ArrowRightOutlined, ArrowUpOutlined, HolderOutlined, VerticalAlignTopOutlined } from '../../components/icons';
-import type { RoutingMember, RoutingStrategy } from '../../types/routing';
+import { ArrowDownOutlined, ArrowLeftOutlined, ArrowRightOutlined, ArrowUpOutlined, DisconnectOutlined, HolderOutlined, VerticalAlignTopOutlined } from '../../components/icons';
+import { routingMemberAffinitySelectors, type RoutingMember, type RoutingStrategy } from '../../types/routing';
 import type { RouteMemberState, RoutePreview, RouteStep, RoutingDropTarget, RoutingTier } from '../../types/routingPlan';
 import { AnimatePresence, INSTANT, MotionScope, m, useIsPresent, useSpringTransition } from '../../motion';
 import { useWheelStep } from '../../hooks/useWheelStep';
@@ -85,6 +85,8 @@ export interface TierLadderProps {
   onStep: (key: string, direction: 'up' | 'down') => void;
   onSplit: (key: string, side: 'above' | 'below') => void;
   onWeights: (key: string, weights: (number | null)[]) => void;
+  onReleaseAffinity?: (member: RoutingMember) => void;
+  isReleasingAffinity?: boolean;
 }
 
 type DropData = RoutingDropTarget | { kind: 'card'; sortable?: { containerId: string } };
@@ -238,6 +240,7 @@ export const TierLadder: React.FC<TierLadderProps> = (props) => {
     split: (key, side) => latest.current.move.during(() => latest.current.props.onSplit(key, side)),
     weights: (key, weights) => latest.current.props.onWeights(key, weights),
     shift: (key, direction) => latest.current.shift(key, direction),
+    releaseAffinity: (member) => latest.current.props.onReleaseAffinity?.(member),
   }), []);
   const dragged = drag ? members.get(drag.key) : undefined;
   const isDragging = Boolean(drag);
@@ -520,6 +523,7 @@ interface CardActions {
   weights: (key: string, weights: (number | null)[]) => void;
   /** Moves the card a place along its tier: where it is drawn, not how it is routed. */
   shift: (key: string, direction: -1 | 1) => void;
+  releaseAffinity: (member: RoutingMember) => void;
 }
 
 interface RoutingCardProps extends TierLadderProps {
@@ -542,7 +546,7 @@ const NO_WEIGHTS: (number | null)[] = [];
  * `CardBody`, whose props stay the same while the card is carried.
  */
 const RoutingCard: React.FC<RoutingCardProps> = ({
-  actions, member, branding, labels, tierIndex, tierCount, isAlone, isFirstInTier, isLastInTier, isServingTier, canDrag, disabled = false, strategy, weights, preview, isLens, landedKey,
+  actions, member, branding, labels, tierIndex, tierCount, isAlone, isFirstInTier, isLastInTier, isServingTier, canDrag, disabled = false, strategy, weights, preview, isLens, landedKey, onReleaseAffinity, isReleasingAffinity = false,
 }) => {
   const label = labels.get(member.key);
   const shownName = label?.masked ?? member.name;
@@ -644,13 +648,15 @@ const RoutingCard: React.FC<RoutingCardProps> = ({
         canShiftBefore={canShiftBefore}
         canShiftAfter={canShiftAfter}
         canSplit={!disabled && !isAlone}
+        canReleaseAffinity={Boolean(onReleaseAffinity) && !disabled && !isHidden && routingMemberAffinitySelectors(member).length > 0}
+        isReleasingAffinity={isReleasingAffinity}
       />
     </li>
   );
 };
 
 const CardBody = React.memo(function CardBody({
-  actions, branding, member, label, state, share, strategy, weights, isLens, isServingTier, isLocked, canMoveUp, canMoveDown, canShiftBefore, canShiftAfter, canSplit,
+  actions, branding, member, label, state, share, strategy, weights, isLens, isServingTier, isLocked, canMoveUp, canMoveDown, canShiftBefore, canShiftAfter, canSplit, canReleaseAffinity, isReleasingAffinity,
 }: {
   actions: CardActions;
   branding: ProviderBrandSources;
@@ -668,9 +674,12 @@ const CardBody = React.memo(function CardBody({
   canShiftBefore: boolean;
   canShiftAfter: boolean;
   canSplit: boolean;
+  canReleaseAffinity: boolean;
+  isReleasingAffinity: boolean;
 }) {
   const t = useT();
   const shownName = label?.masked ?? member.name;
+  const hasMenu = !member.is_runtime_only || canReleaseAffinity;
   return (
     <CardFace branding={branding} member={member} label={label}>
       {isLens && isServingTier && typeof share === 'number' && (
@@ -689,14 +698,26 @@ const CardBody = React.memo(function CardBody({
         {strategy === 'weighted-round-robin' && weights.length > 0 && (
           <WeightControl member={member} name={shownName} weights={weights} isLocked={isLocked} onChange={(next) => actions.weights(member.key, next)} />
         )}
-        {!member.is_runtime_only && (
+        {hasMenu && (
           <ActionMenu label={t('orch.card_actions')}>
-            <ToolButton icon={<ArrowUpOutlined />} label={t('orch.move_up')} disabled={!canMoveUp} onClick={() => actions.step(member.key, 'up')} />
-            <ToolButton icon={<ArrowDownOutlined />} label={t('orch.move_down')} disabled={!canMoveDown} onClick={() => actions.step(member.key, 'down')} />
-            <ToolButton icon={<ArrowLeftOutlined />} label={t('orch.move_before')} disabled={!canShiftBefore} onClick={() => actions.shift(member.key, -1)} />
-            <ToolButton icon={<ArrowRightOutlined />} label={t('orch.move_after')} disabled={!canShiftAfter} onClick={() => actions.shift(member.key, 1)} />
-            <ToolButton icon={<VerticalAlignTopOutlined />} label={t('orch.split_above')} disabled={!canSplit} onClick={() => actions.split(member.key, 'above')} />
-            <ToolButton icon={<VerticalAlignTopOutlined rotate={180} />} label={t('orch.split_below')} disabled={!canSplit} onClick={() => actions.split(member.key, 'below')} />
+            {!member.is_runtime_only && (
+              <>
+                <ToolButton icon={<ArrowUpOutlined />} label={t('orch.move_up')} disabled={!canMoveUp} onClick={() => actions.step(member.key, 'up')} />
+                <ToolButton icon={<ArrowDownOutlined />} label={t('orch.move_down')} disabled={!canMoveDown} onClick={() => actions.step(member.key, 'down')} />
+                <ToolButton icon={<ArrowLeftOutlined />} label={t('orch.move_before')} disabled={!canShiftBefore} onClick={() => actions.shift(member.key, -1)} />
+                <ToolButton icon={<ArrowRightOutlined />} label={t('orch.move_after')} disabled={!canShiftAfter} onClick={() => actions.shift(member.key, 1)} />
+                <ToolButton icon={<VerticalAlignTopOutlined />} label={t('orch.split_above')} disabled={!canSplit} onClick={() => actions.split(member.key, 'above')} />
+                <ToolButton icon={<VerticalAlignTopOutlined rotate={180} />} label={t('orch.split_below')} disabled={!canSplit} onClick={() => actions.split(member.key, 'below')} />
+              </>
+            )}
+            {canReleaseAffinity && (
+              <ToolButton
+                icon={<DisconnectOutlined />}
+                label={t('orch.release_affinity')}
+                disabled={isReleasingAffinity}
+                onClick={() => actions.releaseAffinity(member)}
+              />
+            )}
           </ActionMenu>
         )}
       </span>

@@ -312,6 +312,8 @@ export default {
   "agent.capability.routing_read.description": "讀取各供應商金鑰和 OAuth 憑證的優先級、權重與狀態，以及路由設定。",
   "agent.capability.routing_apply": "套用路由編排",
   "agent.capability.routing_apply.description": "按讀取到的版本調整優先級、權重和路由設定，寫入前備份配置。",
+  "agent.capability.routing_release_session_affinity": "釋放會話親和性",
+  "agent.capability.routing_release_session_affinity.description": "按 session_id 或憑證解除 CPA 會話親和性綁定，不影響進行中的請求。",
   "agent.capability.providers_set_status": "啟用或停用提供方",
   "agent.capability.providers_set_status.description": "啟用或停用一個 API 提供方；停用會中斷呼叫方對它的使用。",
   "agent.capability.providers_update": "編輯提供方",

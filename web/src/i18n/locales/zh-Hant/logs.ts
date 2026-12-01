@@ -213,6 +213,7 @@ export default {
   "audit.action.github_token.save": "更新 GitHub 權杖",
   "audit.action.github_token.clear": "清除 GitHub 權杖",
   "audit.action.routing.apply": "套用路由編排",
+  "audit.action.routing.release_session_affinity": "釋放會話親和性",
   "audit.action.plugin.settings": "修改插件系統設定",
   "audit.action.pricing.model.dismiss_candidate": "忽略價格候選",
   "audit.action.pricing.model.price_unpriced": "按目前價格補計未計價請求",

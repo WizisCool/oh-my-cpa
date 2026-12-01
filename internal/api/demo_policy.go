@@ -386,6 +386,7 @@ var demoPolicy = []demoPolicyRule{
 	{http.MethodPut, "/api/v1/management/github-token", demoRefuse, "writing the gateway configuration is disabled"},
 	{http.MethodPatch, "/api/v1/management/config", demoRefuse, "writing the gateway configuration is disabled"},
 	{http.MethodPatch, "/api/v1/management/routing", demoRefuse, "writing the gateway configuration is disabled"},
+	{http.MethodDelete, "/api/v1/management/routing/session-affinity", demoRefuse, "releasing session affinity is disabled"},
 	{http.MethodGet, "/api/v1/management/config/backups/{id}", demoRefuse, "configuration backups hold the gateway's secrets"},
 	{http.MethodPost, "/api/v1/management/config/backups", demoRefuse, "writing the gateway configuration is disabled"},
 	{http.MethodPut, "/api/v1/management/config/backups/settings", demoRefuse, "writing the gateway configuration is disabled"},

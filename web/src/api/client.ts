@@ -1,5 +1,12 @@
 import type { BackupAuthorization, BackupArchive, BackupAutomation, BackupAutomationInput, DatabaseBackupJob, DatabaseBackupsResponse } from '../types/databaseBackup';
-import type { RoutingBoard, RoutingModels, RoutingOutcome, RoutingPlanRequest } from '../types/routing';
+import type {
+  RoutingBoard,
+  RoutingModels,
+  RoutingOutcome,
+  RoutingPlanRequest,
+  SessionAffinityReleaseResponse,
+  SessionAffinityReleaseSelector,
+} from '../types/routing';
 import type { ExchangeRates } from '../types/currencyDisplay';
 import type { OutboundProxyInput, OutboundProxySettings } from '../types/outboundProxy';
 import type { GitHubTokenInput, GitHubTokenStatus, GitHubTokenTestResult } from '../types/githubToken';
@@ -926,6 +933,20 @@ export const api = {
   /** Applies a routing plan prepared against `revision`; every target reports its own outcome. */
   async patchRouting(plan: RoutingPlanRequest): Promise<RoutingOutcome> {
     return request<RoutingOutcome>('/management/routing', { method: 'PATCH', body: JSON.stringify(plan) });
+  },
+
+  /** Releases CPA sticky session-affinity bindings for one session_id or credential. */
+  async releaseSessionAffinity(selector: SessionAffinityReleaseSelector): Promise<SessionAffinityReleaseResponse> {
+    const params = new URLSearchParams();
+    if (selector.session_id?.trim()) {
+      params.set('session_id', selector.session_id.trim());
+    } else {
+      if (selector.auth_index?.trim()) params.set('auth_index', selector.auth_index.trim());
+      if (selector.name?.trim()) params.set('name', selector.name.trim());
+    }
+    return request<SessionAffinityReleaseResponse>(`/management/routing/session-affinity?${params.toString()}`, {
+      method: 'DELETE',
+    });
   },
 
   async patchManagementProviderStatus(

@@ -58,6 +58,9 @@ type ProviderBehaviorDTO struct {
 	RebuildMidSystemMessage *bool   `json:"rebuild_mid_system_message,omitempty"`
 	NativeToolSearch        *bool   `json:"native_tool_search,omitempty"`
 	SupportPromptCacheKey   *bool   `json:"support_prompt_cache_key,omitempty"`
+	// AllowVertexSignatures is gemini and interactions only: preserve Vertex AI
+	// bare-Tink thoughtSignature values on custom relays backed by Vertex AI.
+	AllowVertexSignatures *bool `json:"allow_vertex_signatures,omitempty"`
 	// Interactions is vertex-only: native Vertex Interactions API routing.
 	Interactions *bool `json:"interactions,omitempty"`
 }
@@ -74,6 +77,7 @@ type providerPolicyCapabilities struct {
 	hasNativeToolSearch        bool
 	hasPromptCacheKey          bool
 	hasVertexInteractions      bool
+	hasAllowVertexSignatures   bool
 }
 
 func providerPolicyCapabilitiesFor(family string) providerPolicyCapabilities {
@@ -86,7 +90,9 @@ func providerPolicyCapabilitiesFor(family string) providerPolicyCapabilities {
 		return providerPolicyCapabilities{hasErrorRules: true, hasRebuildMidSystemMessage: true, hasNativeToolSearch: true}
 	case management.ConfigFamilyVertex:
 		return providerPolicyCapabilities{hasErrorRules: true, hasVertexInteractions: true}
-	case management.ConfigFamilyGemini, management.ConfigFamilyMeta, management.ConfigFamilyInteractions:
+	case management.ConfigFamilyGemini, management.ConfigFamilyInteractions:
+		return providerPolicyCapabilities{hasErrorRules: true, hasAllowVertexSignatures: true}
+	case management.ConfigFamilyMeta:
 		return providerPolicyCapabilities{hasErrorRules: true}
 	}
 	if family == openAICompatibilityFamily {
@@ -164,6 +170,10 @@ func configKeyBehaviorDTO(entry management.ConfigAPIKey, capabilities providerPo
 		isEnabled := entry.NativeToolSearch
 		behavior.NativeToolSearch = &isEnabled
 	}
+	if capabilities.hasAllowVertexSignatures {
+		isEnabled := entry.AllowVertexSignatures
+		behavior.AllowVertexSignatures = &isEnabled
+	}
 	if capabilities.hasVertexInteractions {
 		isEnabled := entry.Interactions
 		behavior.Interactions = &isEnabled
@@ -219,6 +229,7 @@ func resolveProviderPolicyEdit(family string, req SaveProviderRequest) (provider
 			behavior.RebuildMidSystemMessage != nil && !capabilities.hasRebuildMidSystemMessage,
 			behavior.NativeToolSearch != nil && !capabilities.hasNativeToolSearch,
 			behavior.SupportPromptCacheKey != nil && !capabilities.hasPromptCacheKey,
+			behavior.AllowVertexSignatures != nil && !capabilities.hasAllowVertexSignatures,
 			behavior.Interactions != nil && !capabilities.hasVertexInteractions,
 			(behavior.OpenAPI != "" || behavior.OpenAPILocation != nil) && !capabilities.hasVertexInteractions:
 			return refuse("behavior names a setting this provider family does not have")
@@ -359,6 +370,9 @@ func (e providerPolicyEdit) applyBehaviorToConfigKey(entry *management.ConfigAPI
 		}
 		if behavior.NativeToolSearch != nil {
 			entry.NativeToolSearch = *behavior.NativeToolSearch
+		}
+		if behavior.AllowVertexSignatures != nil {
+			entry.AllowVertexSignatures = *behavior.AllowVertexSignatures
 		}
 		if behavior.Interactions != nil {
 			entry.Interactions = *behavior.Interactions

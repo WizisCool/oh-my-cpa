@@ -59,6 +59,7 @@
   "requests_list",
   "routing_apply",
   "routing_read",
+  "routing_release_session_affinity",
   "system_health",
   "timezone_get",
   "timezone_set",

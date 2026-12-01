@@ -455,3 +455,64 @@ func TestCompatibilityMovePreservesRotatedKeyOverrides(t *testing.T) {
 	}
 	t.Fatal("rotated key missing after move")
 }
+
+func TestProviderProtocolChangeCarriesOrStripsAllowVertexSignatures(t *testing.T) {
+	t.Run("gemini_to_interactions_carries_and_honors_override", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		*fixture.state.providerList("gemini") = []map[string]any{{
+			"api-key": "sk-gem-1", "auth-index": "gm-1", "base-url": "https://relay.test/v1",
+			"allow-vertex-signatures": true,
+		}}
+		fixture.state.mu.Unlock()
+
+		// Without behavior in payload, moving gemini -> interactions preserves allow-vertex-signatures.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-0",
+			`{"family":"interactions","name":"Relay","base_url":"https://relay.test/v1"}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("gemini -> interactions failed: %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		moved := (*fixture.state.providerList("interactions"))[0]
+		fixture.state.mu.Unlock()
+		if moved["allow-vertex-signatures"] != true {
+			t.Fatalf("moved interactions key = %#v, want allow-vertex-signatures=true carried", moved)
+		}
+
+		// Explicit behavior.allow_vertex_signatures=false overrides while moving back interactions -> gemini.
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/interactions-0",
+			`{"family":"gemini","name":"Relay","base_url":"https://relay.test/v1","behavior":{"allow_vertex_signatures":false}}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("interactions -> gemini failed: %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		movedBack := (*fixture.state.providerList("gemini"))[0]
+		fixture.state.mu.Unlock()
+		if _, has := movedBack["allow-vertex-signatures"]; has {
+			t.Fatalf("moved back gemini key = %#v, want allow-vertex-signatures cleared", movedBack)
+		}
+	})
+
+	t.Run("gemini_to_claude_strips", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		*fixture.state.providerList("gemini") = []map[string]any{{
+			"api-key": "sk-gem-2", "auth-index": "gm-2", "base-url": "https://relay.test/v1",
+			"allow-vertex-signatures": true,
+		}}
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-0",
+			`{"family":"claude","name":"Claude Relay","base_url":"https://relay.test/v1"}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("gemini -> claude failed: %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		claudeEntries := *fixture.state.providerList("claude")
+		moved := claudeEntries[len(claudeEntries)-1]
+		fixture.state.mu.Unlock()
+		if _, has := moved["allow-vertex-signatures"]; has {
+			t.Fatalf("moved claude key = %#v, want allow-vertex-signatures stripped", moved)
+		}
+	})
+}

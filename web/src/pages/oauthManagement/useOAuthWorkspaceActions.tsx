@@ -48,6 +48,7 @@ export interface OAuthWorkspaceActions {
     allRecords: OAuthWorkspaceRecord[],
   ) => Promise<void>;
   clearCooldown: (record: OAuthWorkspaceRecord) => Promise<void>;
+  releaseSessionAffinity: (record: OAuthWorkspaceRecord) => Promise<void>;
   redeemCredit: (record: OAuthWorkspaceRecord, creditId?: string) => Promise<void>;
   isRecordBusy: (record: OAuthWorkspaceRecord) => boolean;
   /** Whether a write to the credential's file holds it; a quota read does not. */
@@ -107,6 +108,7 @@ export function useOAuthWorkspaceActions(
   const [isOperating, setIsOperating] = React.useState(false);
   const [busyFileKeys, setBusyFileKeys] = React.useState<Set<string>>(new Set());
   const [busyQuotaIndexes, setBusyQuotaIndexes] = React.useState<Set<string>>(new Set());
+  const [busyAffinityKeys, setBusyAffinityKeys] = React.useState<Set<string>>(new Set());
   const [togglingStatusKeys, setTogglingStatusKeys] = React.useState<Set<string>>(new Set());
   const toggleCountsRef = React.useRef<Map<string, number>>(new Map());
   const credentialToggleChainRef = React.useRef<Map<string, Promise<void>>>(new Map());
@@ -236,6 +238,17 @@ export function useOAuthWorkspaceActions(
       indexes.forEach((index) => {
         if (isBusy) next.add(index);
         else next.delete(index);
+      });
+      return next;
+    });
+  }, []);
+
+  const markAffinityBusy = React.useCallback((keys: string[], isBusy: boolean) => {
+    setBusyAffinityKeys((previous) => {
+      const next = new Set(previous);
+      keys.forEach((key) => {
+        if (isBusy) next.add(key);
+        else next.delete(key);
       });
       return next;
     });
@@ -729,6 +742,39 @@ export function useOAuthWorkspaceActions(
     }
   }, [markQuotaBusy, toast, queryClient, releaseTargets, reserveTargets, t]);
 
+  const releaseSessionAffinity = React.useCallback(async (record: OAuthWorkspaceRecord) => {
+    if (!record.canReleaseSessionAffinity) return;
+    const selector = record.authIndex && record.hasUniqueAuthIndex
+      ? { auth_index: record.authIndex, ...(record.hasUniqueFileName && record.fileName ? { name: record.fileName } : {}) }
+      : { name: record.fileName };
+    const reservationKey = record.authIndex ? `affinity:${record.authIndex}` : `affinity:file:${record.fileName}`;
+    const reserved = reserveTargets([reservationKey]);
+    if (reserved.length === 0) {
+      toast.warning(t('omc.operation_conflict'));
+      return;
+    }
+    markAffinityBusy([record.key], true);
+    try {
+      const outcome = await api.releaseSessionAffinity(selector);
+      if (!outcome.active) {
+        toast.info(t('orch.affinity_release_inactive'));
+      } else if (outcome.removed > 0) {
+        toast.success(t('orch.affinity_release_success', { n: outcome.removed }));
+      } else {
+        toast.info(t('orch.affinity_release_none'));
+      }
+    } catch (error) {
+      if (apiErrorCode(error) === 'session_affinity_release_unsupported' || (error instanceof ApiError && error.status === 501)) {
+        toast.error(t('orch.affinity_release_unsupported'));
+      } else {
+        toast.error(t('orch.affinity_release_failed', { msg: errorMessage(error, t) }));
+      }
+    } finally {
+      markAffinityBusy([record.key], false);
+      releaseTargets(reserved);
+    }
+  }, [markAffinityBusy, releaseTargets, reserveTargets, t, toast]);
+
   const redeemCredit = React.useCallback(async (record: OAuthWorkspaceRecord, creditId?: string) => {
     // Redemption spends an entitlement, so the target is re-resolved from the latest
     // records: the row's own projection may predate a refresh that took the credit away
@@ -768,10 +814,10 @@ export function useOAuthWorkspaceActions(
   }, [markQuotaBusy, toast, queryClient, releaseTargets, reserveTargets, t]);
 
   const isRecordBusy = React.useCallback((record: OAuthWorkspaceRecord) => {
-    if (busyFileKeys.has(record.key)) return true;
+    if (busyFileKeys.has(record.key) || busyAffinityKeys.has(record.key)) return true;
     if (record.authIndex && busyQuotaIndexes.has(record.authIndex)) return true;
     return recordTargetKeys(record).some((key) => reservedTargetsRef.current.has(key));
-  }, [busyFileKeys, busyQuotaIndexes, recordTargetKeys]);
+  }, [busyAffinityKeys, busyFileKeys, busyQuotaIndexes, recordTargetKeys]);
 
   const isFileBusy = React.useCallback((record: OAuthWorkspaceRecord) => (
     busyFileKeys.has(record.key) || reservedTargetsRef.current.has(`file:${record.fileName}`)
@@ -792,6 +838,7 @@ export function useOAuthWorkspaceActions(
     refreshQuotaForRecord,
     refreshQuota,
     clearCooldown,
+    releaseSessionAffinity,
     redeemCredit,
     isRecordBusy,
     isFileBusy,

@@ -2,7 +2,12 @@ package management
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
 	"sort"
+	"strings"
 )
 
 // RoutingSettings are the gateway-wide settings that decide how CPA spreads a
@@ -72,4 +77,79 @@ func (c *Client) RoutingSettings(ctx context.Context) (RoutingSettings, error) {
 		settings.Strategy = knownScalars["routing_strategy"].Default.(string)
 	}
 	return settings, nil
+}
+
+// ErrInvalidSessionAffinitySelector reports a missing or conflicting selector
+// (session_id cannot be combined with auth_index or name).
+var ErrInvalidSessionAffinitySelector = errors.New("specify either session_id or credential selector (auth_index/name)")
+
+// ErrSessionAffinityCredentialNotFound reports that CPA answered 404 for an
+// unknown credential rather than a missing endpoint.
+var ErrSessionAffinityCredentialNotFound = errors.New("credential not found")
+
+// SessionAffinityReleaseSelector names either one explicit session or a single
+// credential (by auth_index and/or name) whose sticky bindings should be cleared.
+type SessionAffinityReleaseSelector struct {
+	SessionID string `json:"session_id,omitempty"`
+	AuthIndex string `json:"auth_index,omitempty"`
+	Name      string `json:"name,omitempty"`
+}
+
+// SessionAffinityReleaseResult is CPA's response to DELETE /v8/management/routing/session-affinity.
+type SessionAffinityReleaseResult struct {
+	Status       string `json:"status,omitempty"`
+	SessionID    string `json:"session_id,omitempty"`
+	AuthIndex    string `json:"auth_index,omitempty"`
+	Removed      int    `json:"removed"`
+	CacheRemoved int    `json:"cache_removed"`
+	LCPRemoved   int    `json:"lcp_removed"`
+	Active       bool   `json:"active"`
+}
+
+// ReleaseSessionAffinity releases CPA sticky session-affinity bindings without
+// restarting CPA or interrupting in-flight requests (CPA v8.1.10+).
+func (c *Client) ReleaseSessionAffinity(ctx context.Context, selector SessionAffinityReleaseSelector) (SessionAffinityReleaseResult, error) {
+	sessionID := strings.TrimSpace(selector.SessionID)
+	authIndex := strings.TrimSpace(selector.AuthIndex)
+	name := strings.TrimSpace(selector.Name)
+	hasCredential := authIndex != "" || name != ""
+	if (sessionID == "" && !hasCredential) || (sessionID != "" && hasCredential) {
+		return SessionAffinityReleaseResult{}, ErrInvalidSessionAffinitySelector
+	}
+
+	query := url.Values{}
+	if sessionID != "" {
+		query.Set("session_id", sessionID)
+	} else {
+		if authIndex != "" {
+			query.Set("auth_index", authIndex)
+		}
+		if name != "" {
+			query.Set("name", name)
+		}
+	}
+
+	var result SessionAffinityReleaseResult
+	if err := c.DoJSON(ctx, http.MethodDelete, "/routing/session-affinity?"+query.Encode(), &result); err != nil {
+		if sessionID == "" && isSessionAffinityCredentialNotFoundError(err) {
+			return SessionAffinityReleaseResult{}, ErrSessionAffinityCredentialNotFound
+		}
+		return SessionAffinityReleaseResult{}, err
+	}
+	return result, nil
+}
+
+func isSessionAffinityCredentialNotFoundError(err error) bool {
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+		return false
+	}
+	var payload struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(httpErr.Body), &payload); err != nil {
+		return false
+	}
+	msg := strings.ToLower(strings.TrimSpace(payload.Error))
+	return msg == "auth not found" || strings.Contains(msg, "credential not found") || strings.Contains(msg, "auth not found")
 }

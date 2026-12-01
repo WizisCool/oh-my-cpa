@@ -1,12 +1,14 @@
 import React from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useBlocker } from 'react-router-dom';
 import clsx from 'clsx';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from '../../api/client';
+import { api, ApiError, apiErrorCode, describeError } from '../../api/client';
 import { useT } from '../../i18n';
 import type { MessageKey, TFunc } from '../../i18n/catalog';
+import { AppModal } from '../../components/common/AppModal';
 import { PageHeader } from '../../components/common/PageHeader';
 import { RoutingSkeleton } from '../../components/common/PageLoading';
 import { SearchSelect } from '../../components/common/SearchSelect';
@@ -17,7 +19,15 @@ import { renderFacetOption } from '../../components/usage/RequestFacetMark';
 import { LoadFailure, Notice, useConfirmModal, useToast } from '../../components/feedback';
 import { useProviderBranding } from '../../hooks/useProviderBranding';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
-import type { RoutingBoard, RoutingOutcome, RoutingPlanRequest, RoutingSettingKey } from '../../types/routing';
+import {
+  routingMemberAffinitySelectors,
+  type RoutingBoard,
+  type RoutingMember,
+  type RoutingOutcome,
+  type RoutingPlanRequest,
+  type RoutingSettingKey,
+  type SessionAffinityReleaseSelector,
+} from '../../types/routing';
 import type { ManagementAuthFile } from '../../types/managementAuthFile';
 import {
   diffPlan,
@@ -98,6 +108,8 @@ export function RoutingPage() {
   const [announcement, setAnnouncement] = React.useState('');
   const [lensModel, setLensModel] = React.useState<string | undefined>(undefined);
   const [isAwaitingReadback, setIsAwaitingReadback] = React.useState(false);
+  const [isReleaseSessionOpen, setIsReleaseSessionOpen] = React.useState(false);
+  const [releaseSessionId, setReleaseSessionId] = React.useState('');
   const pageRef = React.useRef<HTMLDivElement>(null);
   const updateDirtyHeight = React.useCallback((height: number) => {
     pageRef.current?.style.setProperty('--routing-dirty-height', `${height}px`);
@@ -248,6 +260,82 @@ export function RoutingPage() {
     },
   });
 
+  const isAffinityUnsupportedError = (error: unknown) => (
+    apiErrorCode(error) === 'session_affinity_release_unsupported' || (error instanceof ApiError && error.status === 501)
+  );
+
+  const releaseAffinityMutation = useMutation({
+    mutationFn: async (selectors: SessionAffinityReleaseSelector[]) => {
+      let removed = 0;
+      let active = false;
+      let succeeded = 0;
+      let failed = 0;
+      let firstError: unknown = null;
+      for (let index = 0; index < selectors.length; index += 1) {
+        try {
+          const result = await api.releaseSessionAffinity(selectors[index]!);
+          removed += result.removed;
+          if (result.active) active = true;
+          succeeded += 1;
+        } catch (error) {
+          if (isAffinityUnsupportedError(error)) {
+            if (succeeded === 0) throw error;
+            failed += selectors.length - index;
+            if (firstError === null) firstError = error;
+            break;
+          }
+          failed += 1;
+          if (firstError === null) firstError = error;
+        }
+      }
+      if (succeeded === 0 && firstError !== null) {
+        throw firstError;
+      }
+      return { removed, active, failed, firstError };
+    },
+    onSuccess: ({ removed, active, failed, firstError }) => {
+      if (failed > 0) {
+        toast.warning(t('orch.affinity_release_partial', {
+          n: removed,
+          failed,
+          msg: describeError(firstError),
+        }));
+        return;
+      }
+      if (!active) {
+        toast.info(t('orch.affinity_release_inactive'));
+      } else if (removed > 0) {
+        toast.success(t('orch.affinity_release_success', { n: removed }));
+      } else {
+        toast.info(t('orch.affinity_release_none'));
+      }
+    },
+    onError: (error) => {
+      if (isAffinityUnsupportedError(error)) {
+        toast.error(t('orch.affinity_release_unsupported'));
+        return;
+      }
+      toast.error(t('orch.affinity_release_failed', { msg: describeError(error) }));
+    },
+  });
+
+  const handleReleaseMemberAffinity = React.useCallback((member: RoutingMember) => {
+    const selectors = routingMemberAffinitySelectors(member);
+    if (selectors.length === 0 || releaseAffinityMutation.isPending) return;
+    releaseAffinityMutation.mutate(selectors);
+  }, [releaseAffinityMutation]);
+
+  const handleReleaseSessionSubmit = React.useCallback(() => {
+    const sessionId = releaseSessionId.trim();
+    if (!sessionId || releaseAffinityMutation.isPending) return;
+    releaseAffinityMutation.mutate([{ session_id: sessionId }], {
+      onSuccess: () => {
+        setReleaseSessionId('');
+        setIsReleaseSessionOpen(false);
+      },
+    });
+  }, [releaseAffinityMutation, releaseSessionId]);
+
   const reload = async () => {
     const result = await boardQuery.refetch();
     if (result.isSuccess && result.data) adopt(result.data);
@@ -359,6 +447,8 @@ export function RoutingPage() {
               onStep={(key, direction) => rearrange(key, (tiers) => stepMember(tiers, key, direction))}
               onSplit={(key, side) => rearrange(key, (tiers) => splitMember(tiers, key, side))}
               onWeights={(key, weights) => setDraft({ ...draft, weights: { ...draft.weights, [key]: weights } })}
+              onReleaseAffinity={handleReleaseMemberAffinity}
+              isReleasingAffinity={releaseAffinityMutation.isPending}
             />
             {modelsQuery.isError && (
               <LoadFailure tone="warning" title={t('orch.lens_failed')} error={modelsQuery.error} onRetry={() => void modelsQuery.refetch()} />
@@ -370,9 +460,47 @@ export function RoutingPage() {
           </section>
         )}
         <aside className={styles['aside']}>
-          <PolicyStrip settings={draft.settings} disabled={isEditingDisabled} onChange={(settings) => setDraft({ ...draft, settings })} />
+          <PolicyStrip
+            settings={draft.settings}
+            disabled={isEditingDisabled}
+            onChange={(settings) => setDraft({ ...draft, settings })}
+            onOpenReleaseSession={() => setIsReleaseSessionOpen(true)}
+          />
         </aside>
       </div>
+      <AppModal
+        open={isReleaseSessionOpen}
+        size="small"
+        title={t('orch.release_session_title')}
+        description={t('orch.release_session_desc')}
+        okText={t('orch.release_affinity')}
+        cancelText={t('common.cancel')}
+        confirmLoading={releaseAffinityMutation.isPending}
+        okButtonProps={{ disabled: releaseSessionId.trim() === '' }}
+        onOk={handleReleaseSessionSubmit}
+        onCancel={() => {
+          if (releaseAffinityMutation.isPending) return;
+          setIsReleaseSessionOpen(false);
+        }}
+      >
+        <div className={styles['session-release-field']}>
+          <label htmlFor="routing-release-session-id" className={styles['policy-label']}>
+            {t('orch.release_session_id_label')}
+          </label>
+          <Input
+            id="routing-release-session-id"
+            value={releaseSessionId}
+            placeholder={t('orch.release_session_id_placeholder')}
+            disabled={releaseAffinityMutation.isPending}
+            onChange={(event) => setReleaseSessionId(event.target.value)}
+            onPressEnter={() => {
+              if (releaseSessionId.trim() !== '') {
+                handleReleaseSessionSubmit();
+              }
+            }}
+          />
+        </div>
+      </AppModal>
       <ConfigDirtyBar
         isDirty={isDirty}
         isSaving={applyMutation.isPending}

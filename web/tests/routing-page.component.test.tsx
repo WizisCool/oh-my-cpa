@@ -130,3 +130,97 @@ it('masks an account a credential is named after and reveals it on click', async
   const named = screen.getByRole('listitem', { name: 'Team seat' });
   expect(within(named).queryByTitle('Show account')).toBeNull();
 });
+
+it('releases an explicit session-affinity binding from the policy panel', async () => {
+  const api = installOmcApi();
+  api.on('GET', '/management/routing', () => ({
+    ...board,
+    settings: { ...board.settings, session_affinity: true, session_affinity_ttl: '1h' },
+  }));
+  api.on('DELETE', '/management/routing/session-affinity', () => ({
+    status: 'ok',
+    session_id: 'sess-demo-1',
+    removed: 2,
+    cache_removed: 1,
+    lcp_removed: 1,
+    active: true,
+  }));
+  renderRoutingPage();
+
+  const trigger = await screen.findByRole('button', { name: 'Release session' });
+  fireEvent.click(trigger);
+
+  const input = await screen.findByLabelText('Session ID');
+  fireEvent.change(input, { target: { value: ' sess-demo-1 ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Release session affinity' }));
+
+  expect(await screen.findByText('Released 2 session-affinity bindings')).toBeTruthy();
+  const deletes = api.requests.filter((request) => request.method === 'DELETE');
+  expect(deletes).toHaveLength(1);
+  expect(deletes[0].path).toBe('/management/routing/session-affinity');
+  expect(deletes[0].query.get('session_id')).toBe('sess-demo-1');
+});
+
+it('preserves completed session-affinity releases and attempts remaining selectors when one credential fails', async () => {
+  const api = installOmcApi();
+  const multiKeyProvider: RoutingMember = {
+    ...member('provider:claude-0', 'Anthropic Claude', 10, 'provider'),
+    key_count: 3,
+    weights: [
+      { index: 0, auth_index: 'auth-a', weight: null },
+      { index: 1, auth_index: 'auth-b', weight: null },
+      { index: 2, auth_index: 'auth-c', weight: null },
+    ],
+  };
+  api.on('GET', '/management/routing', () => ({
+    ...board,
+    settings: { ...board.settings, session_affinity: true, session_affinity_ttl: '1h' },
+    members: [multiKeyProvider],
+  }));
+  api.on('DELETE', '/management/routing/session-affinity', (request) => {
+    const authIndex = request.query.get('auth_index');
+    if (authIndex === 'auth-b') {
+      return json({ error: 'credential missing', code: 'credential_not_found' }, 404);
+    }
+    return {
+      status: 'ok',
+      auth_index: authIndex,
+      removed: authIndex === 'auth-a' ? 2 : 1,
+      cache_removed: 1,
+      lcp_removed: 0,
+      active: true,
+    };
+  });
+  renderRoutingPage();
+
+  const card = await screen.findByRole('listitem', { name: 'Anthropic Claude' });
+  fireEvent.click(within(card).getByRole('button', { name: 'Change tier' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Release session affinity' }));
+
+  expect(await screen.findByText(/Released 3 session-affinity bindings, but 1 credential failed/)).toBeTruthy();
+  const deletes = api.requests.filter((request) => request.method === 'DELETE');
+  expect(deletes.map((request) => request.query.get('auth_index'))).toEqual(['auth-a', 'auth-b', 'auth-c']);
+});
+
+it('disables other members session-affinity release actions while a release is pending', async () => {
+  const api = installOmcApi();
+  api.on('GET', '/management/routing', () => ({
+    ...board,
+    settings: { ...board.settings, session_affinity: true, session_affinity_ttl: '1h' },
+  }));
+  const held = api.hold('DELETE', '/management/routing/session-affinity');
+  renderRoutingPage();
+
+  const primaryCard = await screen.findByRole('listitem', { name: 'Primary seat' });
+  fireEvent.click(within(primaryCard).getByRole('button', { name: 'Change tier' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Release session affinity' }));
+  await held.arrived;
+
+  const backupCard = screen.getByRole('listitem', { name: 'Backup seat' });
+  fireEvent.click(within(backupCard).getByRole('button', { name: 'Change tier' }));
+  const backupRelease = await screen.findByRole('button', { name: 'Release session affinity' });
+  expect((backupRelease as HTMLButtonElement).disabled).toBe(true);
+
+  held.release({ status: 'ok', removed: 1, cache_removed: 1, lcp_removed: 0, active: true });
+  expect(await screen.findByText('Released 1 session-affinity binding')).toBeTruthy();
+});

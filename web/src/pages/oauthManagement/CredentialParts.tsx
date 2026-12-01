@@ -30,6 +30,7 @@ import {
   CheckOutlined,
   CheckSquareOutlined,
   DeleteOutlined,
+  DisconnectOutlined,
   DownloadOutlined,
   EditOutlined,
   LinkOutlined,
@@ -94,6 +95,7 @@ export interface CredentialActions {
   onRename: (record: OAuthWorkspaceRecord, displayName: string) => Promise<boolean>;
   onRefreshQuota: (record: OAuthWorkspaceRecord) => void;
   onClearCooldown: (record: OAuthWorkspaceRecord) => void;
+  onReleaseSessionAffinity?: (record: OAuthWorkspaceRecord) => void;
   onRedeemCredit: (record: OAuthWorkspaceRecord, creditId?: string) => unknown | Promise<unknown>;
   onReauthenticate: (record: OAuthWorkspaceRecord) => void;
   onOpenSIWC: (record: OAuthWorkspaceRecord) => void;
@@ -535,7 +537,7 @@ export function RefreshQuotaButton({ record, facts, actions }: { record: OAuthWo
 }
 
 type ActionKey =
-  | 'details' | 'refresh' | 'select' | 'edit' | 'models' | 'model-rules' | 'rename' | 'reauth' | 'clear-cooldown' | 'redeem' | 'siwc' | 'download' | 'delete';
+  | 'details' | 'refresh' | 'select' | 'edit' | 'models' | 'model-rules' | 'rename' | 'reauth' | 'clear-cooldown' | 'release-affinity' | 'redeem' | 'siwc' | 'download' | 'delete';
 
 /**
  * Every action one credential can take, in one order, behind a row's or card's ellipsis. What
@@ -558,6 +560,7 @@ function actionList(record: OAuthWorkspaceRecord, facts: CredentialFacts, t: TFu
     { key: 'rename' as const, icon: <RenameOutlined />, label: t('af.rename'), disabled: facts.isBusy || !facts.canRename },
     { key: 'reauth' as const, icon: <LoginOutlined />, label: t('omc.reauthenticate'), disabled: facts.isBusy || !record.canEditFile, hidden: !record.authorizationProviderId },
     { key: 'clear-cooldown' as const, icon: <TimerResetOutlined />, label: t('quota.clear_cooldown'), disabled: facts.isBusy || !record.canClearCooldown, hidden: !record.canClearCooldown },
+    { key: 'release-affinity' as const, icon: <DisconnectOutlined />, label: t('orch.release_affinity'), disabled: facts.isBusy || !record.canReleaseSessionAffinity, hidden: !record.canReleaseSessionAffinity },
     { key: 'redeem' as const, icon: <RollbackOutlined />, label: t('omc.fleet_action_redeem'), disabled: facts.isBusy || !record.canRedeemCredit, hidden: !record.canRedeemCredit },
     { key: 'siwc' as const, icon: <LinkOutlined />, label: t('siwc.menu'), disabled: facts.isBusy, hidden: !facts.siwc },
     { key: 'download' as const, icon: <DownloadOutlined />, label: t('af.download_credential'), disabled: facts.isBusy || file.runtime_only || !canFile },
@@ -579,6 +582,7 @@ function useRunAction(record: OAuthWorkspaceRecord, actions: CredentialActions, 
       case 'rename': onRename(); break;
       case 'reauth': actions.onReauthenticate(record); break;
       case 'clear-cooldown': actions.onClearCooldown(record); break;
+      case 'release-affinity': actions.onReleaseSessionAffinity?.(record); break;
       case 'redeem': onRedeem(); break;
       case 'siwc': actions.onOpenSIWC(record); break;
       case 'download': actions.onDownload(record); break;

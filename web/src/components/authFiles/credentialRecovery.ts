@@ -71,9 +71,19 @@ export function renewalLabel(file: ManagementAuthFile): MessageKey {
   return RENEWAL_LABELS[file.renewal_state as keyof typeof RENEWAL_LABELS] ?? 'recovery.unknown';
 }
 
+const REFRESH_ERROR_HINTS: Partial<Record<string, MessageKey>> = {
+  refresh_outcome_unknown: 'recovery.refresh_outcome_unknown_hint',
+  antigravity_terminal_oauth_grant: 'recovery.antigravity_terminal_oauth_grant_hint',
+  tos_violation: 'recovery.tos_violation_hint',
+  validation_required: 'recovery.validation_required_hint',
+  terminal_unauthorized: 'recovery.terminal_unauthorized_hint',
+  antigravity_tos_pool_paused: 'recovery.antigravity_tos_pool_paused_hint',
+};
+
 /** What the renewal evidence means for the operator, as one sentence under its label. */
 export function renewalDetail(file: ManagementAuthFile): MessageKey {
-  if (file.refresh_error?.code === 'refresh_outcome_unknown') return 'recovery.refresh_outcome_unknown_hint';
+  const errorHint = file.refresh_error?.code ? REFRESH_ERROR_HINTS[file.refresh_error.code] : undefined;
+  if (errorHint) return errorHint;
   if (file.requires_sign_in || file.renewal_state === 'sign_in_required' || file.renewal_state === 'expired_sign_in_required') return 'recovery.sign_in_hint';
   return RENEWAL_DETAILS[file.renewal_state as keyof typeof RENEWAL_DETAILS] ?? 'recovery.detail_unknown';
 }

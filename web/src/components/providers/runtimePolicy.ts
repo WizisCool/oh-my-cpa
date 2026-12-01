@@ -43,6 +43,7 @@ export const EMPTY_BEHAVIOR_DRAFT: BehaviorDraft = {
   rebuild_mid_system_message: false,
   native_tool_search: false,
   support_prompt_cache_key: false,
+  allow_vertex_signatures: false,
   interactions: false,
  openapi: 'inherit',
  openapi_location: '',

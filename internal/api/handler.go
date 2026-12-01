@@ -385,6 +385,7 @@ func (h *Handler) routes() chi.Router {
 				v1.Get("/management/routing", h.getRouting)
 				v1.Patch("/management/routing", h.patchRouting)
 				v1.Get("/management/routing/models", h.getRoutingModels)
+				v1.Delete("/management/routing/session-affinity", h.deleteRoutingSessionAffinity)
 				v1.Get("/management/outbound-proxy", h.getOutboundProxy)
 				v1.Put("/management/outbound-proxy", h.putOutboundProxy)
 				v1.Get("/management/github-token", h.getGitHubToken)

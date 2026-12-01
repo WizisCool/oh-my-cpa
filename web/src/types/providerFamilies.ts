@@ -109,6 +109,7 @@ export const PROVIDER_FAMILIES: ProviderFamilyMeta[] = [
     iconId: 'Gemini',
     protocolMatchers: ['gemini', 'google'],
     supportsErrorRules: true,
+    behaviorSwitches: ['allow_vertex_signatures'],
   },
   {
     id: 'meta',
@@ -148,6 +149,7 @@ export const PROVIDER_FAMILIES: ProviderFamilyMeta[] = [
     iconId: 'Gemini',
     protocolMatchers: ['interactions'],
     supportsErrorRules: true,
+    behaviorSwitches: ['allow_vertex_signatures'],
   },
 ];
 

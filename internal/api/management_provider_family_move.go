@@ -184,6 +184,9 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 		if !policy.capabilities.hasErrorRules {
 			key.RequestScopedErrors = nil
 		}
+		if policy.capabilities.hasAllowVertexSignatures {
+			key.AllowVertexSignatures = old.AllowVertexSignatures
+		}
 		if err := policy.applyToConfigKey(&key, req.DisableCooling); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}

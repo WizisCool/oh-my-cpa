@@ -10087,6 +10087,93 @@
         }
       }
     },
+    "/v1/management/routing/session-affinity": {
+      "delete": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Release CPA sticky session-affinity bindings for one explicit session_id or for all sessions pinned to one credential (auth_index and/or name).",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "Routing"
+        ],
+        "summary": "Release session-affinity bindings",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "Explicit session ID to unbind (mutually exclusive with auth_index/name)",
+            "name": "session_id",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "Target credential auth_index (mutually exclusive with session_id)",
+            "name": "auth_index",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "Target credential name (mutually exclusive with session_id)",
+            "name": "name",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/api.SessionAffinityReleaseResponseDTO"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "501": {
+            "description": "Not Implemented",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      }
+    },
     "/v1/management/service-logs": {
       "get": {
         "security": [
@@ -17715,6 +17802,10 @@
     "api.ProviderBehaviorDTO": {
       "type": "object",
       "properties": {
+        "allow_vertex_signatures": {
+          "description": "AllowVertexSignatures is gemini and interactions only: preserve Vertex AI\nbare-Tink thoughtSignature values on custom relays backed by Vertex AI.",
+          "type": "boolean"
+        },
         "alpha_search": {
           "type": "boolean"
         },
@@ -18987,6 +19078,32 @@
         },
         "started_at_ms": {
           "type": "integer"
+        }
+      }
+    },
+    "api.SessionAffinityReleaseResponseDTO": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "auth_index": {
+          "type": "string"
+        },
+        "cache_removed": {
+          "type": "integer"
+        },
+        "lcp_removed": {
+          "type": "integer"
+        },
+        "removed": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
         }
       }
     },

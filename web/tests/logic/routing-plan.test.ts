@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import type { RoutingBoard, RoutingMember, RoutingModels } from '../../src/types/routing.ts';
+import { routingMemberAffinitySelectors, type RoutingBoard, type RoutingMember, type RoutingModels } from '../../src/types/routing.ts';
 import {
   assignTierPriorities,
   diffPlan,
@@ -210,4 +210,32 @@ test('tier numbers stay within the write contract and reject gaps between adjace
   assert.ok(diff);
   assert.deepEqual(diff.tierPriorities, [10, 8, 6]);
   assert.deepEqual(diff.request, { members: [{ key: 'moving', priority: 8 }] });
+});
+
+test('routingMemberAffinitySelectors derives credential and multi-key provider selectors cleanly', () => {
+  const cred = member('credential:a.json', 10, {
+    kind: 'credential',
+    id: 'a.json',
+    weights: [{ index: 0, auth_index: 'idx-a', weight: null }],
+  });
+  assert.deepEqual(routingMemberAffinitySelectors(cred), [{ auth_index: 'idx-a', name: 'a.json' }]);
+
+  const credNameOnly = member('credential:b.json', 10, {
+    kind: 'credential',
+    id: 'b.json',
+    weights: [{ index: 0, weight: null }],
+  });
+  assert.deepEqual(routingMemberAffinitySelectors(credNameOnly), [{ name: 'b.json' }]);
+
+  const multiKey = member('provider:openai-compat-0', 5, {
+    kind: 'provider',
+    id: 'openai-compat-0',
+    weights: [
+      { index: 0, auth_index: 'p-1', weight: 1 },
+      { index: 1, auth_index: 'p-2', weight: 2 },
+      { index: 2, auth_index: 'p-1', weight: 1 },
+      { index: 3, weight: null },
+    ],
+  });
+  assert.deepEqual(routingMemberAffinitySelectors(multiKey), [{ auth_index: 'p-1' }, { auth_index: 'p-2' }]);
 });

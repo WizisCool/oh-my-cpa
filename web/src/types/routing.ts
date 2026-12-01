@@ -77,3 +77,44 @@ export interface RoutingModels {
   /** Members whose models could not be read: neither eligible nor ineligible. */
   unknown: string[];
 }
+
+export interface SessionAffinityReleaseSelector {
+  session_id?: string;
+  auth_index?: string;
+  name?: string;
+}
+
+export interface SessionAffinityReleaseResponse {
+  status: string;
+  session_id?: string;
+  auth_index?: string;
+  removed: number;
+  cache_removed: number;
+  lcp_removed: number;
+  active: boolean;
+}
+
+/**
+ * Resolves the CPA session-affinity release selectors for one routing board member.
+ * A credential can be targeted by its auth_index and file name; a multi-key provider
+ * yields one selector per distinct auth_index.
+ */
+export function routingMemberAffinitySelectors(member: RoutingMember): SessionAffinityReleaseSelector[] {
+  const seen = new Set<string>();
+  const indexes: string[] = [];
+  for (const weight of member.weights) {
+    const authIndex = weight.auth_index?.trim() ?? '';
+    if (authIndex && !seen.has(authIndex)) {
+      seen.add(authIndex);
+      indexes.push(authIndex);
+    }
+  }
+  if (member.kind === 'credential') {
+    const name = member.id.trim();
+    if (indexes.length > 0) {
+      return [{ auth_index: indexes[0], ...(name ? { name } : {}) }];
+    }
+    return name ? [{ name }] : [];
+  }
+  return indexes.map((auth_index) => ({ auth_index }));
+}

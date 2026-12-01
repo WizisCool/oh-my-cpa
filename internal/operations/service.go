@@ -53,6 +53,7 @@ type Service struct {
 	UpdateCredentialFields     func(context.Context, CredentialTarget, map[string]any, string) error
 	ReadRouting                func(context.Context) (RoutingBoard, error)
 	ApplyRouting               func(context.Context, NormalizedRoutingPlan) (RoutingOutcome, error)
+	ReleaseSessionAffinity     func(context.Context, management.SessionAffinityReleaseSelector) (SessionAffinityReleaseOutcome, error)
 }
 type Empty struct{}
 type Done struct {

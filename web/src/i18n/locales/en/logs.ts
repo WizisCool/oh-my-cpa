@@ -213,6 +213,7 @@ export default {
   'audit.action.github_token.save': 'Updated the GitHub token',
   'audit.action.github_token.clear': 'Cleared the GitHub token',
   'audit.action.routing.apply': 'Applied the routing arrangement',
+  'audit.action.routing.release_session_affinity': 'Released session affinity',
   'audit.action.plugin.settings': 'Changed plugin system settings',
   'audit.action.pricing.model.dismiss_candidate': 'Dismissed a price candidate',
   'audit.action.pricing.model.price_unpriced': 'Priced unpriced requests at the current price',

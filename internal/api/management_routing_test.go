@@ -1,13 +1,19 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/agent"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
 // routingFixtureCPA is a stand-in gateway holding one Claude key group, two OAuth
@@ -488,4 +494,143 @@ func TestPatchRoutingBodyLimitAcceptsBetween1MiBAnd2MiBAndRejectsAbove2MiB(t *te
 	if response.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(payload), requestTooLargeCode) {
 		t.Fatalf("oversized routing plan status = %d body %s, want 413 request_too_large", response.StatusCode, payload)
 	}
+}
+
+func TestDeleteRoutingSessionAffinity(t *testing.T) {
+	t.Run("success_and_validation_and_error_mapping", func(t *testing.T) {
+		var mode string
+		var seenQuery string
+		client, baseURL, _ := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
+			if request.URL.Path == "/v8/management/config/config-version" {
+				_, _ = writer.Write([]byte("8"))
+				return
+			}
+			if request.Method == http.MethodDelete && request.URL.Path == "/v8/management/routing/session-affinity" {
+				seenQuery = request.URL.RawQuery
+				writer.Header().Set("Content-Type", "application/json")
+				switch mode {
+				case "session":
+					_, _ = writer.Write([]byte(`{"status":"ok","session_id":"sess-9","removed":1,"cache_removed":1,"lcp_removed":0,"active":true}`))
+				case "credential":
+					_, _ = writer.Write([]byte(`{"status":"ok","auth_index":"idx-a","removed":4,"cache_removed":2,"lcp_removed":2,"active":true}`))
+				case "inactive":
+					_, _ = writer.Write([]byte(`{"status":"ok","auth_index":"idx-a","removed":0,"cache_removed":0,"lcp_removed":0,"active":false}`))
+				case "not_found":
+					writer.WriteHeader(http.StatusNotFound)
+					_, _ = writer.Write([]byte(`{"error":"auth not found"}`))
+				case "unsupported":
+					writer.WriteHeader(http.StatusNotFound)
+					_, _ = writer.Write([]byte("404 page not found"))
+				}
+				return
+			}
+			writer.WriteHeader(http.StatusNotFound)
+		})
+
+		// Validation: empty or mutually exclusive selectors are refused with 400.
+		for _, query := range []string{"", "?session_id=s1&auth_index=a1", "?session_id=s1&name=a.json"} {
+			resp, payload := doJSON(t, client, http.MethodDelete, baseURL+"/omc/api/v1/management/routing/session-affinity"+query, "")
+			if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), `"code":"invalid_parameters"`) {
+				t.Fatalf("query %q: got %d %s, want 400 invalid_parameters", query, resp.StatusCode, payload)
+			}
+		}
+
+		// Single session release.
+		mode = "session"
+		resp, payload := doJSON(t, client, http.MethodDelete, baseURL+"/omc/api/v1/management/routing/session-affinity?session_id=sess-9", "")
+		if resp.StatusCode != http.StatusOK || seenQuery != "session_id=sess-9" {
+			t.Fatalf("session release = %d %s (query=%q)", resp.StatusCode, payload, seenQuery)
+		}
+		var dto SessionAffinityReleaseResponseDTO
+		if err := json.Unmarshal(payload, &dto); err != nil {
+			t.Fatal(err)
+		}
+		if dto.Status != "ok" || dto.SessionID != "sess-9" || dto.Removed != 1 || dto.CacheRemoved != 1 || !dto.Active {
+			t.Fatalf("session dto = %+v", dto)
+		}
+
+		// Credential release.
+		mode = "credential"
+		resp, payload = doJSON(t, client, http.MethodDelete, baseURL+"/omc/api/v1/management/routing/session-affinity?auth_index=idx-a&name=codex-a.json", "")
+		if resp.StatusCode != http.StatusOK || seenQuery != "auth_index=idx-a&name=codex-a.json" {
+			t.Fatalf("credential release = %d %s (query=%q)", resp.StatusCode, payload, seenQuery)
+		}
+		if err := json.Unmarshal(payload, &dto); err != nil {
+			t.Fatal(err)
+		}
+		if dto.AuthIndex != "idx-a" || dto.Removed != 4 || dto.LCPRemoved != 2 || !dto.Active {
+			t.Fatalf("credential dto = %+v", dto)
+		}
+
+		// Inactive affinity returns 200 with active=false, removed=0.
+		mode = "inactive"
+		resp, payload = doJSON(t, client, http.MethodDelete, baseURL+"/omc/api/v1/management/routing/session-affinity?auth_index=idx-a", "")
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(payload), `"active":false`) {
+			t.Fatalf("inactive = %d %s", resp.StatusCode, payload)
+		}
+
+		// Unknown credential maps to 404 credential_not_found.
+		mode = "not_found"
+		resp, payload = doJSON(t, client, http.MethodDelete, baseURL+"/omc/api/v1/management/routing/session-affinity?auth_index=missing", "")
+		if resp.StatusCode != http.StatusNotFound || !strings.Contains(string(payload), sessionAffinityCredentialNotFoundCode) {
+			t.Fatalf("not found = %d %s", resp.StatusCode, payload)
+		}
+
+		// Older CPA predating the v8 route maps to 501 session_affinity_release_unsupported.
+		mode = "unsupported"
+		resp, payload = doJSON(t, client, http.MethodDelete, baseURL+"/omc/api/v1/management/routing/session-affinity?auth_index=idx-a", "")
+		if resp.StatusCode != http.StatusNotImplemented || !strings.Contains(string(payload), sessionAffinityUnsupportedCode) {
+			t.Fatalf("unsupported = %d %s", resp.StatusCode, payload)
+		}
+	})
+
+	t.Run("agent_wiring_preserves_capability_unavailable_on_older_cpa", func(t *testing.T) {
+		oldCPA := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.URL.Path == "/v8/management/config/config-version" {
+				_, _ = writer.Write([]byte("8"))
+				return
+			}
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte("404 page not found"))
+		}))
+		defer oldCPA.Close()
+
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		instance, err := fixture.handler.repo.GetInstance(ctx, defaultInstanceID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		instance.BaseURL = oldCPA.URL
+		if err := fixture.handler.repo.UpsertInstance(ctx, instance); err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.handler.ensureAgent(); err != nil {
+			t.Fatal(err)
+		}
+		res, err := fixture.handler.agent.executor.Invoke(ctx, agent.PRINCIPAL, "routing_release_session_affinity", json.RawMessage(`{"session_id":"sess-old"}`), "")
+		if err != nil || res.Status != "pending" || res.OperationID == "" {
+			t.Fatalf("prepare: res=%+v err=%v", res, err)
+		}
+		op, err := fixture.handler.agent.executor.Decide(ctx, agent.PRINCIPAL, res.OperationID, true, "")
+		if err != nil || op.Result.Status != "error" || op.Result.Code != "capability_unavailable" {
+			t.Fatalf("older CPA refusal = %+v (err=%v), want definite error capability_unavailable", op.Result, err)
+		}
+	})
+
+	t.Run("fail_closed_when_audit_fails", func(t *testing.T) {
+		h := &Handler{}
+		_, err := h.releaseSessionAffinity(
+			context.Background(),
+			nil,
+			management.SessionAffinityReleaseSelector{SessionID: "sess-1"},
+			func(string, string, string, string, map[string]any) error {
+				return errors.New("audit unavailable")
+			},
+		)
+		var refusal *providerWriteError
+		if !errors.As(err, &refusal) || refusal.status != http.StatusInternalServerError {
+			t.Fatalf("audit failure must abort before calling CPA: %v", err)
+		}
+	})
 }

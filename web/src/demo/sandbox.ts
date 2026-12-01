@@ -3849,6 +3849,31 @@ export async function interceptDemoRequest(
     return jsonResponse({ cancelled: canCancel, status: session?.status ?? 'cancelled' });
   }
 
+  // Routing session-affinity release
+  if (pathname === '/management/routing/session-affinity' && method === 'DELETE') {
+    const sessionId = parsedUrl.searchParams.get('session_id')?.trim() ?? '';
+    const authIndex = parsedUrl.searchParams.get('auth_index')?.trim() ?? '';
+    const name = parsedUrl.searchParams.get('name')?.trim() ?? '';
+    const hasCredential = Boolean(authIndex || name);
+    if ((!sessionId && !hasCredential) || (sessionId && hasCredential)) {
+      return errorResponse('Specify either session_id or auth_index/name', 'invalid_parameters', 400);
+    }
+    const base = await ensureBaseline<RoutingBoard>('routing', '/management/routing', fetchBaseline);
+    if (loadState() !== state) return errorResponse('Sandbox was reset during session-affinity release', 'sandbox_reset', 409);
+    const active = state.routing.settingsOverrides.session_affinity ?? base?.settings.session_affinity ?? false;
+    const targetId = sessionId || authIndex || name;
+    recordSandboxAudit(state, 'routing.release_session_affinity', 'routing', targetId);
+    saveState(state);
+    return jsonResponse({
+      status: 'ok',
+      ...(sessionId ? { session_id: sessionId } : { auth_index: authIndex }),
+      removed: 0,
+      cache_removed: 0,
+      lcp_removed: 0,
+      active,
+    });
+  }
+
   // Routing plan write
   if (pathname === '/management/routing' && method === 'PATCH') {
     const plan = parseJsonBody<RoutingPlanRequest>(options);

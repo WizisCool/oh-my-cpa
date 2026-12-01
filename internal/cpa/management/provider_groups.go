@@ -29,6 +29,7 @@ type keyGroupOrigin struct {
 var groupSharedFields = []string{
 	"base-url", "priority", "prefix", "proxy-url", "headers", "models",
 	"excluded-models", "disable-cooling", "request-retry", "request-scoped-errors",
+	"allow-vertex-signatures",
 }
 
 // keyZeroOverrides are the shared settings whose absence CPA reads as the zero
@@ -37,13 +38,14 @@ var groupSharedFields = []string{
 // absent means "inherit the global setting" and no key-level value says that;
 // a key that clears one of them is moved into a group of its own instead.
 var keyZeroOverrides = map[string]any{
-	"priority":              float64(0),
-	"prefix":                "",
-	"proxy-url":             "",
-	"headers":               map[string]any{},
-	"models":                []any{},
-	"excluded-models":       []any{},
-	"request-scoped-errors": []any{},
+	"priority":                float64(0),
+	"prefix":                  "",
+	"proxy-url":               "",
+	"headers":                 map[string]any{},
+	"models":                  []any{},
+	"excluded-models":         []any{},
+	"request-scoped-errors":   []any{},
+	"allow-vertex-signatures": false,
 }
 
 // GroupsPath is the v8 configuration path of the family's credential groups.
@@ -168,7 +170,13 @@ func (c *Client) EditableConfigAPIKeys(ctx context.Context, family ConfigKeyFami
 			entry.AuthIndex = live.AuthIndex
 			entry.origin = stored[j].origin
 			keys := entry.origin.group["keys"].([]any)
-			entry.pool, err = storedConfigKeyPool(entry.origin.group, keys[stored[j].keyIndex].(map[string]any))
+			rawKey := keys[stored[j].keyIndex].(map[string]any)
+			if rawVal, has := rawKey["allow-vertex-signatures"]; has {
+				if allow, ok := rawVal.(bool); ok && !allow {
+					entry.explicitAllowVertexSignaturesFalse = true
+				}
+			}
+			entry.pool, err = storedConfigKeyPool(entry.origin.group, rawKey)
 			if err != nil {
 				return nil, fmt.Errorf("decode connection pool: %w", err)
 			}
@@ -283,6 +291,9 @@ func regroupConfigKeys(family string, entries []ConfigAPIKey) ([]map[string]any,
 		origin := entries[i].origin
 		if origin != nil {
 			if key, fits := keyWithinGroup(entryFields, settled[origin]); fits {
+				if !entries[i].AllowVertexSignatures && entries[i].explicitAllowVertexSignaturesFalse {
+					key["allow-vertex-signatures"] = false
+				}
 				if err := entries[i].writeKeyPool(key); err != nil {
 					return nil, err
 				}
@@ -435,7 +446,9 @@ func keyWithinGroup(entryFields map[string]any, shared map[string]any) (map[stri
 			if !canClear {
 				return nil, false
 			}
-			key[field] = zero
+			if !reflect.DeepEqual(sharedValue, zero) {
+				key[field] = zero
+			}
 		}
 	}
 	return key, true

@@ -213,6 +213,7 @@ export default {
   "audit.action.github_token.save": "Mengemas kini token GitHub",
   "audit.action.github_token.clear": "Memadamkan token GitHub",
   "audit.action.routing.apply": "Menggunakan susunan penghalaan",
+  "audit.action.routing.release_session_affinity": "Melepaskan pertalian sesi",
   "audit.action.plugin.settings": "Menukar tetapan sistem pemalam",
   "audit.action.pricing.model.dismiss_candidate": "Mengetepikan calon harga",
   "audit.action.pricing.model.price_unpriced": "Mengira permintaan tanpa harga pada harga semasa",

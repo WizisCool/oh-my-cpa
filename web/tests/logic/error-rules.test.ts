@@ -20,6 +20,7 @@ import {
   readRuntimePolicyDraft,
   runtimePolicyProblem,
 } from '../../src/components/providers/runtimePolicy.ts';
+import { PROVIDER_FAMILIES } from '../../src/types/providerFamilies.ts';
 import {
   OAUTH_ERROR_RULE_LIMIT,
   oauthErrorRuleDraftsEqual,
@@ -132,6 +133,25 @@ test('behaviour names only the switches the family has', () => {
   assert.deepEqual(buildBehavior(draft, ['alpha_search', 'codex_cloaking']), { alpha_search: true, codex_cloaking: 'inherit' });
   assert.equal(buildBehavior(draft, undefined), undefined);
   assert.equal(buildBehavior(draft, []), undefined);
+});
+
+test('allow_vertex_signatures is gated exclusively to gemini and interactions families', () => {
+  const allowed = PROVIDER_FAMILIES
+    .filter((family) => family.behaviorSwitches?.includes('allow_vertex_signatures'))
+    .map((family) => family.id);
+  assert.deepEqual(allowed, ['gemini', 'interactions']);
+  assert.deepEqual(
+    buildBehavior({ ...EMPTY_BEHAVIOR_DRAFT, allow_vertex_signatures: true }, ['allow_vertex_signatures']),
+    { allow_vertex_signatures: true },
+  );
+  assert.equal(
+    countPolicyOverrides(
+      EMPTY_RUNTIME_POLICY_DRAFT,
+      { ...EMPTY_BEHAVIOR_DRAFT, allow_vertex_signatures: true },
+      ['allow_vertex_signatures'],
+    ),
+    1,
+  );
 });
 
 test('the section count is the number of settings that depart from the defaults', () => {
