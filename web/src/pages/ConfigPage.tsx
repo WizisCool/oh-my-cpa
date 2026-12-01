@@ -540,8 +540,8 @@ export const ConfigPage: React.FC = () => {
                   </StatusLabel>
                 )}
                 {rawYaml && (
-                  <MetaLine className="terminal-mono text-caption">
-                    {`${(new Blob([rawYaml]).size / 1024).toFixed(1)} KB`}
+                  <MetaLine className="text-caption">
+                    <span className="terminal-mono">{`${(new Blob([rawYaml]).size / 1024).toFixed(1)} KB`}</span>
                     {t('cfg.lines_count', { n: rawYaml.split('\n').length })}
                   </MetaLine>
                 )}
@@ -567,8 +567,8 @@ export const ConfigPage: React.FC = () => {
                 <ActionMenu label={t('cfg.source_tools')}>
                   {sourceTools}
                   <span className="action-menu-label">
-                    <MetaLine className="terminal-mono">
-                      {`${(new Blob([rawYaml]).size / 1024).toFixed(1)} KB`}
+                    <MetaLine>
+                      <span className="terminal-mono">{`${(new Blob([rawYaml]).size / 1024).toFixed(1)} KB`}</span>
                       {t('cfg.lines_count', { n: rawYaml.split('\n').length })}
                     </MetaLine>
                   </span>

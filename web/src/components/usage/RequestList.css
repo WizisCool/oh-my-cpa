@@ -296,7 +296,6 @@
   font-size: var(--text-caption);
   font-family: var(--font-mono);
   color: var(--muted);
-  font-family: var(--font-mono);
   display: flex;
   align-items: center;
   gap: 4px;

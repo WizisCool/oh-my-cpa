@@ -215,7 +215,6 @@
 .status-value {
   font-size: var(--text-heading);
   font-weight: 500;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   line-height: var(--leading-tight);
   color: var(--fg);

@@ -1,7 +1,7 @@
 .page { min-width: 0; }
 
 .search { flex: 1 1 200px; max-width: 420px; min-width: 0; }
-.result-count { margin-left: auto; color: var(--muted); font-size: var(--text-caption); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.result-count { margin-left: auto; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 .result-count:empty { display: none; }
 .clear-filters { padding: 0; }
 
@@ -25,7 +25,7 @@
 .group-heading { padding: 0 0 10px; border-bottom: 1px solid var(--border); }
 .group-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .group-title h2 { font-size: var(--text-body); font-weight: 600; margin: 0; color: var(--fg); }
-.group-title > span { color: var(--muted); font-size: var(--text-caption); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.group-title > span { color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 
 /* A model is a name, a price and a connection - too little to fill a line of the page. Cards
    fill the section's width instead, in as many columns as fit, down to one on a phone. */
@@ -75,7 +75,7 @@
 .model-row:hover:not(:has(.model-icon:hover, .copy-name:hover, .set-price:hover)) .model-details { color: var(--fg); }
 .model-row:hover:not(:has(.model-icon:hover, .copy-name:hover, .set-price:hover)) .model-details :global(.omc-icon) { transform: translateX(2px); }
 :global(:root[data-reduced-motion='true']) .model-details :global(.omc-icon) { transition: none; }
-.is-absent { color: var(--meta); }
+.is-absent { color: var(--meta); font-family: var(--font-ui); }
 
 .pagination { display: flex; justify-content: flex-end; margin-top: 20px; }
 
@@ -146,7 +146,7 @@
 .inline-link { display: inline-flex; align-items: center; gap: 6px; color: var(--fg); overflow-wrap: anywhere; }
 .inline-link:hover { color: var(--accent); }
 .inline-link :global(.omc-icon) { flex: none; color: var(--muted); }
-.flag { display: inline-flex; align-items: center; gap: 6px; }
+.flag { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-ui); }
 .flag-yes { color: var(--success); }
 
 .link-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 20px; }

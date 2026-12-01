@@ -22,7 +22,6 @@
 .meta-value {
   color: var(--fg);
   font-weight: 400;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
