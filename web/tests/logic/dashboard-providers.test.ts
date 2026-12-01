@@ -1044,6 +1044,23 @@ test('dashboard adaptive calendar tail healing and pace comparisons', () => {
   );
   assert.equal(merged.data?.comparison?.requests, 6);
 
+  // An unchanged tail keeps series array references stable so memoized sparklines bail out.
+  const unchangedTail: DashboardTailResponse = {
+    ...sameGridTail,
+    requests: { ...base.requests, series: [{ ...base.requests.series[1]! }] },
+    tokens: { ...base.tokens, series: [{ ...base.tokens.series[1]! }] },
+    live: {
+      as_of_ms: 1_360_000,
+      bucket_ms: 60_000,
+      series_start_ms: 1_020_000,
+      tail_from_ms: 1_080_000,
+    },
+  };
+  const unchangedMerged = applyTail(base, unchangedTail);
+  assert.equal(unchangedMerged.broken, false);
+  assert.equal(unchangedMerged.data?.requests.series, base.requests.series);
+  assert.equal(unchangedMerged.data?.tokens.series, base.tokens.series);
+
   // A tail whose comparison is absent clears the stale base comparison rather than
   // dividing newer current totals by an older comparison stretch.
   const degradedTail: DashboardTailResponse = {

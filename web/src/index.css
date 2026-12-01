@@ -903,7 +903,7 @@
 :root:not([data-reduced-motion='true']) :is(.recharts-rectangle, .recharts-sector, .recharts-dot, .recharts-area-area, .omc-stack-series) {
   transition: fill-opacity var(--motion-slow) var(--ease-standard), stroke-opacity var(--motion-slow) var(--ease-standard);
 }
-:root:not([data-reduced-motion='true']) .omc-chart-morph :is(.recharts-surface, .omc-sparkline-surface) {
+:root:not([data-reduced-motion='true']) .omc-chart-morph .recharts-surface {
   transition: opacity var(--motion-slow) var(--ease-out);
 }
 /* A stack drawn as one rank-stable path per rank (`ModelTokenTrend`) slides its shapes to the next
@@ -912,7 +912,7 @@
   transition: fill var(--motion-slow) var(--ease-standard), fill-opacity var(--motion-slow) var(--ease-standard);
 }
 @starting-style {
-  :root:not([data-reduced-motion='true']) .omc-chart-morph :is(.recharts-surface, .omc-sparkline-surface) { opacity: 0; }
+  :root:not([data-reduced-motion='true']) .omc-chart-morph .recharts-surface { opacity: 0; }
 }
 /* A gliding segment (`charts/barGlide.tsx`) transforms about the plot's own origin, the space its
    boxes are measured in. While the bars glide to a new scale, an axis label that changes arrives in a
@@ -930,8 +930,22 @@
 }
 .omc-chart-morph::view-transition-old(root),
 .omc-chart-morph::view-transition-new(root) {
+  height: 100%;
   animation-duration: var(--motion-slow);
   animation-timing-function: var(--ease-standard);
+}
+/* Matches `<number-flow-react>`'s host geometry and roll-mask padding (default mask height 0.25em,
+   two rounded half-masks top and bottom) so Frame 1 static readouts, reduced-motion readouts, and
+   `undefined` placeholders share the exact font size, baseline and box height of hydrated
+   `<NumberFlow>` figures without shifting `.tile-value` or sibling tracks. */
+.rolling-number-static {
+  display: inline-block;
+  direction: ltr;
+  white-space: nowrap;
+  line-height: 1;
+  font-kerning: none;
+  padding-block: 0.25em;
+  padding-block: calc(round(nearest, 0.125em, 1px) * 2);
 }
 /* A chart's readout waits out a pointer that is only passing over the plot on its way elsewhere,
    then arrives in a short fade: it shows for a reader who stopped to look and never flashes under
