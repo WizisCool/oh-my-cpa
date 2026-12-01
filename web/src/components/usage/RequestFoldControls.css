@@ -89,6 +89,9 @@
   box-shadow: var(--shadow-raised);
   color: var(--fg);
 }
+.req-back-to-top-btn:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
 .req-back-to-top-btn.is-live {
   color: var(--accent);
 }

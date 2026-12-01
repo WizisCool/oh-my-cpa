@@ -56,7 +56,7 @@ export function Slider({
             data-slot="slider-thumb"
             aria-label={ariaLabel}
             aria-labelledby={ariaLabelledBy}
-            className="block size-3.5 rounded-full border-0 bg-foreground [:root[data-theme-mode=light]_&]:bg-background shadow-raised outline-none transition-shadow focus-visible:shadow-focus [@media(pointer:coarse)]:size-4.5"
+            className="block size-3.5 rounded-full border-0 bg-knob shadow-raised outline-none transition-shadow focus-visible:shadow-focus [@media(pointer:coarse)]:size-4.5"
           />
         </SliderPrimitive.Track>
       </SliderPrimitive.Control>
