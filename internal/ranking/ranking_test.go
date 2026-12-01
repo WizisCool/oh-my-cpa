@@ -1407,3 +1407,179 @@ func TestRankingUnsavedConflictHoldBlocksResendUntilPersisted(t *testing.T) {
 		t.Fatalf("expected conflict hold persisted with pending cleared, got %+v found=%v err=%v", persisted, found, err)
 	}
 }
+
+// leaderboardGate is a ranking upstream that decides each leaderboard answer when the request
+// arrives, then holds it until the test releases it, so overlapping revalidations can be made to
+// answer in any order.
+type leaderboardGate struct {
+	mu       sync.Mutex
+	etag     string
+	metric   string
+	calls    atomic.Int32
+	arrivals chan leaderboardArrival
+}
+
+type leaderboardArrival struct {
+	ifNoneMatch string
+	release     chan struct{}
+}
+
+func newLeaderboardGate(t *testing.T) (*leaderboardGate, string) {
+	t.Helper()
+	gate := &leaderboardGate{etag: `"ranking-one"`, metric: "100", arrivals: make(chan leaderboardArrival)}
+	shutdown := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gate.calls.Add(1)
+		gate.mu.Lock()
+		etag, metric := gate.etag, gate.metric
+		gate.mu.Unlock()
+		arrival := leaderboardArrival{ifNoneMatch: r.Header.Get("If-None-Match"), release: make(chan struct{})}
+		// A read the test did not start answers at once instead of hanging the server.
+		select {
+		case gate.arrivals <- arrival:
+			select {
+			case <-arrival.release:
+			case <-shutdown:
+			}
+		case <-shutdown:
+		case <-time.After(2 * time.Second):
+		}
+		w.Header().Set("ETag", etag)
+		if arrival.ifNoneMatch == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(LeaderboardResponse{
+			Board: BoardOverall, Period: PeriodToday, Start: "2026-06-15", GeneratedAt: "2026-06-15T12:00:00Z",
+			Entries: []LeaderboardEntry{{Rank: 1, ClientID: "7", DisplayName: "Runner", AvatarID: "1", Metric: metric}},
+		})
+	}))
+	t.Cleanup(func() {
+		close(shutdown)
+		srv.Close()
+	})
+	return gate, srv.URL
+}
+
+func (g *leaderboardGate) publish(etag, metric string) {
+	g.mu.Lock()
+	g.etag, g.metric = etag, metric
+	g.mu.Unlock()
+}
+
+type leaderboardResult struct {
+	board LeaderboardResponse
+	err   error
+}
+
+// start begins a revalidation and returns once its request has reached the upstream.
+func (g *leaderboardGate) start(t *testing.T, svc *Service, force bool, wantIfNoneMatch string) (chan struct{}, chan leaderboardResult) {
+	t.Helper()
+	done := make(chan leaderboardResult, 1)
+	go func() {
+		board, _, err := svc.GetLeaderboard(context.Background(), BoardOverall, PeriodToday, force)
+		done <- leaderboardResult{board, err}
+	}()
+	var arrival leaderboardArrival
+	select {
+	case arrival = <-g.arrivals:
+	case got := <-done:
+		t.Fatalf("revalidation answered without reaching the upstream: %+v err=%v", got.board, got.err)
+	}
+	if arrival.ifNoneMatch != wantIfNoneMatch {
+		t.Fatalf("If-None-Match = %q, want %q", arrival.ifNoneMatch, wantIfNoneMatch)
+	}
+	return arrival.release, done
+}
+
+func requireLeaderboard(t *testing.T, label string, got leaderboardResult, wantMetric, wantETag string) {
+	t.Helper()
+	if got.err != nil || len(got.board.Entries) != 1 || got.board.Entries[0].Metric != wantMetric || got.board.ETag != wantETag {
+		t.Fatalf("%s: got %+v err=%v, want metric %s etag %s", label, got.board, got.err, wantMetric, wantETag)
+	}
+}
+
+func TestRankingLeaderboardRevalidationsAnsweringOutOfOrderKeepTheNewestCopy(t *testing.T) {
+	setup := func(t *testing.T) (*leaderboardGate, *Service, *time.Time) {
+		t.Helper()
+		gate, url := newLeaderboardGate(t)
+		now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+		serverID, ingestActive := testServerID, true
+		svc, _ := setupTestRankingService(t, url, &now, &serverID, &ingestActive)
+		release, done := gate.start(t, svc, false, "")
+		close(release)
+		requireLeaderboard(t, "warm", <-done, "100", `"ranking-one"`)
+		return gate, svc, &now
+	}
+	cachedRead := func(t *testing.T, gate *leaderboardGate, svc *Service, wantMetric, wantETag string, wantCalls int32) {
+		t.Helper()
+		board, _, err := svc.GetLeaderboard(context.Background(), BoardOverall, PeriodToday, false)
+		requireLeaderboard(t, "cached read", leaderboardResult{board, err}, wantMetric, wantETag)
+		if calls := gate.calls.Load(); calls != wantCalls {
+			t.Fatalf("upstream reads = %d, want %d", calls, wantCalls)
+		}
+	}
+
+	t.Run("late 304 after a newer 200", func(t *testing.T) {
+		gate, svc, _ := setup(t)
+		releaseA, doneA := gate.start(t, svc, true, `"ranking-one"`)
+		gate.publish(`"ranking-two"`, "200")
+		releaseB, doneB := gate.start(t, svc, true, `"ranking-one"`)
+		close(releaseB)
+		requireLeaderboard(t, "fresh 200", <-doneB, "200", `"ranking-two"`)
+		close(releaseA)
+		requireLeaderboard(t, "late 304", <-doneA, "200", `"ranking-two"`)
+		cachedRead(t, gate, svc, "200", `"ranking-two"`, 3)
+	})
+
+	t.Run("late older 200 after a newer 200", func(t *testing.T) {
+		gate, svc, _ := setup(t)
+		gate.publish(`"ranking-two"`, "200")
+		releaseA, doneA := gate.start(t, svc, true, `"ranking-one"`)
+		gate.publish(`"ranking-three"`, "300")
+		releaseB, doneB := gate.start(t, svc, true, `"ranking-one"`)
+		close(releaseB)
+		requireLeaderboard(t, "fresh 200", <-doneB, "300", `"ranking-three"`)
+		close(releaseA)
+		<-doneA
+		cachedRead(t, gate, svc, "300", `"ranking-three"`, 3)
+	})
+
+	t.Run("304 in order renews the cached copy", func(t *testing.T) {
+		gate, svc, now := setup(t)
+		*now = now.Add(defaultLeaderboardTTL * 2 / 3)
+		release, done := gate.start(t, svc, true, `"ranking-one"`)
+		close(release)
+		requireLeaderboard(t, "304", <-done, "100", `"ranking-one"`)
+		// Past the first fetch's lifetime, inside the renewed one.
+		*now = now.Add(defaultLeaderboardTTL * 2 / 3)
+		cachedRead(t, gate, svc, "100", `"ranking-one"`, 2)
+	})
+
+	t.Run("earlier 200 still supersedes a concurrent 304 for the old copy", func(t *testing.T) {
+		gate, svc, now := setup(t)
+		*now = now.Add(5 * time.Second)
+		gate.publish(`"ranking-two"`, "200")
+		releaseA, doneA := gate.start(t, svc, true, `"ranking-one"`)
+		gate.publish(`"ranking-one"`, "100")
+		releaseB, doneB := gate.start(t, svc, true, `"ranking-one"`)
+		close(releaseB)
+		requireLeaderboard(t, "concurrent 304", <-doneB, "100", `"ranking-one"`)
+		close(releaseA)
+		requireLeaderboard(t, "newer 200", <-doneA, "200", `"ranking-two"`)
+		cachedRead(t, gate, svc, "200", `"ranking-two"`, 3)
+	})
+
+	t.Run("a revalidation started before the cache was cleared does not refill it", func(t *testing.T) {
+		gate, svc, _ := setup(t)
+		gate.publish(`"ranking-two"`, "200")
+		release, done := gate.start(t, svc, true, `"ranking-one"`)
+		svc.invalidateLeaderboardCache()
+		close(release)
+		requireLeaderboard(t, "in-flight 200", <-done, "200", `"ranking-two"`)
+		release, done = gate.start(t, svc, false, "")
+		close(release)
+		requireLeaderboard(t, "read after clearing", <-done, "200", `"ranking-two"`)
+	})
+}
