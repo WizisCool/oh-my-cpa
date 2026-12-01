@@ -32,6 +32,14 @@ const ANTIGRAVITY_AICODE_ENDPOINT_MODE_LABELS: Record<AntigravityAICodeEndpointM
   v1alpha: 'cfg.ag_aicode_mode_v1alpha',
 };
 
+export const CLAUDE_CLOAK_ENTRYPOINTS = ['cli', 'sdk-cli'] as const;
+export type ClaudeCloakEntrypoint = (typeof CLAUDE_CLOAK_ENTRYPOINTS)[number];
+
+const CLAUDE_CLOAK_ENTRYPOINT_LABELS: Record<ClaudeCloakEntrypoint, MessageKey> = {
+  cli: 'cfg.claude_cloak_entrypoint_cli',
+  'sdk-cli': 'cfg.claude_cloak_entrypoint_sdk_cli',
+};
+
 export interface ConfigFieldOption {
   /** The picker's key. */
   value: string;
@@ -260,6 +268,9 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
       'claudeServerSideFallback',
       'claudeSessionDatePinDays',
       'claudeDisableCloakMode',
+      'claudeCloakEntrypoint',
+      'claudeCloakSystemPromptPrefix',
+      'claudeCloakSystemPromptPrefixFile',
       'claudeDisableCloakingModelList',
       'claudeShowCodexCommentary',
     ],
@@ -1408,6 +1419,39 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'switch',
     defaultValue: false,
     keywords: ['claude', 'cloak', 'system prompt'],
+  },
+  {
+    id: 'claudeCloakEntrypoint',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_claude_cloak_entrypoint',
+    descKey: 'cfg.f_claude_cloak_entrypoint_desc',
+    yamlPath: ['upstream', 'claude', 'cloak', 'entrypoint'],
+    type: 'select',
+    defaultValue: 'cli',
+    options: CLAUDE_CLOAK_ENTRYPOINTS.map((value) => ({
+      value,
+      labelKey: CLAUDE_CLOAK_ENTRYPOINT_LABELS[value],
+    })),
+    keywords: ['claude', 'cloak', 'entrypoint', 'cli', 'sdk-cli', 'cc_entrypoint', 'agent sdk'],
+  },
+  {
+    id: 'claudeCloakSystemPromptPrefix',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_claude_cloak_system_prompt_prefix',
+    descKey: 'cfg.f_claude_cloak_system_prompt_prefix_desc',
+    yamlPath: ['upstream', 'claude', 'cloak', 'system-prompt-prefix'],
+    type: 'textarea',
+    keywords: ['claude', 'cloak', 'system-prompt-prefix', 'system prompt', 'prefix', 'prompt', 'json'],
+  },
+  {
+    id: 'claudeCloakSystemPromptPrefixFile',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_claude_cloak_system_prompt_prefix_file',
+    descKey: 'cfg.f_claude_cloak_system_prompt_prefix_file_desc',
+    yamlPath: ['upstream', 'claude', 'cloak', 'system-prompt-prefix-file'],
+    type: 'string',
+    placeholder: '/path/to/system-prompt-prefix.txt',
+    keywords: ['claude', 'cloak', 'system-prompt-prefix-file', 'system prompt', 'prefix', 'file', 'path'],
   },
   {
     id: 'claudeDisableCloakingModelList',

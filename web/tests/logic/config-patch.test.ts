@@ -1777,3 +1777,70 @@ test('server.server-id validates nonzero hyphenated UUIDs, generates valid v4 ID
     { isEditing: true, inputValue: 'bad', previousValue: idC },
   );
 });
+
+test('upstream.claude.cloak fields patch, clear, rebase, and preserve sibling settings', () => {
+  const entrypointField = field('claudeCloakEntrypoint');
+  const prefixField = field('claudeCloakSystemPromptPrefix');
+  const fileField = field('claudeCloakSystemPromptPrefixFile');
+
+  // Creating cloak defaults under an existing upstream.claude section sends only the new cloak map.
+  const baseClaudeYaml = `${SERVER_YAML}upstream:
+    claude:
+        disable-claude-cloak-mode: false
+        session-date-pin-days: 7
+`;
+  const baseClaude = parseDocument(baseClaudeYaml);
+  const createdDraft = baseClaude.clone();
+  updateFieldWithBaseline(createdDraft, baseClaude, entrypointField, 'sdk-cli');
+  updateFieldWithBaseline(createdDraft, baseClaude, prefixField, 'Follow workspace policy.\nStay concise.');
+  assert.deepEqual(computeConfigChanges(baseClaude, createdDraft), [
+    {
+      path: ['upstream', 'claude', 'cloak'],
+      value: {
+        entrypoint: 'sdk-cli',
+        'system-prompt-prefix': 'Follow workspace policy.\nStay concise.',
+      },
+    },
+  ]);
+
+  // Concurrent sibling addition under upstream.claude.cloak merges cleanly on rebase.
+  const concurrentYaml = `${SERVER_YAML}upstream:
+    claude:
+        disable-claude-cloak-mode: false
+        session-date-pin-days: 7
+        cloak:
+            system-prompt-prefix-file: /etc/cliproxyapi/prefix.txt
+`;
+  const rebased = parseDocument(rebaseDraft(baseClaude, createdDraft, concurrentYaml) ?? '');
+  assert.equal(getFieldSemanticValue(rebased, entrypointField), 'sdk-cli');
+  assert.equal(getFieldSemanticValue(rebased, prefixField), 'Follow workspace policy.\nStay concise.');
+  assert.equal(getFieldSemanticValue(rebased, fileField), '/etc/cliproxyapi/prefix.txt');
+
+  // Editing and clearing individual cloak settings emits targeted paths and preserves siblings/comments.
+  const fullCloakYaml = `${SERVER_YAML}upstream:
+    claude:
+        disable-claude-cloak-mode: false
+        cloak:
+            entrypoint: " SDK-CLI "
+            system-prompt-prefix: "Existing prefix"
+            system-prompt-prefix-file: /etc/cliproxyapi/prefix.txt
+            operator-extra: retained # unmodeled sibling
+`;
+  const fullServer = parseDocument(fullCloakYaml);
+  const editedDraft = fullServer.clone();
+  assert.deepEqual(computeConfigChanges(fullServer, editedDraft), []);
+
+  updateFieldWithBaseline(editedDraft, fullServer, prefixField, '');
+  updateFieldWithBaseline(editedDraft, fullServer, fileField, '/opt/cpa/custom-prefix.txt');
+  assert.deepEqual(computeConfigChanges(fullServer, editedDraft), [
+    { path: ['upstream', 'claude', 'cloak', 'system-prompt-prefix'], remove: true },
+    { path: ['upstream', 'claude', 'cloak', 'system-prompt-prefix-file'], value: '/opt/cpa/custom-prefix.txt' },
+  ]);
+
+  const readback = parseDocument(editedDraft.toString());
+  assert.equal(getFieldSemanticValue(readback, entrypointField), 'sdk-cli');
+  assert.equal(getFieldSemanticValue(readback, prefixField), undefined);
+  assert.equal(getFieldSemanticValue(readback, fileField), '/opt/cpa/custom-prefix.txt');
+  assert.equal(readback.getIn(['upstream', 'claude', 'cloak', 'operator-extra']), 'retained');
+  assert.equal(readback.getIn(['upstream', 'claude', 'disable-claude-cloak-mode']), false);
+});

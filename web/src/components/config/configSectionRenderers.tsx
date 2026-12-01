@@ -359,9 +359,10 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
   } = view;
 
   const descText = field.descKey ? t(field.descKey) : '';
+  const isStacked = field.type === 'textarea' || field.type === 'json_editor';
 
   return (
-    <div key={field.id} className="settings-toggle-row">
+    <div key={field.id} className={`settings-toggle-row${isStacked ? ' is-stacked' : ''}`}>
       <div className="settings-toggle-info">
         <label htmlFor={`cfg-${field.id}`} className="settings-toggle-title">
           {t(field.labelKey)}
