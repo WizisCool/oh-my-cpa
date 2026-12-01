@@ -125,10 +125,11 @@ const (
 	// adds is missing from an older document, and the console places and shows it by default.
 	PreferenceDashboardLayout = "omc_dashboard_layout"
 
-	// PreferenceFonts maps a typographic role - `ui` for the interface, `mono` for code
-	// and figures - to a built-in typeface or an installed family (`font:<id>`). A role
-	// left out uses the console's default. References to installed families are checked
-	// on write, and deleting a family clears the roles that used it.
+	// PreferenceFonts maps a typographic role - `ui` for the interface, `mono` for every
+	// data value - to a built-in typeface or a library family (`font:<id>`), the choices
+	// every device can draw. A family on one reader's device is kept by that browser alone.
+	// A role left out uses the console's default. References to library families are
+	// checked on write, and deleting a family clears the roles that used it.
 	PreferenceFonts = "omc_fonts"
 
 	// PreferencePlaygroundSession persists the single latest playground session:
