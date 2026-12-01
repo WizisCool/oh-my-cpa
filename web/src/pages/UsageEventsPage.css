@@ -6,7 +6,9 @@
   row-gap: 16px;
   height: calc(100dvh - var(--app-header-height));
   min-height: 640px;
-  max-width: 1680px;
+  /* Wider than the console's other pages: the request table is the densest, and a large screen's
+     room goes into its gaps and its names (`requestSpareRoom`). */
+  max-width: 2240px;
   padding-bottom: 24px;
 }
 .request-events-page .terminal-page-head {
@@ -46,10 +48,10 @@
   border: 0;
   container-type: inline-size;
   container-name: reqstream;
-  --req-grid-columns: 0px 108px 82px minmax(124px, 1fr) minmax(116px, 1fr) 84px 92px 98px 166px 64px 56px 132px 120px 14px;
-  --req-grid-gap: 12px;
-  --req-pad-inline: 16px;
-  --req-min-width: 1464px;
+  --req-grid-columns: 20px 108px 76px 168px minmax(160px, 1fr) 92px 92px 92px 120px 64px 60px 128px 112px 14px;
+  --req-grid-gap: 16px;
+  --req-pad-inline: 20px;
+  --req-min-width: 1554px;
   flex: 1;
   min-height: 310px;
   display: flex;
@@ -105,7 +107,7 @@
   display: flex;
   flex-direction: column;
   min-height: 240px;
-  min-width: var(--req-min-width, 1464px);
+  min-width: var(--req-min-width, 1554px);
   overflow: hidden;
   position: relative;
 }
@@ -128,9 +130,9 @@
 /* Columns hidden by the operator or folded for narrow desktop widths leave the
    table grid together via `data-hidden-columns`, and dynamic seams open between
    right-aligned figures and left-aligned text (or adjacent name columns) via
-   `data-seam-columns`. Both rules stay inside `width > 920px` so the stacked
-   card layout at or below 920px keeps every cell and its line-break pseudo-elements intact. */
-@container reqstream (width > 920px) {
+   `data-seam-columns`. Both rules stay inside `width > 1000px` so the stacked
+   card layout at or below 1000px keeps every cell and its line-break pseudo-elements intact. */
+@container reqstream (width > 1000px) {
   .request-stream[data-hidden-columns~='time'] :is(.req-th-time, .req-col-time),
   .request-stream[data-hidden-columns~='result'] :is(.req-th-result, .req-col-result),
   .request-stream[data-hidden-columns~='provider'] :is(.req-th-provider, .req-col-provider),
@@ -157,7 +159,7 @@
   .request-stream[data-seam-columns~='cache'] :is(.req-th-cache, .req-col-cache),
   .request-stream[data-seam-columns~='key'] :is(.req-th-key, .req-col-key),
   .request-stream[data-seam-columns~='client'] :is(.req-th-client, .req-col-client) {
-    padding-inline-start: 12px;
+    padding-inline-start: 16px;
   }
 }
 /* The selection docks over the list's foot, so the rows never move when the first one is ticked;
@@ -183,7 +185,7 @@
    question "do the columns still fit" is about the box the columns are in, and only the
    container can answer it. It is therefore the one threshold in the console that is not a
    viewport one, alongside the shell's 900px and the phone's 640px. */
-@container reqstream (max-width: 920px) {
+@container reqstream (max-width: 1000px) {
   .request-table-scroll-area {
     overflow-x: visible;
   }

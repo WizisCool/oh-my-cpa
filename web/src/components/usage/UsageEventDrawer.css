@@ -244,15 +244,7 @@
 .req-bar-seg.is-generate, .req-swatch.is-generate {
   background: color-mix(in oklch, var(--duration-from, var(--accent)) var(--duration-from-share, 100%), var(--duration-to, var(--accent)));
 }
-/* Input reads in one series hue and output in another; the paler step of each is the part inside
-   it - the cache hits within the input, the reasoning within the output. Paler is toward the light
-   end in either mode (the page in light, the ink in dark), so the step never sinks into the track. */
-.request-detail { --req-pale: var(--fg); }
-:root[data-theme-mode='light'] .request-detail { --req-pale: var(--bg); }
-.req-bar-seg.is-cache_read, .req-swatch.is-cache_read { background: color-mix(in oklab, var(--series-1) 50%, var(--req-pale)); }
-.req-bar-seg.is-input, .req-swatch.is-input { background: var(--series-1); }
-.req-bar-seg.is-reasoning, .req-swatch.is-reasoning { background: color-mix(in oklab, var(--series-3) 50%, var(--req-pale)); }
-.req-bar-seg.is-output, .req-swatch.is-output { background: var(--series-3); }
+/* The token parts' colours are shared with the list's bar and tooltip (`RequestList.css`). */
 
 /* Request settings: the model as it was asked for and served, then the settings as labelled tiles. */
 .req-model-path {

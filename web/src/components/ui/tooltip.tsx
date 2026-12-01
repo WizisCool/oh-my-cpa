@@ -204,8 +204,15 @@ function TipCardView({ card }: { card: TipCard }) {
     <TooltipReadout
       heading={card.heading}
       // A card's values are whatever a caller wrote, model names included, so they may wrap rather
-      // than run past the popup; a figure is short enough never to.
-      rows={(card.rows ?? []).map((row) => ({ name: row.label, value: row.value, tone: row.tone, isText: true }))}
+      // than run past the popup; a row that says it is a figure is short enough never to.
+      rows={(card.rows ?? []).map((row) => ({
+        name: row.label,
+        value: row.value,
+        tone: row.tone,
+        color: row.color,
+        share: row.share,
+        isText: !row.isFigure,
+      }))}
       notes={(card.notes ?? []).filter((note): note is string => typeof note === 'string' && note !== '')}
     />
   );

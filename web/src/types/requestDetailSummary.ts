@@ -1,3 +1,4 @@
+import type { MessageKey } from '../i18n/catalog';
 import type { UsageEvent } from './usageEvents';
 import { outputTotalWithReasoning } from './tpsCalculation';
 
@@ -37,6 +38,18 @@ export function requestFailureCause(status: number | null | undefined, code?: st
 }
 
 export type TokenSegmentKey = 'cache_read' | 'input' | 'reasoning' | 'output';
+
+export const TOKEN_SEGMENT_LABELS: Readonly<Record<TokenSegmentKey, MessageKey>> = {
+  cache_read: 'events.token_seg_cache_read',
+  input: 'events.token_seg_input',
+  reasoning: 'events.token_seg_reasoning',
+  output: 'events.token_seg_output',
+};
+
+/** A segment's colour as a CSS value, for a swatch drawn outside the bar (`RequestList.css`). */
+export function tokenSegmentColor(key: TokenSegmentKey): string {
+  return `var(--token-seg-${key.replace('_', '-')})`;
+}
 
 export interface TokenSegment {
   key: TokenSegmentKey;

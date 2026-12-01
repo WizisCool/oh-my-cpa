@@ -25,13 +25,18 @@ import {
   orderedRequestColumns,
   parseUsageEventsColumnPreference,
   parseUsageEventsColumnsDoc,
+  requestSpareRoom,
+  requestResizeBounds,
+  resolveResizeEdges,
   resolveSeamColumns,
   serializeUsageEventsColumns,
   setRequestColumnHidden,
   stepRequestColumn,
   type RequestColumnId,
   type RequestColumnWidths,
+  type RequestSpareRoom,
   type UsageEventsColumnsPreferenceDoc,
+  withSpareRoom,
 } from './requestColumns';
 
 /**
@@ -96,9 +101,11 @@ export function useRequestColumnLayout(isSelecting: boolean) {
   // resizing only re-renders when a column actually folds or unfolds, not on every pixel.
   const [foldedKey, setFoldedKey] = React.useState('');
   const [isStacked, setIsStacked] = React.useState(false);
+  const [spareRoom, setSpareRoom] = React.useState<RequestSpareRoom>(() => requestSpareRoom(null));
   const streamNodeRef = React.useRef<HTMLElement | null>(null);
   const streamWidth = React.useRef<number | null>(null);
-  const widthsRef = React.useRef(colWidths);
+  // Folding reads the committed widths alone: a drag in progress never folds or unfolds a column.
+  const widthsRef = React.useRef(parsed.widths);
   const userHiddenRef = React.useRef(userHiddenSet);
   const pendingMotionPositionsRef = React.useRef<ColumnPositions | null>(null);
   const activeColumnAnimationsRef = React.useRef<Animation[]>([]);
@@ -138,6 +145,8 @@ export function useRequestColumnLayout(isSelecting: boolean) {
   const refold = React.useCallback(() => {
     const width = streamWidth.current;
     setIsStacked(width !== null && width > 0 && width <= REQUEST_STACK_WIDTH);
+    const room = requestSpareRoom(width);
+    setSpareRoom((previous) => (previous.gap === room.gap && previous.providerExtra === room.providerExtra ? previous : room));
     setFoldedKey([...foldRequestColumns(width, widthsRef.current, userHiddenRef.current)].join(' '));
   }, []);
 
@@ -192,16 +201,26 @@ export function useRequestColumnLayout(isSelecting: boolean) {
     () => resolveSeamColumns(effectiveHiddenSet, columnOrder).join(' '),
     [effectiveHiddenSet, columnOrder],
   );
+  const resizeEdges = React.useMemo(
+    () => resolveResizeEdges(columnOrder, effectiveHiddenSet),
+    [columnOrder, effectiveHiddenSet],
+  );
+  const resizeRef = React.useRef({ edges: resizeEdges, excluded: effectiveHiddenSet });
+  resizeRef.current = { edges: resizeEdges, excluded: effectiveHiddenSet };
 
   // The selection track opens only while a choice is under way; at rest its width goes to the data.
   const chrome = React.useMemo(() => ({ ...LIST_GRID_CHROME, isSelectionClosed: !isSelecting }), [isSelecting]);
+  // The row lays out the widths with a wide list's spare room; the widths themselves, which the
+  // grips, the saved preference and an exported sheet read, stay the operator's.
+  const laidOutWidths = React.useMemo(() => withSpareRoom(colWidths, spareRoom), [colWidths, spareRoom]);
+  const gridGap = spareRoom.gap;
   const gridTemplate = React.useMemo(
-    () => buildGridTemplateColumns(colWidths, chrome, effectiveHiddenSet, columnOrder),
-    [colWidths, chrome, effectiveHiddenSet, columnOrder],
+    () => buildGridTemplateColumns(laidOutWidths, chrome, effectiveHiddenSet, columnOrder),
+    [laidOutWidths, chrome, effectiveHiddenSet, columnOrder],
   );
   const gridMinWidth = React.useMemo(
-    () => computeGridMinWidth(colWidths, undefined, undefined, chrome, effectiveHiddenSet),
-    [colWidths, chrome, effectiveHiddenSet],
+    () => computeGridMinWidth(laidOutWidths, gridGap, undefined, chrome, effectiveHiddenSet),
+    [laidOutWidths, gridGap, chrome, effectiveHiddenSet],
   );
 
   // Keep refs synchronized after commit (never during render), reconcile responsive folding
@@ -215,10 +234,10 @@ export function useRequestColumnLayout(isSelecting: boolean) {
       isReady,
       isLoaded,
     };
-    widthsRef.current = colWidths;
+    widthsRef.current = parsed.widths;
     userHiddenRef.current = userHiddenSet;
 
-    const nextFoldedKey = [...foldRequestColumns(streamWidth.current, colWidths, userHiddenSet)].join(' ');
+    const nextFoldedKey = [...foldRequestColumns(streamWidth.current, parsed.widths, userHiddenSet)].join(' ');
     if (nextFoldedKey !== foldedKey) {
       setFoldedKey(nextFoldedKey);
       return;
@@ -246,6 +265,18 @@ export function useRequestColumnLayout(isSelecting: boolean) {
     hiddenColumnsAttr,
   ]);
 
+  /** Where one column's grip may take it, from the committed layout. */
+  const resizeLimits = React.useCallback((colId: RequestColumnId) => {
+    const widths = latestRef.current.widths;
+    const { edges, excluded } = resizeRef.current;
+    return {
+      width: widths[colId] ?? COLUMN_MAP.get(colId)!.defaultWidth,
+      // A grip on a column's left edge widens it when it moves left.
+      direction: edges.get(colId) === 'start' ? -1 : 1,
+      ...requestResizeBounds(colId, widths, excluded, streamWidth.current),
+    };
+  }, []);
+
   const handleResizeStart = React.useCallback(
     (colId: RequestColumnId, e: React.PointerEvent<HTMLSpanElement>) => {
       e.preventDefault();
@@ -253,20 +284,13 @@ export function useRequestColumnLayout(isSelecting: boolean) {
       const target = e.currentTarget;
       target.setPointerCapture(e.pointerId);
 
-      const colDef = COLUMN_MAP.get(colId)!;
-      const thElement = target.parentElement as HTMLElement;
-      const startWidth = thElement
-        ? thElement.getBoundingClientRect().width
-        : (colWidths[colId] || colDef.defaultWidth);
+      const { width: startWidth, direction, min, max } = resizeLimits(colId);
       const startX = e.clientX;
-
-      let latestWidth = Math.round(Math.min(colDef.maxWidth, Math.max(colDef.minWidth, startWidth)));
+      let latestWidth = startWidth;
+      setDragWidth({ colId, width: latestWidth });
 
       const onPointerMove = (moveEvent: PointerEvent) => {
-        const delta = moveEvent.clientX - startX;
-        latestWidth = Math.round(
-          Math.min(colDef.maxWidth, Math.max(colDef.minWidth, startWidth + delta)),
-        );
+        latestWidth = Math.round(Math.min(max, Math.max(min, startWidth + direction * (moveEvent.clientX - startX))));
         setDragWidth({ colId, width: latestWidth });
       };
 
@@ -279,6 +303,7 @@ export function useRequestColumnLayout(isSelecting: boolean) {
         target.removeEventListener('pointercancel', onPointerUp);
 
         setDragWidth(null);
+        if (latestWidth === startWidth) return;
         const current = latestRef.current;
         const nextWidths = { ...current.widths, [colId]: latestWidth };
         void commitDoc(serializeUsageEventsColumns(nextWidths, current.hidden, current.order));
@@ -288,7 +313,7 @@ export function useRequestColumnLayout(isSelecting: boolean) {
       target.addEventListener('pointerup', onPointerUp);
       target.addEventListener('pointercancel', onPointerUp);
     },
-    [colWidths, commitDoc],
+    [commitDoc, resizeLimits],
   );
 
   const handleResetColumn = React.useCallback(
@@ -357,14 +382,15 @@ export function useRequestColumnLayout(isSelecting: boolean) {
 
   const handleResizeKeyDown = React.useCallback(
     (colId: RequestColumnId, e: React.KeyboardEvent) => {
-      const colDef = COLUMN_MAP.get(colId)!;
       const current = latestRef.current;
-      const currentWidth = current.widths[colId] ?? colDef.defaultWidth;
+      const { width: currentWidth, direction, min, max } = resizeLimits(colId);
+      // The arrows move the grip, so on a left-edge grip the left arrow widens.
+      const step = e.key === 'ArrowLeft' ? -10 : e.key === 'ArrowRight' ? 10 : 0;
       let nextWidth: number | null = null;
-      if (e.key === 'ArrowLeft') {
-        nextWidth = Math.max(colDef.minWidth, currentWidth - 10);
-      } else if (e.key === 'ArrowRight') {
-        nextWidth = Math.min(colDef.maxWidth, currentWidth + 10);
+      if (step !== 0) {
+        e.preventDefault();
+        nextWidth = Math.min(max, Math.max(min, currentWidth + direction * step));
+        if (nextWidth === currentWidth) nextWidth = null;
       } else if (e.key === 'Enter' || e.key === 'Escape') {
         handleResetColumn(colId);
         return;
@@ -375,7 +401,7 @@ export function useRequestColumnLayout(isSelecting: boolean) {
         void commitDoc(serializeUsageEventsColumns(nextWidths, current.hidden, current.order));
       }
     },
-    [commitDoc, handleResetColumn],
+    [commitDoc, handleResetColumn, resizeLimits],
   );
 
   return {
@@ -391,10 +417,13 @@ export function useRequestColumnLayout(isSelecting: boolean) {
     totalCount: REQUEST_COLUMNS.length,
     gridTemplate,
     gridMinWidth,
+    gridGap,
     hiddenColumnsAttr,
     seamColumnsAttr,
+    resizeEdges,
+    isResizing: dragWidth !== null,
     streamRef,
-    hasCustomWidths: Object.keys(colWidths).length > 0,
+    hasCustomWidths: Object.keys(parsed.widths).length > 0,
     hasHiddenColumns: hiddenColumns.length > 0,
     hasCustomOrder: !isDefaultRequestColumnOrder(columnOrder),
     handleToggleColumn,

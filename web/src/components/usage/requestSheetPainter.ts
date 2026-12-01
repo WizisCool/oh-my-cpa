@@ -5,6 +5,7 @@ import { brandDataUri, brandDrawing } from '../../assets/brand/markup';
 import { STATUS_INK_SHARE, type ThemePalette } from '../../theme/palette';
 import { exportPixelRatio } from './requestSelection';
 import { RADIUS } from '../../theme/radius';
+import type { TokenSegmentKey } from '../../types/requestDetailSummary';
 import {
   SHEET_LINE_HEIGHT,
   type RequestSheet,
@@ -277,6 +278,7 @@ export async function paintRequestSheet(
           : font(12, 500);
 
   const segmentWidth = (segment: SheetSegment, available: number): number => {
+    if (segment.kind === 'token_bar') return available;
     if (segment.kind === 'mask') return Math.min(MASK_WIDTH, available);
     if (segment.kind === 'glyph') return segment.isBoxed ? GLYPH_BOX : glyphSize(segment.glyph);
     if (segment.kind === 'mark') return INLINE_MARK_SIZE;
@@ -302,7 +304,36 @@ export async function paintRequestSheet(
     return mixSrgb(hue, palette.fg, (100 - share) / 100);
   };
 
+  // The list's token colours (`--token-seg-*` in RequestList.css): input and output in two series
+  // hues, the part inside each a step toward the light end of the mode.
+  const tokenPale = oklchLightness(palette.bg) < 0.5 ? palette.fg : palette.bg;
+  const tokenColors: Record<TokenSegmentKey, string> = {
+    cache_read: mixOklch(palette.series[0], tokenPale, 0.5),
+    input: palette.series[0],
+    reasoning: mixOklch(palette.series[2], tokenPale, 0.5),
+    output: palette.series[2],
+  };
+
   const drawSegment = (segment: SheetSegment, x: number, centreY: number, width: number) => {
+    if (segment.kind === 'token_bar') {
+      // The list's 3px bar at half strength: a 1px gap between parts, and a part however small keeps 2px.
+      const total = segment.parts.reduce((sum, part) => sum + part.value, 0);
+      const room = width - (segment.parts.length - 1) - 2 * segment.parts.length;
+      context.save();
+      context.globalAlpha = 0.5;
+      context.beginPath();
+      context.roundRect(x, centreY - 1.5, width, 3, RADIUS.xs);
+      context.clip();
+      let left = x;
+      for (const part of segment.parts) {
+        const partWidth = 2 + (room * part.value) / total;
+        context.fillStyle = tokenColors[part.key];
+        context.fillRect(left, centreY - 1.5, partWidth, 3);
+        left += partWidth + 1;
+      }
+      context.restore();
+      return;
+    }
     if (segment.kind === 'mask') {
       wash(palette.fg, 0.2, x, centreY - MASK_HEIGHT / 2, width, MASK_HEIGHT, 2);
       return;

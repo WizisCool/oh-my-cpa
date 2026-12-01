@@ -32,7 +32,6 @@ import {
   providersWithMultipleAuthSources,
 } from '../types/usageEventGrouping';
 import { useRequestColumnLayout } from '../components/usage/useRequestColumnLayout';
-import { REQUEST_GRID_GAP, REQUEST_PAD_INLINE } from '../components/usage/requestColumns';
 import { useUsageEventViewState } from '../components/usage/useUsageEventViewState';
 import { RequestBackToTop, RequestCollapsibleHeader, RequestFoldToggle } from '../components/usage/RequestFoldControls';
 import { RequestVirtualList, type RequestGroupConfig } from '../components/usage/RequestVirtualList';
@@ -50,6 +49,7 @@ import { RequestFilterDrawer } from '../components/usage/RequestFilterDrawer';
 import { RequestFilterChips } from '../components/usage/RequestFilterChips';
 import { RequestPagination } from '../components/usage/RequestPagination';
 import { RequestStreamHeader } from '../components/usage/RequestStreamHeader';
+import { REQUEST_PAD_INLINE } from '../components/usage/requestColumns';
 import { REGEX_FIELD_LABELS } from '../components/usage/RequestFilterDrawer';
 import { createFacetMarkRenderer } from '../components/usage/RequestFacetMark';
 import { RequestSelectionBar } from '../components/usage/RequestSelectionBar';
@@ -116,8 +116,11 @@ export const UsageEventsPage: React.FC = () => {
     totalCount,
     gridTemplate,
     gridMinWidth,
+    gridGap,
     hiddenColumnsAttr,
     seamColumnsAttr,
+    resizeEdges,
+    isResizing,
     streamRef,
     hasCustomWidths,
     hasHiddenColumns,
@@ -507,11 +510,11 @@ export const UsageEventsPage: React.FC = () => {
     () =>
       ({
         '--req-grid-columns': gridTemplate,
-        '--req-grid-gap': `${REQUEST_GRID_GAP}px`,
+        '--req-grid-gap': `${gridGap}px`,
         '--req-pad-inline': `${REQUEST_PAD_INLINE}px`,
         '--req-min-width': `${gridMinWidth}px`,
       }) as React.CSSProperties,
-    [gridMinWidth, gridTemplate],
+    [gridGap, gridMinWidth, gridTemplate],
   );
 
   /**
@@ -779,7 +782,7 @@ export const UsageEventsPage: React.FC = () => {
       <div className="request-stream-slot">
         <section
           ref={streamRef}
-          className={clsx('request-stream', isSelecting && 'is-selecting')}
+          className={clsx('request-stream', isSelecting && 'is-selecting', isResizing && 'is-resizing')}
           data-hidden-columns={hiddenColumnsAttr}
           data-seam-columns={seamColumnsAttr}
           aria-label={t('events.title')}
@@ -790,6 +793,7 @@ export const UsageEventsPage: React.FC = () => {
             <RequestStreamHeader
               columns={orderedColumns}
               colWidths={colWidths}
+              resizeEdges={resizeEdges}
               handleResizeStart={handleResizeStart}
               handleResetColumn={handleResetColumn}
               handleResizeKeyDown={handleResizeKeyDown}

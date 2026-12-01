@@ -32,16 +32,21 @@ export interface RequestColumnDefinition {
   foldOrder?: number;
 }
 
+/*
+ * Tracks that hold figures and identifiers are drawn in the mono role, which is the platform's
+ * monospaced face unless an operator chose another. Their widths are counted in characters at
+ * the widest common advance, 0.6em (SF Mono, Menlo), so a narrower face only leaves room: 7.2px
+ * a character at the 12px caption size. The time `12-02 18:17:40` is 14 characters.
+ */
 export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
   {
-    // Holds `MM-DD HH:MM:SS` (14 tabular chars at 12px) on one line across both the
-    // bundled 0.5em Sarasa Mono SC and wider 0.6em–0.62em monospace faces (SF Mono,
-    // Menlo, JetBrains Mono, Fira Code) without wrapping.
+    // Holds `MM-DD HH:MM:SS` (14 tabular chars at 12px) on one line across 0.6em–0.62em
+    // monospace faces (SF Mono, Menlo, JetBrains Mono, Fira Code) without wrapping.
     id: 'time',
     labelKey: 'events.col_time',
     align: 'left',
     defaultWidth: 108,
-    minWidth: 96,
+    minWidth: 100,
     maxWidth: 200,
     flexGrow: 0,
     resizable: true,
@@ -50,8 +55,8 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     id: 'result',
     labelKey: 'events.col_result',
     align: 'left',
-    defaultWidth: 82,
-    minWidth: 68,
+    defaultWidth: 76,
+    minWidth: 64,
     maxWidth: 130,
     flexGrow: 0,
     resizable: true,
@@ -60,28 +65,29 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     id: 'provider',
     labelKey: 'events.provider',
     align: 'left',
-    defaultWidth: 210,
-    minWidth: 124,
+    defaultWidth: 168,
+    minWidth: 120,
     maxWidth: 480,
-    flexGrow: 1,
+    flexGrow: 0,
     resizable: true,
   },
   {
     // A row reads as three groups: the request itself (time, verdict, provider,
     // model), how it performed (mode to cache rate), and who called (key, client).
-    // The first is what a reader looks for, so its two names take all the row's
-    // spare room, in equal shares, and the group holds the left and centre of the
-    // row; the other two keep tight fixed tracks at the right. The model's column
-    // opens with a space of its own, so the two names never run together
-    // (`UsageEventsPage.css`).
+    // The model is what a reader scans for and the one name with no bound on its
+    // length (`deepseek-v-4.1-flash-1017`), so it alone takes the row's spare room;
+    // every other column, the provider's included, keeps a fixed track. Being the
+    // remainder, it has no grip of its own: the grips beside it move its edges
+    // (`resolveResizeEdges`). Its column opens with a space of its own, so the two
+    // names never run together (`UsageEventsPage.css`).
     id: 'model',
     labelKey: 'events.col_model',
     align: 'left',
-    defaultWidth: 250,
-    minWidth: 116,
-    maxWidth: 440,
+    defaultWidth: 240,
+    minWidth: 160,
+    maxWidth: 640,
     flexGrow: 1,
-    resizable: true,
+    resizable: false,
   },
   {
     // How the request was made, apart from which model answered it: the reasoning
@@ -92,51 +98,48 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     id: 'mode',
     labelKey: 'events.col_mode',
     align: 'left',
-    defaultWidth: 84,
-    minWidth: 72,
+    defaultWidth: 92,
+    minWidth: 80,
     maxWidth: 180,
     flexGrow: 0,
     resizable: true,
     foldOrder: 4,
   },
   {
-    // Holds up to 4-digit throughput (`1234.56 t/s`, 11 chars at 13px) on one line
-    // across standard 0.6em–0.62em monospace fonts so 3+ digit rates never wrap `t/s`.
     id: 'tps',
     labelKey: 'events.col_tps',
     align: 'right',
     defaultWidth: 92,
-    minWidth: 76,
+    minWidth: 88,
     maxWidth: 140,
     flexGrow: 0,
     resizable: true,
     foldOrder: 5,
   },
   {
-    // The total sits over the time to first token, the longer line: `TTFT 123.45 s`
-    // (13 chars at 12px) stays clear of the throughput beside it even in 0.6em–0.62em
-    // monospace faces.
+    // The total sits over the time to first token, the longer line: a
+    // first token seconds late is `TTFT 12.34 s` (86px at the 12px size), and the
+    // track keeps it clear of the throughput beside it.
     id: 'latency',
     labelKey: 'events.col_latency',
     align: 'right',
-    defaultWidth: 98,
-    minWidth: 84,
-    maxWidth: 160,
+    defaultWidth: 92,
+    minWidth: 88,
+    maxWidth: 140,
     flexGrow: 0,
     resizable: true,
   },
   {
-    // Rigid like every other figure: its counts have a known width, and a share
-    // of the spare room here would be taken from the provider and model names,
-    // which are the two cells that actually truncate. The breakdown never wraps,
-    // so the track holds a full compact breakdown (`↑999.9K ↓99.9K 💡99.9K`) at
-    // 12px across both Sarasa Mono SC and 0.6em–0.62em monospace faces.
+    // The total over a bar of where the tokens went. Rigid like every other
+    // figure: the track holds the widest total any unit style prints with its
+    // unit (`1,234,567 tokens` is 117px), and the bar takes the track's width,
+    // so the bars line up down the list.
     id: 'tokens',
     labelKey: 'events.col_tokens',
     align: 'right',
-    defaultWidth: 166,
-    minWidth: 136,
-    maxWidth: 280,
+    defaultWidth: 120,
+    minWidth: 100,
+    maxWidth: 200,
     flexGrow: 0,
     resizable: true,
   },
@@ -145,7 +148,7 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     labelKey: 'events.col_cost',
     align: 'right',
     defaultWidth: 64,
-    minWidth: 56,
+    minWidth: 60,
     maxWidth: 140,
     flexGrow: 0,
     resizable: true,
@@ -154,8 +157,8 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     id: 'cache',
     labelKey: 'events.col_cache_rate',
     align: 'right',
-    defaultWidth: 56,
-    minWidth: 52,
+    defaultWidth: 60,
+    minWidth: 56,
     maxWidth: 130,
     flexGrow: 0,
     resizable: true,
@@ -164,15 +167,15 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
   {
     // Who called is secondary to what the request did, so the caller's key and
     // client keep fixed tracks and leave the spare room to the request's own
-    // facts. The key's track holds a full key mask (20 characters at the 12px
-    // size) after its leading seam space; a longer alias truncates with its full
-    // value in the tooltip. The leading space is the seam after the right-aligned
-    // cache rate, where a short alias would otherwise sit against the figure
+    // facts. The key's track holds an alias, or a key mask of up to 16 characters
+    // at the 12px size, after its leading space; a longer alias truncates with its full value
+    // in the tooltip. The leading space is the seam after the right-aligned cache
+    // rate, where a short alias would otherwise sit against the figure
     // (`UsageEventsPage.css`).
     id: 'key',
     labelKey: 'events.col_key',
     align: 'left',
-    defaultWidth: 132,
+    defaultWidth: 128,
     minWidth: 96,
     maxWidth: 320,
     flexGrow: 0,
@@ -185,7 +188,7 @@ export const REQUEST_COLUMNS: readonly RequestColumnDefinition[] = [
     id: 'client',
     labelKey: 'events.col_client',
     align: 'left',
-    defaultWidth: 120,
+    defaultWidth: 112,
     minWidth: 80,
     maxWidth: 320,
     flexGrow: 0,
@@ -201,12 +204,14 @@ export const REQUEST_COLUMN_IDS: readonly RequestColumnId[] = Object.freeze(
 export const CHEVRON_TRACK_WIDTH = 14;
 
 /**
- * The space between neighbouring tracks, and the row's inline padding. Where the
- * right-aligned cache rate meets the left-aligned caller key, the key's column
- * adds a space of its own (`UsageEventsPage.css`).
+ * The space between neighbouring tracks at its narrowest, and the row's inline
+ * padding. Where the right-aligned cache rate meets the left-aligned caller key,
+ * the key's column adds a space of its own (`UsageEventsPage.css`). A wide list
+ * opens the gaps up to `REQUEST_GRID_GAP_MAX` (`requestSpareRoom`).
  */
-export const REQUEST_GRID_GAP = 12;
-export const REQUEST_PAD_INLINE = 16;
+export const REQUEST_GRID_GAP = 16;
+export const REQUEST_GRID_GAP_MAX = 32;
+export const REQUEST_PAD_INLINE = 20;
 
 /** The leading track that holds each row's selection checkbox. */
 export const SELECT_TRACK_WIDTH = 20;
@@ -232,7 +237,7 @@ export const SHEET_GRID_CHROME: RequestGridChrome = { hasSelection: false, hasCh
  * row of columns. It is the `reqstream` container threshold in
  * `RequestList.css`; a stacked record labels every field, so nothing folds.
  */
-export const REQUEST_STACK_WIDTH = 920;
+export const REQUEST_STACK_WIDTH = 1000;
 
 export const USAGE_EVENTS_COLUMNS_PREFERENCE = 'usage_events_columns';
 
@@ -318,8 +323,9 @@ export function requestColumnAlignClass(id: RequestColumnId): string {
 
 /**
  * parseUsageEventsColumns sanitizes column width overrides from preferences or input.
- * Unknown keys are stripped, values are clamped to each column's [minWidth, maxWidth],
- * and non-numbers are dropped.
+ * Unknown keys and columns without a grip are stripped (a width saved for the model
+ * before it became the row's remainder is dropped), values are clamped to each
+ * column's [minWidth, maxWidth], and non-numbers are dropped.
  */
 export function parseUsageEventsColumns(raw: unknown): RequestColumnWidths {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
@@ -327,6 +333,7 @@ export function parseUsageEventsColumns(raw: unknown): RequestColumnWidths {
   const result: RequestColumnWidths = {};
 
   for (const col of REQUEST_COLUMNS) {
+    if (!col.resizable) continue;
     const overrideValue = rawRecord[col.id];
     if (typeof overrideValue === 'number' && Number.isFinite(overrideValue)) {
       const clamped = Math.round(Math.min(col.maxWidth, Math.max(col.minWidth, overrideValue)));
@@ -466,7 +473,7 @@ export function buildGridTemplateColumns(
   const tracks = orderedRequestColumns(order)
     .filter((col) => !excluded.has(col.id))
     .map((col) => {
-      const manualWidth = widths[col.id];
+      const manualWidth = col.resizable ? widths[col.id] : undefined;
       if (manualWidth !== undefined && Number.isFinite(manualWidth)) {
         const clamped = Math.min(col.maxWidth, Math.max(col.minWidth, manualWidth));
         return `${Math.round(clamped)}px`;
@@ -505,7 +512,7 @@ export function computeGridMinWidth(
 ): number {
   const columns = REQUEST_COLUMNS.filter((col) => !excluded.has(col.id));
   const total = columns.reduce((sum, col) => {
-    const manual = widths[col.id];
+    const manual = col.resizable ? widths[col.id] : undefined;
     if (manual !== undefined && Number.isFinite(manual)) {
       return sum + Math.min(col.maxWidth, Math.max(col.minWidth, manual));
     }
@@ -544,6 +551,48 @@ export function resolveSeamColumns(
   return seams;
 }
 
+/** The room the model takes beyond its minimum before a wider list starts opening the gaps. */
+const MODEL_COMFORT = 120;
+
+/** The most a wide list adds to the provider's track, which then reads a longer account name. */
+const PROVIDER_SPARE_MAX = 120;
+
+export interface RequestSpareRoom {
+  /** The space between tracks. */
+  gap: number;
+  /** What the provider's track gains over its own width, whether default or dragged. */
+  providerExtra: number;
+}
+
+/**
+ * requestSpareRoom shares out a list wider than its columns need. Every column but
+ * the model is fixed, so the model alone would otherwise take all the spare room and
+ * leave the figures packed at the right. Past the default floor and the model's
+ * comfortable width, two thirds of what is left widens the thirteen gaps of the full
+ * row evenly, up to their maximum, one third widens the provider, whose account name
+ * is the other name that truncates, up to its own, and the model keeps the rest.
+ *
+ * The room is a function of the list's width alone, never of the widths the operator
+ * dragged: a drag then moves only the boundary under the pointer, and letting go moves
+ * nothing. Folding and the grips' bounds count the same room (`withSpareRoom`), so the
+ * room they count is the room the row has.
+ */
+export function requestSpareRoom(availableWidth: number | null): RequestSpareRoom {
+  if (availableWidth === null) return { gap: REQUEST_GRID_GAP, providerExtra: 0 };
+  const spare = Math.max(0, availableWidth - computeGridMinWidth() - MODEL_COMFORT);
+  const gapCount = REQUEST_COLUMNS.length + 1;
+  return {
+    gap: Math.round(Math.min(REQUEST_GRID_GAP_MAX, REQUEST_GRID_GAP + (spare * 2) / 3 / gapCount)),
+    providerExtra: Math.round(Math.min(PROVIDER_SPARE_MAX, spare / 3)),
+  };
+}
+
+/** The widths the row lays out: the operator's or the defaults, with the provider's share of a wide list. */
+export function withSpareRoom(widths: RequestColumnWidths, room: RequestSpareRoom): RequestColumnWidths {
+  if (room.providerExtra === 0) return widths;
+  return { ...widths, provider: (widths.provider ?? COLUMN_MAP.get('provider')!.defaultWidth) + room.providerExtra };
+}
+
 /** The foldable columns, the first to go first. */
 const FOLD_SEQUENCE: readonly RequestColumnId[] = REQUEST_COLUMNS.filter((col) => col.foldOrder !== undefined)
   .sort((left, right) => left.foldOrder! - right.foldOrder!)
@@ -572,6 +621,8 @@ export function foldRequestColumns(
 ): ReadonlySet<RequestColumnId> {
   const folded = new Set<RequestColumnId>();
   if (availableWidth === null || availableWidth <= REQUEST_STACK_WIDTH) return folded;
+  const room = requestSpareRoom(availableWidth);
+  const laidOut = withSpareRoom(widths, room);
   const excluded = new Set<RequestColumnId>();
   for (const id of userHidden) {
     if (COLUMN_MAP.has(id)) excluded.add(id);
@@ -580,10 +631,58 @@ export function foldRequestColumns(
   for (const id of FOLD_SEQUENCE) {
     if (excluded.has(id)) continue;
     if (REQUEST_COLUMNS.length - excluded.size <= 1) break;
-    if (computeGridMinWidth(widths, REQUEST_GRID_GAP, REQUEST_PAD_INLINE, LIST_GRID_CHROME, excluded) <= availableWidth) break;
+    if (computeGridMinWidth(laidOut, room.gap, REQUEST_PAD_INLINE, LIST_GRID_CHROME, excluded) <= availableWidth) break;
     excluded.add(id);
     folded.add(id);
   }
   return folded;
 }
 
+export type RequestResizeEdge = 'start' | 'end';
+
+/**
+ * resolveResizeEdges puts each column's grip on the edge that faces the row's
+ * elastic column, the model: the right edge for a column before it, the left edge
+ * for one after it. The grip under the pointer then moves exactly the boundary it
+ * sits on, everything beyond it stays still, and the columns between it and the
+ * model shift while the model gives or takes the difference. A grip on the far
+ * edge would be fighting the remainder: the column would grow away from the
+ * pointer and the boundary under it would not move. Every boundary between two
+ * visible columns has one grip. With the model hidden the trailing track is the
+ * remainder, so every grip is on a right edge.
+ */
+export function resolveResizeEdges(
+  order: readonly RequestColumnId[] = REQUEST_COLUMN_IDS,
+  excluded: ReadonlySet<RequestColumnId> = NO_COLUMNS,
+): ReadonlyMap<RequestColumnId, RequestResizeEdge> {
+  const visible = orderedRequestColumns(order).filter((col) => !excluded.has(col.id));
+  const elastic = visible.findIndex((col) => col.flexGrow > 0);
+  const edges = new Map<RequestColumnId, RequestResizeEdge>();
+  visible.forEach((col, index) => {
+    if (col.resizable) edges.set(col.id, elastic >= 0 && index > elastic ? 'start' : 'end');
+  });
+  return edges;
+}
+
+/**
+ * requestResizeBounds is how far one column's grip may go. Its widest is what the
+ * row can spare before the grid passes its floor, so dragging a column wider takes
+ * room from the model down to the model's minimum and never folds a column: the
+ * row reshaping itself under a drag is what made the grips unusable. The floor
+ * keeps the selection track's room, as folding does, so opening a choice after a
+ * drag folds nothing either.
+ */
+export function requestResizeBounds(
+  colId: RequestColumnId,
+  widths: RequestColumnWidths,
+  excluded: ReadonlySet<RequestColumnId>,
+  availableWidth: number | null,
+): { min: number; max: number } {
+  const col = COLUMN_MAP.get(colId)!;
+  if (availableWidth === null || availableWidth <= REQUEST_STACK_WIDTH) return { min: col.minWidth, max: col.maxWidth };
+  const current = Math.min(col.maxWidth, Math.max(col.minWidth, widths[colId] ?? col.defaultWidth));
+  const spare = requestSpareRoom(availableWidth);
+  const floor = computeGridMinWidth(withSpareRoom(widths, spare), spare.gap, REQUEST_PAD_INLINE, LIST_GRID_CHROME, excluded);
+  const room = Math.max(0, availableWidth - floor);
+  return { min: col.minWidth, max: Math.max(current, Math.min(col.maxWidth, current + room)) };
+}

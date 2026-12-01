@@ -6,6 +6,7 @@ import {
   requestColumnAlignClass,
   type RequestColumnDefinition,
   type RequestColumnId,
+  type RequestResizeEdge,
   type RequestColumnWidths,
 } from './requestColumns';
 import './RequestList.css';
@@ -13,6 +14,8 @@ import './RequestList.css';
 interface RequestStreamHeaderProps {
   columns?: readonly RequestColumnDefinition[];
   colWidths: RequestColumnWidths;
+  /** Which edge of each column carries its grip (`resolveResizeEdges`); a column without one has none. */
+  resizeEdges: ReadonlyMap<RequestColumnId, RequestResizeEdge>;
   handleResizeStart: (colId: RequestColumnId, event: React.PointerEvent<HTMLSpanElement>) => void;
   handleResetColumn: (colId: RequestColumnId) => void;
   handleResizeKeyDown: (colId: RequestColumnId, event: React.KeyboardEvent) => void;
@@ -35,6 +38,7 @@ interface RequestStreamHeaderProps {
 export const RequestStreamHeader = React.memo(function RequestStreamHeader({
   columns = REQUEST_COLUMNS,
   colWidths,
+  resizeEdges,
   handleResizeStart,
   handleResetColumn,
   handleResizeKeyDown,
@@ -65,15 +69,17 @@ export const RequestStreamHeader = React.memo(function RequestStreamHeader({
                 onChange={() => onToggleAll(selectionState !== 'all')}
               />
             </label>
-            {columns.map((col) => (
+            {columns.map((col) => {
+              const edge = resizeEdges.get(col.id);
+              return (
               <div
                 key={col.id}
                 className={`req-th req-th-${col.id} ${requestColumnAlignClass(col.id)}`}
               >
                 <span className="req-th-label">{t(col.labelKey)}</span>
-                {col.resizable && (
+                {edge && (
                   <span
-                    className="req-col-resizer"
+                    className={`req-col-resizer is-edge-${edge}`}
                     role="separator"
                     aria-orientation="vertical"
                     aria-label={t('events.col_resizer')}
@@ -87,7 +93,8 @@ export const RequestStreamHeader = React.memo(function RequestStreamHeader({
                   />
                 )}
               </div>
-            ))}
+              );
+            })}
             <span className="req-th req-th-chevron" />
           </div>
   );
