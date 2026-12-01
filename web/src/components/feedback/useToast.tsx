@@ -1,14 +1,18 @@
 import React from 'react';
-import { omcToastManager } from '@/components/ui/toast';
+import { BaseToaster, omcToastManager } from '@/components/ui/toast';
 import { describeError } from '../../api/client';
+import { useT } from '../../i18n';
 import {
   groupToastItems,
   readableReason,
   summariseToastItems,
+  toastAnnouncementText,
+  toastDedupeSignature,
   toastDurationSeconds,
   type ToastOptions,
   type ToastTone,
 } from './toastContent';
+import { omcToastScheduler } from './toastScheduler';
 
 export type { ToastItem, ToastItemGroup, ToastOptions, ToastTone } from './toastContent';
 
@@ -21,15 +25,46 @@ export interface Toast {
   dismiss: (key: string) => void;
 }
 
+interface DocumentWithAriaNotify extends Document {
+  ariaNotify?: (announcement: string, options?: { priority?: 'normal' | 'high' }) => void;
+}
+
+let actionsAvailableAnnouncement = 'Actions available';
+
+function supportsAriaNotify(): boolean {
+  return typeof document !== 'undefined' && typeof (document as DocumentWithAriaNotify).ariaNotify === 'function';
+}
+
+function announceToast(
+  tone: ToastTone,
+  title: React.ReactNode,
+  detail: React.ReactNode,
+  hasActions: boolean,
+): void {
+  if (!supportsAriaNotify()) return;
+  const text = toastAnnouncementText(title, detail, hasActions, actionsAvailableAnnouncement);
+  if (!text) return;
+  (document as DocumentWithAriaNotify).ariaNotify?.(text, {
+    priority: tone === 'error' || tone === 'warning' ? 'high' : 'normal',
+  });
+}
+
 export function clearAllToasts(): void {
+  omcToastScheduler.clear();
   omcToastManager.close();
+}
+
+function resolveDetailText(options: ToastOptions | undefined): React.ReactNode {
+  if (!options) return undefined;
+  return (
+    options.detail ??
+    (options.error === undefined ? undefined : readableReason(describeError(options.error)) || undefined)
+  );
 }
 
 export function toastDetail(options: ToastOptions | undefined): React.ReactNode {
   if (!options) return undefined;
-  const detail =
-    options.detail ??
-    (options.error === undefined ? undefined : readableReason(describeError(options.error)) || undefined);
+  const detail = resolveDetailText(options);
   const items = options.items ?? [];
   if (items.length === 0) return detail;
   return (
@@ -73,21 +108,45 @@ export function toastDetail(options: ToastOptions | undefined): React.ReactNode 
 
 function openToneToast(tone: ToastTone, title: React.ReactNode, options?: ToastOptions) {
   const seconds = toastDurationSeconds(tone, options);
-  const timeout = seconds === false || seconds === 0 ? 0 : seconds * 1000;
+  const durationMs = seconds === false || seconds <= 0 ? 0 : seconds * 1000;
+  const rawDetail = resolveDetailText(options);
   const body = toastDetail(options);
-  omcToastManager.add({
-    id: options?.key,
+  const signature = toastDedupeSignature(tone, title, rawDetail, options);
+  const dedupedId = signature ? omcToastScheduler.findActiveDedupeId(signature) : undefined;
+  const requestedId = options?.key ?? dedupedId;
+
+  let resolvedId = requestedId ?? '';
+  resolvedId = omcToastManager.add({
+    id: requestedId,
     type: tone,
-    timeout,
+    timeout: 0,
     priority: 'low',
+    onClose: () => {
+      if (resolvedId) omcToastScheduler.handleClosed(resolvedId);
+    },
+    onRemove: () => {
+      omcToastScheduler.syncFocus();
+    },
     data: {
       headline: title,
       body,
       actions: options?.actions,
       closable: true,
+      isPersistent: durationMs === 0,
       testId: options?.testId,
     },
   });
+
+  omcToastScheduler.register(
+    resolvedId,
+    durationMs,
+    () => {
+      omcToastManager.close(resolvedId);
+    },
+    signature,
+  );
+
+  announceToast(tone, title, rawDetail, Boolean(options?.actions));
 }
 
 const SHARED_TOAST: Toast = {
@@ -96,25 +155,96 @@ const SHARED_TOAST: Toast = {
   warning: (title, options) => openToneToast('warning', title, options),
   error: (title, options) => openToneToast('error', title, options),
   pending: (title, options) => {
-    const id = omcToastManager.add({
+    let resolvedId = options?.key ?? '';
+    resolvedId = omcToastManager.add({
       id: options?.key,
       type: 'pending',
       timeout: 0,
       priority: 'low',
+      onClose: () => {
+        if (resolvedId) omcToastScheduler.handleClosed(resolvedId);
+      },
+      onRemove: () => {
+        omcToastScheduler.syncFocus();
+      },
       data: {
         headline: title,
         closable: false,
+        isPersistent: true,
       },
     });
+    omcToastScheduler.register(resolvedId, 0, () => {
+      omcToastManager.close(resolvedId);
+    });
     return () => {
-      omcToastManager.close(id);
+      omcToastScheduler.handleClosed(resolvedId);
+      omcToastManager.close(resolvedId);
     };
   },
   dismiss: (key) => {
+    omcToastScheduler.handleClosed(key);
     omcToastManager.close(key);
   },
 };
 
 export function useToast(): Toast {
   return SHARED_TOAST;
+}
+
+export function Toaster() {
+  const t = useT();
+  const actionsLabel = t('toast.actions_available');
+  const hasAriaNotify = supportsAriaNotify();
+  const viewportRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    actionsAvailableAnnouncement = actionsLabel;
+  }, [actionsLabel]);
+
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    omcToastScheduler.setFocusChecker(() => {
+      const viewport = viewportRef.current;
+      const active = document.activeElement;
+      return Boolean(viewport && active && viewport.contains(active));
+    });
+    const syncVisibility = () => {
+      omcToastScheduler.setDocumentHidden(document.visibilityState === 'hidden');
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      omcToastScheduler.setFocusChecker(null);
+      document.removeEventListener('visibilitychange', syncVisibility);
+    };
+  }, []);
+
+  const handleHoverChange = React.useCallback((id: string, isHovered: boolean) => {
+    omcToastScheduler.setHovered(id, isHovered);
+  }, []);
+
+  const handleSwipeChange = React.useCallback((id: string, isSwiping: boolean) => {
+    omcToastScheduler.setSwiping(id, isSwiping);
+  }, []);
+
+  const handleViewportFocusChange = React.useCallback((isFocused: boolean) => {
+    omcToastScheduler.setFocused(isFocused);
+  }, []);
+
+  const handleToastListCommit = React.useCallback(() => {
+    omcToastScheduler.syncFocus();
+  }, []);
+
+  return (
+    <BaseToaster
+      closeLabel={t('common.close')}
+      regionLabel={t('toast.region_label')}
+      useAriaNotify={hasAriaNotify}
+      viewportRef={viewportRef}
+      onToastHoverChange={handleHoverChange}
+      onToastSwipeChange={handleSwipeChange}
+      onViewportFocusChange={handleViewportFocusChange}
+      onToastListCommit={handleToastListCommit}
+    />
+  );
 }

@@ -584,6 +584,34 @@
   .omc-float-surface[data-instant] {
     transition-duration: 0s;
   }
+  .omc-toast {
+    transform-origin: top center;
+    transition:
+      opacity var(--motion-base) var(--ease-out),
+      transform var(--motion-base) var(--ease-out);
+  }
+  .omc-toast[data-starting-style] {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  .omc-toast[data-ending-style] {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--ease-standard);
+  }
+  .omc-toast[data-ending-style][data-swipe-direction='up'] {
+    opacity: 0;
+    transform: translateY(calc(var(--toast-swipe-movement-y) - 100%));
+    transition-duration: var(--motion-base);
+    transition-timing-function: var(--ease-out);
+  }
+  .omc-toast[data-update-pulse='a'] {
+    animation: omc-toast-bump-a var(--motion-base) var(--ease-out);
+  }
+  .omc-toast[data-update-pulse='b'] {
+    animation: omc-toast-bump-b var(--motion-base) var(--ease-out);
+  }
   .omc-dialog-surface {
     transition:
       opacity var(--motion-slow) var(--ease-out),
@@ -744,6 +772,20 @@
   :root:not([data-reduced-motion='true']) .omc-sheet-surface[data-open][data-side='top'] {
     transform: translateY(-100%);
   }
+  :root:not([data-reduced-motion='true']) .omc-toast {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+}
+@keyframes omc-toast-bump-a {
+  0% { transform: scale(1); }
+  45% { transform: scale(0.985); }
+  100% { transform: scale(1); }
+}
+@keyframes omc-toast-bump-b {
+  0% { transform: scale(1); }
+  45% { transform: scale(0.985); }
+  100% { transform: scale(1); }
 }
 /* ── Selection thumb (`components/ui/selection-thumb.ts`) ────────────────────
    One mark under a group's selected option that glides between options. The host writes the
@@ -917,9 +959,30 @@ h1, h2, h3, h4 { font-family: inherit; }
 /* Feedback surfaces (docs/dev/design.md, Feedback and loading). A toast reports an action and leaves; a
    notice describes a region while it is on screen. Both read at the console's body size so a
    failure is never smaller than the data it interrupts. */
-/* A toast is a floating panel like a menu: the elevated fill on the float shadow above, whose ring
-   keeps its edge where the drop has nothing to fall on. Its icon is the notice's size,
-   so a failure reads at the same weight whether it floats or sits in the page. */
+/* A toast is a floating surface anchored at the top centre: compact single-line confirmations hug
+   their content inside the header rhythm, while detail/action/report toasts take the full reading
+   measure. Healthy/neutral toasts stay quiet on --shadow-float; warning and error toasts tint
+   their outer ring in their semantic tone while preserving --float-drop. */
+.omc-toast.omc-toast-warning {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 34%, var(--lift-ring)), var(--float-drop);
+}
+.omc-toast.omc-toast-error {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 38%, var(--lift-ring)), var(--float-drop);
+}
+.omc-toast.omc-toast-warning:focus-visible,
+.omc-toast.omc-toast-error:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+.omc-toast-close {
+  position: relative;
+}
+@media (pointer: coarse) {
+  .omc-toast-close::before {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+}
 .omc-toast-detail { margin-bottom: 6px; }
 /* The toast body (`components/ui/toast.tsx`) owns vertical scrolling; the report lays out its
    groups without creating a second clipping scroll box. */

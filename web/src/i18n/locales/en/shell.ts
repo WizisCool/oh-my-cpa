@@ -94,6 +94,8 @@ export default {
   'toast.group_failed': 'Failed',
   'toast.group_unknown': 'No outcome',
   'toast.group_skipped': 'Skipped',
+  'toast.region_label': 'Notifications',
+  'toast.actions_available': 'Actions available',
   'common.save_failed': 'Save failed: {msg}',
   'common.request_too_large': 'The request payload exceeds the size limit',
   'common.sync_reverted': 'Configuration sync failed; reverted to gateway state: {msg}',

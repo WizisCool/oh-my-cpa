@@ -35,14 +35,18 @@ export interface ToastOptions {
 }
 
 /**
- * How long each tone stays, in seconds. An acknowledgement needs a glance; a warning or a failure
- * carries a sentence the operator has to read, and hovering pauses every one of them.
+ * Unified auto-dismiss lifetime, in seconds. All four tones share one predictable 4-second rhythm
+ * (aligned with modern operator consoles such as Vercel/Sonner and Material 3) so feedback never
+ * vanishes before the eye reaches the top bar or lingers unevenly across tones. Hovering, focusing,
+ * or hiding the tab pauses the remaining time.
  */
+export const TOAST_DEFAULT_DURATION_SECONDS = 4;
+
 export const TOAST_DURATION_SECONDS: Record<ToastTone, number> = {
-  success: 2,
-  info: 3,
-  warning: 4,
-  error: 5,
+  success: TOAST_DEFAULT_DURATION_SECONDS,
+  info: TOAST_DEFAULT_DURATION_SECONDS,
+  warning: TOAST_DEFAULT_DURATION_SECONDS,
+  error: TOAST_DEFAULT_DURATION_SECONDS,
 };
 
 /**
@@ -93,16 +97,64 @@ export function groupToastItems(items: ToastItem[]): ToastItemGroup[] {
 /** A toast that offers an action is given long enough to reach it, whatever its tone. */
 export const TOAST_ACTION_DURATION_SECONDS = 6;
 
-const TOAST_DETAIL_DURATION_SECONDS = 3;
-
 export function toastDurationSeconds(tone: ToastTone, options: ToastOptions | undefined): number | false {
   if (options?.isPersistent || (options?.items?.length ?? 0) > 0) return false;
-  if (options?.durationSeconds !== undefined) return options.durationSeconds;
-  const hasDetail = Boolean(options?.detail) || options?.error !== undefined;
-  // A two-line success needs reading time even though the operation itself only needs a glance.
-  return Math.max(
-    TOAST_DURATION_SECONDS[tone],
-    hasDetail ? TOAST_DETAIL_DURATION_SECONDS : 0,
-    options?.actions ? TOAST_ACTION_DURATION_SECONDS : 0,
-  );
+  if (options?.durationSeconds !== undefined) {
+    return options.durationSeconds <= 0 ? false : options.durationSeconds;
+  }
+  return options?.actions ? Math.max(TOAST_DURATION_SECONDS[tone], TOAST_ACTION_DURATION_SECONDS) : TOAST_DURATION_SECONDS[tone];
+}
+
+/**
+ * Coalesces rapid duplicate unkeyed plain-text toasts (for example double-clicking a failing action)
+ * into the active toast rather than stacking identical banners. Rich toasts with items, actions,
+ * custom nodes, explicit keys or test IDs stay independent.
+ */
+export function toastDedupeSignature(
+  tone: ToastTone,
+  title: React.ReactNode,
+  detail: React.ReactNode,
+  options: ToastOptions | undefined,
+): string | undefined {
+  if (
+    options?.key ||
+    options?.testId ||
+    options?.actions ||
+    options?.isPersistent ||
+    options?.durationSeconds !== undefined ||
+    (options?.items?.length ?? 0) > 0
+  ) {
+    return undefined;
+  }
+  if (typeof title !== 'string') return undefined;
+  if (detail !== undefined && detail !== null && detail !== false && typeof detail !== 'string') {
+    return undefined;
+  }
+  return `${tone}\u0000${title}\u0000${typeof detail === 'string' ? detail : ''}`;
+}
+
+/**
+ * Plain visible text announced to assistive technology via `ariaNotify()`, excluding control names.
+ * When the toast carries interactive actions beyond its close button, appends the localized cue.
+ */
+export function toastAnnouncementText(
+  title: React.ReactNode,
+  detail: React.ReactNode,
+  hasActions: boolean,
+  actionsAvailableLabel?: string,
+): string {
+  const parts: string[] = [];
+  if (typeof title === 'string' || typeof title === 'number') {
+    const trimmed = String(title).trim();
+    if (trimmed) parts.push(trimmed);
+  }
+  if (typeof detail === 'string' || typeof detail === 'number') {
+    const trimmed = String(detail).trim();
+    if (trimmed) parts.push(trimmed);
+  }
+  if (hasActions && actionsAvailableLabel) {
+    const trimmed = actionsAvailableLabel.trim();
+    if (trimmed) parts.push(trimmed);
+  }
+  return parts.join('. ');
 }

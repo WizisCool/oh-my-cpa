@@ -7,7 +7,7 @@ import { useProviderManagement } from '../src/components/providers/useProviderMa
 import { useProviderIconOverrides } from '../src/components/providers/useProviderIconOverrides';
 import type { Toast } from '../src/components/feedback';
 import type { ProviderItem } from '../src/types/providers';
-import { installOmcApi } from './support/omcApi';
+import { installOmcApi, json } from './support/omcApi';
 import { createTestQueryClient, renderWithOmc } from './support/render';
 
 const PROVIDER: ProviderItem = {
@@ -70,6 +70,7 @@ function TestModelDraft() {
     <button onClick={() => editor.setFormTestModel('')}>Select automatic</button>
     <button onClick={editor.handleSaveProvider}>Save test model</button>
     <button onClick={() => { void editor.handleTestAllKeys(); }}>Test selected model</button>
+    <button onClick={editor.handleCloseProviderDrawer}>Close drawer</button>
     <output>{editor.formTestModel}</output>
   </>;
 }
@@ -123,6 +124,30 @@ it('keeps probe failures readable until dismissed', async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Test selected model' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Connectivity test failed', { detail: reason, isPersistent: true }));
   } finally { view.unmount(); }
+});
+
+it('dismisses an in-flight pending probe toast immediately when the drawer closes', async () => {
+  const api = installOmcApi({ providers: [PROVIDER] });
+  const resolvers: Array<(value: Response) => void> = [];
+  api.on('POST', '/management/providers/probe', () => new Promise<Response>((resolve) => { resolvers.push(resolve); }));
+  const hide = vi.fn();
+  const originalPending = toast.pending;
+  toast.pending = vi.fn(() => hide);
+  const view = renderWithOmc(<TestModelDraft />);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open test model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Test selected model' }));
+    await waitFor(() => expect(resolvers).toHaveLength(2));
+    expect(toast.pending).toHaveBeenCalledTimes(1);
+    expect(hide).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
+    expect(hide).toHaveBeenCalledTimes(1);
+  } finally {
+    for (const resolve of resolvers) resolve(json({ ok: true }));
+    toast.pending = originalPending;
+    view.unmount();
+  }
 });
 
 function Editor({ provider = PROVIDER }: { provider?: ProviderItem }) {
