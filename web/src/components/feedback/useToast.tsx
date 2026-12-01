@@ -231,6 +231,10 @@ export function Toaster() {
     omcToastScheduler.setFocused(isFocused);
   }, []);
 
+  const handleToastListCommit = React.useCallback(() => {
+    omcToastScheduler.syncFocus();
+  }, []);
+
   return (
     <BaseToaster
       closeLabel={t('common.close')}
@@ -240,6 +244,7 @@ export function Toaster() {
       onToastHoverChange={handleHoverChange}
       onToastSwipeChange={handleSwipeChange}
       onViewportFocusChange={handleViewportFocusChange}
+      onToastListCommit={handleToastListCommit}
     />
   );
 }

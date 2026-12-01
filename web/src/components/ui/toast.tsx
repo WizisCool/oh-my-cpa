@@ -30,6 +30,7 @@ export interface BaseToasterProps {
   onToastHoverChange?: (id: string, isHovered: boolean) => void;
   onToastSwipeChange?: (id: string, isSwiping: boolean) => void;
   onViewportFocusChange?: (isFocused: boolean) => void;
+  onToastListCommit?: () => void;
 }
 
 export const omcToastManager = ToastPrimitive.createToastManager<OmcToastData>();
@@ -65,8 +66,15 @@ function ToastList({
   onToastHoverChange,
   onToastSwipeChange,
   onViewportFocusChange,
+  onToastListCommit,
 }: BaseToasterProps) {
   const { toasts } = ToastPrimitive.useToastManager<OmcToastData>();
+
+  // Re-sync focus pause after React commits toast DOM removals: browsers do not always dispatch
+  // `focusout` when a focused node unmounts, and Base UI invokes `onRemove` before removing the DOM.
+  React.useEffect(() => {
+    onToastListCommit?.();
+  }, [toasts, onToastListCommit]);
 
   // Keep the viewport mounted even when empty so the ARIA landmark exists on page load and
   // Base UI never leaks focus/hover state across Portal unmount/remount cycles.

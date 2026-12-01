@@ -191,6 +191,59 @@ describe('Toaster', () => {
     expect(screen.getAllByText('Probe failed')).toHaveLength(1);
   });
 
+  it('keeps pause when keyboard focus hands off to the next toast, and resumes if DOM removal drops focus without blur', () => {
+    const { toast } = mountToaster();
+
+    // Case A: keyboard close hands focus to the remaining toast, which stays paused until blur.
+    act(() => {
+      toast.info('Focused toast A', { key: 'focused-a' });
+      toast.info('Remaining toast A');
+    });
+    const focusedA = screen.getByText('Focused toast A').closest('[data-slot="toast"]') as HTMLElement;
+    const closeBtnA = focusedA.querySelector('button[aria-label="Close"]') as HTMLButtonElement;
+    const origMatchesA = closeBtnA.matches.bind(closeBtnA);
+    closeBtnA.matches = (selector: string) => (selector === ':focus-visible' ? true : origMatchesA(selector));
+    act(() => {
+      closeBtnA.focus();
+      fireEvent.focus(closeBtnA);
+      vi.advanceTimersByTime(5000);
+    });
+    act(() => { toast.dismiss('focused-a'); });
+    expect(screen.queryByText('Focused toast A')).toBeNull();
+    const remainingA = screen.getByText('Remaining toast A').closest('[data-slot="toast"]') as HTMLElement;
+    expect(document.activeElement).toBe(remainingA);
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(screen.queryByText('Remaining toast A')).not.toBeNull();
+    act(() => { fireEvent.blur(remainingA, { relatedTarget: document.body }); });
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(screen.queryByText('Remaining toast A')).toBeNull();
+
+    // Case B: focused element stays focused through onClose/onRemove (no focus handoff and no viewport blur),
+    // then unmounts on React commit so activeElement drops to document.body; post-commit syncFocus resumes B.
+    act(() => {
+      toast.info('Focused toast B', { key: 'focused-b' });
+      toast.info('Remaining toast B');
+    });
+    const focusedB = screen.getByText('Focused toast B').closest('[data-slot="toast"]') as HTMLElement;
+    const remainingB = screen.getByText('Remaining toast B').closest('[data-slot="toast"]') as HTMLElement;
+    const closeBtnB = focusedB.querySelector('button[aria-label="Close"]') as HTMLButtonElement;
+    const origMatchesB = closeBtnB.matches.bind(closeBtnB);
+    closeBtnB.matches = (selector: string) => (selector === ':focus-visible' ? true : origMatchesB(selector));
+    const focusHandoffSpy = vi.spyOn(remainingB, 'focus').mockImplementation(() => {});
+    act(() => {
+      closeBtnB.focus();
+      fireEvent.focus(closeBtnB);
+      vi.advanceTimersByTime(5000);
+    });
+    act(() => { toast.dismiss('focused-b'); });
+    focusHandoffSpy.mockRestore();
+    expect(screen.queryByText('Focused toast B')).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(screen.queryByText('Remaining toast B')).toBeNull();
+  });
+
   it('caps visible stacked toasts at 3 and announces via ariaNotify when supported', () => {
     const ariaNotify = vi.fn();
     Object.defineProperty(document, 'ariaNotify', { configurable: true, value: ariaNotify });
