@@ -222,7 +222,7 @@ describe('payload rule disclosures', () => {
       const alertsText = screen.getAllByRole('alert').map((el) => el.textContent).join('\n');
       expect(alertsText).toContain('greater than or equal to 1');
       expect(alertsText).toContain('Payload has 1 issues to fix');
-      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(patchSpy).not.toHaveBeenCalled();
 
       // Clean up `bad` chip, then type `2` and press Ctrl+S before Enter or blur.
@@ -232,7 +232,7 @@ describe('payload rule disclosures', () => {
       fireEvent.change(posInput, { target: { value: '2' } });
       fireEvent.keyDown(posInput, { key: 's', ctrlKey: true });
 
-      const confirmDialog = await screen.findByRole('dialog');
+      const confirmDialog = await screen.findByRole('alertdialog');
       const confirmBtn = Array.from(confirmDialog.querySelectorAll('button')).pop()!;
       await act(async () => {
         fireEvent.click(confirmBtn);
@@ -964,7 +964,7 @@ requests:
       fireEvent.change(screen.getByTestId('payload-replace-pattern-0-0'), { target: { value: 'foo(?=bar)' } });
       fireEvent.click(screen.getByTestId('go-conn'));
       fireEvent.keyDown(window, { key: 's', ctrlKey: true });
-      const ctrlSConfirmDialog = await screen.findByRole('dialog');
+      const ctrlSConfirmDialog = await screen.findByRole('alertdialog');
       expect(ctrlSConfirmDialog.textContent).toContain('invalid Go RE2 entries that CPA will skip');
       fireEvent.click(within(ctrlSConfirmDialog).getByRole('button', { name: 'Cancel' }));
 

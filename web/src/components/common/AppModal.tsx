@@ -229,10 +229,9 @@ export function AppModal({
                 <DialogClose
                   aria-label={t('common.close')}
                   className={clsx(
-                    'position-absolute inline-flex items-center justify-center border-0 bg-transparent p-0 cursor-pointer',
+                    'absolute inline-flex items-center justify-center border-0 bg-transparent p-0 cursor-pointer',
                     styles['close'],
                   )}
-                  style={{ position: 'absolute' }}
                 >
                   <CloseOutlined />
                 </DialogClose>

@@ -70,8 +70,16 @@ import { Tooltip } from '../common/Tooltip';
 // Status classes are shown as the numeric class, not as invented English words:
 // the log line itself says 400, and a localized UI must not caption it SUCCESS
 // under a different reading language.
-/** Anything of antd's that Escape should close before it closes the fullscreen viewer. */
-const OPEN_OVERLAY_SELECTOR = '[data-slot="select-content"], [data-slot="combobox-content"], [data-slot="popover-content"], [data-slot="dialog-popup"], [data-slot="sheet-content"]';
+/** Open overlays that Escape should dismiss before exiting the fullscreen viewer. */
+const OPEN_OVERLAY_SELECTOR = [
+  '[data-slot="select-content"][data-open]',
+  '[data-slot="combobox-content"][data-open]',
+  '[data-slot="popover-content"][data-open]',
+  '[data-slot="dropdown-menu-content"][data-open]',
+  '[data-slot="dialog-content"][data-open]',
+  '[data-slot="alert-dialog-content"][data-open]',
+  '[data-slot="sheet-content"][data-open]',
+].join(', ');
 
 const STATUS_CLASS_LABELS: Record<LogStatusClass, string> = {
   all: '',

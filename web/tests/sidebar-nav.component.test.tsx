@@ -603,3 +603,40 @@ describe('HeaderNav demo sandbox lazy loading', () => {
     expect(subscribeSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('mobile navigation sheet accessibility', () => {
+  it('names the mobile navigation sheet via sr-only SheetTitle without redundant aria-label', async () => {
+    vi.spyOn(consoleRouteRegistry, 'scheduleIdlePrewarm').mockReturnValue(() => undefined);
+    vi.spyOn(consoleRouteRegistry, 'preloadChunk').mockResolvedValue(undefined);
+    vi.spyOn(consoleRouteRegistry, 'warmIntent').mockImplementation(() => undefined);
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+
+    const originalMatchMedia = window.matchMedia;
+    vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+      matches: query.includes('max-width: 900px'),
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    } as MediaQueryList));
+
+    try {
+      renderWithOmc(<ThemeProvider><AppLayout /></ThemeProvider>, { route: '/dashboard', isStrict: true });
+      fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+      const sheet = await screen.findByRole('dialog', { name: 'Navigation' });
+      expect(sheet.getAttribute('aria-label')).toBeNull();
+      const titleId = sheet.getAttribute('aria-labelledby');
+      expect(titleId).toBeTruthy();
+      const titleEl = document.getElementById(titleId!);
+      expect(titleEl?.classList.contains('sr-only')).toBe(true);
+      expect(titleEl?.textContent).toBe('Navigation');
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+});

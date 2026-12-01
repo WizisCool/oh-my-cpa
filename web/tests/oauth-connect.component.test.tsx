@@ -151,7 +151,7 @@ it('keeps targeted recovery pinned across failure/minimizing and verifies creden
 
     fireEvent.click(screen.getByTestId('minimize'));
     fireEvent.click(surface.baseElement.querySelector('[data-credential-verify]')!);
-    const confirmation = await screen.findByRole('dialog');
+    const confirmation = await screen.findByRole('alertdialog');
     await act(async () => { fireEvent.click(within(confirmation).getByRole('button', { name: 'Verify inference (uses tokens)' })); });
     await waitFor(() => expect(server.writes('/management/auth-files/verify').map(request => request.body)).toEqual([{ name: 'selected.json', auth_index: 'selected' }]));
     await waitFor(() => expect(changed).toHaveBeenCalledOnce());
@@ -194,7 +194,7 @@ it('surfaces 409 verification_not_applied as its own warning state on the recove
   );
   try {
     fireEvent.click(surface.baseElement.querySelector('[data-credential-verify]')!);
-    const confirmation = await screen.findByRole('dialog');
+    const confirmation = await screen.findByRole('alertdialog');
     await act(async () => {
       fireEvent.click(within(confirmation).getByRole('button', { name: t('recovery.verify') }));
     });
@@ -207,7 +207,7 @@ it('surfaces 409 verification_not_applied as its own warning state on the recove
     // A later successful verify clears the not-applied notice.
     mode = 'verified';
     fireEvent.click(surface.baseElement.querySelector('[data-credential-verify]')!);
-    const secondConfirmation = await screen.findByRole('dialog');
+    const secondConfirmation = await screen.findByRole('alertdialog');
     await act(async () => {
       fireEvent.click(within(secondConfirmation).getByRole('button', { name: t('recovery.verify') }));
     });
@@ -218,7 +218,7 @@ it('surfaces 409 verification_not_applied as its own warning state on the recove
     // the verified credential's mutation target rather than showing it on the new credential.
     mode = 'deferred_not_applied';
     fireEvent.click(surface.baseElement.querySelector('[data-credential-verify]')!);
-    const thirdConfirmation = await screen.findByRole('dialog');
+    const thirdConfirmation = await screen.findByRole('alertdialog');
     fireEvent.click(within(thirdConfirmation).getByRole('button', { name: t('recovery.verify') }));
     await waitFor(() => expect(releaseDeferred).toBeTypeOf('function'));
     await act(async () => { setActiveFile(siblingFile); });
@@ -229,7 +229,7 @@ it('surfaces 409 verification_not_applied as its own warning state on the recove
     // sandbox_reset renders localized copy rather than raw English error text.
     mode = 'sandbox_reset';
     fireEvent.click(surface.baseElement.querySelector('[data-credential-verify]')!);
-    const fourthConfirmation = await screen.findByRole('dialog');
+    const fourthConfirmation = await screen.findByRole('alertdialog');
     await act(async () => {
       fireEvent.click(within(fourthConfirmation).getByRole('button', { name: t('recovery.verify') }));
     });
