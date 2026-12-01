@@ -1,10 +1,11 @@
 import type { MarkArtwork } from '../../types/brandMark';
-import { mixOklch, mixSrgb, oklchLightness } from '../../theme/colorMath';
+import { mixOklab, mixOklch, mixSrgb, oklchLightness } from '../../theme/colorMath';
 import type { TwoStopMix } from '../../theme/twoStopMix';
 import { brandDataUri, brandDrawing } from '../../assets/brand/markup';
 import { STATUS_INK_SHARE, type ThemePalette } from '../../theme/palette';
 import { exportPixelRatio } from './requestSelection';
 import { RADIUS } from '../../theme/radius';
+import type { TokenSegmentKey } from '../../types/requestDetailSummary';
 import {
   SHEET_LINE_HEIGHT,
   type RequestSheet,
@@ -15,6 +16,51 @@ import {
   type SheetSegment,
   type SheetTone,
 } from './requestSheetModel';
+
+/**
+ * Splits a token bar across `parts` matching CSS flex (`flex-basis: 0; min-width: 2px; gap: 1px`):
+ * distribute available width proportionally, freeze only parts that fall below `minPart`, and
+ * redistribute the remainder among the unfrozen parts.
+ */
+export function tokenBarSegmentWidths(
+  parts: readonly { value: number }[],
+  width: number,
+  gap = 1,
+  minPart = 2,
+): number[] {
+  const count = parts.length;
+  if (count === 0) return [];
+  const available = Math.max(0, width - gap * (count - 1));
+  const widths = new Array<number>(count).fill(0);
+  const frozen = new Array<boolean>(count).fill(false);
+  let remaining = available;
+
+  for (let pass = 0; pass < count; pass += 1) {
+    let flexSum = 0;
+    for (let i = 0; i < count; i += 1) {
+      if (!frozen[i]) flexSum += parts[i].value;
+    }
+    if (flexSum <= 0) break;
+    let newlyFrozen = false;
+    for (let i = 0; i < count; i += 1) {
+      if (frozen[i]) continue;
+      const share = (remaining * parts[i].value) / flexSum;
+      if (share < minPart) {
+        widths[i] = minPart;
+        frozen[i] = true;
+        remaining = Math.max(0, remaining - minPart);
+        newlyFrozen = true;
+      }
+    }
+    if (!newlyFrozen) {
+      for (let i = 0; i < count; i += 1) {
+        if (!frozen[i]) widths[i] = (remaining * parts[i].value) / flexSum;
+      }
+      break;
+    }
+  }
+  return widths;
+}
 
 /**
  * Draws a request sheet on a canvas.
@@ -277,6 +323,7 @@ export async function paintRequestSheet(
           : font(12, 500);
 
   const segmentWidth = (segment: SheetSegment, available: number): number => {
+    if (segment.kind === 'token_bar') return available;
     if (segment.kind === 'mask') return Math.min(MASK_WIDTH, available);
     if (segment.kind === 'glyph') return segment.isBoxed ? GLYPH_BOX : glyphSize(segment.glyph);
     if (segment.kind === 'mark') return INLINE_MARK_SIZE;
@@ -302,7 +349,35 @@ export async function paintRequestSheet(
     return mixSrgb(hue, palette.fg, (100 - share) / 100);
   };
 
+  // The list's token colours (`--token-seg-*` in RequestList.css): input and output in two series
+  // hues, the part inside each a step toward the light end of the mode in OKLab.
+  const tokenPale = oklchLightness(palette.bg) < 0.5 ? palette.fg : palette.bg;
+  const tokenColors: Record<TokenSegmentKey, string> = {
+    cache_read: mixOklab(palette.series[0], tokenPale, 0.5),
+    input: palette.series[0],
+    reasoning: mixOklab(palette.series[2], tokenPale, 0.5),
+    output: palette.series[2],
+  };
+
   const drawSegment = (segment: SheetSegment, x: number, centreY: number, width: number) => {
+    if (segment.kind === 'token_bar') {
+      // The list's 3px bar at half strength: a 1px gap between parts, and a part however small keeps 2px.
+      const partWidths = tokenBarSegmentWidths(segment.parts, width);
+      context.save();
+      context.globalAlpha = 0.5;
+      context.beginPath();
+      context.roundRect(x, centreY - 1.5, width, 3, RADIUS.xs);
+      context.clip();
+      let left = x;
+      segment.parts.forEach((part, index) => {
+        const partWidth = partWidths[index] ?? 0;
+        context.fillStyle = tokenColors[part.key];
+        context.fillRect(left, centreY - 1.5, partWidth, 3);
+        left += partWidth + 1;
+      });
+      context.restore();
+      return;
+    }
     if (segment.kind === 'mask') {
       wash(palette.fg, 0.2, x, centreY - MASK_HEIGHT / 2, width, MASK_HEIGHT, 2);
       return;

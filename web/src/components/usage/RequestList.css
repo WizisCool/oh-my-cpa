@@ -21,7 +21,7 @@
   user-select: none;
   flex-shrink: 0;
   width: 100%;
-  min-width: var(--req-min-width, 1464px);
+  min-width: var(--req-min-width, 1554px);
 }
 .req-th {
   min-width: 0;
@@ -36,9 +36,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A grip is centred on the gap between two columns, on whichever edge of its column faces the
+   model (`resolveResizeEdges`), so the line it draws is the boundary it moves. */
 .req-col-resizer {
   position: absolute;
-  right: -8px;
   top: 0;
   bottom: 0;
   width: 16px;
@@ -49,6 +50,20 @@
   z-index: 2;
   touch-action: none;
   user-select: none;
+}
+.req-col-resizer.is-edge-end {
+  right: calc(var(--req-grid-gap) / -2 - 8px);
+}
+.req-col-resizer.is-edge-start {
+  left: calc(var(--req-grid-gap) / -2 - 8px);
+}
+/* A drag sets every frame's width itself; the tracks' eased transition, there for the selection
+   column opening, would trail the grip. */
+.request-stream.is-resizing :is(.request-table-header, .request-row) {
+  transition: none;
+}
+.request-stream.is-resizing {
+  cursor: col-resize;
 }
 .req-col-resizer::after {
   content: '';
@@ -93,7 +108,7 @@
 }
 .request-row {
   width: 100%;
-  min-width: var(--req-min-width, 1464px);
+  min-width: var(--req-min-width, 1554px);
   display: grid;
   grid-template-columns: var(--req-grid-columns);
   align-items: center;
@@ -118,7 +133,7 @@
 /* The selection track opens from 0px: while it is shut, trimming the grid's leading padding by one
    inter-column gap keeps whichever data column sits first flush with `--req-pad-inline` without
    relying on a hardcoded column class or widening the first column's hit box. */
-@container reqstream (width > 920px) {
+@container reqstream (width > 1000px) {
   .request-stream:not(.is-selecting) :is(.request-table-header, .request-row) {
     padding-inline-start: calc(var(--req-pad-inline) - var(--req-grid-gap));
   }
@@ -283,18 +298,17 @@
   gap: 3px;
 }
 .req-time-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--text-caption);
   font-weight: 400;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--fg);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .req-time-sub {
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   color: var(--muted);
   display: flex;
   align-items: center;
@@ -302,10 +316,10 @@
   min-width: 0;
 }
 .req-time-sub-id {
-  font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-mono);
 }
 .req-id-quick-copy {
   opacity: 0;
@@ -407,12 +421,12 @@
 }
 .req-model-name {
   font-size: var(--text-body);
-  font-family: var(--font-mono);
   font-weight: 400;
   color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-mono);
 }
 .req-preflight-badge {
   --tag-tone: var(--muted);
@@ -437,10 +451,10 @@
   font-size: var(--text-caption);
 }
 .req-model-served-name {
-  font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-mono);
 }
 /* Column 5: Mode - the reasoning effort, then one mark per departure from an
    ordinary streamed call. One wrapping line: at the default width the badge and
@@ -505,14 +519,14 @@
   justify-content: center;
 }
 .req-tps-val {
-  font-size: var(--text-body);
-  font-weight: 400;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: var(--text-body);
+  font-weight: 400;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--fg);
 }
 .req-tps-none {
@@ -536,52 +550,57 @@
 }
 .req-tokens-total strong {
   font-size: var(--text-body);
-  font-weight: 500;
+  font-weight: 400;
   color: var(--fg);
 }
 .req-tokens-total small {
   font-size: var(--text-caption);
   color: var(--muted);
 }
-.req-tokens-breakdown {
-  font-family: var(--font-mono);
+/* The total over a bar of where the tokens went: the drawer's composition (`tokenComposition`) at
+   the list's scale. The bar takes the track's width, so the bars line up down the list as one
+   column, and sits under the total where a second line of text did. Each part
+   keeps a sliver however small its share, so a part that is there is never drawn as absent. */
+.req-tokens {
   display: flex;
-  align-items: center;
-  /* The counts are one line by construction: they never wrap, so the row
-     keeps its height whatever the numbers are. */
-  flex-wrap: nowrap;
-  gap: 6px;
-  /* An outsized count is clipped at the track's edge instead of painting over the TTFT
-     in the neighbouring column; the line's own tooltip lists every exact count. */
-  max-width: 100%;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  width: 100%;
+}
+/* A reading under a figure, not a figure: thin, and washed halfway into the row's ground, so the
+   hues still tell the parts apart without the bar outshining the total over it. */
+.req-token-bar {
+  display: flex;
+  gap: 1px;
+  width: 100%;
+  height: 3px;
   overflow: hidden;
-  font-size: var(--text-caption);
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+  border-radius: var(--radius-xs);
+  opacity: 0.5;
 }
-.req-tokens-breakdown > span {
-  flex: none;
-  white-space: nowrap;
+.req-token-bar > .req-bar-seg {
+  flex-basis: 0;
+  min-width: 2px;
 }
-.req-tokens-part {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+/* Input reads in one series hue and output in another; the paler step of each is the part inside
+   it - the cache hits within the input, the reasoning within the output. Paler is toward the light
+   end in either mode (the page in light, the ink in dark), so the step never sinks into the ground.
+   Declared on the root because a tooltip's swatch reads them outside the list. */
+:root {
+  --token-seg-pale: var(--fg);
+  --token-seg-cache-read: color-mix(in oklab, var(--series-1) 50%, var(--token-seg-pale));
+  --token-seg-input: var(--series-1);
+  --token-seg-reasoning: color-mix(in oklab, var(--series-3) 50%, var(--token-seg-pale));
+  --token-seg-output: var(--series-3);
 }
-/* Right-aligned by an auto margin rather than `justify-content: flex-end`: a line that end-justifies
-   overflows past its start, which clipped the input arrow - the count that names the line. An auto
-   margin collapses to zero instead, so an outsized line keeps its arrow and loses the reasoning
-   count at the end, which its tooltip still lists. */
-.req-tokens-breakdown > :first-child {
-  margin-inline-start: auto;
+:root[data-theme-mode='light'] {
+  --token-seg-pale: var(--bg);
 }
-.req-token-symbol {
-  line-height: 1;
-}
-.req-token-icon-reasoning {
-  font-size: var(--text-caption);
-  line-height: 1;
-}
+.req-bar-seg.is-cache_read, .req-swatch.is-cache_read { background: var(--token-seg-cache-read); }
+.req-bar-seg.is-input, .req-swatch.is-input { background: var(--token-seg-input); }
+.req-bar-seg.is-reasoning, .req-swatch.is-reasoning { background: var(--token-seg-reasoning); }
+.req-bar-seg.is-output, .req-swatch.is-output { background: var(--token-seg-output); }
 /* Column 8: Cost — locked to the request-time price; an unpriced model stays
    "—" because zero would fake free usage. */
 .req-col-cost {
@@ -735,26 +754,19 @@
   border-color: var(--accent);
 }
 /* ── stacked records ─────────────────────────────────────────────────────────
-   Below the container threshold a record is four lines, not twelve labelled fields. One field per
-   line made a single record taller than a phone, so the list could be read but not scanned; a
-   record now takes about a sixth of the screen and its lines answer, in order: when and how it
-   ended and what it cost, which model and how much of it came from cache, who served it and how
-   fast it ran, and the secondary measures.
+   Below the container threshold a record is three lines, not twelve labelled fields: what was
+   asked and what it cost, who answered and how much came from cache, and when it ran, whose key
+   called, and how fast. Everything else the table shows is one tap away in the detail drawer.
 
-   The DOM is the table row's own. The cells that hold two facts (time and id, total and breakdown,
-   latency and first token) dissolve with `display: contents` so each fact can sit on its own line,
-   and the line breaks are those cells' pseudo-elements, which a dissolved box still generates. The
-   row's own `::before` is its state wash and is left alone. A zero-height break is a flex
-   line of its own, so the visible gap between two lines is twice `row-gap`. */
-@container reqstream (max-width: 920px) {
+   The DOM is the table row's own. The cells that hold two facts (time and id, total and bar,
+   latency and first token) dissolve with `display: contents` so each fact can sit on its own
+   line, and the line breaks are those cells' pseudo-elements, which a dissolved box still
+   generates. The row's own `::before` is its state wash and is left alone. A zero-height break
+   is a flex line of its own, so the visible gap between two lines is twice `row-gap`. */
+@container reqstream (max-width: 1000px) {
   .request-table-header {
     display: none;
   }
-  /* A stacked record is three lines: what was asked and what it cost, who answered and how
-     much came from cache, and when it ran, whose key called, and how fast. Everything else
-     the table shows is one tap away in the detail drawer. A phone-wide list that repeats all
-     of a table's columns in small type is a table nobody can scan; the record is here to be
-     recognised, and the drawer is where it is read. */
   .request-row {
     display: flex;
     flex-wrap: wrap;
@@ -847,7 +859,6 @@
   .req-model-name,
   .req-cost-val {
     font-size: var(--text-body);
-  font-family: var(--font-mono);
   }
 
   /* Line 2: who answered, and how much of the prompt came from cache. */
@@ -898,7 +909,6 @@
   .req-time-text {
     order: 30;
     font-size: var(--text-caption);
-  font-family: var(--font-mono);
     font-weight: 400;
     color: var(--muted);
   }
@@ -931,7 +941,6 @@
   .req-tps-val,
   .req-latency-val {
     font-size: var(--text-caption);
-  font-family: var(--font-mono);
     font-weight: 400;
     color: var(--fg-2);
   }
@@ -961,8 +970,7 @@
   /* The detail drawer carries these. */
   .req-col-client,
   .req-ttft-val,
-  .req-tokens-total,
-  .req-tokens-breakdown,
+  .req-tokens,
   .req-badge-oauth,
   .request-chevron {
     display: none;
@@ -987,7 +995,7 @@
     position: absolute;
     inset: -4px;
   }
-  /* The column header is already `display: none` below 920px, so this is the tablet and
+  /* The column header is already `display: none` below 1000px, so this is the tablet and
      touch-laptop case: a drag near a header edge means "scroll this list", never "resize
      this column". The handle also sets `touch-action: none`, which would eat the scroll
      outright rather than merely misinterpret it. */

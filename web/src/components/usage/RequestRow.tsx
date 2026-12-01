@@ -1,12 +1,14 @@
 import { formatCurrency } from '../../types/currencyDisplay';
 import type { TipRow } from '../common/tipCard';
 import { requestTipCard } from './RequestTooltip';
+import { tokenComposition, tokenSegmentColor, TOKEN_SEGMENT_LABELS } from '../../types/requestDetailSummary';
+import { formatModelShare } from '../../types/dashboardModels';
 import { useDisplayCurrency } from '../../types/CurrencyDisplayContext';
 import { tokenAccountingMessage } from './TokenAccountingNote';
 import { useTimeZone } from '../../utils/TimeZoneProvider';
 import React from 'react';
 
-import { NonStreamOutlined, WebsocketOutlined, ThunderboltFilled, BulbOutlined, CopyOutlined, DollarOutlined, RightOutlined, SwapOutlined } from '../icons';
+import { NonStreamOutlined, WebsocketOutlined, ThunderboltFilled, CopyOutlined, DollarOutlined, RightOutlined, SwapOutlined } from '../icons';
 import { formatRequestTimestamp } from './requestTimestamp';
 import { ProviderBrandIcon } from '../LobeIcon';
 import { useT } from '../../i18n';
@@ -174,6 +176,8 @@ export const RequestRow = React.memo<RequestRowProps>(
         } as React.CSSProperties)
       : undefined;
     const effortLabel = effortBadgeName(event.reasoning_effort);
+    const tokenParts = tokenComposition(event.tokens);
+    const tokensDrawn = tokenParts.segments.reduce((sum, segment) => sum + segment.value, 0);
     const transport = requestTransport(event);
     const isFastTier = isFastTierEvent(event);
 
@@ -436,44 +440,40 @@ export const RequestRow = React.memo<RequestRowProps>(
       tokens: (
         <div key="tokens" className={`req-col req-col-tokens ${requestColumnAlignClass('tokens')}`}>
           <span className="req-mobile-label">{t('events.col_tokens')}</span>
-          <div className="req-tokens-total">
-            <strong data-request-tooltip={`${formatTokensFull(event.tokens.total)} ${t('dash.unit_tokens')}`}>{formatTokens(event.tokens.total, tokenStyle)}</strong>
-            <small>tokens</small>
-          </div>
-          {/* The line clips an outsized count at the track's edge, so the line itself also
-              carries every exact count; a visible count still answers with its own. */}
+          {/* The total over a bar of where the tokens went, the drawer's composition at the list's
+              scale: the bar answers how the request spent its tokens at a glance, and the card
+              that both carry reads every part exactly. */}
           <div
-            className="req-tokens-breakdown"
+            className="req-tokens"
             {...requestTipCard({
-              rows: [
-                { label: t('events.input_tokens'), value: formatTokensFull(event.tokens.input) },
-                { label: t('events.output_tokens'), value: formatTokensFull(event.tokens.output) },
-                ...(event.tokens.reasoning > 0 ? [{ label: t('events.reasoning_tokens'), value: formatTokensFull(event.tokens.reasoning) }] : []),
+              heading: `${formatTokensFull(event.tokens.total)} ${t('dash.unit_tokens')}`,
+              rows: tokenParts.segments.map((segment) => ({
+                label: t(TOKEN_SEGMENT_LABELS[segment.key]),
+                value: formatTokensFull(segment.value),
+                share: tokenParts.isReconciled ? formatModelShare(segment.value, tokensDrawn) : undefined,
+                color: tokenSegmentColor(segment.key),
+                isFigure: true,
+              })),
+              notes: [
+                tokenParts.unplacedReasoning > 0
+                  && t('events.token_unplaced_reasoning', { count: formatTokensFull(tokenParts.unplacedReasoning) }),
               ],
             })}
           >
-            <span
-              className="req-tokens-part"
-              data-request-tooltip={`${t('events.input_tokens')}: ${formatTokensFull(event.tokens.input)}`}
-            >
-              <span className="req-token-symbol" aria-hidden="true">↑</span>
-              {formatTokens(event.tokens.input, tokenStyle)}
-            </span>
-            <span
-              className="req-tokens-part"
-              data-request-tooltip={`${t('events.output_tokens')}: ${formatTokensFull(event.tokens.output)}`}
-            >
-              <span className="req-token-symbol" aria-hidden="true">↓</span>
-              {formatTokens(event.tokens.output, tokenStyle)}
-            </span>
-            {event.tokens.reasoning > 0 && (
-              <span
-                className="req-tokens-part req-tokens-reasoning"
-                data-request-tooltip={`${t('events.reasoning_tokens')}: ${formatTokensFull(event.tokens.reasoning)}`}
-              >
-                <BulbOutlined className="req-token-icon-reasoning" />
-                {formatTokens(event.tokens.reasoning, tokenStyle)}
-              </span>
+            <div className="req-tokens-total">
+              <strong>{formatTokens(event.tokens.total, tokenStyle)}</strong>
+              <small>tokens</small>
+            </div>
+            {tokenParts.isReconciled && (
+              <div className="req-token-bar" aria-hidden>
+                {tokenParts.segments.map((segment) => (
+                  <span
+                    key={segment.key}
+                    className={`req-bar-seg is-${segment.key}`}
+                    style={{ flexGrow: segment.value }}
+                  />
+                ))}
+              </div>
             )}
           </div>
         </div>

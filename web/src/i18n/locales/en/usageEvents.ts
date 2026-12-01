@@ -280,7 +280,7 @@ export default {
   'events.col_key': 'Key',
   'events.col_client': 'Client',
   'events.col_ua': 'UA',
-  'events.col_resizer': 'Resize column (double-click to reset)',
+  'events.col_resizer': 'Resize {column} column (double-click to reset)',
   'events.columns': 'Columns',
   'events.columns_show_all': 'Show all',
   'events.columns_reset_order': 'Reset order',

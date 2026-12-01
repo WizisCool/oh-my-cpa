@@ -80,7 +80,12 @@ import {
   setRequestColumnHidden,
   moveRequestColumn,
   stepRequestColumn,
+  requestColumnGrip,
+  requestSpareRoom,
+  requestResizeBounds,
+  resolveResizeEdges,
   resolveSeamColumns,
+  withSpareRoom,
   SHEET_GRID_CHROME,
   buildGridTemplateColumns,
   LIST_GRID_CHROME,
@@ -1074,7 +1079,11 @@ test('usage event view', () => {
   assert.deepEqual(drawn({ input: 1000, output: 100, reasoning: 40, total: 1140 }), { input: 1000, reasoning: 40, output: 100 });
   assert.deepEqual(drawn({ input: 1000, output: 100, reasoning: 40, total: 999 }), { input: 1000, output: 100 });
   assert.equal(composition({ input: 1000, output: 100, reasoning: 40, total: 999 }).unplacedReasoning, 40);
+  assert.equal(composition({ input: 1000, output: 100, reasoning: 40, total: 999 }).isReconciled, false);
+  assert.equal(composition({ input: 1000, cache_read: 800, output: 100, reasoning: 40, total: 1100 }).isReconciled, true);
+  assert.equal(composition({ input: 200, cache_read: 1000, cache_creation: 500, output: 300, total: 2000 }).isReconciled, false);
   assert.deepEqual(tokenComposition(undefined).segments, []);
+  assert.equal(tokenComposition(undefined).isReconciled, false);
 
   // Request-local classification takes precedence over status; diagnostics can also resolve
   // a classification without an HTTP status and leave unknown codes untranslated.
@@ -1551,21 +1560,20 @@ test('usage event view', () => {
 
   // Clamping to min/max
   const parsedWidths = parseUsageEventsColumns({
-    time: 50, // below min 96 -> clamped to 96
+    time: 50, // below min 100 -> clamped to 100
     provider: 800, // above max 480 -> clamped to 480
-    model: 210, // valid in [116, 440] -> 210
-    latency: 85,
+    model: 210, // the model is the row's remainder and has no grip, so a saved width is dropped
+    latency: 90,
   });
-  assert.equal(parsedWidths.time, 96);
+  assert.equal(parsedWidths.time, 100);
   assert.equal(parsedWidths.provider, 480);
-  assert.equal(parsedWidths.model, 210);
-  assert.equal(parsedWidths.latency, 85);
+  assert.equal(parsedWidths.model, undefined);
+  assert.equal(parsedWidths.latency, 90);
 
-  // buildGridTemplateColumns: the two name columns share the spare room; every other column is a rigid track
+  // buildGridTemplateColumns: the model takes the spare room; every other column is a rigid track
   const defaultGrid = buildGridTemplateColumns({});
-  assert.ok(defaultGrid.includes('minmax(124px, 1fr)'));
-  assert.ok(defaultGrid.includes('minmax(116px, 1fr)'));
-  assert.equal(defaultGrid.split(' ').filter((track) => track.startsWith('minmax(')).length, 2);
+  assert.ok(defaultGrid.includes('minmax(160px, 1fr)'));
+  assert.equal(defaultGrid.split(' ').filter((track) => track.startsWith('minmax(')).length, 1);
   assert.ok(defaultGrid.startsWith('20px ')); // selection track
   assert.ok(defaultGrid.endsWith('14px')); // chevron track
   // An exported sheet has no checkbox to tick and no record to open, so it has neither track.
@@ -1576,77 +1584,141 @@ test('usage event view', () => {
   const restingGrid = buildGridTemplateColumns({}, { ...LIST_GRID_CHROME, isSelectionClosed: true });
   assert.equal(restingGrid, defaultGrid.replace(/^20px /, '0px '));
 
-  // Manual overrides lock specified tracks to exact px; when no flexible data column remains,
-  // the trailing chevron track absorbs spare width so the chevron stays anchored to the right edge.
+  // Manual overrides lock their tracks to exact px, and never the model's, which stays the remainder.
   const manualGrid = buildGridTemplateColumns({ provider: 250, model: 200 });
   assert.ok(manualGrid.includes('250px'));
-  assert.ok(manualGrid.includes('200px'));
-  assert.ok(manualGrid.endsWith('minmax(14px, 1fr)'));
-  const singleManualGrid = buildGridTemplateColumns({ provider: 250 });
-  assert.ok(singleManualGrid.includes('250px'));
-  assert.ok(singleManualGrid.includes('minmax(116px, 1fr)'));
-  assert.ok(singleManualGrid.endsWith('14px'));
+  assert.ok(!manualGrid.includes('200px'));
+  assert.ok(manualGrid.includes('minmax(160px, 1fr)'));
+  assert.ok(manualGrid.endsWith(' 14px'));
+  // With the model hidden no data column is elastic, so the trailing chevron track absorbs spare
+  // width and the chevron stays anchored to the right edge.
+  assert.ok(buildGridTemplateColumns({}, LIST_GRID_CHROME, new Set(['model'])).endsWith('minmax(14px, 1fr)'));
 
-  // computeGridMinWidth: fixed defaults + flexible mins + the two fixed tracks + 13 gaps + inline padding
-  // 108 + 82 + 124 + 116 + 84 + 92 + 98 + 166 + 64 + 56 + 132 + 120 = 1242; selection 20 + chevron 14 = 34;
-  // gaps 13*12 = 156; padding 32 = 1464
-  const baseMin = 1242 + 34;
-  assert.equal(computeGridMinWidth({}), baseMin + 156 + 32);
-  // A manual override replaces the flexible minimum with the requested width
-  assert.equal(computeGridMinWidth({ provider: 300 }), baseMin - 124 + 300 + 156 + 32);
+  // computeGridMinWidth: fixed defaults + the model's minimum + the two fixed tracks + 13 gaps + inline padding
+  // 108 + 76 + 168 + 160 + 92 + 92 + 92 + 120 + 64 + 60 + 128 + 112 = 1272; selection 20 + chevron 14 = 34;
+  // gaps 13*16 = 208; padding 40 = 1554
+  const baseMin = 1272 + 34;
+  assert.equal(computeGridMinWidth({}), baseMin + 208 + 40);
+  // A manual override replaces the column's default width
+  assert.equal(computeGridMinWidth({ provider: 300 }), baseMin - 168 + 300 + 208 + 40);
   // Out-of-range overrides are clamped exactly as the template builder clamps them
-  assert.equal(computeGridMinWidth({ provider: 9999 }), baseMin - 124 + 480 + 156 + 32);
+  assert.equal(computeGridMinWidth({ provider: 9999 }), baseMin - 168 + 480 + 208 + 40);
+  assert.equal(computeGridMinWidth({ model: 600 }), computeGridMinWidth({}));
   // The sheet drops both fixed tracks and the two gaps that separated them from the data.
-  assert.equal(computeGridMinWidth({}, REQUEST_GRID_GAP, REQUEST_PAD_INLINE, SHEET_GRID_CHROME), 1242 + 132 + 32);
+  assert.equal(computeGridMinWidth({}, REQUEST_GRID_GAP, REQUEST_PAD_INLINE, SHEET_GRID_CHROME), 1272 + 176 + 40);
   assert.ok(computeGridMinWidth({}, 8, 12) < computeGridMinWidth({}, 12, 12));
 
   // foldRequestColumns: a list too narrow for every column leaves the least-scanned ones out, in order.
   const foldedAt = (width: number | null, widths = {}) => [...foldRequestColumns(width, widths)];
   assert.deepEqual(foldedAt(null), [], 'nothing folds before the list is measured');
-  assert.deepEqual(foldedAt(1464), [], 'every column fits at the grid floor');
+  assert.deepEqual(foldedAt(1554), [], 'every column fits at the grid floor');
   assert.deepEqual(foldedAt(2400), []);
-  assert.deepEqual(foldedAt(1463), ['client'], 'one pixel short folds the first column only');
-  assert.deepEqual(foldedAt(1332), ['client']);
-  assert.deepEqual(foldedAt(1331), ['client', 'key']);
-  assert.deepEqual(foldedAt(1140), ['client', 'key', 'cache'], 'a 1440px window with the rail open keeps the speed and the mode');
-  assert.deepEqual(foldedAt(921), ['client', 'key', 'cache', 'mode', 'tps']);
+  assert.deepEqual(foldedAt(1553), ['client'], 'one pixel short folds the first column only');
+  assert.deepEqual(foldedAt(1426), ['client']);
+  assert.deepEqual(foldedAt(1425), ['client', 'key']);
+  assert.deepEqual(foldedAt(1140), ['client', 'key', 'cache', 'mode'], 'a 1440px window with the rail open keeps the speed');
+  assert.deepEqual(foldedAt(1001), ['client', 'key', 'cache', 'mode', 'tps']);
   // A stacked record labels every field, so the card width folds nothing.
   assert.deepEqual(foldedAt(REQUEST_STACK_WIDTH), []);
   assert.deepEqual(foldedAt(400), []);
   // What stays always fits above the stacked width, so the default layout never scrolls sideways.
   const allFolded = foldRequestColumns(REQUEST_STACK_WIDTH + 1);
-  assert.ok(computeGridMinWidth({}, REQUEST_GRID_GAP, REQUEST_PAD_INLINE, undefined, allFolded) <= REQUEST_STACK_WIDTH + 1);
-  for (let width = REQUEST_STACK_WIDTH + 1; width <= 1500; width += 1) {
+  assert.ok(computeGridMinWidth({}, 16, 20, undefined, allFolded) <= REQUEST_STACK_WIDTH + 1);
+  for (let width = REQUEST_STACK_WIDTH + 1; width <= 1600; width += 1) {
     assert.ok(
-      computeGridMinWidth({}, REQUEST_GRID_GAP, REQUEST_PAD_INLINE, undefined, foldRequestColumns(width)) <= width,
+      computeGridMinWidth({}, 16, 20, undefined, foldRequestColumns(width)) <= width,
       `the default columns fit a ${width}px list without scrolling sideways`,
     );
   }
   // A width the operator dragged out counts against the room, and folds sooner.
-  assert.deepEqual(foldedAt(1418, { provider: 300 }), ['client', 'key']);
+  assert.deepEqual(foldedAt(1500, { provider: 300 }), ['client', 'key']);
+  assert.deepEqual(foldedAt(1400, { provider: 300 }), ['client', 'key', 'cache']);
   // The folded columns have no track, and the floor shrinks by their width and gap.
   const foldedGrid = buildGridTemplateColumns({}, undefined, new Set(['client', 'key']));
   const trackCount = (grid: string) => grid.match(/minmax\([^)]*\)|\S+/g)!.length;
   assert.equal(trackCount(foldedGrid), trackCount(defaultGrid) - 2);
-  assert.equal(computeGridMinWidth({}, REQUEST_GRID_GAP, REQUEST_PAD_INLINE, undefined, new Set(['client'])), baseMin + 156 + 32 - 120 - 12);
+  assert.equal(computeGridMinWidth({}, 16, 20, undefined, new Set(['client'])), baseMin + 208 + 40 - 112 - 16);
 
-  // Request-row scalar cells stay on one line and keep CSS/TS layout constants in lockstep.
-  const requestListCss = fs.readFileSync(new URL('../../src/components/usage/RequestList.css', import.meta.url), 'utf8');
-  const usageEventsCss = fs.readFileSync(new URL('../../src/pages/UsageEventsPage.css', import.meta.url), 'utf8');
-  for (const selector of ['.req-time-text', '.req-tps-val', '.req-latency-val', '.req-ttft-val', '.req-tokens-total', '.req-cost-val', '.req-cache-pill']) {
-    const escaped = selector.replace('.', '\\.');
-    const block = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(requestListCss)?.[1] ?? '';
-    assert.match(block, /white-space:\s*nowrap;/, `${selector} stays single-line`);
-    assert.match(block, /overflow:\s*hidden;/, `${selector} clips within its track`);
-  }
-  assert.match(requestListCss, /\.req-cache-bullet\s*\{[^}]*flex-shrink:\s*0;/);
-  assert.match(usageEventsCss, new RegExp(`--req-grid-gap:\\s*${REQUEST_GRID_GAP}px;`));
-  assert.match(usageEventsCss, new RegExp(`--req-pad-inline:\\s*${REQUEST_PAD_INLINE}px;`));
-  assert.match(usageEventsCss, new RegExp(`--req-min-width:\\s*${computeGridMinWidth({})}px;`));
+  // A wide list shares its spare room out instead of giving it all to the model, by the list's width
+  // alone: until the model has 120px past its minimum nothing changes, then two thirds of the rest
+  // widens the gaps (and keeps edge padding at least as wide as the gap) and one third widens the
+  // provider, each up to a maximum, and the model keeps the rest.
+  assert.deepEqual(requestSpareRoom(null), { gap: 16, padInline: 20, providerExtra: 0 });
+  assert.deepEqual(requestSpareRoom(1554), { gap: 16, padInline: 20, providerExtra: 0 });
+  assert.deepEqual(requestSpareRoom(1674), { gap: 16, padInline: 20, providerExtra: 0 });
+  assert.deepEqual(requestSpareRoom(1869), { gap: 26, padInline: 26, providerExtra: 65 });
+  assert.deepEqual(requestSpareRoom(2400), { gap: 32, padInline: 32, providerExtra: 120 });
+  // The provider's share lands on whatever width it has, a dragged one included, capped at maxWidth.
+  assert.deepEqual(withSpareRoom({}, { gap: 26, padInline: 26, providerExtra: 65 }), { provider: 168 + 65 });
+  assert.deepEqual(withSpareRoom({ provider: 200, time: 110 }, { gap: 26, padInline: 26, providerExtra: 65 }), { provider: 265, time: 110 });
+  assert.deepEqual(withSpareRoom({ provider: 420 }, { gap: 32, padInline: 32, providerExtra: 120 }), { provider: 480 });
+  // Folding and the grips count the room the row actually has, including widened edge padding.
+  const wideFloor = computeGridMinWidth({ provider: 168 + 65 }, 26, 26);
+  // The provider's grip moves its own width; the wide list's share stays on top of it.
+  assert.deepEqual(requestResizeBounds('provider', {}, new Set(), 1869), { min: 120, max: 168 + 1869 - wideFloor });
+  assert.deepEqual(foldedAt(1869, { provider: 168 + 1869 - wideFloor }), []);
+  assert.deepEqual(foldedAt(1869, { provider: 168 + 1869 - wideFloor + 1 }), ['client']);
+
+  // Closed selection track inset never disagrees with CSS when gap exceeds the base padding.
+  assert.equal(
+    computeGridMinWidth({}, 32, 20, { ...LIST_GRID_CHROME, isSelectionClosed: true }),
+    computeGridMinWidth({}, 32, 20, { ...LIST_GRID_CHROME, isSelectionClosed: false }) - 20 - 32 + (32 - 20),
+  );
+
+  // Provider grip on wide lists has no dead zone above maxWidth - bonus: saturated saved widths
+  // start at the effective ceiling so shrinking left moves the rendered column immediately.
+  const wideGrip = requestColumnGrip('provider', { provider: 450 }, new Set(), 2200);
+  assert.deepEqual(wideGrip, {
+    min: 120,
+    max: 360,
+    start: 360,
+    rendered: 480,
+    renderedMin: 240,
+    renderedMax: 480,
+  });
+  const wideDefaultGrip = requestColumnGrip('provider', {}, new Set(), 2200);
+  assert.deepEqual(wideDefaultGrip, {
+    min: 120,
+    max: 360,
+    start: 168,
+    rendered: 288,
+    renderedMin: 240,
+    renderedMax: 480,
+  });
+
+  // Fractional container widths floor available growth so persisting the advertised max never folds a column.
+  const fractionalClientBounds = requestResizeBounds('client', {}, new Set(), 1600.5);
+  assert.deepEqual(fractionalClientBounds, { min: 80, max: 158 });
+  const serializedClient = serializeUsageEventsColumns({ client: fractionalClientBounds.max });
+  assert.deepEqual(foldedAt(1600.5, serializedClient), [], 'persisting the fractional-width max keeps Client visible');
+
+  // Grips face the model: a column before it is resized from its right edge, one after it from
+  // its left, so the boundary under the pointer is the one that moves. The model has no grip.
+  const edges = resolveResizeEdges();
+  assert.deepEqual(
+    REQUEST_COLUMN_IDS.map((id) => edges.get(id) ?? '-').join(' '),
+    'end end end - start start start start start start start start',
+  );
+  assert.ok(
+    [...resolveResizeEdges(REQUEST_COLUMN_IDS, new Set(['model'])).values()].every((edge) => edge === 'end'),
+    'with the model hidden the trailing track is the remainder, so every grip is on a right edge',
+  );
+  const modelFirst = moveRequestColumn(REQUEST_COLUMN_IDS, 'model', 'time', 'before');
+  assert.ok([...resolveResizeEdges(modelFirst).values()].every((edge) => edge === 'start'));
+
+  // A grip goes only as far as the row can spare: dragging a column wider takes room from the model
+  // down to its minimum and never folds a column, so the row does not reshape itself under a drag.
+  assert.deepEqual(requestResizeBounds('provider', {}, new Set(), 1600), { min: 120, max: 168 + 46 });
+  assert.deepEqual(requestResizeBounds('tps', {}, new Set(), 1700), { min: 88, max: 140 }, 'capped at the column maximum');
+  assert.deepEqual(requestResizeBounds('provider', {}, new Set(), 1554), { min: 120, max: 168 }, 'no room, no growth');
+  assert.deepEqual(requestResizeBounds('provider', {}, new Set(), null), { min: 120, max: 480 });
+  assert.deepEqual(foldedAt(1600, { provider: 168 + 46 }), [], 'a drag to its limit leaves every column standing');
+  const roomAfterFolding = requestResizeBounds('provider', {}, new Set(['client']), 1450);
+  assert.deepEqual(roomAfterFolding, { min: 120, max: 168 + 1450 - (1554 - 128) });
 
   // Column visibility & ordering preference parsing, sanitization, and serialization
-  const legacyPref = parseUsageEventsColumnPreference({ provider: 220, latency: 96 });
-  assert.deepEqual(legacyPref.widths, { provider: 220, latency: 96 });
+  const legacyPref = parseUsageEventsColumnPreference({ provider: 220, latency: 104 });
+  assert.deepEqual(legacyPref.widths, { provider: 220, latency: 104 });
   assert.deepEqual(legacyPref.hidden, []);
   assert.equal(legacyPref.order, REQUEST_COLUMN_IDS);
   assert.deepEqual(parseUsageEventsColumnsDoc({ provider: 220 }), { provider: 220 });
@@ -1693,21 +1765,32 @@ test('usage event view', () => {
   assert.deepEqual(setRequestColumnHidden(elevenHidden, 'model', true), elevenHidden);
   assert.deepEqual(setRequestColumnHidden(elevenHidden, 'time', false), elevenHidden.filter((id) => id !== 'time'));
 
-  // Hiding both flexible columns pins the trailing chevron via `minmax(14px, 1fr)`.
-  const noFlexGrid = buildGridTemplateColumns({}, LIST_GRID_CHROME, new Set(['provider', 'model']));
-  assert.ok(noFlexGrid.endsWith('minmax(14px, 1fr)'));
   // Custom order controls track order in the grid template.
   const customOrderGrid = buildGridTemplateColumns({}, SHEET_GRID_CHROME, new Set(), stepped);
-  assert.ok(customOrderGrid.startsWith('82px 108px '));
+  assert.ok(customOrderGrid.startsWith('76px 108px '));
+
+  // Request-row scalar cells stay on one line and keep CSS/TS layout constants in lockstep.
+  const requestListCss = fs.readFileSync(new URL('../../src/components/usage/RequestList.css', import.meta.url), 'utf8');
+  const usageEventsCss = fs.readFileSync(new URL('../../src/pages/UsageEventsPage.css', import.meta.url), 'utf8');
+  for (const selector of ['.req-time-text', '.req-tps-val', '.req-latency-val', '.req-ttft-val', '.req-tokens-total', '.req-cost-val', '.req-cache-pill']) {
+    const escaped = selector.replace('.', '\\.');
+    const block = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(requestListCss)?.[1] ?? '';
+    assert.match(block, /white-space:\s*nowrap;/, `${selector} stays single-line`);
+    assert.match(block, /overflow:\s*hidden;/, `${selector} clips within its track`);
+  }
+  assert.match(requestListCss, /\.req-cache-bullet\s*\{[^}]*flex-shrink:\s*0;/);
+  assert.match(usageEventsCss, new RegExp(`--req-grid-gap:\\s*${REQUEST_GRID_GAP}px;`));
+  assert.match(usageEventsCss, new RegExp(`--req-pad-inline:\\s*${REQUEST_PAD_INLINE}px;`));
+  assert.match(usageEventsCss, new RegExp(`--req-min-width:\\s*${computeGridMinWidth({})}px;`));
 
   // User-hidden columns compose with automatic width folding without mutating user choices.
   assert.deepEqual(
-    [...foldRequestColumns(1140, {}, new Set(['tokens', 'latency', 'cost']))],
+    [...foldRequestColumns(1300, {}, new Set(['tokens', 'latency', 'cost']))],
     [],
     'hiding wide columns frees enough room so foldable columns unfold automatically',
   );
   assert.deepEqual(
-    [...foldRequestColumns(1140, {}, new Set(['client']))],
+    [...foldRequestColumns(1250, {}, new Set(['client']))],
     ['key', 'cache'],
     'auto-folding skips columns already hidden by the user',
   );

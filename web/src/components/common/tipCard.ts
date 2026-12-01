@@ -14,6 +14,12 @@ export interface TipRow {
   value: string;
   /** Recolours the value: a rise or fall, a degraded or failing reading, or a figure that is only context. */
   tone?: TipTone;
+  /** The swatch of the mark this row reads, a CSS colour: a bar segment or a chart series. */
+  color?: string;
+  /** The row's part of the whole, beside its value. */
+  share?: string;
+  /** A count or a measure rather than a name: drawn in the mono role, on one line. */
+  isFigure?: boolean;
 }
 
 export interface TipCard {
@@ -27,7 +33,10 @@ export interface TipCard {
 export function tipCardText(card: TipCard): string {
   return [
     card.heading,
-    ...(card.rows ?? []).map((row) => (row.label ? `${row.label}: ${row.value}` : row.value)),
+    ...(card.rows ?? []).map((row) => {
+      const value = row.share ? `${row.value} (${row.share})` : row.value;
+      return row.label ? `${row.label}: ${value}` : value;
+    }),
     ...(card.notes ?? []),
   ].filter((line): line is string => typeof line === 'string' && line !== '').join('\n');
 }

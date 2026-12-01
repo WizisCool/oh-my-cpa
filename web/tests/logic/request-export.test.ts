@@ -17,6 +17,8 @@ import {
   requestRecordLogFileName,
 } from '../../src/components/usage/requestRecordLog.ts';
 import { buildRequestSheet, sheetStrings } from '../../src/components/usage/requestSheetModel.ts';
+import { tokenBarSegmentWidths } from '../../src/components/usage/requestSheetPainter.ts';
+import { TEXT } from '../../src/theme/typography.ts';
 import type { Catalog, MessageKey, MessageVars, TFunc } from '../../src/i18n/catalog.ts';
 import enCatalog from '../../src/i18n/locales/en/index.ts';
 import zhCatalog from '../../src/i18n/locales/zh/index.ts';
@@ -354,6 +356,60 @@ test('request export', () => {
   assert.equal(outboundExport.resolved_service_tier_source, 'outbound');
   const hiddenOutboundExport = buildRequestExport({ rows: [outboundEvent], masks: effectiveMasks([], ['mode']), exportedAt: new Date(0), tpsMode: 'exclude_ttft', credentials }).requests[0];
   assert.ok(!('effective_service_tier' in hiddenOutboundExport));
+
+  // Masking Cache must also hide cache-read segments from the Tokens bar in PNG sheets,
+  // collapsing cached and fresh input into a single indistinguishable input segment.
+  const cachedEvent: UsageEvent = {
+    ...events[0],
+    tokens: { total: 1100, input: 1000, output: 100, reasoning: 0, cached: 800, cache_read: 800, cache_creation: 0 },
+  };
+  const unmaskedTokenCell = buildRequestSheet({
+    rows: [cachedEvent], caption: 'unmasked', masks: effectiveMasks([], []), colWidths: {},
+    t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
+  }).rows[0].cells.tokens;
+  assert.deepEqual(unmaskedTokenCell.lines[0], [
+    { kind: 'text', text: '1.1K', tone: 'fg', size: TEXT.body, weight: 400, isMono: true },
+    { kind: 'text', text: 'tokens', tone: 'muted', size: TEXT.caption, weight: 400, isMono: false },
+  ]);
+  assert.deepEqual(unmaskedTokenCell.lines[1], [
+    { kind: 'token_bar', parts: [{ key: 'cache_read', value: 800 }, { key: 'input', value: 200 }, { key: 'output', value: 100 }] },
+  ]);
+
+  const cacheMaskedTokenCell = buildRequestSheet({
+    rows: [cachedEvent], caption: 'cache-masked', masks: effectiveMasks([], ['cache']), colWidths: {},
+    t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
+  }).rows[0].cells.tokens;
+  assert.deepEqual(cacheMaskedTokenCell.lines[1], [
+    { kind: 'token_bar', parts: [{ key: 'input', value: 1000 }, { key: 'output', value: 100 }] },
+  ]);
+
+  // Anthropic-style cache reads reported beside input also merge into one input segment when masked.
+  const anthropicCached: UsageEvent = {
+    ...events[0],
+    tokens: { total: 1100, input: 200, output: 100, reasoning: 0, cached: 800, cache_read: 800, cache_creation: 0 },
+  };
+  const anthropicMaskedCell = buildRequestSheet({
+    rows: [anthropicCached], caption: 'anthropic-cache-masked', masks: effectiveMasks([], ['cache']), colWidths: {},
+    t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
+  }).rows[0].cells.tokens;
+  assert.deepEqual(anthropicMaskedCell.lines[1], [
+    { kind: 'token_bar', parts: [{ key: 'input', value: 1000 }, { key: 'output', value: 100 }] },
+  ]);
+
+  // Unreconciled token counts omit the composition bar rather than drawing a misleading 100% split.
+  const unreconciledEvent: UsageEvent = {
+    ...events[0],
+    tokens: { total: 999, input: 1000, output: 100, reasoning: 40, cached: 0, cache_read: 0, cache_creation: 0 },
+  };
+  const unreconciledCell = buildRequestSheet({
+    rows: [unreconciledEvent], caption: 'unreconciled', masks: effectiveMasks([], []), colWidths: {},
+    t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
+  }).rows[0].cells.tokens;
+  assert.equal(unreconciledCell.lines.length, 1);
+
+  // Canvas token bar width distribution matches CSS flex (`flex-basis: 0; min-width: 2px; gap: 1px`).
+  assert.deepEqual(tokenBarSegmentWidths([{ value: 75 }, { value: 25 }], 120), [89.25, 29.75]);
+  assert.deepEqual(tokenBarSegmentWidths([{ value: 999 }, { value: 1 }], 120), [117, 2]);
 });
 
 test('single-record OMC log captures full diagnostics, masks identities, and formats .log/.json cleanly', () => {

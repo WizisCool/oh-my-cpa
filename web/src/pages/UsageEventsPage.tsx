@@ -32,7 +32,6 @@ import {
   providersWithMultipleAuthSources,
 } from '../types/usageEventGrouping';
 import { useRequestColumnLayout } from '../components/usage/useRequestColumnLayout';
-import { REQUEST_GRID_GAP, REQUEST_PAD_INLINE } from '../components/usage/requestColumns';
 import { useUsageEventViewState } from '../components/usage/useUsageEventViewState';
 import { RequestBackToTop, RequestCollapsibleHeader, RequestFoldToggle } from '../components/usage/RequestFoldControls';
 import { RequestVirtualList, type RequestGroupConfig } from '../components/usage/RequestVirtualList';
@@ -116,8 +115,13 @@ export const UsageEventsPage: React.FC = () => {
     totalCount,
     gridTemplate,
     gridMinWidth,
+    gridGap,
+    gridPadInline,
     hiddenColumnsAttr,
     seamColumnsAttr,
+    resizeEdges,
+    resizeGrips,
+    isResizing,
     streamRef,
     hasCustomWidths,
     hasHiddenColumns,
@@ -507,11 +511,11 @@ export const UsageEventsPage: React.FC = () => {
     () =>
       ({
         '--req-grid-columns': gridTemplate,
-        '--req-grid-gap': `${REQUEST_GRID_GAP}px`,
-        '--req-pad-inline': `${REQUEST_PAD_INLINE}px`,
+        '--req-grid-gap': `${gridGap}px`,
+        '--req-pad-inline': `${gridPadInline}px`,
         '--req-min-width': `${gridMinWidth}px`,
       }) as React.CSSProperties,
-    [gridMinWidth, gridTemplate],
+    [gridGap, gridMinWidth, gridPadInline, gridTemplate],
   );
 
   /**
@@ -779,7 +783,7 @@ export const UsageEventsPage: React.FC = () => {
       <div className="request-stream-slot">
         <section
           ref={streamRef}
-          className={clsx('request-stream', isSelecting && 'is-selecting')}
+          className={clsx('request-stream', isSelecting && 'is-selecting', isResizing && 'is-resizing')}
           data-hidden-columns={hiddenColumnsAttr}
           data-seam-columns={seamColumnsAttr}
           aria-label={t('events.title')}
@@ -790,6 +794,8 @@ export const UsageEventsPage: React.FC = () => {
             <RequestStreamHeader
               columns={orderedColumns}
               colWidths={colWidths}
+              resizeEdges={resizeEdges}
+              resizeGrips={resizeGrips}
               handleResizeStart={handleResizeStart}
               handleResetColumn={handleResetColumn}
               handleResizeKeyDown={handleResizeKeyDown}

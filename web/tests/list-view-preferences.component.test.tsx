@@ -208,6 +208,8 @@ function RequestColumnsHarness() {
         <RequestStreamHeader
           columns={layout.orderedColumns}
           colWidths={layout.colWidths}
+          resizeEdges={layout.resizeEdges}
+          resizeGrips={layout.resizeGrips}
           handleResizeStart={layout.handleResizeStart}
           handleResetColumn={layout.handleResetColumn}
           handleResizeKeyDown={layout.handleResizeKeyDown}
@@ -271,7 +273,7 @@ describe('request column visibility and ordering preferences', () => {
     expect(rowCols[0].textContent).toContain('Success');
     expect(rowCols[1].className).toContain('req-col-time');
     expect(rowCols[1].textContent).toContain('req-001');
-    expect(stream.style.getPropertyValue('--req-grid-columns')).toMatch(/^0px 82px 108px /);
+    expect(stream.style.getPropertyValue('--req-grid-columns')).toMatch(/^0px 76px 108px /);
 
     // Remount with fresh query cache restores visibility, order, and preserved widths.
     first.unmount();
@@ -346,8 +348,8 @@ describe('request column visibility and ordering preferences', () => {
     const trigger = screen.getByTestId('request-columns-trigger') as HTMLButtonElement;
     await waitFor(() => expect(trigger.disabled).toBe(false));
 
-    // At 1140px, Client, Key, and Cache are auto-folded while still checked by the user.
-    await emitWidth(1140);
+    // At 1240px, Client, Key, and Cache are auto-folded while still checked by the user.
+    await emitWidth(1240);
     fireEvent.click(trigger);
     const popover = await screen.findByTestId('request-columns-popover');
     expect(within(popover).getByTestId('request-column-folded-client')).toBeTruthy();
@@ -372,6 +374,50 @@ describe('request column visibility and ordering preferences', () => {
     expect(restoredTrigger.textContent).toContain('9/12');
     expect(writes()).toHaveLength(3);
     expect(api.state.preferences.usage_events_columns).toEqual({ hidden: ['latency', 'tokens', 'cost'] });
+  });
+
+  it('puts each grip on the edge facing the model and stops widening where the row has no room left', async () => {
+    let observe: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { observe = cb; }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    mount(<RequestColumnsHarness />);
+    const trigger = screen.getByTestId('request-columns-trigger') as HTMLButtonElement;
+    await waitFor(() => expect(trigger.disabled).toBe(false));
+    const stream = screen.getByTestId('request-stream');
+    await act(async () => {
+      observe?.([{ target: stream, contentRect: { width: 1600 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+    });
+
+    const grip = (id: string) => stream.querySelector(`.req-th-${id} .req-col-resizer`) as HTMLElement | null;
+    expect(grip('provider')!.className).toContain('is-edge-end');
+    expect(grip('tps')!.className).toContain('is-edge-start');
+    expect(grip('model')).toBeNull();
+    // Each grip identifies its column and announces its reachable rendered range.
+    expect(grip('provider')!.getAttribute('aria-label')).toContain('Provider');
+    expect(grip('tps')!.getAttribute('aria-label')).toContain('TPS');
+    expect(grip('provider')!.getAttribute('aria-valuenow')).toBe('168');
+    expect(grip('provider')!.getAttribute('aria-valuemin')).toBe('120');
+    expect(grip('provider')!.getAttribute('aria-valuemax')).toBe('214');
+
+    // The arrows move the boundary: right widens a column before the model, left one after it.
+    for (let press = 0; press < 12; press += 1) fireEvent.keyDown(grip('provider')!, { key: 'ArrowRight' });
+    fireEvent.keyDown(grip('tps')!, { key: 'ArrowRight' });
+    // A 1600px list sits 46px above the grid floor, so the provider stops 46px wider and nothing folds.
+    await waitFor(() => expect(api.state.preferences.usage_events_columns).toEqual({ provider: 214, tps: 88 }));
+    expect(stream.getAttribute('data-hidden-columns')).toBe('');
+
+    // On a 2200px wide list (+120px provider bonus), a saturated saved width (450px -> rendered 480px)
+    // announces its rendered value and shrinks immediately on the first ArrowLeft without a dead zone.
+    api.state.preferences.usage_events_columns = { provider: 450 };
+    await act(async () => {
+      observe?.([{ target: stream, contentRect: { width: 2200 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+    });
+    expect(grip('provider')!.getAttribute('aria-valuemin')).toBe('240');
+    expect(grip('provider')!.getAttribute('aria-valuemax')).toBe('480');
   });
 
   it('keeps local toggles usable after a failed read without writing and rolls back refused writes', async () => {

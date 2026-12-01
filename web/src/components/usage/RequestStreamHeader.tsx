@@ -5,7 +5,9 @@ import {
   REQUEST_COLUMNS,
   requestColumnAlignClass,
   type RequestColumnDefinition,
+  type RequestColumnGrip,
   type RequestColumnId,
+  type RequestResizeEdge,
   type RequestColumnWidths,
 } from './requestColumns';
 import './RequestList.css';
@@ -13,6 +15,10 @@ import './RequestList.css';
 interface RequestStreamHeaderProps {
   columns?: readonly RequestColumnDefinition[];
   colWidths: RequestColumnWidths;
+  /** Which edge of each column carries its grip (`resolveResizeEdges`); a column without one has none. */
+  resizeEdges: ReadonlyMap<RequestColumnId, RequestResizeEdge>;
+  /** Effective width and reachable bounds per grip (`requestColumnGrip`), matching pointer and keyboard resizing. */
+  resizeGrips?: ReadonlyMap<RequestColumnId, RequestColumnGrip>;
   handleResizeStart: (colId: RequestColumnId, event: React.PointerEvent<HTMLSpanElement>) => void;
   handleResetColumn: (colId: RequestColumnId) => void;
   handleResizeKeyDown: (colId: RequestColumnId, event: React.KeyboardEvent) => void;
@@ -35,6 +41,8 @@ interface RequestStreamHeaderProps {
 export const RequestStreamHeader = React.memo(function RequestStreamHeader({
   columns = REQUEST_COLUMNS,
   colWidths,
+  resizeEdges,
+  resizeGrips,
   handleResizeStart,
   handleResetColumn,
   handleResizeKeyDown,
@@ -65,21 +73,25 @@ export const RequestStreamHeader = React.memo(function RequestStreamHeader({
                 onChange={() => onToggleAll(selectionState !== 'all')}
               />
             </label>
-            {columns.map((col) => (
+            {columns.map((col) => {
+              const edge = resizeEdges.get(col.id);
+              const grip = resizeGrips?.get(col.id);
+              const columnLabel = t(col.labelKey);
+              return (
               <div
                 key={col.id}
                 className={`req-th req-th-${col.id} ${requestColumnAlignClass(col.id)}`}
               >
-                <span className="req-th-label">{t(col.labelKey)}</span>
-                {col.resizable && (
+                <span className="req-th-label">{columnLabel}</span>
+                {edge && (
                   <span
-                    className="req-col-resizer"
+                    className={`req-col-resizer is-edge-${edge}`}
                     role="separator"
                     aria-orientation="vertical"
-                    aria-label={t('events.col_resizer')}
-                    aria-valuenow={colWidths[col.id] ?? col.defaultWidth}
-                    aria-valuemin={col.minWidth}
-                    aria-valuemax={col.maxWidth}
+                    aria-label={t('events.col_resizer', { column: columnLabel })}
+                    aria-valuenow={grip?.rendered ?? colWidths[col.id] ?? col.defaultWidth}
+                    aria-valuemin={grip?.renderedMin ?? col.minWidth}
+                    aria-valuemax={grip?.renderedMax ?? col.maxWidth}
                     tabIndex={0}
                     onPointerDown={(e) => handleResizeStart(col.id, e)}
                     onDoubleClick={() => handleResetColumn(col.id)}
@@ -87,7 +99,8 @@ export const RequestStreamHeader = React.memo(function RequestStreamHeader({
                   />
                 )}
               </div>
-            ))}
+              );
+            })}
             <span className="req-th req-th-chevron" />
           </div>
   );

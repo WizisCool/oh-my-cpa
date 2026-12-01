@@ -1,3 +1,4 @@
+import type { MessageKey } from '../i18n/catalog';
 import type { UsageEvent } from './usageEvents';
 import { outputTotalWithReasoning } from './tpsCalculation';
 
@@ -38,6 +39,18 @@ export function requestFailureCause(status: number | null | undefined, code?: st
 
 export type TokenSegmentKey = 'cache_read' | 'input' | 'reasoning' | 'output';
 
+export const TOKEN_SEGMENT_LABELS: Readonly<Record<TokenSegmentKey, MessageKey>> = {
+  cache_read: 'events.token_seg_cache_read',
+  input: 'events.token_seg_input',
+  reasoning: 'events.token_seg_reasoning',
+  output: 'events.token_seg_output',
+};
+
+/** A segment's colour as a CSS value, for a swatch drawn outside the bar (`RequestList.css`). */
+export function tokenSegmentColor(key: TokenSegmentKey): string {
+  return `var(--token-seg-${key.replace('_', '-')})`;
+}
+
 export interface TokenSegment {
   key: TokenSegmentKey;
   value: number;
@@ -48,6 +61,8 @@ export interface TokenComposition {
   segments: TokenSegment[];
   /** Reasoning the record reports but whose place in the totals cannot be proven; shown, not drawn. */
   unplacedReasoning: number;
+  /** True when the drawn segments reconcile cleanly to the reported total with no unplaced reasoning. */
+  isReconciled: boolean;
 }
 
 /**
@@ -60,7 +75,7 @@ export interface TokenComposition {
  * that guessed would show a share the record never established.
  */
 export function tokenComposition(tokens: UsageEvent['tokens'] | undefined): TokenComposition {
-  if (!tokens) return { segments: [], unplacedReasoning: 0 };
+  if (!tokens) return { segments: [], unplacedReasoning: 0, isReconciled: false };
   const input = Math.max(0, tokens.input || 0);
   const output = Math.max(0, tokens.output || 0);
   const reasoning = Math.max(0, tokens.reasoning || 0);
@@ -95,5 +110,8 @@ export function tokenComposition(tokens: UsageEvent['tokens'] | undefined): Toke
     { key: 'reasoning' as const, value: placedReasoning },
     { key: 'output' as const, value: textOutput },
   ].filter((segment) => segment.value > 0);
-  return { segments, unplacedReasoning };
+  const drawnTotal = segments.reduce((sum, segment) => sum + segment.value, 0);
+  const reportedTotal = Math.max(0, tokens.total || 0);
+  const isReconciled = drawnTotal > 0 && unplacedReasoning === 0 && drawnTotal === reportedTotal;
+  return { segments, unplacedReasoning, isReconciled };
 }

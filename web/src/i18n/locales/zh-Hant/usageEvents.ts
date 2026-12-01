@@ -280,7 +280,7 @@ export default {
   "events.col_key": "Key",
   "events.col_client": "客戶端",
   "events.col_ua": "UA",
-  "events.col_resizer": "調整列寬 (可雙擊重置)",
+  "events.col_resizer": "調整「{column}」欄寬（雙擊重設）",
   "events.columns": "顯示列",
   "events.columns_show_all": "全部顯示",
   "events.columns_reset_order": "還原預設順序",

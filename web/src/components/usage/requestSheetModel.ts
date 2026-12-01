@@ -2,6 +2,7 @@ import { formatCurrency, type DisplayCurrency } from '../../types/currencyDispla
 import type { MessageKey, TFunc } from '../../i18n/catalog';
 import { formatCacheRate } from '../../theme/cacheScale';
 import { effortBadgeName, effortStep } from '../../theme/effortScale';
+import { TEXT } from '../../theme/typography';
 import { modelMarkIconId } from '../../types/modelSquare';
 import type { BrandMark } from '../../types/brandMark';
 import type { PluginOAuthLogos } from '../../types/pluginOAuthProviders';
@@ -27,6 +28,7 @@ import { durationScaleMix } from '../../theme/durationScale';
 import type { TwoStopMix } from '../../theme/twoStopMix';
 import type { TpsCalculationMode } from '../../types/tpsCalculation';
 import type { UsageEvent } from '../../types/usageEvents';
+import { tokenComposition, type TokenSegment } from '../../types/requestDetailSummary';
 import { maskKeyText } from '../../utils/maskKey';
 import {
   REQUEST_COLUMNS,
@@ -80,7 +82,9 @@ export type SheetSegment =
   /** A brand mark drawn inline at the text's size: the model's maker. */
   | { kind: 'mark'; mark: SheetMark }
   /** A redaction bar. It carries nothing of the value it stands in for. */
-  | { kind: 'mask' };
+  | { kind: 'mask' }
+  /** Where the tokens went, the list's bar under the total: the cell's width, in proportion. */
+  | { kind: 'token_bar'; parts: readonly TokenSegment[] };
 
 export type SheetLine = SheetSegment[];
 
@@ -114,11 +118,11 @@ export interface RequestSheet {
 }
 
 /**
- * The narrowest sheet. The list's own floor leaves the flexible columns at
- * their minimum, which truncates most provider and model names; a picture has
- * no column to drag wider, so it starts with room for them.
+ * The narrowest sheet. The list's own floor leaves the model at its minimum,
+ * which truncates most model names; a picture has no column to drag wider, so it
+ * starts with room for one of 30-odd characters (the model takes 284px here).
  */
-export const SHEET_MIN_WIDTH = 1480;
+export const SHEET_MIN_WIDTH = 1600;
 
 export const SHEET_LINE_HEIGHT = 20;
 const ROW_MIN_HEIGHT = 72;
@@ -227,6 +231,21 @@ export function buildRequestSheet(input: RequestSheetInput): RequestSheet {
     );
     const providerKeyMask = provider.isOAuth ? '' : maskKeyText(event.provider_key_mask);
     const cache = eventCacheRate(event.tokens);
+    // When Cache is masked, collapse cache reads into input before building the token bar
+    // so the image never leaks whether cache reads occurred or their prompt share.
+    const sheetTokens = masks.has('cache')
+      ? (() => {
+          const rawInput = Math.max(0, event.tokens.input || 0);
+          const rawCacheRead = Math.max(0, event.tokens.cache_read || event.tokens.cached || 0);
+          return {
+            ...event.tokens,
+            input: rawCacheRead > rawInput ? rawInput + rawCacheRead : rawInput,
+            cached: 0,
+            cache_read: 0,
+          };
+        })()
+      : event.tokens;
+    const tokenParts = tokenComposition(sheetTokens);
     const durationScale = durationScaleMix(event.latency_ms);
     const tps = eventTokensPerSecond(event, input.tpsMode);
     const isCallView = input.modelView === 'call';
@@ -327,19 +346,10 @@ export function buildRequestSheet(input: RequestSheetInput): RequestSheet {
       tokens: {
         lines: [
           [
-            text(formatTokens(event.tokens.total, input.tokenStyle), 'fg', 13, 500),
-            text('tokens', 'muted', 11),
+            text(formatTokens(event.tokens.total, input.tokenStyle), 'fg', TEXT.body, 400, true),
+            text('tokens', 'muted', TEXT.caption),
           ],
-          [
-            text(`↑ ${formatTokens(event.tokens.input, input.tokenStyle)}`, 'muted', 11),
-            text(`↓ ${formatTokens(event.tokens.output, input.tokenStyle)}`, 'muted', 11),
-            ...(event.tokens.reasoning > 0
-              ? [
-                  { kind: 'glyph', glyph: 'reasoning', tone: 'muted' } as const,
-                  text(formatTokens(event.tokens.reasoning, input.tokenStyle), 'muted', 11),
-                ]
-              : []),
-          ],
+          ...(tokenParts.isReconciled ? [[{ kind: 'token_bar', parts: tokenParts.segments } as const]] : []),
         ],
       },
       cost: {
@@ -381,7 +391,7 @@ export function sheetStrings(sheet: RequestSheet): string[] {
     for (const column of sheet.columns) {
       for (const line of row.cells[column.id].lines) {
         for (const segment of line) {
-          if (segment.kind !== 'mask' && segment.kind !== 'glyph' && segment.kind !== 'mark') strings.push(segment.text);
+          if (segment.kind !== 'mask' && segment.kind !== 'glyph' && segment.kind !== 'mark' && segment.kind !== 'token_bar') strings.push(segment.text);
         }
       }
     }

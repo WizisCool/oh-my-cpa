@@ -277,7 +277,7 @@ export default {
   'events.col_key': 'Key',
   'events.col_client': '客户端',
   'events.col_ua': 'UA',
-  'events.col_resizer': '调整列宽 (可双击重置)',
+  'events.col_resizer': '调整“{column}”列宽（双击重置）',
   'events.columns': '显示列',
   'events.columns_show_all': '全部显示',
   'events.columns_reset_order': '恢复默认顺序',

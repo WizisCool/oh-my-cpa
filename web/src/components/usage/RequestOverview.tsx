@@ -23,7 +23,7 @@ import {
   type EventTokensPerSecondResult,
 } from '../../types/usageEventMetrics';
 import { clientDisplayName, eventClientId } from '../../types/clientAgents';
-import { requestFailureCause, tokenComposition, type TokenSegmentKey } from '../../types/requestDetailSummary';
+import { requestFailureCause, tokenComposition, TOKEN_SEGMENT_LABELS } from '../../types/requestDetailSummary';
 import './RequestList.css';
 import { EffortTag, Tag } from '../common/Tag';
 
@@ -40,13 +40,6 @@ export interface RequestOverviewProps {
   tokenStyle: TokenNumberStyle;
   onShowDiagnostics: () => void;
 }
-
-const SEGMENT_LABELS: Record<TokenSegmentKey, MessageKey> = {
-  cache_read: 'events.token_seg_cache_read',
-  input: 'events.token_seg_input',
-  reasoning: 'events.token_seg_reasoning',
-  output: 'events.token_seg_output',
-};
 
 /**
  * The request's first screen: what happened, by which way, how long it took and where the tokens
@@ -221,7 +214,7 @@ function TokenCard({ event, tokenStyle }: { event: DetailEvent; tokenStyle: Toke
       </div>
       {drawn > 0 ? (
         <>
-          <div className="req-bar" role="img" aria-label={segments.map((segment) => `${t(SEGMENT_LABELS[segment.key])} ${formatTokensFull(segment.value)}`).join(', ')}>
+          <div className="req-bar" role="img" aria-label={segments.map((segment) => `${t(TOKEN_SEGMENT_LABELS[segment.key])} ${formatTokensFull(segment.value)}`).join(', ')}>
             {segments.map((segment) => (
               <span
                 key={segment.key}
@@ -233,7 +226,7 @@ function TokenCard({ event, tokenStyle }: { event: DetailEvent; tokenStyle: Toke
           <dl className="req-legend">
             {segments.map((segment) => (
               <div key={segment.key}>
-                <dt><i className={`req-swatch is-${segment.key}`} />{t(SEGMENT_LABELS[segment.key])}</dt>
+                <dt><i className={`req-swatch is-${segment.key}`} />{t(TOKEN_SEGMENT_LABELS[segment.key])}</dt>
                 <dd data-tip={formatTokensFull(segment.value)}>{formatTokens(segment.value, tokenStyle)}</dd>
               </div>
             ))}
