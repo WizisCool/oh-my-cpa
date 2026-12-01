@@ -97,12 +97,14 @@ export function AutoComplete({
       <div
         ref={anchorRef}
         data-slot="autocomplete"
+        data-status={status}
         data-popup-open={showPopup ? '' : undefined}
         style={style}
         className={cn(
           'group/autocomplete relative inline-flex h-8 w-full min-w-0 items-center rounded-md border-0 bg-field text-body text-foreground shadow-well transition-[background-color,box-shadow] hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover focus-within:shadow-field-focus [@media(pointer:coarse)]:min-h-10',
           disabled && 'cursor-not-allowed opacity-50',
           status === 'error' && 'shadow-field-invalid focus-within:shadow-field-invalid-focus',
+          status === 'warning' && 'shadow-field-warning hover:not-focus-within:shadow-field-warning focus-within:shadow-field-warning-focus',
           className,
         )}
       >

@@ -62,6 +62,7 @@ export function Input({
     () => defaultValue !== undefined && defaultValue !== null && String(defaultValue).length > 0,
   );
   const isInvalid = ariaInvalid === true || ariaInvalid === 'true' || status === 'error';
+  const isWarning = status === 'warning' && !isInvalid;
   const hasAffix = prefix !== undefined || suffix !== undefined || Boolean(allowClear) || (showCount && props.maxLength !== undefined);
 
   const attachRef = React.useCallback(
@@ -93,6 +94,7 @@ export function Input({
         ref={attachRef}
         type={type}
         data-slot="input"
+        data-status={status}
         disabled={disabled}
         readOnly={readOnly}
         value={value}
@@ -108,6 +110,7 @@ export function Input({
                 FIELD_SURFACE,
                 'focus-visible:outline-none focus-visible:shadow-field-focus',
                 'aria-invalid:shadow-field-invalid aria-invalid:focus-visible:shadow-field-invalid-focus',
+                isWarning && 'shadow-field-warning hover:not-focus-within:not-disabled:shadow-field-warning focus-visible:shadow-field-warning-focus',
               ],
           SIZE_CLASSES[size],
           monospace && 'font-mono',
@@ -142,6 +145,7 @@ export function Input({
   return (
     <span
       data-slot="input"
+      data-status={status}
       data-disabled={disabled ? '' : undefined}
       data-invalid={isInvalid ? '' : undefined}
       style={style}
@@ -158,7 +162,9 @@ export function Input({
               FIELD_SURFACE,
               'focus-within:shadow-field-focus',
               isInvalid && 'shadow-field-invalid focus-within:shadow-field-invalid-focus',
-              disabled && 'cursor-not-allowed opacity-50 hover:bg-field hover:shadow-well',
+              isWarning && 'shadow-field-warning hover:not-focus-within:not-disabled:shadow-field-warning focus-within:shadow-field-warning-focus',
+              disabled && 'cursor-not-allowed opacity-50 hover:bg-field',
+              disabled && !isInvalid && !isWarning && 'hover:shadow-well',
             ],
         SIZE_CLASSES[size],
         monospace && 'font-mono',

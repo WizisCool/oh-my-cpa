@@ -1392,3 +1392,25 @@ test('a family on one device is that device\'s own choice and never part of the 
   assert.deepEqual(serializeFontRoles(shared), { ui: shared.ui });
   assert.deepEqual(parseDeviceFonts('Inter'), {});
 });
+
+test('form controls apply semantic warning shadow tokens and preserve borderless keyboard focus', () => {
+  for (const rel of [
+    'components/ui/input.tsx',
+    'components/ui/textarea.tsx',
+    'components/ui/number-input.tsx',
+    'components/ui/select.tsx',
+    'components/ui/combobox.tsx',
+    'components/ui/autocomplete.tsx',
+  ]) {
+    const src = readStrippedSource(rel);
+    assert.match(src, /(?<![\w-])shadow-field-warning(?![\w-])/, `${rel} must use shadow-field-warning`);
+    assert.match(src, /(?<![\w-])shadow-field-warning-focus(?![\w-])/, `${rel} must use shadow-field-warning-focus`);
+    assert.doesNotMatch(src, /shadow-\[inset_0_0_0_1px_var\(--warn\)\]/, `${rel} must not hardcode warning shadow`);
+  }
+  const numberInputSrc = readStrippedSource('components/ui/number-input.tsx');
+  assert.match(numberInputSrc, /variant === 'borderless'[\s\S]*?bg-transparent shadow-none focus-within:shadow-field-focus/);
+
+  const fieldSrc = readStrippedSource('components/ui/field.tsx');
+  assert.match(fieldSrc, /data-invalid=\{error \? '' : undefined\}/);
+  assert.match(fieldSrc, /data-disabled=\{disabled \? '' : undefined\}/);
+});

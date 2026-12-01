@@ -70,7 +70,8 @@ function SelectTrigger({
           : 'bg-field shadow-well hover:enabled:not-data-[popup-open]:bg-field-hover hover:enabled:not-data-[popup-open]:shadow-field-hover focus-visible:not-data-[popup-open]:shadow-focus data-[popup-open]:shadow-field-focus',
         'disabled:cursor-not-allowed disabled:opacity-50',
         status === 'error' && 'shadow-field-invalid focus-visible:shadow-field-invalid-focus data-[popup-open]:shadow-field-invalid-focus',
-        status === 'warning' && 'shadow-[inset_0_0_0_1px_var(--warn)]',
+        status === 'warning'
+          && 'shadow-field-warning hover:enabled:not-data-[popup-open]:shadow-field-warning focus-visible:shadow-field-warning-focus focus-visible:not-data-[popup-open]:shadow-field-warning-focus data-[popup-open]:shadow-field-warning-focus',
         size === 'sm' && 'h-7 pl-2.5 pr-2 text-body',
         size === 'default' && 'h-8 pl-3 pr-2.5 text-body',
         size === 'lg' && 'h-10 pl-3.5 pr-3 text-body',
@@ -367,6 +368,7 @@ function Select<V extends SelectPrimitiveValue = string>(rawProps: SimpleSelectP
       }}
     >
       <SelectTrigger
+        id={id}
         size={normalizeSize(size)}
         variant={variant}
         status={status}
