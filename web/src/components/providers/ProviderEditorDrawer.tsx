@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { ConnectionPoolEditor } from './ConnectionPoolEditor';
 import { EMPTY_CONNECTION_POOL_DRAFT, buildConnectionPool } from './connectionPool';
 import { AutoComplete } from '@/components/ui/autocomplete';
@@ -146,6 +147,7 @@ export function ProviderEditorDrawer({
   ...editor
 }: ProviderEditorDrawerProps & { familyDisplayNames: Record<string, string> }) {
   const t = useT();
+  const fieldIdPrefix = useId();
   const {
     createProviderMutation,
     updateProviderMutation,
@@ -323,7 +325,9 @@ export function ProviderEditorDrawer({
             <div>
               <Field
                 label={t('pro.field_family')}
+                htmlFor={`${fieldIdPrefix}-family`}
                 required
+                disabled={createProviderMutation.isPending || updateProviderMutation.isPending}
                 extra={editingProvider && formFamily !== editingProvider.family
                   ? t(formFamily !== 'openai-compatibility' && formKeys.length > 1
                     ? 'pro.family_change_keys_hint'
@@ -331,7 +335,7 @@ export function ProviderEditorDrawer({
                   : undefined}
               >
                 <Select
-                  aria-label={t('pro.field_family')}
+                  id={`${fieldIdPrefix}-family`}
                   value={formFamily}
                   onChange={(val) => {
                     setFormFamily(val);
@@ -349,8 +353,9 @@ export function ProviderEditorDrawer({
               </Field>
             </div>
             <div>
-              <Field label={t('pro.field_name')} required>
+              <Field label={t('pro.field_name')} htmlFor={`${fieldIdPrefix}-name`} required>
                 <Input
+                  id={`${fieldIdPrefix}-name`}
                   value={formName}
                   onChange={(e) => {
                   const val = e.target.value;
@@ -369,9 +374,11 @@ export function ProviderEditorDrawer({
           <Field
             required={lookupProviderFamily(formFamily)?.requiresBaseURL ?? false}
             label={t('pro.field_base_url')}
+            htmlFor={`${fieldIdPrefix}-base-url`}
             extra={t('pro.field_base_url_desc')}
           >
             <Input
+              id={`${fieldIdPrefix}-base-url`}
               value={formBaseURL}
               onChange={(e) => {
                 const val = e.target.value;
@@ -425,10 +432,12 @@ export function ProviderEditorDrawer({
           {/* Website: console metadata, deliberately not a CPA field. */}
           <Field
             label={t('pro.field_website')}
+            htmlFor={`${fieldIdPrefix}-website`}
             error={websiteInputState.status === 'error' ? websiteInputState.help : undefined}
             extra={t('pro.field_website_desc')}
           >
             <Input
+              id={`${fieldIdPrefix}-website`}
               value={formWebsite}
               onChange={(e) => setFormWebsite(e.target.value)}
               placeholder="https://example.com"
@@ -441,8 +450,9 @@ export function ProviderEditorDrawer({
           {/* Prefix & Priority */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <Field label={t('pro.field_prefix')}>
+              <Field label={t('pro.field_prefix')} htmlFor={`${fieldIdPrefix}-prefix`}>
                 <Input
+                  id={`${fieldIdPrefix}-prefix`}
                   value={formPrefix}
                   onChange={(e) => setFormPrefix(e.target.value)}
                   placeholder="e.g. prefix"
@@ -450,8 +460,9 @@ export function ProviderEditorDrawer({
               </Field>
             </div>
             <div>
-              <Field label={t('pro.field_priority')}>
+              <Field label={t('pro.field_priority')} htmlFor={`${fieldIdPrefix}-priority`}>
                 <NumberInput
+                  id={`${fieldIdPrefix}-priority`}
                   value={formPriority}
                   onChange={(val) => setFormPriority(val)}
                   placeholder="e.g. 1"
@@ -462,8 +473,9 @@ export function ProviderEditorDrawer({
           </div>
 
           {/* Test Model */}
-          <Field label={t('pro.field_test_model')}>
+          <Field label={t('pro.field_test_model')} htmlFor={`${fieldIdPrefix}-test-model`}>
             <Select
+              id={`${fieldIdPrefix}-test-model`}
               value={
                 formTestModel === '' || formModels.some((m) => m.name === formTestModel)
                   ? formTestModel

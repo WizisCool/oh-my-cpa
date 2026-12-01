@@ -684,7 +684,8 @@ export function Combobox<
               'hover:not-data-[popup-open]:bg-field-hover hover:not-data-[popup-open]:shadow-field-hover focus-visible:not-data-[popup-open]:shadow-focus data-[popup-open]:shadow-field-focus',
               disabled && 'pointer-events-none cursor-not-allowed opacity-50',
               status === 'error' && 'shadow-field-invalid focus-visible:shadow-field-invalid-focus',
-              status === 'warning' && 'shadow-[inset_0_0_0_1px_var(--warn)]',
+              status === 'warning'
+                && 'shadow-field-warning hover:not-data-[popup-open]:shadow-field-warning focus-visible:shadow-field-warning-focus focus-visible:not-data-[popup-open]:shadow-field-warning-focus data-[popup-open]:shadow-field-warning-focus',
               !isMultiple && resolvedSize === 'sm' && 'h-7 pl-2.5 pr-2 text-body',
               !isMultiple && resolvedSize === 'default' && 'h-8 pl-3 pr-2.5 text-body',
               !isMultiple && resolvedSize === 'lg' && 'h-10 pl-3.5 pr-3 text-body',

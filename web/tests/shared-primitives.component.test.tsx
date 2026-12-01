@@ -310,6 +310,34 @@ describe('NumberInput', () => {
     expect(wheelOver(input, -100)).toBe(true);
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it('forwards object and callback refs directly to the underlying spinbutton input', () => {
+    const objectRef = React.createRef<HTMLInputElement>();
+    const { unmount } = render(<NumberInput ref={objectRef} value={7} />);
+    const spinbutton = screen.getByRole('spinbutton');
+    expect(objectRef.current).toBe(spinbutton);
+
+    act(() => objectRef.current?.focus());
+    expect(document.activeElement).toBe(spinbutton);
+    unmount();
+
+    const seen: Array<HTMLInputElement | null> = [];
+    const cleanedUp = vi.fn();
+    const stringView = render(
+      <NumberInput<string>
+        stringMode
+        value="1.25"
+        onChange={() => undefined}
+        ref={(node) => {
+          seen.push(node);
+          return cleanedUp;
+        }}
+      />,
+    );
+    expect(seen).toEqual([screen.getByRole('spinbutton')]);
+    stringView.unmount();
+    expect(cleanedUp).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('Meter', () => {

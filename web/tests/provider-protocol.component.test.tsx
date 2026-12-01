@@ -240,3 +240,56 @@ it('shows, validates, and saves request-scoped error rules for Vertex providers'
     });
   } finally { view.unmount(); }
 });
+
+it('associates every single-control Field label with its focusable control in ProviderEditorDrawer', async () => {
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  installOmcApi({ providers: [PROVIDER] });
+  const view = renderWithOmc(<Editor />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
+
+    const family = await screen.findByRole('combobox', { name: 'Driver / Protocol' });
+    const name = screen.getByRole('textbox', { name: 'Provider Display Name' }) as HTMLInputElement;
+    const baseUrl = screen.getByRole('textbox', { name: 'Endpoint Base URL' }) as HTMLInputElement;
+    const website = screen.getByRole('textbox', { name: 'Website' }) as HTMLInputElement;
+    const prefix = screen.getByRole('textbox', { name: 'Prefix' }) as HTMLInputElement;
+    const priority = screen.getByRole('spinbutton', { name: 'Priority' }) as HTMLInputElement;
+    const testModel = screen.getByRole('combobox', { name: 'Test Model' });
+
+    // Confirm DOM <label htmlFor> lookup matches the exact same focusable controls.
+    expect(screen.getByLabelText(/Driver \/ Protocol/)).toBe(family);
+    expect(screen.getByLabelText(/Provider Display Name/)).toBe(name);
+    expect(screen.getByLabelText(/Endpoint Base URL/)).toBe(baseUrl);
+    expect(screen.getByLabelText('Website')).toBe(website);
+    expect(screen.getByLabelText('Prefix')).toBe(prefix);
+    expect(screen.getByLabelText('Priority')).toBe(priority);
+    expect(screen.getByLabelText('Test Model')).toBe(testModel);
+
+    expect(name.value).toBe('Relay');
+    expect(baseUrl.value).toBe(PROVIDER.base_url);
+    expect(website.value).toBe(PROVIDER.website);
+
+    const controls = [family, name, baseUrl, website, prefix, priority, testModel];
+    const ids = controls.map((control) => control.id);
+    expect(ids.every((id) => id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(controls.length);
+
+    for (const control of controls) {
+      const fieldRoot = control.closest('[data-slot="field"]');
+      const label = fieldRoot?.querySelector('label');
+      expect(label?.getAttribute('for')).toBe(control.id);
+    }
+
+    // Invalid website marks the enclosing Field with data-invalid without leaking DOM disabled.
+    const websiteField = website.closest('[data-slot="field"]')!;
+    const familyField = family.closest('[data-slot="field"]')!;
+    expect(familyField.hasAttribute('disabled')).toBe(false);
+    expect(websiteField.hasAttribute('data-invalid')).toBe(false);
+    fireEvent.change(website, { target: { value: 'invalid-url' } });
+    expect(websiteField.getAttribute('data-invalid')).toBe('');
+    expect(screen.getByRole('alert').textContent).toBeTruthy();
+    fireEvent.change(website, { target: { value: 'https://relay.example.test' } });
+    expect(websiteField.hasAttribute('data-invalid')).toBe(false);
+  } finally { view.unmount(); }
+});
