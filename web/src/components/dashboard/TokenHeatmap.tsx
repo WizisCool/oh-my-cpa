@@ -42,6 +42,7 @@ import type { Heatmap3DActiveAnchor, Heatmap3DTransitionMode, TokenHeatmap3DProp
 import { isMotionReduced } from '../../utils/motionPreference';
 import { LoadFailure } from '../feedback';
 import { formatCalendarDay } from '../../utils/dateTimeFormat';
+import { OptionalSurfaceBoundary } from '../common/DeferredMount';
 import { Panel } from '../common/Panel';
 import { LoadingRegion } from '../common/Placeholder';
 import { HeatmapPlaceholder } from './DashboardSkeleton';
@@ -420,9 +421,14 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
   const parseView = React.useRef(parseHeatmapView).current;
   const viewPref = usePreference<HeatmapView>(HEATMAP_VIEW_PREFERENCE, DEFAULT_HEATMAP_VIEW, parseView);
   const view = viewPref.value;
-  const [viewPhase, setViewPhase] = React.useState<HeatmapViewPhase>(() => (view === '3d' ? 'idle-3d' : 'idle-grid'));
+  // Never mount the lazy 3D surface until its chunk has resolved so a failed import keeps Grid live.
+  const [viewPhase, setViewPhase] = React.useState<HeatmapViewPhase>(
+    () => (view === '3d' && loadTokenHeatmap3D.loaded() ? 'idle-3d' : 'idle-grid'),
+  );
   const viewPhaseRef = React.useRef<HeatmapViewPhase>(viewPhase);
   viewPhaseRef.current = viewPhase;
+  const [threeDFailure, setThreeDFailure] = React.useState<'load' | 'context' | null>(null);
+  const [threeDRetrySeq, setThreeDRetrySeq] = React.useState(0);
   const [focusDay, setFocusDay] = React.useState<string | null>(null);
   const [popupTarget, setPopupTarget] = React.useState<HeatmapPopupTarget | null>(null);
   const [active3d, setActive3d] = React.useState<Heatmap3DActiveAnchor | null>(null);
@@ -530,11 +536,11 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
     interactiveSwitchRef.current = false;
 
     if (view === '3d') {
+      setThreeDFailure(null);
       if (viewPhaseRef.current === 'idle-3d') return;
       const reduced = isMotionReduced();
-      void loadTokenHeatmap3D()
-        .catch(() => undefined)
-        .then(() => {
+      void loadTokenHeatmap3D().then(
+        () => {
           if (switchSeqRef.current !== seq) return;
           if (!isInteractive || reduced) {
             setViewPhase('idle-3d');
@@ -551,11 +557,19 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
             transitionTimerRef.current = undefined;
             if (switchSeqRef.current === seq) setViewPhase('idle-3d');
           }, GRID_EXIT_TRANSITION_MS);
-        });
+        },
+        () => {
+          if (switchSeqRef.current !== seq) return;
+          clearTransitionTimer();
+          setThreeDFailure('load');
+          setViewPhase('idle-grid');
+        },
+      );
       return;
     }
 
     // Target view is 'grid'.
+    setThreeDFailure(null);
     if (viewPhaseRef.current === 'idle-grid') return;
     if (!isInteractive || isMotionReduced()) {
       setViewPhase('idle-grid');
@@ -566,15 +580,29 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
       transitionTimerRef.current = undefined;
       if (switchSeqRef.current === seq) setViewPhase('idle-grid');
     }, ISO_EXIT_FALLBACK_MS);
-  }, [clearTransitionTimer, view]);
+  }, [clearTransitionTimer, threeDRetrySeq, view]);
 
   const handle3dExitComplete = React.useCallback(() => {
     clearTransitionTimer();
     setViewPhase((current) => (current === 'to-grid' ? 'idle-grid' : current));
   }, [clearTransitionTimer]);
 
+  const handle3dUnavailable = React.useCallback(() => {
+    clearTransitionTimer();
+    setActive3d(null);
+    setThreeDFailure('context');
+    setViewPhase('idle-grid');
+  }, [clearTransitionTimer]);
+
+  const handleRetry3d = React.useCallback(() => {
+    interactiveSwitchRef.current = true;
+    setThreeDFailure(null);
+    setThreeDRetrySeq((count) => count + 1);
+  }, []);
+
   const handle3dViewportSync = React.useCallback((viewport: HeatmapViewportHint) => {
     sharedViewportRef.current = viewport;
+    if (pendingGridViewportRef.current) pendingGridViewportRef.current = viewport;
   }, []);
 
   const showGrid = viewPhase === 'idle-grid' || viewPhase === 'to-3d' || viewPhase === 'to-grid';
@@ -1074,6 +1102,15 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
             />
           )}
 
+          {view === '3d' && threeDFailure && (
+            <LoadFailure
+              className="heatmap-alert heatmap-stale-alert"
+              tone="warning"
+              title={t(threeDFailure === 'context' ? 'dash.heatmap.context_3d_error' : 'dash.heatmap.load_3d_error')}
+              onRetry={threeDFailure === 'load' ? handleRetry3d : undefined}
+            />
+          )}
+
           {/* Shared locked-geometry stage: 2D grid and 3D canvas occupy the exact same rectangle so
               switching views causes zero width/height shift and can cross-morph cleanly in place. */}
           <div className="heatmap-stage" ref={stageRef}>
@@ -1083,7 +1120,7 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
               <div
                 className={`heatmap-scroll${viewPhase === 'to-3d' ? ' is-exiting' : viewPhase === 'to-grid' ? ' is-entering' : ''}`}
                 ref={scrollRef}
-                aria-hidden={view !== 'grid' ? true : undefined}
+                aria-hidden={show3d && view === '3d' ? true : undefined}
                 style={{ '--heatmap-columns': columns } as React.CSSProperties}
               >
                 {/* The month axis mirrors the body below - a pinned corner, then the same tracks - so a
@@ -1125,7 +1162,7 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
                   >
                     {cellRows}
                   </div>
-                  {view === 'grid' && popupTarget && popupTarget.timezone === timezone && entries.has(popupTarget.day) && (
+                  {!show3d && popupTarget && popupTarget.timezone === timezone && entries.has(popupTarget.day) && (
                     <ActiveHeatmapTooltip
                       key={popupTarget.day}
                       target={popupTarget}
@@ -1140,27 +1177,30 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
 
             {show3d && (
               <>
-                <React.Suspense fallback={null}>
-                  <LazyTokenHeatmap3D
-                    cells={cells}
-                    columns={columns}
-                    entries={entries}
-                    classifyCell={classifyCell}
-                    rampMax={rampMax}
-                    monthLabels={monthLabels}
-                    formatAriaLabel={formatAriaLabel}
-                    canvasLabel={t('dash.heatmap.canvas_label')}
-                    pinnedDay={active3d?.pinned ? active3d.day : null}
-                    initialViewport={sharedViewportRef.current}
-                    transitionMode={transitionMode3d}
-                    getFlatGeometry={getFlatGeometry}
-                    onExitComplete={handle3dExitComplete}
-                    onViewportSync={handle3dViewportSync}
-                    onWheelPassThrough={cueZoomHint}
-                    legendHost={legendHost}
-                    onActiveChange={setActive3d}
-                  />
-                </React.Suspense>
+                <OptionalSurfaceBoundary key={threeDRetrySeq} fallback={null}>
+                  <React.Suspense fallback={null}>
+                    <LazyTokenHeatmap3D
+                      cells={cells}
+                      columns={columns}
+                      entries={entries}
+                      classifyCell={classifyCell}
+                      rampMax={rampMax}
+                      monthLabels={monthLabels}
+                      formatAriaLabel={formatAriaLabel}
+                      canvasLabel={t('dash.heatmap.canvas_label')}
+                      pinnedDay={active3d?.pinned ? active3d.day : null}
+                      initialViewport={sharedViewportRef.current}
+                      transitionMode={transitionMode3d}
+                      getFlatGeometry={getFlatGeometry}
+                      onExitComplete={handle3dExitComplete}
+                      onViewportSync={handle3dViewportSync}
+                      onWheelPassThrough={cueZoomHint}
+                      onUnavailable={handle3dUnavailable}
+                      legendHost={legendHost}
+                      onActiveChange={setActive3d}
+                    />
+                  </React.Suspense>
+                </OptionalSurfaceBoundary>
                 {view === '3d' && active3d && entries.has(active3d.day) && (
                   <ActiveHeatmap3DTooltip
                     key={`${active3d.day}:${active3d.pinned ? 'pin' : 'hover'}`}
@@ -1179,7 +1219,7 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
               and accessible name. Both 2D cells and 3D rounded square prisms share the same
               rounded-square legend geometry. */}
           <div className="heatmap-foot">
-            {view === '3d' && (
+            {view === '3d' && !threeDFailure && (
               <span className="heatmap-hint" ref={hintRef}>
                 <span className="heatmap-hint-pointer">{t('dash.heatmap.hint_3d', { key: ZOOM_MODIFIER_KEY })}</span>
                 <span className="heatmap-hint-touch">{t('dash.heatmap.hint_3d_touch')}</span>

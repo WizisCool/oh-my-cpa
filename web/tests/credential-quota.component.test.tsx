@@ -1730,6 +1730,28 @@ describe('dashboard model panels and heatmap alignment states', () => {
       ],
     }));
 
+    const noop = () => undefined;
+    const gradient = { addColorStop: noop };
+    const fakeContext = new Proxy({}, {
+      get: (_target, key) => {
+        if (key === 'createLinearGradient') return () => gradient;
+        if (key === 'measureText') return () => ({ width: 24 });
+        return noop;
+      },
+      set: () => true,
+    }) as unknown as CanvasRenderingContext2D;
+    const originalPath2D = (globalThis as { Path2D?: unknown }).Path2D;
+    (globalThis as { Path2D?: unknown }).Path2D = class { moveTo() {} lineTo() {} quadraticCurveTo() {} closePath() {} };
+    const contextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeContext as never);
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const isStage = this.dataset.testid === 'heatmap-3d-stage' || this.classList.contains('heatmap-3d-canvas');
+      const isLegend = this.classList.contains('heatmap-legend-3d') || this.classList.contains('heatmap-legend-swatch');
+      const width = isStage ? 580 : isLegend ? 12 : 0;
+      const height = isStage ? 180 : isLegend ? 12 : 0;
+      return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON: () => ({}) } as DOMRect;
+    });
+    setReducedMotionPreference('on');
+
     const t = makeT('en');
     const view = renderWithOmc(
       <MemoryRouter>
@@ -1760,8 +1782,11 @@ describe('dashboard model panels and heatmap alignment states', () => {
       expect(within(view.container).getByRole('button', { name: t('dash.heatmap.zoom_out') })).toBeTruthy();
 
       const canvas = within(stage).getByRole('img', { name: t('dash.heatmap.canvas_label') });
-      // Keyboard arrow navigates to the latest measured day (preview tooltip without link yet),
+      // First Home press lands directly on the oldest day; End jumps to the newest measured day,
       // Enter pins it with the real Router drill-down link, and Escape dismisses cleanly.
+      fireEvent.keyDown(canvas, { key: 'Home' });
+      expect(await screen.findByText(t('dash.heatmap.tip_no_requests'))).toBeTruthy();
+
       fireEvent.keyDown(canvas, { key: 'End' });
       expect(await screen.findByText('150K')).toBeTruthy();
       expect(screen.queryByRole('link', { name: t('dash.heatmap.open_requests') })).toBeNull();
@@ -1773,6 +1798,12 @@ describe('dashboard model panels and heatmap alignment states', () => {
       fireEvent.keyDown(canvas, { key: 'Escape' });
       expect(screen.queryByRole('link', { name: t('dash.heatmap.open_requests') })).toBeNull();
 
+      // Shift + ArrowRight rotates the 3D angle and surfaces Reset; 0 resets the angle back.
+      fireEvent.keyDown(canvas, { key: 'ArrowRight', shiftKey: true });
+      expect(await within(stage).findByRole('button', { name: t('dash.heatmap.reset_view') })).toBeTruthy();
+      fireEvent.keyDown(canvas, { key: '0' });
+      await waitFor(() => expect(within(stage).queryByRole('button', { name: t('dash.heatmap.reset_view') })).toBeNull());
+
       // Preference write targeted omc_heatmap_view with "3d".
       expect(api.requests.some((req) => req.method === 'PUT' && req.path === '/preferences/omc_heatmap_view' && req.body === '3d')).toBe(true);
 
@@ -1780,8 +1811,19 @@ describe('dashboard model panels and heatmap alignment states', () => {
       fireEvent.click(within(view.container).getByRole('radio', { name: t('dash.heatmap.view_grid') }));
       await within(view.container).findByRole('grid');
       expect(view.container.querySelector('[data-testid="heatmap-3d-stage"]')).toBeNull();
+
+      // If the browser cannot allocate a 2D context, switching to 3D keeps Grid usable and explains why.
+      contextSpy.mockReturnValue(null as never);
+      fireEvent.click(within(view.container).getByRole('radio', { name: t('dash.heatmap.view_3d') }));
+      expect(await within(view.container).findByText(t('dash.heatmap.context_3d_error'))).toBeTruthy();
+      expect(within(view.container).getByRole('grid')).toBeTruthy();
+      expect(view.container.querySelector('[data-testid="heatmap-3d-stage"]')).toBeNull();
     } finally {
       view.unmount();
+      setReducedMotionPreference('system');
+      rectSpy.mockRestore();
+      contextSpy.mockRestore();
+      (globalThis as { Path2D?: unknown }).Path2D = originalPath2D;
     }
   });
 

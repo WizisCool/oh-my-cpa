@@ -114,10 +114,14 @@ export interface TokenHeatmap3DProps {
    * steps and takes them through the same tip-over and rise as the field.
    */
   legendHost?: HTMLElement | null;
+  /** Called if the browser cannot supply a 2D rendering context so the parent keeps Grid active. */
+  onUnavailable?: () => void;
   onActiveChange: (active: Heatmap3DActiveAnchor | null) => void;
 }
 
 const TOUCH_PICK_PADDING_PX = 12;
+/** Degrees rotated per Shift + ArrowLeft / ArrowRight key press. */
+const KEY_TURN_STEP_DEG = 8;
 /** Width of the fade where zoomed-in columns run off the stage's top and left edges. */
 const STAGE_EDGE_FADE_PX = 12;
 /** Movement before a press becomes a drag, so a tap that wobbles still opens its day. */
@@ -593,6 +597,7 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
   onViewportSync,
   onWheelPassThrough,
   legendHost = null,
+  onUnavailable,
   onActiveChange,
 }) {
   const t = useT();
@@ -616,6 +621,7 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
   const callbacksRef = React.useRef({
     onActiveChange,
     onExitComplete,
+    onUnavailable,
     onViewportSync,
     onWheelPassThrough,
     getFlatGeometry,
@@ -625,6 +631,7 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
   callbacksRef.current = {
     onActiveChange,
     onExitComplete,
+    onUnavailable,
     onViewportSync,
     onWheelPassThrough,
     getFlatGeometry,
@@ -647,6 +654,8 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
     if (engine.frame) {
       cancelAnimationFrame(engine.frame);
       engine.frame = 0;
+      // Preserve pending animation work so re-entering the viewport or route resumes it cleanly.
+      engine.dirty = true;
     }
   }, []);
 
@@ -937,7 +946,7 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
     const liftPx = Math.max(4, scale * 0.22);
     const tileDepth = ISO.disc * tiltT;
 
-    const prism = buildIsoPrismFrame(view.azimuth, tilt, scale, view.halfRatio, view.cornerFrac);
+    const prism = buildIsoPrismFrame(view.azimuth, tilt, scale, view.halfRatio, view.cornerFrac, view.halfRatioY);
     engine.lastPrism = prism;
 
     const enterStart = engine.enterStart;
@@ -948,7 +957,7 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
     // pixels; snapping their edges the same way keeps the handoff frame free of half-pixel rims.
     const isFlatFrame = tiltT === 0;
     const snapHalfX = view.halfRatio * scale;
-    const snapHalfY = snapHalfX * tilt;
+    const snapHalfY = view.halfRatioY * scale * tilt;
 
     for (const bar of engine.bars) {
       bar.sx = ox + bar.u * scale;
@@ -978,7 +987,7 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
     ctx.clearRect(0, 0, viewW, viewH);
     if (canvasAlpha <= 0.005) return;
 
-    const prismKey = `${Math.round(view.azimuth * 10)}:${Math.round(tilt * 1000)}:${Math.round(scale * 10)}:${Math.round(view.halfRatio * 1000)}:${Math.round(view.cornerFrac * 1000)}`;
+    const prismKey = `${Math.round(view.azimuth * 10)}:${Math.round(tilt * 1000)}:${Math.round(scale * 10)}:${Math.round(view.halfRatio * 1000)}:${Math.round(view.halfRatioY * 1000)}:${Math.round(view.cornerFrac * 1000)}`;
     const paths = ensureFramePaths(engine, prism, prismKey);
     const cache = ensureGradientCache(ctx, engine.gradCache, colors, prism, prismKey, engine.dim, tiltT);
 
@@ -1502,8 +1511,11 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
       ISO.azimuth + engine.turn,
       ISO.tilt,
     );
-    engine.targetPanU = clamped.panU;
-    engine.targetPanV = clamped.panV;
+    if (clamped.panU !== engine.targetPanU || clamped.panV !== engine.targetPanV) {
+      engine.cameraHint = null;
+      engine.targetPanU = clamped.panU;
+      engine.targetPanV = clamped.panV;
+    }
   }, []);
 
   const setActiveBar = React.useCallback(
@@ -1856,6 +1868,10 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
       ctxRef.current = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
     } catch {
       ctxRef.current = null;
+    }
+    if (!ctxRef.current) {
+      callbacksRef.current.onUnavailable?.();
+      return undefined;
     }
 
     const syncFont = () => {
@@ -2455,21 +2471,40 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
       return;
     }
 
+    if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      if (!isInteractive()) return;
+      const delta = event.key === 'ArrowRight' ? KEY_TURN_STEP_DEG : -KEY_TURN_STEP_DEG;
+      const nextTurn = clamp(engine.turn + delta, -ISO.maxTurn, ISO.maxTurn);
+      if (nextTurn !== engine.turn) {
+        engine.turn = nextTurn;
+        engine.velocity = 0;
+        engine.resetting = false;
+        requestDraw();
+      }
+      return;
+    }
+
     const moveKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'] as const;
     const key = moveKeys.find((candidate) => candidate === event.key);
     if (!key) return;
     event.preventDefault();
 
+    const orderedCells = callbacksRef.current.cells as HeatmapCell[];
     const currentDay = engine.active >= 0 ? engine.bars[engine.active]?.day ?? null : null;
-    const nextDay = currentDay === null
-      ? heatmapFocusDay(callbacksRef.current.cells as HeatmapCell[], null)
-      : heatmapMoveFocus(callbacksRef.current.cells as HeatmapCell[], currentDay, key);
+    const nextDay = key === 'Home'
+      ? orderedCells[0]?.day ?? null
+      : key === 'End'
+        ? orderedCells[orderedCells.length - 1]?.day ?? null
+        : currentDay === null
+          ? heatmapFocusDay(orderedCells, null)
+          : heatmapMoveFocus(orderedCells, currentDay, key);
     if (!nextDay) return;
     const nextIdx = engine.barIndexByDay.get(nextDay);
     if (nextIdx !== undefined) {
       setActiveBar(nextIdx, 'key', false);
     }
-  }, [handleResetView, setActiveBar, zoomByStep]);
+  }, [handleResetView, isInteractive, requestDraw, setActiveBar, zoomByStep]);
 
   const handleBlur = React.useCallback(() => {
     const engine = engineRef.current!;

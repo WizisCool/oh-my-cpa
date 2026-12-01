@@ -403,16 +403,18 @@ export function buildIsoPrismFrame(
   scale: number,
   halfRatio: number = ISO.half,
   cornerFrac: number = ISO.cornerFrac,
+  halfRatioY: number = halfRatio,
 ): IsoPrismFrame {
   const rad = (azimuthDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const halfS = halfRatio * scale;
+  const halfX = halfRatio * scale;
+  const halfY = halfRatioY * scale;
 
-  const exX = halfS * cos;
-  const exY = halfS * sin * tilt;
-  const eyX = -halfS * sin;
-  const eyY = halfS * cos * tilt;
+  const exX = halfX * cos;
+  const exY = halfX * sin * tilt;
+  const eyX = -halfY * sin;
+  const eyY = halfY * cos * tilt;
 
   const p0: Point2D = { x: -exX - eyX, y: -exY - eyY }; // back
   const p1: Point2D = { x: exX - eyX, y: exY - eyY };   // right
@@ -614,8 +616,10 @@ export interface IsoScreenTransform {
   scale: number;
   ox: number;
   oy: number;
-  /** Half of a square's side, in ground units (cell pitch = 1). */
+  /** Half of a square's side along columns, in ground units (column pitch = 1). */
   halfRatio: number;
+  /** Half of a square's side along rows before `tilt`, keeping flat squares `cell × cell` when `rowPitch !== colPitch`. */
+  halfRatioY: number;
   /** Corner rounding share along each half-edge (see `buildIsoPrismFrame`). */
   cornerFrac: number;
   /** Canvas x left of which nothing is drawn (the 2D grid's pinned weekday gutter). */
@@ -629,6 +633,7 @@ export interface IsoFlatEndpoint {
   ox: number;
   oy: number;
   halfRatio: number;
+  halfRatioY: number;
   cornerFrac: number;
   clipLeft: number;
   /** The week at the centre of the 2D view; it stays under the reader's eye through the motion. */
@@ -645,6 +650,7 @@ export function createIsoScreenTransform(): IsoScreenTransform {
     ox: 0,
     oy: 0,
     halfRatio: ISO.half,
+    halfRatioY: ISO.half,
     cornerFrac: ISO.cornerFrac,
     clipLeft: 0,
   };
@@ -674,6 +680,7 @@ export function isoFlatEndpointFromGeometry(
     ox: geometry.originX + (safeColumns / 2 - 0.5) * colPitch + cell / 2,
     oy: geometry.originY + 3 * rowPitch + cell / 2,
     halfRatio: cell / (2 * colPitch),
+    halfRatioY: cell / (2 * rowPitch),
     cornerFrac: clamp(geometry.radius / cell, 0, 0.5),
     clipLeft: Math.max(0, geometry.clipLeft),
     anchorColumn: clamp((centerX - geometry.originX - cell / 2) / colPitch, 0, safeColumns - 1),
@@ -704,6 +711,7 @@ export function isoFlatEndpointFromCamera(
     ox,
     oy,
     halfRatio: ISO.half,
+    halfRatioY: ISO.half,
     cornerFrac: ISO.cornerFrac,
     clipLeft: 0,
     anchorColumn: clamp((width / 2 - ox) / scale + safeColumns / 2 - 0.5, 0, safeColumns - 1),
@@ -736,6 +744,7 @@ export function isoSettledTransform(
   out.ox = width / 2 - (fitCx + clamped.panU) * scale;
   out.oy = ISO_STAGE_PAD.top + availH / 2 - (fitCy + clamped.panV) * scale;
   out.halfRatio = ISO.half;
+  out.halfRatioY = ISO.half;
   out.cornerFrac = ISO.cornerFrac;
   out.clipLeft = 0;
   return clamped;
@@ -772,6 +781,7 @@ export function resolveIsoMorph(
   out.ox = lerp(a0x, a3x, e) - scale * xA * Math.cos(rad);
   out.oy = lerp(a0y, a3y, e) - scale * xA * Math.sin(rad) * tilt;
   out.halfRatio = lerp(flat.halfRatio, settled.halfRatio, e);
+  out.halfRatioY = lerp(flat.halfRatioY, settled.halfRatioY, e);
   out.cornerFrac = lerp(flat.cornerFrac, settled.cornerFrac, e);
   // The gutter's cover slides away over the first third of the tip so the older weeks behind it
   // are uncovered as the plane leaves the grid, and slides back as it lands.

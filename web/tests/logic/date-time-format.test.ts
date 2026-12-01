@@ -394,8 +394,9 @@ test('3D heatmap tip-over starts and ends on the measured 2D squares and keeps t
     assert.ok(Math.abs(sx - (geometry.originX + bar.column * geometry.colPitch + geometry.cell / 2)) < 1e-6);
     assert.ok(Math.abs(sy - (geometry.originY + bar.row * geometry.rowPitch + geometry.cell / 2)) < 1e-6);
   }
-  const flatPrism = buildIsoPrismFrame(view.azimuth, view.tilt, view.scale, view.halfRatio, view.cornerFrac);
-  assert.ok(Math.abs(flatPrism.rightX - flatPrism.leftX - geometry.cell) < 1e-6, 'flat square side is the grid cell');
+  const flatPrism = buildIsoPrismFrame(view.azimuth, view.tilt, view.scale, view.halfRatio, view.cornerFrac, view.halfRatioY);
+  assert.ok(Math.abs(flatPrism.rightX - flatPrism.leftX - geometry.cell) < 1e-6, 'flat square width is the grid cell');
+  assert.ok(Math.abs(flatPrism.p2.y - flatPrism.p0.y - geometry.cell) < 1e-6, 'flat square height is the grid cell even when rowPitch differs from colPitch');
   assert.ok(Math.abs(flatPrism.b0.x - flatPrism.p0.x - geometry.radius) < 1e-6, 'flat corner trim is the grid radius');
   assert.equal(view.clipLeft, geometry.clipLeft);
 
