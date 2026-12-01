@@ -236,7 +236,11 @@ describe('RankingPage workflows', () => {
       ...NOT_JOINED_STATUS,
       participation_state: 'pending_oauth',
       has_credential: true,
-      pending_oauth: { authorize_url: 'https://ranking.example/auth/github/start?request_id=r1', is_expired: false },
+      pending_oauth: {
+        authorize_url: 'https://ranking.example/auth/github/start?request_id=r1',
+        is_expired: false,
+        has_return_redirect: true,
+      },
       config_revision: 2,
     };
     const authWindow = { closed: false, opener: {} as unknown, location: { replace: vi.fn() }, close: vi.fn() };
@@ -269,6 +273,86 @@ describe('RankingPage workflows', () => {
     });
     // Holding its own window, the tab waited for the outcome instead of asking on a timer.
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('polls and closes the authorization popup when the ranking service renders its static completion page', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let currentStatus = NOT_JOINED_STATUS;
+      let pollStep = 0;
+      const pending: RankingStatus = {
+        ...NOT_JOINED_STATUS,
+        participation_state: 'pending_oauth',
+        has_credential: true,
+        pending_oauth: {
+          authorize_url: 'https://ranking.example/auth/github/start?request_id=r2',
+          is_expired: false,
+          has_return_redirect: false,
+        },
+        config_revision: 2,
+      };
+      const authWindow = { closed: false, opener: {} as unknown, location: { replace: vi.fn() }, close: vi.fn() };
+      vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
+      const complete = vi.fn(() => {
+        pollStep += 1;
+        if (pollStep === 1) return { outcome: 'pending', retry_after_seconds: 2, status: pending };
+        if (pollStep === 2) {
+          // Transient error with Retry-After leaves pending_oauth and popup intact, and holds off
+          // automatic interval/focus retries until the delay expires.
+          return {
+            outcome: 'error',
+            error_code: 'rate_limited',
+            error_message: 'slow down',
+            retry_after_seconds: 10,
+            status: pending,
+          };
+        }
+        currentStatus = ACTIVE_STATUS;
+        return { outcome: 'completed', created: true, status: ACTIVE_STATUS };
+      });
+      api.on('GET', '/management/ranking/status', () => currentStatus);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+      api.on('POST', '/management/ranking/register/start', () => {
+        currentStatus = pending;
+        return pending;
+      });
+      api.on('POST', '/management/ranking/register/complete', complete);
+
+      mount('/ranking');
+      fireEvent.click(await screen.findByTestId('ranking-join-btn'));
+      fireEvent.click(await screen.findByTestId('ranking-terms-agree'));
+      fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
+
+      expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
+      await waitFor(() => expect(authWindow.location.replace).toHaveBeenCalledWith(pending.pending_oauth!.authorize_url));
+
+      // First tick returns pending (retry_after_seconds: 2 < 2.5s poll interval); second returns a
+      // rate-limited error with a 10s retry delay while keeping the popup handle.
+      await vi.advanceTimersByTimeAsync(2600);
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect(authWindow.close).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(2600);
+      expect(complete).toHaveBeenCalledTimes(2);
+      expect(authWindow.close).not.toHaveBeenCalled();
+
+      // Within the 10s retry delay, neither interval ticks nor window focus re-poll automatically.
+      await vi.advanceTimersByTimeAsync(5000);
+      window.dispatchEvent(new Event('focus'));
+      expect(complete).toHaveBeenCalledTimes(2);
+
+      // Once the retry delay has elapsed, automatic polling resumes, settles registration, and
+      // closes the preserved popup handle best-effort.
+      await vi.advanceTimersByTimeAsync(6000);
+      await waitFor(() => {
+        const modal = screen.queryByTestId('ranking-join-modal');
+        expect(modal === null || modal.hasAttribute('data-closed') || modal.hasAttribute('hidden')).toBe(true);
+      });
+      expect(complete).toHaveBeenCalledTimes(3);
+      expect(authWindow.close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('finishes the registration on the return page, hands the outcome over and closes the window', async () => {

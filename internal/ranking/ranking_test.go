@@ -1407,3 +1407,365 @@ func TestRankingUnsavedConflictHoldBlocksResendUntilPersisted(t *testing.T) {
 		t.Fatalf("expected conflict hold persisted with pending cleared, got %+v found=%v err=%v", persisted, found, err)
 	}
 }
+
+// leaderboardGate is a ranking upstream that decides each leaderboard answer when the request
+// arrives, then holds it until the test releases it, so overlapping revalidations can be made to
+// answer in any order.
+type leaderboardGate struct {
+	mu       sync.Mutex
+	etag     string
+	metric   string
+	calls    atomic.Int32
+	arrivals chan leaderboardArrival
+}
+
+type leaderboardArrival struct {
+	ifNoneMatch string
+	release     chan struct{}
+}
+
+func newLeaderboardGate(t *testing.T) (*leaderboardGate, string) {
+	t.Helper()
+	gate := &leaderboardGate{etag: `"ranking-one"`, metric: "100", arrivals: make(chan leaderboardArrival)}
+	shutdown := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gate.calls.Add(1)
+		gate.mu.Lock()
+		etag, metric := gate.etag, gate.metric
+		gate.mu.Unlock()
+		arrival := leaderboardArrival{ifNoneMatch: r.Header.Get("If-None-Match"), release: make(chan struct{})}
+		// A read the test did not start answers at once instead of hanging the server.
+		select {
+		case gate.arrivals <- arrival:
+			select {
+			case <-arrival.release:
+			case <-shutdown:
+			}
+		case <-shutdown:
+		case <-time.After(2 * time.Second):
+		}
+		w.Header().Set("ETag", etag)
+		if arrival.ifNoneMatch == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(LeaderboardResponse{
+			Board: BoardOverall, Period: PeriodToday, Start: "2026-06-15", GeneratedAt: "2026-06-15T12:00:00Z",
+			Entries: []LeaderboardEntry{{Rank: 1, ClientID: "7", DisplayName: "Runner", AvatarID: "1", Metric: metric}},
+		})
+	}))
+	t.Cleanup(func() {
+		close(shutdown)
+		srv.Close()
+	})
+	return gate, srv.URL
+}
+
+func (g *leaderboardGate) publish(etag, metric string) {
+	g.mu.Lock()
+	g.etag, g.metric = etag, metric
+	g.mu.Unlock()
+}
+
+type leaderboardResult struct {
+	board LeaderboardResponse
+	err   error
+}
+
+// start begins a revalidation and returns once its request has reached the upstream.
+func (g *leaderboardGate) start(t *testing.T, svc *Service, force bool, wantIfNoneMatch string) (chan struct{}, chan leaderboardResult) {
+	t.Helper()
+	done := make(chan leaderboardResult, 1)
+	go func() {
+		board, _, err := svc.GetLeaderboard(context.Background(), BoardOverall, PeriodToday, force)
+		done <- leaderboardResult{board, err}
+	}()
+	var arrival leaderboardArrival
+	select {
+	case arrival = <-g.arrivals:
+	case got := <-done:
+		t.Fatalf("revalidation answered without reaching the upstream: %+v err=%v", got.board, got.err)
+	}
+	if arrival.ifNoneMatch != wantIfNoneMatch {
+		t.Fatalf("If-None-Match = %q, want %q", arrival.ifNoneMatch, wantIfNoneMatch)
+	}
+	return arrival.release, done
+}
+
+func requireLeaderboard(t *testing.T, label string, got leaderboardResult, wantMetric, wantETag string) {
+	t.Helper()
+	if got.err != nil || len(got.board.Entries) != 1 || got.board.Entries[0].Metric != wantMetric || got.board.ETag != wantETag {
+		t.Fatalf("%s: got %+v err=%v, want metric %s etag %s", label, got.board, got.err, wantMetric, wantETag)
+	}
+}
+
+func TestRankingLeaderboardRevalidationsAnsweringOutOfOrderKeepTheNewestCopy(t *testing.T) {
+	setup := func(t *testing.T) (*leaderboardGate, *Service, *time.Time) {
+		t.Helper()
+		gate, url := newLeaderboardGate(t)
+		now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+		serverID, ingestActive := testServerID, true
+		svc, _ := setupTestRankingService(t, url, &now, &serverID, &ingestActive)
+		release, done := gate.start(t, svc, false, "")
+		close(release)
+		requireLeaderboard(t, "warm", <-done, "100", `"ranking-one"`)
+		return gate, svc, &now
+	}
+	cachedRead := func(t *testing.T, gate *leaderboardGate, svc *Service, wantMetric, wantETag string, wantCalls int32) {
+		t.Helper()
+		board, _, err := svc.GetLeaderboard(context.Background(), BoardOverall, PeriodToday, false)
+		requireLeaderboard(t, "cached read", leaderboardResult{board, err}, wantMetric, wantETag)
+		if calls := gate.calls.Load(); calls != wantCalls {
+			t.Fatalf("upstream reads = %d, want %d", calls, wantCalls)
+		}
+	}
+
+	t.Run("late 304 after a newer 200", func(t *testing.T) {
+		gate, svc, _ := setup(t)
+		releaseA, doneA := gate.start(t, svc, true, `"ranking-one"`)
+		gate.publish(`"ranking-two"`, "200")
+		releaseB, doneB := gate.start(t, svc, true, `"ranking-one"`)
+		close(releaseB)
+		requireLeaderboard(t, "fresh 200", <-doneB, "200", `"ranking-two"`)
+		close(releaseA)
+		requireLeaderboard(t, "late 304", <-doneA, "200", `"ranking-two"`)
+		cachedRead(t, gate, svc, "200", `"ranking-two"`, 3)
+	})
+
+	t.Run("late older 200 after a newer 200", func(t *testing.T) {
+		gate, svc, _ := setup(t)
+		gate.publish(`"ranking-two"`, "200")
+		releaseA, doneA := gate.start(t, svc, true, `"ranking-one"`)
+		gate.publish(`"ranking-three"`, "300")
+		releaseB, doneB := gate.start(t, svc, true, `"ranking-one"`)
+		close(releaseB)
+		requireLeaderboard(t, "fresh 200", <-doneB, "300", `"ranking-three"`)
+		close(releaseA)
+		<-doneA
+		cachedRead(t, gate, svc, "300", `"ranking-three"`, 3)
+	})
+
+	t.Run("304 in order renews the cached copy", func(t *testing.T) {
+		gate, svc, now := setup(t)
+		*now = now.Add(defaultLeaderboardTTL * 2 / 3)
+		release, done := gate.start(t, svc, true, `"ranking-one"`)
+		close(release)
+		requireLeaderboard(t, "304", <-done, "100", `"ranking-one"`)
+		// Past the first fetch's lifetime, inside the renewed one.
+		*now = now.Add(defaultLeaderboardTTL * 2 / 3)
+		cachedRead(t, gate, svc, "100", `"ranking-one"`, 2)
+	})
+
+	t.Run("earlier 200 still supersedes a concurrent 304 for the old copy", func(t *testing.T) {
+		gate, svc, now := setup(t)
+		*now = now.Add(5 * time.Second)
+		gate.publish(`"ranking-two"`, "200")
+		releaseA, doneA := gate.start(t, svc, true, `"ranking-one"`)
+		gate.publish(`"ranking-one"`, "100")
+		releaseB, doneB := gate.start(t, svc, true, `"ranking-one"`)
+		close(releaseB)
+		requireLeaderboard(t, "concurrent 304", <-doneB, "100", `"ranking-one"`)
+		close(releaseA)
+		requireLeaderboard(t, "newer 200", <-doneA, "200", `"ranking-two"`)
+		cachedRead(t, gate, svc, "200", `"ranking-two"`, 3)
+	})
+
+	t.Run("a revalidation started before the cache was cleared does not refill it", func(t *testing.T) {
+		gate, svc, _ := setup(t)
+		gate.publish(`"ranking-two"`, "200")
+		release, done := gate.start(t, svc, true, `"ranking-one"`)
+		svc.invalidateLeaderboardCache()
+		close(release)
+		requireLeaderboard(t, "in-flight 200", <-done, "200", `"ranking-two"`)
+		release, done = gate.start(t, svc, false, "")
+		close(release)
+		requireLeaderboard(t, "read after clearing", <-done, "200", `"ranking-two"`)
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+func TestRankingRegistrationReturnToAllowlistAndFallback(t *testing.T) {
+	t.Run("default allowlist matches loopback and service origin only", func(t *testing.T) {
+		cases := []struct {
+			name, serviceURL, returnTo string
+			want                       bool
+		}{
+			{"localhost http", DefaultServiceURL, "http://localhost:8080/ranking/github-return", true},
+			{"localhost uppercase https", DefaultServiceURL, "HTTPS://LOCALHOST:8443/ranking/github-return", true},
+			{"ipv4 loopback", DefaultServiceURL, "http://127.0.0.1:8080/ranking/github-return", true},
+			{"ipv6 loopback", DefaultServiceURL, "http://[::1]:8080/ranking/github-return", true},
+			{"same origin default port", DefaultServiceURL, "https://ranking.router-for.ai:443/ranking/github-return", true},
+			{"public domain", DefaultServiceURL, "https://omc.example.com/ranking/github-return", false},
+			{"lan ip", DefaultServiceURL, "http://192.168.1.50:8080/ranking/github-return", false},
+			{"non-canonical loopback ipv4", DefaultServiceURL, "http://127.0.0.2:8080/ranking/github-return", false},
+			{"localhost subdomain", DefaultServiceURL, "http://localhost.example.com/ranking/github-return", false},
+			{"different scheme same host", DefaultServiceURL, "http://ranking.router-for.ai/ranking/github-return", false},
+			{"userinfo rejected", DefaultServiceURL, "http://user@localhost:8080/ranking/github-return", false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := isDefaultAllowedReturnURL(tc.serviceURL, tc.returnTo); got != tc.want {
+					t.Fatalf("isDefaultAllowedReturnURL(%q, %q) = %v, want %v", tc.serviceURL, tc.returnTo, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("default service omits non-loopback return_to upfront and keeps loopback", func(t *testing.T) {
+		ctx := context.Background()
+		var sentBodies []map[string]any
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			var body map[string]any
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				return nil, err
+			}
+			sentBodies = append(sentBodies, body)
+			reqID := fmt.Sprintf("default-req-%d", len(sentBodies))
+			payload, _ := json.Marshal(map[string]string{
+				"request_id":    reqID,
+				"authorize_url": DefaultServiceURL + "/auth/github/authorize?request_id=" + reqID,
+			})
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewReader(payload)),
+			}, nil
+		})
+		now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+		serverID := testServerID
+		ingestActive := true
+		baseSvc, repo := setupTestRankingService(t, DefaultServiceURL, &now, &serverID, &ingestActive)
+		svc, err := NewService(Options{
+			Repo:            repo,
+			Cipher:          baseSvc.cipher,
+			ServiceURL:      DefaultServiceURL,
+			Transport:       transport,
+			ResolveServerID: baseSvc.resolveServerID,
+			IsIngestActive:  baseSvc.isIngestActive,
+			Now:             baseSvc.nowFn,
+		})
+		if err != nil {
+			t.Fatalf("NewService: %v", err)
+		}
+
+		stRemote, err := svc.StartRegistration(ctx, "https://omc.example.com/ranking/github-return")
+		if err != nil {
+			t.Fatalf("StartRegistration remote origin: %v", err)
+		}
+		if len(sentBodies) != 1 {
+			t.Fatalf("expected 1 upstream call for remote origin on default service, got %d", len(sentBodies))
+		}
+		if _, hasReturnTo := sentBodies[0]["return_to"]; hasReturnTo {
+			t.Fatalf("expected non-loopback return_to omitted for default service, got %+v", sentBodies[0])
+		}
+		if stRemote.PendingOAuth == nil || stRemote.PendingOAuth.HasReturnRedirect {
+			t.Fatalf("expected HasReturnRedirect=false, got %+v", stRemote.PendingOAuth)
+		}
+
+		stLoopback, err := svc.StartRegistration(ctx, "http://127.0.0.1:8080/ranking/github-return")
+		if err != nil {
+			t.Fatalf("StartRegistration loopback origin: %v", err)
+		}
+		if len(sentBodies) != 2 || sentBodies[1]["return_to"] != "http://127.0.0.1:8080/ranking/github-return" {
+			t.Fatalf("expected loopback return_to sent to default service, got %+v", sentBodies)
+		}
+		if stLoopback.PendingOAuth == nil || !stLoopback.PendingOAuth.HasReturnRedirect {
+			t.Fatalf("expected HasReturnRedirect=true for loopback, got %+v", stLoopback.PendingOAuth)
+		}
+	})
+
+	t.Run("custom service retries without return_to on 400 invalid_request and preserves allowlisted return_to", func(t *testing.T) {
+		ctx := context.Background()
+		var (
+			mu         sync.Mutex
+			allowlist  = map[string]bool{"https://allowed.example": true}
+			rejectAll  bool
+			sentBodies []map[string]any
+		)
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != "/v1/clients/register/start" {
+				http.NotFound(w, r)
+				return
+			}
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sentBodies = append(sentBodies, body)
+			callNum := len(sentBodies)
+			shouldRejectAll := rejectAll
+			returnTo, _ := body["return_to"].(string)
+			allowed := returnTo == ""
+			if returnTo != "" {
+				for origin := range allowlist {
+					if strings.HasPrefix(returnTo, origin+"/") {
+						allowed = true
+						break
+					}
+				}
+			}
+			mu.Unlock()
+			if shouldRejectAll || !allowed {
+				writeFakeErr(w, http.StatusBadRequest, "invalid_request", "Invalid registration request")
+				return
+			}
+			reqID := fmt.Sprintf("custom-req-%d", callNum)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"request_id":    reqID,
+				"authorize_url": srv.URL + "/auth/github/authorize?request_id=" + reqID,
+			})
+		}))
+		t.Cleanup(srv.Close)
+
+		now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+		serverID, ingestActive := testServerID, true
+		svc, _ := setupTestRankingService(t, srv.URL, &now, &serverID, &ingestActive)
+
+		// 1. Disallowed origin gets 400 invalid_request, then retries once without return_to.
+		stFallback, err := svc.StartRegistration(ctx, "https://unlisted.example/ranking/github-return")
+		if err != nil {
+			t.Fatalf("StartRegistration fallback: %v", err)
+		}
+		if len(sentBodies) != 2 {
+			t.Fatalf("expected 2 calls (with return_to, then fallback without), got %d: %+v", len(sentBodies), sentBodies)
+		}
+		if sentBodies[0]["return_to"] != "https://unlisted.example/ranking/github-return" {
+			t.Fatalf("expected first call to include return_to, got %+v", sentBodies[0])
+		}
+		if _, hasReturnTo := sentBodies[1]["return_to"]; hasReturnTo {
+			t.Fatalf("expected retry to omit return_to, got %+v", sentBodies[1])
+		}
+		if stFallback.PendingOAuth == nil || stFallback.PendingOAuth.HasReturnRedirect {
+			t.Fatalf("expected HasReturnRedirect=false after fallback, got %+v", stFallback.PendingOAuth)
+		}
+
+		// 2. Allowlisted custom origin succeeds on the first call with HasReturnRedirect=true.
+		stAllowed, err := svc.StartRegistration(ctx, "https://allowed.example/ranking/github-return")
+		if err != nil {
+			t.Fatalf("StartRegistration allowed custom origin: %v", err)
+		}
+		if len(sentBodies) != 3 || sentBodies[2]["return_to"] != "https://allowed.example/ranking/github-return" {
+			t.Fatalf("expected allowlisted origin to succeed on first attempt, got %+v", sentBodies)
+		}
+		if stAllowed.PendingOAuth == nil || !stAllowed.PendingOAuth.HasReturnRedirect {
+			t.Fatalf("expected HasReturnRedirect=true for allowlisted origin, got %+v", stAllowed.PendingOAuth)
+		}
+
+		// 3. Real 400 invalid_request (even without return_to) is surfaced rather than hidden.
+		mu.Lock()
+		rejectAll = true
+		mu.Unlock()
+		_, err = svc.StartRegistration(ctx, "https://unlisted.example/ranking/github-return")
+		var upErr *UpstreamError
+		if !errors.As(err, &upErr) || upErr.StatusCode != http.StatusBadRequest || upErr.Code != "invalid_request" {
+			t.Fatalf("expected 400 invalid_request to surface when retry also fails, got %v", err)
+		}
+	})
+}

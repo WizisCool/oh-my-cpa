@@ -34,6 +34,8 @@ export interface RankingPendingOAuth {
   started_at_ms?: number | null;
   expires_at_ms?: number | null;
   is_expired: boolean;
+  /** Whether the ranking service accepted return_to and will redirect the popup back to OMC. */
+  has_return_redirect?: boolean;
 }
 
 export interface RankingDaySyncStatus {

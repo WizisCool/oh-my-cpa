@@ -25921,6 +25921,9 @@
         "expires_at_ms": {
           "type": "integer"
         },
+        "has_return_redirect": {
+          "type": "boolean"
+        },
         "is_expired": {
           "type": "boolean"
         },

@@ -80,6 +80,62 @@ func ValidateAndNormalizeServiceURL(raw string) (string, error) {
 	return parsed.String(), nil
 }
 
+// isDefaultAllowedReturnURL reports whether returnTo satisfies CPA Usage Ranking's default
+// return-origin allowlist: loopback hosts (localhost, 127.0.0.1, ::1) or the service's own origin.
+func isDefaultAllowedReturnURL(serviceURL, returnTo string) bool {
+	u, ok := parseReturnURL(returnTo)
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	svc, ok := parseReturnURL(serviceURL)
+	if !ok {
+		return false
+	}
+	return normalizedOriginKey(u) == normalizedOriginKey(svc)
+}
+
+func parseReturnURL(raw string) (*url.URL, bool) {
+	if raw == "" || strings.ContainsAny(raw, " \\") || strings.IndexFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return nil, false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return nil, false
+	}
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return nil, false
+		}
+	}
+	if strings.HasPrefix(u.Host, "[") {
+		if addr, err := netip.ParseAddr(u.Hostname()); err != nil || !addr.Is6() {
+			return nil, false
+		}
+	} else if strings.ContainsRune(u.Hostname(), ':') {
+		return nil, false
+	}
+	return u, true
+}
+
+func normalizedOriginKey(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	} else {
+		n, _ := strconv.ParseUint(port, 10, 16)
+		port = strconv.FormatUint(n, 10)
+	}
+	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
 func parseHostIP(host string) netip.Addr {
 	clean := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	if zone := strings.IndexByte(clean, '%'); zone >= 0 {

@@ -35,7 +35,7 @@ export interface RankingJoinModalProps {
   onStatusUpdated: (next: RankingStatus) => void;
 }
 
-/** Only without a window of its own (refused by the browser, or resumed after a reload) does the tab ask on a timer. */
+/** Used when the ranking service will not redirect back to OMC, or no popup handle is held. */
 const OAUTH_POLL_INTERVAL_MS = 2500;
 const WINDOW_WATCH_INTERVAL_MS = 500;
 
@@ -57,6 +57,8 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   // The authorization window this tab opened, while it is open; and whether the reader closed it
   // before GitHub answered.
   const [authWindow, setAuthWindow] = React.useState<Window | null>(null);
+  const authWindowRef = React.useRef<Window | null>(null);
+  authWindowRef.current = authWindow;
   const [isWindowClosed, setIsWindowClosed] = React.useState(false);
 
   React.useEffect(() => {
@@ -87,6 +89,7 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   const startMutation = useMutation({
     mutationFn: (_opened: Window | null) => api.startRankingRegistration(),
     onSuccess: (next, opened) => {
+      nextAutoCheckAtRef.current = 0;
       onStatusUpdated(next);
       const authorizeURL = next.pending_oauth?.authorize_url;
       if (opened && !opened.closed && authorizeURL) navigateAuthorizationWindow(opened, authorizeURL);
@@ -101,8 +104,25 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
 
   const handleCompleteOutcome = React.useCallback((result: RankingCompleteOutcome) => {
     if (isCompletedRef.current) return;
+    const retryAfterSeconds = result.retry_after_seconds ?? 0;
+    if (retryAfterSeconds > 0 && (result.outcome === 'pending' || result.outcome === 'error')) {
+      nextAutoCheckAtRef.current = Date.now() + retryAfterSeconds * 1000;
+    } else {
+      nextAutoCheckAtRef.current = 0;
+    }
     onStatusUpdated(result.status);
-    if (result.outcome !== 'pending') setAuthWindow(null);
+    if (result.outcome !== 'pending') {
+      if (result.outcome !== 'error') {
+        try {
+          if (authWindowRef.current && !authWindowRef.current.closed) authWindowRef.current.close();
+        } catch {
+          // Best-effort: browsers may block closing a cross-origin popup.
+        }
+        setAuthWindow(null);
+      } else if (!result.status.pending_oauth) {
+        setAuthWindow(null);
+      }
+    }
     if (result.outcome === 'completed') {
       isCompletedRef.current = true;
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingLeaderboardPrefix });
@@ -145,18 +165,25 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   });
 
   const isPendingActive = Boolean(status.pending_oauth && !status.pending_oauth.is_expired);
+  const expectsReturnRedirect = Boolean(status.pending_oauth?.has_return_redirect);
+  const shouldWaitForReturnPage = Boolean(authWindow && expectsReturnRedirect);
   const completeRef = React.useRef(completeMutation.mutate);
   const isCompletingRef = React.useRef(completeMutation.isPending);
   completeRef.current = completeMutation.mutate;
   isCompletingRef.current = completeMutation.isPending;
 
   const isCompletedRef = React.useRef(false);
+  const nextAutoCheckAtRef = React.useRef(0);
   React.useEffect(() => {
-    if (open) isCompletedRef.current = false;
+    if (open) {
+      isCompletedRef.current = false;
+      nextAutoCheckAtRef.current = 0;
+    }
   }, [open]);
 
   const checkNow = React.useCallback(() => {
     if (isCompletingRef.current || isCompletedRef.current) return;
+    if (Date.now() < nextAutoCheckAtRef.current) return;
     completeRef.current();
   }, []);
 
@@ -186,17 +213,23 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
       if (document.visibilityState === 'visible') checkNow();
     };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [open, isPendingActive, checkNow]);
+    // When upstream renders a static completion page inside a floating popup, the main tab stays
+    // visible behind it; focusing the main window signals the user has returned from GitHub.
+    if (!expectsReturnRedirect) window.addEventListener('focus', checkNow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      if (!expectsReturnRedirect) window.removeEventListener('focus', checkNow);
+    };
+  }, [open, isPendingActive, expectsReturnRedirect, checkNow]);
 
   React.useEffect(() => {
-    if (!open || !isPendingActive || authWindow) return undefined;
+    if (!open || !isPendingActive || shouldWaitForReturnPage) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       checkNow();
     }, OAUTH_POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [open, isPendingActive, authWindow, checkNow]);
+  }, [open, isPendingActive, shouldWaitForReturnPage, checkNow]);
 
   const title = isSync
     ? t('ranking.modal.sync_title')

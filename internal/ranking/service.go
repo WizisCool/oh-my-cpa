@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -98,9 +99,16 @@ type Service struct {
 
 	cacheMu          sync.RWMutex
 	leaderboardCache map[string]cachedLeaderboard
+	// leaderboardSeq numbers leaderboard revalidations in the order they start; a revalidation
+	// numbered at or below leaderboardFloor began before the cache was last cleared.
+	leaderboardSeq   atomic.Uint64
+	leaderboardFloor uint64
 	catalogCache     map[string]cachedCatalog
 	avatarImageCache map[string]AvatarImage
 	daySummaryCache  map[string]cachedDaySummary
+	// pendingReturnRedirectReqID records the in-flight registration request whose return_to
+	// was accepted by the ranking service, so the console knows whether to expect a browser return.
+	pendingReturnRedirectReqID string
 
 	serverIDMu      sync.Mutex
 	cachedServerID  string
@@ -110,6 +118,9 @@ type Service struct {
 type cachedLeaderboard struct {
 	data      LeaderboardResponse
 	fetchedAt time.Time
+	// seq is the revalidation that published this snapshot. Overlapping revalidations can answer
+	// out of order; a later-started publication wins, while a 304 renews only its own snapshot.
+	seq uint64
 }
 
 type cachedCatalog struct {
@@ -129,10 +140,11 @@ type cachedDaySummary struct {
 
 // PendingOAuthStatus describes an in-flight GitHub registration transaction.
 type PendingOAuthStatus struct {
-	AuthorizeURL string `json:"authorize_url"`
-	StartedAtMS  *int64 `json:"started_at_ms,omitempty"`
-	ExpiresAtMS  *int64 `json:"expires_at_ms,omitempty"`
-	IsExpired    bool   `json:"is_expired"`
+	AuthorizeURL      string `json:"authorize_url"`
+	StartedAtMS       *int64 `json:"started_at_ms,omitempty"`
+	ExpiresAtMS       *int64 `json:"expires_at_ms,omitempty"`
+	IsExpired         bool   `json:"is_expired"`
+	HasReturnRedirect bool   `json:"has_return_redirect"`
 }
 
 // DaySyncStatus combines persisted sync state with live local usage totals.
@@ -417,14 +429,15 @@ func (s *Service) GetLeaderboard(ctx context.Context, board, period string, forc
 
 	s.cacheMu.RLock()
 	cached, hasCached := s.leaderboardCache[cacheKey]
-	s.cacheMu.RUnlock()
-
 	// Every period cuts at a UTC midnight, so a copy fetched before the latest one may hold the
 	// previous period's standings however young it is.
 	isFresh := now.Sub(cached.fetchedAt) < defaultLeaderboardTTL && !cached.fetchedAt.Before(utcDayStart(now))
 	if hasCached && !forceRefresh && isFresh {
+		s.cacheMu.RUnlock()
 		return cloneLeaderboard(cached.data), cfg.ClientID, nil
 	}
+	seq := s.leaderboardSeq.Add(1)
+	s.cacheMu.RUnlock()
 
 	ifNoneMatch := ""
 	if hasCached {
@@ -440,14 +453,28 @@ func (s *Service) GetLeaderboard(ctx context.Context, board, period string, forc
 			return LeaderboardResponse{}, cfg.ClientID, fmt.Errorf("%w: not modified without a cached leaderboard", ErrUpstreamProtocol)
 		}
 		s.cacheMu.Lock()
-		cached.fetchedAt = now
-		s.leaderboardCache[cacheKey] = cached
-		s.cacheMu.Unlock()
-		return cloneLeaderboard(cached.data), cfg.ClientID, nil
+		defer s.cacheMu.Unlock()
+		current, ok := s.leaderboardCache[cacheKey]
+		if !ok {
+			return cloneLeaderboard(cached.data), cfg.ClientID, nil
+		}
+		// The 304 vouches only for the copy it was asked about; keep its publication seq so a
+		// concurrent 200 carrying a newer snapshot can still supersede it.
+		if current.seq == cached.seq && now.After(current.fetchedAt) {
+			current.fetchedAt = now
+			s.leaderboardCache[cacheKey] = current
+		}
+		return cloneLeaderboard(current.data), cfg.ClientID, nil
 	}
 	s.cacheMu.Lock()
-	s.leaderboardCache[cacheKey] = cachedLeaderboard{data: cloneLeaderboard(resp), fetchedAt: now}
-	s.cacheMu.Unlock()
+	defer s.cacheMu.Unlock()
+	if current, ok := s.leaderboardCache[cacheKey]; ok && current.seq > seq {
+		return cloneLeaderboard(current.data), cfg.ClientID, nil
+	}
+	if seq <= s.leaderboardFloor {
+		return resp, cfg.ClientID, nil
+	}
+	s.leaderboardCache[cacheKey] = cachedLeaderboard{data: cloneLeaderboard(resp), fetchedAt: now, seq: seq}
 	return resp, cfg.ClientID, nil
 }
 
@@ -648,7 +675,19 @@ func (s *Service) StartRegistration(ctx context.Context, returnTo string) (Statu
 		cfg.ConfigRevision = newRev
 	}
 
-	startResult, err := s.client.StartRegistration(ctx, cfg.ServiceURL, secret, cpaServerID, returnTo)
+	effectiveReturnTo := strings.TrimSpace(returnTo)
+	// The official ranking service only allows loopback and its own origin by default; skip
+	// sending private LAN/domain console origins that would fail with 400 invalid_request.
+	if effectiveReturnTo != "" && strings.EqualFold(cfg.ServiceURL, DefaultServiceURL) && !isDefaultAllowedReturnURL(cfg.ServiceURL, effectiveReturnTo) {
+		effectiveReturnTo = ""
+	}
+	startResult, err := s.client.StartRegistration(ctx, cfg.ServiceURL, secret, cpaServerID, effectiveReturnTo)
+	if err != nil && effectiveReturnTo != "" && isInvalidRequestUpstreamError(err) {
+		// Custom ranking deployments may also restrict return_to via allowlist; retry without it
+		// so upstream renders its static completion page instead of blocking registration.
+		effectiveReturnTo = ""
+		startResult, err = s.client.StartRegistration(ctx, cfg.ServiceURL, secret, cpaServerID, "")
+	}
 	if err != nil {
 		s.recordConfigErrorLocked(ctx, &cfg, err)
 		return Status{}, err
@@ -674,6 +713,11 @@ func (s *Service) StartRegistration(ctx context.Context, returnTo string) (Statu
 		return Status{}, err
 	}
 	cfg.ConfigRevision = newRev
+	if effectiveReturnTo != "" {
+		s.setPendingReturnRedirect(startResult.RequestID)
+	} else {
+		s.setPendingReturnRedirect("")
+	}
 	return s.buildStatus(ctx, cfg, cpaServerID, true)
 }
 
@@ -1413,10 +1457,11 @@ func (s *Service) buildStatus(ctx context.Context, cfg repository.RankingConfig,
 	if strings.TrimSpace(cfg.PendingRequestID) != "" && strings.TrimSpace(cfg.PendingAuthorizeURL) != "" {
 		isExpired := cfg.PendingExpiresAtMS != nil && now.UnixMilli() >= *cfg.PendingExpiresAtMS
 		pending = &PendingOAuthStatus{
-			AuthorizeURL: cfg.PendingAuthorizeURL,
-			StartedAtMS:  cfg.PendingStartedAtMS,
-			ExpiresAtMS:  cfg.PendingExpiresAtMS,
-			IsExpired:    isExpired,
+			AuthorizeURL:      cfg.PendingAuthorizeURL,
+			StartedAtMS:       cfg.PendingStartedAtMS,
+			ExpiresAtMS:       cfg.PendingExpiresAtMS,
+			IsExpired:         isExpired,
+			HasReturnRedirect: s.hasPendingReturnRedirect(cfg.PendingRequestID),
 		}
 	}
 
@@ -1602,6 +1647,7 @@ func (s *Service) invalidateDaySummaryCache() {
 func (s *Service) invalidateLeaderboardCache() {
 	s.cacheMu.Lock()
 	s.leaderboardCache = make(map[string]cachedLeaderboard)
+	s.leaderboardFloor = s.leaderboardSeq.Load()
 	s.daySummaryCache = make(map[string]cachedDaySummary)
 	s.cacheMu.Unlock()
 }
@@ -1609,10 +1655,34 @@ func (s *Service) invalidateLeaderboardCache() {
 func (s *Service) invalidateCaches() {
 	s.cacheMu.Lock()
 	s.leaderboardCache = make(map[string]cachedLeaderboard)
+	s.leaderboardFloor = s.leaderboardSeq.Load()
 	s.catalogCache = make(map[string]cachedCatalog)
 	s.avatarImageCache = make(map[string]AvatarImage)
 	s.daySummaryCache = make(map[string]cachedDaySummary)
+	s.pendingReturnRedirectReqID = ""
 	s.cacheMu.Unlock()
+}
+
+func (s *Service) setPendingReturnRedirect(requestID string) {
+	s.cacheMu.Lock()
+	s.pendingReturnRedirectReqID = strings.TrimSpace(requestID)
+	s.cacheMu.Unlock()
+}
+
+func (s *Service) hasPendingReturnRedirect(requestID string) bool {
+	trimmed := strings.TrimSpace(requestID)
+	if trimmed == "" {
+		return false
+	}
+	s.cacheMu.RLock()
+	matched := s.pendingReturnRedirectReqID == trimmed
+	s.cacheMu.RUnlock()
+	return matched
+}
+
+func isInvalidRequestUpstreamError(err error) bool {
+	var upErr *UpstreamError
+	return errors.As(err, &upErr) && upErr.StatusCode == http.StatusBadRequest && upErr.Code == "invalid_request"
 }
 
 func clearPendingRegistration(cfg *repository.RankingConfig) {
