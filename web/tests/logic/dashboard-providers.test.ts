@@ -4,6 +4,7 @@ import {
   aggregateProviders,
   computeProviderSummary,
   isOAuthChannel,
+  providerManagementPath,
   resolveChannelName,
   normalizeProviderKey,
 } from '../../src/components/dashboard/dashboardProvidersLogic';
@@ -665,6 +666,204 @@ test('dashboard providers', () => {
     assert.equal(rows.find((row) => row.id === 'codex' && row.kind === 'oauth'), undefined, 'API keys alone make no Codex OAuth row');
     assert.equal(rows.filter((row) => row.providerId?.startsWith('codex-')).length, 13, 'each configured key keeps its own row');
   }
+
+  // Test 7i: non-OAuth API-key families (gemini, vertex, interactions) never duplicate from overview buckets
+  //
+  // CPA exposes each configured API key as an `api_key` auth-file entry and in overview buckets under
+  // its bare family id. Because those families are not in OAUTH_CHANNEL_META, skipping only OAuth
+  // buckets in the tertiary pass left a duplicate `traffic:<family>` row beside the configured provider.
+  for (const family of ['gemini', 'vertex', 'interactions'] as const) {
+    const configured: ProviderItem = {
+      id: `${family}-0`,
+      family,
+      name: family,
+      protocol: `${family} API`,
+      auth_indexes: [`key-${family}-0`],
+      disabled: false,
+      key_configured: true,
+    };
+    const bucket: ManagementOverviewProvider[] = [
+      { id: family, credentials: 1, success: 0, failure: 0, total: 0, success_rate: null, buckets: [] },
+    ];
+    for (const tally of [
+      [{ type: family, count: 1, disabled: 0, api_keys: 1, api_keys_disabled: 0 }],
+      [],
+    ]) {
+      const rows = aggregateProviders({
+        overviewProviders: bucket,
+        authFilesByType: tally,
+        configuredProviders: [configured],
+      });
+      assert.deepEqual(
+        rows.map((row) => row.key),
+        [`configured:${family}-0`],
+        `${family} API-key provider must not duplicate as a traffic:${family} row`,
+      );
+    }
+  }
+
+  // When a non-OAuth family holds BOTH a configured API key and a real auth-file credential
+  // (e.g. a Gemini auth file or a Vertex service account), both rows stay visible with their own
+  // credential counts, disabled states, traffic, and management targets, without mislabelling
+  // non-OAuth auth files as OAuth.
+  const geminiMixed = aggregateProviders({
+    overviewProviders: [{ id: 'gemini', credentials: 2, success: 17, failure: 0, total: 17, success_rate: 100, buckets: [] }],
+    windowProviders: [{ id: 'gemini', total: 12, success: 12, failure: 0, success_rate: 100 }],
+    windowCredentials: [{ auth_index: 'key-gemini-0', total: 5, failure: 1 }],
+    authFilesByType: [{ type: 'gemini', count: 2, disabled: 0, api_keys: 1, api_keys_disabled: 0 }],
+    configuredProviders: [{
+      id: 'gemini-0',
+      family: 'gemini',
+      name: 'Google Gemini',
+      protocol: 'Gemini Generate Content',
+      auth_indexes: ['key-gemini-0'],
+      disabled: false,
+      key_configured: true,
+    }],
+  });
+  assert.deepEqual(
+    geminiMixed.map((row) => ({
+      key: row.key,
+      kind: row.kind,
+      protocol: row.protocol,
+      path: providerManagementPath(row),
+      credentials: row.credentials,
+      total: row.total,
+    })),
+    [
+      { key: 'traffic:gemini', kind: 'ai_provider', protocol: undefined, path: '/auth-files?provider=gemini', credentials: 1, total: 12 },
+      { key: 'configured:gemini-0', kind: 'ai_provider', protocol: 'Gemini Generate Content', path: '/ai-providers?provider=gemini-0', credentials: 1, total: 5 },
+    ],
+  );
+
+  const vertexMixed = aggregateProviders({
+    overviewProviders: [{ id: 'vertex', credentials: 2, success: 0, failure: 0, total: 0, success_rate: null, buckets: [] }],
+    authFilesByType: [{ type: 'vertex', count: 2, disabled: 1, api_keys: 1, api_keys_disabled: 0 }],
+    configuredProviders: [{
+      id: 'vertex-0',
+      family: 'vertex',
+      name: 'Vertex AI',
+      protocol: 'Vertex Generate Content',
+      auth_indexes: ['key-vertex-0'],
+      disabled: false,
+      key_configured: true,
+    }],
+  });
+  const vertexApiKeyRow = vertexMixed.find((row) => row.key === 'configured:vertex-0');
+  const vertexFileRow = vertexMixed.find((row) => row.key === 'traffic:vertex');
+  assert.equal(vertexMixed.length, 2, 'Vertex API key and Vertex service account each keep one row');
+  assert.equal(vertexApiKeyRow?.credentials, 1);
+  assert.equal(vertexApiKeyRow?.disabled, false, 'a disabled Vertex service account must not disable the API key');
+  assert.equal(vertexApiKeyRow && providerManagementPath(vertexApiKeyRow), '/ai-providers?provider=vertex-0');
+  assert.equal(vertexFileRow?.kind, 'ai_provider', 'a Vertex service account is not labelled as OAuth');
+  assert.equal(vertexFileRow?.protocol, undefined, 'a Vertex service account does not carry an OAuth protocol label');
+  assert.equal(vertexFileRow?.managementTarget, 'auth_files', 'a Vertex service account is managed under auth files');
+  assert.equal(vertexFileRow && providerManagementPath(vertexFileRow), '/auth-files?provider=vertex');
+  assert.equal(vertexFileRow?.credentials, 1, 'the service-account row counts only auth files, not API keys');
+  assert.equal(vertexFileRow?.disabled, true, 'the disabled service account reads as disabled');
+
+  // A standalone Vertex service account (no API keys configured) preserves its `traffic:vertex` row key
+  // (keeping saved dashboard ordering intact) while linking to `/auth-files` without an OAuth badge.
+  const vertexServiceAccountOnly = aggregateProviders({
+    overviewProviders: [{ id: 'vertex', credentials: 1, success: 8, failure: 0, total: 8, success_rate: 100, buckets: [] }],
+    authFilesByType: [{ type: 'vertex', count: 1, disabled: 0, api_keys: 0, api_keys_disabled: 0 }],
+    configuredProviders: [],
+  });
+  assert.deepEqual(
+    vertexServiceAccountOnly.map((row) => ({
+      key: row.key,
+      kind: row.kind,
+      protocol: row.protocol,
+      path: providerManagementPath(row),
+      name: row.name,
+      credentials: row.credentials,
+      total: row.total,
+    })),
+    [{
+      key: 'traffic:vertex',
+      kind: 'ai_provider',
+      protocol: undefined,
+      path: '/auth-files?provider=vertex',
+      name: 'Vertex AI',
+      credentials: 1,
+      total: 8,
+    }],
+  );
+
+  // Non-OAuth auth-file rows match traffic by exact folded label only, so idle `vertex` files
+  // listed ahead of a plugin OAuth channel like `vertex-cloud` never consume its traffic.
+  const exactAuthFileTraffic = aggregateProviders({
+    windowProviders: [{ id: 'vertex-cloud', total: 9, success: 9, failure: 0, success_rate: 100 }],
+    authFilesByType: [
+      { type: 'vertex', count: 2, disabled: 0, api_keys: 0, api_keys_disabled: 0 },
+      { type: 'vertex-cloud', count: 1, disabled: 0, api_keys: 0, api_keys_disabled: 0 },
+    ],
+    pluginOAuthIds: new Set(['vertex-cloud']),
+    configuredProviders: [],
+  });
+  assert.deepEqual(
+    exactAuthFileTraffic.map((row) => ({ key: row.key, total: row.total })),
+    [
+      { key: 'oauth:vertexcloud', total: 9 },
+      { key: 'traffic:vertex', total: 0 },
+    ],
+  );
+
+  // A stale non-OAuth API-key bucket left in overviewProviders after deletion is suppressed once the catalog and tally are known.
+  const deletedGeminiBucket = aggregateProviders({
+    overviewProviders: [{ id: 'gemini', credentials: 1, success: 4, failure: 0, total: 4, success_rate: 100, buckets: [] }],
+    authFilesByType: [],
+    configuredProviders: [],
+  });
+  assert.deepEqual(deletedGeminiBucket, [], 'a deleted API-key bucket must not resurrect as a traffic row');
+
+  // While the provider catalog itself is unknown (e.g. identity-directory read failed), keep the
+  // non-OAuth overview fallback so live providers do not collapse to an empty dashboard, while
+  // still refusing to fabricate OAuth channels from API-key-only tallies.
+  const catalogUnavailableFallback = aggregateProviders({
+    overviewProviders: [
+      { id: 'gemini', credentials: 1, success: 3, failure: 0, total: 3, success_rate: 100, buckets: [] },
+      { id: 'codex', credentials: 2, success: 5, failure: 0, total: 5, success_rate: 100, buckets: [] },
+    ],
+    authFilesByType: [
+      { type: 'gemini', count: 1, disabled: 1, api_keys: 1, api_keys_disabled: 1 },
+      { type: 'codex', count: 2, disabled: 0, api_keys: 2, api_keys_disabled: 0 },
+    ],
+    configuredProviders: [],
+    isProviderCatalogUnknown: true,
+  });
+  assert.deepEqual(
+    catalogUnavailableFallback.map((row) => ({ key: row.key, kind: row.kind, credentials: row.credentials, disabled: row.disabled, total: row.total })),
+    [{ key: 'traffic:gemini', kind: 'ai_provider', credentials: 1, disabled: true, total: 3 }],
+  );
+
+  // Pre-split non-OAuth tallies (`api_keys === undefined`) retain the overview fallback when no
+  // configured provider owns that family, and avoid duplicating when one does.
+  const preSplitVertexOnly = aggregateProviders({
+    overviewProviders: [{ id: 'vertex', credentials: 1, success: 6, failure: 0, total: 6, success_rate: 100, buckets: [] }],
+    authFilesByType: [{ type: 'vertex', count: 1, disabled: 0 }],
+    configuredProviders: [],
+  });
+  assert.deepEqual(
+    preSplitVertexOnly.map((row) => ({ key: row.key, credentials: row.credentials, total: row.total })),
+    [{ key: 'traffic:vertex', credentials: 1, total: 6 }],
+  );
+  const preSplitGeminiConfigured = aggregateProviders({
+    overviewProviders: [{ id: 'gemini', credentials: 1, success: 0, failure: 0, total: 0, success_rate: null, buckets: [] }],
+    authFilesByType: [{ type: 'gemini', count: 1, disabled: 0 }],
+    configuredProviders: [{
+      id: 'gemini-0',
+      family: 'gemini',
+      name: 'Gemini',
+      protocol: 'Gemini API',
+      disabled: false,
+      key_configured: true,
+    }],
+  });
+  assert.deepEqual(
+    preSplitGeminiConfigured.map((row) => row.key),
+    ['configured:gemini-0'],
+  );
 
 
   // Test 8: Summary stats calculation

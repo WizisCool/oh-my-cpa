@@ -6,9 +6,10 @@ import { type PluginOAuthLogos } from '../../types/pluginOAuthProviders';
 import { CREDENTIAL_PROVIDERS, getCredentialProviderMetadata, providerDisplayName } from '../../types/providerMetadata';
 
 export type ProviderKind = 'oauth' | 'ai_provider';
+export type ProviderManagementTarget = 'auth_files' | 'ai_providers';
 
 export interface AggregatedProvider extends BrandMark {
-  /** Stable unique key for React lists, e.g. "oauth:codex" or "configured:openai-compat-0" */
+  /** Stable unique key for React lists, e.g. "oauth:codex", "traffic:vertex", or "configured:openai-compat-0" */
   key: string;
   /** Raw id from overview or provider item, e.g. "codex", "cline", "antigravity" */
   id: string;
@@ -16,8 +17,12 @@ export interface AggregatedProvider extends BrandMark {
   providerId?: string;
   /** Display title, e.g. "Codex", "Meta", "Devin", "Cline", "Inception", "DeepSeek" */
   name: string;
-  /** Whether this is an OAuth channel or a configured AI provider */
+  /** Whether this is an OAuth channel or a non-OAuth provider/service-account channel */
   kind: ProviderKind;
+  /** Management route that owns this row's credentials (`/auth-files` vs `/ai-providers`).
+   *  File-backed credentials such as Vertex service accounts are managed under `/auth-files`
+   *  even though they are not OAuth channels. */
+  managementTarget: ProviderManagementTarget;
   /** Provider family, e.g. "codex", "meta", "openai-compatibility", "claude", "gemini" */
   family: string;
   /** Brand icon id resolved for LobeIcon */
@@ -236,7 +241,7 @@ export function aggregateProviders({
   isProviderCatalogUnknown = false,
 }: AggregateProvidersOptions): AggregatedProvider[] {
   const result: AggregatedProvider[] = [];
-  // Once the tally has been read it is the only evidence an OAuth channel exists: the live
+  // Once the tally has been read it is the only evidence an auth-file channel exists: the live
   // overview counts every key CPA's usage lists under a family's label, API keys included.
   const hasCredentialTally = authFilesTally !== undefined;
   const authFilesByType = authFilesTally ?? [];
@@ -292,6 +297,22 @@ export function aggregateProviders({
       addTraffic(op.id, op.total, op.success, op.failure, op.success_rate);
     }
   }
+
+  // Helper to resolve traffic by exact folded label without containment fallback
+  const resolveExactTraffic = (id: string) => {
+    const entry = exactTrafficMap.get(foldedLabel(id));
+    if (entry && !entry.consumed) {
+      entry.consumed = true;
+      return entry;
+    }
+    return {
+      total: 0,
+      success: 0,
+      failure: 0,
+      successRate: null,
+      buckets: [] as TrafficBucket[],
+    };
+  };
 
   // Helper to resolve traffic for any candidate keys (ensures each traffic record is assigned to at most one provider)
   const resolveTraffic = (candidateKeys: (string | undefined)[]) => {
@@ -409,6 +430,7 @@ export function aggregateProviders({
   const credsMap = new Map<string, number>();
   const authFileCredsMap = new Map<string, { count: number; disabled: number }>();
   const apiKeyCredsMap = new Map<string, { count: number; disabled: number }>();
+  const preSplitTypes = new Set<string>();
   for (const item of authFilesByType) {
     if (!item.type || item.count <= 0) continue;
     const key = normalizeProviderKey(item.type);
@@ -418,6 +440,9 @@ export function aggregateProviders({
     if (files.count > 0) {
       credsMap.set(key, files.count);
       authFileCredsMap.set(key, files);
+    }
+    if (item.api_keys === undefined) {
+      preSplitTypes.add(key);
     }
     apiKeyCredsMap.set(
       key,
@@ -578,6 +603,7 @@ export function aggregateProviders({
       providerId: cp.id,
       name,
       kind: isOAuth ? 'oauth' : 'ai_provider',
+      managementTarget: isOAuth ? 'auth_files' : 'ai_providers',
       family: cp.family,
       ...mark,
       iconId: mark.iconId ?? '',
@@ -595,7 +621,7 @@ export function aggregateProviders({
     });
   }
 
-  // 4. Secondary pass: process active OAuth channels that possess valid credentials
+  // 4. Secondary pass: process active auth-file channels that possess valid credentials
   for (const item of authFilesByType) {
     if (!item.type || item.count <= 0) continue;
     if (isClaimed(item.type)) continue;
@@ -606,21 +632,27 @@ export function aggregateProviders({
     const channelFiles = authFileCredsMap.get(normType);
     if (!channelFiles) continue;
     const isOAuth = isOAuthChannel(item.type, undefined, pluginOAuthIds);
-    if (!isOAuth) continue;
+    // A split tally (`api_keys !== undefined`) proves the remaining `channelFiles` are
+    // real non-API-key auth files (e.g. a Vertex service account, a Gemini auth file, or
+    // an auth-file provider not yet in OAUTH_CHANNEL_META). On a pre-split tally
+    // (`api_keys === undefined`), only known OAuth channels are trusted to be auth files
+    // because API-key families like `gemini` may be mixed into `count`.
+    if (!isOAuth && item.api_keys === undefined) continue;
 
-    const meta = OAUTH_CHANNEL_META[normType];
+    const meta = isOAuth ? OAUTH_CHANNEL_META[normType] : undefined;
     const name = providerDisplayName(item.type, pluginTitles);
-    const mark = resolveProviderMark({ id: item.type, family: item.type, name: item.type, is_oauth: true, aliases: [normType] }, { providerIcons: customIcons, pluginLogos, isProviderCatalogUnknown });
+    const mark = resolveProviderMark({ id: item.type, family: item.type, name: item.type, is_oauth: isOAuth, aliases: [normType] }, { providerIcons: customIcons, pluginLogos, isProviderCatalogUnknown });
 
-    const traffic = resolveTraffic([item.type]);
+    const traffic = isOAuth ? resolveTraffic([item.type]) : resolveExactTraffic(item.type);
 
     markClaimed(item.type, normType);
 
     result.push({
-      key: `oauth:${normType}`,
+      key: isOAuth ? `oauth:${normType}` : `traffic:${item.type}`,
       id: item.type,
       name,
-      kind: 'oauth',
+      kind: isOAuth ? 'oauth' : 'ai_provider',
+      managementTarget: 'auth_files',
       family: item.type,
       ...mark,
       iconId: mark.iconId ?? '',
@@ -631,24 +663,35 @@ export function aggregateProviders({
       successRate: traffic.successRate,
       buckets: traffic.buckets,
       disabled: areAllCredentialsDisabled([item.type]),
-      protocol: meta?.protocol || 'OAuth',
+      protocol: isOAuth ? (meta?.protocol || 'OAuth') : undefined,
     });
   }
 
-  // 5. Tertiary pass: any remaining active live providers in overviewProviders with credentials > 0
-  // Notice: Providers with 0 credentials that are not configured in settings were DELETED and are skipped!
+  // 5. Tertiary pass: fallback to overviewProviders when the credential tally could not be read,
+  // when a pre-split tally (`api_keys === undefined`) left a non-OAuth type unresolved, or when
+  // the configured provider catalog is unknown (`isProviderCatalogUnknown`).
+  //
+  // Once both the split tally and the provider catalog are known, every non-API-key auth file
+  // already has its row from Pass 4 and every configured AI provider has its row from Pass 3;
+  // remaining overview buckets belong only to API keys (including non-OAuth families like
+  // `gemini`, `vertex`, and `interactions`, or stale keys from deleted providers) and must not
+  // emit duplicate or phantom rows.
+  const configuredFamilies = new Set(
+    configuredProviders
+      .filter((cp) => cp.family && cp.family !== OPENAI_COMPATIBILITY_FAMILY)
+      .map((cp) => normalizeProviderKey(cp.family)),
+  );
   for (const op of overviewProviders) {
     if (op.credentials <= 0) continue;
     if (isClaimed(op.id)) continue;
 
     const normId = normalizeProviderKey(op.id);
     const isOAuth = isOAuthChannel(op.id, undefined, pluginOAuthIds);
-    // The live bucket counts API keys and auth files alike. A channel with auth files
-    // already has its row from the tally, so an OAuth bucket left over here is the
-    // configured API keys the rows above present - 13 Codex API keys and no OAuth
-    // account must not read as a Codex OAuth channel holding 13 credentials. Only a
-    // missing tally leaves the bucket as the best evidence there is.
-    if (isOAuth && hasCredentialTally) continue;
+    if (hasCredentialTally) {
+      if (isOAuth) continue;
+      const canFallback = (isProviderCatalogUnknown || preSplitTypes.has(normId)) && !configuredFamilies.has(normId);
+      if (!canFallback) continue;
+    }
     const meta = isOAuth ? OAUTH_CHANNEL_META[normId] : undefined;
     const name = providerDisplayName(op.id, pluginTitles);
     const mark = resolveProviderMark({ id: op.id, family: normId, name: op.id, is_oauth: isOAuth }, { providerIcons: customIcons, pluginLogos, isProviderCatalogUnknown });
@@ -662,6 +705,7 @@ export function aggregateProviders({
       id: op.id,
       name,
       kind: isOAuth ? 'oauth' : 'ai_provider',
+      managementTarget: isOAuth ? 'auth_files' : 'ai_providers',
       family: normId,
       ...mark,
       iconId: mark.iconId ?? '',
@@ -671,7 +715,7 @@ export function aggregateProviders({
       failure: traffic.failure,
       successRate: traffic.successRate,
       buckets: traffic.buckets,
-      disabled: areAllCredentialsDisabled([op.id]),
+      disabled: areAllCredentialsDisabled([op.id], authFileCredsMap.has(normId) ? authFileCredsMap : apiKeyCredsMap),
       protocol: isOAuth ? (meta?.protocol || 'OAuth') : undefined,
     });
   }
@@ -694,6 +738,15 @@ export function aggregateProviders({
   });
 
   return result;
+}
+
+/** Resolve the console management route for an aggregated provider row. */
+export function providerManagementPath(provider: Pick<AggregatedProvider, 'id' | 'providerId' | 'managementTarget'>): string {
+  if (provider.managementTarget === 'auth_files') {
+    return `/auth-files?provider=${encodeURIComponent(provider.id)}`;
+  }
+  const target = provider.providerId || provider.id;
+  return `/ai-providers?provider=${encodeURIComponent(target)}`;
 }
 
 /** Compute high-level summary statistics from aggregated providers. */
