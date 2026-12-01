@@ -124,6 +124,9 @@ function openToneToast(tone: ToastTone, title: React.ReactNode, options?: ToastO
     onClose: () => {
       if (resolvedId) omcToastScheduler.handleClosed(resolvedId);
     },
+    onRemove: () => {
+      omcToastScheduler.syncFocus();
+    },
     data: {
       headline: title,
       body,
@@ -161,6 +164,9 @@ const SHARED_TOAST: Toast = {
       onClose: () => {
         if (resolvedId) omcToastScheduler.handleClosed(resolvedId);
       },
+      onRemove: () => {
+        omcToastScheduler.syncFocus();
+      },
       data: {
         headline: title,
         closable: false,
@@ -189,6 +195,7 @@ export function Toaster() {
   const t = useT();
   const actionsLabel = t('toast.actions_available');
   const hasAriaNotify = supportsAriaNotify();
+  const viewportRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
     actionsAvailableAnnouncement = actionsLabel;
@@ -196,12 +203,18 @@ export function Toaster() {
 
   React.useEffect(() => {
     if (typeof document === 'undefined') return undefined;
+    omcToastScheduler.setFocusChecker(() => {
+      const viewport = viewportRef.current;
+      const active = document.activeElement;
+      return Boolean(viewport && active && viewport.contains(active));
+    });
     const syncVisibility = () => {
       omcToastScheduler.setDocumentHidden(document.visibilityState === 'hidden');
     };
     syncVisibility();
     document.addEventListener('visibilitychange', syncVisibility);
     return () => {
+      omcToastScheduler.setFocusChecker(null);
       document.removeEventListener('visibilitychange', syncVisibility);
     };
   }, []);
@@ -223,6 +236,7 @@ export function Toaster() {
       closeLabel={t('common.close')}
       regionLabel={t('toast.region_label')}
       useAriaNotify={hasAriaNotify}
+      viewportRef={viewportRef}
       onToastHoverChange={handleHoverChange}
       onToastSwipeChange={handleSwipeChange}
       onViewportFocusChange={handleViewportFocusChange}

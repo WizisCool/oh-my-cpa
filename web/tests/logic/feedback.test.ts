@@ -75,6 +75,8 @@ test('toastDedupeSignature coalesces identical unkeyed plain-text toasts without
   assert.equal(toastDedupeSignature('info', 'Saved', undefined, { testId: 'quota-report' }), undefined);
   assert.equal(toastDedupeSignature('warning', 'Partial', undefined, { items: [{ name: 'a' }] }), undefined);
   assert.equal(toastDedupeSignature('info', 'Updated', undefined, { actions: 'Open' }), undefined);
+  assert.equal(toastDedupeSignature('error', 'Probe failed', undefined, { isPersistent: true }), undefined);
+  assert.equal(toastDedupeSignature('info', 'Custom lifetime', undefined, { durationSeconds: 8 }), undefined);
 });
 
 test('toastAnnouncementText joins visible text only and appends localized action hint when present', () => {
@@ -173,4 +175,29 @@ test('ToastScheduler pauses while swiping or keyboard-focused and resumes on rel
   scheduler.setFocused(false);
   advanceBy(3000);
   assert.deepEqual(expired, ['t1']);
+});
+
+test('ToastScheduler recomputes focus pause when a focused toast closes while another remains active', async () => {
+  const { clock, advanceBy } = createFakeClock();
+  let focusInsideViewport = true;
+  const scheduler = new ToastScheduler(clock, () => false);
+  scheduler.setFocusChecker(() => focusInsideViewport);
+  const expired: string[] = [];
+
+  scheduler.register('t1', 4000, () => { expired.push('t1'); });
+  scheduler.register('t2', 4000, () => { expired.push('t2'); });
+
+  advanceBy(1000);
+  scheduler.setFocused(true);
+  advanceBy(5000);
+  assert.deepEqual(expired, [] as string[]);
+
+  // Simulate browser dropping focus out of the viewport when t1 closes without firing viewport blur.
+  scheduler.handleClosed('t1');
+  focusInsideViewport = false;
+  await Promise.resolve();
+  assert.equal(scheduler.isPaused, false);
+
+  advanceBy(3000);
+  assert.deepEqual(expired, ['t2']);
 });

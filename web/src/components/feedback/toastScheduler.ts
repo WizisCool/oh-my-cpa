@@ -40,6 +40,7 @@ export class ToastScheduler {
   private readonly signatureById = new Map<string, string>();
   private isFocusPaused = false;
   private isDocumentHidden = false;
+  private isFocusWithinViewport: (() => boolean) | null = null;
 
   constructor(
     clock: ToastSchedulerClock = DEFAULT_CLOCK,
@@ -48,6 +49,18 @@ export class ToastScheduler {
     this.clock = clock;
     this.readDocumentHidden = readDocumentHidden;
     this.isDocumentHidden = readDocumentHidden();
+  }
+
+  setFocusChecker(checker: (() => boolean) | null): void {
+    this.isFocusWithinViewport = checker;
+  }
+
+  syncFocus(): void {
+    if (!this.isFocusPaused) return;
+    if (this.activeIds.size === 0 || (this.isFocusWithinViewport && !this.isFocusWithinViewport())) {
+      this.isFocusPaused = false;
+      this.reconcileTimers();
+    }
   }
 
   get isPaused(): boolean {
@@ -123,6 +136,16 @@ export class ToastScheduler {
       this.swipingIds.clear();
       this.isFocusPaused = false;
       return;
+    }
+
+    if (this.isFocusPaused && this.isFocusWithinViewport) {
+      if (!this.isFocusWithinViewport()) {
+        this.isFocusPaused = false;
+      } else {
+        // Base UI runs focus restoration immediately after `onClose`; re-check once that settles
+        // so closing a focused toast cannot leave remaining toasts paused if focus left the viewport.
+        queueMicrotask(() => this.syncFocus());
+      }
     }
 
     this.reconcileTimers();

@@ -26,6 +26,7 @@ export interface BaseToasterProps {
   closeLabel?: string;
   regionLabel?: string;
   useAriaNotify?: boolean;
+  viewportRef?: React.Ref<HTMLDivElement>;
   onToastHoverChange?: (id: string, isHovered: boolean) => void;
   onToastSwipeChange?: (id: string, isSwiping: boolean) => void;
   onViewportFocusChange?: (isFocused: boolean) => void;
@@ -60,6 +61,7 @@ function ToastList({
   closeLabel = 'Close',
   regionLabel = 'Notifications',
   useAriaNotify = false,
+  viewportRef,
   onToastHoverChange,
   onToastSwipeChange,
   onViewportFocusChange,
@@ -71,6 +73,7 @@ function ToastList({
   return (
     <ToastPrimitive.Portal>
       <ToastPrimitive.Viewport
+        ref={viewportRef}
         aria-label={regionLabel}
         aria-live={useAriaNotify ? 'off' : 'polite'}
         onFocus={(event) => {

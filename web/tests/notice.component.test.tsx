@@ -180,6 +180,15 @@ describe('Toaster', () => {
     expect(screen.queryByText('Network timeout')).not.toBeNull();
     act(() => { vi.advanceTimersByTime(2000); });
     expect(screen.queryByText('Network timeout')).toBeNull();
+
+    // Persistent diagnostics stay independent from plain toasts with the same text.
+    act(() => {
+      toast.error('Probe failed', { isPersistent: true });
+      toast.error('Probe failed');
+    });
+    expect(screen.getAllByText('Probe failed')).toHaveLength(2);
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(screen.getAllByText('Probe failed')).toHaveLength(1);
   });
 
   it('caps visible stacked toasts at 3 and announces via ariaNotify when supported', () => {

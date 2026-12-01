@@ -116,7 +116,14 @@ export function toastDedupeSignature(
   detail: React.ReactNode,
   options: ToastOptions | undefined,
 ): string | undefined {
-  if (options?.key || options?.testId || options?.actions || (options?.items?.length ?? 0) > 0) {
+  if (
+    options?.key ||
+    options?.testId ||
+    options?.actions ||
+    options?.isPersistent ||
+    options?.durationSeconds !== undefined ||
+    (options?.items?.length ?? 0) > 0
+  ) {
     return undefined;
   }
   if (typeof title !== 'string') return undefined;
