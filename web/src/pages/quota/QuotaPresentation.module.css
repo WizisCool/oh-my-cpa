@@ -4,7 +4,7 @@
   align-items: baseline;
   column-gap: 16px;
   row-gap: 4px;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .meta-item {
@@ -21,7 +21,7 @@
 
 .meta-value {
   color: var(--fg);
-  font-weight: 600;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -30,7 +30,7 @@
 
 .meta-tag {
   color: var(--meta);
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   text-decoration: underline dotted;
   text-underline-offset: 2px;
   cursor: help;
@@ -55,20 +55,20 @@
   align-items: baseline;
   gap: 10px;
   padding: 8px 12px;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   background: color-mix(in srgb, var(--fg) 4%, transparent);
   border-radius: var(--radius-md);
 }
 
 .no-window {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   color: var(--meta);
   padding: 8px 0;
   text-align: center;
 }
 
 .card-meta-time {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   color: var(--meta);
   font-family: var(--font-mono);
 }
@@ -107,11 +107,11 @@
 }
 
 .quota-diagnostic-alert {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .quota-diagnostics {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   color: var(--fg-2);
 }
 
@@ -171,7 +171,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 
@@ -206,7 +206,7 @@
 
 .balance-detail {
   justify-content: flex-end;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 /* A diagnostic value with several parts lists them one per line, right-aligned like the rest. */

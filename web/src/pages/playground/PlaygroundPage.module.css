@@ -8,7 +8,7 @@
   max-width: 100%;
   margin: 0;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .empty-target > span {
@@ -18,12 +18,12 @@
 
 .waiting {
   color: var(--muted);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 .no-content {
   color: var(--muted);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 .image-omitted {
@@ -34,7 +34,7 @@
   border: 1px dashed var(--border);
   border-radius: var(--radius-md);
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .turn-error {
@@ -46,12 +46,12 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 32%, transparent), var(--edge-drop);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 .turn-error code {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 /* ── editing the last message ───────────────────────────────────────────────── */
@@ -93,7 +93,7 @@
 .json-input,
 .json-input textarea {
   font-family: var(--font-mono);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 /* ── inspector ─────────────────────────────────────────────────────────────── */
@@ -103,7 +103,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .inspect-target {
@@ -115,8 +115,9 @@
 
 .inspect-model {
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   overflow-wrap: anywhere;
+  font-family: var(--font-mono);
 }
 
 .inspect-key {
@@ -152,13 +153,14 @@
 
 .metric-cell dt {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .metric-cell dd {
   margin: 0;
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -197,7 +199,7 @@
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .request-id code {

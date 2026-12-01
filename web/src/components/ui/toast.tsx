@@ -141,7 +141,7 @@ function ToastList({
                 {data?.headline !== undefined && data.headline !== null && (
                   <ToastPrimitive.Title
                     render={<div />}
-                    className="m-0 text-body font-medium leading-[1.45] text-foreground break-words"
+                    className="m-0 text-body font-medium leading-normal text-foreground break-words"
                   >
                     {data.headline}
                   </ToastPrimitive.Title>
@@ -150,7 +150,7 @@ function ToastList({
                   <ToastPrimitive.Description
                     render={<div />}
                     data-base-ui-swipe-ignore=""
-                    className="omc-toast-body m-0 max-h-[min(320px,45dvh)] overflow-y-auto text-body leading-[1.5] text-fg-2 break-words select-text"
+                    className="omc-toast-body m-0 max-h-[min(320px,45dvh)] overflow-y-auto text-body leading-normal text-fg-2 break-words select-text"
                   >
                     {data?.body}
                   </ToastPrimitive.Description>

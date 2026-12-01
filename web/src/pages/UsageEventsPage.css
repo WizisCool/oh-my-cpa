@@ -17,7 +17,7 @@
 .request-window {
   color: var(--muted);
   margin: 2px 0 0;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .request-actions {
@@ -92,7 +92,7 @@
   padding: 12px 18px;
   background: var(--bg);
   border-top: 1px solid var(--border);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 .request-pagination .request-actions {
@@ -170,7 +170,7 @@
   width: max-content;
   max-width: calc(100% - 24px);
   color: var(--fg);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 .request-stream.is-selecting .request-list {
   padding-bottom: 72px;
@@ -197,7 +197,7 @@
   align-items: center;
   gap: 16px;
   min-width: 0;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   padding: 10px 18px;
   background: var(--surface);
 }
@@ -219,7 +219,7 @@
 .request-group-title > span {
   flex-shrink: 0;
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 .request-list .request-group-header {
   background-image: none;
@@ -227,16 +227,16 @@
 }
 .request-ingest {
   max-width: min(340px, calc(100vw - 60px));
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 .request-ingest p {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 .request-detail-note {
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   color: var(--muted);
-  line-height: 1.8;
+  line-height: var(--leading-relaxed);
 }
 /* The phone refinements, at the console's phone breakpoint rather than a third number of their
    own.

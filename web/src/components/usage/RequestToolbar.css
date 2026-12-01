@@ -50,9 +50,10 @@
   border-radius: var(--radius-sm);
   background: var(--primary);
   color: var(--primary-on);
-  font-size: var(--text-xs);
-  font-weight: 500;
+  font-size: var(--text-caption);
+  font-weight: 400;
   line-height: 1;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .req-reset-count {
@@ -61,7 +62,7 @@
 }
 .req-facets-note {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 .request-toolbar-bottom {
   display: flex;

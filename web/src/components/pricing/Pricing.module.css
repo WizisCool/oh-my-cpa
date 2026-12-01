@@ -16,7 +16,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  font-weight: 400;
+  font-family: var(--font-mono);
 }
 
 .drawer-body {
@@ -60,14 +61,14 @@
 .mode-hint {
   margin: 0;
   color: var(--muted);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
 }
 
 .field-error {
   margin: 0;
   color: var(--danger);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .required {
@@ -79,7 +80,7 @@
   margin-left: auto;
   flex: none;
   color: var(--meta);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 /* ── One OpenRouter model ── */
@@ -112,7 +113,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg);
-  font-weight: 600;
+  font-weight: 400;
+  font-family: var(--font-mono);
 }
 
 .upstream-name {
@@ -120,7 +122,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .rate-grid {
@@ -139,12 +141,13 @@
 
 .rate-cell dt {
   color: var(--meta);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .rate-cell dd {
   margin: 0;
   color: var(--fg);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -213,18 +216,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-mono);
 }
 
 .picker-suggested {
   flex: none;
   color: var(--accent);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .picker-option-rates {
   flex: none;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -243,7 +248,7 @@
   gap: 4px;
   min-width: 0;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .rate-input :global([data-slot='number-input']),
@@ -261,10 +266,11 @@
   align-items: center;
   gap: 6px;
   color: var(--meta);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .rate-delta {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -304,7 +310,7 @@
 
 .tier-section h3 {
   margin: 0;
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 600;
   color: var(--fg);
 }
@@ -402,12 +408,13 @@
 
 .tier-date-input {
   width: 148px;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .tier-date-sep {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   user-select: none;
 }
 
@@ -439,7 +446,7 @@
   gap: 4px;
   min-width: 0;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .tier-threshold :global([data-slot='number-input']),
@@ -462,7 +469,7 @@
   padding: 0 8px;
   color: var(--fg-2);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   background: transparent;
@@ -490,7 +497,7 @@
 
 .tier-note {
   color: var(--meta);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -524,7 +531,7 @@
 .schedule {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -539,7 +546,7 @@
 
 .schedule thead th {
   color: var(--meta);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .schedule th:first-child {
@@ -564,7 +571,7 @@
 
 .schedule-ratio {
   margin-left: 4px;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .schedule-active th,
@@ -599,7 +606,7 @@
 .preview-table thead th,
 .breakdown-table thead th {
   color: var(--meta);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .preview-new {
@@ -610,7 +617,7 @@
 .preview-tier {
   display: block;
   color: var(--meta);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .calculator {
@@ -622,7 +629,7 @@
 
 .calculator-label {
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .calculator :global([data-slot='number-input']),
@@ -631,6 +638,7 @@
 }
 
 .calculator-datetime {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -657,6 +665,7 @@
 
 .history-item time {
   color: var(--fg);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -666,7 +675,7 @@
 
 .history-source {
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .history-rates {
@@ -683,7 +692,7 @@
 .breakdown-tier {
   margin: 0;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .breakdown-total {
@@ -696,14 +705,16 @@
 
 .breakdown-total strong {
   color: var(--fg);
-  font-size: var(--text-lg);
+  font-size: var(--text-title);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
 
 .breakdown-source {
   margin: 0;
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .breakdown-action {

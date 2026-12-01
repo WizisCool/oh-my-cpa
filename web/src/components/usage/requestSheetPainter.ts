@@ -32,7 +32,7 @@ const PAD_INLINE = 12;
 const SEGMENT_GAP = 6;
 const GLYPH_GAP = 3;
 const GLYPH_SIZE = 12;
-/** The reasoning count's bulb is the list's `text-2xs` glyph. */
+/** The reasoning count's bulb is the list's `text-caption` glyph. */
 const SMALL_GLYPH_SIZE = 10;
 const GLYPH_BOX = 20;
 /** The list's washes: a neutral mark is a wash of the ink, a hued one a tint of its hue. */
@@ -265,7 +265,7 @@ export async function paintRequestSheet(
     return low > 0 ? `${value.slice(0, low)}…` : '';
   };
 
-  // An effort tag is the list's `text-xs` badge; OAuth and preflight are its smaller `text-2xs` ones.
+  // An effort tag is the list's `text-caption` badge; OAuth and preflight are its smaller `text-caption` ones.
   const tagSize = (segment: Extract<SheetSegment, { kind: 'tag' }>) => (segment.effortStep !== undefined ? 11 : 10);
   const segmentFont = (segment: SheetSegment): string =>
     segment.kind === 'text' || segment.kind === 'duration'

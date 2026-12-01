@@ -346,7 +346,7 @@ export const PricingPage: React.FC = () => {
                 )}
               />
               <PopoverContent placement="bottomRight">
-                <PopoverTitle className="m-0 mb-2 text-base font-semibold text-foreground">
+                <PopoverTitle className="m-0 mb-2 text-body font-semibold text-foreground">
                   {t('pricing.sync.title')}
                 </PopoverTitle>
                 {syncPanel}

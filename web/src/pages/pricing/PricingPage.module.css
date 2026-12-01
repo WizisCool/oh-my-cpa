@@ -6,6 +6,7 @@
 
 .rate {
   color: var(--fg);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -24,7 +25,7 @@
   justify-content: space-between;
   gap: 12px;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .sync-schedule :global([data-slot='select-trigger']) {
@@ -63,7 +64,7 @@
 /* The unit every rate column is in, said once beside the list instead of in each header. */
 .unit {
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -137,8 +138,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg);
-  font-size: var(--text-md);
-  font-weight: 600;
+  font-size: var(--text-body);
+  font-weight: 400;
+  font-family: var(--font-mono);
 }
 
 .model-sub {
@@ -147,7 +149,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 /* What the row offers to settle reads in the body ink, its answer in the words right after it. The
@@ -195,7 +197,8 @@
 
 .usage strong {
   color: var(--fg);
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-weight: 400;
 }
 
 .usage-line {
@@ -205,7 +208,7 @@
 
 .usage-requests,
 .usage-unpriced {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -227,7 +230,7 @@ button.usage-unpriced {
   border: 0;
   background: none;
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 
@@ -277,7 +280,7 @@ button.usage-unpriced:hover {
 }
 
 .phone-card-facts {
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* On a card the spend and its requests are one line under the rates. */
@@ -304,7 +307,8 @@ button.usage-unpriced:hover {
   flex: none;
   width: 44px;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 

@@ -108,15 +108,14 @@
 .product-title {
   margin: 0;
   color: var(--fg);
-  font-size: var(--text-lg);
+  font-size: var(--text-title);
   font-weight: 600;
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .repo-link {
   color: var(--fg-2);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -153,10 +152,10 @@
 
 .version-figure {
   color: var(--fg);
-  font-family: var(--font-mono, monospace);
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1.25;
+  font-family: var(--font-mono);
+  font-size: var(--text-figure);
+  font-weight: 500;
+  line-height: var(--leading-tight);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   min-width: 0;
@@ -165,11 +164,12 @@
 .version-arrow {
   flex: none;
   color: var(--muted);
-  font-size: var(--text-lg);
+  font-size: var(--text-title);
 }
 
 .version-target {
   color: var(--accent);
+  font-family: var(--font-mono);
 }
 
 /* The verdict and the facts that qualify it, read as one line under the figure. */
@@ -183,8 +183,8 @@
 
 .version-detail {
   color: var(--fg-2);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
   overflow-wrap: anywhere;
 }
 
@@ -206,8 +206,8 @@
   height: auto;
   padding: 4px 6px;
   color: var(--fg-2);
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
   white-space: normal;
 }
 
@@ -218,8 +218,8 @@
   max-width: 100%;
   min-height: 32px;
   height: auto;
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
   white-space: normal;
 }
 
@@ -244,8 +244,8 @@
   align-items: flex-start;
   gap: 8px;
   color: var(--fg-2);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
   overflow-wrap: anywhere;
 }
 
@@ -254,7 +254,7 @@
   display: inline-flex;
   margin-top: 3px;
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* The setup step is part of the versions card, not a card of its own: it explains why the
@@ -282,15 +282,15 @@
   flex: 1 1 auto;
   min-width: 0;
   color: var(--fg);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-xs);
-  line-height: 1.6;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
   overflow-wrap: anywhere;
 }
 
 .changelog-count {
   color: var(--meta);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -333,19 +333,19 @@
   align-items: center;
   gap: 8px;
   color: var(--fg);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-lg);
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: var(--text-title);
+  font-weight: 500;
 }
 
 .changelog-versions svg {
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .changelog-count-label {
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* The releases hang from one rail, newest first. Each node sits on the rail beside its tag, and
@@ -417,14 +417,14 @@
 
 .release-tag {
   color: var(--fg);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-base);
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  font-weight: 400;
 }
 
 .release-name {
   color: var(--fg-2);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   overflow-wrap: anywhere;
 }
 
@@ -432,8 +432,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
   color: var(--meta);
 }
 
@@ -446,8 +446,8 @@
 }
 
 .markdown-body {
-  font-size: var(--text-md);
-  line-height: 1.7;
+  font-size: var(--text-body);
+  line-height: var(--leading-relaxed);
   color: var(--fg-2);
   overflow-wrap: anywhere;
 }
@@ -475,7 +475,7 @@
 .markdown-body h3,
 .markdown-body h4 {
   color: var(--fg);
-  font-size: var(--text-base);
+  font-size: var(--text-body);
   font-weight: 600;
   margin: 12px 0 6px 0;
 }
@@ -489,8 +489,8 @@
 
 .markdown-body code {
   border: 0;
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
   padding: 2px 5px;
   background: var(--surface);
   border-radius: var(--radius-sm);
@@ -519,7 +519,7 @@
   overflow-x: auto;
   margin: 8px 0;
   border-collapse: collapse;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .markdown-body th,
@@ -559,7 +559,7 @@
 
 .image-link {
   color: var(--accent);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   display: inline-block;
 }
 
@@ -606,25 +606,25 @@
 }
 
 .storage-total-label {
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   color: var(--fg-2);
 }
 
 .storage-total-num {
   color: var(--fg);
-  font-family: var(--font-mono, monospace);
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.2;
+  font-family: var(--font-mono);
+  font-size: var(--text-figure);
+  font-weight: 500;
+  line-height: var(--leading-tight);
   font-variant-numeric: tabular-nums;
 }
 
 /* The schema version is a support reference, not a reading; it sits in the meta ink. */
 .storage-schema {
   color: var(--meta);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-sm);
-  line-height: 1.8;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
 }
 
 /* One track, split by size. A segment never shrinks below a sliver, so a small but present
@@ -661,7 +661,7 @@
   align-items: baseline;
   gap: 8px;
   min-width: 0;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .storage-legend-item dt {
@@ -674,7 +674,7 @@
 .storage-legend-item dd {
   margin: 0;
   color: var(--fg);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -718,7 +718,7 @@
 
 .maintenance-action-title {
   color: var(--fg);
-  font-size: var(--text-base);
+  font-size: var(--text-body);
   font-weight: 600;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -726,8 +726,8 @@
 
 .maintenance-action-desc {
   color: var(--fg-2);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
   overflow-wrap: anywhere;
 }
 
@@ -762,13 +762,13 @@
   display: inline-flex;
   flex: none;
   color: var(--outcome-tone);
-  font-size: var(--text-base);
+  font-size: var(--text-body);
 }
 
 .maintenance-outcome-title {
   min-width: 0;
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -785,8 +785,8 @@
   margin: 0;
   padding-left: 22px;
   color: var(--outcome-tone);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
   overflow-wrap: anywhere;
 }
 
@@ -798,12 +798,12 @@
   padding-left: 22px;
 }
 .maintenance-outcome-facts > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.maintenance-outcome-facts dt { color: var(--muted); font-size: var(--text-sm); }
+.maintenance-outcome-facts dt { color: var(--muted); font-size: var(--text-caption); }
 .maintenance-outcome-facts dd {
   margin: 0;
   color: var(--fg);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-md);
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
   font-variant-numeric: tabular-nums;
 }
 
@@ -823,7 +823,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 .vacuum-space-row {
@@ -833,8 +833,8 @@
 }
 
 .vacuum-space-row span:last-child {
-  font-family: var(--font-mono, monospace);
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-weight: 400;
 }
 
 /* A card head that carries its own action: the title stays on the left and the control
@@ -940,12 +940,12 @@
 /* ── shared readings ─────────────────────────────────────────────────────── */
 
 .check-alert {
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .release-notes-missing {
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* Each component has one verdict and one short operational summary. */
@@ -982,7 +982,7 @@
 
 .component-name {
   color: var(--fg);
-  font-size: var(--text-base);
+  font-size: var(--text-body);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -1005,15 +1005,15 @@
 
 .component-facts :global(dt) {
   color: var(--fg-2);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   overflow-wrap: anywhere;
 }
 
 .component-facts :global(dd) {
   max-width: 100%;
   color: var(--fg-2);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-md);
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
   font-weight: 400;
   text-align: start;
 }

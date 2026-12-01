@@ -12,7 +12,7 @@
 
 .group-name {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 /* Two limits to a line on a Drawer, one on a phone: each is a card of its own, so where one
@@ -66,7 +66,7 @@ button.card:focus-visible {
   min-width: 0;
   overflow: hidden;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -77,28 +77,27 @@ button.card:focus-visible {
   align-items: baseline;
   gap: 4px;
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .value b {
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: var(--text-lg);
-  font-weight: 600;
-  line-height: 1.1;
+  font-size: var(--text-title);
+  font-weight: 500;
+  line-height: var(--leading-tight);
 }
 
 .description {
   overflow: hidden;
   color: var(--fg-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .foot {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .estimate {
@@ -112,7 +111,7 @@ button.card:focus-visible {
 .estimate b {
   color: var(--fg);
   font-family: var(--font-mono);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .reset {
@@ -123,12 +122,12 @@ button.card:focus-visible {
 
 .value-prefix {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .detail {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -137,8 +136,8 @@ button.card:focus-visible {
   display: -webkit-box;
   overflow: hidden;
   color: var(--meta);
-  font-size: var(--text-xs);
-  line-height: 1.5;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -149,8 +148,8 @@ button.card:focus-visible {
   min-width: 0;
   overflow: hidden;
   color: var(--fg-2);
-  font-size: var(--text-sm);
-  line-height: 1.45;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -175,14 +174,14 @@ button.card:focus-visible {
 }
 
 .reset-bar-meta {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 
 .reset-bar-meta b {
   color: var(--fg);
   font-family: var(--font-mono);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 /* A credit card only reads: the drawer is for looking, and spending waits for the dialog. */
@@ -192,14 +191,14 @@ button.card:focus-visible {
 
 .credit-label {
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
 .credit-primary {
   min-width: 0;
   color: var(--fg);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -211,6 +210,6 @@ button.card:focus-visible {
 .credit-date {
   color: var(--meta);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   white-space: nowrap;
 }

@@ -102,7 +102,7 @@
   padding-block: 0;
   border-radius: 0;
   color: var(--muted);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 500;
 }
 
@@ -154,7 +154,7 @@
 .specialties-heading {
   margin: 0;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-weight: 500;
 }
 
@@ -228,7 +228,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -239,7 +239,7 @@
   align-items: center;
   gap: 6px;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -247,7 +247,7 @@
 .specialty-cue {
   flex: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 
 :global(:root:not([data-reduced-motion='true'])) .specialty-cue {
@@ -291,14 +291,15 @@
 .specialty-value {
   flex: none;
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .specialty-empty {
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 @container board (max-width: 720px) {
@@ -419,8 +420,8 @@
   padding-inline: 0.15em;
   color: color-mix(in oklch, var(--ranking-fill) var(--stand-place-ink), transparent);
   font-family: var(--font-mono);
-  font-size: 64px;
-  font-weight: 800;
+  font-size: 64px; /* glyph */
+  font-weight: 500;
   font-style: italic;
   line-height: 1;
   pointer-events: none;
@@ -476,12 +477,12 @@
 }
 
 .stand[data-place='1'] .stand-name {
-  font-size: var(--text-lg);
+  font-size: var(--text-title);
 }
 
 .stand-label {
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* The place badge sits on the avatar's corner, cut from it by the card's ground. */
@@ -498,8 +499,9 @@
   background-image: var(--medal-face);
   box-shadow: var(--medal-rim), 0 0 0 2px var(--bg);
   color: var(--ranking-ink);
-  font-size: var(--text-xs);
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: 400;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -558,8 +560,8 @@
   stroke: color-mix(in oklch, var(--medal-shine) 45%, transparent);
   stroke-width: 0.6;
   font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: 600;
 }
 
 .stand-medal:not([data-shape]) > svg {
@@ -581,10 +583,11 @@
 
 .stand-value {
   color: var(--fg);
-  font-size: var(--text-xl);
-  font-weight: 600;
+  font-size: var(--text-heading);
+  font-weight: 500;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  line-height: 1.2;
+  line-height: var(--leading-tight);
   white-space: nowrap;
 }
 
@@ -620,7 +623,7 @@
 .stand-facts dt {
   overflow: hidden;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -628,6 +631,7 @@
 .stand-facts dd {
   margin: 0;
   color: var(--fg-2);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -675,7 +679,7 @@
   .stand-place {
     inset-block-start: 10px;
     inset-inline-end: 8px;
-    font-size: 48px;
+    font-size: 48px; /* glyph */
   }
 }
 
@@ -708,7 +712,7 @@
 .row-head {
   min-height: 32px;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -734,6 +738,7 @@
 .rank {
   justify-self: center;
   color: var(--muted);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -751,8 +756,8 @@
   background-image: var(--medal-face);
   box-shadow: var(--medal-rim), var(--medal-drop);
   color: var(--ranking-ink);
-  font-size: var(--text-sm);
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: 600;
   text-shadow: var(--medal-emboss);
 }
 
@@ -926,8 +931,9 @@
   flex: none;
   min-width: 64px;
   color: var(--fg);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-weight: 500;
+  font-weight: 400;
   text-align: right;
   white-space: nowrap;
 }
@@ -938,6 +944,7 @@
 
 .num {
   color: var(--fg-2);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
@@ -1010,7 +1017,7 @@
 
   .who-sub {
     display: flex;
-    font-size: var(--text-sm);
+    font-size: var(--text-caption);
   }
 
   /* A phone row keeps to the seat and its figures. */
@@ -1038,7 +1045,7 @@
   padding-block: 4px;
   border-radius: var(--radius-sm);
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   text-decoration: none;
 }
 
@@ -1137,8 +1144,8 @@
 .join-note {
   margin: 0;
   color: var(--muted);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
 }
 
 .join-waiting {
@@ -1159,7 +1166,7 @@
   background: var(--select-surface);
   box-shadow: var(--shadow-selected);
   color: var(--fg);
-  font-size: 22px;
+  font-size: 22px; /* glyph */
 }
 
 @keyframes ranking-waiting {
@@ -1236,8 +1243,9 @@ a.terms-destination-name:focus-visible {
 
 .terms-destination-host {
   color: var(--muted);
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  font-family: var(--font-mono);
 }
 
 /* What leaves and what stays, side by side so each line is read against its opposite. */
@@ -1250,7 +1258,7 @@ a.terms-destination-name:focus-visible {
 .terms-scope-title {
   margin: 0 0 8px;
   color: var(--fg);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 
@@ -1269,8 +1277,8 @@ a.terms-destination-name:focus-visible {
   gap: 8px;
   align-items: baseline;
   color: var(--fg-2);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
 }
 
 .terms-list li > svg {
@@ -1306,8 +1314,8 @@ a.terms-destination-name:focus-visible {
   flex-wrap: wrap;
   gap: 2px 12px;
   color: var(--fg-2);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
 }
 
 .terms-rules strong {
@@ -1319,13 +1327,13 @@ a.terms-destination-name:focus-visible {
 .terms-penalty {
   margin: 0;
   color: var(--muted);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
 }
 
 .terms-agree {
   align-self: flex-start;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 @media (max-width: 640px) {
@@ -1377,7 +1385,7 @@ a.terms-destination-name:focus-visible {
   overflow: hidden;
   color: var(--fg);
   font-family: var(--font-mono);
-  font-weight: 500;
+  font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1387,6 +1395,7 @@ a.terms-destination-name:focus-visible {
   align-items: baseline;
   gap: 8px;
   color: var(--fg);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1394,7 +1403,7 @@ a.terms-destination-name:focus-visible {
 .preview-share {
   min-width: 44px;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   text-align: right;
 }
 
@@ -1427,7 +1436,7 @@ a.terms-destination-name:focus-visible {
 
 .preview-meta {
   grid-column: 1 / -1;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* ── Manage drawer ───────────────────────────────────────────────────────── */
@@ -1468,7 +1477,7 @@ a.terms-destination-name:focus-visible {
 .seat-head-name {
   overflow: hidden;
   color: var(--fg);
-  font-size: var(--text-lg);
+  font-size: var(--text-title);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1516,7 +1525,7 @@ a.terms-destination-name:focus-visible {
 .day-head {
   min-height: 24px;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .day-name {
@@ -1530,12 +1539,14 @@ a.terms-destination-name:focus-visible {
 
 .day-date {
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .day-num {
   color: var(--fg);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;

@@ -138,11 +138,11 @@ export function ConfirmDialogHost() {
             className="omc-dialog-surface flex w-[min(440px,calc(100vw-32px))] max-sm:w-full flex-col gap-4 rounded-xl max-sm:rounded-b-none bg-elevated p-6 max-sm:px-5 max-sm:pt-5 max-sm:pb-[max(20px,env(safe-area-inset-bottom))] max-sm:[&_[data-slot=button]]:min-h-10 text-foreground shadow-overlay outline-none"
           >
             <div className="flex flex-col gap-1.5">
-              <AlertDialogTitle className="m-0 text-lg font-semibold leading-snug text-foreground break-words">
+              <AlertDialogTitle className="m-0 text-title font-semibold leading-tight text-foreground break-words">
                 {item.title}
               </AlertDialogTitle>
               {item.content !== undefined && item.content !== null && item.content !== false && (
-                <AlertDialogDescription render={<div />} className="m-0 text-base leading-normal text-fg-2 break-words">
+                <AlertDialogDescription render={<div />} className="m-0 text-body leading-normal text-fg-2 break-words">
                   {item.content}
                 </AlertDialogDescription>
               )}

@@ -34,13 +34,13 @@
   gap: 4px 12px;
   margin-left: auto;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
 .window-label {
   color: var(--meta);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 @media (max-width: 640px) {

@@ -46,7 +46,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -59,14 +59,14 @@
   align-items: baseline;
   gap: 4px;
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .value b {
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  font-weight: 600;
+  font-size: var(--text-caption);
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -122,7 +122,7 @@
   overflow: hidden;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -171,25 +171,25 @@
 
 .metric-label {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .metric-value {
   color: var(--fg-2);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 500;
+  font-size: var(--text-caption);
+  font-weight: 400;
 }
 
 /* Alone, the figures are the reading: the readings' name ink and figure weight. */
 .metrics[data-standalone='true'] .metric-label {
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .metrics[data-standalone='true'] .metric-value {
   color: var(--fg);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 

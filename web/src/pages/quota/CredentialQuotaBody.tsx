@@ -278,7 +278,7 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
           {item.plan?.expires_at_ms && (
             <span className={styles['meta-item']} data-renewal-source={item.plan.expires_source ?? 'unknown'}>
               <span className={styles['meta-label']}>{t('quota.col_renewal')}</span>
-              <span className={styles['meta-value']}>
+              <span className={clsx(styles['meta-value'], 'terminal-mono')}>
                 {isSnapshotBound
                   ? formatSnapshotRenewalBound(item.plan.expires_at_ms)
                   : formatTimeWithCountdown(item.plan.expires_at_ms, nowMS, t)}
@@ -298,7 +298,7 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
           {creditBalanceText && (
             <span className={styles['meta-item']} data-credit-balance="true">
               <span className={styles['meta-label']}>{t('quota.col_credit_balance')}</span>
-              <span className={styles['meta-value']}>{creditBalanceText}</span>
+              <span className={clsx(styles['meta-value'], !item.plan?.credits?.unlimited && 'terminal-mono')}>{creditBalanceText}</span>
             </span>
           )}
           {extraUsage && (
@@ -326,19 +326,19 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
           {metrics.map((metric, index) => (
             <span className={styles['meta-item']} key={`${metric.key}-${index}`} data-quota-metric={metric.key}>
               <span className={styles['meta-label']}>{metric.label}</span>
-              <span className={styles['meta-value']}>{formatQuotaMetric(metric)}</span>
+              <span className={clsx(styles['meta-value'], 'terminal-mono')}>{formatQuotaMetric(metric)}</span>
             </span>
           ))}
           {showCodexZeroReset && (
             <span className={styles['meta-item']} data-reset-zero="codex">
               <span className={styles['meta-label']}>{t('quota.reset_credits_title')}</span>
-              <span className={styles['meta-value']}>0</span>
+              <span className={clsx(styles['meta-value'], 'terminal-mono')}>0</span>
             </span>
           )}
           {showClaudeZeroReset && (
             <span className={styles['meta-item']} data-reset-zero="claude">
               <span className={styles['meta-label']}>{t('quota.resets_title')}</span>
-              <span className={styles['meta-value']}>0</span>
+              <span className={clsx(styles['meta-value'], 'terminal-mono')}>0</span>
             </span>
           )}
         </div>
@@ -409,7 +409,7 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
             {usageBreakdown.map((share, index) => (
               <div className={styles['reset-row']} key={`${share.name}-${index}`}>
                 <span className={styles['meta-label']}>{share.name}</span>
-                <span className={styles['meta-value']}>
+                <span className={clsx(styles['meta-value'], share.share_percent != null && 'terminal-mono')}>
                   {share.share_percent == null ? t('quota.usage_share_unavailable') : `${Math.round(share.share_percent * 10) / 10}%`}
                 </span>
               </div>
@@ -436,19 +436,19 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
           {Object.entries(rawSignals).map(([key, value]) => (
             <div className={styles['diagnostic-line']} key={`signal-${key}`}>
               <span className={styles['meta-label']}>{key}</span>
-              <span className="mono-num">{value}</span>
+              <span className="terminal-mono">{value}</span>
             </div>
           ))}
           {payloadSummary.map(([label, value], index) => (
             <div className={styles['diagnostic-line']} key={`payload-${index}`} data-quota-payload-line="true">
               <span className={styles['meta-label']}>{label}</span>
-              <span className={clsx('mono-num', styles['diagnostic-values'])}>{value}</span>
+              <span className={clsx('terminal-mono', styles['diagnostic-values'])}>{value}</span>
             </div>
           ))}
           {Object.entries(item.model_quotas ?? {}).map(([model, observation]) => (
             <div className={styles['diagnostic-line']} key={`model-${model}`}>
-              <span className={styles['meta-label']}>{model}</span>
-              <span className={clsx('mono-num', styles['diagnostic-values'])}>
+              <span className={clsx(styles['meta-label'], 'terminal-mono')}>{model}</span>
+              <span className={clsx('terminal-mono', styles['diagnostic-values'])}>
                 {Object.entries(observation.signals ?? {}).length === 0
                   ? '—'
                   : Object.entries(observation.signals ?? {}).map(([key, value]) => <span key={key}>{key}: {value}</span>)}

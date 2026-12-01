@@ -601,6 +601,31 @@ test('every corner in the console sits on the scale', () => {
   assert.deepEqual(offScale, []);
 });
 
+/*
+ * The type scale. Six sizes by role, three weights, and the leading and tracking tokens beside
+ * them (`index.css`); `TEXT` carries the sizes to charts and editors. A stylesheet names a step,
+ * never a length: the only literal sizes are icon glyphs drawn from a font, each marked
+ * `/* glyph *\/`, and an `em` that scales inline text with its context. Each role is one of
+ * the two typefaces.
+ */
+const TEXT_STEP = '(?:caption|body|title|heading|figure|display)';
+const TYPE_RULES: Record<string, RegExp> = {
+  'font-size': new RegExp(`^(?:var\\(--text-${TEXT_STEP}\\)|inherit|\\d*\\.?\\d+em)$`),
+  'font-weight': /^(?:400|500|600|inherit)$/,
+  'line-height': /^(?:var\(--leading-(?:tight|normal|relaxed)\)|1|0|inherit|\d+px|\d*\.?\d+em)$/,
+  'letter-spacing': /^(?:var\(--tracking-(?:caps|wide|tight)\)|0|normal)$/,
+  'font-family': /^(?:var\(--font-(?:ui|mono)\)|inherit)$/,
+};
+const TAILWIND_OFF_SCALE = /^(?:text-(?:2xs|xs|sm|md|base|lg|xl|\d+xl|\[[\d.]+(?:px|rem)\])|font-(?:thin|extralight|light|bold|extrabold|black|\[.*\])|leading-(?:snug|loose|\d+|\[.*\])|tracking-(?:tighter|wider|widest|\[.*\]))$/;
+
+test('the stylesheet declares the type scale the theme module exports', () => {
+  const css = readSource('index.css');
+  const declared = Object.fromEntries(
+    [...css.matchAll(/--text-([a-z]+):\s*(\d+)px;/g)].map(([, step, value]) => [step, Number(value)]),
+  );
+  assert.deepEqual(declared, TEXT);
+});
+
 test('class merging reads every step of the type scale as a size, never as a colour', () => {
   for (const step of Object.keys(TEXT)) {
     // A size and an ink on one element are two groups: merging keeps both.
@@ -608,6 +633,83 @@ test('class merging reads every step of the type scale as a size, never as a col
     assert.equal(cn('text-caption', `text-${step}`), `text-${step}`, step);
   }
   assert.equal(cn('tracking-caps text-fg-2', 'tracking-tight'), 'text-fg-2 tracking-tight');
+});
+
+const STRING_LITERAL_RE = /(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
+
+function findOffScaleTailwindTokens(source: string): string[] {
+  const hits: string[] = [];
+  for (const [, , literal] of source.matchAll(STRING_LITERAL_RE)) {
+    for (const rawToken of (literal ?? '').split(/\s+/)) {
+      const token = rawToken.split(':').at(-1) ?? '';
+      if (TAILWIND_OFF_SCALE.test(token)) hits.push(rawToken);
+    }
+  }
+  return hits;
+}
+
+function findHeavyTailwindMonoLiterals(source: string): string[] {
+  const hits: string[] = [];
+  for (const [, , literal] of source.matchAll(STRING_LITERAL_RE)) {
+    const tokens = (literal ?? '').split(/\s+/);
+    const hasMono = tokens.includes('font-mono');
+    const hasHeavy = tokens.some((token) => /^font-(?:medium|semibold|bold)$/.test(token));
+    if (hasMono && hasHeavy) hits.push(literal ?? '');
+  }
+  return hits;
+}
+
+test('tailwind typography scanners detect prohibited class lists and allow scale classes', () => {
+  assert.deepEqual(findOffScaleTailwindTokens('className="text-sm font-bold leading-6 tracking-wider"'), ['text-sm', 'font-bold', 'leading-6', 'tracking-wider']);
+  assert.deepEqual(findOffScaleTailwindTokens('className="text-caption text-body font-medium leading-normal tracking-tight"'), []);
+  assert.deepEqual(findHeavyTailwindMonoLiterals('className="font-mono font-semibold text-body"'), ['font-mono font-semibold text-body']);
+  assert.deepEqual(findHeavyTailwindMonoLiterals('className="font-mono font-normal text-body"'), []);
+});
+
+test('all text sits on the type scale in one of the two typefaces', () => {
+  const offScale: string[] = [];
+  for (const entry of getSourceEntries()) {
+    if (entry.isCss) {
+      for (const match of entry.raw.matchAll(/(?<![\w-])(font-size|font-weight|line-height|letter-spacing|font-family)\s*:\s*([^;}]+?)\s*(?:!important\s*)?[;}]/g)) {
+        const [, property, value] = match;
+        const isGlyph = property === 'font-size' && /^\d+px$/.test(value!) && /^\s*\/\* glyph \*\//.test(entry.raw.slice(match.index! + match[0].length));
+        if (!isGlyph && !TYPE_RULES[property!]!.test(value!)) offScale.push(`${entry.relative}: ${property}: ${value}`);
+      }
+    }
+    if (entry.isTs) {
+      for (const rawToken of findOffScaleTailwindTokens(strippedSource(entry))) {
+        offScale.push(`${entry.relative}: ${rawToken}`);
+      }
+    }
+  }
+  assert.deepEqual(offScale, []);
+});
+
+/*
+ * The mono role is the platform's monospaced face, which is wider and inkier than the interface
+ * face at the same size, and most platforms ship it in 400 and 700 alone, so a 600 lands on full
+ * bold. A data value at a reading size is regular and takes its hierarchy from ink and size; a
+ * title-sized or larger figure may be medium. Nothing in the mono role is heavier.
+ */
+test('data values in the mono role stay regular at reading sizes and medium above them', () => {
+  const heavy: string[] = [];
+  for (const entry of getSourceEntries()) {
+    if (entry.isCss) {
+      for (const [, selector, body] of entry.raw.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!body!.includes('var(--font-mono)')) continue;
+        const size = /font-size:\s*(?:var\(--text-(\w+)\)|(\d+)px)/.exec(body!);
+        const isLarge = Boolean(size?.[2]) || ['title', 'heading', 'figure', 'display'].includes(size?.[1] ?? '');
+        const weight = Number(/font-weight:\s*(\d+)/.exec(body!)?.[1] ?? 0);
+        if (weight > (isLarge ? 500 : 400)) heavy.push(`${entry.relative}: ${selector!.trim().split('\n').at(-1)} ${weight}`);
+      }
+    }
+    if (entry.isTs) {
+      for (const literal of findHeavyTailwindMonoLiterals(strippedSource(entry))) {
+        heavy.push(`${entry.relative}: ${literal}`);
+      }
+    }
+  }
+  assert.deepEqual(heavy, []);
 });
 
 /*
@@ -1116,9 +1218,9 @@ test('chip primitives keep unified breathing room, centered icons, and unclipped
   assert.match(indexCss, /\.tag\.is-small\s+\.tag-icon\s*>\s*:is\(img,\s*svg,\s*\[data-remote-image\]\)\s*\{[^}]*max-height:\s*12px;/);
 
   // StatusLabel's ellipsizing text span and Combobox's chip LineSlot keep descender headroom inside overflow: hidden.
-  assert.match(indexCss, /\.status-label-text\s*\{[^}]*overflow:\s*hidden;[^}]*line-height:\s*1\.25;/);
+  assert.match(indexCss, /\.status-label-text\s*\{[^}]*overflow:\s*hidden;[^}]*line-height:\s*var\(--leading-tight\);/);
   const comboboxTsx = readStrippedSource('components/ui/combobox.tsx');
-  assert.equal((comboboxTsx.match(/<LineSlot className="leading-\[1\.25\]">\{renderChipLabel\(val\)\}<\/LineSlot>/g) ?? []).length, 2);
+  assert.equal((comboboxTsx.match(/<LineSlot className="leading-tight">\{renderChipLabel\(val\)\}<\/LineSlot>/g) ?? []).length, 2);
 
   // Secondary destructive buttons share the calm `--shadow-control` secondary material at rest and
   // reveal the WCAG-AA danger wash/ink when approached or open, never a bespoke red outline ring.
