@@ -1,5 +1,5 @@
 import React from 'react';
-import { DataTable, type ColumnsType, type DataTableProps } from '@/components/ui/table';
+import { DataTable, type ColumnsType, type DataTableProps } from './DataTable';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { FilterTransition, useFilterItemMotion } from '../../motion/filter';
 import { m } from '../../motion';

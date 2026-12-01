@@ -1,5 +1,5 @@
 import React from 'react';
-import { Tabs } from '@/components/ui/tabs';
+import { DeclarativeTabs } from '@/components/common/DeclarativeTabs';
 import { clsx } from 'clsx';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { useVisibleViewport } from '../../hooks/useVisibleViewport';
@@ -74,7 +74,7 @@ export function WorkspaceLayout({ testId, title, actions, notices, aside, childr
   // One tab needs no tab strip; several are Ant Design tabs, so the panel reads like every other
   // tabbed surface of the console.
   const content = aside.tabs.length === 1 ? aside.tabs[0].content : (
-    <Tabs
+    <DeclarativeTabs
       className={styles['panel-tabs']}
       activeKey={aside.activeTab}
       onChange={aside.onTabChange}

@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ColumnDef, ColumnsType } from '@/components/ui/table';
+import type { ColumnDef, ColumnsType } from '@/components/common/DataTable';
 import { ArrowDownOutlined, ArrowUpOutlined } from '../../../components/icons';
 import styles from '../insights.module.css';
 

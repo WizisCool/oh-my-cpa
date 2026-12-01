@@ -1,6 +1,6 @@
 import React from 'react';
 import { formatErrorCode } from '../../utils/format';
-import { Tabs } from '@/components/ui/tabs';
+import { DeclarativeTabs } from '@/components/common/DeclarativeTabs';
 import { Button } from '@/components/ui/button';
 import { HistoryOutlined } from '../../components/icons';
 import { CopyButton } from '../../components/common/CopyButton';
@@ -99,7 +99,7 @@ export const InspectPanel = React.memo(function InspectPanel({ turn, defaultUser
           <p className={workspace['field-hint']}>{t(turn.requestID ? 'pg.usage_delay' : 'pg.request_id_missing')}</p>
         </div>
       </section>
-      <Tabs
+      <DeclarativeTabs
         className={styles['inspect-tabs']}
         size="small"
         destroyOnHidden

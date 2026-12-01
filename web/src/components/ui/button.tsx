@@ -1,20 +1,21 @@
 import * as React from 'react';
-import { useRender } from '@base-ui/react/use-render';
+import { Button as ButtonPrimitive } from '@base-ui/react/button';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { LoaderCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
   [
-    'inline-flex items-center justify-center whitespace-nowrap border-0 font-medium select-none',
+    'group/button inline-flex items-center justify-center whitespace-nowrap border-0 font-medium select-none',
     // A press answers in colour alone: a button that shrinks under the pointer shifts its label and
     // neighbours for a frame, and the console's controls do not give way under a hand.
     'rounded-md transition-[background-color,color,box-shadow,opacity] cursor-pointer',
     'focus-visible:outline-none focus-visible:shadow-focus',
     // A refused button fades; a working one (`loading`, which also refuses clicks) keeps its weight
     // and colour and shows its spinner, so work in progress never reads as a dead control.
-    'disabled:not-aria-busy:cursor-not-allowed disabled:not-aria-busy:opacity-50 disabled:not-aria-busy:shadow-none aria-busy:cursor-progress',
-    '[&_svg]:pointer-events-none [&_svg]:shrink-0',
+    'disabled:not-aria-busy:cursor-not-allowed disabled:not-aria-busy:opacity-50 disabled:not-aria-busy:shadow-none',
+    'aria-disabled:not-aria-busy:cursor-not-allowed aria-disabled:not-aria-busy:opacity-50 aria-disabled:not-aria-busy:shadow-none aria-busy:cursor-progress',
+    "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg[data-icon]:not([class*='size-'])]:size-3.5",
   ].join(' '),
   {
     variants: {
@@ -39,14 +40,20 @@ const buttonVariants = cva(
         link: 'h-auto px-0 py-0 bg-transparent text-brand hover:enabled:underline shadow-none',
       },
       size: {
-        default: 'h-8 px-3 text-body gap-1.5',
-        sm: 'h-7 px-2.5 text-body gap-1.5',
-        lg: 'h-9 px-4 text-body gap-2',
+        default: 'h-8 px-3 text-body gap-1.5 has-data-[icon=inline-end]:pr-2.5 has-data-[icon=inline-start]:pl-2.5',
+        sm: 'h-7 px-2.5 text-body gap-1.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2',
+        lg: 'h-9 px-4 text-body gap-2 has-data-[icon=inline-end]:pr-3 has-data-[icon=inline-start]:pl-3',
         // A glyph standing alone is drawn a step above the label size it would sit beside.
         icon: 'size-8 p-0 gap-0 text-title',
         'icon-sm': 'size-7 p-0 gap-0 text-title',
       },
     },
+    compoundVariants: [
+      {
+        variant: 'link',
+        className: 'has-data-[icon=inline-start]:pl-0 has-data-[icon=inline-end]:pr-0',
+      },
+    ],
     defaultVariants: {
       variant: 'secondary',
       size: 'default',
@@ -73,7 +80,9 @@ export interface ButtonProps
   loading?: boolean;
   block?: boolean;
   danger?: boolean;
-  render?: useRender.RenderProp;
+  nativeButton?: boolean;
+  focusableWhenDisabled?: boolean;
+  render?: ButtonPrimitive.Props['render'];
   ref?: React.Ref<HTMLButtonElement | HTMLAnchorElement>;
 }
 
@@ -99,6 +108,8 @@ export function Button({
   block = false,
   danger = false,
   disabled = false,
+  nativeButton,
+  focusableWhenDisabled,
   render,
   children,
   ref,
@@ -112,6 +123,7 @@ export function Button({
     : (size ?? 'default');
   const isDisabled = disabled || loading;
   const isAnchor = Boolean(href) && !render;
+  const hasTextChildren = hasChildren && effectiveSize !== 'icon' && effectiveSize !== 'icon-sm';
 
   const leadingGlyph = loading ? (
     <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
@@ -121,7 +133,11 @@ export function Button({
 
   const glyphNode =
     leadingGlyph !== null && leadingGlyph !== undefined ? (
-      <span data-slot="button-icon" className="inline-flex items-center justify-center shrink-0">
+      <span
+        data-slot="button-icon"
+        data-icon={hasTextChildren ? (iconPlacement === 'end' ? 'inline-end' : 'inline-start') : undefined}
+        className="inline-flex items-center justify-center shrink-0"
+      >
         {leadingGlyph}
       </span>
     ) : null;
@@ -134,42 +150,70 @@ export function Button({
     </>
   );
 
-  return useRender({
-    defaultTagName: isAnchor ? 'a' : 'button',
-    render,
-    ref: ref as React.Ref<Element>,
-    props: {
-      'data-slot': 'button',
-      'data-variant': effectiveVariant,
-      'data-size': effectiveSize,
-      'data-icon-only': effectiveSize === 'icon' || effectiveSize === 'icon-sm' ? '' : undefined,
-      'data-danger': danger || effectiveVariant.startsWith('destructive') ? '' : undefined,
-      ...(isAnchor
-        ? {
-            href: isDisabled ? undefined : href,
-            target,
-            rel,
-            download,
-            role: isDisabled ? 'link' : undefined,
-            'aria-disabled': isDisabled || undefined,
-            tabIndex: isDisabled ? -1 : props.tabIndex,
+  const { 'aria-busy': ariaBusyProp, ...restProps } = props;
+
+  const sharedProps = {
+    'data-slot': 'button',
+    'data-variant': effectiveVariant,
+    'data-size': effectiveSize,
+    'data-icon-only': effectiveSize === 'icon' || effectiveSize === 'icon-sm' ? '' : undefined,
+    'data-danger': danger || effectiveVariant.startsWith('destructive') ? '' : undefined,
+    'aria-busy': loading ? true : ariaBusyProp,
+    className: cn(
+      buttonVariants({ variant: effectiveVariant, size: effectiveSize }),
+      block && 'w-full',
+      isAnchor && 'no-underline',
+      className,
+    ),
+  };
+
+  if (isAnchor) {
+    const { onClick, tabIndex, role, ...anchorProps } = restProps;
+    return (
+      <a
+        ref={ref as React.Ref<HTMLAnchorElement>}
+        {...(anchorProps as React.AnchorHTMLAttributes<HTMLAnchorElement>)}
+        {...sharedProps}
+        href={isDisabled ? undefined : href}
+        target={target}
+        rel={rel}
+        download={download}
+        role={role ?? (isDisabled ? 'link' : undefined)}
+        aria-disabled={isDisabled || undefined}
+        tabIndex={isDisabled ? -1 : tabIndex}
+        onClick={(event) => {
+          if (isDisabled) {
+            event.preventDefault();
+            return;
           }
-        : {
-            type: render ? undefined : type,
-            disabled: render ? undefined : isDisabled,
-            'aria-disabled': render && isDisabled ? true : undefined,
-          }),
-      'aria-busy': loading || undefined,
-      className: cn(
-        buttonVariants({ variant: effectiveVariant, size: effectiveSize }),
-        block && 'w-full',
-        isAnchor && 'no-underline',
-        className,
-      ),
-      children: content,
-      ...props,
-    },
-  });
+          onClick?.(event as unknown as React.MouseEvent<HTMLButtonElement>);
+        }}
+      >
+        {content}
+      </a>
+    );
+  }
+
+  const resolvedNativeButton =
+    nativeButton ?? (React.isValidElement(render) ? render.type === 'button' : true);
+
+  return (
+    <ButtonPrimitive
+      {...(restProps as Omit<
+        ButtonPrimitive.Props,
+        'className' | 'render' | 'nativeButton' | 'focusableWhenDisabled' | 'type' | 'disabled' | 'children' | 'ref'
+      >)}
+      {...sharedProps}
+      ref={ref as React.Ref<HTMLElement>}
+      render={render}
+      nativeButton={resolvedNativeButton}
+      focusableWhenDisabled={focusableWhenDisabled}
+      type={resolvedNativeButton ? type : undefined}
+      disabled={isDisabled}
+    >
+      {content}
+    </ButtonPrimitive>
+  );
 }
 
 export { buttonVariants };

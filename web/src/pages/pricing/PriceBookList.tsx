@@ -1,7 +1,7 @@
 import React from 'react';
 import clsx from 'clsx';
 import { Button } from '@/components/ui/button';
-import type { ColumnsType } from '@/components/ui/table';
+import type { ColumnsType } from '@/components/common/DataTable';
 import { BranchesOutlined, LayersOutlined, RightOutlined } from '../../components/icons';
 import { useT, type TFunc } from '../../i18n';
 import { ResponsiveList } from '../../components/common/ResponsiveList';

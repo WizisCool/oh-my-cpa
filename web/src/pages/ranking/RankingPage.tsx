@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { Button } from '@/components/ui/button';
-import { TabsList, TabsRoot, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api, apiErrorCode, describeError } from '../../api/client';
 import { QUERY_KEYS } from '../../api/queryKeys';
 import { MetaLine } from '../../components/common/MetaLine';
@@ -343,7 +343,7 @@ export const RankingPage: React.FC = () => {
 
   const boardTabs = (
     <div className={styles['board-title']}>
-      <TabsRoot className={styles['board-tabs-root']} value={board} onValueChange={(next) => setParam('board', String(next), 'overall')}>
+      <Tabs className={styles['board-tabs-root']} value={board} onValueChange={(next) => setParam('board', String(next), 'overall')}>
         <TabsList className={clsx(styles['board-tabs'], 'scroll-fade-x')} aria-label={t('ranking.title')} data-testid="ranking-board-tabs">
           {PRIMARY_BOARDS.map((item) => (
             <TabsTrigger key={item} value={item} className={styles['board-tab']}>
@@ -351,7 +351,7 @@ export const RankingPage: React.FC = () => {
             </TabsTrigger>
           ))}
         </TabsList>
-      </TabsRoot>
+      </Tabs>
       <Tooltip card={{ heading: t(BOARD_LABEL_KEYS[board]), notes: [t(BOARD_FORMULA_KEYS[board])] }}>
         <button type="button" className={styles['formula']} aria-label={t('ranking.table.formula_label')}>
           <InfoCircleOutlined />

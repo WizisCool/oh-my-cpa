@@ -1,5 +1,5 @@
 import React from 'react';
-import { Tabs } from '@/components/ui/tabs';
+import { DeclarativeTabs } from './DeclarativeTabs';
 import { AppstoreOutlined } from '../icons';
 import { providerDisplayName } from '../../types/providerMetadata';
 import { CredentialMark } from '../LobeIcon';
@@ -66,7 +66,7 @@ export const ProviderFilterTabs: React.FC<ProviderFilterTabsProps> = ({
 
   return (
     <div className={styles['tabs-wrap']}>
-      <Tabs
+      <DeclarativeTabs
         activeKey={active}
         onChange={onChange}
         items={items}

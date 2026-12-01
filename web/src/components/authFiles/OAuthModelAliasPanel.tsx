@@ -1,6 +1,6 @@
 import React, { useMemo, useRef } from 'react';
 import { AutoComplete } from '@/components/ui/autocomplete';
-import { Table } from '@/components/ui/table';
+import { DataTable } from '@/components/common/DataTable';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { VertexModelOpenAPI } from './VertexModelOpenAPI';
@@ -240,7 +240,7 @@ export const OAuthModelAliasPanel: React.FC<OAuthModelAliasPanelProps> = ({
       ) : (
         <>
           <RowReorder items={draftKeys} isEnabled={canReorder} onMove={moveDraft} onStep={stepDraft}>
-            <Table<ManagementOAuthModelAliasDraft>
+            <DataTable<ManagementOAuthModelAliasDraft>
               className={styles['alias-table']}
               rowKey="rowKey"
               size="small"

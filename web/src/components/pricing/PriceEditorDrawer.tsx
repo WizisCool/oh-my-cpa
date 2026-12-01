@@ -1,11 +1,11 @@
 import { useTimeZone } from '../../utils/TimeZoneProvider';
 import React from 'react';
-import { Collapse } from '@/components/ui/accordion';
+import { Collapse } from '@/components/common/Collapse';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { ResponsiveSegmented } from '../common/ResponsiveSegmented';
-import { Tabs } from '@/components/ui/tabs';
+import { DeclarativeTabs } from '@/components/common/DeclarativeTabs';
 import { NumberInput } from '../common/NumberInput';
 import { ParagraphPlaceholder } from '../common/ContentPlaceholder';
 import dayjs from '../../utils/time';
@@ -360,7 +360,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
       data-testid="pricing-editor"
     >
       {scopes.length > 1 && (
-        <Tabs
+        <DeclarativeTabs
           className={styles.scopes}
           listClassName="scroll-fade-x"
           activeKey={scope}
