@@ -12,7 +12,7 @@ export default {
   "recovery.tos_violation_hint": "上游已因 TOS 违规停用此账号，请申请复核或更换凭据。",
   "recovery.validation_required_hint": "上游要求先完成账号验证才可恢复使用，请前往提供方完成校验。",
   "recovery.terminal_unauthorized_hint": "上游返回不可续期的账号级鉴权拒绝，请检查账号账单状态或更换凭据。",
-  "recovery.antigravity_tos_pool_paused_hint": "Antigravity 凭据池在触发 TOS 封禁后处于保护性暂停期，窗口结束后将自动恢复调度。",
+  "recovery.antigravity_tos_pool_paused_hint": "Antigravity 凭据池在触发 TOS 封禁后处于保护性暂停期，窗口结束后仅在仍有可用凭据时恢复调度，已停用凭据需申请复核或更换。",
   "recovery.progress": "恢复进度",
   "recovery.inference_hint": "发送一次最小请求确认模型可用，会消耗 token。",
   "recovery.verify_now": "验证",

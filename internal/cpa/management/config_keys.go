@@ -102,6 +102,11 @@ type ConfigAPIKey struct {
 	// Vertex AI.
 	AllowVertexSignatures bool `json:"allow-vertex-signatures,omitempty"`
 
+	// explicitAllowVertexSignaturesFalse records that the stored v8 key entry
+	// explicitly set allow-vertex-signatures: false, so regrouping preserves
+	// that key-level pin even when the group is false or omits the field.
+	explicitAllowVertexSignaturesFalse bool
+
 	extra       wireExtras
 	pool        *configKeyPool
 	runtimeView *ConfigAPIKey

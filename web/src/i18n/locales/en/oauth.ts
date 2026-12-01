@@ -15,7 +15,7 @@ export default {
   "recovery.tos_violation_hint": "Upstream suspended this account for a terms-of-service violation; submit an appeal or replace the credential.",
   "recovery.validation_required_hint": "Upstream requires account validation before requests can resume; complete verification with the provider.",
   "recovery.terminal_unauthorized_hint": "Upstream rejected this account with a non-refreshable authorization denial; check account billing or replace the credential.",
-  "recovery.antigravity_tos_pool_paused_hint": "The Antigravity pool is temporarily paused after a terms-of-service suspension; traffic resumes automatically once the pause window ends.",
+  "recovery.antigravity_tos_pool_paused_hint": "The Antigravity pool is temporarily paused after a terms-of-service suspension; traffic resumes after the pause window only if an eligible credential remains, and suspended credentials require an appeal or replacement.",
   "recovery.progress": "Recovery progress",
   "recovery.inference_hint": "Sends one minimal request to confirm the model answers; uses tokens.",
   "recovery.verify_now": "Verify",

@@ -86,7 +86,7 @@ export interface TierLadderProps {
   onSplit: (key: string, side: 'above' | 'below') => void;
   onWeights: (key: string, weights: (number | null)[]) => void;
   onReleaseAffinity?: (member: RoutingMember) => void;
-  releasingAffinityKey?: string | null;
+  isReleasingAffinity?: boolean;
 }
 
 type DropData = RoutingDropTarget | { kind: 'card'; sortable?: { containerId: string } };
@@ -546,7 +546,7 @@ const NO_WEIGHTS: (number | null)[] = [];
  * `CardBody`, whose props stay the same while the card is carried.
  */
 const RoutingCard: React.FC<RoutingCardProps> = ({
-  actions, member, branding, labels, tierIndex, tierCount, isAlone, isFirstInTier, isLastInTier, isServingTier, canDrag, disabled = false, strategy, weights, preview, isLens, landedKey, onReleaseAffinity, releasingAffinityKey,
+  actions, member, branding, labels, tierIndex, tierCount, isAlone, isFirstInTier, isLastInTier, isServingTier, canDrag, disabled = false, strategy, weights, preview, isLens, landedKey, onReleaseAffinity, isReleasingAffinity = false,
 }) => {
   const label = labels.get(member.key);
   const shownName = label?.masked ?? member.name;
@@ -649,7 +649,7 @@ const RoutingCard: React.FC<RoutingCardProps> = ({
         canShiftAfter={canShiftAfter}
         canSplit={!disabled && !isAlone}
         canReleaseAffinity={Boolean(onReleaseAffinity) && !disabled && !isHidden && routingMemberAffinitySelectors(member).length > 0}
-        isReleasingAffinity={releasingAffinityKey === member.key}
+        isReleasingAffinity={isReleasingAffinity}
       />
     </li>
   );

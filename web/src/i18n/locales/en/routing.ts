@@ -95,4 +95,5 @@ export default {
   'orch.affinity_release_inactive': 'Session affinity is currently inactive on CPA',
   'orch.affinity_release_unsupported': 'This CPA version does not support releasing session-affinity bindings',
   'orch.affinity_release_failed': 'Failed to release session affinity: {msg}',
+  'orch.affinity_release_partial': '{n, plural, one {Released # session-affinity binding} other {Released # session-affinity bindings}}, but {failed, plural, one {# credential failed} other {# credentials failed}}: {msg}',
 } satisfies Translation<typeof source>;

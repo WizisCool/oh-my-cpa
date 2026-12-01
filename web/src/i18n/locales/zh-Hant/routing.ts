@@ -95,4 +95,5 @@ export default {
   "orch.affinity_release_inactive": "閘道目前未啟用會話親和性",
   "orch.affinity_release_unsupported": "目前 CPA 版本不支援釋放會話親和性綁定",
   "orch.affinity_release_failed": "釋放會話親和性失敗：{msg}",
+  "orch.affinity_release_partial": "已釋放 {n} 條會話親和性綁定，另有 {failed} 個憑證失敗：{msg}",
 } satisfies Translation<typeof source>;

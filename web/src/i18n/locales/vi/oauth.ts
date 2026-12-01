@@ -15,7 +15,7 @@ export default {
   'recovery.tos_violation_hint': 'Upstream đã đình chỉ tài khoản này do vi phạm điều khoản dịch vụ; hãy gửi khiếu nại hoặc thay thế thông tin xác thực.',
   'recovery.validation_required_hint': 'Upstream yêu cầu xác minh tài khoản trước khi tiếp tục; hãy hoàn tất xác minh với nhà cung cấp.',
   'recovery.terminal_unauthorized_hint': 'Upstream từ chối tài khoản này bằng lỗi ủy quyền không thể làm mới; hãy kiểm tra thanh toán tài khoản hoặc thay thông tin xác thực.',
-  'recovery.antigravity_tos_pool_paused_hint': 'Pool Antigravity đang tạm dừng bảo vệ sau khi bị đình chỉ điều khoản dịch vụ; lưu lượng sẽ tự khôi phục khi hết cửa sổ tạm dừng.',
+  'recovery.antigravity_tos_pool_paused_hint': 'Pool Antigravity đang tạm dừng bảo vệ sau khi bị đình chỉ điều khoản dịch vụ; lưu lượng chỉ tiếp tục sau cửa sổ tạm dừng nếu còn thông tin xác thực hợp lệ, còn thông tin đã đình chỉ cần khiếu nại hoặc thay thế.',
   'recovery.progress': 'Tiến trình khôi phục',
   'recovery.inference_hint': 'Gửi một request tối thiểu để xác nhận model phản hồi; có tiêu tốn token.',
   'recovery.verify_now': 'Xác minh',

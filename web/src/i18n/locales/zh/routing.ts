@@ -92,4 +92,5 @@ export default {
   'orch.affinity_release_inactive': '网关当前未启用会话亲和性',
   'orch.affinity_release_unsupported': '当前 CPA 版本不支持释放会话亲和性绑定',
   'orch.affinity_release_failed': '释放会话亲和性失败：{msg}',
+  'orch.affinity_release_partial': '已释放 {n} 条会话亲和性绑定，另有 {failed} 个凭据失败：{msg}',
 };

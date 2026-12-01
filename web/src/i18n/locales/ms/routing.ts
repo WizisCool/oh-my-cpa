@@ -95,4 +95,5 @@ export default {
   "orch.affinity_release_inactive": "Pertalian sesi tidak aktif pada CPA buat masa ini",
   "orch.affinity_release_unsupported": "Versi CPA ini tidak menyokong pelepasan ikatan pertalian sesi",
   "orch.affinity_release_failed": "Gagal melepaskan pertalian sesi: {msg}",
+  "orch.affinity_release_partial": "Melepaskan {n} ikatan pertalian sesi, tetapi {failed} kelayakan gagal: {msg}",
 } satisfies Translation<typeof source>;

@@ -15,7 +15,7 @@ export default {
   "recovery.tos_violation_hint": "Huluan telah menggantung akaun ini kerana pelanggaran terma perkhidmatan; kemukakan rayuan atau ganti kelayakan ini.",
   "recovery.validation_required_hint": "Huluan memerlukan pengesahan akaun sebelum permintaan dapat disambung; lengkapkan pengesahan dengan penyedia.",
   "recovery.terminal_unauthorized_hint": "Huluan menolak akaun ini dengan penolakan kebenaran yang tidak boleh diperbaharui; semak pengebilan akaun atau ganti kelayakan.",
-  "recovery.antigravity_tos_pool_paused_hint": "Kumpulan Antigravity dijeda sementara selepas penggantungan terma perkhidmatan; trafik disambung semula secara automatik selepas tetingkap jeda tamat.",
+  "recovery.antigravity_tos_pool_paused_hint": "Kumpulan Antigravity dijeda sementara selepas penggantungan terma perkhidmatan; trafik disambung selepas tetingkap jeda hanya jika kelayakan yang layak masih ada, manakala kelayakan yang digantung memerlukan rayuan atau penggantian.",
   "recovery.progress": "Kemajuan pemulihan",
   "recovery.inference_hint": "Menghantar satu permintaan minimum untuk mengesahkan model menjawab; menggunakan token.",
   "recovery.verify_now": "Sahkan",

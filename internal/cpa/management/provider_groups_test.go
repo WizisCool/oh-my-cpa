@@ -583,17 +583,57 @@ func TestUpdateConfigAPIKeysAllowVertexSignaturesGroupSemantics(t *testing.T) {
 				t.Fatalf("per-key false override:\n got: %#v\nwant: %#v", gateway.written, wantOverride)
 			}
 
-			// Turning off the last remaining true key drops allow-vertex-signatures from both group and keys.
+			// Turning off the last remaining true key drops allow-vertex-signatures from the group and
+			// inherited keys while keeping k3's explicit per-key false pin intact.
 			entries[1].AllowVertexSignatures = false
 			if err := client.UpdateConfigAPIKeys(context.Background(), family, entries); err != nil {
 				t.Fatal(err)
 			}
-			wantCleared := decodeGroups(t, `[{"name":"vertex-relay","base-url":"https://relay.test/v1","keys":[{"api-key":"k1"},{"api-key":"k2"},{"api-key":"k3"}]}]`)
+			wantCleared := decodeGroups(t, `[{"name":"vertex-relay","base-url":"https://relay.test/v1","keys":[{"api-key":"k1"},{"api-key":"k2"},{"api-key":"k3","allow-vertex-signatures":false}]}]`)
 			if !reflect.DeepEqual(gateway.written, wantCleared) {
 				t.Fatalf("all keys false:\n got: %#v\nwant: %#v", gateway.written, wantCleared)
 			}
 		})
 	}
+
+	t.Run("explicit_false_key_survives_unrelated_write_and_subsequent_group_enable", func(t *testing.T) {
+		stored := `[{"name":"relay","base-url":"https://relay.test/v1","allow-vertex-signatures":false,"keys":[{"api-key":"k1","allow-vertex-signatures":false},{"api-key":"k2"}]}]`
+		runtime := `{"gemini-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://relay.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://relay.test/v1"}]}`
+		gateway := &groupsGateway{family: "gemini", stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyGemini)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Unrelated edit triggers regrouping while both group and key are false.
+		entries[1].Headers = map[string]string{"X-Route": "unrelated"}
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyGemini, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantAfterUnrelated := decodeGroups(t, `[{"name":"relay","base-url":"https://relay.test/v1","keys":[{"api-key":"k1","allow-vertex-signatures":false},{"api-key":"k2","headers":{"X-Route":"unrelated"}}]}]`)
+		if !reflect.DeepEqual(gateway.written, wantAfterUnrelated) {
+			t.Fatalf("unrelated write dropped explicit false pin:\n got: %#v\nwant: %#v", gateway.written, wantAfterUnrelated)
+		}
+
+		// Later changing the group default to true must NOT enable signatures for k1.
+		gateway.written[0]["allow-vertex-signatures"] = true
+		promoted, err := json.Marshal(gateway.written)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gateway.stored = string(promoted)
+		reloaded, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyGemini)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reloaded[0].AllowVertexSignatures {
+			t.Fatalf("k1 unexpectedly inherited group allow-vertex-signatures=true after unrelated write")
+		}
+		if !reloaded[1].AllowVertexSignatures {
+			t.Fatalf("k2 failed to inherit group allow-vertex-signatures=true")
+		}
+	})
 
 	t.Run("explicit_false_group_with_true_key_override", func(t *testing.T) {
 		stored := `[{"name":"relay","base-url":"https://relay.test/v1","allow-vertex-signatures":false,"keys":[{"api-key":"k1"},{"api-key":"k2"}]}]`

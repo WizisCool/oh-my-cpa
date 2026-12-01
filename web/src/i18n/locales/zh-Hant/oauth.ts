@@ -15,7 +15,7 @@ export default {
   "recovery.tos_violation_hint": "上游已因 TOS 違規停權此帳戶，請申請覆核或更換憑證。",
   "recovery.validation_required_hint": "上游要求先完成帳戶驗證才可恢復使用，請前往提供方完成校驗。",
   "recovery.terminal_unauthorized_hint": "上游傳回不可續期的帳戶級驗證拒絕，請檢查帳戶帳單狀態或更換憑證。",
-  "recovery.antigravity_tos_pool_paused_hint": "Antigravity 憑證池在觸發 TOS 停權後處於保護性暫停期，視窗結束後將自動恢復調度。",
+  "recovery.antigravity_tos_pool_paused_hint": "Antigravity 憑證池在觸發 TOS 停權後處於保護性暫停期，視窗結束後僅在仍有可用憑證時恢復調度，已停權憑證需申請覆核或更換。",
   "recovery.progress": "復原進度",
   "recovery.inference_hint": "傳送一次最小請求確認模型可用，會消耗 token。",
   "recovery.verify_now": "驗證",

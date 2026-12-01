@@ -170,7 +170,13 @@ func (c *Client) EditableConfigAPIKeys(ctx context.Context, family ConfigKeyFami
 			entry.AuthIndex = live.AuthIndex
 			entry.origin = stored[j].origin
 			keys := entry.origin.group["keys"].([]any)
-			entry.pool, err = storedConfigKeyPool(entry.origin.group, keys[stored[j].keyIndex].(map[string]any))
+			rawKey := keys[stored[j].keyIndex].(map[string]any)
+			if rawVal, has := rawKey["allow-vertex-signatures"]; has {
+				if allow, ok := rawVal.(bool); ok && !allow {
+					entry.explicitAllowVertexSignaturesFalse = true
+				}
+			}
+			entry.pool, err = storedConfigKeyPool(entry.origin.group, rawKey)
 			if err != nil {
 				return nil, fmt.Errorf("decode connection pool: %w", err)
 			}
@@ -285,6 +291,9 @@ func regroupConfigKeys(family string, entries []ConfigAPIKey) ([]map[string]any,
 		origin := entries[i].origin
 		if origin != nil {
 			if key, fits := keyWithinGroup(entryFields, settled[origin]); fits {
+				if !entries[i].AllowVertexSignatures && entries[i].explicitAllowVertexSignaturesFalse {
+					key["allow-vertex-signatures"] = false
+				}
 				if err := entries[i].writeKeyPool(key); err != nil {
 					return nil, err
 				}

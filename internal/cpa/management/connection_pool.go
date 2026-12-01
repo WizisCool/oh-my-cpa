@@ -276,6 +276,7 @@ func (e OpenAICompatibility) ProviderRuntimeView() OpenAICompatibility {
 // CopyRuntimeMetadataFrom preserves unexported runtime projections across JSON deep clones.
 func (e *ConfigAPIKey) CopyRuntimeMetadataFrom(source ConfigAPIKey) {
 	e.runtimeBaseURL = source.runtimeBaseURL
+	e.explicitAllowVertexSignaturesFalse = source.explicitAllowVertexSignaturesFalse
 	if source.pool != nil {
 		poolCopy := *source.pool
 		e.pool = &poolCopy

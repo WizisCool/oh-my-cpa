@@ -95,4 +95,5 @@ export default {
   'orch.affinity_release_inactive': 'Gắn kết phiên hiện đang tắt trên CPA',
   'orch.affinity_release_unsupported': 'Phiên bản CPA này chưa hỗ trợ gỡ gắn kết phiên',
   'orch.affinity_release_failed': 'Không thể gỡ gắn kết phiên: {msg}',
+  'orch.affinity_release_partial': 'Đã gỡ {n} gắn kết phiên, nhưng {failed} thông tin xác thực thất bại: {msg}',
 } satisfies Translation<typeof source>;
