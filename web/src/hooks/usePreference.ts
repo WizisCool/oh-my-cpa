@@ -30,6 +30,11 @@ export interface PreferenceWrite {
 
 const writeQueues = new Map<string, Promise<void>>();
 const writeSeq = new Map<string, number>();
+/**
+ * The last value the server is known to hold for a key with writes queued, recorded when its
+ * queue starts and advanced by each saved write; boxed so a key absent on the server is a known value.
+ */
+const confirmedValues = new Map<string, { value: unknown }>();
 const deferredReconcileKeys = new WeakMap<QueryClient, Set<string>>();
 const pendingReconcileKeys = new WeakMap<QueryClient, Set<string>>();
 const reconcileGeneration = new WeakMap<QueryClient, number>();
@@ -236,12 +241,12 @@ export function usePreference<T>(
   const value = stored ?? fallback;
 
   const set = React.useCallback((next: T) => {
-    // The optimistic value, captured *before* the cache write so a failed save
-    // can be undone. It is the newest local opinion at this moment - either the
-    // server's last known value or an earlier write that has not settled yet -
-    // which is exactly what the control must fall back to when the server
-    // refuses this one.
-    const previous = queryClient.getQueryData<Record<string, unknown>>(QUERY_KEYS.preferences)?.[key];
+    // With no write in flight the cache holds the server's value, captured before the optimistic
+    // write replaces it. A write queued behind others must not capture the cache: it holds an
+    // earlier write's optimistic value, which the server may still refuse.
+    if (!writeQueues.has(key)) {
+      confirmedValues.set(key, { value: queryClient.getQueryData<Record<string, unknown>>(QUERY_KEYS.preferences)?.[key] });
+    }
     const preserveUnloaded = isPreferencesCacheUnloaded(queryClient);
     queryClient.setQueryData<Record<string, unknown>>(
       QUERY_KEYS.preferences,
@@ -257,6 +262,9 @@ export function usePreference<T>(
     const nextPromise = previousPromise
       .catch(() => {})
       .then(() => api.putPreference(key, next))
+      .then(() => {
+        confirmedValues.set(key, { value: next });
+      })
       .catch((err: unknown) => {
         ok = false;
         const code = apiErrorCode(err) || describeError(err);
@@ -274,7 +282,7 @@ export function usePreference<T>(
                   ? 'omc.exchange_rate_refresh_invalid'
                   : iconErrorKey ?? fontErrorKey;
         toast.error(settingErrorKey ? t(settingErrorKey) : describeError(err));
-        // Put the control back where it was. Without this the optimistic value
+        // Put the control back to the last saved value. Without this the optimistic value
         // stays in the cache while the server still holds the old one, and
         // because these preferences never auto-refetch (`staleTime: Infinity`)
         // the console would keep showing a setting that was never saved - a
@@ -282,22 +290,28 @@ export function usePreference<T>(
         //
         // Only when no newer write has been queued behind this one: that write
         // has already replaced the cache with its own optimistic value, and
-        // rolling back to *our* snapshot would erase the operator's latest
-        // intent - the failure it may also report is the one that decides.
+        // rolling back now would erase the operator's latest intent - the
+        // failure it may also report is the one that decides.
         //
         // And deliberately not by invalidating `['preferences']` instead: the
         // whole preference document is one cache entry, so a refetch would also
         // overwrite every *other* key's in-flight optimistic write with the
         // server's older value - trading this control's honesty for a flicker in
         // controls this write never touched.
-        if (writeQueues.get(key) === nextPromise) {
+        const confirmed = confirmedValues.get(key);
+        if (writeQueues.get(key) === nextPromise && confirmed) {
           const rollbackUnloaded = isPreferencesCacheUnloaded(queryClient);
           queryClient.setQueryData<Record<string, unknown>>(
             QUERY_KEYS.preferences,
-            (cached) => ({
-              ...(cached ?? {}),
-              [key]: previous,
-            }),
+            (cached) => {
+              const restored = { ...(cached ?? {}) };
+              if (confirmed.value === undefined) {
+                delete restored[key];
+              } else {
+                restored[key] = confirmed.value;
+              }
+              return restored;
+            },
             rollbackUnloaded ? { updatedAt: UNLOADED_PREFERENCES_TIMESTAMP } : undefined,
           );
         }
@@ -305,6 +319,7 @@ export function usePreference<T>(
       .finally(() => {
         if (writeQueues.get(key) === nextPromise) {
           writeQueues.delete(key);
+          confirmedValues.delete(key);
           const deferred = deferredReconcileKeys.get(queryClient);
           if (deferred?.delete(key)) {
             void reconcilePreferenceKeys(queryClient, [key]);
