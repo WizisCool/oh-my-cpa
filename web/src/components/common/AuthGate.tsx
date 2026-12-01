@@ -78,6 +78,8 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const queryClient = useQueryClient();
   const isDemo = isDemoMode();
   const [status, setStatus] = React.useState<'loading' | 'authenticated' | 'reconnecting' | 'unauthenticated'>('loading');
+  const statusRef = React.useRef(status);
+  statusRef.current = status;
   const [hasInitialShellHint] = React.useState<boolean>(() => isDemo || readAuthShellHint());
   const checkGenerationRef = React.useRef(0);
   const retryTimerRef = React.useRef<number | null>(null);
@@ -221,6 +223,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     // Download static shell + landing-route code chunks in parallel with session check.
     if (shouldPreloadChunks) preloadBootChunks();
     setUnauthorizedHandler(() => {
+      if (statusRef.current === 'unauthenticated') return;
       enterUnauthenticated(undefined);
     });
     void checkSession({ allowAutoRetry: true });
@@ -281,7 +284,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     inputRef.current?.focus();
     inputRef.current?.select();
     if (isMotionReduced()) return;
-    fieldRef.current?.animate(
+    fieldRef.current?.animate?.(
       [{ transform: 'translateX(0)' }, { transform: 'translateX(-7px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-3px)' }, { transform: 'translateX(0)' }],
       { duration: 360, easing: 'cubic-bezier(0.34, 1.4, 0.64, 1)' },
     );

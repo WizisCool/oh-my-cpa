@@ -104,9 +104,7 @@ const ConsoleIndexRedirect: React.FC = () => {
 
 const ThemedShell: React.FC = () => (
   <MotionProvider>
-    <MotionPreferenceSync />
     <ScrollSmoothingSync />
-    <FontSync />
     <DemoNotice />
     <Toaster />
     <ConfirmDialogHost />
@@ -174,6 +172,9 @@ const AppRoutes: React.FC = () => {
 
   return (
     <AuthGate>
+      {/* Server-stored console preferences require a session; keep sync inside AuthGate alongside ThemeServerSync. */}
+      <MotionPreferenceSync />
+      <FontSync />
       {/* The deployment's copy of the theme can only be read and written with a session. Signed
           out, a theme change stays in this browser marked dirty, and this pushes it on sign-in;
           mounted outside the gate it sent the write anyway and reported the refusal in a toast. */}
