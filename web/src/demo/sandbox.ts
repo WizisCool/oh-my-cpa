@@ -3946,7 +3946,7 @@ export async function interceptDemoRequest(
         dir: 'plugins',
         store_sources: [],
         store_auth: [],
-        omc_source_url: 'https://github.com/WizisCool/oh-my-cpa-plugins',
+        omc_source_url: 'https://raw.githubusercontent.com/omc-community/omc-plugins/main/registry.json',
         omc_source_enabled: true,
       }),
       ...(body ?? {}),

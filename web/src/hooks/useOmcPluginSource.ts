@@ -6,7 +6,7 @@ const PLUGIN_SOURCE_PREFERENCE = 'omc_plugin_source_enabled';
 const parsePluginSourceEnabled = (raw: unknown) => (typeof raw === 'boolean' ? raw : undefined);
 
 /**
- * The one switch for Oh My CPA's own plugin registry.
+ * The one switch for the OMC-Community plugin registry.
  *
  * The registry's address is compiled in and the server's store and configuration reads keep it
  * in place; this preference is what the server consults, so switching it off removes the address

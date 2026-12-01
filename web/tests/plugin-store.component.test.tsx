@@ -339,10 +339,10 @@ it('persists plugin moves across filters and remounts without changing gateway o
   await waitFor(() => expect([...remount.container.querySelectorAll('[data-plugin-id]')].map((row) => row.getAttribute('data-plugin-id'))).toEqual(['last', installed.id, 'hidden']));
 });
 
-it('installs an Oh My CPA plugin in one step, asks a curated one for its id, and turns the source back on in place', async () => {
+it('installs an OMC-Community plugin in one step, asks a curated one for its id, and turns the source back on in place', async () => {
   const t = makeT('en');
-  const omcSource = { id: 'omc', name: 'Oh My CPA', url: 'https://omc.example/registry.json', is_official: false, is_omc: true };
-  const own: StorePluginItem = { ...entry, store_id: 'omc/own', source_id: 'omc', source_name: 'Oh My CPA', id: 'own', name: 'Own', locales: undefined, is_omc: true, is_omc_repository: true, repository_url: 'https://github.com/omc-community/own' };
+  const omcSource = { id: 'omc', name: 'OMC-Community', url: 'https://omc.example/registry.json', is_official: false, is_omc: true };
+  const own: StorePluginItem = { ...entry, store_id: 'omc/own', source_id: 'omc', source_name: 'OMC-Community', id: 'own', name: 'Own', locales: undefined, is_omc: true, is_omc_repository: true, repository_url: 'https://github.com/omc-community/own' };
   const curated: StorePluginItem = { ...own, store_id: 'omc/curated', id: 'curated', name: 'Curated', is_omc_repository: false, repository_url: 'https://github.com/author/curated' };
   const server = installOmcApi({ preferences: { omc_plugin_source_enabled: true } });
   server.on('POST', `/management/plugin-store/${own.id}/install`, () => ({ status: 'ok', id: own.id, version: own.version, plugins_enabled: true }));
@@ -350,7 +350,9 @@ it('installs an Oh My CPA plugin in one step, asks a curated one for its id, and
   const omcStore: PluginStoreResponse = { ...store, sources: [omcSource, emptySource], plugins: [curated, own, entry] };
   const { container, unmount } = renderWithOmc(<ThemeProvider><PluginStorePanel store={omcStore} isLoading={false} isDemo={false} onRefresh={() => {}} isRefreshing={false} onManage={() => {}} onOpenSettings={() => {}} /></ThemeProvider>);
   const showcase = await waitFor(() => container.querySelector<HTMLElement>('[data-store-source="omc"]')!);
-  // Only the plugins Oh My CPA maintains are featured; the ones it curates sit with the other catalogues.
+  const orgLink = within(showcase).getByRole('link', { name: 'OMC-Community' });
+  expect(orgLink.getAttribute('href')).toBe('https://github.com/omc-community');
+  // Only the plugins OMC-Community maintains are featured; the ones it curates sit with the other catalogues.
   expect([...showcase.querySelectorAll('[data-plugin-id]')].map((card) => card.getAttribute('data-plugin-id'))).toEqual(['own']);
   const curatedSection = container.querySelector<HTMLElement>('[data-store-source="omc-community"]')!;
   expect(curatedSection.querySelector('[data-plugin-id="curated"]')).not.toBeNull();

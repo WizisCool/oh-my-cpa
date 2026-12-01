@@ -126,7 +126,7 @@ or configure ports, reverse proxies, and host mounts in the **[Installation Guid
 
 ## Features
 
-- **Gateway & Routing**: Manage Codex, Claude, Gemini, Meta Muse, xAI, Vertex AI, DeepSeek, and OpenAI-compatible providers, client API keys, OAuth accounts with quota capacity & window warmup, visual routing tiers, Model Playground, and the [OMC Community plugin registry](https://github.com/omc-community/omc-plugins).
+- **Gateway & Routing**: Manage Codex, Claude, Gemini, Meta Muse, xAI, Vertex AI, DeepSeek, and OpenAI-compatible providers, client API keys, OAuth accounts with quota capacity & window warmup, visual routing tiers, Model Playground, and the [OMC-Community plugin registry](https://github.com/omc-community/omc-plugins).
 - **Observability & Pricing**: Live SSE request streaming and routing map, permanent usage facts, multi-period Insights, OpenRouter price matching with time/tier/channel multipliers, 11 display currencies, and full audit trails.
 - **Configuration & Security**: Dual-mode form/Monaco YAML config editor with pre-write encrypted backups, AES-GCM secret storage, custom palettes & fonts, and safe Agent/MCP capability approvals.
 

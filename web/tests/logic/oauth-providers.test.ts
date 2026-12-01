@@ -478,7 +478,7 @@ test('unknown plugin flow labels use successful response fields without inventin
 test('provider choices are grouped by who publishes them, from the store the plugins page reads', () => {
   const t = ((key: string, args?: { name?: string }) => args?.name || key) as Parameters<typeof builtinOAuthProviderChoices>[0];
   const listing = (overrides: Partial<StorePluginItem>): StorePluginItem => ({
-    store_id: 'omc/plugin', source_id: 'omc', source_name: 'Oh My CPA', id: 'plugin', name: 'Plugin',
+    store_id: 'omc/plugin', source_id: 'omc', source_name: 'OMC-Community', id: 'plugin', name: 'Plugin',
     tags: [], platforms: [], is_official: false, is_official_repository: false, is_omc: true,
     is_omc_repository: true, auth_required: false, auth_configured: false, installed: true,
     install_source_status: 'matched', effective_enabled: true, update_available: false, ...overrides,

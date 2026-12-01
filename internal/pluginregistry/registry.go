@@ -1,5 +1,5 @@
-// Package pluginregistry names the plugin registry Oh My CPA uses for CPA's
-// plugin store.
+// Package pluginregistry names the default OMC-Community plugin registry used by
+// CPA's plugin store.
 //
 // The registry document lives in the omc-community/omc-plugins repository (`registry.json`)
 // and is served from its `main` branch, so the address is a compile-time fact rather
@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// OMCSourceURL is where CPA reads Oh My CPA's plugin registry.
+	// OMCSourceURL is where CPA reads the OMC-Community plugin registry.
 	OMCSourceURL = "https://raw.githubusercontent.com/omc-community/omc-plugins/main/registry.json"
 	// LegacyOMCSourceURL was managed by OMC before the registry moved to its own
 	// repository. Reconciliation removes it from existing gateway configurations.
@@ -22,7 +22,7 @@ const (
 	// OMCSourceName is what the console calls the registry. CPA derives a source's
 	// name from the URL's host, which for a raw GitHub address says nothing about
 	// who publishes it.
-	OMCSourceName = "Oh My CPA"
+	OMCSourceName = "OMC-Community"
 )
 
 // SourceID is the id CPA assigns a configured registry: `source-` followed by the
