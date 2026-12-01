@@ -678,6 +678,14 @@
     transition-timing-function: var(--ease-sheet-out);
   }
 }
+/* An icon that stands for a state turns in when the state changes: the password eye opening and
+   closing. Keyed by the caller, so each change mounts the new glyph and plays this once. */
+:root:not([data-reduced-motion='true']) .omc-icon-swap {
+  animation: omc-icon-swap var(--motion-spring) var(--ease-spring);
+}
+@keyframes omc-icon-swap {
+  from { opacity: 0; transform: rotate(-35deg) scale(0.5); }
+}
 /* A check or radio mark arrives with a small pop as its box fills, and shrinks away as it empties. */
 :root:not([data-reduced-motion='true']) .omc-mark-pop {
   transition: transform var(--motion-spring) var(--ease-spring), opacity var(--motion-fast) var(--ease-standard);

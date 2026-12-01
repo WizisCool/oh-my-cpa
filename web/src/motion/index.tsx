@@ -1,5 +1,5 @@
 import React from 'react';
-import { AnimatePresence, LazyMotion, MotionConfig, domAnimation, useIsPresent, type Transition } from 'motion/react';
+import { AnimatePresence, LazyMotion, MotionConfig, animate, domAnimation, useIsPresent, useMotionValue, type Transition } from 'motion/react';
 import * as m from 'motion/react-m';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 
@@ -66,3 +66,5 @@ export function MotionScope({ features = 'animation', children }: { features?: '
 }
 
 export { AnimatePresence, m, useIsPresent, INSTANT };
+/** Motion values, for a surface that draws its own frames (the sign-in field) and lets Motion drive the numbers. */
+export { animate, useMotionValue };

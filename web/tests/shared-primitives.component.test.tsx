@@ -1475,10 +1475,9 @@ describe('RoutingPanel', () => {
       path: (key) => lanes.get(key) ?? null,
       wash: (key) => washes.get(key) ?? null,
       halo: () => null,
-      gateway: () => null,
       lane: (route) => `${route.clientId === 'client:a' ? 'a' : 'x'}>m`,
       edge: () => 'm>k',
-      classNames: { packet: 'p', packetHead: 'h', packetTail: 't', gatewayBusy: 'b', washRequest: 'wr', washSuccess: 'ws', washFailure: 'wf' },
+      classNames: { packet: 'p', packetHead: 'h', packetTail: 't', washRequest: 'wr', washSuccess: 'ws', washFailure: 'wf' },
     });
     onTestFinished(() => player.dispose());
     const event = { id: 1, latency_ms: 100, failed: false } as UsageEvent;

@@ -215,15 +215,20 @@ export interface PasswordInputProps extends Omit<InputProps, 'type' | 'suffix'> 
   visibilityToggle?: boolean;
   revealLabel?: string;
   hideLabel?: string;
+  /** The reader showed or hid the value. */
+  onVisibleChange?: (isVisible: boolean) => void;
 }
 
 export function PasswordInput({
   visibilityToggle = true,
   revealLabel = 'Show password',
   hideLabel = 'Hide password',
+  onVisibleChange,
   ...props
 }: PasswordInputProps) {
   const [isVisible, setIsVisible] = React.useState(false);
+  const [hasToggled, setHasToggled] = React.useState(false);
+  const swap = hasToggled ? ' omc-icon-swap' : '';
   const label = isVisible ? hideLabel : revealLabel;
   return (
     <Input
@@ -235,10 +240,17 @@ export function PasswordInput({
             type="button"
             aria-label={label}
             aria-pressed={isVisible}
-            onClick={() => setIsVisible((prev) => !prev)}
+            onClick={() => {
+              setIsVisible(!isVisible);
+              setHasToggled(true);
+              onVisibleChange?.(!isVisible);
+            }}
             className="inline-flex items-center justify-center border-0 bg-transparent p-0 text-muted-foreground hover:text-foreground cursor-pointer rounded-xs"
           >
-            {isVisible ? <Eye className="size-3.5" aria-hidden="true" /> : <EyeOff className="size-3.5" aria-hidden="true" />}
+            {/* Keyed, so each change plays the swap: the new eye turns in where the old one was. */}
+            {isVisible
+              ? <Eye key="shown" className={`size-3.5${swap}`} aria-hidden="true" />
+              : <EyeOff key="hidden" className={`size-3.5${swap}`} aria-hidden="true" />}
           </button>
         ) : undefined
       }

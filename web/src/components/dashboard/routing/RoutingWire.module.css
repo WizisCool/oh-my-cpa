@@ -1,7 +1,7 @@
-/* The routing wire language, shared by the live map and the sign-in showcase: tiles, hairline
+/* The routing wire language of the live map and its loading skeleton: tiles, hairline
    lanes of the page's own ink, and each request a short stroke of light along its lane, sent out in
-   the map's light and coming back green or red. The showcase adds its gateway hub. `.wire` carries
-   the drawing's tokens on their own so each surface places its tiles itself. Every change is an
+   the map's light and coming back green or red. `.wire` carries the drawing's tokens on their own
+   so each surface places its cards itself. Every change is an
    opacity or a moving stroke, never an animated shadow.
 
    The light differs by theme. Dark pages take the accent as it is; light pages darken the accent
@@ -14,10 +14,6 @@
   --map-track: var(--fg);
   --map-track-rest: 0.16;
   --tile-size: 40px;
-  --hub-size: 80px;
-  /* How long the gateway takes to settle once the last request on the map has gone home:
-     a slow fade, so the hub dims after the traffic rather than switching off. */
-  --motion-route-cool: 600ms;
 }
 
 :global(:root[data-theme-mode='light']) .wire {
@@ -114,97 +110,4 @@
 
 .wash-failure {
   --wash-color: color-mix(in oklch, var(--danger) 18%, transparent);
-}
-
-/* The one tile every request passes through: a raised tile with the product's mark, two faint
-   orbits around it and a soft glow behind it that warms a little while requests are on the map.
-   It carries no caption: the mark names it, and the rows say what matters. */
-.hub {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: var(--hub-size);
-}
-
-.orbits {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 184px;
-  height: 184px;
-  overflow: visible;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-.orbits circle {
-  fill: none;
-  transform-box: view-box;
-  transform-origin: 50% 50%;
-}
-
-.orbit-outer {
-  stroke: color-mix(in srgb, var(--fg) 7%, transparent);
-  stroke-width: 1;
-}
-
-.orbit-inner {
-  stroke: color-mix(in srgb, var(--fg) 12%, transparent);
-  stroke-width: 1;
-  stroke-dasharray: 2 7;
-  animation: orbit-turn 40s linear infinite;
-}
-
-.hub-glow {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 150px;
-  height: 150px;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--map-glow) 0%, transparent 68%);
-  opacity: 0.6;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-.hub-glow::after {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--map-light) 16%, transparent) 0%, transparent 64%);
-  content: '';
-  opacity: 0;
-  transition: opacity var(--motion-route-cool) ease-out;
-}
-
-.hub-busy .hub-glow::after {
-  opacity: 1;
-  transition-duration: var(--motion-base);
-}
-
-.gateway {
-  width: var(--hub-size);
-  height: var(--hub-size);
-  border-radius: var(--radius-xl);
-  /* Traffic is told by the glow behind the hub; the hub itself keeps the floating material. */
-  box-shadow: var(--shadow-float);
-}
-
-.gateway > svg {
-  width: 44%;
-  height: auto;
-}
-
-@keyframes orbit-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-:global(:root[data-reduced-motion='true']) {
-  .orbit-inner {
-    animation: none;
-  }
 }

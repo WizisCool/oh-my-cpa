@@ -1,27 +1,29 @@
-/* The sign-in page: the form on the page itself, and on a wide screen the showcase beside it in
-   an inset panel, the way the console's working page sits beside its rail. The shared `auth-*`
-   rules in index.css still own the column, the title and the agent consent screen. */
+/* The sign-in page: one surface. The header runs the full width, the form stands on the left and,
+   on a wide screen, the OMC mark on the right, with the signal field (SignInStage) flowing under the
+   whole page through both. Two slow washes of colour and a fine grain give the ground some depth in
+   either theme. The shared `auth-*` rules in index.css still own the column, the title and the agent
+   consent screen. */
 
 .shell {
+  position: relative;
+  isolation: isolate;
   height: 100vh;
   height: 100dvh;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 64px minmax(0, 1fr);
   background: var(--bg);
   overflow: hidden;
 }
 @media (min-width: 901px) {
-  .shell[data-staged] { grid-template-columns: minmax(420px, 0.92fr) minmax(0, 1.08fr); }
-}
-
-.pane {
-  min-width: 0;
-  min-height: 0;
-  display: grid;
-  grid-template-rows: 64px minmax(0, 1fr);
+  .shell[data-staged] { grid-template-columns: minmax(420px, 0.9fr) minmax(0, 1.1fr); }
 }
 
 .header {
+  position: relative;
+  z-index: 1;
+  grid-row: 1;
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -31,7 +33,101 @@
 }
 .menus { display: flex; align-items: center; gap: 6px; }
 
+/* The ground: two slow washes of the accent and the violet series colour drifting on their own
+   clocks, under a fine grain. Transform and opacity only, so they cost the page no repaints. */
+.backdrop {
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.backdrop::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.aurora {
+  position: absolute;
+  width: 70vmax;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  opacity: 0.16;
+  filter: blur(80px);
+  will-change: transform;
+}
+
+.aurora:first-child {
+  top: -35vmax;
+  right: -18vmax;
+  background: radial-gradient(circle closest-side, var(--accent), transparent);
+  animation: aurora-drift-a 26s ease-in-out infinite alternate;
+}
+
+.aurora:last-child {
+  bottom: -38vmax;
+  left: -20vmax;
+  background: radial-gradient(circle closest-side, var(--series-3), transparent);
+  opacity: 0.12;
+  animation: aurora-drift-b 32s ease-in-out infinite alternate;
+}
+
+/* On a light page a dark hue at low strength only greys it, so the washes are pastel steps of the
+   same hues - light and clear - carried strongly enough that the page is tinted rather than bare. */
+:root[data-theme-mode='light'] .aurora:first-child {
+  background: radial-gradient(circle closest-side, oklch(from var(--accent) 0.86 0.09 h), transparent);
+  opacity: 0.55;
+}
+:root[data-theme-mode='light'] .aurora:last-child {
+  background: radial-gradient(circle closest-side, oklch(from var(--series-3) 0.88 0.07 h), transparent);
+  opacity: 0.5;
+}
+:root[data-theme-mode='light'] .backdrop::after { opacity: 0.03; }
+
+@keyframes aurora-drift-a {
+  to { transform: translate3d(-12vmax, 10vmax, 0) scale(1.1); }
+}
+@keyframes aurora-drift-b {
+  to { transform: translate3d(14vmax, -8vmax, 0) scale(1.08); }
+}
+
+/* The mark's column runs the full height, under the header, so the mark centres in the window as
+   the form does. */
+.stage-slot {
+  position: relative;
+  grid-row: 1 / -1;
+  grid-column: 2;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The gateway's own light, a soft pool of the accent where the streams converge. */
+.stage-slot::before {
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  left: 50%;
+  width: 70vmin;
+  aspect-ratio: 1;
+  content: '';
+  pointer-events: none;
+  background: radial-gradient(circle closest-side, color-mix(in srgb, var(--accent) 12%, transparent), transparent);
+  transform: translate(-50%, -50%);
+}
+
+/* On a light page the gateway's pool is a clear pastel of the accent rather than a grey one. */
+:root[data-theme-mode='light'] .stage-slot::before {
+  background: radial-gradient(circle closest-side, oklch(from var(--accent) 0.9 0.06 h / 0.7), transparent);
+}
+
 .main {
+  grid-row: 2;
+  grid-column: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -42,6 +138,14 @@
 
 .card {
   max-width: 380px;
+}
+
+/* Beside the orb, the form stands toward the middle of the page, so the two read as one composition
+   rather than two halves. */
+@media (min-width: 901px) {
+  .shell[data-staged] .card {
+    margin-inline: auto clamp(32px, 7vw, 140px);
+  }
 }
 
 /* The page's one title, left-aligned with the form under it. */
@@ -70,6 +174,41 @@
   flex-direction: column;
   gap: 10px;
   margin-top: 20px;
+}
+
+/* Signing in: a light sweeps across the button for as long as the key is checked. */
+.submit {
+  position: relative;
+  overflow: hidden;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.submit:active {
+  transform: scale(0.985);
+}
+
+.submit[aria-busy='true']::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--accent) 35%, transparent) 50%, transparent 70%);
+  animation: submit-sweep 1100ms var(--ease-standard) infinite;
+}
+
+@keyframes submit-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+/* Copy re-flows in when the language changes: it comes up through a short blur. */
+.swap {
+  display: inline-block;
+  animation: copy-swap 380ms var(--ease-out) backwards;
+}
+
+@keyframes copy-swap {
+  from { opacity: 0; filter: blur(4px); transform: translateY(3px); }
 }
 
 .submit :global(.omc-icon-arrow-right) {
