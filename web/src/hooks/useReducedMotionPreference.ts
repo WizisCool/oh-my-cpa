@@ -5,6 +5,7 @@ import {
   parseReducedMotion,
   REDUCED_MOTION_PREFERENCE_KEY,
   setReducedMotionPreference,
+  useMotionPreference,
   type ReducedMotionPreference,
 } from '../utils/motionPreference';
 
@@ -21,5 +22,8 @@ export const MotionPreferenceSync: React.FC = () => {
 };
 
 /** Keep the provider mounted so changing motion preserves page state and portalled control lifecycles. */
-export const MotionProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
-  React.createElement(React.Fragment, null, children);
+export const MotionProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
+  // Keep data-reduced-motion synchronized with the system media query before sign-in without hitting /api/v1/preferences.
+  useMotionPreference();
+  return React.createElement(React.Fragment, null, children);
+};

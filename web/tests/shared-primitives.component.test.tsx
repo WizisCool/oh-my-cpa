@@ -856,6 +856,43 @@ describe('AuthGate mobile session continuity', () => {
       clearReloadRecoveryState();
     }
   });
+
+  it('keeps the sign-in rejection notice when a background request returns 401 while already unauthenticated', async () => {
+    clearReloadRecoveryState();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const jsonResponse = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+    try {
+      fetchSpy.mockResolvedValueOnce(jsonResponse({ authenticated: false }, 200));
+      const view = renderWithOmc(
+        <ThemeProvider>
+          <AuthGate>
+            <div data-testid="protected-console">Console ready</div>
+          </AuthGate>
+        </ThemeProvider>,
+      );
+
+      const keyInput = await screen.findByLabelText('Management key');
+      fetchSpy.mockResolvedValueOnce(jsonResponse({ error: 'Invalid management key' }, 401));
+      fireEvent.change(keyInput, { target: { value: 'wrong-key' } });
+      fireEvent.submit(keyInput.closest('form')!);
+
+      await waitFor(() => {
+        expect(view.container.querySelector('.auth-alert')).not.toBeNull();
+      });
+
+      // Simulate a late unauthenticated 401 (e.g. from a retried preference read) arriving after sign-in failed.
+      fetchSpy.mockResolvedValueOnce(jsonResponse({ error: 'authentication required' }, 401));
+      await expect(api.getPreferences()).rejects.toThrow();
+
+      expect(view.container.querySelector('.auth-alert')?.textContent).toContain('Invalid management key');
+      view.unmount();
+    } finally {
+      fetchSpy.mockRestore();
+      clearReloadRecoveryState();
+    }
+  });
 });
 
 describe('SummaryStrip', () => {
