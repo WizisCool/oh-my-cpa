@@ -169,6 +169,77 @@ func TestBuildDailyReportModelFoldingAndWeightedAverages(t *testing.T) {
 	}
 }
 
+func TestBuildDailyReportDropsOutOfRangeDurationAverages(t *testing.T) {
+	agg := []repository.RankingModelAggregate{
+		{
+			Model:          "sub-ms-ttft",
+			TotalTokens:    100,
+			InputTokens:    100,
+			RequestCount:   2,
+			SuccessCount:   2,
+			TTFTSumMS:      1, // 0.5ms mean < 1ms upstream minimum
+			TTFTSamples:    2,
+			LatencySumMS:   400,
+			LatencySamples: 2,
+		},
+		{
+			Model:          "zero-ttft",
+			TotalTokens:    100,
+			InputTokens:    100,
+			RequestCount:   1,
+			SuccessCount:   1,
+			TTFTSumMS:      0,
+			TTFTSamples:    1,
+			LatencySumMS:   3_600_000, // exact upstream 1h ceiling must be kept
+			LatencySamples: 1,
+		},
+		{
+			Model:          "over-limit-timings",
+			TotalTokens:    100,
+			InputTokens:    100,
+			RequestCount:   1,
+			SuccessCount:   1,
+			TTFTSumMS:      3_600_001, // > 1h upstream ceiling
+			TTFTSamples:    1,
+			LatencySumMS:   3_600_001, // > 1h upstream ceiling
+			LatencySamples: 1,
+		},
+		{
+			Model:          "exact-min-ttft",
+			TotalTokens:    100,
+			InputTokens:    100,
+			RequestCount:   1,
+			SuccessCount:   1,
+			TTFTSumMS:      1, // exact 1ms minimum must be kept
+			TTFTSamples:    1,
+			LatencySumMS:   2,
+			LatencySamples: 1,
+		},
+	}
+
+	built, err := BuildDailyReport(agg, 1)
+	if err != nil {
+		t.Fatalf("BuildDailyReport: %v", err)
+	}
+	byModel := make(map[string]ReportItem, len(built.Payload.Items))
+	for _, item := range built.Payload.Items {
+		byModel[item.Model] = item
+	}
+
+	if item := byModel["sub-ms-ttft"]; item.TTFTAvgMS != nil || item.TTFTSamples != "0" || item.LatencyAvgMS == nil || *item.LatencyAvgMS != 200 || item.LatencySamples != "2" {
+		t.Fatalf("sub-ms-ttft: %+v", item)
+	}
+	if item := byModel["zero-ttft"]; item.TTFTAvgMS != nil || item.TTFTSamples != "0" || item.LatencyAvgMS == nil || *item.LatencyAvgMS != 3_600_000 || item.LatencySamples != "1" {
+		t.Fatalf("zero-ttft: %+v", item)
+	}
+	if item := byModel["over-limit-timings"]; item.TTFTAvgMS != nil || item.TTFTSamples != "0" || item.LatencyAvgMS != nil || item.LatencySamples != "0" {
+		t.Fatalf("over-limit-timings: %+v", item)
+	}
+	if item := byModel["exact-min-ttft"]; item.TTFTAvgMS == nil || *item.TTFTAvgMS != 1 || item.TTFTSamples != "1" || item.LatencyAvgMS == nil || *item.LatencyAvgMS != 2 {
+		t.Fatalf("exact-min-ttft: %+v", item)
+	}
+}
+
 func TestBuildDailyReportCapsAt1024Models(t *testing.T) {
 	agg := make([]repository.RankingModelAggregate, 0, 1100)
 	for i := 0; i < 1100; i++ {
@@ -200,7 +271,7 @@ type fakeRankingServer struct {
 	startCalls        int
 	lastStartBody     map[string]any
 	lastAuthHeader    string
-	completeMode      string // pending | created | ok | denied | expired | disabled | withdrawn | closed | rate_limited
+	completeMode      string // pending | created | ok | denied | expired | disabled | withdrawn | closed | seat_limit | rate_limited
 	completeName      string
 	completeAvatar    string
 	completeAvatarURL string
@@ -285,6 +356,8 @@ func (f *fakeRankingServer) handle(w http.ResponseWriter, r *http.Request) {
 			writeFakeErr(w, http.StatusForbidden, "client_withdrawn", "Client has withdrawn")
 		case "closed":
 			writeFakeErr(w, http.StatusServiceUnavailable, "registration_closed", "Registration closed")
+		case "seat_limit":
+			writeFakeErr(w, http.StatusConflict, "github_account_seat_limit", "GitHub account seat limit reached")
 		case "rate_limited":
 			writeFakeErr(w, http.StatusTooManyRequests, "rate_limited", "Too many requests")
 		case "ok":
@@ -546,13 +619,17 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 		t.Fatalf("expected 0 report attempts before opt-in, got %d", fake.reportAttempts)
 	}
 
-	// 2. Start registration never names an avatar, so the service shows the GitHub one.
-	status, err := svc.StartRegistration(ctx, "http://127.0.0.1:8080/ranking?oauth=returned")
+	// 2. Start registration omits avatar_id (so the service shows the GitHub avatar) and omits
+	// return_to (so the console settles via register/complete polling regardless of origin).
+	status, err := svc.StartRegistration(ctx)
 	if err != nil {
 		t.Fatalf("StartRegistration: %v", err)
 	}
 	if _, hasAvatar := fake.lastStartBody["avatar_id"]; hasAvatar {
 		t.Fatalf("expected avatar_id omitted from register/start, got %+v", fake.lastStartBody)
+	}
+	if _, hasReturnTo := fake.lastStartBody["return_to"]; hasReturnTo {
+		t.Fatalf("expected return_to omitted from register/start, got %+v", fake.lastStartBody)
 	}
 	if status.ParticipationState != repository.RankingStatePendingOAuth || status.PendingOAuth == nil {
 		t.Fatalf("expected pending_oauth status, got %+v", status)
@@ -677,7 +754,7 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 	if err != nil || stWithdrawn.ParticipationState != repository.RankingStateWithdrawn || !stWithdrawn.HasCredential || stWithdrawn.ReportingEnabled {
 		t.Fatalf("unexpected withdrawn status: %+v err=%v", stWithdrawn, err)
 	}
-	if _, err := svc.StartRegistration(ctx, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx); err != nil {
 		t.Fatalf("rejoin StartRegistration: %v", err)
 	}
 	if fake.lastAuthHeader != firstAuth {
@@ -748,7 +825,7 @@ func TestRankingRegressionHoldAndExpiredDayAndIngestDisabled(t *testing.T) {
 	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
 
 	// Register and sync 2 events on today.
-	if _, err := svc.StartRegistration(ctx, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.CompleteRegistration(ctx); err != nil {
@@ -811,7 +888,7 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
 
 	// Denied and expired OAuth outcomes preserve local credential and reset pending state.
-	if _, err := svc.StartRegistration(ctx, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx); err != nil {
 		t.Fatal(err)
 	}
 	fake.completeMode = "denied"
@@ -819,7 +896,7 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 	if err != nil || outDenied.Outcome != "denied" || outDenied.Status.PendingOAuth != nil || !outDenied.Status.HasCredential {
 		t.Fatalf("unexpected denied outcome: %+v err=%v", outDenied, err)
 	}
-	if _, err := svc.StartRegistration(ctx, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx); err != nil {
 		t.Fatal(err)
 	}
 	fake.completeMode = "expired"
@@ -828,8 +905,43 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 		t.Fatalf("unexpected expired outcome: %+v err=%v", outExpired, err)
 	}
 
+	// 409 github_account_seat_limit is a terminal registration failure: clear pending OAuth so clients stop polling.
+	if _, err := svc.StartRegistration(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fake.completeMode = "seat_limit"
+	outSeatLimit, err := svc.CompleteRegistration(ctx)
+	if err != nil || outSeatLimit.Outcome != "seat_limit" || outSeatLimit.ErrorCode != "github_account_seat_limit" ||
+		outSeatLimit.Status.PendingOAuth != nil || outSeatLimit.Status.ParticipationState != repository.RankingStateNotJoined || !outSeatLimit.Status.HasCredential {
+		t.Fatalf("unexpected seat_limit outcome: %+v err=%v", outSeatLimit, err)
+	}
+
+	for _, code := range []string{
+		"github_account_seat_limit",
+		"invalid_report",
+		"request_too_large",
+		"request_timeout",
+		"registration_rate_limited",
+		"registration_capacity",
+		"client_request_rate_limited",
+		"report_rate_limited",
+		"report_capacity",
+		"report_overloaded",
+		"too_many_items",
+		"invalid_day",
+		"invalid_parameter",
+		"invalid_source",
+	} {
+		if got := sanitizeUpstreamErrorCode(code); got != code {
+			t.Fatalf("sanitizeUpstreamErrorCode(%q) = %q, want %q", code, got, code)
+		}
+	}
+	if got := sanitizeUpstreamErrorCode("secret-echo-attempt"); got != "ranking_upstream_error" {
+		t.Fatalf("unknown upstream code was not sanitized: %q", got)
+	}
+
 	// An ordinary upstream error keeps the pending registration and the settings revision.
-	started, err := svc.StartRegistration(ctx, "")
+	started, err := svc.StartRegistration(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -889,7 +1001,7 @@ func TestRankingDeploymentEndpointDoesNotReuseOldBinding(t *testing.T) {
 	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
 	serverID, ingestActive := testServerID, true
 	original, repo := setupTestRankingService(t, oldServer.server.URL, &now, &serverID, &ingestActive)
-	if _, err := original.StartRegistration(ctx, ""); err != nil {
+	if _, err := original.StartRegistration(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := original.CompleteRegistration(ctx); err != nil {
@@ -923,7 +1035,7 @@ func TestRankingDeploymentEndpointDoesNotReuseOldBinding(t *testing.T) {
 	if _, myID, err := switched.GetLeaderboard(ctx, BoardOverall, PeriodToday, false); err != nil || myID != "" || newServer.leaderboardCalls.Load() != 1 {
 		t.Fatalf("expected public leaderboard from new service without old seat, myID=%q err=%v", myID, err)
 	}
-	if _, err := switched.StartRegistration(ctx, ""); !errors.Is(err, ErrServiceURLMismatch) {
+	if _, err := switched.StartRegistration(ctx); !errors.Is(err, ErrServiceURLMismatch) {
 		t.Fatalf("start on changed endpoint: %v", err)
 	}
 	if _, err := switched.CompleteRegistration(ctx); !errors.Is(err, ErrServiceURLMismatch) {
@@ -948,7 +1060,7 @@ func TestRankingDeploymentEndpointDoesNotReuseOldBinding(t *testing.T) {
 		reset.ParticipationState != repository.RankingStateNotJoined {
 		t.Fatalf("reset on changed endpoint: status=%+v err=%v", reset, err)
 	}
-	if _, err := switched.StartRegistration(ctx, ""); err != nil {
+	if _, err := switched.StartRegistration(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if newServer.startCalls != 1 || newServer.lastAuthHeader == oldServer.lastAuthHeader {
@@ -964,7 +1076,7 @@ func TestRankingSyncResendsPendingOverrideAndSkipsPrunedDays(t *testing.T) {
 	ingestActive := true
 	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
 
-	if _, err := svc.StartRegistration(ctx, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.CompleteRegistration(ctx); err != nil {
@@ -1052,7 +1164,7 @@ func TestRankingRegistrationGateSkipsPendingAndAbortsActivationOnGateFailure(t *
 	ingestActive := true
 	svc, _ := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
 
-	if _, err := svc.StartRegistration(ctx, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx); err != nil {
 		t.Fatal(err)
 	}
 	gateCalls := 0
@@ -1238,7 +1350,7 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 		}))
 		t.Cleanup(echoStartSrv.Close)
 		echoStartClient := NewClient(echoStartSrv.Client().Transport, 5*time.Second)
-		if _, startErr := echoStartClient.StartRegistration(ctx, echoStartSrv.URL, "writer-secret-token", testServerID, ""); !errors.Is(startErr, ErrUpstreamProtocol) {
+		if _, startErr := echoStartClient.StartRegistration(ctx, echoStartSrv.URL, "writer-secret-token", testServerID); !errors.Is(startErr, ErrUpstreamProtocol) {
 			t.Fatalf("expected ErrUpstreamProtocol when start response echoes writer secret, got %v", startErr)
 		}
 	}
@@ -1299,7 +1411,7 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 		t.Fatalf("expected not_joined GetStatus to skip full daily usage scan, got %+v", stNotJoined.Today)
 	}
 
-	if _, err := svc.StartRegistration(ctx, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx); err != nil {
 		t.Fatal(err)
 	}
 	pollGateErr := errors.New("pre-poll audit failed")
@@ -1353,7 +1465,7 @@ func TestRankingUnsavedConflictHoldBlocksResendUntilPersisted(t *testing.T) {
 	ingestActive := true
 	svc, repo := setupTestRankingService(t, fake.server.URL, &now, &serverID, &ingestActive)
 
-	if _, err := svc.StartRegistration(ctx, ""); err != nil {
+	if _, err := svc.StartRegistration(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.CompleteRegistration(ctx); err != nil {

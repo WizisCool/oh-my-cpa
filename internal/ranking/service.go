@@ -214,7 +214,7 @@ type PreviewSnapshot struct {
 
 // CompleteRegistrationOutcome reports the result of polling register/complete.
 type CompleteRegistrationOutcome struct {
-	Outcome           string `json:"outcome"` // pending | completed | denied | expired | disabled | withdrawn | closed | error
+	Outcome           string `json:"outcome"` // pending | completed | denied | expired | disabled | withdrawn | closed | seat_limit | error
 	Created           bool   `json:"created,omitempty"`
 	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty"`
 	ErrorCode         string `json:"error_code,omitempty"`
@@ -626,7 +626,7 @@ func (s *Service) UpdateSettings(ctx context.Context, input UpdateSettingsInput)
 
 // StartRegistration prepares or reuses an encrypted 32-byte writer credential,
 // validates live CPA server_id, and calls POST /v1/clients/register/start.
-func (s *Service) StartRegistration(ctx context.Context, returnTo string) (Status, error) {
+func (s *Service) StartRegistration(ctx context.Context) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
@@ -671,7 +671,7 @@ func (s *Service) StartRegistration(ctx context.Context, returnTo string) (Statu
 		cfg.ConfigRevision = newRev
 	}
 
-	startResult, err := s.client.StartRegistration(ctx, cfg.ServiceURL, secret, cpaServerID, returnTo)
+	startResult, err := s.client.StartRegistration(ctx, cfg.ServiceURL, secret, cpaServerID)
 	if err != nil {
 		s.recordConfigErrorLocked(ctx, &cfg, err)
 		return Status{}, err
@@ -778,6 +778,12 @@ func (s *Service) CompleteRegistrationWithGates(
 				cfg.ReportingEnabled = false
 			case upErr.StatusCode == http.StatusServiceUnavailable && upErr.Code == "registration_closed":
 				outcome.Outcome = "closed"
+				clearPendingRegistration(&cfg)
+				if cfg.ClientID == "" {
+					cfg.ParticipationState = repository.RankingStateNotJoined
+				}
+			case upErr.StatusCode == http.StatusConflict && upErr.Code == "github_account_seat_limit":
+				outcome.Outcome = "seat_limit"
 				clearPendingRegistration(&cfg)
 				if cfg.ClientID == "" {
 					cfg.ParticipationState = repository.RankingStateNotJoined

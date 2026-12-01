@@ -30,10 +30,11 @@ export function createFakeRankingServer() {
   const reports = new Map();
   let registered = false;
   let withdrawn = false;
+  let authorized = false;
   let pendingRequestId = null;
   let boundCredential = null;
   let startNamedAvatar = false;
-  let returnTo = '';
+  let startSentReturnTo = false;
   const clientId = '10002';
   const displayName = 'E2E-Operator';
 
@@ -63,16 +64,17 @@ export function createFakeRankingServer() {
       return;
     }
 
-    // Stands in for GitHub's consent and the service's callback: the browser goes straight back
-    // to the console's return address, as the service does once GitHub has answered.
+    // Stands in for GitHub's consent and the service's static completion page: marks the pending
+    // request authorized and renders a script-free HTML page on the ranking origin.
     if (request.method === 'GET' && url.pathname === '/v1/auth/github/start') {
-      if (returnTo) {
-        response.writeHead(302, { Location: returnTo, 'Referrer-Policy': 'no-referrer' });
-        response.end();
-        return;
-      }
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      response.end('<!doctype html><title>OAuth OK</title><p>Authorized</p>');
+      authorized = true;
+      response.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+      });
+      response.end('<!doctype html><title>GitHub Authorized</title><p>Authorization recorded. You can close this window.</p>');
       return;
     }
 
@@ -138,7 +140,8 @@ export function createFakeRankingServer() {
       }
       boundCredential = auth.slice('Bearer '.length).trim();
       if ('avatar_id' in body) startNamedAvatar = true;
-      returnTo = typeof body.return_to === 'string' ? body.return_to : '';
+      if ('return_to' in body) startSentReturnTo = true;
+      authorized = false;
       pendingRequestId = 'e2e-reg-req-1';
       const addr = server.address();
       json(response, 200, {
@@ -153,6 +156,15 @@ export function createFakeRankingServer() {
       const body = JSON.parse(await readBody(request));
       if (!auth.startsWith('Bearer ') || auth.slice('Bearer '.length).trim() !== boundCredential || body.request_id !== pendingRequestId) {
         json(response, 401, { error: { code: 'unauthorized', message: 'invalid credential or request_id' } });
+        return;
+      }
+      if (!authorized) {
+        response.writeHead(202, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Retry-After': '1',
+        });
+        response.end(JSON.stringify({ status: 'pending' }));
         return;
       }
       const created = !registered;
@@ -203,7 +215,13 @@ export function createFakeRankingServer() {
     json(response, 404, { error: { code: 'not_found', message: `unhandled ${request.method} ${url.pathname}` } });
   });
 
-  return { server, requests, reports, get startNamedAvatar() { return startNamedAvatar; } };
+  return {
+    server,
+    requests,
+    reports,
+    get startNamedAvatar() { return startNamedAvatar; },
+    get startSentReturnTo() { return startSentReturnTo; },
+  };
 }
 
 export async function runRankingAcceptance({ appURL, page, check, checkEventually, fakeRanking, fakeRankingURL }) {
@@ -238,10 +256,10 @@ export async function runRankingAcceptance({ appURL, page, check, checkEventuall
   const authWindowPromise = page.waitForEvent('popup');
   await page.getByTestId('ranking-start-oauth').click();
   const authWindow = await authWindowPromise;
-  await checkEventually('GitHub return page finishes registration and hands the outcome to the starting tab', async () =>
+  await checkEventually('polling settles registration after the popup reaches the ranking completion page', async () =>
     !(await page.getByTestId('ranking-join-modal').isVisible().catch(() => false)),
   );
-  await checkEventually('authorization window closes itself after handing back the outcome', () => authWindow.isClosed(), {
+  await checkEventually('console closes the cross-origin authorization popup automatically once settled', () => authWindow.isClosed(), {
     detail: async () => (authWindow.isClosed()
       ? 'closed'
       : `left open at ${authWindow.url()}: ${await authWindow.locator('body').innerText().catch(() => '')}`.slice(0, 400)),
@@ -252,6 +270,7 @@ export async function runRankingAcceptance({ appURL, page, check, checkEventuall
     return text.includes('E2E-Operator');
   });
   check('registration start names no avatar', !fakeRanking.startNamedAvatar);
+  check('registration start omits return_to', !fakeRanking.startSentReturnTo);
 
   // Browser acceptance runs with OMCPA_USAGE_INGEST_ENABLED=false, so the UI must
   // surface the ingest-disabled guardrail and suppress manual sync rather than issuing a failing 409.

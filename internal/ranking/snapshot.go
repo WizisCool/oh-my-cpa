@@ -16,6 +16,13 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
+const (
+	// Upstream ranking reports reject TTFT averages below 1 ms and any duration
+	// average above 3,600,000 ms (1 hour) with 422 invalid_report.
+	minTTFTAverageMS = 1.0
+	maxDurationAvgMS = 3_600_000.0
+)
+
 // BuiltReport is a validated, deterministic daily snapshot ready for persistence
 // and transmission to PUT /v1/clients/report/{utc_day}.
 type BuiltReport struct {
@@ -154,7 +161,7 @@ func BuildDailyReport(aggregates []repository.RankingModelAggregate, revision in
 		bucket.reasoningTokens = saturatingAdd(bucket.reasoningTokens, max(0, agg.ReasoningTokens))
 		bucket.requestCount = saturatingAdd(bucket.requestCount, max(0, agg.RequestCount))
 		bucket.successCount = saturatingAdd(bucket.successCount, min(max(0, agg.SuccessCount), max(0, agg.RequestCount)))
-		if agg.TTFTSamples > 0 && agg.TTFTSumMS >= 0 {
+		if agg.TTFTSamples > 0 && agg.TTFTSumMS > 0 {
 			samples := min(agg.TTFTSamples, agg.RequestCount)
 			bucket.ttftSamples = saturatingAdd(bucket.ttftSamples, samples)
 			bucket.ttftSumMS = saturatingAdd(bucket.ttftSumMS, agg.TTFTSumMS)
@@ -216,14 +223,24 @@ func BuildDailyReport(aggregates []repository.RankingModelAggregate, revision in
 	items := make([]ReportItem, 0, len(buckets))
 	for _, b := range buckets {
 		var ttftAvg *float64
-		if b.ttftSamples > 0 {
-			v := roundDurationMean(float64(b.ttftSumMS) / float64(b.ttftSamples))
-			ttftAvg = &v
+		ttftSamples := b.ttftSamples
+		if ttftSamples > 0 {
+			v := roundDurationMean(float64(b.ttftSumMS) / float64(ttftSamples))
+			if v >= minTTFTAverageMS && v <= maxDurationAvgMS {
+				ttftAvg = &v
+			} else {
+				ttftSamples = 0
+			}
 		}
 		var latencyAvg *float64
-		if b.latencySamples > 0 {
-			v := roundDurationMean(float64(b.latencySumMS) / float64(b.latencySamples))
-			latencyAvg = &v
+		latencySamples := b.latencySamples
+		if latencySamples > 0 {
+			v := roundDurationMean(float64(b.latencySumMS) / float64(latencySamples))
+			if v <= maxDurationAvgMS {
+				latencyAvg = &v
+			} else {
+				latencySamples = 0
+			}
 		}
 		items = append(items, ReportItem{
 			Model:            b.displayName,
@@ -236,9 +253,9 @@ func BuildDailyReport(aggregates []repository.RankingModelAggregate, revision in
 			RequestCount:     strconv.FormatInt(b.requestCount, 10),
 			SuccessCount:     strconv.FormatInt(b.successCount, 10),
 			TTFTAvgMS:        ttftAvg,
-			TTFTSamples:      strconv.FormatInt(b.ttftSamples, 10),
+			TTFTSamples:      strconv.FormatInt(ttftSamples, 10),
 			LatencyAvgMS:     latencyAvg,
-			LatencySamples:   strconv.FormatInt(b.latencySamples, 10),
+			LatencySamples:   strconv.FormatInt(latencySamples, 10),
 		})
 	}
 

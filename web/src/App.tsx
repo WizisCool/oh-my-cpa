@@ -29,7 +29,6 @@ import {
   RankingPage,
   AgentPage,
   AuthorizePage,
-  RankingGitHubReturnPage,
   PlaygroundPage,
   ModelSquarePage,
   RoutingPage,
@@ -163,13 +162,11 @@ const AppRoutes: React.FC = () => {
         { path: '*', element: <Navigate to="/dashboard" replace /> },
       ],
     }, {
-      // The authorization screens stand outside the console's shell: see AuthorizePage and
-      // RankingGitHubReturnPage.
+      // The authorization screen stands outside the console's shell: see AuthorizePage.
       element: <React.Suspense fallback={<ShellLoading />}><Outlet /></React.Suspense>,
       errorElement: <RouteErrorPage />,
       children: [
         { path: 'authorize/:id', element: <AuthorizePage /> },
-        { path: 'ranking/github-return', element: <RankingGitHubReturnPage /> },
       ],
     }],
     { basename: config.basePath || undefined },

@@ -159,6 +159,7 @@ export type RankingCompleteOutcomeKind =
   | 'disabled'
   | 'withdrawn'
   | 'closed'
+  | 'seat_limit'
   | 'error';
 
 export interface RankingCompleteOutcome {

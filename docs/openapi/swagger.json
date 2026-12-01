@@ -18374,7 +18374,7 @@
           "type": "string"
         },
         "outcome": {
-          "description": "pending | completed | denied | expired | disabled | withdrawn | closed | error",
+          "description": "pending | completed | denied | expired | disabled | withdrawn | closed | seat_limit | error",
           "type": "string"
         },
         "retry_after_seconds": {
