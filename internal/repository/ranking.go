@@ -653,12 +653,12 @@ func (r *Repository) ReadRankingDailySnapshot(ctx context.Context, instanceID, u
 			       COALESCE(SUM(_rr), 0) AS reasoning_tokens,
 			       COUNT(1) AS request_count,
 			       COALESCE(SUM(CASE WHEN failed = 0 THEN 1 ELSE 0 END), 0) AS success_count,
-			       -- Timing samples come only from successful generations: a failed request ends
-			       -- early and a non-generation event never streams, so either would drag the means down.
-			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND ttft_ms IS NOT NULL AND ttft_ms >= 0 THEN ttft_ms ELSE 0 END), 0) AS ttft_sum_ms,
-			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND ttft_ms IS NOT NULL AND ttft_ms >= 0 THEN 1 ELSE 0 END), 0) AS ttft_samples,
-			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND latency_ms > 0 THEN latency_ms ELSE 0 END), 0) AS latency_sum_ms,
-			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND latency_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples
+			       -- Timing samples come only from successful generations within the upstream
+			       -- protocol bounds: positive integer ms (TTFT >= 1 ms) and <= 3,600,000 ms (1h).
+			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND ttft_ms IS NOT NULL AND ttft_ms > 0 AND ttft_ms <= 3600000 THEN ttft_ms ELSE 0 END), 0) AS ttft_sum_ms,
+			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND ttft_ms IS NOT NULL AND ttft_ms > 0 AND ttft_ms <= 3600000 THEN 1 ELSE 0 END), 0) AS ttft_samples,
+			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND latency_ms > 0 AND latency_ms <= 3600000 THEN latency_ms ELSE 0 END), 0) AS latency_sum_ms,
+			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND latency_ms > 0 AND latency_ms <= 3600000 THEN 1 ELSE 0 END), 0) AS latency_samples
 			FROM (
 				SELECT *, `+stagePromptFromPBCompExpr+` AS _pr
 				FROM (

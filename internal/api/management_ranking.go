@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -194,23 +193,6 @@ func (h *Handler) writeRankingError(writer http.ResponseWriter, err error) {
 		}
 		writeErrorCode(writer, http.StatusInternalServerError, "ranking_internal_error", "internal ranking error")
 	}
-}
-
-// rankingGitHubReturnPath is the console page the ranking service sends the browser back to once
-// GitHub has answered. It stands outside the console's shell: it finishes the registration, tells
-// the tab that started it, and closes the authorization window.
-const rankingGitHubReturnPath = "/ranking/github-return"
-
-// rankingReturnToURL is the absolute return address handed to the ranking service. It follows the
-// origin the operator is using (the request's Origin), falling back to the configured public URL.
-func (h *Handler) rankingReturnToURL(request *http.Request) string {
-	for _, raw := range []string{request.Header.Get("Origin"), h.cfg.PublicURL} {
-		parsed, err := url.Parse(strings.TrimSpace(raw))
-		if err == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User == nil {
-			return parsed.Scheme + "://" + parsed.Host + joinURLPath(h.cfg.BasePath, rankingGitHubReturnPath)
-		}
-	}
-	return ""
 }
 
 // @Summary Get CPA Usage Ranking status
@@ -595,7 +577,7 @@ func (h *Handler) postRankingRegisterStart(writer http.ResponseWriter, request *
 		writeAuditFailure(writer, "audit log failure; ranking registration aborted")
 		return
 	}
-	status, err := h.ranking.StartRegistration(request.Context(), h.rankingReturnToURL(request))
+	status, err := h.ranking.StartRegistration(request.Context())
 	if err != nil {
 		_ = h.recordAudit(request, "ranking.register.start", "ranking", "default", "failure", nil)
 		h.writeRankingError(writer, err)

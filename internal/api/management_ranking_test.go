@@ -432,27 +432,3 @@ func TestWriteRankingErrorClassification(t *testing.T) {
 		})
 	}
 }
-
-func TestRankingReturnToURLLandsOnGitHubReturnPage(t *testing.T) {
-	cases := []struct {
-		name, basePath, publicURL, origin, want string
-	}{
-		{"origin under base path", "/omc", "", "https://console.example:8443", "https://console.example:8443/omc/ranking/github-return"},
-		{"origin at root", "/", "", "http://127.0.0.1:8080", "http://127.0.0.1:8080/ranking/github-return"},
-		{"public url when origin is absent", "/omc", "https://public.example/ignored", "", "https://public.example/omc/ranking/github-return"},
-		{"origin with userinfo falls back", "/", "https://public.example", "https://user@evil.example", "https://public.example/ranking/github-return"},
-		{"nothing usable", "/", "", "null", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h := &Handler{cfg: config.Config{BasePath: tc.basePath, PublicURL: tc.publicURL}}
-			request := httptest.NewRequest(http.MethodPost, "/api/v1/management/ranking/register/start", nil)
-			if tc.origin != "" {
-				request.Header.Set("Origin", tc.origin)
-			}
-			if got := h.rankingReturnToURL(request); got != tc.want {
-				t.Fatalf("rankingReturnToURL() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}

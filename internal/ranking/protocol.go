@@ -249,21 +249,17 @@ func NewClient(transport http.RoundTripper, timeout time.Duration) *Client {
 	}
 }
 
-// StartRegistration calls POST /v1/clients/register/start. It never names a fallback avatar, so
-// the service keeps a seat's own or gives a new seat the catalog default; the seat shows its
-// GitHub avatar.
-func (c *Client) StartRegistration(ctx context.Context, serviceURL, secret, serverID, returnTo string) (RegisterStartResult, error) {
+// StartRegistration calls POST /v1/clients/register/start. It omits return_to so the ranking
+// service shows its built-in completion page while the console settles via register/complete
+// polling, and omits avatar_id so the seat shows its GitHub avatar with the catalog default fallback.
+func (c *Client) StartRegistration(ctx context.Context, serviceURL, secret, serverID string) (RegisterStartResult, error) {
 	httpClient, err := buildScopedHTTPClient(ctx, c.transport, serviceURL, false, c.timeout)
 	if err != nil {
 		return RegisterStartResult{}, err
 	}
-	bodyMap := map[string]any{
+	encoded, err := json.Marshal(map[string]string{
 		"server_id": strings.TrimSpace(serverID),
-	}
-	if trimmedReturn := strings.TrimSpace(returnTo); trimmedReturn != "" {
-		bodyMap["return_to"] = trimmedReturn
-	}
-	encoded, err := json.Marshal(bodyMap)
+	})
 	if err != nil {
 		return RegisterStartResult{}, err
 	}
@@ -872,20 +868,35 @@ var knownUpstreamErrorCodes = map[string]struct{}{
 	"client_disabled":              {},
 	"client_withdrawn":             {},
 	"github_authorization_denied":  {},
+	"github_account_seat_limit":    {},
 	"registration_request_expired": {},
 	"registration_closed":          {},
 	"registration_not_found":       {},
+	"registration_rate_limited":    {},
+	"registration_capacity":        {},
+	"client_request_rate_limited":  {},
+	"report_rate_limited":          {},
+	"report_capacity":              {},
+	"report_overloaded":            {},
 	"revision_conflict":            {},
 	"expired_day":                  {},
 	"future_day":                   {},
+	"invalid_day":                  {},
 	"invalid_avatar":               {},
 	"invalid_server_id":            {},
 	"invalid_request":              {},
+	"invalid_source":               {},
+	"invalid_parameter":            {},
+	"invalid_report":               {},
+	"too_many_items":               {},
+	"request_too_large":            {},
 	"payload_too_large":            {},
+	"request_timeout":              {},
 	"unsupported_media_type":       {},
 	"rate_limited":                 {},
 	"leaderboard_unavailable":      {},
 	"not_found":                    {},
+	"method_not_allowed":           {},
 	"internal_error":               {},
 }
 

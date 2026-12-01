@@ -1,11 +1,9 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes } from 'react-router-dom';
-import { installOmcApi, type OmcApi } from './support/omcApi';
+import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 import { RankingPage } from '../src/pages/ranking/RankingPage';
-import { RankingGitHubReturnPage } from '../src/pages/ranking/RankingGitHubReturnPage';
-import { announceAuthorizationOutcome, subscribeAuthorizationOutcome } from '../src/pages/ranking/githubAuthorization';
 import { ThemeProvider } from '../src/theme/ThemeContext';
 import type {
   RankingLeaderboardResponse,
@@ -159,7 +157,6 @@ function mount(route = '/ranking') {
   return renderWithOmc(
     <Routes>
       <Route path="/ranking" element={<ThemeProvider><RankingPage /></ThemeProvider>} />
-      <Route path="/ranking/github-return" element={<ThemeProvider><RankingGitHubReturnPage /></ThemeProvider>} />
     </Routes>,
     { route },
   );
@@ -230,88 +227,271 @@ describe('RankingPage workflows', () => {
     expect((await screen.findAllByText('SelfRunner')).length).toBeGreaterThan(0);
   });
 
-  it('opens GitHub in its own window on the click and finishes when the return page hands back the outcome', async () => {
+  it('opens GitHub in a popup on click, polls while open, and closes the popup automatically on completion', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let currentStatus = NOT_JOINED_STATUS;
+      const pending: RankingStatus = {
+        ...NOT_JOINED_STATUS,
+        participation_state: 'pending_oauth',
+        has_credential: true,
+        pending_oauth: { authorize_url: 'https://ranking.example/auth/github/authorize?request_id=r2', is_expired: false },
+        config_revision: 2,
+      };
+      const initialOpener = {} as unknown;
+      const authWindow = { closed: false, opener: initialOpener, location: { replace: vi.fn() }, close: vi.fn() };
+      const openSpy = vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
+
+      let pollCount = 0;
+      api.on('GET', '/management/ranking/status', () => currentStatus);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+      api.on('POST', '/management/ranking/register/start', () => {
+        // The popup opens synchronously on the click before the backend issues authorize_url.
+        expect(openSpy).toHaveBeenCalledWith('', 'omc-ranking-github', expect.stringContaining('popup'));
+        currentStatus = pending;
+        return pending;
+      });
+      api.on('POST', '/management/ranking/register/complete', () => {
+        pollCount += 1;
+        if (pollCount === 1) {
+          return { outcome: 'pending', retry_after_seconds: 2, status: pending };
+        }
+        currentStatus = ACTIVE_STATUS;
+        return { outcome: 'completed', created: true, status: ACTIVE_STATUS };
+      });
+
+      mount('/ranking');
+      fireEvent.click(await screen.findByTestId('ranking-join-btn'));
+      fireEvent.click(await screen.findByTestId('ranking-terms-agree'));
+      fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
+      expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
+      await waitFor(() => expect(authWindow.location.replace).toHaveBeenCalledWith(pending.pending_oauth!.authorize_url));
+      // Keep opener intact so browsers permit window.close() after cross-origin GitHub navigation.
+      expect(authWindow.opener).toBe(initialOpener);
+
+      await vi.advanceTimersByTimeAsync(2500);
+      await waitFor(() => expect(pollCount).toBe(1));
+      expect(authWindow.close).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(2500);
+      await waitFor(() => {
+        const modal = screen.queryByTestId('ranking-join-modal');
+        expect(modal === null || modal.hasAttribute('data-closed') || modal.hasAttribute('hidden')).toBe(true);
+      });
+      expect(pollCount).toBe(2);
+      expect(authWindow.close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a late pending poll response after cancelling and allows starting a fresh authorization', async () => {
     let currentStatus = NOT_JOINED_STATUS;
     const pending: RankingStatus = {
       ...NOT_JOINED_STATUS,
       participation_state: 'pending_oauth',
       has_credential: true,
-      pending_oauth: { authorize_url: 'https://ranking.example/auth/github/start?request_id=r1', is_expired: false },
+      pending_oauth: { authorize_url: 'https://ranking.example/auth/github/authorize?request_id=r4', is_expired: false },
       config_revision: 2,
     };
     const authWindow = { closed: false, opener: {} as unknown, location: { replace: vi.fn() }, close: vi.fn() };
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
-    const complete = vi.fn(() => ({ outcome: 'completed', created: true, status: ACTIVE_STATUS }));
+    vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
+
     api.on('GET', '/management/ranking/status', () => currentStatus);
     api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
     api.on('POST', '/management/ranking/register/start', () => {
-      // The window is already open while the service is still being asked for the address.
-      expect(openSpy).toHaveBeenCalledWith('', 'omc-ranking-github', expect.stringContaining('popup'));
       currentStatus = pending;
       return pending;
     });
-    api.on('POST', '/management/ranking/register/complete', complete);
+    api.on('DELETE', '/management/ranking/register/pending', () => {
+      currentStatus = { ...NOT_JOINED_STATUS, has_credential: true, config_revision: 3 };
+      return currentStatus;
+    });
+    api.on('POST', '/management/ranking/register/complete', () => {
+      currentStatus = ACTIVE_STATUS;
+      return { outcome: 'completed', created: true, status: ACTIVE_STATUS };
+    });
+
+    const stalePoll = api.hold('POST', '/management/ranking/register/complete');
 
     mount('/ranking');
     fireEvent.click(await screen.findByTestId('ranking-join-btn'));
     fireEvent.click(await screen.findByTestId('ranking-terms-agree'));
     fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
-
     expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
-    await waitFor(() => expect(authWindow.location.replace).toHaveBeenCalledWith(pending.pending_oauth!.authorize_url));
-    expect(authWindow.opener).toBeNull();
 
-    currentStatus = ACTIVE_STATUS;
-    await expect(announceAuthorizationOutcome({ outcome: 'completed', created: true, status: ACTIVE_STATUS })).resolves.toBe(true);
+    // Start a check that stays in flight while the operator cancels pending authorization.
+    fireEvent.click(screen.getByTestId('ranking-check-oauth'));
+    await stalePoll.arrived;
+    fireEvent.click(screen.getByTestId('ranking-cancel-oauth'));
+    await waitFor(() => expect(screen.queryByTestId('ranking-oauth-waiting')).toBeNull());
+    expect(authWindow.close).toHaveBeenCalledTimes(1);
+
+    // Late pending response from the invalidated check must not restore the waiting UI.
+    stalePoll.release({ outcome: 'pending', retry_after_seconds: 2, status: pending });
+    await Promise.resolve();
+    await waitFor(() => expect(screen.queryByTestId('ranking-oauth-waiting')).toBeNull());
+
+    // Starting a new authorization resets the attempt guard and can complete cleanly.
+    authWindow.close.mockClear();
+    fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
+    expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('ranking-check-oauth'));
     await waitFor(() => {
       const modal = screen.queryByTestId('ranking-join-modal');
       expect(modal === null || modal.hasAttribute('data-closed') || modal.hasAttribute('hidden')).toBe(true);
     });
-    // Holding its own window, the tab waited for the outcome instead of asking on a timer.
-    expect(complete).not.toHaveBeenCalled();
+    expect(authWindow.close).toHaveBeenCalledTimes(1);
   });
 
-  it('finishes the registration on the return page, hands the outcome over and closes the window', async () => {
-    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
-    api.on('POST', '/management/ranking/register/complete', () => ({ outcome: 'completed', created: true, status: ACTIVE_STATUS }));
-    const received = vi.fn();
-    const unsubscribe = subscribeAuthorizationOutcome(received);
+  it('closes the popup and leaves pending state when the GitHub account hits the seat limit', async () => {
+    let currentStatus = NOT_JOINED_STATUS;
+    const pending: RankingStatus = {
+      ...NOT_JOINED_STATUS,
+      participation_state: 'pending_oauth',
+      has_credential: true,
+      pending_oauth: { authorize_url: 'https://ranking.example/auth/github/authorize?request_id=r3', is_expired: false },
+      config_revision: 2,
+    };
+    const authWindow = { closed: false, opener: {} as unknown, location: { replace: vi.fn() }, close: vi.fn() };
+    vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
 
-    mount('/ranking/github-return');
+    api.on('GET', '/management/ranking/status', () => currentStatus);
+    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+    api.on('POST', '/management/ranking/register/start', () => {
+      currentStatus = pending;
+      return pending;
+    });
+    api.on('POST', '/management/ranking/register/complete', () => {
+      currentStatus = { ...NOT_JOINED_STATUS, has_credential: true, config_revision: 3 };
+      return {
+        outcome: 'seat_limit',
+        error_code: 'github_account_seat_limit',
+        error_message: 'GitHub account seat limit reached',
+        status: currentStatus,
+      };
+    });
 
-    await waitFor(() => expect(received).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'completed' })));
-    await waitFor(() => expect(closeSpy).toHaveBeenCalled());
-    expect(await screen.findByText('SelfRunner')).toBeTruthy();
-    unsubscribe();
+    mount('/ranking');
+    fireEvent.click(await screen.findByTestId('ranking-join-btn'));
+    fireEvent.click(await screen.findByTestId('ranking-terms-agree'));
+    fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
+    expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('ranking-check-oauth'));
+    await waitFor(() => expect(screen.queryByTestId('ranking-oauth-waiting')).toBeNull());
+    expect(authWindow.close).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('This GitHub account has reached the ranking seat limit')).toBeTruthy();
   });
 
-  it('offers the way back and a retry when GitHub has still not answered once polling stops', async () => {
+  it('schedules the next poll after settlement using retry_after_seconds for pending and retryable errors', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      let pending = true;
-      api.on('POST', '/management/ranking/register/complete', () => (pending
-        ? { outcome: 'pending', retry_after_seconds: 1, status: ACTIVE_STATUS }
-        : { outcome: 'completed', created: true, status: ACTIVE_STATUS }));
+      let currentStatus = NOT_JOINED_STATUS;
+      const pending: RankingStatus = {
+        ...NOT_JOINED_STATUS,
+        participation_state: 'pending_oauth',
+        has_credential: true,
+        pending_oauth: { authorize_url: 'https://ranking.example/auth/github/authorize?request_id=r4', is_expired: false },
+        config_revision: 2,
+      };
+      const authWindow = { closed: false, opener: {} as unknown, location: { replace: vi.fn() }, close: vi.fn() };
+      vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
 
-      mount('/ranking/github-return');
-
-      const retry = await (async () => {
-        for (let step = 0; step < 20; step += 1) {
-          const button = screen.queryByTestId('ranking-github-return-retry');
-          if (button) return button;
-          await vi.advanceTimersByTimeAsync(1000);
+      let pollCount = 0;
+      api.on('GET', '/management/ranking/status', () => currentStatus);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+      api.on('POST', '/management/ranking/register/start', () => {
+        currentStatus = pending;
+        return pending;
+      });
+      api.on('POST', '/management/ranking/register/complete', () => {
+        pollCount += 1;
+        if (pollCount === 1) {
+          return { outcome: 'pending', retry_after_seconds: 10, status: pending };
         }
-        throw new Error('retry never offered');
-      })();
-      expect(screen.getByTestId('ranking-github-return-back').closest('[data-hidden]')).toBeNull();
+        if (pollCount === 2) {
+          return {
+            outcome: 'error',
+            retry_after_seconds: 12,
+            error_code: 'registration_rate_limited',
+            error_message: 'Registration temporarily limited',
+            status: pending,
+          };
+        }
+        currentStatus = ACTIVE_STATUS;
+        return { outcome: 'completed', created: true, status: ACTIVE_STATUS };
+      });
 
-      pending = false;
-      fireEvent.click(retry);
-      expect(await screen.findByText('SelfRunner')).toBeTruthy();
-      expect(screen.queryByTestId('ranking-github-return-retry')).toBeNull();
+      mount('/ranking');
+      fireEvent.click(await screen.findByTestId('ranking-join-btn'));
+      fireEvent.click(await screen.findByTestId('ranking-terms-agree'));
+      fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
+      expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
+
+      await vi.advanceTimersByTimeAsync(2500);
+      await waitFor(() => expect(pollCount).toBe(1));
+
+      // Must respect retry_after_seconds=10 from the first response instead of polling again at 2.5s.
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(pollCount).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(3500);
+      await waitFor(() => expect(pollCount).toBe(2));
+      expect(authWindow.close).not.toHaveBeenCalled();
+
+      // Must respect retry_after_seconds=12 on the retryable error before polling a third time.
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(pollCount).toBe(2);
+
+      await vi.advanceTimersByTimeAsync(4500);
+      await waitFor(() => expect(pollCount).toBe(3));
+      await waitFor(() => {
+        const modal = screen.queryByTestId('ranking-join-modal');
+        expect(modal === null || modal.hasAttribute('data-closed') || modal.hasAttribute('hidden')).toBe(true);
+      });
+      expect(authWindow.close).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('closes the popup and reconciles status when another tab already settled registration', async () => {
+    let currentStatus = NOT_JOINED_STATUS;
+    const pending: RankingStatus = {
+      ...NOT_JOINED_STATUS,
+      participation_state: 'pending_oauth',
+      has_credential: true,
+      pending_oauth: { authorize_url: 'https://ranking.example/auth/github/authorize?request_id=r5', is_expired: false },
+      config_revision: 2,
+    };
+    const authWindow = { closed: false, opener: {} as unknown, location: { replace: vi.fn() }, close: vi.fn() };
+    vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
+
+    api.on('GET', '/management/ranking/status', () => currentStatus);
+    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+    api.on('POST', '/management/ranking/register/start', () => {
+      currentStatus = pending;
+      return pending;
+    });
+    api.on('POST', '/management/ranking/register/complete', () => {
+      currentStatus = ACTIVE_STATUS;
+      return json({ code: 'no_pending_registration', error: 'no pending ranking registration' }, 404);
+    });
+
+    mount('/ranking');
+    fireEvent.click(await screen.findByTestId('ranking-join-btn'));
+    fireEvent.click(await screen.findByTestId('ranking-terms-agree'));
+    fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
+    expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('ranking-check-oauth'));
+    await waitFor(() => {
+      const modal = screen.queryByTestId('ranking-join-modal');
+      expect(modal === null || modal.hasAttribute('data-closed') || modal.hasAttribute('hidden')).toBe(true);
+    });
+    expect(authWindow.close).toHaveBeenCalledTimes(1);
+    expect((await screen.findAllByText('SelfRunner')).length).toBeGreaterThan(0);
   });
 
   it('loads snapshots on demand in a dialog and returns to the drawer on close', async () => {

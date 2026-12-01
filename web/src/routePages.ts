@@ -36,8 +36,6 @@ export const AgentPage = lazyRoute(loadAgentPage);
 
 export const loadAuthorizePage = createNamedLoader(() => import('./pages/agent/AuthorizePage'), 'AuthorizePage');
 export const AuthorizePage = lazyRoute(loadAuthorizePage);
-export const loadRankingGitHubReturnPage = createNamedLoader(() => import('./pages/ranking/RankingGitHubReturnPage'), 'RankingGitHubReturnPage');
-export const RankingGitHubReturnPage = lazyRoute(loadRankingGitHubReturnPage);
 
 export const loadPlaygroundPage = createNamedLoader(() => import('./pages/playground/PlaygroundPage'), 'PlaygroundPage');
 export const PlaygroundPage = lazyRoute(loadPlaygroundPage);

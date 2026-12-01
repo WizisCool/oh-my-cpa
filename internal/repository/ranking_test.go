@@ -228,7 +228,7 @@ func TestReadRankingDailySnapshotAccountingAndFallback(t *testing.T) {
 		LatencyMS:    80,
 		TTFTMS:       &ttft40,
 	})
-	// 3. Gemini separate reasoning: input=200, cache_read=50, output=100, reasoning=40, total=340 -> prompt=200, comp=140, total=340; genuine 0ms TTFT!
+	// 3. Gemini separate reasoning: input=200, cache_read=50, output=100, reasoning=40, total=340 -> prompt=200, comp=140, total=340; 0ms TTFT must be excluded because upstream rejects TTFT means < 1ms.
 	insertEvent(usage.Event{
 		InstanceID:      "default",
 		EventKey:        "req-gemini-1",
@@ -247,6 +247,24 @@ func TestReadRankingDailySnapshotAccountingAndFallback(t *testing.T) {
 		ReasoningTokens: 40,
 		CachedTokens:    50,
 		TotalTokens:     340,
+	})
+	// 3b. Gemini outlier with > 1 hour TTFT and latency -> tokens/requests count, over-limit timing samples are excluded.
+	ttftOutlier := int64(3_600_001)
+	insertEvent(usage.Event{
+		InstanceID:   "default",
+		EventKey:     "req-gemini-outlier",
+		APIGroupKey:  "key-1",
+		Provider:     "gemini",
+		ExecutorType: "GeminiExecutor",
+		Model:        "gemini-2.5-pro",
+		RequestID:    "req-gemini-outlier",
+		TimestampMS:  dayStart.Add(4*time.Hour + time.Minute).UnixMilli(),
+		Generate:     true,
+		Failed:       false,
+		LatencyMS:    3_600_001,
+		TTFTMS:       &ttftOutlier,
+		InputTokens:  10,
+		TotalTokens:  10,
 	})
 	// 4. OpenAI canonical v2 complete accounting with unclassified tokens (10) -> total=260, input=150, output=100, cache_read=60, reasoning=25.
 	insertEvent(usage.Event{
@@ -376,7 +394,7 @@ func TestReadRankingDailySnapshotAccountingAndFallback(t *testing.T) {
 		t.Fatalf("unexpected claude aggregate: %+v", claude)
 	}
 	gemini := byModel["gemini-2.5-pro"]
-	if gemini.RequestCount != 1 || gemini.SuccessCount != 1 || gemini.InputTokens != 200 || gemini.OutputTokens != 140 || gemini.ReasoningTokens != 40 || gemini.CacheReadTokens != 50 || gemini.TotalTokens != 340 || gemini.TTFTSamples != 1 || gemini.TTFTSumMS != 0 || gemini.LatencySamples != 1 || gemini.LatencySumMS != 900 {
+	if gemini.RequestCount != 2 || gemini.SuccessCount != 2 || gemini.InputTokens != 210 || gemini.OutputTokens != 140 || gemini.ReasoningTokens != 40 || gemini.CacheReadTokens != 50 || gemini.TotalTokens != 350 || gemini.TTFTSamples != 0 || gemini.TTFTSumMS != 0 || gemini.LatencySamples != 1 || gemini.LatencySumMS != 900 {
 		t.Fatalf("unexpected gemini aggregate: %+v", gemini)
 	}
 	gpt5 := byModel["gpt-5"]
