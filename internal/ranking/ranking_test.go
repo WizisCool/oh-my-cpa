@@ -709,6 +709,18 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 		t.Fatalf("expected 304 revalidated leaderboard, got %+v err=%v", lb2, err)
 	}
 
+	// A copy fetched before a UTC midnight is never served after it, however young: the period turned.
+	now = time.Date(2026, 6, 15, 23, 59, 50, 0, time.UTC)
+	if _, _, err := svc.GetLeaderboard(ctx, BoardOverall, PeriodToday, true); err != nil {
+		t.Fatalf("pre-cut leaderboard: %v", err)
+	}
+	callsBeforeCut := fake.leaderboardCalls.Load()
+	now = time.Date(2026, 6, 16, 0, 0, 5, 0, time.UTC)
+	if _, _, err := svc.GetLeaderboard(ctx, BoardOverall, PeriodToday, false); err != nil || fake.leaderboardCalls.Load() != callsBeforeCut+1 {
+		t.Fatalf("expected a read across the UTC cut to reach upstream, calls %d -> %d err=%v", callsBeforeCut, fake.leaderboardCalls.Load(), err)
+	}
+	now = time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+
 	cat, err := svc.GetAvatarCatalog(ctx, false)
 	if err != nil || len(cat.Avatars) != 2 {
 		t.Fatalf("expected 2 valid avatars (path traversal filtered out), got %+v err=%v", cat, err)

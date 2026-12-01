@@ -163,7 +163,8 @@ export const RankingPage: React.FC = () => {
   const isSearching = searchText.trim() !== '';
 
   // Periods cut on UTC boundaries, which rarely fall at a reader's own midnight; the board says when
-  // the next cut lands, and takes the new period's standings once it has.
+  // the next cut lands, and takes the new period's standings once it has (the server never serves a
+  // copy fetched before the cut).
   const nowMS = useVisibleNow();
   const zone = useTimeZone();
   const rollover = describeRankingRollover(period, nowMS);
@@ -311,7 +312,8 @@ export const RankingPage: React.FC = () => {
       {/* A phone keeps the count beside the period; the window and the update time stay on wider screens. */}
       {!isPhone && boardWindow && <span>{t(boardWindow.key, boardWindow.params)}</span>}
       {rollover && (
-        <span className={styles['board-rollover']} data-testid="ranking-rollover" {...rolloverTip}>
+        // Focusable, so the cut's exact instants reach the keyboard as they reach the pointer.
+        <span className={styles['board-rollover']} tabIndex={0} data-testid="ranking-rollover" {...rolloverTip}>
           {t(rollover.phraseKey, { countdown: t(rollover.countdown.key, rollover.countdown.params) })}
         </span>
       )}
