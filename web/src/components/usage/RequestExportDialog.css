@@ -29,13 +29,13 @@
   padding: 0;
   margin-bottom: 2px;
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 600;
 }
 .req-export-hint {
   margin: 0 0 8px;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 .req-export-mask-row {
   display: flex;

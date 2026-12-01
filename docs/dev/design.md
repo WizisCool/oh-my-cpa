@@ -11,7 +11,7 @@ This guide explains design intent. Theme values and component APIs live in code.
 | Motion tokens and CSS variable projection | [`themeConfig.ts`](../../web/src/theme/themeConfig.ts) |
 | Global CSS, Tailwind token bridge and initial render | [`index.css`](../../web/src/index.css) |
 | Corner scale for UI primitives, canvas painters and exports | [`radius.ts`](../../web/src/theme/radius.ts) |
-| Typefaces and platform stacks | [`web/src/types/fonts.ts`](../../web/src/types/fonts.ts), [`web/src/theme/fontLibrary.ts`](../../web/src/theme/fontLibrary.ts) |
+| Type scale, typefaces and font roles | [`index.css`](../../web/src/index.css), [`typography.ts`](../../web/src/theme/typography.ts), [`fonts.ts`](../../web/src/types/fonts.ts) |
 | Headless Base UI / shadcn primitives | [`web/src/components/ui`](../../web/src/components/ui) |
 | Shared console primitives | [`web/src/components/common`](../../web/src/components/common) |
 | Event and state feedback | [`web/src/components/feedback`](../../web/src/components/feedback) |
@@ -36,12 +36,8 @@ Surfaces are edged by soft layered shadows rather than drawn borders (see
 [Edges and elevation](#edges-and-elevation)). Group related content through enclosure rather
 than a stack of headings and dividers.
 
-Use the UI font role for interface prose, the mono role for code and aligned values,
-and tabular numerals for changing measurements. The console ships no typeface; each role defaults
-to the platform's own stack (`data-font-platform`) and an operator may choose a built-in, a library
-family, or a family installed on their device (`types/fonts.ts`).
-Operator-selected fonts must preserve readability.
-Publisher-owned plugin logos are optional assets, as described below.
+Text follows the [type system](#typography). Publisher-owned plugin logos are optional assets,
+as described below.
 
 Text inks have roles with their own contrast floors (`CONTRAST_FLOORS` in `palette.ts`): body
 text, the hint step (`--muted`) and the footnote step (`--meta`). The footnote step is for quiet
@@ -70,6 +66,34 @@ request detail and keeps the secondary ink. The duration ramp's stops are solved
 the blends they produce, on row, hover and selection fills, so every reading between them
 keeps its contrast; the cache-rate ramp holds only its two stops and promises nothing
 about the blends between them.
+
+## Typography
+
+The console ships no typeface. Each role defaults to the platform's own stack, chosen before the
+first frame by platform family (`data-font-platform`): Apple's system faces on macOS and Linux,
+Segoe UI with Microsoft YaHei on Windows, so a Windows face an office suite installs on a Mac
+never draws that Mac's Chinese. An operator may choose a built-in, a family from the deployment's
+font library, or a family installed on their own device; the first two are shared through the
+`omc_fonts` preference, while a device family stays in that browser, because another device may not
+have it (`types/fonts.ts`).
+
+There are two roles, and what a piece of text *is* decides its role, not where it sits:
+
+- **Mono (`--font-mono`)** for every data value: numbers and measurements in a data position,
+  timestamps, model ids and names, keys and masks, request ids, hashes, file names, paths, URLs,
+  status codes, header names, config keys, versions and code. Put the role on the element that
+  holds the value, or use `.terminal-mono`; `code`, `pre`, `kbd` and `time` take it already.
+- **Interface (`--font-ui`)** for labels, headings, prose, controls, status words and the names
+  people give things. A translated sentence keeps the interface face even when it carries a
+  number, and a container that pairs a label with a value is never mono as a whole.
+
+The scale has six sizes named by role - `caption` 12, `body` 13, `title` 16, `heading` 20,
+`figure` 24, `display` 32 - three weights (400, 500 for a label that must hold beside a value,
+600 for titles and figures), three leadings and three trackings; `index.css` documents each step
+and `TEXT` in `theme/typography.ts` carries the sizes to charts and editors. A stylesheet names a
+step, never a length: the only literal sizes are icon glyphs drawn from a font, marked
+`/* glyph */`. A logic test holds every stylesheet and Tailwind class to the scale and the two
+roles.
 
 ## Corners
 

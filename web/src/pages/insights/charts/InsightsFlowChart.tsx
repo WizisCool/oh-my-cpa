@@ -3,6 +3,7 @@ import { ChartContainer, type ChartConfig } from '@/components/ui/chart';
 import { TooltipContent, TooltipReadout, TooltipRoot } from '@/components/ui/tooltip';
 import { RADIUS } from '../../../theme/radius';
 import { useTheme } from '../../../theme/ThemeContext';
+import { TEXT } from '../../../theme/typography';
 import { useTokenDisplayStyle } from '../../../types/tokenDisplayContext';
 import type { FlowLink, FlowNode, InsightsDimension, CubeMetric } from '../../../types/insightsCube';
 import { useInsightsFormat } from '../useInsightsFormat';
@@ -326,7 +327,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                   dominantBaseline="central"
                   fill="var(--fg)"
                   fillOpacity={dimmed ? 0.45 : 1}
-                  fontSize={12}
+                  fontSize={TEXT.caption}
                 >
                   {displayLabel}
                 </text>

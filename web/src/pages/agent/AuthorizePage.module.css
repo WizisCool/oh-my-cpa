@@ -9,15 +9,15 @@
 .card :global(.auth-title) {
   margin-bottom: 8px;
   text-align: start;
-  font-size: 26px;
-  letter-spacing: -0.015em;
+  font-size: var(--text-figure);
+  letter-spacing: var(--tracking-tight);
 }
 
 .intro {
   margin: 0 0 24px;
   color: var(--fg-2);
-  font-size: var(--text-md);
-  line-height: 1.55;
+  font-size: var(--text-body);
+  line-height: var(--leading-normal);
   overflow-wrap: anywhere;
 }
 
@@ -48,22 +48,23 @@
 
 .request-title {
   color: var(--fg);
-  font-size: var(--text-base);
+  font-size: var(--text-body);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .request-id {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
+  font-family: var(--font-mono);
 }
 
 .request-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 /* The change keeps the approval card's field block, so a decided request reads as it was asked. */
@@ -90,8 +91,8 @@
   flex-direction: column;
   margin: 14px 0 0;
   color: var(--muted);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
 }
 
 .console {
@@ -100,6 +101,5 @@
 }
 
 @media (max-width: 640px) {
-  .card :global(.auth-title) { font-size: 22px; }
   .request { padding: 14px; }
 }

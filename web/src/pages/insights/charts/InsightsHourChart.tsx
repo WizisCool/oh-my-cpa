@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/chart';
 import { COLUMN_CAP } from '../../../charts/stackCap';
 import { useTheme } from '../../../theme/ThemeContext';
+import { TEXT } from '../../../theme/typography';
 import { useTokenDisplayStyle } from '../../../types/tokenDisplayContext';
 import type { CubeMetric } from '../../../types/insightsCube';
 import { formatShare } from '../../../types/insightsFormat';
@@ -102,7 +103,7 @@ const InsightsHourChartView: React.FC<InsightsHourChartProps> = ({
             ifOverflow="extendDomain"
             label={
               run === longest
-                ? { value: peakLabel, position: 'insideTop', fill: theme.palette.fg2, fontSize: 12 }
+                ? { value: peakLabel, position: 'insideTop', fill: theme.palette.fg2, fontSize: TEXT.caption }
                 : undefined
             }
           />

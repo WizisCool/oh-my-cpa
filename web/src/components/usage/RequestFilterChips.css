@@ -8,7 +8,7 @@
   background: var(--surface);
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-lg);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 .req-active-chips-label {
   color: var(--muted);
@@ -32,9 +32,9 @@
   background: color-mix(in srgb, var(--fg) 6%, transparent);
   border-radius: var(--radius-sm);
   color: var(--fg);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-xs);
-  font-weight: 500;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: 400;
   line-height: 1;
 }
 .req-filter-chip-remove {
@@ -43,7 +43,7 @@
   padding: 0 0 0 2px;
   color: var(--muted);
   cursor: pointer;
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   line-height: 1;
   display: inline-flex;
   align-items: center;
@@ -55,10 +55,11 @@
   margin-left: auto;
   padding-left: 8px;
   color: var(--muted);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .req-clear-all-chips {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   padding: 0 4px;
   height: auto;
   color: var(--muted);

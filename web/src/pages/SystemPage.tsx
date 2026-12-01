@@ -136,7 +136,7 @@ const ProductBlock: React.FC<ProductBlockProps> = ({
       <div className={styles['product-head']} data-testid="sys-product-header">
         <div className={styles['product-identity']}>
           <h3 className={styles['product-title']}>{productTitle}</h3>
-          <a href={version.repository_url} target="_blank" rel="noopener noreferrer" className={styles['repo-link']}>
+          <a href={version.repository_url} target="_blank" rel="noopener noreferrer" className={`${styles['repo-link']} font-mono`}>
             {version.repository} <LinkOutlined />
           </a>
         </div>

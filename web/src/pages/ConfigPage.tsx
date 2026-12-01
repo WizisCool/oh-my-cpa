@@ -540,7 +540,7 @@ export const ConfigPage: React.FC = () => {
                   </StatusLabel>
                 )}
                 {rawYaml && (
-                  <MetaLine className="mono-num text-xs">
+                  <MetaLine className="terminal-mono text-caption">
                     {`${(new Blob([rawYaml]).size / 1024).toFixed(1)} KB`}
                     {t('cfg.lines_count', { n: rawYaml.split('\n').length })}
                   </MetaLine>
@@ -567,7 +567,7 @@ export const ConfigPage: React.FC = () => {
                 <ActionMenu label={t('cfg.source_tools')}>
                   {sourceTools}
                   <span className="action-menu-label">
-                    <MetaLine className="mono-num">
+                    <MetaLine className="terminal-mono">
                       {`${(new Blob([rawYaml]).size / 1024).toFixed(1)} KB`}
                       {t('cfg.lines_count', { n: rawYaml.split('\n').length })}
                     </MetaLine>
@@ -605,7 +605,7 @@ export const ConfigPage: React.FC = () => {
           </div>
 
           <div className="config-source-hint">
-            <span className="text-xs text-muted-foreground">
+            <span className="text-caption text-muted-foreground">
               <kbd>Ctrl+S</kbd> / <kbd>Cmd+S</kbd> {t('cfg.save_shortcut', { key: '' })}
             </span>
           </div>

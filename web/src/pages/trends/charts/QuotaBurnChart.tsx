@@ -19,6 +19,7 @@ import dayjs from '../../../utils/time';
 import { useTimeZone } from '../../../utils/TimeZoneProvider';
 import { useT } from '../../../i18n';
 import { useTheme } from '../../../theme/ThemeContext';
+import { TEXT } from '../../../theme/typography';
 import { useTokenDisplayStyle } from '../../../types/tokenDisplayContext';
 import { formatTokens } from '../../../types/tokenDisplay';
 import {
@@ -221,7 +222,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
         stroke={theme.palette.danger}
         strokeOpacity={0.7}
         strokeDasharray="5 4"
-        label={{ value: t('trends.quota.limit_line'), position: 'right', fill: theme.palette.danger, fontSize: 11 }}
+        label={{ value: t('trends.quota.limit_line'), position: 'right', fill: theme.palette.danger, fontSize: TEXT.caption }}
       />
       <Area
         dataKey="actualShown"
@@ -269,7 +270,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
           x={nowMarker}
           stroke={theme.palette.muted}
           strokeDasharray="2 3"
-          label={{ value: t('trends.quota.now_line'), position: 'insideTopRight', fill: theme.palette.fg2, fontSize: 11 }}
+          label={{ value: t('trends.quota.now_line'), position: 'insideTopRight', fill: theme.palette.fg2, fontSize: TEXT.caption }}
         />
       )}
       {showExhaustMilestone && projectedExhaustAtMs !== undefined && (
@@ -303,7 +304,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
                 y={vy - 10}
                 textAnchor={anchor}
                 fill={theme.palette.warn}
-                fontSize={11}
+                fontSize={TEXT.caption}
                 fontWeight={600}
               >
                 {t('trends.quota.exhaust_marker', { at: timeLabel })}
@@ -332,7 +333,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
                 y={vy + dy}
                 textAnchor="start"
                 fill={theme.palette.warn}
-                fontSize={11}
+                fontSize={TEXT.caption}
                 fontWeight={600}
               >
                 {formatPercent(projectedEndPercent, 0)}

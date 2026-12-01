@@ -7,7 +7,7 @@
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   padding: 0 9px;
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
@@ -18,7 +18,7 @@
 .log-level-chip.is-active { color: var(--fg); background: color-mix(in srgb, var(--fg) 9%, transparent); }
 .log-level-chip.is-warn.is-active { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .log-level-chip.is-error.is-active, .log-level-chip.is-fatal.is-active { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
-.logs-counts { color: var(--meta); font-size: var(--text-sm); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.logs-counts { color: var(--meta); font-size: var(--text-caption); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .logs-tail { position: relative; }
 .logs-alert { margin-bottom: 10px; }
 .log-list {
@@ -45,37 +45,37 @@
   background: var(--surface);
   color: var(--muted);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   text-align: left;
   cursor: pointer;
 }
 .log-more:hover { color: var(--fg); }
 .log-row { border-bottom: 1px solid var(--border-soft); cursor: pointer; }
 .log-row:hover { background: var(--surface); }
-.log-line { display: flex; gap: 8px; padding: 4px 12px; font-size: var(--text-md); line-height: 1.6; white-space: pre; }
-.log-time, .log-req, .log-latency { flex: none; color: var(--meta); font-variant-numeric: tabular-nums; }
+.log-line { display: flex; gap: 8px; padding: 4px 12px; font-size: var(--text-body); line-height: var(--leading-relaxed); white-space: pre; }
+.log-time, .log-req, .log-latency { flex: none; color: var(--meta); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 /* The request id opens that request's log file; it reads as the id it is until pointed at. */
 .log-req.is-link { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .log-req.is-link:hover, .log-req.is-link:focus-visible { color: var(--accent); text-decoration-style: solid; }
-.log-level { flex: none; font-size: var(--text-xs); letter-spacing: .04em; text-transform: uppercase; }
+.log-level { flex: none; font-size: var(--text-caption); letter-spacing: var(--tracking-caps); text-transform: uppercase; }
 .log-level.is-info { color: var(--muted); }
 .log-level.is-debug, .log-level.is-trace { color: var(--meta); }
 .log-level.is-warn { color: var(--warn); }
 .log-level.is-error, .log-level.is-fatal { color: var(--danger); }
-.log-status { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.log-status { flex: none; font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .log-status.is-success { color: var(--success); }
 .log-status.is-warn { color: var(--warn); }
 .log-status.is-danger { color: var(--danger); }
 .log-method { flex: none; color: var(--fg-2); }
-.log-path { flex: none; max-width: 42ch; overflow: hidden; color: var(--fg-2); text-overflow: ellipsis; }
+.log-path { flex: none; max-width: 42ch; overflow: hidden; color: var(--fg-2); text-overflow: ellipsis; font-family: var(--font-mono); }
 .log-msg { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: pre; }
 .log-raw {
   margin: 0;
   padding: 6px 12px 10px 14px;
   background: var(--surface);
   color: var(--fg-2);
-  font-size: var(--text-md);
-  line-height: 1.6;
+  font-size: var(--text-body);
+  line-height: var(--leading-relaxed);
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -86,8 +86,8 @@
 .log-list.is-wrapped .log-msg { flex: 1 1 28ch; min-width: 0; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
 .logs-jump { position: absolute; right: 14px; bottom: 14px; }
 .log-files { min-height: 220px; }
-.log-files-state { color: var(--muted); font-size: var(--text-sm); padding: 24px 0; }
-.log-state { padding: 24px 12px; color: var(--muted); font-size: var(--text-sm); }
+.log-files-state { color: var(--muted); font-size: var(--text-caption); padding: 24px 0; }
+.log-state { padding: 24px 12px; color: var(--muted); font-size: var(--text-caption); }
 @media (max-width: 900px) {
   .logs-search { width: 148px; }
   .log-list { border: 0; height: calc(100vh - 380px); height: calc(100dvh - 380px); }

@@ -436,19 +436,19 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
           {Object.entries(rawSignals).map(([key, value]) => (
             <div className={styles['diagnostic-line']} key={`signal-${key}`}>
               <span className={styles['meta-label']}>{key}</span>
-              <span className="mono-num">{value}</span>
+              <span className="terminal-mono">{value}</span>
             </div>
           ))}
           {payloadSummary.map(([label, value], index) => (
             <div className={styles['diagnostic-line']} key={`payload-${index}`} data-quota-payload-line="true">
               <span className={styles['meta-label']}>{label}</span>
-              <span className={clsx('mono-num', styles['diagnostic-values'])}>{value}</span>
+              <span className={clsx('terminal-mono', styles['diagnostic-values'])}>{value}</span>
             </div>
           ))}
           {Object.entries(item.model_quotas ?? {}).map(([model, observation]) => (
             <div className={styles['diagnostic-line']} key={`model-${model}`}>
-              <span className={styles['meta-label']}>{model}</span>
-              <span className={clsx('mono-num', styles['diagnostic-values'])}>
+              <span className={clsx(styles['meta-label'], 'terminal-mono')}>{model}</span>
+              <span className={clsx('terminal-mono', styles['diagnostic-values'])}>
                 {Object.entries(observation.signals ?? {}).length === 0
                   ? '—'
                   : Object.entries(observation.signals ?? {}).map(([key, value]) => <span key={key}>{key}: {value}</span>)}
