@@ -461,6 +461,8 @@ export default {
   'cfg.affinity_rebind_any': 'Mọi lỗi',
   'cfg.affinity_rebind_quota': 'Chỉ lỗi hạn mức và xác thực (lỗi tạm thời chỉ chuyển dự phòng request này)',
   'cfg.affinity_rebind_never': 'Không bao giờ (giữ gắn kết và trả về lỗi)',
+  'cfg.f_affinity_rebind_on_models': 'Model không bao giờ gắn lại',
+  'cfg.f_affinity_rebind_on_models_desc': 'Các model luôn giữ thông tin xác thực đã gắn bất kể chính sách gắn lại toàn cục (không phân biệt chữ hoa/thường và hậu tố thinking)',
   'cfg.f_keepalive_before_ft': 'Nhịp heartbeat trước token đầu tiên',
   'cfg.f_keepalive_before_ft_desc': 'Gửi ping keepalive SSE trước khi token đầu tiên tới',
   'cfg.f_codex_siwc_identifier': 'Định danh Sign in with ChatGPT',

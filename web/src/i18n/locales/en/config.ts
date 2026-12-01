@@ -461,6 +461,8 @@ export default {
   'cfg.affinity_rebind_any': 'Any failure',
   'cfg.affinity_rebind_quota': 'Quota and auth errors only (transient errors fail over this request only)',
   'cfg.affinity_rebind_never': 'Never (keep the binding and return the error)',
+  'cfg.f_affinity_rebind_on_models': 'Never-rebind models',
+  'cfg.f_affinity_rebind_on_models_desc': 'Models that always keep their bound credential regardless of the global rebind policy (ignores case and thinking suffixes)',
   'cfg.f_keepalive_before_ft': 'Heartbeats before first token',
   'cfg.f_keepalive_before_ft_desc': 'Send SSE keepalive pings before first token arrives',
   'cfg.f_codex_siwc_identifier': 'Sign in with ChatGPT identifier',

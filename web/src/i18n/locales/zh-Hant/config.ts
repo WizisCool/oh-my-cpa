@@ -461,6 +461,8 @@ export default {
   "cfg.affinity_rebind_any": "任何錯誤",
   "cfg.affinity_rebind_quota": "僅配額與認證錯誤（暫時錯誤只轉移本次請求）",
   "cfg.affinity_rebind_never": "從不改綁（保留綁定並傳回錯誤）",
+  "cfg.f_affinity_rebind_on_models": "從不改綁模型",
+  "cfg.f_affinity_rebind_on_models_desc": "清單中的模型始終保留已綁定憑證，不受全域會話改綁條件影響（比對忽略大小寫與思考強度後綴）",
   "cfg.f_keepalive_before_ft": "首個 Token 前傳送心跳",
   "cfg.f_keepalive_before_ft_desc": "在首個 Token 到達前即發送 SSE 保活心跳",
   "cfg.f_codex_siwc_identifier": "Sign in with ChatGPT 識別",

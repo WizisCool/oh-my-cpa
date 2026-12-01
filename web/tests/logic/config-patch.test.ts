@@ -185,6 +185,21 @@ for (const setting of [
     // CPA owns case folding and deduplication; the editor must transport free-form labels.
     edited: ['custom-ide', 'T3-Code', 't3-code'],
   },
+  {
+    id: 'routingSessionAffinityRebindOnModels',
+    groupId: 'grp_routing_affinity',
+    path: ['routing', 'session-affinity-rebind-on-models'],
+    yaml: `${SERVER_YAML}routing:
+    strategy: round-robin
+    session-affinity: true
+    session-affinity-ttl: 1h
+    session-affinity-rebind-on: quota
+    session-affinity-rebind-on-models: [claude-fable-5-2] # keep pinned
+`,
+    initial: ['claude-fable-5-2'],
+    // CPA owns case folding and thinking-suffix normalization; transport raw model IDs.
+    edited: ['claude-fable-5-2', 'Claude-Opus-4-6(high)'],
+  },
 ]) {
   test(`${setting.id} reads, replaces and clears a list without changing sibling settings`, () => {
     const listField = field(setting.id);
