@@ -44,6 +44,8 @@ export function hasHigherOpenOverlay(ownZIndex: number, ownElement?: Element | n
   return false;
 }
 
+export { OVERLAY_Z, type OverlayLayer } from './overlay-z';
+
 export {
   Dialog,
   DialogTrigger,

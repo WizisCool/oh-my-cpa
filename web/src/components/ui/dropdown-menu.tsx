@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { resolveFloatingPlacement, type FloatingPlacement } from './popover';
 
 export interface DropdownMenuProps extends Omit<MenuPrimitive.Root.Props, 'onOpenChange'> {
@@ -48,8 +49,8 @@ export function DropdownMenuContent({
         sideOffset={sideOffset}
         alignOffset={alignOffset}
         collisionPadding={12}
-        style={{ zIndex: 1060 }}
-        className="z-[1060] outline-none"
+        style={{ zIndex: OVERLAY_Z.dropdownMenu }}
+        className="outline-none"
       >
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"

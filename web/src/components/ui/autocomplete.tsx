@@ -3,6 +3,7 @@ import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { cn } from '@/lib/utils';
 import { LineSlot } from '@/components/ui/line-slot';
 import { DropdownCaret } from '@/components/ui/dropdown-caret';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 
 export interface AutoCompleteOption {
   value: string;
@@ -187,7 +188,8 @@ export function AutoComplete({
           align="start"
           sideOffset={6}
           collisionPadding={12}
-          className="z-[1150] outline-none"
+          style={{ zIndex: OVERLAY_Z.select }}
+          className="outline-none"
         >
           <PopoverPrimitive.Popup
             data-slot="combobox-content"

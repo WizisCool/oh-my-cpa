@@ -8,6 +8,7 @@ import {
   LoaderCircle,
   X,
 } from 'lucide-react';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { DelegatedTooltipLayer } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
@@ -92,7 +93,8 @@ function ToastList({
             onViewportFocusChange?.(false);
           }
         }}
-        className="fixed top-[max(12px,env(safe-area-inset-top))] left-1/2 z-[1120] flex w-[min(420px,calc(100vw-24px))] -translate-x-1/2 flex-col items-center gap-2 outline-none pointer-events-none"
+        style={{ zIndex: OVERLAY_Z.toast }}
+        className="fixed top-[max(12px,env(safe-area-inset-top))] left-1/2 flex w-[min(420px,calc(100vw-24px))] -translate-x-1/2 flex-col items-center gap-2 outline-none pointer-events-none"
       >
         {toasts.map((toast) => {
           const tone = (toast.type as OmcToastTone | undefined) ?? 'info';

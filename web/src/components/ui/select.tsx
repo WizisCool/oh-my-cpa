@@ -3,6 +3,7 @@ import { Select as SelectPrimitive } from '@base-ui/react/select';
 import { Check, Loader2, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DropdownCaret } from '@/components/ui/dropdown-caret';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { LINE_SLOT_CLASS, lineSlotChildren } from '@/components/ui/line-slot';
 
 const SelectRoot = SelectPrimitive.Root;
@@ -149,7 +150,8 @@ function SelectContent({
         alignOffset={alignOffset}
         alignItemWithTrigger={alignItemWithTrigger}
         collisionPadding={12}
-        className="z-[1150] outline-none"
+        style={{ zIndex: OVERLAY_Z.select }}
+        className="outline-none"
       >
         <SelectPrimitive.Popup
           data-slot="select-content"
