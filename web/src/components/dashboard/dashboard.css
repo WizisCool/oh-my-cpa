@@ -567,27 +567,78 @@
 }
 @media (max-width: 900px) {
   /* A phone shows fewer weeks either way; the smaller target keeps a quarter in view. */
-  .heatmap-scroll { --heatmap-cell-target: 14px; --heatmap-gap: 3px; }
+  .heatmap-stage { --heatmap-cell-target: 14px; --heatmap-gap: 3px; }
 }
-/* The two heads share one height - the quota head carries a 28px refresh control - so the field and
-   the list below them start on one line, as they end on one. */
+/* The two heads share one height - the quota head carries a 28px refresh control and the heatmap
+   head carries a 28px view switch - so the field and the list below them start on one line, as
+   they end on one. */
 .heatmap-head, .quota-head { min-height: 28px; }
 .heatmap-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.heatmap-view-toggle { flex: none; }
+/* Shared stage holding both 2D grid and 3D canvas in one locked rectangle so switching views
+   produces zero width or height shift and lets both layers cross-morph smoothly in place. */
+.heatmap-stage {
+  /* The month axis above the rows: its height and the space under it. */
+  --heatmap-axis: 16px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  /* Plus the 4px of paint room below (see `.heatmap-scroll` padding): matches the 2D grid's exact
+     minimum height so toggling into 3D never resizes the card or moves neighbouring widgets. */
+  min-height: calc(var(--heatmap-field-min, calc(var(--heatmap-axis) + var(--heatmap-cell-target) * 7 + var(--heatmap-gap) * 6)) + 4px);
+  margin-top: 12px;
+}
+/* The 3D isometric cylinder layer fills the stage's exact box on the card's own ground. */
+.heatmap-3d-stage {
+  position: absolute;
+  inset: 0;
+}
+.heatmap-3d-stage.is-exiting { pointer-events: none; }
+/* `pan-y` leaves a vertical swipe to the page, so the card never traps a phone's scroll; a sideways
+   drag and a pinch belong to the canvas (the component claims a second finger before the browser
+   can cancel it). A long press opens the day rather than the browser's image callout. */
+.heatmap-3d-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-md);
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.heatmap-3d-stage.is-turning .heatmap-3d-canvas { cursor: grabbing; }
+.heatmap-3d-canvas:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+/* The zoom tools float in the open upper-right corner the isometric strip leaves empty. The group
+   is anchored right, so Reset arriving on its left never moves the zoom buttons under the hand. */
+.heatmap-3d-tools {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+}
+/* The tools arrive once the plane has mostly tipped, rather than riding over the grid's squares. */
+:root:not([data-reduced-motion='true']) .heatmap-3d-tools {
+  animation: heatmap-tools-in var(--motion-base) var(--ease-out) 240ms both;
+}
+@keyframes heatmap-tools-in {
+  from { opacity: 0; }
+}
 /* The field scrolls sideways inside its panel whenever a year of weeks is wider than it - with
    the scrollbar itself hidden, because a bar inside a dashboard card is visual noise and touch
    has no scrollbar anyway. Clipping instead would silently drop the older weeks.
    `overflow-y: hidden` alongside is what stops the pair from computing to `auto` on both axes,
    which is the gotcha that drew a stray vertical scrollbar on a field with room to spare. */
 .heatmap-scroll {
-  /* The month axis above the rows: its height and the space under it. */
-  --heatmap-axis: 16px;
-  /* The panel's height, not the cells', sets the field's: the component fits the rows to it and
-     writes the height they need as the minimum, so a short panel grows rather than clipping. */
   flex: 1 1 0;
-  /* Plus the 4px of paint room below (see `padding`): the box is border-box, and a panel fitted to
-     its content gives the field exactly this minimum, so without it the last weekday overflows. */
-  min-height: calc(var(--heatmap-field-min, calc(var(--heatmap-axis) + var(--heatmap-cell-target) * 7 + var(--heatmap-gap) * 6)) + 4px);
-  margin-top: 12px;
+  min-height: 0;
   overflow-x: auto;
   overflow-y: hidden;
   position: relative;
@@ -606,6 +657,26 @@
   padding: 0 4px 4px 0;
   margin-right: -4px;
   margin-bottom: -4px;
+}
+/* During a switch the canvas draws the squares and the month axis: its first frame (entering 3D)
+   and last frame (leaving it) are the grid's own squares and month labels at the same place, size,
+   corner and colour, so the grid hands them over by hiding at once rather than cross-fading two
+   copies. Only the weekday gutter, which the canvas does not draw, fades: out as the plane tips,
+   and in over the last part of its stand-up (the exit runs 440ms). */
+.heatmap-scroll.is-exiting, .heatmap-scroll.is-entering { pointer-events: none; }
+.heatmap-scroll.is-exiting :is(.heatmap-grid, .heatmap-month),
+.heatmap-scroll.is-entering :is(.heatmap-grid, .heatmap-month) { visibility: hidden; }
+:root:not([data-reduced-motion='true']) .heatmap-scroll.is-exiting .heatmap-weekdays {
+  animation: heatmap-labels-out 120ms var(--ease-out) forwards;
+}
+:root:not([data-reduced-motion='true']) .heatmap-scroll.is-entering .heatmap-weekdays {
+  animation: heatmap-labels-in 140ms var(--ease-out) 300ms both;
+}
+@keyframes heatmap-labels-out {
+  to { opacity: 0; }
+}
+@keyframes heatmap-labels-in {
+  from { opacity: 0; }
 }
 .heatmap-scroll::-webkit-scrollbar { display: none !important; }
 /* The axis and the body are the same two boxes - a pinned gutter, then the week tracks - so both
@@ -766,10 +837,37 @@
 }
 .heatmap-tip-link:hover { color: var(--accent); text-decoration: underline; }
 .heatmap-tip-link-icon { font-size: var(--text-caption); }
-/* The key is the field's footer, right-aligned under the newest weeks. */
-.heatmap-legend {
-  align-self: flex-end;
+/* The footer stays a single 12px row in both views so the drag cue never wraps and changes height. */
+.heatmap-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: nowrap;
+  min-height: 12px;
   margin-top: 10px;
+}
+.heatmap-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--meta);
+  font-size: var(--text-caption);
+  line-height: 1;
+  transition: color var(--motion-base) var(--ease-out);
+}
+/* A plain wheel over the 3D field scrolled the page; the hint naming the zoom modifier brightens
+   for a moment instead of the field taking the scroll. */
+.heatmap-hint[data-cued] { color: var(--fg-2); }
+.heatmap-hint-touch { display: none; }
+@media (hover: none) {
+  .heatmap-hint-pointer { display: none; }
+  .heatmap-hint-touch { display: inline; }
+}
+.heatmap-legend {
+  flex: none;
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -777,7 +875,23 @@
   font-size: var(--text-caption);
   line-height: 1;
 }
-.heatmap-legend-scale { display: inline-flex; gap: 3px; }
+.heatmap-legend-scale { position: relative; display: inline-flex; gap: 3px; }
+/* The 3D view's legend: a canvas laid over the swatch row, out of flow, with headroom above the
+   footer for the steps to rise into, so the 3D legend never changes the footer's or the card's size.
+   The swatches stay in place (and keep the row's width) while the canvas draws them. */
+.heatmap-legend-3d {
+  position: absolute;
+  /* 6px of room each side holds the end steps' rotated footprints (about 6.1px from centre) and
+     their rim; the row's own gap keeps that room clear of "Less" and "More". */
+  left: -6px;
+  bottom: -3px;
+  /* A canvas is a replaced element: `left` + `right` alone would size it from its intrinsic 2:1
+     ratio (68px at this height) and cut the last step, so the width is spelled out. */
+  width: calc(100% + 12px);
+  height: 34px;
+  pointer-events: none;
+}
+.heatmap-legend-scale.is-3d .heatmap-legend-swatch { visibility: hidden; }
 .heatmap-legend-swatch {
   width: 12px;
   height: 12px;
@@ -790,7 +904,6 @@
 .heatmap-progress::after { content: ''; display: block; width: 30%; height: 100%; background: var(--accent); animation: heatmap-progress 1.2s linear infinite; }
 @media (max-width: 640px) {
   .heatmap-cell::after { content: ''; position: absolute; inset: -1px; }
-  .heatmap-head { align-items: flex-start; }
 }
 :root[data-reduced-motion='true'] {
   .heatmap-progress::after { animation: none; width: 100%; opacity: 0.6; }

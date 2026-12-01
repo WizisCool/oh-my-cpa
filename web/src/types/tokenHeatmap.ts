@@ -304,6 +304,54 @@ export function heatmapMoveFocus(
   return cells.find((candidate) => candidate.row === targetRow && candidate.column === targetColumn)?.day ?? null;
 }
 
+export type HeatmapView = 'grid' | '3d';
+
+export const HEATMAP_VIEW_PREFERENCE = 'omc_heatmap_view';
+export const DEFAULT_HEATMAP_VIEW: HeatmapView = 'grid';
+
+/** Describes which week columns were visible in the 2D scroll viewport when switching to 3D. */
+export interface HeatmapViewportHint {
+  /** First visible week column (0-indexed, fractional allowed). */
+  startColumn: number;
+  /** Last visible week column (inclusive, fractional allowed). */
+  endColumn: number;
+  /** Total week columns in the heatmap. */
+  totalColumns: number;
+  /** True when the 2D viewport was pinned to the newest (rightmost) edge. */
+  isPinnedToNewest: boolean;
+}
+
+/**
+ * Where the 2D grid's squares sit inside the shared stage, measured from the DOM.
+ *
+ * The 3D view starts and ends its tip-over on exactly this frame, so the canvas can take the squares
+ * over from the grid (and hand them back) without a fade, a ghost or a change of scale. All lengths
+ * are CSS pixels in the stage's own coordinates.
+ */
+export interface HeatmapFlatGeometry {
+  /** Left edge of week column 0, after the grid's horizontal scroll. */
+  originX: number;
+  /** Top edge of the Monday row. */
+  originY: number;
+  /** Distance between the left edges of two neighbouring weeks. */
+  colPitch: number;
+  /** Distance between the top edges of two neighbouring weekdays. */
+  rowPitch: number;
+  /** Side of one square. */
+  cell: number;
+  /** Corner radius of one square. */
+  radius: number;
+  /** Right edge of the pinned weekday gutter: squares left of it are covered in the grid. */
+  clipLeft: number;
+  /** Top of the month labels' line box, so the canvas can draw the axis where the grid prints it. */
+  monthTop: number | null;
+}
+
+/** Parses the stored heatmap presentation preference, rejecting any unknown value. */
+export function parseHeatmapView(raw: unknown): HeatmapView | undefined {
+  return raw === 'grid' || raw === '3d' ? raw : undefined;
+}
+
 /**
  * heatmapDrillDown is the request-list URL for one day.
  *
