@@ -54,7 +54,6 @@ body {
   --s5: #b45309;
   --s6: #0d8a7e;
   --shade: #0e0e0f;
-  --glow: color-mix(in srgb, var(--accent) 16%, transparent);
   --wash: color-mix(in srgb, var(--fg) 4.5%, transparent);
   --hairline: color-mix(in srgb, var(--fg) 8%, transparent);
   --edge-ring: color-mix(in srgb, var(--fg) 9%, transparent);
@@ -121,7 +120,7 @@ body {
   --fs-ui: 13px;
 
   --font-sans:
-    Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'PingFang SC',
+    ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
   --font-mono: 'Sarasa Mono SC', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -172,7 +171,6 @@ body {
   --s5: #f59e0b;
   --s6: #14b8a6;
   --shade: #000000;
-  --glow: color-mix(in srgb, var(--accent) 22%, transparent);
   --wash: color-mix(in srgb, var(--fg) 5.5%, transparent);
   --hairline: color-mix(in srgb, var(--fg) 7%, transparent);
   --edge-ring: color-mix(in srgb, var(--fg) 8%, transparent);
@@ -255,7 +253,6 @@ body {
     --s5: #f59e0b;
     --s6: #14b8a6;
     --shade: #000000;
-    --glow: color-mix(in srgb, var(--accent) 22%, transparent);
     --wash: color-mix(in srgb, var(--fg) 5.5%, transparent);
     --hairline: color-mix(in srgb, var(--fg) 7%, transparent);
     --edge-ring: color-mix(in srgb, var(--fg) 8%, transparent);
@@ -497,7 +494,6 @@ p code {
 }
 
 .star-banner-link:hover .star-banner-cta {
-  transform: translateY(-1px);
   background: var(--secondary-hover);
   box-shadow: var(--shadow-control);
 }
@@ -653,25 +649,18 @@ p code {
 .tool svg {
   width: 17px;
   height: 17px;
-  transition: transform 320ms var(--spring);
 }
 
 .tool:hover {
   color: var(--fg);
   background: var(--secondary);
   box-shadow: var(--shadow-control);
-  transform: translateY(-1px);
-}
-
-.tool:not(.copy-button):hover svg,
-.copy-button:not([data-state='copied']):hover .icon-copy {
-  transform: scale(1.08);
 }
 
 .tool:active {
   background: var(--secondary-active);
   box-shadow: var(--shadow-control-active);
-  transform: translateY(0.5px) scale(0.92);
+  transform: scale(0.94);
   transition-duration: 90ms;
   transition-timing-function: var(--ease-land);
 }
@@ -746,23 +735,17 @@ p code {
   width: 16px;
   height: 16px;
   flex: none;
-  transition: transform 320ms var(--spring);
 }
 
 .button:hover {
   background-color: var(--secondary-hover);
   box-shadow: var(--shadow-control-hover);
-  transform: translateY(-2px);
-}
-
-.button:hover .icon {
-  transform: scale(1.08);
 }
 
 .button:active {
   background-color: var(--secondary-active);
   box-shadow: var(--shadow-control-active);
-  transform: translateY(1px) scale(0.974);
+  transform: scale(0.98);
   transition-duration: 95ms;
   transition-timing-function: var(--ease-land);
 }
@@ -791,12 +774,8 @@ p code {
   font-size: var(--fs-ui);
 }
 
-.button.is-small:hover {
-  transform: translateY(-1px);
-}
-
 .button.is-small:active {
-  transform: translateY(0.5px) scale(0.968);
+  transform: scale(0.975);
 }
 
 .button:focus-visible,
@@ -870,17 +849,6 @@ h3 {
   isolation: isolate;
 }
 
-/* One soft light behind the window, so it reads as lit rather than pasted on. */
-.hero::before {
-  content: '';
-  position: absolute;
-  inset: 240px 0 auto;
-  height: 720px;
-  z-index: -1;
-  background: radial-gradient(ellipse 52% 46% at 50% 50%, var(--glow), transparent 70%);
-  pointer-events: none;
-}
-
 .hero-copy {
   display: flex;
   flex-direction: column;
@@ -923,7 +891,6 @@ h3 {
   color: var(--fg);
   background: var(--secondary-hover);
   box-shadow: var(--shadow-control-hover);
-  transform: translateY(-1.5px);
 }
 
 .release:hover .icon {
@@ -934,7 +901,7 @@ h3 {
 .release:active {
   background: var(--secondary-active);
   box-shadow: var(--shadow-control-active);
-  transform: translateY(0.5px) scale(0.974);
+  transform: scale(0.98);
   transition-duration: 95ms;
   transition-timing-function: var(--ease-land);
 }
@@ -1036,20 +1003,12 @@ h3 {
 
 /*
  * Before the opening beat passes (or user interacts), the scripted hero holds its elements
- * at rest before revealing the whole composition together: glow, emblem, wordmark, copy,
+ * at rest before revealing the whole composition together: emblem, wordmark, copy,
  * actions and console showcase.
  */
 @media (prefers-reduced-motion: no-preference) {
-  .js .hero:not(.is-live)::before {
-    opacity: 0;
-  }
-
   .js .hero:not(.is-live) :is(.m-fill, .w-glyph, .release, .lead, .hero .actions, .hero-figure) {
     opacity: 0;
-  }
-
-  .hero.is-live::before {
-    animation: glow-in 1200ms var(--ease-settle) 0ms both;
   }
 
   .hero.is-live .release {
@@ -1090,13 +1049,6 @@ h3 {
 
   .hero.is-live .hero-figure {
     animation: stage-rise 950ms var(--ease-settle) 320ms both;
-  }
-}
-
-@keyframes glow-in {
-  from {
-    opacity: 0;
-    transform: scale(0.92);
   }
 }
 
@@ -1854,9 +1806,9 @@ h3 {
   text-wrap: pretty;
 }
 
-/* The providers run past in a seamless loop: the track holds the list twice and slides by
+/* The providers run past in a continuous loop: the track holds the list twice and slides by
    exactly one copy. A pointer over the strip brings it to rest (site.js eases the speed; without
-   the script it simply pauses), so a chip can be read and lifted. Reduced motion shows one
+   the script it simply pauses), so each chip can be read. Reduced motion shows one
    wrapped list instead. */
 .marquee {
   --marquee-gap: 8px;
@@ -1921,23 +1873,11 @@ h3 {
   background: var(--secondary);
   box-shadow: var(--shadow-control);
   user-select: none;
-  transition:
-    transform 280ms var(--ease-settle),
-    background-color 200ms var(--ease-out),
-    box-shadow 240ms var(--ease-out);
+  transition: background-color 180ms var(--ease-out);
 }
 
 .providers li:hover {
-  transform: translateY(-2px);
   background: var(--secondary-hover);
-  box-shadow: var(--shadow-control-hover);
-}
-
-.providers li:active {
-  transform: translateY(0) scale(0.985);
-  background: var(--secondary-active);
-  box-shadow: var(--shadow-control-active);
-  transition-duration: 100ms;
 }
 
 .p-tile {
@@ -1948,26 +1888,11 @@ h3 {
   border-radius: var(--radius-md);
   background: var(--inset);
   box-shadow: var(--shadow-well);
-  transition:
-    transform 280ms var(--ease-settle),
-    background-color 200ms var(--ease-out),
-    box-shadow 220ms var(--ease-out);
-}
-
-.providers li:hover .p-tile {
-  transform: scale(1.06);
-  background: var(--card);
-  box-shadow: var(--shadow-control);
 }
 
 .p-tile .pmark {
   width: 17px;
   height: 17px;
-  transition: transform 280ms var(--ease-settle);
-}
-
-.providers li:hover .p-tile .pmark {
-  transform: scale(1.04);
 }
 
 .p-name {

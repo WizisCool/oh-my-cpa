@@ -184,7 +184,7 @@ export function CardsPlaceholder({
               <Placeholder width="68%" row={cardRow + 1} className="placeholder-line is-meta" />
             </div>
             <div className="placeholder-card-foot">
-              <Placeholder width={56} height={20} row={cardRow + 2} className="is-pill" />
+              <Placeholder width={56} height={20} row={cardRow + 2} />
               <Placeholder width={36} height={20} row={cardRow + 2} className="is-pill" />
             </div>
           </div>
@@ -428,7 +428,7 @@ export function InsightsSkeleton({
                       <Placeholder width={92 + ((panel + item) % 3) * 18} row={4 + item} className="placeholder-line" />
                       <Placeholder width={42} row={4 + item} className="placeholder-line is-meta" />
                     </div>
-                    <Placeholder width={`${bar}%`} height={6} row={4 + item} className="is-pill" />
+                    <Placeholder width={`${bar}%`} height={6} row={4 + item} className="is-mark" />
                   </div>
                 ))}
               </div>
@@ -487,7 +487,7 @@ export function RankingStandingsPlaceholder({
               </span>
             </span>
             <span className="placeholder-standing-metric">
-              <Placeholder width={64} height={4} row={rowIndex} className="is-pill placeholder-standing-bar" />
+              <Placeholder width={64} height={4} row={rowIndex} className="is-mark placeholder-standing-bar" />
               <Placeholder width={48} row={rowIndex} className="placeholder-line" />
             </span>
             {details.map((col) => (
@@ -526,7 +526,7 @@ export function RankingBoardPlaceholder({
             </div>
             <div className="placeholder-stand-reading">
               <Placeholder width="38%" height={18} row={1} className="placeholder-stand-value" />
-              <Placeholder width="100%" height={4} row={1} className="is-pill" />
+              <Placeholder width="100%" height={4} row={1} className="is-mark" />
             </div>
             <div className="placeholder-stand-facts">
               {[0, 1, 2].map((fact) => (

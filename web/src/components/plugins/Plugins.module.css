@@ -213,8 +213,8 @@
   gap: 20px;
 }
 
-/* The OMC-Community registry is the store's featured section: one enclosure, washed with ink
-   and lit from the top edge with the accent, its cards set on the page colour inside it. */
+/* The OMC-Community registry is the store's featured section: one flat ink-washed enclosure
+   whose cards sit on the page colour inside it. */
 .showcase {
   border: 0;
   display: flex;
@@ -223,9 +223,7 @@
   padding: 16px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, transparent), transparent 140px),
-    color-mix(in srgb, var(--fg) 2.5%, transparent);
+  background: color-mix(in srgb, var(--fg) 2.5%, transparent);
 }
 
 .showcase-head {

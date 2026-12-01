@@ -64,7 +64,7 @@ function RankingPreviewPlaceholder() {
           <span className={styles['preview-pending']}>
             <Placeholder width={96} row={index} className="placeholder-line" />
           </span>
-          <Placeholder width={`${88 - index * 24}%`} height={4} row={index} className={`is-pill ${styles['preview-bar']}`} />
+          <Placeholder width={`${88 - index * 24}%`} height={4} row={index} className={`is-mark ${styles['preview-bar']}`} />
           <span className={`${styles['preview-pending']} ${styles['preview-meta']}`}>
             <Placeholder width="44%" row={index} className="placeholder-line is-meta" />
           </span>

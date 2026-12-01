@@ -148,8 +148,8 @@
 .advanced > summary:hover { color: var(--fg); }
 .advanced[open] > summary { margin-bottom: 14px; }
 
-/* ── status: the verdict the panel opens on. Its tone washes in from the icon's corner, so the
-   reading is carried by the icon, the words and a tint together rather than by colour alone. ── */
+/* ── status: the verdict the panel opens on. The icon, words and semantic ring carry the state
+   on the panel's own flat ground. ── */
 .status {
   border: 0;
   --tone: var(--muted);
@@ -159,9 +159,7 @@
   padding: 18px 20px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
-  background:
-    radial-gradient(120% 160% at 0% 0%, color-mix(in srgb, var(--tone) 11%, transparent), transparent 62%),
-    var(--bg);
+  background: var(--bg);
   transition: box-shadow var(--motion-slow) var(--ease-standard);
 }
 
@@ -193,16 +191,14 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
-  font-size: 20px;
-  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  font-size: 22px;
   color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 15%, transparent);
   animation: settle-in var(--motion-base) var(--ease-out);
 }
 
-.status[data-tone='idle'] .status-icon { color: var(--fg-2); background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.status[data-tone='idle'] .status-icon { color: var(--fg-2); }
 
 .status-text {
   display: flex;
@@ -759,16 +755,14 @@
   padding: 18px 20px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
-  background:
-    radial-gradient(120% 160% at 0% 0%, color-mix(in srgb, var(--success) 9%, transparent), transparent 60%),
-    var(--bg);
+  background: var(--bg);
   animation: rise-in var(--motion-slow) var(--ease-out);
 }
 
 .preview-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .preview-icon {
@@ -776,12 +770,10 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  font-size: 18px;
+  width: 22px;
+  height: 22px;
+  font-size: 20px;
   color: var(--success);
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--success) 15%, transparent);
   animation: settle-in var(--motion-base) var(--ease-out);
 }
 

@@ -2497,6 +2497,7 @@ button.app-menu-group-title { cursor: pointer; }
 .placeholder-line { height: 10px; }
 .placeholder-line.is-meta { height: 8px; background: color-mix(in oklab, var(--fg) 6%, transparent); }
 .placeholder-title { height: 18px; background: color-mix(in oklab, var(--fg) 11.5%, transparent); }
+.placeholder.is-mark { border-radius: var(--radius-xs); }
 .placeholder.is-control { border-radius: var(--radius-md); background: color-mix(in oklab, var(--fg) 7.5%, transparent); }
 .placeholder.is-surface { border-radius: var(--radius-lg); background: color-mix(in oklab, var(--fg) 5.5%, transparent); }
 .placeholder.is-pill { border-radius: 9999px; background: color-mix(in oklab, var(--fg) 8.5%, transparent); }
@@ -3648,9 +3649,18 @@ button.app-menu-group-title { cursor: pointer; }
 }
 
 .palette-token-ratio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
   font-size: var(--text-sm);
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.palette-token-ratio-icon {
+  flex: none;
+  font-size: 12px;
 }
 
 /* The marker carries the verdict, not the number: a ratio of 3.1:1 is correct for a hint and short
@@ -3698,7 +3708,7 @@ button.app-menu-group-title { cursor: pointer; }
   /* The editor's three columns become a stack: a 132px colour control beside a fixed ratio column
      cannot also hold a token name on a phone, and the ratio belongs under the colour it measures. */
   .palette-token-row { grid-template-columns: minmax(0, 1fr) 132px; }
-  .palette-token-ratio { grid-column: 1 / -1; text-align: left; }
+  .palette-token-ratio { grid-column: 1 / -1; justify-content: flex-start; text-align: left; }
   .palette-editor-actions { margin-left: 0; }
 }
 /* The config panel's rows hand every control a fixed 380px column, which suits its own text inputs

@@ -313,10 +313,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   return (
     <div className={styles['shell']} data-staged={isStaged || undefined}>
       <ProgressBar source={progressTasks} label={isLoading || isRetryingSession ? t('auth.checking') : t('common.loading')} className="auth-progress" />
-      <div className={styles['backdrop']} aria-hidden="true">
-        <span className={styles['aurora']} />
-        <span className={styles['aurora']} />
-      </div>
       <header className={styles['header']}>
         <BrandArtwork shape="wordmark" height={22} className="app-brand-logo" />
         <div className={styles['menus']}><PreferenceMenus /></div>
