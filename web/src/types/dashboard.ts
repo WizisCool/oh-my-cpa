@@ -380,6 +380,13 @@ interface Splice<T> {
   broken: boolean;
 }
 
+function isSameSeriesPoint<T extends { t: number }>(left: T, right: T): boolean {
+  if (Object.is(left, right)) return true;
+  const leftKeys = Object.keys(left) as (keyof T)[];
+  if (leftKeys.length !== Object.keys(right).length) return false;
+  return leftKeys.every((key) => Object.is(left[key], right[key]));
+}
+
 /**
  * spliceTail replaces the trailing buckets of a cached series with fresh ones.
  *
@@ -400,6 +407,9 @@ export function spliceTail<T extends { t: number }>(cached: T[], tail: T[], live
     if (merged[index].t - merged[index - 1].t !== live.bucket_ms) {
       return { series: cached, broken: true };
     }
+  }
+  if (merged.length === cached.length && merged.every((point, index) => isSameSeriesPoint(cached[index]!, point))) {
+    return { series: cached, broken: false };
   }
   return { series: merged, broken: false };
 }

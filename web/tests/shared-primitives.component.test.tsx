@@ -43,6 +43,7 @@ import { DataTable } from '../src/components/ui/table';
 import { I18nProvider, useI18n, useT, type MessageKey } from '../src/i18n';
 import { ThemeProvider } from '../src/theme/ThemeContext';
 import { DashboardTrendChart } from '../src/charts/DashboardTrendChart';
+import { RollingNumber, RollingNumberGroup } from '../src/components/dashboard/RollingNumber';
 import { formatCacheRate } from '../src/theme/cacheScale';
 import { RoutingPanel } from '../src/components/dashboard/routing/RoutingPanel';
 import { createPacketPlayer, type PacketRoute } from '../src/components/dashboard/routing/routingPackets';
@@ -1897,6 +1898,90 @@ describe('DashboardTrendChart native SVG sparkline', () => {
     fireEvent.keyDown(screen.getByRole('img', { name: 'Empty cache rate' }), { key: 'Home' });
     expect(screen.getByText('empty-1700000000000')).toBeTruthy();
     expect(screen.getByText('—')).toBeTruthy();
+  });
+
+  it('updates SVG geometry directly without element-scoped view transitions and keeps the SVG host out of flow', () => {
+    const startViewTransition = vi.fn((update: () => void) => {
+      update();
+      return { ready: Promise.resolve(), finished: Promise.resolve() };
+    });
+    const proto = Element.prototype as Element & { startViewTransition?: typeof startViewTransition };
+    const hadOwn = Object.prototype.hasOwnProperty.call(proto, 'startViewTransition');
+    const original = proto.startViewTransition;
+    proto.startViewTransition = startViewTransition;
+    onTestFinished(() => {
+      if (hadOwn) proto.startViewTransition = original;
+      else delete proto.startViewTransition;
+    });
+
+    const pickRequests = (point: { v?: number }) => point.v ?? 0;
+    const initialPoints = [
+      { t: 1_700_000_000_000, v: 10, f: 0, tokens: 100 },
+      { t: 1_700_000_060_000, v: 30, f: 0, tokens: 300 },
+    ];
+    const surface = renderWithOmc(
+      <ThemeProvider>
+        <DashboardTrendChart
+          ariaLabel="Total requests"
+          height={64}
+          points={initialPoints}
+          pick={pickRequests}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(surface.container.querySelector('.omc-chart-morph')).toBeNull();
+    const chart = screen.getByRole('img', { name: 'Total requests' });
+    expect(chart.className).toContain('absolute');
+    expect(chart.className).toContain('inset-0');
+    const svg = surface.container.querySelector('svg.omc-sparkline-surface');
+    expect(svg?.getAttribute('height')).toBe('100%');
+    const initialPath = surface.container.querySelector('svg path[fill="none"]')?.getAttribute('d');
+
+    surface.rerender(
+      <ThemeProvider>
+        <DashboardTrendChart
+          ariaLabel="Total requests"
+          height={64}
+          points={[
+            { t: 1_700_000_000_000, v: 10, f: 0, tokens: 100 },
+            { t: 1_700_000_060_000, v: 30, f: 0, tokens: 300 },
+            { t: 1_700_000_120_000, v: 90, f: 0, tokens: 900 },
+          ]}
+          pick={pickRequests}
+        />
+      </ThemeProvider>,
+    );
+
+    const updatedPath = surface.container.querySelector('svg path[fill="none"]')?.getAttribute('d');
+    expect(updatedPath).not.toBe(initialPath);
+    expect(startViewTransition).not.toHaveBeenCalled();
+  });
+});
+
+describe('RollingNumber static box parity', () => {
+  it('wraps initial pre-hydration and missing readouts in an element child so .tile-value > * container sizing applies on Frame 1', () => {
+    const surface = renderWithOmc(
+      <RollingNumberGroup>
+        <div className="tile-value" data-testid="rpm-value">
+          <RollingNumber readout={{ number: 12.5, suffix: '', format: { maximumFractionDigits: 1 } }} />
+        </div>
+        <div className="tile-value" data-testid="empty-value">
+          <RollingNumber readout={undefined} />
+        </div>
+      </RollingNumberGroup>,
+    );
+
+    const rpmChild = screen.getByTestId('rpm-value').firstElementChild;
+    expect(rpmChild?.tagName).toBe('SPAN');
+    expect(rpmChild?.className).toBe('rolling-number-static');
+    expect(rpmChild?.textContent).toBe('12.5');
+
+    const emptyChild = screen.getByTestId('empty-value').firstElementChild;
+    expect(emptyChild?.tagName).toBe('SPAN');
+    expect(emptyChild?.className).toBe('rolling-number-static');
+    expect(emptyChild?.textContent).toBe('—');
+    surface.unmount();
   });
 });
 

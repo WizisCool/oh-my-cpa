@@ -15,7 +15,6 @@ import {
   sparklineViewBoxToHostX,
   type SparklineFit,
 } from './monotoneSparkline';
-import { useChartMorph } from './useChartMorph';
 import type { DashboardSeriesPoint } from '../types/dashboard';
 
 export interface DashboardTrendChartProps {
@@ -62,8 +61,6 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
       }),
     [points, pick, fit],
   );
-
-  const { shown, scopeRef } = useChartMorph(samples);
 
   const hostRef = React.useRef<HTMLDivElement | null>(null);
   const tooltipRef = React.useRef<HTMLDivElement | null>(null);
@@ -115,10 +112,12 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
   }, [dismissTouchTooltip, isTouchEngaged]);
 
   // Pure logical coordinate geometry (`viewBox="0 0 240 H"` + `preserveAspectRatio="none"` +
-  // `vectorEffect="non-scaling-stroke"`): zero DOM layout reads and zero ResizeObservers on mount.
+  // `vectorEffect="non-scaling-stroke"`): zero DOM layout reads, zero ResizeObservers on mount,
+  // and no scoped view-transition snapshotting (which shifts non-uniformly scaled SVG strokes
+  // on fractional DPR and races initial loading layout).
   const geometry = React.useMemo(
-    () => buildMonotoneSparkline(shown, LOGICAL_WIDTH, height, undefined, fit ? fitSparklineDomain(shown, fit) : undefined),
-    [shown, height, fit],
+    () => buildMonotoneSparkline(samples, LOGICAL_WIDTH, height, undefined, fit ? fitSparklineDomain(samples, fit) : undefined),
+    [samples, height, fit],
   );
 
   const clampedActiveIndex =
@@ -166,7 +165,7 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
     );
   }, [isTooltipActive]);
 
-  if (shown.length === 0) {
+  if (samples.length === 0) {
     return <div className="chart-placeholder" style={{ height }} aria-hidden="true" />;
   }
 
@@ -199,8 +198,7 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
   return (
     <div className="chart-slot" style={{ minHeight: height }}>
       <div
-        ref={scopeRef}
-        className="omc-chart-slot omc-chart-morph relative w-full min-w-0"
+        className="omc-chart-slot relative w-full min-w-0"
         style={{ height }}
       >
         <div
@@ -209,7 +207,7 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
           role="img"
           aria-label={ariaLabel}
           tabIndex={geometry.points.length > 0 ? 0 : undefined}
-          className="relative flex h-full w-full min-w-0 justify-center rounded-sm text-caption tabular-nums select-none touch-pan-y focus-visible:outline-none focus-visible:shadow-focus"
+          className="absolute inset-0 flex min-h-0 min-w-0 justify-center rounded-sm text-caption tabular-nums select-none touch-pan-y focus-visible:outline-none focus-visible:shadow-focus"
           onFocus={(event) => {
             if (hoverState !== null || geometry.points.length === 0) return;
             // Keyboard focus reveals the latest bucket readout without stealing pointer hover.
@@ -312,7 +310,7 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
         >
           <svg
             width="100%"
-            height={height}
+            height="100%"
             viewBox={`0 0 ${LOGICAL_WIDTH} ${height}`}
             preserveAspectRatio="none"
             className="omc-sparkline-surface block h-full w-full overflow-visible"

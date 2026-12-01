@@ -85,14 +85,15 @@ const RollingNumberView: React.FC<RollingNumberProps> = ({ readout }) => {
     // The console's shared "no reading" mark. A missing reading is not a zero reading - "nothing
     // measured" and "measured as nothing" are different claims - which is what the formatting
     // layer's own em dash already says on the surfaces that cannot animate.
-    return <>—</>;
+    return <span className="rolling-number-static">—</span>;
   }
 
-  // Paint the exact formatted text immediately on Frame 1 without Shadow DOM custom-element
-  // construction or forced glyph layout; upgrade silently in a background `p2` slice so subsequent
-  // live-tail or range changes sweep with batched `<NumberFlowGroup>` motion.
+  // Paint the exact formatted text immediately on Frame 1 inside an inline-block matching
+  // `<NumberFlow>`'s host box (and matching `.tile-value > *` container-query rules) without
+  // Shadow DOM custom-element construction; upgrade silently in a background `p2` slice so
+  // subsequent live-tail or range changes sweep with batched `<NumberFlowGroup>` motion.
   if (isReducedMotion || !isFlowMounted) {
-    return <>{formatReadoutStatic(readout)}</>;
+    return <span className="rolling-number-static">{formatReadoutStatic(readout)}</span>;
   }
 
   return (
