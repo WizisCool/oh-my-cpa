@@ -232,6 +232,11 @@
   line-height: 1.4;
   margin-top: 2px;
 }
+.settings-field-error {
+  font-size: var(--text-xs);
+  color: var(--danger);
+  line-height: 1.4;
+}
 .settings-field-switch-header {
   display: flex;
   align-items: center;

@@ -21,6 +21,8 @@ import { IceServersEditor } from './IceServersEditor';
 import { PatternRulesEditor } from './PatternRulesEditor';
 import { ServerIdField } from './ServerIdField';
 import { StringMapEditor } from './StringMapEditor';
+import { getFieldSemanticValue } from './configDirty';
+import { formatWholeSecondDurationIssue } from './goDuration';
 
 import type { useT } from '../../i18n';
 import {
@@ -103,16 +105,30 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
   }
 
   if (field.type === 'string') {
+    const stringIssue = view.stringFieldIssues[field.id];
+    const errorId = stringIssue ? `err-${field.id}` : undefined;
+    const describedBy = [ariaDescribedBy, errorId].filter(Boolean).join(' ') || undefined;
     return (
       <Input
         id={`cfg-${field.id}`}
-        aria-describedby={ariaDescribedBy}
+        aria-describedby={describedBy}
+        aria-invalid={stringIssue !== undefined || undefined}
+        status={stringIssue ? 'error' : undefined}
         className="config-mono-input"
         allowClear
         disabled={disabled}
+        spellCheck={field.stringValidation ? false : undefined}
+        autoComplete={field.stringValidation ? 'off' : undefined}
         placeholder={field.placeholderKey ? t(field.placeholderKey) : field.placeholder ?? ''}
         value={String(val ?? '')}
         onChange={(e) => updateFieldInDoc(field, e.target.value)}
+        onBlur={field.stringValidation ? (e) => {
+          const trimmed = e.target.value.trim();
+          const baseline = getFieldSemanticValue(view.serverDocRef.current, field);
+          if (trimmed !== e.target.value && e.target.value !== baseline) {
+            updateFieldInDoc(field, trimmed);
+          }
+        } : undefined}
       />
     );
   }
@@ -334,6 +350,9 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
     );
   }
 
+  const stringIssue = view.stringFieldIssues[field.id];
+  const stringErrorText = stringIssue ? formatWholeSecondDurationIssue(stringIssue, t) : '';
+
   return (
     <div key={field.id} className={`settings-field${isFull ? ' is-full' : ''}`}>
       <label htmlFor={`cfg-${field.id}`} className="settings-field-label">
@@ -342,6 +361,11 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
       <div className={`settings-field-control is-${field.type}`}>
         {renderFieldControl(view, field, disabled)}
       </div>
+      {stringErrorText ? (
+        <div id={`err-${field.id}`} className="settings-field-error" role="alert">
+          {stringErrorText}
+        </div>
+      ) : null}
       {descText ? (
         <div id={`desc-${field.id}`} className="settings-field-desc">
           {descText}
@@ -360,6 +384,8 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
 
   const descText = field.descKey ? t(field.descKey) : '';
   const isStacked = field.type === 'textarea' || field.type === 'json_editor';
+  const stringIssue = view.stringFieldIssues[field.id];
+  const stringErrorText = stringIssue ? formatWholeSecondDurationIssue(stringIssue, t) : '';
 
   return (
     <div key={field.id} className={`settings-toggle-row${isStacked ? ' is-stacked' : ''}`}>
@@ -370,6 +396,11 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
         {descText ? (
           <div id={`desc-${field.id}`} className="settings-toggle-desc">
             {descText}
+          </div>
+        ) : null}
+        {stringErrorText ? (
+          <div id={`err-${field.id}`} className="settings-field-error" role="alert">
+            {stringErrorText}
           </div>
         ) : null}
       </div>
