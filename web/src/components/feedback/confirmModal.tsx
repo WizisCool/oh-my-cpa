@@ -133,7 +133,6 @@ export function ConfirmDialogHost() {
         <AlertDialogViewport style={{ zIndex: 1081 }} className="fixed inset-0 z-[1081] flex items-center justify-center p-4 max-sm:items-end max-sm:p-0">
           <AlertDialogPopup
             ref={popupRef}
-            role="dialog"
             data-slot="alert-dialog-content"
             className="omc-dialog-surface flex w-[min(440px,calc(100vw-32px))] max-sm:w-full flex-col gap-4 rounded-xl max-sm:rounded-b-none bg-elevated p-6 max-sm:px-5 max-sm:pt-5 max-sm:pb-[max(20px,env(safe-area-inset-bottom))] max-sm:[&_[data-slot=button]]:min-h-10 text-foreground shadow-overlay outline-none"
           >

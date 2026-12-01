@@ -1,6 +1,6 @@
 import React from 'react';
 import { clsx } from 'clsx';
-import { Sheet, SheetBody, SheetContent } from '@/components/ui/sheet';
+import { Sheet, SheetBody, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import {
@@ -964,10 +964,10 @@ export const AppLayout: React.FC = () => {
           <SheetContent
             side="left"
             surface="ground"
-            aria-label={t('header.nav_sheet')}
             style={{ width: 'min(320px, 86vw)' }}
             className="mobile-nav-drawer"
           >
+            <SheetTitle className="sr-only">{t('header.nav_sheet')}</SheetTitle>
             <SheetBody className="flex flex-col p-0">
               {brand}
               {menu}

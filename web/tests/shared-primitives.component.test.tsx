@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider, useRouteError } from 'react-router-dom';
+import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike } from '@assistant-ui/react';
 import { DeferredMount } from '../src/components/common/DeferredMount';
 import { AuthGate } from '../src/components/common/AuthGate';
 import { RouteErrorPage } from '../src/components/common/RouteErrorPage';
@@ -39,7 +40,9 @@ import { Select } from '../src/components/ui/select';
 import { Tabs } from '../src/components/ui/tabs';
 import { Combobox } from '../src/components/ui/combobox';
 import { AutoComplete } from '../src/components/ui/autocomplete';
+import { Sheet, SheetBody, SheetContent, SheetTitle } from '../src/components/ui/sheet';
 import { DataTable } from '../src/components/ui/table';
+import { AgentUserMessage } from '../src/pages/agent/AgentMessage';
 import { I18nProvider, useI18n, useT, type MessageKey } from '../src/i18n';
 import { ThemeProvider } from '../src/theme/ThemeContext';
 import { DashboardTrendChart } from '../src/charts/DashboardTrendChart';
@@ -1306,6 +1309,10 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
       confirmModal({ title: 'Confirm action' });
     });
 
+    const confirmAlert = screen.getByRole('alertdialog', { name: 'Confirm action' });
+    expect(confirmAlert.getAttribute('data-slot')).toBe('alert-dialog-content');
+    expect(screen.queryByRole('dialog', { name: 'Confirm action' })).toBeNull();
+
     // Escape closes ConfirmDialogHost (1081) without closing either modal or the drawer.
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(document.querySelector('[data-slot="alert-dialog-content"][data-open]')).toBeNull();
@@ -1324,6 +1331,109 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     expect(document.querySelector('[data-slot="dialog-content"][data-open]')).toBeNull();
     expect(document.querySelector('[data-slot="sheet-content"][data-open]')).not.toBeNull();
     act(() => setDrawerOpen(false));
+  });
+
+  it('positions AppModal close with the absolute class without inline style, and forwards SheetContent ref with SheetTitle naming', () => {
+    installOmcApi();
+    const objectRef = React.createRef<HTMLDivElement>();
+    const callbackNodes: Array<HTMLDivElement | null> = [];
+    const callbackCleanup = vi.fn();
+
+    const modalSurface = renderWithOmc(
+      <AppModal open title="Inspect modal" onCancel={vi.fn()}>
+        modal body
+      </AppModal>,
+    );
+    const closeButton = screen.getByRole('button', { name: 'Close' });
+    expect(closeButton.classList.contains('absolute')).toBe(true);
+    expect(closeButton.classList.contains('position-absolute')).toBe(false);
+    expect(closeButton.style.position).toBe('');
+    modalSurface.unmount();
+
+    const objectSheetSurface = renderWithOmc(
+      <Sheet open>
+        <SheetContent ref={objectRef} side="right" destroyOnHidden>
+          <SheetTitle className="sr-only">Sheet controls</SheetTitle>
+          <SheetBody>sheet body</SheetBody>
+        </SheetContent>
+      </Sheet>,
+    );
+    const dialogByTitle = screen.getByRole('dialog', { name: 'Sheet controls' });
+    expect(objectRef.current).toBe(dialogByTitle);
+    expect(objectRef.current?.getAttribute('data-slot')).toBe('sheet-content');
+    const sheetTitleId = dialogByTitle.getAttribute('aria-labelledby');
+    expect(sheetTitleId).toBeTruthy();
+    expect(document.getElementById(sheetTitleId!)?.classList.contains('sr-only')).toBe(true);
+    objectSheetSurface.unmount();
+    expect(objectRef.current).toBeNull();
+
+    const callbackSheetSurface = renderWithOmc(
+      <Sheet open>
+        <SheetContent
+          ref={(node) => {
+            callbackNodes.push(node);
+            return callbackCleanup;
+          }}
+          side="left"
+          destroyOnHidden
+        >
+          <SheetTitle className="sr-only">Callback sheet</SheetTitle>
+          <SheetBody>callback body</SheetBody>
+        </SheetContent>
+      </Sheet>,
+    );
+    expect(callbackNodes).toHaveLength(1);
+    expect(callbackNodes[0]).toBe(screen.getByRole('dialog', { name: 'Callback sheet' }));
+    callbackSheetSurface.unmount();
+    expect(callbackCleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the AgentUserMessage image lightbox via sr-only DialogTitle without redundant aria-label', () => {
+    installOmcApi();
+    const messages: readonly ThreadMessageLike[] = [
+      {
+        id: 'u-1',
+        role: 'user',
+        content: [],
+        metadata: {
+          custom: {
+            images: [
+              'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+              'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+            ],
+          },
+        },
+      },
+    ];
+    const MessageHost = () => {
+      const runtime = useExternalStoreRuntime({
+        messages,
+        convertMessage: (message) => message,
+        onNew: async () => undefined,
+      });
+      return (
+        <AssistantRuntimeProvider runtime={runtime}>
+          <ThreadPrimitive.Root>
+            <ThreadPrimitive.Messages components={{ UserMessage: AgentUserMessage, AssistantMessage: () => null }} />
+          </ThreadPrimitive.Root>
+        </AssistantRuntimeProvider>
+      );
+    };
+
+    renderWithOmc(<MessageHost />);
+    fireEvent.click(screen.getByRole('button', { name: 'Image 1' }));
+
+    const lightbox = screen.getByRole('dialog', { name: 'Image 1' });
+    expect(lightbox.getAttribute('aria-label')).toBeNull();
+    const titleId = lightbox.getAttribute('aria-labelledby');
+    expect(titleId).toBeTruthy();
+    const titleEl = document.getElementById(titleId!);
+    expect(titleEl?.classList.contains('sr-only')).toBe(true);
+    expect(titleEl?.textContent).toBe('Image 1');
+
+    fireEvent.keyDown(lightbox, { key: 'ArrowRight' });
+    expect(screen.getByRole('dialog', { name: 'Image 2' })).toBe(lightbox);
+    expect(titleEl?.textContent).toBe('Image 2');
   });
 
   it('keeps sheet centering insets on AppModal until its exit transition completes on outside press', async () => {

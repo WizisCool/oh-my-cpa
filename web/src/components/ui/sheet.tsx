@@ -59,9 +59,10 @@ export interface SheetContentProps extends Omit<SheetPrimitive.Popup.Props, 'cla
   zIndex?: number;
   backdropClassName?: string;
   className?: string;
+  ref?: React.Ref<HTMLDivElement>;
 }
 
-export const SheetContent = React.forwardRef<HTMLDivElement, SheetContentProps>(function SheetContent({
+export function SheetContent({
   side = 'right',
   floatingDesktop = false,
   surface = 'elevated',
@@ -72,14 +73,25 @@ export const SheetContent = React.forwardRef<HTMLDivElement, SheetContentProps>(
   className,
   style,
   children,
+  ref,
   ...props
-}, forwardedRef) {
+}: SheetContentProps) {
   const contextPopupRef = React.useContext(SheetPopupRefContext);
   const setPopupRef = React.useCallback((node: HTMLDivElement | null) => {
     if (contextPopupRef) contextPopupRef.current = node;
-    if (typeof forwardedRef === 'function') forwardedRef(node);
-    else if (forwardedRef) forwardedRef.current = node;
-  }, [contextPopupRef, forwardedRef]);
+    if (typeof ref === 'function') {
+      const cleanup = ref(node);
+      if (typeof cleanup === 'function') {
+        return () => {
+          if (contextPopupRef) contextPopupRef.current = null;
+          cleanup();
+        };
+      }
+      return undefined;
+    }
+    if (ref) ref.current = node;
+    return undefined;
+  }, [contextPopupRef, ref]);
 
   if (!hasOpened && !destroyOnHidden) return null;
 
@@ -117,7 +129,7 @@ export const SheetContent = React.forwardRef<HTMLDivElement, SheetContentProps>(
       </SheetPrimitive.Popup>
     </SheetPrimitive.Portal>
   );
-});
+}
 
 export interface SheetHeaderProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'title'> {
   title?: React.ReactNode;

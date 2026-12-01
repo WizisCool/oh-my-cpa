@@ -5,6 +5,7 @@ import {
   DialogClose,
   DialogPopup,
   DialogPortal,
+  DialogTitle,
   DialogViewport,
 } from '@/components/ui/dialog';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
@@ -127,7 +128,6 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
           >
             <DialogPopup
               data-slot="dialog-content"
-              aria-label={isOpen ? t('agent.image.alt', { n: activeIndex + 1 }) : undefined}
               className="omc-dialog-surface relative flex max-h-[90dvh] max-w-[92vw] items-center justify-center outline-none"
               onClick={(event) => event.stopPropagation()}
               onKeyDown={(event) => {
@@ -136,6 +136,9 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
                 else if (event.key === 'ArrowRight') setActiveIndex((activeIndex + 1) % count);
               }}
             >
+              <DialogTitle className="sr-only">
+                {t('agent.image.alt', { n: (isOpen ? activeIndex : 0) + 1 })}
+              </DialogTitle>
               {isOpen && (
                 <img
                   src={images[activeIndex]}

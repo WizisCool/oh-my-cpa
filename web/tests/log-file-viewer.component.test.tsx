@@ -1,11 +1,15 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppModal } from '../src/components/common/AppModal';
+import { confirmModal } from '../src/components/feedback';
+import { CpaLogPanel } from '../src/components/logs/CpaLogPanel';
 import { LogFileViewer } from '../src/components/logs/LogFileViewer';
 import { I18nProvider } from '../src/i18n';
 import { MAX_LOG_PREVIEW_BYTES, type LogViewerTarget } from '../src/types/logs';
 import { installOmcApi } from './support/omcApi';
+import { renderWithOmc } from './support/render';
 
 const REFUSED_LOG = '=== REQUEST INFO ===\nURL: /v1/messages\n\n=== RESPONSE ===\nStatus: 503\nauth_unavailable: no auth available\n';
 
@@ -130,5 +134,61 @@ describe('LogFileViewer', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Enable request logging' }));
     expect(onEnable).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('CpaLogPanel fullscreen Escape handling', () => {
+  it('keeps fullscreen active on Escape while a dialog-content or alert-dialog-content overlay is open, then exits once closed', async () => {
+    const api = installOmcApi();
+    api.on('GET', '/management/logs/status', () => ({ logging_to_file: true }));
+    api.on('GET', '/management/logs', () => ({ lines: [], line_count: 0, latest_timestamp: 0 }));
+
+    let setModalOpen!: (open: boolean) => void;
+    const Host = () => {
+      const [modalOpen, _setModalOpen] = React.useState(false);
+      setModalOpen = _setModalOpen;
+      return (
+        <>
+          <CpaLogPanel />
+          <AppModal open={modalOpen} title="Inspect log entry" onCancel={() => _setModalOpen(false)}>
+            modal details
+          </AppModal>
+        </>
+      );
+    };
+
+    renderWithOmc(<Host />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+    expect(screen.getByRole('button', { name: 'Exit fullscreen (Esc)' }).getAttribute('aria-pressed')).toBe('true');
+
+    // Open a dialog (`data-slot="dialog-content"`): Escape must dismiss the dialog without leaving fullscreen.
+    act(() => setModalOpen(true));
+    expect(screen.getByRole('dialog', { name: 'Inspect log entry' })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(document.querySelector('[data-slot="dialog-content"][data-open]')).toBeNull());
+    // Closed AppModal stays keepMounted in the DOM, and fullscreen must remain active after the first Escape.
+    expect(document.querySelector('[data-slot="dialog-content"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Exit fullscreen (Esc)' }).getAttribute('aria-pressed')).toBe('true');
+
+    // Next Escape exits fullscreen even though the closed keepMounted dialog node remains in the DOM.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Fullscreen' }).getAttribute('aria-pressed')).toBe('false');
+
+    // Re-enter fullscreen and open ConfirmDialogHost (`data-slot="alert-dialog-content"`).
+    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+    expect(screen.getByRole('button', { name: 'Exit fullscreen (Esc)' }).getAttribute('aria-pressed')).toBe('true');
+
+    act(() => {
+      confirmModal({ title: 'Discard log filter?' });
+    });
+    expect(screen.getByRole('alertdialog', { name: 'Discard log filter?' })).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Exit fullscreen (Esc)' }).getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Fullscreen' }).getAttribute('aria-pressed')).toBe('false');
   });
 });
