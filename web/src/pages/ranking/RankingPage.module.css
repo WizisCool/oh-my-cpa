@@ -728,16 +728,6 @@
   box-shadow: var(--shadow-selected);
 }
 
-@keyframes ranking-located {
-  from {
-    background: color-mix(in oklch, var(--accent) 22%, var(--select-surface));
-  }
-}
-
-:global(:root:not([data-reduced-motion='true'])) .row[data-located] {
-  animation: ranking-located 1200ms var(--ease-out);
-}
-
 .rank {
   justify-self: center;
   color: var(--muted);
@@ -966,67 +956,6 @@
   margin-top: 12px;
 }
 
-/* ── The reader's own standing, docked while its row is out of view ──────── */
-
-.dock {
-  position: sticky;
-  bottom: 12px;
-  z-index: 2;
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.dock[data-visible] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  pointer-events: auto;
-}
-
-:global(:root:not([data-reduced-motion='true'])) .dock {
-  transition:
-    grid-template-rows var(--motion-base) var(--ease-out),
-    opacity var(--motion-base) var(--ease-out);
-}
-
-.dock-clip {
-  min-height: 0;
-  overflow: hidden;
-  margin-inline: -16px;
-  padding: 0 16px;
-}
-
-.dock-row {
-  width: 100%;
-  margin-block: 16px 4px;
-  border: 0;
-  background: var(--select-surface);
-  box-shadow: var(--shadow-float);
-  color: inherit;
-  font: inherit;
-  text-align: inherit;
-  cursor: pointer;
-  transform: translateY(8px);
-}
-
-.dock[data-visible] .dock-row {
-  transform: none;
-}
-
-:global(:root:not([data-reduced-motion='true'])) .dock-row {
-  transition: transform var(--motion-slow) var(--ease-out), box-shadow var(--motion-fast) var(--ease-standard);
-}
-
-.dock-row:active {
-  transform: scale(var(--press-scale));
-}
-
-.dock-row:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus), var(--shadow-float);
-}
-
 /* ── Narrower boards give up detail columns before the names lose room ──── */
 
 @container board (max-width: 960px) {
@@ -1093,34 +1022,61 @@
 
 /* ── Attribution: the service the standings come from ────────────────────── */
 
-/* A credit line, centred under the standings in the footnote's size. It is a link, so it starts at
-   the hint ink and brightens under the pointer; the mark keeps its own colours. */
+/* The credit line at the foot of the standings, set where a table's caption would sit: under the last
+   row, on the rows' own inset, in the footnote ink. The mark rests half-lit so the brand never
+   outshouts the board, and wakes with the name under the pointer. */
 .attribution {
-  display: flex;
+  align-self: flex-end;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  width: fit-content;
   min-height: 24px;
-  margin: 16px auto 0;
-  padding: 0 6px;
-  border-radius: var(--radius-md);
-  color: var(--muted);
+  margin: 4px 16px 0;
+  padding-block: 4px;
+  border-radius: var(--radius-sm);
+  color: var(--meta);
   font-size: var(--text-sm);
   text-decoration: none;
 }
 
-:global(:root:not([data-reduced-motion='true'])) .attribution {
-  transition: color var(--motion-fast) var(--ease-standard);
+.attribution-mark {
+  flex: none;
+  opacity: 0.55;
 }
 
-.attribution:hover {
+.attribution-name {
+  color: var(--muted);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .attribution-name,
+:global(:root:not([data-reduced-motion='true'])) .attribution-mark {
+  transition: color var(--motion-fast) var(--ease-standard), opacity var(--motion-fast) var(--ease-standard);
+}
+
+.attribution:hover .attribution-name,
+.attribution:focus-visible .attribution-name {
   color: var(--fg-2);
+}
+
+.attribution:hover .attribution-mark,
+.attribution:focus-visible .attribution-mark {
+  opacity: 1;
 }
 
 .attribution:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+
+@media (max-width: 640px) {
+  .attribution {
+    align-self: center;
+  }
+}
+
+/* The countdown to the next UTC cut sits among the board's facts; it carries a card, not a link. */
+.board-rollover {
+  cursor: default;
 }
 
 /* ── Avatar ──────────────────────────────────────────────────────────────── */

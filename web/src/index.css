@@ -2729,7 +2729,6 @@ button.app-menu-group-title { cursor: pointer; }
   flex-wrap: wrap;
   min-height: 32px;
 }
-.placeholder-board-credit { display: flex; align-items: center; justify-content: center; min-height: 24px; margin-block-start: 16px; }
 .placeholder-standings { display: flex; flex-direction: column; min-width: 0; }
 .placeholder-standing {
   position: relative;

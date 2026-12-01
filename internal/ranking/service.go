@@ -419,7 +419,10 @@ func (s *Service) GetLeaderboard(ctx context.Context, board, period string, forc
 	cached, hasCached := s.leaderboardCache[cacheKey]
 	s.cacheMu.RUnlock()
 
-	if hasCached && !forceRefresh && now.Sub(cached.fetchedAt) < defaultLeaderboardTTL {
+	// Every period cuts at a UTC midnight, so a copy fetched before the latest one may hold the
+	// previous period's standings however young it is.
+	isFresh := now.Sub(cached.fetchedAt) < defaultLeaderboardTTL && !cached.fetchedAt.Before(utcDayStart(now))
+	if hasCached && !forceRefresh && isFresh {
 		return cloneLeaderboard(cached.data), cfg.ClientID, nil
 	}
 
@@ -1673,4 +1676,9 @@ func cloneLeaderboard(in LeaderboardResponse) LeaderboardResponse {
 		out.Entries[i] = copied
 	}
 	return out
+}
+
+// utcDayStart is the UTC midnight that opened t's day.
+func utcDayStart(t time.Time) time.Time {
+	return t.UTC().Truncate(24 * time.Hour)
 }

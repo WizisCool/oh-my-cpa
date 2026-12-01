@@ -229,6 +229,55 @@ export function describeRankingWindow(
   return { key: 'ranking.table.utc_window', params: { start: shortDay(start), end: shortDay(lastDay) } };
 }
 
+/** When a board's period next turns over, and how long until then, as catalog keys and values. */
+export interface RankingRollover {
+  atMS: number;
+  /** The running day closes; a closed period hands over to the next one. */
+  phraseKey: 'ranking.rollover.closes' | 'ranking.rollover.next';
+  countdown:
+    | { key: 'ranking.rollover.days'; params: { d: number; h: number } }
+    | { key: 'ranking.rollover.hours'; params: { h: number; m: number } }
+    | { key: 'ranking.rollover.minutes'; params: { m: number } };
+}
+
+/**
+ * The service cuts every period on UTC boundaries (days at 00:00, weeks on Monday), which a reader
+ * east or west of UTC does not expect; this names the next cut for the boards that roll. The running
+ * year and the all-time board have no cut worth counting down to.
+ */
+export function describeRankingRollover(period: RankingPeriod, nowMS: number): RankingRollover | null {
+  const now = new Date(nowMS);
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const date = now.getUTCDate();
+  let atMS: number;
+  switch (period) {
+    case 'today':
+    case 'yesterday':
+      atMS = Date.UTC(year, month, date + 1);
+      break;
+    case 'week':
+      atMS = Date.UTC(year, month, date + 7 - ((now.getUTCDay() + 6) % 7));
+      break;
+    case 'month':
+      atMS = Date.UTC(year, month + 1, 1);
+      break;
+    default:
+      return null;
+  }
+  // Rounded up, so the last minute reads as one minute rather than none.
+  const minutes = Math.max(1, Math.ceil((atMS - nowMS) / 60_000));
+  const d = Math.floor(minutes / 1440);
+  const h = Math.floor((minutes % 1440) / 60);
+  const m = minutes % 60;
+  const countdown: RankingRollover['countdown'] = d > 0
+    ? { key: 'ranking.rollover.days', params: { d, h } }
+    : h > 0
+      ? { key: 'ranking.rollover.hours', params: { h, m } }
+      : { key: 'ranking.rollover.minutes', params: { m } };
+  return { atMS, phraseKey: period === 'today' ? 'ranking.rollover.closes' : 'ranking.rollover.next', countdown };
+}
+
 /**
  * Formats an exact decimal-string int64 counter using BigInt scaling so values
  * above Number.MAX_SAFE_INTEGER (2^53 - 1) never lose precision.

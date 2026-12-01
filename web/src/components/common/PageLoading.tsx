@@ -609,9 +609,6 @@ export function RankingSkeleton({
           extra={<Placeholder width={280} height={28} className="is-control placeholder-desktop-only" />}
         >
           <RankingBoardPlaceholder />
-          <span className="placeholder-board-credit">
-            <Placeholder width={180} row={8} className="placeholder-line is-meta" />
-          </span>
         </Panel>
       </LoadingRegion>
     </div>
