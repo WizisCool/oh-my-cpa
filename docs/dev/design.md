@@ -396,7 +396,10 @@ separators or by stacking ad-hoc `<div>` lines.
 
 ## Feedback and loading
 
-- Toasts describe events: a completed save, a failed operation, a copied value.
+- Toasts describe events: a completed save, a failed operation, a copied value. They sit at the top
+  centre (up to three visible), hug compact single-line confirmations, stay for a uniform 4s (6s
+  with an action; persistent only for per-target reports, active work, or explicit diagnostics),
+  and pause while hovered, keyboard-focused, swiped, or while the tab is hidden.
 - Inline notices describe persistent state: unavailable data or required configuration.
 - Field validation belongs beside the field. Do not repeat the same failure in a toast,
   banner and dialog.

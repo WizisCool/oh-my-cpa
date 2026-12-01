@@ -116,6 +116,16 @@ export function useProviderManagement({
   const modelFetchSeqRef = useRef<number>(0);
   const probeSessionRef = useRef<number>(0);
   const probeCountsRef = useRef<Map<string, number>>(new Map());
+  const pendingProbeDismissersRef = useRef<Set<() => void>>(new Set());
+
+  const dismissPendingProbeToasts = React.useCallback(() => {
+    for (const hide of [...pendingProbeDismissersRef.current]) {
+      pendingProbeDismissersRef.current.delete(hide);
+      hide();
+    }
+  }, []);
+
+  React.useEffect(() => dismissPendingProbeToasts, [dismissPendingProbeToasts]);
   const [isPullingModels, setIsPullingModels] = useState(false);
   const [testingKeyIds, setTestingKeyIds] = useState<Set<string>>(new Set());
   const [isTestingAllKeys, setIsTestingAllKeys] = useState(false);
@@ -395,6 +405,7 @@ export function useProviderManagement({
     const session = probeSessionRef.current;
     incrementProbeKeys([k.id]);
     const hide = toast.pending(t('pro.testing_key', { n: idx + 1 }));
+    pendingProbeDismissersRef.current.add(hide);
     try {
       const result = await testProviderKey(k);
       if (probeSessionRef.current !== session) return;
@@ -406,6 +417,7 @@ export function useProviderManagement({
         toast.error(t('pro.test_key_failed'), { detail: describeError(result.error), isPersistent: true });
       }
     } finally {
+      pendingProbeDismissersRef.current.delete(hide);
       hide();
       if (probeSessionRef.current === session) {
         decrementProbeKeys([k.id]);
@@ -437,6 +449,7 @@ export function useProviderManagement({
     setIsTestingAllKeys(true);
     incrementProbeKeys(keyIds);
     const hide = toast.pending(t('pro.testing_all'));
+    pendingProbeDismissersRef.current.add(hide);
     try {
       const results = await Promise.all(keys.map((key) => testProviderKey(key)));
       if (probeSessionRef.current !== session) return;
@@ -450,6 +463,7 @@ export function useProviderManagement({
       const firstError = failed[0]?.error;
       toast.error(t('pro.test_key_failed'), { detail: describeError(firstError), isPersistent: true });
     } finally {
+      pendingProbeDismissersRef.current.delete(hide);
       hide();
       if (probeSessionRef.current === session) {
         setIsTestingAllKeys(false);
@@ -462,6 +476,7 @@ export function useProviderManagement({
     modelFetchSeqRef.current += 1;
     probeSessionRef.current += 1;
     probeCountsRef.current.clear();
+    dismissPendingProbeToasts();
     setEndpointModels([]);
     setIsPullingModels(false);
     setTestingKeyIds(new Set());

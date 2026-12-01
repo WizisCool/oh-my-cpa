@@ -94,6 +94,8 @@ export default {
   "toast.group_failed": "Gagal",
   "toast.group_unknown": "Tiada hasil",
   "toast.group_skipped": "Dilangkau",
+  "toast.region_label": "Pemberitahuan",
+  "toast.actions_available": "Tindakan tersedia",
   "common.save_failed": "Gagal menyimpan: {msg}",
   "common.request_too_large": "Muatan permintaan melebihi had saiz yang dibenarkan",
   "common.sync_reverted": "Penyegerakan konfigurasi gagal; dikembalikan kepada keadaan gerbang: {msg}",

@@ -94,6 +94,8 @@ export default {
   'toast.group_failed': 'Thất bại',
   'toast.group_unknown': 'Không có kết quả',
   'toast.group_skipped': 'Đã bỏ qua',
+  'toast.region_label': 'Thông báo',
+  'toast.actions_available': 'Có thao tác khả dụng',
   'common.save_failed': 'Lưu thất bại: {msg}',
   'common.request_too_large': 'Dữ liệu request vượt quá giới hạn kích thước',
   'common.sync_reverted': 'Đồng bộ cấu hình thất bại, đã hoàn nguyên về trạng thái gateway: {msg}',

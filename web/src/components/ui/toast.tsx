@@ -18,65 +18,143 @@ export interface OmcToastData {
   body?: React.ReactNode;
   actions?: React.ReactNode;
   closable?: boolean;
+  isPersistent?: boolean;
   testId?: string;
+}
+
+export interface BaseToasterProps {
+  closeLabel?: string;
+  regionLabel?: string;
+  useAriaNotify?: boolean;
+  onToastHoverChange?: (id: string, isHovered: boolean) => void;
+  onToastSwipeChange?: (id: string, isSwiping: boolean) => void;
+  onViewportFocusChange?: (isFocused: boolean) => void;
 }
 
 export const omcToastManager = ToastPrimitive.createToastManager<OmcToastData>();
 
 const TONE_ICONS: Record<OmcToastTone, React.ReactNode> = {
-  success: <CheckCircle2 className="size-[18px] text-success shrink-0" aria-hidden="true" />,
-  info: <Info className="size-[18px] text-brand shrink-0" aria-hidden="true" />,
-  warning: <AlertTriangle className="size-[18px] text-warn shrink-0" aria-hidden="true" />,
-  error: <AlertCircle className="size-[18px] text-danger shrink-0" aria-hidden="true" />,
-  pending: <LoaderCircle className="size-[18px] text-muted-foreground animate-spin shrink-0" aria-hidden="true" />,
+  success: <CheckCircle2 className="size-4 text-success shrink-0" aria-hidden="true" />,
+  info: <Info className="size-4 text-brand shrink-0" aria-hidden="true" />,
+  warning: <AlertTriangle className="size-4 text-warn shrink-0" aria-hidden="true" />,
+  error: <AlertCircle className="size-4 text-danger shrink-0" aria-hidden="true" />,
+  pending: <LoaderCircle className="size-4 text-muted-foreground animate-spin shrink-0" aria-hidden="true" />,
 };
 
-function ToastList() {
-  const { toasts } = ToastPrimitive.useToastManager<OmcToastData>();
-  if (toasts.length === 0) return null;
+const SWIPE_IGNORE_SELECTOR = 'button,a,input,textarea,[role="button"],[data-base-ui-swipe-ignore]';
 
+function isSwipeIgnoredTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(SWIPE_IGNORE_SELECTOR) !== null;
+}
+
+function matchesFocusVisible(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  try {
+    return target.matches(':focus-visible');
+  } catch {
+    return false;
+  }
+}
+
+function ToastList({
+  closeLabel = 'Close',
+  regionLabel = 'Notifications',
+  useAriaNotify = false,
+  onToastHoverChange,
+  onToastSwipeChange,
+  onViewportFocusChange,
+}: BaseToasterProps) {
+  const { toasts } = ToastPrimitive.useToastManager<OmcToastData>();
+
+  // Keep the viewport mounted even when empty so the ARIA landmark exists on page load and
+  // Base UI never leaks focus/hover state across Portal unmount/remount cycles.
   return (
     <ToastPrimitive.Portal>
-      <ToastPrimitive.Viewport className="fixed top-[max(12px,env(safe-area-inset-top))] left-1/2 z-[1120] flex w-[min(420px,calc(100vw-24px))] -translate-x-1/2 flex-col gap-2.5 outline-none pointer-events-none">
+      <ToastPrimitive.Viewport
+        aria-label={regionLabel}
+        aria-live={useAriaNotify ? 'off' : 'polite'}
+        onFocus={(event) => {
+          if (matchesFocusVisible(event.target)) onViewportFocusChange?.(true);
+        }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            onViewportFocusChange?.(false);
+          }
+        }}
+        className="fixed top-[max(12px,env(safe-area-inset-top))] left-1/2 z-[1120] flex w-[min(420px,calc(100vw-24px))] -translate-x-1/2 flex-col items-center gap-2 outline-none pointer-events-none"
+      >
         {toasts.map((toast) => {
-          const tone = ((toast.type as OmcToastTone | undefined) ?? 'info');
+          const tone = (toast.type as OmcToastTone | undefined) ?? 'info';
           const data = toast.data;
           const closable = data?.closable ?? true;
-          const role = tone === 'error' || tone === 'warning' ? 'alert' : 'status';
+          const hasBody = data?.body !== undefined && data.body !== null && data.body !== false;
+          const hasActions = data?.actions !== undefined && data.actions !== null && data.actions !== false;
+          const isRich = hasBody || hasActions;
+          const fallbackRole = tone === 'error' || tone === 'warning' ? 'alert' : 'status';
+          const updateCount = (toast as { updateKey?: number }).updateKey ?? 0;
+          const updatePulse = updateCount > 0 ? (updateCount % 2 === 1 ? 'a' : 'b') : undefined;
+
           return (
             <ToastPrimitive.Root
               key={toast.id}
               toast={toast}
               swipeDirection="up"
-              role={role}
+              role={useAriaNotify ? undefined : fallbackRole}
               data-slot="toast"
               data-testid={data?.testId}
+              data-persistent={data?.isPersistent ? 'true' : undefined}
+              data-update-pulse={updatePulse}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== 'touch') onToastHoverChange?.(toast.id, true);
+              }}
+              onPointerLeave={(event) => {
+                if (event.pointerType !== 'touch') onToastHoverChange?.(toast.id, false);
+              }}
+              onPointerDown={(event) => {
+                if (event.button === 0 && !isSwipeIgnoredTarget(event.target)) {
+                  onToastSwipeChange?.(toast.id, true);
+                }
+              }}
+              onPointerUp={() => onToastSwipeChange?.(toast.id, false)}
+              onPointerCancel={() => onToastSwipeChange?.(toast.id, false)}
+              onLostPointerCapture={() => onToastSwipeChange?.(toast.id, false)}
               className={cn(
-                'omc-float-surface pointer-events-auto omc-toast flex w-full items-start gap-3 rounded-xl bg-elevated px-4 py-3.5 text-foreground shadow-float outline-none',
+                'pointer-events-auto omc-toast flex max-w-full rounded-xl bg-elevated text-foreground shadow-float outline-none focus-visible:shadow-focus',
+                isRich ? 'w-full items-start gap-2.5 px-3.5 py-3 omc-toast-rich' : 'w-fit items-center gap-2.5 py-2 pr-2.5 pl-3.5 omc-toast-compact',
                 `omc-toast-${tone}`,
                 'data-limited:hidden',
               )}
             >
-              <span className="mt-0.5 inline-flex shrink-0">{TONE_ICONS[tone]}</span>
-              <ToastPrimitive.Content className="flex flex-1 min-w-0 flex-col gap-1">
+              <span className={cn('inline-flex shrink-0', isRich && 'mt-[2px]')}>{TONE_ICONS[tone]}</span>
+              <ToastPrimitive.Content className={cn('flex min-w-0 flex-1 flex-col', isRich ? 'gap-1' : 'gap-0')}>
                 {data?.headline !== undefined && data.headline !== null && (
-                  <div className="m-0 text-base font-medium leading-normal text-foreground break-words">
+                  <ToastPrimitive.Title
+                    render={<div />}
+                    className="m-0 text-base font-medium leading-[1.45] text-foreground break-words"
+                  >
                     {data.headline}
-                  </div>
+                  </ToastPrimitive.Title>
                 )}
-                {data?.body !== undefined && data.body !== null && data.body !== false && (
-                  <div className="m-0 max-h-[min(320px,50vh)] overflow-y-auto text-md leading-normal text-fg-2 break-words">
-                    {data.body}
-                  </div>
+                {hasBody && (
+                  <ToastPrimitive.Description
+                    render={<div />}
+                    data-base-ui-swipe-ignore=""
+                    className="omc-toast-body m-0 max-h-[min(320px,45dvh)] overflow-y-auto text-md leading-[1.5] text-fg-2 break-words select-text"
+                  >
+                    {data?.body}
+                  </ToastPrimitive.Description>
                 )}
-                {data?.actions !== undefined && data.actions !== null && data.actions !== false && (
-                  <div className="mt-1.5 flex items-center gap-2">{data.actions}</div>
+                {hasActions && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">{data?.actions}</div>
                 )}
               </ToastPrimitive.Content>
               {closable && (
                 <ToastPrimitive.Close
-                  aria-label="Close"
-                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm border-0 bg-transparent p-0 text-meta hover:bg-secondary hover:text-foreground cursor-pointer"
+                  aria-label={closeLabel}
+                  className={cn(
+                    'omc-toast-close inline-flex size-6 shrink-0 items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:shadow-focus focus-visible:outline-none cursor-pointer',
+                    isRich && '-mt-0.5 -mr-0.5',
+                  )}
                 >
                   <X className="size-3.5" aria-hidden="true" />
                 </ToastPrimitive.Close>
@@ -89,13 +167,17 @@ function ToastList() {
   );
 }
 
-export function Toaster() {
+export function BaseToaster(props: BaseToasterProps) {
+  // Base UI's internal timer is disabled (`timeout={0}`); OMC's scheduler owns auto-dismissal so
+  // timers never stall when returning from hidden tabs or closing hovered/tapped toasts.
   return (
     <>
       <DelegatedTooltipLayer />
-      <ToastPrimitive.Provider toastManager={omcToastManager} limit={6}>
-        <ToastList />
+      <ToastPrimitive.Provider toastManager={omcToastManager} timeout={0} limit={3}>
+        <ToastList {...props} />
       </ToastPrimitive.Provider>
     </>
   );
 }
+
+export { BaseToaster as Toaster };

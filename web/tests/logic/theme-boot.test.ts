@@ -630,7 +630,12 @@ test('nothing encloses content with a neutral border', () => {
  * token in one palette and paints the wrong colour in every other.
  */
 const LIBRARY_PROPERTIES = new Set([
-  '--anchor-width', '--available-height', '--transform-origin', '--accordion-panel-height', '--collapsible-panel-height',
+  '--anchor-width',
+  '--available-height',
+  '--transform-origin',
+  '--accordion-panel-height',
+  '--collapsible-panel-height',
+  '--toast-swipe-movement-y',
 ]);
 
 test('every custom property the console reads is one it declares', () => {
