@@ -314,7 +314,7 @@ export const RoutingPanel = React.memo(function RoutingPanel() {
         </span>
         {topology && (
           <span className={styles['rate']} data-testid="routing-rate">
-            {renderRate(t('routing.rate_total', { count: '\u0000' }), topology.requests.toLocaleString())}
+            {renderRate(t('routing.rate', { count: '\u0000' }), topology.requests.toLocaleString())}
           </span>
         )}
       </div>
