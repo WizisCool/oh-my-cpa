@@ -38,6 +38,7 @@ export default {
   'ranking.table.latency': 'Độ trễ TB',
   'ranking.table.you_tag': 'Bạn',
   'ranking.table.clients_label': 'Bảng quản lý',
+  'ranking.table.client_reported': 'Người dùng này báo cáo qua client {client}',
   'ranking.table.podium_label': 'Top ba',
   'ranking.table.search_placeholder': 'Lọc theo tên hoặc hạng',
   'ranking.table.formula_label': 'Cách tính điểm',

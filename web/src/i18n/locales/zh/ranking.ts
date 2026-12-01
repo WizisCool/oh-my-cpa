@@ -35,6 +35,7 @@ export default {
   'ranking.table.latency': '平均延迟',
   'ranking.table.you_tag': '我',
   'ranking.table.clients_label': '管理端',
+  'ranking.table.client_reported': '此用户通过 {client} 客户端上报',
   'ranking.table.podium_label': '前三名',
   'ranking.table.search_placeholder': '筛选参与者或排名',
   'ranking.table.formula_label': '计分方式',
