@@ -34,6 +34,7 @@
   --color-tooltip: var(--tooltip-bg);
   --color-tooltip-foreground: var(--tooltip-fg);
   --color-thumb: var(--thumb-bg);
+  --color-knob: var(--knob-bg);
 
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
@@ -389,6 +390,7 @@
   --tooltip-bg: var(--surface);
   --tooltip-fg: var(--fg);
   --thumb-bg: #3f3f42;
+  --knob-bg: var(--fg);
   --overlay-mask: rgb(0 0 0 / 0.5);
   --thread-field: color-mix(in srgb, var(--fg) 5%, transparent);
   --thread-field-hover: color-mix(in srgb, var(--fg) 8%, transparent);
@@ -399,18 +401,15 @@
   --hover-inset: var(--bg);
   /* The hover fill for a row or a quiet control that sits on the page or a card. */
   --hover: #272728;
-  /* `fast`, `base` and `slow` are the numbers Ant Design's
-     own motion tokens carry in `themeConfig.ts` (`motionDurationFast`, `Mid` and `Slow`), and
-     `test-theme-presets` pins them together, so a call site and a component library cannot pay
-     different budgets for the same move. */
   /* The top bar's height. A page that fills the content pane (the request list) subtracts it,
      so the two cannot disagree when a phone takes the shorter bar. */
   --app-header-height: 52px;
+  /* Shared duration steps for CSS transitions and the runtime motion tokens in `themeConfig.ts`. */
   --motion-fast: 120ms;
   --motion-base: 180ms;
   --motion-slow: 240ms;
   /* The `float` token: a summoned panel fades in while settling from just below full size toward the
-     control that opened it. antd has no token for it, which is why this one is the console's own. */
+     control that opened it. */
   --motion-float: 160ms;
   /* The glyph-only work-in-flight loop uses the same period in every palette. */
   --motion-live-text: 900ms;
@@ -500,6 +499,7 @@
   --tooltip-bg: var(--fg);
   --tooltip-fg: var(--bg);
   --thumb-bg: #fefefe;
+  --knob-bg: var(--bg);
   --fg: #1e1e20;
   --fg-2: #525255;
   --muted: #78787c;
@@ -588,6 +588,23 @@
   time { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
   a { color: inherit; }
   [hidden]:where(:not([hidden='until-found'])) { display: none !important; }
+  /* Fallback focus ring for plain HTML and CSS-module controls that do not declare their own
+     `focus-visible:shadow-focus`. Layered in `@layer base` using `outline` (not `box-shadow` or
+     `!important` or forced `border-radius`) so it follows each control's own radius (e.g. pill
+     switches), never conflicts with resting CSS-module `box-shadow`, and lets Tailwind
+     `outline-none focus-visible:shadow-focus` utilities cleanly override it via cascade order.
+     Text fields sit inside controls that draw focus on the outer box (Input, Select, Combobox,
+     ColorPicker, NumberInput), and browsers match `:focus-visible` on every focused text field
+     regardless of input modality. A control marked `data-focus-ring="outer"` is likewise ringed
+     by its container (a card whose stretched button opens it). */
+  :focus-visible:not(input):not(textarea):not([data-slot="select-trigger"]):not([data-slot="combobox-trigger"]):not([data-slot="color-picker-trigger"]):not([data-focus-ring="outer"]) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  input:focus-visible, textarea:focus-visible { outline: none; }
+}
+@media (forced-colors: active) {
+  textarea:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 
 /* ── Base UI / shadcn interruptible floating & overlay transitions ──────────
@@ -1899,19 +1916,6 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   }
   *::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover); }
   *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
-}
-
-/* The console's one focus ring, for everything a keyboard reaches - except a text field. A text
-   field sits inside a control that draws its own focus on the *outer* box (antd's accent border
-   and halo on an Input, a Select, a picker or a number field), and a browser matches
-   `:focus-visible` on every focused text field, mouse or keyboard alike. Ringing the inner field
-   as well drew a second, smaller rectangle inside the control - its corners showing beside the
-   prefix glyph and the caret of every Select. A control marked `data-focus-ring="outer"` is
-   likewise ringed by its container (a card whose stretched button opens it). */
-:focus-visible:not(input):not(textarea):not([data-slot="select-trigger"]):not([data-slot="combobox-trigger"]):not([data-slot="color-picker-trigger"]):not([data-focus-ring="outer"]) { outline: none; box-shadow: 0 0 0 2px var(--accent) !important; border-radius: var(--radius-md); }
-input:focus-visible, textarea:focus-visible { outline: none; }
-@media (forced-colors: active) {
-  textarea:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 
 /* ── shell: a rail on the canvas, the page on one sheet ─────────────────────

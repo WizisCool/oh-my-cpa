@@ -635,6 +635,87 @@ test('class merging reads every step of the type scale as a size, never as a col
   assert.equal(cn('tracking-caps text-fg-2', 'tracking-tight'), 'text-fg-2 tracking-tight');
 });
 
+function extractBalancedCssBlocks(source: string, header: RegExp): Array<{ start: number; end: number; body: string }> {
+  const flags = header.flags.includes('g') ? header.flags : `${header.flags}g`;
+  const re = new RegExp(header.source, flags);
+  const blocks: Array<{ start: number; end: number; body: string }> = [];
+  for (const match of source.matchAll(re)) {
+    const start = match.index!;
+    const open = start + match[0].length - 1;
+    assert.equal(source[open], '{', `header pattern must end with '{': ${header}`);
+    let depth = 1;
+    let i = open + 1;
+    while (i < source.length && depth > 0) {
+      const ch = source.charCodeAt(i);
+      if (ch === 123) depth += 1;
+      else if (ch === 125) depth -= 1;
+      i += 1;
+    }
+    assert.equal(depth, 0, `unbalanced braces for ${match[0]}`);
+    blocks.push({ start, end: i, body: source.slice(open + 1, i - 1) });
+  }
+  return blocks;
+}
+
+test('class merging reads every custom shadow token declared in @theme inline as a box-shadow', () => {
+  const indexCss = readStrippedSource('index.css');
+  const [themeBlock] = extractBalancedCssBlocks(indexCss, /@theme\s+inline\s*\{/g);
+  assert.ok(themeBlock, 'index.css must declare @theme inline');
+  const shadowNames = [...themeBlock.body.matchAll(/--shadow-([a-z0-9-]+)\s*:/g)].map(([, name]) => name!);
+  assert.ok(shadowNames.length > 0, '@theme inline must declare custom --shadow-* tokens');
+  for (const name of shadowNames) {
+    assert.equal(cn(`shadow-${name}`, 'shadow-none'), 'shadow-none', `${name} -> shadow-none`);
+    assert.equal(cn('shadow-none', `shadow-${name}`), `shadow-${name}`, `shadow-none -> ${name}`);
+    assert.equal(cn('shadow-brand', `shadow-${name}`), `shadow-brand shadow-${name}`, `shadow-brand + ${name}`);
+  }
+  assert.equal(cn('shadow-control', 'shadow-none'), 'shadow-none');
+  assert.equal(cn('shadow-well', 'shadow-field-warning'), 'shadow-field-warning');
+  assert.equal(cn('data-pressed:shadow-control', 'data-pressed:shadow-none'), 'data-pressed:shadow-none');
+});
+
+test('global :focus-visible fallback lives in @layer base without !important or forced border-radius', () => {
+  const indexCss = readStrippedSource('index.css');
+  const baseBlocks = extractBalancedCssBlocks(indexCss, /@layer\s+base\s*\{/g);
+  assert.ok(baseBlocks.length > 0, 'index.css must declare @layer base');
+  const combinedBase = baseBlocks.map((block) => block.body).join('\n');
+
+  const fallbackMatch = /:focus-visible:not\(input\)[^{]*\{([^}]*)\}/.exec(combinedBase);
+  assert.ok(fallbackMatch, 'global :focus-visible fallback must live inside @layer base');
+  const declarations = fallbackMatch[1]!;
+  assert.match(declarations, /\boutline:\s*2px solid var\(--accent\)\s*;/);
+  assert.match(declarations, /\boutline-offset:\s*2px\s*;/);
+  assert.doesNotMatch(declarations, /!important/);
+  assert.doesNotMatch(declarations, /\bborder-radius\b/);
+  assert.doesNotMatch(declarations, /\bbox-shadow\b/);
+  assert.match(combinedBase, /input:focus-visible,\s*textarea:focus-visible\s*\{\s*outline:\s*none;\s*\}/);
+
+  let outsideBase = '';
+  let cursor = 0;
+  for (const block of baseBlocks) {
+    outsideBase += indexCss.slice(cursor, block.start);
+    cursor = block.end;
+  }
+  outsideBase += indexCss.slice(cursor);
+  assert.doesNotMatch(outsideBase, /:focus-visible:not\(input\)/);
+  assert.match(outsideBase, /@media\s*\(forced-colors:\s*active\)\s*\{\s*textarea:focus-visible\s*\{[^}]*outline:\s*2px solid Highlight;/);
+});
+
+test('slider thumb uses the semantic knob background token instead of a theme-mode selector override', () => {
+  const indexCss = readStrippedSource('index.css');
+  const [themeBlock] = extractBalancedCssBlocks(indexCss, /@theme\s+inline\s*\{/g);
+  assert.ok(themeBlock);
+  assert.match(themeBlock.body, /--color-knob:\s*var\(--knob-bg\)\s*;/);
+
+  const rootBlock = /:root\s*\{([\s\S]*?)\n\}/.exec(indexCss)?.[1] ?? '';
+  const lightBlock = /:root\[data-theme-mode='light'\]\s*\{([\s\S]*?)\n\}/.exec(indexCss)?.[1] ?? '';
+  assert.match(rootBlock, /--knob-bg:\s*var\(--fg\)\s*;/);
+  assert.match(lightBlock, /--knob-bg:\s*var\(--bg\)\s*;/);
+
+  const sliderTsx = readStrippedSource('components/ui/slider.tsx');
+  assert.match(sliderTsx, /\bbg-knob\b/);
+  assert.doesNotMatch(sliderTsx, /data-theme-mode/);
+});
+
 const STRING_LITERAL_RE = /(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
 
 function findOffScaleTailwindTokens(source: string): string[] {
