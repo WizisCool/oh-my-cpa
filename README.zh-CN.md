@@ -117,7 +117,7 @@ docker compose up -d
 
 ## 核心特性
 
-- **网关与路由管理**：统一管理 Codex、Claude、Gemini、Meta Muse、xAI、Vertex AI、DeepSeek 与 OpenAI 兼容渠道、客户端密钥、OAuth 凭据与额度窗口预热、可视化路由泳道、模型操练场，以及默认连接 [OMC Community 插件源](https://github.com/omc-community/omc-plugins) 的插件生态。
+- **网关与路由管理**：统一管理 Codex、Claude、Gemini、Meta Muse、xAI、Vertex AI、DeepSeek 与 OpenAI 兼容渠道、客户端密钥、OAuth 凭据与额度窗口预热、可视化路由泳道、模型操练场，以及默认连接 [OMC-Community 插件源](https://github.com/omc-community/omc-plugins) 的插件生态。
 - **全链路观测与计费**：SSE 实时请求记录与路由流向图、永久聚合统计、多维度洞察分析、OpenRouter 价格自动匹配（含长上下文/分时段/渠道倍率）、11 种展示货币换算与不可篡改审计日志。
 - **配置边界与安全**：结构化表单 / Monaco YAML 双模式配置编辑与改前加密备份、AES-GCM 静态加密、多套主题色板与字体库、内置 Agent 与 MCP 安全审批链路。
 

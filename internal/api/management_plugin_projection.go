@@ -45,8 +45,8 @@ const (
 	// browser resolves elsewhere cannot pass.
 	officialPluginOwner          = "router-for-me"
 	officialPluginRepositoryHost = "github.com"
-	// omcPluginOwner is the GitHub organization Oh My CPA maintains its own plugins in.
-	// Its registry also lists community authors' plugins, which stay in their own accounts.
+	// omcPluginOwner is the GitHub organization that maintains OMC-Community plugins.
+	// Its registry also lists external community authors' plugins, which stay in their own accounts.
 	omcPluginOwner = "omc-community"
 )
 
@@ -380,10 +380,10 @@ func projectPluginStoreSourceErrors(sourceErrors []management.PluginStoreSourceE
 	return result
 }
 
-// projectStorePlugins projects the plugin-store list. Oh My CPA's own registry comes
-// first: the console ships it, so an operator looking for an Oh My CPA plugin should
-// not have to search the list the other registries supply. CPA's order is kept inside
-// each group.
+// projectStorePlugins projects the plugin-store list. The OMC-Community registry comes
+// first: the console enables it by default, so an operator looking for an OMC-Community
+// plugin should not have to search the list the other registries supply. CPA's order is
+// kept inside each group.
 func projectStorePlugins(plugins []management.StorePluginItem, isDemoMode bool) []StorePluginItemDTO {
 	result := make([]StorePluginItemDTO, 0, len(plugins))
 	for _, plugin := range plugins {

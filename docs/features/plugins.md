@@ -3,12 +3,14 @@
 ## Plugin store
 
 The plugin store reads CPA's built-in `official` registry plus `plugins.store-sources`.
-Oh My CPA's own registry is managed through **OMC Settings → Plugin store** or the
-plugin sources list (`omc_plugin_source_enabled`, on by default). Both first-party
-registries also list community code, so the console names each entry by who listed it
-and who maintains its repository: a first-party registry's own publisher (`omc-community`
-for Oh My CPA, `router-for-me` for CPA) installs after one confirmation; every other entry
-requires typing the plugin ID to confirm running code inside the gateway.
+The [OMC-Community plugin registry](https://github.com/omc-community/omc-plugins) is
+managed through **OMC Settings → Plugin store** or the plugin sources list
+(`omc_plugin_source_enabled`, on by default). Both default registries also list external
+community code, so the console names each entry by who listed it and who maintains its
+repository: plugins published directly under a default registry's own GitHub organization
+(`omc-community` for the OMC-Community registry, `router-for-me` for CPA's official
+registry) install after one confirmation; every other entry requires typing the plugin ID
+to confirm running code inside the gateway.
 
 ## Plugin pages
 

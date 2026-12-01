@@ -46,8 +46,31 @@ import { MetaLine } from '../common/MetaLine';
 /** Past this length a description is clamped with a toggle; shorter ones never need one. */
 const DESCRIPTION_CLAMP_CHARS = 150;
 
-/** Where Oh My CPA's registry is maintained and where plugins are submitted to it. */
+/** The GitHub organization that maintains OMC-Community plugins and their registry. */
+const OMC_COMMUNITY_ORG_NAME = 'OMC-Community';
+const OMC_COMMUNITY_ORG_URL = 'https://github.com/omc-community';
+
+/** Where the OMC-Community registry is maintained and where plugins are submitted to it. */
 const OMC_PLUGIN_REGISTRY_URL = 'https://github.com/omc-community/omc-plugins';
+
+function renderOmcSectionDesc(template: string): React.ReactNode {
+  const parts = template.split('{org}');
+  if (parts.length !== 2) return template;
+  return (
+    <>
+      {parts[0]}
+      <a
+        className={styles['inline-link']}
+        href={OMC_COMMUNITY_ORG_URL}
+        target="_blank"
+        rel="noreferrer noopener"
+      >
+        {OMC_COMMUNITY_ORG_NAME}
+      </a>
+      {parts[1]}
+    </>
+  );
+}
 
 interface PluginStorePanelProps {
   store: PluginStoreResponse | undefined;
@@ -67,11 +90,12 @@ interface PluginStorePanelProps {
  * its first cards and a way to the rest, the source switch narrows to one registry, and a
  * card's tag narrows to its kind.
  *
- * Oh My CPA's own registry opens the store as its featured section: its plugins are built
- * for this console, and the plugins its organization maintains install without the typed
- * acknowledgement, as the gateway vendor's own do. The other registries follow, each under
- * its own name, so the source of every card is the section it sits in. Installing a plugin
- * runs its code inside the gateway, so each card still says whose code it is.
+ * The OMC-Community registry opens the store as its featured section: its plugins are built
+ * for this console, and the plugins maintained directly under that organization install
+ * without the typed acknowledgement, as the gateway vendor's own do. The other registries
+ * follow, each under its own name, so the source of every card is the section it sits in.
+ * Installing a plugin runs its code inside the gateway, so each card still says whose code
+ * it is.
  */
 export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefreshing, onManage, onOpenSettings, onConfigureGitHubToken }: PluginStorePanelProps) {
   const t = useT();
@@ -278,7 +302,7 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
         </section>
       ))}
 
-      {/* Oh My CPA's section says it is empty itself; any other chosen source has no section to. */}
+      {/* The OMC-Community section says it is empty itself; any other chosen source has no section to. */}
       {isEmpty && (isNarrowed || (activeSection !== undefined && activeSection.kind !== 'omc')) && (
         <EmptyState className={styles.empty} title={isNarrowed ? t('plugin.search_empty') : t('plugin.source_empty')} />
       )}
@@ -354,9 +378,9 @@ interface OmcShowcaseProps {
 }
 
 /**
- * Oh My CPA's registry, set apart at the top of the store. While the registry is switched
- * off the section stays, offering the switch itself: it is the source this console ships
- * with, and turning it back on should not take a trip to another page.
+ * The OMC-Community registry, set apart at the top of the store. While the registry is
+ * switched off the section stays, offering the switch itself: it is enabled by default in
+ * this console, and turning it back on should not take a trip to another page.
  */
 function OmcShowcase({ section, isDemo, shouldHideEmpty, onOpenSettings, onConfigureGitHubToken, extra, children }: OmcShowcaseProps) {
   const t = useT();
@@ -381,7 +405,7 @@ function OmcShowcase({ section, isDemo, shouldHideEmpty, onOpenSettings, onConfi
           className={styles['showcase-heading']}
           title={t('plugin.omc_section_title')}
           count={section?.entries.length}
-          description={t('plugin.omc_section_desc')}
+          description={renderOmcSectionDesc(t('plugin.omc_section_desc'))}
           extra={(
             <span className={styles['card-links']}>
               {extra}
@@ -454,7 +478,7 @@ const StoreCard = React.memo(function StoreCard({ entry, isFeatured = false, isE
   const description = metadata.description?.trim() ?? '';
   const isLong = description.length > DESCRIPTION_CLAMP_CHARS;
   const actionTitle = isDemo ? t('demo.blocked') : blocked === 'auth' ? t('plugin.auth_required_hint') : undefined;
-  // Inside Oh My CPA's section every entry is tagged with the project's name; the tag says nothing there.
+  // Inside the OMC-Community section every entry is tagged with the console name; the tag says nothing there.
   const tags = isFeatured ? metadata.tags.filter((tag) => !/^(omc|oh[- ]?my[- ]?cpa)$/i.test(tag)) : metadata.tags;
 
   const primaryAction = !entry.installed ? (

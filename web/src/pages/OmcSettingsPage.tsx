@@ -321,7 +321,7 @@ export const OmcSettingsPage: React.FC = () => {
   );
 };
 
-/** PluginSourceGroup is the switch for Oh My CPA's own plugin registry. */
+/** PluginSourceGroup is the switch for the OMC-Community plugin registry. */
 const PluginSourceGroup: React.FC = () => {
   const t = useT();
   const source = useOmcPluginSource();

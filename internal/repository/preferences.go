@@ -163,7 +163,7 @@ const (
 	// interval in hours (0 disables scheduled refreshes while keeping manual refresh working).
 	PreferenceExchangeRateRefresh = "omc_exchange_rate_refresh"
 
-	// PreferenceOMCPluginSource is whether Oh My CPA's own plugin registry is listed in
+	// PreferenceOMCPluginSource is whether the OMC-Community plugin registry is listed in
 	// the plugin store. The server reads it: the store reconciles CPA's
 	// `plugins.store-sources` with it, which is what keeps the registry present without
 	// anyone configuring it and removes it when the operator switches it off. A

@@ -428,7 +428,7 @@ export function PluginSettingsPanel({ isDemo }: PluginSettingsPanelProps) {
 }
 
 /**
- * Oh My CPA's registry, with its switch in place. The switch is the console's own
+ * The OMC-Community registry, with its switch in place. The switch is the console's own
  * preference rather than part of this form's draft: it applies at once, as it does in OMC
  * settings, and the server adds or removes the address from CPA's list on its next read.
  */

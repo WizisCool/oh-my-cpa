@@ -90,7 +90,7 @@ export function matchesInstalledState(plugin: PluginItem, filter: InstalledState
  * CPA's installed list carries what the plugin registered - name, version, author - but
  * not the description, tags or homepage a registry publishes, so an installed card
  * borrows them from the store when the store has been read. When two registries list
- * the same id, the one the plugin was installed from wins, then Oh My CPA's, then the official one.
+ * the same id, the one the plugin was installed from wins, then OMC-Community's, then the official one.
  */
 export function storeListingsByPluginId(entries: readonly StorePluginItem[] | undefined): Map<string, StorePluginItem> {
   const listings = new Map<string, StorePluginItem>();
@@ -111,10 +111,10 @@ export function isStoreInstallBlocked(entry: StorePluginItem): 'auth' | undefine
  * Where a store entry stands, from two facts the server reports separately: which
  * registry listed it and whose code its repository holds.
  *
- * Both first-party registries are catalogues as well as publishers: Oh My CPA's lists
- * the plugins it maintains in its own organization beside community plugins it curates,
- * and CPA's lists community authors' repositories beside the vendor's. Only a first-party
- * registry naming its own publisher's code reads as that publisher's plugin.
+ * Both default registries are catalogues as well as publishers: OMC-Community's lists
+ * the plugins maintained under its GitHub organization beside external community plugins it
+ * curates, and CPA's lists community authors' repositories beside the vendor's. Only a
+ * default registry naming its own publisher's code reads as that publisher's plugin.
  */
 export type StorePluginOrigin = 'omc' | 'omc-community' | 'official' | 'official-source' | 'third-party';
 
@@ -160,19 +160,19 @@ export const STORE_INSTALL_WARNINGS: Record<StorePluginOrigin, StoreInstallWarni
 };
 
 /**
- * One registry's part of the store: Oh My CPA's own plugins first, then CPA's built-in
- * registry, then the community plugins Oh My CPA curates, then the others in the order
+ * One registry's part of the store: OMC-Community's own plugins first, then CPA's built-in
+ * registry, then the community plugins OMC-Community curates, then the others in the order
  * they are configured.
  *
- * Oh My CPA's registry is split in two because its two halves are not the same promise:
+ * The OMC-Community registry is split in two because its two halves are not the same promise:
  * the plugins its organization maintains are the console's featured set, while the ones
- * it curates are community code and sit with the other catalogues. A section exists for
+ * it curates are external community code and sit with the other catalogues. A section exists for
  * every registry the store read or failed to read, so a registry that lists nothing, or
  * could not be read, still has a place to say so.
  */
 export interface StoreSection {
   kind: 'omc' | 'official' | 'omc-community' | 'custom';
-  /** Unique per section; Oh My CPA's curated half carries its registry's id with a suffix. */
+  /** Unique per section; the OMC-Community curated half carries its registry's id with a suffix. */
   sourceId: string;
   name: string;
   url?: string;

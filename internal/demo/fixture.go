@@ -527,7 +527,7 @@ func pluginCatalog() []pluginEntry {
 	plugins := make([]pluginEntry, 0, len(realPluginFixtures)+3)
 	for _, plugin := range realPluginFixtures {
 		plugins = append(plugins, pluginEntry{
-			id: plugin.id, name: plugin.name, version: plugin.installedVersion, author: "Oh My CPA",
+			id: plugin.id, name: plugin.name, version: plugin.installedVersion, author: "OMC-Community",
 			repository: "omc-community/" + plugin.id, logo: realPluginLogo(plugin.id),
 			isEnabled: true, isConfigured: true, isRegistered: true, supportsOAuth: true, supportsQuota: true,
 			configFields: []map[string]any{}, config: map[string]any{"enabled": true},
@@ -583,7 +583,7 @@ func pluginStoreCatalog() []storePluginEntry {
 	for _, plugin := range realPluginFixtures {
 		plugins = append(plugins, storePluginEntry{
 			id: plugin.id, name: plugin.name, version: plugin.version, installedVersion: plugin.installedVersion,
-			author: "Oh My CPA", description: plugin.description, repository: "omc-community/" + plugin.id,
+			author: "OMC-Community", description: plugin.description, repository: "omc-community/" + plugin.id,
 			license: "MIT", tags: []string{"Provider", "OAuth", "OMC"}, logo: realPluginLogo(plugin.id),
 			sourceID: pluginregistry.SourceID(pluginregistry.OMCSourceURL),
 		})
@@ -619,15 +619,15 @@ func pluginStoreCatalog() []storePluginEntry {
 			description: "Routes a caller key to a credential pool by team.",
 			repository:  "cpa-community/team-router", license: "BSD-3-Clause",
 			tags: []string{"routing"}, logo: fixtureLogo("TR", "#BE185D"), sourceID: "community"},
-		// Oh My CPA's own registry: the source the console manages itself, and the one
-		// whose entries it pins above every other registry's.
-		{id: "usage-digest", name: "Usage digest", version: "0.3.0", author: "oh-my-cpa",
+		// OMC-Community registry: the default source the console manages, whose
+		// organization-maintained entries are pinned above every other registry's.
+		{id: "usage-digest", name: "Usage digest", version: "0.3.0", author: "OMC-Community",
 			description: "Posts a daily spend and request summary for this console to a webhook.",
 			repository:  "omc-community/omc-usage-digest", license: "MIT",
 			tags: []string{"observability", "digest"}, logo: fixtureLogo("UD", "#0369A1"),
 			sourceID: pluginregistry.SourceID(pluginregistry.OMCSourceURL)},
 		// The registry also curates community plugins, whose code stays in the author's
-		// own account; the console marks them apart from the ones Oh My CPA maintains.
+		// own account; the console marks them apart from the ones OMC-Community maintains.
 		{id: "model-bench", name: "Model bench", version: "0.2.0", author: "bench-lab",
 			description: "Runs a fixed reasoning set against a model and keeps the scores for comparison.",
 			repository:  "bench-lab/cpa-model-bench", license: "MIT",

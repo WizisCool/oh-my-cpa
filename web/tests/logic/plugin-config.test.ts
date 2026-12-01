@@ -277,7 +277,7 @@ test('plugin config', () => {
       'plugin.third_party_title',
     ],
   );
-  // The store opens with the plugins Oh My CPA maintains; the ones it curates sit after CPA's
+  // The store opens with the plugins OMC-Community maintains; the ones it curates sit after CPA's
   // registry, with the other catalogues. A registry that failed to read keeps a section to say so in.
   const omcOwn = entry({ store_id: 'omc/own', source_id: 'omc', id: 'own', is_official: false, is_omc: true, is_omc_repository: true });
   const omcCurated = entry({ store_id: 'omc/curated', source_id: 'omc', id: 'curated', is_official: false, is_omc: true });
@@ -287,7 +287,7 @@ test('plugin config', () => {
     sources: [
       { id: 'official', name: 'official', url: 'https://o/r.json', is_official: true, is_omc: false },
       { id: 'mirror', name: 'mirror.example', url: 'https://m/r.json', is_official: false, is_omc: false },
-      { id: 'omc', name: 'Oh My CPA', url: 'https://omc/r.json', is_official: false, is_omc: true },
+      { id: 'omc', name: 'OMC-Community', url: 'https://omc/r.json', is_official: false, is_omc: true },
     ],
     source_errors: [{ source_id: 'down', source_name: 'down.example', source_url: 'https://d/r.json', message: '503' }],
     plugins: [],
