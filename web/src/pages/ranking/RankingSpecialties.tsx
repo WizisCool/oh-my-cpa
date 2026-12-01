@@ -207,10 +207,7 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = ({
               leaderMetric={entries[0]?.metric}
               myClientId={myClientId}
               myEntry={data.my_entry ?? null}
-              isSearching={false}
-              onClearSearch={() => undefined}
               emptyText={t('ranking.table.empty_title')}
-              canDock={false}
             />
           </>
         )}

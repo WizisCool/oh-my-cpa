@@ -4,6 +4,7 @@ import {
   BOARD_METRIC_KIND,
   computePreviewModelShares,
   computeRankingMetricRatio,
+  describeRankingRollover,
   describeRankingWindow,
   filterRankingEntries,
   formatCompactServerId,
@@ -52,6 +53,26 @@ test('describeRankingWindow names the covered UTC days from the service\'s half-
   assert.equal(describeRankingWindow('all', '0001-01-01', null, '2026'), null);
   // A bound shaped like a date that no calendar has names no window instead of throwing.
   assert.equal(describeRankingWindow('week', '2026-11-23', '2026-13-40', '2026'), null);
+});
+
+test('describeRankingRollover counts down to the next UTC cut of each rolling period', () => {
+  // Tuesday 2026-12-01 14:06:30 UTC.
+  const now = Date.UTC(2026, 11, 1, 14, 6, 30);
+  assert.deepEqual(describeRankingRollover('today', now), {
+    atMS: Date.UTC(2026, 11, 2),
+    phraseKey: 'ranking.rollover.closes',
+    countdown: { key: 'ranking.rollover.hours', params: { h: 9, m: 54 } },
+  });
+  assert.equal(describeRankingRollover('yesterday', now)?.phraseKey, 'ranking.rollover.next');
+  // Weeks turn on Monday, months on the first, both at 00:00 UTC.
+  assert.deepEqual(describeRankingRollover('week', now)?.countdown, { key: 'ranking.rollover.days', params: { d: 5, h: 9 } });
+  assert.equal(describeRankingRollover('week', Date.UTC(2026, 10, 30))?.atMS, Date.UTC(2026, 11, 7));
+  assert.equal(describeRankingRollover('month', now)?.atMS, Date.UTC(2027, 0, 1));
+  // The last seconds still read as a minute.
+  assert.deepEqual(describeRankingRollover('today', Date.UTC(2026, 11, 1, 23, 59, 50))?.countdown,
+    { key: 'ranking.rollover.minutes', params: { m: 1 } });
+  assert.equal(describeRankingRollover('year', now), null);
+  assert.equal(describeRankingRollover('all', now), null);
 });
 
 test('formatRankingDuration mirrors upstream adaptive millisecond formatting', () => {

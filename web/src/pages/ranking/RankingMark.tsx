@@ -4,7 +4,7 @@ import styles from './RankingPage.module.css';
 
 /** The ranking service's home, which the attribution links to. */
 export const RANKING_PROJECT_URL = 'https://github.com/router-for-me/cpa-usage-ranking';
-export const RANKING_PROJECT_NAME = 'CPA Usage Ranking';
+export const RANKING_PROJECT_NAME = 'CPA-Usage-Ranking';
 /** The repository's own spelling, as GitHub names it under the upstream organization. */
 export const RANKING_PROJECT_SLUG = 'router-for-me/cpa-usage-ranking';
 
@@ -43,9 +43,17 @@ export const RankingMark: React.FC<{ size?: number; className?: string }> = ({ s
   );
 };
 
-/** The board's credit line: the service the standings come from, and the way to its source. */
+/** Stands in for the service's name while the credit line is split around it. */
+const NAME_SLOT = '\u0000';
+
+/**
+ * The standings' credit line, closing the board the way a table credits its data: the service's mark
+ * and its name, linked to the source. The sentence comes from the catalog whole, so each language
+ * keeps its own word order around the name.
+ */
 export const RankingAttribution: React.FC = () => {
   const { t } = useI18n();
+  const [before = '', after = ''] = t('ranking.attribution', { name: NAME_SLOT }).split(NAME_SLOT);
   return (
     <a
       className={styles['attribution']}
@@ -54,8 +62,12 @@ export const RankingAttribution: React.FC = () => {
       rel="noopener noreferrer"
       data-testid="ranking-attribution"
     >
-      <RankingMark size={14} />
-      <span>{t('ranking.attribution', { name: RANKING_PROJECT_NAME })}</span>
+      <RankingMark size={12} className={styles['attribution-mark']} />
+      <span>
+        {before}
+        <span className={styles['attribution-name']}>{RANKING_PROJECT_NAME}</span>
+        {after}
+      </span>
     </a>
   );
 };
