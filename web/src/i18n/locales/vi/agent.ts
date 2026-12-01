@@ -312,6 +312,8 @@ export default {
   'agent.capability.routing_read.description': 'Đọc mức ưu tiên, trọng số và trạng thái của mọi khóa nhà cung cấp và thông tin xác thực OAuth, cùng cài đặt định tuyến.',
   'agent.capability.routing_apply': 'Áp dụng định tuyến',
   'agent.capability.routing_apply.description': 'Đổi mức ưu tiên, trọng số và cài đặt định tuyến dựa trên phiên bản đã đọc, sao lưu cấu hình trước.',
+  'agent.capability.routing_release_session_affinity': 'Gỡ gắn kết phiên',
+  'agent.capability.routing_release_session_affinity.description': 'Gỡ gắn kết phiên dính của CPA theo session_id hoặc thông tin xác thực mà không làm gián đoạn yêu cầu đang chạy.',
   'agent.capability.providers_set_status': 'Bật hoặc tắt nhà cung cấp',
   'agent.capability.providers_set_status.description': 'Bật hoặc tắt một nhà cung cấp API; tắt sẽ làm gián đoạn nhà cung cấp đó với bên gọi.',
   'agent.capability.providers_update': 'Sửa nhà cung cấp',

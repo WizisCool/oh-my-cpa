@@ -26,6 +26,10 @@ func TestCredentialRecoveryProjectionAndVerification(t *testing.T) {
 	for _, test := range []struct{ code, wantCode string }{
 		{"invalid_grant", "invalid_grant"},
 		{"refresh_outcome_unknown", "refresh_outcome_unknown"},
+		{"antigravity_terminal_oauth_grant", "antigravity_terminal_oauth_grant"},
+		{"tos_violation", "tos_violation"},
+		{"validation_required", "validation_required"},
+		{"terminal_unauthorized", "terminal_unauthorized"},
 		{"new_provider_error", "refresh_failed"},
 		{"refresh_outcome_unknown OPAQUE-SECRET", "refresh_failed"},
 	} {

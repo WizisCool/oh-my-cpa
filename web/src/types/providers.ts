@@ -129,6 +129,8 @@ export interface ProviderBehavior {
   /** Claude-only: trust the key's custom base URL with Anthropic native tool search. */
   native_tool_search?: boolean;
   support_prompt_cache_key?: boolean;
+  /** Gemini and Interactions: preserve Vertex AI bare-Tink thought signatures for Vertex-backed relays. */
+  allow_vertex_signatures?: boolean;
   /** Vertex-only: native Vertex Interactions API routing for the key. */
   interactions?: boolean;
 }

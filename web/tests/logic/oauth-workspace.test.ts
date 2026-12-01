@@ -903,6 +903,16 @@ test('an unresolved refresh has specific guidance without changing independent e
   for (const code of ['refresh_failed', 'invalid_grant', 'new_provider_error']) {
     assert.equal(renewalDetail(file({ requires_sign_in: true, refresh_error: { code } })), 'recovery.sign_in_hint');
   }
+  for (const [code, expectedHint] of [
+    ['antigravity_terminal_oauth_grant', 'recovery.antigravity_terminal_oauth_grant_hint'],
+    ['tos_violation', 'recovery.tos_violation_hint'],
+    ['validation_required', 'recovery.validation_required_hint'],
+    ['terminal_unauthorized', 'recovery.terminal_unauthorized_hint'],
+    ['antigravity_tos_pool_paused', 'recovery.antigravity_tos_pool_paused_hint'],
+  ] as const) {
+    assert.equal(renewalDetail(file({ requires_sign_in: true, refresh_error: { code } })), expectedHint);
+    assert.equal(renewalDetail(file({ refresh_error: { code } })), expectedHint);
+  }
 });
 
 test('verification outcomes classify 409 verification_not_applied separately from plain failure', () => {

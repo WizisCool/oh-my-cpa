@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,5 +121,82 @@ func TestRoutingApplyPreviewsAndAppliesThePreparedPlan(t *testing.T) {
 	}
 	if len(applied) != 1 || applied[0].Revision != board.Revision || *applied[0].Members[0].Priority != 10 {
 		t.Fatalf("applied = %+v", applied)
+	}
+}
+
+func TestRoutingReleaseSessionAffinityCapability(t *testing.T) {
+	ctx := context.Background()
+	database, err := repository.Open(ctx, filepath.Join(t.TempDir(), "routing-affinity.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	repo := repository.New(database)
+	cipher, err := appcrypto.New(strings.Repeat("r", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var seen []management.SessionAffinityReleaseSelector
+	service := &Service{
+		ReleaseSessionAffinity: func(_ context.Context, selector management.SessionAffinityReleaseSelector) (SessionAffinityReleaseOutcome, error) {
+			seen = append(seen, selector)
+			return SessionAffinityReleaseOutcome{
+				SessionID:    selector.SessionID,
+				AuthIndex:    selector.AuthIndex,
+				Removed:      3,
+				CacheRemoved: 2,
+				LCPRemoved:   1,
+				Active:       true,
+			}, nil
+		},
+	}
+	registry := capability.NewRegistry()
+	if err := service.registerRouting(registry); err != nil {
+		t.Fatal(err)
+	}
+	executor := &capability.Executor{Registry: registry, Store: repository.AgentStore{Repo: repo, Cipher: cipher}}
+	principal := capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true}
+
+	// Empty and mutually exclusive selectors are rejected before preparing a pending operation.
+	for _, bad := range []string{`{}`, `{"session_id":"s1","auth_index":"a1"}`, `{"session_id":"s1","name":"cred.json"}`} {
+		if res, err := executor.Invoke(ctx, principal, "routing_release_session_affinity", json.RawMessage(bad), ""); err != nil || res.Code != "invalid_parameters" || res.OperationID != "" {
+			t.Fatalf("invalid %s: res=%+v err=%v", bad, res, err)
+		}
+	}
+
+	// Valid credential selector prepares a preview and runs only after approval.
+	res, err := executor.Invoke(ctx, principal, "routing_release_session_affinity", json.RawMessage(`{"auth_index":"idx-1","name":"a.json"}`), "")
+	if err != nil || res.Status != "pending" || res.OperationID == "" {
+		t.Fatalf("prepare: res=%+v err=%v", res, err)
+	}
+	if len(seen) != 0 {
+		t.Fatal("released before operator approval")
+	}
+	op, err := executor.Decide(ctx, principal, res.OperationID, true, "")
+	if err != nil || op.Result.Status != "success" {
+		t.Fatalf("approve: op=%+v err=%v", op, err)
+	}
+	if len(seen) != 1 || seen[0].AuthIndex != "idx-1" || seen[0].Name != "a.json" {
+		t.Fatalf("seen = %+v", seen)
+	}
+
+	// Unsupported CPA refusal stays a definite capability_unavailable error rather than an uncertain write outcome.
+	service.ReleaseSessionAffinity = func(context.Context, management.SessionAffinityReleaseSelector) (SessionAffinityReleaseOutcome, error) {
+		return SessionAffinityReleaseOutcome{}, errors.New("capability_unavailable")
+	}
+	unsupportedRes, err := executor.Invoke(ctx, principal, "routing_release_session_affinity", json.RawMessage(`{"session_id":"sess-old-cpa"}`), "")
+	if err != nil || unsupportedRes.Status != "pending" {
+		t.Fatalf("prepare unsupported: res=%+v err=%v", unsupportedRes, err)
+	}
+	unsupportedOp, err := executor.Decide(ctx, principal, unsupportedRes.OperationID, true, "")
+	if err != nil || unsupportedOp.Result.Status != "error" || unsupportedOp.Result.Code != "capability_unavailable" {
+		t.Fatalf("unsupported refusal became uncertain: op=%+v err=%v", unsupportedOp, err)
+	}
+
+	// Missing wiring fails during preview with capability_unavailable so operators cannot approve an unrunnable op.
+	service.ReleaseSessionAffinity = nil
+	if res, err := executor.Invoke(ctx, principal, "routing_release_session_affinity", json.RawMessage(`{"session_id":"sess-1"}`), ""); capability.ErrorCode(err) != "capability_unavailable" || res.OperationID != "" {
+		t.Fatalf("nil handler preview: res=%+v err=%v", res, err)
 	}
 }

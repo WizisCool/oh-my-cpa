@@ -250,3 +250,49 @@ for (const [fieldId, exampleValue] of [['requestRetry', 3], ['maxRetryInterval',
     assert.equal(currentDoc.toString(), serverDoc.toString());
   });
 }
+
+test('Antigravity AICode endpoint mode normalizes padded/mixed-case server values and round-trips cleanly', () => {
+  const field = schemaField('antigravityAICodeEndpointMode');
+  const paddedYaml = 'oauth:\n  providers:\n    antigravity:\n      aicode-endpoint-mode: " V1ALPHA "\n';
+  const serverDoc = parseDocument(paddedYaml);
+  const currentDoc = parseDocument(paddedYaml);
+
+  assert.equal(getFieldSemanticValue(serverDoc, field), 'v1alpha');
+  assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), true);
+
+  updateFieldWithBaseline(currentDoc, serverDoc, field, 'auto');
+  assert.equal(getFieldSemanticValue(currentDoc, field), 'auto');
+  assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), false);
+
+  // Reverting to the normalized baseline value restores the original server node cleanly.
+  updateFieldWithBaseline(currentDoc, serverDoc, field, 'v1alpha');
+  assert.equal(currentDoc.toString(), serverDoc.toString());
+  assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), true);
+
+  // An omitted setting defaults to v1internal and cleans up empty ancestors on revert.
+  const emptyYaml = 'server:\n  port: 8317\n';
+  const emptyServer = parseDocument(emptyYaml);
+  const emptyDraft = parseDocument(emptyYaml);
+  assert.equal(getFieldSemanticValue(emptyServer, field), 'v1internal');
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, 'v1alpha');
+  assert.equal(emptyDraft.getIn(field.yamlPath), 'v1alpha');
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, 'v1internal');
+  assert.equal(emptyDraft.has('oauth'), false);
+  assert.equal(emptyDraft.toString(), emptyServer.toString());
+});
+
+test('Antigravity skip-refresh-on-tos-violation toggles and restores clean baseline', () => {
+  const field = schemaField('antigravitySkipRefreshOnTOSViolation');
+  const originalYaml = 'server:\n  port: 8317\n';
+  const serverDoc = parseDocument(originalYaml);
+  const currentDoc = parseDocument(originalYaml);
+
+  assert.equal(getFieldSemanticValue(serverDoc, field), false);
+  updateFieldWithBaseline(currentDoc, serverDoc, field, true);
+  assert.equal(currentDoc.getIn(field.yamlPath), true);
+  assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), false);
+
+  updateFieldWithBaseline(currentDoc, serverDoc, field, false);
+  assert.equal(currentDoc.has('oauth'), false);
+  assert.equal(currentDoc.toString(), serverDoc.toString());
+});

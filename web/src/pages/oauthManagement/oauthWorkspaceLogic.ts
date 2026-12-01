@@ -64,6 +64,7 @@ export interface OAuthWorkspaceRecord {
   canDeleteFile: boolean;
   canRefreshQuota: boolean;
   canClearCooldown: boolean;
+  canReleaseSessionAffinity: boolean;
   canRedeemCredit: boolean;
 }
 
@@ -341,6 +342,7 @@ export function buildOAuthWorkspaceProjection(
           && quota.capabilities?.clear_cooldown_supported
           && (quota.active_cooldown?.is_active || (quota.model_cooldowns?.length ?? 0) > 0),
       ),
+      canReleaseSessionAffinity: Boolean((authIndex && uniqueIndex) || (name && uniqueFileTarget)),
       // The bank of credits decides whether redeeming is offered. Upstream's
       // `applicable_available_count` is not the gate: it refines which credits would apply
       // right now, while the consume response is what states the outcome.

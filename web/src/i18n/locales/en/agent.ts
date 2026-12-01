@@ -312,6 +312,8 @@ export default {
   'agent.capability.routing_read.description': 'Reads the priority, weights and state of every provider key and OAuth credential, and the routing settings.',
   'agent.capability.routing_apply': 'Apply routing',
   'agent.capability.routing_apply.description': 'Changes priorities, weights and routing settings against the version read, backing up the configuration first.',
+  'agent.capability.routing_release_session_affinity': 'Release session affinity',
+  'agent.capability.routing_release_session_affinity.description': 'Releases CPA sticky session-affinity bindings for one session or credential without interrupting in-flight requests.',
   'agent.capability.providers_set_status': 'Enable or disable a provider',
   'agent.capability.providers_set_status.description': 'Enables or disables one API provider; disabling interrupts it for callers.',
   'agent.capability.providers_update': 'Edit a provider',

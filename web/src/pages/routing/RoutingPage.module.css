@@ -12,6 +12,8 @@
 .policy-label { color: var(--fg); font-size: var(--text-sm); font-weight: 600; }
 .policy-hint { color: var(--muted); font-size: var(--text-sm); }
 .policy-inline { display: inline-flex; align-items: center; gap: 10px; }
+.policy-affinity-action { display: flex; justify-content: flex-start; margin-top: -4px; }
+.session-release-field { display: flex; flex-direction: column; gap: 6px; }
 .ttl-input { width: 72px; font-family: var(--font-mono); }
 /* The option is a glyph beside a label rather than a line of text, so it is centred in the item as
    a box: on the text's baseline it sat at the item's foot. */

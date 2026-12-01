@@ -5,7 +5,12 @@ import {
   updateFieldWithBaseline,
   isConfigSemanticallyEqual,
 } from '../../src/components/config/configDirty.ts';
-import { ALL_CONFIG_FIELDS, type ConfigFieldDefinition } from '../../src/types/configSchema.ts';
+import {
+  ALL_CONFIG_FIELDS,
+  ANTIGRAVITY_AICODE_ENDPOINT_MODES,
+  CONFIG_GROUPS,
+  type ConfigFieldDefinition,
+} from '../../src/types/configSchema.ts';
 import { readOutline } from '../../src/components/config/outlineReading.ts';
 import { describeConfigSaveError } from '../../src/components/config/configSaveErrors.ts';
 import { ApiError } from '../../src/api/client.ts';
@@ -54,6 +59,24 @@ test('Every session-affinity rebind mode CPA accepts is offered', () => {
     schemaField('routingSessionAffinityRebindOn').options?.map((option) => option.value),
     ['any', 'quota', 'never'],
   );
+});
+
+test('Antigravity behavior exposes AICode endpoint modes from the shared tuple and TOS refresh skip', () => {
+  const modeField = schemaField('antigravityAICodeEndpointMode');
+  assert.deepEqual(
+    modeField.options?.map((option) => option.value),
+    [...ANTIGRAVITY_AICODE_ENDPOINT_MODES],
+  );
+  assert.deepEqual(modeField.yamlPath, ['oauth', 'providers', 'antigravity', 'aicode-endpoint-mode']);
+  assert.equal(modeField.defaultValue, 'v1internal');
+
+  const skipField = schemaField('antigravitySkipRefreshOnTOSViolation');
+  assert.deepEqual(skipField.yamlPath, ['oauth', 'providers', 'antigravity', 'skip-refresh-on-tos-violation']);
+  assert.equal(skipField.defaultValue, false);
+
+  const group = CONFIG_GROUPS.find((item) => item.id === 'grp_antigravity_behavior');
+  assert.ok(group?.fieldIds.includes('antigravityAICodeEndpointMode'));
+  assert.ok(group?.fieldIds.includes('antigravitySkipRefreshOnTOSViolation'));
 });
 
 test('State Machine: Initial -> Loading -> Error blocks editing and saving', () => {

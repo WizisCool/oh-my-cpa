@@ -120,6 +120,7 @@ import {
   Trophy,
   Type,
   Undo2,
+  Unlink,
   Upload,
   Video,
   WrapText,
@@ -209,6 +210,7 @@ export const DashboardOutlined = /*#__PURE__*/ createIcon(LayoutDashboard, 'omc-
 export const DatabaseOutlined = /*#__PURE__*/ createIcon(Database, 'omc-icon-database');
 export const DeleteOutlined = /*#__PURE__*/ createIcon(Trash2, 'omc-icon-delete');
 export const DesktopOutlined = /*#__PURE__*/ createIcon(Monitor, 'omc-icon-desktop');
+export const DisconnectOutlined = /*#__PURE__*/ createIcon(Unlink, 'omc-icon-disconnect');
 export const DollarOutlined = /*#__PURE__*/ createIcon(DollarSign, 'omc-icon-dollar');
 export const DownOutlined = /*#__PURE__*/ createIcon(ChevronDown, 'omc-icon-down');
 export const DownloadOutlined = /*#__PURE__*/ createIcon(Download, 'omc-icon-download');

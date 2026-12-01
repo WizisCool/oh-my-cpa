@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { NumberInput } from '../../components/common/NumberInput';
@@ -9,7 +10,7 @@ import { SectionHeading } from '../../components/common/SectionHeading';
 import { SettingRow } from '../../components/common/SettingRow';
 import { Switch } from '../../components/common/Switch';
 import { Fold } from '../../components/common/Fold';
-import { DownOutlined, RightOutlined } from '../../components/icons';
+import { DisconnectOutlined, DownOutlined, RightOutlined } from '../../components/icons';
 import type { RoutingSettings, RoutingStrategy } from '../../types/routing';
 import styles from './RoutingPage.module.css';
 
@@ -39,6 +40,7 @@ export interface PolicyStripProps {
   settings: RoutingSettings;
   onChange: (settings: RoutingSettings) => void;
   disabled?: boolean;
+  onOpenReleaseSession?: () => void;
 }
 
 /**
@@ -46,7 +48,7 @@ export interface PolicyStripProps {
  * requests, whether a session stays on one credential, and how far a failing request travels. The
  * strategy is the one choice every tier reads, so it leads; failover is folded until it is wanted.
  */
-export const PolicyStrip: React.FC<PolicyStripProps> = ({ settings, onChange, disabled }) => {
+export const PolicyStrip: React.FC<PolicyStripProps> = ({ settings, onChange, disabled, onOpenReleaseSession }) => {
   const t = useT();
   const [isFailoverOpen, setIsFailoverOpen] = React.useState(false);
   const set = <K extends keyof RoutingSettings>(key: K, value: RoutingSettings[K]) => onChange({ ...settings, [key]: value });
@@ -102,6 +104,19 @@ export const PolicyStrip: React.FC<PolicyStripProps> = ({ settings, onChange, di
           </span>
         )}
       />
+      {settings.session_affinity && onOpenReleaseSession && (
+        <div className={styles['policy-affinity-action']}>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<DisconnectOutlined />}
+            disabled={disabled}
+            onClick={onOpenReleaseSession}
+          >
+            {t('orch.release_session_btn')}
+          </Button>
+        </div>
+      )}
       <button
         type="button"
         className={styles['failover-toggle']}

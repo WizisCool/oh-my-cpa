@@ -213,6 +213,7 @@ export default {
   'audit.action.github_token.save': 'Cập nhật token GitHub',
   'audit.action.github_token.clear': 'Xóa token GitHub',
   'audit.action.routing.apply': 'Áp dụng cấu hình định tuyến',
+  'audit.action.routing.release_session_affinity': 'Gỡ gắn kết phiên',
   'audit.action.plugin.settings': 'Thay đổi cài đặt hệ thống plugin',
   'audit.action.pricing.model.dismiss_candidate': 'Bỏ qua một giá đề xuất',
   'audit.action.pricing.model.price_unpriced': 'Tính giá request chưa có giá theo giá hiện tại',

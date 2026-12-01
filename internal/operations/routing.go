@@ -204,6 +204,59 @@ type RoutingOutcome struct {
 	Board *RoutingBoard `json:"board,omitempty"`
 }
 
+const maxSessionAffinitySelectorBytes = 512
+
+// SessionAffinityReleaseInput specifies either a single session_id or a credential
+// selector (auth_index and/or name) whose sticky session-affinity bindings should be released.
+type SessionAffinityReleaseInput struct {
+	SessionID string `json:"session_id,omitempty"`
+	AuthIndex string `json:"auth_index,omitempty"`
+	Name      string `json:"name,omitempty"`
+}
+
+// SessionAffinityReleaseOutcome reports the result of releasing sticky session-affinity bindings.
+type SessionAffinityReleaseOutcome struct {
+	SessionID    string `json:"session_id,omitempty"`
+	AuthIndex    string `json:"auth_index,omitempty"`
+	Removed      int    `json:"removed"`
+	CacheRemoved int    `json:"cache_removed"`
+	LCPRemoved   int    `json:"lcp_removed"`
+	Active       bool   `json:"active"`
+}
+
+// NormalizeSessionAffinityRelease validates mutually exclusive session_id vs auth_index/name selectors.
+func NormalizeSessionAffinityRelease(input SessionAffinityReleaseInput) (management.SessionAffinityReleaseSelector, error) {
+	sessionID := strings.TrimSpace(input.SessionID)
+	authIndex := strings.TrimSpace(input.AuthIndex)
+	name := strings.TrimSpace(input.Name)
+
+	hasSession := sessionID != ""
+	hasCredential := authIndex != "" || name != ""
+	if !hasSession && !hasCredential {
+		return management.SessionAffinityReleaseSelector{}, invalidParameters{"session_id, auth_index, or name is required"}
+	}
+	if hasSession && hasCredential {
+		return management.SessionAffinityReleaseSelector{}, invalidParameters{"specify either session_id or auth_index/name, not both"}
+	}
+	for label, value := range map[string]string{
+		"session_id": sessionID,
+		"auth_index": authIndex,
+		"name":       name,
+	} {
+		if len(value) > maxSessionAffinitySelectorBytes {
+			return management.SessionAffinityReleaseSelector{}, invalidParameters{label + " is too long"}
+		}
+		if strings.ContainsAny(value, "\r\n\x00") {
+			return management.SessionAffinityReleaseSelector{}, invalidParameters{label + " contains invalid characters"}
+		}
+	}
+	return management.SessionAffinityReleaseSelector{
+		SessionID: sessionID,
+		AuthIndex: authIndex,
+		Name:      name,
+	}, nil
+}
+
 // NormalizeRoutingPlan validates a plan's shape and settings without reading the board.
 func NormalizeRoutingPlan(plan RoutingPlan) (NormalizedRoutingPlan, error) {
 	if strings.TrimSpace(plan.Revision) == "" {
@@ -382,7 +435,7 @@ func (s *Service) registerRouting(registry *capability.Registry) error {
 	}
 	metadata := Meta("routing_apply", "Apply a routing plan from routing_read: new priorities and weights for named members (key from the board) and changed routing settings. Moving a member to a priority above every other makes it serve first. Writes CPA configuration after a backup; credentials are updated one by one.", "write", "high")
 	metadata.Invalidates = []string{"management-routing", "management-providers", "management-auth-files", "providers"}
-	return capability.Register(registry, metadata, func(ctx context.Context, input RoutingPlan) (capability.Preview, error) {
+	if err := capability.Register(registry, metadata, func(ctx context.Context, input RoutingPlan) (capability.Preview, error) {
 		plan, err := NormalizeRoutingPlan(input)
 		if err != nil {
 			return capability.Preview{}, err
@@ -413,5 +466,41 @@ func (s *Service) registerRouting(registry *capability.Registry) error {
 			return RoutingOutcome{}, errors.New("unavailable")
 		}
 		return s.ApplyRouting(ctx, plan)
+	}); err != nil {
+		return err
+	}
+
+	releaseMeta := Meta("routing_release_session_affinity", "Release CPA sticky session-affinity bindings for one session_id or for all sessions pinned to one credential (auth_index and/or name). In-flight requests are unaffected.", "write", "high")
+	releaseMeta.Invalidates = []string{"management-routing"}
+	return capability.Register(registry, releaseMeta, func(_ context.Context, input SessionAffinityReleaseInput) (capability.Preview, error) {
+		selector, err := NormalizeSessionAffinityRelease(input)
+		if err != nil {
+			return capability.Preview{}, err
+		}
+		if s.ReleaseSessionAffinity == nil {
+			return capability.Preview{}, errors.New("capability_unavailable")
+		}
+		target := "credential:" + selector.AuthIndex
+		if selector.SessionID != "" {
+			target = "session:" + safeLabel(selector.SessionID)
+		} else if selector.AuthIndex == "" {
+			target = "credential:" + safeLabel(selector.Name)
+		}
+		return capability.Preview{
+			Target: target,
+			Changes: map[string]any{
+				"action":   "release_session_affinity",
+				"selector": selector,
+			},
+		}, nil
+	}, func(ctx context.Context, input SessionAffinityReleaseInput, _, _ string) (SessionAffinityReleaseOutcome, error) {
+		selector, err := NormalizeSessionAffinityRelease(input)
+		if err != nil {
+			return SessionAffinityReleaseOutcome{}, err
+		}
+		if s.ReleaseSessionAffinity == nil {
+			return SessionAffinityReleaseOutcome{}, errors.New("capability_unavailable")
+		}
+		return s.ReleaseSessionAffinity(ctx, selector)
 	})
 }

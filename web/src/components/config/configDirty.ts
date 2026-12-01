@@ -20,6 +20,21 @@ export function getFieldYamlPath(doc: Document | null, field: ConfigFieldDefinit
  * document, so the default fallback has to be symmetric: without it, a key the
  * operator never touched would look changed merely because one side is absent.
  */
+function normalizeSelectFieldValue(raw: unknown, field: ConfigFieldDefinition): unknown {
+  if (field.type !== 'select' || typeof raw !== 'string') return raw;
+  const trimmed = raw.trim();
+  if (trimmed === '') return field.defaultValue;
+  const folded = trimmed.toLowerCase();
+  const matched = field.options?.find((opt) => {
+    const wire = opt.yamlValue ?? opt.value;
+    return typeof wire === 'string'
+      ? wire.toLowerCase() === folded
+      : String(opt.value).toLowerCase() === folded;
+  });
+  if (matched) return matched.yamlValue ?? matched.value;
+  return trimmed;
+}
+
 export function getFieldSemanticValue(
   doc: Document | null,
   field: ConfigFieldDefinition
@@ -29,10 +44,10 @@ export function getFieldSemanticValue(
   if (node === undefined || node === null) {
     return field.defaultValue;
   }
-  if (typeof node === 'object' && 'toJSON' in node && typeof (node as { toJSON: () => unknown }).toJSON === 'function') {
-    return (node as { toJSON: () => unknown }).toJSON();
-  }
-  return node;
+  const value = typeof node === 'object' && 'toJSON' in node && typeof (node as { toJSON: () => unknown }).toJSON === 'function'
+    ? (node as { toJSON: () => unknown }).toJSON()
+    : node;
+  return normalizeSelectFieldValue(value, field);
 }
 
 /**

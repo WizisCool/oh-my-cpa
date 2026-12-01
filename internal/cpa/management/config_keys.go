@@ -97,6 +97,10 @@ type ConfigAPIKey struct {
 	// native tool search for Codex tool_search (CPA v8.0.24+); it takes effect
 	// only while upstream.claude.tool-search is on.
 	NativeToolSearch bool `json:"native-tool-search,omitempty"`
+	// AllowVertexSignatures preserves Vertex AI bare-Tink thoughtSignature values
+	// on Gemini and Interactions keys (CPA v8.1.10+) for custom relays backed by
+	// Vertex AI.
+	AllowVertexSignatures bool `json:"allow-vertex-signatures,omitempty"`
 
 	extra       wireExtras
 	pool        *configKeyPool

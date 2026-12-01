@@ -471,6 +471,32 @@ func (h *Handler) operationsService() *operations.Service {
 		}
 		return outcome, err
 	}
+	service.ReleaseSessionAffinity = func(ctx context.Context, selector management.SessionAffinityReleaseSelector) (operations.SessionAffinityReleaseOutcome, error) {
+		client, err := h.capabilityClient(ctx)
+		if err != nil {
+			return operations.SessionAffinityReleaseOutcome{}, err
+		}
+		// The capability executor owns the audit of an Agent operation.
+		outcome, err := h.releaseSessionAffinity(ctx, client, selector, func(string, string, string, string, map[string]any) error { return nil })
+		if err != nil {
+			var refusal *providerWriteError
+			if errors.As(err, &refusal) {
+				switch refusal.code {
+				case "invalid_parameters":
+					return operations.SessionAffinityReleaseOutcome{}, errors.New("invalid_parameters")
+				case sessionAffinityCredentialNotFoundCode:
+					return operations.SessionAffinityReleaseOutcome{}, errors.New("resource_missing")
+				case sessionAffinityUnsupportedCode:
+					return operations.SessionAffinityReleaseOutcome{}, errors.New("capability_unavailable")
+				}
+			}
+			if errors.Is(err, errProviderWriteBusy) {
+				return operations.SessionAffinityReleaseOutcome{}, errors.New("write_busy")
+			}
+			return operations.SessionAffinityReleaseOutcome{}, mapAgentProviderError(err)
+		}
+		return outcome, nil
+	}
 	h.bindProviderOperations(service)
 	h.bindWarmupOperations(service)
 	return service

@@ -312,6 +312,8 @@ export default {
   "agent.capability.routing_read.description": "Membaca keutamaan, pemberat dan keadaan setiap kunci penyedia dan kelayakan OAuth, serta tetapan penghalaan.",
   "agent.capability.routing_apply": "Gunakan penghalaan",
   "agent.capability.routing_apply.description": "Menukar keutamaan, pemberat dan tetapan penghalaan berdasarkan versi yang dibaca, dengan sandaran konfigurasi terlebih dahulu.",
+  "agent.capability.routing_release_session_affinity": "Lepaskan pertalian sesi",
+  "agent.capability.routing_release_session_affinity.description": "Melepaskan ikatan pertalian sesi melekit CPA bagi satu sesi atau kelayakan tanpa mengganggu permintaan yang sedang berjalan.",
   "agent.capability.providers_set_status": "Dayakan atau lumpuhkan penyedia",
   "agent.capability.providers_set_status.description": "Mendayakan atau melumpuhkan satu penyedia API; melumpuhkan menghentikannya untuk pemanggil.",
   "agent.capability.providers_update": "Sunting penyedia",

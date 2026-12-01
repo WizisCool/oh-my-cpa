@@ -309,6 +309,8 @@ export default {
   'agent.capability.routing_read.description': '读取各提供商密钥和 OAuth 凭据的优先级、权重与状态，以及路由设置。',
   'agent.capability.routing_apply': '应用路由编排',
   'agent.capability.routing_apply.description': '按读取到的版本调整优先级、权重和路由设置，写入前备份配置。',
+  'agent.capability.routing_release_session_affinity': '释放会话亲和性',
+  'agent.capability.routing_release_session_affinity.description': '按 session_id 或凭据解除 CPA 粘性会话路由绑定，不影响在途请求。',
   'agent.capability.providers_set_status': '启用或停用提供方',
   'agent.capability.providers_set_status.description': '启用或停用一个 API 提供方；停用会中断调用方对它的使用。',
   'agent.capability.providers_update': '编辑提供方',

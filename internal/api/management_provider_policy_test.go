@@ -402,6 +402,88 @@ func TestClaudeKeyStoresNativeToolSearch(t *testing.T) {
 	}
 }
 
+func TestProviderAllowVertexSignaturesGeminiAndInteractions(t *testing.T) {
+	for _, family := range []string{"gemini", "interactions"} {
+		t.Run(family, func(t *testing.T) {
+			fixture := newProviderTestFixture(t)
+			var groups []map[string]any
+			if err := json.Unmarshal([]byte(`[{
+				"name": "vertex-relay",
+				"base-url": "https://relay.test/v1",
+				"allow-vertex-signatures": true,
+				"keys": [{"api-key": "sk-g-1"}, {"api-key": "sk-g-2"}]
+			}]`), &groups); err != nil {
+				t.Fatal(err)
+			}
+			fixture.state.mu.Lock()
+			fixture.state.storedGroups = map[string][]map[string]any{family: groups}
+			*fixture.state.providerList(family) = flattenGroups(family, groups, []map[string]any{
+				{"api-key": "sk-g-1", "auth-index": "g-1"},
+				{"api-key": "sk-g-2", "auth-index": "g-2"},
+			})
+			fixture.state.mu.Unlock()
+
+			id0 := idPrefixForFamily(family) + "0"
+			id1 := idPrefixForFamily(family) + "1"
+			if listed := listedProvider(t, fixture, id0); listed.Behavior == nil || listed.Behavior.AllowVertexSignatures == nil || !*listed.Behavior.AllowVertexSignatures {
+				t.Fatalf("%s initial behaviour = %+v, want allow_vertex_signatures=true", id0, listed.Behavior)
+			}
+
+			// Toggling key 0 off must persist an explicit false override inside the group rather than silently re-inheriting true.
+			body := fmt.Sprintf(`{"family":%q,"name":"Relay","base_url":"https://relay.test/v1","keys":[{"api_key":""}],"behavior":{"allow_vertex_signatures":false}}`, family)
+			if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/"+id0, body); resp.StatusCode != http.StatusOK {
+				t.Fatalf("update = %d %s", resp.StatusCode, payload)
+			}
+			if listed := listedProvider(t, fixture, id0); listed.Behavior == nil || listed.Behavior.AllowVertexSignatures == nil || *listed.Behavior.AllowVertexSignatures {
+				t.Fatalf("%s after disable = %+v, want allow_vertex_signatures=false", id0, listed.Behavior)
+			}
+			if listed := listedProvider(t, fixture, id1); listed.Behavior == nil || listed.Behavior.AllowVertexSignatures == nil || !*listed.Behavior.AllowVertexSignatures {
+				t.Fatalf("%s sibling = %+v, want allow_vertex_signatures=true preserved", id1, listed.Behavior)
+			}
+
+			fixture.state.mu.Lock()
+			gotGroups := fixture.state.storedGroups[family]
+			fixture.state.mu.Unlock()
+			if len(gotGroups) != 1 || gotGroups[0]["allow-vertex-signatures"] != true {
+				t.Fatalf("stored groups = %#v, want single group keeping allow-vertex-signatures=true", gotGroups)
+			}
+			keys := anyList(gotGroups[0]["keys"])
+			if keys[0].(map[string]any)["allow-vertex-signatures"] != false {
+				t.Fatalf("key 0 = %#v, want explicit allow-vertex-signatures=false override", keys[0])
+			}
+			if _, has := keys[1].(map[string]any)["allow-vertex-signatures"]; has {
+				t.Fatalf("key 1 = %#v, want inherited true without redundant key field", keys[1])
+			}
+		})
+	}
+
+	t.Run("rejected_on_other_families", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		*fixture.state.providerList("claude") = []map[string]any{{"api-key": "sk-claude-1", "auth-index": "cl-1", "base-url": "https://claude.test"}}
+		*fixture.state.providerList("vertex") = []map[string]any{{"api-key": "sk-vertex-1", "auth-index": "vx-1"}}
+		fixture.state.mu.Unlock()
+
+		for _, tc := range []struct{ family, id string }{
+			{"claude", "claude-0"},
+			{"codex", "codex-0"},
+			{"vertex", "vertex-0"},
+			{openAICompatibilityFamily, "openai-compat-0"},
+		} {
+			body := fmt.Sprintf(`{"family":%q,"name":"Provider","base_url":"https://relay.test/v1","keys":[{"api_key":""}],"behavior":{"allow_vertex_signatures":true}}`, tc.family)
+			resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/"+tc.id, body)
+			if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), "does not have") {
+				t.Errorf("%s: got %d %s, want 400 naming unsupported behavior", tc.family, resp.StatusCode, payload)
+			}
+		}
+		fixture.state.mu.Lock()
+		defer fixture.state.mu.Unlock()
+		if fixture.state.putCount != 0 {
+			t.Fatalf("putCount = %d, want rejected requests never to reach CPA", fixture.state.putCount)
+		}
+	})
+}
+
 func TestProviderConnectionPoolGroupAndKeyEdits(t *testing.T) {
 	for _, family := range []string{"codex", openAICompatibilityFamily} {
 		t.Run(family, func(t *testing.T) {

@@ -83,6 +83,17 @@ type routingModelsDTO struct {
 	Unknown []string `json:"unknown"`
 }
 
+// SessionAffinityReleaseResponseDTO reports how many sticky session-affinity bindings were released.
+type SessionAffinityReleaseResponseDTO struct {
+	Status       string `json:"status"`
+	SessionID    string `json:"session_id,omitempty"`
+	AuthIndex    string `json:"auth_index,omitempty"`
+	Removed      int    `json:"removed"`
+	CacheRemoved int    `json:"cache_removed"`
+	LCPRemoved   int    `json:"lcp_removed"`
+	Active       bool   `json:"active"`
+}
+
 func projectRoutingBoard(board operations.RoutingBoard) routingBoardDTO {
 	settings := board.Settings
 	dto := routingBoardDTO{
@@ -792,4 +803,141 @@ func compactStrings(sorted []string) []string {
 		}
 	}
 	return kept
+}
+
+const (
+	sessionAffinityCredentialNotFoundCode = "credential_not_found"
+	sessionAffinityUnsupportedCode        = "session_affinity_release_unsupported"
+	sessionAffinityFailedCode             = "session_affinity_release_failed"
+)
+
+// @Summary Release session-affinity bindings
+// @Description Release CPA sticky session-affinity bindings for one explicit session_id or for all sessions pinned to one credential (auth_index and/or name).
+// @Tags Routing
+// @Produce json
+// @Security CookieAuth
+// @Param session_id query string false "Explicit session ID to unbind (mutually exclusive with auth_index/name)"
+// @Param auth_index query string false "Target credential auth_index (mutually exclusive with session_id)"
+// @Param name query string false "Target credential name (mutually exclusive with session_id)"
+// @Success 200 {object} SessionAffinityReleaseResponseDTO
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 404 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 501 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/routing/session-affinity [delete]
+func (h *Handler) deleteRoutingSessionAffinity(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	query := request.URL.Query()
+	selector, err := operations.NormalizeSessionAffinityRelease(operations.SessionAffinityReleaseInput{
+		SessionID: query.Get("session_id"),
+		AuthIndex: query.Get("auth_index"),
+		Name:      query.Get("name"),
+	})
+	if err != nil {
+		writeRoutingError(writer, err)
+		return
+	}
+	client, ok := h.managementClientOrError(writer, request)
+	if !ok {
+		return
+	}
+	outcome, err := h.releaseSessionAffinity(request.Context(), client, selector, func(action, targetType, targetID, result string, details map[string]any) error {
+		return h.recordAudit(request, action, targetType, targetID, result, details)
+	})
+	if err != nil {
+		writeProviderWriteError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, SessionAffinityReleaseResponseDTO{
+		Status:       "ok",
+		SessionID:    outcome.SessionID,
+		AuthIndex:    outcome.AuthIndex,
+		Removed:      outcome.Removed,
+		CacheRemoved: outcome.CacheRemoved,
+		LCPRemoved:   outcome.LCPRemoved,
+		Active:       outcome.Active,
+	})
+}
+
+func (h *Handler) releaseSessionAffinity(
+	ctx context.Context,
+	client *management.Client,
+	selector management.SessionAffinityReleaseSelector,
+	audit providerAudit,
+) (operations.SessionAffinityReleaseOutcome, error) {
+	if err := h.providerWrites.acquire(ctx); err != nil {
+		return operations.SessionAffinityReleaseOutcome{}, err
+	}
+	defer h.providerWrites.release()
+	if err := h.flushCoordinatorUnderProviderGate(ctx); err != nil {
+		return operations.SessionAffinityReleaseOutcome{}, err
+	}
+
+	selectorKind := "credential"
+	targetID := boundedText(firstNonEmpty(selector.AuthIndex, selector.Name), 128)
+	if selector.SessionID != "" {
+		selectorKind = "session"
+		targetID = boundedText(selector.SessionID, 128)
+	}
+	attemptDetails := map[string]any{"selector_kind": selectorKind}
+	if auditErr := audit("routing.release_session_affinity", "routing", targetID, "attempt", attemptDetails); auditErr != nil {
+		return operations.SessionAffinityReleaseOutcome{}, newProviderWriteError(http.StatusInternalServerError, "audit failure; session-affinity release aborted")
+	}
+
+	result, err := client.ReleaseSessionAffinity(ctx, selector)
+	if err != nil {
+		mapped := mapSessionAffinityReleaseError(err)
+		failureDetails := map[string]any{"selector_kind": selectorKind}
+		var refusal *providerWriteError
+		if errors.As(mapped, &refusal) && refusal.code != "" {
+			failureDetails["code"] = refusal.code
+		}
+		_ = audit("routing.release_session_affinity", "routing", targetID, "failure", failureDetails)
+		return operations.SessionAffinityReleaseOutcome{}, mapped
+	}
+
+	outcome := operations.SessionAffinityReleaseOutcome{
+		SessionID:    result.SessionID,
+		AuthIndex:    result.AuthIndex,
+		Removed:      result.Removed,
+		CacheRemoved: result.CacheRemoved,
+		LCPRemoved:   result.LCPRemoved,
+		Active:       result.Active,
+	}
+	_ = audit("routing.release_session_affinity", "routing", targetID, "success", map[string]any{
+		"selector_kind": selectorKind,
+		"removed":       outcome.Removed,
+		"cache_removed": outcome.CacheRemoved,
+		"lcp_removed":   outcome.LCPRemoved,
+		"active":        outcome.Active,
+	})
+	return outcome, nil
+}
+
+func mapSessionAffinityReleaseError(err error) error {
+	if errors.Is(err, management.ErrManagementV8Required) || errors.Is(err, management.ErrManagementDisabled) {
+		return err
+	}
+	if errors.Is(err, management.ErrInvalidSessionAffinitySelector) {
+		return newProviderWriteErrorWithCode(http.StatusBadRequest, "specify either session_id or auth_index/name", "invalid_parameters")
+	}
+	if errors.Is(err, management.ErrSessionAffinityCredentialNotFound) {
+		return newProviderWriteErrorWithCode(http.StatusNotFound, "credential not found", sessionAffinityCredentialNotFoundCode)
+	}
+	if management.IsMissingCapability(err) {
+		return newProviderWriteErrorWithCode(http.StatusNotImplemented, "CPA does not support releasing session-affinity bindings", sessionAffinityUnsupportedCode)
+	}
+	var httpErr *management.HTTPError
+	if errors.As(err, &httpErr) {
+		switch httpErr.StatusCode {
+		case http.StatusBadRequest:
+			return newProviderWriteErrorWithCode(http.StatusBadRequest, "invalid session-affinity release selector", "invalid_parameters")
+		case http.StatusServiceUnavailable:
+			return newProviderWriteErrorWithCode(http.StatusServiceUnavailable, "CPA routing manager is unavailable", "upstream_unavailable")
+		}
+	}
+	return newProviderWriteErrorWithCode(http.StatusBadGateway, "CPA session-affinity release failed", sessionAffinityFailedCode)
 }

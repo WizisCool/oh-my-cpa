@@ -40,6 +40,40 @@ type CredentialRefreshError struct {
 	HTTPStatus int    `json:"http_status,omitempty"`
 }
 
+// AllowedRefreshErrorCodes is the closed vocabulary of safe machine-readable
+// CPA refresh_error.code values retained across HTTP and Agent/MCP reads.
+// Any unrecognized, free-form, or secret-bearing code degrades to "refresh_failed".
+var AllowedRefreshErrorCodes = []string{
+	"invalid_grant",
+	"refresh_token_reused",
+	"refresh_token_expired",
+	"refresh_token_invalidated",
+	"token_expired",
+	"invalid_rapt",
+	"invalid_refresh_token",
+	"refresh_outcome_unknown",
+	"refresh_failed",
+	"antigravity_terminal_oauth_grant",
+	"tos_violation",
+	"validation_required",
+	"terminal_unauthorized",
+	"alternate_token_unauthorized",
+	"unclassified_unauthorized",
+	"antigravity_tos_pool_paused",
+	"transient_transport",
+	"token_revoked",
+	"invalid_client",
+	"unauthorized",
+}
+
+var allowedRefreshErrorCodeSet = func() map[string]struct{} {
+	set := make(map[string]struct{}, len(AllowedRefreshErrorCodes))
+	for _, code := range AllowedRefreshErrorCodes {
+		set[code] = struct{}{}
+	}
+	return set
+}()
+
 func (s CredentialRecoverySummary) SafeRecoverySummary() CredentialRecoverySummary {
 	switch s.RenewalState {
 	case "sign_in_required", "expired_sign_in_required", "retry_scheduled", "awaiting_first_renewal", "renewal_verified":
@@ -59,9 +93,7 @@ func (s CredentialRecoverySummary) SafeRecoverySummary() CredentialRecoverySumma
 	if s.RefreshError != nil {
 		safe := *s.RefreshError
 		// Codes are a closed vocabulary, not an arbitrary provider error or token.
-		switch safe.Code {
-		case "invalid_grant", "refresh_token_reused", "refresh_token_expired", "refresh_token_invalidated", "token_expired", "invalid_rapt", "invalid_refresh_token", "refresh_outcome_unknown", "refresh_failed":
-		default:
+		if _, ok := allowedRefreshErrorCodeSet[safe.Code]; !ok {
 			safe.Code = "refresh_failed"
 		}
 		if safe.HTTPStatus < 400 || safe.HTTPStatus > 599 {

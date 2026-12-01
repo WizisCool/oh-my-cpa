@@ -8685,6 +8685,56 @@
     }
   },
   {
+    "name": "routing_release_session_affinity",
+    "description": "Release CPA sticky session-affinity bindings for one session_id or for all sessions pinned to one credential (auth_index and/or name). In-flight requests are unaffected.",
+    "permission": "write",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "auth_index": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "auth_index": {
+          "type": "string"
+        },
+        "removed": {
+          "type": "integer"
+        },
+        "cache_removed": {
+          "type": "integer"
+        },
+        "lcp_removed": {
+          "type": "integer"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed",
+        "cache_removed",
+        "lcp_removed",
+        "active"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "system_health",
     "description": "Check the OMC database connection without disclosing host configuration.",
     "permission": "read",

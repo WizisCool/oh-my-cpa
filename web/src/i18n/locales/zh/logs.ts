@@ -210,6 +210,7 @@ export default {
   'audit.action.github_token.save': '更新 GitHub 令牌',
   'audit.action.github_token.clear': '清除 GitHub 令牌',
   'audit.action.routing.apply': '应用路由编排',
+  'audit.action.routing.release_session_affinity': '释放会话亲和性',
   'audit.action.plugin.settings': '修改插件系统设置',
   'audit.action.pricing.model.dismiss_candidate': '忽略价格候选',
   'audit.action.pricing.model.price_unpriced': '按当前价格补计未计价请求',

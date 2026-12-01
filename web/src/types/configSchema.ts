@@ -23,6 +23,15 @@ export type ConfigFieldType =
   | 'ice_servers'
   | 'json_editor';
 
+export const ANTIGRAVITY_AICODE_ENDPOINT_MODES = ['v1internal', 'auto', 'v1alpha'] as const;
+export type AntigravityAICodeEndpointMode = (typeof ANTIGRAVITY_AICODE_ENDPOINT_MODES)[number];
+
+const ANTIGRAVITY_AICODE_ENDPOINT_MODE_LABELS: Record<AntigravityAICodeEndpointMode, MessageKey> = {
+  v1internal: 'cfg.ag_aicode_mode_v1internal',
+  auto: 'cfg.ag_aicode_mode_auto',
+  v1alpha: 'cfg.ag_aicode_mode_v1alpha',
+};
+
 export interface ConfigFieldOption {
   /** The picker's key. */
   value: string;
@@ -286,7 +295,9 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     variant: 'settings-list',
     fieldIds: [
       'antigravityCredits',
+      'antigravityAICodeEndpointMode',
       'antigravityTosPauseWindow',
+      'antigravitySkipRefreshOnTOSViolation',
       'antigravityPoolEnabled',
       'antigravityPoolIdleConnTimeout',
       'antigravityPoolMaxIdleConnsPerHost',
@@ -1466,6 +1477,20 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     keywords: ['claude', 'x-client-request-id', 'request id', 'header'],
   },
   {
+    id: 'antigravityAICodeEndpointMode',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_ag_aicode_endpoint_mode',
+    descKey: 'cfg.f_ag_aicode_endpoint_mode_desc',
+    yamlPath: ['oauth', 'providers', 'antigravity', 'aicode-endpoint-mode'],
+    type: 'select',
+    defaultValue: 'v1internal',
+    options: ANTIGRAVITY_AICODE_ENDPOINT_MODES.map((value) => ({
+      value,
+      labelKey: ANTIGRAVITY_AICODE_ENDPOINT_MODE_LABELS[value],
+    })),
+    keywords: ['antigravity', 'aicode', 'endpoint', 'mode', 'v1internal', 'v1alpha', 'auto', 'USE_AICODE'],
+  },
+  {
     id: 'antigravityTosPauseWindow',
     sectionId: 'providers',
     labelKey: 'cfg.f_ag_tos_pause_window',
@@ -1474,6 +1499,16 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string',
     placeholder: '0',
     keywords: ['antigravity', 'tos', 'pause', 'window', 'violation', 'suspension', 'pool'],
+  },
+  {
+    id: 'antigravitySkipRefreshOnTOSViolation',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_ag_skip_refresh_on_tos',
+    descKey: 'cfg.f_ag_skip_refresh_on_tos_desc',
+    yamlPath: ['oauth', 'providers', 'antigravity', 'skip-refresh-on-tos-violation'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['antigravity', 'tos', 'violation', 'refresh', 'skip', 'oauth', 'token'],
   },
   {
     id: 'antigravityPoolEnabled',

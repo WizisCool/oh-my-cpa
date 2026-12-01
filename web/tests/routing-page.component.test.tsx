@@ -130,3 +130,33 @@ it('masks an account a credential is named after and reveals it on click', async
   const named = screen.getByRole('listitem', { name: 'Team seat' });
   expect(within(named).queryByTitle('Show account')).toBeNull();
 });
+
+it('releases an explicit session-affinity binding from the policy panel', async () => {
+  const api = installOmcApi();
+  api.on('GET', '/management/routing', () => ({
+    ...board,
+    settings: { ...board.settings, session_affinity: true, session_affinity_ttl: '1h' },
+  }));
+  api.on('DELETE', '/management/routing/session-affinity', () => ({
+    status: 'ok',
+    session_id: 'sess-demo-1',
+    removed: 2,
+    cache_removed: 1,
+    lcp_removed: 1,
+    active: true,
+  }));
+  renderRoutingPage();
+
+  const trigger = await screen.findByRole('button', { name: 'Release session' });
+  fireEvent.click(trigger);
+
+  const input = await screen.findByLabelText('Session ID');
+  fireEvent.change(input, { target: { value: ' sess-demo-1 ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Release session affinity' }));
+
+  expect(await screen.findByText('Released 2 session-affinity bindings')).toBeTruthy();
+  const deletes = api.requests.filter((request) => request.method === 'DELETE');
+  expect(deletes).toHaveLength(1);
+  expect(deletes[0].path).toBe('/management/routing/session-affinity');
+  expect(deletes[0].query.get('session_id')).toBe('sess-demo-1');
+});

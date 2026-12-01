@@ -49,8 +49,20 @@ func TestCredentialRecoverySummaryRefreshErrors(t *testing.T) {
 		{"status upper bound", "refresh_outcome_unknown", "refresh_outcome_unknown", 599, 599},
 		{"status below bound", "refresh_outcome_unknown", "refresh_outcome_unknown", 399, 0},
 		{"status above bound", "refresh_outcome_unknown", "refresh_outcome_unknown", 600, 0},
+		{"antigravity terminal oauth grant", "antigravity_terminal_oauth_grant", "antigravity_terminal_oauth_grant", 401, 401},
+		{"tos violation", "tos_violation", "tos_violation", 403, 403},
+		{"validation required", "validation_required", "validation_required", 403, 403},
+		{"terminal unauthorized", "terminal_unauthorized", "terminal_unauthorized", 401, 401},
+		{"alternate token unauthorized", "alternate_token_unauthorized", "alternate_token_unauthorized", 401, 401},
+		{"unclassified unauthorized", "unclassified_unauthorized", "unclassified_unauthorized", 401, 401},
+		{"antigravity tos pool paused", "antigravity_tos_pool_paused", "antigravity_tos_pool_paused", 503, 503},
+		{"transient transport", "transient_transport", "transient_transport", 502, 502},
+		{"token revoked", "token_revoked", "token_revoked", 401, 401},
+		{"invalid client", "invalid_client", "invalid_client", 401, 401},
+		{"unauthorized", "unauthorized", "unauthorized", 401, 401},
 		{"unrecognized", "new_provider_error", "refresh_failed", 503, 503},
 		{"secret bearing", "refresh_outcome_unknown SYNTHETIC-SECRET", "refresh_failed", 401, 401},
+		{"secret bearing tos", "tos_violation https://appeal.test/?token=SECRET", "refresh_failed", 403, 403},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			source := CredentialRecoverySummary{RefreshError: &CredentialRefreshError{Code: test.code, HTTPStatus: test.status}}
@@ -62,6 +74,14 @@ func TestCredentialRecoverySummaryRefreshErrors(t *testing.T) {
 				t.Fatal("sanitizing the projection mutated the source")
 			}
 		})
+	}
+
+	// Every exported allowlisted code must survive SafeRecoverySummary unchanged.
+	for _, code := range AllowedRefreshErrorCodes {
+		safe := (CredentialRecoverySummary{RefreshError: &CredentialRefreshError{Code: code, HTTPStatus: 401}}).SafeRecoverySummary()
+		if safe.RefreshError == nil || safe.RefreshError.Code != code {
+			t.Fatalf("allowlisted code %q degraded to %+v", code, safe.RefreshError)
+		}
 	}
 }
 
