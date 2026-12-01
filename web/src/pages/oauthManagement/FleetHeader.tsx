@@ -5,6 +5,7 @@ import { ButtonGroup } from '@/components/ui/button-group';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -265,15 +266,17 @@ export function FleetToolbar({
               }
             />
             <DropdownMenuContent placement="bottomRight">
-              <DropdownMenuItem onClick={() => refresh.onRefresh('page')}>
-                {t('omc.refresh_scope_page', { n: refresh.page })}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => refresh.onRefresh('filtered')}>
-                {t('omc.refresh_scope_filtered', { n: refresh.filtered })}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => refresh.onRefresh('all')}>
-                {t('omc.refresh_scope_all', { n: refresh.all })}
-              </DropdownMenuItem>
+              <DropdownMenuGroup>
+                <DropdownMenuItem onClick={() => refresh.onRefresh('page')}>
+                  {t('omc.refresh_scope_page', { n: refresh.page })}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => refresh.onRefresh('filtered')}>
+                  {t('omc.refresh_scope_filtered', { n: refresh.filtered })}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => refresh.onRefresh('all')}>
+                  {t('omc.refresh_scope_all', { n: refresh.all })}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
         </ButtonGroup>

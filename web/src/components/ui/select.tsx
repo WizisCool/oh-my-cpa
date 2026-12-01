@@ -9,7 +9,13 @@ import { LINE_SLOT_CLASS, lineSlotChildren } from '@/components/ui/line-slot';
 const SelectRoot = SelectPrimitive.Root;
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
-  return <SelectPrimitive.Group data-slot="select-group" className={cn('p-0.5', className)} {...props} />;
+  return (
+    <SelectPrimitive.Group
+      data-slot="select-group"
+      className={cn('flex flex-col gap-0.5 p-0.5', className)}
+      {...props}
+    />
+  );
 }
 
 function SelectGroupLabel({ className, ...props }: SelectPrimitive.GroupLabel.Props) {
@@ -267,6 +273,29 @@ export interface SimpleSelectProps<V extends SelectPrimitiveValue = string> {
   'data-testid'?: string;
 }
 
+type NormalizedSelectBlock<V extends SelectPrimitiveValue> =
+  | { kind: 'group'; label: React.ReactNode; options: readonly SelectOptionItem<V>[] }
+  | { kind: 'ungrouped'; options: SelectOptionItem<V>[] };
+
+function groupSelectEntries<V extends SelectPrimitiveValue>(
+  entries: readonly SelectEntry<V>[],
+): NormalizedSelectBlock<V>[] {
+  const blocks: NormalizedSelectBlock<V>[] = [];
+  for (const entry of entries) {
+    if (isOptionGroup(entry)) {
+      blocks.push({ kind: 'group', label: entry.label, options: entry.options });
+    } else {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === 'ungrouped') {
+        prev.options.push(entry);
+      } else {
+        blocks.push({ kind: 'ungrouped', options: [entry] });
+      }
+    }
+  }
+  return blocks;
+}
+
 function flattenEntries<V extends SelectPrimitiveValue>(
   entries: readonly SelectEntry<V>[],
 ): SelectOptionItem<V>[] {
@@ -320,6 +349,7 @@ function Select<V extends SelectPrimitiveValue = string>(rawProps: SimpleSelectP
     'data-testid': testId,
   } = rawProps;
 
+  const blocks = React.useMemo(() => groupSelectEntries(options), [options]);
   const flat = React.useMemo(() => flattenEntries(options), [options]);
   const optionMap = React.useMemo(() => {
     const map = new Map<V, SelectOptionItem<V>>();
@@ -401,16 +431,12 @@ function Select<V extends SelectPrimitiveValue = string>(rawProps: SimpleSelectP
         {flat.length === 0 ? (
           <div className="px-3 py-4 text-center text-caption text-muted-foreground">{notFoundContent ?? '—'}</div>
         ) : (
-          options.map((entry, idx) =>
-            isOptionGroup(entry) ? (
-              <SelectGroup key={idx}>
-                <SelectGroupLabel>{entry.label}</SelectGroupLabel>
-                {entry.options.map(renderItem)}
-              </SelectGroup>
-            ) : (
-              renderItem(entry)
-            ),
-          )
+          blocks.map((block, idx) => (
+            <SelectGroup key={idx}>
+              {block.kind === 'group' ? <SelectGroupLabel>{block.label}</SelectGroupLabel> : null}
+              {block.options.map(renderItem)}
+            </SelectGroup>
+          ))
         )}
       </SelectContent>
     </SelectRoot>

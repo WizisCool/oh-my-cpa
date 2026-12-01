@@ -7,6 +7,7 @@ import { ButtonGroup } from '@/components/ui/button-group';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -713,20 +714,22 @@ export const OAuthManagementPage: React.FC = () => {
           }
         />
         <DropdownMenuContent placement="bottomRight">
-          <DropdownMenuItem
-            icon={<UploadOutlined />}
-            disabled={actions.isOperating}
-            onClick={() => { if (!hasActiveOverlay) setIsUploadOpen(true); }}
-          >
-            {t('af.upload')}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            icon={<CloudUploadOutlined />}
-            disabled={actions.isOperating}
-            onClick={() => { if (!hasActiveOverlay) setIsVertexImportOpen(true); }}
-          >
-            {t('af.vertex_open')}
-          </DropdownMenuItem>
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              icon={<UploadOutlined />}
+              disabled={actions.isOperating}
+              onClick={() => { if (!hasActiveOverlay) setIsUploadOpen(true); }}
+            >
+              {t('af.upload')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              icon={<CloudUploadOutlined />}
+              disabled={actions.isOperating}
+              onClick={() => { if (!hasActiveOverlay) setIsVertexImportOpen(true); }}
+            >
+              {t('af.vertex_open')}
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
     </ButtonGroup>
