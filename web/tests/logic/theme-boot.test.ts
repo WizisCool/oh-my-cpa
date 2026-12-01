@@ -1403,8 +1403,8 @@ test('form controls apply semantic warning shadow tokens and preserve borderless
     'components/ui/autocomplete.tsx',
   ]) {
     const src = readStrippedSource(rel);
-    assert.match(src, /\bshadow-field-warning\b/, `${rel} must use shadow-field-warning`);
-    assert.match(src, /\bshadow-field-warning-focus\b/, `${rel} must use shadow-field-warning-focus`);
+    assert.match(src, /(?<![\w-])shadow-field-warning(?![\w-])/, `${rel} must use shadow-field-warning`);
+    assert.match(src, /(?<![\w-])shadow-field-warning-focus(?![\w-])/, `${rel} must use shadow-field-warning-focus`);
     assert.doesNotMatch(src, /shadow-\[inset_0_0_0_1px_var\(--warn\)\]/, `${rel} must not hardcode warning shadow`);
   }
   const numberInputSrc = readStrippedSource('components/ui/number-input.tsx');
