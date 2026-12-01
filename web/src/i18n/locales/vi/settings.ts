@@ -133,6 +133,8 @@ export default {
   'omc.token_accent': 'Màu nhấn',
   'omc.contrast_floor': 'Cần ≥ {floor}:1 ({role})',
   'omc.contrast_layer': 'Một bậc lớp; không có ngưỡng tương phản chữ',
+  'omc.contrast_pass': 'Đạt ngưỡng tương phản',
+  'omc.contrast_low': 'Dưới ngưỡng tương phản',
   'omc.contrast_role_text': 'chữ nội dung',
   'omc.contrast_role_hint': 'chữ gợi ý',
   'omc.contrast_role_quiet': 'chú thích',

@@ -133,6 +133,8 @@ export default {
   'omc.token_accent': 'Accent',
   'omc.contrast_floor': 'Needs ≥ {floor}:1 ({role})',
   'omc.contrast_layer': 'A layer step; no text-contrast floor',
+  'omc.contrast_pass': 'Meets contrast floor',
+  'omc.contrast_low': 'Below contrast floor',
   'omc.contrast_role_text': 'body text',
   'omc.contrast_role_hint': 'hint text',
   'omc.contrast_role_quiet': 'footnote',

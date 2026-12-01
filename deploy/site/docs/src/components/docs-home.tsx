@@ -134,7 +134,7 @@ export function DocsHome({ lang }: { lang: Lang }) {
       </section>
 
       <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-semibold">{text.browse}</h2>
+        <h2 className="text-xl font-semibold">{text.browse}</h2>
         <Cards className="lg:grid-cols-3">
           {folders.map((folder) => (
             <TopicCard key={folder.$id ?? String(folder.name)} folder={folder} lang={lang} />
@@ -143,7 +143,7 @@ export function DocsHome({ lang }: { lang: Lang }) {
       </section>
 
       <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-semibold">{text.beyond}</h2>
+        <h2 className="text-xl font-semibold">{text.beyond}</h2>
         <Cards className="lg:grid-cols-3">
           {text.elsewhere.map((item) => (
             <Card

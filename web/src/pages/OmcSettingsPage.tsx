@@ -9,7 +9,7 @@ import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Segmented } from '@/components/ui/segmented';
 import { Switch } from '../components/common/Switch';
-import { ArrowDownOutlined, ArrowUpOutlined, PlusOutlined } from '../components/icons';
+import { ArrowDownOutlined, ArrowUpOutlined, CheckOutlined, PlusOutlined, WarningOutlined } from '../components/icons';
 import { isChineseLanguage, useT, useI18n } from '../i18n';
 import { LanguageSelect } from '../components/common/LanguageSelect';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport';
@@ -528,7 +528,19 @@ const PaletteTokenRow: React.FC<{
             : t('omc.contrast_floor', { floor: String(floor), role: t(ROLE_LABEL_KEYS[role]) })
         }
       >
-        {status === 'ok' ? '✓ ' : status === 'low' ? '⚠ ' : ''}{ratio.toFixed(1)}:1
+        {status === 'ok' && (
+          <>
+            <CheckOutlined className="palette-token-ratio-icon" aria-hidden="true" />
+            <span className="sr-only">{t('omc.contrast_pass')} </span>
+          </>
+        )}
+        {status === 'low' && (
+          <>
+            <WarningOutlined className="palette-token-ratio-icon" aria-hidden="true" />
+            <span className="sr-only">{t('omc.contrast_low')} </span>
+          </>
+        )}
+        <span>{ratio.toFixed(1)}:1</span>
       </span>
     </div>
   );

@@ -133,6 +133,8 @@ export default {
   "omc.token_accent": "強調色",
   "omc.contrast_floor": "需 ≥ {floor}:1（{role}）",
   "omc.contrast_layer": "層次差異，無文字對比度要求",
+  "omc.contrast_pass": "對比度達標",
+  "omc.contrast_low": "對比度不足",
   "omc.contrast_role_text": "正文",
   "omc.contrast_role_hint": "提示",
   "omc.contrast_role_quiet": "註腳",
