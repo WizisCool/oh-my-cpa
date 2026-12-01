@@ -10,6 +10,7 @@ import { isSlidingRange, type DashboardRange } from '../../types/dashboard';
 import {
   activityBlocks,
   aggregateProviders,
+  providerManagementPath,
   type AggregatedProvider,
 } from './dashboardProvidersLogic';
 import { successRateTone, type VerdictTone } from '../../types/usageEventMetrics';
@@ -154,12 +155,7 @@ export const DashboardProviders = React.memo(function DashboardProviders({
   }, [ordered, isFoldable, isExpanded, hasActivityGrid, isPhone, fromMs, toMs, bucketMs]);
 
   const handleRowClick = (provider: AggregatedProvider) => {
-    if (provider.kind === 'oauth') {
-      navigate(`/auth-files?provider=${encodeURIComponent(provider.id)}`);
-    } else {
-      const target = provider.providerId || provider.id;
-      navigate(`/ai-providers?provider=${encodeURIComponent(target)}`);
-    }
+    navigate(providerManagementPath(provider));
   };
 
   return (
