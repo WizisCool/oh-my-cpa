@@ -19,10 +19,12 @@ import (
 const MaxFonts = 32
 
 var (
-	ErrFontMissing    = errors.New("font_not_found")
-	ErrFontLimit      = errors.New("font_limit")
-	ErrFontReference  = errors.New("font_invalid_reference")
-	ErrFontNoFaces    = errors.New("font_invalid_file")
+	ErrFontMissing   = errors.New("font_not_found")
+	ErrFontLimit     = errors.New("font_limit")
+	ErrFontReference = errors.New("font_invalid_reference")
+	ErrFontNoFaces   = errors.New("font_invalid_file")
+	// Only references every device can resolve: a family installed on one reader's device
+	// is that device's own choice and is kept in its browser, never in this preference.
 	fontReferenceForm = regexp.MustCompile(`^(builtin:[a-z0-9-]{1,32}|font:[0-9a-f]{32})$`)
 )
 

@@ -39,19 +39,21 @@ func TestFontLibraryStoresFacesAndKeepsRoleReferencesResolvable(t *testing.T) {
 		t.Fatalf("a face was served under another family: %v", err)
 	}
 
-	for _, refused := range []string{`{"ui":"font:0123456789abcdef0123456789abcdef"}`, `{"body":"builtin:system-sans"}`, `{"ui":"https://example.com/x.woff2"}`, `[]`} {
+	for _, refused := range []string{`{"ui":"font:0123456789abcdef0123456789abcdef"}`, `{"body":"builtin:system-sans"}`, `{"ui":"https://example.com/x.woff2"}`, `[]`,
+		// A device's own family resolves on that device alone, so it is never shared.
+		`{"ui":"local:Inter"}`, `{"mono":"local:JetBrains Mono"}`} {
 		if err := repo.PutPreference(ctx, PreferenceFonts, refused); err == nil {
 			t.Fatalf("%s was stored", refused)
 		}
 	}
-	if err := repo.PutPreference(ctx, PreferenceFonts, `{"ui":"font:`+font.ID+`","mono":"builtin:sarasa-mono"}`); err != nil {
+	if err := repo.PutPreference(ctx, PreferenceFonts, `{"ui":"font:`+font.ID+`","mono":"builtin:system-mono"}`); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.DeleteFont(ctx, font.ID); err != nil {
 		t.Fatal(err)
 	}
 	raw, _, err := repo.GetPreference(ctx, PreferenceFonts)
-	if err != nil || raw != `{"mono":"builtin:sarasa-mono"}` {
+	if err != nil || raw != `{"mono":"builtin:system-mono"}` {
 		t.Fatalf("deleting a family left its role behind: %s %v", raw, err)
 	}
 	var faces int

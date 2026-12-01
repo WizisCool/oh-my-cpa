@@ -2312,3 +2312,36 @@ func TestMigration071AddsCompletedUsageEventsIndex(t *testing.T) {
 		t.Fatalf("expected completion-time query plan to use idx_usage_events_instance_auth_completed")
 	}
 }
+
+func TestMigration074ReturnsRetiredBundledFontToTheDefault(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, "file:mig074_retired_font?mode=memory&cache=shared", withMigrationsUntil(73))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.SQL.ExecContext(ctx, `INSERT INTO ui_preferences (pref_key, pref_value, updated_at_ms) VALUES
+		('omc_fonts', '{"ui":"builtin:sarasa-mono","mono":"font:0123456789abcdef0123456789abcdef"}', 1),
+		('omc_theme', '"builtin:sarasa-mono"', 2)`); err != nil {
+		t.Fatal(err)
+	}
+
+	db.migrateUntil = 0
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate(073->074) failed: %v", err)
+	}
+	var fonts, theme string
+	if err := db.SQL.QueryRowContext(ctx, `SELECT pref_value FROM ui_preferences WHERE pref_key = 'omc_fonts'`).Scan(&fonts); err != nil {
+		t.Fatal(err)
+	}
+	var roles map[string]string
+	if err := json.Unmarshal([]byte(fonts), &roles); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"mono": "font:0123456789abcdef0123456789abcdef"}; !reflect.DeepEqual(roles, want) {
+		t.Fatalf("roles after migration = %v, want %v", roles, want)
+	}
+	if err := db.SQL.QueryRowContext(ctx, `SELECT pref_value FROM ui_preferences WHERE pref_key = 'omc_theme'`).Scan(&theme); err != nil || theme != `"builtin:sarasa-mono"` {
+		t.Fatalf("another preference changed: %s %v", theme, err)
+	}
+}
