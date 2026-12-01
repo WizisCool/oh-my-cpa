@@ -67,7 +67,7 @@ export function useConsoleFonts(): void {
       applyFonts(roles, [], device);
       return;
     }
-    if (library.data) applyFonts(roles, library.data, device);
+    applyFonts(roles, library.data, device);
   }, [ready, roles, device, usesLibrary, library.data]);
 }
 
