@@ -71,6 +71,7 @@ export interface ComboboxProps<
   style?: React.CSSProperties;
   'aria-label'?: string;
   'aria-labelledby'?: string;
+  'aria-describedby'?: string;
   'data-testid'?: string;
 }
 
@@ -133,6 +134,7 @@ export function Combobox<
   style,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
+  'aria-describedby': ariaDescribedBy,
   'data-testid': testId,
 }: ComboboxProps<ValueType, OptionType>) {
   const isMultiple = mode === 'multiple' || mode === 'tags';
@@ -465,7 +467,7 @@ export function Combobox<
         style={style}
         onClick={() => inlineInputRef.current?.focus()}
         className={cn(
-          'flex min-h-8 w-full flex-wrap items-center gap-1 rounded-md border-0 bg-field px-2 py-1 text-base text-foreground shadow-well transition-[background-color,box-shadow] hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover focus-within:shadow-field-focus',
+          'flex min-h-8 min-w-0 w-full flex-wrap items-center gap-1 rounded-md border-0 bg-field px-2 py-1 text-base text-foreground shadow-well transition-[background-color,box-shadow] hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover focus-within:shadow-field-focus',
           disabled && 'cursor-not-allowed opacity-50',
           status === 'error' && 'shadow-field-invalid focus-within:shadow-field-invalid-focus',
           className,
@@ -501,6 +503,7 @@ export function Combobox<
           value={query}
           aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
+          aria-describedby={ariaDescribedBy}
           placeholder={selected.length === 0 && typeof placeholder === 'string' ? placeholder : undefined}
           onChange={(e) => {
             const raw = e.target.value;
@@ -652,6 +655,7 @@ export function Combobox<
             aria-disabled={disabled || undefined}
             aria-label={ariaLabel}
             aria-labelledby={ariaLabelledBy}
+            aria-describedby={ariaDescribedBy}
             data-slot="combobox-trigger"
             data-size={resolvedSize}
             data-status={status}

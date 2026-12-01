@@ -144,7 +144,14 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     labelKey: 'cfg.grp_routing_affinity',
     descKey: 'cfg.grp_routing_affinity_desc',
     variant: 'form-grid',
-    fieldIds: ['routingStrategy', 'routingSessionAffinityTTL', 'routingSessionAffinity', 'routingSessionAffinitySubagents', 'routingSessionAffinityRebindOn'],
+    fieldIds: [
+      'routingStrategy',
+      'routingSessionAffinityTTL',
+      'routingSessionAffinity',
+      'routingSessionAffinitySubagents',
+      'routingSessionAffinityRebindOn',
+      'routingSessionAffinityRebindOnModels',
+    ],
   },
   {
     id: 'grp_response_compression',
@@ -780,6 +787,16 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
       { value: 'never', labelKey: 'cfg.affinity_rebind_never' },
     ],
     keywords: ['affinity', 'session', 'rebind', 'failover'],
+  },
+  {
+    id: 'routingSessionAffinityRebindOnModels',
+    sectionId: 'network',
+    labelKey: 'cfg.f_affinity_rebind_on_models',
+    descKey: 'cfg.f_affinity_rebind_on_models_desc',
+    yamlPath: ['routing', 'session-affinity-rebind-on-models'],
+    type: 'string_list',
+    placeholderKey: 'cfg.string_list_placeholder',
+    keywords: ['affinity', 'session', 'rebind', 'never', 'models', 'pin'],
   },
   {
     id: 'videoResultAuthCacheTTL',

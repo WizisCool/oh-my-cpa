@@ -461,6 +461,8 @@ export default {
   "cfg.affinity_rebind_any": "Sebarang kegagalan",
   "cfg.affinity_rebind_quota": "Ralat kuota dan pengesahan sahaja (ralat sementara hanya failover permintaan ini)",
   "cfg.affinity_rebind_never": "Tidak pernah (kekalkan ikatan dan pulangkan ralat)",
+  "cfg.f_affinity_rebind_on_models": "Model tidak pernah ikat semula",
+  "cfg.f_affinity_rebind_on_models_desc": "Model yang sentiasa mengekalkan kelayakan terikat tanpa mengira dasar ikat semula global (mengabaikan huruf besar/kecil dan akhiran pemikiran)",
   "cfg.f_keepalive_before_ft": "Degupan sebelum token pertama",
   "cfg.f_keepalive_before_ft_desc": "Hantar ping keepalive SSE sebelum token pertama tiba",
   "cfg.f_codex_siwc_identifier": "Pengecam Sign in with ChatGPT",

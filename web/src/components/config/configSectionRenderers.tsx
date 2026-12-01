@@ -168,6 +168,7 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
     return (
       <Combobox<string[]>
         id={`cfg-${field.id}`}
+        aria-describedby={ariaDescribedBy}
         mode="tags"
         tokenSeparators={[',']}
         open={false}

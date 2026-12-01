@@ -59,6 +59,18 @@ test('Every session-affinity rebind mode CPA accepts is offered', () => {
     schemaField('routingSessionAffinityRebindOn').options?.map((option) => option.value),
     ['any', 'quota', 'never'],
   );
+
+  const modelsField = schemaField('routingSessionAffinityRebindOnModels');
+  assert.equal(modelsField.sectionId, 'network');
+  assert.equal(modelsField.type, 'string_list');
+  assert.equal(modelsField.placeholderKey, 'cfg.string_list_placeholder');
+  assert.deepEqual(modelsField.yamlPath, ['routing', 'session-affinity-rebind-on-models']);
+
+  const group = CONFIG_GROUPS.find((item) => item.id === 'grp_routing_affinity');
+  assert.ok(group);
+  const rebindOnIndex = group.fieldIds.indexOf('routingSessionAffinityRebindOn');
+  assert.ok(rebindOnIndex >= 0);
+  assert.equal(group.fieldIds[rebindOnIndex + 1], 'routingSessionAffinityRebindOnModels');
 });
 
 test('Antigravity behavior exposes AICode endpoint modes from the shared tuple and TOS refresh skip', () => {

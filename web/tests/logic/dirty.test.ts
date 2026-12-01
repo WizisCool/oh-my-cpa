@@ -296,3 +296,29 @@ test('Antigravity skip-refresh-on-tos-violation toggles and restores clean basel
   assert.equal(currentDoc.has('oauth'), false);
   assert.equal(currentDoc.toString(), serverDoc.toString());
 });
+
+test('Session-affinity never-rebind models prunes absent routing parent and treats explicit empty list cleanly', () => {
+  const field = schemaField('routingSessionAffinityRebindOnModels');
+  const absentYaml = 'server:\n  port: 8317\n';
+  const absentServer = parseDocument(absentYaml);
+  const absentDraft = parseDocument(absentYaml);
+
+  updateFieldWithBaseline(absentDraft, absentServer, field, ['claude-fable-5-2', 'gpt-5.4']);
+  assert.deepEqual(getFieldSemanticValue(absentDraft, field), ['claude-fable-5-2', 'gpt-5.4']);
+  assert.equal(isConfigSemanticallyEqual(absentDraft, absentServer, ALL_CONFIG_FIELDS), false);
+
+  updateFieldWithBaseline(absentDraft, absentServer, field, []);
+  assert.equal(absentDraft.has('routing'), false);
+  assert.equal(absentDraft.toString(), absentYaml);
+  assert.equal(isConfigSemanticallyEqual(absentDraft, absentServer, ALL_CONFIG_FIELDS), true);
+
+  const explicitEmptyYaml = 'routing:\n  session-affinity-rebind-on-models: []\n';
+  const emptyServer = parseDocument(explicitEmptyYaml);
+  const emptyDraft = parseDocument(explicitEmptyYaml);
+  assert.deepEqual(getFieldSemanticValue(emptyServer, field), []);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, ALL_CONFIG_FIELDS), true);
+
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, []);
+  assert.equal(emptyDraft.toString(), explicitEmptyYaml);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, ALL_CONFIG_FIELDS), true);
+});
