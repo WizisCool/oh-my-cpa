@@ -22,7 +22,7 @@ import { PatternRulesEditor } from './PatternRulesEditor';
 import { ServerIdField } from './ServerIdField';
 import { StringMapEditor } from './StringMapEditor';
 import { getFieldSemanticValue } from './configDirty';
-import { formatWholeSecondDurationIssue } from './goDuration';
+import { formatWholeSecondDurationIssue, trimGoSpace } from './goDuration';
 
 import type { useT } from '../../i18n';
 import {
@@ -123,7 +123,7 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
         value={String(val ?? '')}
         onChange={(e) => updateFieldInDoc(field, e.target.value)}
         onBlur={field.stringValidation ? (e) => {
-          const trimmed = e.target.value.trim();
+          const trimmed = trimGoSpace(e.target.value);
           const baseline = getFieldSemanticValue(view.serverDocRef.current, field);
           if (trimmed !== e.target.value && e.target.value !== baseline) {
             updateFieldInDoc(field, trimmed);

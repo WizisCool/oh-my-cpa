@@ -18,6 +18,7 @@ import {
 import { validateGoRe2Pattern } from '../../src/components/config/goRegex.ts';
 import {
   parseGoDurationNs,
+  trimGoSpace,
   validateConfigStringFields,
   validateWholeSecondDuration,
 } from '../../src/components/config/goDuration.ts';
@@ -1931,6 +1932,7 @@ test('whole-second Go duration validation matches CPA parseThoughtSignatureTTL r
     '168h',
     '720h',
     ' 48h ',
+    '\u008524h\u0085',
     '1h30m',
     '1h30m45s',
     '1.5m',
@@ -1999,6 +2001,7 @@ test('whole-second Go duration validation matches CPA parseThoughtSignatureTTL r
     '1constructor',
     '1toString',
     '1__proto__',
+    '\ufeff24h',
     '2562048h',
     '2562047h47m17s',
     '-2562048h',
@@ -2012,6 +2015,10 @@ test('whole-second Go duration validation matches CPA parseThoughtSignatureTTL r
       `expected invalid: ${JSON.stringify(invalid)}`,
     );
   }
+
+  // Go-compatible whitespace trimming strips U+0085 NEL and preserves U+FEFF BOM.
+  assert.equal(trimGoSpace('\u008524h\u0085'), '24h');
+  assert.equal(trimGoSpace('\ufeff24h'), '\ufeff24h');
 
   // Exact Go int64 boundary check.
   assert.equal(parseGoDurationNs('2562047h47m16.854775807s'), (1n << 63n) - 1n);

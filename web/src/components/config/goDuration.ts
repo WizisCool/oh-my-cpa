@@ -14,6 +14,14 @@ const MAX_MAGNITUDE = 1n << 63n;
 const MAX_LEADING_DIV10 = MAX_INT64 / 10n;
 const NS_PER_SECOND = 1_000_000_000n;
 
+// Exact Unicode code-point set matched by Go's strings.TrimSpace / unicode.IsSpace
+// (includes U+0085 NEL and excludes U+FEFF BOM, unlike JS String.prototype.trim).
+const GO_SPACE_EDGES_RE = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
+
+export function trimGoSpace(raw: string): string {
+  return raw.replace(GO_SPACE_EDGES_RE, '');
+}
+
 const UNIT_NANOSECONDS = new Map<string, bigint>([
   ['ns', 1n],
   ['us', 1_000n],
@@ -145,7 +153,7 @@ export function validateWholeSecondDuration(raw: unknown): WholeSecondDurationIs
   if (typeof raw !== 'string' && typeof raw !== 'number' && typeof raw !== 'boolean') {
     return { kind: 'invalid' };
   }
-  const trimmed = String(raw).trim();
+  const trimmed = trimGoSpace(String(raw));
   if (trimmed === '') return null;
   const parsed = parseGoDurationNs(trimmed);
   if (parsed === null) return { kind: 'invalid' };
