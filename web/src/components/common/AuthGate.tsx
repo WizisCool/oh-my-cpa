@@ -124,6 +124,10 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   // What the reader does on the form, for the orb beside it to answer.
   const [cue, setCue] = React.useState<OrbCue>();
   const [isKeyVisible, setIsKeyVisible] = React.useState(false);
+  // The key field leaves with the sign-in page and comes back hidden, so its visibility does too.
+  React.useEffect(() => {
+    if (status === 'authenticated') setIsKeyVisible(false);
+  }, [status]);
   const sendCue = React.useCallback((kind: OrbCue['kind']) => setCue((previous) => ({ id: (previous?.id ?? 0) + 1, kind })), []);
   // A change of language re-flows the form's copy; the first language is the page's own.
   const { lang } = useI18n();
