@@ -636,7 +636,7 @@ func (r *Repository) ReadRankingDailySnapshot(ctx context.Context, instanceID, u
 		snapshot.IsDetailRetained = true
 		rows, err := tx.QueryContext(ctx, `
 			WITH s1 AS MATERIALIZED (
-				SELECT model, failed, latency_ms, ttft_ms,
+				SELECT model, failed, generate, latency_ms, ttft_ms,
 				       `+eventStage1Cols+`
 				FROM usage_events INDEXED BY idx_usage_events_instance_time
 				WHERE instance_id = ? AND timestamp_ms >= ? AND timestamp_ms <= ?
@@ -653,10 +653,12 @@ func (r *Repository) ReadRankingDailySnapshot(ctx context.Context, instanceID, u
 			       COALESCE(SUM(_rr), 0) AS reasoning_tokens,
 			       COUNT(1) AS request_count,
 			       COALESCE(SUM(CASE WHEN failed = 0 THEN 1 ELSE 0 END), 0) AS success_count,
-			       COALESCE(SUM(CASE WHEN ttft_ms IS NOT NULL AND ttft_ms >= 0 THEN ttft_ms ELSE 0 END), 0) AS ttft_sum_ms,
-			       COALESCE(SUM(CASE WHEN ttft_ms IS NOT NULL AND ttft_ms >= 0 THEN 1 ELSE 0 END), 0) AS ttft_samples,
-			       COALESCE(SUM(CASE WHEN latency_ms > 0 THEN latency_ms ELSE 0 END), 0) AS latency_sum_ms,
-			       COALESCE(SUM(CASE WHEN latency_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples
+			       -- Timing samples come only from successful generations: a failed request ends
+			       -- early and a non-generation event never streams, so either would drag the means down.
+			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND ttft_ms IS NOT NULL AND ttft_ms >= 0 THEN ttft_ms ELSE 0 END), 0) AS ttft_sum_ms,
+			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND ttft_ms IS NOT NULL AND ttft_ms >= 0 THEN 1 ELSE 0 END), 0) AS ttft_samples,
+			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND latency_ms > 0 THEN latency_ms ELSE 0 END), 0) AS latency_sum_ms,
+			       COALESCE(SUM(CASE WHEN failed = 0 AND generate = 1 AND latency_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples
 			FROM (
 				SELECT *, `+stagePromptFromPBCompExpr+` AS _pr
 				FROM (
