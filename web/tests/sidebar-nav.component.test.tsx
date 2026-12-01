@@ -2,7 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { installOmcApi, type OmcApi } from './support/omcApi';
+import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 import { AppLayout } from '../src/components/common/AppLayout';
 import { HeaderNav } from '../src/components/common/HeaderNav';
@@ -136,6 +136,48 @@ describe('desktop sidebar preference', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
     await waitFor(() => expect(screen.queryByRole('separator', { name: 'Resize sidebar' })).toBeNull());
+  });
+
+  it.each([
+    { outcomes: [503, 503], settled: 280 },
+    { outcomes: [200, 503], settled: 320 },
+    { outcomes: [503, 200], settled: 200 },
+  ])('settles two queued width writes answered $outcomes on the last saved width $settled', async ({ outcomes, settled }) => {
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+    api.state.preferences.omc_sidebar_width = 280;
+    const widthWrites = [api.hold('PUT', '/preferences/omc_sidebar_width'), api.hold('PUT', '/preferences/omc_sidebar_width')];
+    const collapseWrite = api.hold('PUT', '/preferences/omc_sidebar_collapsed');
+    const surface = renderWithOmc(<ThemeProvider><AppLayout /></ThemeProvider>, { route: '/dashboard', isStrict: true });
+    const edge = await screen.findByRole('separator', { name: 'Resize sidebar' });
+    const shell = surface.container.querySelector<HTMLElement>('.app-shell')!;
+    const cached = () => surface.client.getQueryData<Record<string, unknown>>(['preferences']);
+    const answer = (status: number) => status === 200 ? undefined : json({ error: 'write_busy' }, status);
+
+    fireEvent.keyDown(edge, { key: 'Home' });
+    await widthWrites[0].arrived;
+    await waitFor(() => expect(shell.style.getPropertyValue('--sider-width')).toBe('320px'));
+    fireEvent.keyDown(edge, { key: 'End' });
+    await waitFor(() => expect(shell.style.getPropertyValue('--sider-width')).toBe('200px'));
+    // Another key's write in flight keeps its own optimistic value through this key's rollback.
+    const collapse = screen.getByRole('button', { name: 'Collapse sidebar' });
+    await waitFor(() => expect((collapse as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(collapse);
+    await collapseWrite.arrived;
+
+    await act(async () => { widthWrites[0].release(answer(outcomes[0])); });
+    await widthWrites[1].arrived;
+    await act(async () => { widthWrites[1].release(answer(outcomes[1])); });
+    await waitFor(() => expect(cached()?.omc_sidebar_width).toBe(settled));
+    expect(cached()?.omc_sidebar_collapsed).toBe(true);
+    expect(api.state.preferences.omc_sidebar_width).toBe(settled);
+    expect(api.preferenceWrites().filter(write => write.key === 'omc_sidebar_width').map(write => write.value)).toEqual([320, 200]);
+
+    // The collapse was never saved either, so it returns to the absent key's default and the rail reappears.
+    await act(async () => { collapseWrite.release(answer(503)); });
+    await waitFor(() => expect(cached()).not.toHaveProperty('omc_sidebar_collapsed'));
+    await screen.findByRole('separator', { name: 'Resize sidebar' });
+    expect(shell.style.getPropertyValue('--sider-width')).toBe(`${settled}px`);
   });
 });
 
