@@ -408,12 +408,12 @@ describe('RankingPage workflows', () => {
       api.on('POST', '/management/ranking/register/complete', () => {
         pollCount += 1;
         if (pollCount === 1) {
-          return { outcome: 'pending', retry_after_seconds: 10, status: pending };
+          return { outcome: 'pending', retry_after_seconds: 20, status: pending };
         }
         if (pollCount === 2) {
           return {
             outcome: 'error',
-            retry_after_seconds: 12,
+            retry_after_seconds: 60,
             error_code: 'registration_rate_limited',
             error_message: 'Registration temporarily limited',
             status: pending,
@@ -432,19 +432,19 @@ describe('RankingPage workflows', () => {
       await vi.advanceTimersByTimeAsync(2500);
       await waitFor(() => expect(pollCount).toBe(1));
 
-      // Must respect retry_after_seconds=10 from the first response instead of polling again at 2.5s.
-      await vi.advanceTimersByTimeAsync(7000);
+      // Must honor the full server retry_after_seconds=20 instead of capping at 15s.
+      await vi.advanceTimersByTimeAsync(19000);
       expect(pollCount).toBe(1);
 
-      await vi.advanceTimersByTimeAsync(3500);
+      await vi.advanceTimersByTimeAsync(1500);
       await waitFor(() => expect(pollCount).toBe(2));
       expect(authWindow.close).not.toHaveBeenCalled();
 
-      // Must respect retry_after_seconds=12 on the retryable error before polling a third time.
-      await vi.advanceTimersByTimeAsync(8000);
+      // Must honor the full server retry_after_seconds=60 instead of capping at 30s.
+      await vi.advanceTimersByTimeAsync(59000);
       expect(pollCount).toBe(2);
 
-      await vi.advanceTimersByTimeAsync(4500);
+      await vi.advanceTimersByTimeAsync(1500);
       await waitFor(() => expect(pollCount).toBe(3));
       await waitFor(() => {
         const modal = screen.queryByTestId('ranking-join-modal');
@@ -456,7 +456,7 @@ describe('RankingPage workflows', () => {
     }
   });
 
-  it('closes the popup and reconciles status when another tab already settled registration', async () => {
+  it('keeps cross-tab status reconciliation retryable when the status refresh fails transiently', async () => {
     let currentStatus = NOT_JOINED_STATUS;
     const pending: RankingStatus = {
       ...NOT_JOINED_STATUS,
@@ -468,7 +468,14 @@ describe('RankingPage workflows', () => {
     const authWindow = { closed: false, opener: {} as unknown, location: { replace: vi.fn() }, close: vi.fn() };
     vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
 
-    api.on('GET', '/management/ranking/status', () => currentStatus);
+    let failNextStatusRefresh = false;
+    api.on('GET', '/management/ranking/status', () => {
+      if (failNextStatusRefresh) {
+        failNextStatusRefresh = false;
+        return json({ code: 'upstream_unavailable', error: 'Status refresh failed' }, 503);
+      }
+      return currentStatus;
+    });
     api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
     api.on('POST', '/management/ranking/register/start', () => {
       currentStatus = pending;
@@ -485,13 +492,77 @@ describe('RankingPage workflows', () => {
     fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
     expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
 
+    failNextStatusRefresh = true;
+    fireEvent.click(screen.getByTestId('ranking-check-oauth'));
+    expect(await screen.findByText('Status refresh failed')).toBeTruthy();
+    expect(authWindow.close).toHaveBeenCalledTimes(1);
+    // Reconciliation failure must leave the pending check retryable rather than wedging the modal.
+    expect(screen.getByTestId('ranking-oauth-waiting')).toBeTruthy();
+
     fireEvent.click(screen.getByTestId('ranking-check-oauth'));
     await waitFor(() => {
       const modal = screen.queryByTestId('ranking-join-modal');
       expect(modal === null || modal.hasAttribute('data-closed') || modal.hasAttribute('hidden')).toBe(true);
     });
-    expect(authWindow.close).toHaveBeenCalledTimes(1);
     expect((await screen.findAllByText('SelfRunner')).length).toBeGreaterThan(0);
+  });
+
+  it('pauses automatic polling when hidden without an open popup and resumes on visibility return', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    let visibility: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    });
+    try {
+      let currentStatus = NOT_JOINED_STATUS;
+      const pending: RankingStatus = {
+        ...NOT_JOINED_STATUS,
+        participation_state: 'pending_oauth',
+        has_credential: true,
+        pending_oauth: { authorize_url: 'https://ranking.example/auth/github/authorize?request_id=r6', is_expired: false },
+        config_revision: 2,
+      };
+      // Simulate popup blocked so this tab holds no open popup reference to auto-close.
+      vi.spyOn(window, 'open').mockImplementation(() => null);
+
+      let pollCount = 0;
+      api.on('GET', '/management/ranking/status', () => currentStatus);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+      api.on('POST', '/management/ranking/register/start', () => {
+        currentStatus = pending;
+        return pending;
+      });
+      api.on('POST', '/management/ranking/register/complete', () => {
+        pollCount += 1;
+        currentStatus = ACTIVE_STATUS;
+        return { outcome: 'completed', created: true, status: ACTIVE_STATUS };
+      });
+
+      mount('/ranking');
+      fireEvent.click(await screen.findByTestId('ranking-join-btn'));
+      fireEvent.click(await screen.findByTestId('ranking-terms-agree'));
+      fireEvent.click(await screen.findByTestId('ranking-start-oauth'));
+      expect(await screen.findByTestId('ranking-oauth-waiting')).toBeTruthy();
+
+      visibility = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(pollCount).toBe(0);
+
+      visibility = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => expect(pollCount).toBe(1));
+      await waitFor(() => {
+        const modal = screen.queryByTestId('ranking-join-modal');
+        expect(modal === null || modal.hasAttribute('data-closed') || modal.hasAttribute('hidden')).toBe(true);
+      });
+    } finally {
+      if (visibilityDescriptor) Object.defineProperty(document, 'visibilityState', visibilityDescriptor);
+      else Reflect.deleteProperty(document, 'visibilityState');
+      vi.useRealTimers();
+    }
   });
 
   it('loads snapshots on demand in a dialog and returns to the drawer on close', async () => {

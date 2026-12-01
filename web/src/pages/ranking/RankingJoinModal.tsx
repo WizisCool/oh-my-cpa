@@ -37,7 +37,16 @@ export interface RankingJoinModalProps {
 
 /** Polling interval while waiting for GitHub authorization. */
 const OAUTH_POLL_INTERVAL_MS = 2500;
+/** Maximum delay accepted by browser setTimeout (2^31 - 1 ms) without wrapping to 0. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const WINDOW_WATCH_INTERVAL_MS = 500;
+
+function pollDelayFromRetryAfter(retryAfterSeconds?: number): number {
+  const seconds = typeof retryAfterSeconds === 'number' && Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+    ? retryAfterSeconds
+    : 0;
+  return Math.max(OAUTH_POLL_INTERVAL_MS, Math.min(MAX_TIMEOUT_MS, seconds * 1000));
+}
 
 export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
   open,
@@ -139,10 +148,7 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
     }
     onStatusUpdated(result.status);
     if (result.outcome === 'pending') {
-      nextPollDelayRef.current = Math.max(
-        OAUTH_POLL_INTERVAL_MS,
-        Math.min(15, result.retry_after_seconds ?? 0) * 1000,
-      );
+      nextPollDelayRef.current = pollDelayFromRetryAfter(result.retry_after_seconds);
       return;
     }
     if (result.outcome === 'completed') {
@@ -161,10 +167,7 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
       toast.warning(t('ranking.toast.oauth_seat_limit'));
     } else if (result.outcome === 'disabled' || result.outcome === 'withdrawn' || result.outcome === 'error') {
       if (result.retry_after_seconds) {
-        nextPollDelayRef.current = Math.max(
-          OAUTH_POLL_INTERVAL_MS,
-          Math.min(30, result.retry_after_seconds) * 1000,
-        );
+        nextPollDelayRef.current = pollDelayFromRetryAfter(result.retry_after_seconds);
       }
       toast.error(result.error_message || describeError(result.error_code));
     }
@@ -181,21 +184,34 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
     },
     onError: (err, epoch) => {
       if (epoch !== attemptEpochRef.current) return;
-      // Another tab settled or cancelled the registration; reconcile status and stop polling.
+      // Another tab settled or cancelled the registration; reconcile status before marking settled.
       if (apiErrorCode(err) === 'no_pending_registration') {
-        attemptEpochRef.current += 1;
-        isAttemptSettledRef.current = true;
-        isCompletingRef.current = false;
         closePopup();
+        attemptEpochRef.current += 1;
         const refreshEpoch = attemptEpochRef.current;
+        isCompletingRef.current = true;
         void api.getRankingStatus().then((next) => {
           if (refreshEpoch !== attemptEpochRef.current) return;
+          isCompletingRef.current = false;
+          const isStillPending = Boolean(next.pending_oauth && !next.pending_oauth.is_expired);
+          if (!isStillPending) {
+            isAttemptSettledRef.current = true;
+          }
           onStatusUpdated(next);
           if (!isSync && next.client_id && (next.participation_state === 'active' || next.participation_state === 'paused')) {
             void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingLeaderboardPrefix });
             onClose();
+            return;
           }
-        }, () => undefined);
+          if (isStillPending) {
+            reschedulePollRef.current?.();
+          }
+        }, (statusErr) => {
+          if (refreshEpoch !== attemptEpochRef.current) return;
+          isCompletingRef.current = false;
+          toast.error(describeError(statusErr));
+          reschedulePollRef.current?.();
+        });
         return;
       }
       toast.error(describeError(err));
@@ -248,23 +264,10 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
     return () => window.clearInterval(timer);
   }, [open, isPendingActive, authWindow, checkNow]);
 
-  // Returning to this tab or focusing the console window checks immediately for a settled answer.
-  React.useEffect(() => {
-    if (!open || !isPendingActive) return undefined;
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') checkNow();
-    };
-    const onFocus = () => checkNow();
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [open, isPendingActive, checkNow]);
-
-  // Poll register/complete while waiting on GitHub and close the popup automatically once settled.
-  // Each next timeout is scheduled in onSettled so server retry_after_seconds delays take effect immediately.
+  // Poll register/complete while waiting on GitHub, check immediately on tab return/focus, and
+  // pause automatic background polling when hidden unless our authorization popup is still open
+  // (closing a script-free cross-origin popup requires polling while the popup is in front).
+  // Each next timeout is scheduled in onSettled so server retry_after_seconds delays apply immediately.
   React.useEffect(() => {
     if (!open || !isPendingActive) return undefined;
     let cancelled = false;
@@ -275,20 +278,39 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
         timer = undefined;
       }
     };
+    const isHiddenWithoutPopup = () => (
+      document.visibilityState === 'hidden'
+      && !(authWindowRef.current && !authWindowRef.current.closed)
+    );
     const schedule = () => {
       if (cancelled) return;
       clearTimer();
+      if (isHiddenWithoutPopup()) return;
       timer = window.setTimeout(() => {
         timer = undefined;
-        if (cancelled) return;
+        if (cancelled || isHiddenWithoutPopup()) return;
         checkNow();
       }, nextPollDelayRef.current);
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (isHiddenWithoutPopup()) clearTimer();
+        return;
+      }
+      if (!checkNow() && !isCompletingRef.current && !isAttemptSettledRef.current) {
+        schedule();
+      }
+    };
+    const onFocus = () => checkNow();
     reschedulePollRef.current = schedule;
     schedule();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocus);
     return () => {
       cancelled = true;
       clearTimer();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocus);
       if (reschedulePollRef.current === schedule) reschedulePollRef.current = null;
     };
   }, [open, isPendingActive, checkNow]);
