@@ -59,7 +59,7 @@ export function ColorPicker({
         aria-label={ariaLabel}
         data-slot="color-picker-trigger"
         className={cn(
-          'inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border-0 bg-field px-2.5 text-sm text-foreground shadow-well outline-none transition-[background-color,box-shadow] hover:enabled:bg-field-hover hover:enabled:shadow-field-hover focus-visible:shadow-field-focus disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-10',
+          'inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border-0 bg-field px-2.5 text-caption text-foreground shadow-well outline-none transition-[background-color,box-shadow] hover:enabled:bg-field-hover hover:enabled:shadow-field-hover focus-visible:shadow-field-focus disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-10',
           className,
         )}
       >
@@ -68,7 +68,7 @@ export function ColorPicker({
           style={{ backgroundColor: normalized }}
           className="size-4 shrink-0 rounded-xs shadow-[inset_0_0_0_1px_var(--fine-ring)]"
         />
-        {showText ? <span className="font-mono text-sm tabular-nums">{normalized}</span> : null}
+        {showText ? <span className="font-mono text-caption tabular-nums">{normalized}</span> : null}
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[224px] p-3">
         <div
@@ -113,7 +113,7 @@ export function ColorPicker({
                 setOpen(false);
               }
             }}
-            className="h-8 w-full rounded-md border-0 bg-field px-2.5 font-mono text-sm text-foreground shadow-well outline-none focus-visible:shadow-field-focus"
+            className="h-8 w-full rounded-md border-0 bg-field px-2.5 font-mono text-caption text-foreground shadow-well outline-none focus-visible:shadow-field-focus"
           />
         </div>
       </PopoverContent>

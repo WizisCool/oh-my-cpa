@@ -642,7 +642,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                 title: t('af.model_id'),
                 dataIndex: 'id',
                 key: 'id',
-                render: (id: string) => <span className="mono-num">{id}</span>,
+                render: (id: string) => <span className="terminal-mono">{id}</span>,
               },
               {
                 title: t('af.model_name'),
@@ -727,7 +727,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                 <h2 className={styles['hero-title']}>{heroTitle}</h2>
                 <MetaLine className={styles['hero-subtitle']}>
                   {getCredentialProviderMetadata(providerKey).label}
-                  {heroSubtitle && <span className="mono-num">{heroSubtitle}</span>}
+                  {heroSubtitle && <span className="terminal-mono">{heroSubtitle}</span>}
                 </MetaLine>
               </div>
               <span className={styles['hero-status']}>{statusBadge}</span>
@@ -783,16 +783,16 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                           <FactList
                             emphasis="quiet"
                             facts={[
-                              { key: 'name', label: t('af.detail_file_name'), value: <span className="mono-num">{file.name}</span> },
+                              { key: 'name', label: t('af.detail_file_name'), value: <span className="terminal-mono">{file.name}</span> },
                               { key: 'provider', label: t('af.detail_provider'), value: <Tag>{file.type || file.provider || 'unknown'}</Tag> },
-                              { key: 'auth-index', label: t('af.detail_auth_index'), value: <span className="mono-num">{file.auth_index || '—'}</span> },
+                              { key: 'auth-index', label: t('af.detail_auth_index'), value: <span className="terminal-mono">{file.auth_index || '—'}</span> },
                               { key: 'status', label: t('af.detail_status'), value: statusBadge },
                               { key: 'identity', label: t('af.detail_identity'), value: identity?.primary || t('af.identity_missing') },
                               {
                                 key: 'requests',
                                 label: t('af.detail_total_requests'),
                                 value: (
-                                  <MetaLine className="mono-num">
+                                  <MetaLine className="terminal-mono">
                                     {t('dash.success_n', { n: file.success })}
                                     <span className={file.failed > 0 ? 'text-danger' : undefined}>{t('dash.failure_n', { n: file.failed })}</span>
                                   </MetaLine>
@@ -809,7 +809,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                               facts={quotaSignals.map(([signal, reading]) => ({
                                 key: signal,
                                 label: signal,
-                                value: <span className="mono-num">{reading}</span>,
+                                value: <span className="terminal-mono">{reading}</span>,
                               }))}
                             />
                           ) : (

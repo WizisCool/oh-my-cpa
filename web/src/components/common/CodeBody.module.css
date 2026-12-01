@@ -10,8 +10,8 @@
   background: transparent;
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: var(--text-md);
-  line-height: 1.6;
+  font-size: var(--text-body);
+  line-height: var(--leading-relaxed);
   white-space: pre;
 }
 

@@ -7,8 +7,8 @@
 .intro {
   margin: 0;
   color: var(--muted);
-  font-size: var(--text-md);
-  line-height: 1.5;
+  font-size: var(--text-body);
+  line-height: var(--leading-normal);
 }
 
 .scope {
@@ -20,8 +20,7 @@
 .scope-label {
   flex: none;
   color: var(--muted);
-  font-size: var(--text-md);
-  letter-spacing: 0.04em;
+  font-size: var(--text-body);
 }
 
 .scope-control {
@@ -62,7 +61,7 @@
 .provider-option-meta {
   flex: none;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -108,7 +107,8 @@
 
 .summary-count {
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -133,8 +133,8 @@
 .field-error,
 .field-warning {
   margin: 0;
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
 }
 
 .hint {
@@ -195,12 +195,13 @@
 
 .row-id {
   overflow-wrap: anywhere;
-  font-size: var(--text-md);
+  font-size: var(--text-body);
+  font-family: var(--font-mono);
 }
 
 .row-meta {
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 
@@ -270,11 +271,12 @@
   align-items: baseline;
   gap: 8px;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-weight: 500;
 }
 
 .catalog-fold-count {
   color: var(--muted);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }

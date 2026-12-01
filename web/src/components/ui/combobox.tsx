@@ -467,7 +467,7 @@ export function Combobox<
         style={style}
         onClick={() => inlineInputRef.current?.focus()}
         className={cn(
-          'flex min-h-8 min-w-0 w-full flex-wrap items-center gap-1 rounded-md border-0 bg-field px-2 py-1 text-base text-foreground shadow-well transition-[background-color,box-shadow] hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover focus-within:shadow-field-focus',
+          'flex min-h-8 min-w-0 w-full flex-wrap items-center gap-1 rounded-md border-0 bg-field px-2 py-1 text-body text-foreground shadow-well transition-[background-color,box-shadow] hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover focus-within:shadow-field-focus',
           disabled && 'cursor-not-allowed opacity-50',
           status === 'error' && 'shadow-field-invalid focus-within:shadow-field-invalid-focus',
           className,
@@ -476,7 +476,7 @@ export function Combobox<
         {selected.map((val) => (
           <span
             key={String(val)}
-            className="inline-flex h-5 max-w-full items-center gap-1 rounded-sm bg-selected px-[7px] text-xs font-medium leading-none text-foreground"
+            className="inline-flex h-5 max-w-full items-center gap-1 rounded-sm bg-selected px-[7px] text-caption font-medium leading-none text-foreground"
           >
             <LineSlot className="leading-[1.25]">{renderChipLabel(val)}</LineSlot>
             {!disabled ? (
@@ -526,7 +526,7 @@ export function Combobox<
           onBlur={() => {
             if (query.trim() !== '') commitTagsFromText(query);
           }}
-          className="min-w-[80px] flex-1 border-0 bg-transparent py-0.5 text-base text-foreground outline-none placeholder:text-muted-foreground"
+          className="min-w-[80px] flex-1 border-0 bg-transparent py-0.5 text-body text-foreground outline-none placeholder:text-muted-foreground"
         />
       </div>
     );
@@ -548,7 +548,7 @@ export function Combobox<
           data-index={dataIndex}
           style={rowStyle}
           role="presentation"
-          className="px-2.5 pt-2 pb-1 text-xs font-medium text-muted-foreground select-none"
+          className="px-2.5 pt-2 pb-1 text-caption font-medium text-muted-foreground select-none"
         >
           {row.label}
         </div>
@@ -569,7 +569,7 @@ export function Combobox<
           onMouseEnter={() => setActiveIndex(rowIndex)}
           onClick={() => commitTagsFromText(row.text)}
           className={cn(
-            'flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-base text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
+            'flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-body text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
             isHighlighted && 'bg-hover-inset',
           )}
         >
@@ -610,7 +610,7 @@ export function Combobox<
         onMouseEnter={() => setActiveIndex(rowIndex)}
         onClick={() => pickOption(option)}
         className={cn(
-          'flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-base text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
+          'flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-body text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
           isHighlighted && 'bg-hover-inset',
           isSelected && 'bg-selected font-medium',
           isOptionDisabled && 'pointer-events-none opacity-45',
@@ -680,14 +680,14 @@ export function Combobox<
               }
             }}
             className={cn(
-              'group/combobox inline-flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-field text-base text-foreground shadow-well outline-none transition-[background-color,box-shadow,color] select-none',
+              'group/combobox inline-flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-field text-body text-foreground shadow-well outline-none transition-[background-color,box-shadow,color] select-none',
               'hover:not-data-[popup-open]:bg-field-hover hover:not-data-[popup-open]:shadow-field-hover focus-visible:not-data-[popup-open]:shadow-focus data-[popup-open]:shadow-field-focus',
               disabled && 'pointer-events-none cursor-not-allowed opacity-50',
               status === 'error' && 'shadow-field-invalid focus-visible:shadow-field-invalid-focus',
               status === 'warning' && 'shadow-[inset_0_0_0_1px_var(--warn)]',
-              !isMultiple && resolvedSize === 'sm' && 'h-7 pl-2.5 pr-2 text-md',
-              !isMultiple && resolvedSize === 'default' && 'h-8 pl-3 pr-2.5 text-base',
-              !isMultiple && resolvedSize === 'lg' && 'h-10 pl-3.5 pr-3 text-base',
+              !isMultiple && resolvedSize === 'sm' && 'h-7 pl-2.5 pr-2 text-body',
+              !isMultiple && resolvedSize === 'default' && 'h-8 pl-3 pr-2.5 text-body',
+              !isMultiple && resolvedSize === 'lg' && 'h-10 pl-3.5 pr-3 text-body',
               isMultiple && 'min-h-8 py-1 pl-2 pr-2.5',
               className,
             )}
@@ -703,7 +703,7 @@ export function Combobox<
                     {visibleTags.map((val) => (
                       <span
                         key={String(val)}
-                        className="inline-flex h-5 max-w-[180px] items-center gap-1 rounded-sm bg-selected px-[7px] text-xs font-medium leading-none text-foreground"
+                        className="inline-flex h-5 max-w-[180px] items-center gap-1 rounded-sm bg-selected px-[7px] text-caption font-medium leading-none text-foreground"
                       >
                         <LineSlot className="leading-[1.25]">{renderChipLabel(val)}</LineSlot>
                         {!disabled ? (
@@ -728,7 +728,7 @@ export function Combobox<
                       </span>
                     ))}
                     {overflowCount > 0 ? (
-                      <span className="inline-flex h-5 items-center rounded-sm bg-selected px-[7px] text-xs font-medium leading-none text-muted-foreground tabular-nums">
+                      <span className="inline-flex h-5 items-center rounded-sm bg-selected px-[7px] text-caption font-mono leading-none text-muted-foreground tabular-nums">
                         +{overflowCount}
                       </span>
                     ) : null}
@@ -821,7 +821,7 @@ export function Combobox<
                       setQuery(raw);
                     }}
                     onKeyDown={handleSearchKeyDown}
-                    className="h-6 min-w-0 flex-1 border-0 bg-transparent p-0 text-base text-foreground outline-none placeholder:text-muted-foreground"
+                    className="h-6 min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-foreground outline-none placeholder:text-muted-foreground"
                   />
                   {query ? (
                     <button
@@ -850,7 +850,7 @@ export function Combobox<
                 className="overflow-y-auto overscroll-contain p-1 outline-none"
               >
                 {flatRows.length === 0 ? (
-                  <div className="px-3 py-5 text-center text-xs text-muted-foreground">
+                  <div className="px-3 py-5 text-center text-caption text-muted-foreground">
                     {notFoundContent ?? emptyText}
                   </div>
                 ) : useVirtual ? (

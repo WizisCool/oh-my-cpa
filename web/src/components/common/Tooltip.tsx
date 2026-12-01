@@ -320,7 +320,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
                     data-slot="tooltip"
                     style={styles?.container}
                     className={cn(
-                      'omc-float-surface max-w-[min(320px,calc(100vw-24px))] rounded-md bg-popover text-sm leading-snug text-popover-foreground shadow-float break-words',
+                      'omc-float-surface max-w-[min(320px,calc(100vw-24px))] rounded-md bg-popover text-caption leading-tight text-popover-foreground shadow-float break-words',
                       hasCard ? 'px-3 py-2' : 'px-2.5 py-1.5',
                       classNames?.container,
                     )}

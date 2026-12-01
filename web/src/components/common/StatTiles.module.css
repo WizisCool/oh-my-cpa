@@ -52,7 +52,7 @@
   max-width: 100%;
   min-width: 0;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -86,10 +86,11 @@
   flex: 1 0 auto;
   max-width: 100%;
   color: var(--fg);
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: -0.02em;
+  font-size: var(--text-figure);
+  font-weight: 500;
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-tight);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -108,7 +109,7 @@
   min-height: 16px;
   overflow: hidden;
   color: var(--fg-2);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -137,7 +138,7 @@
     padding: 10px 12px;
   }
   .stat-tiles[data-phone='grid'] .stat-tile-value {
-    font-size: var(--text-xl);
+    font-size: var(--text-heading);
   }
 
   /* A filter strip becomes a segmented filter: one well, each segment its label and its count
@@ -186,8 +187,8 @@
   .stat-tiles[data-phone='segmented'] .stat-tile-label {
     gap: 4px;
     min-width: 0;
-    font-size: var(--text-xs);
-    line-height: 1.25;
+    font-size: var(--text-caption);
+    line-height: var(--leading-tight);
     text-align: center;
     white-space: normal;
   }
@@ -197,7 +198,7 @@
   }
   .stat-tiles[data-phone='segmented'] .stat-tile-value {
     flex: none;
-    font-size: var(--text-sm);
+    font-size: var(--text-caption);
     letter-spacing: normal;
   }
   .stat-tiles[data-phone='segmented'] .stat-tile-foot {

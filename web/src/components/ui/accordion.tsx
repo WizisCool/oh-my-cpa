@@ -76,14 +76,14 @@ export function Collapse({
             <AccordionPrimitive.Trigger
               data-slot="accordion-trigger"
               className={cn(
-                'group/trigger flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 border-0 bg-transparent text-left text-base font-medium text-foreground outline-none transition-colors select-none hover:text-foreground focus-visible:shadow-focus [@media(pointer:coarse)]:min-h-10',
+                'group/trigger flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 border-0 bg-transparent text-left text-body font-medium text-foreground outline-none transition-colors select-none hover:text-foreground focus-visible:shadow-focus [@media(pointer:coarse)]:min-h-10',
                 isGhost
                   ? 'rounded-md px-1 py-2 hover:bg-hover-inset'
                   : isCards
                     ? 'rounded-xl px-4.5 py-3.5 data-[panel-open]:rounded-b-none'
                     : cn(
                         'group-first/acc:rounded-t-lg group-last/acc:rounded-b-lg group-last/acc:data-[panel-open]:rounded-b-none',
-                        size === 'small' ? 'px-3 py-2.5 text-sm' : 'px-4 py-3',
+                        size === 'small' ? 'px-3 py-2.5 text-caption' : 'px-4 py-3',
                       ),
               )}
             >
@@ -99,7 +99,7 @@ export function Collapse({
           <AccordionPrimitive.Panel
             data-slot="accordion-panel"
             className={cn(
-              'omc-fold-panel text-base text-foreground',
+              'omc-fold-panel text-body text-foreground',
               isCards && 'rounded-b-xl',
               !isGhost && !isCards && 'group-last/acc:rounded-b-lg',
             )}

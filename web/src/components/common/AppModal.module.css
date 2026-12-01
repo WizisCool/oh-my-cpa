@@ -59,17 +59,17 @@
 .has-back { padding-inline-start: 28px; }
 
 .title-text {
-  font-size: var(--text-lg);
+  font-size: var(--text-title);
   font-weight: 600;
-  line-height: 1.4;
+  line-height: var(--leading-normal);
   color: var(--fg);
   overflow-wrap: anywhere;
 }
 
 .description {
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-weight: 400;
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   color: var(--fg-2);
   overflow-wrap: anywhere;
 }
@@ -140,7 +140,7 @@
   gap: 8px;
   min-width: 0;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .footer-actions {

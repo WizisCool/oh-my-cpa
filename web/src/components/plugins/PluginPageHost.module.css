@@ -31,7 +31,7 @@
 }
 
 .subtitle {
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;

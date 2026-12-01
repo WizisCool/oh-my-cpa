@@ -14,12 +14,12 @@ export const CpaUpgradeRequired: React.FC = () => {
         <span className="inline-flex text-warn" aria-hidden="true">
           <WarningOutlined style={{ fontSize: 28 }} />
         </span>
-        <h2 className="m-0 text-xl font-semibold text-foreground">{t('shell.cpa_v8_required_title')}</h2>
-        <p className="m-0 max-w-xl text-sm text-muted-foreground">{t('shell.cpa_v8_required_desc')}</p>
+        <h2 className="m-0 text-heading font-semibold text-foreground">{t('shell.cpa_v8_required_title')}</h2>
+        <p className="m-0 max-w-xl text-caption text-muted-foreground">{t('shell.cpa_v8_required_desc')}</p>
         <div className="cpa-blocked-steps mt-3 w-full">
-          <p className="m-0 text-sm text-foreground">{t('shell.cpa_v8_required_compose')}</p>
+          <p className="m-0 text-caption text-foreground">{t('shell.cpa_v8_required_compose')}</p>
           <CodeFrame code={command} label="shell" lang="bash" />
-          <p className="m-0 text-xs text-muted-foreground">{t('shell.cpa_v8_required_config')}</p>
+          <p className="m-0 text-caption text-muted-foreground">{t('shell.cpa_v8_required_config')}</p>
         </div>
       </div>
     </div>

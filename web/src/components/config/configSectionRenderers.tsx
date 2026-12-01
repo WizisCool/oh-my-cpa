@@ -167,7 +167,7 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
           onChange={(num) => updateFieldInDoc(field, num)}
         />
         {field.unitKey && (
-          <span className="text-xs whitespace-nowrap text-muted-foreground">
+          <span className="text-caption whitespace-nowrap text-muted-foreground">
             {t(field.unitKey)}
           </span>
         )}

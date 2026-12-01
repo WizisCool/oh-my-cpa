@@ -13,16 +13,17 @@
   justify-content: space-between;
   gap: 8px;
   white-space: nowrap;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .requests {
   color: var(--fg);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .rate {
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 
@@ -38,5 +39,5 @@
 
 .muted {
   color: var(--meta);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }

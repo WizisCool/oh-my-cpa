@@ -386,7 +386,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   className="sr-only"
                 />
                 <div ref={fieldRef} className={`mb-5 flex flex-col gap-2 ${styles['rise']}`} style={rise(2)}>
-                  <label htmlFor="auth-password" className="text-sm text-muted-foreground tracking-[0.04em]">
+                  <label htmlFor="auth-password" className="text-caption text-muted-foreground tracking-[0.04em]">
                     {swap(t('auth.label'))}
                   </label>
                   <PasswordInput
@@ -412,7 +412,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     }}
                   />
                   {fieldError && (
-                    <p id="auth-password-error" role="alert" className="m-0 text-sm text-danger">
+                    <p id="auth-password-error" role="alert" className="m-0 text-caption text-danger">
                       {fieldError}
                     </p>
                   )}

@@ -6,8 +6,8 @@
  * sheet for both is what makes the picture the reader shares exactly the receipt they looked at.
  *
  * The paper keeps its own fixed colours in both themes, the way a slip of paper is the same colour
- * whatever room it is read in. The face is `--receipt-font`: the console's monospace on the page,
- * and an embedded copy of it in the exported picture.
+ * whatever room it is read in. The face is `--receipt-font`: the console's mono role on the page,
+ * and the same stack written onto the clone in the exported picture.
  */
 export const RECEIPT_CSS = `
 .omc-receipt {
@@ -25,7 +25,7 @@ export const RECEIPT_CSS = `
   padding: 36px 30px 34px;
   background: var(--paper);
   color: var(--ink);
-  font-family: var(--receipt-font, var(--font-mono, monospace));
+  font-family: var(--receipt-font, var(--font-mono));
   font-size: 13px;
   line-height: 1.6;
   font-variant-numeric: tabular-nums;

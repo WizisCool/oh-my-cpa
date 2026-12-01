@@ -105,11 +105,11 @@ export function ConfirmAction({
       >
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
-            <PopoverTitle className="m-0 text-base font-semibold leading-snug text-foreground">
+            <PopoverTitle className="m-0 text-body font-semibold leading-tight text-foreground">
               {title}
             </PopoverTitle>
             {description !== undefined && description !== null && description !== false && (
-              <PopoverDescription render={<div />} className="m-0 text-sm leading-normal text-fg-2 break-words">
+              <PopoverDescription render={<div />} className="m-0 text-caption leading-normal text-fg-2 break-words">
                 {description}
               </PopoverDescription>
             )}

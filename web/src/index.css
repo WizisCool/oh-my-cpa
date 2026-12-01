@@ -108,6 +108,28 @@
   --text-base: var(--text-base);
   --text-lg: var(--text-lg);
   --text-xl: var(--text-xl);
+  --text-caption: var(--text-caption);
+  --text-body: var(--text-body);
+  --text-title: var(--text-title);
+  --text-heading: var(--text-heading);
+  --text-figure: var(--text-figure);
+  --text-display: var(--text-display);
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --leading-*: initial;
+  --leading-none: 1;
+  --leading-snug: 1.35;
+  --leading-tight: var(--leading-tight);
+  --leading-normal: var(--leading-normal);
+  --leading-relaxed: var(--leading-relaxed);
+  --tracking-*: initial;
+  --tracking-normal: normal;
+  --tracking-caps: var(--tracking-caps);
+  --tracking-wide: var(--tracking-wide);
+  --tracking-tight: var(--tracking-tight);
 
   --default-transition-duration: var(--motion-fast);
   --default-transition-timing-function: var(--ease-standard);
@@ -244,6 +266,18 @@
   --text-base: 13px;
   --text-lg: 16px;
   --text-xl: 20px;
+  --text-caption: 12px;
+  --text-body: 13px;
+  --text-title: 16px;
+  --text-heading: 20px;
+  --text-figure: 24px;
+  --text-display: 32px;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.65;
+  --tracking-caps: 0.04em;
+  --tracking-wide: 0.12em;
+  --tracking-tight: -0.01em;
   --hairline: 1px;
   /* The corner scale. Five steps, one per role, and nothing between them: radii are read as a
      family, so a sixth value reads as a mistake rather than as a choice. `RADIUS` in

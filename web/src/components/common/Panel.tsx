@@ -33,7 +33,7 @@ export const Panel = React.forwardRef<HTMLDivElement, PanelProps>(function Panel
           className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b-[length:var(--hairline)] border-b-border-soft px-5 py-3 max-sm:px-4"
         >
           {title !== undefined ? (
-            <div data-slot="panel-head-title" className="min-w-0 flex-1 text-base font-semibold text-foreground">
+            <div data-slot="panel-head-title" className="min-w-0 flex-1 text-body font-semibold text-foreground">
               {title}
             </div>
           ) : (

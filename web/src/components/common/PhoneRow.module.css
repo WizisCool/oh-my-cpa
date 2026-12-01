@@ -56,14 +56,14 @@
 
 .phone-row-field dt {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 .phone-row-field dd {
   margin: 0;
   min-width: 0;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 

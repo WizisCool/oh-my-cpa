@@ -37,10 +37,10 @@
   column-gap: 16px;
   min-height: 52px;
   width: 100%;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-weight: 400;
   font-style: normal;
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .timezone-identity {
@@ -58,14 +58,15 @@
 
 .timezone-source {
   color: var(--fg-2);
-  font-size: var(--text-xs);
-  line-height: 1.5;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
 }
 
 .timezone-offset {
   color: var(--fg-2);
   text-align: right;
   white-space: nowrap;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 

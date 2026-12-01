@@ -74,7 +74,7 @@ export function Checkbox({
       data-slot="checkbox-label"
       data-disabled={disabled ? '' : undefined}
       className={cn(
-        'inline-flex items-center gap-2 text-base text-foreground select-none cursor-pointer',
+        'inline-flex items-center gap-2 text-body text-foreground select-none cursor-pointer',
         disabled && 'cursor-not-allowed opacity-50',
         className,
       )}

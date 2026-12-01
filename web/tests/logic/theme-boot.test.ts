@@ -56,6 +56,8 @@ import {
 } from '../../src/theme/themePreference.ts';
 import { mixOklab, mixSrgb, oklchHue, oklchLightness } from '../../src/theme/colorMath.ts';
 import { RADIUS } from '../../src/theme/radius.ts';
+import { TEXT } from '../../src/theme/typography.ts';
+import { cn } from '../../src/lib/utils.ts';
 
 const indexHTML = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 
@@ -597,6 +599,15 @@ test('every corner in the console sits on the scale', () => {
     }
   }
   assert.deepEqual(offScale, []);
+});
+
+test('class merging reads every step of the type scale as a size, never as a colour', () => {
+  for (const step of Object.keys(TEXT)) {
+    // A size and an ink on one element are two groups: merging keeps both.
+    assert.equal(cn('text-primary-foreground', `text-${step}`), `text-primary-foreground text-${step}`, step);
+    assert.equal(cn('text-caption', `text-${step}`), `text-${step}`, step);
+  }
+  assert.equal(cn('tracking-caps text-fg-2', 'tracking-tight'), 'text-fg-2 tracking-tight');
 });
 
 /*

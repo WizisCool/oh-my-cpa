@@ -106,11 +106,11 @@ export function CredentialRecoveryPanel({ file, canEdit, onRecover, onChanged }:
         <span className={`text-muted-foreground ${styles['status-detail']}`}>{t(renewalDetail(file))}</span>
       </div>
       <dl className={styles['status-facts']}>
-        <div><dt>{t('recovery.access_expires')}</dt><dd className="mono-num">{timestamp(file.access_token_expires_at)}</dd></div>
-        <div><dt>{t('recovery.next_refresh')}</dt><dd className="mono-num">{timestamp(file.next_refresh_after)}</dd></div>
+        <div><dt>{t('recovery.access_expires')}</dt><dd className="terminal-mono">{timestamp(file.access_token_expires_at)}</dd></div>
+        <div><dt>{t('recovery.next_refresh')}</dt><dd className="terminal-mono">{timestamp(file.next_refresh_after)}</dd></div>
         {file.refresh_error && <div>
           <dt>{t('recovery.refresh_error')}</dt>
-          <dd className="mono-num"><span className={styles['fact-error']}>{formatErrorCode({ code: file.refresh_error.code, status: file.refresh_error.http_status })}</span></dd>
+          <dd className="terminal-mono"><span className={styles['fact-error']}>{formatErrorCode({ code: file.refresh_error.code, status: file.refresh_error.http_status })}</span></dd>
         </div>}
       </dl>
     </div>

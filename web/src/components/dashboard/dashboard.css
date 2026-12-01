@@ -47,7 +47,7 @@
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
@@ -95,7 +95,7 @@
 }
 .provider-title {
   color: var(--fg);
-  font-size: var(--text-base);
+  font-size: var(--text-body);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -103,7 +103,7 @@
 }
 .provider-jump-arrow {
   color: var(--meta);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   opacity: 0;
   transform: translateX(-3px);
   transition: opacity var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
@@ -114,19 +114,21 @@
 }
 .provider-creds-col {
   color: var(--muted);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 .provider-total-col {
-  font-size: var(--text-base);
-  font-weight: 500;
+  font-size: var(--text-body);
+  font-weight: 400;
   color: var(--fg);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 /* The rate's own colour is set inline from the row's band, which is why this rule carries only the
    neutral fallback. */
 .provider-rate-col {
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   color: var(--muted);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .provider-visual-col {
@@ -178,11 +180,10 @@
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 500;
-  letter-spacing: .02em;
 }
-.tile-help { color: var(--meta); font-size: var(--text-sm); }
+.tile-help { color: var(--meta); font-size: var(--text-caption); }
 /* The figure's line is always the large figure's line, and only the figure inside it shrinks: the
    line's own strut sets the baseline, the figure sits on that baseline at whatever size it is drawn,
    so tiles of different widths on one row read their figures on one baseline and start their
@@ -190,10 +191,11 @@
    plus its roll mask. */
 .tile-value {
   margin-top: 8px;
-  font-size: 34px;
-  font-weight: 700;
+  font-size: var(--text-display);
+  font-weight: 500;
   line-height: 1.47em;
-  letter-spacing: -.03em;
+  letter-spacing: var(--tracking-tight);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--fg);
 }
@@ -202,11 +204,11 @@
    quarter of the board takes the compact size, anything wider the large one. */
 .kpi-tile { container: kpi-tile / inline-size; }
 /* Every KPI caption reserves at least one line so sparklines start on the same baseline across a row. */
-.kpi-tile .tile-caption { min-height: 1.5em; line-height: 1.5; }
+.kpi-tile .tile-caption { min-height: 1.5em; line-height: var(--leading-normal); }
 .tile-caption-note { border-radius: var(--radius-xs); cursor: help; }
 .tile-caption-note.is-partial { text-decoration: underline dotted var(--warn); text-underline-offset: 3px; }
 .tile-caption-note:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.tile-value > * { font-size: var(--kpi-figure-size, 1em); line-height: 1; vertical-align: baseline; }
+.tile-value > * { font-size: 1em; line-height: 1; vertical-align: baseline; }
 /* Pace-matched comparison sits on the hero figure's baseline without altering its strut height,
    so tiles with and without a delta start their captions and sparklines on the same horizontal line. */
 .tile-value > .tile-delta {
@@ -214,10 +216,11 @@
   align-items: center;
   gap: 3px;
   margin-inline-start: 10px;
-  font-size: var(--text-xs);
-  font-weight: 500;
+  font-size: var(--text-caption);
+  font-weight: 400;
   line-height: 1;
   letter-spacing: normal;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--fg-2);
   vertical-align: baseline;
@@ -232,7 +235,7 @@
 .tile-delta[data-trend='down'] { color: var(--trend-down); }
 .tile-delta-none { color: var(--meta); }
 @container kpi-tile (max-width: 360px) {
-  .tile-value { --kpi-figure-size: 26px; letter-spacing: -.02em; }
+  .tile-value > :not(.tile-delta) { font-size: var(--text-figure); }
 }
 /* One pip, on the verdict. What sits beside it is the evidence for that number,
    so a hairline separates the two and the failure count carries the colour the
@@ -257,8 +260,7 @@
   gap: 16px;
   flex-wrap: wrap;
   color: var(--meta);
-  font-size: var(--text-2xs);
-  letter-spacing: .04em;
+  font-size: var(--text-caption);
 }
 .dashboard-empty { margin-bottom: 16px; padding: 40px 24px; }
 /* The head is the label's height on every tile: a drill-down link is a line of the label's size,
@@ -267,8 +269,8 @@
 .tile-head [data-slot='button'].tile-link { line-height: 1; }
 /* A phone tile is half the row (`dashboardGrid.css`), so its figure and caption shrink to fit. */
 @media (max-width: 640px) {
-  .tile-value { --kpi-figure-size: 1em; margin-top: 4px; font-size: 24px; }
-  .tile-label, .model-lens-tab.model-lens-tab { font-size: var(--text-sm); }
+  .tile-value { margin-top: 4px; font-size: var(--text-figure); }
+  .tile-label, .model-lens-tab.model-lens-tab { font-size: var(--text-caption); }
   .tile-split { gap: 10px; padding-left: 10px; }
 }
 /* The trend's shared chart legend wraps rather than scrolls: a legend that scrolls hides the very
@@ -278,7 +280,7 @@
 /* The legend keeps its two rows whether the names fill one or two, so a regrouping whose names are
    shorter or longer never resizes the plot under it. */
 .model-trend-legend { align-content: flex-start; min-height: calc(2 * 26px + 6px); }
-.model-series-name { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
+.model-series-name { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; font-family: var(--font-mono); }
 .model-series-mark { flex: none; }
 .model-series-mark-folded { color: var(--muted); }
 .model-series-client-mark { display: inline-flex; }
@@ -350,7 +352,7 @@
   gap: 8px;
   min-width: 0;
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 .model-usage-key { flex: none; width: 8px; height: 8px; border-radius: var(--radius-xs); }
 /* The name is the row's control, and its hit area is the whole row: a pseudo-element stretches it
@@ -374,7 +376,7 @@
 /* The figures are one ink and one weight, a step under the names. A partly priced cost is marked by
    its dotted underline and tooltip rather than a dimmer figure; only an unpriced cost's dash, which
    stands for no figure, takes the quiet ink. */
-.model-usage-tokens, .model-usage-share, .model-usage-cost { color: var(--fg-2); font-size: var(--text-sm); white-space: nowrap; text-align: right; }
+.model-usage-tokens, .model-usage-share, .model-usage-cost { color: var(--fg-2); font-size: var(--text-caption); white-space: nowrap; text-align: right; }
 .model-usage-cost.is-unpriced { color: var(--meta); }
 .model-usage-cost.is-partial { text-decoration: underline dotted var(--warn); text-underline-offset: 3px; }
 .model-usage-cost-action { padding: 0; font-family: inherit; line-height: inherit; cursor: pointer; background: transparent; border: 0; text-decoration: underline dotted var(--warn); text-underline-offset: 3px; transition: color var(--motion-fast) ease; }
@@ -414,14 +416,13 @@
   padding-block: 0;
   border-radius: 0;
   color: var(--muted);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 500;
-  letter-spacing: .02em;
 }
 .model-lens-tab.model-lens-tab:hover { background: transparent; color: var(--fg-2); }
 .model-lens-tab.model-lens-tab[data-active] { font-weight: 500; color: var(--fg); }
 /* Under the client lens, where attribution starts, opposite the subject. */
-.model-usage-since { color: var(--muted); font-size: var(--text-sm); font-weight: 400; white-space: nowrap; }
+.model-usage-since { color: var(--muted); font-size: var(--text-caption); font-weight: 400; white-space: nowrap; }
 
 /* A new grouping is a new ranking: its rows rise into place one after another while the bar above
    re-divides, so the regrouping reads as one movement down the card. A poll of the same grouping
@@ -474,8 +475,8 @@
 .credential-quota-panel { --quota-row-height: 46px; }
 .quota-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
 .quota-head-aside { display: inline-flex; align-items: center; gap: 10px; }
-.quota-summary { display: inline-flex; gap: 16px; color: var(--muted); font-size: var(--text-md); line-height: 1; }
-.quota-summary b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
+.quota-summary { display: inline-flex; gap: 16px; color: var(--muted); font-size: var(--text-body); line-height: 1; }
+.quota-summary b { color: var(--fg); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .quota-summary .is-blocked, .quota-summary .is-blocked b { color: var(--danger); }
 /* The list takes whatever height the activity grid beside it gives the row, and never less than
    three rows. A zero basis is what stops a long list from setting the row's height itself. */
@@ -507,7 +508,7 @@
   gap: 6px 12px;
   min-height: var(--quota-row-height);
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 .quota-row-icon { grid-area: icon; }
 .quota-row-name { grid-area: name; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -519,21 +520,21 @@
   min-width: 0;
 }
 .quota-window { display: grid; grid-template-columns: auto minmax(0, 1fr) 34px; align-items: center; gap: 8px; min-width: 0; }
-.quota-window.is-missing { display: block; color: var(--muted); font-size: var(--text-sm); }
-.quota-window-label { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--text-sm); }
+.quota-window.is-missing { display: block; color: var(--muted); font-size: var(--text-caption); }
+.quota-window-label { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--text-caption); }
 .quota-window-track { display: block; height: 6px; border-radius: var(--radius-xs); background: var(--border); overflow: hidden; }
 .quota-window-fill { display: block; height: 100%; border-radius: inherit; }
 .quota-window-fill.is-ample { background: var(--success); }
 .quota-window-fill.is-partial { background: var(--warn); }
 .quota-window-fill.is-low { background: var(--danger); }
-.quota-window-value { color: var(--fg); font-size: var(--text-sm); text-align: right; font-variant-numeric: tabular-nums; }
+.quota-window-value { color: var(--fg); font-size: var(--text-caption); text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .quota-row-status { grid-area: reading; display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); }
 /* A credential that recovers on its own clock is a warning; one that waits for the operator is a
    failure. */
 .quota-row.is-blocked .quota-row-status { color: var(--danger); }
 .quota-row.is-cooldown .quota-row-status,
 .quota-row.is-model-cooldown .quota-row-status { color: var(--warn); }
-.quota-row-status-icon { font-size: var(--text-base); flex: none; }
+.quota-row-status-icon { font-size: var(--text-body); flex: none; }
 .quota-row-when {
   grid-area: when;
   display: inline-flex;
@@ -541,14 +542,15 @@
   justify-content: flex-end;
   gap: 4px;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   white-space: nowrap;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
-.quota-row-when-icon { font-size: var(--text-sm); flex: none; }
-.quota-foot-link { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--text-sm); line-height: 1; }
+.quota-row-when-icon { font-size: var(--text-caption); flex: none; }
+.quota-foot-link { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--text-caption); line-height: 1; }
 .quota-foot-link:hover { color: var(--accent); }
-.quota-link-icon { font-size: var(--text-2xs); }
+.quota-link-icon { font-size: var(--text-caption); }
 .quota-alert { margin-top: 12px; }
 /* Below 1100px the board gives every half-width panel a row of its own, so there is no neighbour to
    take a height from and the list sets its own. */
@@ -642,7 +644,7 @@
 }
 .heatmap-month-track { align-items: start; }
 .heatmap-grid { contain: layout style; }
-.heatmap-month { color: var(--muted); font-size: var(--text-2xs); line-height: 1; white-space: nowrap; }
+.heatmap-month { color: var(--muted); font-size: var(--text-caption); line-height: 1; white-space: nowrap; }
 /* The final column's label would run off the panel's edge, so it is anchored to its own
    column's right side - the same left-edge anchoring the others get, mirrored. */
 .heatmap-month.is-last { justify-self: end; }
@@ -654,7 +656,7 @@
   grid-template-rows: repeat(7, minmax(0, 1fr));
   gap: var(--heatmap-gap);
 }
-.heatmap-weekday { display: flex; align-items: center; color: var(--muted); font-size: var(--text-2xs); line-height: 1; }
+.heatmap-weekday { display: flex; align-items: center; color: var(--muted); font-size: var(--text-caption); line-height: 1; }
 /* Older weeks behind the gutter are announced by a short fade over the first column in view;
    with the scrollbar hidden nothing else says the field continues. */
 .heatmap-weekdays::after {
@@ -760,10 +762,10 @@
      the floor - the same "lighten a semantic hue until its text is legible" approach used by the
      cache scale. */
   color: var(--heatmap-tip-link);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 .heatmap-tip-link:hover { color: var(--accent); text-decoration: underline; }
-.heatmap-tip-link-icon { font-size: var(--text-sm); }
+.heatmap-tip-link-icon { font-size: var(--text-caption); }
 /* The key is the field's footer, right-aligned under the newest weeks. */
 .heatmap-legend {
   align-self: flex-end;
@@ -772,7 +774,7 @@
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-caption);
   line-height: 1;
 }
 .heatmap-legend-scale { display: inline-flex; gap: 3px; }

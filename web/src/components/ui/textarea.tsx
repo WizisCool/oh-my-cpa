@@ -62,7 +62,7 @@ export function Textarea({
       }}
       style={autoSizeStyle ? { ...autoSizeStyle, ...style } : style}
       className={cn(
-        'w-full min-w-0 rounded-md border-0 bg-field px-2.5 py-1.5 text-base leading-normal text-foreground shadow-well',
+        'w-full min-w-0 rounded-md border-0 bg-field px-2.5 py-1.5 text-body leading-normal text-foreground shadow-well',
         'transition-[background-color,box-shadow] resize-y',
         'placeholder:text-muted-foreground',
         'hover:not-focus-visible:not-disabled:bg-field-hover hover:not-focus-visible:not-disabled:shadow-field-hover',
@@ -86,7 +86,7 @@ export function Textarea({
   return (
     <div className="flex flex-col gap-1 w-full">
       {textarea}
-      <span className="self-end font-mono text-xs text-meta tabular-nums" aria-hidden="true">
+      <span className="self-end font-mono text-caption text-meta tabular-nums" aria-hidden="true">
         {maxLength !== undefined ? `${length} / ${maxLength}` : length}
       </span>
     </div>

@@ -5,7 +5,7 @@
   gap: 12px;
   margin: 12px 0 8px;
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .list {
@@ -34,7 +34,7 @@
   overflow-wrap: anywhere;
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 .row-configured .name {
@@ -44,7 +44,7 @@
 .configured-tag {
   flex-shrink: 0;
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .empty {

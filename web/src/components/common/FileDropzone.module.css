@@ -19,17 +19,17 @@
   background: var(--bg);
 }
 .upload-mark {
-  font-size: 24px;
+  font-size: 24px; /* glyph */
   color: var(--fg-2);
 }
 .dropzone strong {
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-weight: 500;
 }
 .dropzone > span:not(:first-child) {
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   color: var(--fg-2);
-  line-height: 1.6;
+  line-height: var(--leading-relaxed);
 }
 .file-input {
   display: none;
