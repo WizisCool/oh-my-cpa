@@ -1,210 +1,366 @@
 import React from 'react';
-import clsx from 'clsx';
-import { BrandArtwork } from './BrandArtwork';
-import { LobeIcon } from '../LobeIcon';
-import { isMotionReduced } from '../../utils/motionPreference';
-import { GATEWAY_NODE, createPacketPlayer, edgeKey, laneKey, type PacketRoute } from '../dashboard/routing/routingPackets';
-import routeStyles from '../dashboard/routing/RoutingWire.module.css';
+import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
+import { useI18n } from '../../i18n';
+import { SPRINGS, animate, useMotionValue } from '../../motion';
+import { sharedResizeObserverHub } from '../../performance/resizeObserverHub';
+import { useTheme } from '../../theme/ThemeContext';
+import { COURIER_SLOTS, LANE_MARGIN, RING_SLOTS, SIGNAL_CHANNELS, createSignalPainter, type SignalPainter } from './signalPainter';
 import styles from './SignInStage.module.css';
 
 /**
- * The sign-in page's showcase: what the console is, drawn rather than described. Coding clients
- * on the left send requests into the gateway, which routes each one on to a model provider. It
- * draws with the live routing map's wire language (`RoutingWire.module.css`) and its packet player,
- * on a scripted minute and with a gateway in the middle.
- * It carries no caption: the form beside it names the product, and the drawing shows what it does.
+ * The sign-in page's showcase: a signal field (`signalPainter.ts`). Traffic converges from across
+ * the page on the OMC mark drawn in particles, runs through it as light along its rows and fans out
+ * beyond it - the gateway every request passes through. The field lies under the whole page, faint
+ * behind the form and full beside it, so form and mark are one composition.
  *
- * It is decorative and desktop-only: the parent does not mount it on a narrow viewport, where a
- * reduced copy would only be a crude one, and it is hidden from assistive technology.
+ * The hand is a light, never a force: the pointer's position reaches the GPU on the next frame,
+ * with no spring between them, and the particles under it brighten without moving. A press widens
+ * the light and a click sends a ring of it out. The form is answered in the same language: each
+ * keystroke sends one request across the page and through the mark, showing the key opens the gate,
+ * keeping the session and a new theme send a ring, and a new language re-writes the mark. Signing in
+ * sends a burst of requests and quickens the traffic; a refused key shakes the mark and passes over
+ * it in the refusal colour.
+ *
+ * Every answer can be interrupted by the next, however fast the reader is: a ring or a request
+ * takes a slot of its own, so answers overlap rather than restart, and every value Motion animates
+ * starts from where it stands and how fast it is moving. The slots are bounded: once all are in
+ * flight, a new answer takes over the oldest, which is the one already furthest gone.
+ *
+ * It draws at full rate only while something is happening and at half rate when only the streams
+ * flow; it stops while the page is hidden. Decorative and desktop-only: the parent does not mount
+ * it on a narrow viewport, and it is hidden from assistive technology.
  */
-
-// One drawing space shared by the lanes and the nodes laid over them, so the two stay aligned at
-// every width: nodes are positioned in percentages of this box. Its width is the scene's widest,
-// so at full size a unit is a pixel and the tiles take the wire's own sizes; narrower, the whole
-// scene scales down together (see `.scene`).
-const VIEW = { width: 600, height: 376 };
-const GATEWAY = { x: 300, y: 188, half: 40 };
-const NODE_HALF = 20;
-const CLIENT_X = 72;
-const PROVIDER_X = 528;
-
-const CLIENTS = [
-  { iconId: 'ClaudeCode', y: 104 },
-  { iconId: 'Codex', y: 188 },
-  { iconId: 'Antigravity', y: 272 },
-];
-const PROVIDERS = [
-  { iconId: 'Claude', y: 72 },
-  { iconId: 'OpenAI', y: 150 },
-  { iconId: 'Gemini', y: 226 },
-  { iconId: 'DeepSeek', y: 304 },
-];
-
-// A lane: a horizontal-tangent S-curve from a tile's gateway-facing edge.
-function curve(fromX: number, fromY: number, toX: number, toY: number): string {
-  const dx = (toX - fromX) * 0.55;
-  return `M${fromX} ${fromY} C${fromX + dx} ${fromY}, ${toX - dx} ${toY}, ${toX} ${toY}`;
-}
-
-const inboundPath = (y: number) => curve(CLIENT_X + NODE_HALF, y, GATEWAY.x - GATEWAY.half, GATEWAY.y);
-const outboundPath = (y: number) => curve(GATEWAY.x + GATEWAY.half, GATEWAY.y, PROVIDER_X - NODE_HALF, y);
-
-const answered = (targetId: string, latencyMs: number) => ({ targetId, event: { latency_ms: latencyMs, failed: false } });
-
-// The scripted traffic, replayed in turn: every request is answered, so the only red on the page
-// stays the sign-in's own.
-const ROUTES: PacketRoute[] = [
-  { modelId: 'ClaudeCode', attempts: [answered('Claude', 4200)] },
-  { modelId: 'Codex', attempts: [answered('Gemini', 2600)] },
-  { modelId: 'Antigravity', attempts: [answered('OpenAI', 3400)] },
-  { modelId: 'ClaudeCode', attempts: [answered('DeepSeek', 1800)] },
-  { modelId: 'Codex', attempts: [answered('Claude', 5200)] },
-];
-const ROUTE_INTERVAL_MS = 1100;
 
 export type SignInStageState = 'idle' | 'submitting' | 'failed';
 
-function percent(value: number, total: number): string {
-  return `${(value / total) * 100}%`;
+/** Something the reader did on the form, which the field answers. `id` makes a repeat a new cue. */
+export interface OrbCue {
+  id: number;
+  kind: 'key' | 'keep';
 }
 
-const gatewayPosition = { left: percent(GATEWAY.x, VIEW.width), top: percent(GATEWAY.y, VIEW.height) };
-
-/** Elements by key, for the packet player; the showcase's nodes never change, so neither do these. */
-function useElements<T extends Element>() {
-  return React.useMemo(() => {
-    const elements = new Map<string, T>();
-    return {
-      get: (key: string) => elements.get(key) ?? null,
-      ref: (key: string) => (element: T | null) => {
-        if (element) elements.set(key, element);
-        else elements.delete(key);
-      },
-    };
-  }, []);
+interface SignInStageProps {
+  state: SignInStageState;
+  failures: number;
+  /** Whether the key is shown; a state rather than a cue, so a stage mounted later opens to match. */
+  isKeyVisible: boolean;
+  cue?: OrbCue;
 }
 
-function TileLight({ id, washes, halos }: { id: string; washes: ReturnType<typeof useElements<HTMLElement>>; halos: ReturnType<typeof useElements<HTMLElement>> }) {
-  return (
-    <>
-      <span ref={halos.ref(id)} className={routeStyles['halo']} />
-      <span ref={washes.ref(id)} className={routeStyles['wash']} />
-    </>
-  );
+/** The mark takes this share of the stage's smaller side, either side of its centre. */
+const MARK_HALF_SHARE = 0.17;
+/** How fast a request the form sends crosses the page, in px a second. */
+const REQUEST_SPEED = 1500;
+const RING = { keep: 0.8, theme: 0.9, language: 1, click: 1 } as const;
+const GATHER = { type: 'spring', visualDuration: 0.7, bounce: 0 } as const;
+/** How long after the last event the field keeps drawing at full rate, and its resting frame interval. */
+const ACTIVE_MS = 1200;
+const RESTING_FRAME_MS = 1000 / 30;
+
+function readInks(probes: HTMLElement, isLight: boolean) {
+  const colourOf = (name: string) => getComputedStyle(probes.querySelector(`[data-ink="${name}"]`)!).color;
+  return { ink: colourOf('ink'), accent: colourOf('accent'), ring: colourOf('ring'), alarm: colourOf('alarm'), isLight };
 }
 
-export const SignInStage: React.FC<{ state: SignInStageState; failures: number }> = ({ state, failures }) => {
+export const SignInStage: React.FC<SignInStageProps> = ({ state, failures, isKeyVisible, cue }) => {
+  const { theme, themeMode } = useTheme();
+  const { lang } = useI18n();
+  const isReduced = usePrefersReducedMotion();
   const stageRef = React.useRef<HTMLElement>(null);
-  const frameRef = React.useRef<number>(0);
-  const layerRef = React.useRef<SVGGElement>(null);
-  const hubRef = React.useRef<HTMLDivElement>(null);
-  const paths = useElements<SVGPathElement>();
-  const washes = useElements<HTMLElement>();
-  const halos = useElements<HTMLElement>();
+  const canvasRef = React.useRef<HTMLCanvasElement>(null);
+  const probesRef = React.useRef<HTMLSpanElement>(null);
+  const painterRef = React.useRef<SignalPainter | undefined>(undefined);
+  const activeUntilRef = React.useRef(0);
+  const wakeRef = React.useRef<() => void>(() => undefined);
+  const centreRef = React.useRef({ x: 0, y: 0 });
+  const pointerRef = React.useRef({ x: -9999, y: -9999, isDown: false });
+  const spanRef = React.useRef(1);
+  const ringsRef = React.useRef(Array.from({ length: RING_SLOTS }, () => ({ x: 0, y: 0, startedAt: -Infinity, strength: 0 })));
+  const couriersRef = React.useRef(Array.from({ length: COURIER_SLOTS }, () => ({ channel: 0, launchedAt: -Infinity })));
+
+  const intro = useMotionValue(isReduced ? 1 : 0);
+  const form = useMotionValue(isReduced ? 1 : 0);
+  const energy = useMotionValue(0);
+  const alarm = useMotionValue(0);
+  const open = useMotionValue(isKeyVisible ? 1 : 0);
+  const shake = useMotionValue(0);
+  const press = useMotionValue(0);
+  const pointerForce = useMotionValue(0);
+
+  /** Something happened: draw at full rate for a while. */
+  const stir = React.useCallback(() => {
+    activeUntilRef.current = performance.now() + ACTIVE_MS;
+    wakeRef.current();
+  }, []);
+  /** A ring of light from (x, y), in the slot of the ring that has faded most. */
+  const ripple = React.useCallback((x: number, y: number, strength: number) => {
+    if (isReduced) return;
+    const slot = ringsRef.current.reduce((oldest, ring) => (ring.startedAt < oldest.startedAt ? ring : oldest));
+    Object.assign(slot, { x, y, startedAt: performance.now(), strength });
+    stir();
+  }, [isReduced, stir]);
+  /** A request crosses the page on one of the mark's channels, in the slot of the one furthest along. */
+  const launch = React.useCallback(() => {
+    if (isReduced) return;
+    const slot = couriersRef.current.reduce((oldest, courier) => (courier.launchedAt < oldest.launchedAt ? courier : oldest));
+    slot.channel = Math.floor(Math.random() * SIGNAL_CHANNELS);
+    slot.launchedAt = performance.now();
+    stir();
+  }, [isReduced, stir]);
 
   React.useEffect(() => {
-    const player = createPacketPlayer({
-      layer: () => layerRef.current,
-      path: paths.get,
-      wash: washes.get,
-      halo: halos.get,
-      gateway: () => hubRef.current,
-      classNames: {
-        packet: routeStyles['packet'],
-        packetHead: routeStyles['packet-head'],
-        packetTail: routeStyles['packet-tail'],
-        gatewayBusy: routeStyles['hub-busy'],
-        washRequest: routeStyles['wash-request'],
-        washSuccess: routeStyles['wash-success'],
-        washFailure: routeStyles['wash-failure'],
-      },
-    });
-    let next = 0;
-    const send = () => {
-      player.play([ROUTES[next]]);
-      next = (next + 1) % ROUTES.length;
-    };
-    send();
-    const timer = window.setInterval(send, ROUTE_INTERVAL_MS);
-    return () => {
-      window.clearInterval(timer);
-      player.dispose();
-    };
-  }, [paths, washes, halos]);
-
-  // The scene leans a few pixels toward the pointer: a hand-driven move, so it eases after the
-  // hand and settles back with the console's spring when the pointer leaves. Written straight to
-  // custom properties so following the pointer never re-renders React.
-  const lean = React.useCallback((event: React.PointerEvent<HTMLElement>) => {
-    if (event.pointerType !== 'mouse' || isMotionReduced()) return;
-    const stage = event.currentTarget;
-    const { clientX, clientY } = event;
-    cancelAnimationFrame(frameRef.current);
-    frameRef.current = requestAnimationFrame(() => {
-      const box = stage.getBoundingClientRect();
-      stage.style.setProperty('--lean-x', (((clientX - box.left) / box.width) * 2 - 1).toFixed(3));
-      stage.style.setProperty('--lean-y', (((clientY - box.top) / box.height) * 2 - 1).toFixed(3));
-      stage.dataset.leaning = 'true';
-    });
-  }, []);
-  const settle = React.useCallback(() => {
-    cancelAnimationFrame(frameRef.current);
+    const canvas = canvasRef.current;
     const stage = stageRef.current;
-    if (!stage) return;
-    delete stage.dataset.leaning;
-    stage.style.setProperty('--lean-x', '0');
-    stage.style.setProperty('--lean-y', '0');
-  }, []);
-  React.useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
+    const probes = probesRef.current;
+    if (!canvas || !stage || !probes) return undefined;
+    const painter = createSignalPainter(canvas, readInks(probes, document.documentElement.dataset.themeMode === 'light'));
+    if (!painter) return undefined;
+    painterRef.current = painter;
+    let frame = 0;
+    // A lost context leaves the page's plain ground; the field does not draw again until remounted.
+    let isLost = false;
+    let lastPaint = 0;
+    let lastFrame = 0;
+    let flow = 0;
+    let churn = 0;
+    const rings = new Float32Array(RING_SLOTS * 4);
+    const couriers = new Float32Array(COURIER_SLOTS * 2);
+
+    /** Paints a frame; true while anything the form or the hand sent is still on the page. */
+    const paint = (now: number) => {
+      const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 0;
+      lastFrame = now;
+      const busy = energy.get();
+      flow += dt * (1 + busy * 2.2);
+      churn += dt;
+      let isMoving = false;
+      ringsRef.current.forEach((ring, slot) => {
+        const age = (now - ring.startedAt) / 1000;
+        rings.set([ring.x, ring.y, Math.max(0, age), age < 2.5 ? ring.strength : 0], slot * 4);
+        if (age < 2.5) isMoving = true;
+      });
+      couriersRef.current.forEach((courier, slot) => {
+        const progress = ((now - courier.launchedAt) / 1000) * REQUEST_SPEED / spanRef.current;
+        couriers[slot * 2] = courier.channel;
+        couriers[slot * 2 + 1] = progress <= 1.1 ? progress : -1;
+        if (progress <= 1.1) isMoving = true;
+      });
+      const pointer = pointerRef.current;
+      painter.paint({
+        flow,
+        churn,
+        intro: intro.get(),
+        form: form.get(),
+        energy: busy,
+        alarm: alarm.get(),
+        open: open.get(),
+        shake: shake.get(),
+        pointerX: pointer.x,
+        pointerY: pointer.y,
+        pointerForce: pointerForce.get(),
+        press: press.get(),
+        rings,
+        couriers,
+      });
+      return isMoving;
+    };
+    const isLive = () => !isReduced && document.visibilityState === 'visible';
+    const tick = (now: number) => {
+      frame = 0;
+      if (!isLive() || isLost) return;
+      if (now < activeUntilRef.current || now - lastPaint >= RESTING_FRAME_MS - 2) {
+        lastPaint = now;
+        if (paint(now)) activeUntilRef.current = Math.max(activeUntilRef.current, now + 100);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    const wakeUp = () => {
+      if (frame || isLost || document.visibilityState !== 'visible') return;
+      if (isLive()) {
+        lastFrame = 0;
+        frame = requestAnimationFrame(tick);
+      } else {
+        paint(performance.now());
+      }
+    };
+    wakeRef.current = wakeUp;
+
+    const measure = () => {
+      const box = stage.getBoundingClientRect();
+      centreRef.current = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      spanRef.current = window.innerWidth + 2 * LANE_MARGIN;
+      painter.resize({
+        width: window.innerWidth,
+        height: window.innerHeight,
+        centreX: centreRef.current.x,
+        centreY: centreRef.current.y,
+        markHalf: Math.min(box.width, box.height) * MARK_HALF_SHARE,
+        quietEdge: box.left,
+      });
+      if (!isLost && document.visibilityState === 'visible') paint(performance.now());
+    };
+    const stopResize = sharedResizeObserverHub.observe(stage, measure, { freezeOnTransition: false });
+    window.addEventListener('resize', measure);
+
+    // The hand, read straight into the next frame.
+    const move = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse' || isReduced) return;
+      const pointer = pointerRef.current;
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+      if (pointerForce.get() < 1 && !pointerForce.isAnimating()) animate(pointerForce, 1, { duration: 0.12, ease: 'easeOut' });
+      stir();
+    };
+    const leave = (event: PointerEvent) => {
+      if (event.relatedTarget) return;
+      animate(pointerForce, 0, { duration: 0.2, ease: 'easeOut' });
+      stir();
+    };
+    window.addEventListener('pointermove', move, { passive: true });
+    document.documentElement.addEventListener('pointerout', leave);
+    document.addEventListener('visibilitychange', wakeUp);
+    const lose = () => {
+      isLost = true;
+      cancelAnimationFrame(frame);
+      frame = 0;
+    };
+    canvas.addEventListener('webglcontextlost', lose);
+    // Under reduced motion there is no loop: a still frame is painted whenever what it shows changes.
+    const unsubscribe = [form, energy, alarm, open, intro].map((value) => value.on('change', () => { if (!isLive()) wakeUp(); }));
+    stir();
+    return () => {
+      cancelAnimationFrame(frame);
+      stopResize();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('pointermove', move);
+      document.documentElement.removeEventListener('pointerout', leave);
+      document.removeEventListener('visibilitychange', wakeUp);
+      canvas.removeEventListener('webglcontextlost', lose);
+      unsubscribe.forEach((off) => off());
+      wakeRef.current = () => undefined;
+      painter.dispose();
+      painterRef.current = undefined;
+    };
+  }, [isReduced, intro, form, energy, alarm, open, shake, press, pointerForce, stir]);
+
+  // The field appears and the mark gathers out of its cloud at once; a check loosens it again.
+  React.useEffect(() => {
+    if (isReduced) {
+      intro.set(1);
+      return undefined;
+    }
+    const control = animate(intro, 1, { duration: 0.5, ease: 'easeOut' });
+    return () => control.stop();
+  }, [isReduced, intro]);
+  React.useEffect(() => {
+    const isBusy = state === 'submitting';
+    stir();
+    if (isReduced) {
+      form.set(isBusy ? 0.3 : 1);
+      energy.set(isBusy ? 1 : 0);
+      return undefined;
+    }
+    // Signing in sends a burst of requests and quickens the traffic; the mark itself stays whole.
+    const burst = isBusy ? [0, 80, 160].map((delay) => window.setTimeout(launch, delay)) : [];
+    if (form.get() < 1 && !form.isAnimating()) animate(form, 1, GATHER);
+    const control = animate(energy, isBusy ? 1 : 0, { duration: isBusy ? 0.3 : 0.6, ease: 'easeOut' });
+    const keepAwake = isBusy ? window.setInterval(stir, ACTIVE_MS / 2) : undefined;
+    return () => {
+      control.stop();
+      burst.forEach((timer) => window.clearTimeout(timer));
+      window.clearInterval(keepAwake);
+    };
+  }, [state, isReduced, form, energy, stir, launch]);
+
+  // A refused key: the mark shakes once and passes through the refusal colour.
+  React.useEffect(() => {
+    if (state !== 'failed' || failures === 0) return undefined;
+    stir();
+    // Both start from where they stand: a second refusal mid-shake adds to the shake, and the flash
+    // rises from whatever is left of the last one rather than jumping.
+    animate(alarm, [alarm.get(), 1, 0], { duration: 0.9, times: [0, 0.12, 1], ease: ['easeOut', 'easeOut'] });
+    if (!isReduced) animate(shake, 0, { type: 'spring', stiffness: 700, damping: 14, velocity: Math.max(-1400, shake.getVelocity() - 650) });
+    return undefined;
+  }, [state, failures, isReduced, alarm, shake, stir]);
+
+  // What the reader does on the form. A cue acts once, by its id: the cue standing at mount, or one
+  // seen again when the handlers are rebuilt, is not something the reader just did.
+  const cueIdRef = React.useRef(cue?.id);
+  React.useEffect(() => {
+    if (!cue || cue.id === cueIdRef.current) return;
+    cueIdRef.current = cue.id;
+    const { x, y } = centreRef.current;
+    if (cue.kind === 'key') launch();
+    else ripple(x, y, RING.keep);
+  }, [cue, launch, ripple]);
+
+  // Showing the key opens the gate; hiding it closes it again, from wherever it stands.
+  React.useEffect(() => {
+    const target = isKeyVisible ? 1 : 0;
+    if (open.get() === target && !open.isAnimating()) return undefined;
+    if (isReduced) open.set(target);
+    else animate(open, target, SPRINGS.settle);
+    stir();
+    return undefined;
+  }, [isKeyVisible, isReduced, open, stir]);
+
+  // A new theme: the field takes its inks and ripples once. Only a theme that differs from the last
+  // one seen ripples, so mounting, or rebuilding the handlers, never does.
+  const themeKey = `${theme}/${themeMode}`;
+  const themeKeyRef = React.useRef(themeKey);
+  React.useEffect(() => {
+    if (!probesRef.current) return;
+    painterRef.current?.setInks(readInks(probesRef.current, themeMode === 'light'));
+    wakeRef.current();
+    if (themeKeyRef.current === themeKey) return;
+    themeKeyRef.current = themeKey;
+    ripple(centreRef.current.x, centreRef.current.y, RING.theme);
+  }, [theme, themeMode, themeKey, ripple]);
+
+  // A new language re-writes the mark as the title is re-written beside it.
+  const langRef = React.useRef(lang);
+  React.useEffect(() => {
+    if (langRef.current === lang) return;
+    langRef.current = lang;
+    ripple(centreRef.current.x, centreRef.current.y, RING.language);
+    // A kick, not a keyframed dip: the spring starts from where the mark stands and how fast it is
+    // already moving, so switching again mid-way carries on rather than starting over.
+    if (!isReduced) animate(form, 1, { type: 'spring', stiffness: 170, damping: 15, velocity: Math.max(-9, form.getVelocity() - 5) });
+  }, [lang, ripple, isReduced, form]);
+
+  // A press beside the form widens the hand's light; letting go sends a ring of it out.
+  const down = (event: React.PointerEvent<HTMLElement>) => {
+    if (isReduced || event.button !== 0) return;
+    pointerRef.current.isDown = true;
+    animate(press, 1, { duration: 0.12, ease: 'easeOut' });
+    stir();
+  };
+  const up = (event: React.PointerEvent<HTMLElement>) => {
+    if (!pointerRef.current.isDown) return;
+    pointerRef.current.isDown = false;
+    animate(press, 0, { duration: 0.12, ease: 'easeOut' });
+    ripple(event.clientX, event.clientY, RING.click);
+  };
 
   return (
-    <aside ref={stageRef} className={styles['stage']} data-state={state} aria-hidden="true" onPointerMove={lean} onPointerLeave={settle}>
-      <div className={styles['grid']} />
-      <div className={`${styles['aurora']} ${styles['aurora-a']}`} />
-      <div className={`${styles['aurora']} ${styles['aurora-b']}`} />
-
-      <div className={styles['content']}>
-        <div className={clsx(routeStyles['wire'], styles['scene'])} style={{ aspectRatio: `${VIEW.width} / ${VIEW.height}` }}>
-          <svg className={styles['wires']} viewBox={`0 0 ${VIEW.width} ${VIEW.height}`} preserveAspectRatio="xMidYMid meet">
-            {CLIENTS.map((client) => (
-              <path key={client.iconId} ref={paths.ref(laneKey(client.iconId))} className={routeStyles['edge']} d={inboundPath(client.y)} />
-            ))}
-            {PROVIDERS.map((provider) => (
-              <path key={provider.iconId} ref={paths.ref(edgeKey(provider.iconId))} className={routeStyles['edge']} d={outboundPath(provider.y)} />
-            ))}
-            <g ref={layerRef} />
-          </svg>
-
-          {[...CLIENTS.map((node) => ({ ...node, x: CLIENT_X })), ...PROVIDERS.map((node) => ({ ...node, x: PROVIDER_X }))].map((node, index) => (
-            <span
-              key={node.iconId}
-              className={styles['anchor']}
-              style={{ left: percent(node.x, VIEW.width), top: percent(node.y, VIEW.height), '--order': index } as React.CSSProperties}
-            >
-              <span className={routeStyles['tile']}>
-                <TileLight id={node.iconId} washes={washes} halos={halos} />
-                <LobeIcon iconId={node.iconId} size="50%" />
-              </span>
-            </span>
-          ))}
-
-          <span className={clsx(styles['anchor'], styles['hub-anchor'])} style={gatewayPosition}>
-            <div ref={hubRef} className={routeStyles['hub']}>
-              <svg className={clsx(routeStyles['orbits'], styles['orbits'])} viewBox="0 0 184 184">
-                <circle className={routeStyles['orbit-outer']} cx={92} cy={92} r={91} />
-                <circle className={routeStyles['orbit-inner']} cx={92} cy={92} r={66} />
-              </svg>
-              <span className={clsx(routeStyles['hub-glow'], styles['hub-glow'])} />
-              {/* A refused key flashes the gateway once; the key restarts the flash per attempt. */}
-              {state === 'failed' && <span key={failures} className={styles['hub-alarm']} />}
-              <span className={clsx(routeStyles['tile'], routeStyles['gateway'])}>
-                <TileLight id={GATEWAY_NODE} washes={washes} halos={halos} />
-                <BrandArtwork shape="mark" height={30} />
-              </span>
-            </div>
-          </span>
-        </div>
-      </div>
-    </aside>
+    <>
+      <canvas ref={canvasRef} className={styles['field']} aria-hidden="true" />
+      <aside
+        ref={stageRef}
+        className={styles['stage']}
+        data-state={state}
+        aria-hidden="true"
+        onPointerDown={down}
+        onPointerUp={up}
+        onPointerLeave={up}
+      >
+        <span ref={probesRef} className={styles['probes']}>
+          <span data-ink="ink" className={styles['ink-stream']} />
+          <span data-ink="accent" className={styles['ink-accent']} />
+          <span data-ink="ring" className={styles['ink-ring']} />
+          <span data-ink="alarm" className={styles['ink-alarm']} />
+        </span>
+      </aside>
+    </>
   );
 };

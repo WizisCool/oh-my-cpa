@@ -1,8 +1,7 @@
 /* The live routing card. The drawing - tiles, hairline lanes, travelling requests, the light a
-   request leaves on a tile - is the routing wire language (`RoutingWire.module.css`), shared with
-   the sign-in showcase; this sheet places it. Three columns stand on one plane: the clients that
-   called, the models they named (where the gateway once stood), and the credentials CPA sent each
-   attempt to. The plane keeps one height whatever the traffic, so the board under it never moves. */
+   request leaves on a tile - is the routing wire language (`RoutingWire.module.css`); this sheet
+   places it. Three columns stand on one plane: the clients that called, the models they named, and
+   the credentials CPA sent each attempt to. The plane keeps one height whatever the traffic, so the board under it never moves. */
 
 .panel {
   display: flex;
@@ -119,7 +118,7 @@
 }
 
 /* The mark sits on a quiet well 4px inside the card, its corner concentric with the card's. The
-   shared wire tile is raised for the sign-in stage; a card's mark is set into the card instead. */
+   shared wire tile is raised; a card's mark is set into the card instead. */
 .mark-well,
 :global(:root[data-theme-mode='light']) .mark-well {
   position: static;

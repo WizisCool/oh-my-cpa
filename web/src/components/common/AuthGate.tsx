@@ -6,7 +6,7 @@ import { PasswordInput } from '@/components/ui/input';
 import { ArrowRightOutlined, LockOutlined, ReloadOutlined } from '../icons';
 import { api, ApiError, setUnauthorizedHandler } from '../../api/client';
 import { useQueryClient } from '@tanstack/react-query';
-import { useT } from '../../i18n';
+import { useI18n, useT } from '../../i18n';
 import { BrandArtwork } from './BrandArtwork';
 import { PreferenceMenus } from './PreferenceMenus';
 import { ShellLoading } from './ShellLoading';
@@ -20,7 +20,9 @@ import { ProgressBar } from './ProgressBar';
 import { LoadingRegion, Placeholder } from './Placeholder';
 import { useIsNarrowViewport } from '../../hooks/useIsNarrowViewport';
 import { isMotionReduced } from '../../utils/motionPreference';
-import type { SignInStageState } from './SignInStage';
+import type { OrbCue, SignInStageState } from './SignInStage';
+import { ScrambleText } from './ScrambleText';
+import { OptionalSurfaceBoundary } from './DeferredMount';
 import { clearMirroredCPAMCCredential } from '../plugins/pluginHostCredential';
 import { readKeepSignedIn, writeKeepSignedIn } from './keepSignedIn';
 import { createNamedLoader, lazyRoute } from '../../utils/routeLoader';
@@ -40,7 +42,7 @@ const SESSION_RETRY_DELAYS_MS = [400, 1200] as const;
 const shouldPreloadChunks = import.meta.env.MODE !== 'test';
 
 const loadSignInStage = createNamedLoader(() => import('./SignInStage'), 'SignInStage');
-const LazySignInStage = lazyRoute<{ state: SignInStageState; failures: number }>(loadSignInStage);
+const LazySignInStage = lazyRoute<{ state: SignInStageState; failures: number; isKeyVisible: boolean; cue?: OrbCue }>(loadSignInStage);
 
 type ViewTransitionDocument = Document & { startViewTransition?: (update: () => void) => { finished: Promise<void> } };
 
@@ -119,6 +121,23 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }, [queryClient]);
 
   const [failures, setFailures] = React.useState(0);
+  // What the reader does on the form, for the orb beside it to answer.
+  const [cue, setCue] = React.useState<OrbCue>();
+  const [isKeyVisible, setIsKeyVisible] = React.useState(false);
+  // The key field leaves with the sign-in page and comes back hidden, so its visibility does too.
+  React.useEffect(() => {
+    if (status === 'authenticated') setIsKeyVisible(false);
+  }, [status]);
+  const sendCue = React.useCallback((kind: OrbCue['kind']) => setCue((previous) => ({ id: (previous?.id ?? 0) + 1, kind })), []);
+  // A change of language re-flows the form's copy; the first language is the page's own.
+  const { lang } = useI18n();
+  const [languageChanges, setLanguageChanges] = React.useState(0);
+  const langRef = React.useRef(lang);
+  React.useEffect(() => {
+    if (langRef.current === lang) return;
+    langRef.current = lang;
+    setLanguageChanges((count) => count + 1);
+  }, [lang]);
   const [password, setPassword] = React.useState(() => (isDemo ? 'omc-demo' : ''));
   const [fieldError, setFieldError] = React.useState<string>();
   // A refused password is the field's own failure, so the field shows it until the next keystroke;
@@ -271,6 +290,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const changeKeptSignedIn = (next: boolean) => {
     setIsKeptSignedIn(next);
     writeKeepSignedIn(next);
+    sendCue('keep');
   };
 
   if (status === 'authenticated') return <>{children}</>;
@@ -278,145 +298,159 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const isLoading = status === 'loading';
   const isReconnecting = status === 'reconnecting';
-  const isStaged = !isLoading && !isReconnecting && !isNarrow;
-  const stageState: SignInStageState = isSubmitting ? 'submitting' : error ? 'failed' : 'idle';
+  // The stage is up while the session is still being checked, so its entrance has played by the time
+  // the form can be used; returning visitors, who have a session, see the shell skeleton instead.
+  const isStaged = !isReconnecting && !isNarrow;
+  // Only a refused key is the stage's failure; a rate limit or an unreachable gateway stays in the notice.
+  const stageState: SignInStageState = isSubmitting ? 'submitting' : error && isRejected ? 'failed' : 'idle';
   const rise = (order: number) => ({ '--rise': order }) as React.CSSProperties;
+  /** Copy that re-flows in when the language changes, keyed so each change plays it once. */
+  const swap = (text: string) => (languageChanges > 0 ? <span key={languageChanges} className={styles['swap']}>{text}</span> : text);
 
   return (
     <div className={styles['shell']} data-staged={isStaged || undefined}>
       <ProgressBar source={progressTasks} label={isLoading || isRetryingSession ? t('auth.checking') : t('common.loading')} className="auth-progress" />
-      <div className={styles['pane']}>
-        <header className={styles['header']}>
-          <BrandArtwork shape="wordmark" height={22} className="app-brand-logo" />
-          <div className={styles['menus']}><PreferenceMenus /></div>
-        </header>
-        <main className={styles['main']}>
-          <section className={`auth-card ${styles['card']}`} aria-labelledby={isLoading ? undefined : 'auth-title'} aria-busy={isLoading || isRetryingSession || undefined}>
-            {isLoading ? (
-              <LoadingRegion isImmediate>
-                {AUTH_PLACEHOLDERS.map((placeholder, row) => <Placeholder key={row} {...placeholder} row={row} />)}
-                <div className={`placeholder-auth-check ${styles['placeholder-option']}`} aria-hidden="true">
-                  <Placeholder width={16} height={16} row={4} className="is-control" />
-                  <Placeholder width={88} row={4} className="placeholder-line" />
+      <div className={styles['backdrop']} aria-hidden="true">
+        <span className={styles['aurora']} />
+        <span className={styles['aurora']} />
+      </div>
+      <header className={styles['header']}>
+        <BrandArtwork shape="wordmark" height={22} className="app-brand-logo" />
+        <div className={styles['menus']}><PreferenceMenus /></div>
+      </header>
+      <main className={styles['main']}>
+        <section className={`auth-card ${styles['card']}`} aria-labelledby={isLoading ? undefined : 'auth-title'} aria-busy={isLoading || isRetryingSession || undefined}>
+          {isLoading ? (
+            <LoadingRegion isImmediate>
+              {AUTH_PLACEHOLDERS.map((placeholder, row) => <Placeholder key={row} {...placeholder} row={row} />)}
+              <div className={`placeholder-auth-check ${styles['placeholder-option']}`} aria-hidden="true">
+                <Placeholder width={16} height={16} row={4} className="is-control" />
+                <Placeholder width={88} row={4} className="placeholder-line" />
+              </div>
+              <Placeholder height={40} row={5} className="is-control" />
+            </LoadingRegion>
+          ) : isReconnecting ? (
+            <>
+              <h1 id="auth-title" className={`terminal-title auth-title ${styles['rise']}`} style={rise(0)}>
+                {t('auth.reconnect_title')}
+              </h1>
+              {error && <Notice tone="warning" description={error} className="auth-alert" />}
+              <div className={styles['reconnect-actions']}>
+                <Button
+                  variant="primary"
+                  size="lg"
+                  block
+                  loading={isRetryingSession}
+                  icon={<ReloadOutlined />}
+                  onClick={() => void checkSession({ allowAutoRetry: false, showSpinner: true })}
+                >
+                  {t('auth.reconnect_retry')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="lg"
+                  block
+                  onClick={() => enterUnauthenticated(undefined)}
+                >
+                  {t('auth.use_signin')}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h1 id="auth-title" className={`terminal-title auth-title ${styles['rise']}`} style={rise(0)}><ScrambleText text={t('auth.title')} /></h1>
+              <p className={`${styles['subtitle']} ${styles['rise']}`} style={rise(1)}>{swap(t('auth.subtitle'))}</p>
+              {error && <Notice tone="error" description={error} className="auth-alert" />}
+              {isDemo && <Notice tone="info" description={t('demo.login_hint')} className="auth-alert" />}
+              <form
+                className="auth-form"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!password) {
+                    setFieldError(t('auth.required'));
+                    inputRef.current?.focus();
+                    return;
+                  }
+                  setFieldError(undefined);
+                  void login({ password });
+                }}
+              >
+                <input
+                  type="text"
+                  name="username"
+                  autoComplete="username"
+                  value={PASSWORD_MANAGER_ACCOUNT}
+                  readOnly
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  className="sr-only"
+                />
+                <div ref={fieldRef} className={`mb-5 flex flex-col gap-2 ${styles['rise']}`} style={rise(2)}>
+                  <label htmlFor="auth-password" className="text-sm text-muted-foreground tracking-[0.04em]">
+                    {swap(t('auth.label'))}
+                  </label>
+                  <PasswordInput
+                    ref={inputRef}
+                    id="auth-password"
+                    size="lg"
+                    autoFocus
+                    name="password"
+                    value={password}
+                    aria-invalid={Boolean(fieldError) || isRejected || undefined}
+                    aria-describedby={fieldError ? 'auth-password-error' : undefined}
+                    prefix={<LockOutlined className="terminal-muted" />}
+                    revealLabel={t('common.reveal_secret')}
+                    hideLabel={t('common.hide_secret')}
+                    onVisibleChange={setIsKeyVisible}
+                    autoComplete="current-password"
+                    spellCheck={false}
+                    onChange={(event) => {
+                      if (event.target.value.length > password.length) sendCue('key');
+                      setPassword(event.target.value);
+                      setIsRejected(false);
+                      if (fieldError && event.target.value) setFieldError(undefined);
+                    }}
+                  />
+                  {fieldError && (
+                    <p id="auth-password-error" role="alert" className="m-0 text-sm text-danger">
+                      {fieldError}
+                    </p>
+                  )}
                 </div>
-                <Placeholder height={40} row={5} className="is-control" />
-              </LoadingRegion>
-            ) : isReconnecting ? (
-              <>
-                <h1 id="auth-title" className={`terminal-title auth-title ${styles['rise']}`} style={rise(0)}>
-                  {t('auth.reconnect_title')}
-                </h1>
-                {error && <Notice tone="warning" description={error} className="auth-alert" />}
-                <div className={styles['reconnect-actions']}>
+                <div className={`${styles['options']} ${styles['rise']}`} style={rise(3)}>
+                  <Checkbox checked={isKeptSignedIn} onCheckedChange={changeKeptSignedIn}>
+                    {swap(t('auth.keep_signed_in'))}
+                  </Checkbox>
+                </div>
+                <div className={styles['rise']} style={rise(4)}>
                   <Button
                     variant="primary"
                     size="lg"
+                    type="submit"
                     block
-                    loading={isRetryingSession}
-                    icon={<ReloadOutlined />}
-                    onClick={() => void checkSession({ allowAutoRetry: false, showSpinner: true })}
+                    loading={isSubmitting}
+                    icon={<ArrowRightOutlined />}
+                    iconPlacement="end"
+                    className={`auth-submit ${styles['submit']}`}
                   >
-                    {t('auth.reconnect_retry')}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="lg"
-                    block
-                    onClick={() => enterUnauthenticated(undefined)}
-                  >
-                    {t('auth.use_signin')}
+                    {swap(t('auth.submit'))}
                   </Button>
                 </div>
-              </>
-            ) : (
-              <>
-                <h1 id="auth-title" className={`terminal-title auth-title ${styles['rise']}`} style={rise(0)}>{t('auth.title')}</h1>
-                <p className={`${styles['subtitle']} ${styles['rise']}`} style={rise(1)}>{t('auth.subtitle')}</p>
-                {error && <Notice tone="error" description={error} className="auth-alert" />}
-                {isDemo && <Notice tone="info" description={t('demo.login_hint')} className="auth-alert" />}
-                <form
-                  className="auth-form"
-                  noValidate
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!password) {
-                      setFieldError(t('auth.required'));
-                      inputRef.current?.focus();
-                      return;
-                    }
-                    setFieldError(undefined);
-                    void login({ password });
-                  }}
-                >
-                  <input
-                    type="text"
-                    name="username"
-                    autoComplete="username"
-                    value={PASSWORD_MANAGER_ACCOUNT}
-                    readOnly
-                    tabIndex={-1}
-                    aria-hidden="true"
-                    className="sr-only"
-                  />
-                  <div ref={fieldRef} className={`mb-5 flex flex-col gap-2 ${styles['rise']}`} style={rise(2)}>
-                    <label htmlFor="auth-password" className="text-sm text-muted-foreground tracking-[0.04em]">
-                      {t('auth.label')}
-                    </label>
-                    <PasswordInput
-                      ref={inputRef}
-                      id="auth-password"
-                      size="lg"
-                      autoFocus
-                      name="password"
-                      value={password}
-                      aria-invalid={Boolean(fieldError) || isRejected || undefined}
-                      aria-describedby={fieldError ? 'auth-password-error' : undefined}
-                      prefix={<LockOutlined className="terminal-muted" />}
-                      revealLabel={t('common.reveal_secret')}
-                      hideLabel={t('common.hide_secret')}
-                      autoComplete="current-password"
-                      spellCheck={false}
-                      onChange={(event) => {
-                        setPassword(event.target.value);
-                        setIsRejected(false);
-                        if (fieldError && event.target.value) setFieldError(undefined);
-                      }}
-                    />
-                    {fieldError && (
-                      <p id="auth-password-error" role="alert" className="m-0 text-sm text-danger">
-                        {fieldError}
-                      </p>
-                    )}
-                  </div>
-                  <div className={`${styles['options']} ${styles['rise']}`} style={rise(3)}>
-                    <Checkbox checked={isKeptSignedIn} onCheckedChange={changeKeptSignedIn}>
-                      {t('auth.keep_signed_in')}
-                    </Checkbox>
-                  </div>
-                  <div className={styles['rise']} style={rise(4)}>
-                    <Button
-                      variant="primary"
-                      size="lg"
-                      type="submit"
-                      block
-                      loading={isSubmitting}
-                      icon={<ArrowRightOutlined />}
-                      iconPlacement="end"
-                      className={`auth-submit ${styles['submit']}`}
-                    >
-                      {t('auth.submit')}
-                    </Button>
-                  </div>
-                </form>
-              </>
-            )}
-          </section>
-        </main>
-      </div>
+              </form>
+            </>
+          )}
+        </section>
+      </main>
       {isStaged && (
-        <React.Suspense fallback={null}>
-          <LazySignInStage state={stageState} failures={failures} />
-        </React.Suspense>
+        <div className={styles['stage-slot']}>
+          {/* The stage loads while the session is checked; a chunk that fails leaves the plain page. */}
+          <OptionalSurfaceBoundary fallback={null}>
+            <React.Suspense fallback={null}>
+              <LazySignInStage state={stageState} failures={failures} isKeyVisible={isKeyVisible} cue={cue} />
+            </React.Suspense>
+          </OptionalSurfaceBoundary>
+        </div>
       )}
     </div>
   );

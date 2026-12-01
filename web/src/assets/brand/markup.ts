@@ -55,6 +55,15 @@ const DRAWINGS: Record<BrandShape, BrandDrawing> = {
   },
 };
 
+/**
+ * The mark's two outlines as path data, for a caller that draws the mark in its own medium (the
+ * sign-in orb samples its particles from them): the ring in ink and the reading in the accent.
+ */
+export function brandMarkPaths(): BrandColors {
+  const pathOf = (fill: string) => new RegExp(`fill="${fill}" d="([^"]+)"`).exec(DRAWINGS.mark.body)![1];
+  return { ink: pathOf(INK), accent: pathOf(ACCENT) };
+}
+
 /** The drawing's own geometry, so a caller can reserve its space before it renders. */
 export function brandDrawing(shape: BrandShape): Omit<BrandDrawing, 'body'> {
   const { viewBox, width, height } = DRAWINGS[shape];
