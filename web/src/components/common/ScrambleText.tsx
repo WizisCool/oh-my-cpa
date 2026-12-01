@@ -1,5 +1,5 @@
 import React from 'react';
-import { isMotionReduced } from '../../utils/motionPreference';
+import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 
 /**
  * Text that decodes into place: each character runs through random glyphs and settles, left to
@@ -30,11 +30,21 @@ function glyphFor(character: string, wide: readonly string[]): string {
 export function ScrambleText({ text, durationMs = 560 }: { text: string; durationMs?: number }) {
   const [shown, setShown] = React.useState<string | undefined>(undefined);
   const previousRef = React.useRef('');
+  const isReduced = usePrefersReducedMotion();
+  const wasReducedRef = React.useRef(isReduced);
 
   React.useEffect(() => {
     const previous = previousRef.current;
+    const wasReduced = wasReducedRef.current;
     previousRef.current = text;
-    if (isMotionReduced() || typeof requestAnimationFrame !== 'function') return undefined;
+    wasReducedRef.current = isReduced;
+    // Reduced motion stops a decode at once and shows the text; turning it back on has nothing new
+    // to decode.
+    if (isReduced || typeof requestAnimationFrame !== 'function') {
+      setShown(undefined);
+      return undefined;
+    }
+    if (wasReduced && previous === text) return undefined;
     const characters = Array.from(text);
     const wide = [...new Set(Array.from(previous + text).filter(isWide))];
     const startedAt = performance.now();
@@ -56,7 +66,7 @@ export function ScrambleText({ text, durationMs = 560 }: { text: string; duratio
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [text, durationMs]);
+  }, [text, durationMs, isReduced]);
 
   if (shown === undefined) return <>{text}</>;
   return (

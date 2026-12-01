@@ -22,8 +22,9 @@ import styles from './SignInStage.module.css';
  * it in the refusal colour.
  *
  * Every answer can be interrupted by the next, however fast the reader is: a ring or a request
- * takes a slot of its own and never cuts one short, and every value Motion animates starts from
- * where it stands and how fast it is moving.
+ * takes a slot of its own, so answers overlap rather than restart, and every value Motion animates
+ * starts from where it stands and how fast it is moving. The slots are bounded: once all are in
+ * flight, a new answer takes over the oldest, which is the one already furthest gone.
  *
  * It draws at full rate only while something is happening and at half rate when only the streams
  * flow; it stops while the page is hidden. Decorative and desktop-only: the parent does not mount
@@ -35,7 +36,15 @@ export type SignInStageState = 'idle' | 'submitting' | 'failed';
 /** Something the reader did on the form, which the field answers. `id` makes a repeat a new cue. */
 export interface OrbCue {
   id: number;
-  kind: 'key' | 'reveal' | 'conceal' | 'keep';
+  kind: 'key' | 'keep';
+}
+
+interface SignInStageProps {
+  state: SignInStageState;
+  failures: number;
+  /** Whether the key is shown; a state rather than a cue, so a stage mounted later opens to match. */
+  isKeyVisible: boolean;
+  cue?: OrbCue;
 }
 
 /** The mark takes this share of the stage's smaller side, either side of its centre. */
@@ -53,7 +62,7 @@ function readInks(probes: HTMLElement, isLight: boolean) {
   return { ink: colourOf('ink'), accent: colourOf('accent'), ring: colourOf('ring'), alarm: colourOf('alarm'), isLight };
 }
 
-export const SignInStage: React.FC<{ state: SignInStageState; failures: number; cue?: OrbCue }> = ({ state, failures, cue }) => {
+export const SignInStage: React.FC<SignInStageProps> = ({ state, failures, isKeyVisible, cue }) => {
   const { theme, themeMode } = useTheme();
   const { lang } = useI18n();
   const isReduced = usePrefersReducedMotion();
@@ -73,7 +82,7 @@ export const SignInStage: React.FC<{ state: SignInStageState; failures: number; 
   const form = useMotionValue(isReduced ? 1 : 0);
   const energy = useMotionValue(0);
   const alarm = useMotionValue(0);
-  const open = useMotionValue(0);
+  const open = useMotionValue(isKeyVisible ? 1 : 0);
   const shake = useMotionValue(0);
   const press = useMotionValue(0);
   const pointerForce = useMotionValue(0);
@@ -108,6 +117,8 @@ export const SignInStage: React.FC<{ state: SignInStageState; failures: number; 
     if (!painter) return undefined;
     painterRef.current = painter;
     let frame = 0;
+    // A lost context leaves the page's plain ground; the field does not draw again until remounted.
+    let isLost = false;
     let lastPaint = 0;
     let lastFrame = 0;
     let flow = 0;
@@ -156,7 +167,7 @@ export const SignInStage: React.FC<{ state: SignInStageState; failures: number; 
     const isLive = () => !isReduced && document.visibilityState === 'visible';
     const tick = (now: number) => {
       frame = 0;
-      if (!isLive()) return;
+      if (!isLive() || isLost) return;
       if (now < activeUntilRef.current || now - lastPaint >= RESTING_FRAME_MS - 2) {
         lastPaint = now;
         if (paint(now)) activeUntilRef.current = Math.max(activeUntilRef.current, now + 100);
@@ -164,7 +175,7 @@ export const SignInStage: React.FC<{ state: SignInStageState; failures: number; 
       frame = requestAnimationFrame(tick);
     };
     const wakeUp = () => {
-      if (frame) return;
+      if (frame || isLost || document.visibilityState !== 'visible') return;
       if (isLive()) {
         lastFrame = 0;
         frame = requestAnimationFrame(tick);
@@ -186,7 +197,7 @@ export const SignInStage: React.FC<{ state: SignInStageState; failures: number; 
         markHalf: Math.min(box.width, box.height) * MARK_HALF_SHARE,
         quietEdge: box.left,
       });
-      paint(performance.now());
+      if (!isLost && document.visibilityState === 'visible') paint(performance.now());
     };
     const stopResize = sharedResizeObserverHub.observe(stage, measure, { freezeOnTransition: false });
     window.addEventListener('resize', measure);
@@ -208,6 +219,12 @@ export const SignInStage: React.FC<{ state: SignInStageState; failures: number; 
     window.addEventListener('pointermove', move, { passive: true });
     document.documentElement.addEventListener('pointerout', leave);
     document.addEventListener('visibilitychange', wakeUp);
+    const lose = () => {
+      isLost = true;
+      cancelAnimationFrame(frame);
+      frame = 0;
+    };
+    canvas.addEventListener('webglcontextlost', lose);
     // Under reduced motion there is no loop: a still frame is painted whenever what it shows changes.
     const unsubscribe = [form, energy, alarm, open, intro].map((value) => value.on('change', () => { if (!isLive()) wakeUp(); }));
     stir();
@@ -218,6 +235,7 @@ export const SignInStage: React.FC<{ state: SignInStageState; failures: number; 
       window.removeEventListener('pointermove', move);
       document.documentElement.removeEventListener('pointerout', leave);
       document.removeEventListener('visibilitychange', wakeUp);
+      canvas.removeEventListener('webglcontextlost', lose);
       unsubscribe.forEach((off) => off());
       wakeRef.current = () => undefined;
       painter.dispose();
@@ -227,7 +245,10 @@ export const SignInStage: React.FC<{ state: SignInStageState; failures: number; 
 
   // The field appears and the mark gathers out of its cloud at once; a check loosens it again.
   React.useEffect(() => {
-    if (isReduced) return undefined;
+    if (isReduced) {
+      intro.set(1);
+      return undefined;
+    }
     const control = animate(intro, 1, { duration: 0.5, ease: 'easeOut' });
     return () => control.stop();
   }, [isReduced, intro]);
@@ -270,14 +291,18 @@ export const SignInStage: React.FC<{ state: SignInStageState; failures: number; 
     cueIdRef.current = cue.id;
     const { x, y } = centreRef.current;
     if (cue.kind === 'key') launch();
-    else if (cue.kind === 'keep') ripple(x, y, RING.keep);
-    else {
-      const isOpen = cue.kind === 'reveal';
-      if (isReduced) open.set(isOpen ? 1 : 0);
-      else animate(open, isOpen ? 1 : 0, SPRINGS.settle);
-      stir();
-    }
-  }, [cue, launch, ripple, isReduced, open, stir]);
+    else ripple(x, y, RING.keep);
+  }, [cue, launch, ripple]);
+
+  // Showing the key opens the gate; hiding it closes it again, from wherever it stands.
+  React.useEffect(() => {
+    const target = isKeyVisible ? 1 : 0;
+    if (open.get() === target && !open.isAnimating()) return undefined;
+    if (isReduced) open.set(target);
+    else animate(open, target, SPRINGS.settle);
+    stir();
+    return undefined;
+  }, [isKeyVisible, isReduced, open, stir]);
 
   // A new theme: the field takes its inks and ripples once. Only a theme that differs from the last
   // one seen ripples, so mounting, or rebuilding the handlers, never does.

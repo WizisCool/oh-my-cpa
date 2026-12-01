@@ -22,6 +22,7 @@ import { useIsNarrowViewport } from '../../hooks/useIsNarrowViewport';
 import { isMotionReduced } from '../../utils/motionPreference';
 import type { OrbCue, SignInStageState } from './SignInStage';
 import { ScrambleText } from './ScrambleText';
+import { OptionalSurfaceBoundary } from './DeferredMount';
 import { clearMirroredCPAMCCredential } from '../plugins/pluginHostCredential';
 import { readKeepSignedIn, writeKeepSignedIn } from './keepSignedIn';
 import { createNamedLoader, lazyRoute } from '../../utils/routeLoader';
@@ -41,7 +42,7 @@ const SESSION_RETRY_DELAYS_MS = [400, 1200] as const;
 const shouldPreloadChunks = import.meta.env.MODE !== 'test';
 
 const loadSignInStage = createNamedLoader(() => import('./SignInStage'), 'SignInStage');
-const LazySignInStage = lazyRoute<{ state: SignInStageState; failures: number; cue?: OrbCue }>(loadSignInStage);
+const LazySignInStage = lazyRoute<{ state: SignInStageState; failures: number; isKeyVisible: boolean; cue?: OrbCue }>(loadSignInStage);
 
 type ViewTransitionDocument = Document & { startViewTransition?: (update: () => void) => { finished: Promise<void> } };
 
@@ -122,6 +123,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [failures, setFailures] = React.useState(0);
   // What the reader does on the form, for the orb beside it to answer.
   const [cue, setCue] = React.useState<OrbCue>();
+  const [isKeyVisible, setIsKeyVisible] = React.useState(false);
   const sendCue = React.useCallback((kind: OrbCue['kind']) => setCue((previous) => ({ id: (previous?.id ?? 0) + 1, kind })), []);
   // A change of language re-flows the form's copy; the first language is the page's own.
   const { lang } = useI18n();
@@ -295,7 +297,8 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   // The stage is up while the session is still being checked, so its entrance has played by the time
   // the form can be used; returning visitors, who have a session, see the shell skeleton instead.
   const isStaged = !isReconnecting && !isNarrow;
-  const stageState: SignInStageState = isSubmitting ? 'submitting' : error ? 'failed' : 'idle';
+  // Only a refused key is the stage's failure; a rate limit or an unreachable gateway stays in the notice.
+  const stageState: SignInStageState = isSubmitting ? 'submitting' : error && isRejected ? 'failed' : 'idle';
   const rise = (order: number) => ({ '--rise': order }) as React.CSSProperties;
   /** Copy that re-flows in when the language changes, keyed so each change plays it once. */
   const swap = (text: string) => (languageChanges > 0 ? <span key={languageChanges} className={styles['swap']}>{text}</span> : text);
@@ -395,7 +398,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     prefix={<LockOutlined className="terminal-muted" />}
                     revealLabel={t('common.reveal_secret')}
                     hideLabel={t('common.hide_secret')}
-                    onVisibleChange={(isVisible) => sendCue(isVisible ? 'reveal' : 'conceal')}
+                    onVisibleChange={setIsKeyVisible}
                     autoComplete="current-password"
                     spellCheck={false}
                     onChange={(event) => {
@@ -437,9 +440,12 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </main>
       {isStaged && (
         <div className={styles['stage-slot']}>
-          <React.Suspense fallback={null}>
-            <LazySignInStage state={stageState} failures={failures} cue={cue} />
-          </React.Suspense>
+          {/* The stage loads while the session is checked; a chunk that fails leaves the plain page. */}
+          <OptionalSurfaceBoundary fallback={null}>
+            <React.Suspense fallback={null}>
+              <LazySignInStage state={stageState} failures={failures} isKeyVisible={isKeyVisible} cue={cue} />
+            </React.Suspense>
+          </OptionalSurfaceBoundary>
         </div>
       )}
     </div>

@@ -219,8 +219,9 @@ vec2 lanePoint(float x, float entry, float exit, float row) {
 
 /** 1 inside the mark's span, where a signal travels as light on the mark rather than as a streak. */
 float within(float x) {
+  // smoothstep needs its edges in ascending order; a falling edge is one minus a rising one.
   return smoothstep(u_mark.x - u_mark.z - 6.0, u_mark.x - u_mark.z + 2.0, x)
-    * smoothstep(u_mark.x + u_mark.z + 6.0, u_mark.x + u_mark.z - 2.0, x);
+    * (1.0 - smoothstep(u_mark.x + u_mark.z - 2.0, u_mark.x + u_mark.z + 6.0, x));
 }
 
 /** A travelling light at offset px from its head: a bright head and a softer tail behind it. */
@@ -282,7 +283,7 @@ void main() {
     float edgeX = x < u_mark.x ? u_mark.x - u_mark.z : u_mark.x + u_mark.z;
     float fromEdge = (x - edgeX) / (u_mark.z * 1.4);
     float approach = exp(-fromEdge * fromEdge);
-    float edges = smoothstep(-MARGIN, 40.0, x) * smoothstep(u_view.x + MARGIN, u_view.x - 40.0, x);
+    float edges = smoothstep(-MARGIN, 40.0, x) * (1.0 - smoothstep(u_view.x - 40.0, u_view.x + MARGIN, x));
     // Everything drawn behind the form - traffic, a request leaving it, the hand's light - stays
     // faint, so the form's text and focus ring keep their contrast; it brightens past the form.
     float quiet = mix(0.3, 1.0, smoothstep(u_quiet - 160.0, u_quiet + 40.0, x));
@@ -351,7 +352,9 @@ function compile(gl: WebGLRenderingContext, type: number, source: string): WebGL
   if (!shader) return null;
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
-  return gl.getShaderParameter(shader, gl.COMPILE_STATUS) ? shader : null;
+  if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader;
+  gl.deleteShader(shader);
+  return null;
 }
 
 /** A painter on `canvas`, or undefined where WebGL is unavailable and the page keeps its plain ground. */
@@ -363,11 +366,18 @@ export function createSignalPainter(canvas: HTMLCanvasElement, initialInks: Sign
   const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX);
   const fragment = compile(gl, gl.FRAGMENT_SHADER, FRAGMENT);
   const program = gl.createProgram();
-  if (!vertex || !fragment || !program) return undefined;
+  // A painter that cannot be built gives back what it took, since no one can dispose of it.
+  const giveUp = () => {
+    gl.deleteProgram(program);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    return undefined;
+  };
+  if (!vertex || !fragment || !program) return giveUp();
   gl.attachShader(program, vertex);
   gl.attachShader(program, fragment);
   gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return undefined;
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return giveUp();
   gl.useProgram(program);
 
   // Two vertices per streak (head, tail), drawn as lines; one per mark particle, drawn as points.
