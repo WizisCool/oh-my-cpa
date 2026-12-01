@@ -31,62 +31,60 @@
 }
 
 /* The knob is the page's lightest ink: the page itself on a light palette, the text colour on a
-   dark one, so it reads as the same object on either track. It moves by transform: a slide on
-   `left` would be a layout transition. */
+   dark one, read from the shared `--knob-bg` token so it reads as the same object on either track.
+   It moves by transform: a slide on `left` would be a layout transition. */
 .thumb {
-  --switch-knob: var(--fg);
-
   position: absolute;
   top: 2px;
   left: 2px;
   box-sizing: border-box;
   width: var(--switch-thumb);
   height: var(--switch-thumb);
-  background: var(--switch-knob);
-  border: 2px solid var(--switch-knob);
+  background: var(--knob-bg);
+  border: 2px solid var(--knob-bg);
   border-radius: 50%;
   /* The knob is a standing control, so it takes the control material rather than a shadow of its own. */
   box-shadow: var(--shadow-control);
   transition: transform var(--motion-base) var(--ease-out);
 }
 
-:global(:root[data-theme-mode='light']) .thumb {
-  --switch-knob: var(--bg);
-}
-
-.switch:hover:enabled {
+.switch:hover:where(:not(:disabled):not([data-disabled])) {
   background: color-mix(in srgb, var(--fg) 22%, transparent);
 }
 
 /* On, the track takes the semantic fill: an enabled setting reads as the console's healthy green.
    The side the knob sits on states the value without the colour. */
 .is-checked,
-.is-checked:hover:enabled {
+.switch[data-checked],
+.is-checked:hover:where(:not(:disabled):not([data-disabled])),
+.switch[data-checked]:hover:where(:not(:disabled):not([data-disabled])) {
   background: var(--success);
   box-shadow: none;
 }
 
-.is-checked .thumb {
+.is-checked .thumb,
+.switch[data-checked] .thumb {
   transform: translateX(var(--switch-travel));
 }
 
 /* A press leans the knob toward the side it is about to take. */
-.switch:active:enabled .thumb {
+.switch:active:where(:not(:disabled):not([data-disabled])) .thumb {
   transform: translateX(2px);
 }
 
-.is-checked:active:enabled .thumb {
+.is-checked:active:where(:not(:disabled):not([data-disabled])) .thumb,
+.switch[data-checked]:active:where(:not(:disabled):not([data-disabled])) .thumb {
   transform: translateX(calc(var(--switch-travel) - 2px));
 }
 
-.switch:disabled {
+.switch:where(:disabled, [data-disabled]) {
   cursor: not-allowed;
   opacity: 0.45;
 }
 
 /* Pending is a hollow knob, not a spinner: the write is short, and the held position already
    says which state was asked for. It keeps full strength so it does not read as unavailable. */
-.is-loading:disabled {
+.is-loading:where(:disabled, [data-disabled]) {
   cursor: progress;
   opacity: 1;
 }
