@@ -2362,3 +2362,113 @@ describe('ServerIdField configuration workflow', () => {
     }
   });
 });
+
+describe('thoughtSignatureTTL configuration workflow', () => {
+  it('validates whole-second Go durations before saving, trims on blur, saves cleanly, and clears back to default', async () => {
+    const initialYaml = 'server:\n  port: 8317\n';
+    const savedWithTtlYaml = 'server:\n  port: 8317\n  kv-store:\n    thought-signature-ttl: 48h\n';
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars')
+      .mockResolvedValueOnce({
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-2',
+        safe_yaml: savedWithTtlYaml,
+        stored_layout: 'v8',
+      })
+      .mockResolvedValue({
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-3',
+        safe_yaml: initialYaml,
+        stored_layout: 'v8',
+      });
+    const patchSpy = vi.spyOn(api, 'patchConfig')
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-2',
+        safe_yaml: savedWithTtlYaml,
+      })
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-3',
+        safe_yaml: initialYaml,
+      });
+
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      const ttlInput = await screen.findByLabelText('Thought signature TTL') as HTMLInputElement;
+      expect(ttlInput.placeholder).toBe('168h');
+      expect(ttlInput.value).toBe('');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      // Sub-1s, zero, and sub-second durations show inline alerts and block save without hitting CPA.
+      fireEvent.change(ttlInput, { target: { value: '0s' } });
+      expect(screen.getByRole('alert').textContent).toBe('Thought signature TTL must be at least 1s');
+      expect(ttlInput.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      fireEvent.change(ttlInput, { target: { value: '1500ms' } });
+      expect(screen.getByRole('alert').textContent).toBe('Thought signature TTL must use whole-second precision');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      fireEvent.change(ttlInput, { target: { value: '7d' } });
+      expect(screen.getByRole('alert').textContent).toContain('valid Go duration');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Discarding reverts to clean baseline and clears error feedback.
+      fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+      await waitFor(() => expect(ttlInput.value).toBe(''));
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      // Valid duration with surrounding whitespace trims on blur and saves cleanly.
+      fireEvent.change(ttlInput, { target: { value: ' 48h ' } });
+      fireEvent.blur(ttlInput);
+      expect(ttlInput.value).toBe('48h');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        1,
+        [{ path: ['server', 'kv-store'], value: { 'thought-signature-ttl': '48h' } }],
+        'rev-1',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(ttlInput.value).toBe('48h');
+
+      // Clearing a configured TTL emits a removal patch so CPA falls back to its 168h default.
+      fireEvent.change(ttlInput, { target: { value: '' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        2,
+        [{ path: ['server', 'kv-store', 'thought-signature-ttl'], remove: true }],
+        'rev-2',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(ttlInput.value).toBe('');
+    } finally {
+      getScalarsSpy.mockRestore();
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+});

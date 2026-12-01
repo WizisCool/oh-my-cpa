@@ -16,6 +16,12 @@ import {
   validatePatternRuleRows,
 } from '../../src/components/config/PatternRulesEditor.tsx';
 import { validateGoRe2Pattern } from '../../src/components/config/goRegex.ts';
+import {
+  parseGoDurationNs,
+  trimGoSpace,
+  validateConfigStringFields,
+  validateWholeSecondDuration,
+} from '../../src/components/config/goDuration.ts';
 import { rebaseStringMapDraft, stringMapRowsToWire } from '../../src/components/config/StringMapEditor.tsx';
 import {
   generateServerId,
@@ -1843,4 +1849,195 @@ test('upstream.claude.cloak fields patch, clear, rebase, and preserve sibling se
   assert.equal(getFieldSemanticValue(readback, fileField), '/opt/cpa/custom-prefix.txt');
   assert.equal(readback.getIn(['upstream', 'claude', 'cloak', 'operator-extra']), 'retained');
   assert.equal(readback.getIn(['upstream', 'claude', 'disable-claude-cloak-mode']), false);
+});
+
+test('server.kv-store.thought-signature-ttl sits beside kvStorePath, preserves defaults and siblings, and rebases cleanly', () => {
+  const serviceGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_service');
+  assert.ok(serviceGroup);
+  assert.equal(
+    serviceGroup.fieldIds.indexOf('thoughtSignatureTTL'),
+    serviceGroup.fieldIds.indexOf('kvStorePath') + 1,
+  );
+
+  const ttlField = field('thoughtSignatureTTL');
+  assert.equal(ttlField.sectionId, 'connectivity');
+  assert.equal(ttlField.type, 'string');
+  assert.equal(ttlField.defaultValue, '');
+  assert.equal(ttlField.placeholder, '168h');
+  assert.equal(ttlField.stringValidation, 'whole_second_duration');
+  assert.deepEqual(ttlField.yamlPath, ['server', 'kv-store', 'thought-signature-ttl']);
+  assert.equal(ttlField.legacyYamlPath, undefined);
+
+  // Absent setting reads as empty string, stays omitted on unrelated edits, and prunes empty parent maps on revert.
+  const bareServer = parseDocument(SERVER_YAML);
+  const bareDraft = bareServer.clone();
+  assert.equal(getFieldSemanticValue(bareServer, ttlField), '');
+  updateFieldWithBaseline(bareDraft, bareServer, ttlField, '');
+  assert.equal(bareDraft.hasIn(['server', 'kv-store']), false);
+  assert.equal(bareDraft.toString(), bareServer.toString());
+
+  updateFieldWithBaseline(bareDraft, bareServer, ttlField, '24h');
+  assert.deepEqual(computeConfigChanges(bareServer, bareDraft), [
+    { path: ['server', 'kv-store'], value: { 'thought-signature-ttl': '24h' } },
+  ]);
+  updateFieldWithBaseline(bareDraft, bareServer, ttlField, '');
+  assert.equal(bareDraft.hasIn(['server', 'kv-store']), false);
+  assert.equal(bareDraft.toString(), bareServer.toString());
+
+  // Existing kv-store updates leaf path only, removes cleanly on clear, preserves siblings/comments, and rebases.
+  const configuredYaml = `${SERVER_YAML.replace(
+    'port: 8317',
+    'port: 8317\n    kv-store:\n        disabled: false\n        path: /data/cpa/kv.db\n        thought-signature-ttl: 48h # retention\n        operator-extra: retained',
+  )}`;
+  const server = parseDocument(configuredYaml);
+  assert.equal(getFieldSemanticValue(server, ttlField), '48h');
+
+  const updated = server.clone();
+  updateFieldWithBaseline(updated, server, ttlField, '720h');
+  assert.deepEqual(computeConfigChanges(server, updated), [
+    { path: ['server', 'kv-store', 'thought-signature-ttl'], value: '720h' },
+  ]);
+  updateFieldWithBaseline(updated, server, ttlField, '48h');
+  assert.equal(updated.toString(), server.toString(), 'reverting restores original node and comment');
+
+  const cleared = server.clone();
+  updateFieldWithBaseline(cleared, server, ttlField, '');
+  assert.deepEqual(computeConfigChanges(server, cleared), [
+    { path: ['server', 'kv-store', 'thought-signature-ttl'], remove: true },
+  ]);
+  assert.equal(cleared.getIn(['server', 'kv-store', 'path']), '/data/cpa/kv.db');
+  assert.equal(cleared.getIn(['server', 'kv-store', 'operator-extra']), 'retained');
+
+  const concurrent = configuredYaml.replace('/data/cpa/kv.db', '/srv/cpa/kv.db');
+  const rebaseEdit = server.clone();
+  updateFieldWithBaseline(rebaseEdit, server, ttlField, '12h');
+  const rebased = parseDocument(rebaseDraft(server, rebaseEdit, concurrent) ?? '');
+  assert.equal(rebased.getIn(['server', 'kv-store', 'path']), '/srv/cpa/kv.db');
+  assert.equal(rebased.getIn(['server', 'kv-store', 'thought-signature-ttl']), '12h');
+  assert.deepEqual(computeConfigChanges(parseDocument(concurrent), rebased), [
+    { path: ['server', 'kv-store', 'thought-signature-ttl'], value: '12h' },
+  ]);
+});
+
+test('whole-second Go duration validation matches CPA parseThoughtSignatureTTL rules', () => {
+  // Absent, blank, and valid whole-second durations >= 1s are accepted.
+  for (const valid of [
+    undefined,
+    null,
+    '',
+    '   ',
+    '1s',
+    '+1s',
+    '24h',
+    '168h',
+    '720h',
+    ' 48h ',
+    '\u008524h\u0085',
+    '1h30m',
+    '1h30m45s',
+    '1.5m',
+    '0.5h',
+    '.5m',
+    '1.s',
+    '1.000s',
+    '1000ms',
+    '500ms500ms',
+    '1000000us',
+    '1000000\u00b5s',
+    '1000000\u03bcs',
+    '1000000000ns',
+    '2562047h47m16s',
+  ]) {
+    assert.equal(validateWholeSecondDuration(valid), null, `expected valid: ${JSON.stringify(valid)}`);
+  }
+
+  // Zero, negative, and sub-1s durations fail minimum 1s.
+  for (const tooShort of [
+    '0',
+    '+0',
+    '-0',
+    '0s',
+    '0h0m0s',
+    '-1s',
+    '-5m',
+    '500ms',
+    '999ms',
+    '500us',
+    '500\u00b5s',
+    '500ns',
+    '0.5s',
+    '-2562047h47m16s',
+    0,
+  ]) {
+    assert.deepEqual(
+      validateWholeSecondDuration(tooShort),
+      { kind: 'too_short' },
+      `expected too_short: ${JSON.stringify(tooShort)}`,
+    );
+  }
+
+  // Durations >= 1s with sub-second remainder fail whole-second precision.
+  for (const subSecond of ['1500ms', '1.5s', '1m500ms', '1s1ns', '0.001h']) {
+    assert.deepEqual(
+      validateWholeSecondDuration(subSecond),
+      { kind: 'sub_second' },
+      `expected sub_second: ${JSON.stringify(subSecond)}`,
+    );
+  }
+
+  // Malformed syntax, unknown/missing units, scientific notation, overflow, and non-scalar values are invalid.
+  for (const invalid of [
+    'invalid',
+    '7d',
+    '168',
+    '1h 30m',
+    '.',
+    '.s',
+    '+',
+    '-',
+    '1S',
+    '1H',
+    '1e3s',
+    '1constructor',
+    '1toString',
+    '1__proto__',
+    '\ufeff24h',
+    '2562048h',
+    '2562047h47m17s',
+    '-2562048h',
+    168,
+    true,
+    ['24h'],
+  ]) {
+    assert.deepEqual(
+      validateWholeSecondDuration(invalid),
+      { kind: 'invalid' },
+      `expected invalid: ${JSON.stringify(invalid)}`,
+    );
+  }
+
+  // Go-compatible whitespace trimming strips U+0085 NEL and preserves U+FEFF BOM.
+  assert.equal(trimGoSpace('\u008524h\u0085'), '24h');
+  assert.equal(trimGoSpace('\ufeff24h'), '\ufeff24h');
+
+  // Exact Go int64 boundary check.
+  assert.equal(parseGoDurationNs('2562047h47m16.854775807s'), (1n << 63n) - 1n);
+  assert.equal(parseGoDurationNs('2562047h47m16.854775808s'), null);
+  assert.equal(parseGoDurationNs('-2562047h47m16.854775808s'), -(1n << 63n));
+  assert.equal(parseGoDurationNs('-9223372036854775808ns'), -(1n << 63n));
+  assert.equal(parseGoDurationNs('9223372036854775808ns'), null);
+
+  // Document-level validator surfaces field issues directly from YAML.
+  assert.deepEqual(
+    validateConfigStringFields(parseDocument('server:\n  kv-store:\n    thought-signature-ttl: 500ms\n')),
+    { thoughtSignatureTTL: { kind: 'too_short' } },
+  );
+  assert.deepEqual(
+    validateConfigStringFields(parseDocument('server:\n  kv-store:\n    thought-signature-ttl: 1500ms\n')),
+    { thoughtSignatureTTL: { kind: 'sub_second' } },
+  );
+  assert.deepEqual(
+    validateConfigStringFields(parseDocument('server:\n  kv-store:\n    thought-signature-ttl: 168h\n')),
+    {},
+  );
 });

@@ -30,6 +30,11 @@ import {
   type ServerIdValidationIssue,
 } from './ServerIdField';
 import { formatStringMapIssue, type StringMapDraftState, type StringMapValidationIssue } from './StringMapEditor';
+import {
+  formatWholeSecondDurationIssue,
+  validateConfigStringFields,
+  type WholeSecondDurationIssue,
+} from './goDuration';
 import type { YamlSourceEditorRef } from './YamlSourceEditor';
 import { useConfirmModal, useToast } from '../feedback';
 
@@ -368,7 +373,15 @@ export function useConfigDraft() {
   const hasStringMapIssues = Object.keys(stringMapIssues).length > 0;
   const hasPatternRulesIssues = Object.keys(patternRulesIssues).length > 0;
   const hasServerIdIssues = Object.keys(serverIdIssues).length > 0;
-  const hasFieldIssues = hasStringMapIssues || hasPatternRulesIssues || hasServerIdIssues;
+  const stringFieldIssues = React.useMemo<Record<string, WholeSecondDurationIssue>>(() => {
+    if (viewMode !== 'visual') return {};
+    return validateConfigStringFields(docRef.current);
+    // rawYaml tracks every mutation to docRef.current.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawYaml, viewMode]);
+  const hasStringFieldIssues = Object.keys(stringFieldIssues).length > 0;
+  const hasUncommittedFieldIssues = hasStringMapIssues || hasPatternRulesIssues || hasServerIdIssues;
+  const hasFieldIssues = hasUncommittedFieldIssues || hasStringFieldIssues;
   const firstStringMapErrorMessage = React.useMemo(() => {
     const first = Object.values(stringMapIssues)[0];
     return first ? formatStringMapIssue(first, t) : undefined;
@@ -381,10 +394,18 @@ export function useConfigDraft() {
     const first = Object.values(serverIdIssues)[0];
     return first ? formatServerIdIssue(first, t) : undefined;
   }, [serverIdIssues, t]);
-  const firstFieldErrorMessage = firstServerIdErrorMessage ?? firstStringMapErrorMessage ?? firstPatternRulesErrorMessage;
+  const firstStringFieldErrorMessage = React.useMemo(() => {
+    const first = Object.values(stringFieldIssues)[0];
+    return first ? formatWholeSecondDurationIssue(first, t) : undefined;
+  }, [stringFieldIssues, t]);
+  const firstFieldErrorMessage =
+    firstServerIdErrorMessage
+    ?? firstStringFieldErrorMessage
+    ?? firstStringMapErrorMessage
+    ?? firstPatternRulesErrorMessage;
   firstFieldErrorMessageRef.current = firstFieldErrorMessage;
 
-  const isDirty = rawYaml !== serverYaml || hasFieldIssues || hasPendingPayloadEdits;
+  const isDirty = rawYaml !== serverYaml || hasUncommittedFieldIssues || hasPendingPayloadEdits;
 
   const syncDocChanges = React.useCallback(() => {
     if (!docRef.current) return;
@@ -680,7 +701,9 @@ export function useConfigDraft() {
       toast.warning(t('cfg.dirty_bar_payload_issues', { n: blockingPayloadIssues.length }));
       return Promise.resolve();
     }
-    if (firstFieldErrorMessageRef.current) {
+    const hasLiveStringFieldIssues = viewModeRef.current === 'visual'
+      && Object.keys(validateConfigStringFields(docRef.current)).length > 0;
+    if (firstFieldErrorMessageRef.current || hasLiveStringFieldIssues) {
       setShowErrorFeedback(true);
       return Promise.resolve();
     }
@@ -717,7 +740,8 @@ export function useConfigDraft() {
     const hasCurrentFieldIssues =
       Object.keys(stringMapIssuesRef.current).length > 0
       || Object.keys(patternRulesIssuesRef.current).length > 0
-      || Object.keys(serverIdIssuesRef.current).length > 0;
+      || Object.keys(serverIdIssuesRef.current).length > 0
+      || (viewModeRef.current === 'visual' && Object.keys(validateConfigStringFields(docRef.current)).length > 0);
     if (
       hasYamlErrorsNow()
       || (viewModeRef.current === 'visual' && payloadIssuesRef.current.some(isBlockingPayloadIssue))
@@ -925,6 +949,8 @@ export function useConfigDraft() {
     serverIdIssues,
     setServerIdIssue,
     firstServerIdErrorMessage,
+    stringFieldIssues,
+    firstStringFieldErrorMessage,
     firstFieldErrorMessage,
     hasYamlErrors,
     hasConfigErrors,

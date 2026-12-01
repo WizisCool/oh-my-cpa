@@ -52,6 +52,8 @@ export interface ConfigFieldOption {
   yamlValue?: unknown;
 }
 
+export type ConfigStringValidation = 'whole_second_duration';
+
 export interface ConfigFieldDefinition {
   id: string;
   sectionId: ConfigSectionId;
@@ -62,6 +64,8 @@ export interface ConfigFieldDefinition {
   /** Earlier v8 layout; also the compatible write path when neither spelling is present. */
   legacyYamlPath?: string[];
   type: ConfigFieldType;
+  /** Optional pre-save string validator matching CPA's config validation rules. */
+  stringValidation?: ConfigStringValidation;
   /** The value is shown for context but owned outside this editor. */
   isReadOnly?: boolean;
   /**
@@ -110,7 +114,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     labelKey: 'cfg.grp_service',
     descKey: 'cfg.grp_service_desc',
     variant: 'form-grid',
-    fieldIds: ['host', 'port', 'serverId', 'authDir', 'kvStoreDisabled', 'kvStorePath', 'trustedProxies', 'maxRequestBodyBytes', 'shutdownTimeout', 'githubToken'],
+    fieldIds: ['host', 'port', 'serverId', 'authDir', 'kvStoreDisabled', 'kvStorePath', 'thoughtSignatureTTL', 'trustedProxies', 'maxRequestBodyBytes', 'shutdownTimeout', 'githubToken'],
   },
   {
     id: 'grp_apikeys',
@@ -440,6 +444,18 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     defaultValue: '',
     placeholder: '<auth-dir>/kv.db',
     keywords: ['kv', 'bbolt', 'persistence', 'storage', 'path', 'kv.db'],
+  },
+  {
+    id: 'thoughtSignatureTTL',
+    sectionId: 'connectivity',
+    labelKey: 'cfg.f_thought_signature_ttl',
+    descKey: 'cfg.f_thought_signature_ttl_desc',
+    yamlPath: ['server', 'kv-store', 'thought-signature-ttl'],
+    type: 'string',
+    defaultValue: '',
+    placeholder: '168h',
+    stringValidation: 'whole_second_duration',
+    keywords: ['kv', 'kv-store', 'thought', 'signature', 'ttl', 'cache', 'antigravity', 'lease', 'retention'],
   },
   {
     id: 'apiKeys',
