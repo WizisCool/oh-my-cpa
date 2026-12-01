@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { eventClientId } from '../../src/types/clientAgents';
 import {
   readEventQuery,
@@ -66,6 +67,8 @@ import {
 import {
   REQUEST_COLUMNS,
   REQUEST_COLUMN_IDS,
+  REQUEST_GRID_GAP,
+  REQUEST_PAD_INLINE,
   REQUEST_STACK_WIDTH,
   foldRequestColumns,
   USAGE_EVENTS_COLUMNS_PREFERENCE,
@@ -1548,20 +1551,20 @@ test('usage event view', () => {
 
   // Clamping to min/max
   const parsedWidths = parseUsageEventsColumns({
-    time: 50, // below min 88 -> clamped to 88
+    time: 50, // below min 96 -> clamped to 96
     provider: 800, // above max 480 -> clamped to 480
-    model: 210, // valid in [130, 440] -> 210
+    model: 210, // valid in [116, 440] -> 210
     latency: 85,
   });
-  assert.equal(parsedWidths.time, 88);
+  assert.equal(parsedWidths.time, 96);
   assert.equal(parsedWidths.provider, 480);
   assert.equal(parsedWidths.model, 210);
   assert.equal(parsedWidths.latency, 85);
 
   // buildGridTemplateColumns: the two name columns share the spare room; every other column is a rigid track
   const defaultGrid = buildGridTemplateColumns({});
-  assert.ok(defaultGrid.includes('minmax(136px, 1fr)'));
-  assert.ok(defaultGrid.includes('minmax(126px, 1fr)'));
+  assert.ok(defaultGrid.includes('minmax(124px, 1fr)'));
+  assert.ok(defaultGrid.includes('minmax(116px, 1fr)'));
   assert.equal(defaultGrid.split(' ').filter((track) => track.startsWith('minmax(')).length, 2);
   assert.ok(defaultGrid.startsWith('20px ')); // selection track
   assert.ok(defaultGrid.endsWith('14px')); // chevron track
@@ -1581,30 +1584,30 @@ test('usage event view', () => {
   assert.ok(manualGrid.endsWith('minmax(14px, 1fr)'));
   const singleManualGrid = buildGridTemplateColumns({ provider: 250 });
   assert.ok(singleManualGrid.includes('250px'));
-  assert.ok(singleManualGrid.includes('minmax(126px, 1fr)'));
+  assert.ok(singleManualGrid.includes('minmax(116px, 1fr)'));
   assert.ok(singleManualGrid.endsWith('14px'));
 
   // computeGridMinWidth: fixed defaults + flexible mins + the two fixed tracks + 13 gaps + inline padding
-  // 96 + 76 + 136 + 126 + 84 + 78 + 88 + 140 + 56 + 52 + 136 + 120 = 1188; selection 20 + chevron 14 = 34;
-  // gaps 13*16 = 208; padding 40 = 1470
-  const baseMin = 1188 + 34;
-  assert.equal(computeGridMinWidth({}), baseMin + 208 + 40);
+  // 108 + 82 + 124 + 116 + 84 + 92 + 98 + 166 + 64 + 56 + 132 + 120 = 1242; selection 20 + chevron 14 = 34;
+  // gaps 13*12 = 156; padding 32 = 1464
+  const baseMin = 1242 + 34;
+  assert.equal(computeGridMinWidth({}), baseMin + 156 + 32);
   // A manual override replaces the flexible minimum with the requested width
-  assert.equal(computeGridMinWidth({ provider: 300 }), baseMin - 136 + 300 + 208 + 40);
+  assert.equal(computeGridMinWidth({ provider: 300 }), baseMin - 124 + 300 + 156 + 32);
   // Out-of-range overrides are clamped exactly as the template builder clamps them
-  assert.equal(computeGridMinWidth({ provider: 9999 }), baseMin - 136 + 480 + 208 + 40);
+  assert.equal(computeGridMinWidth({ provider: 9999 }), baseMin - 124 + 480 + 156 + 32);
   // The sheet drops both fixed tracks and the two gaps that separated them from the data.
-  assert.equal(computeGridMinWidth({}, 16, 20, SHEET_GRID_CHROME), 1188 + 176 + 40);
+  assert.equal(computeGridMinWidth({}, REQUEST_GRID_GAP, REQUEST_PAD_INLINE, SHEET_GRID_CHROME), 1242 + 132 + 32);
   assert.ok(computeGridMinWidth({}, 8, 12) < computeGridMinWidth({}, 12, 12));
 
   // foldRequestColumns: a list too narrow for every column leaves the least-scanned ones out, in order.
   const foldedAt = (width: number | null, widths = {}) => [...foldRequestColumns(width, widths)];
   assert.deepEqual(foldedAt(null), [], 'nothing folds before the list is measured');
-  assert.deepEqual(foldedAt(1470), [], 'every column fits at the grid floor');
+  assert.deepEqual(foldedAt(1464), [], 'every column fits at the grid floor');
   assert.deepEqual(foldedAt(2400), []);
-  assert.deepEqual(foldedAt(1469), ['client'], 'one pixel short folds the first column only');
-  assert.deepEqual(foldedAt(1334), ['client']);
-  assert.deepEqual(foldedAt(1333), ['client', 'key']);
+  assert.deepEqual(foldedAt(1463), ['client'], 'one pixel short folds the first column only');
+  assert.deepEqual(foldedAt(1332), ['client']);
+  assert.deepEqual(foldedAt(1331), ['client', 'key']);
   assert.deepEqual(foldedAt(1140), ['client', 'key', 'cache'], 'a 1440px window with the rail open keeps the speed and the mode');
   assert.deepEqual(foldedAt(921), ['client', 'key', 'cache', 'mode', 'tps']);
   // A stacked record labels every field, so the card width folds nothing.
@@ -1612,10 +1615,10 @@ test('usage event view', () => {
   assert.deepEqual(foldedAt(400), []);
   // What stays always fits above the stacked width, so the default layout never scrolls sideways.
   const allFolded = foldRequestColumns(REQUEST_STACK_WIDTH + 1);
-  assert.ok(computeGridMinWidth({}, 16, 20, undefined, allFolded) <= REQUEST_STACK_WIDTH + 1);
+  assert.ok(computeGridMinWidth({}, REQUEST_GRID_GAP, REQUEST_PAD_INLINE, undefined, allFolded) <= REQUEST_STACK_WIDTH + 1);
   for (let width = REQUEST_STACK_WIDTH + 1; width <= 1500; width += 1) {
     assert.ok(
-      computeGridMinWidth({}, 16, 20, undefined, foldRequestColumns(width)) <= width,
+      computeGridMinWidth({}, REQUEST_GRID_GAP, REQUEST_PAD_INLINE, undefined, foldRequestColumns(width)) <= width,
       `the default columns fit a ${width}px list without scrolling sideways`,
     );
   }
@@ -1625,7 +1628,21 @@ test('usage event view', () => {
   const foldedGrid = buildGridTemplateColumns({}, undefined, new Set(['client', 'key']));
   const trackCount = (grid: string) => grid.match(/minmax\([^)]*\)|\S+/g)!.length;
   assert.equal(trackCount(foldedGrid), trackCount(defaultGrid) - 2);
-  assert.equal(computeGridMinWidth({}, 16, 20, undefined, new Set(['client'])), baseMin + 208 + 40 - 120 - 16);
+  assert.equal(computeGridMinWidth({}, REQUEST_GRID_GAP, REQUEST_PAD_INLINE, undefined, new Set(['client'])), baseMin + 156 + 32 - 120 - 12);
+
+  // Request-row scalar cells stay on one line and keep CSS/TS layout constants in lockstep.
+  const requestListCss = fs.readFileSync(new URL('../../src/components/usage/RequestList.css', import.meta.url), 'utf8');
+  const usageEventsCss = fs.readFileSync(new URL('../../src/pages/UsageEventsPage.css', import.meta.url), 'utf8');
+  for (const selector of ['.req-time-text', '.req-tps-val', '.req-latency-val', '.req-ttft-val', '.req-tokens-total', '.req-cost-val', '.req-cache-pill']) {
+    const escaped = selector.replace('.', '\\.');
+    const block = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(requestListCss)?.[1] ?? '';
+    assert.match(block, /white-space:\s*nowrap;/, `${selector} stays single-line`);
+    assert.match(block, /overflow:\s*hidden;/, `${selector} clips within its track`);
+  }
+  assert.match(requestListCss, /\.req-cache-bullet\s*\{[^}]*flex-shrink:\s*0;/);
+  assert.match(usageEventsCss, new RegExp(`--req-grid-gap:\\s*${REQUEST_GRID_GAP}px;`));
+  assert.match(usageEventsCss, new RegExp(`--req-pad-inline:\\s*${REQUEST_PAD_INLINE}px;`));
+  assert.match(usageEventsCss, new RegExp(`--req-min-width:\\s*${computeGridMinWidth({})}px;`));
 
   // Column visibility & ordering preference parsing, sanitization, and serialization
   const legacyPref = parseUsageEventsColumnPreference({ provider: 220, latency: 96 });
@@ -1681,7 +1698,7 @@ test('usage event view', () => {
   assert.ok(noFlexGrid.endsWith('minmax(14px, 1fr)'));
   // Custom order controls track order in the grid template.
   const customOrderGrid = buildGridTemplateColumns({}, SHEET_GRID_CHROME, new Set(), stepped);
-  assert.ok(customOrderGrid.startsWith('76px 96px '));
+  assert.ok(customOrderGrid.startsWith('82px 108px '));
 
   // User-hidden columns compose with automatic width folding without mutating user choices.
   assert.deepEqual(

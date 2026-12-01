@@ -21,7 +21,7 @@
   user-select: none;
   flex-shrink: 0;
   width: 100%;
-  min-width: var(--req-min-width, 1418px);
+  min-width: var(--req-min-width, 1464px);
 }
 .req-th {
   min-width: 0;
@@ -93,7 +93,7 @@
 }
 .request-row {
   width: 100%;
-  min-width: var(--req-min-width, 1418px);
+  min-width: var(--req-min-width, 1464px);
   display: grid;
   grid-template-columns: var(--req-grid-columns);
   align-items: center;
@@ -205,8 +205,8 @@
   align-items: center;
   justify-content: center;
   align-self: stretch;
-  margin: -14px -8px -14px calc(-1 * var(--req-pad-inline));
-  padding-left: calc(var(--req-pad-inline) - 8px);
+  margin: -14px calc(-0.5 * var(--req-grid-gap)) -14px calc(-1 * var(--req-pad-inline));
+  padding-left: calc(var(--req-pad-inline) - var(--req-grid-gap) / 2);
   cursor: pointer;
   user-select: none;
 }
@@ -287,6 +287,9 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .req-time-sub {
   font-size: var(--text-xs);
@@ -469,6 +472,9 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--fg);
 }
 /* Duration is the one continuous reading in the list: one stop-to-stop mix, asked of CSS in OKLCH,
@@ -484,6 +490,9 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* Column 6: TPS (Output Token Rate) */
 .req-col-tps {
@@ -493,6 +502,10 @@
   font-size: var(--text-md);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--fg);
 }
 .req-tps-none {
@@ -509,6 +522,9 @@
   align-items: baseline;
   gap: 4px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
 }
 .req-tokens-total strong {
   font-size: var(--text-md);
@@ -538,6 +554,11 @@
   flex: none;
   white-space: nowrap;
 }
+.req-tokens-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
 /* Right-aligned by an auto margin rather than `justify-content: flex-end`: a line that end-justifies
    overflows past its start, which clipped the input arrow - the count that names the line. An auto
    margin collapses to zero instead, so an outsized line keeps its arrow and loses the reasoning
@@ -545,10 +566,8 @@
 .req-tokens-breakdown > :first-child {
   margin-inline-start: auto;
 }
-.req-tokens-reasoning {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
+.req-token-symbol {
+  line-height: 1;
 }
 .req-token-icon-reasoning {
   font-size: var(--text-2xs);
@@ -564,6 +583,10 @@
   font-weight: 500;
   color: var(--fg);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .req-cost-none {
   color: var(--muted);
@@ -607,6 +630,9 @@
   font-size: var(--text-md);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
   color: var(--cache-rate-hue);
   line-height: 1.3;
 }
@@ -616,6 +642,7 @@
   --cache-rate-hue: var(--muted);
 }
 .req-cache-bullet {
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;

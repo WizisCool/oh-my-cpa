@@ -46,10 +46,10 @@
   border: 0;
   container-type: inline-size;
   container-name: reqstream;
-  --req-grid-columns: 20px 96px 88px minmax(140px, 1.6fr) minmax(130px, 1.3fr) 84px 76px 78px 132px 64px 64px 124px 76px 14px;
-  --req-grid-gap: 16px;
-  --req-pad-inline: 20px;
-  --req-min-width: 1418px;
+  --req-grid-columns: 0px 108px 82px minmax(124px, 1fr) minmax(116px, 1fr) 84px 92px 98px 166px 64px 56px 132px 120px 14px;
+  --req-grid-gap: 12px;
+  --req-pad-inline: 16px;
+  --req-min-width: 1464px;
   flex: 1;
   min-height: 310px;
   display: flex;
@@ -105,7 +105,7 @@
   display: flex;
   flex-direction: column;
   min-height: 240px;
-  min-width: var(--req-min-width, 1418px);
+  min-width: var(--req-min-width, 1464px);
   overflow: hidden;
   position: relative;
 }
@@ -157,7 +157,7 @@
   .request-stream[data-seam-columns~='cache'] :is(.req-th-cache, .req-col-cache),
   .request-stream[data-seam-columns~='key'] :is(.req-th-key, .req-col-key),
   .request-stream[data-seam-columns~='client'] :is(.req-th-client, .req-col-client) {
-    padding-inline-start: 16px;
+    padding-inline-start: 12px;
   }
 }
 /* The selection docks over the list's foot, so the rows never move when the first one is ticked;

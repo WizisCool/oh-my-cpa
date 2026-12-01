@@ -32,6 +32,7 @@ import {
   providersWithMultipleAuthSources,
 } from '../types/usageEventGrouping';
 import { useRequestColumnLayout } from '../components/usage/useRequestColumnLayout';
+import { REQUEST_GRID_GAP, REQUEST_PAD_INLINE } from '../components/usage/requestColumns';
 import { useUsageEventViewState } from '../components/usage/useUsageEventViewState';
 import { RequestBackToTop, RequestCollapsibleHeader, RequestFoldToggle } from '../components/usage/RequestFoldControls';
 import { RequestVirtualList, type RequestGroupConfig } from '../components/usage/RequestVirtualList';
@@ -506,6 +507,8 @@ export const UsageEventsPage: React.FC = () => {
     () =>
       ({
         '--req-grid-columns': gridTemplate,
+        '--req-grid-gap': `${REQUEST_GRID_GAP}px`,
+        '--req-pad-inline': `${REQUEST_PAD_INLINE}px`,
         '--req-min-width': `${gridMinWidth}px`,
       }) as React.CSSProperties,
     [gridMinWidth, gridTemplate],
