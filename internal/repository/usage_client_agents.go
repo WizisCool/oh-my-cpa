@@ -1006,6 +1006,16 @@ func backfillClientAttributionColumnsTx(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+// usageClientFactMeasuresV69 lists the 15 additive columns created by migration
+// 069 so migration hooks 069 and 070 (which execute before migration 075 adds
+// peak_tps_milli) and QueryUsageClientAgents stay decoupled from later columns.
+var usageClientFactMeasuresV69 = []string{
+	"retained_requests", "requests", "failures", "prompt_tokens", "completion_tokens",
+	"reasoning_tokens", "effective_cache_read_tokens", "cache_creation_tokens",
+	"effective_total_tokens", "latency_sum_ms", "ttft_sum_ms", "ttft_count",
+	"cost_nanos", "priced_requests", "costed_requests",
+}
+
 func backfillClientFactRollupsTx(ctx context.Context, tx *sql.Tx) error {
 	var checkpointID int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT last_usage_event_id FROM usage_aggregation_checkpoints WHERE name = ?), 0)`, CheckpointFacts).Scan(&checkpointID); err != nil {
@@ -1022,10 +1032,17 @@ func backfillClientFactRollupsTx(ctx context.Context, tx *sql.Tx) error {
 		return nil
 	}
 
-	if err := resetClientUsageFoldBuffer(ctx, tx); err != nil {
-		return err
+	measureColumns := strings.Join(usageClientFactMeasuresV69, ", ")
+	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp._omc_mig069_client_fold_15m`); err != nil {
+		return fmt.Errorf("drop temp mig069 client fold buffer: %w", err)
 	}
-	defer func() { _, _ = tx.ExecContext(ctx, `DELETE FROM temp._omc_usage_client_fold_15m`) }()
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TEMP TABLE _omc_mig069_client_fold_15m AS
+		SELECT instance_id, bucket_start_ms, `+usageClientFactDimensions+`, `+measureColumns+`
+		FROM `+usageClientFactsFineTable+` WHERE 0`); err != nil {
+		return fmt.Errorf("prepare temp mig069 client fold buffer: %w", err)
+	}
+	defer func() { _, _ = tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp._omc_mig069_client_fold_15m`) }()
 
 	if _, err := tx.ExecContext(ctx, `
 		WITH s1 AS MATERIALIZED (
@@ -1040,7 +1057,7 @@ func backfillClientFactRollupsTx(ctx context.Context, tx *sql.Tx) error {
 			FROM usage_events
 			WHERE id <= ?2
 		)
-		INSERT INTO temp._omc_usage_client_fold_15m (instance_id, bucket_start_ms, `+usageClientFactDimensions+`, `+strings.Join(usageClientFactMeasures, ", ")+`)
+		INSERT INTO temp._omc_mig069_client_fold_15m (instance_id, bucket_start_ms, `+usageClientFactDimensions+`, `+measureColumns+`)
 		SELECT instance_id, bucket_start_ms, `+usageClientFactDimensions+`,
 		       COUNT(1),
 		       SUM(generate),
@@ -1070,7 +1087,33 @@ func backfillClientFactRollupsTx(ctx context.Context, tx *sql.Tx) error {
 		QuarterHourBucketMS, checkpointID); err != nil {
 		return fmt.Errorf("stage historical client attribution rollups: %w", err)
 	}
-	return foldClientUsageBuffer(ctx, tx)
+
+	updates := make([]string, 0, len(usageClientFactMeasuresV69))
+	sums := make([]string, 0, len(usageClientFactMeasuresV69))
+	for _, measure := range usageClientFactMeasuresV69 {
+		updates = append(updates, measure+" = "+measure+" + excluded."+measure)
+		sums = append(sums, "SUM("+measure+")")
+	}
+	updateSet := strings.Join(updates, ", ")
+	sumSelect := strings.Join(sums, ", ")
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO `+usageClientFactsFineTable+` (instance_id, bucket_start_ms, `+usageClientFactDimensions+`, `+measureColumns+`)
+		SELECT instance_id, bucket_start_ms, `+usageClientFactDimensions+`, `+measureColumns+`
+		FROM temp._omc_mig069_client_fold_15m
+		WHERE true
+		ON CONFLICT DO UPDATE SET `+updateSet); err != nil {
+		return fmt.Errorf("fold mig069 usage into %s: %w", usageClientFactsFineTable, err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO `+usageClientFactsDailyTable+` (instance_id, bucket_start_ms, `+usageClientFactDimensions+`, `+measureColumns+`)
+		SELECT instance_id, (bucket_start_ms / ?1) * ?1, `+usageClientFactDimensions+`, `+sumSelect+`
+		FROM temp._omc_mig069_client_fold_15m
+		GROUP BY instance_id, (bucket_start_ms / ?1) * ?1, `+usageClientFactDimensions+`
+		ON CONFLICT DO UPDATE SET `+updateSet,
+		DayBucketMS); err != nil {
+		return fmt.Errorf("fold mig069 usage into %s: %w", usageClientFactsDailyTable, err)
+	}
+	return nil
 }
 
 var legacyCodexClientAgents = []string{
@@ -1098,15 +1141,15 @@ func repairCodexDesktopClientAgentTx(ctx context.Context, tx *sql.Tx, _ *DB) err
 		legacyArgs[i] = id
 	}
 
-	updates := make([]string, 0, len(usageClientFactMeasures))
-	sums := make([]string, 0, len(usageClientFactMeasures))
-	for _, measure := range usageClientFactMeasures {
+	updates := make([]string, 0, len(usageClientFactMeasuresV69))
+	sums := make([]string, 0, len(usageClientFactMeasuresV69))
+	for _, measure := range usageClientFactMeasuresV69 {
 		updates = append(updates, measure+" = "+measure+" + excluded."+measure)
 		sums = append(sums, "SUM("+measure+")")
 	}
 	updateSet := strings.Join(updates, ", ")
 	sumSelect := strings.Join(sums, ", ")
-	measureColumns := strings.Join(usageClientFactMeasures, ", ")
+	measureColumns := strings.Join(usageClientFactMeasuresV69, ", ")
 
 	for _, table := range []string{usageClientFactsFineTable, usageClientFactsDailyTable} {
 		var hasRows bool
@@ -1262,7 +1305,7 @@ func (r *Repository) QueryUsageClientAgents(
 			return
 		}
 		parts = append(parts, `
-			SELECT client_agent, client_prefix, `+strings.Join(usageClientFactMeasures, ", ")+`
+			SELECT client_agent, client_prefix, `+strings.Join(usageClientFactMeasuresV69, ", ")+`
 			FROM `+table+`
 			WHERE instance_id = ? AND bucket_start_ms >= ? AND bucket_start_ms < ?`+filterClause)
 		args = append(args, withFilters(instanceID, armFrom, armTo)...)

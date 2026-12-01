@@ -271,6 +271,7 @@ export function clientMeasures(item: InsightsClientItem): Measures {
     costNanos: item.cost_nanos,
     pricedRequests: item.priced_requests,
     costedRequests: item.costed_requests,
+    peakTpsMilli: 0,
     netTokens: isPartitioned ? item.net_tokens! : 0,
     isNormalized: isPartitioned,
   });

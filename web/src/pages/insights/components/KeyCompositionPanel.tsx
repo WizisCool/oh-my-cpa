@@ -13,15 +13,15 @@ import {
   ArrowDownOutlined, ArrowUpOutlined, BarChartOutlined, DashboardOutlined, RightOutlined, TableOutlined,
 } from '../../../components/icons';
 import { useTokenDisplayStyle } from '../../../types/tokenDisplayContext';
-import { formatShare, formatTps } from '../../../types/insightsFormat';
+import { formatTps } from '../../../types/insightsFormat';
 import { useInsightsFormat } from '../useInsightsFormat';
-import { CacheRateText, LatencyText } from './RateText';
+import { CacheRateText } from './RateText';
 import { useColumnSort, type SortableColumn } from './useColumnSort';
 import styles from '../insights.module.css';
 import { useT } from '../../../i18n';
 import { useTheme } from '../../../theme/ThemeContext';
 import {
-  anatomyAvgTps, anatomyCacheRate, anatomyReasoningShare, buildMatrix, entityProfiles, filterRows, matrixCellKey, measuresAvgTtftMs, metricValue, rankingMetric,
+  anatomyAvgTps, anatomyCacheRate, buildMatrix, entityProfiles, filterRows, matrixCellKey, measuresAvgTtftMs, measuresPeakTps, metricValue, rankingMetric,
   type CubeRow, type EntityProfile, type InsightsCube, type InsightsDimension, type InsightsFilters, type CubeMetric,
 } from '../../../types/insightsCube';
 import type { InsightsLabels } from '../../../hooks/useInsightsLabels';
@@ -227,13 +227,12 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
   );
 };
 
-const latency = (profile: EntityProfile) => metricValue(profile.measures, 'latency');
 const avgTps = (profile: EntityProfile) => anatomyAvgTps(profile.anatomy, profile.measures.latencySumMs);
+const peakTps = (profile: EntityProfile) => measuresPeakTps(profile.measures);
 
 /**
- * How each model performs across the selected slice: traffic volume, token efficiency (reasoning
- * share and cache-read rate), responsiveness (TTFT and average latency), and output throughput
- * (average TPS).
+ * How each model performs across the selected slice: traffic volume (requests and total tokens),
+ * cache efficiency, spend, responsiveness (average TTFT), and output throughput (average and peak TPS).
  */
 function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, onOpen }: {
   profiles: readonly EntityProfile[];
@@ -245,7 +244,7 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
 }) {
   const t = useT();
   const { style } = useTokenDisplayStyle();
-  const { formatMetric } = useInsightsFormat();
+  const { formatMetric, formatMetricExact } = useInsightsFormat();
   const columns = React.useMemo<SortableColumn<EntityProfile>[]>(() => [
     {
       key: 'name',
@@ -260,21 +259,28 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
     },
     { key: 'requests', title: t('insights.metric.requests'), align: 'right', sortValue: (profile) => profile.measures.requests, render: (_, profile) => formatMetric('requests', profile.measures.requests, style) },
     {
-      key: 'reasoning', title: t('insights.anatomy.reasoning_share'), align: 'right', sortValue: (profile) => anatomyReasoningShare(profile.anatomy),
+      key: 'tokens', title: t('insights.metric.tokens'), align: 'right', sortValue: (profile) => profile.measures.totalTokens,
+      render: (_, profile) => (
+        <span data-tip={formatMetricExact('tokens', profile.measures.totalTokens)}>
+          {formatMetric('tokens', profile.measures.totalTokens, style)}
+        </span>
+      ),
+    },
+    { key: 'cache', title: t('insights.profile.cache_hit_rate'), align: 'right', sortValue: (profile) => anatomyCacheRate(profile.anatomy), render: (_, profile) => <CacheRateText rate={anatomyCacheRate(profile.anatomy)} /> },
+    {
+      key: 'cost', title: t('insights.profile.cost'), align: 'right', sortValue: (profile) => metricValue(profile.measures, 'cost'),
       render: (_, profile) => {
-        const share = anatomyReasoningShare(profile.anatomy);
-        return share === null ? <span className={styles['is-muted']}>—</span> : formatShare(share / 100);
+        const value = metricValue(profile.measures, 'cost');
+        return value === null ? <span className={styles['is-muted']}>—</span> : formatMetric('cost', value, style);
       },
     },
-    { key: 'cache', title: t('insights.anatomy.cache_rate'), align: 'right', sortValue: (profile) => anatomyCacheRate(profile.anatomy), render: (_, profile) => <CacheRateText rate={anatomyCacheRate(profile.anatomy)} /> },
     {
-      key: 'ttft', title: t('insights.col.ttft'), align: 'right', sortValue: (profile) => measuresAvgTtftMs(profile.measures),
+      key: 'ttft', title: t('insights.profile.avg_ttft'), align: 'right', sortValue: (profile) => measuresAvgTtftMs(profile.measures),
       render: (_, profile) => {
         const value = measuresAvgTtftMs(profile.measures);
         return value === null ? <span className={styles['is-muted']}>—</span> : <span className={styles['profile-ttft']}>{formatMetric('latency', value, style)}</span>;
       },
     },
-    { key: 'latency', title: t('insights.metric.latency'), align: 'right', sortValue: latency, render: (_, profile) => <LatencyText ms={latency(profile)} /> },
     {
       key: 'tps', title: t('insights.profile.avg_tps'), align: 'right', sortValue: avgTps,
       render: (_, profile) => {
@@ -282,7 +288,14 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
         return tps === null ? <span className={styles['is-muted']}>—</span> : formatTps(tps);
       },
     },
-  ], [dimension, formatMetric, labels, onOpen, style, t]);
+    {
+      key: 'peak_tps', title: t('insights.profile.peak_tps'), align: 'right', sortValue: peakTps,
+      render: (_, profile) => {
+        const tps = peakTps(profile);
+        return tps === null ? <span className={styles['is-muted']}>—</span> : formatTps(tps);
+      },
+    },
+  ], [dimension, formatMetric, formatMetricExact, labels, onOpen, style, t]);
   const sorted = useColumnSort(columns, profiles);
   const activeSortKey = sorted.sortKey === null ? 'requests' : String(sorted.sortKey);
   const isAscending = sorted.sortOrder === 'ascending';
@@ -290,16 +303,17 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
     () => columns.filter((column) => column.sortValue).map((column) => ({ value: String(column.key), label: column.title as string })),
     [columns],
   );
-  // Row 1: volume & token efficiency; Row 2: responsiveness & throughput. Matches the desktop
-  // column order 1:1 and fills both 3×2 and ultra-narrow 2×3 grids with zero orphan slots.
+  // Rows 1–2: volume, cache hit rate & cost (2×2); Row 3: TTFT, Avg TPS & Peak TPS (3 across).
+  // Matches the desktop column order 1:1 with zero orphan slots.
   const phoneMetrics = React.useMemo(
     () => [
       { key: 'requests', label: t('insights.metric.requests') },
-      { key: 'reasoning', label: t('insights.profile.reasoning_short') },
-      { key: 'cache', label: t('insights.profile.cache_short') },
-      { key: 'ttft', label: t('insights.col.ttft') },
-      { key: 'latency', label: t('insights.profile.latency_short') },
+      { key: 'tokens', label: t('insights.metric.tokens') },
+      { key: 'cache', label: t('insights.profile.cache_hit_rate') },
+      { key: 'cost', label: t('insights.profile.cost') },
+      { key: 'ttft', label: t('insights.profile.avg_ttft') },
       { key: 'tps', label: t('insights.profile.avg_tps') },
+      { key: 'peak_tps', label: t('insights.profile.peak_tps') },
     ] as const,
     [t],
   );

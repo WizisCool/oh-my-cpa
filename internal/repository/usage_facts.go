@@ -162,9 +162,15 @@ const (
 		ELSE _pb
 	END)`
 	stageTotalExpr = `MAX(_rt, _pr + _comp)`
+	// Per-request observed output throughput in millitokens/sec (1 t/s = 1000).
+	// Uses inclusive completion tokens over total latency for generation events,
+	// matching aggregate average TPS and the deployment's evidence-accurate standard.
+	stagePeakTPSMilliExpr = `(CASE WHEN generate = 1 AND _comp > 0 AND latency_ms > 0 THEN CAST(ROUND(CAST(_comp AS REAL) * 1000000.0 / latency_ms) AS INTEGER) ELSE 0 END)`
 )
 
-// usageFactMeasures lists the additive columns, in the order every read scans them.
+// usageFactMeasures lists the measure columns rolled into usage_facts_*, in the
+// order every read scans them. All are additive except peak_tps_milli, which
+// aggregates with MAX.
 var usageFactMeasures = []string{
 	"requests", "failures", "input_tokens", "output_tokens", "reasoning_tokens",
 	"cached_tokens", "cache_read_tokens", "cache_creation_tokens", "total_tokens",
@@ -172,14 +178,34 @@ var usageFactMeasures = []string{
 	"costed_requests", "canonical_requests", "unresolved_accounting_requests",
 	"raw_input_tokens", "raw_output_tokens", "raw_total_tokens",
 	"prompt_tokens", "completion_tokens", "effective_cache_read_tokens", "effective_total_tokens",
+	"peak_tps_milli",
 }
 
-// usageClientFactMeasures lists the additive columns rolled into usage_client_facts_*.
+// usageClientFactMeasures lists the measure columns rolled into usage_client_facts_*.
 var usageClientFactMeasures = []string{
 	"retained_requests", "requests", "failures", "prompt_tokens", "completion_tokens",
 	"reasoning_tokens", "effective_cache_read_tokens", "cache_creation_tokens",
 	"effective_total_tokens", "latency_sum_ms", "ttft_sum_ms", "ttft_count",
 	"cost_nanos", "priced_requests", "costed_requests",
+	"peak_tps_milli",
+}
+
+func isMaxUsageMeasure(measure string) bool {
+	return measure == "peak_tps_milli"
+}
+
+func usageMeasureAggregateSQL(measure string) string {
+	if isMaxUsageMeasure(measure) {
+		return "MAX(" + measure + ")"
+	}
+	return "SUM(" + measure + ")"
+}
+
+func usageMeasureUpsertSQL(measure string) string {
+	if isMaxUsageMeasure(measure) {
+		return measure + " = MAX(" + measure + ", excluded." + measure + ")"
+	}
+	return measure + " = " + measure + " + excluded." + measure
 }
 
 // usageClientFactProjection reads a client fact row under usageFactMeasures'
@@ -193,6 +219,7 @@ var usageClientFactProjection = func() string {
 		"costed_requests", "requests", "0",
 		"0", "0", "0",
 		"prompt_tokens", "completion_tokens", "effective_cache_read_tokens", "effective_total_tokens",
+		"peak_tps_milli",
 	}
 	columns := make([]string, len(sources))
 	for index, source := range sources {
@@ -214,11 +241,12 @@ func buildStagedUsageEventsArm(keySelect, keyPass, alignedExpr, indexClause, whe
 		       (pricing_status = 'priced') AS priced_requests, (cost_nanos IS NOT NULL) AS costed_requests,
 		       _isc AS canonical_requests, _iur AS unresolved_accounting_requests,
 		       raw_input_tokens, raw_output_tokens, raw_total_tokens,
-		       _pr AS prompt_tokens, _comp AS completion_tokens, _cr AS effective_cache_read_tokens, ` + stageTotalExpr + ` AS effective_total_tokens
+		       _pr AS prompt_tokens, _comp AS completion_tokens, _cr AS effective_cache_read_tokens, ` + stageTotalExpr + ` AS effective_total_tokens,
+		       ` + stagePeakTPSMilliExpr + ` AS peak_tps_milli
 		FROM (
 			WITH s1 AS MATERIALIZED (
 				SELECT ` + keySelect + alignedExpr + ` AS aligned,
-				       failed, input_tokens, output_tokens, reasoning_tokens,
+				       generate, failed, input_tokens, output_tokens, reasoning_tokens,
 				       cached_tokens, cache_read_tokens, cache_creation_tokens, total_tokens,
 				       latency_ms, ttft_ms, cost_nanos, pricing_status,
 				       CASE WHEN token_accounting IS NULL THEN 0 ELSE COALESCE(json_extract(token_accounting, '$.raw_tokens.input_tokens'), 0) END AS raw_input_tokens,
@@ -445,6 +473,9 @@ type UsageMeasures struct {
 	PricedRequests int64
 	// CostedRequests counts requests that carry a stored cost.
 	CostedRequests int64
+	// PeakTPSMilli is the highest observed single-request generation throughput
+	// in millitokens/sec (1 t/s = 1000); zero when unmeasured.
+	PeakTPSMilli int64
 }
 
 func (m *UsageMeasures) add(other UsageMeasures) {
@@ -452,6 +483,7 @@ func (m *UsageMeasures) add(other UsageMeasures) {
 	m.CostNanos += other.CostNanos
 	m.PricedRequests += other.PricedRequests
 	m.CostedRequests += other.CostedRequests
+	m.PeakTPSMilli = max(m.PeakTPSMilli, other.PeakTPSMilli)
 	m.Accounting.CanonicalRequests += other.Accounting.CanonicalRequests
 	m.Accounting.UnresolvedRequests += other.Accounting.UnresolvedRequests
 	m.Accounting.RawInputTokens += other.Accounting.RawInputTokens
@@ -985,6 +1017,7 @@ func fillUsageMeasureTargets(dst []any, measures *UsageMeasures) {
 	dst[17], dst[18], dst[19] = &measures.Accounting.RawInputTokens, &measures.Accounting.RawOutputTokens, &measures.Accounting.RawTotalTokens
 	dst[20], dst[21], dst[22] = &measures.Accounting.PromptTokens, &measures.Accounting.CompletionTokens, &measures.Accounting.EffectiveCacheReadTokens
 	dst[23] = &measures.Accounting.EffectiveTotalTokens
+	dst[24] = &measures.PeakTPSMilli
 }
 
 // ClientKeyFilter narrows a read to one client key fingerprint, or to nothing
@@ -1141,9 +1174,9 @@ func buildUsageFactStatement(plan usageFactPlan, query UsageFactQuery, grid *cal
 			`id > `+checkpoint+` AND timestamp_ms >= ? AND timestamp_ms <= ?`, plan.fromMS, plan.toMS)
 	}
 
-	sums := make([]string, 0, len(usageFactMeasures))
+	aggs := make([]string, 0, len(usageFactMeasures))
 	for _, measure := range usageFactMeasures {
-		sums = append(sums, "COALESCE(SUM("+measure+"), 0)")
+		aggs = append(aggs, "COALESCE("+usageMeasureAggregateSQL(measure)+", 0)")
 	}
 	groupColumns := strings.Join(append(append([]string{}, keyNames...), "aligned"), ", ")
 	keyOutput := ""
@@ -1151,7 +1184,7 @@ func buildUsageFactStatement(plan usageFactPlan, query UsageFactQuery, grid *cal
 		keyOutput = strings.Join(keyNames, ", ") + ", "
 	}
 	statement := `
-		SELECT ` + keyOutput + `aligned, ` + strings.Join(sums, ", ") + `,
+		SELECT ` + keyOutput + `aligned, ` + strings.Join(aggs, ", ") + `,
 		       COALESCE(SUM(CASE WHEN from_facts = 1 THEN requests ELSE 0 END), 0)
 		FROM (` + strings.Join(parts, `
 			UNION ALL`) + `
@@ -1242,7 +1275,8 @@ func (r *Repository) AggregateUsageFacts(ctx context.Context, batchSize int) (in
 		       SUM(COALESCE(cost_nanos, 0)), SUM(pricing_status = 'priced'), SUM(cost_nanos IS NOT NULL),
 		       SUM(_isc), SUM(_iur),
 		       SUM(raw_input_tokens), SUM(raw_output_tokens), SUM(raw_total_tokens),
-		       SUM(_pr), SUM(_comp), SUM(_cr), SUM(`+stageTotalExpr+`)
+		       SUM(_pr), SUM(_comp), SUM(_cr), SUM(`+stageTotalExpr+`),
+		       MAX(`+stagePeakTPSMilliExpr+`)
 		FROM (
 			SELECT *, `+stagePromptFromPBCompExpr+` AS _pr
 			FROM (
@@ -1258,13 +1292,13 @@ func (r *Repository) AggregateUsageFacts(ctx context.Context, batchSize int) (in
 		return 0, fmt.Errorf("stage usage fold batch: %w", err)
 	}
 
-	factSums := make([]string, 0, len(usageFactMeasures))
+	factAggs := make([]string, 0, len(usageFactMeasures))
 	for _, measure := range usageFactMeasures {
-		factSums = append(factSums, "SUM("+measure+")")
+		factAggs = append(factAggs, usageMeasureAggregateSQL(measure))
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO temp._omc_usage_fold_15m (instance_id, bucket_start_ms, `+usageFactDimensions+`, `+measureColumns+`)
-		SELECT instance_id, bucket_start_ms, `+usageFactDimensions+`, `+strings.Join(factSums, ", ")+`
+		SELECT instance_id, bucket_start_ms, `+usageFactDimensions+`, `+strings.Join(factAggs, ", ")+`
 		FROM temp._omc_usage_stage_15m
 		GROUP BY instance_id, bucket_start_ms, `+usageFactDimensions); err != nil {
 		return 0, fmt.Errorf("stage usage facts fold batch: %w", err)
@@ -1287,7 +1321,8 @@ func (r *Repository) AggregateUsageFacts(ctx context.Context, batchSize int) (in
 		       SUM(CASE WHEN generate = 1 THEN ttft_count ELSE 0 END),
 		       SUM(CASE WHEN generate = 1 THEN cost_nanos ELSE 0 END),
 		       SUM(CASE WHEN generate = 1 THEN priced_requests ELSE 0 END),
-		       SUM(CASE WHEN generate = 1 THEN costed_requests ELSE 0 END)
+		       SUM(CASE WHEN generate = 1 THEN costed_requests ELSE 0 END),
+		       MAX(CASE WHEN generate = 1 THEN peak_tps_milli ELSE 0 END)
 		FROM temp._omc_usage_stage_15m
 		GROUP BY instance_id, bucket_start_ms, `+usageClientFactDimensions); err != nil {
 		return 0, fmt.Errorf("stage client usage fold batch: %w", err)
@@ -1370,13 +1405,13 @@ func resetClientUsageFoldBuffer(ctx context.Context, tx *sql.Tx) error {
 // both usage_client_facts_15m and usage_client_facts_daily inside one transaction.
 func foldClientUsageBuffer(ctx context.Context, tx *sql.Tx) error {
 	updates := make([]string, 0, len(usageClientFactMeasures))
-	sums := make([]string, 0, len(usageClientFactMeasures))
+	aggs := make([]string, 0, len(usageClientFactMeasures))
 	for _, measure := range usageClientFactMeasures {
-		updates = append(updates, measure+" = "+measure+" + excluded."+measure)
-		sums = append(sums, "SUM("+measure+")")
+		updates = append(updates, usageMeasureUpsertSQL(measure))
+		aggs = append(aggs, usageMeasureAggregateSQL(measure))
 	}
 	updateSet := strings.Join(updates, ", ")
-	sumSelect := strings.Join(sums, ", ")
+	aggSelect := strings.Join(aggs, ", ")
 	measureColumns := strings.Join(usageClientFactMeasures, ", ")
 
 	if _, err := tx.ExecContext(ctx, `
@@ -1390,7 +1425,7 @@ func foldClientUsageBuffer(ctx context.Context, tx *sql.Tx) error {
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO `+usageClientFactsDailyTable+` (instance_id, bucket_start_ms, `+usageClientFactDimensions+`, `+measureColumns+`)
-		SELECT instance_id, (bucket_start_ms / ?1) * ?1, `+usageClientFactDimensions+`, `+sumSelect+`
+		SELECT instance_id, (bucket_start_ms / ?1) * ?1, `+usageClientFactDimensions+`, `+aggSelect+`
 		FROM temp._omc_usage_client_fold_15m
 		GROUP BY instance_id, (bucket_start_ms / ?1) * ?1, `+usageClientFactDimensions+`
 		ON CONFLICT DO UPDATE SET `+updateSet,
@@ -1401,17 +1436,17 @@ func foldClientUsageBuffer(ctx context.Context, tx *sql.Tx) error {
 }
 
 // foldUsageBuffer adds the staged rows, whose requests started between fromMS and
-// toMS, to every fact grain. Rows are additive, so a staged row may be a batch of
-// new records or a correction to records already folded.
+// toMS, to every fact grain. Additive columns sum while peak_tps_milli takes MAX,
+// so a staged row may be a batch of new records or a correction to records already folded.
 func foldUsageBuffer(ctx context.Context, tx *sql.Tx, fromMS, toMS int64) error {
 	updates := make([]string, 0, len(usageFactMeasures))
-	sums := make([]string, 0, len(usageFactMeasures))
+	aggs := make([]string, 0, len(usageFactMeasures))
 	for _, measure := range usageFactMeasures {
-		updates = append(updates, measure+" = "+measure+" + excluded."+measure)
-		sums = append(sums, "SUM("+measure+")")
+		updates = append(updates, usageMeasureUpsertSQL(measure))
+		aggs = append(aggs, usageMeasureAggregateSQL(measure))
 	}
 	updateSet := strings.Join(updates, ", ")
-	sumSelect := strings.Join(sums, ", ")
+	aggSelect := strings.Join(aggs, ", ")
 	measureColumns := strings.Join(usageFactMeasures, ", ")
 
 	if _, err := tx.ExecContext(ctx, `
@@ -1425,7 +1460,7 @@ func foldUsageBuffer(ctx context.Context, tx *sql.Tx, fromMS, toMS int64) error 
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO `+usageFactsDailyTable+` (instance_id, bucket_start_ms, `+usageFactDimensions+`, `+measureColumns+`)
-		SELECT instance_id, (bucket_start_ms / ?1) * ?1, `+usageFactDimensions+`, `+sumSelect+`
+		SELECT instance_id, (bucket_start_ms / ?1) * ?1, `+usageFactDimensions+`, `+aggSelect+`
 		FROM temp._omc_usage_fold_15m
 		GROUP BY instance_id, (bucket_start_ms / ?1) * ?1, `+usageFactDimensions+`
 		ON CONFLICT DO UPDATE SET `+updateSet,
@@ -1433,7 +1468,7 @@ func foldUsageBuffer(ctx context.Context, tx *sql.Tx, fromMS, toMS int64) error 
 		return fmt.Errorf("fold usage into %s: %w", usageFactsDailyTable, err)
 	}
 
-	return foldLocalUsageFactsFromStaged(ctx, tx, (fromMS/QuarterHourBucketMS)*QuarterHourBucketMS, (toMS/QuarterHourBucketMS)*QuarterHourBucketMS, measureColumns, sumSelect, updateSet)
+	return foldLocalUsageFactsFromStaged(ctx, tx, (fromMS/QuarterHourBucketMS)*QuarterHourBucketMS, (toMS/QuarterHourBucketMS)*QuarterHourBucketMS, measureColumns, aggSelect, updateSet)
 }
 
 // localFactsSelect renders the grouped SELECT that turns rows of a source with an
@@ -1556,13 +1591,13 @@ func (r *Repository) EnsureLocalUsageFacts(ctx context.Context) (bool, error) {
 		if errSelect != nil {
 			return false, errSelect
 		}
-		sums := make([]string, 0, len(usageFactMeasures))
+		aggs := make([]string, 0, len(usageFactMeasures))
 		for _, measure := range usageFactMeasures {
-			sums = append(sums, "SUM("+measure+")")
+			aggs = append(aggs, usageMeasureAggregateSQL(measure))
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO `+usageFactsLocalTable+` (instance_id, zone, day_wall_ms, `+usageFactDimensions+`, `+strings.Join(usageFactMeasures, ", ")+`)
-			SELECT instance_id, ?, `+day+`, `+usageFactDimensions+`, `+strings.Join(sums, ", ")+`
+			SELECT instance_id, ?, `+day+`, `+usageFactDimensions+`, `+strings.Join(aggs, ", ")+`
 			FROM `+usageFactsFineTable+`
 			GROUP BY instance_id, `+day+`, `+usageFactDimensions, location.String()); err != nil {
 			return false, fmt.Errorf("rebuild local usage grain: %w", err)
@@ -1626,4 +1661,179 @@ func lifecycleHorizonMS(ctx context.Context, q sqlQuerier, policy string) (int64
 		return 0, fmt.Errorf("read lifecycle horizon %s: %w", policy, err)
 	}
 	return horizonMS, nil
+}
+
+// backfillUsageFactsPeakTpsTx populates peak_tps_milli on existing folded fact
+// rows from surviving retained usage_events up to the facts checkpoint, and
+// clears derived local-day facts if any 15m row gained a peak so QueryUsageFacts
+// immediately reads the updated 15m grain until EnsureLocalUsageFacts rebuilds.
+func backfillUsageFactsPeakTpsTx(ctx context.Context, tx *sql.Tx, _ *DB) error {
+	var checkpointID int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE((SELECT last_usage_event_id FROM usage_aggregation_checkpoints WHERE name = ?), 0)`,
+		CheckpointFacts).Scan(&checkpointID); err != nil {
+		return fmt.Errorf("read facts checkpoint for peak_tps backfill: %w", err)
+	}
+	if checkpointID <= 0 {
+		return nil
+	}
+	var hasEligible bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM usage_events
+			WHERE id <= ? AND generate = 1 AND latency_ms > 0 AND (output_tokens > 0 OR reasoning_tokens > 0)
+			LIMIT 1
+		)`, checkpointID).Scan(&hasEligible); err != nil {
+		return fmt.Errorf("check retained events for peak_tps backfill: %w", err)
+	}
+	if !hasEligible {
+		return nil
+	}
+
+	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp._omc_mig075_peak_15m`); err != nil {
+		return fmt.Errorf("drop temp peak_tps backfill buffer: %w", err)
+	}
+	defer func() { _, _ = tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp._omc_mig075_peak_15m`) }()
+
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TEMP TABLE _omc_mig075_peak_15m (
+			instance_id TEXT NOT NULL,
+			bucket_start_ms INTEGER NOT NULL,
+			api_group_key TEXT NOT NULL,
+			model TEXT NOT NULL,
+			model_alias TEXT NOT NULL,
+			auth_index TEXT NOT NULL,
+			provider TEXT NOT NULL,
+			auth_type TEXT NOT NULL,
+			client_agent TEXT NOT NULL,
+			client_prefix TEXT NOT NULL,
+			peak_tps_milli INTEGER NOT NULL
+		)`); err != nil {
+		return fmt.Errorf("create temp peak_tps backfill buffer: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		WITH s1 AS MATERIALIZED (
+			SELECT instance_id, (timestamp_ms / ?1) * ?1 AS bucket_start_ms,
+			       api_group_key, model, COALESCE(model_alias, '') AS model_alias,
+			       auth_index, provider, auth_type,
+			       generate, latency_ms,
+			       CASE WHEN client_agent = '' THEN 'unknown' ELSE client_agent END AS client_agent,
+			       client_prefix,
+			       `+eventStage1Cols+`
+			FROM usage_events
+			WHERE id <= ?2 AND generate = 1 AND latency_ms > 0 AND (output_tokens > 0 OR reasoning_tokens > 0)
+		)
+		INSERT INTO temp._omc_mig075_peak_15m (
+			instance_id, bucket_start_ms, `+usageClientFactDimensions+`, peak_tps_milli
+		)
+		SELECT instance_id, bucket_start_ms, `+usageClientFactDimensions+`,
+		       MAX(`+stagePeakTPSMilliExpr+`) AS peak_tps_milli
+		FROM (
+			SELECT *, `+stageCompFromPBExpr+` AS _comp
+			FROM (
+				SELECT *, `+stagePromptBaseExpr+` AS _pb FROM s1
+			)
+		)
+		GROUP BY instance_id, bucket_start_ms, `+usageClientFactDimensions+`
+		HAVING MAX(`+stagePeakTPSMilliExpr+`) > 0`,
+		QuarterHourBucketMS, checkpointID); err != nil {
+		return fmt.Errorf("stage retained peak_tps_milli backfill: %w", err)
+	}
+
+	var staged int64
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM temp._omc_mig075_peak_15m`).Scan(&staged); err != nil {
+		return fmt.Errorf("count staged peak_tps_milli rows: %w", err)
+	}
+	if staged == 0 {
+		return nil
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE `+usageClientFactsFineTable+` AS f
+		SET peak_tps_milli = MAX(f.peak_tps_milli, r.peak_tps_milli)
+		FROM temp._omc_mig075_peak_15m AS r
+		WHERE f.instance_id = r.instance_id
+		  AND f.bucket_start_ms = r.bucket_start_ms
+		  AND f.api_group_key = r.api_group_key
+		  AND f.model = r.model
+		  AND f.model_alias = r.model_alias
+		  AND f.auth_index = r.auth_index
+		  AND f.provider = r.provider
+		  AND f.auth_type = r.auth_type
+		  AND f.client_agent = r.client_agent
+		  AND f.client_prefix = r.client_prefix`); err != nil {
+		return fmt.Errorf("backfill peak_tps_milli on %s: %w", usageClientFactsFineTable, err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE `+usageClientFactsDailyTable+` AS f
+		SET peak_tps_milli = MAX(f.peak_tps_milli, r.peak_tps_milli)
+		FROM (
+			SELECT instance_id, (bucket_start_ms / ?1) * ?1 AS day_start_ms,
+			       `+usageClientFactDimensions+`, MAX(peak_tps_milli) AS peak_tps_milli
+			FROM temp._omc_mig075_peak_15m
+			GROUP BY instance_id, (bucket_start_ms / ?1) * ?1, `+usageClientFactDimensions+`
+		) AS r
+		WHERE f.instance_id = r.instance_id
+		  AND f.bucket_start_ms = r.day_start_ms
+		  AND f.api_group_key = r.api_group_key
+		  AND f.model = r.model
+		  AND f.model_alias = r.model_alias
+		  AND f.auth_index = r.auth_index
+		  AND f.provider = r.provider
+		  AND f.auth_type = r.auth_type
+		  AND f.client_agent = r.client_agent
+		  AND f.client_prefix = r.client_prefix`,
+		DayBucketMS); err != nil {
+		return fmt.Errorf("backfill peak_tps_milli on %s: %w", usageClientFactsDailyTable, err)
+	}
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE `+usageFactsFineTable+` AS f
+		SET peak_tps_milli = MAX(f.peak_tps_milli, r.peak_tps_milli)
+		FROM (
+			SELECT instance_id, bucket_start_ms, `+usageFactDimensions+`, MAX(peak_tps_milli) AS peak_tps_milli
+			FROM temp._omc_mig075_peak_15m
+			GROUP BY instance_id, bucket_start_ms, `+usageFactDimensions+`
+		) AS r
+		WHERE f.instance_id = r.instance_id
+		  AND f.bucket_start_ms = r.bucket_start_ms
+		  AND f.api_group_key = r.api_group_key
+		  AND f.model = r.model
+		  AND f.model_alias = r.model_alias
+		  AND f.auth_index = r.auth_index
+		  AND f.provider = r.provider
+		  AND f.auth_type = r.auth_type`)
+	if err != nil {
+		return fmt.Errorf("backfill peak_tps_milli on %s: %w", usageFactsFineTable, err)
+	}
+	updatedFine, _ := res.RowsAffected()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE `+usageFactsDailyTable+` AS f
+		SET peak_tps_milli = MAX(f.peak_tps_milli, r.peak_tps_milli)
+		FROM (
+			SELECT instance_id, (bucket_start_ms / ?1) * ?1 AS day_start_ms,
+			       `+usageFactDimensions+`, MAX(peak_tps_milli) AS peak_tps_milli
+			FROM temp._omc_mig075_peak_15m
+			GROUP BY instance_id, (bucket_start_ms / ?1) * ?1, `+usageFactDimensions+`
+		) AS r
+		WHERE f.instance_id = r.instance_id
+		  AND f.bucket_start_ms = r.day_start_ms
+		  AND f.api_group_key = r.api_group_key
+		  AND f.model = r.model
+		  AND f.model_alias = r.model_alias
+		  AND f.auth_index = r.auth_index
+		  AND f.provider = r.provider
+		  AND f.auth_type = r.auth_type`,
+		DayBucketMS); err != nil {
+		return fmt.Errorf("backfill peak_tps_milli on %s: %w", usageFactsDailyTable, err)
+	}
+
+	if updatedFine > 0 {
+		if err := clearLocalUsageFacts(ctx, tx); err != nil {
+			return fmt.Errorf("clear stale local usage grain during mig075: %w", err)
+		}
+	}
+	return nil
 }

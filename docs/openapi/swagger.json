@@ -5535,7 +5535,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Return usage facts partitioned by bucket, client key, call point, model, provider, and credential.",
+        "description": "Return usage facts partitioned by bucket, client key, call point, model, provider, and credential. Measure cells sum across rows except peak_tps_milli (single-request generation throughput in millitokens/sec; divide by 1000 for tokens/sec), which merges with MAX and reflects newly recorded plus upgrade-retained events (0 when unmeasured).",
         "produces": [
           "application/json"
         ],
@@ -22431,6 +22431,7 @@
           }
         },
         "columns": {
+          "description": "Columns names each cell of Rows and PreviousRows. All measure columns sum across rows except\npeak_tps_milli (millitokens/sec, divide by 1000 for tokens/sec), which merges with MAX and is\n0 when unmeasured (historical rows pruned before upgrade cannot be backfilled).",
           "type": "array",
           "items": {
             "type": "string"

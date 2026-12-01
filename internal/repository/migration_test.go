@@ -2022,8 +2022,21 @@ func TestMigration070RepairsCodexDesktopClientAgentAndMergesRollups(t *testing.T
 	}
 
 	repo := New(db)
-	if folded, err := repo.AggregateUsageFacts(ctx, 100); err != nil || folded != 4 {
-		t.Fatalf("AggregateUsageFacts pre-070 = %d err=%v", folded, err)
+	// Simulate pre-070 client rollup folding at the v69 schema (before migration 075 added peak_tps_milli).
+	tx, err := db.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE usage_aggregation_checkpoints SET last_usage_event_id = 4 WHERE name = ?`, CheckpointFacts); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := backfillClientFactRollupsTx(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("backfillClientFactRollupsTx pre-070 failed: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := db.SQL.ExecContext(ctx, `
 		INSERT INTO usage_events (
@@ -2343,5 +2356,165 @@ func TestMigration074ReturnsRetiredBundledFontToTheDefault(t *testing.T) {
 	}
 	if err := db.SQL.QueryRowContext(ctx, `SELECT pref_value FROM ui_preferences WHERE pref_key = 'omc_theme'`).Scan(&theme); err != nil || theme != `"builtin:sarasa-mono"` {
 		t.Fatalf("another preference changed: %s %v", theme, err)
+	}
+}
+
+func TestMigration075BackfillsPeakTPSMilliAndClearsStaleLocalGrain(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, "file:mig075_peak_tps?mode=memory&cache=shared", withMigrationsUntil(74))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if _, err := db.SQL.ExecContext(ctx, `INSERT INTO cpa_instances
+		(id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, status, created_at, updated_at)
+		VALUES ('default', 'Default', 'http://127.0.0.1:8317', '', x'00', x'00', 'unknown', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	dayStart := int64(1700006400000) // UTC midnight
+	bucket0 := dayStart
+	bucket1 := dayStart + QuarterHourBucketMS
+
+	// Seed 4 folded events (id 1..4) and 1 unfolded tail event (id 5):
+	//  - id 1 (bucket0, claude-code): 200 output / 2000ms = 100.0 t/s -> 100_000 milli
+	//  - id 2 (bucket0, claude-code): 600 output / 2000ms = 300.0 t/s -> 300_000 milli (bucket0 peak)
+	//  - id 3 (bucket0, generate=0): 9000 output / 1000ms = must be ignored because generate=0
+	//  - id 4 (bucket1, codex-cli):  450 output / 1000ms = 450.0 t/s -> 450_000 milli (day peak)
+	//  - id 5 (bucket1, tail > checkpoint): 500 output / 1000ms = 500.0 t/s -> 500_000 milli
+	if _, err := db.SQL.ExecContext(ctx, `
+		INSERT INTO usage_events (
+			instance_id, event_key, api_group_key, provider, auth_type, endpoint, model, model_alias, auth_index,
+			generate, failed, latency_ms, input_tokens, output_tokens, total_tokens,
+			client_agent, client_prefix, timestamp_ms, created_at_ms, pricing_status
+		) VALUES
+			('default', 'e1', 'hmac:k1', 'codex', 'oauth', 'POST /v1/responses', 'gpt-5', 'fast', 'a1', 1, 0, 2000, 100, 200, 300, 'claude-code', 'claude-cli/2.0', ?, 0, 'unpriced'),
+			('default', 'e2', 'hmac:k1', 'codex', 'oauth', 'POST /v1/responses', 'gpt-5', 'fast', 'a1', 1, 0, 2000, 100, 600, 700, 'claude-code', 'claude-cli/2.0', ?, 0, 'unpriced'),
+			('default', 'e3', 'hmac:k1', 'codex', 'oauth', 'POST /v1/responses', 'gpt-5', 'fast', 'a1', 0, 0, 1000, 10, 9000, 9010, 'claude-code', 'claude-cli/2.0', ?, 0, 'unpriced'),
+			('default', 'e4', 'hmac:k1', 'codex', 'oauth', 'POST /v1/responses', 'gpt-5', 'fast', 'a1', 1, 0, 1000, 100, 450, 550, 'codex-cli', 'codex/1.0', ?, 0, 'unpriced'),
+			('default', 'e5', 'hmac:k1', 'codex', 'oauth', 'POST /v1/responses', 'gpt-5', 'fast', 'a1', 1, 0, 1000, 100, 500, 600, 'codex-cli', 'codex/1.0', ?, 0, 'unpriced')`,
+		bucket0+1000, bucket0+2000, bucket0+3000, bucket1+1000, bucket1+2000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx, `
+		INSERT INTO usage_facts_15m (
+			instance_id, bucket_start_ms, api_group_key, model, model_alias, auth_index, provider, auth_type,
+			requests, input_tokens, output_tokens, total_tokens, latency_sum_ms,
+			prompt_tokens, completion_tokens, effective_total_tokens
+		) VALUES
+			('default', ?, 'hmac:k1', 'gpt-5', 'fast', 'a1', 'codex', 'oauth', 3, 210, 9800, 10010, 5000, 210, 9800, 10010),
+			('default', ?, 'hmac:k1', 'gpt-5', 'fast', 'a1', 'codex', 'oauth', 1, 100, 450, 550, 1000, 100, 450, 550)`,
+		bucket0, bucket1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx, `
+		INSERT INTO usage_facts_daily (
+			instance_id, bucket_start_ms, api_group_key, model, model_alias, auth_index, provider, auth_type,
+			requests, input_tokens, output_tokens, total_tokens, latency_sum_ms,
+			prompt_tokens, completion_tokens, effective_total_tokens
+		) VALUES
+			('default', ?, 'hmac:k1', 'gpt-5', 'fast', 'a1', 'codex', 'oauth', 4, 310, 10250, 10560, 6000, 310, 10250, 10560)`,
+		dayStart); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx, `
+		INSERT INTO usage_facts_local_daily (
+			instance_id, zone, day_wall_ms, api_group_key, model, model_alias, auth_index, provider, auth_type,
+			requests, input_tokens, output_tokens, total_tokens, latency_sum_ms,
+			prompt_tokens, completion_tokens, effective_total_tokens
+		) VALUES
+			('default', 'UTC', ?, 'hmac:k1', 'gpt-5', 'fast', 'a1', 'codex', 'oauth', 4, 310, 10250, 10560, 6000, 310, 10250, 10560)`,
+		dayStart); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx, `
+		INSERT INTO usage_client_facts_15m (
+			instance_id, bucket_start_ms, api_group_key, model, model_alias, auth_index, provider, auth_type, client_agent, client_prefix,
+			retained_requests, requests, prompt_tokens, completion_tokens, effective_total_tokens, latency_sum_ms
+		) VALUES
+			('default', ?, 'hmac:k1', 'gpt-5', 'fast', 'a1', 'codex', 'oauth', 'claude-code', 'claude-cli/2.0', 2, 2, 200, 800, 1000, 4000),
+			('default', ?, 'hmac:k1', 'gpt-5', 'fast', 'a1', 'codex', 'oauth', 'codex-cli', 'codex/1.0', 1, 1, 100, 450, 550, 1000)`,
+		bucket0, bucket1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx, `
+		INSERT INTO usage_client_facts_daily (
+			instance_id, bucket_start_ms, api_group_key, model, model_alias, auth_index, provider, auth_type, client_agent, client_prefix,
+			retained_requests, requests, prompt_tokens, completion_tokens, effective_total_tokens, latency_sum_ms
+		) VALUES
+			('default', ?, 'hmac:k1', 'gpt-5', 'fast', 'a1', 'codex', 'oauth', 'claude-code', 'claude-cli/2.0', 2, 2, 200, 800, 1000, 4000),
+			('default', ?, 'hmac:k1', 'gpt-5', 'fast', 'a1', 'codex', 'oauth', 'codex-cli', 'codex/1.0', 1, 1, 100, 450, 550, 1000)`,
+		dayStart, dayStart); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx, `
+		UPDATE usage_aggregation_checkpoints SET last_usage_event_id = 4 WHERE name = 'facts';
+		INSERT INTO usage_aggregation_checkpoints (name, last_usage_event_id, stats_updated_at_ms, created_at_ms, updated_at_ms)
+		VALUES ('facts_local:UTC', 4, 0, 0, 0);`); err != nil {
+		t.Fatal(err)
+	}
+
+	db.migrateUntil = 0
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate(074->075) failed: %v", err)
+	}
+
+	var fine0, fine1, dailyPeak, clientClaude, clientCodex int64
+	if err := db.SQL.QueryRowContext(ctx, `SELECT peak_tps_milli FROM usage_facts_15m WHERE bucket_start_ms = ?`, bucket0).Scan(&fine0); err != nil || fine0 != 300_000 {
+		t.Fatalf("usage_facts_15m[bucket0].peak_tps_milli = %d (err=%v), want 300000", fine0, err)
+	}
+	if err := db.SQL.QueryRowContext(ctx, `SELECT peak_tps_milli FROM usage_facts_15m WHERE bucket_start_ms = ?`, bucket1).Scan(&fine1); err != nil || fine1 != 450_000 {
+		t.Fatalf("usage_facts_15m[bucket1].peak_tps_milli = %d (err=%v), want 450000", fine1, err)
+	}
+	if err := db.SQL.QueryRowContext(ctx, `SELECT peak_tps_milli FROM usage_facts_daily WHERE bucket_start_ms = ?`, dayStart).Scan(&dailyPeak); err != nil || dailyPeak != 450_000 {
+		t.Fatalf("usage_facts_daily.peak_tps_milli = %d (err=%v), want 450000", dailyPeak, err)
+	}
+	if err := db.SQL.QueryRowContext(ctx, `SELECT peak_tps_milli FROM usage_client_facts_daily WHERE client_agent = 'claude-code'`).Scan(&clientClaude); err != nil || clientClaude != 300_000 {
+		t.Fatalf("usage_client_facts_daily[claude-code].peak_tps_milli = %d (err=%v), want 300000", clientClaude, err)
+	}
+	if err := db.SQL.QueryRowContext(ctx, `SELECT peak_tps_milli FROM usage_client_facts_daily WHERE client_agent = 'codex-cli'`).Scan(&clientCodex); err != nil || clientCodex != 450_000 {
+		t.Fatalf("usage_client_facts_daily[codex-cli].peak_tps_milli = %d (err=%v), want 450000", clientCodex, err)
+	}
+
+	// Stale local-day cache was cleared so QueryUsageFacts immediately reflects backfilled + tail peak.
+	var localRows int
+	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM usage_facts_local_daily`).Scan(&localRows); err != nil || localRows != 0 {
+		t.Fatalf("expected stale usage_facts_local_daily cleared, got %d rows (err=%v)", localRows, err)
+	}
+
+	repo := New(db)
+	repo.Timezone().Apply(time.UTC)
+	// Before folding tail event e5 (500 t/s), QueryUsageFacts combines backfilled facts (450 t/s) with tail (500 t/s).
+	res, err := repo.QueryUsageFacts(ctx, UsageFactQuery{
+		InstanceID: "default",
+		FromMS:     dayStart,
+		ToMS:       dayStart + DayBucketMS - 1,
+		Dimensions: []UsageDimension{UsageDimensionModel},
+	})
+	if err != nil || len(res.Rows) != 1 || res.Rows[0].PeakTPSMilli != 500_000 {
+		t.Fatalf("QueryUsageFacts pre-tail-fold = %+v (err=%v), want PeakTPSMilli=500000", res.Rows, err)
+	}
+	// Client-filtered read picks claude-code's own peak (300 t/s), unaffected by codex-cli (450/500 t/s).
+	claudeRes, err := repo.QueryUsageFacts(ctx, UsageFactQuery{
+		InstanceID:   "default",
+		FromMS:       dayStart,
+		ToMS:         dayStart + DayBucketMS - 1,
+		Dimensions:   []UsageDimension{UsageDimensionModel},
+		ClientAgents: []string{"claude-code"},
+	})
+	if err != nil || len(claudeRes.Rows) != 1 || claudeRes.Rows[0].PeakTPSMilli != 300_000 {
+		t.Fatalf("QueryUsageFacts(claude-code) = %+v (err=%v), want PeakTPSMilli=300000", claudeRes.Rows, err)
+	}
+
+	// Folding tail event e5 updates daily & client peaks to 500_000 via MAX, and EnsureLocalUsageFacts rebuilds local grain.
+	if folded, err := repo.AggregateUsageFacts(ctx, 100); err != nil || folded != 1 {
+		t.Fatalf("AggregateUsageFacts tail = %d err=%v", folded, err)
+	}
+	if rebuilt, err := repo.EnsureLocalUsageFacts(ctx); err != nil || !rebuilt {
+		t.Fatalf("EnsureLocalUsageFacts = rebuilt=%v err=%v", rebuilt, err)
+	}
+	var localPeak int64
+	if err := db.SQL.QueryRowContext(ctx, `SELECT peak_tps_milli FROM usage_facts_local_daily WHERE day_wall_ms = ?`, dayStart).Scan(&localPeak); err != nil || localPeak != 500_000 {
+		t.Fatalf("rebuilt usage_facts_local_daily.peak_tps_milli = %d (err=%v), want 500000", localPeak, err)
 	}
 }

@@ -75,13 +75,15 @@ export interface Measures {
   costNanos: number;
   pricedRequests: number;
   costedRequests: number;
+  /** Highest observed single-request output throughput in millitokens/sec (1 t/s = 1000); 0 when unmeasured. */
+  peakTpsMilli: number;
 }
 
 export function emptyMeasures(): Measures {
   return {
     requests: 0, failures: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0,
     cachedTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, totalTokens: 0, netTokens: 0, latencySumMs: 0, ttftSumMs: 0, ttftCount: 0,
-    costNanos: 0, pricedRequests: 0, costedRequests: 0,
+    costNanos: 0, pricedRequests: 0, costedRequests: 0, peakTpsMilli: 0,
   };
 }
 
@@ -111,6 +113,7 @@ function addInto(target: Measures, source: Measures): void {
   target.costNanos += source.costNanos;
   target.pricedRequests += source.pricedRequests;
   target.costedRequests += source.costedRequests;
+  target.peakTpsMilli = Math.max(target.peakTpsMilli, source.peakTpsMilli);
 }
 
 export interface CubeRow {
@@ -170,6 +173,7 @@ export function decodeInsightsCube(response: InsightsCubeResponse): InsightsCube
   const cCost = require('cost_nanos');
   const cPriced = require('priced_requests');
   const cCosted = require('costed_requests');
+  const cPeakTps = optional('peak_tps_milli');
   const bucketColumn = require('bucket');
   const cell = (cells: readonly number[], column: number, offset: number) => (column < 0 ? 0 : cells[column - offset] ?? 0);
   const decode = (cells: readonly number[], offset: number, bucket: number): CubeRow => ({
@@ -198,6 +202,7 @@ export function decodeInsightsCube(response: InsightsCubeResponse): InsightsCube
       costNanos: cells[cCost - offset] ?? 0,
       pricedRequests: cells[cPriced - offset] ?? 0,
       costedRequests: cells[cCosted - offset] ?? 0,
+      peakTpsMilli: cell(cells, cPeakTps, offset),
       netTokens: cNet < 0 ? 0 : cell(cells, cNet, offset),
       isNormalized: cNet >= 0,
     }),
@@ -691,6 +696,15 @@ export function anatomyAvgTps(anatomy: TokenAnatomy, latencySumMs: number): numb
   if (anatomy.completionTotal <= 0 || latencySumMs <= 0) return null;
   const tps = (anatomy.completionTotal * 1000) / latencySumMs;
   return Number.isFinite(tps) ? tps : null;
+}
+
+/**
+ * Highest observed single-request output throughput in tokens per second, or null when unmeasured
+ * (for example pre-migration facts whose request records were already pruned).
+ */
+export function measuresPeakTps(measures: Measures): number | null {
+  if (!Number.isFinite(measures.peakTpsMilli) || measures.peakTpsMilli <= 0) return null;
+  return measures.peakTpsMilli / 1000;
 }
 
 /**

@@ -376,11 +376,11 @@
   color: var(--fg);
   transform: translateX(2px);
 }
-/* Three columns keep volume & efficiency (requests, reasoning, cache) on the first row and speed &
-   throughput (TTFT, latency, Avg TPS) on the second; ultra-narrow containers drop cleanly to two. */
+/* Six tracks place volume, cache hit rate & cost in two balanced pairs (2×2) and TTFT, Avg TPS
+   & Peak TPS together across the third row (3×1); ultra-narrow containers fall back to two columns. */
 .profile-card-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px 12px;
   margin: 0;
 }
@@ -389,6 +389,10 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  grid-column: span 3;
+}
+.profile-card-cell:nth-child(n + 5) {
+  grid-column: span 2;
 }
 .profile-card-cell dt {
   overflow: hidden;
@@ -420,6 +424,8 @@
 }
 @container profile-list (max-width: 280px) {
   .profile-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .profile-card-cell,
+  .profile-card-cell:nth-child(n + 5) { grid-column: auto; }
 }
 .key-name {
   display: inline-flex;

@@ -11,6 +11,7 @@ import {
   comparisonScale,
   decodeInsightsCube,
   emptyMeasures,
+  entityProfiles,
   facetValues,
   filterRows,
   groupBaselines,
@@ -21,6 +22,7 @@ import {
   normalizeMeasures,
   measuresAvgTtftMs,
   measuresCacheRate,
+  measuresPeakTps,
   measuresReasoningShare,
   rankGroups,
   robustBucketSum,
@@ -679,10 +681,42 @@ test('insights token anatomy, net scope, request drill-down and export', () => {
   assert.equal(anatomyAvgTps(tokenAnatomy(measures({ inputTokens: 100, outputTokens: 20, reasoningTokens: 30, totalTokens: 150 })), 2000), 25);
   assert.equal(anatomyAvgTps(tokenAnatomy(emptyMeasures()), 1000), null);
   assert.equal(anatomyAvgTps(tokenAnatomy(measures({ outputTokens: 100 })), 0), null);
+  assert.equal(measuresPeakTps(measures({ peakTpsMilli: 123_450 })), 123.45);
+  assert.equal(measuresPeakTps(emptyMeasures()), null);
+  assert.equal(measuresPeakTps(measures({ peakTpsMilli: -10 })), null);
   assert.equal(formatTps(null), '—');
   assert.equal(formatTps(42.36), '42.4 t/s');
   assert.equal(formatTps(103.6), '104 t/s');
   assert.equal(formatTps(1240.4), '1,240 t/s');
+
+  // Peak TPS merges across rows with Math.max (never summed), and legacy responses without the column decode as 0 / null.
+  const PEAK_COLUMNS = [
+    'bucket', 'key', 'call_point', 'model', 'provider', 'credential', 'requests', 'failures', 'input_tokens',
+    'output_tokens', 'reasoning_tokens', 'cached_tokens', 'cache_read_tokens', 'cache_creation_tokens', 'total_tokens',
+    'latency_sum_ms', 'ttft_sum_ms', 'ttft_count', 'cost_nanos', 'priced_requests', 'costed_requests', 'net_tokens', 'peak_tps_milli',
+  ];
+  const peakCube = decodeInsightsCube({
+    window: { preset: 'custom', from: 1_000, to: 9_999, open_end: false, bucket: 'hour', timezone: 'UTC', widened: false },
+    compare_window: null,
+    bucket_starts: [1_000, 5_000],
+    dims: {
+      keys: [{ id: 'hmac:a', is_client_key: true }],
+      call_points: ['fast', 'slow'], models: ['gpt-5', 'sonnet'], providers: ['codex'], credentials: [{ auth_index: 'c1', auth_type: 'oauth' }],
+    },
+    columns: PEAK_COLUMNS,
+    rows: [
+      [0, 0, 0, 0, 0, 0, 2, 0, 100, 200, 0, 0, 0, 0, 300, 2000, 0, 0, 0, 0, 0, 300, 180_500],
+      [1, 0, 0, 0, 0, 0, 3, 0, 100, 300, 0, 0, 0, 0, 400, 3000, 0, 0, 0, 0, 0, 400, 420_000],
+      [0, 0, 1, 1, 0, 0, 1, 0, 100, 50, 0, 0, 0, 0, 150, 1000, 0, 0, 0, 0, 0, 150, 0],
+    ],
+    previous_rows: [],
+    coverage: { fact_requests: 6, detail_requests: 0 },
+  });
+  const profiles = entityProfiles(peakCube, peakCube.rows, 'call_point');
+  assert.equal(profiles[0].id, 'fast');
+  assert.equal(measuresPeakTps(profiles[0].measures), 420);
+  assert.equal(profiles[1].id, 'slow');
+  assert.equal(measuresPeakTps(profiles[1].measures), null);
 
   const COLUMNS = [
     'bucket', 'key', 'call_point', 'model', 'provider', 'credential', 'requests', 'failures', 'input_tokens',
