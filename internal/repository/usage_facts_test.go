@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/rand"
 	"reflect"
 	"slices"
@@ -75,7 +76,7 @@ func loadFactOracleEvents(t *testing.T, repo *Repository, instanceID string) []f
 	t.Helper()
 	rows, err := repo.SQL().Query(`
 		SELECT api_group_key, model, COALESCE(model_alias, ''), auth_index, provider, auth_type, timestamp_ms,
-		       failed, input_tokens, output_tokens, reasoning_tokens, cached_tokens, cache_read_tokens,
+		       generate, failed, input_tokens, output_tokens, reasoning_tokens, cached_tokens, cache_read_tokens,
 		       cache_creation_tokens, total_tokens, latency_ms, ttft_ms, cost_nanos, pricing_status,
 		       executor_type, endpoint,
 		       (token_accounting IS NOT NULL AND json_extract(token_accounting, '$.status') = 'complete')
@@ -87,11 +88,11 @@ func loadFactOracleEvents(t *testing.T, repo *Repository, instanceID string) []f
 	var events []factOracleEvent
 	for rows.Next() {
 		var key, model, alias, authIndex, provider, authType, status, executorType, endpoint string
-		var isCanonical bool
+		var isGenerate, isCanonical bool
 		var timestampMS, failed int64
 		var measures UsageMeasures
 		var ttft, cost *int64
-		if err := rows.Scan(&key, &model, &alias, &authIndex, &provider, &authType, &timestampMS, &failed,
+		if err := rows.Scan(&key, &model, &alias, &authIndex, &provider, &authType, &timestampMS, &isGenerate, &failed,
 			&measures.InputTokens, &measures.OutputTokens, &measures.ReasoningTokens, &measures.CachedTokens,
 			&measures.CacheReadTokens, &measures.CacheCreationTokens, &measures.TotalTokens, &measures.LatencySumMS,
 			&ttft, &cost, &status, &executorType, &endpoint, &isCanonical); err != nil {
@@ -110,6 +111,9 @@ func loadFactOracleEvents(t *testing.T, repo *Repository, instanceID string) []f
 			CacheCreationTokens: measures.CacheCreationTokens,
 			TotalTokens:         measures.TotalTokens,
 		})
+		if isGenerate && measures.Accounting.CompletionTokens > 0 && measures.LatencySumMS > 0 {
+			measures.PeakTPSMilli = int64(math.Round(float64(measures.Accounting.CompletionTokens) * 1_000_000.0 / float64(measures.LatencySumMS)))
+		}
 		values := map[UsageDimension]string{
 			UsageDimensionKey: key, UsageDimensionModel: model, UsageDimensionAuthType: authType,
 			UsageDimensionCallPoint: model, UsageDimensionProvider: "unknown",

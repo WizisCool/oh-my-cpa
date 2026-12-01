@@ -37,13 +37,16 @@ var insightsCubeDimensions = []repository.UsageDimension{
 
 // insightsCubeColumns names a row's cells. The first six are indices: the bucket
 // into bucket_starts and the rest into the dictionaries, the credential column
-// pointing at an (auth index, auth type) pair. The measures follow.
+// pointing at an (auth index, auth type) pair. The measures follow; all are
+// additive except peak_tps_milli (the trailing column), which merges with max.
 var insightsCubeColumns = []string{
 	"bucket", "key", "call_point", "model", "provider", "credential",
 	"requests", "failures", "input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens",
 	"cache_read_tokens", "cache_creation_tokens", "total_tokens", "latency_sum_ms", "ttft_sum_ms",
-	"ttft_count", "cost_nanos", "priced_requests", "costed_requests", "net_tokens",
+	"ttft_count", "cost_nanos", "priced_requests", "costed_requests", "net_tokens", "peak_tps_milli",
 }
+
+const insightsCubePeakTPSMilliCol = 22
 
 type insightsCubeResponse struct {
 	Window insightsWindow `json:"window"`
@@ -51,8 +54,11 @@ type insightsCubeResponse struct {
 	Compare      *insightsCompareWindow `json:"compare_window"`
 	BucketStarts []int64                `json:"bucket_starts"`
 	Dims         insightsDims           `json:"dims"`
-	Columns      []string               `json:"columns"`
-	Rows         [][]int64              `json:"rows"`
+	// Columns names each cell of Rows and PreviousRows. All measure columns sum across rows except
+	// peak_tps_milli (millitokens/sec, divide by 1000 for tokens/sec), which merges with MAX and is
+	// 0 when unmeasured (historical rows pruned before upgrade cannot be backfilled).
+	Columns []string  `json:"columns"`
+	Rows    [][]int64 `json:"rows"`
 	// PreviousRows are the comparison period's per-bucket totals per dimension tuple,
 	// carrying the same columns as Rows so the client can compute outlier-robust baselines
 	// under arbitrary dimension filters.
@@ -110,7 +116,7 @@ func (h *Handler) insightsRangeFromRequest(ctx context.Context, request *http.Re
 }
 
 // @Summary Query multi-dimensional insights cube
-// @Description Return usage facts partitioned by bucket, client key, call point, model, provider, and credential.
+// @Description Return usage facts partitioned by bucket, client key, call point, model, provider, and credential. Measure cells sum across rows except peak_tps_milli (single-request generation throughput in millitokens/sec; divide by 1000 for tokens/sec), which merges with MAX and reflects newly recorded plus upgrade-retained events (0 when unmeasured).
 // @Tags Insights
 // @Produce json
 // @Security CookieAuth
@@ -497,7 +503,7 @@ func (dictionary *insightsDictionary) row(bucket int64, fact repository.UsageFac
 		measures.Requests, measures.Failures, measures.InputTokens, measures.OutputTokens, measures.ReasoningTokens,
 		measures.CachedTokens, measures.CacheReadTokens, measures.CacheCreationTokens, measures.TotalTokens,
 		measures.LatencySumMS, measures.TTFTSumMS, measures.TTFTCount, measures.CostNanos,
-		measures.PricedRequests, measures.CostedRequests, netTokens,
+		measures.PricedRequests, measures.CostedRequests, netTokens, measures.PeakTPSMilli,
 	}
 }
 
@@ -529,7 +535,11 @@ func (dictionary *insightsDictionary) bucketedRows(facts []repository.UsageFactR
 		if rowIdx, seen := merged[identity]; seen {
 			existing := rows[rowIdx]
 			for column := 6; column < len(encoded); column++ {
-				existing[column] += encoded[column]
+				if column == insightsCubePeakTPSMilliCol {
+					existing[column] = max(existing[column], encoded[column])
+				} else {
+					existing[column] += encoded[column]
+				}
 			}
 			continue
 		}

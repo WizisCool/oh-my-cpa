@@ -911,3 +911,63 @@ func TestUsageEventsAcceptsLargeProviderCredentialDrillDownUpToCap(t *testing.T)
 		t.Fatalf("expected 400 past cap %d, got %d", repository.MaxUsageEventFilterValues, res.StatusCode)
 	}
 }
+
+func TestInsightsCubePeakTPSMilliMergesWithMax(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 10, 21, 14, 30, 0, 0, shanghai)
+	client, baseURL, repo := startDashboardTestServer(t, nil, func(handler *Handler) {
+		handler.nowFn = func() time.Time { return now }
+	})
+	repo.Timezone().Apply(shanghai)
+
+	makeEvent := func(id, model string, at time.Time, output, latencyMS int64, isGenerate bool) usage.Event {
+		ev := eventFor(id, at, usage.TokenStats{InputTokens: 100, OutputTokens: output, TotalTokens: 100 + output}, false)
+		ev.APIGroupKey = "sk-peak-test"
+		ev.Model = model
+		ev.LatencyMS = latencyMS
+		ev.Generate = isGenerate
+		ev.Provider = "codex"
+		return ev
+	}
+	day1 := time.Date(2026, 10, 10, 10, 0, 0, 0, shanghai)
+	day2 := time.Date(2026, 10, 15, 10, 0, 0, 0, shanghai)
+	// Folded events across two days of the same month:
+	//  - day1: slow (50 t/s = 50_000) and fast (200 t/s = 200_000) + non-generate outlier (ignored)
+	//  - day2: faster (350 t/s = 350_000)
+	if _, err := repo.InsertUsageEvents(context.Background(), []usage.Event{
+		makeEvent("p1", "gpt-5", day1, 100, 2000, true),
+		makeEvent("p2", "gpt-5", day1.Add(time.Minute), 400, 2000, true),
+		makeEvent("p3", "gpt-5", day1.Add(2*time.Minute), 9999, 1000, false),
+		makeEvent("p4", "gpt-5", day2, 700, 2000, true),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AggregateUsageFacts(context.Background(), 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.EnsureLocalUsageFacts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Month bucket merges day1 (200_000) and day2 (350_000) in bucketedRows: must take MAX (350_000), not SUM (550_000).
+	from := time.Date(2026, 10, 1, 0, 0, 0, 0, shanghai).UnixMilli()
+	to := now.UnixMilli()
+	_, raw := getJSON(t, client, fmt.Sprintf("%s/omc/api/v1/management/insights/cube?from=%d&to=%d&bucket=month", baseURL, from, to))
+	var cube insightsCubeResponse
+	if err := json.Unmarshal(raw, &cube); err != nil {
+		t.Fatal(err)
+	}
+	peakCol := slices.Index(cube.Columns, "peak_tps_milli")
+	if peakCol != insightsCubePeakTPSMilliCol {
+		t.Fatalf("peak_tps_milli column index = %d, want %d (columns=%v)", peakCol, insightsCubePeakTPSMilliCol, cube.Columns)
+	}
+	if len(cube.Rows) != 1 {
+		t.Fatalf("expected 1 merged month row, got %d rows", len(cube.Rows))
+	}
+	if got := cube.Rows[0][peakCol]; got != 350_000 {
+		t.Fatalf("merged month peak_tps_milli = %d, want 350000 (MAX across days, not SUM)", got)
+	}
+}
