@@ -1,12 +1,10 @@
-import { embeddedCJKFontCSS } from '../../../theme/cjkFont';
-import { embeddedFontCSS } from '../../../theme/sarasaFont';
+import { currentFontStack } from '../../../theme/fontLibrary';
 import { RECEIPT_CSS } from './receiptStyles';
 
 /** The ground the paper lies on in the picture, and how much of it shows around the paper. */
 const BACKDROP = 'linear-gradient(160deg, #e9e6df, #d9d5cc)';
 const MARGIN = 40;
 const SCALE = 2;
-const FAMILY = 'OMC Receipt';
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -20,28 +18,25 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 /**
  * Draws the receipt element into a PNG.
  *
- * The element is cloned into a standalone SVG document with the receipt's own stylesheet and the
- * console's face embedded for exactly the characters it prints, then drawn onto a canvas at twice
- * its size. Its marks are already data URIs, so the document reaches nothing outside itself.
+ * The element is cloned into a standalone SVG document with the receipt's own stylesheet, then
+ * drawn onto a canvas at twice its size. The page's stylesheet does not reach that document, so
+ * the console's mono stack is written onto the clone by value; the faces it names are the
+ * device's own, which an SVG image may draw. Its marks are already data URIs, so the document
+ * reaches nothing outside itself.
  */
 export async function receiptImage(paper: HTMLElement): Promise<Blob> {
   const width = Math.ceil(paper.offsetWidth) + MARGIN * 2;
   // The torn foot hangs below the element's box.
   const height = Math.ceil(paper.offsetHeight) + MARGIN * 2 + 8;
-  const text = paper.textContent ?? '';
-  const [latin, cjk] = await Promise.all([
-    embeddedFontCSS(text, FAMILY),
-    embeddedCJKFontCSS(text, `${FAMILY} CJK`).catch(() => ''),
-  ]);
 
   const clone = paper.cloneNode(true) as HTMLElement;
-  clone.style.setProperty('--receipt-font', `"${FAMILY}", "${FAMILY} CJK", monospace`);
+  clone.style.setProperty('--receipt-font', currentFontStack('mono'));
   clone.style.width = `${paper.offsetWidth}px`;
   const wrapper = document.createElement('div');
   wrapper.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
   wrapper.style.cssText = `width:${width}px;height:${height}px;padding:${MARGIN}px;box-sizing:border-box;background:${BACKDROP}`;
   const style = document.createElement('style');
-  style.textContent = `${latin}${cjk}${RECEIPT_CSS}.omc-receipt{filter:drop-shadow(0 14px 28px rgba(40,32,20,.18)) drop-shadow(0 1px 2px rgba(40,32,20,.08))}`;
+  style.textContent = `${RECEIPT_CSS}.omc-receipt{filter:drop-shadow(0 14px 28px rgba(40,32,20,.18)) drop-shadow(0 1px 2px rgba(40,32,20,.08))}`;
   wrapper.append(style, clone);
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${new XMLSerializer().serializeToString(wrapper)}</foreignObject></svg>`;

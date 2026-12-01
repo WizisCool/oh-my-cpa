@@ -174,8 +174,6 @@ function cardDocument(card) {
 }
 
 function githubSocialPreviewDocument() {
-  const sarasa400 = dataUrl(path.join(root, 'web', 'src', 'assets', 'fonts', 'sarasa', 'sarasa-mono-sc-400-000.woff2'), 'font/woff2');
-  const sarasa600 = dataUrl(path.join(root, 'web', 'src', 'assets', 'fonts', 'sarasa', 'sarasa-mono-sc-600-000.woff2'), 'font/woff2');
   const wordmark = dataUrl(path.join(root, 'web', 'src', 'assets', 'brand', 'omc-wordmark-dark.svg'), 'image/svg+xml');
   const hero = dataUrl(path.join(root, 'docs', 'images', 'readme', 'hero-split.en.webp'), 'image/webp');
   const pillarsHtml = GITHUB_PILLARS.map(
@@ -186,9 +184,6 @@ function githubSocialPreviewDocument() {
   ).join('');
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
-    @font-face { font-family: 'Sarasa Mono SC'; src: url('${sarasa400}') format('woff2'); font-weight: 400; }
-    @font-face { font-family: 'Sarasa Mono SC'; src: url('${sarasa600}') format('woff2'); font-weight: 600; }
-
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { width: ${GITHUB_WIDTH}px; height: ${GITHUB_HEIGHT}px; overflow: hidden; }
     body {
@@ -253,7 +248,7 @@ function githubSocialPreviewDocument() {
       display: flex;
       align-items: center;
       gap: 10px;
-      font-family: 'Sarasa Mono SC', monospace;
+      font-family: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace;
       font-size: 15px;
       font-weight: 600;
       color: #c8c8d0;
@@ -288,7 +283,7 @@ function githubSocialPreviewDocument() {
       background: rgba(230, 230, 231, 0.16);
     }
     .url {
-      font-family: 'Sarasa Mono SC', monospace;
+      font-family: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace;
       font-size: 15px;
       font-weight: 600;
       color: #00a2fb;

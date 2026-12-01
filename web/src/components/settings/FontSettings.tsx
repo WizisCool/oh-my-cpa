@@ -2,14 +2,15 @@ import type { MessageKey } from '../../i18n/catalog';
 import { MetaLine } from '../common/MetaLine';
 import React from 'react';
 import { AutoComplete } from '@/components/ui/autocomplete';
-import { Select, type SelectOptionItem } from '@/components/ui/select';
+import type { SelectOptionItem } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { api, apiErrorCode } from '../../api/client';
 import { useT } from '../../i18n';
-import { useFontLibrary, useFontRoles } from '../../hooks/useFonts';
+import { useDeviceFonts, useFontLibrary, useFontRoles, useLocalFonts } from '../../hooks/useFonts';
 import { forgetLibraryFont, registerLibraryFont } from '../../theme/fontLibrary';
+import { isFontAvailable, type LocalFont } from '../../theme/localFonts';
 import {
   BUILT_IN_FONTS,
   FONT_PREFERENCE_KEY,
@@ -20,12 +21,16 @@ import {
   builtInRef,
   fontStackFor,
   libraryRef,
+  localFamilyOf,
+  localRef,
+  withDeviceFonts,
   type FontRole,
   type InstalledFont,
 } from '../../types/fonts';
 import { formatBytes, joinPhrases } from '../../utils/format';
 import { ConfirmAction } from '../common/ConfirmAction';
 import { EmptyState } from '../common/EmptyState';
+import { SearchSelect } from '../common/SearchSelect';
 import { SettingRow } from '../common/SettingRow';
 import { useToast } from '../feedback';
 import { CloudDownloadOutlined, DeleteOutlined, ExternalLinkOutlined, UploadOutlined } from '../icons';
@@ -56,15 +61,15 @@ function useFontErrorText() {
 }
 
 /**
- * FontSettings is the typeface half of the appearance group: the two role pickers, and the
- * entry to the font library behind them.
+ * FontSettings is the typeface half of the appearance group: the two role pickers, the fonts
+ * on this device, and the entry to the font library behind them.
  *
  * It follows the shape WordPress's Font Library settled on - one library of installed
  * families, filled by uploading files or by installing from Google Fonts, from which each
  * typographic role is chosen - because it keeps "which fonts this deployment has" apart
  * from "which font this role uses". Installing does not switch anything, and switching
- * never downloads anything: every family in a picker is already stored here, so a choice
- * repaints the console on the frame it is made.
+ * never downloads anything: every family in a picker is already stored here or on the
+ * device, so a choice repaints the console on the frame it is made.
  *
  * The library is managed in a dialog rather than inline. Choosing a role is the frequent
  * act and belongs on the page; maintaining the library is occasional, and a list of
@@ -73,7 +78,9 @@ function useFontErrorText() {
  */
 export const FontSettings: React.FC = () => {
   const t = useT();
+  const toast = useToast();
   const library = useFontLibrary();
+  const local = useLocalFonts();
   const fonts = React.useMemo(() => library.data ?? [], [library.data]);
   const [isLibraryOpen, setIsLibraryOpen] = React.useState(false);
 
@@ -90,9 +97,23 @@ export const FontSettings: React.FC = () => {
           key={role}
           label={t(ROLE_LABEL_KEYS[role].label)}
           description={t(ROLE_LABEL_KEYS[role].description)}
-          control={<FontPicker role={role} fonts={fonts} />}
+          control={<FontPicker role={role} fonts={fonts} localFonts={local.fonts} />}
         />
       ))}
+      {local.isListable && (
+        <SettingRow
+          label={t('omc.font_local')}
+          description={t(local.isComplete ? 'omc.font_local_all' : 'omc.font_local_common', { n: local.fonts.length })}
+          control={!local.isComplete && (
+            <Button
+              loading={local.isListing}
+              onClick={() => { void local.listAll().then((isListed) => { if (!isListed) toast.error(t('omc.font_local_denied')); }); }}
+            >
+              {t('omc.font_local_list_all')}
+            </Button>
+          )}
+        />
+      )}
       <SettingRow
         label={t('omc.font_library')}
         description={fonts.length ? t('omc.font_library_count', { n: fonts.length }) : t('omc.font_library_desc')}
@@ -103,33 +124,65 @@ export const FontSettings: React.FC = () => {
   );
 };
 
-const FontPicker: React.FC<{ role: FontRole; fonts: readonly InstalledFont[] }> = ({ role, fonts }) => {
+type FontOption = SelectOptionItem<string> & { searchText: string };
+
+function fontOption(value: string, name: string, stack: string, label: React.ReactNode = name): FontOption {
+  return { value, title: name, searchText: name, label: <span style={{ fontFamily: stack }}>{label}</span> };
+}
+
+/**
+ * One role's picker: the built-ins, the library, and the families on this device. The mono
+ * role lists only the device's monospaced families, though a family typed by name is offered
+ * to either role.
+ *
+ * A built-in or library family is the shared choice and follows the operator to every device.
+ * A device family is kept by this browser alone and stands over the shared choice here; picking
+ * a shared one again hands the role back to it.
+ */
+const FontPicker: React.FC<{ role: FontRole; fonts: readonly InstalledFont[]; localFonts: readonly LocalFont[] }> = ({ role, fonts, localFonts }) => {
   const t = useT();
-  const { value, loaded, setRole } = useFontRoles();
-  const builtIns: SelectOptionItem<string>[] = BUILT_IN_FONTS.map((font) => ({
-    value: builtInRef(font.id),
-    label: <span style={{ fontFamily: font.stack }}>{t(font.nameKey)}</span>,
-    title: t(font.nameKey),
-  }));
-  const installed: SelectOptionItem<string>[] = fonts.map((font) => ({
-    value: libraryRef(font.id),
-    label: <span style={{ fontFamily: fontStackFor(libraryRef(font.id), fonts) }}>{font.family}</span>,
-    title: font.family,
-  }));
+  const { value: shared, loaded, setRole } = useFontRoles();
+  const { device, setDeviceFont } = useDeviceFonts();
+  const value = withDeviceFonts(shared, device);
+  const [query, setQuery] = React.useState('');
+  const choose = (next: string) => {
+    setQuery('');
+    const family = localFamilyOf(next);
+    setDeviceFont(role, family);
+    if (family === undefined && next !== shared[role]) void setRole(role, next);
+  };
+
+  const options = React.useMemo(() => {
+    const builtIns = BUILT_IN_FONTS.map((font) => fontOption(builtInRef(font.id), t(font.nameKey), font.stack));
+    const installed = fonts.map((font) => fontOption(libraryRef(font.id), font.family, fontStackFor(libraryRef(font.id), role, fonts)));
+    const families = localFonts.filter((font) => role === 'ui' || font.isMonospace).map((font) => font.family);
+    const chosen = localFamilyOf(value[role]);
+    if (chosen !== undefined && !families.includes(chosen)) families.unshift(chosen);
+    const typed = query.trim();
+    const isKnown = (family: string) => families.some((candidate) => candidate.toLocaleLowerCase() === family.toLocaleLowerCase());
+    const onDevice = families.map((family) => fontOption(localRef(family), family, fontStackFor(localRef(family), role, fonts)));
+    if (typed && !isKnown(typed) && isFontAvailable(typed)) {
+      onDevice.unshift(fontOption(localRef(typed), typed, fontStackFor(localRef(typed), role, fonts), t('omc.font_local_use', { family: typed })));
+    }
+    const groups = [
+      { label: t('omc.font_group_builtin'), options: builtIns },
+      { label: t('omc.font_group_library'), options: installed },
+      { label: t('omc.font_group_local'), options: onDevice },
+    ];
+    return groups.filter((group) => group.options.length > 0);
+  }, [fonts, localFonts, query, role, t, value]);
+
   return (
-    <Select<string>
+    <SearchSelect<string, FontOption>
       className={styles.picker}
+      label={t(ROLE_LABEL_KEYS[role].label)}
       value={value[role]}
       disabled={!loaded}
-      onChange={(next) => { void setRole(role, next); }}
-      aria-label={t(ROLE_LABEL_KEYS[role].label)}
+      onChange={choose}
+      onOpenChange={(isOpen) => { if (!isOpen) setQuery(''); }}
+      showSearch={{ searchValue: query, onSearch: setQuery, optionFilterProp: 'searchText' }}
       popupMatchSelectWidth={false}
-      options={installed.length
-        ? [
-          { label: t('omc.font_group_builtin'), options: builtIns },
-          { label: t('omc.font_group_library'), options: installed },
-        ]
-        : builtIns}
+      options={options as unknown as FontOption[]}
     />
   );
 };
@@ -295,7 +348,7 @@ const FontLibraryList: React.FC<{ fonts: readonly InstalledFont[] }> = ({ fonts 
   return (
     <ul className={styles.library} aria-label={t('omc.font_installed')}>
       {fonts.map((font) => {
-        const stack = fontStackFor(libraryRef(font.id), fonts);
+        const stack = fontStackFor(libraryRef(font.id), 'ui', fonts);
         const usedBy = FONT_ROLES.filter((role) => roles[role] === libraryRef(font.id)).map((role) => t(ROLE_LABEL_KEYS[role].label));
         return (
           <li key={font.id} className={styles.row}>

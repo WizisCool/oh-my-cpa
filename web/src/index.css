@@ -1,9 +1,6 @@
-/* ── Sarasa Mono SC: the core shard of each weight ──────────────── */
-/* The rest of the font is registered asynchronously by `web/src/theme/sarasaFont.ts`. */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
-@import "./assets/fonts/sarasa/core.css";
 
 /* ── Tailwind v4 ↔ OMC live palette & material bridge ──────────────────────
    Every utility reads the active palette's custom properties on :root rather
@@ -117,9 +114,14 @@
 }
 
 :root {
-  /* The two typographic roles, both the bundled Sarasa stack by default; an operator's choice
-     (OMC Settings → Appearance) is written over both on the root element by `theme/fontLibrary.ts`. */
-  --font-ui: "Sarasa Mono SC", "OMC Noto Sans SC", "Sarasa UI SC", "Sarasa Term SC", "更纱黑体 SC", "Berkeley Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  /* The platform's own faces: macOS and Linux here, Windows under `data-font-platform`, which
+     `theme/fontLibrary.ts` sets before the first frame. The console ships no typeface. */
+  --font-system-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-system-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* The two typographic roles (`types/fonts.ts`): the interface, and every data value. An
+     operator's choice (OMC Settings → Appearance) is written over both on the root element. */
+  --font-ui: var(--font-system-ui);
+  --font-mono: var(--font-system-mono);
   font-family: var(--font-ui);
   line-height: 1.5;
   font-weight: 400;
@@ -137,7 +139,6 @@
      palette resolves to. */
   --elevated: #212123;
   --selected-inset: #2e2e36;
-  --font-mono: "Sarasa Mono SC", "OMC Noto Sans SC", "Sarasa UI SC", "Sarasa Term SC", "更纱黑体 SC", "Berkeley Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --fg: #e3e3e4;
   --fg-2: #a7a7ab;
   --muted: #7b7b7f;
@@ -410,6 +411,11 @@
   :root {
     --hairline: 0.5px;
   }
+}
+
+:root[data-font-platform='windows'] {
+  --font-system-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-system-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace;
 }
 
 /* The green-up delta convention, chosen in Settings → Appearance: swaps which state hue marks a

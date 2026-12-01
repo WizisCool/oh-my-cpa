@@ -15,6 +15,16 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { test } from 'vitest';
 import {
+  DEFAULT_FONT_ROLES,
+  fontPlatformOf,
+  fontStackFor,
+  isLocalFamilyName,
+  parseDeviceFonts,
+  parseFontRoles,
+  serializeFontRoles,
+  withDeviceFonts,
+} from '../../src/types/fonts';
+import {
   ACCENT_LABEL_CONTRAST_FLOOR,
   BUILT_IN_PALETTES,
   BUILT_IN_PALETTE_IDS,
@@ -1134,3 +1144,57 @@ test('chip primitives keep unified breathing room, centered icons, and unclipped
   assert.match(indexCss, /code,\s*kbd,\s*samp,\s*pre\s*\{\s*font-family:\s*var\(--font-mono\);\s*\}/);
 });
 
+
+test('the platform stacks are chosen by platform family, Windows apart from macOS and Linux', () => {
+  assert.equal(fontPlatformOf({ userAgent: '', userAgentData: { platform: 'Windows' } }), 'windows');
+  assert.equal(fontPlatformOf({ userAgent: '', platform: 'Win32' }), 'windows');
+  assert.equal(fontPlatformOf({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }), 'windows');
+  // "Darwin" and "macOS" must not read as Windows.
+  assert.equal(fontPlatformOf({ userAgent: 'Darwin', platform: 'MacIntel' }), 'other');
+  assert.equal(fontPlatformOf({ userAgent: '', userAgentData: { platform: 'macOS' } }), 'other');
+  assert.equal(fontPlatformOf({ userAgent: '', platform: 'Linux x86_64' }), 'other');
+
+  const indexCss = readStrippedSource('index.css');
+  const declared = (selector: string, name: string) => {
+    const block = indexCss.split(selector)[1]?.split('}')[0] ?? '';
+    return block.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1].trim();
+  };
+  assert.equal(declared(':root {', '--font-system-ui'), '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif');
+  assert.equal(declared(':root {', '--font-system-mono'), 'ui-monospace, "SF Mono", Menlo, Consolas, monospace');
+  assert.equal(declared(":root[data-font-platform='windows'] {", '--font-system-ui'), '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif');
+  assert.equal(declared(":root[data-font-platform='windows'] {", '--font-system-mono'), '"Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace');
+  assert.doesNotMatch(indexCss, /Sarasa/);
+});
+
+test('every font role ends in its own platform stack, and an earlier release\'s choice still reads', () => {
+  assert.equal(fontStackFor(DEFAULT_FONT_ROLES.ui, 'ui', []), 'var(--font-system-ui)');
+  assert.equal(fontStackFor(DEFAULT_FONT_ROLES.mono, 'mono', []), 'var(--font-system-mono)');
+  assert.equal(fontStackFor('local:JetBrains Mono', 'mono', []), '"JetBrains Mono", var(--font-system-mono)');
+  const id = '0123456789abcdef0123456789abcdef';
+  assert.equal(fontStackFor(`font:${id}`, 'ui', undefined), `"omc-font-${id}", var(--font-system-ui)`);
+  assert.equal(fontStackFor(`font:${id}`, 'ui', []), 'var(--font-system-ui)');
+
+  // The retired bundled face returns to the default, as migration 074 also writes it.
+  assert.deepEqual(parseFontRoles({ ui: 'builtin:sarasa-mono', mono: 'builtin:sarasa-mono' }), DEFAULT_FONT_ROLES);
+  // A sans interface chosen before is now simply the default, and is no longer stored.
+  const legacySans = parseFontRoles({ ui: 'builtin:system-sans' });
+  assert.deepEqual(legacySans, DEFAULT_FONT_ROLES);
+  assert.deepEqual(serializeFontRoles(legacySans!), {});
+  assert.deepEqual(parseFontRoles({ ui: 'builtin:gone', mono: 'font:not-an-id' }), DEFAULT_FONT_ROLES);
+  for (const family of ['Inter', 'JetBrains Mono', '霞鹜文楷 GB (Screen)', 'Source Han Sans SC', 'Noto Sans CJK SC']) assert.ok(isLocalFamilyName(family), family);
+  for (const family of ['', ' Inter', 'a"b', 'a;b', 'a{b}', 'a\\b', 'a<b', 'x'.repeat(65)]) assert.ok(!isLocalFamilyName(family), family);
+});
+
+test('a family on one device is that device\'s own choice and never part of the shared one', () => {
+  // The shared preference reaches every device, so it cannot name a family only one of them has.
+  assert.deepEqual(parseFontRoles({ ui: 'local:Inter', mono: 'local:JetBrains Mono' }), DEFAULT_FONT_ROLES);
+
+  const shared = { ui: 'font:0123456789abcdef0123456789abcdef', mono: 'builtin:system-mono' };
+  const device = parseDeviceFonts({ mono: 'JetBrains Mono', ui: 'a"; color: red', extra: 'Inter' });
+  assert.deepEqual(device, { mono: 'JetBrains Mono' });
+  assert.deepEqual(withDeviceFonts(shared, device), { ui: shared.ui, mono: 'local:JetBrains Mono' });
+  assert.deepEqual(withDeviceFonts(shared, {}), shared);
+  // What is written back to the server is the shared choice alone.
+  assert.deepEqual(serializeFontRoles(shared), { ui: shared.ui });
+  assert.deepEqual(parseDeviceFonts('Inter'), {});
+});

@@ -9,7 +9,6 @@ export const ANOMALY_LIMITS = {
   initialCSS: { raw: 224 * 1024, gzip: 48 * 1024 },
   largestJS: { raw: 3328 * 1024 },
   totalJS: { raw: 14 * 1024 * 1024 },
-  // The console font's hinted Latin side is about 3 MiB of shards a browser fetches on demand.
   totalDist: { raw: 24 * 1024 * 1024 },
   lobeSVG: { raw: 2 * 1024 * 1024 },
 };
