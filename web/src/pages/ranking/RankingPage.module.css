@@ -400,7 +400,10 @@
 }
 
 /* The place, set large and faint whole inside the card's top corner: a figure the eye reads
-   before the badge, and one that stays behind everything on the card. */
+   before the badge, and one that stays behind everything on the card. The mono face has no
+   italic, so the slant is synthesized and leans past the glyph's box; the inline padding takes
+   that lean into the box, and the ink fades through its colour rather than `opacity`, whose
+   layer some engines (WebKit on phones) cut at the box edge. */
 .stand {
   position: relative;
   isolation: isolate;
@@ -408,33 +411,33 @@
 }
 
 .stand-place {
-  --stand-place-ink: 0.12;
+  --stand-place-ink: 12%;
   position: absolute;
   z-index: -1;
   inset-block-start: 12px;
-  inset-inline-end: 20px;
-  color: var(--ranking-fill);
+  inset-inline-end: 10px;
+  padding-inline: 0.15em;
+  color: color-mix(in oklch, var(--ranking-fill) var(--stand-place-ink), transparent);
   font-family: var(--font-mono);
   font-size: 64px;
   font-weight: 800;
   font-style: italic;
   line-height: 1;
-  opacity: var(--stand-place-ink);
   pointer-events: none;
   user-select: none;
 }
 
 .stand[data-place='1'] .stand-place {
-  --stand-place-ink: 0.16;
+  --stand-place-ink: 16%;
 }
 
 /* A light ground lets the same metal recede further before it fades, so it takes more ink there. */
 :global(:root[data-theme-mode='light']) .stand-place {
-  --stand-place-ink: 0.22;
+  --stand-place-ink: 22%;
 }
 
 :global(:root[data-theme-mode='light']) .stand[data-place='1'] .stand-place {
-  --stand-place-ink: 0.3;
+  --stand-place-ink: 30%;
 }
 
 .stand-head {
@@ -671,7 +674,7 @@
 
   .stand-place {
     inset-block-start: 10px;
-    inset-inline-end: 16px;
+    inset-inline-end: 8px;
     font-size: 48px;
   }
 }
