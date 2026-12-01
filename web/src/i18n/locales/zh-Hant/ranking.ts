@@ -38,6 +38,7 @@ export default {
   'ranking.table.latency': '平均延遲',
   'ranking.table.you_tag': '我',
   'ranking.table.clients_label': '管理端',
+  'ranking.table.client_reported': '此使用者透過 {client} 用戶端上報',
   'ranking.table.podium_label': '前三名',
   'ranking.table.search_placeholder': '篩選參與者或排名',
   'ranking.table.formula_label': '計分方式',

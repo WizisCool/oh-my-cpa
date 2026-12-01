@@ -38,6 +38,7 @@ export default {
   'ranking.table.latency': 'Purata Kependaman',
   'ranking.table.you_tag': 'Anda',
   'ranking.table.clients_label': 'Panel',
+  'ranking.table.client_reported': 'Pengguna ini melapor melalui klien {client}',
   'ranking.table.podium_label': 'Tiga teratas',
   'ranking.table.search_placeholder': 'Tapis peserta atau kedudukan',
   'ranking.table.formula_label': 'Cara pemarkahan',

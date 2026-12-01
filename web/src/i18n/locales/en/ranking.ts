@@ -38,6 +38,7 @@ export default {
   'ranking.table.latency': 'Avg Latency',
   'ranking.table.you_tag': 'You',
   'ranking.table.clients_label': 'Panel',
+  'ranking.table.client_reported': 'This user reports via the {client} client',
   'ranking.table.podium_label': 'Top three',
   'ranking.table.search_placeholder': 'Filter participant or rank',
   'ranking.table.formula_label': 'How it is scored',

@@ -76,19 +76,22 @@ export const RankingClientList: React.FC<{ slugs?: readonly string[]; className?
       className={[styles['clients'], className].filter(Boolean).join(' ')}
       data-testid="ranking-row-clients"
     >
-      {clients.map(({ slug, name, Mark }) => (
-        <span key={slug} role="listitem" className={styles['client-tile']}>
-          <span
-            role="img"
-            aria-label={name}
-            data-tip={name}
-            tabIndex={0}
-            className={styles['client-mark']}
-          >
-            <Mark size={MARK_SIZE} />
+      {clients.map(({ slug, name, Mark }) => {
+        const tip = t('ranking.table.client_reported', { client: name });
+        return (
+          <span key={slug} role="listitem" className={styles['client-tile']}>
+            <span
+              role="img"
+              aria-label={tip}
+              data-tip={tip}
+              tabIndex={0}
+              className={styles['client-mark']}
+            >
+              <Mark size={MARK_SIZE} />
+            </span>
           </span>
-        </span>
-      ))}
+        );
+      })}
     </span>
   );
 };
