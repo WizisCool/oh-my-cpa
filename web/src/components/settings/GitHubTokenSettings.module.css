@@ -30,8 +30,7 @@
 
 .masked-token {
   color: var(--fg-2);
-  font-size: var(--text-sm);
-  letter-spacing: 0.01em;
+  font-size: var(--text-caption);
   word-break: break-all;
 }
 

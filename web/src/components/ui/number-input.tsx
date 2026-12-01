@@ -229,7 +229,7 @@ function NumberInputInner<T extends number | string = number>(
         'focus-within:shadow-field-focus',
         isInvalid && 'shadow-field-invalid focus-within:shadow-field-invalid-focus',
         disabled && 'cursor-not-allowed opacity-50',
-        isSmall ? 'h-7 pl-2 pr-1.5 text-md' : isLarge ? 'h-9 pl-3 pr-2 text-base' : 'h-8 pl-2.5 pr-1.5 text-base',
+        isSmall ? 'h-7 pl-2 pr-1.5 text-body' : isLarge ? 'h-9 pl-3 pr-2 text-body' : 'h-8 pl-2.5 pr-1.5 text-body',
         !controls && (isSmall ? 'pr-2' : isLarge ? 'pr-3' : 'pr-2.5'),
         className,
       )}
@@ -277,12 +277,12 @@ function NumberInputInner<T extends number | string = number>(
         className="flex-1 min-w-0 w-full h-full border-0 bg-transparent p-0 font-mono tabular-nums text-inherit placeholder:font-sans placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
       />
       {(suffix !== undefined && suffix !== null) && (
-        <span data-slot="number-input-suffix" className="inline-flex items-center shrink-0 text-muted-foreground text-sm font-sans select-none">
+        <span data-slot="number-input-suffix" className="inline-flex items-center shrink-0 text-muted-foreground text-caption font-sans select-none">
           {suffix}
         </span>
       )}
       {(addonAfter !== undefined && addonAfter !== null) && (
-        <span data-slot="number-input-addon" className="inline-flex items-center shrink-0 text-muted-foreground text-sm font-sans select-none">
+        <span data-slot="number-input-addon" className="inline-flex items-center shrink-0 text-muted-foreground text-caption font-sans select-none">
           {addonAfter}
         </span>
       )}

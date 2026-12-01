@@ -40,7 +40,7 @@ function TooltipContent({
         <TooltipPrimitive.Popup
           data-slot="tooltip"
           className={cn(
-            'omc-float-surface max-w-[min(340px,calc(100vw-24px))] rounded-md bg-popover px-2.5 py-1.5 text-sm leading-snug text-popover-foreground shadow-float break-words',
+            'omc-float-surface max-w-[min(340px,calc(100vw-24px))] rounded-md bg-popover px-2.5 py-1.5 text-caption leading-tight text-popover-foreground shadow-float break-words',
             className,
           )}
           {...props}
@@ -100,7 +100,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, className }: Toolti
       {heading !== undefined && heading !== '' && (
         <div
           className={cn(
-            'text-sm font-medium tabular-nums',
+            'text-caption font-medium tabular-nums',
             rows.length > 0 || shownNotes.length > 0 || footer
               ? 'pb-1.5 text-fg-2 border-b-[length:var(--hairline)] border-b-float-rule'
               : 'text-foreground',
@@ -116,7 +116,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, className }: Toolti
             <div
               key={row.key ?? index}
               className={cn(
-                'flex gap-3 tabular-nums text-sm leading-snug',
+                'flex gap-3 tabular-nums text-caption leading-tight',
                 row.isText ? 'items-baseline' : 'items-center',
                 hasNames ? 'justify-between' : 'justify-start gap-2',
                 row.isTotal && index > 0 && 'mt-0.5 pt-1 border-t-[length:var(--hairline)] border-t-float-rule',
@@ -162,15 +162,15 @@ function TooltipReadout({ heading, rows = [], notes, footer, className }: Toolti
               <span className={cn('inline-flex items-baseline gap-1.5', row.isText ? 'min-w-0 shrink' : 'shrink-0', hasNames && 'ml-auto')}>
                 <span
                   className={cn(
-                    'font-medium text-foreground',
-                    row.isText ? 'text-right [overflow-wrap:anywhere]' : 'whitespace-nowrap',
+                    'text-foreground',
+                    row.isText ? 'font-medium text-right [overflow-wrap:anywhere]' : 'font-mono whitespace-nowrap',
                     row.tone && VALUE_TONES[row.tone],
                   )}
                 >
                   {row.value}
                 </span>
                 {hasMeta && (row.share !== undefined || row.note !== undefined) && (
-                  <span className="min-w-[4ch] text-right text-fg-2 whitespace-nowrap">
+                  <span className="min-w-[4ch] text-right font-mono text-fg-2 whitespace-nowrap">
                     {row.share ?? row.note}
                   </span>
                 )}
@@ -182,7 +182,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, className }: Toolti
       {shownNotes.length > 0 && (
         <div
           className={cn(
-            'flex flex-col gap-0.5 text-sm leading-snug text-muted-foreground',
+            'flex flex-col gap-0.5 text-caption leading-tight text-muted-foreground',
             rows.length > 0 && 'pt-1.5 border-t-[length:var(--hairline)] border-t-float-rule',
           )}
         >

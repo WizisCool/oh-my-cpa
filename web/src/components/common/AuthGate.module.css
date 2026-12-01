@@ -70,14 +70,14 @@
 .card :global(.auth-title) {
   margin-bottom: 8px;
   text-align: start;
-  font-size: 26px;
-  letter-spacing: -0.015em;
+  font-size: var(--text-figure);
+  letter-spacing: var(--tracking-tight);
 }
 .subtitle {
   margin: 0 0 28px;
   color: var(--fg-2);
-  font-size: var(--text-md);
-  line-height: 1.55;
+  font-size: var(--text-body);
+  line-height: var(--leading-normal);
 }
 
 .options {
@@ -161,5 +161,4 @@
 @media (max-width: 640px) {
   .header { padding: 0 16px 0 20px; }
   .main { padding: 8px 20px 56px; }
-  .card :global(.auth-title) { font-size: 22px; }
 }

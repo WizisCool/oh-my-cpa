@@ -63,7 +63,7 @@ export function ToggleGroupItem({ className, children, ...props }: ToggleGroupIt
         'in-data-thumb:data-pressed:bg-transparent in-data-thumb:data-pressed:shadow-none',
         'focus-visible:outline-none focus-visible:shadow-focus',
         'data-disabled:pointer-events-none data-disabled:opacity-50',
-        size === 'sm' ? 'min-h-6 px-2.5 py-0.5 text-md' : 'min-h-7 px-3 py-1 text-md',
+        size === 'sm' ? 'min-h-6 px-2.5 py-0.5 text-body' : 'min-h-7 px-3 py-1 text-body',
         className,
       )}
       {...props}

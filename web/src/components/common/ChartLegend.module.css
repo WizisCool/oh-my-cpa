@@ -5,7 +5,7 @@
   margin: 0 0 8px;
   padding: 0;
   list-style: none;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .legend > li {
@@ -51,7 +51,7 @@
   background: transparent;
   color: var(--fg-2);
   font: inherit;
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   cursor: pointer;
   transition: color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard), opacity var(--motion-slow) var(--ease-standard);
 }

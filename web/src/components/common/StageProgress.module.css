@@ -11,8 +11,8 @@
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
 }
 
 .label {

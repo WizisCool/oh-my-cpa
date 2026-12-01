@@ -115,7 +115,7 @@ export function PopoverContent({
           ref={ref}
           data-slot="popover-content"
           className={cn(
-            'omc-float-surface max-w-[calc(100vw-24px)] rounded-lg bg-popover p-3 text-base text-popover-foreground shadow-float outline-none',
+            'omc-float-surface max-w-[calc(100vw-24px)] rounded-lg bg-popover p-3 text-body text-popover-foreground shadow-float outline-none',
             className,
           )}
           {...props}

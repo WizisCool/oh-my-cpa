@@ -15,7 +15,7 @@ function SelectGroupLabel({ className, ...props }: SelectPrimitive.GroupLabel.Pr
   return (
     <SelectPrimitive.GroupLabel
       data-slot="select-group-label"
-      className={cn('px-2.5 py-1.5 text-xs font-medium text-muted-foreground select-none', className)}
+      className={cn('px-2.5 py-1.5 text-caption font-medium text-muted-foreground select-none', className)}
       {...props}
     />
   );
@@ -64,16 +64,16 @@ function SelectTrigger({
       data-status={status}
       disabled={disabled}
       className={cn(
-        'group/select inline-flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border-0 text-base text-foreground outline-none transition-[background-color,box-shadow,color] select-none',
+        'group/select inline-flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border-0 text-body text-foreground outline-none transition-[background-color,box-shadow,color] select-none',
         variant === 'borderless'
           ? 'bg-transparent shadow-none hover:enabled:bg-hover-inset focus-visible:not-data-[popup-open]:shadow-focus focus-visible:data-[popup-open]:shadow-field-focus'
           : 'bg-field shadow-well hover:enabled:not-data-[popup-open]:bg-field-hover hover:enabled:not-data-[popup-open]:shadow-field-hover focus-visible:not-data-[popup-open]:shadow-focus data-[popup-open]:shadow-field-focus',
         'disabled:cursor-not-allowed disabled:opacity-50',
         status === 'error' && 'shadow-field-invalid focus-visible:shadow-field-invalid-focus data-[popup-open]:shadow-field-invalid-focus',
         status === 'warning' && 'shadow-[inset_0_0_0_1px_var(--warn)]',
-        size === 'sm' && 'h-7 pl-2.5 pr-2 text-md',
-        size === 'default' && 'h-8 pl-3 pr-2.5 text-base',
-        size === 'lg' && 'h-10 pl-3.5 pr-3 text-base',
+        size === 'sm' && 'h-7 pl-2.5 pr-2 text-body',
+        size === 'default' && 'h-8 pl-3 pr-2.5 text-body',
+        size === 'lg' && 'h-10 pl-3.5 pr-3 text-body',
         className,
       )}
       {...props}
@@ -179,7 +179,7 @@ function SelectItem({ className, children, onClickCapture, ...props }: SelectPri
         onClickCapture?.(e);
       }}
       className={cn(
-        'relative flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-base text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
+        'relative flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-body text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
         'data-[highlighted]:bg-hover-inset data-[selected]:bg-selected data-[selected]:font-medium',
         'data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
         className,
@@ -395,7 +395,7 @@ function Select<V extends SelectPrimitiveValue = string>(rawProps: SimpleSelectP
       </SelectTrigger>
       <SelectContent matchTriggerWidth={popupMatchSelectWidth} className={popupClassName}>
         {flat.length === 0 ? (
-          <div className="px-3 py-4 text-center text-xs text-muted-foreground">{notFoundContent ?? '—'}</div>
+          <div className="px-3 py-4 text-center text-caption text-muted-foreground">{notFoundContent ?? '—'}</div>
         ) : (
           options.map((entry, idx) =>
             isOptionGroup(entry) ? (

@@ -7,7 +7,7 @@ function TableRoot({ className, ...props }: React.ComponentProps<'table'>) {
   return (
     <table
       data-slot="table"
-      className={cn('w-full caption-bottom border-collapse text-base', className)}
+      className={cn('w-full caption-bottom border-collapse text-body', className)}
       {...props}
     />
   );
@@ -45,7 +45,7 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
     <th
       data-slot="table-head"
       className={cn(
-        'h-9 px-4 text-left align-middle text-sm font-medium whitespace-nowrap text-muted-foreground select-none',
+        'h-9 px-4 text-left align-middle text-caption font-medium whitespace-nowrap text-muted-foreground select-none',
         className,
       )}
       {...props}
@@ -57,7 +57,7 @@ function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
   return (
     <td
       data-slot="table-cell"
-      className={cn('px-4 py-3 align-middle text-base text-foreground', className)}
+      className={cn('px-4 py-3 align-middle text-body text-foreground', className)}
       {...props}
     />
   );
@@ -184,7 +184,7 @@ function DataTable<T extends object>({
             minWidth: tableMinWidth,
             tableLayout: tableLayout ?? (columns.some((c) => c.ellipsis) && !scroll?.x ? 'fixed' : undefined),
           }}
-          className="w-full border-collapse text-base"
+          className="w-full border-collapse text-body"
         >
           {!headHidden ? (
             <thead data-slot="table-header">
@@ -205,7 +205,7 @@ function DataTable<T extends object>({
                         textAlign: col.align ?? 'left',
                       }}
                       className={cn(
-                        'font-medium text-sm whitespace-nowrap text-muted-foreground select-none',
+                        'font-medium text-caption whitespace-nowrap text-muted-foreground select-none',
                         isCompact ? 'h-8 px-3 py-1.5' : 'h-9 px-4 py-2',
                         scroll?.y !== undefined && 'sticky top-0 z-[2] bg-surface',
                         pinnedEnd && 'sticky right-0 z-[1] bg-surface',
@@ -223,7 +223,7 @@ function DataTable<T extends object>({
           <tbody data-slot="table-body">
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={Math.max(1, columns.length)} className="px-4 py-6 text-center text-base text-muted-foreground">
+                <td colSpan={Math.max(1, columns.length)} className="px-4 py-6 text-center text-body text-muted-foreground">
                   {locale?.emptyText ?? '—'}
                 </td>
               </tr>
@@ -280,7 +280,7 @@ function DataTable<T extends object>({
                             ...cellExtraProps.style,
                           }}
                           className={cn(
-                            'align-middle text-base text-foreground',
+                            'align-middle text-body text-foreground',
                             isCompact ? 'px-3 py-2' : 'px-4 py-3',
                             isEllipsis && 'max-w-0 truncate',
                             pinnedEnd && 'sticky right-0 z-[1] bg-background',

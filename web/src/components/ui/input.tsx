@@ -20,9 +20,9 @@ export interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElem
 }
 
 const SIZE_CLASSES: Record<InputSize, string> = {
-  default: 'h-8 px-2.5 text-base',
-  sm: 'h-7 px-2 text-md',
-  lg: 'h-9 px-3 text-base',
+  default: 'h-8 px-2.5 text-body',
+  sm: 'h-7 px-2 text-body',
+  lg: 'h-9 px-3 text-body',
 };
 
 const FIELD_SURFACE = [
@@ -198,7 +198,7 @@ export function Input({
         </button>
       )}
       {showCount && props.maxLength !== undefined && (
-        <span data-slot="input-count" className="inline-flex items-center shrink-0 font-mono text-xs text-meta tabular-nums select-none" aria-hidden="true">
+        <span data-slot="input-count" className="inline-flex items-center shrink-0 font-mono text-caption text-meta tabular-nums select-none" aria-hidden="true">
           {`${value !== undefined && value !== null ? String(value).length : 0} / ${props.maxLength}`}
         </span>
       )}

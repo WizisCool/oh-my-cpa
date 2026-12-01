@@ -218,7 +218,7 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
     };
     return (
       <div style={{ marginTop: 8 }}>
-        <div style={{ fontSize: 12, marginBottom: 4 }}>{label}</div>
+        <div className="mb-1 text-caption">{label}</div>
         {mode === 'keep' && (
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <Input value="••••••••" disabled style={{ maxWidth: 220 }} aria-label={label} />
@@ -247,7 +247,7 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
         )}
         {mode === 'clear' && (
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span style={{ fontSize: 12, opacity: 0.65 }}>{t('cfg.ice_will_clear')}</span>
+            <span className="text-caption text-muted-foreground">{t('cfg.ice_will_clear')}</span>
             <Button size="sm" disabled={disabled} onClick={startReplacement}>
               {t('cfg.ice_replace')}
             </Button>
@@ -290,7 +290,7 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
         return (
           <div key={row.key} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: 12, marginBottom: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <span style={{ fontWeight: 600 }}>{t('cfg.ice_server_title', { n: index + 1 })}</span>
+              <span className="font-semibold">{t('cfg.ice_server_title', { n: index + 1 })}</span>
               <Button
                 size="sm"
                 danger
@@ -300,7 +300,7 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
                 onClick={() => removeRow(row.key)}
               />
             </div>
-            <div style={{ fontSize: 12, marginBottom: 4 }}>{t('cfg.ice_urls')}</div>
+            <div className="mb-1 text-caption">{t('cfg.ice_urls')}</div>
             <Textarea
               value={row.urlsText}
               disabled={disabled}
@@ -309,8 +309,8 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
               aria-label={t('cfg.ice_urls')}
               onChange={(event) => patchRow(row.key, { urlsText: event.target.value })}
             />
-            {emptyUrls && <div style={{ color: 'var(--danger)', fontSize: 12, marginTop: 4 }}>{t('cfg.ice_urls_required')}</div>}
-            {badUrl && <div style={{ color: 'var(--danger)', fontSize: 12, marginTop: 4 }}>{t('cfg.ice_bad_url', { url: badUrl })}</div>}
+            {emptyUrls && <div className="mt-1 text-caption text-danger">{t('cfg.ice_urls_required')}</div>}
+            {badUrl && <div className="mt-1 text-caption text-danger">{t('cfg.ice_bad_url', { url: badUrl })}</div>}
             {renderSecret(row, 'username')}
             {renderSecret(row, 'credential')}
           </div>
@@ -320,7 +320,7 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
         {t('cfg.ice_add_server')}
       </Button>
       {shapeChanged && needsReentry && (
-        <div style={{ fontSize: 12, opacity: 0.75, marginTop: 8 }}>{t('cfg.ice_reentry_hint')}</div>
+        <div className="mt-2 text-caption text-muted-foreground">{t('cfg.ice_reentry_hint')}</div>
       )}
     </div>
   );

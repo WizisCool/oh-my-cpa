@@ -209,7 +209,7 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
           role="img"
           aria-label={ariaLabel}
           tabIndex={geometry.points.length > 0 ? 0 : undefined}
-          className="relative flex h-full w-full min-w-0 justify-center rounded-sm text-sm tabular-nums select-none touch-pan-y focus-visible:outline-none focus-visible:shadow-focus"
+          className="relative flex h-full w-full min-w-0 justify-center rounded-sm text-caption tabular-nums select-none touch-pan-y focus-visible:outline-none focus-visible:shadow-focus"
           onFocus={(event) => {
             if (hoverState !== null || geometry.points.length === 0) return;
             // Keyboard focus reveals the latest bucket readout without stealing pointer hover.
@@ -430,7 +430,7 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
             >
               <div
                 data-slot="chart-tooltip"
-                className="omc-float-surface max-w-[min(300px,calc(100vw-24px))] rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-float pointer-events-none"
+                className="omc-float-surface max-w-[min(300px,calc(100vw-24px))] rounded-lg bg-popover px-3 py-2 text-caption text-popover-foreground shadow-float pointer-events-none"
               >
                 <TooltipReadout
                   heading={activeHeading}

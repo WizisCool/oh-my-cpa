@@ -148,7 +148,7 @@ export function SheetHeader({
         {title !== undefined && title !== null && (
           <SheetPrimitive.Title
             data-slot="sheet-title"
-            className="m-0 text-lg font-semibold leading-snug text-foreground break-words"
+            className="m-0 text-title font-semibold leading-tight text-foreground break-words"
           >
             {title}
           </SheetPrimitive.Title>

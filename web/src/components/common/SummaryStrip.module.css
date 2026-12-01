@@ -7,15 +7,16 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: var(--text-sm);
-  line-height: 1.4;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
   color: var(--fg-2);
 }
 
 .summary-total {
   color: var(--fg);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-weight: 550;
+  font-weight: 400;
 }
 
 .summary-divider {
@@ -31,7 +32,7 @@
   align-items: center;
   gap: 5px;
   font-variant-numeric: tabular-nums;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   color: var(--fg-2);
 }
 

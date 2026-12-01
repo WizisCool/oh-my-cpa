@@ -18,12 +18,13 @@
 
 .requests {
   color: var(--fg);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .rate {
-  font-size: var(--text-sm);
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: 400;
 }
 
 .meter {
@@ -38,5 +39,5 @@
 
 .muted {
   color: var(--meta);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }

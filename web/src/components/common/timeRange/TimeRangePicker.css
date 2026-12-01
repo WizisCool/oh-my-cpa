@@ -20,7 +20,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.time-range-trigger-caret { flex: none; color: var(--meta); font-size: var(--text-sm); }
+.time-range-trigger-caret { flex: none; color: var(--meta); font-size: var(--text-caption); }
 .time-range-trigger[data-slot='button'].is-frozen,
 .time-range-trigger[data-slot='button'].is-frozen:not(:disabled):hover {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
@@ -36,7 +36,7 @@
   --time-range-band: color-mix(in srgb, var(--accent) 16%, transparent);
   display: flex;
   align-items: stretch;
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* ── presets ── */
@@ -46,8 +46,7 @@
 .time-range-group-label {
   padding: 4px 10px 2px;
   color: var(--meta);
-  font-size: var(--text-2xs);
-  letter-spacing: 0.04em;
+  font-size: var(--text-caption);
 }
 .time-range-group-options { display: flex; flex-direction: column; gap: 1px; }
 .time-range-group-options.is-paired { display: grid; grid-template-columns: repeat(2, minmax(max-content, 1fr)); gap: 1px 2px; }
@@ -66,7 +65,7 @@
   inset: -3px 0 auto;
   border-top: 1px solid var(--border-soft);
 }
-.time-range-custom-caret { color: var(--meta); font-size: var(--text-2xs); }
+.time-range-custom-caret { color: var(--meta); font-size: var(--text-caption); }
 .time-range-custom-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); }
 .time-range-panel[data-mode="custom"] > .time-range-rail { border-right: 1px solid var(--border-soft); }
 .time-range-option {
@@ -99,7 +98,7 @@
 .time-range-calendar { display: flex; gap: 20px; }
 .time-range-month { flex: 1 1 0; min-width: 0; }
 .time-range-month-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
-.time-range-month-title { color: var(--fg); font-size: var(--text-md); font-weight: 600; font-variant-numeric: tabular-nums; }
+.time-range-month-title { color: var(--fg); font-size: var(--text-body); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .time-range-month-step {
   display: inline-flex;
   align-items: center;
@@ -119,7 +118,7 @@
 
 .time-range-weekdays,
 .time-range-days { display: grid; grid-template-columns: repeat(7, minmax(var(--time-range-cell), 1fr)); }
-.time-range-weekdays { margin-bottom: 2px; color: var(--meta); font-size: var(--text-xs); text-align: center; }
+.time-range-weekdays { margin-bottom: 2px; color: var(--meta); font-size: var(--text-caption); text-align: center; }
 .time-range-weekdays > span { line-height: 24px; }
 /* Rows are separated and columns are not, so a range reads as one unbroken band per week. */
 .time-range-days { row-gap: 2px; }
@@ -134,6 +133,7 @@
   background: transparent;
   color: var(--fg-2);
   font: inherit;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
@@ -226,8 +226,8 @@
 }
 /* The end the next press on the calendar will set: the well a focused field becomes. */
 .time-range-field.is-next { border-color: var(--accent); background: var(--elevated); }
-.time-range-field-label { flex: 1 0 100%; color: var(--meta); font-size: var(--text-xs); }
-.time-range-field-value { color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.time-range-field-label { flex: 1 0 100%; color: var(--meta); font-size: var(--text-caption); }
+.time-range-field-value { color: var(--fg); font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .time-range-field-value.is-empty { color: var(--meta); }
 .time-range-time {
   width: 5ch;
@@ -238,6 +238,7 @@
   background: transparent;
   color: var(--fg);
   font: inherit;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .time-range-time:focus { outline: none; color: var(--accent); }
@@ -246,8 +247,8 @@
 /* The line is always present so an error appearing does not move Apply under the pointer. */
 .time-range-error { min-height: 18px; margin: 0; color: var(--danger); line-height: 18px; }
 .time-range-footer { display: flex; align-items: center; gap: 12px; }
-.time-range-open-end { font-size: var(--text-sm); }
-.time-range-zone { color: var(--meta); font-size: var(--text-xs); }
+.time-range-open-end { font-size: var(--text-caption); }
+.time-range-zone { color: var(--meta); font-size: var(--text-caption); }
 .time-range-actions { display: flex; gap: 8px; margin-left: auto; }
 
 /* ── narrow viewports: a bottom sheet ── */
@@ -264,7 +265,7 @@
   width: 100%;
   max-width: 440px;
   margin-inline: auto;
-  font-size: var(--text-base);
+  font-size: var(--text-body);
 }
 .time-range-panel.is-sheet .time-range-rail { width: auto; padding: 0; }
 .time-range-panel.is-sheet .time-range-group-label { padding-inline: 12px; }

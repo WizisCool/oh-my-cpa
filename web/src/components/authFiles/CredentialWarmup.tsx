@@ -815,7 +815,7 @@ function WarmupWorkspace({ state }: { state: WarmupStateView }) {
                 const meta = (
                   <MetaLine>
                     {t(SOURCE_KEYS[run.source] ?? 'warmup.source_manual')}
-                    {run.model ? <span className="mono-num">{run.model}</span> : null}
+                    {run.model ? <span className="terminal-mono">{run.model}</span> : null}
                     {typeof run.ms === 'number' ? formatEventDuration(run.ms) : null}
                   </MetaLine>
                 );

@@ -247,8 +247,8 @@ export function ChartContainer({
           onPointerUp?.(event);
         }}
         className={cn(
-          'relative flex w-full min-w-0 justify-center text-sm tabular-nums select-none touch-pan-y',
-          '[&_.recharts-cartesian-axis-tick_text]:fill-[var(--muted)] [&_.recharts-cartesian-axis-tick_text]:text-sm',
+          'relative flex w-full min-w-0 justify-center text-caption tabular-nums select-none touch-pan-y',
+          '[&_.recharts-cartesian-axis-tick_text]:fill-[var(--muted)] [&_.recharts-cartesian-axis-tick_text]:text-caption',
           '[&_.recharts-cartesian-grid_line]:stroke-[var(--border-soft)] [&_.recharts-cartesian-grid_line]:[stroke-width:var(--hairline)]',
           '[&_.recharts-curve.recharts-tooltip-cursor]:stroke-[var(--border)] [&_.recharts-curve.recharts-tooltip-cursor]:[stroke-width:1px]',
           '[&_.recharts-rectangle.recharts-tooltip-cursor]:fill-[color-mix(in_srgb,var(--fg)_4%,transparent)]',
@@ -379,7 +379,7 @@ export function ChartTooltipContent({
       <div
         data-slot="chart-tooltip"
         className={cn(
-          'omc-float-surface max-w-[min(300px,calc(100vw-24px))] rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-float pointer-events-none',
+          'omc-float-surface max-w-[min(300px,calc(100vw-24px))] rounded-lg bg-popover px-3 py-2 text-caption text-popover-foreground shadow-float pointer-events-none',
           className,
         )}
       >
@@ -423,7 +423,7 @@ export function ChartTooltipContent({
     <div
       data-slot="chart-tooltip"
       className={cn(
-        'omc-float-surface max-w-[min(300px,calc(100vw-24px))] rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-float pointer-events-none',
+        'omc-float-surface max-w-[min(300px,calc(100vw-24px))] rounded-lg bg-popover px-3 py-2 text-caption text-popover-foreground shadow-float pointer-events-none',
         className,
       )}
     >

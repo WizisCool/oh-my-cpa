@@ -8,13 +8,13 @@
   display: block;
   margin-bottom: 6px;
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 500;
 }
 
 .json {
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .summary {
@@ -26,7 +26,7 @@
   padding: 10px 12px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-lg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 .summary dt {
@@ -42,5 +42,5 @@
 .problem {
   margin: 6px 0 0;
   color: var(--danger);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }

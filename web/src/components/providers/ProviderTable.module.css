@@ -50,7 +50,7 @@
   gap: 4px 8px;
   min-width: 0;
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
@@ -72,7 +72,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -100,10 +100,11 @@
 .endpoint {
   overflow: hidden;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-mono);
 }
 
 .prefix-chip {
@@ -118,14 +119,14 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-2) 10%, transparent);
   color: var(--fg-2);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 500;
+  font-size: var(--text-caption);
+  font-weight: 400;
   line-height: 1;
 }
 
 .muted {
   color: var(--meta);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 .count-badges {
@@ -213,7 +214,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -228,7 +229,7 @@
   gap: 10px;
   min-width: 0;
   color: var(--fg-2);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -263,7 +264,8 @@
 
 .phone-card-traffic {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 

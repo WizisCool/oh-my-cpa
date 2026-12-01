@@ -84,7 +84,7 @@ export function DropdownMenuItem({
       data-slot="dropdown-menu-item"
       data-danger={danger ? '' : undefined}
       className={cn(
-        'flex min-h-8 [@media(pointer:coarse)]:min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-md text-foreground no-underline outline-none cursor-pointer',
+        'flex min-h-8 [@media(pointer:coarse)]:min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-body text-foreground no-underline outline-none cursor-pointer',
         'transition-colors',
         'data-highlighted:bg-hover',
         danger && 'text-danger data-highlighted:bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] data-highlighted:text-danger',
@@ -121,7 +121,7 @@ export function DropdownMenuRadioItem({
       closeOnClick={closeOnClick}
       data-slot="dropdown-menu-radio-item"
       className={cn(
-        'flex min-h-8 [@media(pointer:coarse)]:min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-md text-foreground outline-none cursor-pointer',
+        'flex min-h-8 [@media(pointer:coarse)]:min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-body text-foreground outline-none cursor-pointer',
         'transition-colors',
         'data-highlighted:bg-hover',
         'data-checked:bg-selected data-checked:font-medium',
@@ -157,7 +157,7 @@ export function DropdownMenuLabel({ className, ...props }: React.HTMLAttributes<
   return (
     <div
       data-slot="dropdown-menu-label"
-      className={cn('px-2.5 py-1 text-xs font-medium text-muted-foreground', className)}
+      className={cn('px-2.5 py-1 text-caption font-medium text-muted-foreground', className)}
       {...props}
     />
   );

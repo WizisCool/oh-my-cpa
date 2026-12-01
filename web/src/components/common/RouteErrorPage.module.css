@@ -38,8 +38,8 @@
 .error-description {
   margin: 12px 0 0;
   color: var(--fg-2);
-  font-size: var(--text-md);
-  line-height: 1.7;
+  font-size: var(--text-body);
+  line-height: var(--leading-relaxed);
   overflow-wrap: anywhere;
 }
 
@@ -61,7 +61,7 @@
 .message-label {
   margin: 16px 0 8px;
   color: var(--fg-2);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 .diagnostic-code {
@@ -75,8 +75,8 @@
   background: var(--bg);
   color: var(--fg-2);
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  line-height: 1.7;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -84,7 +84,7 @@
 .stack-details {
   margin-top: 12px;
   color: var(--fg-2);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 .stack-details summary {
@@ -100,8 +100,8 @@
 .recovery-hint {
   margin: 16px 0 0;
   color: var(--fg-2);
-  font-size: var(--text-sm);
-  line-height: 1.7;
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
 }
 
 @media (max-width: 640px) {

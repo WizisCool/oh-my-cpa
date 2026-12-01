@@ -24,7 +24,7 @@ export function Field({
       {label !== undefined && label !== null ? (
         <label
           htmlFor={htmlFor}
-          className="inline-flex items-center gap-1 text-xs font-medium text-foreground select-none"
+          className="inline-flex items-center gap-1 text-caption font-medium text-foreground select-none"
         >
           {required ? (
             <span className="text-[var(--danger)]" aria-hidden="true">
@@ -36,11 +36,11 @@ export function Field({
       ) : null}
       {children}
       {error ? (
-        <div role="alert" className="text-xs text-[var(--danger)]">
+        <div role="alert" className="text-caption text-[var(--danger)]">
           {error}
         </div>
       ) : extra ? (
-        <div className="text-xs text-muted-foreground">{extra}</div>
+        <div className="text-caption text-muted-foreground">{extra}</div>
       ) : null}
     </div>
   );

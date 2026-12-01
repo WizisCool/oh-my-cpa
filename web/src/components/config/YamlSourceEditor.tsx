@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { currentFontStack } from '../../theme/fontLibrary';
+import { TEXT } from '../../theme/typography';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import Editor, { loader, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
@@ -392,7 +393,7 @@ export const YamlSourceEditor: React.FC<YamlSourceEditorProps> = ({
              16px floor iOS zooms on, `wordWrap: 'off'` forces horizontal scrolling on a surface
              with no keyboard to escape it, and the minimap is decoration standing in a column that
              is already narrow. The measured budget is unchanged on a desktop pointer. */
-          fontSize: isNarrowEditor ? 16 : 13,
+          fontSize: isNarrowEditor ? 16 : TEXT.body,
           lineHeight: isNarrowEditor ? 24 : 21,
           tabSize: 2,
           insertSpaces: true,

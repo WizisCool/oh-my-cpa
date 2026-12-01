@@ -20,13 +20,13 @@
 .icon-label {
   margin-bottom: 2px;
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .icon-name {
   overflow: hidden;
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -47,7 +47,7 @@
 .field-hint {
   margin-top: 4px;
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* The endpoint notice is part of the Base URL field, so it keeps the field rhythm. */
@@ -74,7 +74,7 @@
 .flag-desc {
   margin: 2px 0 0 24px;
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* ── collapsible groups (`EditorSection`) ───────────────────────────────── */
@@ -121,7 +121,7 @@
 }
 
 .section-title {
-  font-size: var(--text-base);
+  font-size: var(--text-body);
   font-weight: 600;
 }
 
@@ -133,7 +133,7 @@
 .section-chevron {
   display: inline-flex;
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* One chevron that turns with its disclosure, rather than two icons swapped: the turn is the
@@ -163,7 +163,7 @@
 
 .section-note {
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .section-note-accent {
@@ -222,7 +222,7 @@
 
 .item-title {
   flex-shrink: 0;
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 600;
 }
 
@@ -230,10 +230,10 @@
   min-width: 0;
   overflow: hidden;
   color: var(--fg-2);
-  font-size: var(--text-md);
-  letter-spacing: .02em;
+  font-size: var(--text-body);
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-mono);
 }
 
 .item-actions {
@@ -255,7 +255,7 @@
   display: block;
   margin-bottom: 6px;
   color: var(--fg);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   font-weight: 500;
 }
 
@@ -274,7 +274,7 @@
 
 .option-problem {
   color: var(--danger);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* The checkboxes close the row, so the list's own bottom margin would double its padding. */
@@ -308,7 +308,7 @@
 .policy-desc {
   margin-top: 6px;
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 /* ── custom headers ─────────────────────────────────────────────────────── */
@@ -339,7 +339,7 @@
   gap: 8px;
   padding: 0 12px 6px;
   color: var(--meta);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
   font-weight: 500;
 }
 
@@ -368,7 +368,7 @@
 
 .model-suffix {
   color: var(--meta);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 /* A thinking level is a toggle drawn as a tile: a wash of the ink at rest, a deeper one under the
@@ -389,7 +389,7 @@
 .level-select-all {
   flex: none;
   color: var(--fg-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-caption);
 }
 
 .level-option {
@@ -431,7 +431,7 @@
 
 .level-value {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
 }
 
 
