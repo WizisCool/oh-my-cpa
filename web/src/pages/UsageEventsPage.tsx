@@ -49,7 +49,6 @@ import { RequestFilterDrawer } from '../components/usage/RequestFilterDrawer';
 import { RequestFilterChips } from '../components/usage/RequestFilterChips';
 import { RequestPagination } from '../components/usage/RequestPagination';
 import { RequestStreamHeader } from '../components/usage/RequestStreamHeader';
-import { REQUEST_PAD_INLINE } from '../components/usage/requestColumns';
 import { REGEX_FIELD_LABELS } from '../components/usage/RequestFilterDrawer';
 import { createFacetMarkRenderer } from '../components/usage/RequestFacetMark';
 import { RequestSelectionBar } from '../components/usage/RequestSelectionBar';
@@ -117,9 +116,11 @@ export const UsageEventsPage: React.FC = () => {
     gridTemplate,
     gridMinWidth,
     gridGap,
+    gridPadInline,
     hiddenColumnsAttr,
     seamColumnsAttr,
     resizeEdges,
+    resizeGrips,
     isResizing,
     streamRef,
     hasCustomWidths,
@@ -511,10 +512,10 @@ export const UsageEventsPage: React.FC = () => {
       ({
         '--req-grid-columns': gridTemplate,
         '--req-grid-gap': `${gridGap}px`,
-        '--req-pad-inline': `${REQUEST_PAD_INLINE}px`,
+        '--req-pad-inline': `${gridPadInline}px`,
         '--req-min-width': `${gridMinWidth}px`,
       }) as React.CSSProperties,
-    [gridGap, gridMinWidth, gridTemplate],
+    [gridGap, gridMinWidth, gridPadInline, gridTemplate],
   );
 
   /**
@@ -794,6 +795,7 @@ export const UsageEventsPage: React.FC = () => {
               columns={orderedColumns}
               colWidths={colWidths}
               resizeEdges={resizeEdges}
+              resizeGrips={resizeGrips}
               handleResizeStart={handleResizeStart}
               handleResetColumn={handleResetColumn}
               handleResizeKeyDown={handleResizeKeyDown}

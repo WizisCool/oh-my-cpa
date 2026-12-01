@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import { sharedResizeObserverHub } from '../../performance/resizeObserverHub';
 import { MOTION_ARRIVAL } from '../../theme/themeConfig';
 import { isMotionReduced } from '../../utils/motionPreference';
+import { REQUEST_STACK_WIDTH } from './requestColumns';
 import {
   DEFAULT_REQUEST_GROUP_HEADER_HEIGHT,
   DEFAULT_REQUEST_ROW_HEIGHT,
@@ -20,7 +21,6 @@ import './RequestVirtualList.css';
 const SCROLL_IDLE_MS = 800;
 const MIN_THUMB_PX = 24;
 const INITIAL_VIEWPORT_HEIGHT = 640;
-const STACKED_CONTAINER_MAX_WIDTH = 920;
 
 export interface RequestListHandle {
   scrollTo: (options: { top: number }) => void;
@@ -275,7 +275,7 @@ function RequestVirtualListInner<T>(
       viewport,
       (size) => {
         viewportHeightRef.current = size.height;
-        const isStacked = size.width > 0 && size.width <= STACKED_CONTAINER_MAX_WIDTH;
+        const isStacked = size.width > 0 && size.width <= REQUEST_STACK_WIDTH;
         if (isStackedRef.current !== null && isStackedRef.current !== isStacked) {
           rowHeightsRef.current.clear();
           defaultRowHeightRef.current = isStacked ? 96 : DEFAULT_REQUEST_ROW_HEIGHT;

@@ -280,7 +280,7 @@ export default {
   'events.col_key': 'Khóa',
   'events.col_client': 'Client',
   'events.col_ua': 'UA',
-  'events.col_resizer': 'Đổi độ rộng cột (nhấp đúp để đặt lại)',
+  'events.col_resizer': 'Đổi độ rộng cột {column} (nhấp đúp để đặt lại)',
   'events.columns': 'Cột',
   'events.columns_show_all': 'Hiện tất cả',
   'events.columns_reset_order': 'Đặt lại thứ tự',

@@ -2,6 +2,7 @@ import { formatCurrency, type DisplayCurrency } from '../../types/currencyDispla
 import type { MessageKey, TFunc } from '../../i18n/catalog';
 import { formatCacheRate } from '../../theme/cacheScale';
 import { effortBadgeName, effortStep } from '../../theme/effortScale';
+import { TEXT } from '../../theme/typography';
 import { modelMarkIconId } from '../../types/modelSquare';
 import type { BrandMark } from '../../types/brandMark';
 import type { PluginOAuthLogos } from '../../types/pluginOAuthProviders';
@@ -230,7 +231,21 @@ export function buildRequestSheet(input: RequestSheetInput): RequestSheet {
     );
     const providerKeyMask = provider.isOAuth ? '' : maskKeyText(event.provider_key_mask);
     const cache = eventCacheRate(event.tokens);
-    const tokenParts = tokenComposition(event.tokens).segments;
+    // When Cache is masked, collapse cache reads into input before building the token bar
+    // so the image never leaks whether cache reads occurred or their prompt share.
+    const sheetTokens = masks.has('cache')
+      ? (() => {
+          const rawInput = Math.max(0, event.tokens.input || 0);
+          const rawCacheRead = Math.max(0, event.tokens.cache_read || event.tokens.cached || 0);
+          return {
+            ...event.tokens,
+            input: rawCacheRead > rawInput ? rawInput + rawCacheRead : rawInput,
+            cached: 0,
+            cache_read: 0,
+          };
+        })()
+      : event.tokens;
+    const tokenParts = tokenComposition(sheetTokens);
     const durationScale = durationScaleMix(event.latency_ms);
     const tps = eventTokensPerSecond(event, input.tpsMode);
     const isCallView = input.modelView === 'call';
@@ -331,10 +346,10 @@ export function buildRequestSheet(input: RequestSheetInput): RequestSheet {
       tokens: {
         lines: [
           [
-            text(formatTokens(event.tokens.total, input.tokenStyle), 'fg', 13, 500),
-            text('tokens', 'muted', 11),
+            text(formatTokens(event.tokens.total, input.tokenStyle), 'fg', TEXT.body, 400, true),
+            text('tokens', 'muted', TEXT.caption),
           ],
-          ...(tokenParts.length > 0 ? [[{ kind: 'token_bar', parts: tokenParts } as const]] : []),
+          ...(tokenParts.isReconciled ? [[{ kind: 'token_bar', parts: tokenParts.segments } as const]] : []),
         ],
       },
       cost: {

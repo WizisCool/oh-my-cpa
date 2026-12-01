@@ -80,6 +80,7 @@ import {
   setRequestColumnHidden,
   moveRequestColumn,
   stepRequestColumn,
+  requestColumnGrip,
   requestSpareRoom,
   requestResizeBounds,
   resolveResizeEdges,
@@ -1078,7 +1079,11 @@ test('usage event view', () => {
   assert.deepEqual(drawn({ input: 1000, output: 100, reasoning: 40, total: 1140 }), { input: 1000, reasoning: 40, output: 100 });
   assert.deepEqual(drawn({ input: 1000, output: 100, reasoning: 40, total: 999 }), { input: 1000, output: 100 });
   assert.equal(composition({ input: 1000, output: 100, reasoning: 40, total: 999 }).unplacedReasoning, 40);
+  assert.equal(composition({ input: 1000, output: 100, reasoning: 40, total: 999 }).isReconciled, false);
+  assert.equal(composition({ input: 1000, cache_read: 800, output: 100, reasoning: 40, total: 1100 }).isReconciled, true);
+  assert.equal(composition({ input: 200, cache_read: 1000, cache_creation: 500, output: 300, total: 2000 }).isReconciled, false);
   assert.deepEqual(tokenComposition(undefined).segments, []);
+  assert.equal(tokenComposition(undefined).isReconciled, false);
 
   // Request-local classification takes precedence over status; diagnostics can also resolve
   // a classification without an HTTP status and leave unknown codes untranslated.
@@ -1636,21 +1641,56 @@ test('usage event view', () => {
 
   // A wide list shares its spare room out instead of giving it all to the model, by the list's width
   // alone: until the model has 120px past its minimum nothing changes, then two thirds of the rest
-  // widens the gaps and one third the provider, each up to a maximum, and the model keeps the rest.
-  assert.deepEqual(requestSpareRoom(null), { gap: 16, providerExtra: 0 });
-  assert.deepEqual(requestSpareRoom(1554), { gap: 16, providerExtra: 0 });
-  assert.deepEqual(requestSpareRoom(1674), { gap: 16, providerExtra: 0 });
-  assert.deepEqual(requestSpareRoom(1869), { gap: 26, providerExtra: 65 });
-  assert.deepEqual(requestSpareRoom(2400), { gap: 32, providerExtra: 120 });
-  // The provider's share lands on whatever width it has, a dragged one included.
-  assert.deepEqual(withSpareRoom({}, { gap: 26, providerExtra: 65 }), { provider: 168 + 65 });
-  assert.deepEqual(withSpareRoom({ provider: 200, time: 110 }, { gap: 26, providerExtra: 65 }), { provider: 265, time: 110 });
-  // Folding and the grips count the room the row actually has.
-  const wideFloor = computeGridMinWidth({ provider: 168 + 65 }, 26);
+  // widens the gaps (and keeps edge padding at least as wide as the gap) and one third widens the
+  // provider, each up to a maximum, and the model keeps the rest.
+  assert.deepEqual(requestSpareRoom(null), { gap: 16, padInline: 20, providerExtra: 0 });
+  assert.deepEqual(requestSpareRoom(1554), { gap: 16, padInline: 20, providerExtra: 0 });
+  assert.deepEqual(requestSpareRoom(1674), { gap: 16, padInline: 20, providerExtra: 0 });
+  assert.deepEqual(requestSpareRoom(1869), { gap: 26, padInline: 26, providerExtra: 65 });
+  assert.deepEqual(requestSpareRoom(2400), { gap: 32, padInline: 32, providerExtra: 120 });
+  // The provider's share lands on whatever width it has, a dragged one included, capped at maxWidth.
+  assert.deepEqual(withSpareRoom({}, { gap: 26, padInline: 26, providerExtra: 65 }), { provider: 168 + 65 });
+  assert.deepEqual(withSpareRoom({ provider: 200, time: 110 }, { gap: 26, padInline: 26, providerExtra: 65 }), { provider: 265, time: 110 });
+  assert.deepEqual(withSpareRoom({ provider: 420 }, { gap: 32, padInline: 32, providerExtra: 120 }), { provider: 480 });
+  // Folding and the grips count the room the row actually has, including widened edge padding.
+  const wideFloor = computeGridMinWidth({ provider: 168 + 65 }, 26, 26);
   // The provider's grip moves its own width; the wide list's share stays on top of it.
   assert.deepEqual(requestResizeBounds('provider', {}, new Set(), 1869), { min: 120, max: 168 + 1869 - wideFloor });
   assert.deepEqual(foldedAt(1869, { provider: 168 + 1869 - wideFloor }), []);
   assert.deepEqual(foldedAt(1869, { provider: 168 + 1869 - wideFloor + 1 }), ['client']);
+
+  // Closed selection track inset never disagrees with CSS when gap exceeds the base padding.
+  assert.equal(
+    computeGridMinWidth({}, 32, 20, { ...LIST_GRID_CHROME, isSelectionClosed: true }),
+    computeGridMinWidth({}, 32, 20, { ...LIST_GRID_CHROME, isSelectionClosed: false }) - 20 - 32 + (32 - 20),
+  );
+
+  // Provider grip on wide lists has no dead zone above maxWidth - bonus: saturated saved widths
+  // start at the effective ceiling so shrinking left moves the rendered column immediately.
+  const wideGrip = requestColumnGrip('provider', { provider: 450 }, new Set(), 2200);
+  assert.deepEqual(wideGrip, {
+    min: 120,
+    max: 360,
+    start: 360,
+    rendered: 480,
+    renderedMin: 240,
+    renderedMax: 480,
+  });
+  const wideDefaultGrip = requestColumnGrip('provider', {}, new Set(), 2200);
+  assert.deepEqual(wideDefaultGrip, {
+    min: 120,
+    max: 360,
+    start: 168,
+    rendered: 288,
+    renderedMin: 240,
+    renderedMax: 480,
+  });
+
+  // Fractional container widths floor available growth so persisting the advertised max never folds a column.
+  const fractionalClientBounds = requestResizeBounds('client', {}, new Set(), 1600.5);
+  assert.deepEqual(fractionalClientBounds, { min: 80, max: 158 });
+  const serializedClient = serializeUsageEventsColumns({ client: fractionalClientBounds.max });
+  assert.deepEqual(foldedAt(1600.5, serializedClient), [], 'persisting the fractional-width max keeps Client visible');
 
   // Grips face the model: a column before it is resized from its right edge, one after it from
   // its left, so the boundary under the pointer is the one that moves. The model has no grip.

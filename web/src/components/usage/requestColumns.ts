@@ -525,7 +525,10 @@ export function computeGridMinWidth(
   // One gap between each pair of neighbouring tracks, data and fixed alike.
   const gaps = Math.max(0, columns.length + fixedTracks.length - 1) * gap;
   const fixed = fixedTracks.reduce((sum, width) => sum + width, 0);
-  return Math.round(total + fixed + gaps + paddingInline * 2);
+  // While the selection track is shut (0px + leading gap), CSS trims padding-inline-start by
+  // one gap, clamping at 0px; if the gap exceeds paddingInline, the leading inset is `gap`.
+  const padStart = chrome.hasSelection && chrome.isSelectionClosed ? Math.max(paddingInline, gap) : paddingInline;
+  return Math.round(total + fixed + gaps + padStart + paddingInline);
 }
 
 /**
@@ -560,6 +563,8 @@ const PROVIDER_SPARE_MAX = 120;
 export interface RequestSpareRoom {
   /** The space between tracks. */
   gap: number;
+  /** The row's horizontal edge padding, kept at least as wide as `gap` so closing the selection track never clamps negative. */
+  padInline: number;
   /** What the provider's track gains over its own width, whether default or dragged. */
   providerExtra: number;
 }
@@ -578,19 +583,28 @@ export interface RequestSpareRoom {
  * room they count is the room the row has.
  */
 export function requestSpareRoom(availableWidth: number | null): RequestSpareRoom {
-  if (availableWidth === null) return { gap: REQUEST_GRID_GAP, providerExtra: 0 };
+  if (availableWidth === null) return { gap: REQUEST_GRID_GAP, padInline: REQUEST_PAD_INLINE, providerExtra: 0 };
   const spare = Math.max(0, availableWidth - computeGridMinWidth() - MODEL_COMFORT);
   const gapCount = REQUEST_COLUMNS.length + 1;
+  const gap = Math.round(Math.min(REQUEST_GRID_GAP_MAX, REQUEST_GRID_GAP + (spare * 2) / 3 / gapCount));
   return {
-    gap: Math.round(Math.min(REQUEST_GRID_GAP_MAX, REQUEST_GRID_GAP + (spare * 2) / 3 / gapCount)),
+    gap,
+    padInline: Math.max(REQUEST_PAD_INLINE, gap),
     providerExtra: Math.round(Math.min(PROVIDER_SPARE_MAX, spare / 3)),
   };
+}
+
+/** Extra responsive width a wide list gives this column on top of its stored width. */
+function columnSpareBonus(colId: RequestColumnId, room: RequestSpareRoom): number {
+  return colId === 'provider' ? room.providerExtra : 0;
 }
 
 /** The widths the row lays out: the operator's or the defaults, with the provider's share of a wide list. */
 export function withSpareRoom(widths: RequestColumnWidths, room: RequestSpareRoom): RequestColumnWidths {
   if (room.providerExtra === 0) return widths;
-  return { ...widths, provider: (widths.provider ?? COLUMN_MAP.get('provider')!.defaultWidth) + room.providerExtra };
+  const providerCol = COLUMN_MAP.get('provider')!;
+  const base = widths.provider ?? providerCol.defaultWidth;
+  return { ...widths, provider: Math.min(providerCol.maxWidth, base + room.providerExtra) };
 }
 
 /** The foldable columns, the first to go first. */
@@ -610,8 +624,8 @@ const FOLD_SEQUENCE: readonly RequestColumnId[] = REQUEST_COLUMNS.filter((col) =
  * and folding always leaves at least one visible column.
  *
  * Nothing folds before the width is measured, or at the stacked-card width, where
- * each record labels all of its fields. The columns without a `foldOrder` never
- * fold; if they alone do not fit - only possible with widths the operator dragged
+ * each record folds into a three-line stacked card. The columns without a `foldOrder`
+ * never fold; if they alone do not fit - only possible with widths the operator dragged
  * out - the list scrolls sideways as before.
  */
 export function foldRequestColumns(
@@ -631,7 +645,7 @@ export function foldRequestColumns(
   for (const id of FOLD_SEQUENCE) {
     if (excluded.has(id)) continue;
     if (REQUEST_COLUMNS.length - excluded.size <= 1) break;
-    if (computeGridMinWidth(laidOut, room.gap, REQUEST_PAD_INLINE, LIST_GRID_CHROME, excluded) <= availableWidth) break;
+    if (computeGridMinWidth(laidOut, room.gap, room.padInline, LIST_GRID_CHROME, excluded) <= availableWidth) break;
     excluded.add(id);
     folded.add(id);
   }
@@ -664,6 +678,59 @@ export function resolveResizeEdges(
   return edges;
 }
 
+export interface RequestColumnGrip {
+  /** Reachable stored-width bounds, persisted into `usage_events_columns`. */
+  min: number;
+  max: number;
+  /** Stored-width starting point for pointer drags and keyboard steps, with wide-screen saturation removed. */
+  start: number;
+  /** Rendered (effective) width and bounds shown on screen and announced to assistive tech. */
+  rendered: number;
+  renderedMin: number;
+  renderedMax: number;
+}
+
+/**
+ * requestColumnGrip resolves one column's effective width and reachable bounds from the
+ * same layout math used by rendering and folding.
+ *
+ * - Available growth is floored to whole pixels so a persisted integer width never rounds
+ *   past a fractional container width and folds the column being resized.
+ * - Any wide-screen bonus (`providerExtra`) is subtracted from the stored-width ceiling
+ *   and saturated starting values snap to that ceiling, eliminating dead zones where drags
+ *   or keyboard steps save widths that all clamp to the same rendered track.
+ */
+export function requestColumnGrip(
+  colId: RequestColumnId,
+  widths: RequestColumnWidths,
+  excluded: ReadonlySet<RequestColumnId>,
+  availableWidth: number | null,
+): RequestColumnGrip {
+  const col = COLUMN_MAP.get(colId)!;
+  const base = Math.round(Math.min(col.maxWidth, Math.max(col.minWidth, widths[colId] ?? col.defaultWidth)));
+  if (availableWidth === null || availableWidth <= REQUEST_STACK_WIDTH) {
+    return {
+      min: col.minWidth,
+      max: col.maxWidth,
+      start: base,
+      rendered: base,
+      renderedMin: col.minWidth,
+      renderedMax: col.maxWidth,
+    };
+  }
+  const spare = requestSpareRoom(availableWidth);
+  const bonus = columnSpareBonus(colId, spare);
+  const baseCeiling = Math.max(col.minWidth, col.maxWidth - bonus);
+  const start = Math.min(baseCeiling, base);
+  const floor = computeGridMinWidth(withSpareRoom(widths, spare), spare.gap, spare.padInline, LIST_GRID_CHROME, excluded);
+  const room = Math.max(0, Math.floor(availableWidth - floor));
+  const max = Math.max(start, Math.min(baseCeiling, start + room));
+  const renderedMin = Math.min(col.maxWidth, col.minWidth + bonus);
+  const renderedMax = Math.min(col.maxWidth, max + bonus);
+  const rendered = Math.min(col.maxWidth, start + bonus);
+  return { min: col.minWidth, max, start, rendered, renderedMin, renderedMax };
+}
+
 /**
  * requestResizeBounds is how far one column's grip may go. Its widest is what the
  * row can spare before the grid passes its floor, so dragging a column wider takes
@@ -678,11 +745,6 @@ export function requestResizeBounds(
   excluded: ReadonlySet<RequestColumnId>,
   availableWidth: number | null,
 ): { min: number; max: number } {
-  const col = COLUMN_MAP.get(colId)!;
-  if (availableWidth === null || availableWidth <= REQUEST_STACK_WIDTH) return { min: col.minWidth, max: col.maxWidth };
-  const current = Math.min(col.maxWidth, Math.max(col.minWidth, widths[colId] ?? col.defaultWidth));
-  const spare = requestSpareRoom(availableWidth);
-  const floor = computeGridMinWidth(withSpareRoom(widths, spare), spare.gap, REQUEST_PAD_INLINE, LIST_GRID_CHROME, excluded);
-  const room = Math.max(0, availableWidth - floor);
-  return { min: col.minWidth, max: Math.max(current, Math.min(col.maxWidth, current + room)) };
+  const { min, max } = requestColumnGrip(colId, widths, excluded, availableWidth);
+  return { min, max };
 }

@@ -9,7 +9,7 @@ export type ColumnPositions = ReadonlyMap<HTMLElement, number>;
 
 /**
  * Snapshots the painted X coordinates of visible header and virtualized row cells.
- * Returns an empty map in stacked-card mode (<= 920px) where the table header is hidden.
+ * Returns an empty map in stacked-card mode (<= 1000px) where the table header is hidden.
  */
 export function captureColumnPositions(stream: HTMLElement): ColumnPositions {
   const header = stream.querySelector<HTMLElement>('.request-table-header');

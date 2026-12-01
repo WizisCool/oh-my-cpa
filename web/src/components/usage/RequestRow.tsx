@@ -450,7 +450,7 @@ export const RequestRow = React.memo<RequestRowProps>(
               rows: tokenParts.segments.map((segment) => ({
                 label: t(TOKEN_SEGMENT_LABELS[segment.key]),
                 value: formatTokensFull(segment.value),
-                share: formatModelShare(segment.value, tokensDrawn),
+                share: tokenParts.isReconciled ? formatModelShare(segment.value, tokensDrawn) : undefined,
                 color: tokenSegmentColor(segment.key),
                 isFigure: true,
               })),
@@ -464,7 +464,7 @@ export const RequestRow = React.memo<RequestRowProps>(
               <strong>{formatTokens(event.tokens.total, tokenStyle)}</strong>
               <small>tokens</small>
             </div>
-            {tokensDrawn > 0 && (
+            {tokenParts.isReconciled && (
               <div className="req-token-bar" aria-hidden>
                 {tokenParts.segments.map((segment) => (
                   <span

@@ -754,26 +754,19 @@
   border-color: var(--accent);
 }
 /* ── stacked records ─────────────────────────────────────────────────────────
-   Below the container threshold a record is four lines, not twelve labelled fields. One field per
-   line made a single record taller than a phone, so the list could be read but not scanned; a
-   record now takes about a sixth of the screen and its lines answer, in order: when and how it
-   ended and what it cost, which model and how much of it came from cache, who served it and how
-   fast it ran, and the secondary measures.
+   Below the container threshold a record is three lines, not twelve labelled fields: what was
+   asked and what it cost, who answered and how much came from cache, and when it ran, whose key
+   called, and how fast. Everything else the table shows is one tap away in the detail drawer.
 
-   The DOM is the table row's own. The cells that hold two facts (time and id, total and breakdown,
-   latency and first token) dissolve with `display: contents` so each fact can sit on its own line,
-   and the line breaks are those cells' pseudo-elements, which a dissolved box still generates. The
-   row's own `::before` is its state wash and is left alone. A zero-height break is a flex
-   line of its own, so the visible gap between two lines is twice `row-gap`. */
+   The DOM is the table row's own. The cells that hold two facts (time and id, total and bar,
+   latency and first token) dissolve with `display: contents` so each fact can sit on its own
+   line, and the line breaks are those cells' pseudo-elements, which a dissolved box still
+   generates. The row's own `::before` is its state wash and is left alone. A zero-height break
+   is a flex line of its own, so the visible gap between two lines is twice `row-gap`. */
 @container reqstream (max-width: 1000px) {
   .request-table-header {
     display: none;
   }
-  /* A stacked record is three lines: what was asked and what it cost, who answered and how
-     much came from cache, and when it ran, whose key called, and how fast. Everything else
-     the table shows is one tap away in the detail drawer. A phone-wide list that repeats all
-     of a table's columns in small type is a table nobody can scan; the record is here to be
-     recognised, and the drawer is where it is read. */
   .request-row {
     display: flex;
     flex-wrap: wrap;

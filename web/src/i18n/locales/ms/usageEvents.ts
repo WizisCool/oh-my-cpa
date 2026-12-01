@@ -280,7 +280,7 @@ export default {
   "events.col_key": "Kunci",
   "events.col_client": "Pelanggan",
   "events.col_ua": "UA",
-  "events.col_resizer": "Ubah saiz lajur (klik dua kali untuk menetapkan semula)",
+  "events.col_resizer": "Ubah saiz lajur {column} (klik dua kali untuk menetapkan semula)",
   "events.columns": "Lajur",
   "events.columns_show_all": "Tunjuk semua",
   "events.columns_reset_order": "Tetapkan semula susunan",
