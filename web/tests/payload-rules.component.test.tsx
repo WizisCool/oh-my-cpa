@@ -2472,3 +2472,60 @@ describe('thoughtSignatureTTL configuration workflow', () => {
     }
   });
 });
+
+it('blocks an invalid Antigravity refresh lead and saves only the accepted lead and gzip threshold', async () => {
+  const initialYaml = 'oauth:\n  providers:\n    antigravity:\n      refresh-mode: lazy\n';
+  const savedYaml = `${initialYaml}      refresh-lead: 500ms\n      gzip-request-min-bytes: 0\n`;
+  const getScalarsSpy = vi.spyOn(api, 'getConfigScalars').mockResolvedValue({
+    ...TEST_SCALARS_STUB,
+    revision: 'fixture-r2',
+    safe_yaml: savedYaml,
+    stored_layout: 'v8',
+  });
+  const patchSpy = vi.spyOn(api, 'patchConfig').mockResolvedValue({
+    status: 'ok',
+    revision: 'fixture-r2',
+    safe_yaml: savedYaml,
+  });
+  const saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> = { current: null };
+  const client = createTestQueryClient();
+  client.setQueryData(['management-config'], {
+    ...TEST_SCALARS_STUB,
+    revision: 'fixture-r1',
+    safe_yaml: initialYaml,
+    stored_layout: 'v8',
+  });
+
+  try {
+    renderWithOmc(<ConfigProviderMapDraft saveRef={saveRef} />, { client, isStrict: true });
+    await waitFor(() => expect(screen.getByTestId('provider-map-draft').textContent).toBe(initialYaml));
+    const lead = screen.getByLabelText('Token Refresh Lead Time');
+    const gzip = screen.getByLabelText<HTMLInputElement>('Request Compression Threshold');
+    expect(gzip.value).toBe('-1');
+
+    fireEvent.change(lead, { target: { value: ' 500ms ' } });
+    fireEvent.blur(lead);
+    expect(lead.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toContain('positive Go duration');
+    await act(async () => { await saveRef.current?.(); });
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    fireEvent.change(lead, { target: { value: '500ms' } });
+    expect(lead.hasAttribute('aria-invalid')).toBe(false);
+    fireEvent.change(gzip, { target: { value: '-2' } });
+    fireEvent.blur(gzip);
+    expect(gzip.value).toBe('-1');
+    fireEvent.change(gzip, { target: { value: '0' } });
+    fireEvent.blur(gzip);
+    await act(async () => { await saveRef.current?.(); });
+    expect(patchSpy).toHaveBeenCalledExactlyOnceWith([
+      { path: ['oauth', 'providers', 'antigravity', 'refresh-lead'], value: '500ms' },
+      { path: ['oauth', 'providers', 'antigravity', 'gzip-request-min-bytes'], value: 0 },
+    ], 'fixture-r1');
+    expect(screen.getByTestId('provider-map-draft').textContent).toBe(savedYaml);
+  } finally {
+    getScalarsSpy.mockRestore();
+    patchSpy.mockRestore();
+    client.clear();
+  }
+});

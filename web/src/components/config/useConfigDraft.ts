@@ -31,9 +31,8 @@ import {
 } from './ServerIdField';
 import { formatStringMapIssue, type StringMapDraftState, type StringMapValidationIssue } from './StringMapEditor';
 import {
-  formatWholeSecondDurationIssue,
+  formatConfigStringIssue,
   validateConfigStringFields,
-  type WholeSecondDurationIssue,
 } from './goDuration';
 import type { YamlSourceEditorRef } from './YamlSourceEditor';
 import { useConfirmModal, useToast } from '../feedback';
@@ -373,7 +372,7 @@ export function useConfigDraft() {
   const hasStringMapIssues = Object.keys(stringMapIssues).length > 0;
   const hasPatternRulesIssues = Object.keys(patternRulesIssues).length > 0;
   const hasServerIdIssues = Object.keys(serverIdIssues).length > 0;
-  const stringFieldIssues = React.useMemo<Record<string, WholeSecondDurationIssue>>(() => {
+  const stringFieldIssues = React.useMemo(() => {
     if (viewMode !== 'visual') return {};
     return validateConfigStringFields(docRef.current);
     // rawYaml tracks every mutation to docRef.current.
@@ -396,7 +395,7 @@ export function useConfigDraft() {
   }, [serverIdIssues, t]);
   const firstStringFieldErrorMessage = React.useMemo(() => {
     const first = Object.values(stringFieldIssues)[0];
-    return first ? formatWholeSecondDurationIssue(first, t) : undefined;
+    return first ? formatConfigStringIssue(first, t) : undefined;
   }, [stringFieldIssues, t]);
   const firstFieldErrorMessage =
     firstServerIdErrorMessage

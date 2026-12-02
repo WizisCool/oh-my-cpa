@@ -32,6 +32,29 @@ const ANTIGRAVITY_AICODE_ENDPOINT_MODE_LABELS: Record<AntigravityAICodeEndpointM
   v1alpha: 'cfg.ag_aicode_mode_v1alpha',
 };
 
+export const ANTIGRAVITY_REFRESH_MODES = ['proactive', 'lazy'] as const;
+
+const ANTIGRAVITY_REFRESH_MODE_LABELS: Record<(typeof ANTIGRAVITY_REFRESH_MODES)[number], MessageKey> = {
+  proactive: 'cfg.ag_refresh_mode_proactive',
+  lazy: 'cfg.ag_refresh_mode_lazy',
+};
+
+// CLIProxyAPI v8.1.12 AntigravityConfig.Validate() allowlist, with common pairs first.
+const ANTIGRAVITY_USER_AGENT_PLATFORMS = [
+  'darwin/arm64', 'darwin/amd64', 'linux/amd64', 'linux/arm64',
+  'windows/amd64', 'windows/arm64', 'aix/ppc64', 'android/386',
+  'android/amd64', 'android/arm', 'android/arm64', 'dragonfly/amd64',
+  'freebsd/386', 'freebsd/amd64', 'freebsd/arm', 'freebsd/arm64',
+  'illumos/amd64', 'ios/amd64', 'ios/arm64', 'js/wasm',
+  'linux/386', 'linux/arm', 'linux/loong64', 'linux/mips',
+  'linux/mips64', 'linux/mips64le', 'linux/mipsle', 'linux/ppc64',
+  'linux/ppc64le', 'linux/riscv64', 'linux/s390x', 'netbsd/386',
+  'netbsd/amd64', 'netbsd/arm', 'netbsd/arm64', 'openbsd/386',
+  'openbsd/amd64', 'openbsd/arm', 'openbsd/arm64', 'openbsd/ppc64',
+  'openbsd/riscv64', 'plan9/386', 'plan9/amd64', 'plan9/arm',
+  'solaris/amd64', 'wasip1/wasm', 'windows/386',
+] as const;
+
 export const CLAUDE_CLOAK_ENTRYPOINTS = ['cli', 'sdk-cli'] as const;
 export type ClaudeCloakEntrypoint = (typeof CLAUDE_CLOAK_ENTRYPOINTS)[number];
 
@@ -43,7 +66,8 @@ const CLAUDE_CLOAK_ENTRYPOINT_LABELS: Record<ClaudeCloakEntrypoint, MessageKey> 
 export interface ConfigFieldOption {
   /** The picker's key. */
   value: string;
-  labelKey: MessageKey;
+  /** Omit for literal wire values such as Go OS/architecture pairs. */
+  labelKey?: MessageKey;
   /**
    * The value written to CPA when it is not the key itself. CPA reads some settings as either a
    * boolean or a word (`disable-image-generation: false | true | "chat" | "passthrough"`), and the
@@ -52,7 +76,7 @@ export interface ConfigFieldOption {
   yamlValue?: unknown;
 }
 
-export type ConfigStringValidation = 'whole_second_duration';
+export type ConfigStringValidation = 'whole_second_duration' | 'positive_duration';
 
 export interface ConfigFieldDefinition {
   id: string;
@@ -83,6 +107,8 @@ export interface ConfigFieldDefinition {
   unitKey?: MessageKey;
   min?: number;
   max?: number;
+  precision?: number;
+  isSearchable?: boolean;
   options?: ConfigFieldOption[];
   keywords?: string[];
 }
@@ -318,11 +344,19 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     fieldIds: [
       'antigravityCredits',
       'antigravityAICodeEndpointMode',
+      'antigravityRefreshMode',
+      'antigravityRefreshLead',
+      'antigravityGzipRequestMinBytes',
+      'antigravityPreserveStreamUsageMetadata',
+      'antigravityUserAgentPlatform',
+      'antigravityStrictHubEnvelope',
       'antigravityTosPauseWindow',
       'antigravitySkipRefreshOnTOSViolation',
       'antigravityPoolEnabled',
       'antigravityPoolIdleConnTimeout',
       'antigravityPoolMaxIdleConnsPerHost',
+      'antigravityPoolReuseWithinTurn',
+      'antigravityPoolShareWithProbes',
       'antigravitySensitiveWords',
       'antigravitySensitiveWordsReplace',
       'antigravitySensitivePatternsReplace',
@@ -1568,6 +1602,76 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     keywords: ['antigravity', 'aicode', 'endpoint', 'mode', 'v1internal', 'v1alpha', 'auto', 'USE_AICODE'],
   },
   {
+    id: 'antigravityRefreshMode',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_ag_refresh_mode',
+    descKey: 'cfg.f_ag_refresh_mode_desc',
+    yamlPath: ['oauth', 'providers', 'antigravity', 'refresh-mode'],
+    type: 'select',
+    defaultValue: 'proactive',
+    options: ANTIGRAVITY_REFRESH_MODES.map((value) => ({ value, labelKey: ANTIGRAVITY_REFRESH_MODE_LABELS[value] })),
+    keywords: ['antigravity', 'oauth', 'token', 'refresh', 'proactive', 'lazy', 'discovery'],
+  },
+  {
+    id: 'antigravityRefreshLead',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_ag_refresh_lead',
+    descKey: 'cfg.f_ag_refresh_lead_desc',
+    yamlPath: ['oauth', 'providers', 'antigravity', 'refresh-lead'],
+    type: 'string',
+    placeholder: '5m',
+    stringValidation: 'positive_duration',
+    keywords: ['antigravity', 'oauth', 'token', 'refresh', 'duration', 'expiry'],
+  },
+  {
+    id: 'antigravityGzipRequestMinBytes',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_ag_gzip_request_min_bytes',
+    descKey: 'cfg.f_ag_gzip_request_min_bytes_desc',
+    yamlPath: ['oauth', 'providers', 'antigravity', 'gzip-request-min-bytes'],
+    type: 'number',
+    min: -1,
+    precision: 0,
+    defaultValue: -1,
+    unitKey: 'cfg.unit_bytes',
+    keywords: ['antigravity', 'gzip', 'compression', 'threshold', 'bytes'],
+  },
+  {
+    id: 'antigravityPreserveStreamUsageMetadata',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_ag_preserve_stream_usage_metadata',
+    descKey: 'cfg.f_ag_preserve_stream_usage_metadata_desc',
+    yamlPath: ['oauth', 'providers', 'antigravity', 'preserve-stream-usage-metadata'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['antigravity', 'stream', 'sse', 'usage', 'metadata'],
+  },
+  {
+    id: 'antigravityUserAgentPlatform',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_ag_user_agent_platform',
+    descKey: 'cfg.f_ag_user_agent_platform_desc',
+    yamlPath: ['oauth', 'providers', 'antigravity', 'user-agent-platform'],
+    type: 'select',
+    isSearchable: true,
+    options: [
+      { value: '', labelKey: 'cfg.ag_user_agent_platform_default' },
+      { value: 'host', labelKey: 'cfg.ag_user_agent_platform_host' },
+      ...ANTIGRAVITY_USER_AGENT_PLATFORMS.map((value) => ({ value })),
+    ],
+    keywords: ['antigravity', 'user agent', 'platform', 'host', 'goos', 'goarch'],
+  },
+  {
+    id: 'antigravityStrictHubEnvelope',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_ag_strict_hub_envelope',
+    descKey: 'cfg.f_ag_strict_hub_envelope_desc',
+    yamlPath: ['oauth', 'providers', 'antigravity', 'strict-hub-envelope'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['antigravity', 'hub', 'session', 'request id'],
+  },
+  {
     id: 'antigravityTosPauseWindow',
     sectionId: 'providers',
     labelKey: 'cfg.f_ag_tos_pause_window',
@@ -1614,6 +1718,26 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     min: 0,
     defaultValue: 2,
     keywords: ['antigravity', 'idle', 'connections'],
+  },
+  {
+    id: 'antigravityPoolReuseWithinTurn',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_ag_pool_reuse_within_turn',
+    descKey: 'cfg.f_ag_pool_reuse_within_turn_desc',
+    yamlPath: ['oauth', 'providers', 'antigravity', 'connection-pool', 'reuse-within-turn'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['antigravity', 'connection', 'pool', 'reuse', 'turn'],
+  },
+  {
+    id: 'antigravityPoolShareWithProbes',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_ag_pool_share_with_probes',
+    descKey: 'cfg.f_ag_pool_share_with_probes_desc',
+    yamlPath: ['oauth', 'providers', 'antigravity', 'connection-pool', 'share-with-probes'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['antigravity', 'connection', 'pool', 'probe', 'discovery', 'aicode'],
   },
   {
     id: 'antigravitySensitiveWords',

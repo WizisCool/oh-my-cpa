@@ -30,7 +30,7 @@ import {
   validateServerIdInput,
 } from '../../src/components/config/ServerIdField.tsx';
 import { writePayloadCategory } from '../../src/components/config/payloadRules.ts';
-import { ALL_CONFIG_FIELDS, CONFIG_GROUPS, type ConfigFieldDefinition } from '../../src/types/configSchema.ts';
+import { ALL_CONFIG_FIELDS, ANTIGRAVITY_REFRESH_MODES, CONFIG_GROUPS, type ConfigFieldDefinition } from '../../src/types/configSchema.ts';
 
 // The top-level sections CPA v8 accepts. A name outside them is refused by CPA as
 // an unknown section or a legacy field, so an editor field placed there could
@@ -2040,4 +2040,94 @@ test('whole-second Go duration validation matches CPA parseThoughtSignatureTTL r
     validateConfigStringFields(parseDocument('server:\n  kv-store:\n    thought-signature-ttl: 168h\n')),
     {},
   );
+});
+
+const ANTIGRAVITY_PATH = ['oauth', 'providers', 'antigravity'];
+const ANTIGRAVITY_YAML = `# gateway
+server:
+  port: 8317
+oauth:
+  providers:
+    antigravity:
+      aicode-endpoint-mode: v1internal
+      refresh-mode: 'proactive' # keep the operator's spelling
+      connection-pool:
+        enabled: true
+        max-idle-conns-per-host: 4
+`;
+
+test('Antigravity behavior fields use their v8 YAML paths without changing neighboring settings', () => {
+  const scenarios = [
+    { id: 'antigravityRefreshMode', path: ['refresh-mode'], fallback: 'proactive', value: 'lazy' },
+    { id: 'antigravityRefreshLead', path: ['refresh-lead'], fallback: undefined, value: '500ms' },
+    { id: 'antigravityGzipRequestMinBytes', path: ['gzip-request-min-bytes'], fallback: -1, value: 0 },
+    { id: 'antigravityPreserveStreamUsageMetadata', path: ['preserve-stream-usage-metadata'], fallback: false, value: true },
+    { id: 'antigravityUserAgentPlatform', path: ['user-agent-platform'], fallback: undefined, value: 'host' },
+    { id: 'antigravityStrictHubEnvelope', path: ['strict-hub-envelope'], fallback: false, value: true },
+    { id: 'antigravityPoolReuseWithinTurn', path: ['connection-pool', 'reuse-within-turn'], fallback: false, value: true },
+    { id: 'antigravityPoolShareWithProbes', path: ['connection-pool', 'share-with-probes'], fallback: false, value: true },
+  ];
+  const group = CONFIG_GROUPS.find(({ id }) => id === 'grp_antigravity_behavior');
+  const baseline = parseDocument(ANTIGRAVITY_YAML);
+  const omitted = parseDocument('server: {port: 8317}\n');
+  for (const { id, path, fallback, value } of scenarios) {
+    const setting = field(id);
+    assert.ok(group?.fieldIds.includes(id));
+    assert.equal(getFieldSemanticValue(omitted, setting), fallback, id);
+    const draft = baseline.clone();
+    updateFieldWithBaseline(draft, baseline, setting, value);
+    assert.deepEqual(computeConfigChanges(baseline, draft), [{ path: [...ANTIGRAVITY_PATH, ...path], value }], id);
+    updateFieldWithBaseline(draft, baseline, setting, fallback);
+    assert.deepEqual(computeConfigChanges(baseline, draft), [], id);
+    assert.equal(draft.toString(), baseline.toString(), id);
+
+    // Editing and reverting against a wholly omitted provider leaves no new parent maps.
+    const emptyDraft = omitted.clone();
+    updateFieldWithBaseline(emptyDraft, omitted, setting, value);
+    updateFieldWithBaseline(emptyDraft, omitted, setting, fallback);
+    assert.equal(emptyDraft.toString(), omitted.toString(), id);
+  }
+});
+
+test('Antigravity enum choices distinguish the gateway host from CPA defaults and gzip zero from unset', () => {
+  assert.deepEqual(field('antigravityRefreshMode').options?.map(({ value }) => value), ANTIGRAVITY_REFRESH_MODES);
+  const platform = field('antigravityUserAgentPlatform');
+  const values = platform.options?.map(({ value }) => value);
+  assert.deepEqual(values?.slice(0, 2), ['', 'host']);
+  assert.equal(new Set(values).size, 49);
+  for (const pair of ['darwin/arm64', 'linux/amd64', 'openbsd/riscv64', 'wasip1/wasm']) {
+    assert.ok(values?.includes(pair), pair);
+  }
+  assert.ok(!values?.includes('windows/arm'));
+  const gzip = field('antigravityGzipRequestMinBytes');
+  assert.equal(gzip.min, -1);
+  assert.equal(gzip.precision, 0);
+
+  const baseline = parseDocument(ANTIGRAVITY_YAML);
+  baseline.setIn(platform.yamlPath, 'darwin/arm64');
+  baseline.setIn(gzip.yamlPath, 0);
+  const draft = baseline.clone();
+  updateFieldWithBaseline(draft, baseline, platform, '');
+  updateFieldWithBaseline(draft, baseline, gzip, null);
+  assert.deepEqual(computeConfigChanges(baseline, draft), [
+    { path: platform.yamlPath, remove: true },
+    { path: gzip.yamlPath, value: -1 },
+  ]);
+});
+
+test('Antigravity refresh lead accepts positive Go durations without changing whole-second TTL validation', () => {
+  const refresh = field('antigravityRefreshLead');
+  const baseline = parseDocument(ANTIGRAVITY_YAML);
+  const draft = baseline.clone();
+  for (const valid of ['', '5m', '500ms', '+1h30m', '1ns']) {
+    updateFieldWithBaseline(draft, baseline, refresh, valid);
+    assert.deepEqual(validateConfigStringFields(draft), {}, valid);
+  }
+  for (const invalid of ['0', '-1s', '0.1ns', '5', '5d', ' 5m ', ' ', '2562048h']) {
+    updateFieldWithBaseline(draft, baseline, refresh, invalid);
+    assert.deepEqual(validateConfigStringFields(draft), { [refresh.id]: { kind: 'positive_duration' } }, invalid);
+  }
+  updateFieldWithBaseline(draft, baseline, refresh, '500ms');
+  updateFieldWithBaseline(draft, baseline, field('thoughtSignatureTTL'), '500ms');
+  assert.deepEqual(validateConfigStringFields(draft), { thoughtSignatureTTL: { kind: 'too_short' } });
 });
