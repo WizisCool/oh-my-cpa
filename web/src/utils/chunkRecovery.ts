@@ -1,6 +1,7 @@
 const CHUNK_RELOAD_STORAGE_KEY = 'omc:chunk-reload:v1';
 const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
 const RESUME_PRELOAD_GRACE_MS = 5_000;
+const SUPPRESSED_PRELOAD_MICROTASK_TICKS = 16;
 
 const MODULE_LOAD_FAILURES = [
   /Failed to fetch dynamically imported module/i,
@@ -24,6 +25,149 @@ interface ResumeGraceState {
 
 let reloadPending: PendingReloadState | null = null;
 let lastResumeGrace: ResumeGraceState | null = null;
+const suppressedPreloadErrors = new WeakSet<object>();
+const activeOptionalPreloads = new Set<Promise<void>>();
+
+function drainMicrotasks(ticks: number): Promise<void> {
+  let chain = Promise.resolve();
+  for (let i = 0; i < ticks; i += 1) {
+    chain = chain.then(() => undefined);
+  }
+  return chain;
+}
+
+export function isSuppressedPreloadError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && suppressedPreloadErrors.has(error);
+}
+
+export interface OptionalChunkLoaderOptions<T> {
+  readonly findChunkUrl?: (pattern: RegExp) => string | null;
+  readonly probeChunk?: (url: string) => Promise<boolean>;
+  readonly importByUrl?: (url: string) => Promise<T>;
+}
+
+function defaultFindChunkUrl(pattern: RegExp): string | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null;
+  const links = document.head?.querySelectorAll<HTMLLinkElement>('link[href]');
+  if (!links) return null;
+  const origin = window.location.origin;
+  for (let i = links.length - 1; i >= 0; i -= 1) {
+    const rawHref = links[i]?.href;
+    if (!rawHref) continue;
+    try {
+      const parsed = new URL(rawHref, origin);
+      if (parsed.origin !== origin) continue;
+      if (pattern.test(parsed.pathname)) {
+        return `${parsed.origin}${parsed.pathname}`;
+      }
+    } catch {
+      // Ignore malformed link href attributes.
+    }
+  }
+  return null;
+}
+
+async function defaultProbeChunk(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(url, { credentials: 'same-origin', cache: 'no-cache' });
+    if (!response.ok) return false;
+    const contentType = response.headers.get('content-type') ?? '';
+    return !contentType || /javascript|ecmascript/i.test(contentType);
+  } catch {
+    return false;
+  }
+}
+
+function defaultImportByUrl<T>(url: string): Promise<T> {
+  return import(/* @vite-ignore */ url) as Promise<T>;
+}
+
+/**
+ * Wraps an optional dynamic import so failed prefetches and explicit loads neither trigger a
+ * full-page reload nor remain permanently poisoned in the browser's HTML module map when retried
+ * in the same document after the asset recovers.
+ */
+export function createOptionalChunkLoader<T>(
+  importModule: () => Promise<T>,
+  chunkPattern: RegExp,
+  options: OptionalChunkLoaderOptions<NoInfer<T>> = {},
+): () => Promise<T> {
+  const findChunkUrl = options.findChunkUrl ?? defaultFindChunkUrl;
+  const probeChunk = options.probeChunk ?? defaultProbeChunk;
+  const importByUrl = options.importByUrl ?? defaultImportByUrl;
+  let hasFailedOnce = false;
+  let retrySeq = 0;
+
+  return () => {
+    if (!hasFailedOnce) {
+      return suppressChunkReload(importModule).catch((error: unknown) => {
+        if (isModuleLoadFailure(error)) {
+          hasFailedOnce = true;
+        }
+        throw error;
+      });
+    }
+
+    const chunkUrl = findChunkUrl(chunkPattern);
+    if (!chunkUrl) {
+      return suppressChunkReload(importModule);
+    }
+
+    return suppressChunkReload(async () => {
+      const isReachable = await probeChunk(chunkUrl);
+      if (!isReachable) {
+        throw new TypeError(`Failed to fetch dynamically imported module: ${chunkUrl}`);
+      }
+      retrySeq += 1;
+      return await importByUrl(`${chunkUrl}?retry=${retrySeq}`);
+    });
+  };
+}
+
+/**
+ * Runs an optional, locally-recoverable dynamic import without triggering the global
+ * `vite:preloadError` full-page reload while preserving Vite's original rejection for the caller.
+ */
+export function suppressChunkReload<T>(load: () => Promise<T>): Promise<T> {
+  let settleBarrier!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    settleBarrier = resolve;
+  });
+  activeOptionalPreloads.add(barrier);
+
+  let settled = false;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    activeOptionalPreloads.delete(barrier);
+    settleBarrier();
+  };
+
+  let pending: Promise<T>;
+  try {
+    pending = load();
+  } catch (error: unknown) {
+    if (typeof error === 'object' && error !== null) {
+      suppressedPreloadErrors.add(error);
+    }
+    finish();
+    throw error;
+  }
+
+  return Promise.resolve(pending).then(
+    (value) => {
+      finish();
+      return value;
+    },
+    (error: unknown) => {
+      if (typeof error === 'object' && error !== null) {
+        suppressedPreloadErrors.add(error);
+      }
+      finish();
+      throw error;
+    },
+  );
+}
 
 export function isModuleLoadFailure(error: unknown): boolean {
   return error instanceof Error && MODULE_LOAD_FAILURES.some((pattern) => pattern.test(error.message));
@@ -186,15 +330,33 @@ export function installChunkLoadRecovery(
     }
   };
 
+  let disposed = false;
+
   const onPreloadError = (event: Event) => {
     const payload = (event as Event & { payload?: unknown }).payload;
-    if (!isModuleLoadFailure(payload)) return;
+    if (!isModuleLoadFailure(payload) || isSuppressedPreloadError(payload)) return;
     // Keep the original rejection rather than calling event.preventDefault(), which causes Vite's
     // preload helper to resolve to undefined and mask chunk failures as property-read TypeErrors.
     // Mobile OSes frequently abort in-flight background/resume module fetches as sockets wake up;
     // `attemptChunkReload` enforces both visibility and the post-resume grace window across both
     // `vite:preloadError` and `RouteErrorPage` automatic recovery paths.
-    attemptChunkReload({ ...options, isVisible });
+    if (activeOptionalPreloads.size === 0) {
+      attemptChunkReload({ ...options, isVisible });
+      return;
+    }
+    // An optional locally-recovered import is in flight. Vite dispatches `vite:preloadError`
+    // synchronously before rethrowing the exact `payload` Error instance to the caller's import
+    // promise. Race settlement of the snapshotted optional loads against a bounded microtask drain
+    // so optional failures are attributed by object identity while concurrent required-route
+    // failures still recover without waiting on slow optional downloads.
+    const snapshot = [...activeOptionalPreloads];
+    void Promise.race([
+      Promise.all(snapshot),
+      drainMicrotasks(SUPPRESSED_PRELOAD_MICROTASK_TICKS),
+    ]).then(() => {
+      if (disposed || isSuppressedPreloadError(payload)) return;
+      attemptChunkReload({ ...options, isVisible });
+    });
   };
 
   target.addEventListener('vite:preloadError', onPreloadError);
@@ -203,6 +365,7 @@ export function installChunkLoadRecovery(
   doc?.addEventListener('visibilitychange', onVisibilityChange);
 
   return () => {
+    disposed = true;
     clearOwnedGrace();
     target.removeEventListener('vite:preloadError', onPreloadError);
     target.removeEventListener('pagehide', onPageHide);

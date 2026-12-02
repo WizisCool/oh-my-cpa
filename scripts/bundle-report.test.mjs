@@ -15,7 +15,7 @@ const SEARCHABLE_LANGUAGE_MODULES = [
 function validGraph() {
   return [
     makeChunk('assets/index.js', ['web/src/main.tsx', 'web/src/App.tsx'], {
-      dynamicImports: ['assets/AppLayout.js', 'assets/ConfigPage.js', 'assets/sandbox.js'],
+      dynamicImports: ['assets/AppLayout.js', 'assets/ConfigPage.js', 'assets/DashboardPage.js', 'assets/sandbox.js'],
     }),
     makeChunk('assets/AppLayout.js', ['web/src/components/common/AppLayout.tsx', 'web/src/components/common/HeaderNav.tsx'], {
       imports: ['assets/index.js', 'assets/language-picker.js'],
@@ -28,6 +28,17 @@ function validGraph() {
     makeChunk('assets/YamlSourceEditor.js', [
       'web/src/components/config/YamlSourceEditor.tsx',
       'node_modules/monaco-editor/esm/vs/editor/editor.api.js',
+    ]),
+    makeChunk('assets/DashboardPage.js', [
+      'web/src/pages/DashboardPage.tsx',
+      'web/src/components/dashboard/TokenHeatmap.tsx',
+    ], {
+      imports: ['assets/index.js'],
+      dynamicImports: ['assets/TokenHeatmap3D.js'],
+    }),
+    makeChunk('assets/TokenHeatmap3D.js', [
+      'web/src/components/dashboard/TokenHeatmap3D.tsx',
+      'web/src/types/tokenHeatmap3d.ts',
     ]),
     makeChunk('assets/sandbox.js', ['web/src/demo/sandbox.ts']),
     makeChunk('assets/language-picker.js', SEARCHABLE_LANGUAGE_MODULES),
@@ -106,4 +117,19 @@ test('rejects ConfigPage statically importing the YAML editor or monaco-editor',
   assert.equal(violations.length, 2);
   assert.ok(violations.some((entry) => entry.includes('web/src/components/config/YamlSourceEditor.tsx loads with ConfigPage')));
   assert.ok(violations.some((entry) => entry.includes('node_modules/monaco-editor/esm/vs/editor/editor.api.js loads with ConfigPage')));
+});
+
+test('rejects DashboardPage statically reaching TokenHeatmap3D or its 3D geometry module', () => {
+  const chunks = validGraph();
+  const dashboardIndex = chunks.findIndex((chunk) => chunk.file === 'assets/DashboardPage.js');
+  chunks[dashboardIndex] = makeChunk('assets/DashboardPage.js', [
+    'web/src/pages/DashboardPage.tsx',
+    'web/src/components/dashboard/TokenHeatmap.tsx',
+  ], {
+    imports: ['assets/index.js', 'assets/TokenHeatmap3D.js'],
+  });
+  const violations = findLoadingViolations(chunks, ['assets/index.js']);
+  assert.equal(violations.length, 2);
+  assert.ok(violations.some((entry) => entry.includes('web/src/components/dashboard/TokenHeatmap3D.tsx loads with DashboardPage')));
+  assert.ok(violations.some((entry) => entry.includes('web/src/types/tokenHeatmap3d.ts loads with DashboardPage')));
 });
