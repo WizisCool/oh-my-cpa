@@ -1,7 +1,6 @@
 import React from 'react';
 import { useMorphedProps } from '../../../charts/useChartMorph';
 import {
-  Bar,
   CartesianGrid,
   ComposedChart,
   Line,
@@ -15,9 +14,9 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from '@/components/ui/chart';
-import { STACK_CAP_KEY, stackCapOf } from '../../../charts/stackCap';
-import { GLIDE_SEGMENT_LIMIT, glideStackShape } from '../../../charts/barGlide';
 import { BucketBrush } from '../../../charts/BucketBrush';
+import { StackedColumns, type StackedReadout, type StackedSeries } from '../../../charts/StackedColumns';
+import { evenTickIndices } from '../../../charts/stackedColumns';
 import dayjs from '../../../utils/time';
 import { useTimeZone } from '../../../utils/TimeZoneProvider';
 import { useT } from '../../../i18n';
@@ -70,29 +69,145 @@ function seriesKey(id: string): string {
   return `s:${id}`;
 }
 
-const InsightsTrendChartView: React.FC<InsightsTrendChartProps> = ({
-  bucketStarts,
-  bucket,
-  groups,
-  tooltipGroups,
-  totals,
-  totalSamples,
-  colorOf,
-  labelOf,
-  metric,
-  showTotal,
-  onSelectGroup,
-  totalLabel,
-  label,
-  onBrush,
-  height = 280,
-}) => {
-  useTimeZone();
+/**
+ * The one readout both drawings give a bucket: the series that moved in it, then the bucket's total.
+ * It names every contributor, the ones folded into the remainder included; a reading of the drawn
+ * remainder itself lists the drawn series instead, so that segment has a row of its own and nothing
+ * is counted twice.
+ */
+function useBucketReadout({ bucketStarts, bucket, groups, tooltipGroups, totals, totalSamples, colorOf, labelOf, metric, showTotal, totalLabel }: InsightsTrendChartProps) {
   const t = useT();
   const { theme } = useTheme();
   const { style } = useTokenDisplayStyle();
   const { formatMetric } = useInsightsFormat();
   const isAdditive = isAdditiveMetric(metric);
+
+  const sampleNote = React.useCallback(
+    (sample: number) => {
+      if (isAdditive || sample <= 0) return undefined;
+      return t('insights.sample_note', { n: formatMetric('requests', sample, style) });
+    },
+    [formatMetric, isAdditive, style, t],
+  );
+
+  return (idx: number, seriesId: string | null = null): StackedReadout => {
+    const isDrawnOnly = seriesId !== null
+      && !tooltipGroups.some((group) => group.id === seriesId)
+      && groups.some((group) => group.id === seriesId);
+    const contributors = isDrawnOnly ? groups : tooltipGroups;
+    const heading = dayjs(bucketStarts[idx]).format(TOOLTIP_FORMATS[bucket]);
+    const total = totals[idx] ?? null;
+    if (total === null) return { heading, rows: [{ value: t('insights.no_requests_bucket') }] };
+
+    const contributorRows = contributors
+      .filter((group) => {
+        const val = group.values[idx];
+        return val !== null && val !== undefined && val !== 0;
+      })
+      .map((group) => {
+        const val = group.values[idx]!;
+        return {
+          key: group.id,
+          name: labelOf(group.id),
+          color: colorOf(group.id),
+          value: formatMetric(metric, val, style),
+          share: isAdditive && contributors.length > 1 ? formatShare(total > 0 ? val / total : null) : undefined,
+          note: sampleNote(group.samples[idx] ?? 0),
+        };
+      });
+
+    return {
+      heading,
+      rows: [
+        ...contributorRows,
+        {
+          key: TOTAL_SERIES_KEY,
+          name: totalLabel,
+          color: showTotal ? theme.palette.muted : undefined,
+          indicator: showTotal ? 'dashed' : 'dot',
+          value: formatMetric(metric, total, style),
+          note: sampleNote(totalSamples[idx] ?? 0),
+          isTotal: contributorRows.length > 0,
+        },
+      ],
+    };
+  };
+}
+
+function useRenderedSeriesNames({ groups, labelOf, showTotal, totalLabel }: InsightsTrendChartProps): string {
+  return React.useMemo(
+    () => JSON.stringify([...groups.map((group) => labelOf(group.id)), ...(showTotal ? [totalLabel] : [])]),
+    [groups, labelOf, showTotal, totalLabel],
+  );
+}
+
+/**
+ * An additive metric stacks its groups per bucket. The segments are keyed by group, so picking one
+ * out of the stack slides it to the baseline while the others leave, and a poll eases every column to
+ * its revision.
+ */
+const InsightsTrendColumns: React.FC<InsightsTrendChartProps> = (props) => {
+  const { bucketStarts, bucket, groups, colorOf, metric, onSelectGroup, label, onBrush, height = 280 } = props;
+  useTimeZone();
+  const { style } = useTokenDisplayStyle();
+  const { formatMetric } = useInsightsFormat();
+  const readout = useBucketReadout(props);
+  const seriesNames = useRenderedSeriesNames(props);
+
+  const series = React.useMemo<StackedSeries[]>(
+    () => groups.map((group) => ({ id: group.id, key: group.id, color: colorOf(group.id) })),
+    [colorOf, groups],
+  );
+  const values = React.useMemo(
+    () => bucketStarts.map((_, idx) => groups.map((group) => group.values[idx] ?? 0)),
+    [bucketStarts, groups],
+  );
+  const tickIndices = React.useMemo(() => evenTickIndices(bucketStarts.length, height < 250 ? 4 : 8), [bucketStarts.length, height]);
+
+  return (
+    <StackedColumns
+      data-testid="insights-trend-chart"
+      data-series={seriesNames}
+      series={series}
+      values={values}
+      label={label}
+      tickIndices={tickIndices}
+      tickLabel={(idx) => dayjs(bucketStarts[idx]).format(LABEL_FORMATS[bucket])}
+      readout={readout}
+      formatValue={(value) => formatMetric(metric, value, style)}
+      onPickSeries={onSelectGroup}
+      onClear={() => onSelectGroup(null)}
+      onBrush={onBrush}
+      height={height}
+    />
+  );
+};
+
+/** A measured average (latency) cannot be stacked, so each group is a line and the selection a dashed one. */
+const InsightsTrendLinesView: React.FC<InsightsTrendChartProps> = (props) => {
+  const {
+    bucketStarts,
+    bucket,
+    groups,
+    totals,
+    totalSamples,
+    colorOf,
+    labelOf,
+    metric,
+    showTotal,
+    onSelectGroup,
+    totalLabel,
+    label,
+    onBrush,
+    height = 280,
+  } = props;
+  useTimeZone();
+  const t = useT();
+  const { theme } = useTheme();
+  const { style } = useTokenDisplayStyle();
+  const { formatMetric } = useInsightsFormat();
+  const readout = useBucketReadout(props);
+  const seriesNames = useRenderedSeriesNames(props);
 
   const didInteractSeriesRef = React.useRef(false);
 
@@ -113,7 +228,6 @@ const InsightsTrendChartView: React.FC<InsightsTrendChartProps> = ({
         for (const group of groups) {
           row[seriesKey(group.id)] = group.values[index] ?? null;
         }
-        row[STACK_CAP_KEY] = stackCapOf(row, groups.map((group) => seriesKey(group.id)));
         return row;
       }),
     [bucketStarts, categories, groups, totals],
@@ -131,7 +245,6 @@ const InsightsTrendChartView: React.FC<InsightsTrendChartProps> = ({
   }, [colorOf, groups, labelOf, showTotal, theme.palette.muted, totalLabel]);
 
   const noUsageRuns = React.useMemo(() => {
-    if (isAdditive) return [];
     const runs: number[][] = [];
     for (let idx = 0; idx < totalSamples.length; idx += 1) {
       if ((totalSamples[idx] ?? 0) > 0) continue;
@@ -140,27 +253,11 @@ const InsightsTrendChartView: React.FC<InsightsTrendChartProps> = ({
       else runs.push([idx]);
     }
     return runs;
-  }, [isAdditive, totalSamples]);
+  }, [totalSamples]);
 
   const longestQuietRun = React.useMemo(
     () => noUsageRuns.reduce<number[]>((best, run) => (run.length > best.length ? run : best), []),
     [noUsageRuns],
-  );
-
-  const sampleNote = React.useCallback(
-    (sample: number) => {
-      if (isAdditive || sample <= 0) return undefined;
-      return t('insights.sample_note', { n: formatMetric('requests', sample, style) });
-    },
-    [formatMetric, isAdditive, style, t],
-  );
-
-  const renderedSeriesNames = React.useMemo(
-    () => [
-      ...groups.map((group) => labelOf(group.id)),
-      ...(showTotal ? [totalLabel] : []),
-    ],
-    [groups, labelOf, showTotal, totalLabel],
   );
 
   return (
@@ -169,7 +266,7 @@ const InsightsTrendChartView: React.FC<InsightsTrendChartProps> = ({
       role="img"
       aria-label={label}
       data-testid="insights-trend-chart"
-      data-series={JSON.stringify(renderedSeriesNames)}
+      data-series={seriesNames}
       style={{ height }}
       initialDimension={{ width: 760, height }}
       onClick={() => {
@@ -187,8 +284,7 @@ const InsightsTrendChartView: React.FC<InsightsTrendChartProps> = ({
         <CartesianGrid vertical={false} />
         <XAxis
           dataKey="bucketIndex"
-          // Bands in both modes: a line-only chart would otherwise take a point scale, and the brush
-          // reads the plot as equal bucket bands.
+          // Bands, so the brush reads the plot as equal bucket bands rather than a point scale.
           scale="band"
           tickLine={false}
           axisLine={false}
@@ -224,132 +320,65 @@ const InsightsTrendChartView: React.FC<InsightsTrendChartProps> = ({
           content={
             <ChartTooltipContent
               buildRows={(payload) => {
-                const entry = payload[0]?.payload as { bucketIndex: number; start: number } | undefined;
-                if (!entry) return null;
-                const idx = entry.bucketIndex;
-                const heading = dayjs(entry.start).format(TOOLTIP_FORMATS[bucket]);
-                const total = totals[idx] ?? null;
-
-                if (total === null) {
-                  return {
-                    heading,
-                    rows: [{ value: t('insights.no_requests_bucket') }],
-                  };
-                }
-
-                const contributorRows = tooltipGroups
-                  .filter((group) => {
-                    const val = group.values[idx];
-                    return val !== null && val !== undefined && val !== 0;
-                  })
-                  .map((group) => {
-                    const val = group.values[idx]!;
-                    return {
-                      key: group.id,
-                      name: labelOf(group.id),
-                      color: colorOf(group.id),
-                      value: formatMetric(metric, val, style),
-                      share:
-                        isAdditive && tooltipGroups.length > 1
-                          ? formatShare(total > 0 ? val / total : null)
-                          : undefined,
-                      note: sampleNote(group.samples[idx] ?? 0),
-                    };
-                  });
-
-                return {
-                  heading,
-                  rows: [
-                    ...contributorRows,
-                    {
-                      key: TOTAL_SERIES_KEY,
-                      name: totalLabel,
-                      color: showTotal ? theme.palette.muted : undefined,
-                      indicator: showTotal ? 'dashed' : 'dot',
-                      value: formatMetric(metric, total, style),
-                      note: sampleNote(totalSamples[idx] ?? 0),
-                      isTotal: contributorRows.length > 0,
-                    },
-                  ],
-                };
+                const entry = payload[0]?.payload as { bucketIndex: number } | undefined;
+                return entry ? readout(entry.bucketIndex) : null;
               }}
             />
           }
         />
-        {isAdditive
-          ? groups.map((group) => {
-              const key = seriesKey(group.id);
-              const color = colorOf(group.id);
-              return (
-                <Bar
-                  key={group.id}
-                  dataKey={key}
-                  name={labelOf(group.id)}
-                  stackId="total"
-                  maxBarSize={28}
-                  fill={color}
-                  shape={glideStackShape(key)}
-                  isAnimationActive={false}
-                  onClick={() => {
-                    didInteractSeriesRef.current = true;
-                    onSelectGroup(group.id);
-                  }}
-                />
-              );
-            })
-          : groups.map((group) => {
-              const key = seriesKey(group.id);
-              const color = colorOf(group.id);
-              return (
-                <Line
-                  key={group.id}
-                  type="monotone"
-                  dataKey={key}
-                  name={labelOf(group.id)}
-                  stroke={color}
-                  strokeWidth={showTotal ? 1.5 : 1.75}
-                  strokeOpacity={showTotal ? 0.72 : 1}
-                  connectNulls={false}
-                  dot={(dotProps) => {
-                    const { cx, cy, index, value } = dotProps as {
-                      cx?: number;
-                      cy?: number;
-                      index?: number;
-                      value?: number | null;
-                    };
-                    if (cx === undefined || cy === undefined || value === null || value === undefined) {
-                      return <g key={`empty-${index}`} />;
-                    }
-                    const isThin = (group.samples[index ?? 0] ?? 0) < LOW_SAMPLE_REQUESTS;
-                    return (
-                      <circle
-                        key={`dot-${index}`}
-                        cx={cx}
-                        cy={cy}
-                        r={isThin ? 2.5 : 2.25}
-                        fill={isThin ? 'var(--bg)' : color}
-                        stroke={color}
-                        strokeWidth={isThin ? 1.25 : 0}
-                      />
-                    );
-                  }}
-                  activeDot={{
-                    r: 3.5,
-                    fill: color,
-                    strokeWidth: 0,
-                    onClick: () => {
-                      didInteractSeriesRef.current = true;
-                      onSelectGroup(group.id);
-                    },
-                  }}
-                  onClick={() => {
-                    didInteractSeriesRef.current = true;
-                    onSelectGroup(group.id);
-                  }}
-                  isAnimationActive={false}
-                />
-              );
-            })}
+        {groups.map((group) => {
+          const key = seriesKey(group.id);
+          const color = colorOf(group.id);
+          return (
+            <Line
+              key={group.id}
+              type="monotone"
+              dataKey={key}
+              name={labelOf(group.id)}
+              stroke={color}
+              strokeWidth={showTotal ? 1.5 : 1.75}
+              strokeOpacity={showTotal ? 0.72 : 1}
+              connectNulls={false}
+              dot={(dotProps) => {
+                const { cx, cy, index, value } = dotProps as {
+                  cx?: number;
+                  cy?: number;
+                  index?: number;
+                  value?: number | null;
+                };
+                if (cx === undefined || cy === undefined || value === null || value === undefined) {
+                  return <g key={`empty-${index}`} />;
+                }
+                const isThin = (group.samples[index ?? 0] ?? 0) < LOW_SAMPLE_REQUESTS;
+                return (
+                  <circle
+                    key={`dot-${index}`}
+                    cx={cx}
+                    cy={cy}
+                    r={isThin ? 2.5 : 2.25}
+                    fill={isThin ? 'var(--bg)' : color}
+                    stroke={color}
+                    strokeWidth={isThin ? 1.25 : 0}
+                  />
+                );
+              }}
+              activeDot={{
+                r: 3.5,
+                fill: color,
+                strokeWidth: 0,
+                onClick: () => {
+                  didInteractSeriesRef.current = true;
+                  onSelectGroup(group.id);
+                },
+              }}
+              onClick={() => {
+                didInteractSeriesRef.current = true;
+                onSelectGroup(group.id);
+              }}
+              isAnimationActive={false}
+            />
+          );
+        })}
         {showTotal && (
           <Line
             type="monotone"
@@ -369,40 +398,22 @@ const InsightsTrendChartView: React.FC<InsightsTrendChartProps> = ({
   );
 };
 
-function isSameAxis(next: readonly number[], current: readonly number[]): boolean {
-  return next === current || (next.length === current.length && next.every((start, index) => start === current[index]));
-}
-
 /**
- * Whether the next drawing is the same bars changing: stacked bars on both sides, on the same
- * buckets, sharing a series, and few enough segments to move within a frame. Picking a series out of
- * the stack, a legend toggle, another additive metric or a poll's revision glides; another grouping,
- * window or bucket size is another picture, and cross-fades.
+ * The lines take their props through `useChartMorph`: a new dataset is one render of the marks inside
+ * a compositor cross-fade, never a library tween that re-renders every SVG mark on every frame.
  */
-function canGlide(next: InsightsTrendChartProps, current: InsightsTrendChartProps): boolean {
-  if (!isAdditiveMetric(next.metric) || !isAdditiveMetric(current.metric)) return false;
-  if (next.bucket !== current.bucket || !isSameAxis(next.bucketStarts, current.bucketStarts)) return false;
-  // The folded remainder keeps its id in every grouping, so the series alone cannot tell them apart.
-  if (next.groupingDimension !== current.groupingDimension) return false;
-  if (next.groups.length * next.bucketStarts.length > GLIDE_SEGMENT_LIMIT) return false;
-  const drawn = new Set(current.groups.map((group) => group.id));
-  return next.groups.some((group) => drawn.has(group.id));
-}
-
-/**
- * The chart takes its props through `useChartMorph`: a new dataset is one render of the marks, never
- * a library tween that re-renders every SVG mark on every frame - which is what made a filter or
- * metric change stall the page. The same bars changing glide segment by segment; anything else
- * cross-fades on the compositor.
- */
-const InsightsTrendChartPlot = React.memo(InsightsTrendChartView);
-export const InsightsTrendChart = React.memo<InsightsTrendChartProps>((props) => {
-  const { shown, scopeRef } = useMorphedProps(props, canGlide);
+const InsightsTrendLinesPlot = React.memo(InsightsTrendLinesView);
+const InsightsTrendLines: React.FC<InsightsTrendChartProps> = (props) => {
+  const { shown, scopeRef } = useMorphedProps(props);
   return (
-    <div ref={scopeRef} className="omc-chart-morph omc-chart-glide">
-      <InsightsTrendChartPlot {...shown} />
+    <div ref={scopeRef} className="omc-chart-morph">
+      <InsightsTrendLinesPlot {...shown} />
     </div>
   );
-});
+};
+
+export const InsightsTrendChart = React.memo<InsightsTrendChartProps>((props) =>
+  isAdditiveMetric(props.metric) ? <InsightsTrendColumns {...props} /> : <InsightsTrendLines {...props} />,
+);
 InsightsTrendChart.displayName = 'InsightsTrendChart';
 export default InsightsTrendChart;

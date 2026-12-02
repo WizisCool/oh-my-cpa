@@ -94,6 +94,9 @@ import {
 import { AgentUserMessage } from '../src/pages/agent/AgentMessage';
 import { I18nProvider, useI18n, useT, type MessageKey } from '../src/i18n';
 import { ThemeProvider } from '../src/theme/ThemeContext';
+import { StackedColumns, type StackedSeries } from '../src/charts/StackedColumns';
+import { InsightsTrendChart } from '../src/pages/insights/charts/InsightsTrendChart';
+import { FOLDED_ID, type TrendGroup } from '../src/types/insightsCube';
 import { DashboardTrendChart } from '../src/charts/DashboardTrendChart';
 import { RollingNumber, RollingNumberGroup } from '../src/components/dashboard/RollingNumber';
 import { formatCacheRate } from '../src/theme/cacheScale';
@@ -3184,6 +3187,67 @@ describe('DashboardTrendChart native SVG sparkline', () => {
     const updatedPath = surface.container.querySelector('svg path[fill="none"]')?.getAttribute('d');
     expect(updatedPath).not.toBe(initialPath);
     expect(startViewTransition).not.toHaveBeenCalled();
+  });
+});
+
+describe('StackedColumns reading', () => {
+  it('keeps a keyboard reading on its series when a redraw reorders the stack', () => {
+    const onPickSeries = vi.fn();
+    const readout = vi.fn((index: number) => ({ heading: `bucket-${index}`, rows: [] }));
+    const a: StackedSeries = { id: 'a', key: 'a', color: 'red' };
+    const b: StackedSeries = { id: 'b', key: 'b', color: 'blue' };
+    const chart = (series: StackedSeries[], values: number[][]) => (
+      <StackedColumns series={series} values={values} label="Trend" tickIndices={[0, 1]} tickLabel={(index) => `t${index}`} readout={readout} onPickSeries={onPickSeries} />
+    );
+    const view = render(chart([a, b], [[3, 1], [2, 2]]));
+    const plot = screen.getByRole('group', { name: 'Trend' });
+
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    fireEvent.keyDown(plot, { key: 'ArrowUp' });
+    expect(readout).toHaveBeenLastCalledWith(0, 'a');
+
+    // A poll moves b ahead of a: the reading stays on a, now at the other rank.
+    view.rerender(chart([b, a], [[1, 3], [2, 2]]));
+    expect(readout).toHaveBeenLastCalledWith(0, 'a');
+    fireEvent.keyDown(plot, { key: 'Enter' });
+    expect(onPickSeries).toHaveBeenCalledWith('a');
+
+    // A series no longer in the stack is not read; the column still is.
+    view.rerender(chart([b], [[1], [2]]));
+    expect(readout).toHaveBeenLastCalledWith(0, null);
+  });
+
+  it('gives the drawn remainder a row of its own when it is the segment read', () => {
+    const group = (id: string, value: number, folded = false): TrendGroup => ({ id, folded, values: [value], samples: [1] });
+    renderWithOmc(
+      <ThemeProvider>
+        <InsightsTrendChart
+          bucketStarts={[1_700_000_000_000]}
+          bucket="day"
+          groupingDimension="model"
+          groups={[group('opus', 6), group(FOLDED_ID, 4, true)]}
+          tooltipGroups={[group('opus', 6), group('haiku', 3), group('mini', 1)]}
+          totals={[10]}
+          totalSamples={[3]}
+          colorOf={() => 'red'}
+          labelOf={(id) => (id === FOLDED_ID ? 'Others' : id)}
+          metric="requests"
+          showTotal={false}
+          onSelectGroup={() => undefined}
+          totalLabel="Total"
+          label="Requests trend"
+        />
+      </ThemeProvider>,
+    );
+    const plot = screen.getByRole('group', { name: 'Requests trend' });
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    // The whole column names every contributor, the folded ones included.
+    expect(screen.getByText('haiku')).toBeTruthy();
+    expect(screen.queryByText('Others')).toBeNull();
+
+    fireEvent.keyDown(plot, { key: 'ArrowDown' });
+    expect(screen.getByText('Others')).toBeTruthy();
+    expect(screen.queryByText('haiku')).toBeNull();
   });
 });
 

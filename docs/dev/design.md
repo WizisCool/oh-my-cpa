@@ -464,13 +464,20 @@ Charts are the exception. A chart's marks are hundreds of SVG nodes, so a new da
 once inside an element-scoped view transition
 ([`useChartMorph`](../../web/src/charts/useChartMorph.ts)) that cross-fades the chart on the
 compositor, and the chart library's own tween stays off. Where motion is reduced the new data simply
-lands, and so does a cross-fade where scoped transitions are missing. A stacked bar chart whose next
-drawing keeps its buckets and some of its series (a series picked out of the stack, a legend toggle,
-another metric, a revision) glides instead ([`barGlide`](../../web/src/charts/barGlide.tsx)): each
-segment drawn on both sides travels from its old box to its new one on one Web Animations transform,
-an arriving segment fades in where it belongs once the others are nearly home, and a leaving one
-goes at once, so the reader sees the same bars change rather than one picture replace another.
-Another grouping, window or bucket size, or more segments than a frame can move, still cross-fades.
+lands, and so does a cross-fade where scoped transitions are missing.
+
+Stacked columns over time are the console's own drawing
+([`StackedColumns`](../../web/src/charts/StackedColumns.tsx)) rather than a library's, because they
+are read by running along them. The column under the pointer, a finger or the arrow keys is picked
+up onto the selected plate at once while the others step back - their colour mixed toward the
+ground, never faded - and one readout glides beside it on the `answer` spring. A pointer on a segment
+reads that series: the rest of its column steps back too, its row leads the readout and a click
+chooses it; the arrow keys reach the same with up and down. Empty plot above the columns reads
+nothing. A share too thin to
+draw apart from its neighbours is left out of the drawing, never out of the readout. A new drawing eases each segment to
+its new height a beat after its left neighbour, and the first one grows out of the baseline once it
+is on screen, so a poll, a regrouping or a series picked out of the stack reads as the same columns
+changing. A drawing with more segments than a frame can move lands at once.
 
 The request list is the other exception. Its rows are virtualized and placed by transforms the list
 owns, so a record arriving at the live edge is carried in by the list itself
