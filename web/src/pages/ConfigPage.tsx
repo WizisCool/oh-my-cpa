@@ -336,7 +336,7 @@ export const ConfigPage: React.FC = () => {
             </ActionMenu>
           </div>
           {viewMode === 'visual' && (
-            <SearchInput size="small" className="config-search-input"
+            <SearchInput size="sm" className="config-search-input"
               label={t('cfg.search_placeholder')}
               value={searchQuery} onChange={setSearchQuery} />
           )}
@@ -636,7 +636,7 @@ export const ConfigPage: React.FC = () => {
         open={Boolean(conflictState)}
         title={t('cfg.conflict_title')}
         footer={[
-          <CopyButton key="copy" showLabel size="middle" text={rawYaml} label={t('cfg.conflict_copy')} />,
+          <CopyButton key="copy" showLabel size="default" text={rawYaml} label={t('cfg.conflict_copy')} />,
           <Button
             key="reload"
             variant="primary"

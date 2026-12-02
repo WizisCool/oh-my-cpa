@@ -753,7 +753,7 @@ const WeightControl: React.FC<{
         <label key={member.weights[index]?.index ?? index} className={styles['weight-row']}>
           <span>{weights.length > 1 ? t('orch.weight_key', { n: index + 1 }) : t('orch.weight')}</span>
           <NumberInput
-            size="small"
+            size="sm"
             min={0}
             max={MAX_WEIGHT}
             precision={0}

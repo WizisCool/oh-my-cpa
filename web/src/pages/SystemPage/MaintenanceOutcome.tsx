@@ -80,7 +80,7 @@ export const MaintenanceRunning: React.FC<{ actionLabel: string }> = ({ actionLa
   return (
     <section className={styles['maintenance-outcome']} data-tone="running" data-testid="sys-maintenance-running">
       <div className={styles['maintenance-outcome-head']}>
-        <span className={styles['maintenance-outcome-icon']} aria-hidden="true"><Spinner size="small" role="presentation" aria-live="off" /></span>
+        <span className={styles['maintenance-outcome-icon']} aria-hidden="true"><Spinner size="sm" role="presentation" aria-live="off" /></span>
         <span className={styles['maintenance-outcome-title']}>{t('sys.maintenance_in_progress', { action: actionLabel })}</span>
       </div>
     </section>

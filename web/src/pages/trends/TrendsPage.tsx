@@ -358,7 +358,7 @@ export const TrendsPage: React.FC = () => {
   const isHourAllowed = !shownWindow || shownWindow.to - shownWindow.from <= HOUR_LIMIT_MS;
   const bucketControl = (
     <Select
-      size="small"
+      size="sm"
       variant={isPhone ? 'borderless' : undefined}
       value={view.bucket}
       aria-label={t('insights.bucket_label')}
@@ -376,7 +376,7 @@ export const TrendsPage: React.FC = () => {
   );
   const usageGroupControl = (
     <Select
-      size="small"
+      size="sm"
       variant={isPhone ? 'borderless' : undefined}
       value={view.usageGroup}
       aria-label={t('trends.group_label')}

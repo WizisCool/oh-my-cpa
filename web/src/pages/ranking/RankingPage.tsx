@@ -332,7 +332,7 @@ export const RankingPage: React.FC = () => {
   // On a phone the tabs keep the head's rule to themselves and the period joins the board's own line.
   const periodControl = (
     <ResponsiveSegmented
-      size="small"
+      size="sm"
       value={period}
       maxInline={6}
       onChange={(val) => setParam('period', String(val), 'today')}

@@ -170,7 +170,7 @@ function ProviderList({
   return (
     <div className={styles.list}>
       {summaries.length >= SEARCHABLE_FROM && (
-        <SearchInput className={styles.search} value={query} onChange={setQuery} label={t('omc.fleet_find_provider')} size="small" />
+        <SearchInput className={styles.search} value={query} onChange={setQuery} label={t('omc.fleet_find_provider')} size="sm" />
       )}
       {!needle && (
         <RailItem

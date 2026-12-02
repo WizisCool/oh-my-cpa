@@ -315,7 +315,7 @@ export const CredentialQuotaPanel: React.FC<CredentialQuotaPanelProps> = ({
             </span>
             {onRefreshQuota && board.rows.length > 0 && (
               <RefreshButton
-                size="small"
+                size="sm"
                 className="quota-refresh"
                 label={t('quota.btn_refresh_quota')}
                 isRefreshing={isRefreshingQuota}

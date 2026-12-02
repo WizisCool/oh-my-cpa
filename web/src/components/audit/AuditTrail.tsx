@@ -469,7 +469,7 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
                   isFilterAnimated
                   phone={AUDIT_PHONE_LAYOUT}
                   tableProps={{
-                    size: 'small',
+                    size: 'sm',
                     className: index > 0 ? 'data-table-head-hidden' : undefined,
                     tableLayout: 'fixed',
                     onRow: (event) => ({

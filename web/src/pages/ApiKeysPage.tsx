@@ -588,7 +588,7 @@ export const ApiKeysPage: React.FC = () => {
                   setIsKeyVisible(true);
                 }}
               />
-              <CopyButton size="middle" text={keyInput.trim()} label={t('cfg.api_keys_copy')} disabled={!keyInput.trim()} />
+              <CopyButton size="default" text={keyInput.trim()} label={t('cfg.api_keys_copy')} disabled={!keyInput.trim()} />
             </div>
           </Field>
           {isValueChanged && (

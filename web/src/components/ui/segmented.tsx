@@ -20,7 +20,7 @@ export interface SegmentedProps<T extends string | number = string> {
   value?: T;
   defaultValue?: T;
   onChange?: (value: T) => void;
-  size?: 'default' | 'sm' | 'small' | 'middle' | 'large';
+  size?: 'sm' | 'default' | 'lg';
   block?: boolean;
   vertical?: boolean;
   disabled?: boolean;
@@ -58,7 +58,6 @@ export function Segmented<T extends string | number = string>({
     [options],
   );
 
-  const isSmall = size === 'sm' || size === 'small';
   const thumbRef = useSelectionThumb<HTMLDivElement>('[data-slot="segmented-item"][data-checked]', 'data-checked');
 
   return (
@@ -96,7 +95,11 @@ export function Segmented<T extends string | number = string>({
             'in-data-thumb:data-checked:bg-transparent in-data-thumb:data-checked:shadow-none',
             'focus-visible:outline-none focus-visible:shadow-focus',
             'data-disabled:pointer-events-none data-disabled:opacity-50',
-            isSmall ? 'min-h-6 px-2.5 py-0.5 text-body' : 'min-h-7 px-3 py-1 text-body',
+            size === 'sm'
+              ? 'min-h-6 px-2.5 py-0.5 text-body'
+              : size === 'lg'
+                ? 'min-h-8 px-3.5 py-1.5 text-body'
+                : 'min-h-7 px-3 py-1 text-body',
             option.className,
           )}
         >

@@ -632,7 +632,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
         />
         <FilterTransition itemKeys={filteredModels.map((model) => model.id)}>
           <DataTable<ManagementAuthFileModel>
-            size="small"
+            size="sm"
             rowKey="id"
             pagination={false}
             components={{ body: { row: ModelTableRow } }}

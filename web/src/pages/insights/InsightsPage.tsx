@@ -540,7 +540,7 @@ export const InsightsPage: React.FC = () => {
   // names what it resolved to, so the choice is never a mystery setting.
   const bucketControl = (
     <Select
-      size="small"
+      size="sm"
       variant={isPhone ? 'borderless' : undefined}
       className={styles['bucket-control']}
       value={requestedView.bucket}
@@ -689,7 +689,7 @@ export const InsightsPage: React.FC = () => {
               extra={(
                 <>
                   <Select
-                    size="small"
+                    size="sm"
                     variant={isPhone ? 'borderless' : undefined}
                     className={styles['grouping-select']}
                     value={requestedView.grouping}

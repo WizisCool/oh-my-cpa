@@ -24,7 +24,7 @@ export interface CollapseProps {
   onChange?: (keys: string[]) => void;
   ghost?: boolean;
   variant?: CollapseVariant;
-  size?: 'small' | 'middle' | 'large';
+  size?: 'sm' | 'default' | 'lg';
   className?: string;
 }
 
@@ -40,7 +40,7 @@ export function Collapse({
   onChange,
   ghost = false,
   variant,
-  size = 'middle',
+  size = 'default',
   className,
 }: CollapseProps) {
   const resolvedVariant: CollapseVariant = variant ?? (ghost ? 'ghost' : 'grouped');
@@ -79,7 +79,7 @@ export function Collapse({
                   ? 'rounded-xl px-4.5 py-3.5 data-[panel-open]:rounded-b-none'
                   : cn(
                       'group-first/acc:rounded-t-lg group-last/acc:rounded-b-lg group-last/acc:data-[panel-open]:rounded-b-none',
-                      size === 'small' ? 'px-3 py-2.5 text-caption' : 'px-4 py-3',
+                      size === 'sm' ? 'px-3 py-2.5 text-caption' : 'px-4 py-3',
                     ),
             )}
           >
@@ -95,7 +95,7 @@ export function Collapse({
                 ? 'px-1 pt-1 pb-2'
                 : isCards
                   ? 'p-4'
-                  : size === 'small'
+                  : size === 'sm'
                     ? 'px-3 pt-1 pb-3'
                     : 'px-4 pt-1 pb-4'
             }

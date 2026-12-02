@@ -36,7 +36,7 @@ export function CodeFrame({ code, label, lang, actions, children, className }: C
         <span className={styles['code-frame-label']}>{label}</span>
         <span className={styles['code-frame-actions']}>
           {actions}
-          <CopyButton text={code} size="small" />
+          <CopyButton text={code} size="sm" />
         </span>
       </div>
       {children ?? <CodeBody code={code} lang={lang} />}

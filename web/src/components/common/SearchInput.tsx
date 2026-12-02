@@ -8,7 +8,7 @@ export interface SearchInputProps
   value: string;
   onChange: (value: string) => void;
   label: string;
-  size?: InputProps['size'] | 'small' | 'middle' | 'large';
+  size?: InputProps['size'];
 }
 
 function isComposing(event: React.ChangeEvent<HTMLInputElement>): boolean {
@@ -30,13 +30,10 @@ export function SearchInput({ value, onChange, label, placeholder, size, classNa
     setDraft(null);
   }, [value]);
 
-  const resolvedSize: InputProps['size'] =
-    size === 'small' ? 'sm' : size === 'large' ? 'lg' : size === 'middle' ? 'default' : size;
-
   return (
     <Input
       {...rest}
-      size={resolvedSize}
+      size={size}
       className={clsx('search-input', className)}
       allowClear
       prefix={<SearchOutlined aria-hidden="true" />}

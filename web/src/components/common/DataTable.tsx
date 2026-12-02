@@ -41,7 +41,7 @@ export interface DataTableProps<T extends object> {
   columns: ColumnsType<T>;
   dataSource?: readonly T[];
   rowKey: Extract<keyof T, string> | ((record: T) => React.Key);
-  size?: 'small' | 'middle' | 'large';
+  size?: 'sm' | 'default' | 'lg';
   loading?: boolean;
   pagination?: false | DataTablePagination;
   scroll?: { x?: number | string | true; y?: number | string };
@@ -81,7 +81,7 @@ export function DataTable<T extends object>({
   columns,
   dataSource = [],
   rowKey,
-  size = 'middle',
+  size = 'default',
   loading = false,
   pagination = false,
   scroll,
@@ -99,7 +99,7 @@ export function DataTable<T extends object>({
     : dataSource;
 
   const CustomBodyRow = components?.body?.row;
-  const isCompact = size === 'small';
+  const isCompact = size === 'sm';
   const headHidden = className?.includes('data-table-head-hidden');
 
   const scrollStyle: React.CSSProperties = {};

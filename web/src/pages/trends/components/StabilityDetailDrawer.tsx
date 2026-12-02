@@ -107,7 +107,7 @@ const StabilityEventBody: React.FC<{ event: UsageEvent; isDemo: boolean }> = ({ 
   if (detailQuery.isPending) {
     return (
       <div className={styles['stability-event-loading']}>
-        <Spinner size="small" />
+        <Spinner size="sm" />
       </div>
     );
   }
@@ -534,7 +534,7 @@ export const StabilityDetailDrawer: React.FC<StabilityDetailDrawerProps> = ({
                   ? 'trends.stability.drawer.substituted_requests'
                   : 'trends.stability.drawer.failed_requests')}
               </h3>
-              {eventsQuery.isFetching && !eventsQuery.isPending && <Spinner size="small" />}
+              {eventsQuery.isFetching && !eventsQuery.isPending && <Spinner size="sm" />}
             </div>
             {eventsQueryString === null ? (
               <EmptyState
@@ -549,7 +549,7 @@ export const StabilityDetailDrawer: React.FC<StabilityDetailDrawerProps> = ({
               />
             ) : eventsQuery.isPending ? (
               <div className={styles['stability-event-loading']}>
-                <Spinner size="small" />
+                <Spinner size="sm" />
               </div>
             ) : eventsQuery.isError ? (
               <LoadFailure

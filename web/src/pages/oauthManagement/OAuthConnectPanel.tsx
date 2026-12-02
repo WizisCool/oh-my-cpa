@@ -482,7 +482,7 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                 <div className={styles['session-status-card']} aria-live="polite">
                   {isWaiting && (
                     <div className={styles['status-waiting-box']}>
-                      <Spinner size="small" />
+                      <Spinner size="sm" />
                       <div className={styles['waiting-copy']}>
                         <span className={styles['waiting-title']}>{t('oauth.status_waiting_badge')}</span>
                         <span className={styles['waiting-desc']}>{t('oauth.status_waiting')}</span>

@@ -17,7 +17,7 @@ const MANAGER_OPT_OUT = {
 export interface SecretInputProps extends Omit<InputProps, 'type' | 'suffix' | 'size'> {
   isVisible?: boolean;
   onVisibleChange?: (isVisible: boolean) => void;
-  size?: InputProps['size'] | 'small' | 'middle' | 'large';
+  size?: InputProps['size'];
 }
 
 export function SecretInput({ isVisible, onVisibleChange, size, className, ...inputProps }: SecretInputProps) {
@@ -42,15 +42,13 @@ export function SecretInput({ isVisible, onVisibleChange, size, className, ...in
     </button>
   );
 
-  const resolvedSize: InputProps['size'] =
-    size === 'small' ? 'sm' : size === 'large' ? 'lg' : size === 'middle' ? 'default' : size;
   const isMaskedByStyle = CAN_MASK_TEXT && !isShown;
 
   return (
     <Input
       {...MANAGER_OPT_OUT}
       {...inputProps}
-      size={resolvedSize}
+      size={size}
       type={CAN_MASK_TEXT || isShown ? 'text' : 'password'}
       autoComplete={CAN_MASK_TEXT ? 'off' : 'new-password'}
       spellCheck={false}

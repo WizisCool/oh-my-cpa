@@ -112,7 +112,7 @@ export function RankingPreviewModal({ open, onClose }: RankingPreviewModalProps)
       <div className={styles['preview']}>
         <div className={styles['preview-bar-row']}>
           <ResponsiveSegmented<'today' | 'yesterday'>
-            size="small"
+            size="sm"
             value={previewDay}
             onChange={setPreviewDay}
             options={[

@@ -780,11 +780,11 @@ export const StabilityPanel: React.FC<StabilityPanelProps> = ({
                 <div className={styles['stability-subhead']}>
                   <div className={styles['stability-subhead-title']}>
                     <h3 className={styles['pairs-heading']}>{t('trends.stability.attribution')}</h3>
-                    {isSliceFetching && <Spinner size="small" />}
+                    {isSliceFetching && <Spinner size="sm" />}
                   </div>
                   <div className={styles['stability-subhead-tools']}>
                     <Segmented
-                      size="small"
+                      size="sm"
                       aria-label={t('trends.stability.attribution_dim')}
                       value={attributionDim}
                       onChange={(value) => {
@@ -815,7 +815,7 @@ export const StabilityPanel: React.FC<StabilityPanelProps> = ({
                   <p className={styles['stability-empty-slice']}>{t('trends.stability.demo_slice_unavailable')}</p>
                 ) : isSlicePending ? (
                   <div className={styles['stability-event-loading']} data-testid="trends-stability-slice-loading">
-                    <Spinner size="small" />
+                    <Spinner size="sm" />
                   </div>
                 ) : sliceError ? (
                   <LoadFailure
@@ -1013,7 +1013,7 @@ export const StabilityPanel: React.FC<StabilityPanelProps> = ({
                 <h3 className={styles['pairs-heading']}>{t('trends.stability.pairs')}</h3>
                 {isSubstitutionSlice && isSlicePending ? (
                   <div className={styles['stability-event-loading']}>
-                    <Spinner size="small" />
+                    <Spinner size="sm" />
                   </div>
                 ) : isSubstitutionSlice && sliceError ? (
                   <LoadFailure
