@@ -71,6 +71,8 @@ function isDeferredModule(moduleId) {
     || moduleId === 'web/src/components/common/SearchSelect.tsx'
     || moduleId === 'web/src/components/ui/combobox.tsx'
     || moduleId === 'web/src/components/config/YamlSourceEditor.tsx'
+    || moduleId === 'web/src/components/dashboard/TokenHeatmap3D.tsx'
+    || moduleId === 'web/src/types/tokenHeatmap3d.ts'
     || moduleId === 'web/src/demo/sandbox.ts'
     || /^node_modules\/(?:recharts\/|d3-[^/]+\/|monaco-editor\/|react-markdown\/|remark-gfm\/)/.test(moduleId);
 }
@@ -95,6 +97,18 @@ export function findLoadingViolations(chunks, initialFiles) {
   for (const chunk of chunks.filter((candidate) => appLayoutFiles.has(candidate.file))) {
     if (chunk.modules.includes('web/src/demo/sandbox.ts')) {
       violations.push(`web/src/demo/sandbox.ts loads with AppLayout instead of the on-demand demo sandbox through ${chunk.file}`);
+    }
+  }
+  const dashboardRoots = chunks.filter((chunk) =>
+    chunk.modules.includes('web/src/pages/DashboardPage.tsx')
+    || chunk.modules.includes('web/src/components/dashboard/TokenHeatmap.tsx')).map((chunk) => chunk.file);
+  if (dashboardRoots.length === 0) violations.push('Missing DashboardPage module ownership; cannot verify the on-demand 3D heatmap boundary');
+  const dashboardFiles = new Set(walkStaticGraph(chunks, dashboardRoots));
+  for (const chunk of chunks.filter((candidate) => dashboardFiles.has(candidate.file))) {
+    for (const moduleId of chunk.modules) {
+      if (moduleId === 'web/src/components/dashboard/TokenHeatmap3D.tsx' || moduleId === 'web/src/types/tokenHeatmap3d.ts') {
+        violations.push(`${moduleId} loads with DashboardPage instead of the on-demand 3D heatmap through ${chunk.file}`);
+      }
     }
   }
   return violations;

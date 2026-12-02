@@ -3,10 +3,14 @@ import { test } from 'vitest';
 import {
   attemptChunkReload,
   clearChunkReloadPending,
+  createOptionalChunkLoader,
   installChunkLoadRecovery,
   isChunkReloadPending,
   isModuleLoadFailure,
+  isSuppressedPreloadError,
+  suppressChunkReload,
 } from '../../src/utils/chunkRecovery.ts';
+import { createNamedLoader } from '../../src/utils/routeLoader.ts';
 import {
   clearReloadRecoveryState,
   consumeScrollSnapshot,
@@ -284,6 +288,245 @@ test('installChunkLoadRecovery reloads on vite:preloadError only for module-load
 
   dispose();
   clearChunkReloadPending();
+});
+
+test('suppressChunkReload keeps optional module failures local while preserving retries and required-route reloads', async () => {
+  clearChunkReloadPending();
+  const listeners = new Map<string, Set<EventListener>>();
+  const target = {
+    addEventListener: (type: string, listener: EventListener) => {
+      const group = listeners.get(type) ?? new Set<EventListener>();
+      group.add(listener);
+      listeners.set(type, group);
+    },
+    removeEventListener: (type: string, listener: EventListener) => {
+      listeners.get(type)?.delete(listener);
+    },
+  };
+  const storage = memoryStorage();
+  let reloads = 0;
+  const dispose = installChunkLoadRecovery(target as unknown as Window, {
+    now: () => 200_000,
+    storage,
+    isOnline: () => true,
+    isVisible: () => true,
+    reload: () => {
+      reloads += 1;
+    },
+  });
+
+  const dispatchPreloadError = (payload: unknown): Event => {
+    const event = new Event('vite:preloadError', { cancelable: true }) as Event & { payload?: unknown };
+    event.payload = payload;
+    for (const listener of listeners.get('vite:preloadError') ?? []) {
+      listener(event);
+    }
+    return event;
+  };
+
+  // Mirrors Vite's `preload-helper`: dispatches `vite:preloadError` synchronously before rethrowing
+  // the exact Error instance into the caller's dynamic-import promise chain.
+  const simulateVitePreload = <T>(baseModule: () => Promise<T>, onEvent?: (event: Event) => void): Promise<T> =>
+    Promise.resolve().then(() =>
+      baseModule().catch((error: unknown) => {
+        const event = dispatchPreloadError(error);
+        onEvent?.(event);
+        if (!event.defaultPrevented) {
+          throw error;
+        }
+        return undefined as unknown as T;
+      }),
+    );
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 32; i += 1) {
+      await Promise.resolve();
+    }
+  };
+
+  let resolveSlowOptional: ((value: { ok: boolean }) => void) | undefined;
+  let slowOptional: Promise<{ ok: boolean }> | undefined;
+
+  try {
+    const chromeError = new TypeError('Failed to fetch dynamically imported module: https://console.local/omc/assets/TokenHeatmap3D-abc123.js');
+    const safariError = new TypeError('Importing a module script failed.');
+    const dispatchedEvents: Event[] = [];
+    const FakeHeatmap3D = () => null;
+    let attempt = 0;
+
+    const loadOptional3D = createNamedLoader(
+      () => suppressChunkReload(() =>
+        simulateVitePreload(
+          () => {
+            attempt += 1;
+            if (attempt === 1) return Promise.reject(chromeError);
+            if (attempt === 2) return Promise.reject(safariError);
+            return Promise.resolve({ TokenHeatmap3D: FakeHeatmap3D });
+          },
+          (event) => dispatchedEvents.push(event),
+        )),
+      'TokenHeatmap3D',
+    );
+
+    // 1. Failed hover/focus prefetch (Chrome URL-bearing message): no reload, no cooldown burn, original error preserved.
+    await assert.rejects(() => loadOptional3D(), (error: unknown) => error === chromeError);
+    await flushMicrotasks();
+    assert.equal(reloads, 0);
+    assert.equal(isSuppressedPreloadError(chromeError), true);
+    assert.equal(dispatchedEvents[0]?.defaultPrevented, false);
+    assert.equal(storage.getItem('omc:chunk-reload:v1'), null);
+    assert.equal(loadOptional3D.loaded(), undefined);
+
+    // 2. Failed explicit switch (Safari URL-less message): still suppressed and allows subsequent retry.
+    await assert.rejects(() => loadOptional3D(), (error: unknown) => error === safariError);
+    await flushMicrotasks();
+    assert.equal(reloads, 0);
+    assert.equal(isSuppressedPreloadError(safariError), true);
+    assert.equal(dispatchedEvents[1]?.defaultPrevented, false);
+    assert.equal(storage.getItem('omc:chunk-reload:v1'), null);
+
+    // 3. Recovery retry after fault clears resolves cleanly in the same document.
+    const recovered = await loadOptional3D();
+    assert.equal(recovered.default, FakeHeatmap3D);
+    assert.equal(loadOptional3D.loaded()?.default, FakeHeatmap3D);
+    assert.equal(reloads, 0);
+
+    // 4. A required-route failure after suppressed optional failures still reloads synchronously (cooldown untouched).
+    const requiredAfterOptional = dispatchPreloadError(new TypeError('Importing a module script failed.'));
+    assert.equal(requiredAfterOptional.defaultPrevented, false);
+    assert.equal(reloads, 1);
+
+    // 5. A required-route failure occurring while a slow optional preload is still in flight still reloads promptly.
+    clearChunkReloadPending();
+    storage.removeItem('omc:chunk-reload:v1');
+    slowOptional = suppressChunkReload(
+      () => new Promise<{ ok: boolean }>((resolve) => {
+        resolveSlowOptional = resolve;
+      }),
+    );
+    const concurrentRequiredEvent = dispatchPreloadError(new TypeError('Importing a module script failed.'));
+    assert.equal(concurrentRequiredEvent.defaultPrevented, false);
+    await flushMicrotasks();
+    assert.equal(reloads, 2, 'concurrent required-route preload error must not wait for a slow optional chunk');
+
+    resolveSlowOptional?.({ ok: true });
+    assert.deepEqual(await slowOptional, { ok: true });
+  } finally {
+    if (slowOptional) {
+      resolveSlowOptional?.({ ok: true });
+      await slowOptional.catch(() => undefined);
+    }
+    dispose();
+    clearChunkReloadPending();
+  }
+});
+
+test('createOptionalChunkLoader probes and cache-busts retries to bypass poisoned browser module maps', async () => {
+  clearChunkReloadPending();
+  const listeners = new Map<string, Set<EventListener>>();
+  const target = {
+    addEventListener: (type: string, listener: EventListener) => {
+      const group = listeners.get(type) ?? new Set<EventListener>();
+      group.add(listener);
+      listeners.set(type, group);
+    },
+    removeEventListener: (type: string, listener: EventListener) => {
+      listeners.get(type)?.delete(listener);
+    },
+  };
+  let reloads = 0;
+  const dispose = installChunkLoadRecovery(target as unknown as Window, {
+    now: () => 250_000,
+    storage: memoryStorage(),
+    isOnline: () => true,
+    isVisible: () => true,
+    reload: () => {
+      reloads += 1;
+    },
+  });
+
+  const dispatchPreloadError = (payload: unknown): Event => {
+    const event = new Event('vite:preloadError', { cancelable: true }) as Event & { payload?: unknown };
+    event.payload = payload;
+    for (const listener of listeners.get('vite:preloadError') ?? []) {
+      listener(event);
+    }
+    return event;
+  };
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 32; i += 1) {
+      await Promise.resolve();
+    }
+  };
+
+  try {
+    const chunkUrl = 'https://console.local/omc/assets/TokenHeatmap3D-deadbeef.js';
+    const safariError = new TypeError('Importing a module script failed.');
+    const FakeHeatmap3D = () => null;
+    let initialImports = 0;
+    let probeHealthy = false;
+    const probedUrls: string[] = [];
+    const importedUrls: string[] = [];
+
+    const importHeatmap3D = createOptionalChunkLoader(
+      () => {
+        initialImports += 1;
+        return Promise.resolve().then(() =>
+          Promise.reject<{ TokenHeatmap3D: typeof FakeHeatmap3D }>(safariError).catch((error: unknown) => {
+            const event = dispatchPreloadError(error);
+            if (!event.defaultPrevented) throw error;
+            return undefined as unknown as { TokenHeatmap3D: typeof FakeHeatmap3D };
+          }),
+        );
+      },
+      /\/assets\/TokenHeatmap3D-[^/]+\.js$/,
+      {
+        findChunkUrl: (pattern) => (pattern.test(new URL(chunkUrl).pathname) ? chunkUrl : null),
+        probeChunk: async (url) => {
+          probedUrls.push(url);
+          return probeHealthy;
+        },
+        importByUrl: async (url) => {
+          importedUrls.push(url);
+          return { TokenHeatmap3D: FakeHeatmap3D };
+        },
+      },
+    );
+    const loadHeatmap3D = createNamedLoader(importHeatmap3D, 'TokenHeatmap3D');
+
+    // 1. Initial prefetch fails (even with Safari's URL-less error) without triggering a page reload.
+    await assert.rejects(() => loadHeatmap3D(), (error: unknown) => error === safariError);
+    await flushMicrotasks();
+    assert.equal(initialImports, 1);
+    assert.equal(reloads, 0);
+    assert.deepEqual(probedUrls, []);
+    assert.deepEqual(importedUrls, []);
+
+    // 2. Explicit switch while the chunk is still returning 503 probes the bare URL and rejects cleanly.
+    await assert.rejects(
+      () => loadHeatmap3D(),
+      (error: unknown) => isModuleLoadFailure(error) && error instanceof Error && error.message.includes(chunkUrl),
+    );
+    await flushMicrotasks();
+    assert.equal(initialImports, 1, 'must not call the poisoned bare import specifier again');
+    assert.deepEqual(probedUrls, [chunkUrl]);
+    assert.deepEqual(importedUrls, []);
+    assert.equal(reloads, 0);
+
+    // 3. Once the chunk recovers, Retry probes bare URL and imports with ?retry=1 to bypass the poisoned module map.
+    probeHealthy = true;
+    const recovered = await loadHeatmap3D();
+    await flushMicrotasks();
+    assert.equal(recovered.default, FakeHeatmap3D);
+    assert.equal(loadHeatmap3D.loaded()?.default, FakeHeatmap3D);
+    assert.deepEqual(probedUrls, [chunkUrl, chunkUrl]);
+    assert.deepEqual(importedUrls, [`${chunkUrl}?retry=1`]);
+    assert.equal(reloads, 0);
+  } finally {
+    dispose();
+    clearChunkReloadPending();
+  }
 });
 
 test('chunk recovery refuses hidden tabs and suppresses eager preload reloads during post-resume grace', () => {

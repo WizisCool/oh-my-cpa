@@ -9,6 +9,7 @@ import { usePreference } from '../../hooks/usePreference';
 import { useIsRouteActive } from '../../performance/routeContract';
 import { sharedResizeObserverHub } from '../../performance/resizeObserverHub';
 import { useSwrQuery } from '../../performance/swrContract';
+import { createOptionalChunkLoader } from '../../utils/chunkRecovery';
 import { createNamedLoader, lazyRoute } from '../../utils/routeLoader';
 import {
   dashboardHeatmapSwr,
@@ -48,10 +49,11 @@ import { LoadingRegion } from '../common/Placeholder';
 import { HeatmapPlaceholder } from './DashboardSkeleton';
 import './dashboard.css';
 
-const loadTokenHeatmap3D = createNamedLoader(
+const importTokenHeatmap3D = createOptionalChunkLoader(
   () => import('./TokenHeatmap3D'),
-  'TokenHeatmap3D',
+  /\/assets\/TokenHeatmap3D-[^/]+\.js$/,
 );
+const loadTokenHeatmap3D = createNamedLoader(importTokenHeatmap3D, 'TokenHeatmap3D');
 const LazyTokenHeatmap3D = lazyRoute<TokenHeatmap3DProps>(loadTokenHeatmap3D);
 
 const FULL_NUMBER_FORMAT = new Intl.NumberFormat('en');
@@ -880,9 +882,9 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
       }
       pendingGridViewportRef.current = null;
       isFlatMeasurePendingRef.current = false;
-    } else if (viewPhaseRef.current === 'to-3d') {
-      // The grid never left: it is still mounted, scrolled where the reader left it and measured,
-      // so the plane stands straight back onto it.
+    } else if (viewPhaseRef.current === 'to-3d' || viewPhaseRef.current === 'idle-grid') {
+      // The grid never left (either entering 3D hasn't unmounted it yet, or a failed 3D load
+      // kept it live): leave its scroll position and measured geometry alone.
       pendingGridViewportRef.current = null;
       isFlatMeasurePendingRef.current = false;
     } else {
