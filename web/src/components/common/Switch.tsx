@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { SwitchPrimitive } from '@/components/ui/switch';
 import styles from './Switch.module.css';
 
@@ -76,7 +76,7 @@ export function Switch({
       aria-labelledby={ariaLabelledBy}
       style={style}
       className={(state) =>
-        clsx(
+        cn(
           styles['switch'],
           size === 'small' && styles['is-small'],
           state.checked && styles['is-checked'],

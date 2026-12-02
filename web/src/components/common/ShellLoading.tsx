@@ -1,6 +1,6 @@
 import React from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useT } from '../../i18n';
 import { useProgressTask } from '../../hooks/useProgressTask';
 import { progressTasks } from '../../utils/progressTasks';
@@ -137,7 +137,7 @@ export const ShellLoading: React.FC = () => {
     const isSelected = item.key === selectedKey;
     const labelWidth = item.skeletonWidth ?? (48 + ((row * 7) % 18));
     return (
-      <span key={item.key} className={clsx('shell-loading-nav-item', isSelected && 'is-selected')}>
+      <span key={item.key} className={cn('shell-loading-nav-item', isSelected && 'is-selected')}>
         <Placeholder width={16} height={16} row={row} />
         {!isCollapsed && <Placeholder width={`${labelWidth}%`} row={row} className="placeholder-line" />}
       </span>
@@ -157,7 +157,7 @@ export const ShellLoading: React.FC = () => {
       style={{ '--sider-width': `${siderWidth}px` } as React.CSSProperties}
     >
       <aside
-        className={clsx('app-sider shell-loading-sider', isCollapsed && 'app-sider-collapsed')}
+        className={cn('app-sider shell-loading-sider', isCollapsed && 'app-sider-collapsed')}
         aria-hidden="true"
       >
         {isCollapsed ? (

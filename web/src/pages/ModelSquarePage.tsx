@@ -1,7 +1,7 @@
 import { translateOr } from '../i18n/catalog';
 import { joinPhrases } from '../utils/format';
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -90,7 +90,7 @@ const ManufacturerMark: React.FC<{ manufacturer: ModelManufacturer; size: number
   if (iconId) return <LobeIcon iconId={iconId} size={size} />;
   const Glyph = manufacturer.id === 'multiple' ? LayersOutlined : BoxOutlined;
   const isFramed = !isBare && size >= FRAMED_MARK_MIN_SIZE;
-  return <span className={clsx(styles['generic-mark'], isFramed && styles['generic-mark-framed'])} style={{ width: size, height: size }} aria-hidden="true">
+  return <span className={cn(styles['generic-mark'], isFramed && styles['generic-mark-framed'])} style={{ width: size, height: size }} aria-hidden="true">
     <Glyph size={isFramed ? Math.round(size * 0.6) : size} strokeWidth={1.5} />
   </span>;
 };
@@ -249,7 +249,7 @@ const ModelProfile: React.FC<ModelProfileProps> = ({ identity, metadata, iconId,
   </span> : unknown;
   const flag = (isSupported: boolean, label = t('models.supported')) => isSupported
     ? <span className={styles['flag']}><CheckOutlined className={styles['flag-yes']} />{label}</span>
-    : <span className={clsx(styles['flag'], styles['is-absent'])}><CloseOutlined />{t('models.unsupported')}</span>;
+    : <span className={cn(styles['flag'], styles['is-absent'])}><CloseOutlined />{t('models.unsupported')}</span>;
 
   if (!metadata) return <section className={styles['model-profile']}>
     <ProfileHeading identity={identity} maker={maker} iconId={iconId} onPickIcon={onPickIcon} />
@@ -267,7 +267,7 @@ const ModelProfile: React.FC<ModelProfileProps> = ({ identity, metadata, iconId,
   return <section className={styles['model-profile']}>
     <ProfileHeading identity={identity} maker={maker} metadata={metadata} iconId={iconId} onPickIcon={onPickIcon} />
     {metadata.description && <p className={styles['model-description']}>{metadata.description}</p>}
-    <dl className={clsx(styles['stat-tiles'], styles['limit-tiles'])}>
+    <dl className={cn(styles['stat-tiles'], styles['limit-tiles'])}>
       <div><dt>{t('models.context_window')}</dt><dd>{limit(metadata.context_length)}</dd></div>
       <div><dt>{t('models.output_limit')}</dt><dd>{limit(metadata.max_completion_tokens)}</dd></div>
     </dl>
@@ -369,7 +369,7 @@ const ModelConnections: React.FC<ModelConnectionsProps> = ({ identity, ledger, r
       </div>
       : <>
         {price.status === 'unpriced' && <div className={styles['profile-notice']}><Notice tone="warning" title={t('pricing.unpriced_note')} /></div>}
-        <dl className={clsx(styles['stat-tiles'], styles['cost-tiles'])}>
+        <dl className={cn(styles['stat-tiles'], styles['cost-tiles'])}>
           <div><dt>{t('models.input_price')}</dt><dd>{price.status === 'priced' ? formatRatePer1M(price.price.prompt_price_per_1m) : noPrice}</dd></div>
           <div><dt>{t('models.output_price')}</dt><dd>{price.status === 'priced' ? formatRatePer1M(price.price.completion_price_per_1m) : noPrice}</dd></div>
           <div><dt>{t('models.requests_24h')}</dt><dd>{requestCount}</dd></div>
@@ -600,7 +600,7 @@ export const ModelSquarePage: React.FC = () => {
     makers: countModelManufacturers(allEntries).length,
   });
 
-  return <div className={clsx(styles['page'], 'terminal-page', 'model-square-page')}>
+  return <div className={cn(styles['page'], 'terminal-page', 'model-square-page')}>
     <PageHeader title={t('nav.model_square')} subtitle={subtitle} actions={<CatalogRefreshButton onReread={reread} />} />
     {directory.isError && <LoadFailure title={t(needsKey ? 'models.key_required' : 'models.load_failed')} error={directory.error} onRetry={() => void directory.refetch()} />}
     {needsKey && <Link to="/api-keys">{t('models.manage_keys')}</Link>}
@@ -612,11 +612,11 @@ export const ModelSquarePage: React.FC = () => {
         </span>
         {isFiltered && <Button variant="link" size="sm" className={styles['clear-filters']} onClick={clearFilters}>{t('models.clear_filters')}</Button>}
       </Toolbar>
-      <div className={clsx(styles['chip-group'], styles['maker-strip'], 'scroll-fade-x')} role="group" aria-label={t('models.filter_makers')}>
-        <button type="button" className={clsx(styles['chip'], selectionStyles['selection-control'])} aria-pressed={manufacturerId === ''} onClick={() => setParam('maker', '')}>
+      <div className={cn(styles['chip-group'], styles['maker-strip'], 'scroll-fade-x')} role="group" aria-label={t('models.filter_makers')}>
+        <button type="button" className={cn(styles['chip'], selectionStyles['selection-control'])} aria-pressed={manufacturerId === ''} onClick={() => setParam('maker', '')}>
           {t('common.all')}<Count size="small">{searched.length}</Count>
         </button>
-        {makers.map(({ manufacturer, count }) => <button key={manufacturer.id} type="button" className={clsx(styles['chip'], selectionStyles['selection-control'])} data-maker={manufacturer.id} aria-pressed={manufacturerId === manufacturer.id} onClick={() => setParam('maker', manufacturerId === manufacturer.id ? '' : manufacturer.id)}>
+        {makers.map(({ manufacturer, count }) => <button key={manufacturer.id} type="button" className={cn(styles['chip'], selectionStyles['selection-control'])} data-maker={manufacturer.id} aria-pressed={manufacturerId === manufacturer.id} onClick={() => setParam('maker', manufacturerId === manufacturer.id ? '' : manufacturer.id)}>
           <ManufacturerMark manufacturer={manufacturer} size={14} />
           {manufacturerLabel(manufacturer, t)}<Count size="small">{count}</Count>
         </button>)}

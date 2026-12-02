@@ -4,7 +4,7 @@ import { quotaWindowParts } from '../../pages/quota/quotaWindowSelection';
 import React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { api } from '../../api/client';
 import { QUERY_KEYS } from '../../api/queryKeys';
 import { useT, type TFunc } from '../../i18n';
@@ -137,7 +137,7 @@ const QuotaWindowMeter: React.FC<{ window: QuotaWindow }> = ({ window }) => {
         aria-valuemax={100}
         aria-valuenow={remaining ?? 0}
       >
-        <span className={clsx('quota-window-fill', remainingTone(remaining))} style={{ width: `${remaining ?? 0}%` }} />
+        <span className={cn('quota-window-fill', remainingTone(remaining))} style={{ width: `${remaining ?? 0}%` }} />
       </span>
       <span className="quota-window-value">{remaining == null ? '--' : `${remaining}%`}</span>
     </span>
@@ -170,7 +170,7 @@ const CredentialQuotaRowView: React.FC<QuotaRowProps> = ({ row, nowMS, pluginLog
     // that was meant to move the list into leaving the page; the panel's one exit is its footer.
     <li
       {...reorder?.row}
-      className={clsx('quota-row', `is-${row.state}`, isCredentialQuotaBlocked(row.state) && 'is-blocked')}
+      className={cn('quota-row', `is-${row.state}`, isCredentialQuotaBlocked(row.state) && 'is-blocked')}
       data-quota-state={row.state}
     >
       {reorder && !isPhone && <ReorderHandle {...reorder.handle} name={row.primary} />}
@@ -295,7 +295,7 @@ export const CredentialQuotaPanel: React.FC<CredentialQuotaPanelProps> = ({
 
   return (
     <Panel
-      className={clsx('dashboard-tile credential-quota-panel', className)}
+      className={cn('dashboard-tile credential-quota-panel', className)}
       data-testid="dashboard-credential-quota"
       data-quota-panel-state={state}
     >
@@ -306,7 +306,7 @@ export const CredentialQuotaPanel: React.FC<CredentialQuotaPanelProps> = ({
             <span className="quota-head-aside">
             <span className="quota-summary">
               <span>{t('dash.quota.summary_serving')} <b>{board.servingCount}</b></span>
-              <span className={clsx(board.blockedCount > 0 && 'is-blocked')}>
+              <span className={cn(board.blockedCount > 0 && 'is-blocked')}>
                 {t('dash.quota.summary_blocked')} <b>{board.blockedCount}</b>
               </span>
               {board.disabledCount > 0 && (

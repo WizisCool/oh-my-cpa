@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { createProgressController } from '../../utils/progressController';
 import type { ProgressSource } from '../../utils/progressTasks';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
@@ -78,7 +78,7 @@ export function ProgressBar({ source, label, className }: ProgressBarProps) {
   React.useEffect(() => { controllerRef.current?.refresh(); }, [isReducedMotion]);
 
   return (
-    <div ref={rootRef} className={clsx('progress-bar', className)} role="progressbar" aria-label={label} hidden>
+    <div ref={rootRef} className={cn('progress-bar', className)} role="progressbar" aria-label={label} hidden>
       <div ref={fillRef} className="progress-bar-fill" />
       <div ref={activityRef} className="progress-bar-activity" aria-hidden="true">
         <div className="progress-bar-activity-window">

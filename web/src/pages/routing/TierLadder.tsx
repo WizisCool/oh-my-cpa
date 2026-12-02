@@ -2,7 +2,7 @@ import React from 'react';
 import { MetaLine } from '../../components/common/MetaLine';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { NumberInput } from '../../components/common/NumberInput';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import {
   DndContext,
   DragOverlay,
@@ -334,7 +334,7 @@ const TierLink: React.FC<{ id: string; index: number; isActive: boolean; isMove:
       ref={setNodeRef}
       data-gap={isPresent ? index : undefined}
       aria-hidden="true"
-      className={clsx(styles['link'], isActive && isPresent && styles['link-active'], isOver && styles['link-over'])}
+      className={cn(styles['link'], isActive && isPresent && styles['link-active'], isOver && styles['link-over'])}
       custom={isMove}
       variants={fold.variants}
       initial={isMove ? 'folded' : false}
@@ -460,7 +460,7 @@ const TierBand: React.FC<{
       animate={isSkipped ? fold.tierSkipped : fold.tierOpen}
       exit="folded"
     >
-      <div className={clsx(styles['tier'], isTarget && styles['tier-over'], step?.isPrimary && styles['tier-primary'])}>
+      <div className={cn(styles['tier'], isTarget && styles['tier-over'], step?.isPrimary && styles['tier-primary'])}>
         <div className={styles['tier-gutter']}>
           <span className={styles['tier-step']}>{index + 1}</span>
           <span className={styles['tier-meta']}>
@@ -475,7 +475,7 @@ const TierBand: React.FC<{
           </MetaLine>
           <ul
             ref={cardsRef}
-            className={clsx(styles['tier-cards'], isPresent && tier.memberKeys.length === 0 && styles['tier-cards-vacant'])}
+            className={cn(styles['tier-cards'], isPresent && tier.memberKeys.length === 0 && styles['tier-cards-vacant'])}
             style={isPresent ? undefined : { height: cardsHeight.current }}
           >
             {isPresent ? children : null}
@@ -490,7 +490,7 @@ const TierBand: React.FC<{
 const CardFace: React.FC<{ branding: ProviderBrandSources; member: RoutingMember; label?: MemberLabel; className?: string; children?: React.ReactNode }> = ({ member, branding, label, className, children }) => {
   const t = useT();
   return (
-    <div className={clsx(styles['card-face'], className)}>
+    <div className={cn(styles['card-face'], className)}>
       <HolderOutlined className={styles['card-grip']} aria-hidden="true" />
       {member.kind === 'provider'
         ? <ProviderMark provider={member} sources={branding} size={20} />
@@ -618,7 +618,7 @@ const RoutingCard: React.FC<RoutingCardProps> = ({
       aria-keyshortcuts={isLocked ? 'Alt+ArrowLeft Alt+ArrowRight' : 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight'}
       aria-label={shownName}
       onKeyDown={handleKeyDown}
-      className={clsx(
+      className={cn(
         styles['card'],
         canDrag && !isLocked && styles['card-draggable'],
         isDragging && styles['card-placeholder'],
@@ -691,7 +691,7 @@ const CardBody = React.memo(function CardBody({
         {member.is_runtime_only && <StatusLabel tone="neutral" title={t('orch.state_runtime_hint')}>{t('orch.state_runtime')}</StatusLabel>}
         {state && STATE_KEYS[state] && <StatusLabel tone={state === 'blocked' ? 'warn' : 'neutral'}>{t(STATE_KEYS[state]!)}</StatusLabel>}
         {isLens && (state === 'serving' || state === 'standby') && (
-          <span className={clsx(styles['card-share'], !isServingTier && styles['card-share-idle'])}>
+          <span className={cn(styles['card-share'], !isServingTier && styles['card-share-idle'])}>
             {share === null || share === undefined ? t('orch.state_fill') : `${Math.round(share * 100)}%`}
           </span>
         )}

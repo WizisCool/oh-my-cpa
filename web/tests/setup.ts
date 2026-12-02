@@ -12,10 +12,10 @@ const clearTestQueryClients = isBrowserEnvironment
   ? (await import('./support/render')).clearTestQueryClients
   : undefined;
 
-// A file's timers end with it. antd's Form debounces its error list with a 10 ms timer that
-// unmounting does not cancel, so the last test of a file can leave one behind; fired after the
-// jsdom environment is gone, React looks for a window and the run reports an uncaught error that
-// no test caused. Nothing a test asserts can depend on a timer that outlives its file.
+// A file's timers end with it. Pending component timers that unmounting does not cancel can
+// outlive the last test of a file; fired after the jsdom environment is gone, React looks for a
+// window and the run reports an uncaught error that no test caused. Nothing a test asserts can
+// depend on a timer that outlives its file.
 const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
 if (isBrowserEnvironment) {
   const nativeGetComputedStyle = window.getComputedStyle.bind(window);
@@ -55,7 +55,7 @@ afterAll(() => {
   pendingTimers.clear();
 });
 
-// jsdom has no layout observers or media queries; antd and the console's responsive
+// jsdom has no layout observers or media queries; UI primitives and the console's responsive
 // hooks need both to exist, and nothing here measures through them.
 beforeEach(() => {
   if (!isBrowserEnvironment) return;

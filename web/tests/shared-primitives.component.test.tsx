@@ -432,6 +432,50 @@ describe('Pager', () => {
     expect(container.querySelector('[data-variant="stepped"]')).toBeTruthy();
     expect(container.querySelector('input')).toBeNull();
   });
+
+  it('updates disabled/current states and preserves focus rings and non-overlapping touch hit areas across modes', () => {
+    const onChange = vi.fn();
+    const { container, rerender } = render(<Pager page={1} pageSize={10} total={48} onChange={onChange} />);
+    const nav = container.querySelector<HTMLElement>('[data-slot="pager"]')!;
+    expect(nav.className).toContain('gap-1');
+    expect(nav.className).toContain('[@media(pointer:coarse)]:gap-2');
+
+    const prevButton = container.querySelector<HTMLButtonElement>('button[aria-label="Previous page"]')!;
+    const nextButton = container.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!;
+    expect(prevButton.disabled).toBe(true);
+    expect(nextButton.disabled).toBe(false);
+    expect(container.querySelector('[data-page="1"]')?.getAttribute('aria-current')).toBe('page');
+
+    fireEvent.click(nextButton);
+    expect(onChange).toHaveBeenCalledWith(2, 10);
+
+    rerender(<Pager page={2} pageSize={10} total={48} onChange={onChange} />);
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Previous page"]')!.disabled).toBe(false);
+    expect(container.querySelector('[data-page="2"]')?.getAttribute('aria-current')).toBe('page');
+
+    const numberedButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button'));
+    expect(numberedButtons.length).toBeGreaterThanOrEqual(5);
+    for (const button of numberedButtons) {
+      expect(button.className).toContain('shadow-control');
+      expect(button.className).toContain('focus-visible:outline-hidden');
+      expect(button.className).toContain('focus-visible:shadow-focus');
+      expect(button.className).toContain('[@media(pointer:coarse)]:before:-inset-1');
+      expect(button.className).not.toContain('[@media(pointer:coarse)]:before:-inset-1.5');
+      expect(button.className).not.toContain('[@media(pointer:coarse)]:size-9');
+      expect(button.className).not.toContain('[@media(pointer:coarse)]:min-h-9');
+      expect(button.className).not.toContain('[@media(pointer:coarse)]:min-w-9');
+    }
+
+    rerender(<Pager variant="stepped" page={2} pageSize={10} total={48} onChange={onChange} />);
+    const steppedButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button'));
+    expect(steppedButtons).toHaveLength(2);
+    for (const button of steppedButtons) {
+      expect(button.className).toContain('focus-visible:shadow-focus');
+      expect(button.className).toContain('[@media(pointer:coarse)]:before:-inset-1');
+    }
+    fireEvent.click(steppedButtons[0]);
+    expect(onChange).toHaveBeenCalledWith(1, 10);
+  });
 });
 
 describe('the translator', () => {
@@ -2727,6 +2771,30 @@ describe('Select and Combobox inline action controls', () => {
 
     fireEvent.click(clearAll);
     expect(onChange.mock.calls[1][0]).toEqual([]);
+  });
+
+  it('renders a spinning LoaderCircle icon inside SelectTrigger when loading is true', () => {
+    const { container, rerender } = render(
+      <Select
+        aria-label="Choose option"
+        loading
+        options={[{ value: 'alpha', label: 'Alpha' }]}
+      />,
+    );
+    const getTrigger = () => container.querySelector<HTMLElement>('[data-slot="select-trigger"]');
+    expect(getTrigger()).not.toBeNull();
+    const spinner = getTrigger()!.querySelector<SVGSVGElement>('svg.lucide-loader-circle');
+    expect(spinner).not.toBeNull();
+    expect(spinner!.getAttribute('class')).toContain('animate-spin');
+
+    rerender(
+      <Select
+        aria-label="Choose option"
+        loading={false}
+        options={[{ value: 'alpha', label: 'Alpha' }]}
+      />,
+    );
+    expect(getTrigger()!.querySelector('svg.lucide-loader-circle')).toBeNull();
   });
 });
 

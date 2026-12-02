@@ -12,8 +12,8 @@ export interface PanelTitleProps {
  * A card's head: glyph, title and the one control that acts on that card.
  *
  * Pages used to build this inline with a flex `div` per card, which is how the same head came to
- * have three gaps and two icon colours on one page. `extra` lives here rather than in antd's own
- * `extra` slot so that it wraps below the title on a narrow card instead of overlapping it.
+ * have three gaps and two icon colours on one page. `extra` lives inside the title row here so
+ * that it wraps below the title on a narrow card instead of overlapping it.
  */
 export function PanelTitle({ icon, children, extra }: PanelTitleProps) {
   return (

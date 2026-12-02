@@ -12,7 +12,7 @@ import {
   useAuiState,
 } from '@assistant-ui/react';
 import type { DirectiveFormatter } from '@assistant-ui/react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { ArrowUpOutlined, CloseOutlined, PictureOutlined } from '../icons';
 import styles from './Workspace.module.css';
@@ -90,8 +90,8 @@ const TRIGGER_MIN_ROOM = 96;
 const PHONE_ROWS = { minRows: 1, maxRows: 5 };
 
 /**
- * The message box both workspaces share, on assistant-ui's composer primitives with Ant Design
- * controls.
+ * The message box both workspaces share, on assistant-ui's composer primitives with the console's
+ * UI controls.
  *
  * Enter and the send button both ask the runtime to send, and the runtime decides against its live
  * state. The framework's own send controls decide from the state their last render saw, which
@@ -257,7 +257,7 @@ function ComposerSurface({
   }, [hasTriggers]);
 
   return (
-    <div className={clsx(styles['composer'], isPhone && styles['is-phone'])}>
+    <div className={cn(styles['composer'], isPhone && styles['is-phone'])}>
       {/* Messages sent during a run wait in a tray on the box they were typed in, in the order
           they will go out, each one removable until its turn comes. */}
       {queue && queuedCount > 0 && (

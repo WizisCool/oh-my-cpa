@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import type { ColumnsType } from '@/components/common/DataTable';
 import { BranchesOutlined, LayersOutlined, RightOutlined } from '../../components/icons';
@@ -142,7 +142,7 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
     const upstream = attentionModel(row);
     const busy = pendingAction?.model === row.model ? pendingAction.action : null;
     return (
-      <span className={clsx(styles['model-sub'], styles.attention)}>
+      <span className={cn(styles['model-sub'], styles.attention)}>
         <span className={styles['attention-text']} data-tip={line} data-tip-overflow="">{line}</span>
         {upstream && (
           <Tooltip card={ratesCard(t, adoptLabel(t, row), upstream)}>
@@ -164,7 +164,7 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
           <Button
             variant="link"
             size="sm"
-            className={clsx(styles['attention-action'], styles['attention-dismiss'])}
+            className={cn(styles['attention-action'], styles['attention-dismiss'])}
             loading={busy === 'dismiss'}
             disabled={busy === 'adopt'}
             onClick={() => onAttention(row, 'dismiss')}
@@ -227,7 +227,7 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
         <Button
           size="sm"
           variant="ghost"
-          className={clsx('row-action-btn', styles['open-cue'])}
+          className={cn('row-action-btn', styles['open-cue'])}
           icon={<RightOutlined />}
           onClick={() => onOpen(row.model)}
           aria-label={`${t(row.price ? 'pricing.edit' : 'pricing.set_price')}: ${row.model}`}
@@ -264,7 +264,7 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
    */
   const phoneCard = (row: BookRow) => (
     <article
-      className={clsx(styles['phone-card'], openModel === row.model && styles['row-open'])}
+      className={cn(styles['phone-card'], openModel === row.model && styles['row-open'])}
       data-testid="phone-row"
       aria-label={row.model}
       onClick={openFromClick(row)}
@@ -307,7 +307,7 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
           scroll: { x: 1080 },
           onRow: (row) => ({
             onClick: openFromClick(row),
-            className: clsx(styles['book-row'], openModel === row.model && styles['row-open']),
+            className: cn(styles['book-row'], openModel === row.model && styles['row-open']),
           }),
         }}
       />

@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
@@ -173,7 +173,7 @@ const ColumnOptionRow: React.FC<{
   return (
     <div
       {...row}
-      className={clsx(styles['row'], !isVisible && styles['is-hidden'])}
+      className={cn(styles['row'], !isVisible && styles['is-hidden'])}
       data-column-row={column.id}
     >
       <ReorderHandle {...handle} name={label} variant="inline" className={styles['handle']} />

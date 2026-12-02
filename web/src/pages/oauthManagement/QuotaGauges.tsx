@@ -1,4 +1,4 @@
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Meter } from '../../components/common/Meter';
 import { useT } from '../../i18n';
 import type { QuotaMetric } from '../../types/quota';
@@ -78,7 +78,7 @@ function QuotaReading({ cell, siblings, name, provider, observedAtMS, isMuted, n
   const accessibleName = quotaDetailWindowFullName(window, t, siblings);
   return (
     <div
-      className={clsx(
+      className={cn(
         styles.cell,
         cell.spans ? styles['slot-span'] : cell.slot === 'long' ? styles['slot-long'] : styles['slot-short'],
         isMuted && styles.muted,
@@ -122,7 +122,7 @@ export function QuotaMetrics({ metrics, isMuted, isStandalone }: {
   isStandalone: boolean;
 }) {
   return (
-    <div className={clsx(styles.metrics, isMuted && styles.muted)} data-standalone={isStandalone ? 'true' : undefined}>
+    <div className={cn(styles.metrics, isMuted && styles.muted)} data-standalone={isStandalone ? 'true' : undefined}>
       {metrics.map((metric, index) => (
         <span key={`${metric.key}-${index}`} className={styles.metric} data-quota-metric={metric.key}>
           <span className={styles['metric-label']}>{metric.label}</span>

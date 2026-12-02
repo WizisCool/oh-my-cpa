@@ -1,7 +1,7 @@
 import { useInsightsFormat } from '../useInsightsFormat';
 import { tipCard } from '../../../components/common/tipCard';
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { EmptyState } from '../../../components/common/EmptyState';
 import { useT } from '../../../i18n';
 import { heatmapRampMix, heatmapRampPosition } from '../../../theme/heatmapRamp';
@@ -91,7 +91,7 @@ export const MatrixTable: React.FC<MatrixTableProps> = ({ matrix, rowDimension, 
                           <button
                             type="button"
                             aria-pressed={isDimmed ? !isCellDimmed : undefined}
-                            className={clsx(styles['matrix-cell'], isDense && styles['matrix-cell-dense'])}
+                            className={cn(styles['matrix-cell'], isDense && styles['matrix-cell-dense'])}
                             style={{ '--heatmap-quiet-share': shade.fromShare } as React.CSSProperties}
                             {...tipCard({
                               rows: [

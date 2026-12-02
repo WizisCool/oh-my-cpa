@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import selectionStyles from './selection.module.css';
 import styles from './ChartLegend.module.css';
 
@@ -32,17 +32,17 @@ interface ChartLegendProps {
  */
 export const ChartLegend: React.FC<ChartLegendProps> = ({ items, label, className, testId }) => {
   return (
-    <ul className={clsx(styles['legend'], className)} aria-label={label} data-testid={testId}>
+    <ul className={cn(styles['legend'], className)} aria-label={label} data-testid={testId}>
       {items.map((item) => {
         const mark = item.isDashed
-          ? <i className={clsx(styles['swatch'], styles['swatch-dashed'])} aria-hidden="true" />
+          ? <i className={cn(styles['swatch'], styles['swatch-dashed'])} aria-hidden="true" />
           : <i className={styles['swatch']} style={{ background: item.color }} aria-hidden="true" />;
         return (
           <li key={item.id} data-testid={item.testId}>
             {item.onToggle ? (
               <button
                 type="button"
-                className={clsx(styles['button'], selectionStyles['selection-control'])}
+                className={cn(styles['button'], selectionStyles['selection-control'])}
                 aria-pressed={Boolean(item.isPressed)}
                 data-dimmed={Boolean(item.isDimmed)}
                 data-tip={item.title}

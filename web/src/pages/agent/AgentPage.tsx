@@ -1,6 +1,6 @@
 import type { MessageKey } from '../../i18n/catalog';
 import React from 'react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -647,7 +647,7 @@ export function AgentPage() {
           <h1 className="sr-only">{t('nav.agent')}</h1>
           {bar}
           <main className={styles['shell-main']}>
-            <div className={clsx(workspace['notices'], styles['shell-notices'])}>{notices}</div>
+            <div className={cn(workspace['notices'], styles['shell-notices'])}>{notices}</div>
             {session.isPending ? (
               <ThreadPlaceholder testId="agent-loading" hasComposer={false} />
             ) : (

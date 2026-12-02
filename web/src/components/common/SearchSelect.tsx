@@ -3,7 +3,7 @@ import { Combobox, type ComboboxOption, type ComboboxProps, type ComboboxValue }
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader } from '@/components/ui/sheet';
 import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { Button } from '@/components/ui/button';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useT } from '../../i18n';
 import { useIsNarrowViewport } from '../../hooks/useIsNarrowViewport';
 import { useVisibleViewport } from '../../hooks/useVisibleViewport';
@@ -363,7 +363,7 @@ function SheetPanel<ValueType, OptionType extends ComboboxOption>({
                   role="option"
                   aria-selected={isSelected}
                   disabled={!isInteractive || option.disabled || (isFull && !isSelected)}
-                  className={clsx(styles['option'], isSelected && styles['option-selected'])}
+                  className={cn(styles['option'], isSelected && styles['option-selected'])}
                   onClick={() => pick(option)}
                 >
                   <span className={styles['option-label']}>

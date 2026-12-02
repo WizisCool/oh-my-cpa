@@ -1,6 +1,6 @@
 import React from 'react';
 import { MetaLine } from '../common/MetaLine';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -203,7 +203,7 @@ export function ProviderTable({
             >
               <ProviderMark provider={record} sources={{ providerIcons, pluginLogos }} size={22} />
             </div>
-            <div className={clsx(styles['provider-text'], inlineNameEditableClass, inlineNamePersistentClass)}>
+            <div className={cn(styles['provider-text'], inlineNameEditableClass, inlineNamePersistentClass)}>
               <div className={styles['provider-name']}>
                 {renamingID === record.id ? (
                   <InlineNameEditor
@@ -379,8 +379,8 @@ export function ProviderTable({
       render: (_, record) => {
         // The switch shows the operator's newest intent while a toggle is in
         // flight, so a second click is visible immediately instead of the row
-        // flicking back to the state the server has not updated yet. Do not use
-        // antd's loading prop here: it forces the switch disabled and swallows
+        // flicking back to the state the server has not updated yet. Do not pass
+        // `loading` to `Switch` here: it forces the switch disabled and swallows
         // the rapid reversal the queue exists to preserve. Keep the pending
         // state available to assistive tech without blocking input.
         return (
@@ -487,7 +487,7 @@ export function ProviderTable({
               <MetaLine>
                 {t('pro.window_24h')}
                 {row.total === 0 ? t('pro.traffic_none') : t('pro.traffic_requests', { n: row.total.toLocaleString() })}
-                {row.total > 0 && <span className={clsx(isLowRate && styles[`tone-${tone}`])}>{`${(row.successRate ?? 0).toFixed(1)}%`}</span>}
+                {row.total > 0 && <span className={cn(isLowRate && styles[`tone-${tone}`])}>{`${(row.successRate ?? 0).toFixed(1)}%`}</span>}
               </MetaLine>
             </span>
           )}

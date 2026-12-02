@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { effortBadgeName, effortColor, effortStep } from '../../theme/effortScale';
 
 /** `neutral` labels a kind; the others pass a verdict and take that verdict's ink. */
@@ -17,15 +17,14 @@ export interface TagProps extends React.HTMLAttributes<HTMLSpanElement> {
  * A short label on a tinted chip: a kind ("OAuth", "Plugin"), a count, or a capability attribute.
  * Statuses and outcomes belong to `StatusLabel`, a leading pip and a word on the same line height.
  *
- * It has no margin. Ant Design's tag carried one, so half its call sites zeroed it inline and the
- * other half depended on it; spacing between a tag and its neighbour belongs to their container.
+ * It carries no outer margin; spacing between a tag and its neighbour belongs to their container.
  */
 // Tooltip's trigger owns the DOM ref and pointer handlers; forwarding both keeps it on the tag.
 export const Tag = React.forwardRef<HTMLSpanElement, TagProps>(function Tag(
   { tone = 'neutral', icon, size = 'default', className, children, ...attributes }, ref,
 ) {
   return (
-    <span {...attributes} ref={ref} className={clsx('tag', `is-${tone}`, size === 'small' && 'is-small', className)}>
+    <span {...attributes} ref={ref} className={cn('tag', `is-${tone}`, size === 'small' && 'is-small', className)}>
       {icon !== undefined && icon !== null && <span className="tag-icon" aria-hidden="true">{icon}</span>}
       {children}
     </span>
@@ -46,7 +45,7 @@ export function EffortTag({ effort, size = 'small', className, style, ...attribu
   if (!label) return null;
   const hue = effortColor(effortStep(effort));
   return (
-    <Tag {...attributes} size={size} className={clsx('effort-tag', className)} style={hue ? ({ ...style, '--effort-hue': hue } as React.CSSProperties) : style}>
+    <Tag {...attributes} size={size} className={cn('effort-tag', className)} style={hue ? ({ ...style, '--effort-hue': hue } as React.CSSProperties) : style}>
       {label}
     </Tag>
   );
@@ -64,7 +63,7 @@ export function ToggleTag({ checked, onChange, className, children, ...attribute
       {...attributes}
       type="button"
       aria-pressed={checked}
-      className={clsx('tag is-toggle', className)}
+      className={cn('tag is-toggle', className)}
       onClick={() => onChange(!checked)}
     >
       {children}

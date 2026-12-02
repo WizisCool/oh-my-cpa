@@ -2,7 +2,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Tag } from '../../../components/common/Tag';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { CheckOutlined, EditOutlined, QuestionCircleOutlined } from '../../../components/icons';
 import { useI18n } from '../../../i18n';
 import { decideOperation, failureCode } from '../api';
@@ -150,7 +150,7 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
       </header>
 
       {hasReview && (
-        <div className={clsx(styles['question-tabs'], 'scroll-fade-x')} role="tablist" aria-label={t('agent.question.title')}>
+        <div className={cn(styles['question-tabs'], 'scroll-fade-x')} role="tablist" aria-label={t('agent.question.title')}>
           {questions.map((item, index) => (
             <button
               key={`${index}-${item.question}`}
@@ -158,7 +158,7 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
               role="tab"
               aria-selected={step === index}
               tabIndex={step === index ? 0 : -1}
-              className={clsx(styles['question-tab'], isAnswered(index) && styles['is-answered'])}
+              className={cn(styles['question-tab'], isAnswered(index) && styles['is-answered'])}
               onClick={() => setStep(index)}
             >
               <span className={styles['question-tab-mark']} aria-hidden="true">
@@ -199,7 +199,7 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
                         type="button"
                         role={question.multi_select ? 'checkbox' : 'radio'}
                         aria-checked={isSelected}
-                        className={clsx(styles['question-option'], isSelected && styles['is-selected'])}
+                        className={cn(styles['question-option'], isSelected && styles['is-selected'])}
                         onClick={() => pick(step, option.label)}
                       >
                         <kbd className={styles['question-key']} aria-hidden="true">{index + 1}</kbd>
@@ -211,7 +211,7 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
                       </button>
                     );
                   })}
-                  <div className={clsx(styles['question-other'], draft.isOther && styles['is-selected'])}>
+                  <div className={cn(styles['question-other'], draft.isOther && styles['is-selected'])}>
                     <button
                       type="button"
                       role={question.multi_select ? 'checkbox' : 'radio'}

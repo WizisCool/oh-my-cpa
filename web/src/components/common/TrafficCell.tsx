@@ -1,4 +1,4 @@
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useT } from '../../i18n';
 import { successRateTone } from '../../types/usageEventMetrics';
 import { Meter } from './Meter';
@@ -35,7 +35,7 @@ export function TrafficCell({ traffic }: TrafficCellProps) {
     <div className={styles['traffic']}>
       <div className={styles['line']}>
         <span className={styles['requests']}>{t('pro.traffic_requests', { n: traffic.total.toLocaleString() })}</span>
-        <span className={clsx(styles['rate'], styles[`tone-${tone}`])}>{`${rate.toFixed(1)}%`}</span>
+        <span className={cn(styles['rate'], styles[`tone-${tone}`])}>{`${rate.toFixed(1)}%`}</span>
       </div>
       <Meter className={styles['meter']} value={rate} color={`var(--${tone === 'neutral' ? 'meta' : tone})`} />
     </div>

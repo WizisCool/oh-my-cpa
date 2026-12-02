@@ -1,5 +1,5 @@
 import React from 'react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { useI18n } from '../../i18n';
 import { BulbOutlined, RightOutlined } from '../icons';
 import { ModelMarkdown } from './ModelMarkdown';
@@ -71,7 +71,7 @@ export const ReasoningBlock = React.memo(function ReasoningBlock({ text, isThink
     };
   }, [hasText, isOpen, isThinking]);
   return (
-    <div className={clsx(styles['reasoning'], isThinking && styles['is-thinking'])}>
+    <div className={cn(styles['reasoning'], isThinking && styles['is-thinking'])}>
       <button
         type="button"
         className={styles['reasoning-toggle']}

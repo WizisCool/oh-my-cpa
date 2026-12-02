@@ -10,7 +10,7 @@ import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ActionBarPrimitive, MessagePartPrimitive, MessagePrimitive, groupPartByType, useAuiState } from '@assistant-ui/react';
 import type { MessagePartState } from '@assistant-ui/react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { useTimeZone } from '../../utils/TimeZoneProvider';
 import { CheckOutlined, ClockCircleOutlined, CopyOutlined, DatabaseOutlined, EditOutlined, FileTextOutlined, PaperClipOutlined, ReloadOutlined, RightOutlined, StepsOutlined } from '../../components/icons';
 import { ModelMarkdown } from '../../components/workspace/ModelMarkdown';
@@ -78,7 +78,7 @@ export function AgentUserMessage() {
       )}
       {!!images?.length && <SentImageGallery images={images} />}
       {hasText && (
-        <div className={clsx(workspace['user-bubble'], workspace['user-text'])} data-aui-quote-selectable>
+        <div className={cn(workspace['user-bubble'], workspace['user-text'])} data-aui-quote-selectable>
           <MessagePrimitive.Parts components={USER_PART_COMPONENTS} />
         </div>
       )}
@@ -393,8 +393,8 @@ export function AgentAssistantMessage() {
                     <>
                       <OpenUISurface tool={part.toolName}>{part.toolUI}</OpenUISurface>
                       {!!answer && (
-                        <div className={clsx(workspace['message'], workspace['is-answer'])} data-testid="agent-form-answer">
-                          <div className={clsx(workspace['user-bubble'], workspace['user-text'])} data-aui-quote-selectable>{answer}</div>
+                        <div className={cn(workspace['message'], workspace['is-answer'])} data-testid="agent-form-answer">
+                          <div className={cn(workspace['user-bubble'], workspace['user-text'])} data-aui-quote-selectable>{answer}</div>
                         </div>
                       )}
                     </>

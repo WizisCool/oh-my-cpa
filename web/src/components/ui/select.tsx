@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Select as SelectPrimitive } from '@base-ui/react/select';
-import { Check, Loader2, X } from 'lucide-react';
+import { Check, LoaderCircle, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DropdownCaret } from '@/components/ui/dropdown-caret';
 import { OVERLAY_Z } from '@/components/ui/overlay-z';
@@ -89,7 +89,7 @@ function SelectTrigger({
       {prefix ? <span className="inline-flex shrink-0 items-center text-muted-foreground">{prefix}</span> : null}
       {children}
       <span className="inline-flex shrink-0 items-center gap-1">
-        {loading ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
+        {loading ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" /> : null}
         {onClear && !disabled ? (
           <span
             role="button"

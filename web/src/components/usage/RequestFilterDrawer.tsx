@@ -1,5 +1,5 @@
 import type { MessageKey } from '../../i18n/catalog';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import React from 'react';
 import { Select } from '@/components/ui/select';
 import { ButtonGroup } from '@/components/ui/button-group';
@@ -237,7 +237,7 @@ export const RequestFilterDrawer: React.FC<RequestFilterDrawerProps> = ({
 
   const section = (titleKey: MessageKey, children: React.ReactNode) => (
     <section className={styles['group']}>
-      <SectionHeading as="h3" level="label" className={clsx('req-filter-group-title', styles['group-title'])} title={t(titleKey)} />
+      <SectionHeading as="h3" level="label" className={cn('req-filter-group-title', styles['group-title'])} title={t(titleKey)} />
       <div className={styles['group-body']}>{children}</div>
     </section>
   );
@@ -251,7 +251,7 @@ export const RequestFilterDrawer: React.FC<RequestFilterDrawerProps> = ({
   // Keyed by the control's id: the rows are rendered from the facet and field lists, and the id is
   // the one value already unique across them.
   const row = (labelKey: MessageKey, labelFor: string, control: React.ReactNode, errorKeys?: string[]) => (
-    <div className={clsx('req-filter-row', styles['row'])} key={labelFor}>
+    <div className={cn('req-filter-row', styles['row'])} key={labelFor}>
       <label className={styles['label']} htmlFor={labelFor}>
         {t(labelKey)}
       </label>
@@ -259,7 +259,7 @@ export const RequestFilterDrawer: React.FC<RequestFilterDrawerProps> = ({
         {control}
         {errorKeys?.map((key) =>
           errors[key] ? (
-            <p className={clsx('req-filter-error', styles['error'])} key={key}>
+            <p className={cn('req-filter-error', styles['error'])} key={key}>
               {t(errors[key]!)}
             </p>
           ) : null,
@@ -432,7 +432,7 @@ export const RequestFilterDrawer: React.FC<RequestFilterDrawerProps> = ({
   return (
     <AppDrawer
       widthKey="request_filters"
-      className={clsx('req-filter-drawer', styles['drawer'])}
+      className={cn('req-filter-drawer', styles['drawer'])}
       title={t('events.advanced_filters')}
       open={open}
       onClose={onClose}

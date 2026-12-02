@@ -1,4 +1,4 @@
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import React from 'react';
 
 export type AttentionTone = 'warn' | 'danger';
@@ -17,7 +17,7 @@ export interface AttentionDotProps {
 export function AttentionDot({ tone = 'warn', label, className }: AttentionDotProps) {
   return (
     <span
-      className={clsx('attention-dot', className)}
+      className={cn('attention-dot', className)}
       data-tone={tone}
       role={label ? 'img' : undefined}
       aria-label={label}

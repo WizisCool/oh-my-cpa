@@ -1,6 +1,6 @@
 import { translateOr } from '../../i18n/catalog';
 import React from 'react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { CopyButton } from '../../components/common/CopyButton';
 import { ListLoading } from '../../components/common/PageLoading';
 import workspace from '../../components/workspace/Workspace.module.css';
@@ -94,7 +94,7 @@ export const CapabilityDirectory = React.memo(function CapabilityDirectory({ cap
                         <span className={styles['capability-label']}>{title}</span>
                         {title !== capability.name && <code className={styles['capability-name']}>{capability.name}</code>}
                       </span>
-                      <span className={clsx(styles['capability-description'], isExpanded && styles['is-expanded'])}>
+                      <span className={cn(styles['capability-description'], isExpanded && styles['is-expanded'])}>
                         {description}
                       </span>
                       {isExpanded && description !== capability.description && (

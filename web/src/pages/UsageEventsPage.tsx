@@ -4,7 +4,7 @@ import React from 'react';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
 import { StatusLabel, type StatusTone } from '../components/common/StatusLabel';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { TablePlaceholder } from '../components/common/ContentPlaceholder';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import dayjs from '../utils/time';
@@ -783,7 +783,7 @@ export const UsageEventsPage: React.FC = () => {
       <div className="request-stream-slot">
         <section
           ref={streamRef}
-          className={clsx('request-stream', isSelecting && 'is-selecting', isResizing && 'is-resizing')}
+          className={cn('request-stream', isSelecting && 'is-selecting', isResizing && 'is-resizing')}
           data-hidden-columns={hiddenColumnsAttr}
           data-seam-columns={seamColumnsAttr}
           aria-label={t('events.title')}

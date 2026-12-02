@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { NumberInput } from '../../components/common/NumberInput';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { UndoOutlined } from '../../components/icons';
 import workspace from '../../components/workspace/Workspace.module.css';
 import { useI18n } from '../../i18n';
@@ -47,7 +47,7 @@ function NumberParameter({ id, label, value, min, max, step, restingValue, onCha
       </div>
       <div className={styles['number-row']}>
         <Slider
-          className={clsx(styles['slider'], isUnset && styles['is-unset'])}
+          className={cn(styles['slider'], isUnset && styles['is-unset'])}
           aria-label={label}
           min={min}
           max={max}

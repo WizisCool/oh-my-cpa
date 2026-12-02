@@ -3,7 +3,7 @@ import { formatErrorCode } from '../../utils/format';
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { ActionBarPrimitive, ComposerPrimitive, MessagePrimitive, useAuiState } from '@assistant-ui/react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { BugOutlined, ClockCircleOutlined, DatabaseOutlined, EditOutlined, FieldTimeOutlined, HistoryOutlined, ReloadOutlined, ThunderboltOutlined } from '../../components/icons';
 import { CopyButton } from '../../components/common/CopyButton';
 import { StatusLabel } from '../../components/common/StatusLabel';
@@ -56,7 +56,7 @@ export function UserMessage({ canEdit }: { canEdit: boolean }) {
   if (isEditing) {
     return (
       <MessagePrimitive.Root className={workspace['message']} data-role="user">
-        <ComposerPrimitive.Root className={clsx(workspace['composer-frame'], styles['edit-frame'])}>
+        <ComposerPrimitive.Root className={cn(workspace['composer-frame'], styles['edit-frame'])}>
           <div className={workspace['composer-body']}>
             <ComposerPrimitive.Input className={workspace['composer-input']} aria-label={t('pg.edit_message')} submitMode="enter" minRows={1} maxRows={8} />
           </div>

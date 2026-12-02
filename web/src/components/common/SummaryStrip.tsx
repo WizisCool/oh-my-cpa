@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import styles from './SummaryStrip.module.css';
 
 export type SummaryTone = 'healthy' | 'attention' | 'disabled' | 'meta' | 'warn' | 'success';
@@ -37,7 +37,7 @@ function resolveToneClass(tone?: SummaryTone): string | undefined {
 export function SummaryStrip({ total, totalTestId, items, children, className, testId }: SummaryStripProps) {
   if (children) {
     return (
-      <div className={clsx(styles['summary-strip'], className)} data-testid={testId}>
+      <div className={cn(styles['summary-strip'], className)} data-testid={testId}>
         {children}
       </div>
     );
@@ -46,7 +46,7 @@ export function SummaryStrip({ total, totalTestId, items, children, className, t
   const validItems = items ? (items.filter(Boolean) as SummaryItemConfig[]) : [];
 
   return (
-    <div className={clsx(styles['summary-strip'], className)} data-testid={testId}>
+    <div className={cn(styles['summary-strip'], className)} data-testid={testId}>
       {total !== undefined && total !== null && total !== '' && (
         <span className={styles['summary-total']} data-testid={totalTestId}>
           {total}
@@ -60,7 +60,7 @@ export function SummaryStrip({ total, totalTestId, items, children, className, t
         return (
           <React.Fragment key={item.key ?? index}>
             {needsDivider && <span aria-hidden="true" className={styles['summary-divider']} />}
-            <span className={clsx(styles['summary-item'], toneClass)} data-testid={item.testId}>
+            <span className={cn(styles['summary-item'], toneClass)} data-testid={item.testId}>
               {showDot && <span className={styles['status-dot']} aria-hidden="true" />}
               {item.label}
             </span>
@@ -81,14 +81,14 @@ SummaryStrip.Total = function SummaryTotal({
   testId?: string;
 }) {
   return (
-    <span className={clsx(styles['summary-total'], className)} data-testid={testId}>
+    <span className={cn(styles['summary-total'], className)} data-testid={testId}>
       {children}
     </span>
   );
 };
 
 SummaryStrip.Divider = function SummaryDivider({ className }: { className?: string }) {
-  return <span aria-hidden="true" className={clsx(styles['summary-divider'], className)} />;
+  return <span aria-hidden="true" className={cn(styles['summary-divider'], className)} />;
 };
 
 SummaryStrip.Item = function SummaryItem({
@@ -108,7 +108,7 @@ SummaryStrip.Item = function SummaryItem({
   const showDot = dot ?? Boolean(toneClass);
 
   return (
-    <span className={clsx(styles['summary-item'], toneClass, className)} data-testid={testId}>
+    <span className={cn(styles['summary-item'], toneClass, className)} data-testid={testId}>
       {showDot && <span className={styles['status-dot']} aria-hidden="true" />}
       {children}
     </span>

@@ -1,4 +1,4 @@
-/* The doubled class outranks antd's own button rules without `!important`. */
+/* The doubled class outranks base `Button` sizing utilities without `!important`. */
 .action.action { height: 32px; min-width: 32px; }
 .labelled.labelled { gap: 6px; padding: 0 8px; }
 .muted.muted { color: var(--muted); }

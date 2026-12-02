@@ -1,6 +1,6 @@
 import React from 'react';
 import { Segmented } from '@/components/ui/segmented';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { CircleHelp, Layers } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -387,7 +387,7 @@ export const ModelTrendPanel: React.FC<ModelTrendPanelProps> = React.memo(functi
 
   return (
     <Panel
-      className={clsx('dashboard-tile model-trend-card', hasLensTabs && 'has-lens')}
+      className={cn('dashboard-tile model-trend-card', hasLensTabs && 'has-lens')}
       data-pending={isPending || undefined}
       // The trend takes the lens tabs as its title only while the usage card is off the board.
       title={hasLensTabs ? <ModelLensTabs {...props} /> : <span className="tile-label">{title}</span>}

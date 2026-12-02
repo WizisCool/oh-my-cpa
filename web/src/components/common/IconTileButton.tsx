@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import styles from './IconTileButton.module.css';
 
 export interface IconTileButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'title' | 'type' | 'children'> {
@@ -21,7 +21,7 @@ export const IconTileButton = React.forwardRef<HTMLButtonElement, IconTileButton
     <button
       ref={ref}
       type="button"
-      className={clsx(styles['icon-tile'], styles[`is-${size}`], className)}
+      className={cn(styles['icon-tile'], styles[`is-${size}`], className)}
       aria-label={label}
       data-tip={label}
       {...buttonProps}

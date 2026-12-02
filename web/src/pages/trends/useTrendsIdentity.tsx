@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useT } from '../../i18n';
 import { useProviderBranding } from '../../hooks/useProviderBranding';
 import { createFacetMarkRenderer } from '../../components/usage/RequestFacetMark';
@@ -202,7 +202,7 @@ export const TrendsValue: React.FC<{
   /** The whole name on hover when the row cuts it short. */
   isTipOnOverflow?: boolean;
 }> = ({ mark, name, className, isTipOnOverflow = true }) => (
-  <span className={clsx(styles.value, className)}>
+  <span className={cn(styles.value, className)}>
     {mark !== null && mark !== undefined && <span className={styles['value-mark']} aria-hidden="true" data-value-mark="">{mark}</span>}
     <span className={styles['value-name']} data-tip={isTipOnOverflow ? name : undefined} data-tip-overflow={isTipOnOverflow ? '' : undefined}>{name}</span>
   </span>

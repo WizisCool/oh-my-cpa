@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 /** The semantic tones a state can carry; `neutral` is the absence of a verdict. */
 export type StatusTone = 'success' | 'warn' | 'danger' | 'accent' | 'neutral';
@@ -37,7 +37,7 @@ export const StatusLabel = React.forwardRef<HTMLSpanElement, StatusLabelProps>(f
     <span
       {...attributes}
       ref={ref}
-      className={clsx('status-label', `is-${tone}`, variant === 'chip' && 'is-chip', size === 'small' && 'is-small', className)}
+      className={cn('status-label', `is-${tone}`, variant === 'chip' && 'is-chip', size === 'small' && 'is-small', className)}
     >
       <span className="status-label-pip" aria-hidden="true" />
       <span className="status-label-text">{children}</span>

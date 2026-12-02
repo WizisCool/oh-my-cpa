@@ -1,5 +1,5 @@
 import React from 'react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { CheckOutlined, CloseOutlined, LoadingOutlined, RightOutlined, WarningOutlined } from '../../../components/icons';
 import { StatusLabel } from '../../../components/common/StatusLabel';
 import { workspaceStatusTone } from '../../../components/workspace/conversationLabels';
@@ -68,7 +68,7 @@ export const CapabilityCall = React.memo(function CapabilityCall({ trace, childr
         <span className={styles['call-mark']} data-step-mark data-tone={tone} aria-hidden="true">
           {isRunning ? <LoadingOutlined /> : tone === 'warning' ? <WarningOutlined /> : tone === 'success' ? <CheckOutlined /> : tone === 'error' ? <CloseOutlined /> : null}
         </span>
-        <span className={clsx(styles['call-title'], isRunning && workspace['live-text'])}>{title}</span>
+        <span className={cn(styles['call-title'], isRunning && workspace['live-text'])}>{title}</span>
         {summary && <span className={styles['call-args']} data-tip={summary} data-tip-overflow="">{summary}</span>}
         <span className={styles['call-spacer']} />
         {!isSettledWell && !isRunning && <span className={styles['call-status']} data-tone={tone}>{t(callStatusKey(trace))}</span>}

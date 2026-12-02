@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useT } from '../../i18n';
 import { ThunderboltOutlined } from '../../components/icons';
@@ -102,7 +102,7 @@ export function QuotaResetCards({ credits, grants = [], grantsError, credentialL
                 const expiry = formatCodexResetCreditExpiry(credit, nowMS, t);
                 return (
                   <div
-                    className={clsx(styles.card, styles['credit-card'])}
+                    className={cn(styles.card, styles['credit-card'])}
                     key={`${credit.id || 'credit'}-${index}`}
                     data-quota-reset-credit={credit.id || String(index)}
                   >

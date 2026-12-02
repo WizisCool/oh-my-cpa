@@ -1,6 +1,6 @@
 import { Tooltip } from '../common/Tooltip';
 import { formatErrorCode } from '../../utils/format';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useT } from '../../i18n';
 import type { ManagementAuthFile } from '../../types/managementAuthFile';
 import { formatGatewayTimestamp } from '../../utils/time';
@@ -63,7 +63,7 @@ export function CredentialRenewalBadge({ file, onOpen, className }: CredentialRe
   const tooltipContent = (
     <div className={styles.tooltip}>
       <div className={styles['tooltip-head']}>
-        <span className={clsx(styles['tooltip-pip'], styles[`is-${tone}`])} aria-hidden="true" />
+        <span className={cn(styles['tooltip-pip'], styles[`is-${tone}`])} aria-hidden="true" />
         <span>{t('recovery.renewal')}: {label}</span>
       </div>
       <div className={styles['tooltip-detail']}>{detail}</div>
@@ -82,7 +82,7 @@ export function CredentialRenewalBadge({ file, onOpen, className }: CredentialRe
             </div>
           )}
           {file.refresh_error && (
-            <div className={clsx(styles['tooltip-meta-row'], styles['tooltip-error'])}>
+            <div className={cn(styles['tooltip-meta-row'], styles['tooltip-error'])}>
               <span className={styles['tooltip-meta-label']}>{t('recovery.refresh_error')}</span>
               <span className={styles['tooltip-meta-value']}>
                 {formatErrorCode({ code: file.refresh_error.code, status: file.refresh_error.http_status })}
@@ -105,7 +105,7 @@ export function CredentialRenewalBadge({ file, onOpen, className }: CredentialRe
   );
 
   const badgeProps = {
-    className: clsx(
+    className: cn(
       styles.badge,
       styles[`is-${tone}`],
       styles[`kind-${kind}`],

@@ -2,7 +2,7 @@ import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Button } from '@/components/ui/button';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { safeMarkdownComponents } from '../common/safeMarkdownComponents';
 import { CodeBody } from '../common/CodeBody';
 import { CodeFrame } from '../common/CodeFrame';
@@ -86,7 +86,7 @@ function Code(props: CodeProps) {
       (stream.isStreaming && (endOffset === undefined || endOffset >= stream.contentLength - 1) ? 'loading' : 'done');
     return <CodeBlock {...props} lang={lang} streamStatus={resolvedStatus} />;
   }
-  return <code className={clsx(props.className, styles['inline-code'])}>{props.children}</code>;
+  return <code className={cn(props.className, styles['inline-code'])}>{props.children}</code>;
 }
 
 /** The block renderer supplies its own frame, so the parser's `pre` wrapper is dissolved. */
@@ -128,7 +128,7 @@ export const ModelMarkdown = React.memo(function ModelMarkdown({ content, isStre
   return (
     <StreamStateContext.Provider value={streamState}>
       <div
-        className={clsx(styles['markdown'], className)}
+        className={cn(styles['markdown'], className)}
         data-streaming={isStreaming ? '' : undefined}
       >
         <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>

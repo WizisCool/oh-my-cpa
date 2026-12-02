@@ -1,5 +1,5 @@
 import React from 'react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { Sheet, SheetBody, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
@@ -262,7 +262,7 @@ const HotRouteSlot = React.memo<HotRouteSlotProps>(function HotRouteSlot({
       data-hot-route={routeKey}
       aria-hidden={!isActive || undefined}
       inert={!SUPPORTS_CONTENT_VISIBILITY_HIDDEN && !isActive ? true : undefined}
-      className={clsx('route-transition', 'route-cached-view', !isActive && 'is-inactive')}
+      className={cn('route-transition', 'route-cached-view', !isActive && 'is-inactive')}
     >
       <HotRoutePollingBoundary
         isActive={isActive}
@@ -660,7 +660,7 @@ export const AppLayout: React.FC = () => {
         data-selected={isSelected ? '' : undefined}
         aria-current={isSelected ? 'page' : undefined}
         aria-label={isCollapsedRail ? accessibleLabel : undefined}
-        className={clsx('app-menu-item', isSelected && 'app-menu-item-selected')}
+        className={cn('app-menu-item', isSelected && 'app-menu-item-selected')}
         onClick={() => navigateToKey(entry.key)}
       >
         <span className="app-menu-item-icon" aria-hidden="true">
@@ -693,7 +693,7 @@ export const AppLayout: React.FC = () => {
         type="button"
         data-route-path={entry.key}
         aria-current={isSelected ? 'page' : undefined}
-        className={clsx('app-menu-item', isSelected && 'app-menu-item-selected')}
+        className={cn('app-menu-item', isSelected && 'app-menu-item-selected')}
         onClick={() => navigateToKey(entry.key)}
       >
         <span className="app-menu-item-icon" aria-hidden="true">{isFlagged ? flagIcon(entry.icon) : entry.icon}</span>
@@ -825,7 +825,7 @@ export const AppLayout: React.FC = () => {
       style={{ '--sider-width': `${siderWidth}px` } as React.CSSProperties}
     >
       {!isMobile && (
-        <aside ref={siderRef} className={clsx('app-sider', isCollapsed && 'app-sider-collapsed')}>
+        <aside ref={siderRef} className={cn('app-sider', isCollapsed && 'app-sider-collapsed')}>
           {isCollapsed ? (
             <button
               type="button"

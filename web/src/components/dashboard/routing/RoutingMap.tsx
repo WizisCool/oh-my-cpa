@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 import { usePrefersReducedMotion } from '../../../hooks/usePrefersReducedMotion';
 import { useT } from '../../../i18n';
@@ -385,10 +385,10 @@ export const RoutingMap = React.memo(function RoutingMap({ topology, nowMs, skew
   }, [arrivals, isRouteActive]);
 
   return (
-    <div className={clsx(wire['wire'], styles['map'])} data-testid="routing-map">
+    <div className={cn(wire['wire'], styles['map'])} data-testid="routing-map">
       <div
         ref={planeRef}
-        className={clsx(styles['plane'], metrics.isCompact && styles['plane-compact'])}
+        className={cn(styles['plane'], metrics.isCompact && styles['plane-compact'])}
         style={{
           height: metrics.planeHeight,
           '--tile-size': `${metrics.tile}px`,
@@ -511,18 +511,18 @@ const Node = React.memo(function Node({ node, phase, isCompact, nowMs, skewMs, s
     <div
       ref={setRef}
       role="listitem"
-      className={clsx(styles['node'], isResting && styles['node-resting'])}
+      className={cn(styles['node'], isResting && styles['node-resting'])}
       data-testid={`routing-${node.stage}`}
       data-node={node.id}
       data-phase={phase}
       tabIndex={isCompact ? 0 : undefined}
       {...readout}
     >
-      <span ref={haloRef} className={clsx(wire['halo'], styles['card-halo'])} aria-hidden="true" />
-      <span ref={washRef} className={clsx(wire['wash'], styles['card-wash'])} aria-hidden="true" />
-      <span className={clsx(wire['tile'], styles['mark-well'])} aria-hidden="true">{face.mark}</span>
+      <span ref={haloRef} className={cn(wire['halo'], styles['card-halo'])} aria-hidden="true" />
+      <span ref={washRef} className={cn(wire['wash'], styles['card-wash'])} aria-hidden="true" />
+      <span className={cn(wire['tile'], styles['mark-well'])} aria-hidden="true">{face.mark}</span>
       {isCompact && (isResting || isRefusing) && (
-        <span className={clsx(styles['corner-mark'], isResting ? styles['corner-resting'] : styles['corner-refusing'])} aria-hidden="true" />
+        <span className={cn(styles['corner-mark'], isResting ? styles['corner-resting'] : styles['corner-refusing'])} aria-hidden="true" />
       )}
       <span className={styles['row-text']}>
         <span className={styles['row-name']} data-tip={face.name} data-tip-overflow="">{face.name}</span>

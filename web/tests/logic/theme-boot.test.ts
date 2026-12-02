@@ -1757,3 +1757,79 @@ test('refactored ui/ and common/ controls standardize size props onto sm, defaul
     assert.match(src, /size\s*=\s*'default'/, `${rel} must default size to default`);
   }
 });
+
+test('cn() is standardized across web/src, LoaderCircle replaces Loader2, Pager keeps focus rings and single-height touch targets, and stale AntD comments are gone', () => {
+  // a) Only lib/utils.ts imports or calls clsx directly; cn() keeps global .placeholder-* skeleton classes intact.
+  const directClsxFiles: string[] = [];
+  for (const entry of getSourceEntries()) {
+    if (!entry.isTs) continue;
+    const relativePosix = entry.relative.split(path.sep).join('/');
+    if (relativePosix === 'lib/utils.ts') continue;
+    if (/\bclsx\b/.test(strippedSource(entry))) {
+      directClsxFiles.push(relativePosix);
+    }
+  }
+  assert.deepEqual(directClsxFiles, [], 'only web/src/lib/utils.ts may import or call clsx');
+  assert.equal(cn('placeholder-list', 'placeholder-frame'), 'placeholder-list placeholder-frame');
+  assert.equal(
+    cn('route-transition', 'route-cached-view', 'is-inactive'),
+    'route-transition route-cached-view is-inactive',
+  );
+  assert.equal(
+    cn('placeholder:text-muted-foreground', 'placeholder:text-foreground'),
+    'placeholder:text-foreground',
+  );
+
+  // b) Zero Loader2 occurrences remain in web/src, and Select uses LoaderCircle.
+  const loader2Files: string[] = [];
+  for (const entry of getSourceEntries()) {
+    if (/\bLoader2\b/.test(entry.raw)) {
+      loader2Files.push(entry.relative.split(path.sep).join('/'));
+    }
+  }
+  assert.deepEqual(loader2Files, [], 'Loader2 must not appear anywhere in web/src');
+  const selectSrc = readStrippedSource('components/ui/select.tsx');
+  assert.match(selectSrc, /\bLoaderCircle\b/);
+
+  // c) Pager applies focus-visible:shadow-focus to all shadow-control buttons and expands touch hit-area via ::before without growing control boxes.
+  const pagerSrc = readStrippedSource('components/common/Pager.tsx');
+  const navBtnMatch = pagerSrc.match(/const navBtnClass\s*=\s*(['"`])([\s\S]*?)\1;/);
+  assert.ok(navBtnMatch, 'Pager.tsx must define navBtnClass');
+  const navBtnClass = navBtnMatch[2];
+  assert.match(navBtnClass, /\bshadow-control\b/);
+  assert.match(navBtnClass, /\bfocus-visible:outline-hidden\b/);
+  assert.match(navBtnClass, /\bfocus-visible:shadow-focus\b/);
+  assert.match(navBtnClass, /\[@media\(pointer:coarse\)\]:before:-inset-1(?:\s|$)/);
+
+  const numberedNavMatch = pagerSrc.match(/data-variant="numbered"[\s\S]*?className=\{cn\(([\s\S]*?)\)\}/);
+  assert.ok(numberedNavMatch, 'Pager.tsx must style numbered nav via cn(...)');
+  assert.match(numberedNavMatch[1], /\bgap-1\b/);
+  assert.match(numberedNavMatch[1], /\[@media\(pointer:coarse\)\]:gap-2\b/);
+
+  const numberedBtnMatch = pagerSrc.match(/data-page=\{entry\}[\s\S]*?className=\{cn\(([\s\S]*?)\)\}/);
+  assert.ok(numberedBtnMatch, 'Pager.tsx must style numbered page buttons via cn(...)');
+  const numberedBtnExpr = numberedBtnMatch[1];
+  assert.match(numberedBtnExpr, /\bshadow-control\b/);
+  assert.match(numberedBtnExpr, /\bfocus-visible:outline-hidden\b/);
+  assert.match(numberedBtnExpr, /\bfocus-visible:shadow-focus\b/);
+  assert.match(numberedBtnExpr, /\[@media\(pointer:coarse\)\]:before:-inset-1(?:\s|$)/);
+  assert.doesNotMatch(
+    pagerSrc,
+    /\[@media\(pointer:coarse\)\]:(?:size-9|min-h-9|min-w-9)/,
+    'Pager.tsx must keep single-height controls on coarse pointers',
+  );
+
+  // d) Zero stale antd / Ant Design / @rc-component references remain in web/src or web/tests/setup.ts.
+  const staleAntdPattern = /(?:\bantd\b|\bant[- ]design\b|@rc-component)/i;
+  const staleFiles: string[] = [];
+  for (const entry of getSourceEntries()) {
+    if (staleAntdPattern.test(entry.raw)) {
+      staleFiles.push(entry.relative.split(path.sep).join('/'));
+    }
+  }
+  const setupSrc = readFileSync(new URL('../setup.ts', import.meta.url), 'utf8');
+  if (staleAntdPattern.test(setupSrc)) {
+    staleFiles.push('tests/setup.ts');
+  }
+  assert.deepEqual(staleFiles, [], 'stale Ant Design / @rc-component comments must be removed');
+});

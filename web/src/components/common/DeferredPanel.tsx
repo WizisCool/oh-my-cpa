@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useFrameBudgetMount, type MountPriority } from '../../performance/frameScheduler';
 import { useIsRouteActive } from '../../performance/routeContract';
 
@@ -38,7 +38,7 @@ export const DeferredPanel: React.FC<DeferredPanelProps> = ({
     : undefined;
   if (!className && !mergedStyle) return <>{fallback}</>;
   return (
-    <div className={clsx(className)} style={mergedStyle} aria-busy="true">
+    <div className={cn(className)} style={mergedStyle} aria-busy="true">
       {fallback}
     </div>
   );

@@ -1,6 +1,6 @@
 import type { MessageKey } from '../../i18n/catalog';
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { EyeInvisibleOutlined, HolderOutlined, LeftOutlined, PlusOutlined, RightOutlined } from '../icons';
 import { useT } from '../../i18n';
@@ -242,7 +242,7 @@ export const DashboardBoardEditor: React.FC<DashboardBoardProps> = ({
               id={item.id}
               isEditing={isEditing}
               canGlide={isEditing && dragId === null}
-              className={clsx('dashboard-cell', isEditing && styles['cell'], dragId === item.id && styles['is-placeholder'], resizing?.id === item.id && styles['is-resizing'])}
+              className={cn('dashboard-cell', isEditing && styles['cell'], dragId === item.id && styles['is-placeholder'], resizing?.id === item.id && styles['is-resizing'])}
               rows={item.rows}
               data-widget={item.id}
               data-widget-kind={spec.isMetric ? 'metric' : 'panel'}
@@ -302,12 +302,12 @@ export const DashboardBoardEditor: React.FC<DashboardBoardProps> = ({
               )}
               {isEditing && !isPhone && (
                 <>
-                  <span className={clsx(styles['grip'], styles['grip-x'])} data-resize="x" aria-hidden="true" onPointerDown={(event) => startResize(event, item, 'x')} />
-                  <span className={clsx(styles['grip'], styles['grip-y'])} data-resize="y" aria-hidden="true" onPointerDown={(event) => startResize(event, item, 'y')} />
+                  <span className={cn(styles['grip'], styles['grip-x'])} data-resize="x" aria-hidden="true" onPointerDown={(event) => startResize(event, item, 'x')} />
+                  <span className={cn(styles['grip'], styles['grip-y'])} data-resize="y" aria-hidden="true" onPointerDown={(event) => startResize(event, item, 'y')} />
                   <Tooltip title={t('dash.layout.resize')}>
                     <button
                       type="button"
-                      className={clsx(styles['grip'], styles['grip-xy'])}
+                      className={cn(styles['grip'], styles['grip-xy'])}
                       data-resize="xy"
                       aria-label={t('common.action_on', { action: t('dash.layout.resize'), target: label })}
                       aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
