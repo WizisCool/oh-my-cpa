@@ -2160,6 +2160,10 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
           </InputGroupAddon>
           <InputGroupInput aria-label="Endpoint host" status="warning" />
           <InputGroupAddon align="inline-end">
+            <select aria-label="Protocol">
+              <option value="https">https</option>
+              <option value="http">http</option>
+            </select>
             <InputGroupButton onClick={onAction}>Verify</InputGroupButton>
           </InputGroupAddon>
         </InputGroup>
@@ -2174,6 +2178,7 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
 
     const hostInput = screen.getByRole('textbox', { name: 'Endpoint host' });
     const notesTextarea = screen.getByRole('textbox', { name: 'Notes' });
+    const protocolSelect = screen.getByRole('combobox', { name: 'Protocol' });
     const verifyButton = screen.getByRole('button', { name: 'Verify' });
 
     expect(hostInput.getAttribute('data-slot')).toBe('input-group-control');
@@ -2185,6 +2190,10 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
 
     fireEvent.click(screen.getByText('https://'));
     expect(document.activeElement).toBe(hostInput);
+
+    protocolSelect.focus();
+    fireEvent.click(protocolSelect);
+    expect(document.activeElement).toBe(protocolSelect);
 
     verifyButton.focus();
     fireEvent.click(verifyButton);

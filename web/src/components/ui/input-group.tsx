@@ -79,7 +79,12 @@ export function InputGroupAddon({
       onClick={(event) => {
         onClick?.(event);
         if (event.defaultPrevented) return;
-        if (event.target instanceof Element && event.target.closest('button, a, [role="button"]')) {
+        if (
+          event.target instanceof Element &&
+          event.target.closest(
+            'button, a, input, select, textarea, [role="button"], [role="combobox"], [role="listbox"], [contenteditable="true"]',
+          )
+        ) {
           return;
         }
         event.currentTarget.parentElement
