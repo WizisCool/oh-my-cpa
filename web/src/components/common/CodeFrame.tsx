@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { CopyButton } from './CopyButton';
 import { CodeBody } from './CodeBody';
 import styles from './CodeFrame.module.css';
@@ -31,7 +31,7 @@ export interface CodeFrameProps {
  */
 export function CodeFrame({ code, label, lang, actions, children, className }: CodeFrameProps) {
   return (
-    <div className={clsx(styles['code-frame'], className)}>
+    <div className={cn(styles['code-frame'], className)}>
       <div className={styles['code-frame-head']}>
         <span className={styles['code-frame-label']}>{label}</span>
         <span className={styles['code-frame-actions']}>

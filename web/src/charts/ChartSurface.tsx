@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { ChartMount } from './ChartMount';
 import type { MountPriority } from '../performance/frameScheduler';
 
@@ -48,7 +48,7 @@ export const ChartSurface: React.FC<ChartSurfaceProps> = ({
   };
 
   return (
-    <div className={clsx('omc-chart-slot relative w-full min-w-0', className)} style={boxStyle}>
+    <div className={cn('omc-chart-slot relative w-full min-w-0', className)} style={boxStyle}>
       {isLoading ? (
         loadingFallback ?? <div className="chart-placeholder" style={{ height: height ?? minHeight ?? '100%' }} aria-hidden="true" />
       ) : isEmpty ? (

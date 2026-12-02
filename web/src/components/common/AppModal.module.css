@@ -1,7 +1,7 @@
 /* AppModal (AppModal.tsx). The dialog is a column - head, scrolling body, footer - held inside the
    viewport, so a long body scrolls under a head and actions that never leave the screen.
-   The slots antd styles itself repeat their class (`.footer.footer`) to outrank its defaults
-   regardless of which stylesheet is inserted last. */
+   Slot classes repeat (`.footer.footer`) to outrank base `Dialog` utility styles regardless of
+   which stylesheet is inserted last. */
 
 .wrapper {
   display: flex;

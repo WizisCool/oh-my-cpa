@@ -22,7 +22,7 @@ const DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
 /**
  * The subtree the scratch element has to join.
  *
- * A dialog - antd's Drawer and Modal both - intercepts `focusin` and pulls focus
+ * A dialog - both `AppDrawer` and `AppModal` - intercepts `focusin` and pulls focus
  * straight back into its own subtree, synchronously. A scratch element attached to
  * `document.body` is outside that subtree, so it never keeps the focus its selection
  * needs: `select()` selects nothing, and `execCommand('copy')` still answers `true`
@@ -42,7 +42,7 @@ function focusContainer(): HTMLElement {
       })
     | null;
   // Document-level focus means no dialog owns it. Searching from here would find a
-  // dialog that is merely still in the DOM after being closed - antd portals them to
+  // dialog that is merely still in the DOM after being closed - dialogs portal to
   // the body - and attaching the scratch element to that hidden subtree loses a copy
   // that would otherwise have worked.
   if (!active || active === document.body) return document.body;

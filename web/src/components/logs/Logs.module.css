@@ -94,7 +94,7 @@
 }
 
 /* ── fullscreen: the panel takes the viewport and the list takes what the toolbar leaves.
-   Below antd's popup layer, so the path dropdown and the confirmation still open above it. */
+   Below the console's popup overlay layers (`OVERLAY_Z`), so the path dropdown and confirmation still open above it. */
 .panel-fullscreen {
   position: fixed;
   inset: 0;

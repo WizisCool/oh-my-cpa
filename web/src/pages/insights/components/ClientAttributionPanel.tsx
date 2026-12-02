@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useInsightsFormat } from '../useInsightsFormat';
 import { Panel } from '../../../components/common/Panel';
 import { PanelTitle } from '../../../components/common/PanelTitle';
@@ -21,9 +21,9 @@ import styles from '../insights.module.css';
 export const ClientValue: React.FC<{ id: string; category?: ClientCategory; rawPrefix?: string; className?: string }> = ({ id, category, rawPrefix, className }) => {
   const t = useT();
   return (
-    <span className={clsx(styles['value'], className)} data-tip={rawPrefix?.trim() || undefined}>
+    <span className={cn(styles['value'], className)} data-tip={rawPrefix?.trim() || undefined}>
       <span className={styles['value-mark']} aria-hidden="true"><ClientMark id={id} category={category} /></span>
-      <span className={clsx(styles['value-name'], category === 'unknown' && styles['is-muted'])}>{clientDisplayName(id, t)}</span>
+      <span className={cn(styles['value-name'], category === 'unknown' && styles['is-muted'])}>{clientDisplayName(id, t)}</span>
     </span>
   );
 };
@@ -99,7 +99,7 @@ export const ClientAttributionPanel: React.FC<ClientAttributionPanelProps> = ({
       ) : groups.length === 0 ? (
         isLoading ? <div className={styles['ranking-placeholder']} aria-hidden="true" /> : <EmptyState size="compact" title={t('insights.no_usage')} />
       ) : (
-        <ol className={clsx(styles['ranking-list'], styles['ranking-list-plain'])}>
+        <ol className={cn(styles['ranking-list'], styles['ranking-list-plain'])}>
           {groups.slice(0, limit).map((group) => {
             const item = items.get(group.id)!;
             const width = top > 0 && group.value !== null ? Math.max(2, (group.value / top) * 100) : 0;
@@ -116,7 +116,7 @@ export const ClientAttributionPanel: React.FC<ClientAttributionPanelProps> = ({
                     'aria-pressed': isSelected,
                     onClick: () => onSelect?.(group.id),
                   } : {})}
-                  className={clsx(styles['ranking-row'], canSelect && styles['ranking-row-interactive'])}
+                  className={cn(styles['ranking-row'], canSelect && styles['ranking-row-interactive'])}
                 >
                   <ClientValue id={item.id} category={item.category} rawPrefix={item.raw_prefix || group.id} />
                   <span className={styles['ranking-value']} data-tip={formatMetricExact(ranking, group.value)}>
@@ -133,7 +133,7 @@ export const ClientAttributionPanel: React.FC<ClientAttributionPanelProps> = ({
                   <ToolButton
                     variant="ghost"
                     size="sm"
-                    className={clsx(styles['ranking-open'], styles['ranking-open-tool'])}
+                    className={cn(styles['ranking-open'], styles['ranking-open-tool'])}
                     icon={<RightOutlined />}
                     label={t('insights.view_requests')}
                     disabled={isPlaceholder || !canViewRequests}

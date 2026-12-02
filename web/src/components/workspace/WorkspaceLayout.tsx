@@ -1,6 +1,6 @@
 import React from 'react';
 import { DeclarativeTabs } from '@/components/common/DeclarativeTabs';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { useVisibleViewport } from '../../hooks/useVisibleViewport';
 import { useIsNarrowViewport } from '../../hooks/useIsNarrowViewport';
@@ -71,7 +71,7 @@ export function WorkspaceLayout({ testId, title, actions, notices, aside, childr
   });
   const { onOpenChange } = aside;
   const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
-  // One tab needs no tab strip; several are Ant Design tabs, so the panel reads like every other
+  // One tab needs no tab strip; several use `DeclarativeTabs`, so the panel reads like every other
   // tabbed surface of the console.
   const content = aside.tabs.length === 1 ? aside.tabs[0].content : (
     <DeclarativeTabs
@@ -85,10 +85,10 @@ export function WorkspaceLayout({ testId, title, actions, notices, aside, childr
   return (
     <div ref={workspaceRef} className={styles['workspace']} data-testid={testId}>
       <header className={styles['head']}>
-        <h1 className={clsx('terminal-title', styles['title'])}>{title}</h1>
+        <h1 className={cn('terminal-title', styles['title'])}>{title}</h1>
         <div className={styles['actions']}>{actions}</div>
       </header>
-      <div className={clsx(styles['body'], panel.isResizing && styles['is-resizing'])}>
+      <div className={cn(styles['body'], panel.isResizing && styles['is-resizing'])}>
         <main className={styles['main']}>
           {notices && <div className={styles['notices']}>{notices}</div>}
           {children}

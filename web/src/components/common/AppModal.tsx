@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import {
   Dialog,
   DialogBackdrop,
@@ -187,21 +187,21 @@ export function AppModal({
               ...(sheetSpan && { paddingInlineStart: sheetSpan.start, paddingInlineEnd: sheetSpan.end }),
             } as React.CSSProperties
           }
-          className={clsx('fixed inset-0 overflow-y-auto', styles['wrapper'])}
+          className={cn('fixed inset-0 overflow-y-auto', styles['wrapper'])}
         >
           <DialogPopup
             ref={popupRef}
             data-slot="dialog-content"
             data-testid={testId}
             style={{ width: `min(${MODAL_WIDTHS[size]}px, calc(100vw - 32px))` }}
-            className={clsx(
+            className={cn(
               'omc-dialog-surface app-modal bg-elevated text-foreground shadow-overlay outline-none',
               styles['modal'],
               styles['container'],
               className,
             )}
           >
-            <header className={clsx(styles['header'], isScrolled && styles['is-scrolled'])}>
+            <header className={cn(styles['header'], isScrolled && styles['is-scrolled'])}>
               {onBack && (
                 <Tooltip title={t('common.back')}>
                   <Button
@@ -214,12 +214,12 @@ export function AppModal({
                   />
                 </Tooltip>
               )}
-              <div className={clsx(styles['titles'], onBack && styles['has-back'])}>
-                <DialogTitle className={clsx('m-0', styles['title'], styles['title-text'])}>
+              <div className={cn(styles['titles'], onBack && styles['has-back'])}>
+                <DialogTitle className={cn('m-0', styles['title'], styles['title-text'])}>
                   {title}
                 </DialogTitle>
                 {description !== undefined && description !== null && description !== false && (
-                  <DialogDescription render={<div />} className={clsx('m-0', styles['description'])}>
+                  <DialogDescription render={<div />} className={cn('m-0', styles['description'])}>
                     {description}
                   </DialogDescription>
                 )}
@@ -227,7 +227,7 @@ export function AppModal({
               {isDismissible && (
                 <DialogClose
                   aria-label={t('common.close')}
-                  className={clsx(
+                  className={cn(
                     'absolute inline-flex items-center justify-center border-0 bg-transparent p-0 cursor-pointer',
                     styles['close'],
                   )}
@@ -239,7 +239,7 @@ export function AppModal({
 
             <div className={styles['body']}>
               <div
-                className={clsx(styles['scroll'], hasOwnScroll && styles['is-fixed'])}
+                className={cn(styles['scroll'], hasOwnScroll && styles['is-fixed'])}
                 onScroll={(event) => {
                   const next = event.currentTarget.scrollTop > 0;
                   if (next !== isScrolled) setIsScrolled(next);

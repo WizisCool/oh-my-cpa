@@ -33,7 +33,7 @@ import { RefreshButton } from '../common/RefreshButton';
 import { Tooltip } from '../common/Tooltip';
 import { ToolButton } from '../common/ToolButton';
 import { Tag } from '../common/Tag';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { SectionHeading } from '../common/SectionHeading';
 import { BrandArtwork } from '../common/BrandArtwork';
 import { Count } from '../common/Count';
@@ -134,7 +134,7 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
 
   if (isLoading) {
     return (
-      <LoadingRegion className={clsx('placeholder-stack', styles.empty)}>
+      <LoadingRegion className={cn('placeholder-stack', styles.empty)}>
         <ToolbarPlaceholder chips={3} />
         <CardsPlaceholder count={6} variant="entity" />
       </LoadingRegion>
@@ -549,7 +549,7 @@ const StoreCard = React.memo(function StoreCard({ entry, isFeatured = false, isE
       {tags.length > 0 && (
         <div className={styles.tags}>
           {tags.map((tag) => (
-            <button key={tag} type="button" className={clsx('tag is-small', styles['tag-button'])} onClick={() => onSelectTag(tag)} aria-label={t('plugin.tag_filter_apply', { tag })}>
+            <button key={tag} type="button" className={cn('tag is-small', styles['tag-button'])} onClick={() => onSelectTag(tag)} aria-label={t('plugin.tag_filter_apply', { tag })}>
               {tag}
             </button>
           ))}

@@ -158,10 +158,9 @@ export function glidePosition(from: number, to: number, elapsedMs: number, durat
 }
 
 /**
- * A wheel event nested virtual lists coordinate through. `@rc-component/virtual-list` - every antd
- * virtualized list, the request list among them - applies a wheel delta itself in one jump unless an
- * earlier listener has claimed the event with this flag, which is the library's own mechanism for a
- * list nested in another.
+ * A wheel event nested virtual lists coordinate through. Custom virtualized list holders apply a
+ * wheel delta in one jump unless an earlier listener has claimed the event with this flag, which
+ * prevents outer and inner virtualized lists from both consuming the same wheel tick.
  */
 type ClaimableEvent = Event & { _virtualHandled?: boolean };
 

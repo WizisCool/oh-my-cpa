@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -301,13 +301,13 @@ export const RoutingPanel = React.memo(function RoutingPanel() {
   const isEmpty = topology !== undefined && topology.requests === 0;
 
   return (
-    <Panel className={clsx('dashboard-tile', styles['panel'])} data-testid="dashboard-routing">
+    <Panel className={cn('dashboard-tile', styles['panel'])} data-testid="dashboard-routing">
       <div className={styles['head']}>
         <span className={styles['title']}>
           <span className="tile-label">{t('routing.title')}</span>
           <Tooltip title={t(isLive ? 'events.live_pushed' : 'events.live_polling')}>
             <span className={styles['live']} data-testid="routing-live">
-              <span className={clsx(styles['live-dot'], isLive && styles['live-dot-on'])} aria-hidden="true" />
+              <span className={cn(styles['live-dot'], isLive && styles['live-dot-on'])} aria-hidden="true" />
               {t(isLive ? 'routing.live' : 'routing.polling')}
             </span>
           </Tooltip>

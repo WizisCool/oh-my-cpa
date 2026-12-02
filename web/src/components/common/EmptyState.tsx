@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 export interface EmptyStateProps {
   /** The state in one line: what is absent ("No keys match"), not what to do about it. */
@@ -21,13 +21,13 @@ export interface EmptyStateProps {
  * What a region shows when it holds nothing.
  *
  * The mark is a sheet carrying three shortening rules - the rows that are not there - with a second
- * sheet fanned behind it, drawn in CSS from the page's own layers in place of Ant Design's
- * illustrated tray. Reusing the page's shapes keeps the mark at home in either theme.
+ * sheet fanned behind it, drawn in CSS from the page's own layers instead of a stock illustration.
+ * Reusing the page's shapes keeps the mark at home in either theme.
  * Loading and failure are not empty states; they belong to the placeholders in `PageLoading` and to `LoadFailure`.
  */
 export function EmptyState({ title, description, children, size = 'block', className, testId }: EmptyStateProps) {
   return (
-    <div className={clsx('empty-state', `is-${size}`, className)} data-testid={testId}>
+    <div className={cn('empty-state', `is-${size}`, className)} data-testid={testId}>
       {size === 'block' && (
         <span className="empty-state-mark" aria-hidden="true">
           <span />

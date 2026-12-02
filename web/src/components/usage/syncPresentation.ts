@@ -16,7 +16,7 @@ import type { MessageKey } from '../../i18n/catalog';
 import type { UsageIngestRefresh } from '../../types/usageEvents';
 
 export interface SyncMessage {
-  /** Matches the antd message severity the page shows. */
+  /** Matches the toast severity the page shows. */
   tone: 'info' | 'success' | 'warning';
   key: MessageKey;
   vars?: Record<string, string | number>;

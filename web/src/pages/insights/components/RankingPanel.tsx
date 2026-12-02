@@ -1,6 +1,6 @@
 import { useInsightsFormat } from '../useInsightsFormat';
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Panel } from '../../../components/common/Panel';
 import { PanelTitle } from '../../../components/common/PanelTitle';
@@ -95,7 +95,7 @@ export const RankingPanel: React.FC<RankingPanelProps> = ({
       ) : shown.length === 0 ? (
         <div className={styles['filter-values-empty']}>{t('insights.filter_no_values')}</div>
       ) : (
-        <ol className={clsx(styles['ranking-list'], !hasComparison && styles['ranking-list-plain'], isExpanded && styles['ranking-list-expanded'])}>
+        <ol className={cn(styles['ranking-list'], !hasComparison && styles['ranking-list-plain'], isExpanded && styles['ranking-list-expanded'])}>
           <FilterTransition itemKeys={shown.map((group) => group.id)}>
             {shown.map((group) => {
               const color = colorOf?.(group.id);
@@ -110,7 +110,7 @@ export const RankingPanel: React.FC<RankingPanelProps> = ({
                       'aria-pressed': isSelected,
                       onClick: () => onSelect(dimension, group.id),
                     } : {})}
-                    className={clsx(styles['ranking-row'], onSelect && styles['ranking-row-interactive'])}
+                    className={cn(styles['ranking-row'], onSelect && styles['ranking-row-interactive'])}
                   >
                     <InsightsValue dimension={dimension} id={group.id} labels={labels} hasDetail />
                     <span className={styles['ranking-value']} data-tip={formatMetricExact(ranking, group.value)}>

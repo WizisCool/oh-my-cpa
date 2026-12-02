@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { m } from '../../motion';
 import styles from './EntityCard.module.css';
 
@@ -37,7 +37,7 @@ export const EntityCard = React.forwardRef<HTMLElement, EntityCardProps>(functio
 ) {
   const hasFoot = Boolean(footerStart) || Boolean(footerEnd);
   return (
-    <m.article {...rest} ref={ref} className={clsx(styles['entity-card'], isFeatured && styles['is-featured'], className)}>
+    <m.article {...rest} ref={ref} className={cn(styles['entity-card'], isFeatured && styles['is-featured'], className)}>
       {edge}
       <div className={styles.head}>
         <span className={styles.mark}>{mark}</span>

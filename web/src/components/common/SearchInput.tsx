@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Input, type InputProps } from '@/components/ui/input';
 import { SearchOutlined } from '../icons';
 
@@ -34,7 +34,7 @@ export function SearchInput({ value, onChange, label, placeholder, size, classNa
     <Input
       {...rest}
       size={size}
-      className={clsx('search-input', className)}
+      className={cn('search-input', className)}
       allowClear
       prefix={<SearchOutlined aria-hidden="true" />}
       aria-label={label}

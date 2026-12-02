@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import styles from './MaskedText.module.css';
 
 export interface MaskedTextProps {
@@ -37,7 +37,7 @@ export function MaskedText({ masked, value, revealLabel, hideLabel, className }:
   return (
     <button
       type="button"
-      className={clsx(styles['toggle'], className)}
+      className={cn(styles['toggle'], className)}
       aria-pressed={isRevealed}
       data-tip={label}
       // A mask inside a draggable card or row takes its own pointer: without this, pressing it

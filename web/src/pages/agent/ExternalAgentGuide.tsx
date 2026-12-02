@@ -1,6 +1,6 @@
 import { prefixedKey } from '../../i18n/catalog';
 import React from 'react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { CopyButton } from '../../components/common/CopyButton';
 import { Notice } from '../../components/feedback';
 import { CodeSandboxOutlined } from '../../components/icons';
@@ -68,7 +68,7 @@ export const ExternalAgentGuide = React.memo(function ExternalAgentGuide({ isDem
               type="button"
               role="radio"
               aria-checked={client === value}
-              className={clsx(styles['connect-client'], client === value && styles['is-selected'])}
+              className={cn(styles['connect-client'], client === value && styles['is-selected'])}
               onClick={() => setClient(value)}
             >
               <span className={styles['connect-client-icon']} aria-hidden="true">{CLIENT_ICONS[value]}</span>

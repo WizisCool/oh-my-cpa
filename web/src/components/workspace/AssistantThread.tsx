@@ -1,7 +1,7 @@
 import React from 'react';
 import { AuiIf, ThreadPrimitive, useAuiState, useThreadViewport } from '@assistant-ui/react';
 import type { MessageState } from '@assistant-ui/react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { ArrowDownOutlined } from '../icons';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import styles from './Workspace.module.css';
@@ -48,7 +48,7 @@ export function AssistantThread({ empty, latestLabel, isCompact = false, testId,
     return () => cancelAnimationFrame(frame);
   }, [sentMessages, isReducedMotion]);
   return (
-    <ThreadPrimitive.Root className={clsx(styles['conversation'], isCompact && styles['is-compact'])}>
+    <ThreadPrimitive.Root className={cn(styles['conversation'], isCompact && styles['is-compact'])}>
       <ThreadPrimitive.Viewport className={styles['transcript']} data-testid={testId} autoScroll>
         {empty && <AuiIf condition={state => state.thread.isEmpty}>{empty}</AuiIf>}
         <div className={styles['transcript-column']}>

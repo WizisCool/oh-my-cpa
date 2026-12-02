@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { CredentialMark } from '../../components/LobeIcon';
 import { useT } from '../../i18n';
 import { FilterTransition, useFilterItemMotion } from '../../motion/filter';
@@ -114,7 +114,7 @@ function CredentialCard({ record, providerName, isSelected, isSelecting, nowMS, 
   return (
     <m.article
       {...filterMotion}
-      className={clsx(styles.card, isSelected && styles['card-selected'], facts.isDisabled && styles['card-disabled'])}
+      className={cn(styles.card, isSelected && styles['card-selected'], facts.isDisabled && styles['card-disabled'])}
       onMouseDown={(event) => { if (event.shiftKey) event.preventDefault(); }}
       onClick={(event) => {
         if (isRenaming || !isRecordBodyClick(event)) return;
@@ -130,7 +130,7 @@ function CredentialCard({ record, providerName, isSelected, isSelecting, nowMS, 
       data-quota-focus-anchor={record.quota ? record.authIndex : undefined}
     >
       <header className={styles.head}>
-        <span className={clsx(styles.select, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>
+        <span className={cn(styles.select, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>
           <SelectBox record={record} isSelected={isSelected} isBusy={facts.isBusy} actions={actions} />
         </span>
         <span className={styles.mark} role="img" aria-label={providerName} data-tip={providerName}>
@@ -204,7 +204,7 @@ function CardResetSummary({ record, isMuted, isStandalone, nowMS }: {
 
   return (
     <div
-      className={clsx(styles['reset-summary'], isMuted && styles['reset-summary-muted'], isStandalone && styles['reset-summary-standalone'])}
+      className={cn(styles['reset-summary'], isMuted && styles['reset-summary-muted'], isStandalone && styles['reset-summary-standalone'])}
       data-card-resets={showCodex ? 'codex' : 'claude'}
     >
       {showCodex && (

@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useQuery } from '@tanstack/react-query';
 
@@ -210,7 +210,7 @@ const NavEntryRow: React.FC<{
   const label = navEntryLabel(entry, t);
   const isLocked = !isHideableNavKey(entry.key);
   return (
-    <div {...row} className={clsx(styles.entry, isEntryHidden && styles['is-hidden'])} data-nav-row={entry.key}>
+    <div {...row} className={cn(styles.entry, isEntryHidden && styles['is-hidden'])} data-nav-row={entry.key}>
       <SettingRow
         label={
           <span className={styles['row-label']}>

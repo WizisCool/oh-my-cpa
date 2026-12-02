@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import styles from './OverlayScrollArea.module.css';
 
 /** How long the thumb stays after the last scroll event before it fades. */
@@ -147,8 +147,8 @@ export function OverlayScrollArea({ className, viewportClassName, children }: Ov
   }, []);
 
   return (
-    <div ref={rootRef} className={clsx(styles['root'], className)}>
-      <div ref={viewportRef} className={clsx(styles['viewport'], 'scroll-fade-y', viewportClassName)}>{children}</div>
+    <div ref={rootRef} className={cn(styles['root'], className)}>
+      <div ref={viewportRef} className={cn(styles['viewport'], 'scroll-fade-y', viewportClassName)}>{children}</div>
       <div ref={trackRef} className={styles['track']} aria-hidden="true" hidden>
         <div ref={thumbRef} className={styles['thumb']} />
       </div>

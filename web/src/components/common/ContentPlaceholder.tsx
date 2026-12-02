@@ -1,4 +1,4 @@
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { LoadingRegion, Placeholder } from './Placeholder';
 
 // Page-only compositions stay behind route imports; sign-in and shell fallbacks need only the kit.
@@ -13,7 +13,7 @@ export interface PlaceholderLinesProps {
 /** Text lines: one bar per line of the copy that will replace it. */
 export function PlaceholderLines({ widths, row = 0, className }: PlaceholderLinesProps) {
   return (
-    <span className={clsx('placeholder-lines', className)}>
+    <span className={cn('placeholder-lines', className)}>
       {widths.map((width, index) => (
         <Placeholder key={index} width={width} row={row + index} className="placeholder-line" />
       ))}
@@ -27,7 +27,7 @@ const PARAGRAPH_WIDTHS = ['100%', '92%', '64%', '96%', '84%', '72%', '100%', '58
 /** Lines of a body that will hold prose, a form or a document: a drawer, a panel, an editor. */
 export function ParagraphPlaceholder({ rows = 4, className }: { rows?: number; className?: string }) {
   return (
-    <LoadingRegion className={clsx('placeholder-paragraph', className)}>
+    <LoadingRegion className={cn('placeholder-paragraph', className)}>
       <PlaceholderLines widths={Array.from({ length: rows }, (_, index) => PARAGRAPH_WIDTHS[index % PARAGRAPH_WIDTHS.length])} />
     </LoadingRegion>
   );
@@ -48,7 +48,7 @@ export function TablePlaceholder({
   className?: string;
 }) {
   return (
-    <LoadingRegion className={clsx('placeholder-table', className)}>
+    <LoadingRegion className={cn('placeholder-table', className)}>
       {hasHeader && (
         <div className="placeholder-table-head" aria-hidden="true">
           {TABLE_COLUMNS.map((share, column) => (
@@ -83,7 +83,7 @@ const LOG_ROW_SHAPES = [
 /** Structured monospace log stream rows for CPA/Service log tails. */
 export function LogLinesPlaceholder({ rows = 8, className }: { rows?: number; className?: string }) {
   return (
-    <LoadingRegion className={clsx('placeholder-log-lines', className)}>
+    <LoadingRegion className={cn('placeholder-log-lines', className)}>
       {Array.from({ length: rows }, (_, row) => {
         const shape = LOG_ROW_SHAPES[row % LOG_ROW_SHAPES.length];
         return (
@@ -115,7 +115,7 @@ const CODE_LINE_SHAPES = [
 /** Indented YAML/code editor lines with line-number gutter. */
 export function CodeLinesPlaceholder({ rows = 12, className }: { rows?: number; className?: string }) {
   return (
-    <LoadingRegion className={clsx('placeholder-code-lines', className)}>
+    <LoadingRegion className={cn('placeholder-code-lines', className)}>
       {Array.from({ length: rows }, (_, row) => {
         const shape = CODE_LINE_SHAPES[row % CODE_LINE_SHAPES.length];
         return (

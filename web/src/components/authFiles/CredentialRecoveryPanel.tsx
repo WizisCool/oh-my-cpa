@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { formatErrorCode } from '../../utils/format';
 import { useMutation } from '@tanstack/react-query';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { api, apiErrorCode, describeError } from '../../api/client';
 import { useT } from '../../i18n';
 import type { ManagementAuthFile } from '../../types/managementAuthFile';
@@ -34,7 +34,7 @@ function EvidenceStep({ title, value, hint, action }: {
 }) {
   const t = useT();
   const evidence = value === undefined ? 'unknown' : value ? 'confirmed' : 'unconfirmed';
-  return <li className={clsx(styles['step'], styles[`is-${evidence}`])}>
+  return <li className={cn(styles['step'], styles[`is-${evidence}`])}>
     <span className={styles['step-marker']} aria-hidden="true">{value && <CheckOutlined />}</span>
     <div className={styles['step-body']}>
       <span className={styles['step-title']}>{title}</span>

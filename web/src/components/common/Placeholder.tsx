@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useT } from '../../i18n';
 
 /**
@@ -24,7 +24,7 @@ export interface PlaceholderProps {
 
 export function Placeholder({ width, height, row = 0, className }: PlaceholderProps) {
   const style: PlaceholderStyle = { width, height, '--placeholder-row': row };
-  return <span className={clsx('placeholder', className)} style={style} aria-hidden="true" />;
+  return <span className={cn('placeholder', className)} style={style} aria-hidden="true" />;
 }
 
 export interface LoadingRegionProps {
@@ -103,7 +103,7 @@ export function LoadingRegion({ children, className, label, testId, isLoading = 
 
   return (
     <div
-      className={clsx('loading-region', className)}
+      className={cn('loading-region', className)}
       data-testid={testId}
       style={isActive ? ({ '--placeholder-epoch': regionState.epoch } as React.CSSProperties) : undefined}
       data-handover={isActive && regionState.isHandover ? 'true' : undefined}
@@ -127,7 +127,7 @@ const META_WIDTHS = [52, 38, 60, 45, 56, 33, 48, 58];
  */
 export function ListPlaceholder({ rows = 6, isFramed = false }: { rows?: number; isFramed?: boolean }) {
   return (
-    <div className={clsx('placeholder-list', isFramed && 'placeholder-frame')}>
+    <div className={cn('placeholder-list', isFramed && 'placeholder-frame')}>
       {Array.from({ length: rows }, (_, index) => (
         <div key={index} className="placeholder-list-row">
           <Placeholder width={32} height={32} row={index} className="is-control" />

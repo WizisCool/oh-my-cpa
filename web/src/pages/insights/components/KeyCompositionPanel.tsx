@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Segmented } from '@/components/ui/segmented';
 import { Select } from '@/components/ui/select';
 import { Panel } from '../../../components/common/Panel';
@@ -323,7 +323,7 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
     const isDimmed = selectedIds.length > 0 && !isSelected;
     return (
       <article
-        className={clsx(styles['profile-card'], onOpen && styles['profile-card-interactive'])}
+        className={cn(styles['profile-card'], onOpen && styles['profile-card-interactive'])}
         data-testid="phone-row"
         data-selected={isSelected || undefined}
         data-dimmed={isDimmed ? 'true' : undefined}
@@ -408,7 +408,7 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
                 onClick: onOpen ? (event) => {
                   if (isRecordBodyClick(event)) onOpen(profile.id);
                 } : undefined,
-                className: clsx(
+                className: cn(
                   onOpen && styles['key-row'],
                   isSelected && styles['profile-row-selected'],
                   isDimmed && styles['profile-row-dimmed'],

@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 import { sharedResizeObserverHub } from '../../performance/resizeObserverHub';
 import { MOTION_ARRIVAL } from '../../theme/themeConfig';
@@ -428,7 +428,7 @@ function RequestVirtualListInner<T>(
   );
 
   const itemClassName = (key: React.Key) =>
-    clsx('request-list-item', bandTones.get(key) === 'odd' ? 'is-odd' : 'is-even');
+    cn('request-list-item', bandTones.get(key) === 'odd' ? 'is-odd' : 'is-even');
 
   let content: React.ReactNode;
   let totalScrollHeight = 0;

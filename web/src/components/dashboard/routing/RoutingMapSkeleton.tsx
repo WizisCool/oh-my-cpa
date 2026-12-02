@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 import { sharedResizeObserverHub } from '../../../performance/resizeObserverHub';
 import { Panel } from '../../common/Panel';
@@ -37,10 +37,10 @@ export const RoutingMapSkeleton = React.memo(function RoutingMapSkeleton({ class
 
   return (
     <LoadingRegion className={className}>
-      <div className={clsx(wire['wire'], styles['map'])} data-testid="routing-skeleton" aria-hidden="true">
+      <div className={cn(wire['wire'], styles['map'])} data-testid="routing-skeleton" aria-hidden="true">
         <div
           ref={planeRef}
-          className={clsx(styles['plane'], metrics.isCompact && styles['plane-compact'])}
+          className={cn(styles['plane'], metrics.isCompact && styles['plane-compact'])}
           style={{
             height: metrics.planeHeight,
             '--tile-size': `${metrics.tile}px`,
@@ -54,7 +54,7 @@ export const RoutingMapSkeleton = React.memo(function RoutingMapSkeleton({ class
                 {LINKS.map(([from, to], index) => (
                   <path
                     key={`${from}>${to}`}
-                    className={clsx(wire['edge'], styles['lane-placeholder'])}
+                    className={cn(wire['edge'], styles['lane-placeholder'])}
                     d={laneBetween(layout.get(from)!, layout.get(to)!, metrics)}
                     style={{ '--placeholder-row': index % 3 } as React.CSSProperties}
                   />
@@ -86,7 +86,7 @@ export const RoutingMapSkeleton = React.memo(function RoutingMapSkeleton({ class
  */
 export function RoutingPanelPlaceholder({ row = 0 }: { row?: number }) {
   return (
-    <Panel className={clsx('dashboard-tile', styles['panel'])}>
+    <Panel className={cn('dashboard-tile', styles['panel'])}>
       <div className={styles['head']} aria-hidden="true">
         <Placeholder width={120} row={row} className="placeholder-line is-meta" />
         <Placeholder width={72} row={row} className="placeholder-line is-meta" />

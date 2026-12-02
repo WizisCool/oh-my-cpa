@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import type { ComboboxOption } from '@/components/ui/combobox';
 import {
   LANGUAGES,
@@ -85,8 +85,8 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({
       aria-label={ariaLabel ?? (ariaLabelledBy ? undefined : t('omc.language'))}
       aria-labelledby={ariaLabelledBy}
       data-testid={testId}
-      className={clsx(styles['language-select'], block && styles['is-block'], className)}
-      classNames={{ popup: { root: clsx(styles['language-popup'], popupClassName) } }}
+      className={cn(styles['language-select'], block && styles['is-block'], className)}
+      classNames={{ popup: { root: cn(styles['language-popup'], popupClassName) } }}
       popupMatchSelectWidth={false}
       listHeight={320}
       prefix={<GlobalOutlined />}

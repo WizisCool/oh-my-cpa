@@ -1,4 +1,4 @@
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { LoadingRegion, Placeholder } from '../common/Placeholder';
 import { PlaceholderLines } from '../common/ContentPlaceholder';
 
@@ -24,7 +24,7 @@ export function ThreadPlaceholder({
     <LoadingRegion
       isImmediate={isImmediate}
       testId={testId}
-      className={clsx('thread-placeholder-shell', hasHeader && 'has-header')}
+      className={cn('thread-placeholder-shell', hasHeader && 'has-header')}
     >
       {hasHeader && (
         <div className="thread-placeholder-head" aria-hidden="true">

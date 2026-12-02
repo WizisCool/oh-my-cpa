@@ -1,5 +1,5 @@
 import React from 'react';
-import { clsx } from 'clsx';
+import { cn } from '@/lib/utils';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import { useT } from '../../i18n';
 import type { NavEntry, NavGroup } from '../../types/sidebarNav';
@@ -112,7 +112,7 @@ export function CollapsedNavGroups({ groups, folded, currentGroupKey, flaggedGro
           <button
             key={group.key}
             type="button"
-            className={clsx('app-menu-item app-menu-group-icon', group.key === currentGroupKey && 'app-menu-item-selected')}
+            className={cn('app-menu-item app-menu-group-icon', group.key === currentGroupKey && 'app-menu-item-selected')}
             data-nav-group={group.key}
             data-highlight-key={`group:${group.key}`}
             aria-label={isFlagged ? `${label} (${t('nav.update_available')})` : label}

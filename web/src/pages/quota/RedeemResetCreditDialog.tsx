@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { AppModal } from '../../components/common/AppModal';
 import { Notice } from '../../components/feedback';
 import { useT } from '../../i18n';
@@ -248,7 +248,7 @@ export function RedeemResetCreditDialog({ open, credits, targetName, nowMS, onCo
                 aria-checked={isSelected}
                 tabIndex={isFocusable ? 0 : -1}
                 disabled={isSubmitting}
-                className={clsx(styles.option, styles['is-choice'], isSelected && styles['is-selected'])}
+                className={cn(styles.option, styles['is-choice'], isSelected && styles['is-selected'])}
                 data-redeem-credit={id}
                 onClick={() => pick(credit)}
                 onKeyDown={(event) => handleKeyDown(event, position)}

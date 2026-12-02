@@ -199,7 +199,8 @@ interface HeatmapPopupTarget {
 
 /**
  * Only the selected cell needs popup machinery. A portal keeps the grid's DOM and focus
- * stable while giving antd a real, stationary anchor for placement and scroll tracking.
+ * stable while giving the floating tooltip a real, stationary anchor for placement and scroll
+ * tracking.
  */
 const ActiveHeatmapTooltip: React.FC<{
   target: HeatmapPopupTarget;

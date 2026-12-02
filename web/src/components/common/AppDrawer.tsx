@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import {
   Sheet,
   SheetBody,
@@ -133,7 +133,7 @@ export function AppDrawer({
         destroyOnHidden={destroyOnHidden}
         data-testid={testId}
         style={{ width: size }}
-        className={clsx('app-drawer', className)}
+        className={cn('app-drawer', className)}
       >
         <SheetHeader
           title={shown.title}

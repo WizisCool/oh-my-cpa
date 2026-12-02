@@ -1,5 +1,5 @@
 import type { HTMLAttributes } from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Count } from './Count';
 import styles from './StageProgress.module.css';
 
@@ -20,7 +20,7 @@ export interface StageProgressProps extends HTMLAttributes<HTMLDivElement> {
  */
 export function StageProgress({ total, current, label, className, ...attributes }: StageProgressProps) {
   return (
-    <div {...attributes} className={clsx(styles['progress'], className)}>
+    <div {...attributes} className={cn(styles['progress'], className)}>
       <div className={styles['caption']}>
         <span className={styles['label']}>{label}</span>
         {current >= 0 && (

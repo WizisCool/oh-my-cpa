@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { api, describeError } from '../../api/client';
@@ -312,7 +312,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
             </label>
           )}
           <div role="table" className={styles['days']} aria-label={t('ranking.drawer.reporting_section')}>
-            <div role="row" className={clsx(styles['day-row'], styles['day-head'])}>
+            <div role="row" className={cn(styles['day-row'], styles['day-head'])}>
               <span role="columnheader" />
               <span role="columnheader" className={styles['day-num']}>{t('ranking.drawer.local_stats')}</span>
               <span role="columnheader" className={styles['day-num']}>{t('ranking.drawer.committed_stats')}</span>

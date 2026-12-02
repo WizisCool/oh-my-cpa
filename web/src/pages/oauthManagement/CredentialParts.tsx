@@ -1,6 +1,6 @@
 import React from 'react';
 import { formatErrorCode } from '../../utils/format';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -212,7 +212,7 @@ export function CredentialName({ record, facts, isRenaming, onRename, onRenamed,
     <span className={facts.displayName ? styles.account : styles.primary}>{maskAccount(facts.account)}</span>
   ) : null;
   return (
-    <div className={clsx(styles.name, size === 'large' && styles['name-large'], facts.canRename && inlineNameEditableClass)}>
+    <div className={cn(styles.name, size === 'large' && styles['name-large'], facts.canRename && inlineNameEditableClass)}>
       <div className={styles['name-line']}>
         {isRenaming ? (
           <InlineNameEditor
@@ -331,7 +331,7 @@ export function CredentialTraits({ record, facts, actions, nowMS, showResetError
         <Tooltip card={resetCard ?? undefined} title={resetCard ? undefined : t('omc.quota_credit_available_hint')}>
           <button
             type="button"
-            className={clsx('tag is-small is-accent', styles.credits)}
+            className={cn('tag is-small is-accent', styles.credits)}
             data-quota-credits={facts.credits}
             onClick={(event) => {
               event.stopPropagation();
@@ -348,7 +348,7 @@ export function CredentialTraits({ record, facts, actions, nowMS, showResetError
         <Tooltip title={resetErrorText}>
           <button
             type="button"
-            className={clsx('tag is-small is-warn', styles['credits-warn'])}
+            className={cn('tag is-small is-warn', styles['credits-warn'])}
             data-quota-reset-error="true"
             onClick={(event) => {
               event.stopPropagation();
@@ -432,7 +432,7 @@ export function CredentialState({ record, facts, actions, nowMS, hasSIWC = true,
       {hasSIWCLine && (
         <button
           type="button"
-          className={clsx(styles.siwc, styles[`siwc-${siwc}`])}
+          className={cn(styles.siwc, styles[`siwc-${siwc}`])}
           data-siwc-badge={siwc}
           onClick={(event) => {
             event.stopPropagation();
@@ -468,7 +468,7 @@ export function CredentialSwitch({ record, facts, actions, className }: {
   const isDisabled = facts.isFileBusy || file.runtime_only || !record.canSelectForFileBatch;
   return (
     <span
-      className={clsx(styles['switch-hit'], isDisabled && styles['switch-hit-disabled'], className)}
+      className={cn(styles['switch-hit'], isDisabled && styles['switch-hit-disabled'], className)}
       data-control-hit=""
       onClick={(event) => {
         event.stopPropagation();
@@ -522,7 +522,7 @@ export function RefreshQuotaButton({ record, facts, actions }: { record: OAuthWo
       <Button
         variant="ghost"
         size="sm"
-        className={clsx(styles['icon-action'], facts.needsRefresh && styles['refresh-needed'])}
+        className={cn(styles['icon-action'], facts.needsRefresh && styles['refresh-needed'])}
         icon={<SyncOutlined spin={facts.isRefreshing} />}
         disabled={facts.isBusy || facts.isRefreshing}
         onClick={(event) => {

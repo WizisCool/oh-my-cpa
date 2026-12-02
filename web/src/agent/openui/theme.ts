@@ -29,7 +29,7 @@ function consoleTypography(): Theme {
   return typography as Theme;
 }
 
-/** The colours the console names for itself; antd's tokens read the same steps (themeConfig.ts). */
+/** The colours the console names for itself; the CSS custom properties projected by `themeConfig.ts` read the same steps. */
 const CONSOLE_COLORS: Theme = {
   background: 'var(--bg)',
   /* OpenUI's `foreground` is the surface its cards, tables and popovers stand on, not text: mapped

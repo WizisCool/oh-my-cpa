@@ -1207,7 +1207,7 @@ h1, h2, h3, h4 { font-family: inherit; }
 }
 /* An action here is a quiet control of the callout, not a button laid on top of it: no fill of
    its own, a hairline outline for an edge, and the inset's hover step. The declarations
-   outrank Ant Design's variant rules, which are injected after this stylesheet. */
+   outrank the base `Button` secondary variant utilities inside callout notices. */
 .omc-notice-tools [data-slot="button"][data-variant="secondary"]:not(:disabled) {
   height: 26px;
   padding-inline: 10px;
@@ -1456,7 +1456,7 @@ h1, h2, h3, h4 { font-family: inherit; }
   inset-block: 0;
   z-index: 2;
   width: 24px;
-  /* antd's wrapper passes pointers through to the mask; only its section takes them back. */
+  /* The overlay wrapper passes pointers through to the backdrop; the resize handle re-enables them. */
   pointer-events: auto;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
@@ -3362,7 +3362,7 @@ button.app-menu-group-title { cursor: pointer; }
   width: 280px;
 }
 
-/* The config panel's select rows size their own picker. Ant Design renders a `Select` at its content
+/* The config panel's select rows size their own picker. `Select` sizes to its content
    width by default, so the longest option of the four-mode image-generation setting ("Disabled
    everywhere (including /v1/images)") measured wider than the 280px column that owns its fill and
    spilled out of it. Scoped by the `is-select` modifier the config renderer emits, which the OMC
@@ -3762,8 +3762,8 @@ button.app-menu-group-title { cursor: pointer; }
 }
 .trend-convention-glyph-danger { color: var(--trend-danger); }
 .trend-convention-glyph-success { color: var(--trend-success); }
-/* The picker becomes a vertical list once the row stacks (see the page), and antd's `block` variant
-   only sets `display: flex` - it does not stretch the root. Left as-is the list shrank to its widest
+/* The picker becomes a vertical list once the row stacks (see the page), and `Segmented`'s `block`
+   mode sets `display: flex` without stretching the root. Left as-is the list shrank to its widest
    label and sat in a narrow column beside empty space, so it is given the row's whole width here:
    the options are the row's content at this width, not a control beside a description. */
 @media (max-width: 900px) {

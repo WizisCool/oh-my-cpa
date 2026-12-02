@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 export interface CountProps {
   children: React.ReactNode;
@@ -15,5 +15,5 @@ export interface CountProps {
  * belongs to the row it sits in; this draws the figure only.
  */
 export function Count({ children, size = 'default', className }: CountProps) {
-  return <span className={clsx('count', size === 'small' && 'is-small', className)}>{children}</span>;
+  return <span className={cn('count', size === 'small' && 'is-small', className)}>{children}</span>;
 }

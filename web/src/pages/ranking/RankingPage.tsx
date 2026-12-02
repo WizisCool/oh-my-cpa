@@ -1,7 +1,7 @@
 import React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api, apiErrorCode, describeError } from '../../api/client';
@@ -344,7 +344,7 @@ export const RankingPage: React.FC = () => {
   const boardTabs = (
     <div className={styles['board-title']}>
       <Tabs className={styles['board-tabs-root']} value={board} onValueChange={(next) => setParam('board', String(next), 'overall')}>
-        <TabsList className={clsx(styles['board-tabs'], 'scroll-fade-x')} aria-label={t('ranking.title')} data-testid="ranking-board-tabs">
+        <TabsList className={cn(styles['board-tabs'], 'scroll-fade-x')} aria-label={t('ranking.title')} data-testid="ranking-board-tabs">
           {PRIMARY_BOARDS.map((item) => (
             <TabsTrigger key={item} value={item} className={styles['board-tab']}>
               {t(BOARD_LABEL_KEYS[item])}
@@ -388,7 +388,7 @@ export const RankingPage: React.FC = () => {
   )) : null;
 
   return (
-    <div className={clsx('terminal-page', styles['ranking-page'])} data-testid="ranking-page">
+    <div className={cn('terminal-page', styles['ranking-page'])} data-testid="ranking-page">
       <PageHeader
         title={t('ranking.title')}
         subtitle={seatLine}

@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 export interface SectionHeadingProps {
   title: React.ReactNode;
@@ -45,7 +45,7 @@ export function SectionHeading({
   const hasDescription = level !== 'label' && description !== undefined && description !== null && description !== false;
   const hasExtra = extra !== undefined && extra !== null && extra !== false;
   return (
-    <div className={clsx('section-head', `is-${level}`, hasDescription && 'has-description', className)}>
+    <div className={cn('section-head', `is-${level}`, hasDescription && 'has-description', className)}>
       <div className="section-head-main">
         <Title className="section-head-title" id={id}>
           {title}

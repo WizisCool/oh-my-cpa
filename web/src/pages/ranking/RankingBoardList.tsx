@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { MetaLine } from '../../components/common/MetaLine';
 import { Tag } from '../../components/common/Tag';
 import { useI18n } from '../../i18n';
@@ -158,7 +158,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = ({
   return (
     <div className={styles['board']} data-board={board === 'overall' ? 'overall' : 'single'}>
       <div role="table" aria-label={t('ranking.title')}>
-        <div role="row" className={clsx(styles['row'], styles['row-head'])}>
+        <div role="row" className={cn(styles['row'], styles['row-head'])}>
           <span role="columnheader" className={styles['rank']}>{t('ranking.table.rank')}</span>
           <span role="columnheader">{t('ranking.table.participant')}</span>
           <span role="columnheader" className={styles['metric']}>{metricLabel}</span>

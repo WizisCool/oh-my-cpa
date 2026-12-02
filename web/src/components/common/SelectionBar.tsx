@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { CloseOutlined } from '../icons';
 import { ToolButton } from './ToolButton';
 
@@ -43,7 +43,7 @@ export function SelectionBar({
   className,
 }: SelectionBarProps) {
   return (
-    <div className={clsx('selection-bar', className)} role="region" aria-label={label}>
+    <div className={cn('selection-bar', className)} role="region" aria-label={label}>
       <div className="selection-bar-start">
         <ToolButton
           className="selection-bar-clear"

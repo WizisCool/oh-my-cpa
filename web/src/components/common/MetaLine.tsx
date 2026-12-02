@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 export interface MetaLineProps {
   children: React.ReactNode;
@@ -21,7 +21,7 @@ export function MetaLine({ children, className, tone = 'default', testId }: Meta
   const items = React.Children.toArray(children).filter((child) => child !== '');
   if (items.length === 0) return null;
   return (
-    <span className={clsx('meta-line', tone === 'quiet' && 'is-quiet', className)} data-testid={testId}>
+    <span className={cn('meta-line', tone === 'quiet' && 'is-quiet', className)} data-testid={testId}>
       {items.map((item, index) => (
         <span className="meta-line-item" key={React.isValidElement(item) && item.key !== null ? item.key : index}>
           {item}

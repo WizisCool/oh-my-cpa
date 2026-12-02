@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import {
   DndContext,
   PointerSensor,
@@ -216,7 +216,7 @@ export function ReorderHandle({
     <button
       type="button"
       ref={activatorRef}
-      className={clsx('reorder-handle', `is-${variant}`, isDragging && 'is-active', className)}
+      className={cn('reorder-handle', `is-${variant}`, isDragging && 'is-active', className)}
       aria-label={`${t('common.reorder_handle')}: ${name}`}
       aria-keyshortcuts={Object.keys(steps).join(' ')}
       onPointerDown={onPointerDown}
@@ -236,8 +236,9 @@ export function ReorderHandle({
 }
 
 /**
- * A table whose rows are rendered by a library (an Ant Design body row) cannot hand the handle's
- * props to the cell that draws it, so the row publishes them here and the cell reads them.
+ * A table whose rows are rendered through a shared `DataTable` row wrapper cannot hand the
+ * handle's props directly to the cell that draws it, so the row publishes them here and the cell
+ * reads them.
  */
 export const RowHandleContext = React.createContext<ReorderHandleProps | null>(null);
 

@@ -62,7 +62,7 @@ export const IconPickerModal: React.FC<IconPickerModalProps> = ({
     'all' | 'provider' | 'model' | 'application'
   >('all');
   const [visibleIconIds, setVisibleIconIds] = useState<Set<string>>(new Set());
-  // The grid node is state rather than a ref, because antd mounts the dialog panel
+  // The grid node is state rather than a ref, because the dialog portal mounts its body
   // asynchronously and on the very first open the effect below runs while the node
   // does not exist yet. A ref would read `null` that one time and never re-run -
   // the dependency list does not change when the node finally appears - so nothing

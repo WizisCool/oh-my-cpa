@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 import { type StatusTone } from './StatusLabel';
 import styles from './StatTiles.module.css';
@@ -62,7 +62,7 @@ export function StatTiles<K extends string>({
   return (
     <div
       ref={isSegmentedOnPhone ? thumbRef : undefined}
-      className={clsx(isSegmentedOnPhone && 'omc-thumb-host', styles['stat-tiles'], className)}
+      className={cn(isSegmentedOnPhone && 'omc-thumb-host', styles['stat-tiles'], className)}
       style={{ '--stat-tile-count': tiles.length } as React.CSSProperties}
       data-phone={phoneLayout}
       role="group"
@@ -77,18 +77,18 @@ export function StatTiles<K extends string>({
           <button
             key={tile.key}
             type="button"
-            className={clsx(styles['stat-tile'], selected === tile.key && styles['stat-tile-active'])}
+            className={cn(styles['stat-tile'], selected === tile.key && styles['stat-tile-active'])}
             aria-pressed={selected === tile.key}
             onClick={() => onSelect(tile.key)}
             data-testid={tileTestIdPrefix ? `${tileTestIdPrefix}-${tile.key}` : undefined}
           >
             <span className={styles['stat-tile-label']}>
               {tone !== 'neutral' && (
-                <span className={clsx(styles['stat-tile-pip'], styles[`pip-${tone}`])} aria-hidden="true" />
+                <span className={cn(styles['stat-tile-pip'], styles[`pip-${tone}`])} aria-hidden="true" />
               )}
               <span className={styles['stat-tile-label-text']}>{tile.label}</span>
             </span>
-            <span className={clsx(styles['stat-tile-value'], isToned && styles[`stat-${tone}`])}>
+            <span className={cn(styles['stat-tile-value'], isToned && styles[`stat-${tone}`])}>
               {tile.value === undefined ? '—' : isCount ? (tile.value as number).toLocaleString() : tile.value}
             </span>
             {hasFoot && <span className={styles['stat-tile-foot']}>{tile.foot ?? null}</span>}

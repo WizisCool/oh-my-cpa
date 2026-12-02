@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Checkbox } from '@/components/ui/checkbox';
 import { CredentialMark } from '../../components/LobeIcon';
 import { ReorderHandle, RowReorder, useReorderList, useReorderRow } from '../../components/common/RowReorder';
@@ -76,8 +76,8 @@ export function CredentialList({ groups, pluginLogos, selectedKeys, isSelecting,
     <div className={styles.list} data-selecting={isSelecting || undefined}>
       {/* One header for every provider: the columns are named once, above the first surface, and
           the page's selection sits in the checkbox column it selects. */}
-      <div className={clsx(styles.line, styles['table-head'])}>
-        <span className={clsx(styles.lead, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>{pageSelection}</span>
+      <div className={cn(styles.line, styles['table-head'])}>
+        <span className={cn(styles.lead, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>{pageSelection}</span>
         <span className={styles['head-who']}>{t('omc.fleet_col_account')}</span>
         <span className={styles['head-state']}>{t('omc.fleet_col_state')}</span>
         <span className={styles['head-quota']}>{t('omc.fleet_col_quota')}</span>
@@ -165,8 +165,8 @@ export function GroupHead({ group, pluginLogos, selectedKeys, isSelecting, actio
   const selectable = group.records.filter((record) => record.canSelectForFileBatch);
   const selectedCount = selectable.filter((record) => selectedKeys.has(record.key)).length;
   return (
-    <header className={clsx(styles['group-head'], isBand && styles.band, className)}>
-      <span className={clsx(styles.lead, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>
+    <header className={cn(styles['group-head'], isBand && styles.band, className)}>
+      <span className={cn(styles.lead, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>
         <Checkbox
           checked={selectable.length > 0 && selectedCount === selectable.length}
           indeterminate={selectedCount > 0 && selectedCount < selectable.length}
@@ -224,7 +224,7 @@ function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, acti
     <m.div
       {...filterMotion}
       {...reorder.row}
-      className={clsx(styles.row, isSelected && styles['row-selected'], facts.isDisabled && styles['row-disabled'])}
+      className={cn(styles.row, isSelected && styles['row-selected'], facts.isDisabled && styles['row-disabled'])}
       data-testid="oauth-credential-record"
       data-identity={record.key}
       data-file-name={file.name}
@@ -245,7 +245,7 @@ function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, acti
         }}
       >
         {/* Mounted while hidden, so the checkbox column can open and close around it. */}
-        <div className={clsx(styles.lead, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>
+        <div className={cn(styles.lead, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>
           <SelectBox record={record} isSelected={isSelected} isBusy={facts.isBusy} actions={actions} />
         </div>
         <div className={styles.who}>

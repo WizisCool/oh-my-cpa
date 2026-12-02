@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 export interface Fact {
   key: string;
@@ -25,7 +25,7 @@ export interface FactListProps {
  */
 export function FactList({ facts, emphasis = 'strong', className, testId }: FactListProps) {
   return (
-    <dl className={clsx('fact-list', `is-${emphasis}`, className)} data-testid={testId}>
+    <dl className={cn('fact-list', `is-${emphasis}`, className)} data-testid={testId}>
       {facts.map((fact) => (
         <div className="fact-list-row" key={fact.key} data-testid={fact.testId}>
           <dt>{fact.label}</dt>

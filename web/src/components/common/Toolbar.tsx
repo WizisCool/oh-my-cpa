@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 export interface ToolbarProps extends React.HTMLAttributes<HTMLDivElement> {
   /**
@@ -19,7 +19,7 @@ export interface ToolbarProps extends React.HTMLAttributes<HTMLDivElement> {
  */
 export function Toolbar({ variant = 'plain', end, className, children, ...attributes }: ToolbarProps) {
   return (
-    <div {...attributes} className={clsx('toolbar', variant === 'ruled' && 'is-ruled', className)}>
+    <div {...attributes} className={cn('toolbar', variant === 'ruled' && 'is-ruled', className)}>
       {children}
       {end !== undefined && end !== null && end !== false && <div className="toolbar-end">{end}</div>}
     </div>

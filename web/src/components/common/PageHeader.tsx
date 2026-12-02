@@ -1,5 +1,5 @@
 import React from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 
 export interface PageHeaderProps {
@@ -29,7 +29,7 @@ export function PageHeader({ title, subtitle, actions, mobileActions, children, 
   const isPhone = useIsPhoneViewport();
   const visibleActions = isPhone && mobileActions !== undefined ? mobileActions : actions;
   return (
-    <header className={clsx('terminal-page-head', className)}>
+    <header className={cn('terminal-page-head', className)}>
       <div className="terminal-page-heading">
         <h1 className="terminal-title">{title}</h1>
         {subtitle !== undefined && subtitle !== null && subtitle !== '' && (

@@ -13,7 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { NumberInput } from '../common/NumberInput';
 import { ParagraphPlaceholder } from '../common/ContentPlaceholder';
 import { timeZoneOptions } from '../../utils/time';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { ClockCircleOutlined, CloseOutlined, DeleteOutlined, PlusOutlined, ThunderboltOutlined } from '../icons';
 import { useT, type TFunc } from '../../i18n';
 import { formatTokensFull } from '../../types/tokenDisplay';
@@ -146,7 +146,7 @@ export const RateGrid: React.FC<{
     [t('pricing.rate.cache_write'), rates.cacheWrite],
   ];
   return (
-    <dl className={clsx(styles['rate-grid'], className)}>
+    <dl className={cn(styles['rate-grid'], className)}>
       {cells.map(([label, value]) => (
         <div key={label} className={styles['rate-cell']}>
           <dt>{label}</dt>
@@ -237,7 +237,7 @@ export const UpstreamPicker: React.FC<UpstreamPickerProps> = ({ models, suggesti
               role="option"
               aria-selected={isSelected}
               key={model.id}
-              className={clsx(styles['picker-option'], isSelected && styles['picker-option-selected'])}
+              className={cn(styles['picker-option'], isSelected && styles['picker-option-selected'])}
               onClick={() => onSelect(model)}
             >
               <span className={styles['picker-option-id']}>{model.id}</span>
@@ -320,7 +320,7 @@ export const PriceSchedule: React.FC<{
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.tierIndex} className={clsx(activeTierIndex === row.tierIndex && styles['schedule-active'])}>
+            <tr key={row.tierIndex} className={cn(activeTierIndex === row.tierIndex && styles['schedule-active'])}>
               <th scope="row">
                 {row.tier?.service_tiers?.length ? <ThunderboltOutlined aria-hidden="true" /> : null}
                 {row.tier && hasTimeWindow(row.tier) && <ClockCircleOutlined aria-hidden="true" />}
@@ -332,10 +332,10 @@ export const PriceSchedule: React.FC<{
                 const isInherited = row.tier !== null && row.inherited.has(key);
                 const ratio = !isInherited && row.tier && from > 0 ? rate / from : null;
                 return (
-                  <td key={key} className={clsx(isInherited && styles['schedule-inherited'])} data-tip={isInherited ? t('pricing.schedule.inherited') : undefined}>
+                  <td key={key} className={cn(isInherited && styles['schedule-inherited'])} data-tip={isInherited ? t('pricing.schedule.inherited') : undefined}>
                     {formatRatePer1M(rate)}
                     {ratio !== null && Math.abs(ratio - 1) > 1e-9 && (
-                      <span className={clsx(styles['schedule-ratio'], ratio > 1 ? styles['rate-up'] : styles['rate-down'])}>
+                      <span className={cn(styles['schedule-ratio'], ratio > 1 ? styles['rate-up'] : styles['rate-down'])}>
                         {formatMultiplier(Number(ratio.toPrecision(4)))}
                       </span>
                     )}
@@ -401,8 +401,8 @@ const WindowField: React.FC<{
             <SearchSelect
               label={t('pricing.editor.window_zone')}
               showSearch={{ filterOption: (input, option) => String(option?.searchText ?? '').includes(input.replace(/_/g, ' ').toLowerCase()) }}
-              // Virtualized explicitly: a fixed popup width alone would switch antd to a plain list of
-              // every zone, which the console's wheel smoothing does not drive.
+              // Virtualized explicitly so the long IANA time-zone list stays lightweight inside the
+              // 320px popup instead of mounting every zone option at once.
               virtual
               popupMatchSelectWidth={320}
               value={draft.timeZone}
@@ -706,7 +706,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
             </Tooltip>
           </div>
           <p className={styles['mode-hint']}>{t('pricing.editor.lane_hint')}</p>
-          <div className={clsx(styles['tier-row'], invalid?.index === laneIndex && styles['tier-row-invalid'])}>
+          <div className={cn(styles['tier-row'], invalid?.index === laneIndex && styles['tier-row-invalid'])}>
             <label className={styles['tier-field']}>
               <span>{t('pricing.editor.lane_tiers')}</span>
               <SearchSelect
@@ -734,7 +734,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
         {sectionDrafts('context').map(({ draft, index }) => {
           const threshold = parseTokenCount(draft.minPromptTokens);
           return (
-            <div key={draft.key} className={clsx(styles['tier-row'], invalid?.index === index && styles['tier-row-invalid'])} data-testid="pricing-tier-row">
+            <div key={draft.key} className={cn(styles['tier-row'], invalid?.index === index && styles['tier-row-invalid'])} data-testid="pricing-tier-row">
               <div className={styles['tier-condition']}>
                 <label className={styles['tier-threshold']}>
                   <span>{t('pricing.editor.context_threshold')}</span>
@@ -754,7 +754,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
                   <button
                     key={preset}
                     type="button"
-                    className={clsx(styles['tier-preset'], threshold === preset && styles['tier-preset-active'])}
+                    className={cn(styles['tier-preset'], threshold === preset && styles['tier-preset-active'])}
                     aria-pressed={threshold === preset}
                     onClick={() => update(draft.key, { minPromptTokens: formatTokenCount(preset) })}
                   >
@@ -785,7 +785,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
         </div>
         <p className={styles['mode-hint']}>{t('pricing.editor.window_hint')}</p>
         {sectionDrafts('window').map(({ draft, index }) => (
-          <div key={draft.key} className={clsx(styles['tier-row'], invalid?.index === index && styles['tier-row-invalid'])} data-testid="pricing-tier-row">
+          <div key={draft.key} className={cn(styles['tier-row'], invalid?.index === index && styles['tier-row-invalid'])} data-testid="pricing-tier-row">
             {windowField(draft, removeButton(draft))}
             {rates(draft, laneBase, stepBlankHint)}
             {errorFor(index)}

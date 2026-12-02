@@ -8,7 +8,7 @@ import { Segmented } from '@/components/ui/segmented';
 import type { ColumnsType } from '@/components/common/DataTable';
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import dayjs from '../../utils/time';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import {
   ApiOutlined,
   CloudServerOutlined,
@@ -110,7 +110,7 @@ const AuditPhoneEntry: React.FC<AuditPhoneEntryProps> = ({ event, isOpen, onOpen
     <li>
       <button
         type="button"
-        className={clsx(styles['phone-entry'], isOpen && styles['phone-entry-open'])}
+        className={cn(styles['phone-entry'], isOpen && styles['phone-entry-open'])}
         onClick={() => onOpen(event)}
         aria-label={`${t('common.details')}: ${action}`}
         data-testid="audit-entry"
@@ -364,7 +364,7 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
         }))}
       />
 
-      <Toolbar variant="ruled" className={clsx('logs-toolbar', styles.toolbar)}>
+      <Toolbar variant="ruled" className={cn('logs-toolbar', styles.toolbar)}>
         <SearchInput
           className={styles['audit-search']}
           label={t('audit.search_placeholder')}
@@ -440,7 +440,7 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
           phone={AUDIT_PHONE_LAYOUT}
         />
       ) : (
-        <div className={clsx(styles['audit-trail'], query.isPlaceholderData && styles['audit-trail-stale'])} data-testid="audit-trail">
+        <div className={cn(styles['audit-trail'], query.isPlaceholderData && styles['audit-trail-stale'])} data-testid="audit-trail">
           {days.map((day, index) => (
             <section key={day.key} className={styles['audit-day']} aria-label={dayHeading(day.key, t)}>
               <header className={styles['audit-day-head']}>
@@ -454,7 +454,7 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
               {/* Every day has the same columns, so their names are drawn once, above the
                   first day; later days keep the header row for assistive technology. */}
               {isPhone ? (
-                <ol className={clsx('data-table', styles['phone-list'])}>
+                <ol className={cn('data-table', styles['phone-list'])}>
                   {day.events.map((event) => (
                     <AuditPhoneEntry key={event.id} event={event} isOpen={event.id === openId} onOpen={navigateDetail} />
                   ))}
@@ -474,7 +474,7 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
                     tableLayout: 'fixed',
                     onRow: (event) => ({
                       onClick: () => setOpenId(event.id),
-                      className: clsx(styles['audit-row'], event.id === openId && styles['audit-row-open']),
+                      className: cn(styles['audit-row'], event.id === openId && styles['audit-row-open']),
                       'data-testid': 'audit-entry',
                     } as React.HTMLAttributes<HTMLElement>),
                   }}

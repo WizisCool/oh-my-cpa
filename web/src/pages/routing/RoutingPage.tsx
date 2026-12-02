@@ -3,7 +3,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useBlocker } from 'react-router-dom';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, apiErrorCode, describeError } from '../../api/client';
 import { useT } from '../../i18n';
@@ -401,7 +401,7 @@ export function RoutingPage() {
   );
 
   return (
-    <div ref={pageRef} className={clsx('terminal-page terminal-page-stack', isDirty && styles['has-dirty-bar'])} data-testid="routing-page">
+    <div ref={pageRef} className={cn('terminal-page terminal-page-stack', isDirty && styles['has-dirty-bar'])} data-testid="routing-page">
       <PageHeader title={t('orch.title')} />
       {isAwaitingReadback && !boardQuery.isFetching && (
         <LoadFailure tone="warning" title={t('orch.readback_pending')} error={boardQuery.error} onRetry={() => void reload()} />

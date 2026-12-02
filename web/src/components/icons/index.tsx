@@ -287,8 +287,7 @@ export const SearchOutlined = /*#__PURE__*/ createIcon(Search, 'omc-icon-search'
 export const SettingOutlined = /*#__PURE__*/ createIcon(Settings, 'omc-icon-setting');
 export const ShopOutlined = /*#__PURE__*/ createIcon(Store, 'omc-icon-shop');
 export const SlidersOutlined = /*#__PURE__*/ createIcon(SlidersHorizontal, 'omc-icon-sliders');
-// The no-entry sign antd's own StopOutlined draws: an off or disabled state is a refusal, not the
-// bare square a media player's stop key uses.
+// A no-entry sign rather than a media-player stop square: an off or disabled state is a refusal.
 export const StopOutlined = /*#__PURE__*/ createIcon(Ban, 'omc-icon-stop');
 export const SunOutlined = /*#__PURE__*/ createIcon(Sun, 'omc-icon-sun');
 export const TimerResetOutlined = /*#__PURE__*/ createIcon(TimerReset, 'omc-icon-timer-reset');

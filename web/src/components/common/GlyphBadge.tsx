@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 import { Tooltip } from './Tooltip';
 import styles from './GlyphBadge.module.css';
 
@@ -32,7 +32,7 @@ const MAX_TIP_ITEMS = 8;
  */
 export function GlyphBadge({ glyph, children, label, hint, items, tone, isStatic = false, ...data }: GlyphBadgeProps) {
   const badge = (
-    <span className={clsx(styles.badge, tone && styles[`badge-${tone}`])} tabIndex={isStatic ? undefined : 0} role="img" aria-label={label} {...data}>
+    <span className={cn(styles.badge, tone && styles[`badge-${tone}`])} tabIndex={isStatic ? undefined : 0} role="img" aria-label={label} {...data}>
       <span className={styles.glyph} aria-hidden="true">{glyph}</span>
       {children}
     </span>

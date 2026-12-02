@@ -1,4 +1,4 @@
-import clsx from 'clsx';
+import { cn } from '@/lib/utils';
 
 export interface MeterProps {
   /** The reading, between 0 and `max`; anything outside is drawn at the nearer end. */
@@ -32,7 +32,7 @@ export function Meter({ value, max = 100, color, size = 'default', label, classN
     ? { 'aria-hidden': true as const }
     : { role: 'meter', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': max, 'aria-valuenow': Math.max(0, Math.min(max, value)) };
   return (
-    <span {...semantics} className={clsx('meter', size === 'thick' && 'is-thick', className)}>
+    <span {...semantics} className={cn('meter', size === 'thick' && 'is-thick', className)}>
       <span className="meter-fill" style={{ width: `${share * 100}%`, background: color }} />
     </span>
   );

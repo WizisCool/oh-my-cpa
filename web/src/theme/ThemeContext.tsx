@@ -118,9 +118,8 @@ function useSystemMode(): ThemeMode {
 /**
  * ThemeProvider owns the console's theme preference and paints it onto the document.
  *
- * It sits above `ConfigProvider` because Ant Design's tokens are a projection of the resolved
- * palette, and holding the preference here is what lets the header's control, the settings page and
- * the DOM all read one answer. The deployment's copy is a separate concern - see
+ * It sits above `ThemedShell` so the header's control, the settings page and the DOM custom
+ * properties all read one resolved palette. The deployment's copy is a separate concern - see
  * `ThemeServerSync` - so this provider works with no session at all, which is what the sign-in
  * screen needs.
  *
@@ -425,9 +424,9 @@ export function useTheme(): ThemeContextValue {
  * stated rather than hidden: two browsers that both hold an unsaved change settle on whichever
  * pushes last, because neither localStorage nor the preference table carries a version to compare.
  *
- * It lives here rather than in `ThemeProvider` because `usePreference` reports failures through a
- * toast, which only exists below Ant Design's `App` - and the provider has to sit above
- * `ConfigProvider`, since Ant Design's tokens are projected from the palette it resolves.
+ * It lives inside `AuthGate` rather than in `ThemeProvider` because `usePreference` requires an
+ * authenticated session and reports failures through the `Toaster` mounted inside `ThemedShell`,
+ * while `ThemeProvider` itself must stay available on the unauthenticated sign-in screen.
  */
 export const ThemeServerSync: React.FC = () => {
   const { preferences, isDirty, revision, setDirty, adoptServerPreferences } = useTheme();
