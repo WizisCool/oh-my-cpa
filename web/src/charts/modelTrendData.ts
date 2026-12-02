@@ -1,17 +1,15 @@
 import { formatModelShare, type DashboardModelUsage } from '../types/dashboardModels';
 import { formatTokens, type TokenNumberStyle } from '../types/tokenDisplay';
-import { seriesDomainKey } from './chartTheme';
 
-/** A shared bucket grid keeps quiet series visible; rank one is painted last at crossings. */
-export function buildModelTrendSeries(groups: DashboardModelUsage[]) {
-  const categories = [...new Set(groups.flatMap((group) => group.series.map((point) => point.t)))].sort((left, right) => left - right);
-  return {
-    categories: categories.map(String),
-    series: [...groups].reverse().map((group) => {
-      const byBucket = new Map(group.series.map((point) => [point.t, point.tokens]));
-      return { id: seriesDomainKey(group), values: categories.map((at) => byBucket.get(at) ?? 0) };
-    }),
-  };
+/**
+ * The ranking as columns on one shared bucket grid: one row per bucket, one value per group in rank
+ * order, so rank one stands at the foot of every column and the fold at its head, the order the
+ * legend reads in.
+ */
+export function buildModelTrendColumns(groups: readonly DashboardModelUsage[]): { buckets: number[]; values: number[][] } {
+  const buckets = [...new Set(groups.flatMap((group) => group.series.map((point) => point.t)))].sort((left, right) => left - right);
+  const byBucket = groups.map((group) => new Map(group.series.map((point) => [point.t, point.tokens])));
+  return { buckets, values: buckets.map((at) => byBucket.map((tokens) => tokens.get(at) ?? 0)) };
 }
 
 export interface ModelTrendTooltipRow {

@@ -1,15 +1,6 @@
 import React from 'react';
-import { useMorphedProps } from '../../../charts/useChartMorph';
-import { Bar, BarChart, CartesianGrid, Cell, ReferenceArea, XAxis, YAxis } from 'recharts';
-import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig,
-} from '@/components/ui/chart';
-import { COLUMN_CAP } from '../../../charts/stackCap';
+import { StackedColumns, type StackedBand, type StackedSeries } from '../../../charts/StackedColumns';
 import { useTheme } from '../../../theme/ThemeContext';
-import { TEXT } from '../../../theme/typography';
 import { useTokenDisplayStyle } from '../../../types/tokenDisplayContext';
 import type { CubeMetric } from '../../../types/insightsCube';
 import { formatShare } from '../../../types/insightsFormat';
@@ -23,12 +14,13 @@ export interface InsightsHourChartProps {
   label: string;
 }
 
-const HOUR_LABELS = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`);
-const VISIBLE_TICKS = HOUR_LABELS.filter((_, hour) => hour % 3 === 0);
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+const HOUR_LABELS = HOURS.map((hour) => `${String(hour).padStart(2, '0')}:00`);
+const VISIBLE_TICKS = HOURS.filter((hour) => hour % 3 === 0);
 
 function contiguousRuns(hours: ReadonlySet<number>): number[][] {
   const runs: number[][] = [];
-  for (let hour = 0; hour < 24; hour += 1) {
+  for (const hour of HOURS) {
     if (!hours.has(hour)) continue;
     const last = runs[runs.length - 1];
     if (last && last[last.length - 1] === hour - 1) last.push(hour);
@@ -37,6 +29,10 @@ function contiguousRuns(hours: ReadonlySet<number>): number[][] {
   return runs;
 }
 
+/**
+ * The day's shape, one column per hour. The peak hours stand in full colour inside a marked band and
+ * the rest step back until one is read.
+ */
 const InsightsHourChartView: React.FC<InsightsHourChartProps> = ({
   values,
   peakHours,
@@ -50,119 +46,47 @@ const InsightsHourChartView: React.FC<InsightsHourChartProps> = ({
   const ink = theme.palette.series[0] ?? theme.palette.accent;
 
   const total = React.useMemo(() => values.reduce((sum, v) => sum + v, 0), [values]);
-  const runs = React.useMemo(() => contiguousRuns(peakHours), [peakHours]);
-  const longest = React.useMemo(
-    () => runs.reduce<number[]>((best, run) => (run.length > best.length ? run : best), []),
-    [runs],
-  );
-
-  const data = React.useMemo(
-    () =>
-      HOUR_LABELS.map((hourLabel, hour) => ({
-        hour,
-        hourLabel,
-        value: values[hour] ?? 0,
-      })),
-    [values],
-  );
-
-  const config = React.useMemo<ChartConfig>(() => ({ value: { color: ink } }), [ink]);
+  const columns = React.useMemo(() => HOURS.map((hour) => [values[hour] ?? 0]), [values]);
+  const series = React.useMemo<StackedSeries[]>(() => [{ id: 'value', key: 'value', color: ink }], [ink]);
+  const restHours = React.useMemo(() => new Set(HOURS.filter((hour) => !peakHours.has(hour))), [peakHours]);
+  const bands = React.useMemo<StackedBand[]>(() => {
+    const runs = contiguousRuns(peakHours);
+    const longest = runs.reduce<number[]>((best, run) => (run.length > best.length ? run : best), []);
+    return runs.map((run) => ({ from: run[0]!, to: run[run.length - 1]!, label: run === longest ? peakLabel : undefined }));
+  }, [peakHours, peakLabel]);
 
   return (
-    <ChartContainer
-      config={config}
-      role="img"
-      aria-label={label}
+    <StackedColumns
       data-testid="insights-hour-chart"
-      style={{ height: 200 }}
-      initialDimension={{ width: 520, height: 200 }}
-    >
-      <BarChart data={data} margin={{ top: 18, right: 8, bottom: 4, left: 4 }}>
-        <CartesianGrid vertical={false} />
-        <XAxis
-          dataKey="hourLabel"
-          ticks={VISIBLE_TICKS}
-          tickLine={false}
-          axisLine={false}
-          tickMargin={6}
-        />
-        <YAxis
-          width={52}
-          tickCount={4}
-          tickLine={false}
-          axisLine={false}
-          tickFormatter={(value: number) => formatMetric(metric, value, style)}
-        />
-        {runs.map((run) => (
-          <ReferenceArea
-            key={run[0]}
-            x1={HOUR_LABELS[run[0]!]}
-            x2={HOUR_LABELS[run[run.length - 1]!]}
-            fill={ink}
-            fillOpacity={0.07}
-            ifOverflow="extendDomain"
-            label={
-              run === longest
-                ? { value: peakLabel, position: 'insideTop', fill: theme.palette.fg2, fontSize: TEXT.caption }
-                : undefined
-            }
-          />
-        ))}
-        <ChartTooltip
-          isPinnedTop
-          content={
-            <ChartTooltipContent
-              buildRows={(payload) => {
-                const entry = payload[0]?.payload as { hour: number; value: number } | undefined;
-                if (!entry) return null;
-                const display = formatMetric(metric, entry.value, style);
-                const exact = formatMetricExact(metric, entry.value);
-                return {
-                  heading: `${HOUR_LABELS[entry.hour]} – ${HOUR_LABELS[(entry.hour + 1) % 24]}`,
-                  rows: [
-                    {
-                      color: ink,
-                      value: display,
-                      share: formatShare(total > 0 ? entry.value / total : null),
-                      note: exact && exact !== display ? exact : undefined,
-                    },
-                  ],
-                };
-              }}
-            />
-          }
-        />
-        <Bar
-          dataKey="value"
-          radius={COLUMN_CAP}
-          isAnimationActive={false}
-        >
-          {data.map((entry) => (
-            <Cell
-              key={entry.hour}
-              fill={ink}
-              fillOpacity={peakHours.has(entry.hour) ? 1 : 0.38}
-            />
-          ))}
-        </Bar>
-      </BarChart>
-    </ChartContainer>
+      series={series}
+      values={columns}
+      label={label}
+      tickIndices={VISIBLE_TICKS}
+      tickLabel={(hour) => HOUR_LABELS[hour] ?? ''}
+      formatValue={(value) => formatMetric(metric, value, style)}
+      restColumns={restHours}
+      bands={bands}
+      height={200}
+      readout={(hour) => {
+        const value = values[hour] ?? 0;
+        const display = formatMetric(metric, value, style);
+        const exact = formatMetricExact(metric, value);
+        return {
+          heading: `${HOUR_LABELS[hour]} – ${HOUR_LABELS[(hour + 1) % 24]}`,
+          rows: [
+            {
+              color: ink,
+              value: display,
+              share: formatShare(total > 0 ? value / total : null),
+              note: exact && exact !== display ? exact : undefined,
+            },
+          ],
+        };
+      }}
+    />
   );
 };
 
-/**
- * The chart takes its props through `useChartMorph`: a new dataset is one render of the marks inside
- * a compositor cross-fade, not a library tween that re-renders every SVG mark on every frame - which
- * is what made a filter or metric change stall the page.
- */
-const InsightsHourChartPlot = React.memo(InsightsHourChartView);
-export const InsightsHourChart = React.memo<InsightsHourChartProps>((props) => {
-  const { shown, scopeRef } = useMorphedProps(props);
-  return (
-    <div ref={scopeRef} className="omc-chart-morph">
-      <InsightsHourChartPlot {...shown} />
-    </div>
-  );
-});
+export const InsightsHourChart = React.memo(InsightsHourChartView);
 InsightsHourChart.displayName = 'InsightsHourChart';
 export default InsightsHourChart;

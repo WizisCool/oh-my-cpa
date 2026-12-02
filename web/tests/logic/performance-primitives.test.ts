@@ -42,6 +42,18 @@ import type { IdentityDirectoryResponse } from '../../src/types/identityDirector
 import { dashboardWidgetSpec } from '../../src/types/dashboardLayout.ts';
 import { isDiscreteWheel, keyScrollFor, pageDistance, type WheelSample } from '../../src/utils/scrollSmoothing.ts';
 import { isSameDrawing } from '../../src/charts/useChartMorph.ts';
+import {
+  columnAt,
+  columnBox,
+  evenTickIndices,
+  fitTicks,
+  layoutColumns,
+  niceAxis,
+  readoutLeft,
+  segmentAt,
+  stepColumn,
+  stepSegment,
+} from '../../src/charts/stackedColumns.ts';
 import { isSameReadout } from '../../src/components/dashboard/RollingNumber.tsx';
 import { PAGE_SKELETON_REGISTRY } from '../../src/components/common/PageLoading.tsx';
 import {
@@ -967,6 +979,81 @@ test('a chart redraws for a new dataset, not for a parent re-render that only re
   assert.equal(isSameDrawing({ ...drawn, metric: 'cost' }, drawn), false);
   assert.equal(isSameDrawing({ groups, metric: 'tokens' }, drawn), false);
   assert.equal(isSameDrawing(drawn, { ...drawn, onSelect: undefined }), false);
+});
+
+test('stacked columns keep one segment per series, end at their totals and read on a round axis', () => {
+  const [busy, quiet, empty] = layoutColumns([[2, 0, 6], [0, 1, 0], [null, 0, 0]], 8);
+  // A series with nothing in a column keeps a zero-height slot where it would start, so it can ease.
+  assert.deepEqual(busy!.segments, [
+    { y: 0, h: 0.25, isCap: false },
+    { y: 0.25, h: 0, isCap: false },
+    { y: 0.25, h: 0.75, isCap: true },
+  ]);
+  assert.equal(busy!.top, 1);
+  assert.deepEqual(quiet!.segments.map((segment) => segment.isCap), [false, true, false]);
+  assert.equal(empty!.top, 0);
+  assert.equal(empty!.segments.some((segment) => segment.isCap), false);
+
+  // Beside a model carrying the bucket, thin shares are not drawn as hairlines, and the drawing ends
+  // at the last segment it draws; a bucket made only of thin shares still draws its largest.
+  const [dominated, faint] = layoutColumns([[96, 1, 0.5, 2.5], [0.2, 0.4, 0]], 100, 0.03);
+  assert.deepEqual(dominated!.segments.map((segment) => segment.h), [0.96, 0, 0, 0]);
+  assert.deepEqual(dominated!.segments.map((segment) => segment.isCap), [true, false, false, false]);
+  assert.equal(dominated!.top, 0.96);
+  assert.deepEqual(faint!.segments.map((segment) => segment.h), [0, 0.004, 0]);
+  assert.equal(faint!.segments[1]!.isCap, true);
+
+  assert.deepEqual(niceAxis(4_300_000), { max: 6_000_000, ticks: [0, 2_000_000, 4_000_000, 6_000_000] });
+  assert.deepEqual(niceAxis(9.2), { max: 10, ticks: [0, 2.5, 5, 7.5, 10] });
+  assert.deepEqual(niceAxis(0), { max: 1, ticks: [0] });
+
+  assert.deepEqual(evenTickIndices(24, 8), [0, 4, 8, 12, 16, 20, 23]);
+  assert.deepEqual(evenTickIndices(30, 8), [0, 5, 10, 15, 20, 25, 29]);
+  assert.deepEqual(evenTickIndices(8, 8), [0, 1, 2, 3, 4, 5, 6, 7]);
+  // The last label takes the place of one that would sit within half a step of it.
+  assert.deepEqual(evenTickIndices(8, 7), [0, 2, 4, 7]);
+  assert.deepEqual(evenTickIndices(1, 4), [0]);
+  // A narrow plot keeps every so many of the chosen labels; an unmeasured one keeps them all.
+  const hours = [0, 3, 6, 9, 12, 15, 18, 21];
+  assert.deepEqual(fitTicks(hours, 1200), hours);
+  assert.deepEqual(fitTicks(hours, 300), [0, 6, 12, 18]);
+  assert.deepEqual(fitTicks(hours, 240), [0, 9, 18]);
+  assert.deepEqual(fitTicks(hours, 100), [0, 12]);
+  assert.deepEqual(fitTicks(hours, 0), hours);
+});
+
+test('a stacked column is read by its band, and its readout stands beside it inside the plot', () => {
+  assert.equal(columnAt(-4, 300, 10), 0);
+  assert.equal(columnAt(151, 300, 10), 5);
+  assert.equal(columnAt(320, 300, 10), 9);
+  // A sparse axis caps the column; a dense one gives up the gap before the column.
+  assert.deepEqual(columnBox(0, 2, 300), { left: 61, width: 28 });
+  const dense = columnBox(1, 100, 300);
+  assert.ok(Math.abs(dense.width - 1.8) < 1e-9 && Math.abs(dense.left - 3.6) < 1e-9);
+
+  // Right of its column while it fits there, else left of it, and never outside the plot.
+  assert.equal(readoutLeft(1, 10, 300, 120), 33 + 24 + 8);
+  assert.equal(readoutLeft(8, 10, 300, 120), 243 - 8 - 120);
+  assert.equal(readoutLeft(0, 1, 100, 160), 0);
+
+  // A point reads the segment it is on, the nearest one in a gap, and the column whole above it.
+  const [stack] = layoutColumns([[40, 0, 20, 10]], 100);
+  assert.equal(segmentAt(stack, 0.1), 0);
+  assert.equal(segmentAt(stack, 0.4), 0);
+  assert.equal(segmentAt(stack, 0.55), 2);
+  assert.equal(segmentAt(stack, 0.65), 3);
+  assert.equal(segmentAt(stack, 0.75), null);
+  assert.equal(stepSegment(stack, null, 'ArrowUp'), 0);
+  assert.equal(stepSegment(stack, null, 'ArrowDown'), 3);
+  assert.equal(stepSegment(stack, 0, 'ArrowUp'), 2);
+  assert.equal(stepSegment(stack, 3, 'ArrowUp'), 3);
+  assert.equal(stepSegment(layoutColumns([[0, 0]], 1)[0], null, 'ArrowUp'), null);
+
+  assert.equal(stepColumn(null, 'ArrowRight', 5), 0);
+  assert.equal(stepColumn(null, 'ArrowLeft', 5), 4);
+  assert.equal(stepColumn(4, 'ArrowRight', 5), 4);
+  assert.equal(stepColumn(2, 'Home', 5), 0);
+  assert.equal(stepColumn(2, 'Enter', 5), null);
 });
 
 test('a rolling number re-renders only when the reading it prints changes', () => {

@@ -22,7 +22,8 @@ import {
   type DashboardTailResponse,
 } from '../../src/types/dashboard';
 import { formatCompareWindowBounds } from '../../src/types/insightsFormat';
-import { buildModelTrendTooltipRows } from '../../src/charts/modelTrendData';
+import { buildModelTrendColumns, buildModelTrendTooltipRows } from '../../src/charts/modelTrendData';
+import type { DashboardModelUsage } from '../../src/types/dashboardModels';
 import { test } from 'vitest';
 
 test('dashboard providers', () => {
@@ -1161,6 +1162,16 @@ test('dashboard adaptive calendar tail healing and pace comparisons', () => {
     (ms) => new Date(ms).getUTCFullYear(),
   );
   assert.equal(crossYearBounds.from, 'YYYY-MM-DD HH:mm:2025-12-31T00:00');
+});
+
+test('model trend columns stack the ranking in rank order on one shared bucket grid', () => {
+  const group = (model: string, folded: boolean, series: Array<[number, number]>) =>
+    ({ model, folded, tokens: 0, requests: 0, priced_requests: 0, series: series.map(([t, tokens]) => ({ t, tokens })) }) as DashboardModelUsage;
+  const columns = buildModelTrendColumns([
+    group('opus', false, [[2000, 5], [1000, 7]]),
+    group('', true, [[3000, 1]]),
+  ]);
+  assert.deepEqual(columns, { buckets: [1000, 2000, 3000], values: [[7, 0], [5, 0], [0, 1]] });
 });
 
 test('model trend tooltip honors the console token unit style', () => {

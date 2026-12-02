@@ -108,8 +108,7 @@ function groupingFor(lens: ModelPanelLens, modelView: ModelChartView): Dashboard
   return lens === 'clients' ? 'client' : modelView;
 }
 
-// A shared loading boundary keeps the ranking readable while the chart module arrives; its
-// chart initialization then yields through the common mount queue.
+// A shared loading boundary keeps the ranking readable while the chart module arrives.
 const chartFallback = <ModelTrendBarsPlaceholder />;
 
 /**

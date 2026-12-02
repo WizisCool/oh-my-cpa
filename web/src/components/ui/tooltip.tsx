@@ -255,6 +255,11 @@ export interface TooltipReadoutProps {
   /** Quiet sentences under the rows: how the figures were derived, or a caveat. */
   notes?: readonly React.ReactNode[];
   footer?: React.ReactNode;
+  /**
+   * The row the reader is pointing at in the mark beneath, by `key`: the other contributors step
+   * back to the hint ink, so the one under the pointer reads first without the rest leaving.
+   */
+  activeKey?: string;
   className?: string;
 }
 
@@ -272,7 +277,8 @@ const VALUE_TONES: Record<TipTone, string> = {
  * rhythm and matrix grids, comparison badges and delegated `data-tip-card` hints all draw through it,
  * so facts are never strung together on one line with separators.
  */
-function TooltipReadout({ heading, rows = [], notes, footer, className }: TooltipReadoutProps) {
+function TooltipReadout({ heading, rows = [], notes, footer, activeKey, className }: TooltipReadoutProps) {
+  const hasActive = activeKey !== undefined && rows.some((row) => row.key === activeKey);
   const hasNames = rows.some((row) => row.name !== undefined && row.name !== '');
   const hasSwatches = rows.some((row) => Boolean(row.color));
   const hasMeta = rows.some((row) => row.share !== undefined || row.note !== undefined);
@@ -295,6 +301,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, className }: Toolti
       {rows.length > 0 && <div className="flex flex-col gap-1.5">
         {rows.map((row, index) => {
           const indicator = row.indicator ?? 'dot';
+          const isReceded = hasActive && !row.isTotal && row.key !== activeKey;
           return (
             <div
               key={row.key ?? index}
@@ -334,7 +341,8 @@ function TooltipReadout({ heading, rows = [], notes, footer, className }: Toolti
                     <span
                       className={cn(
                         'max-w-[196px] truncate',
-                        row.isTotal ? 'text-muted-foreground font-medium' : hasSwatches ? 'text-foreground' : 'text-fg-2',
+                        row.isTotal || isReceded ? 'text-muted-foreground' : hasSwatches ? 'text-foreground' : 'text-fg-2',
+                        row.isTotal && 'font-medium',
                       )}
                     >
                       {row.name}
@@ -345,7 +353,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, className }: Toolti
               <span className={cn('inline-flex items-baseline gap-1.5', row.isText ? 'min-w-0 shrink' : 'shrink-0', hasNames && 'ml-auto')}>
                 <span
                   className={cn(
-                    'text-foreground',
+                    isReceded ? 'text-muted-foreground' : 'text-foreground',
                     row.isText ? 'font-medium text-right [overflow-wrap:anywhere]' : 'font-mono whitespace-nowrap',
                     row.tone && VALUE_TONES[row.tone],
                   )}

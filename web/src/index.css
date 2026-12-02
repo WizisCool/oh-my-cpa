@@ -917,29 +917,14 @@
    Focusing a series recedes the others by their fill alpha; the change eases rather than blinks,
    with no re-render beyond the one that set it. A chart whose data arrives through `useChartMorph`
    fades its surface in once and cross-fades every later set on the compositor. */
-:root:not([data-reduced-motion='true']) :is(.recharts-rectangle, .recharts-sector, .recharts-dot, .recharts-area-area, .omc-stack-series) {
+:root:not([data-reduced-motion='true']) :is(.recharts-rectangle, .recharts-sector, .recharts-dot, .recharts-area-area) {
   transition: fill-opacity var(--motion-slow) var(--ease-standard), stroke-opacity var(--motion-slow) var(--ease-standard);
 }
 :root:not([data-reduced-motion='true']) .omc-chart-morph .recharts-surface {
   transition: opacity var(--motion-slow) var(--ease-out);
 }
-/* A stack drawn as one rank-stable path per rank (`ModelTokenTrend`) slides its shapes to the next
-   drawing in script; its colour follows its rank on the same roll. */
-:root:not([data-reduced-motion='true']) .omc-stack .omc-stack-series {
-  transition: fill var(--motion-slow) var(--ease-standard), fill-opacity var(--motion-slow) var(--ease-standard);
-}
 @starting-style {
   :root:not([data-reduced-motion='true']) .omc-chart-morph .recharts-surface { opacity: 0; }
-}
-/* A gliding segment (`charts/barGlide.tsx`) transforms about the plot's own origin, the space its
-   boxes are measured in. While the bars glide to a new scale, an axis label that changes arrives in a
-   short fade rather than a cut. */
-.omc-chart-glide [data-glide] { transform-box: view-box; transform-origin: 0 0; }
-:root:not([data-reduced-motion='true']) .omc-chart-glide .recharts-yAxis .recharts-cartesian-axis-tick-value {
-  animation: chart-tick-arrive var(--motion-base) var(--ease-out) backwards;
-}
-@keyframes chart-tick-arrive {
-  from { opacity: 0; }
 }
 .omc-chart-morph::view-transition-group(root) {
   animation-duration: var(--motion-slow);
