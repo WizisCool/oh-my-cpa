@@ -1449,6 +1449,210 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     expect(onAutoSelect).not.toHaveBeenCalled();
   });
 
+  it('supports Combobox tags creation, grouped options, and inline tags without wiping on Escape', async () => {
+    function TagsHarness() {
+      const [popupTags, setPopupTags] = React.useState<string[]>(['text']);
+      const [inlineTags, setInlineTags] = React.useState<string[]>(['alpha']);
+      return (
+        <div>
+          <Combobox<string[]>
+            aria-label="Modalities"
+            mode="tags"
+            value={popupTags}
+            tokenSeparators={[',']}
+            options={[
+              {
+                label: 'Core',
+                options: [
+                  { value: 'text', label: 'Text' },
+                  { value: 'image', label: 'Image' },
+                ],
+              },
+            ]}
+            onChange={(next) => setPopupTags(next)}
+          />
+          <Combobox<string[]>
+            aria-label="Inline words"
+            mode="tags"
+            open={false}
+            tokenSeparators={[',']}
+            value={inlineTags}
+            onChange={(next) => setInlineTags(next)}
+          />
+        </div>
+      );
+    }
+    renderWithOmc(<TagsHarness />);
+
+    const trigger = screen.getByRole('combobox', { name: 'Modalities' });
+    fireEvent.click(trigger);
+
+    const searchInput = await screen.findByRole('combobox', { name: 'Modalities search' });
+    expect(screen.getByText('Core')).toBeTruthy();
+
+    // Enter commits a custom tag via the highlighted add row.
+    fireEvent.change(searchInput, { target: { value: 'audio' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    await waitFor(() => expect(trigger.textContent).toContain('audio'));
+
+    // Token separators split and commit multiple custom tags immediately.
+    fireEvent.change(searchInput, { target: { value: 'video,pdf' } });
+    await waitFor(() => {
+      expect(trigger.textContent).toContain('video');
+      expect(trigger.textContent).toContain('pdf');
+    });
+
+    // Inline tags (open={false}) commits on separator/Enter and preserves existing tags on Escape.
+    const inlineInput = screen.getByRole('combobox', { name: 'Inline words' });
+    fireEvent.change(inlineInput, { target: { value: 'beta,' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove beta' })).toBeTruthy());
+
+    fireEvent.keyDown(inlineInput, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Remove alpha' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove beta' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove beta' }));
+    expect(screen.queryByRole('button', { name: 'Remove beta' })).toBeNull();
+  });
+
+  it('supports uncontrolled AutoComplete defaultValue, allowClear, onSelect, and Escape isolation inside AppModal', async () => {
+    installOmcApi();
+    const onAutoSelect = vi.fn();
+    function ModalHarness() {
+      const [modalOpen, setModalOpen] = React.useState(true);
+      const [comboVal, setComboVal] = React.useState<string | undefined>(undefined);
+      return (
+        <AppModal open={modalOpen} title="Overlay Escape check" onCancel={() => setModalOpen(false)}>
+          <Combobox<string>
+            aria-label="Modal combobox"
+            value={comboVal}
+            options={[
+              { value: 'a', label: 'Alpha' },
+              { value: 'b', label: 'Beta' },
+            ]}
+            onChange={(next) => setComboVal(next)}
+          />
+          <AutoComplete
+            aria-label="Modal autocomplete"
+            defaultValue="gpt"
+            allowClear
+            options={[
+              { value: 'gpt-5', label: 'GPT-5' },
+              { value: 'gpt-4o', label: 'GPT-4o' },
+            ]}
+            onSelect={onAutoSelect}
+          />
+        </AppModal>
+      );
+    }
+    renderWithOmc(<ModalHarness />);
+
+    // Opening Combobox inside AppModal: first Escape from the focused search input closes only the Combobox popup, keeping AppModal open.
+    const comboTrigger = screen.getByRole('combobox', { name: 'Modal combobox' });
+    fireEvent.click(comboTrigger);
+    await waitFor(() => expect(document.querySelector('[data-slot="combobox-content"][data-open]')).not.toBeNull());
+    const comboSearch = await screen.findByRole('combobox', { name: /Modal combobox search/i });
+    comboSearch.focus();
+    expect(document.activeElement).toBe(comboSearch);
+
+    fireEvent.keyDown(comboSearch, { key: 'Escape' });
+    await waitFor(() => expect(document.querySelector('[data-slot="combobox-content"][data-open]')).toBeNull());
+    expect(document.querySelector('[data-slot="dialog-content"][data-open]')).not.toBeNull();
+
+    // Opening AutoComplete inside AppModal: Escape from the focused input closes only the popup and preserves the typed value.
+    const autoInput = screen.getByRole('combobox', { name: 'Modal autocomplete' }) as HTMLInputElement;
+    expect(autoInput.value).toBe('gpt');
+    act(() => {
+      autoInput.focus();
+    });
+    expect(document.activeElement).toBe(autoInput);
+    await waitFor(() => expect(autoInput.getAttribute('aria-expanded')).toBe('true'));
+
+    fireEvent.keyDown(autoInput, { key: 'Escape' });
+    await waitFor(() => expect(autoInput.getAttribute('aria-expanded')).toBe('false'));
+    expect(autoInput.value).toBe('gpt');
+    expect(document.querySelector('[data-slot="dialog-content"][data-open]')).not.toBeNull();
+
+    // Selecting an option updates uncontrolled value and invokes onSelect; allowClear resets it.
+    fireEvent.pointerDown(autoInput);
+    fireEvent.click(autoInput);
+    fireEvent.click(await screen.findByRole('option', { name: 'GPT-5' }));
+    expect(autoInput.value).toBe('gpt-5');
+    expect(onAutoSelect).toHaveBeenCalledWith('gpt-5', expect.objectContaining({ value: 'gpt-5' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(autoInput.value).toBe('');
+
+    // Once popups are closed, Escape dismisses the enclosing AppModal without wiping input text.
+    fireEvent.change(autoInput, { target: { value: 'custom-value' } });
+    fireEvent.keyDown(autoInput, { key: 'Escape' });
+    await waitFor(() => expect(document.querySelector('[data-slot="dialog-content"][data-open]')).toBeNull());
+    expect(autoInput.value).toBe('custom-value');
+  });
+
+  it('preserves hook order when toggling tags open prop, allows single-select replacement at maxCount=1, and exposes a keyboard-focusable Clear button', async () => {
+    const onSingleChange = vi.fn();
+    function Harness() {
+      const [tagsOpen, setTagsOpen] = React.useState<boolean | undefined>(false);
+      const [singleVal, setSingleVal] = React.useState<string | undefined>('a');
+      return (
+        <div>
+          <button type="button" onClick={() => setTagsOpen((prev) => (prev === false ? true : false))}>
+            Toggle tags mode
+          </button>
+          <Combobox<string[]>
+            mode="tags"
+            open={tagsOpen}
+            aria-label="Dynamic tags"
+            value={['one']}
+            options={[{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }]}
+            onChange={() => undefined}
+          />
+          <Combobox<string | undefined>
+            aria-label="Single bounded"
+            allowClear
+            showSearch={false}
+            maxCount={1}
+            value={singleVal}
+            options={[{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }]}
+            onChange={(next) => {
+              setSingleVal(next);
+              onSingleChange(next);
+            }}
+          />
+        </div>
+      );
+    }
+
+    renderWithOmc(<Harness />);
+
+    // Toggling `open` from false -> true -> false on a tags Combobox must not violate React hook order.
+    const toggleBtn = screen.getByRole('button', { name: 'Toggle tags mode' });
+    fireEvent.click(toggleBtn);
+    await waitFor(() => expect(document.querySelector('[data-slot="combobox-content"][data-open]')).not.toBeNull());
+    fireEvent.click(toggleBtn);
+    await waitFor(() => expect(document.querySelector('[data-slot="combobox-inline-tags"]')).not.toBeNull());
+
+    // Single-select with maxCount={1} allows replacing the current selection.
+    const singleTrigger = screen.getByRole('combobox', { name: 'Single bounded' });
+    fireEvent.click(singleTrigger);
+    const betaOption = await screen.findByRole('option', { name: 'Beta' });
+    expect(betaOption.getAttribute('aria-disabled')).not.toBe('true');
+    fireEvent.click(betaOption);
+    expect(onSingleChange).toHaveBeenLastCalledWith('b');
+
+    // Clear control is a native focusable button outside the trigger, not nested inside it.
+    const clearBtn = screen.getByRole('button', { name: 'Clear' });
+    expect(clearBtn.tagName).toBe('BUTTON');
+    expect(singleTrigger.contains(clearBtn)).toBe(false);
+    expect(clearBtn.getAttribute('tabindex')).not.toBe('-1');
+    clearBtn.focus();
+    expect(document.activeElement).toBe(clearBtn);
+    fireEvent.click(clearBtn);
+    expect(onSingleChange).toHaveBeenLastCalledWith(undefined);
+    expect(document.activeElement).toBe(singleTrigger);
+  });
+
   it('layers AppModal above AppDrawer even when the modal portal mounted first', () => {
     installOmcApi();
     let setModalOpen!: (open: boolean) => void;
@@ -2076,7 +2280,7 @@ describe('Select and Combobox inline action controls', () => {
     const clearAll = screen.getByRole('button', { name: 'Clear' });
     expect(removeOne.className).toContain('relative');
     expect(removeOne.className).toContain('z-[1]');
-    expect(clearAll.className).toContain('relative');
+    expect(clearAll.className).toContain('absolute');
     expect(clearAll.className).toContain('z-[1]');
 
     fireEvent.click(removeOne);

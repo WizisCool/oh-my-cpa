@@ -1465,3 +1465,23 @@ test('form controls apply semantic warning shadow tokens and preserve borderless
   assert.match(fieldSrc, /data-invalid=\{error \? '' : undefined\}/);
   assert.match(fieldSrc, /data-disabled=\{disabled \? '' : undefined\}/);
 });
+
+test('Combobox and AutoComplete build on native Base UI primitives with OVERLAY_Z.select and LoaderCircle', () => {
+  const comboboxSrc = readStrippedSource('components/ui/combobox.tsx');
+  assert.match(comboboxSrc, /from ['"]@base-ui\/react\/combobox['"]/);
+  assert.doesNotMatch(comboboxSrc, /@base-ui\/react\/popover/);
+  assert.match(comboboxSrc, /\bLoaderCircle\b/);
+  assert.doesNotMatch(comboboxSrc, /\bLoader2\b/);
+  assert.match(comboboxSrc, /\bOVERLAY_Z\.select\b/);
+  assert.doesNotMatch(comboboxSrc, /z-\[1150\]/);
+  assert.match(comboboxSrc, /(?<![\w-])shadow-field-warning(?![\w-])/);
+  assert.match(comboboxSrc, /(?<![\w-])shadow-field-warning-focus(?![\w-])/);
+
+  const autocompleteSrc = readStrippedSource('components/ui/autocomplete.tsx');
+  assert.match(autocompleteSrc, /from ['"]@base-ui\/react\/autocomplete['"]/);
+  assert.doesNotMatch(autocompleteSrc, /@base-ui\/react\/popover/);
+  assert.match(autocompleteSrc, /\bOVERLAY_Z\.select\b/);
+  assert.doesNotMatch(autocompleteSrc, /z-\[1150\]/);
+  assert.match(autocompleteSrc, /(?<![\w-])shadow-field-warning(?![\w-])/);
+  assert.match(autocompleteSrc, /(?<![\w-])shadow-field-warning-focus(?![\w-])/);
+});
