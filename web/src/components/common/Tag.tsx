@@ -23,9 +23,21 @@ export interface TagProps extends React.HTMLAttributes<HTMLSpanElement> {
 export const Tag = React.forwardRef<HTMLSpanElement, TagProps>(function Tag(
   { tone = 'neutral', icon, size = 'default', className, children, ...attributes }, ref,
 ) {
+  const hasIcon = icon !== undefined && icon !== null;
+  const hasLabel = children !== undefined && children !== null && children !== false && children !== '';
   return (
-    <span {...attributes} ref={ref} className={cn('tag', `is-${tone}`, size === 'small' && 'is-small', className)}>
-      {icon !== undefined && icon !== null && <span className="tag-icon" aria-hidden="true">{icon}</span>}
+    <span
+      {...attributes}
+      ref={ref}
+      className={cn(
+        'tag',
+        `is-${tone}`,
+        size === 'small' && 'is-small',
+        hasIcon && !hasLabel && 'is-icon-only',
+        className,
+      )}
+    >
+      {hasIcon && <span className="tag-icon" aria-hidden="true">{icon}</span>}
       {children}
     </span>
   );

@@ -1716,6 +1716,16 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   gap: 4px;
   font-size: var(--text-caption);
 }
+.tag.is-icon-only {
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  padding: 0;
+  gap: 0;
+}
+.tag.is-small.is-icon-only {
+  width: 20px;
+}
 .tag.is-success { --tag-tone: var(--success); }
 .tag.is-warn { --tag-tone: var(--warn); }
 .tag.is-danger { --tag-tone: var(--danger); }

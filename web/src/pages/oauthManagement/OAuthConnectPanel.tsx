@@ -33,6 +33,7 @@ import { SectionHeading } from '../../components/common/SectionHeading';
 import { SecretInput } from '../../components/common/SecretInput';
 import { StatusLabel } from '../../components/common/StatusLabel';
 import { Tag } from '../../components/common/Tag';
+import { Tooltip } from '../../components/common/Tooltip';
 import { PluginOriginBadge } from '../../components/plugins/PluginParts';
 
 const GROUP_TITLES: Record<OAuthProviderGroup, MessageKey> = {
@@ -43,15 +44,17 @@ const GROUP_TITLES: Record<OAuthProviderGroup, MessageKey> = {
 /**
  * What kind of publisher a sign-in belongs to, on the card itself.
  *
- * A portal an OMC plugin declares is badged exactly as the plugin management page badges
- * the plugin, so the same provider reads the same on both surfaces; another plugin's portal
- * is plainly a plugin portal. The console's own sign-ins carry no tag: they are the section
- * they sit in.
+ * A portal an OMC plugin declares carries the OMC origin badge: compact (logo mark only,
+ * with tooltip and accessible label) inside the dense picker tile grid so repeated
+ * publisher text does not compete with provider names, and labelled in select options and
+ * the selected provider header so keyboard and screen-reader users always have the name
+ * without hover. Another plugin's portal is plainly a plugin portal. The console's own
+ * sign-ins carry no tag: they are the section they sit in.
  */
-function ProviderKindTag({ choice }: { choice: OAuthProviderChoice }) {
+function ProviderKindTag({ choice, isCompact = false }: { choice: OAuthProviderChoice; isCompact?: boolean }) {
   const t = useT();
-  if (choice.isOmcPlugin) return <PluginOriginBadge origin="omc" />;
-  if (choice.group === 'plugin') return <Tag>{t('oauth.plugin_tag')}</Tag>;
+  if (choice.isOmcPlugin) return <PluginOriginBadge origin="omc" isCompact={isCompact} />;
+  if (choice.group === 'plugin') return <Tag size="small">{t('oauth.plugin_tag')}</Tag>;
   return null;
 }
 
@@ -209,26 +212,31 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                   />
                   <div className={styles['provider-grid']}>
                     {section.choices.map((candidate) => (
-                      <button
+                      <Tooltip
                         key={candidate.id}
-                        type="button"
-                        className={styles['provider-tile']}
-                        data-oauth-card={candidate.id}
-                        onClick={() => onSelectProvider(candidate.id)}
+                        title={candidate.isOmcPlugin ? t('plugin.badge_omc') : undefined}
+                        isFocusOnly
                       >
-                        <div className={styles['tile-icon']}>
-                          <ProviderBrandIcon mark={candidate} size={22} />
-                        </div>
-                        <div className={styles['tile-copy']}>
-                          <div className={styles['tile-title-row']}>
-                            <span className={styles['tile-title']}>{candidate.title}</span>
-                            <ProviderKindTag choice={candidate} />
+                        <button
+                          type="button"
+                          className={styles['provider-tile']}
+                          data-oauth-card={candidate.id}
+                          onClick={() => onSelectProvider(candidate.id)}
+                        >
+                          <div className={styles['tile-icon']}>
+                            <ProviderBrandIcon mark={candidate} size={22} />
                           </div>
-                          <span className={styles['tile-desc']} data-tip={candidate.description} data-tip-overflow="">
-                            {candidate.description}
-                          </span>
-                        </div>
-                      </button>
+                          <div className={styles['tile-copy']}>
+                            <div className={styles['tile-title-row']}>
+                              <span className={styles['tile-title']}>{candidate.title}</span>
+                              <ProviderKindTag choice={candidate} isCompact />
+                            </div>
+                            <span className={styles['tile-desc']} data-tip={candidate.description} data-tip-overflow="">
+                              {candidate.description}
+                            </span>
+                          </div>
+                        </button>
+                      </Tooltip>
                     ))}
                   </div>
                 </section>
