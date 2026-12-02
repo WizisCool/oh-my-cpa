@@ -944,6 +944,50 @@ func TestManagementAuthFilesEndpointBoundsQuotaProjection(t *testing.T) {
 	}
 }
 
+func TestManagementAuthFilesProjectsOnlyKnownClaudePlanMetadata(t *testing.T) {
+	filesFixture := fmt.Sprintf(`{"files":[
+		{"name":"live.json","provider":"claude","organization_type":" CLAUDE_TEAM ","rate_limit_tier":"default_claude_max_5x","subscription_status":"active"},
+		{"name":"disk.json","type":"claude","rate_limit_tier":"default_claude_pro"},
+		{"name":"unsafe.json","provider":"claude","organization_type":%q,"rate_limit_tier":"default_claude_max_5x_opaque_value"},
+		{"name":"other.json","provider":"gemini","organization_type":"claude_max","rate_limit_tier":"default_claude_max_20x"},
+		{"name":"legacy.json","provider":"claude"},
+		{"name":"malformed.json","provider":"claude","organization_type":{},"rate_limit_tier":42}
+	]}`, strings.Repeat("x", managementAuthFileFieldLimit+1))
+	client, baseURL, _ := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v8/management/credentials" {
+			writer.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(filesFixture))
+	})
+	response, raw := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/auth-files", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("list status = %d body = %s", response.StatusCode, raw)
+	}
+	var listed struct {
+		Files []map[string]json.RawMessage `json:"files"`
+	}
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Files) != 6 {
+		t.Fatalf("got %d projected files, want 6", len(listed.Files))
+	}
+	for _, item := range listed.Files {
+		var wantOrg, wantTier string
+		switch string(item["name"]) {
+		case `"live.json"`:
+			wantOrg, wantTier = `"claude_team"`, `"default_claude_max_5x"`
+		case `"disk.json"`:
+			wantTier = `"default_claude_pro"`
+		}
+		if string(item["organization_type"]) != wantOrg || string(item["rate_limit_tier"]) != wantTier || item["subscription_status"] != nil {
+			t.Fatalf("unexpected plan projection for %s: organization_type=%s rate_limit_tier=%s subscription_status=%s", item["name"], item["organization_type"], item["rate_limit_tier"], item["subscription_status"])
+		}
+	}
+}
+
 func TestManagementAuthFilesProjectsAndValidatesTOSAppealLinks(t *testing.T) {
 	longLabel := strings.Repeat("a", managementAuthFileFieldLimit+64)
 	longURL := "https://support.google.com/accounts/contact/suspended?" + strings.Repeat("x", managementAuthFileFieldLimit)

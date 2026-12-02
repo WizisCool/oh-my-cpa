@@ -71,7 +71,7 @@ func newClaudeRateLimitHandler(t *testing.T, fixture *claudeRateLimitFixture) *H
 		switch request.URL.Path {
 		case "/v8/management/credentials":
 			_, _ = writer.Write([]byte(`{"files": [
-				{"id": "c1", "name": "claude-1.json", "auth_index": "claude-1", "type": "claude", "provider": "claude"},
+				{"id": "c1", "name": "claude-1.json", "auth_index": "claude-1", "type": "claude", "provider": "claude", "organization_type": "claude_pro"},
 				{"id": "c2", "name": "claude-2.json", "auth_index": "claude-2", "type": "claude", "provider": "claude"},
 				{"id": "c3", "name": "claude-3.json", "auth_index": "claude-3", "type": "claude", "provider": "claude"},
 				{"id": "c4", "name": "claude-4.json", "auth_index": "claude-4", "type": "claude", "provider": "claude"},
@@ -301,9 +301,12 @@ func TestQuotaAutoRefreshPacesClaudeAfterRateLimits(t *testing.T) {
 }
 
 func TestQuotaBatchRefreshHonorsClaudeRateLimit(t *testing.T) {
-	fixture := &claudeRateLimitFixture{claudeRequests: map[string]int{}, codexReads: map[string]int{}, isRateLimited: true, retryAfterSecond: 30}
+	fixture := &claudeRateLimitFixture{claudeRequests: map[string]int{}, claudeURLs: map[string]int{}, codexReads: map[string]int{}, isRateLimited: true, retryAfterSecond: 30}
 	handler := newClaudeRateLimitHandler(t, fixture)
 	nowMS := time.Now().UnixMilli()
+	var clock atomic.Int64
+	clock.Store(nowMS)
+	handler.nowFn = func() time.Time { return time.UnixMilli(clock.Load()) }
 	for _, authIndex := range claudeRateLimitCredentials {
 		saveAutoRefreshSnapshot(t, handler, authIndex, "claude", nowMS-time.Hour.Milliseconds(), nowMS+time.Hour.Milliseconds())
 	}
@@ -337,15 +340,30 @@ func TestQuotaBatchRefreshHonorsClaudeRateLimit(t *testing.T) {
 			t.Fatalf("click %d: %d quotas in the response, want 6", attempt+1, len(quotas))
 		}
 		for _, q := range quotas {
+			if q.AuthIndex == "claude-1" && (q.Plan == nil || q.Plan.PlanType != "pro") {
+				t.Fatalf("click %d: Claude plan = %+v, want CPA Pro hint", attempt+1, q.Plan)
+			}
 			if q.Provider == "claude" && (q.Status != "stale" || len(q.Windows) != 1 || !strings.Contains(q.Error, "429")) {
 				t.Fatalf("click %d: %s = status %q windows %d error %q, want the last reading marked stale with the 429", attempt+1, q.AuthIndex, q.Status, len(q.Windows), q.Error)
 			}
 		}
 	}
 	fixture.mu.Lock()
+	codex1, codex2 := fixture.codexReads["codex-1"], fixture.codexReads["codex-2"]
+	fixture.mu.Unlock()
+	if codex1 != 2 || codex2 != 2 {
+		t.Fatalf("Codex reads = %d/%d, want each credential read on both clicks", codex1, codex2)
+	}
+
+	// The CPA hint must not be cached as a profile observation. Every Claude
+	// credential retries its profile once the pause ends.
+	clock.Add((QUOTA_RATE_LIMIT_PROVIDER_PAUSE + time.Second).Milliseconds())
+	fixture.setRateLimited(false)
+	refresh()
+	fixture.mu.Lock()
 	defer fixture.mu.Unlock()
-	if fixture.codexReads["codex-1"] != 2 || fixture.codexReads["codex-2"] != 2 {
-		t.Fatalf("Codex reads = %v, want each credential read on both clicks", fixture.codexReads)
+	if got := fixture.claudeURLs[quota.ClaudeProfileURL]; got != 1+len(claudeRateLimitCredentials) {
+		t.Fatalf("Claude profile calls after recovery = %d, want the refused call and one retry per credential", got)
 	}
 }
 
@@ -1779,6 +1797,8 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		}
 		handler, client, now, clockMu := setup(t, fixture)
 
+		file := file
+		file.OrganizationType = "claude_pro"
 		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, authIndex))
 		if err != nil {
 			t.Fatal(err)

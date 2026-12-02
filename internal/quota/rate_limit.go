@@ -89,7 +89,7 @@ func CloneClaudeProfilePlan(plan *QuotaPlan) *QuotaPlan {
 	return cloned
 }
 
-// ApplyClaudeProfileIdentity overlays profile-derived subscription fields onto
+// ApplyClaudeProfileIdentity overlays Claude plan identity fields onto
 // a copy of existing without mutating prior plans or overwriting stale usage fields.
 func ApplyClaudeProfileIdentity(existing, profile *QuotaPlan) *QuotaPlan {
 	profileCopy := CloneClaudeProfilePlan(profile)
@@ -212,6 +212,7 @@ func (s *Service) DeferredReading(file management.AuthFile, prior *NormalizedQuo
 	result := newReading(file, prior, now.UnixMilli())
 	wait := max(retryAt.Sub(now).Round(time.Second), time.Second)
 	applyReadFailure(result, prior, fmt.Errorf("HTTP %d: rate limited upstream, next read in %s", http.StatusTooManyRequests, wait))
+	result.Plan = withClaudeSnapshotPlan(result.Plan, file)
 	result.RateLimit = nil
 	result.IsDeferred = true
 	EvaluateStatusAndRecommendation(result, now.UnixMilli())
