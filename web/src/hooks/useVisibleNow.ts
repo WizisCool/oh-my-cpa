@@ -11,7 +11,7 @@ export function useVisibleNow(): number {
   const isRouteActive = useIsRoutePollingActive();
   return useSyncExternalStore(
     isRouteActive ? clock.subscribe : noopSubscribe,
-    clock.getSnapshot,
+    isRouteActive ? clock.getActiveSnapshot : clock.getSnapshot,
     serverSnapshot,
   );
 }

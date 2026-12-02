@@ -15,6 +15,7 @@ import {
 import { useI18n } from '../../i18n';
 import {
   computePreviewModelShares,
+  rankingUTCDayStaleTime,
   type RankingCompleteOutcome,
   type RankingStatus,
 } from '../../types/ranking';
@@ -40,6 +41,7 @@ const OAUTH_POLL_INTERVAL_MS = 2500;
 /** Maximum delay accepted by browser setTimeout (2^31 - 1 ms) without wrapping to 0. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const WINDOW_WATCH_INTERVAL_MS = 500;
+const JOIN_PREVIEW_STALE_TIME = rankingUTCDayStaleTime(30_000);
 
 function pollDelayFromRetryAfter(retryAfterSeconds?: number): number {
   const seconds = typeof retryAfterSeconds === 'number' && Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
@@ -108,7 +110,7 @@ export const RankingJoinModal: React.FC<RankingJoinModalProps> = ({
     queryKey: QUERY_KEYS.rankingPreview('today'),
     queryFn: () => api.getRankingPreview('today'),
     enabled: open && isPreviewExpanded,
-    staleTime: 30_000,
+    staleTime: JOIN_PREVIEW_STALE_TIME,
   });
 
   const startMutation = useMutation({

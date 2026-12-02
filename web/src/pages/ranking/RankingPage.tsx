@@ -39,9 +39,11 @@ import {
   filterRankingEntries,
   formatRankingCount,
   formatRankingExactCount,
+  formatRankingUTCDay,
   isRankingBoard,
   isRankingPeriod,
   rankingParticipationTone,
+  rankingUTCDayStaleTime,
   type RankingBoard,
   type RankingPeriod,
   type RankingStatus,
@@ -76,6 +78,9 @@ const PERIOD_LABEL_KEYS: Record<RankingPeriod, MessageKey> = {
 
 /** Past this many standings the board can be searched; a short board is read by eye. */
 const SEARCH_THRESHOLD = 12;
+
+const STATUS_STALE_TIME = rankingUTCDayStaleTime(15_000);
+const LEADERBOARD_STALE_TIME = rankingUTCDayStaleTime(30_000);
 
 type JoinMode = 'join' | 'rejoin' | 'sync';
 
@@ -116,13 +121,13 @@ export const RankingPage: React.FC = () => {
   const statusQuery = useQuery({
     queryKey: QUERY_KEYS.rankingStatus,
     queryFn: () => api.getRankingStatus(),
-    staleTime: 15_000,
+    staleTime: STATUS_STALE_TIME,
   });
 
   const leaderboardQuery = useQuery({
     queryKey: QUERY_KEYS.rankingLeaderboard(board, period),
     queryFn: () => api.getRankingLeaderboard(board, period, false),
-    staleTime: 30_000,
+    staleTime: LEADERBOARD_STALE_TIME,
     // Only the same board may stand in while another period loads: a usage board's
     // token counts must never be drawn as overall points.
     placeholderData: (prev) => (prev?.board === board ? prev : undefined),
@@ -167,6 +172,7 @@ export const RankingPage: React.FC = () => {
   // copy fetched before the cut).
   const nowMS = useVisibleNow();
   const zone = useTimeZone();
+  const utcDay = formatRankingUTCDay(nowMS);
   const rollover = describeRankingRollover(period, nowMS);
   const rolloverAtMS = rollover?.atMS;
   const passedRolloverRef = React.useRef({ period, atMS: rolloverAtMS });
@@ -177,6 +183,18 @@ export const RankingPage: React.FC = () => {
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingLeaderboardPrefix });
     }
   }, [period, queryClient, rolloverAtMS]);
+
+  // Local Today/Yesterday totals and day-relative previews roll on every 00:00 UTC cut, even while
+  // the reader is viewing a longer leaderboard period such as week, month, year or all-time.
+  const passedUTCDayRef = React.useRef(utcDay);
+  React.useEffect(() => {
+    const previousDay = passedUTCDayRef.current;
+    passedUTCDayRef.current = utcDay;
+    if (previousDay && utcDay && utcDay > previousDay) {
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingStatus, exact: true });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingPreviewPrefix });
+    }
+  }, [queryClient, utcDay]);
 
   const statusNotice = React.useMemo(() => {
     if (!status) return null;

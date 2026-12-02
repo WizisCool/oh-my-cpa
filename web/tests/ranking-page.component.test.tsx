@@ -1,8 +1,9 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes } from 'react-router-dom';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
+import { QUERY_KEYS } from '../src/api/queryKeys';
 import { RankingPage } from '../src/pages/ranking/RankingPage';
 import { ThemeProvider } from '../src/theme/ThemeContext';
 import type {
@@ -646,5 +647,197 @@ describe('RankingPage workflows', () => {
       expect((put?.body as { reporting_enabled?: boolean } | undefined)?.reporting_enabled).toBe(false);
       expect(screen.getByTestId('ranking-reporting-switch').getAttribute('aria-checked')).toBe('false');
     });
+  });
+
+  it('refreshes local Today totals, drawer days, and open preview across UTC midnight without clicking Refresh', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.UTC(2026, 11, 1, 23, 59, 55) });
+    try {
+      const dec1Day = { ...ACTIVE_STATUS.today, utc_day: '2026-12-01', local_tokens: 450_000, committed_tokens: 450_000 };
+      const dec2Day = { ...ACTIVE_STATUS.today, utc_day: '2026-12-02', local_tokens: 7_000, committed_tokens: 7_000 };
+      let isNextDay = false;
+
+      api.on('GET', '/management/ranking/status', () => (isNextDay
+        ? { ...ACTIVE_STATUS, today: dec2Day, yesterday: dec1Day }
+        : { ...ACTIVE_STATUS, today: dec1Day, yesterday: { ...BASE_DAY, utc_day: '2026-11-30' } }));
+      api.on('GET', '/management/ranking/leaderboard', ({ query }) => ({
+        ...LEADERBOARD_OVERALL,
+        board: (query.get('board') ?? 'overall') as RankingLeaderboardResponse['board'],
+        period: (query.get('period') ?? 'today') as RankingLeaderboardResponse['period'],
+        start: isNextDay ? '2026-12-02' : '2026-12-01',
+        end: isNextDay ? '2026-12-02' : '2026-12-01',
+        generated_at: isNextDay ? '2026-12-02T00:00:15Z' : '2026-12-01T23:59:55Z',
+        entries: [
+          {
+            ...LEADERBOARD_OVERALL.entries[0]!,
+            display_name: isNextDay ? 'MidnightLeader' : 'TopLeader',
+          },
+          LEADERBOARD_OVERALL.entries[1]!,
+        ],
+      }));
+      api.on('GET', '/management/ranking/preview', () => (isNextDay
+        ? {
+            ...PREVIEW,
+            utc_day: '2026-12-02',
+            total_tokens: 7_000,
+            items: [{ ...PREVIEW.items[0]!, model: 'dec2-model', total_tokens: '7000' }],
+          }
+        : {
+            ...PREVIEW,
+            utc_day: '2026-12-01',
+            total_tokens: 450_000,
+            items: [{ ...PREVIEW.items[0]!, model: 'dec1-model', total_tokens: '450000' }],
+          }));
+
+      mount('/ranking');
+      expect(await screen.findByText('Today 450.00 K')).toBeTruthy();
+      expect((await screen.findAllByText('TopLeader')).length).toBeGreaterThan(0);
+
+      // Open the participation drawer and snapshot preview before midnight so both stay mounted across the cut.
+      fireEvent.click(screen.getByTestId('ranking-manage-btn'));
+      const drawer = await screen.findByTestId('ranking-manage-drawer');
+      expect(within(drawer).getByTestId('ranking-day-2026-12-01')).toBeTruthy();
+      expect(within(drawer).getByTestId('ranking-day-2026-11-30')).toBeTruthy();
+
+      fireEvent.click(within(drawer).getByTestId('ranking-open-preview-btn'));
+      const preview = within(await screen.findByRole('dialog', { name: 'Snapshot Preview' }));
+      expect(await preview.findByText('dec1-model')).toBeTruthy();
+
+      isNextDay = true;
+      vi.setSystemTime(Date.UTC(2026, 11, 2, 0, 0, 15));
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      expect((await screen.findAllByText('MidnightLeader')).length).toBeGreaterThan(0);
+      expect(await screen.findByText('Today 7.00 K')).toBeTruthy();
+      expect(screen.queryByText('Today 450.00 K')).toBeNull();
+      expect(within(drawer).getByTestId('ranking-day-2026-12-02')).toBeTruthy();
+      expect(within(drawer).getByTestId('ranking-day-2026-12-01')).toBeTruthy();
+      expect(within(drawer).queryByTestId('ranking-day-2026-11-30')).toBeNull();
+      expect(await preview.findByText('dec2-model')).toBeTruthy();
+      expect(preview.queryByText('dec1-model')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('revalidates local status at UTC midnight on the week board without extra same-day reads', async () => {
+    // Tuesday 2026-12-01 23:59:30 UTC: the week board rolls on Monday, while local status cuts at midnight.
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.UTC(2026, 11, 1, 23, 59, 30) });
+    try {
+      const dec1Day = { ...ACTIVE_STATUS.today, utc_day: '2026-12-01', local_tokens: 450_000 };
+      const dec2Day = { ...ACTIVE_STATUS.today, utc_day: '2026-12-02', local_tokens: 7_000 };
+      let isNextDay = false;
+
+      api.on('GET', '/management/ranking/status', () => (isNextDay
+        ? { ...ACTIVE_STATUS, today: dec2Day, yesterday: dec1Day }
+        : { ...ACTIVE_STATUS, today: dec1Day, yesterday: { ...BASE_DAY, utc_day: '2026-11-30' } }));
+      api.on('GET', '/management/ranking/leaderboard', ({ query }) => ({
+        ...LEADERBOARD_OVERALL,
+        board: (query.get('board') ?? 'overall') as RankingLeaderboardResponse['board'],
+        period: (query.get('period') ?? 'week') as RankingLeaderboardResponse['period'],
+        start: '2026-11-30',
+        end: '2026-12-07',
+      }));
+      api.on('GET', '/management/ranking/preview', () => PREVIEW);
+
+      mount('/ranking?period=week');
+      expect(await screen.findByText('Today 450.00 K')).toBeTruthy();
+      expect((await screen.findAllByText('TopLeader')).length).toBeGreaterThan(0);
+
+      const statusReads = () => api.requests.filter((r) => r.path === '/management/ranking/status').length;
+      const weekBoardReads = () => api.requests.filter(
+        (r) => r.path === '/management/ranking/leaderboard' && r.query.get('board') === 'overall' && r.query.get('period') === 'week',
+      ).length;
+      const previewReads = () => api.requests.filter((r) => r.path === '/management/ranking/preview').length;
+
+      expect(statusReads()).toBe(1);
+      expect(weekBoardReads()).toBe(1);
+      expect(previewReads()).toBe(0);
+
+      // Ordinary visible-clock ticks within the same UTC day must not re-read status.
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(statusReads()).toBe(1);
+      expect(weekBoardReads()).toBe(1);
+      expect(previewReads()).toBe(0);
+
+      // Crossing UTC midnight on the visible clock's 15s tick revalidates status even on the week
+      // board, and the next tick on the new day (00:00:15) does not trigger another read.
+      isNextDay = true;
+      await vi.advanceTimersByTimeAsync(25_000);
+
+      expect(await screen.findByText('Today 7.00 K')).toBeTruthy();
+      expect(screen.queryByText('Today 450.00 K')).toBeNull();
+      expect(statusReads()).toBe(2);
+      expect(weekBoardReads()).toBe(1);
+      expect(previewReads()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a completed participation change when an in-flight UTC midnight status read finishes late', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.UTC(2026, 11, 1, 23, 59, 55) });
+    try {
+      const dec1Day = { ...ACTIVE_STATUS.today, utc_day: '2026-12-01', local_tokens: 450_000 };
+      const dec2Day = { ...ACTIVE_STATUS.today, utc_day: '2026-12-02', local_tokens: 7_000 };
+      const preMutationDay2: RankingStatus = {
+        ...ACTIVE_STATUS,
+        reporting_enabled: true,
+        participation_state: 'active',
+        today: dec2Day,
+        yesterday: dec1Day,
+      };
+      const pausedDay2: RankingStatus = {
+        ...preMutationDay2,
+        reporting_enabled: false,
+        participation_state: 'paused',
+        config_revision: ACTIVE_STATUS.config_revision + 1,
+      };
+      let currentStatus: RankingStatus = { ...ACTIVE_STATUS, today: dec1Day, yesterday: { ...BASE_DAY, utc_day: '2026-11-30' } };
+
+      api.on('GET', '/management/ranking/status', () => currentStatus);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+      api.on('PUT', '/management/ranking/settings', () => {
+        currentStatus = pausedDay2;
+        return pausedDay2;
+      });
+
+      const { client } = mount('/ranking');
+      expect(await screen.findByText('Today 450.00 K')).toBeTruthy();
+
+      fireEvent.click(screen.getByTestId('ranking-manage-btn'));
+      expect(await screen.findByTestId('ranking-manage-drawer')).toBeTruthy();
+
+      // Hold the midnight status revalidation in flight while the operator pauses reporting.
+      const heldRolloverRead = api.hold('GET', '/management/ranking/status');
+      vi.setSystemTime(Date.UTC(2026, 11, 2, 0, 0, 15));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await heldRolloverRead.arrived;
+
+      fireEvent.click(screen.getByTestId('ranking-reporting-switch'));
+      await waitFor(() => {
+        expect(screen.getByTestId('ranking-reporting-switch').getAttribute('aria-checked')).toBe('false');
+        expect(screen.getByTestId('ranking-participation-state').textContent).toBe('Paused');
+        expect(screen.getByText('Today 7.00 K')).toBeTruthy();
+      });
+
+      // Wait for the released pre-mutation response body to finish decoding and flush all resulting
+      // query and React updates before checking that the paused state was preserved.
+      const staleResponse = json(preMutationDay2);
+      const readJson = staleResponse.json.bind(staleResponse);
+      let resolveJsonDone!: () => void;
+      const jsonDone = new Promise<void>((resolve) => { resolveJsonDone = resolve; });
+      staleResponse.json = () => readJson().finally(resolveJsonDone);
+
+      await act(async () => {
+        heldRolloverRead.release(staleResponse);
+        await jsonDone;
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(client.getQueryData<RankingStatus>(QUERY_KEYS.rankingStatus)?.participation_state).toBe('paused');
+      expect(screen.getByTestId('ranking-reporting-switch').getAttribute('aria-checked')).toBe('false');
+      expect(screen.getByTestId('ranking-participation-state').textContent).toBe('Paused');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
