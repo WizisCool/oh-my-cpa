@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { parseDocument } from 'yaml';
 
-import { getFieldSemanticValue, updateFieldWithBaseline } from '../../src/components/config/configDirty.ts';
+import { getFieldSemanticValue, isConfigSemanticallyEqual, updateFieldWithBaseline } from '../../src/components/config/configDirty.ts';
 import { computeConfigChanges, rebaseDraft } from '../../src/components/config/configPatch.ts';
 import {
   findRe2PatternProblem,
@@ -788,6 +788,42 @@ test('Claude server-side fallback sits beside tool-search, defaults to false, an
 
   updateFieldWithBaseline(draft, server, fallbackField, false);
   assert.equal(draft.toString(), server.toString());
+});
+
+test('Devin model-level cooling round-trips on the v8 path and restores omitted and explicit baselines', () => {
+  const cooling = field('devinModelLevelCooling');
+  const group = CONFIG_GROUPS.find((item) => item.id === 'grp_other_providers');
+  const providerPath = ['oauth', 'providers', 'devin'];
+  const coolingPath = [...providerPath, 'model-level-cooling'];
+  assert.equal(cooling.sectionId, 'providers');
+  assert.equal(cooling.type, 'switch');
+  assert.deepEqual(cooling.yamlPath, coolingPath);
+  assert.ok(group?.fieldIds.includes(cooling.id));
+
+  for (const savedValue of [undefined, false, true]) {
+    const baseline = parseDocument(`${SERVER_YAML}oauth:
+    providers:
+        devin:
+            sensitive-words: [example] # keep this sibling
+`);
+    if (savedValue !== undefined) baseline.setIn(coolingPath, savedValue);
+    const initial = savedValue ?? false;
+    const draft = baseline.clone();
+    assert.equal(getFieldSemanticValue(draft, cooling), initial);
+
+    updateFieldWithBaseline(draft, baseline, cooling, !initial);
+    assert.equal(isConfigSemanticallyEqual(draft, baseline, ALL_CONFIG_FIELDS), false);
+    assert.deepEqual(computeConfigChanges(baseline, draft), [{ path: coolingPath, value: !initial }]);
+    const readback = parseDocument(draft.toString());
+    assert.equal(getFieldSemanticValue(readback, cooling), !initial);
+    assert.deepEqual(getFieldSemanticValue(readback, field('devinSensitiveWords')), ['example']);
+    assert.match(readback.toString(), /sensitive-words: \[[^\n]+\] # keep this sibling/);
+
+    updateFieldWithBaseline(draft, baseline, cooling, initial);
+    assert.equal(isConfigSemanticallyEqual(draft, baseline, ALL_CONFIG_FIELDS), true);
+    assert.deepEqual(computeConfigChanges(baseline, draft), []);
+    assert.equal(draft.toString(), baseline.toString());
+  }
 });
 
 for (const setting of [

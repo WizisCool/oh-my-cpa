@@ -600,6 +600,8 @@ export default {
   'cfg.f_ag_sensitive_patterns_replace_desc': 'Replace or delete matches in system instructions in order using Go RE2 regular expressions',
   'cfg.f_xai_inject_search': 'Inject x_search Tool',
   'cfg.f_xai_inject_search_desc': 'Inject xAI\'s native x_search tool when the request does not declare it',
+  'cfg.f_devin_model_cooling': 'Devin Model-Level Cooling',
+  'cfg.f_devin_model_cooling_desc': 'Apply daily and weekly usage quota cooldowns only to the requested model',
   'cfg.f_devin_sensitive_words': 'Devin Sensitive Words',
   'cfg.f_devin_sensitive_words_desc': 'Words whose matching lines are removed from the system prompt',
   'cfg.f_devin_sensitive_words_replace': 'Devin Sensitive-Word Replacements',

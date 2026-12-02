@@ -600,6 +600,8 @@ export default {
   'cfg.f_ag_sensitive_patterns_replace_desc': 'Thay thế hoặc xóa lần lượt các kết quả khớp trong chỉ dẫn hệ thống bằng biểu thức chính quy Go RE2',
   'cfg.f_xai_inject_search': 'Chèn công cụ x_search',
   'cfg.f_xai_inject_search_desc': 'Chèn công cụ x_search gốc của xAI khi request không khai báo nó',
+  'cfg.f_devin_model_cooling': 'Thời gian chờ theo model của Devin',
+  'cfg.f_devin_model_cooling_desc': 'Chỉ áp dụng thời gian chờ do hạn mức sử dụng hằng ngày và hằng tuần cho model được yêu cầu',
   'cfg.f_devin_sensitive_words': 'Từ nhạy cảm Devin',
   'cfg.f_devin_sensitive_words_desc': 'Các từ mà dòng chứa chúng sẽ bị gỡ khỏi system prompt',
   'cfg.f_devin_sensitive_words_replace': 'Thay thế từ nhạy cảm Devin',
