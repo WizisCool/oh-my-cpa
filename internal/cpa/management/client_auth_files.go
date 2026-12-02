@@ -181,7 +181,10 @@ type AuthFile struct {
 	// OAuthProvider is the login entry that issued the credential, for a plugin
 	// that declares several (Harbor and Harbor CN share the type "harbor"). Gateways
 	// that do not report it leave it empty.
-	OAuthProvider            string `json:"oauth_provider,omitempty"`
+	OAuthProvider string `json:"oauth_provider,omitempty"`
+	// Optional Claude OAuth snapshot fields on CPA v8.1.12+ credential lists.
+	OrganizationType         string `json:"organization_type,omitempty"`
+	RateLimitTier            string `json:"rate_limit_tier,omitempty"`
 	Label                    string `json:"label"`
 	Status                   string `json:"status"`
 	StatusMessage            string `json:"status_message"`
@@ -237,13 +240,22 @@ func (f *AuthFile) UnmarshalJSON(data []byte) error {
 	type authFileAlias AuthFile
 	var decoded struct {
 		authFileAlias
-		RawUnavailable    *bool           `json:"unavailable"`
-		RawNextRetryAfter json.RawMessage `json:"next_retry_after"`
+		RawOrganizationType json.RawMessage `json:"organization_type"`
+		RawRateLimitTier    json.RawMessage `json:"rate_limit_tier"`
+		RawUnavailable      *bool           `json:"unavailable"`
+		RawNextRetryAfter   json.RawMessage `json:"next_retry_after"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
 	result := AuthFile(decoded.authFileAlias)
+	// An invalid optional plan hint must not invalidate the credential list.
+	if len(decoded.RawOrganizationType) > 0 {
+		_ = json.Unmarshal(decoded.RawOrganizationType, &result.OrganizationType)
+	}
+	if len(decoded.RawRateLimitTier) > 0 {
+		_ = json.Unmarshal(decoded.RawRateLimitTier, &result.RateLimitTier)
+	}
 	if decoded.RawUnavailable != nil {
 		result.Unavailable = *decoded.RawUnavailable
 		result.unavailableOmitted = false
@@ -374,6 +386,30 @@ func (f AuthFile) CodexChatgptAccountID() string {
 		}
 	}
 	return ""
+}
+
+// SafeClaudePlanMetadata accepts only known values from the built-in Claude
+// provider (disk fallback reports type rather than provider). Do not forward
+// opaque values or suffixes from credential metadata to the console.
+func (f AuthFile) SafeClaudePlanMetadata() (orgType, rateLimitTier string) {
+	provider := strings.TrimSpace(f.Provider)
+	if provider == "" {
+		provider = strings.TrimSpace(f.Type)
+	}
+	if !strings.EqualFold(provider, "claude") {
+		return "", ""
+	}
+	switch value := strings.ToLower(strings.TrimSpace(f.OrganizationType)); value {
+	case "claude_pro", "claude_max", "claude_ultra", "claude_team", "claude_enterprise":
+		orgType = value
+	}
+	switch value := strings.ToLower(strings.TrimSpace(f.RateLimitTier)); value {
+	case "default_claude_ai", "default_claude_pro", "default_claude_pro_5x",
+		"default_claude_max_5x", "default_claude_max_20x", "default_claude_ultra",
+		"default_raven", "default_raven_enterprise", "enterprise_usage_based":
+		rateLimitTier = value
+	}
+	return orgType, rateLimitTier
 }
 
 // CodexPlanType extracts the plan type from CPA-projected id_token claims

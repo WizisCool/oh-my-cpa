@@ -75,6 +75,40 @@ func TestClientAuthFilesDecodesV7ObservationsAndMetadata(t *testing.T) {
 	}
 }
 
+func TestClientAuthFilesDecodesOptionalClaudePlanMetadata(t *testing.T) {
+	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v8/management/credentials" {
+			t.Errorf("request path = %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"files":[
+			{"provider":"claude","organization_type":"claude_team","rate_limit_tier":"default_claude_max_5x"},
+			{"type":"claude","rate_limit_tier":"default_claude_max_20x"},
+			{"provider":"claude","organization_type":{},"rate_limit_tier":null},
+			{"provider":"claude"}
+		]}`))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, "test-key", time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := client.AuthFiles(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][2]string{{"claude_team", "default_claude_max_5x"}, {"", "default_claude_max_20x"}, {}, {}}
+	if len(res.Files) != len(want) {
+		t.Fatalf("files = %d, want %d", len(res.Files), len(want))
+	}
+	for i, file := range res.Files {
+		if got := [2]string{file.OrganizationType, file.RateLimitTier}; got != want[i] {
+			t.Errorf("file %d plan fields = %q, want %q", i, got, want[i])
+		}
+	}
+}
+
 func TestClientAuthFilesToleratesUnexpectedTimeFieldShapes(t *testing.T) {
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = writer.Write([]byte(`{"files":[

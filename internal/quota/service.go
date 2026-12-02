@@ -403,7 +403,7 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 	}
 
 	var fetchErr error
-	var observedClaudeProfilePlan *QuotaPlan
+	var claudePlanOnFailure *QuotaPlan
 
 	// Plugin-provided credentials resolve through the installed plugin list
 	// rather than the built-in readers below; built-ins win even when a plugin
@@ -442,8 +442,9 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 			plan, windows, extraUsage, err := s.fetchClaudeQuota(ctx, file, nowMS, freshPlan, fallbackPlan)
 			if err != nil {
 				fetchErr = err
-				if s.claudeProfileObserved {
-					observedClaudeProfilePlan = CloneClaudeProfilePlan(plan)
+				claudePlanOnFailure = plan
+				if claudePlanOnFailure == nil {
+					claudePlanOnFailure = fallbackPlan
 				}
 			} else {
 				if plan != nil {
@@ -545,16 +546,9 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 		}
 		applyReadFailure(result, failurePrior, fetchErr)
 		if stdProvider == "claude" {
-			profilePlan := observedClaudeProfilePlan
-			if profilePlan == nil {
-				profilePlan = CloneClaudeProfilePlan(options.ClaudeProfilePlan)
-			}
-			if profilePlan != nil {
-				result.Plan = ApplyClaudeProfileIdentity(result.Plan, profilePlan)
-			}
-			if observedClaudeProfilePlan != nil {
-				result.ClaudeProfileObserved = true
-			}
+			result.Plan = ApplyClaudeProfileIdentity(result.Plan, claudePlanOnFailure)
+			result.Plan = withClaudeSnapshotPlan(result.Plan, file)
+			result.ClaudeProfileObserved = s.claudeProfileObserved
 			if options.ClaudeResetGrants != nil {
 				// Keep grants, observed status, and error paired with the gate's last
 				// authoritative observation (even past its fetch TTL) or active failure
@@ -754,8 +748,8 @@ func (s *Service) fetchCodexResetCredits(ctx context.Context, file management.Au
 // fetchClaudeQuota reads the usage windows, and the profile for the plan unless freshPlan is
 // given: the plan changes with a subscription, not between two usage reads, and every request
 // spent on it counts against the same host-wide rate limit as the usage read. When a live
-// profile read fails while usage succeeds, fallbackPlan preserves the last known subscription
-// plan without carrying over stale usage-only fields.
+// profile read fails while usage succeeds, fallbackPlan supplies the cached profile,
+// or the CPA snapshot can fill in the unknown identity.
 func (s *Service) fetchClaudeQuota(ctx context.Context, file management.AuthFile, nowMS int64, freshPlan, fallbackPlan *QuotaPlan) (*QuotaPlan, []QuotaWindow, *QuotaExtraUsage, error) {
 	headers := management.WithQuotaCredential(map[string]string{
 		"Accept":         "application/json",
@@ -807,13 +801,12 @@ func (s *Service) fetchClaudeQuota(ctx context.Context, file management.AuthFile
 	if err != nil {
 		return plan, nil, nil, err
 	}
-	// Balances and extra usage come from the usage read, so a failed profile
-	// read preserves the last known profile plan when available or rides on a
-	// plan whose type stays unknown.
+	// Balances and extra usage come from this usage read, even with a fallback or unknown plan.
 	balances := ParseClaudeBalances(normUsage)
-	if plan == nil && fallbackPlan != nil {
+	if plan == nil {
 		plan = CloneClaudeProfilePlan(fallbackPlan)
 	}
+	plan = withClaudeSnapshotPlan(plan, file)
 	if plan == nil && (len(balances) > 0 || extraUsage != nil) {
 		plan = &QuotaPlan{Tier: "unknown"}
 	}

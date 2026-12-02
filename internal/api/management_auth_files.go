@@ -78,6 +78,11 @@ type managementAuthFileResponse struct {
 	// CPA rather than CPA; DisplayNameVersion is what a rename must quote back.
 	DisplayName        string `json:"display_name,omitempty"`
 	DisplayNameVersion int64  `json:"display_name_version,omitempty"`
+
+	// Known Claude organization type from CPA's credential snapshot.
+	OrganizationType string `json:"organization_type,omitempty"`
+	// Known Claude rate-limit tier from CPA's credential snapshot.
+	RateLimitTier string `json:"rate_limit_tier,omitempty"`
 }
 
 type managementCredentialRefreshError struct {

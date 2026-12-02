@@ -154,6 +154,12 @@ credential separation, audit and write-backup requirements are in
 [Architecture](dev/architecture.md#trusted-plugin-pages). It is not permission to add
 native responses to the ordinary facade or an arbitrary HTTP proxy.
 
+Claude credentials on CPA v8.1.12 and later may carry `organization_type` and
+`rate_limit_tier` in the credential list, including its disk fallback. OMC exposes
+only recognized values in its credential facade. These fields are
+[quota plan hints](features/quota.md#quota-refresh); the credential list does not
+report subscription status.
+
 ## Credential recovery evidence
 
 The credential facade and Agent reads share a bounded renewal/recovery projection.

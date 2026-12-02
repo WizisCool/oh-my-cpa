@@ -1324,6 +1324,102 @@ func TestRefreshClaudeResetGrantsWithGateState(t *testing.T) {
 	}
 }
 
+func TestRefreshClaudeQuotaUsesCPASnapshotOnlyWithoutLiveProfile(t *testing.T) {
+	var file, legacyFile management.AuthFile
+	for target, raw := range map[*management.AuthFile]string{
+		&file:       `{"auth_index":"claude","type":"claude","organization_type":"claude_team","rate_limit_tier":"default_claude_max_5x"}`,
+		&legacyFile: `{"auth_index":"claude","type":"claude"}`,
+	} {
+		if err := json.Unmarshal([]byte(raw), target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const canceledProfile = `{"organization":{"organization_type":"claude_team","rate_limit_tier":"default_claude_max_5x","subscription_status":"canceled"}}`
+	cachedFree, err := parseClaudeProfile([]byte(canceledProfile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := &NormalizedQuota{Plan: cachedFree, Windows: []QuotaWindow{{ID: "five_hour"}}}
+	for _, tc := range []struct {
+		name          string
+		file          management.AuthFile
+		profileStatus int
+		profileBody   string
+		cached        *QuotaPlan
+		prior         *NormalizedQuota
+		fresh         bool
+		usageFails    bool
+		suppressPrior bool
+		wantPlan      string
+		wantObserved  bool
+	}{
+		{name: "failed profile uses CPA", file: file, profileStatus: 500, wantPlan: "team_premium"},
+		{name: "empty profile uses CPA", file: file, profileStatus: 200, profileBody: `{}`, wantPlan: "team_premium"},
+		{name: "canceled live profile overrides CPA", file: file, profileStatus: 200, profileBody: canceledProfile, wantPlan: "free", wantObserved: true},
+		{name: "canceled cached profile overrides CPA", file: file, cached: cachedFree, fresh: true, wantPlan: "free"},
+		{name: "post TTL cached profile overrides CPA", file: file, profileStatus: 500, cached: cachedFree, wantPlan: "free"},
+		{name: "cold start limited profile uses CPA", file: file, profileStatus: 429, wantPlan: "team_premium"},
+		{name: "read failure retains stored plan", file: file, prior: prior, profileStatus: 500, usageFails: true, wantPlan: "free"},
+		{name: "replacement read failure ignores stored plan", file: file, prior: prior, profileStatus: 500, usageFails: true, suppressPrior: true, wantPlan: "team_premium"},
+		{name: "old CPA leaves plan unknown", file: legacyFile, profileStatus: 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			client := &mockCPAClient{apiCallFunc: func(_ context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
+				calls = append(calls, req.URL)
+				if req.URL == ClaudeProfileURL {
+					return management.ApiCallResponse{StatusCode: tc.profileStatus, Body: json.RawMessage(tc.profileBody)}, nil
+				}
+				if tc.usageFails {
+					return management.ApiCallResponse{StatusCode: 500, Body: json.RawMessage(`{}`)}, nil
+				}
+				return management.ApiCallResponse{StatusCode: 200, Body: json.RawMessage(`{"five_hour":{"utilization":35}}`)}, nil
+			}}
+			svc := NewService(client)
+			res, err := svc.RefreshCredentialQuotaWith(context.Background(), tc.file, tc.prior, ReadOptions{
+				IsClaudeProfileFresh:       tc.fresh,
+				ClaudeProfilePlan:          tc.cached,
+				SuppressPriorClaudeProfile: tc.suppressPrior,
+				IsClaudeResetGrantsFresh:   true,
+				ClaudeResetGrants:          &ClaudeResetGrantsState{Observed: true},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var planType string
+			if res.Plan != nil {
+				planType = res.Plan.PlanType
+				if res.Plan.IsSubscriptionActive != nil {
+					t.Fatalf("unexpected subscription activation claim: %+v", res.Plan)
+				}
+			}
+			if planType != tc.wantPlan || res.ClaudeProfileObserved != tc.wantObserved {
+				t.Fatalf("plan = %+v, profile observed = %v, want %q/%v", res.Plan, res.ClaudeProfileObserved, tc.wantPlan, tc.wantObserved)
+			}
+			if tc.usageFails {
+				wantStatus := "stale"
+				if tc.suppressPrior {
+					wantStatus = "error"
+				}
+				if res.Status != wantStatus {
+					t.Fatalf("usage error status = %q, want %q", res.Status, wantStatus)
+				}
+			}
+			if tc.profileStatus == 429 && (res.RateLimit == nil || len(res.Windows) != 0 || len(calls) != 1 || calls[0] != ClaudeProfileURL) {
+				t.Fatalf("CPA plan must not hide rate limiting or send a usage call: rate limit = %+v, windows = %+v, calls = %v", res.RateLimit, res.Windows, calls)
+			}
+			if tc.fresh && (len(calls) != 1 || calls[0] != ClaudeUsageURL) {
+				t.Fatalf("fresh profile should skip the profile call, got %v", calls)
+			}
+		})
+	}
+	svc := NewService(nil)
+	deferred := svc.DeferredReading(file, prior, time.Now().Add(time.Minute))
+	if deferred.Plan == nil || deferred.Plan.PlanType != "free" {
+		t.Fatalf("deferred plan = %+v, want the stored Free plan", deferred.Plan)
+	}
+}
+
 func TestRefreshClaudeProfilePlanWithGateState(t *testing.T) {
 	file := management.AuthFile{AuthIndex: "cl-profile-gate", Name: "claude.json", Type: "claude", Provider: "claude"}
 

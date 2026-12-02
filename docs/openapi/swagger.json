@@ -22769,6 +22769,10 @@
         "oauth_provider": {
           "type": "string"
         },
+        "organization_type": {
+          "description": "Known Claude organization type from CPA's credential snapshot.",
+          "type": "string"
+        },
         "priority": {
           "type": "integer"
         },
@@ -22780,6 +22784,10 @@
         },
         "quota": {
           "$ref": "#/definitions/api.managementQuotaObservation"
+        },
+        "rate_limit_tier": {
+          "description": "Known Claude rate-limit tier from CPA's credential snapshot.",
+          "type": "string"
         },
         "recent_requests": {
           "type": "array",

@@ -44,6 +44,7 @@ func projectManagementAuthFile(file management.AuthFile) managementAuthFileRespo
 		Quota:         projectQuota(file.Quota),
 		ModelQuotas:   projectModelQuotas(file.ModelQuotas),
 	}
+	result.OrganizationType, result.RateLimitTier = file.SafeClaudePlanMetadata()
 	if appealURL := projectTOSAppealURL(file.TOSAppealURL); appealURL != "" {
 		result.TOSAppealURL = appealURL
 		result.TOSAppealURLText = boundedText(security.RedactText(file.TOSAppealURLText), managementAuthFileFieldLimit)
