@@ -1559,10 +1559,13 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     await waitFor(() => expect(document.querySelector('[data-slot="combobox-content"][data-open]')).toBeNull());
     expect(document.querySelector('[data-slot="dialog-content"][data-open]')).not.toBeNull();
 
-    // Opening AutoComplete inside AppModal: Escape closes only the popup and preserves the typed value.
+    // Opening AutoComplete inside AppModal: Escape from the focused input closes only the popup and preserves the typed value.
     const autoInput = screen.getByRole('combobox', { name: 'Modal autocomplete' }) as HTMLInputElement;
     expect(autoInput.value).toBe('gpt');
-    fireEvent.focus(autoInput);
+    act(() => {
+      autoInput.focus();
+    });
+    expect(document.activeElement).toBe(autoInput);
     await waitFor(() => expect(autoInput.getAttribute('aria-expanded')).toBe('true'));
 
     fireEvent.keyDown(autoInput, { key: 'Escape' });
@@ -1571,7 +1574,8 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     expect(document.querySelector('[data-slot="dialog-content"][data-open]')).not.toBeNull();
 
     // Selecting an option updates uncontrolled value and invokes onSelect; allowClear resets it.
-    fireEvent.focus(autoInput);
+    fireEvent.pointerDown(autoInput);
+    fireEvent.click(autoInput);
     fireEvent.click(await screen.findByRole('option', { name: 'GPT-5' }));
     expect(autoInput.value).toBe('gpt-5');
     expect(onAutoSelect).toHaveBeenCalledWith('gpt-5', expect.objectContaining({ value: 'gpt-5' }));
@@ -1646,6 +1650,7 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     expect(document.activeElement).toBe(clearBtn);
     fireEvent.click(clearBtn);
     expect(onSingleChange).toHaveBeenLastCalledWith(undefined);
+    expect(document.activeElement).toBe(singleTrigger);
   });
 
   it('layers AppModal above AppDrawer even when the modal portal mounted first', () => {

@@ -42,6 +42,16 @@ export interface AutoCompleteProps {
   'data-alias-field'?: string;
 }
 
+function mergeClassName<S>(
+  base: string,
+  className?: string | ((state: S) => string | undefined),
+): string | ((state: S) => string | undefined) {
+  if (typeof className === 'function') {
+    return (state: S) => cn(base, className(state));
+  }
+  return cn(base, className);
+}
+
 // Composable shadcn-style primitives backed directly by @base-ui/react/autocomplete.
 const AutocompleteRoot = AutocompletePrimitive.Root;
 const AutocompleteValue = AutocompletePrimitive.Value;
@@ -53,8 +63,8 @@ function AutocompleteInputGroup({
   return (
     <AutocompletePrimitive.InputGroup
       data-slot="autocomplete"
-      className={cn(
-        'group/autocomplete relative inline-flex h-8 w-full min-w-0 items-center rounded-md border-0 bg-field text-body text-foreground shadow-well transition-[background-color,box-shadow] hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover focus-within:shadow-field-focus [@media(pointer:coarse)]:min-h-10',
+      className={mergeClassName(
+        'group/autocomplete relative inline-flex h-8 w-full min-w-0 items-center rounded-md border-0 bg-field text-body text-foreground shadow-well transition-[background-color,box-shadow] hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover focus-within:shadow-field-focus',
         className,
       )}
       {...props}
@@ -69,7 +79,7 @@ function AutocompleteInput({
   return (
     <AutocompletePrimitive.Input
       data-slot="autocomplete-input"
-      className={cn(
+      className={mergeClassName(
         'h-full min-w-0 flex-1 border-0 bg-transparent px-2.5 text-body text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed',
         className,
       )}
@@ -85,7 +95,7 @@ function AutocompleteTrigger({
   return (
     <AutocompletePrimitive.Trigger
       data-slot="autocomplete-trigger"
-      className={cn(
+      className={mergeClassName(
         'inline-flex h-full cursor-pointer items-center border-0 bg-transparent pr-2.5 pl-1 text-muted-foreground disabled:cursor-not-allowed',
         className,
       )}
@@ -296,10 +306,14 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
 
   const [uncontrolledValue, setUncontrolledValue] = React.useState(defaultValue);
   const currentValue = isControlled ? (value ?? '') : uncontrolledValue;
+  const isComposingRef = React.useRef(false);
+  const [composingDraft, setComposingDraft] = React.useState<string | null>(null);
+  const inputDisplayValue = composingDraft ?? currentValue;
 
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
   const isOpen = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen;
   const anchorRef = React.useRef<HTMLDivElement>(null);
+  const inputRef = React.useRef<HTMLInputElement>(null);
 
   const setOpen = React.useCallback(
     (next: boolean) => {
@@ -334,12 +348,16 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
   const resolvedSize = normalizeAutoCompleteSize(size);
   const hasTrailingAddon = Boolean(allowClear && currentValue !== '' && !disabled) || suffix !== undefined;
 
-  // Capture Escape while the popup is open so an enclosing AppModal/Sheet/ConfirmDialogHost
-  // sees defaultPrevented=true on its earlier document listener and stays open.
+  // Capture Escape while the popup is open and focus is inside this AutoComplete so an enclosing
+  // AppModal/Sheet/ConfirmDialogHost sees defaultPrevented=true and stays open without hijacking
+  // Escape pressed on unrelated controls.
   React.useEffect(() => {
     if (!showPopup) return undefined;
     const onKeyDownCapture = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+      if (event.target !== inputRef.current && !anchorRef.current?.contains(event.target as Node)) {
+        return;
+      }
       event.preventDefault();
     };
     document.addEventListener('keydown', onKeyDownCapture, true);
@@ -351,7 +369,7 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
       mode="list"
       filter={null}
       items={filteredValues}
-      value={currentValue}
+      value={inputDisplayValue}
       open={showPopup}
       openOnInputClick={options.length > 0}
       autoHighlight="always"
@@ -372,12 +390,16 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
           details.cancel();
           return;
         }
+        if (details.reason === 'input-change' && isComposingRef.current) {
+          setComposingDraft(next);
+          return;
+        }
+        if (composingDraft !== null) setComposingDraft(null);
         if (!isControlled) setUncontrolledValue(next);
         onChange?.(next);
         if (details.reason === 'item-press') {
           const opt = optionByValue.get(next);
           if (opt && !opt.disabled) onSelect?.(opt.value, opt);
-          setOpen(false);
         } else if (details.reason === 'input-change' && !disabled) {
           setOpen(true);
         }
@@ -405,6 +427,7 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
           </span>
         ) : null}
         <AutocompleteInput
+          ref={inputRef}
           id={id}
           aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
@@ -413,8 +436,24 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
           data-alias-field={aliasField}
           disabled={disabled}
           placeholder={placeholder}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onCompositionEnd={(e) => {
+            isComposingRef.current = false;
+            const committed = e.currentTarget.value;
+            setComposingDraft(null);
+            if (committed !== currentValue) {
+              if (!isControlled) setUncontrolledValue(committed);
+              onChange?.(committed);
+            }
+            if (!disabled && options.length > 0) setOpen(true);
+          }}
           onFocus={() => {
             if (!disabled && options.length > 0) setOpen(true);
+          }}
+          onClick={() => {
+            if (!disabled && !isOpen && options.length > 0) setOpen(true);
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) {

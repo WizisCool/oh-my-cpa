@@ -91,6 +91,16 @@ export interface ComboboxProps<
   'data-testid'?: string;
 }
 
+function mergeClassName<S>(
+  base: string,
+  className?: string | ((state: S) => string | undefined),
+): string | ((state: S) => string | undefined) {
+  if (typeof className === 'function') {
+    return (state: S) => cn(base, className(state));
+  }
+  return cn(base, className);
+}
+
 // Composable shadcn-style primitives backed directly by @base-ui/react/combobox.
 const ComboboxRoot = ComboboxPrimitive.Root;
 
@@ -101,10 +111,12 @@ function ComboboxTrigger({
   return (
     <ComboboxPrimitive.Trigger
       data-slot="combobox-trigger"
-      className={cn(
-        'group/combobox inline-flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-field text-body text-foreground shadow-well outline-none transition-[background-color,box-shadow,color] select-none',
-        'hover:not-data-[popup-open]:bg-field-hover hover:not-data-[popup-open]:shadow-field-hover focus-visible:not-data-[popup-open]:shadow-focus data-[popup-open]:shadow-field-focus',
-        'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
+      className={mergeClassName(
+        cn(
+          'group/combobox inline-flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-field text-body text-foreground shadow-well outline-none transition-[background-color,box-shadow,color] select-none',
+          'hover:not-data-[popup-open]:bg-field-hover hover:not-data-[popup-open]:shadow-field-hover focus-visible:not-data-[popup-open]:shadow-focus data-[popup-open]:shadow-field-focus',
+          'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
+        ),
         className,
       )}
       {...props}
@@ -119,7 +131,7 @@ function ComboboxInputGroup({
   return (
     <ComboboxPrimitive.InputGroup
       data-slot="combobox"
-      className={cn(
+      className={mergeClassName(
         'inline-flex min-h-8 w-full min-w-0 items-center gap-1 rounded-md border-0 bg-field px-2 text-body text-foreground shadow-well transition-[background-color,box-shadow] hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover focus-within:shadow-field-focus',
         className,
       )}
@@ -135,7 +147,7 @@ function ComboboxInput({
   return (
     <ComboboxPrimitive.Input
       data-slot="combobox-input"
-      className={cn(
+      className={mergeClassName(
         'h-6 min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed',
         className,
       )}
@@ -186,7 +198,7 @@ function ComboboxContent({
         <ComboboxPrimitive.Popup
           data-slot="combobox-content"
           style={style}
-          className={cn(
+          className={mergeClassName(
             'omc-float-surface flex flex-col overflow-hidden rounded-lg border-0 bg-popover text-popover-foreground shadow-float outline-none',
             className,
           )}
@@ -206,7 +218,7 @@ function ComboboxList({
   return (
     <ComboboxPrimitive.List
       data-slot="combobox-list"
-      className={cn('overflow-y-auto overscroll-contain p-1 data-[empty]:p-0 outline-none', className)}
+      className={mergeClassName('overflow-y-auto overscroll-contain p-1 data-[empty]:p-0 outline-none', className)}
       {...props}
     />
   );
@@ -225,10 +237,12 @@ function ComboboxItem({
   return (
     <ComboboxPrimitive.Item
       data-slot="combobox-item"
-      className={cn(
-        'flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-body text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
-        'data-[highlighted]:bg-hover-inset data-[selected]:bg-selected data-[selected]:font-medium',
-        'data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
+      className={mergeClassName(
+        cn(
+          'flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-body text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
+          'data-[highlighted]:bg-hover-inset data-[selected]:bg-selected data-[selected]:font-medium',
+          'data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
+        ),
         className,
       )}
       {...props}
@@ -257,7 +271,7 @@ function ComboboxGroup({
   return (
     <ComboboxPrimitive.Group
       data-slot="combobox-group"
-      className={cn('flex flex-col gap-0.5', className)}
+      className={mergeClassName('flex flex-col gap-0.5', className)}
       {...props}
     />
   );
@@ -270,7 +284,7 @@ function ComboboxLabel({
   return (
     <ComboboxPrimitive.GroupLabel
       data-slot="combobox-group-label"
-      className={cn('px-2.5 pt-2 pb-1 text-caption font-medium text-muted-foreground select-none', className)}
+      className={mergeClassName('px-2.5 pt-2 pb-1 text-caption font-medium text-muted-foreground select-none', className)}
       {...props}
     />
   );
@@ -286,7 +300,7 @@ function ComboboxEmpty({
   return (
     <ComboboxPrimitive.Empty
       data-slot="combobox-empty"
-      className={cn('empty:p-0 px-3 py-5 text-center text-caption text-muted-foreground', className)}
+      className={mergeClassName('empty:p-0 px-3 py-5 text-center text-caption text-muted-foreground', className)}
       {...props}
     >
       {children}
@@ -301,7 +315,7 @@ function ComboboxChips({
   return (
     <ComboboxPrimitive.Chips
       data-slot="combobox-chips"
-      className={cn(
+      className={mergeClassName(
         'flex min-h-8 min-w-0 w-full flex-wrap items-center gap-1 rounded-md border-0 bg-field px-2 py-1 text-body text-foreground shadow-well transition-[background-color,box-shadow] hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover focus-within:shadow-field-focus',
         className,
       )}
@@ -317,7 +331,7 @@ function ComboboxChip({
   return (
     <ComboboxPrimitive.Chip
       data-slot="combobox-chip"
-      className={cn(
+      className={mergeClassName(
         'inline-flex h-5 max-w-full items-center gap-1 rounded-sm bg-selected px-[7px] text-caption font-medium leading-none text-foreground',
         className,
       )}
@@ -333,7 +347,7 @@ function ComboboxChipRemove({
   return (
     <ComboboxPrimitive.ChipRemove
       data-slot="combobox-chip-remove"
-      className={cn(
+      className={mergeClassName(
         'inline-flex size-3.5 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent p-0 text-muted-foreground hover:text-foreground',
         className,
       )}
@@ -349,7 +363,7 @@ function ComboboxClear({
   return (
     <ComboboxPrimitive.Clear
       data-slot="combobox-clear"
-      className={cn(
+      className={mergeClassName(
         'inline-flex size-4 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent p-0 text-muted-foreground transition-colors hover:bg-hover-inset hover:text-foreground',
         className,
       )}
@@ -365,17 +379,27 @@ function ComboboxSeparator({
   return (
     <ComboboxPrimitive.Separator
       data-slot="combobox-separator"
-      className={cn('my-1 h-[var(--hairline)] bg-border-soft', className)}
+      className={mergeClassName('my-1 h-[var(--hairline)] bg-border-soft', className)}
       {...props}
     />
   );
 }
 
 const ADD_TAG_SENTINEL = Object.freeze({ __omcAddTag: true as const });
-type ComboboxSelectableItem = ComboboxValue | typeof ADD_TAG_SENTINEL;
+const VALUELESS_ITEM_BRAND = Symbol('omcValuelessComboboxOption');
+type ValuelessOptionItem = { readonly [VALUELESS_ITEM_BRAND]: number };
+type ComboboxSelectableItem = ComboboxValue | typeof ADD_TAG_SENTINEL | ValuelessOptionItem;
+
+function makeValuelessItem(index: number): ValuelessOptionItem {
+  return Object.freeze({ [VALUELESS_ITEM_BRAND]: index });
+}
 
 function isAddTagSentinel(item: ComboboxSelectableItem | null): item is typeof ADD_TAG_SENTINEL {
   return item === ADD_TAG_SENTINEL;
+}
+
+function isValuelessItem(item: ComboboxSelectableItem | null): item is ValuelessOptionItem {
+  return typeof item === 'object' && item !== null && VALUELESS_ITEM_BRAND in item;
 }
 
 type FlatRow<OptionType extends ComboboxOption> =
@@ -493,14 +517,19 @@ export function Combobox<
 
   const [ownQuery, setOwnQuery] = React.useState('');
   const query = searchCfg.searchValue ?? ownQuery;
+  const isComposingRef = React.useRef(false);
+  const [composingDraft, setComposingDraft] = React.useState<string | null>(null);
+  const inputDisplayQuery = composingDraft ?? query;
   const setQuery = React.useCallback(
     (next: string) => {
+      setComposingDraft(null);
       setOwnQuery(next);
       effectiveOnSearch?.(next);
     },
     [effectiveOnSearch],
   );
 
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
   const inlineInputRef = React.useRef<HTMLInputElement>(null);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const [scrollEl, setScrollEl] = React.useState<HTMLDivElement | null>(null);
@@ -643,7 +672,8 @@ export function Combobox<
       const entries: FilteredGroup<OptionType>['entries'] = [];
       for (const opt of filtered) {
         const selectableIndex = items.length;
-        const optValue = opt.value ?? optionIdx;
+        const optValue: ComboboxSelectableItem =
+          opt.value !== undefined ? opt.value : makeValuelessItem(optionIdx);
         toFlat.push(rows.length);
         items.push(optValue);
         const key = opt.value !== undefined ? `opt:${valueKey(opt.value)}` : `opt-idx:${optionIdx}`;
@@ -787,7 +817,7 @@ export function Combobox<
         return;
       }
       if (details.reason === 'input-clear') {
-        if (details.isItemPress && searchCfg.autoClearSearchValue === false) {
+        if (details.isItemPress && (isMultiple || searchCfg.autoClearSearchValue === false)) {
           details.cancel();
           return;
         }
@@ -801,6 +831,10 @@ export function Combobox<
           details.cancel();
           return;
         }
+        if (isComposingRef.current) {
+          setComposingDraft(next);
+          return;
+        }
         if (mode === 'tags' && hasTokenSeparator(next, tokenSeparators)) {
           details.cancel();
           commitTagsFromText(next);
@@ -809,12 +843,12 @@ export function Combobox<
       }
       setQuery(next);
     },
-    [commitTagsFromText, isSearchable, mode, searchCfg.autoClearSearchValue, searchCfg.searchValue, setQuery, tokenSeparators],
+    [commitTagsFromText, isMultiple, isSearchable, mode, searchCfg.autoClearSearchValue, searchCfg.searchValue, setQuery, tokenSeparators],
   );
 
   const handleItemHighlighted = React.useCallback(
     (_highlightedValue: ComboboxSelectableItem | undefined, details: ComboboxPrimitive.Root.HighlightEventDetails) => {
-      if (!useVirtual || details.reason !== 'keyboard' || details.index < 0) return;
+      if (!useVirtual || details.reason === 'pointer' || details.index < 0) return;
       const flatIndex = selectableToFlatIndex[details.index];
       if (flatIndex !== undefined) {
         rowVirtualizer.scrollToIndex(flatIndex, { align: 'auto' });
@@ -826,6 +860,7 @@ export function Combobox<
   const itemToStringLabel = React.useCallback(
     (item: ComboboxSelectableItem) => {
       if (isAddTagSentinel(item)) return typed;
+      if (isValuelessItem(item)) return '';
       const opt = byValue.get(item);
       if (opt && typeof opt.label === 'string') return opt.label;
       return String(item ?? '');
@@ -834,7 +869,8 @@ export function Combobox<
   );
 
   const itemToStringValue = React.useCallback(
-    (item: ComboboxSelectableItem) => (isAddTagSentinel(item) ? '' : String(item ?? '')),
+    (item: ComboboxSelectableItem) =>
+      isAddTagSentinel(item) || isValuelessItem(item) ? '' : String(item ?? ''),
     [],
   );
 
@@ -845,10 +881,14 @@ export function Combobox<
         open={false}
         disabled={disabled}
         value={selected}
-        inputValue={query}
+        inputValue={inputDisplayQuery}
         onInputValueChange={(next, details) => {
           if (details.reason === 'escape-key') {
             details.cancel();
+            return;
+          }
+          if (details.reason === 'input-change' && isComposingRef.current) {
+            setComposingDraft(next);
             return;
           }
           if (details.reason === 'input-change' && hasTokenSeparator(next, tokenSeparators)) {
@@ -918,6 +958,19 @@ export function Combobox<
             aria-labelledby={ariaLabelledBy}
             aria-describedby={ariaDescribedBy}
             placeholder={selected.length === 0 && typeof placeholder === 'string' ? placeholder : undefined}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={(e) => {
+              isComposingRef.current = false;
+              const committed = e.currentTarget.value;
+              setComposingDraft(null);
+              if (hasTokenSeparator(committed, tokenSeparators)) {
+                commitTagsFromText(committed);
+              } else if (committed !== query) {
+                setQuery(committed);
+              }
+            }}
             onKeyDown={(e) => {
               if (isImeComposing(e)) {
                 preventBaseUI(e);
@@ -1008,7 +1061,7 @@ export function Combobox<
         ref={measureRef}
         data-index={dataIndex}
         index={selectableIndex}
-        value={option.value ?? optionIndex}
+        value={option.value !== undefined ? option.value : selectableItems[selectableIndex]}
         disabled={isOptionDisabled}
         style={rowStyle}
       >
@@ -1122,6 +1175,7 @@ export function Combobox<
         style={style}
       >
       <ComboboxTrigger
+        ref={triggerRef}
         nativeButton={false}
         render={<div />}
         id={id}
@@ -1239,6 +1293,7 @@ export function Combobox<
           onClick={(e) => {
             e.stopPropagation();
             clearAll();
+            triggerRef.current?.focus();
           }}
           className={cn(
             'absolute top-1/2 z-[1] inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent p-0 text-muted-foreground transition-colors hover:bg-hover-inset hover:text-foreground focus-visible:outline-none focus-visible:shadow-focus',
@@ -1276,6 +1331,19 @@ export function Combobox<
                 placeholder={searchPlaceholder}
                 aria-label={ariaLabel ? `${ariaLabel} search` : searchPlaceholder}
                 aria-labelledby={undefined}
+                onCompositionStart={() => {
+                  isComposingRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  isComposingRef.current = false;
+                  const committed = e.currentTarget.value;
+                  setComposingDraft(null);
+                  if (mode === 'tags' && hasTokenSeparator(committed, tokenSeparators)) {
+                    commitTagsFromText(committed);
+                  } else if (committed !== query) {
+                    setQuery(committed);
+                  }
+                }}
                 onKeyDown={handleSearchKeyDown}
               />
               {query ? (
@@ -1321,7 +1389,7 @@ export function Combobox<
         filter={null}
         autoHighlight={'always' as unknown as boolean}
         virtualized={useVirtual}
-        inputValue={query}
+        inputValue={inputDisplayQuery}
         onInputValueChange={handleInputValueChange}
         onItemHighlighted={handleItemHighlighted}
         itemToStringLabel={itemToStringLabel}
@@ -1337,7 +1405,7 @@ export function Combobox<
             commitTagsFromText(typed);
             return;
           }
-          const nextValues = next as ComboboxValue[];
+          const nextValues = next.filter((entry): entry is ComboboxValue => !isValuelessItem(entry));
           const added = nextValues.filter((entry) => !selected.includes(entry));
           const removed = selected.filter((entry) => !nextValues.includes(entry));
           if (added.length > 0 && maxCount !== undefined && nextValues.length > maxCount) {
@@ -1348,6 +1416,9 @@ export function Combobox<
             nextValues as unknown as ValueType,
             nextValues.map((entry) => byValue.get(entry) ?? ({ value: entry, label: String(entry) } as OptionType)),
           );
+          if (added.length > 0 && searchCfg.autoClearSearchValue !== false && query !== '') {
+            setQuery('');
+          }
           for (const val of added) {
             const opt = byValue.get(val) ?? ({ value: val, label: String(val) } as OptionType);
             onSelect?.(val as never, opt);
@@ -1373,14 +1444,14 @@ export function Combobox<
       filter={null}
       autoHighlight={'always' as unknown as boolean}
       virtualized={useVirtual}
-      inputValue={query}
+      inputValue={inputDisplayQuery}
       onInputValueChange={handleInputValueChange}
       onItemHighlighted={handleItemHighlighted}
       itemToStringLabel={itemToStringLabel}
       itemToStringValue={itemToStringValue}
       value={selected.length > 0 ? selected[0] : null}
       onValueChange={(next, details) => {
-        if (details.reason === 'escape-key' || isAddTagSentinel(next)) {
+        if (details.reason === 'escape-key' || isAddTagSentinel(next) || isValuelessItem(next)) {
           details.cancel();
           return;
         }
@@ -1395,7 +1466,6 @@ export function Combobox<
         }
         emitValueChange(next as unknown as ValueType, opt);
         onSelect?.(next as never, opt);
-        setOpen(false);
       }}
     >
       {comboboxBody}
