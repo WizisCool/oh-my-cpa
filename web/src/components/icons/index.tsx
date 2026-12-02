@@ -75,6 +75,7 @@ import {
   MessageSquarePlus,
   Minimize,
   Minimize2,
+  Minus,
   Monitor,
   Moon,
   MoreHorizontal,
@@ -253,6 +254,7 @@ export const MenuFoldOutlined = /*#__PURE__*/ createIcon(PanelLeftClose, 'omc-ic
 export const MenuUnfoldOutlined = /*#__PURE__*/ createIcon(PanelLeftOpen, 'omc-icon-menu-unfold');
 export const MessageOutlined = /*#__PURE__*/ createIcon(MessageSquarePlus, 'omc-icon-message');
 export const StepsOutlined = /*#__PURE__*/ createIcon(ListTree, 'omc-icon-steps');
+export const MinusOutlined = /*#__PURE__*/ createIcon(Minus, 'omc-icon-minus');
 export const MoonOutlined = /*#__PURE__*/ createIcon(Moon, 'omc-icon-moon');
 // A request answered in one payload. A struck broadcast mark, because the stream is what is absent;
 // the boxes glyph belongs to Model Square.

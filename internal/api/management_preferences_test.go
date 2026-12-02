@@ -114,6 +114,9 @@ func TestPreferencesRoundTripThroughTheDatabase(t *testing.T) {
 	if response, payload = doJSON(t, client, http.MethodPut, base+"/omc_reduced_motion", `"system"`); response.StatusCode != http.StatusOK {
 		t.Fatalf("reduced motion status = %d body %s", response.StatusCode, payload)
 	}
+	if response, payload = doJSON(t, client, http.MethodPut, base+"/"+repository.PreferenceHeatmapView, `"3d"`); response.StatusCode != http.StatusOK {
+		t.Fatalf("heatmap view status = %d body %s", response.StatusCode, payload)
+	}
 
 	_, payload = getJSON(t, client, base)
 	if !strings.Contains(string(payload), `"dashboard_range":{"preset":"6h"}`) ||
@@ -128,6 +131,7 @@ func TestPreferencesRoundTripThroughTheDatabase(t *testing.T) {
 		!strings.Contains(string(payload), `"playground_session":{"client_key_fingerprint":"hmac:playground","model":"gpt-5","turns":[]}`) ||
 		!strings.Contains(string(payload), `"agent_target":{"client_key_fingerprint":"hmac:agent","model":"gpt-5","reasoning_effort":"high"}`) ||
 		!strings.Contains(string(payload), `"omc_reduced_motion":"system"`) ||
+		!strings.Contains(string(payload), `"omc_heatmap_view":"3d"`) ||
 		!strings.Contains(string(payload), `"omc_theme":`+themeDocument) {
 		t.Fatalf("stored values did not come back verbatim: %s", payload)
 	}

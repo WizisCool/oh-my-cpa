@@ -45,6 +45,7 @@ var knownPreferences = map[string]bool{
 	repository.PreferenceTokenStyle:             true,
 	repository.PreferenceTpsCalculationMode:     true,
 	repository.PreferenceModelView:              true,
+	repository.PreferenceHeatmapView:            true,
 	repository.PreferenceRequestModelIcons:      true,
 	repository.PreferenceDashboardComparison:    true,
 	repository.PreferenceTheme:                  true,

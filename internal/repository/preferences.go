@@ -80,6 +80,7 @@ const (
 	PreferenceTokenStyle          = "omc_token_style"
 	PreferenceTpsCalculationMode  = "omc_tps_calculation_mode"
 	PreferenceModelView           = "omc_models_view"
+	PreferenceHeatmapView         = "omc_heatmap_view"
 	PreferenceRequestModelIcons   = "omc_request_model_icons"
 	PreferenceDashboardComparison = "omc_dashboard_comparison"
 	PreferenceTheme               = "omc_theme"

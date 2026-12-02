@@ -1693,6 +1693,266 @@ describe('dashboard model panels and heatmap alignment states', () => {
     }
   });
 
+  it('switches TokenHeatmap between Grid and lazy 3D isometric views, persists omc_heatmap_view, and supports keyboard drill-down', async () => {
+    const api = installOmcApi();
+    const baseMs = Date.parse('2026-11-23T00:00:00Z');
+    api.on('GET', '/management/dashboard/token-heatmap', () => ({
+      timezone: 'UTC',
+      first_stored_ms: baseMs,
+      as_of_ms: baseMs + 2 * 86_400_000,
+      days: [
+        {
+          day: '2026-11-23',
+          from_ms: baseMs,
+          to_ms: baseMs + 86_400_000 - 1,
+          tokens: 0,
+          requests: 0,
+          failures: 0,
+          input: 0,
+          output: 0,
+          reasoning: 0,
+          cache_read: 0,
+          cache_creation: 0,
+        },
+        {
+          day: '2026-11-24',
+          from_ms: baseMs + 86_400_000,
+          to_ms: baseMs + 2 * 86_400_000 - 1,
+          tokens: 150_000,
+          requests: 12,
+          failures: 0,
+          input: 100_000,
+          output: 50_000,
+          reasoning: 0,
+          cache_read: 0,
+          cache_creation: 0,
+        },
+      ],
+    }));
+
+    const noop = () => undefined;
+    const gradient = { addColorStop: noop };
+    const fakeContext = new Proxy({}, {
+      get: (_target, key) => {
+        if (key === 'createLinearGradient') return () => gradient;
+        if (key === 'measureText') return () => ({ width: 24 });
+        return noop;
+      },
+      set: () => true,
+    }) as unknown as CanvasRenderingContext2D;
+    const originalPath2D = (globalThis as { Path2D?: unknown }).Path2D;
+    (globalThis as { Path2D?: unknown }).Path2D = class { moveTo() {} lineTo() {} quadraticCurveTo() {} closePath() {} };
+    const contextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeContext as never);
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const isStage = this.dataset.testid === 'heatmap-3d-stage' || this.classList.contains('heatmap-3d-canvas');
+      const isLegend = this.classList.contains('heatmap-legend-3d') || this.classList.contains('heatmap-legend-swatch');
+      const width = isStage ? 580 : isLegend ? 12 : 0;
+      const height = isStage ? 180 : isLegend ? 12 : 0;
+      return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON: () => ({}) } as DOMRect;
+    });
+    setReducedMotionPreference('on');
+
+    const t = makeT('en');
+    const view = renderWithOmc(
+      <MemoryRouter>
+        <ThemeProvider>
+          <TokenDisplayProvider>
+            <TokenHeatmap />
+          </TokenDisplayProvider>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    try {
+      // Defaults to 2D Grid with rounded-square legend swatches and zero 3D canvas mounted.
+      await within(view.container).findByRole('grid');
+      expect(view.container.querySelector('[data-testid="heatmap-3d-stage"]')).toBeNull();
+      expect(view.container.querySelector('.heatmap-legend')).not.toBeNull();
+
+      // Switch to 3D via the header Segmented control: persists preference, swaps DOM grid for canvas,
+      // keeps rounded-square legend swatches matching the prisms, and surfaces the quiet drag hint.
+      const radio3d = within(view.container).getByRole('radio', { name: t('dash.heatmap.view_3d') });
+      fireEvent.click(radio3d);
+
+      const stage = await within(view.container).findByTestId('heatmap-3d-stage');
+      expect(within(view.container).queryByRole('grid')).toBeNull();
+      expect(view.container.querySelector('.heatmap-legend')).not.toBeNull();
+      expect(within(view.container).getByText(t('dash.heatmap.hint_3d', { key: 'Ctrl' }))).toBeTruthy();
+      expect(within(view.container).getByRole('button', { name: t('dash.heatmap.zoom_in') })).toBeTruthy();
+      expect(within(view.container).getByRole('button', { name: t('dash.heatmap.zoom_out') })).toBeTruthy();
+
+      const canvas = within(stage).getByRole('img', { name: t('dash.heatmap.canvas_label') });
+      // First Home press lands directly on the oldest day; End jumps to the newest measured day,
+      // Enter pins it with the real Router drill-down link, and Escape dismisses cleanly.
+      fireEvent.keyDown(canvas, { key: 'Home' });
+      expect(await screen.findByText(t('dash.heatmap.tip_no_requests'))).toBeTruthy();
+
+      fireEvent.keyDown(canvas, { key: 'End' });
+      expect(await screen.findByText('150K')).toBeTruthy();
+      expect(screen.queryByRole('link', { name: t('dash.heatmap.open_requests') })).toBeNull();
+
+      fireEvent.keyDown(canvas, { key: 'Enter' });
+      const drillLink = await screen.findByRole('link', { name: t('dash.heatmap.open_requests') });
+      expect(drillLink.getAttribute('href')).toContain('/usage/events?');
+
+      fireEvent.keyDown(canvas, { key: 'Escape' });
+      expect(screen.queryByRole('link', { name: t('dash.heatmap.open_requests') })).toBeNull();
+
+      // Shift + ArrowRight rotates the 3D angle and surfaces Reset; 0 resets the angle back.
+      fireEvent.keyDown(canvas, { key: 'ArrowRight', shiftKey: true });
+      expect(await within(stage).findByRole('button', { name: t('dash.heatmap.reset_view') })).toBeTruthy();
+      fireEvent.keyDown(canvas, { key: '0' });
+      await waitFor(() => expect(within(stage).queryByRole('button', { name: t('dash.heatmap.reset_view') })).toBeNull());
+
+      // Preference write targeted omc_heatmap_view with "3d".
+      expect(api.requests.some((req) => req.method === 'PUT' && req.path === '/preferences/omc_heatmap_view' && req.body === '3d')).toBe(true);
+
+      // Switching back to Grid unmounts the 3D canvas and restores the 2D grid.
+      fireEvent.click(within(view.container).getByRole('radio', { name: t('dash.heatmap.view_grid') }));
+      await within(view.container).findByRole('grid');
+      expect(view.container.querySelector('[data-testid="heatmap-3d-stage"]')).toBeNull();
+
+      // If the browser cannot allocate a 2D context, switching to 3D keeps Grid usable and explains why.
+      contextSpy.mockReturnValue(null as never);
+      fireEvent.click(within(view.container).getByRole('radio', { name: t('dash.heatmap.view_3d') }));
+      expect(await within(view.container).findByText(t('dash.heatmap.context_3d_error'))).toBeTruthy();
+      expect(within(view.container).getByRole('grid')).toBeTruthy();
+      expect(view.container.querySelector('[data-testid="heatmap-3d-stage"]')).toBeNull();
+    } finally {
+      view.unmount();
+      setReducedMotionPreference('system');
+      rectSpy.mockRestore();
+      contextSpy.mockRestore();
+      (globalThis as { Path2D?: unknown }).Path2D = originalPath2D;
+    }
+  });
+
+  it('3D TokenHeatmap leaves a plain wheel to the page, zooms on Ctrl + wheel or the tools, and walks the weeks on a sideways wheel', async () => {
+    const api = installOmcApi();
+    const baseMs = Date.parse('2025-11-24T00:00:00Z');
+    const days = Array.from({ length: 371 }, (_, index) => {
+      const from = baseMs + index * 86_400_000;
+      const tokens = index % 3 === 0 ? 0 : 20_000 + (index % 11) * 15_000;
+      return {
+        day: new Date(from).toISOString().slice(0, 10),
+        from_ms: from,
+        to_ms: from + 86_400_000 - 1,
+        tokens,
+        requests: tokens > 0 ? 4 : 0,
+        failures: 0,
+        input: tokens,
+        output: 0,
+        reasoning: 0,
+        cache_read: 0,
+        cache_creation: 0,
+      };
+    });
+    api.on('GET', '/management/dashboard/token-heatmap', () => ({
+      timezone: 'UTC',
+      first_stored_ms: baseMs,
+      as_of_ms: baseMs + 370 * 86_400_000,
+      days,
+    }));
+
+    // jsdom draws nothing: a no-op 2D context, Path2D and a half-width stage let the engine settle
+    // and take input the way a browser would. Reduced motion settles every camera move at once.
+    const noop = () => undefined;
+    const gradient = { addColorStop: noop };
+    const context = new Proxy({}, {
+      get: (_target, key) => {
+        if (key === 'createLinearGradient') return () => gradient;
+        if (key === 'measureText') return () => ({ width: 24 });
+        return noop;
+      },
+      set: () => true,
+    }) as unknown as CanvasRenderingContext2D;
+    const originalPath2D = (globalThis as { Path2D?: unknown }).Path2D;
+    (globalThis as { Path2D?: unknown }).Path2D = class { moveTo() {} lineTo() {} quadraticCurveTo() {} closePath() {} };
+    const contextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const isStage = this.dataset.testid === 'heatmap-3d-stage' || this.classList.contains('heatmap-3d-canvas');
+      const isLegend = this.classList.contains('heatmap-legend-3d') || this.classList.contains('heatmap-legend-swatch');
+      const width = isStage ? 580 : isLegend ? 12 : 0;
+      const height = isStage ? 180 : isLegend ? 12 : 0;
+      return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON: () => ({}) } as DOMRect;
+    });
+    setReducedMotionPreference('on');
+
+    const t = makeT('en');
+    const view = renderWithOmc(
+      <MemoryRouter>
+        <ThemeProvider>
+          <TokenDisplayProvider>
+            <TokenHeatmap />
+          </TokenDisplayProvider>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    try {
+      await within(view.container).findByRole('grid');
+      fireEvent.click(within(view.container).getByRole('radio', { name: t('dash.heatmap.view_3d') }));
+      const stage = await within(view.container).findByTestId('heatmap-3d-stage');
+      const canvas = within(stage).getByRole('img', { name: t('dash.heatmap.canvas_label') });
+      const hint = view.container.querySelector('.heatmap-hint')!;
+      const wheel = (init: WheelEventInit) => {
+        const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 290, clientY: 90, ...init });
+        act(() => { canvas.dispatchEvent(event); });
+        return event;
+      };
+
+      // A plain vertical wheel scrolls the page and lights the hint naming the zoom modifier.
+      expect(wheel({ deltaY: 100 }).defaultPrevented).toBe(false);
+      expect(hint.hasAttribute('data-cued')).toBe(true);
+
+      // Ctrl + wheel (and a trackpad pinch) zooms in place, held even at a limit so the browser
+      // never zooms the console; leaving the newest view offers Reset.
+      expect(wheel({ deltaY: -100, ctrlKey: true }).defaultPrevented).toBe(true);
+      const reset = await within(stage).findByRole('button', { name: t('dash.heatmap.reset_view') });
+
+      // Zoomed in, a sideways wheel walks the weeks instead of navigating history.
+      expect(wheel({ deltaX: 80 }).defaultPrevented).toBe(true);
+
+      // Reset returns to the newest weeks; the tools zoom in steps from the keyboard or pointer.
+      fireEvent.click(reset);
+      await waitFor(() => expect(within(stage).queryByRole('button', { name: t('dash.heatmap.reset_view') })).toBeNull());
+      fireEvent.click(within(stage).getByRole('button', { name: t('dash.heatmap.zoom_in') }));
+      expect(await within(stage).findByRole('button', { name: t('dash.heatmap.reset_view') })).toBeTruthy();
+      fireEvent.keyDown(canvas, { key: '0' });
+      await waitFor(() => expect(within(stage).queryByRole('button', { name: t('dash.heatmap.reset_view') })).toBeNull());
+      fireEvent.keyDown(canvas, { key: '+' });
+      expect(await within(stage).findByRole('button', { name: t('dash.heatmap.reset_view') })).toBeTruthy();
+
+      // Touch: a finger that sets off vertically is handed to the page (its touchmove is never
+      // claimed), a sideways drag is the canvas's, and a second finger is claimed for the pinch.
+      fireEvent.pointerDown(canvas, { pointerId: 7, pointerType: 'touch', clientX: 290, clientY: 90 });
+      fireEvent.pointerMove(canvas, { pointerId: 7, pointerType: 'touch', clientX: 292, clientY: 40 });
+      expect(fireEvent.touchMove(canvas, { touches: [{ clientX: 292, clientY: 30 }] })).toBe(true);
+      fireEvent.pointerUp(canvas, { pointerId: 7, pointerType: 'touch', clientX: 292, clientY: 30 });
+
+      fireEvent.pointerDown(canvas, { pointerId: 8, pointerType: 'touch', clientX: 290, clientY: 90 });
+      fireEvent.pointerMove(canvas, { pointerId: 8, pointerType: 'touch', clientX: 230, clientY: 92 });
+      expect(fireEvent.touchMove(canvas, { touches: [{ clientX: 220, clientY: 92 }] })).toBe(false);
+      fireEvent.pointerUp(canvas, { pointerId: 8, pointerType: 'touch', clientX: 220, clientY: 92 });
+      expect(fireEvent.touchStart(canvas, { touches: [{ clientX: 250 }, { clientX: 330 }] })).toBe(false);
+
+      // The 3D legend overlays the swatch row only while the 3D view is mounted.
+      const legendScale = view.container.querySelector('.heatmap-legend-scale')!;
+      expect(legendScale.classList.contains('is-3d')).toBe(true);
+      expect(legendScale.querySelector('.heatmap-legend-3d')).not.toBeNull();
+      fireEvent.click(within(view.container).getByRole('radio', { name: t('dash.heatmap.view_grid') }));
+      await within(view.container).findByRole('grid');
+      expect(legendScale.classList.contains('is-3d')).toBe(false);
+      expect(legendScale.querySelector('.heatmap-legend-3d')).toBeNull();
+    } finally {
+      view.unmount();
+      setReducedMotionPreference('system');
+      rectSpy.mockRestore();
+      contextSpy.mockRestore();
+      (globalThis as { Path2D?: unknown }).Path2D = originalPath2D;
+    }
+  });
+
   it('halts polling, invalidations, and reconnects while Dashboard is parked off-screen and revalidates fresh data on return while keeping visible tail cadence', async () => {
     const prevOnline = onlineManager.isOnline();
     let visibilitySpy: ReturnType<typeof vi.spyOn> | undefined;
