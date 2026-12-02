@@ -13,9 +13,9 @@ const buttonVariants = cva(
     'focus-visible:outline-none focus-visible:shadow-focus',
     // A refused button fades; a working one (`loading`, which also refuses clicks) keeps its weight
     // and colour and shows its spinner, so work in progress never reads as a dead control.
-    'disabled:not-aria-busy:cursor-not-allowed disabled:not-aria-busy:opacity-50 disabled:not-aria-busy:shadow-none',
-    'aria-disabled:not-aria-busy:cursor-not-allowed aria-disabled:not-aria-busy:opacity-50 aria-disabled:not-aria-busy:shadow-none aria-busy:cursor-progress',
-    "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg[data-icon]:not([class*='size-'])]:size-3.5",
+    'disabled:not-aria-busy:not-focus-visible:shadow-none disabled:not-aria-busy:cursor-not-allowed disabled:not-aria-busy:opacity-50',
+    'aria-disabled:not-aria-busy:not-focus-visible:shadow-none aria-disabled:not-aria-busy:cursor-not-allowed aria-disabled:not-aria-busy:opacity-50 aria-busy:cursor-progress',
+    "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg[data-icon]:not([class*='size-'])]:size-3.5 [&_[data-slot=button-icon]_svg:not([class*='size-'])]:size-3.5",
   ].join(' '),
   {
     variants: {
@@ -44,8 +44,8 @@ const buttonVariants = cva(
         sm: 'h-7 px-2.5 text-body gap-1.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2',
         lg: 'h-9 px-4 text-body gap-2 has-data-[icon=inline-end]:pr-3 has-data-[icon=inline-start]:pl-3',
         // A glyph standing alone is drawn a step above the label size it would sit beside.
-        icon: 'size-8 p-0 gap-0 text-title',
-        'icon-sm': 'size-7 p-0 gap-0 text-title',
+        icon: "size-8 p-0 gap-0 text-title [&_[data-slot=button-icon]_svg:not([class*='size-'])]:size-4",
+        'icon-sm': "size-7 p-0 gap-0 text-title [&_[data-slot=button-icon]_svg:not([class*='size-'])]:size-4",
       },
     },
     compoundVariants: [
@@ -180,7 +180,13 @@ export function Button({
         download={download}
         role={role ?? (isDisabled ? 'link' : undefined)}
         aria-disabled={isDisabled || undefined}
-        tabIndex={isDisabled ? -1 : tabIndex}
+        tabIndex={
+          isDisabled
+            ? focusableWhenDisabled
+              ? (tabIndex ?? 0)
+              : -1
+            : tabIndex
+        }
         onClick={(event) => {
           if (isDisabled) {
             event.preventDefault();
@@ -195,7 +201,10 @@ export function Button({
   }
 
   const resolvedNativeButton =
-    nativeButton ?? (React.isValidElement(render) ? render.type === 'button' : true);
+    nativeButton ??
+    (React.isValidElement(render) && typeof render.type === 'string'
+      ? render.type === 'button'
+      : true);
 
   return (
     <ButtonPrimitive
