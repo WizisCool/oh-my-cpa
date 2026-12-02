@@ -13,6 +13,7 @@ import { AuthGate } from './components/common/AuthGate';
 import { RouteErrorPage } from './components/common/RouteErrorPage';
 import { DemoNotice } from './components/common/DemoNotice';
 import { ConfirmDialogHost, Toaster } from './components/feedback';
+import { TooltipProvider } from './components/ui/tooltip';
 // Eager: it stands in for the shell while the shell's own download and the stored preferences are
 // in flight. It reads the locale, so a language change re-renders it rather than recreating the router.
 import { ShellLoading } from './components/common/ShellLoading';
@@ -104,15 +105,17 @@ const ConsoleIndexRedirect: React.FC = () => {
 
 const ThemedShell: React.FC = () => (
   <MotionProvider>
-    <ScrollSmoothingSync />
-    <DemoNotice />
-    <Toaster />
-    <ConfirmDialogHost />
-    <TokenDisplayProvider>
-      <CurrencyDisplayProvider>
-        <AppRoutes />
-      </CurrencyDisplayProvider>
-    </TokenDisplayProvider>
+    <TooltipProvider delay={350} closeDelay={0}>
+      <ScrollSmoothingSync />
+      <DemoNotice />
+      <Toaster />
+      <ConfirmDialogHost />
+      <TokenDisplayProvider>
+        <CurrencyDisplayProvider>
+          <AppRoutes />
+        </CurrencyDisplayProvider>
+      </TokenDisplayProvider>
+    </TooltipProvider>
   </MotionProvider>
 );
 

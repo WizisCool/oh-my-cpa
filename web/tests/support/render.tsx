@@ -9,6 +9,7 @@ import {
   ConfirmDialogHost,
   Toaster,
 } from '../../src/components/feedback';
+import { TooltipProvider } from '../../src/components/ui/tooltip';
 
 export interface RenderOptions {
   /** Wraps the tree in a router at this entry. */
@@ -45,9 +46,11 @@ export function renderWithOmc(ui: React.ReactNode, options: RenderOptions = {}):
   const tree = (
     <QueryClientProvider client={client}>
       <I18nProvider>
-        <Toaster />
-        <ConfirmDialogHost />
-        {routed}
+        <TooltipProvider delay={350} closeDelay={0}>
+          <Toaster />
+          <ConfirmDialogHost />
+          {routed}
+        </TooltipProvider>
       </I18nProvider>
     </QueryClientProvider>
   );
