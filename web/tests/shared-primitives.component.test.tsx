@@ -3217,6 +3217,92 @@ describe('StackedColumns reading', () => {
     expect(readout).toHaveBeenLastCalledWith(0, null);
   });
 
+  it('keeps a chosen series lit while another series is read', () => {
+    const series: StackedSeries[] = [{ id: 'a', key: 'a', color: 'red' }, { id: 'b', key: 'b', color: 'blue' }];
+    const { container } = render(
+      <StackedColumns series={series} values={[[3, 1], [2, 2]]} label="Trend" tickIndices={[0, 1]} tickLabel={(index) => `t${index}`} readout={() => ({ rows: [] })} focusedId="a" />,
+    );
+    const plot = screen.getByRole('group', { name: 'Trend' });
+    expect(plot.hasAttribute('data-choosing')).toBe(true);
+    // The choice marks its own segments only; it never marks the others as stepped back, so a
+    // reading of another series is lit the way it would be with nothing chosen.
+    const chosen = container.querySelectorAll('[data-chosen]');
+    expect([...chosen].map((segment) => (segment as HTMLElement).dataset.rank)).toEqual(['0', '0']);
+    expect(container.querySelector('[data-recede]')).toBeNull();
+
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    fireEvent.keyDown(plot, { key: 'ArrowDown' });
+    const picked = container.querySelector('[data-picked]') as HTMLElement | null;
+    expect(picked?.dataset.rank).toBe('1');
+    expect(plot.hasAttribute('data-reading')).toBe(true);
+  });
+
+  it('pins a tap on a column and chooses a series from its readout rows, not from the tap', () => {
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      () => ({ left: 0, right: 200, top: 0, bottom: 100, width: 200, height: 100, x: 0, y: 0, toJSON() {} }) as DOMRect,
+    );
+    onTestFinished(() => box.mockRestore());
+    const onPickSeries = vi.fn();
+    const onClear = vi.fn();
+    const series: StackedSeries[] = [{ id: 'a', key: 'a', color: 'red' }, { id: 'b', key: 'b', color: 'blue' }];
+    const readout = (index: number) => ({
+      heading: `bucket-${index}`,
+      rows: [
+        { key: 'a', name: 'alpha', value: '3' },
+        { key: 'b', name: 'beta', value: '1' },
+        { key: 'total', name: 'Total', value: '4', isTotal: true },
+      ],
+    });
+    render(
+      <StackedColumns series={series} values={[[3, 1], [2, 2]]} label="Trend" tickIndices={[0, 1]} tickLabel={(index) => `t${index}`} readout={readout} focusedId="b" onPickSeries={onPickSeries} onClear={onClear} />,
+    );
+    const plot = screen.getByRole('group', { name: 'Trend' });
+
+    // A tap on the second column reads it and stays when the finger lifts; the tap chooses nothing.
+    fireEvent.pointerDown(plot, { pointerType: 'touch', clientX: 150, clientY: 90 });
+    fireEvent.pointerUp(plot, { pointerType: 'touch', clientX: 150, clientY: 90 });
+    fireEvent.click(plot);
+    expect(screen.getByText('bucket-1')).toBeTruthy();
+    expect(onPickSeries).not.toHaveBeenCalled();
+    expect(onClear).not.toHaveBeenCalled();
+
+    // Its rows choose a series; the total is not one, and the chosen series reads as pressed.
+    expect(screen.queryByRole('button', { name: /Total/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /beta/ }).getAttribute('aria-pressed')).toBe('true');
+    const alpha = screen.getByRole('button', { name: /alpha/ });
+    fireEvent.pointerDown(alpha, { pointerType: 'touch', clientX: 150, clientY: 10 });
+    fireEvent.click(alpha);
+    expect(onPickSeries).toHaveBeenCalledWith('a');
+    expect(onClear).not.toHaveBeenCalled();
+    expect(screen.getByText('bucket-1')).toBeTruthy();
+
+    // A reading key pressed on a row stays with the row: the readout stays pinned and the row a button.
+    alpha.focus();
+    fireEvent.keyDown(alpha, { key: 'ArrowDown' });
+    fireEvent.keyDown(alpha, { key: 'ArrowLeft' });
+    expect(screen.getByText('bucket-1')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /alpha/ })).toBe(alpha);
+    expect(document.activeElement).toBe(alpha);
+    // Escape from a row lets the reading go and hands focus back to the plot.
+    fireEvent.keyDown(alpha, { key: 'Escape' });
+    expect(screen.queryByText('bucket-1')).toBeNull();
+    expect(document.activeElement).toBe(plot);
+    fireEvent.pointerDown(plot, { pointerType: 'touch', clientX: 150, clientY: 90 });
+    expect(screen.getByText('bucket-1')).toBeTruthy();
+
+    // A tap outside the chart lets the reading go.
+    fireEvent.pointerDown(document.body, { pointerType: 'touch' });
+    expect(screen.queryByText('bucket-1')).toBeNull();
+
+    // A tap on the time axis under the plot reads nothing, so it clears the choice.
+    onPickSeries.mockClear();
+    const tick = screen.getByText('t1');
+    fireEvent.pointerDown(tick, { pointerType: 'touch', clientX: 150, clientY: 110 });
+    fireEvent.click(tick, { clientX: 150, clientY: 110 });
+    expect(onPickSeries).not.toHaveBeenCalled();
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
   it('gives the drawn remainder a row of its own when it is the segment read', () => {
     const group = (id: string, value: number, folded = false): TrendGroup => ({ id, folded, values: [value], samples: [1] });
     renderWithOmc(

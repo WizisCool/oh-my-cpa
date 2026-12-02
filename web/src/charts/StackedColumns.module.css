@@ -6,6 +6,7 @@
   --band: calc(100% / var(--n));
   --bar: min(28px, calc(var(--band) - min(6px, calc(var(--band) * 0.4))));
   --segment-gap: 2px;
+  --time-axis-height: 22px;
   /* The plate a read column is picked up onto stands this far round it; its corner adds the same. */
   --plate-inset: 3px;
   position: relative;
@@ -110,11 +111,13 @@
 .segment[data-empty] { min-height: 0; }
 /* Whatever is not being read steps back toward the ground: mixed, never faded, so a receded column
    keeps its parts apart and nothing behind it shows through. A model read in a column keeps its
-   colour while the rest of that column steps back with the others. */
-.plot[data-reading] .column:not([data-on]) .segment,
-.plot[data-picking] .column[data-on] .segment:not([data-picked]),
-.plot:not([data-reading]) .column[data-rest] .segment,
-.segment[data-recede] {
+   colour while the rest of that column steps back with the others.
+   A chosen series is lit in every column whatever is read, and a choice only steps the others back
+   while nothing is read: a reading lights what it reads exactly as it would with no choice made. */
+.plot[data-reading] .column:not([data-on]) .segment:not([data-chosen]),
+.plot[data-picking] .column[data-on] .segment:not([data-picked], [data-chosen]),
+.plot:not([data-reading]) .column[data-rest] .segment:not([data-chosen]),
+.plot[data-choosing]:not([data-reading]) .segment:not([data-chosen]) {
   background: var(--receded);
 }
 
@@ -148,12 +151,20 @@
   will-change: transform;
 }
 .readout[data-shown] { opacity: 1; }
+/* A finger's reading stays, and its rows are choosable. */
+.readout[data-pinned] { pointer-events: auto; }
+/* A narrow plot keeps its columns clear: the readout docks above it, over the legend the readout
+   repeats, or under the time axis when the screen has no room above. It takes one width whatever it
+   reads, so it covers what it lies over cleanly and does not resize from column to column. */
+.readout[data-dock] { width: min(340px, 100%); max-width: none; }
+.readout[data-dock='above'] { top: auto; bottom: calc(100% + 8px); }
+.readout[data-dock='below'] { top: calc(100% + var(--time-axis-height) + 8px); }
 
 .time-axis {
   position: relative;
   grid-row: 2;
   grid-column: -2 / -1;
-  height: 22px;
+  height: var(--time-axis-height);
 }
 .time-tick {
   top: 8px;

@@ -400,6 +400,10 @@ A tooltip earns its place when it:
 
 It does not repeat visible text, restate what the control's label already says ("click to
 filter", "click to select"), carry content the reader needs to complete a task, or hold an action.
+One exception: a stacked-column readout pinned by a tap stays open for reading, and its rows choose
+the series they name, because a finger cannot hit a segment a few pixels tall. On a plot too
+narrow to hold it beside a column, the readout docks above the plot, or below it when the screen
+has no room above, so it never covers the columns.
 The delegated layers and `Tooltip` refuse to open a plain hint whose text equals the trigger's own
 visible text, so an exact count beside a count already printed in full stays quiet on its own.
 
@@ -473,7 +477,9 @@ up onto the selected plate at once while the others step back - their colour mix
 ground, never faded - and one readout glides beside it on the `answer` spring. A pointer on a segment
 reads that series: the rest of its column steps back too, its row leads the readout and a click
 chooses it; the arrow keys reach the same with up and down. Empty plot above the columns reads
-nothing. A share too thin to
+nothing under a cursor. A finger reads the whole column band under it at any height and pins that
+reading; the readout's rows then choose a series. A chosen series stays lit in every column while
+another is read. A share too thin to
 draw apart from its neighbours is left out of the drawing, never out of the readout. A new drawing eases each segment to
 its new height a beat after its left neighbour, and the first one grows out of the baseline once it
 is on screen, so a poll, a regrouping or a series picked out of the stack reads as the same columns
