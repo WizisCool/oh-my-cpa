@@ -16,10 +16,11 @@
 }
 
 /* Two limits to a line on a Drawer, one on a phone: each is a card of its own, so where one
-   limit ends and the next begins is never a question. */
+   limit ends and the next begins is never a question. The track floor is half the row, so a wide
+   Drawer never opens an empty third track beside two cards. */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(220px, calc((100% - 8px) / 2))), 1fr));
   gap: 8px;
 }
 
