@@ -600,6 +600,8 @@ export default {
   "cfg.f_ag_sensitive_patterns_replace_desc": "依序使用 Go RE2 正規表示式取代或刪除系統指令中的比對內容",
   "cfg.f_xai_inject_search": "注入 x_search 工具",
   "cfg.f_xai_inject_search_desc": "請求未宣告時自動注入 xAI 原生 x_search 工具",
+  "cfg.f_devin_model_cooling": "Devin 依模型冷卻",
+  "cfg.f_devin_model_cooling_desc": "僅對請求的模型套用每日與每週用量配額觸發的冷卻",
   "cfg.f_devin_sensitive_words": "Devin 敏感詞",
   "cfg.f_devin_sensitive_words_desc": "在系統提示詞中整行移除包含比對項的詞清單",
   "cfg.f_devin_sensitive_words_replace": "Devin 敏感詞取代",

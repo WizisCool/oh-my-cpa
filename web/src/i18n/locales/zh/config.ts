@@ -597,6 +597,8 @@ export default {
   'cfg.f_ag_sensitive_patterns_replace_desc': '按顺序使用 Go RE2 正则替换或删除系统指令中的匹配内容',
   'cfg.f_xai_inject_search': '注入 x_search 工具',
   'cfg.f_xai_inject_search_desc': '请求未声明时自动注入 xAI 原生 x_search 工具',
+  'cfg.f_devin_model_cooling': 'Devin 按模型冷却',
+  'cfg.f_devin_model_cooling_desc': '仅对请求的模型应用每日和每周用量配额触发的冷却',
   'cfg.f_devin_sensitive_words': 'Devin 敏感词',
   'cfg.f_devin_sensitive_words_desc': '在系统提示词中整行移除包含匹配项的词列表',
   'cfg.f_devin_sensitive_words_replace': 'Devin 敏感词替换',

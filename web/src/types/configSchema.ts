@@ -368,7 +368,13 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     labelKey: 'cfg.grp_other_providers',
     descKey: 'cfg.grp_other_providers_desc',
     variant: 'settings-list',
-    fieldIds: ['xaiInjectXSearch', 'devinSensitiveWords', 'devinSensitiveWordsReplace', 'devinSensitivePatternsReplace'],
+    fieldIds: [
+      'xaiInjectXSearch',
+      'devinModelLevelCooling',
+      'devinSensitiveWords',
+      'devinSensitiveWordsReplace',
+      'devinSensitivePatternsReplace',
+    ],
   },
 
   // ── 6. Advanced & experimental ────────────────────────────────────────────
@@ -1779,6 +1785,16 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'switch',
     defaultValue: false,
     keywords: ['xai', 'grok', 'x_search', 'search'],
+  },
+  {
+    id: 'devinModelLevelCooling',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_devin_model_cooling',
+    descKey: 'cfg.f_devin_model_cooling_desc',
+    yamlPath: ['oauth', 'providers', 'devin', 'model-level-cooling'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['devin', 'cooling', 'quota', 'model'],
   },
   {
     id: 'devinSensitiveWords',

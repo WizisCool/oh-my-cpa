@@ -600,6 +600,8 @@ export default {
   "cfg.f_ag_sensitive_patterns_replace_desc": "Ganti atau padam padanan dalam arahan sistem mengikut turutan menggunakan ungkapan nalar Go RE2",
   "cfg.f_xai_inject_search": "Suntik Alat x_search",
   "cfg.f_xai_inject_search_desc": "Suntik alat x_search asli xAI apabila permintaan tidak mengisytiharkannya",
+  "cfg.f_devin_model_cooling": "Penyejukan Peringkat Model Devin",
+  "cfg.f_devin_model_cooling_desc": "Hadkan penyejukan akibat kuota penggunaan harian dan mingguan kepada model yang diminta",
   "cfg.f_devin_sensitive_words": "Kata Sensitif Devin",
   "cfg.f_devin_sensitive_words_desc": "Perkataan yang baris sepadannya dibuang daripada gesaan sistem",
   "cfg.f_devin_sensitive_words_replace": "Penggantian Kata Sensitif Devin",
