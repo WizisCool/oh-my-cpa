@@ -34,6 +34,7 @@ type demoSeatSeed struct {
 var (
 	omcOnly      = []string{ranking.ReportingClient}
 	keeperOnly   = []string{"keeper"}
+	ecpaOnly     = []string{"easy-cliproxyapi"}
 	omcAndKeeper = []string{"keeper", ranking.ReportingClient}
 	// A panel the console has no mark for reads as its own slug.
 	selfBuilt = []string{"homelab-panel"}
@@ -44,7 +45,7 @@ var demoSeats = []demoSeatSeed{
 	{clientID: "102", displayName: "Northwind Lab", avatarID: "2", clients: keeperOnly, tokensDay: 615_200_000, requestsDay: 3910, successPct: 99.41, cachePct: 68.80, ttftMS: 280.10, latencyMS: 1680.00},
 	{clientID: "103", displayName: "Kestrel Mesh", avatarID: "3", clients: omcOnly, tokensDay: 504_800_000, requestsDay: 3120, successPct: 99.78, cachePct: 79.10, ttftMS: 212.80, latencyMS: 1190.40},
 	{clientID: demoRankingSeatClientID, displayName: demoRankingSeatDisplayName, avatarID: demoRankingSeatAvatarID, clients: omcOnly, tokensDay: 389_400_000, requestsDay: 2640, successPct: 99.18, cachePct: 71.40, ttftMS: 268.50, latencyMS: 1540.20},
-	{clientID: "105", displayName: "Meridian Ops", avatarID: "5", clients: keeperOnly, tokensDay: 312_900_000, requestsDay: 2190, successPct: 98.95, cachePct: 62.50, ttftMS: 318.20, latencyMS: 1890.00},
+	{clientID: "105", displayName: "Meridian Ops", avatarID: "5", clients: ecpaOnly, tokensDay: 312_900_000, requestsDay: 2190, successPct: 98.95, cachePct: 62.50, ttftMS: 318.20, latencyMS: 1890.00},
 	{clientID: "106", displayName: "Solstice Proxy", avatarID: "6", clients: omcOnly, tokensDay: 248_100_000, requestsDay: 1840, successPct: 99.52, cachePct: 81.60, ttftMS: 194.60, latencyMS: 1120.80},
 	{clientID: "107", displayName: "Harbor Compute", avatarID: "7", clients: selfBuilt, tokensDay: 194_600_000, requestsDay: 1420, successPct: 98.40, cachePct: 58.30, ttftMS: 356.00, latencyMS: 2150.40},
 	{clientID: "108", displayName: "Canopy Agents", avatarID: "8", clients: omcOnly, tokensDay: 146_300_000, requestsDay: 1120, successPct: 99.10, cachePct: 66.90, ttftMS: 295.70, latencyMS: 1710.00},

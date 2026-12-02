@@ -23,6 +23,7 @@ import {
   rankingUTCDayStaleTime,
   type RankingLeaderboardEntry,
 } from '../../src/types/ranking.ts';
+import { resolveRankingClient } from '../../src/pages/ranking/rankingClients.tsx';
 import { CATALOGS } from '../../src/i18n/resources.ts';
 
 test('formatRankingCount scales decimal int64 strings with BigInt precision above MAX_SAFE_INTEGER', () => {
@@ -197,4 +198,14 @@ test('ranking i18n keys exist across every registered locale without middle-dot 
       assert.equal(cat[key]!.includes('·'), false, `middle-dot forbidden in ${locale}:${key}`);
     }
   }
+});
+
+test('resolveRankingClient resolves known client slugs including ECPA aliases and ignores unknown or inherited keys', () => {
+  assert.equal(resolveRankingClient('oh-my-cpa')?.name, 'Oh-My-CPA');
+  assert.equal(resolveRankingClient('keeper')?.name, 'Keeper');
+  const ecpa = resolveRankingClient('easy-cliproxyapi');
+  assert.equal(ecpa?.name, 'EasyCLIProxyAPI');
+  assert.equal(resolveRankingClient('ecpa'), ecpa);
+  assert.equal(resolveRankingClient('homelab-panel'), undefined);
+  assert.equal(resolveRankingClient('toString'), undefined);
 });

@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrandArtwork } from '../../components/common/BrandArtwork';
 import { useI18n } from '../../i18n';
+import ecpaMarkSrc from './ecpa-mark.webp';
 import styles from './RankingPage.module.css';
 
 interface ClientMarkProps {
@@ -43,12 +44,37 @@ const KeeperMark: React.FC<ClientMarkProps> = ({ size }) => (
 );
 
 /**
+ * EasyCLIProxyAPI's square app icon, downsampled to 64x64 WebP.
+ * Source: https://github.com/router-for-me/EasyCLIProxyAPI (src-tauri/icons/icon.png).
+ * MIT License, Copyright (c) 2026 Router-For.ME.
+ */
+const EcpaMark: React.FC<ClientMarkProps> = ({ size }) => {
+  const inset = size - 2 * SQUARE_KEYLINE_INSET;
+  return (
+    <img
+      src={ecpaMarkSrc}
+      alt=""
+      width={inset}
+      height={inset}
+      style={{ width: inset, height: inset }}
+      aria-hidden="true"
+      draggable={false}
+      className={styles['client-mark-img']}
+    />
+  );
+};
+
+const ECPA_CLIENT: RankingClientIdentity = { name: 'EasyCLIProxyAPI', Mark: EcpaMark };
+
+/**
  * The panels the console knows, keyed by the public slug each sends as `reporting_client`. A new
  * panel is one entry here, mark included; a slug missing from this table is not shown.
  */
 const RANKING_CLIENTS: Readonly<Record<string, RankingClientIdentity>> = {
   'oh-my-cpa': { name: 'Oh-My-CPA', Mark: OmcMark },
   keeper: { name: 'Keeper', Mark: KeeperMark },
+  'easy-cliproxyapi': ECPA_CLIENT,
+  ecpa: ECPA_CLIENT,
 };
 
 export function resolveRankingClient(slug: string): RankingClientIdentity | undefined {
@@ -64,9 +90,12 @@ const MARK_SIZE = 14;
  */
 export const RankingClientList: React.FC<{ slugs?: readonly string[]; className?: string }> = ({ slugs, className }) => {
   const { t } = useI18n();
+  const seen = new Set<RankingClientIdentity>();
   const clients = (slugs ?? []).flatMap((slug) => {
     const client = resolveRankingClient(slug);
-    return client ? [{ slug, ...client }] : [];
+    if (!client || seen.has(client)) return [];
+    seen.add(client);
+    return [{ slug, ...client }];
   });
   if (clients.length === 0) return null;
   return (
