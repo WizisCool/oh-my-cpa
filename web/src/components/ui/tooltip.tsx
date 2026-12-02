@@ -260,7 +260,19 @@ export interface TooltipReadoutProps {
    * back to the hint ink, so the one under the pointer reads first without the rest leaving.
    */
   activeKey?: string;
+  /**
+   * Makes the rows whose `key` is in `keys` buttons that choose that contributor, the way a chart
+   * readout pinned by a tap lets a finger choose a series too thin to hit in the drawing.
+   */
+  pick?: TooltipReadoutPick;
   className?: string;
+}
+
+export interface TooltipReadoutPick {
+  keys: ReadonlySet<string>;
+  /** The contributor already chosen: its row is drawn picked up and pressed. */
+  pressedKey?: string | null;
+  onPick: (key: string) => void;
 }
 
 const VALUE_TONES: Record<TipTone, string> = {
@@ -277,7 +289,7 @@ const VALUE_TONES: Record<TipTone, string> = {
  * rhythm and matrix grids, comparison badges and delegated `data-tip-card` hints all draw through it,
  * so facts are never strung together on one line with separators.
  */
-function TooltipReadout({ heading, rows = [], notes, footer, activeKey, className }: TooltipReadoutProps) {
+function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, className }: TooltipReadoutProps) {
   const hasActive = activeKey !== undefined && rows.some((row) => row.key === activeKey);
   const hasNames = rows.some((row) => row.name !== undefined && row.name !== '');
   const hasSwatches = rows.some((row) => Boolean(row.color));
@@ -302,14 +314,29 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, classNam
         {rows.map((row, index) => {
           const indicator = row.indicator ?? 'dot';
           const isReceded = hasActive && !row.isTotal && row.key !== activeKey;
+          const pickKey = pick && !row.isTotal && row.key !== undefined && pick.keys.has(row.key) ? row.key : undefined;
+          const Row = pickKey === undefined ? 'div' : 'button';
           return (
-            <div
+            <Row
               key={row.key ?? index}
+              {...(pickKey === undefined ? {} : {
+                type: 'button' as const,
+                'aria-pressed': pick?.pressedKey === pickKey,
+                onClick: () => pick?.onPick(pickKey),
+              })}
               className={cn(
                 'flex gap-3 tabular-nums text-caption leading-tight',
                 row.isText ? 'items-baseline' : 'items-center',
                 hasNames ? 'justify-between' : 'justify-start gap-2',
                 row.isTotal && index > 0 && 'mt-0.5 pt-1 border-t-[length:var(--hairline)] border-t-float-rule',
+                // A row a finger can choose is an item in an open menu: it grows to a control's
+                // height, 4px inside the readout's edge with the concentric corner, and is lit when chosen.
+                pickKey !== undefined && [
+                  '-mx-2 min-h-7 cursor-pointer appearance-none rounded-md border-0 bg-transparent px-2 text-left outline-none',
+                  'transition-[background-color,box-shadow] duration-[var(--motion-fast)]',
+                  'hover:bg-hover focus-visible:shadow-focus',
+                  'aria-pressed:bg-[var(--select-surface)] aria-pressed:shadow-selected',
+                ],
               )}
             >
               {(hasNames || row.color) && (
@@ -366,7 +393,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, classNam
                   </span>
                 )}
               </span>
-            </div>
+            </Row>
           );
         })}
       </div>}

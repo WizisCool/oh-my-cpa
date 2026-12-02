@@ -50,6 +50,7 @@ import {
   layoutColumns,
   niceAxis,
   readoutLeft,
+  dockedReadoutLeft,
   segmentAt,
   stepColumn,
   stepSegment,
@@ -1038,6 +1039,10 @@ test('a stacked column is read by its band, and its readout stands beside it ins
   assert.equal(readoutLeft(1, 10, 300, 120), 33 + 24 + 8);
   assert.equal(readoutLeft(8, 10, 300, 120), 243 - 8 - 120);
   assert.equal(readoutLeft(0, 1, 100, 160), 0);
+  // A docked readout centres over its column and stays inside the plot.
+  assert.equal(dockedReadoutLeft(5, 10, 300, 120), 165 - 60);
+  assert.equal(dockedReadoutLeft(0, 10, 300, 120), 0);
+  assert.equal(dockedReadoutLeft(9, 10, 300, 120), 180);
 
   // A point reads the segment it is on, the nearest one in a gap, and the column whole above it.
   const [stack] = layoutColumns([[40, 0, 20, 10]], 100);

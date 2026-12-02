@@ -6,6 +6,8 @@ import { isMotionReduced } from '../utils/motionPreference';
 import { sharedResizeObserverHub } from '../performance/resizeObserverHub';
 import {
   columnAt,
+  DOCKED_PLOT_PX,
+  dockedReadoutLeft,
   fitTicks,
   flatLayouts,
   layoutColumns,
@@ -57,7 +59,7 @@ export interface StackedColumnsProps extends Omit<React.ComponentProps<'div'>, '
   readout: (index: number, seriesId: string | null) => StackedReadout | null;
   /** Draws a value axis with gridlines; without it the columns stand on a baseline alone. */
   formatValue?: (value: number) => string;
-  /** A series the reader chose: the others step back. */
+  /** A series the reader chose: it stays lit in every column, and the others step back while nothing is read. */
   focusedId?: string | null;
   /** Columns drawn stepped back while nothing is read, such as the hours outside a peak. */
   restColumns?: ReadonlySet<number>;
@@ -74,19 +76,31 @@ export interface StackedColumnsProps extends Omit<React.ComponentProps<'div'>, '
 const EASED_SEGMENT_LIMIT = 900;
 /** Travel, in pixels, before a press becomes a sweep rather than a click on a column. */
 const SWEEP_THRESHOLD = 4;
-/**
- * How far above a column's drawing a pointer still reads it, in pixels; higher is empty plot. A finger
- * covers more than a cursor's point, so it is given more.
- */
-const REACH_PX = { mouse: 8, touch: 20 } as const;
+/** How far above a column's drawing a cursor still reads it, in pixels; higher is empty plot. */
+const REACH_PX = 8;
+/** The air between a docked readout and the plot it reads. */
+const DOCK_GAP_PX = 8;
 
 /**
  * What is being read: a column, and the series in it when the pointer or the keys are on one. The
  * series is held by id, so a redraw that reorders the stack keeps reading the same series.
+ *
+ * A finger's reading is pinned: it stays when the finger lifts, so the readout can be read and its
+ * rows chosen, until a tap elsewhere or a scroll lets it go.
  */
 interface Reading {
   at: number;
   id: string | null;
+  isPinned?: boolean;
+}
+
+/** The lowest top edge of the boxes that clip the chart, the viewport's included. */
+function clipTop(element: HTMLElement): number {
+  let top = 0;
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(node).overflowY)) top = Math.max(top, node.getBoundingClientRect().top);
+  }
+  return top;
 }
 
 /**
@@ -94,7 +108,9 @@ interface Reading {
  *
  * The column under the pointer (or the keyboard's reading position) is picked up onto a lit plate
  * while the others step back - their colour mixed toward the ground, never faded - and one readout
- * glides beside it on the console's spring. A new drawing eases every segment to its new height a
+ * glides beside it on the console's spring. A plot too narrow to hold the readout beside a column
+ * docks it above the plot instead (below it when the screen has no room above), so it never covers
+ * the columns or sits under the finger reading them. A new drawing eases every segment to its new height a
  * beat after its left neighbour, and the first drawing grows out of the baseline once the chart is
  * on screen.
  *
@@ -174,15 +190,15 @@ export function StackedColumns({
   // A series no longer drawn in the column - gone from the stack or now too thin - is not read.
   const rank = at !== null && readRank >= 0 && (shownLayouts[at]?.segments[readRank]?.h ?? 0) > 0 ? readRank : null;
   const pickedId = rank === null ? null : series[rank]?.id ?? null;
+  const isPinned = at !== null && reading?.isPinned === true;
   const idAt = (index: number | null) => (index === null ? null : series[index]?.id ?? null);
-  const isTouchReadingRef = React.useRef(false);
   const read = React.useCallback((next: Reading | null) => {
-    setReading((current) => (current?.at === next?.at && current?.id === next?.id ? current : next));
+    setReading((current) => (
+      current?.at === next?.at && current?.id === next?.id && current?.isPinned === next?.isPinned ? current : next
+    ));
   }, []);
-  const clearReading = React.useCallback(() => {
-    isTouchReadingRef.current = false;
-    setReading(null);
-  }, []);
+  const clearReading = React.useCallback(() => setReading(null), []);
+  const isDocked = plotSize.width > 0 && plotSize.width < DOCKED_PLOT_PX;
 
   // The plate and the readout move on motion values written straight to their elements, so a
   // move re-renders nothing.
@@ -201,13 +217,32 @@ export function StackedColumns({
   }, [plateAt, plateTop, readoutX]);
 
   const wasReadingRef = React.useRef(false);
+  // Whether the readout's side was chosen for a pinned reading, whose rows are taller.
+  const wasDockPinnedRef = React.useRef(false);
   React.useLayoutEffect(() => {
-    if (at === null) {
+    const plot = plotRef.current;
+    const card = readoutRef.current;
+    if (at === null || !plot || !card) {
       wasReadingRef.current = false;
       return;
     }
-    const width = plotRef.current?.clientWidth ?? 0;
-    const x = readoutLeft(at, count, width, readoutRef.current?.offsetWidth ?? 0);
+    const width = plot.clientWidth;
+    // A docked readout takes its side when a reading starts and keeps it while the reading moves, so
+    // a column with more rows never sends it across the plot. Pinning grows its rows, so it chooses
+    // again then.
+    if (!isDocked) {
+      delete card.dataset.dock;
+    } else if (!wasReadingRef.current || card.dataset.dock === undefined || wasDockPinnedRef.current !== isPinned) {
+      wasDockPinnedRef.current = isPinned;
+      card.dataset.dock = 'above';
+      const box = plot.getBoundingClientRect();
+      const roomAbove = box.top - DOCK_GAP_PX - clipTop(plot);
+      const roomBelow = window.innerHeight - box.bottom - DOCK_GAP_PX;
+      card.dataset.dock = roomAbove >= card.offsetHeight || roomAbove >= roomBelow ? 'above' : 'below';
+    }
+    const x = isDocked
+      ? dockedReadoutLeft(at, count, width, card.offsetWidth)
+      : readoutLeft(at, count, width, card.offsetWidth);
     const top = shownLayouts[at]?.top ?? 0;
     // The plate is where the hand is, so it lands at once. The readout glides after it on the
     // shortest spring, and is placed at once when a reading starts: flying in from where the last
@@ -217,7 +252,7 @@ export function StackedColumns({
     if (wasReadingRef.current && !isMotionReduced()) animate(readoutX, x, SPRINGS.answer);
     else readoutX.jump(x);
     wasReadingRef.current = true;
-  }, [at, count, shownLayouts, plotSize.width, plateAt, plateTop, readoutX]);
+  }, [at, count, shownLayouts, plotSize.width, isDocked, isPinned, plateAt, plateTop, readoutX]);
 
   React.useLayoutEffect(() => {
     const column = at === null ? null : columnsRef.current?.children[at] ?? null;
@@ -230,10 +265,9 @@ export function StackedColumns({
     };
   }, [at, rank, count]);
 
-  // A touch reading stays until the reader taps elsewhere or scrolls, so a phone can read it.
-  const isTouchShowing = at !== null && isTouchReadingRef.current;
+  // A pinned reading stays until the reader taps elsewhere or scrolls, so a phone can read it.
   React.useEffect(() => {
-    if (!isTouchShowing) return undefined;
+    if (!isPinned) return undefined;
     const onOutside = (event: Event) => {
       if (!(event.target instanceof Node) || !rootRef.current?.contains(event.target)) clearReading();
     };
@@ -243,7 +277,7 @@ export function StackedColumns({
       document.removeEventListener('pointerdown', onOutside, true);
       document.removeEventListener('scroll', clearReading, true);
     };
-  }, [clearReading, isTouchShowing]);
+  }, [clearReading, isPinned]);
 
   const columnAtClient = (clientX: number) => {
     const plot = plotRef.current;
@@ -252,13 +286,17 @@ export function StackedColumns({
     return columnAt(clientX - box.left, box.width, count);
   };
 
-  // A pointer reads the segment it is on, the column whole just above its drawing, and nothing in the
-  // empty plot higher up. A segment under the pointer is the one drawn there, read from the element
+  const isInReadout = (target: EventTarget) => target instanceof Node && readoutRef.current?.contains(target) === true;
+
+  // A cursor reads the segment it is on, the column whole just above its drawing, and nothing in the
+  // empty plot higher up. A segment under the cursor is the one drawn there, read from the element
   // itself: while a new drawing eases in, the layout already describes where segments are going.
-  const readingAtPoint = (target: EventTarget, clientX: number, clientY: number, pointerType: string): Reading | null => {
+  const readingAtPoint = (target: EventTarget, clientX: number, clientY: number): Reading | null => {
     const plot = plotRef.current;
     if (!plot) return null;
     const box = plot.getBoundingClientRect();
+    // The axes beside and under the plot read nothing, so a click there clears rather than chooses.
+    if (clientX < box.left || clientX > box.right || clientY > box.bottom) return null;
     const index = columnAt(clientX - box.left, box.width, count);
     if (index === null || box.height <= 0) return null;
     const hit = target instanceof HTMLElement && target.dataset.rank !== undefined && target.parentElement?.parentElement === columnsRef.current
@@ -270,9 +308,15 @@ export function StackedColumns({
     }
     const layout = shownLayouts[index];
     const share = (box.bottom - clientY) / box.height;
-    const reach = (pointerType === 'touch' ? REACH_PX.touch : REACH_PX.mouse) / box.height;
-    if (!layout || share > layout.top + reach) return null;
+    if (!layout || share > layout.top + REACH_PX / box.height) return null;
     return { at: index, id: idAt(segmentAt(layout, share)) };
+  };
+
+  // A finger is wider than a column's segments and hides what it touches, so it reads the whole
+  // column under it at any height, pinned; the readout's rows are where it chooses a series.
+  const touchReadingAt = (clientX: number): Reading | null => {
+    const index = columnAtClient(clientX);
+    return index === null ? null : { at: index, id: null, isPinned: true };
   };
 
   // A sweep is drawn by moving one band - no render per column crossed - and committed on release.
@@ -310,12 +354,11 @@ export function StackedColumns({
   });
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (isInReadout(event.target)) return;
     const index = columnAtClient(event.clientX);
     if (index === null) return;
     if (event.pointerType === 'touch') {
-      const next = readingAtPoint(event.target, event.clientX, event.clientY, 'touch');
-      isTouchReadingRef.current = next !== null;
-      read(next);
+      read(touchReadingAt(event.clientX));
       return;
     }
     if (onBrush && event.button === 0) {
@@ -347,9 +390,13 @@ export function StackedColumns({
         return;
       }
     }
-    if (event.pointerType === 'touch' && !isTouchReadingRef.current) return;
-    if (event.pointerType !== 'touch') isTouchReadingRef.current = false;
-    read(readingAtPoint(event.target, event.clientX, event.clientY, event.pointerType));
+    if (isInReadout(event.target)) return;
+    if (event.pointerType === 'touch') {
+      // A finger held down runs along the columns; one that started on the readout is choosing a row.
+      if (isPinned) read(touchReadingAt(event.clientX));
+      return;
+    }
+    read(readingAtPoint(event.target, event.clientX, event.clientY));
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -371,21 +418,32 @@ export function StackedColumns({
     const next = stepColumn(at, event.key, count);
     if (next === null) return;
     event.preventDefault();
-    isTouchReadingRef.current = false;
     read({ at: next, id: null });
   };
 
   const current = at === null ? null : readout(at, pickedId);
   const isEased = count * Math.max(1, series.length) <= EASED_SEGMENT_LIMIT;
+  const seriesIds = React.useMemo(() => new Set(series.map((item) => item.id)), [series]);
+  const pick = isPinned && onPickSeries ? { keys: seriesIds, pressedKey: focusedId, onPick: onPickSeries } : undefined;
+  // The last pointer pressed on the chart: a tap reads, so the click that follows it chooses nothing.
+  const pressTypeRef = React.useRef('');
 
   return (
     <div
       ref={rootRef}
       className={cn(styles['chart'], hasAxis && styles['has-axis'], className)}
       style={{ ...style, height, '--n': Math.max(1, count) } as React.CSSProperties}
-      // A click chooses the model being read; anywhere else it clears the choice.
-      onClick={() => {
-        if (pickedId !== null && onPickSeries) onPickSeries(pickedId);
+      onPointerDownCapture={(event) => {
+        pressTypeRef.current = event.pointerType;
+      }}
+      // A click chooses the model under it; anywhere else it clears the choice. It reads the point
+      // itself: the move that brought the cursor there may not have rendered its reading yet. A tap
+      // on the plot only reads, so only a tap on the axes clears.
+      onClick={(event) => {
+        if (isInReadout(event.target)) return;
+        if (pressTypeRef.current === 'touch' && event.target instanceof Node && plotRef.current?.contains(event.target)) return;
+        const id = readingAtPoint(event.target, event.clientX, event.clientY)?.id ?? null;
+        if (id !== null && onPickSeries) onPickSeries(id);
         else onClear?.();
       }}
       {...rest}
@@ -407,6 +465,7 @@ export function StackedColumns({
         aria-label={label}
         data-reading={at !== null || undefined}
         data-picking={rank !== null || undefined}
+        data-choosing={focusedId !== null || undefined}
         data-has-rest={restColumns && restColumns.size > 0 ? '' : undefined}
         data-eased={isEased || undefined}
         onPointerDown={onPointerDown}
@@ -423,7 +482,9 @@ export function StackedColumns({
           if (event.pointerType !== 'touch' && !sweepRef.current?.isActive) clearReading();
         }}
         onKeyDown={onKeyDown}
-        onBlur={clearReading}
+        onBlur={(event) => {
+          if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) clearReading();
+        }}
       >
         {axis.ticks.map((tick) => (
           <span key={tick} className={styles['gridline']} style={{ bottom: `${(tick / axis.max) * 100}%` }} aria-hidden="true" />
@@ -442,8 +503,22 @@ export function StackedColumns({
         <span ref={ringRef} className={styles['plate']} style={{ '--at': 0, '--top': 0 } as React.CSSProperties} aria-hidden="true" />
         <Columns ref={columnsRef} layouts={shownLayouts} series={series} focusedId={focusedId} restColumns={restColumns} />
         {onBrush && <span ref={brushRef} className={styles['brush']} style={{ '--from': 0, '--to': 0 } as React.CSSProperties} aria-hidden="true" />}
-        <div ref={readoutRef} className={styles['readout']} data-shown={current ? '' : undefined} aria-live="polite">
-          {current && <TooltipReadout heading={current.heading} rows={current.rows} notes={current.notes} activeKey={pickedId ?? undefined} />}
+        <div
+          ref={readoutRef}
+          className={styles['readout']}
+          data-shown={current ? '' : undefined}
+          data-pinned={isPinned || undefined}
+          aria-live="polite"
+        >
+          {current && (
+            <TooltipReadout
+              heading={current.heading}
+              rows={current.rows}
+              notes={current.notes}
+              activeKey={pickedId ?? focusedId ?? undefined}
+              pick={pick}
+            />
+          )}
         </div>
       </div>
       <div className={styles['time-axis']} aria-hidden="true">
@@ -489,7 +564,7 @@ const Columns = React.memo(React.forwardRef<HTMLDivElement, ColumnsProps>(functi
                 data-rank={rank}
                 data-cap={segment.isCap || undefined}
                 data-empty={segment.h > 0 ? undefined : ''}
-                data-recede={focusedId !== null && focusedId !== item.id ? '' : undefined}
+                data-chosen={focusedId === item.id || undefined}
                 style={{
                   '--c': item.color,
                   bottom: `${segment.y * 100}%`,

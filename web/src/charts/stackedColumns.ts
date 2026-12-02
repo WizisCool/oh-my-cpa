@@ -149,6 +149,19 @@ export function readoutLeft(index: number, columns: number, width: number, reado
 }
 
 /**
+ * Below this plot width the readout (at most 300px) cannot stand beside a column without covering
+ * most of the plot, so it docks above or below the plot instead.
+ */
+export const DOCKED_PLOT_PX = 600;
+
+/** Where a docked readout stands: centred over its column, inside the plot's width. */
+export function dockedReadoutLeft(index: number, columns: number, width: number, readoutWidth: number): number {
+  const box = columnBox(index, columns, width);
+  const x = box.left + box.width / 2 - readoutWidth / 2;
+  return Math.max(0, Math.min(x, width - readoutWidth));
+}
+
+/**
  * The segment a point `share` of the axis up a column falls on, by rank: the drawn segment holding it,
  * or the nearest one when it falls in a gap. Above the column's drawing the column is read whole.
  */

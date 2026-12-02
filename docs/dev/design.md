@@ -400,6 +400,10 @@ A tooltip earns its place when it:
 
 It does not repeat visible text, restate what the control's label already says ("click to
 filter", "click to select"), carry content the reader needs to complete a task, or hold an action.
+One exception: a stacked-column readout pinned by a tap stays open for reading, and its rows choose
+the series they name, because a finger cannot hit a segment a few pixels tall. On a plot too
+narrow to hold it beside a column, the readout docks above the plot, or below it when the screen
+has no room above, so it never covers the columns.
 The delegated layers and `Tooltip` refuse to open a plain hint whose text equals the trigger's own
 visible text, so an exact count beside a count already printed in full stays quiet on its own.
 
