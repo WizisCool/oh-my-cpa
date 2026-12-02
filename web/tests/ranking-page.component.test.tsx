@@ -840,4 +840,52 @@ describe('RankingPage workflows', () => {
       vi.useRealTimers();
     }
   });
+
+  it('cancels a pending initial pre-midnight status fetch so UTC midnight does not keep the previous day totals', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.UTC(2026, 11, 1, 23, 59, 55) });
+    try {
+      const dec1Status: RankingStatus = {
+        ...ACTIVE_STATUS,
+        today: { ...ACTIVE_STATUS.today, utc_day: '2026-12-01', local_tokens: 450_000 },
+        yesterday: { ...BASE_DAY, utc_day: '2026-11-30' },
+      };
+      const dec2Status: RankingStatus = {
+        ...ACTIVE_STATUS,
+        today: { ...ACTIVE_STATUS.today, utc_day: '2026-12-02', local_tokens: 7_000 },
+        yesterday: dec1Status.today,
+      };
+
+      const heldInitialRead = api.hold('GET', '/management/ranking/status');
+      api.on('GET', '/management/ranking/status', () => dec2Status);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+
+      const { client } = mount('/ranking');
+      await heldInitialRead.arrived;
+      expect(client.getQueryData(QUERY_KEYS.rankingStatus)).toBeUndefined();
+
+      // Midnight lands while the initial status fetch is still in flight (no cached data yet).
+      vi.setSystemTime(Date.UTC(2026, 11, 2, 0, 0, 15));
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      expect(await screen.findByText('Today 7.00 K')).toBeTruthy();
+
+      // Releasing the cancelled pre-midnight initial response must not overwrite the new day's totals.
+      const staleResponse = json(dec1Status);
+      const readJson = staleResponse.json.bind(staleResponse);
+      let resolveJsonDone!: () => void;
+      const jsonDone = new Promise<void>((resolve) => { resolveJsonDone = resolve; });
+      staleResponse.json = () => readJson().finally(resolveJsonDone);
+
+      await act(async () => {
+        heldInitialRead.release(staleResponse);
+        await jsonDone;
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(client.getQueryData<RankingStatus>(QUERY_KEYS.rankingStatus)?.today.utc_day).toBe('2026-12-02');
+      expect(screen.getByText('Today 7.00 K')).toBeTruthy();
+      expect(screen.queryByText('Today 450.00 K')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

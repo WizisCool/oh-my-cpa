@@ -191,6 +191,10 @@ export const RankingPage: React.FC = () => {
     const previousDay = passedUTCDayRef.current;
     passedUTCDayRef.current = utcDay;
     if (previousDay && utcDay && utcDay > previousDay) {
+      // Cancel in-flight reads before invalidating so a pending initial pre-midnight fetch
+      // (`data === undefined`) is discarded rather than deduplicated onto the new UTC day.
+      void queryClient.cancelQueries({ queryKey: QUERY_KEYS.rankingStatus, exact: true });
+      void queryClient.cancelQueries({ queryKey: QUERY_KEYS.rankingPreviewPrefix });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingStatus, exact: true });
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingPreviewPrefix });
     }
