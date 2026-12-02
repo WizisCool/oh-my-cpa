@@ -1525,6 +1525,7 @@ test('a family on one device is that device\'s own choice and never part of the 
 test('form controls apply semantic warning shadow tokens and preserve borderless keyboard focus', () => {
   for (const rel of [
     'components/ui/input.tsx',
+    'components/ui/input-group.tsx',
     'components/ui/textarea.tsx',
     'components/ui/number-input.tsx',
     'components/ui/select.tsx',
@@ -1612,4 +1613,81 @@ test('Combobox and AutoComplete build on native Base UI primitives with OVERLAY_
   assert.doesNotMatch(autocompleteSrc, /z-\[1150\]/);
   assert.match(autocompleteSrc, /(?<![\w-])shadow-field-warning(?![\w-])/);
   assert.match(autocompleteSrc, /(?<![\w-])shadow-field-warning-focus(?![\w-])/);
+});
+
+test('dialog and alert-dialog export styled OVERLAY_Z wrappers adopted by lightbox and confirm host, and input-group uses OMC field tokens', () => {
+  const dialogSrc = readStrippedSource('components/ui/dialog.tsx');
+  const alertDialogSrc = readStrippedSource('components/ui/alert-dialog.tsx');
+  const agentMessageSrc = readStrippedSource('pages/agent/AgentMessage.tsx');
+  const confirmModalSrc = readStrippedSource('components/feedback/confirmModal.tsx');
+  const inputGroupSrc = readStrippedSource('components/ui/input-group.tsx');
+
+  for (const name of [
+    'DialogContent',
+    'DialogHeader',
+    'DialogBody',
+    'DialogFooter',
+    'DialogPortal',
+    'DialogBackdrop',
+    'DialogViewport',
+    'DialogPopup',
+    'AlertDialogContent',
+    'AlertDialogHeader',
+    'AlertDialogFooter',
+    'AlertDialogMedia',
+  ]) {
+    assert.match(dialogSrc, new RegExp(`\\b${name}\\b`), `dialog.tsx must export ${name}`);
+  }
+  assert.match(dialogSrc, /\bOVERLAY_Z\.modal\b/);
+  assert.match(dialogSrc, /\bbg-elevated\b/);
+  assert.match(dialogSrc, /\bshadow-overlay\b/);
+  assert.match(dialogSrc, /\bomc-overlay-backdrop\b/);
+  assert.match(dialogSrc, /\bomc-dialog-surface\b/);
+  assert.doesNotMatch(dialogSrc, /\bz-\[1[01]\d{2}\]/);
+  assert.doesNotMatch(dialogSrc, /\bbg-surface-elevated\b/);
+
+  for (const name of ['AlertDialogContent', 'AlertDialogHeader', 'AlertDialogFooter', 'AlertDialogMedia', 'AlertDialogPortal', 'AlertDialogPopup']) {
+    assert.match(alertDialogSrc, new RegExp(`\\b${name}\\b`), `alert-dialog.tsx must export ${name}`);
+  }
+  assert.match(alertDialogSrc, /\bOVERLAY_Z\.confirm\b/);
+  assert.match(alertDialogSrc, /data-slot="alert-dialog-content"/);
+  assert.match(alertDialogSrc, /\bbg-elevated\b/);
+  assert.match(alertDialogSrc, /\bshadow-overlay\b/);
+  assert.match(alertDialogSrc, /\bomc-overlay-backdrop\b/);
+  assert.doesNotMatch(alertDialogSrc, /\bz-\[1[01]\d{2}\]/);
+  assert.doesNotMatch(alertDialogSrc, /\bbg-surface-elevated\b/);
+
+  assert.match(agentMessageSrc, /<DialogContent\b[\s\S]*?zIndex=\{OVERLAY_Z\.lightbox\}/);
+  const lightboxShadowButtons = [...agentMessageSrc.matchAll(/className="[^"]*\bshadow-float\b[^"]*"/g)];
+  assert.equal(lightboxShadowButtons.length, 3, 'AgentMessage lightbox should have prev, next, and close shadow-float controls');
+  for (const [classAttr] of lightboxShadowButtons) {
+    assert.match(classAttr, /\bfocus-visible:shadow-focus\b/, `lightbox shadow-float control missing focus-visible:shadow-focus: ${classAttr}`);
+  }
+
+  assert.match(confirmModalSrc, /<AlertDialogContent\b/);
+  assert.match(confirmModalSrc, /<AlertDialogHeader\b/);
+  assert.match(confirmModalSrc, /<AlertDialogFooter\b/);
+
+  for (const name of [
+    'InputGroup',
+    'InputGroupAddon',
+    'InputGroupInput',
+    'InputGroupTextarea',
+    'InputGroupText',
+    'InputGroupButton',
+  ]) {
+    assert.match(inputGroupSrc, new RegExp(`\\bexport function ${name}\\b`), `input-group.tsx must export ${name}`);
+  }
+  for (const token of [
+    'bg-field',
+    'shadow-well',
+    'shadow-field-hover',
+    'shadow-field-focus',
+    'shadow-field-invalid',
+    'shadow-field-invalid-focus',
+    'shadow-field-warning',
+    'shadow-field-warning-focus',
+  ]) {
+    assert.match(inputGroupSrc, new RegExp(`(?<![\\w-])${token}(?![\\w-])`), `input-group.tsx must use ${token}`);
+  }
 });

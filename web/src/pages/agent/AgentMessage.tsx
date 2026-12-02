@@ -1,12 +1,9 @@
 import React from 'react';
 import {
   Dialog,
-  DialogBackdrop,
   DialogClose,
-  DialogPopup,
-  DialogPortal,
+  DialogContent,
   DialogTitle,
-  DialogViewport,
 } from '@/components/ui/dialog';
 import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
@@ -120,62 +117,55 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
           if (!next) setActiveIndex(null);
         }}
       >
-        <DialogPortal>
-          <DialogBackdrop style={{ zIndex: OVERLAY_Z.lightbox }} className="omc-overlay-backdrop fixed inset-0 bg-overlay" />
-          <DialogViewport
-            style={{ zIndex: OVERLAY_Z.lightbox + 1 }}
-            className="fixed inset-0 flex items-center justify-center p-6"
-            onClick={() => setActiveIndex(null)}
-          >
-            <DialogPopup
-              data-slot="dialog-content"
-              className="omc-dialog-surface relative flex max-h-[90dvh] max-w-[92vw] items-center justify-center outline-none"
-              onClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => {
-                if (!isOpen || count < 2) return;
-                if (event.key === 'ArrowLeft') setActiveIndex((activeIndex - 1 + count) % count);
-                else if (event.key === 'ArrowRight') setActiveIndex((activeIndex + 1) % count);
-              }}
-            >
-              <DialogTitle className="sr-only">
-                {t('agent.image.alt', { n: (isOpen ? activeIndex : 0) + 1 })}
-              </DialogTitle>
-              {isOpen && (
-                <img
-                  src={images[activeIndex]}
-                  alt={t('agent.image.alt', { n: activeIndex + 1 })}
-                  className="max-h-[86dvh] max-w-[88vw] rounded-lg bg-card object-contain shadow-overlay"
-                />
-              )}
-              {count > 1 && isOpen && (
-                <>
-                  <button
-                    type="button"
-                    aria-label={t('events.prev_item')}
-                    onClick={() => setActiveIndex((activeIndex - 1 + count) % count)}
-                    className="absolute left-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated cursor-pointer"
-                  >
-                    <ChevronLeft className="size-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t('events.next_item')}
-                    onClick={() => setActiveIndex((activeIndex + 1) % count)}
-                    className="absolute right-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated cursor-pointer"
-                  >
-                    <ChevronRight className="size-4" aria-hidden="true" />
-                  </button>
-                </>
-              )}
-              <DialogClose
-                aria-label={t('common.close')}
-                className="absolute -top-3 -right-3 inline-flex size-8 items-center justify-center rounded-md border-0 bg-elevated text-foreground shadow-float hover:bg-secondary cursor-pointer"
+        <DialogContent
+          zIndex={OVERLAY_Z.lightbox}
+          viewportClassName="p-6"
+          onViewportClick={() => setActiveIndex(null)}
+          className="max-h-[90dvh] w-auto max-w-[92vw] flex-row items-center justify-center rounded-none bg-transparent p-0 shadow-none"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (!isOpen || count < 2) return;
+            if (event.key === 'ArrowLeft') setActiveIndex((activeIndex - 1 + count) % count);
+            else if (event.key === 'ArrowRight') setActiveIndex((activeIndex + 1) % count);
+          }}
+        >
+          <DialogTitle className="sr-only">
+            {t('agent.image.alt', { n: (isOpen ? activeIndex : 0) + 1 })}
+          </DialogTitle>
+          {isOpen && (
+            <img
+              src={images[activeIndex]}
+              alt={t('agent.image.alt', { n: activeIndex + 1 })}
+              className="max-h-[86dvh] max-w-[88vw] rounded-lg bg-card object-contain shadow-overlay"
+            />
+          )}
+          {count > 1 && isOpen && (
+            <>
+              <button
+                type="button"
+                aria-label={t('events.prev_item')}
+                onClick={() => setActiveIndex((activeIndex - 1 + count) % count)}
+                className="absolute left-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
               >
-                <X className="size-4" aria-hidden="true" />
-              </DialogClose>
-            </DialogPopup>
-          </DialogViewport>
-        </DialogPortal>
+                <ChevronLeft className="size-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label={t('events.next_item')}
+                onClick={() => setActiveIndex((activeIndex + 1) % count)}
+                className="absolute right-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
+              >
+                <ChevronRight className="size-4" aria-hidden="true" />
+              </button>
+            </>
+          )}
+          <DialogClose
+            aria-label={t('common.close')}
+            className="absolute -top-3 -right-3 inline-flex size-8 items-center justify-center rounded-md border-0 bg-elevated text-foreground shadow-float hover:bg-secondary focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </DialogClose>
+        </DialogContent>
       </Dialog>
     </>
   );

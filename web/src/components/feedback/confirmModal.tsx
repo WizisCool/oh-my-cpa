@@ -3,12 +3,11 @@ import { hasHigherOpenOverlay } from '@/components/ui/dialog';
 import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import {
   AlertDialog,
-  AlertDialogBackdrop,
+  AlertDialogContent,
   AlertDialogDescription,
-  AlertDialogPopup,
-  AlertDialogPortal,
+  AlertDialogFooter,
+  AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogViewport,
 } from '@/components/ui/alert-dialog';
 import { Button, type ButtonProps } from '@/components/ui/button';
 import { useT } from '../../i18n';
@@ -125,45 +124,32 @@ export function ConfirmDialogHost() {
         }
       }}
     >
-      <AlertDialogPortal>
-        <AlertDialogBackdrop
-          data-slot="alert-dialog-backdrop"
-          style={{ zIndex: OVERLAY_Z.confirm }}
-          className="omc-overlay-backdrop fixed inset-0 bg-overlay"
-        />
-        <AlertDialogViewport style={{ zIndex: OVERLAY_Z.confirm + 1 }} className="fixed inset-0 flex items-center justify-center p-4 max-sm:items-end max-sm:p-0">
-          <AlertDialogPopup
-            ref={popupRef}
-            data-slot="alert-dialog-content"
-            className="omc-dialog-surface flex w-[min(440px,calc(100vw-32px))] max-sm:w-full flex-col gap-4 rounded-xl max-sm:rounded-b-none bg-elevated p-6 max-sm:px-5 max-sm:pt-5 max-sm:pb-[max(20px,env(safe-area-inset-bottom))] max-sm:[&_[data-slot=button]]:min-h-10 text-foreground shadow-overlay outline-none"
+      <AlertDialogContent ref={popupRef} zIndex={OVERLAY_Z.confirm}>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="m-0 text-title font-semibold leading-tight text-foreground break-words">
+            {item.title}
+          </AlertDialogTitle>
+          {item.content !== undefined && item.content !== null && item.content !== false && (
+            <AlertDialogDescription render={<div />} className="m-0 text-body leading-normal text-fg-2 break-words">
+              {item.content}
+            </AlertDialogDescription>
+          )}
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <Button disabled={isPending} onClick={handleCancel}>
+            {item.cancelText ?? t('common.cancel')}
+          </Button>
+          <Button
+            variant={isDanger ? 'destructive' : 'primary'}
+            danger={isDanger}
+            loading={isPending}
+            onClick={() => void handleConfirm()}
+            {...item.okButtonProps}
           >
-            <div className="flex flex-col gap-1.5">
-              <AlertDialogTitle className="m-0 text-title font-semibold leading-tight text-foreground break-words">
-                {item.title}
-              </AlertDialogTitle>
-              {item.content !== undefined && item.content !== null && item.content !== false && (
-                <AlertDialogDescription render={<div />} className="m-0 text-body leading-normal text-fg-2 break-words">
-                  {item.content}
-                </AlertDialogDescription>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-              <Button disabled={isPending} onClick={handleCancel}>
-                {item.cancelText ?? t('common.cancel')}
-              </Button>
-              <Button
-                variant={isDanger ? 'destructive' : 'primary'}
-                danger={isDanger}
-                loading={isPending}
-                onClick={() => void handleConfirm()}
-                {...item.okButtonProps}
-              >
-                {item.okText ?? t('common.confirm')}
-              </Button>
-            </div>
-          </AlertDialogPopup>
-        </AlertDialogViewport>
-      </AlertDialogPortal>
+            {item.okText ?? t('common.confirm')}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
     </AlertDialog>
   );
 }

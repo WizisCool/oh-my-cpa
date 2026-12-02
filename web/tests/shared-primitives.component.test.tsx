@@ -69,6 +69,23 @@ import {
   FieldSet,
 } from '../src/components/ui/field';
 import { Input } from '../src/components/ui/input';
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  OVERLAY_Z,
+} from '../src/components/ui/dialog';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+  InputGroupText,
+  InputGroupTextarea,
+} from '../src/components/ui/input-group';
 import { AgentUserMessage } from '../src/pages/agent/AgentMessage';
 import { I18nProvider, useI18n, useT, type MessageKey } from '../src/i18n';
 import { ThemeProvider } from '../src/theme/ThemeContext';
@@ -2071,6 +2088,130 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     fireEvent.keyDown(lightbox, { key: 'ArrowRight' });
     expect(screen.getByRole('dialog', { name: 'Image 2' })).toBe(lightbox);
     expect(titleEl?.textContent).toBe('Image 2');
+
+    const backdrop = document.querySelector<HTMLElement>('[data-slot="dialog-backdrop"]')!;
+    const viewport = document.querySelector<HTMLElement>('[data-slot="dialog-viewport"]')!;
+    expect(backdrop.style.zIndex).toBe(String(OVERLAY_Z.lightbox));
+    expect(viewport.style.zIndex).toBe(String(OVERLAY_Z.lightbox + 1));
+
+    // Clicking the lightbox image keeps it open; clicking the surrounding viewport closes it.
+    fireEvent.click(lightbox.querySelector('img')!);
+    expect(screen.getByRole('dialog', { name: 'Image 2' })).toBe(lightbox);
+    fireEvent.click(viewport);
+    expect(screen.queryByRole('dialog', { name: 'Image 2' })).toBeNull();
+  });
+
+  it('applies inline OVERLAY_Z stacking, ref forwarding, title naming, and close behavior on DialogContent', () => {
+    const contentRef = React.createRef<HTMLDivElement>();
+    const onViewportClick = vi.fn();
+    let setDialogOpen!: (open: boolean) => void;
+
+    const Host = () => {
+      const [open, setOpen] = React.useState(true);
+      setDialogOpen = setOpen;
+      return (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent
+            ref={contentRef}
+            zIndex={OVERLAY_Z.modal}
+            showCloseButton
+            closeLabel="Dismiss dialog"
+            onViewportClick={onViewportClick}
+          >
+            <DialogHeader>
+              <DialogTitle>Inspect token</DialogTitle>
+            </DialogHeader>
+            <DialogBody>Dialog details</DialogBody>
+            <DialogFooter>Footer actions</DialogFooter>
+          </DialogContent>
+        </Dialog>
+      );
+    };
+
+    render(<Host />);
+
+    const dialog = screen.getByRole('dialog', { name: 'Inspect token' });
+    expect(contentRef.current).toBe(dialog);
+    const titleId = dialog.getAttribute('aria-labelledby');
+    expect(titleId).toBeTruthy();
+    expect(document.getElementById(titleId!)?.textContent).toBe('Inspect token');
+
+    const backdrop = document.querySelector<HTMLElement>('[data-slot="dialog-backdrop"]')!;
+    const viewport = document.querySelector<HTMLElement>('[data-slot="dialog-viewport"]')!;
+    expect(backdrop.style.zIndex).toBe(String(OVERLAY_Z.modal));
+    expect(viewport.style.zIndex).toBe(String(OVERLAY_Z.modal + 1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss dialog' }));
+    expect(screen.queryByRole('dialog', { name: 'Inspect token' })).toBeNull();
+
+    act(() => setDialogOpen(true));
+    const reopenedViewport = document.querySelector<HTMLElement>('[data-slot="dialog-viewport"]')!;
+    fireEvent.click(reopenedViewport);
+    expect(onViewportClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards InputGroup addon clicks to the sibling control without hijacking buttons and wires invalid/warning hooks', () => {
+    const onAction = vi.fn();
+    const { rerender } = render(
+      <div>
+        <InputGroup>
+          <InputGroupAddon>
+            <InputGroupText>https://</InputGroupText>
+          </InputGroupAddon>
+          <InputGroupInput aria-label="Endpoint host" status="warning" />
+          <InputGroupAddon align="inline-end">
+            <select aria-label="Protocol">
+              <option value="https">https</option>
+              <option value="http">http</option>
+            </select>
+            <InputGroupButton onClick={onAction}>Verify</InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
+        <InputGroup>
+          <InputGroupTextarea aria-label="Notes" status="error" />
+          <InputGroupAddon align="block-end">
+            <InputGroupText>Markdown</InputGroupText>
+          </InputGroupAddon>
+        </InputGroup>
+      </div>,
+    );
+
+    const hostInput = screen.getByRole('textbox', { name: 'Endpoint host' });
+    const notesTextarea = screen.getByRole('textbox', { name: 'Notes' });
+    const protocolSelect = screen.getByRole('combobox', { name: 'Protocol' });
+    const verifyButton = screen.getByRole('button', { name: 'Verify' });
+
+    expect(hostInput.getAttribute('data-slot')).toBe('input-group-control');
+    expect(hostInput.getAttribute('data-status')).toBe('warning');
+    expect(hostInput.getAttribute('aria-invalid')).toBeNull();
+
+    expect(notesTextarea.getAttribute('data-slot')).toBe('input-group-control');
+    expect(notesTextarea.getAttribute('aria-invalid')).toBe('true');
+
+    fireEvent.click(screen.getByText('https://'));
+    expect(document.activeElement).toBe(hostInput);
+
+    protocolSelect.focus();
+    fireEvent.click(protocolSelect);
+    expect(document.activeElement).toBe(protocolSelect);
+
+    verifyButton.focus();
+    fireEvent.click(verifyButton);
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(verifyButton);
+
+    fireEvent.click(screen.getByText('Markdown'));
+    expect(document.activeElement).toBe(notesTextarea);
+
+    // Explicit aria-invalid takes precedence over status="warning".
+    rerender(
+      <InputGroup>
+        <InputGroupInput aria-label="Endpoint host" status="warning" aria-invalid />
+      </InputGroup>,
+    );
+    const updatedInput = screen.getByRole('textbox', { name: 'Endpoint host' });
+    expect(updatedInput.getAttribute('aria-invalid')).toBe('true');
+    expect(updatedInput.getAttribute('data-status')).toBeNull();
   });
 
   it('keeps sheet centering insets on AppModal until its exit transition completes on outside press', async () => {
