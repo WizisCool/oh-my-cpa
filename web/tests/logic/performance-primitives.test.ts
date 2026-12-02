@@ -994,14 +994,17 @@ test('stacked columns keep one segment per series, end at their totals and read 
   assert.equal(empty!.top, 0);
   assert.equal(empty!.segments.some((segment) => segment.isCap), false);
 
-  // Beside a model carrying the bucket, thin shares are not drawn as hairlines, and the drawing ends
-  // at the last segment it draws; a bucket made only of thin shares still draws its largest.
-  const [dominated, faint] = layoutColumns([[96, 1, 0.5, 2.5], [0.2, 0.4, 0]], 100, 0.03);
-  assert.deepEqual(dominated!.segments.map((segment) => segment.h), [0.96, 0, 0, 0]);
+  // Beside a model carrying the bucket, thin shares are not drawn as hairlines; the segment beneath
+  // draws their height, so the column still ends at its total and no hole opens where they sat. A
+  // bucket made only of thin shares still draws its largest, standing on the baseline.
+  const [dominated, faint, split] = layoutColumns([[96, 1, 0.5, 2.5], [0.25, 0.5, 0], [1, 40, 2, 50]], 100, 0.03);
+  assert.deepEqual(dominated!.segments.map((segment) => segment.h), [1, 0, 0, 0]);
   assert.deepEqual(dominated!.segments.map((segment) => segment.isCap), [true, false, false, false]);
-  assert.equal(dominated!.top, 0.96);
-  assert.deepEqual(faint!.segments.map((segment) => segment.h), [0, 0.004, 0]);
+  assert.equal(dominated!.top, 1);
+  assert.deepEqual(faint!.segments.map((segment) => [segment.y, segment.h]), [[0, 0], [0, 0.0075], [0.0075, 0]]);
   assert.equal(faint!.segments[1]!.isCap, true);
+  assert.deepEqual(split!.segments.map((segment) => [segment.y, segment.h]), [[0, 0], [0, 0.43], [0.43, 0], [0.43, 0.5]]);
+  assert.equal(split!.top, 0.93);
 
   assert.deepEqual(niceAxis(4_300_000), { max: 6_000_000, ticks: [0, 2_000_000, 4_000_000, 6_000_000] });
   assert.deepEqual(niceAxis(9.2), { max: 10, ticks: [0, 2.5, 5, 7.5, 10] });
