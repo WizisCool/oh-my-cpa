@@ -15,7 +15,7 @@ export interface NumberInputProps<T extends number | string = number>
   stringMode?: boolean;
   controls?: boolean;
   keyboard?: boolean;
-  size?: 'default' | 'sm' | 'small' | 'middle' | 'large';
+  size?: 'sm' | 'default' | 'lg';
   variant?: 'filled' | 'borderless';
   status?: 'error' | 'warning';
   prefix?: React.ReactNode;
@@ -213,8 +213,8 @@ export function NumberInput<T extends number | string = number>({
     }
   };
 
-  const isSmall = size === 'sm' || size === 'small';
-  const isLarge = size === 'large';
+  const isSmall = size === 'sm';
+  const isLarge = size === 'lg';
   const isInvalid = ariaInvalid === true || ariaInvalid === 'true' || status === 'error';
   const isWarning = status === 'warning' && !isInvalid;
   const currentNumeric = toFiniteNumber(isFocused ? draft : (committed as number | string | null));

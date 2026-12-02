@@ -399,7 +399,7 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
           pageSize={isPhone ? 8 : 20}
           phone={{ render: renderPhoneCard }}
           tableProps={{
-            size: 'small',
+            size: 'sm',
             className: styles['key-table'],
             onRow: (profile) => {
               const isSelected = selectedIds.includes(profile.id);

@@ -52,7 +52,7 @@ export interface ComboboxProps<
   maxTagCount?: number | 'responsive';
   maxTagPlaceholder?: React.ReactNode | ((omittedValues: ComboboxValue[]) => React.ReactNode);
   maxCount?: number;
-  size?: 'sm' | 'default' | 'lg' | 'small' | 'middle' | 'large';
+  size?: 'sm' | 'default' | 'lg';
   variant?: 'filled' | 'borderless';
   status?: 'error' | 'warning';
   open?: boolean;
@@ -431,12 +431,6 @@ function hasTokenSeparator(raw: string, separators?: string[] | ((input: string)
   return separators.some((sep) => sep !== '' && raw.includes(sep));
 }
 
-function normalizeTriggerSize(size?: ComboboxProps['size']): 'sm' | 'default' | 'lg' {
-  if (size === 'sm' || size === 'small') return 'sm';
-  if (size === 'lg' || size === 'large') return 'lg';
-  return 'default';
-}
-
 function isImeComposing(e: React.KeyboardEvent): boolean {
   return Boolean(e.nativeEvent.isComposing) || e.keyCode === 229;
 }
@@ -464,7 +458,7 @@ export function Combobox<
     maxTagCount,
     maxTagPlaceholder,
     maxCount,
-    size,
+    size = 'default',
     variant = 'filled',
     status,
     open: controlledOpen,
@@ -769,7 +763,6 @@ export function Combobox<
     }
   };
 
-  const resolvedSize = normalizeTriggerSize(size);
   const maxVisibleTags =
     maxTagCount === 'responsive' ? 2 : typeof maxTagCount === 'number' ? maxTagCount : Infinity;
   const visibleTags = isMultiple ? selected.slice(0, maxVisibleTags) : [];
@@ -1183,7 +1176,7 @@ export function Combobox<
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
-        data-size={resolvedSize}
+        data-size={size}
         data-variant={variant}
         data-status={status}
         data-testid={testId}
@@ -1196,9 +1189,9 @@ export function Combobox<
             'shadow-field-invalid focus-visible:shadow-field-invalid-focus data-[popup-open]:shadow-field-invalid-focus',
           status === 'warning' &&
             'shadow-field-warning hover:not-data-[popup-open]:shadow-field-warning focus-visible:shadow-field-warning-focus focus-visible:not-data-[popup-open]:shadow-field-warning-focus data-[popup-open]:shadow-field-warning-focus',
-          !isMultiple && resolvedSize === 'sm' && 'h-7 pl-2.5 pr-2 text-body',
-          !isMultiple && resolvedSize === 'default' && 'h-8 pl-3 pr-2.5 text-body',
-          !isMultiple && resolvedSize === 'lg' && 'h-10 pl-3.5 pr-3 text-body',
+          !isMultiple && size === 'sm' && 'h-7 pl-2.5 pr-2 text-body',
+          !isMultiple && size === 'default' && 'h-8 pl-3 pr-2.5 text-body',
+          !isMultiple && size === 'lg' && 'h-10 pl-3.5 pr-3 text-body',
           isMultiple && 'min-h-8 py-1 pl-2 pr-2.5',
           className,
         )}
@@ -1298,14 +1291,14 @@ export function Combobox<
           className={cn(
             'absolute top-1/2 z-[1] inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent p-0 text-muted-foreground transition-colors hover:bg-hover-inset hover:text-foreground focus-visible:outline-none focus-visible:shadow-focus',
             suffixIcon !== null
-              ? !isMultiple && resolvedSize === 'sm'
+              ? !isMultiple && size === 'sm'
                 ? 'right-6'
-                : !isMultiple && resolvedSize === 'lg'
+                : !isMultiple && size === 'lg'
                   ? 'right-7'
                   : 'right-[26px]'
-              : !isMultiple && resolvedSize === 'sm'
+              : !isMultiple && size === 'sm'
                 ? 'right-2'
-                : !isMultiple && resolvedSize === 'lg'
+                : !isMultiple && size === 'lg'
                   ? 'right-3'
                   : 'right-2.5',
           )}

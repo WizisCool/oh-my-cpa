@@ -1691,3 +1691,69 @@ test('dialog and alert-dialog export styled OVERLAY_Z wrappers adopted by lightb
     assert.match(inputGroupSrc, new RegExp(`(?<![\\w-])${token}(?![\\w-])`), `input-group.tsx must use ${token}`);
   }
 });
+
+test('refactored ui/ and common/ controls standardize size props onto sm, default, and lg without legacy aliases', () => {
+  const controlFiles = [
+    'components/ui/button.tsx',
+    'components/ui/input.tsx',
+    'components/ui/select.tsx',
+    'components/ui/combobox.tsx',
+    'components/ui/autocomplete.tsx',
+    'components/ui/number-input.tsx',
+    'components/ui/segmented.tsx',
+    'components/ui/spinner.tsx',
+    'components/common/ToolButton.tsx',
+    'components/common/RefreshButton.tsx',
+    'components/common/CopyButton.tsx',
+    'components/common/SearchInput.tsx',
+    'components/common/SecretInput.tsx',
+    'components/common/Collapse.tsx',
+    'components/common/DeclarativeTabs.tsx',
+    'components/common/DataTable.tsx',
+    'components/common/ResponsiveSegmented.tsx',
+    'components/common/NumberInput.tsx',
+    'components/common/SearchSelect.tsx',
+  ] as const;
+
+  for (const rel of controlFiles) {
+    const src = readStrippedSource(rel);
+    assert.doesNotMatch(
+      src,
+      /['"](?:small|middle|large)['"]/,
+      `${rel} must not declare or map legacy Ant Design size strings (small, middle, large)`,
+    );
+    assert.doesNotMatch(
+      src,
+      /\bnormalize\w*Size\b/,
+      `${rel} must not retain a legacy size normalizer`,
+    );
+  }
+
+  const numberInputSrc = readStrippedSource('components/ui/number-input.tsx');
+  assert.match(numberInputSrc, /size\?:\s*'sm'\s*\|\s*'default'\s*\|\s*'lg'/);
+  assert.match(numberInputSrc, /isLarge\s*=\s*size === 'lg'/);
+  assert.match(numberInputSrc, /h-9 pl-3 pr-2/);
+
+  const segmentedSrc = readStrippedSource('components/ui/segmented.tsx');
+  assert.match(segmentedSrc, /size\?:\s*'sm'\s*\|\s*'default'\s*\|\s*'lg'/);
+  assert.match(segmentedSrc, /min-h-6 px-2\.5 py-0\.5/);
+  assert.match(segmentedSrc, /min-h-7 px-3 py-1/);
+  assert.match(segmentedSrc, /min-h-8 px-3\.5 py-1\.5/);
+
+  const spinnerSrc = readStrippedSource('components/ui/spinner.tsx');
+  assert.match(spinnerSrc, /size\?:\s*'sm'\s*\|\s*'default'\s*\|\s*'lg'/);
+  assert.match(spinnerSrc, /size === 'sm'\s*\?\s*'size-3\.5'\s*:\s*size === 'lg'\s*\?\s*'size-6'\s*:\s*'size-4'/);
+
+  const copyButtonSrc = readStrippedSource('components/common/CopyButton.tsx');
+  assert.match(copyButtonSrc, /size\?:\s*'sm'\s*\|\s*'default'/);
+
+  for (const rel of [
+    'components/common/Collapse.tsx',
+    'components/common/DeclarativeTabs.tsx',
+    'components/common/DataTable.tsx',
+  ] as const) {
+    const src = readStrippedSource(rel);
+    assert.match(src, /size\?:\s*'sm'\s*\|\s*'default'\s*\|\s*'lg'/, `${rel} must type size as sm | default | lg`);
+    assert.match(src, /size\s*=\s*'default'/, `${rel} must default size to default`);
+  }
+});

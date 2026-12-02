@@ -11,7 +11,7 @@ const COPIED_MS = 1500;
 export interface CopyButtonProps {
   text: string;
   label?: string;
-  size?: 'small' | 'middle' | 'sm' | 'default';
+  size?: 'sm' | 'default';
   disabled?: boolean;
   className?: string;
   showLabel?: boolean;
@@ -35,13 +35,12 @@ export function CopyButton({ text, label, size = 'sm', disabled, className, show
     timerRef.current = setTimeout(() => setHasCopied(false), COPIED_MS);
   };
 
-  const resolvedSize = size === 'small' || size === 'sm' ? 'sm' : 'default';
   const icon = hasCopied ? <CheckOutlined /> : <CopyOutlined />;
   const copyState = hasCopied ? 'copied' : undefined;
   if (showLabel) {
     return (
       <Button
-        size={resolvedSize}
+        size={size}
         className={className}
         disabled={disabled}
         icon={icon}
@@ -56,7 +55,7 @@ export function CopyButton({ text, label, size = 'sm', disabled, className, show
     <Tooltip title={name}>
       <Button
         variant="ghost"
-        size={resolvedSize}
+        size={size}
         className={className}
         aria-label={name}
         data-copy-state={copyState}

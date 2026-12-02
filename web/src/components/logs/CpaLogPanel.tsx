@@ -220,7 +220,7 @@ const ErrorLogFiles: React.FC<{ onView: (file: ErrorLogFile) => void }> = ({ onV
       isLoading={false}
       emptyText={t('logs.errors_empty')}
       phone={{ identity: 'name', actions: ['actions'] }}
-      tableProps={{ size: 'small' }}
+      tableProps={{ size: 'sm' }}
     />
   );
 };
@@ -551,7 +551,7 @@ export const CpaLogPanel: React.FC = () => {
           )}
 
           <DeclarativeTabs
-            size="small"
+            size="sm"
             activeKey={tab}
             onChange={(key) => setTab(key as 'tail' | 'errors')}
             items={[

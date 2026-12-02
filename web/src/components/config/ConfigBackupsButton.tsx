@@ -140,7 +140,7 @@ export const ConfigBackupsButton: React.FC<ConfigBackupsButtonProps> = ({ isDirt
           <div className={styles['backups-retention']}>
             <span>{t('cfg.backups_retention')}</span>
             <NumberInput
-              size="small"
+              size="sm"
               min={settings?.retention_min ?? 5}
               max={settings?.retention_max ?? 100}
               precision={0}
@@ -172,7 +172,7 @@ export const ConfigBackupsButton: React.FC<ConfigBackupsButtonProps> = ({ isDirt
         </div>
         <DataTable<ConfigBackup>
           className={styles['backups-table']}
-          size="small"
+          size="sm"
           rowKey="id"
           pagination={false}
           loading={backupsQuery.isPending}

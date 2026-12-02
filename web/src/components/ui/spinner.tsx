@@ -3,7 +3,7 @@ import { LoaderCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export interface SpinnerProps extends React.ComponentProps<'svg'> {
-  size?: 'small' | 'default' | 'large';
+  size?: 'sm' | 'default' | 'lg';
 }
 
 export function Spinner({
@@ -11,7 +11,7 @@ export function Spinner({
   className,
   ...props
 }: SpinnerProps) {
-  const iconSize = size === 'small' ? 'size-3.5' : size === 'large' ? 'size-6' : 'size-4';
+  const iconSize = size === 'sm' ? 'size-3.5' : size === 'lg' ? 'size-6' : 'size-4';
   return (
     <LoaderCircle
       role="status"

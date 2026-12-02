@@ -23,6 +23,7 @@ import { progressTasks } from '../src/utils/progressTasks';
 import { AppDrawer } from '../src/components/common/AppDrawer';
 import { AppModal } from '../src/components/common/AppModal';
 import { ConfirmAction } from '../src/components/common/ConfirmAction';
+import { CopyButton } from '../src/components/common/CopyButton';
 import { confirmModal } from '../src/components/feedback';
 import { EmptyState } from '../src/components/common/EmptyState';
 import { Meter } from '../src/components/common/Meter';
@@ -30,10 +31,12 @@ import { NumberInput } from '../src/components/common/NumberInput';
 import { Pager } from '../src/components/common/Pager';
 import { ResponsiveSegmented } from '../src/components/common/ResponsiveSegmented';
 import { SearchInput } from '../src/components/common/SearchInput';
+import { SecretInput } from '../src/components/common/SecretInput';
 import { SectionHeading } from '../src/components/common/SectionHeading';
 import { SelectionBar } from '../src/components/common/SelectionBar';
 import { Switch } from '../src/components/common/Switch';
 import { EffortTag, Tag, ToggleTag } from '../src/components/common/Tag';
+import { ToolButton } from '../src/components/common/ToolButton';
 import { PageHeader } from '../src/components/common/PageHeader';
 import { SummaryStrip } from '../src/components/common/SummaryStrip';
 import { MaskedText } from '../src/components/common/MaskedText';
@@ -52,6 +55,8 @@ import {
 import { Button } from '../src/components/ui/button';
 import { Collapse } from '../src/components/common/Collapse';
 import { Select } from '../src/components/ui/select';
+import { Segmented } from '../src/components/ui/segmented';
+import { Spinner } from '../src/components/ui/spinner';
 import { DeclarativeTabs } from '../src/components/common/DeclarativeTabs';
 import { Combobox } from '../src/components/ui/combobox';
 import { AutoComplete } from '../src/components/ui/autocomplete';
@@ -3404,5 +3409,140 @@ describe('Switch', () => {
     fireEvent.click(screen.getByText('Wrapped label'));
     expect(wrappedChange).toHaveBeenCalledTimes(1);
     expect(wrappedChange.mock.calls[0]?.[0]).toBe(true);
+  });
+});
+
+describe('Canonical control sizes (sm, default, lg)', () => {
+  it('applies sm, default, and lg heights and right padding on NumberInput with and without step controls', () => {
+    const { container, rerender } = render(<NumberInput aria-label="Port" value={8080} size="sm" />);
+    const root = () => container.querySelector<HTMLElement>('[data-slot="number-input"]')!;
+
+    expect(root().className).toContain('h-7');
+    expect(root().className).toContain('pl-2');
+    expect(root().className).toContain('pr-1.5');
+
+    rerender(<NumberInput aria-label="Port" value={8080} size="sm" controls={false} />);
+    expect(root().className).toContain('h-7');
+    expect(root().className).toContain('pr-2');
+
+    rerender(<NumberInput aria-label="Port" value={8080} />);
+    expect(root().className).toContain('h-8');
+    expect(root().className).toContain('pl-2.5');
+    expect(root().className).toContain('pr-1.5');
+
+    rerender(<NumberInput aria-label="Port" value={8080} size="default" controls={false} />);
+    expect(root().className).toContain('h-8');
+    expect(root().className).toContain('pr-2.5');
+
+    rerender(<NumberInput aria-label="Port" value={8080} size="lg" />);
+    expect(root().className).toContain('h-9');
+    expect(root().className).toContain('pl-3');
+    expect(root().className).toContain('pr-2');
+
+    rerender(<NumberInput aria-label="Port" value={8080} size="lg" controls={false} />);
+    expect(root().className).toContain('h-9');
+    expect(root().className).toContain('pl-3');
+    expect(root().className).toContain('pr-3');
+  });
+
+  it('applies sm, default, and lg item heights and padding on Segmented', () => {
+    const options = [
+      { value: 'a', label: 'Alpha' },
+      { value: 'b', label: 'Beta' },
+    ] as const;
+    const { container, rerender } = render(<Segmented aria-label="Mode" options={options} value="a" size="sm" />);
+    const firstItem = () => container.querySelector<HTMLElement>('[data-slot="segmented-item"]')!;
+
+    expect(firstItem().className).toContain('min-h-6');
+    expect(firstItem().className).toContain('px-2.5');
+    expect(firstItem().className).toContain('py-0.5');
+
+    rerender(<Segmented aria-label="Mode" options={options} value="a" />);
+    expect(firstItem().className).toContain('min-h-7');
+    expect(firstItem().className).toContain('px-3');
+    expect(firstItem().className).toContain('py-1');
+
+    rerender(<Segmented aria-label="Mode" options={options} value="a" size="lg" />);
+    expect(firstItem().className).toContain('min-h-8');
+    expect(firstItem().className).toContain('px-3.5');
+    expect(firstItem().className).toContain('py-1.5');
+  });
+
+  it('maps sm, default, and lg onto Spinner icon dimensions', () => {
+    const { container, rerender } = render(<Spinner size="sm" />);
+    const icon = () => container.querySelector<SVGSVGElement>('[data-slot="spinner"]')!;
+
+    expect(icon().getAttribute('class')).toContain('size-3.5');
+
+    rerender(<Spinner />);
+    expect(icon().getAttribute('class')).toContain('size-4');
+
+    rerender(<Spinner size="lg" />);
+    expect(icon().getAttribute('class')).toContain('size-6');
+  });
+
+  it('forwards sm, default, and lg sizes cleanly through CopyButton, ToolButton, SearchInput, SecretInput, Select, Combobox, and AutoComplete', () => {
+    const { container } = renderWithOmc(
+      <div>
+        <CopyButton text="secret-key" label="Copy key" />
+        <CopyButton text="secret-key" label="Copy icon default" size="default" />
+        <CopyButton text="secret-key" label="Copy compact" showLabel size="sm" />
+        <CopyButton text="secret-key" label="Copy full" showLabel size="default" />
+        <ToolButton icon={<svg />} label="Reload" size="sm" />
+        <SearchInput value="" onChange={() => undefined} label="Find" size="sm" />
+        <SecretInput value="abc" onChange={() => undefined} aria-label="Token" size="lg" />
+        <Select aria-label="Picker" size="lg" options={[{ value: 'x', label: 'X' }]} />
+        <Combobox aria-label="Combo" size="sm" options={[{ value: 'x', label: 'X' }]} />
+        <AutoComplete aria-label="Auto" size="lg" options={[{ value: 'x', label: 'X' }]} />
+      </div>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Copy key' }).getAttribute('data-size')).toBe('icon-sm');
+    expect(screen.getByRole('button', { name: 'Copy icon default' }).getAttribute('data-size')).toBe('icon');
+    expect(screen.getByRole('button', { name: 'Copy compact' }).getAttribute('data-size')).toBe('sm');
+    expect(screen.getByRole('button', { name: 'Copy full' }).getAttribute('data-size')).toBe('default');
+    expect(screen.getByRole('button', { name: 'Reload' }).getAttribute('data-size')).toBe('icon-sm');
+    expect(container.querySelector('[data-slot="select-trigger"]')?.getAttribute('data-size')).toBe('lg');
+    expect(container.querySelector('[data-slot="combobox-trigger"]')?.getAttribute('data-size')).toBe('sm');
+    expect(container.querySelector('[data-slot="autocomplete"]')?.getAttribute('data-size')).toBe('lg');
+
+    const inputWrappers = container.querySelectorAll<HTMLElement>('[data-slot="input"]');
+    expect(inputWrappers[0]?.className).toContain('h-7');
+    expect(inputWrappers[1]?.className).toContain('h-9');
+  });
+
+  it('applies sm and default density classes on Collapse, DeclarativeTabs, and DataTable', () => {
+    const { container, rerender } = render(
+      <div>
+        <Collapse size="sm" items={[{ key: 'one', label: 'Section', children: 'Details' }]} />
+        <DeclarativeTabs size="sm" items={[{ key: 'a', label: 'Tab A', children: 'Panel A' }]} />
+        <DataTable
+          size="sm"
+          rowKey="id"
+          columns={[{ key: 'name', title: 'Name', dataIndex: 'name' }]}
+          dataSource={[{ id: '1', name: 'Row 1' }]}
+        />
+      </div>,
+    );
+
+    expect(container.querySelector('[data-slot="accordion-trigger"]')?.className).toContain('px-3');
+    expect(container.querySelector('[data-slot="tabs-trigger"]')?.className).toContain('min-h-8');
+    expect(container.querySelector('[data-slot="table-head"]')?.className).toContain('h-8');
+
+    rerender(
+      <div>
+        <Collapse items={[{ key: 'one', label: 'Section', children: 'Details' }]} />
+        <DeclarativeTabs items={[{ key: 'a', label: 'Tab A', children: 'Panel A' }]} />
+        <DataTable
+          rowKey="id"
+          columns={[{ key: 'name', title: 'Name', dataIndex: 'name' }]}
+          dataSource={[{ id: '1', name: 'Row 1' }]}
+        />
+      </div>,
+    );
+
+    expect(container.querySelector('[data-slot="accordion-trigger"]')?.className).toContain('px-4');
+    expect(container.querySelector('[data-slot="tabs-trigger"]')?.className).not.toContain('min-h-8');
+    expect(container.querySelector('[data-slot="table-head"]')?.className).toContain('h-9');
   });
 });

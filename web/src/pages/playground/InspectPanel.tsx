@@ -101,7 +101,7 @@ export const InspectPanel = React.memo(function InspectPanel({ turn, defaultUser
       </section>
       <DeclarativeTabs
         className={styles['inspect-tabs']}
-        size="small"
+        size="sm"
         destroyOnHidden
         items={[
           {

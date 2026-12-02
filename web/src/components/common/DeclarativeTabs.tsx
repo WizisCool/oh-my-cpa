@@ -15,7 +15,7 @@ export interface DeclarativeTabsProps {
   defaultActiveKey?: string;
   onChange?: (activeKey: string) => void;
   items: TabItem[];
-  size?: 'small' | 'middle' | 'large';
+  size?: 'sm' | 'default' | 'lg';
   tabBarExtraContent?: React.ReactNode;
   destroyOnHidden?: boolean;
   className?: string;
@@ -27,7 +27,7 @@ export function DeclarativeTabs({
   defaultActiveKey,
   onChange,
   items,
-  size = 'middle',
+  size = 'default',
   tabBarExtraContent,
   destroyOnHidden = false,
   className,
@@ -62,7 +62,7 @@ export function DeclarativeTabs({
               key={item.key}
               value={item.key}
               disabled={item.disabled}
-              className={cn(size === 'small' && 'min-h-8 px-3 py-1.5 text-body')}
+              className={cn(size === 'sm' && 'min-h-8 px-3 py-1.5 text-body')}
             >
               {item.label}
             </TabsTrigger>

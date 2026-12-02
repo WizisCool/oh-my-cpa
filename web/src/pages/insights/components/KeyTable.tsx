@@ -161,7 +161,7 @@ export const KeyTable: React.FC<KeyTableProps> = ({ groups, sparklines, lastActi
       pageSize={20}
       phone={{ identity: 'name', skip: ['trend', 'input', 'output', 'cache', 'reasoning', 'ttft', 'latency', 'change'] }}
       tableProps={{
-        size: 'small',
+        size: 'sm',
         className: styles['key-table'],
         onRow: (group) => ({ onClick: () => onOpen(group.id), className: styles['key-row'] }),
       }}

@@ -592,7 +592,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
 
           <Collapse
             ghost
-            size="small"
+            size="sm"
             items={[{
               key: 'history',
               label: t('pricing.editor.history'),

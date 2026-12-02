@@ -243,7 +243,7 @@ export const OAuthModelAliasPanel: React.FC<OAuthModelAliasPanelProps> = ({
             <DataTable<ManagementOAuthModelAliasDraft>
               className={styles['alias-table']}
               rowKey="rowKey"
-              size="small"
+              size="sm"
               pagination={false}
               dataSource={drafts}
               columns={columns}

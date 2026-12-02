@@ -254,7 +254,7 @@ export interface SimpleSelectProps<V extends SelectPrimitiveValue = string> {
   disabled?: boolean;
   loading?: boolean;
   allowClear?: boolean;
-  size?: 'sm' | 'default' | 'lg' | 'small' | 'middle' | 'large';
+  size?: 'sm' | 'default' | 'lg';
   variant?: 'filled' | 'borderless';
   status?: 'error' | 'warning';
   open?: boolean;
@@ -310,12 +310,6 @@ function flattenEntries<V extends SelectPrimitiveValue>(
   return flat;
 }
 
-function normalizeSize(size?: SimpleSelectProps['size']): 'sm' | 'default' | 'lg' {
-  if (size === 'sm' || size === 'small') return 'sm';
-  if (size === 'lg' || size === 'large') return 'lg';
-  return 'default';
-}
-
 function Select<V extends SelectPrimitiveValue = string>(rawProps: SimpleSelectProps<V>) {
   const isControlled = 'value' in rawProps;
   const {
@@ -330,7 +324,7 @@ function Select<V extends SelectPrimitiveValue = string>(rawProps: SimpleSelectP
     disabled,
     loading,
     allowClear,
-    size,
+    size = 'default',
     variant = 'filled',
     status,
     open,
@@ -401,7 +395,7 @@ function Select<V extends SelectPrimitiveValue = string>(rawProps: SimpleSelectP
     >
       <SelectTrigger
         id={id}
-        size={normalizeSize(size)}
+        size={size}
         variant={variant}
         status={status}
         prefix={prefix}

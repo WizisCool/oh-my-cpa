@@ -154,7 +154,7 @@ export const TrendsFilterBar: React.FC<TrendsFilterBarProps> = ({
       <SearchInput value={search} onChange={setSearch} label={t('trends.filter_search')} autoFocus />
         <div className={styles['filter-values-list']} data-testid="trends-filter-values">
         {optionsQuery.isFetching && !matchingUsage ? (
-          <div className={styles['filter-values-loading']}><Spinner size="small" /></div>
+          <div className={styles['filter-values-loading']}><Spinner size="sm" /></div>
         ) : optionsQuery.isError && !matchingUsage ? (
           <div className={styles['filter-values-empty']}>{t('trends.filter_load_failed')}</div>
         ) : visible.length === 0 ? (

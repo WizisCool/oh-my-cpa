@@ -158,7 +158,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
         options={PERF_MODES.map((value) => ({ value, label: t(`trends.perf.mode.${value}`) }))}
       />
       <Select
-        size="small"
+        size="sm"
         variant={isPhone ? 'borderless' : undefined}
         value={group}
         aria-label={t('trends.group_label')}
@@ -247,7 +247,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
                     )}
                     {filterGroups.length > 0 && (
                       <Select
-                        size="small"
+                        size="sm"
                         variant={isPhone ? 'borderless' : undefined}
                         className={styles['perf-item-select']}
                         value={activeItem ?? ALL_PERF_ITEMS}

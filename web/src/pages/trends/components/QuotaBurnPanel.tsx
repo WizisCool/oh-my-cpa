@@ -204,7 +204,7 @@ export const QuotaBurnPanel: React.FC<QuotaBurnPanelProps> = ({
         )}
         <div className={styles['quota-toolbar']}>
           <Select
-            size="small"
+            size="sm"
             className={styles['quota-credential-select']}
             value={credential.auth_index}
             aria-label={t('trends.quota.credential_label')}

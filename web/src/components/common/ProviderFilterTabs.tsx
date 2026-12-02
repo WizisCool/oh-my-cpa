@@ -70,7 +70,7 @@ export const ProviderFilterTabs: React.FC<ProviderFilterTabsProps> = ({
         activeKey={active}
         onChange={onChange}
         items={items}
-        size="small"
+        size="sm"
       />
     </div>
   );

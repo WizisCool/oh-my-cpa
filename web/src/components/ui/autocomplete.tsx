@@ -20,7 +20,7 @@ export interface AutoCompleteProps {
   options?: AutoCompleteOption[];
   placeholder?: string;
   disabled?: boolean;
-  size?: 'sm' | 'default' | 'lg' | 'small' | 'middle' | 'large';
+  size?: 'sm' | 'default' | 'lg';
   status?: 'error' | 'warning';
   prefix?: React.ReactNode;
   suffix?: React.ReactNode;
@@ -263,12 +263,6 @@ function AutocompleteSeparator({
   );
 }
 
-function normalizeAutoCompleteSize(size?: AutoCompleteProps['size']): 'sm' | 'default' | 'lg' {
-  if (size === 'sm' || size === 'small') return 'sm';
-  if (size === 'lg' || size === 'large') return 'lg';
-  return 'default';
-}
-
 function preventBaseUI(e: React.KeyboardEvent): void {
   (e as React.KeyboardEvent & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
 }
@@ -282,7 +276,7 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
     options = [],
     placeholder,
     disabled,
-    size,
+    size = 'default',
     status,
     prefix,
     suffix,
@@ -345,7 +339,6 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
   }, [options]);
 
   const showPopup = isOpen && !disabled && filtered.length > 0;
-  const resolvedSize = normalizeAutoCompleteSize(size);
   const hasTrailingAddon = Boolean(allowClear && currentValue !== '' && !disabled) || suffix !== undefined;
 
   // Capture Escape while the popup is open and focus is inside this AutoComplete so an enclosing
@@ -407,13 +400,13 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
     >
       <AutocompleteInputGroup
         ref={anchorRef}
-        data-size={resolvedSize}
+        data-size={size}
         data-status={status}
         style={style}
         className={cn(
-          resolvedSize === 'sm' && 'h-7',
-          resolvedSize === 'default' && 'h-8',
-          resolvedSize === 'lg' && 'h-10',
+          size === 'sm' && 'h-7',
+          size === 'default' && 'h-8',
+          size === 'lg' && 'h-10',
           disabled && 'cursor-not-allowed opacity-50',
           status === 'error' && 'shadow-field-invalid focus-within:shadow-field-invalid-focus',
           status === 'warning' &&

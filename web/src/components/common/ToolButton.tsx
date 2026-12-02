@@ -14,30 +14,22 @@ export interface ToolButtonProps extends Omit<ButtonProps, 'children' | 'icon' |
   label: string;
   /** What hovering shows when it should say more than the name. */
   tooltip?: React.ReactNode;
-  size?: ButtonProps['size'] | 'small' | 'middle' | 'large';
-}
-
-function normalizeSize(size: ToolButtonProps['size']): ButtonProps['size'] {
-  if (size === 'small') return 'sm';
-  if (size === 'large') return 'lg';
-  if (size === 'middle') return 'default';
-  return size;
+  size?: ButtonProps['size'];
 }
 
 export const ToolButton = React.forwardRef<HTMLButtonElement, ToolButtonProps>(
   ({ icon, label, tooltip, size, ...buttonProps }, ref) => {
     const isLabelled = React.useContext(LabelledActionsContext);
-    const resolvedSize = normalizeSize(size);
     if (isLabelled) {
       return (
-        <Button ref={ref} size={resolvedSize} icon={icon} {...buttonProps}>
+        <Button ref={ref} size={size} icon={icon} {...buttonProps}>
           {label}
         </Button>
       );
     }
     return (
       <Tooltip title={tooltip ?? label}>
-        <Button ref={ref} size={resolvedSize} icon={icon} aria-label={label} {...buttonProps} />
+        <Button ref={ref} size={size} icon={icon} aria-label={label} {...buttonProps} />
       </Tooltip>
     );
   },

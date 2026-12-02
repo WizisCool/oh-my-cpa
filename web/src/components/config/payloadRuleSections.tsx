@@ -103,7 +103,7 @@ export function renderModelsSection(
                     onBlur={() => markTouched(m.id)}
                   />
                   <Select
-                    size="small"
+                    size="sm"
                     className="payload-protocol-select"
                     value={m.protocol ?? ''}
                     options={PROTOCOL_OPTIONS}
@@ -239,7 +239,7 @@ export function renderTypedParamsSection(draft: PayloadRulesDraft, category: 'de
                     onBlur={() => markTouched(p.id)}
                   />
                   <Select
-                    size="small"
+                    size="sm"
                     className="payload-param-type-select"
                     value={p.type}
                     options={PARAM_TYPES}
@@ -262,7 +262,7 @@ export function renderTypedParamsSection(draft: PayloadRulesDraft, category: 'de
                   <div className="payload-param-value-wrap">
                     {p.type === 'number' ? (
                       <NumberInput
-                        size="small"
+                        size="sm"
                         style={{ width: '100%' }}
                         value={Number(p.value) || 0}
                         onChange={(val) => updateParam(pIdx, { value: val ?? 0 })}
@@ -270,7 +270,7 @@ export function renderTypedParamsSection(draft: PayloadRulesDraft, category: 'de
                       />
                     ) : p.type === 'boolean' ? (
                       <Select
-                        size="small"
+                        size="sm"
                         style={{ width: '100%' }}
                         value={Boolean(p.value)}
                         options={[
@@ -948,7 +948,7 @@ const ReplaceEntryRowView: React.FC<ReplaceEntryRowViewProps> = ({
       <div className="payload-replace-row" data-testid={`payload-replace-entry-row-${ruleIndex}-${index}`}>
         <ReorderHandle {...handle} name={handleLabel} variant="inline" />
         <Select
-          size="small"
+          size="sm"
           className="payload-replace-kind-select"
           value={entry.kind}
           aria-label={t('cfg.payload_replace_kind_aria', { n: index + 1 })}
@@ -1732,7 +1732,7 @@ export function renderReplaceTargetSection(
       <div className="payload-sub-header">
         <span className="payload-sub-title">{t('cfg.payload_replace_target_title')}</span>
         <Segmented
-          size="small"
+          size="sm"
           aria-label={t('cfg.payload_replace_mode_aria')}
           value={target.mode}
           options={[
@@ -1753,7 +1753,7 @@ export function renderReplaceTargetSection(
             <div className="payload-replace-role-group">
               <Select
                 id={roleSelectId}
-                size="small"
+                size="sm"
                 className="payload-replace-role-select"
                 value={target.invalidRole ? undefined : target.role}
                 placeholder={
