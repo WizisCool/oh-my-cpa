@@ -83,16 +83,35 @@ export function formatPluginVersion(version: string | undefined): string {
  * that registry's publisher maintains the code. `official-source` and `omc-community` are
  * the cases that otherwise read as first-party - a first-party catalogue, a community
  * author's repository.
+ *
+ * When `isCompact` is set on the `omc` origin, only the OMC brand mark is drawn inside the
+ * tag (carrying the full publisher name via accessible label and hover tooltip) so dense
+ * lists and card grids do not repeat the same text pill beside every title.
  */
-export function PluginOriginBadge({ origin }: { origin: StorePluginOrigin }) {
+export function PluginOriginBadge({ origin, isCompact = false }: { origin: StorePluginOrigin; isCompact?: boolean }) {
   const t = useT();
   switch (origin) {
-    case 'omc':
+    case 'omc': {
+      const label = t('plugin.badge_omc');
+      if (isCompact) {
+        return (
+          <Tag
+            size="small"
+            tone="accent"
+            icon={<BrandArtwork shape="mark" height={12} />}
+            role="img"
+            aria-label={label}
+            data-tip={label}
+            data-plugin-origin={origin}
+          />
+        );
+      }
       return (
         <Tag size="small" tone="accent" icon={<BrandArtwork shape="mark" height={11} />} data-plugin-origin={origin}>
-          {t('plugin.badge_omc')}
+          {label}
         </Tag>
       );
+    }
     case 'omc-community':
       return <Tag size="small" icon={<PuzzleOutlined />} data-plugin-origin={origin}>{t('plugin.badge_omc_community')}</Tag>;
     case 'official':

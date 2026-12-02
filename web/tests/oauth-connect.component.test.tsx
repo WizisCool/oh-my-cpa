@@ -10,6 +10,7 @@ import { OAuthConnectPanel } from '../src/pages/oauthManagement/OAuthConnectPane
 import { OAuthSessionStrip } from '../src/pages/oauthManagement/OAuthSessionStrip';
 import { useOAuthSessions } from '../src/pages/oauthManagement/useOAuthSessions';
 import { builtinOAuthProviderChoices, pluginOAuthProviderChoices, type OAuthProviderChoice } from '../src/pages/oauthProviderLogic';
+import { ThemeProvider } from '../src/theme/ThemeContext';
 import { installOmcApi, json } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 
@@ -430,5 +431,76 @@ it('runs GitHub Copilot device sign-in from the picker and supports targeted dev
   } finally {
     recoverySurface.unmount();
     vi.useRealTimers();
+  }
+});
+
+it('uses an icon-only OMC mark tag on OAuth picker tiles and keeps the full label once selected', async () => {
+  const t = makeT('en');
+  installOmcApi();
+  const pluginChoices: OAuthProviderChoice[] = [
+    {
+      id: 'omc-portal', title: 'Doubao Work', description: 'Plugin portal', iconId: '',
+      flow: 'plugin', group: 'plugin', isOmcPlugin: true, pluginId: 'doubao', loginLabel: 'Sign in',
+    },
+    {
+      id: 'community-portal', title: 'Community Portal', description: 'Third-party portal', iconId: '',
+      flow: 'plugin', group: 'plugin', isOmcPlugin: false, pluginId: 'other', loginLabel: 'Sign in',
+    },
+  ];
+  function PickerHarness() {
+    const [providerId, setProviderId] = React.useState('');
+    const sessions = useOAuthSessions(pluginChoices);
+    return (
+      <ThemeProvider>
+        <OAuthConnectPanel
+          open
+          choices={pluginChoices}
+          selectedProviderId={providerId || undefined}
+          onSelectProvider={setProviderId}
+          onClose={() => {}}
+          onViewCredentials={() => {}}
+          sessions={sessions}
+        />
+      </ThemeProvider>
+    );
+  }
+  const surface = renderWithOmc(<PickerHarness />, { route: '/omc/oauth-management', isStrict: true });
+  try {
+    const omcTile = surface.baseElement.querySelector<HTMLButtonElement>('[data-oauth-card="omc-portal"]')!;
+    const compactBadge = omcTile.querySelector<HTMLElement>('[data-plugin-origin="omc"]')!;
+    expect(compactBadge).toBeTruthy();
+    expect(compactBadge.classList.contains('is-icon-only')).toBe(true);
+    expect(compactBadge.textContent?.trim()).toBe('');
+    expect(compactBadge.getAttribute('role')).toBe('img');
+    expect(compactBadge.getAttribute('aria-label')).toBe(t('plugin.badge_omc'));
+    expect(compactBadge.getAttribute('data-tip')).toBe(t('plugin.badge_omc'));
+
+    fireEvent.pointerMove(compactBadge, { pointerType: 'mouse' });
+    await waitFor(() => {
+      const tip = surface.baseElement.querySelector<HTMLElement>('[data-slot="tooltip"]');
+      expect(tip?.textContent).toBe(t('plugin.badge_omc'));
+    });
+
+    // Keyboard focus on the OMC tile surfaces the publisher hint for sighted keyboard users.
+    const origMatches = omcTile.matches.bind(omcTile);
+    omcTile.matches = (selector: string) => (selector === ':focus-visible' ? true : origMatches(selector));
+    fireEvent.focus(omcTile);
+    await waitFor(() => expect(screen.getByRole('tooltip').textContent).toBe(t('plugin.badge_omc')));
+    fireEvent.blur(omcTile);
+    omcTile.matches = origMatches;
+
+    const communityTile = surface.baseElement.querySelector<HTMLButtonElement>('[data-oauth-card="community-portal"]')!;
+    expect(communityTile.querySelector('[data-plugin-origin]')).toBeNull();
+    expect(communityTile.textContent).toContain(t('oauth.plugin_tag'));
+
+    // Selecting the OMC tile opens the single-provider header with the full origin label
+    // while keeping the select trigger compact.
+    await act(async () => { fireEvent.click(omcTile); });
+    const badges = [...surface.baseElement.querySelectorAll<HTMLElement>('[data-plugin-origin="omc"]')];
+    const labelled = badges.find((badge) => !badge.classList.contains('is-icon-only'));
+    expect(labelled?.textContent?.trim()).toBe(t('plugin.badge_omc'));
+    expect(badges.some((badge) => badge.classList.contains('is-icon-only'))).toBe(true);
+  } finally {
+    surface.unmount();
   }
 });
