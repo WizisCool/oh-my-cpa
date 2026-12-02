@@ -31,7 +31,9 @@ export const SLIVER_PX = 5;
  *
  * A share of the column thinner than `minShare` of the axis is not drawn: beside a model carrying
  * almost all of a bucket, a handful of others would otherwise stack up as hairlines, each with its own
- * gap, and stripe the column's top. It keeps its place in the stack and its row in the readout. A
+ * gap, and stripe the column's top. It keeps its order in the stack and its row in the readout, and
+ * its height is drawn by the segment beneath it (the first drawn one when it sits at the foot): the
+ * column still ends at its total on the axis, and no hidden share leaves a hole between drawn ones. A
  * column made only of slivers still draws its largest, so a bucket with traffic never reads as empty.
  */
 export function layoutColumns(values: ReadonlyArray<ReadonlyArray<number | null>>, axisMax: number, minShare = 0): ColumnLayout[] {
@@ -44,14 +46,19 @@ export function layoutColumns(values: ReadonlyArray<ReadonlyArray<number | null>
       if ((amounts[largest] ?? 0) > 0) isDrawn[largest] = true;
     }
     const cap = isDrawn.lastIndexOf(true);
+    const drawnAmounts = amounts.map(() => 0);
+    let holder = isDrawn.indexOf(true);
+    amounts.forEach((amount, index) => {
+      if (isDrawn[index]) holder = index;
+      if (holder >= 0) drawnAmounts[holder]! += amount;
+    });
     let base = 0;
-    const segments = amounts.map((amount, index) => {
-      const segment = { y: base / max, h: isDrawn[index] ? amount / max : 0, isCap: index === cap };
+    const segments = drawnAmounts.map((amount, index) => {
+      const segment = { y: base / max, h: amount / max, isCap: index === cap };
       base += amount;
       return segment;
     });
-    const capSegment = segments[cap];
-    return { segments, top: capSegment ? capSegment.y + capSegment.h : 0 };
+    return { segments, top: base / max };
   });
 }
 
