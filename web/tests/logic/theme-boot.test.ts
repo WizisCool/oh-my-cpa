@@ -1262,6 +1262,7 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   const configCss = readStrippedSource('components/config/config.css');
   const agentCss = readStrippedSource('pages/agent/AgentPage.module.css');
   const accordionTsx = readStrippedSource('components/ui/accordion.tsx');
+  const collapseTsx = readStrippedSource('components/common/Collapse.tsx');
   const payloadEditorTsx = readStrippedSource('components/config/PayloadRulesEditor.tsx');
   const configRenderersTsx = readStrippedSource('components/config/configSectionRenderers.tsx');
 
@@ -1271,9 +1272,17 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   assert.match(configCss, /\.payload-collapse\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(configCss, /\.payload-collapse\s*>\s*\[data-slot="accordion-item"\]\s*\{[^}]*overflow:\s*visible\s*;/);
 
-  // Collapse never applies overflow-hidden to the outer shadow-bearing accordion root or card items.
+  // Accordion primitives and Collapse never apply overflow-hidden to outer shadow-bearing accordion roots or card items.
+  const accordionRootClassExpr =
+    collapseTsx.match(/<Accordion\b[\s\S]*?\bclassName=\{([\s\S]*?)\}\s*>/)?.[1] ?? '';
+  const accordionItemClassExpr =
+    collapseTsx.match(/<AccordionItem\b[\s\S]*?\bclassName=\{([\s\S]*?)\}\s*>/)?.[1] ?? '';
   assert.equal(/\boverflow-hidden\b/.test(accordionTsx), false);
-  assert.match(accordionTsx, /isCards\s*&&\s*'rounded-xl bg-surface shadow-edge'/);
+  assert.ok(accordionRootClassExpr.length > 0);
+  assert.ok(accordionItemClassExpr.length > 0);
+  assert.equal(/\boverflow-hidden\b/.test(accordionRootClassExpr), false);
+  assert.equal(/\boverflow-hidden\b/.test(accordionItemClassExpr), false);
+  assert.match(collapseTsx, /isCards\s*&&\s*'rounded-xl bg-surface shadow-edge'/);
   assert.match(payloadEditorTsx, /<Collapse[\s\S]*?\bvariant="cards"/);
 
   // The payload-builder wrapper does not nest inside a clipping .settings-group shell.
@@ -1387,6 +1396,75 @@ test('chip primitives keep unified breathing room, centered icons, and unclipped
 
   // Code elements follow the operator-configured `--font-mono` role rather than the browser UA fallback.
   assert.match(indexCss, /code,\s*kbd,\s*samp,\s*pre\s*\{\s*font-family:\s*var\(--font-mono\);\s*\}/);
+});
+
+test('components/ui exports pure shadcn primitives separated from AntD config-driven common wrappers', () => {
+  const accordionTsx = readStrippedSource('components/ui/accordion.tsx');
+  const collapseTsx = readStrippedSource('components/common/Collapse.tsx');
+  const tabsTsx = readStrippedSource('components/ui/tabs.tsx');
+  const declarativeTabsTsx = readStrippedSource('components/common/DeclarativeTabs.tsx');
+  const tableTsx = readStrippedSource('components/ui/table.tsx');
+  const dataTableTsx = readStrippedSource('components/common/DataTable.tsx');
+  const spinnerTsx = readStrippedSource('components/ui/spinner.tsx');
+  const buttonTsx = readStrippedSource('components/ui/button.tsx');
+
+  const exportedNames = (source: string) =>
+    Array.from(source.matchAll(/export\s*\{([^}]*)\}/g))
+      .flatMap((match) => match[1].split(','))
+      .map((name) => name.trim())
+      .filter(Boolean)
+      .sort();
+
+  // Accordion vs Collapse
+  assert.deepEqual(exportedNames(accordionTsx), [
+    'Accordion',
+    'AccordionContent',
+    'AccordionItem',
+    'AccordionTrigger',
+  ].sort());
+  assert.doesNotMatch(accordionTsx, /\bCollapse\b|\bactiveKey\b|\bdefaultActiveKey\b/);
+  assert.doesNotMatch(collapseTsx, /@base-ui\/react/);
+  assert.match(collapseTsx, /from '@\/components\/ui\/accordion'/);
+
+  // Tabs vs DeclarativeTabs
+  assert.deepEqual(exportedNames(tabsTsx), [
+    'Tabs',
+    'TabsContent',
+    'TabsList',
+    'TabsTrigger',
+  ].sort());
+  assert.doesNotMatch(tabsTsx, /\bTabsRoot\b|\bDeclarativeTabs\b|\bactiveKey\b|\bdestroyOnHidden\b/);
+  assert.doesNotMatch(declarativeTabsTsx, /@base-ui\/react/);
+  assert.match(declarativeTabsTsx, /from '@\/components\/ui\/tabs'/);
+
+  // Table vs DataTable
+  assert.deepEqual(exportedNames(tableTsx), [
+    'Table',
+    'TableBody',
+    'TableCaption',
+    'TableCell',
+    'TableFooter',
+    'TableHead',
+    'TableHeader',
+    'TableRow',
+  ].sort());
+  assert.doesNotMatch(tableTsx, /\bDataTable\b|\bdataSource\b|\bColumnsType\b|\bLoader2\b|\bPager\b/);
+  assert.match(dataTableTsx, /from '@\/components\/ui\/table'/);
+  assert.match(dataTableTsx, /\bLoaderCircle\b/);
+  assert.doesNotMatch(dataTableTsx, /\bLoader2\b/);
+
+  // Spinner standardized on LoaderCircle without AntD overlay branch
+  assert.match(spinnerTsx, /\bLoaderCircle\b/);
+  assert.match(spinnerTsx, /role="status"/);
+  assert.match(spinnerTsx, /aria-live="polite"/);
+  assert.match(spinnerTsx, /data-slot="spinner"/);
+  assert.doesNotMatch(spinnerTsx, /\bLoader2\b|\bspinning\b|\bchildren\b/);
+
+  // Button adopts @base-ui/react/button and shadcn data-icon inline-start/end slots
+  assert.match(buttonTsx, /from '@base-ui\/react\/button'/);
+  assert.match(buttonTsx, /has-data-\[icon=inline-start\]/);
+  assert.match(buttonTsx, /has-data-\[icon=inline-end\]/);
+  assert.match(buttonTsx, /iconPlacement === 'end' \? 'inline-end' : 'inline-start'/);
 });
 
 

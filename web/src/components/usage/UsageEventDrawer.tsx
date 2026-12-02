@@ -4,7 +4,7 @@ import { useDisplayCurrency } from '../../types/CurrencyDisplayContext';
 import { TokenAccountingNote, tokenAccountingMessage } from './TokenAccountingNote';
 import { useTimeZone } from '../../utils/TimeZoneProvider';
 import React from 'react';
-import { Tabs } from '@/components/ui/tabs';
+import { DeclarativeTabs } from '@/components/common/DeclarativeTabs';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { DropdownCaret } from '@/components/ui/dropdown-caret';
@@ -467,7 +467,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
               </div>
             </dl>
           </header>
-          <Tabs
+          <DeclarativeTabs
             activeKey={tab}
             onChange={setTab}
             items={[

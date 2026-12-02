@@ -47,12 +47,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../src/components/ui/dropdown-menu';
+import { Button } from '../src/components/ui/button';
+import { Collapse } from '../src/components/common/Collapse';
 import { Select } from '../src/components/ui/select';
-import { Tabs } from '../src/components/ui/tabs';
+import { DeclarativeTabs } from '../src/components/common/DeclarativeTabs';
 import { Combobox } from '../src/components/ui/combobox';
 import { AutoComplete } from '../src/components/ui/autocomplete';
 import { Sheet, SheetBody, SheetContent, SheetTitle } from '../src/components/ui/sheet';
-import { DataTable } from '../src/components/ui/table';
+import { DataTable } from '../src/components/common/DataTable';
 import { AgentUserMessage } from '../src/pages/agent/AgentMessage';
 import { I18nProvider, useI18n, useT, type MessageKey } from '../src/i18n';
 import { ThemeProvider } from '../src/theme/ThemeContext';
@@ -1358,7 +1360,7 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
       );
     }
     const { rerender } = renderWithOmc(
-      <Tabs
+      <DeclarativeTabs
         defaultActiveKey="tail"
         items={[
           { key: 'tail', label: 'Tail', children: <CounterPanel label="Tail count" /> },
@@ -1379,7 +1381,7 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     expect(screen.getByRole('button', { name: 'Tail count: 1' })).toBeTruthy();
 
     rerender(
-      <Tabs
+      <DeclarativeTabs
         destroyOnHidden
         defaultActiveKey="tail"
         items={[
@@ -2234,6 +2236,76 @@ describe('DataTable row slots', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].getAttribute('data-row-key')).toBe('p1');
     expect(rows[0].getAttribute('data-custom-row')).toBe('true');
+  });
+});
+
+describe('Button Base UI primitive and data-icon slots', () => {
+  it('emits inline-start and inline-end data-icon attributes on text buttons and omits them on icon-only buttons', () => {
+    const onDisabledHrefClick = vi.fn();
+    render(
+      <div>
+        <Button icon={<svg data-testid="glyph-start" />}>Save</Button>
+        <Button icon={<svg data-testid="glyph-end" />} iconPlacement="end">Next</Button>
+        <Button icon={<svg data-testid="glyph-only" />} aria-label="Refresh" aria-busy={true} />
+        <Button href="/docs" disabled onClick={onDisabledHrefClick}>Docs</Button>
+        <Button render={<a href="/console" />}>Console</Button>
+      </div>,
+    );
+
+    const startSlot = screen.getByTestId('glyph-start').closest('[data-slot="button-icon"]');
+    const endSlot = screen.getByTestId('glyph-end').closest('[data-slot="button-icon"]');
+    const onlySlot = screen.getByTestId('glyph-only').closest('[data-slot="button-icon"]');
+    expect(startSlot?.getAttribute('data-icon')).toBe('inline-start');
+    expect(endSlot?.getAttribute('data-icon')).toBe('inline-end');
+    expect(onlySlot?.hasAttribute('data-icon')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Refresh' }).getAttribute('aria-busy')).toBe('true');
+
+    const disabledLink = screen.getByRole('link', { name: 'Docs' });
+    expect(disabledLink.getAttribute('href')).toBeNull();
+    expect(disabledLink.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(disabledLink);
+    expect(onDisabledHrefClick).not.toHaveBeenCalled();
+
+    const renderedAnchor = screen.getByRole('link', { name: 'Console' });
+    expect(renderedAnchor.getAttribute('href')).toBe('/console');
+    expect(renderedAnchor.hasAttribute('role')).toBe(false);
+  });
+
+  it('renders numeric AccordionTrigger extra values such as 0', () => {
+    renderWithOmc(
+      <Collapse
+        items={[{ key: 'zero', label: 'Zero item', extra: 0, children: 'Body' }]}
+      />,
+    );
+    expect(screen.getByText('0')).toBeTruthy();
+  });
+
+  it('keeps DataTable outer last-row border removal from matching nested table rows', () => {
+    const { container } = renderWithOmc(
+      <DataTable
+        rowKey="id"
+        pagination={false}
+        columns={[
+          {
+            key: 'detail',
+            title: 'Detail',
+            render: () => (
+              <table data-testid="nested-table">
+                <tbody>
+                  <tr data-testid="nested-row" className="border-b">
+                    <td>Nested cell</td>
+                  </tr>
+                </tbody>
+              </table>
+            ),
+          },
+        ]}
+        dataSource={[{ id: 'row-1' }]}
+      />,
+    );
+    const body = container.querySelector('[data-slot="table-body"]');
+    expect(body?.className).toContain('[&>tr:last-child]:border-b-0');
+    expect(body?.className).not.toContain('[&_tr:last-child]:border-b-0');
   });
 });
 

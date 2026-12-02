@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 
-import { Collapse } from '@/components/ui/accordion';
+import { Collapse } from '@/components/common/Collapse';
 import { Combobox } from '@/components/ui/combobox';
 import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';

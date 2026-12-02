@@ -3,7 +3,7 @@ import { Segmented } from '@/components/ui/segmented';
 import { clsx } from 'clsx';
 import { CircleHelp, Layers } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { TabsList, TabsRoot, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EmptyState } from '../common/EmptyState';
 import { LoadingRegion } from '../common/Placeholder';
 import {
@@ -167,7 +167,7 @@ const ModelLensTabs: React.FC<ModelUsagePanelsProps> = (props) => {
     if (props.enabled && next !== lens) void dashboardModelsSwr.prefetch(queryClient, withGroupBy(props.query, groupingFor(next, modelView)));
   };
   return (
-    <TabsRoot value={lens} onValueChange={(next) => setLens(next as ModelPanelLens)} className="model-lens">
+    <Tabs value={lens} onValueChange={(next) => setLens(next as ModelPanelLens)} className="model-lens">
       <TabsList className="model-lens-list" aria-label={t('dash.models.lens_label')}>
         {(['models', 'clients'] as const).map((value) => (
           <TabsTrigger key={value} value={value} className="model-lens-tab" onPointerEnter={prefetch(value)} onFocus={prefetch(value)}>
@@ -175,7 +175,7 @@ const ModelLensTabs: React.FC<ModelUsagePanelsProps> = (props) => {
           </TabsTrigger>
         ))}
       </TabsList>
-    </TabsRoot>
+    </Tabs>
   );
 };
 

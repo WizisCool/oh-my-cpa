@@ -3,7 +3,7 @@ import { MetaLine } from '../common/MetaLine';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Collapse } from '@/components/ui/accordion';
+import { Collapse } from '@/components/common/Collapse';
 import { CloseOutlined, PlusOutlined } from '../icons';
 import { useT, type TFunc } from '../../i18n';
 import type { ManagementOAuthProviderModel } from '../../types/managementOAuthModelAlias';
