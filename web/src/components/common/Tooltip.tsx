@@ -172,7 +172,6 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
     const isPressedRef = React.useRef(false);
     const isOpenRef = React.useRef(false);
     const isRegisteredInGroupRef = React.useRef(false);
-    const notifiedCloseRef = React.useRef(false);
     const lastPointerRef = React.useRef<string>('mouse');
     const explicitOpenDelay = delay ?? mouseEnterDelay;
     const resolvedCloseDelay = closeDelay ?? group?.closeDelay ?? 0;
@@ -181,6 +180,8 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       hasCard ||
       (title !== undefined && title !== null && title !== '' && title !== false) ||
       (overlay !== undefined && overlay !== null && overlay !== false);
+    const isHoverEligibleRef = React.useRef(false);
+    isHoverEligibleRef.current = hasContent && !disabled && heldOpen === undefined && !isFocusOnly;
 
     // A plain-text hint that only repeats the trigger's own visible words never opens.
     const isEcho = React.useCallback(
@@ -197,24 +198,21 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       cancelTimers();
       if (isOpenRef.current) {
         isOpenRef.current = false;
-        notifiedCloseRef.current = true;
         if (isRegisteredInGroupRef.current) {
           isRegisteredInGroupRef.current = false;
-          group?.noteClose(resolvedId);
+          group?.noteClose(popupId);
         }
-        noteHintClosed();
       }
       setIsOpen(false);
-    }, [cancelTimers, group, resolvedId]);
+    }, [cancelTimers, group, popupId]);
     const openImmediately = React.useCallback(() => {
       cancelTimers();
       if (isOpenRef.current) return;
       isOpenRef.current = true;
-      notifiedCloseRef.current = false;
       isRegisteredInGroupRef.current = true;
-      group?.noteOpen(resolvedId, closeImmediately);
+      group?.noteOpen(popupId, closeImmediately);
       setIsOpen(true);
-    }, [cancelTimers, closeImmediately, group, resolvedId]);
+    }, [cancelTimers, closeImmediately, group, popupId]);
     const scheduleClose = React.useCallback(() => {
       if (openTimerRef.current !== undefined) {
         window.clearTimeout(openTimerRef.current);
@@ -274,14 +272,14 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
 
     const isShown = hasContent && !disabled && (heldOpen ?? isOpen);
     const wasShownRef = React.useRef(false);
-    const cleanupRef = React.useRef({ cancelTimers, group, resolvedId });
+    const cleanupRef = React.useRef({ cancelTimers, group, popupId });
 
     React.useLayoutEffect(() => {
-      cleanupRef.current = { cancelTimers, group, resolvedId };
-    }, [cancelTimers, group, resolvedId]);
+      cleanupRef.current = { cancelTimers, group, popupId };
+    }, [cancelTimers, group, popupId]);
 
     React.useEffect(() => () => {
-      const { cancelTimers: stopTimers, group: activeGroup, resolvedId: activeId } = cleanupRef.current;
+      const { cancelTimers: stopTimers, group: activeGroup, popupId: activeId } = cleanupRef.current;
       stopTimers();
       wasShownRef.current = false;
       isOpenRef.current = false;
@@ -292,6 +290,12 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
     }, []);
 
     React.useLayoutEffect(() => {
+      if (!hasContent || disabled || heldOpen !== undefined || isFocusOnly) {
+        if (openTimerRef.current !== undefined) {
+          window.clearTimeout(openTimerRef.current);
+          openTimerRef.current = undefined;
+        }
+      }
       if (isShown && triggerRef.current) {
         setPopupTarget(triggerRef.current);
       }
@@ -299,26 +303,24 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         setIsOpen(false);
       }
       if (wasShownRef.current && !isShown) {
-        if (!notifiedCloseRef.current && isRegisteredInGroupRef.current) {
+        if (isRegisteredInGroupRef.current) {
           isRegisteredInGroupRef.current = false;
-          group?.noteClose(resolvedId);
-          noteHintClosed();
+          group?.noteClose(popupId);
         }
-        notifiedCloseRef.current = false;
+        noteHintClosed();
         isOpenRef.current = false;
         setPopupTarget(null);
         afterOpenChange?.(false);
       } else if (!wasShownRef.current && isShown) {
-        notifiedCloseRef.current = false;
         isOpenRef.current = true;
         if (heldOpen === undefined && !isRegisteredInGroupRef.current) {
           isRegisteredInGroupRef.current = true;
-          group?.noteOpen(resolvedId, closeImmediately);
+          group?.noteOpen(popupId, closeImmediately);
         }
         afterOpenChange?.(true);
       }
       wasShownRef.current = isShown;
-    }, [isShown, disabled, afterOpenChange, closeImmediately, group, heldOpen, resolvedId]);
+    }, [isShown, disabled, hasContent, isFocusOnly, afterOpenChange, closeImmediately, group, heldOpen, popupId]);
 
     const resolveHoverDelay = () => {
       if (explicitOpenDelay !== undefined) return Math.max(0, explicitOpenDelay);
@@ -327,13 +329,13 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
     };
 
     const handleHoverIntent = (element: HTMLElement, warmOnly: boolean) => {
-      if (isFocusOnly || heldOpen !== undefined || disabled) return;
+      if (!isHoverEligibleRef.current) return;
       triggerRef.current = element;
       if (closeTimerRef.current !== undefined) {
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = undefined;
       }
-      if (!hasContent || isPressedRef.current || isOpenRef.current || openTimerRef.current !== undefined) return;
+      if (isPressedRef.current || isOpenRef.current || openTimerRef.current !== undefined) return;
       if (hasOpenPopup(element) || isEcho(element)) return;
       const waitMs = resolveHoverDelay();
       if (warmOnly && !(group?.isWarm() && waitMs === 0)) return;
@@ -343,7 +345,13 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       }
       openTimerRef.current = window.setTimeout(() => {
         openTimerRef.current = undefined;
-        if (element.isConnected && !isPressedRef.current && !hasOpenPopup(element) && !isEcho(element)) {
+        if (
+          isHoverEligibleRef.current &&
+          element.isConnected &&
+          !isPressedRef.current &&
+          !hasOpenPopup(element) &&
+          !isEcho(element)
+        ) {
           openImmediately();
         }
       }, waitMs);

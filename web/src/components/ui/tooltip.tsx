@@ -14,7 +14,7 @@ export interface TooltipGroupContextValue {
   closeDelay: number;
   timeout: number;
   isWarm: () => boolean;
-  noteOpen: (id: string, close: () => void) => void;
+  noteOpen: (id: string, close: () => void, isValid?: () => boolean) => void;
   noteClose: (id: string) => void;
 }
 
@@ -35,7 +35,7 @@ function TooltipProvider({
   timeout = DEFAULT_TOOLTIP_TIMEOUT_MS,
   children,
 }: TooltipPrimitive.Provider.Props) {
-  const activeRef = React.useRef<{ id: string; close: () => void } | null>(null);
+  const activeRef = React.useRef<{ id: string; close: () => void; isValid?: () => boolean } | null>(null);
   const isWarmRef = React.useRef(false);
   const cooldownTimerRef = React.useRef<number | undefined>(undefined);
 
@@ -57,22 +57,36 @@ function TooltipProvider({
       delay,
       closeDelay,
       timeout,
-      isWarm: () => activeRef.current !== null || isWarmRef.current,
-      noteOpen: (id, close) => {
+      isWarm: () => {
+        const active = activeRef.current;
+        if (active) {
+          if (active.isValid && !active.isValid()) {
+            activeRef.current = null;
+            isWarmRef.current = false;
+            clearCooldown();
+            active.close();
+            return false;
+          }
+          return true;
+        }
+        return isWarmRef.current;
+      },
+      noteOpen: (id, close, isValid) => {
         clearCooldown();
         const prev = activeRef.current;
-        activeRef.current = { id, close };
+        activeRef.current = { id, close, isValid };
         isWarmRef.current = true;
         if (prev && prev.id !== id) {
           prev.close();
         }
       },
       noteClose: (id) => {
-        if (activeRef.current?.id === id) {
-          activeRef.current = null;
-        } else if (activeRef.current !== null) {
+        // Only start the cooldown when releasing the currently active registration;
+        // if the provider already tore down (or another tooltip is active), do nothing.
+        if (activeRef.current?.id !== id) {
           return;
         }
+        activeRef.current = null;
         clearCooldown();
         if (timeout > 0) {
           isWarmRef.current = true;
@@ -99,7 +113,12 @@ function TooltipProvider({
   );
 }
 
-function TooltipRoot({ onOpenChange, actionsRef: callerActionsRef, ...props }: TooltipPrimitive.Root.Props) {
+function TooltipRoot<Payload = unknown>({
+  open: controlledOpen,
+  onOpenChange,
+  actionsRef: callerActionsRef,
+  ...props
+}: TooltipPrimitive.Root.Props<Payload>) {
   const group = useTooltipGroup();
   const id = React.useId();
   const localActionsRef = React.useRef<TooltipPrimitive.Root.Actions | null>(null);
@@ -125,6 +144,19 @@ function TooltipRoot({ onOpenChange, actionsRef: callerActionsRef, ...props }: T
     cleanupRef.current = { group, id };
   }, [group, id]);
 
+  // Synchronize committed visibility for controlled callers.
+  React.useLayoutEffect(() => {
+    if (controlledOpen === undefined) return;
+    if (controlledOpen && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      group?.noteOpen(id, () => localActionsRef.current?.close());
+    } else if (!controlledOpen && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      group?.noteClose(id);
+      noteHintClosed();
+    }
+  }, [controlledOpen, group, id]);
+
   React.useEffect(() => () => {
     if (wasOpenRef.current) {
       wasOpenRef.current = false;
@@ -135,8 +167,11 @@ function TooltipRoot({ onOpenChange, actionsRef: callerActionsRef, ...props }: T
   return (
     <TooltipPrimitive.Root
       {...props}
+      open={controlledOpen}
       actionsRef={actionsRef}
       onOpenChange={(nextOpen, details) => {
+        onOpenChange?.(nextOpen, details);
+        if (controlledOpen !== undefined || details.isCanceled) return;
         if (nextOpen) {
           wasOpenRef.current = true;
           group?.noteOpen(id, () => localActionsRef.current?.close());
@@ -145,7 +180,6 @@ function TooltipRoot({ onOpenChange, actionsRef: callerActionsRef, ...props }: T
           group?.noteClose(id);
           noteHintClosed();
         }
-        onOpenChange?.(nextOpen, details);
       }}
     />
   );
@@ -443,7 +477,7 @@ function DelegatedTooltipLayer() {
         return;
       }
       isShowing = true;
-      groupRef.current?.noteOpen(popupId, hide);
+      groupRef.current?.noteOpen(popupId, hide, () => element.isConnected);
       setTarget({ element, text, card: readTipCard(element.dataset.tipCard), side: resolveSide(element), isOpen: true });
     };
 

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Field as FieldPrimitive } from '@base-ui/react/field';
 import { Fieldset as FieldsetPrimitive } from '@base-ui/react/fieldset';
+import { useRender } from '@base-ui/react/use-render';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
@@ -109,6 +110,33 @@ export interface FieldLabelProps extends Omit<FieldPrimitive.Label.Props, 'class
   className?: string;
 }
 
+function StandaloneFieldLabel({
+  nativeLabel,
+  render,
+  classes,
+  content,
+  props,
+}: {
+  nativeLabel?: boolean;
+  render?: FieldPrimitive.Label.Props['render'];
+  classes: string;
+  content: React.ReactNode;
+  props: Omit<FieldLabelProps, 'required' | 'className' | 'children' | 'nativeLabel' | 'render'>;
+}) {
+  const { style, ...rest } = props;
+  return useRender({
+    defaultTagName: nativeLabel === false ? 'div' : 'label',
+    render: render as useRender.RenderProp,
+    props: {
+      'data-slot': 'field-label',
+      className: classes,
+      style: typeof style === 'function' ? undefined : style,
+      ...rest,
+      children: content,
+    },
+  });
+}
+
 function FieldLabel({ required, className, children, ...props }: FieldLabelProps) {
   const inField = React.useContext(InFieldContext);
   const classes = cn(
@@ -129,16 +157,15 @@ function FieldLabel({ required, className, children, ...props }: FieldLabelProps
   );
 
   if (!inField) {
-    const { nativeLabel: _nativeLabel, render: _render, style, ...labelProps } = props;
+    const { nativeLabel, render, ...rest } = props;
     return (
-      <label
-        data-slot="field-label"
-        className={classes}
-        style={typeof style === 'function' ? undefined : style}
-        {...labelProps}
-      >
-        {content}
-      </label>
+      <StandaloneFieldLabel
+        nativeLabel={nativeLabel}
+        render={render}
+        classes={classes}
+        content={content}
+        props={rest}
+      />
     );
   }
 
@@ -153,20 +180,35 @@ export interface FieldDescriptionProps extends Omit<FieldPrimitive.Description.P
   className?: string;
 }
 
+function StandaloneFieldDescription({
+  render,
+  classes,
+  props,
+}: {
+  render?: FieldPrimitive.Description.Props['render'];
+  classes: string;
+  props: Omit<FieldDescriptionProps, 'className' | 'render'>;
+}) {
+  const { style, ...rest } = props;
+  return useRender({
+    defaultTagName: 'p',
+    render: render as useRender.RenderProp,
+    props: {
+      'data-slot': 'field-description',
+      className: classes,
+      style: typeof style === 'function' ? undefined : style,
+      ...rest,
+    },
+  });
+}
+
 function FieldDescription({ className, ...props }: FieldDescriptionProps) {
   const inField = React.useContext(InFieldContext);
   const classes = cn('m-0 text-caption leading-normal text-muted-foreground', className);
 
   if (!inField) {
-    const { render: _render, style, ...pProps } = props;
-    return (
-      <p
-        data-slot="field-description"
-        className={classes}
-        style={typeof style === 'function' ? undefined : style}
-        {...pProps}
-      />
-    );
+    const { render, ...rest } = props;
+    return <StandaloneFieldDescription render={render} classes={classes} props={rest} />;
   }
 
   return <FieldPrimitive.Description data-slot="field-description" className={classes} {...props} />;
@@ -179,6 +221,34 @@ export interface FieldErrorItem {
 export interface FieldErrorProps extends Omit<FieldPrimitive.Error.Props, 'className'> {
   className?: string;
   errors?: ReadonlyArray<FieldErrorItem | undefined>;
+}
+
+function StandaloneFieldError({
+  render,
+  role,
+  classes,
+  explicitContent,
+  props,
+}: {
+  render?: FieldPrimitive.Error.Props['render'];
+  role: React.AriaRole | undefined;
+  classes: string;
+  explicitContent: React.ReactNode;
+  props: Omit<FieldErrorProps, 'className' | 'children' | 'errors' | 'match' | 'role' | 'render'>;
+}) {
+  const { style, ...rest } = props;
+  return useRender({
+    defaultTagName: 'div',
+    render: render as useRender.RenderProp,
+    props: {
+      role,
+      'data-slot': 'field-error',
+      className: classes,
+      style: typeof style === 'function' ? undefined : style,
+      ...rest,
+      children: explicitContent,
+    },
+  });
 }
 
 function FieldError({
@@ -223,17 +293,15 @@ function FieldError({
 
   if (!inField) {
     if (explicitContent === undefined || explicitContent === null) return null;
-    const { render: _render, style, ...divProps } = props;
+    const { render, ...rest } = props;
     return (
-      <div
+      <StandaloneFieldError
+        render={render}
         role={role}
-        data-slot="field-error"
-        className={classes}
-        style={typeof style === 'function' ? undefined : style}
-        {...divProps}
-      >
-        {explicitContent}
-      </div>
+        classes={classes}
+        explicitContent={explicitContent}
+        props={rest}
+      />
     );
   }
 

@@ -615,8 +615,15 @@ describe('Field', () => {
     expect(autoControl.value).toBe('bad-url');
     expect(autoField.getAttribute('data-invalid')).toBe('');
     expect(autoControl.getAttribute('data-invalid')).toBe('');
-    expect(screen.getByRole('alert').textContent).toBe('Invalid URL');
-    expect(autoControl.getAttribute('aria-describedby')).toBeTruthy();
+    const alertEl = screen.getByRole('alert');
+    expect(alertEl.textContent).toBe('Invalid URL');
+    const fieldDesc = autoField.querySelector('[data-slot="field-description"]');
+    const describedBy = (autoControl.getAttribute('aria-describedby') ?? '').split(/\s+/);
+    expect(alertEl.id).toBeTruthy();
+    expect(describedBy).toContain(alertEl.id);
+    if (fieldDesc?.id) {
+      expect(describedBy).toContain(fieldDesc.id);
+    }
 
     const declInput = screen.getByLabelText('API alias') as HTMLInputElement;
     const declField = screen.getByTestId('decl-field');
