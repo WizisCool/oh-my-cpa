@@ -180,14 +180,15 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       hasCard ||
       (title !== undefined && title !== null && title !== '' && title !== false) ||
       (overlay !== undefined && overlay !== null && overlay !== false);
+    const isHoverEligible = hasContent && !disabled && heldOpen === undefined && !isFocusOnly;
     const isHoverEligibleRef = React.useRef(false);
-    isHoverEligibleRef.current = hasContent && !disabled && heldOpen === undefined && !isFocusOnly;
 
     // A plain-text hint that only repeats the trigger's own visible words never opens.
     const isEcho = React.useCallback(
       (element: HTMLElement) => !hasCard && typeof title === 'string' && repeatsVisibleText(element, title),
       [hasCard, title],
     );
+    const isEchoRef = React.useRef(isEcho);
     const cancelTimers = React.useCallback(() => {
       if (openTimerRef.current !== undefined) window.clearTimeout(openTimerRef.current);
       openTimerRef.current = undefined;
@@ -290,7 +291,9 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
     }, []);
 
     React.useLayoutEffect(() => {
-      if (!hasContent || disabled || heldOpen !== undefined || isFocusOnly) {
+      isHoverEligibleRef.current = isHoverEligible;
+      isEchoRef.current = isEcho;
+      if (!isHoverEligible || (triggerRef.current && isEcho(triggerRef.current))) {
         if (openTimerRef.current !== undefined) {
           window.clearTimeout(openTimerRef.current);
           openTimerRef.current = undefined;
@@ -320,7 +323,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         afterOpenChange?.(true);
       }
       wasShownRef.current = isShown;
-    }, [isShown, disabled, hasContent, isFocusOnly, afterOpenChange, closeImmediately, group, heldOpen, popupId]);
+    }, [isShown, isHoverEligible, isEcho, disabled, afterOpenChange, closeImmediately, group, heldOpen, popupId]);
 
     const resolveHoverDelay = () => {
       if (explicitOpenDelay !== undefined) return Math.max(0, explicitOpenDelay);
@@ -328,7 +331,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       return hoverIntentDelay();
     };
 
-    const handleHoverIntent = (element: HTMLElement, warmOnly: boolean) => {
+    const handleHoverIntent = (element: HTMLElement) => {
       if (!isHoverEligibleRef.current) return;
       triggerRef.current = element;
       if (closeTimerRef.current !== undefined) {
@@ -336,9 +339,8 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         closeTimerRef.current = undefined;
       }
       if (isPressedRef.current || isOpenRef.current || openTimerRef.current !== undefined) return;
-      if (hasOpenPopup(element) || isEcho(element)) return;
+      if (hasOpenPopup(element) || isEchoRef.current(element)) return;
       const waitMs = resolveHoverDelay();
-      if (warmOnly && !(group?.isWarm() && waitMs === 0)) return;
       if (waitMs === 0) {
         openImmediately();
         return;
@@ -350,7 +352,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
           element.isConnected &&
           !isPressedRef.current &&
           !hasOpenPopup(element) &&
-          !isEcho(element)
+          !isEchoRef.current(element)
         ) {
           openImmediately();
         }
@@ -377,12 +379,15 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       onMouseLeave: compose(childProps.onMouseLeave, onMouseLeave),
       onPointerEnter: compose(compose(childProps.onPointerEnter, onPointerEnter), (event: React.PointerEvent<HTMLElement>) => {
         if (event.pointerType === 'touch') return;
-        handleHoverIntent(event.currentTarget, true);
+        if (isOpenRef.current && closeTimerRef.current !== undefined) {
+          window.clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = undefined;
+        }
       }),
       onContextMenu: compose(childProps.onContextMenu, onContextMenu),
       onPointerMove: compose(compose(childProps.onPointerMove, onPointerMove), (event: React.PointerEvent<HTMLElement>) => {
         if (event.pointerType === 'touch') return;
-        handleHoverIntent(event.currentTarget, false);
+        handleHoverIntent(event.currentTarget);
       }),
       onPointerLeave: compose(compose(childProps.onPointerLeave, onPointerLeave), (event: React.PointerEvent<HTMLElement>) => {
         if (event.pointerType === 'touch') return;

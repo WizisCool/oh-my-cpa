@@ -17,6 +17,8 @@ import {
   writeAuthShellHint,
 } from '../src/utils/reloadRecovery';
 import { Tooltip } from '../src/components/common/Tooltip';
+import { TooltipContent, TooltipRoot, TooltipTrigger } from '../src/components/ui/tooltip';
+import { resetHintWarmup } from '../src/components/common/tooltipIntent';
 import { progressTasks } from '../src/utils/progressTasks';
 import { AppDrawer } from '../src/components/common/AppDrawer';
 import { AppModal } from '../src/components/common/AppModal';
@@ -496,28 +498,42 @@ describe('Tooltip', () => {
   it('shares the root TooltipProvider warmup group across adjacent controls and honors overrides and intent guards', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const view = renderWithOmc(
-        <div>
-          <Tooltip title="Edit provider">
-            <button type="button" aria-label="Edit provider">E</button>
-          </Tooltip>
-          <Tooltip title="Delete provider">
-            <button type="button" aria-label="Delete provider">D</button>
-          </Tooltip>
-          <Tooltip title="Copy key">
-            <button type="button" aria-label="Copy key">C</button>
-          </Tooltip>
-          <Tooltip title="Custom delayed" mouseEnterDelay={120}>
-            <button type="button" aria-label="Custom delayed">M</button>
-          </Tooltip>
-          <Tooltip title="Save">
-            <button type="button">Save</button>
-          </Tooltip>
-          <Tooltip title="Expanded menu">
-            <button type="button" aria-expanded="true">Menu</button>
-          </Tooltip>
-        </div>,
-      );
+      let setFixtureState!: React.Dispatch<
+        React.SetStateAction<{ echoTitle: string; mountDisabledRoot: boolean }>
+      >;
+      function TooltipGroupFixture() {
+        const [state, update] = React.useState({ echoTitle: 'Save draft', mountDisabledRoot: false });
+        setFixtureState = update;
+        return (
+          <div>
+            <Tooltip title="Edit provider">
+              <button type="button" aria-label="Edit provider">E</button>
+            </Tooltip>
+            <Tooltip title="Delete provider">
+              <button type="button" aria-label="Delete provider">D</button>
+            </Tooltip>
+            <Tooltip title="Copy key">
+              <button type="button" aria-label="Copy key">C</button>
+            </Tooltip>
+            <Tooltip title="Custom delayed" mouseEnterDelay={120}>
+              <button type="button" aria-label="Custom delayed">M</button>
+            </Tooltip>
+            <Tooltip title={state.echoTitle}>
+              <button type="button">Save</button>
+            </Tooltip>
+            <Tooltip title="Expanded menu">
+              <button type="button" aria-expanded="true">Menu</button>
+            </Tooltip>
+            {state.mountDisabledRoot ? (
+              <TooltipRoot open disabled>
+                <TooltipTrigger render={<button type="button" aria-label="Disabled root">X</button>} />
+                <TooltipContent>Hidden disabled tooltip</TooltipContent>
+              </TooltipRoot>
+            ) : null}
+          </div>
+        );
+      }
+      const view = renderWithOmc(<TooltipGroupFixture />);
       try {
         const editBtn = screen.getByRole('button', { name: 'Edit provider' });
         const deleteBtn = screen.getByRole('button', { name: 'Delete provider' });
@@ -533,15 +549,33 @@ describe('Tooltip', () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(1); });
         expect(screen.getByRole('tooltip').textContent).toBe('Edit provider');
 
-        // Swift move to adjacent toolbar button opens immediately (0ms) inside the shared warmup group.
+        // A disabled controlled TooltipRoot must not register or close an already-open sibling tooltip.
+        await act(async () => {
+          setFixtureState((prev) => ({ ...prev, mountDisabledRoot: true }));
+        });
+        expect(screen.getByRole('tooltip').textContent).toBe('Edit provider');
+
+        // Stationary pointerenter while warm must NOT open; moving onto an adjacent control opens in 0ms.
         fireEvent.pointerLeave(editBtn, { pointerType: 'mouse' });
         fireEvent.pointerEnter(deleteBtn, { pointerType: 'mouse' });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+        fireEvent.pointerMove(deleteBtn, { pointerType: 'mouse' });
         expect(screen.getByRole('tooltip').textContent).toBe('Delete provider');
 
         // Leaving and waiting past the 400ms warmup timeout cools the group back to 350ms.
         fireEvent.pointerLeave(deleteBtn, { pointerType: 'mouse' });
         expect(screen.queryByRole('tooltip')).toBeNull();
         await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+
+        // Changing title to match the trigger's visible text mid-wait blocks opening on expiry.
+        fireEvent.pointerMove(echoBtn, { pointerType: 'mouse' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+        await act(async () => {
+          setFixtureState((prev) => ({ ...prev, echoTitle: 'Save' }));
+        });
+        await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+        fireEvent.pointerLeave(echoBtn, { pointerType: 'mouse' });
 
         fireEvent.pointerMove(copyBtn, { pointerType: 'mouse' });
         await act(async () => { await vi.advanceTimersByTimeAsync(349); });
@@ -567,6 +601,7 @@ describe('Tooltip', () => {
         view.unmount();
       }
     } finally {
+      resetHintWarmup();
       vi.useRealTimers();
     }
   });
@@ -621,9 +656,8 @@ describe('Field', () => {
     const describedBy = (autoControl.getAttribute('aria-describedby') ?? '').split(/\s+/);
     expect(alertEl.id).toBeTruthy();
     expect(describedBy).toContain(alertEl.id);
-    if (fieldDesc?.id) {
-      expect(describedBy).toContain(fieldDesc.id);
-    }
+    expect(fieldDesc?.id).toBeTruthy();
+    expect(describedBy).toContain(fieldDesc!.id);
 
     const declInput = screen.getByLabelText('API alias') as HTMLInputElement;
     const declField = screen.getByTestId('decl-field');

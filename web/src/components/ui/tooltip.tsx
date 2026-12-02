@@ -115,6 +115,7 @@ function TooltipProvider({
 
 function TooltipRoot<Payload = unknown>({
   open: controlledOpen,
+  disabled,
   onOpenChange,
   actionsRef: callerActionsRef,
   ...props
@@ -123,6 +124,7 @@ function TooltipRoot<Payload = unknown>({
   const id = React.useId();
   const localActionsRef = React.useRef<TooltipPrimitive.Root.Actions | null>(null);
   const wasOpenRef = React.useRef(false);
+  const isControlledShown = controlledOpen === true && !disabled;
 
   const actionsRef = React.useMemo<React.RefObject<TooltipPrimitive.Root.Actions | null>>(
     () => ({
@@ -144,18 +146,18 @@ function TooltipRoot<Payload = unknown>({
     cleanupRef.current = { group, id };
   }, [group, id]);
 
-  // Synchronize committed visibility for controlled callers.
+  // Synchronize committed visibility for controlled callers without registering disabled roots.
   React.useLayoutEffect(() => {
     if (controlledOpen === undefined) return;
-    if (controlledOpen && !wasOpenRef.current) {
+    if (isControlledShown && !wasOpenRef.current) {
       wasOpenRef.current = true;
       group?.noteOpen(id, () => localActionsRef.current?.close());
-    } else if (!controlledOpen && wasOpenRef.current) {
+    } else if (!isControlledShown && wasOpenRef.current) {
       wasOpenRef.current = false;
       group?.noteClose(id);
       noteHintClosed();
     }
-  }, [controlledOpen, group, id]);
+  }, [controlledOpen, isControlledShown, group, id]);
 
   React.useEffect(() => () => {
     if (wasOpenRef.current) {
@@ -168,6 +170,7 @@ function TooltipRoot<Payload = unknown>({
     <TooltipPrimitive.Root
       {...props}
       open={controlledOpen}
+      disabled={disabled}
       actionsRef={actionsRef}
       onOpenChange={(nextOpen, details) => {
         onOpenChange?.(nextOpen, details);

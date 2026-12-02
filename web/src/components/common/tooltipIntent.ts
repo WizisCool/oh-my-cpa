@@ -31,6 +31,11 @@ export function noteHintClosed(): void {
   lastClosedAt = performance.now();
 }
 
+/** Resets fallback hover-warmup state between tests. */
+export function resetHintWarmup(): void {
+  lastClosedAt = Number.NEGATIVE_INFINITY;
+}
+
 const CONTROL_SELECTOR = [
   'button', 'a[href]', 'input', 'select', 'textarea', 'summary', 'label',
   '[role="button"]', '[role="link"]', '[role="menuitem"]', '[role="tab"]', '[role="switch"]',

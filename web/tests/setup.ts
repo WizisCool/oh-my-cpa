@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, vi } from 'vitest';
 import { resetSettledRemoteSources } from '../src/components/common/RemoteImage';
+import { resetHintWarmup } from '../src/components/common/tooltipIntent';
 import { settlePendingRouteLoaders } from '../src/utils/routeLoader';
 import { finishOmcApi } from './support/omcApi';
 
@@ -87,6 +88,7 @@ afterEach(async () => {
     cleanup?.();
     clearTestQueryClients?.();
     resetSettledRemoteSources();
+    resetHintWarmup();
     await settlePendingRouteLoaders();
   } finally {
     vi.unstubAllGlobals();

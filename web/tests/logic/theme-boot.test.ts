@@ -1545,7 +1545,16 @@ test('form controls apply semantic warning shadow tokens and preserve borderless
   assert.match(fieldSrc, /<FieldPrimitive\.Root[\s\S]*?invalid=\{isInvalid\}[\s\S]*?disabled=\{Boolean\(isDisabled\)\}/);
   const exportBlockMatch = fieldSrc.match(/export\s*\{([\s\S]*?)\};/);
   assert.ok(exportBlockMatch, 'field.tsx must have a named export block');
-  const exportBlock = exportBlockMatch[1];
+  const exportedSymbols = new Set(
+    exportBlockMatch[1]
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const aliasMatch = entry.match(/^(?:type\s+)?\S+\s+as\s+(\S+)$/);
+        return aliasMatch ? aliasMatch[1] : entry.replace(/^type\s+/, '').trim();
+      }),
+  );
   for (const symbol of [
     'Field',
     'FieldRoot',
@@ -1557,21 +1566,27 @@ test('form controls apply semantic warning shadow tokens and preserve borderless
     'FieldSet',
     'FieldLegend',
   ]) {
-    assert.match(exportBlock, new RegExp(`\\b${symbol}\\b`), `field.tsx must export ${symbol}`);
+    assert.ok(exportedSymbols.has(symbol), `field.tsx must export ${symbol}`);
   }
 });
 
-test('App and renderWithOmc mount a single root TooltipProvider without inner Tooltip shadowing', () => {
+test('App and renderWithOmc mount a single root TooltipProvider wrapping routed UI without inner Tooltip shadowing', () => {
   const appSrc = readStrippedSource('App.tsx');
   assert.match(appSrc, /import\s*\{[^}]*\bTooltipProvider\b[^}]*\}\s*from\s*['"]\.\/components\/ui\/tooltip['"]/);
-  assert.match(appSrc, /<TooltipProvider\s+delay=\{350\}\s+closeDelay=\{0\}>/);
+  assert.match(
+    appSrc,
+    /<TooltipProvider\s+delay=\{350\}\s+closeDelay=\{0\}>[\s\S]*?<AppRoutes\s*\/>[\s\S]*?<\/TooltipProvider>/,
+  );
   assert.equal((appSrc.match(/<TooltipProvider\b/g) ?? []).length, 1, 'App.tsx must mount exactly one TooltipProvider');
 
   const renderHelperSrc = stripCodeComments(
     readFileSync(new URL('../support/render.tsx', import.meta.url), 'utf8'),
   );
   assert.match(renderHelperSrc, /import\s*\{[^}]*\bTooltipProvider\b[^}]*\}\s*from\s*['"]\.\.\/\.\.\/src\/components\/ui\/tooltip['"]/);
-  assert.match(renderHelperSrc, /<TooltipProvider\s+delay=\{350\}\s+closeDelay=\{0\}>/);
+  assert.match(
+    renderHelperSrc,
+    /<TooltipProvider\s+delay=\{350\}\s+closeDelay=\{0\}>[\s\S]*?\{routed\}[\s\S]*?<\/TooltipProvider>/,
+  );
   assert.equal((renderHelperSrc.match(/<TooltipProvider\b/g) ?? []).length, 1, 'render.tsx must mount exactly one TooltipProvider');
 
   const commonTooltipSrc = readStrippedSource('components/common/Tooltip.tsx');
