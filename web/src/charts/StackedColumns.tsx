@@ -53,7 +53,8 @@ export interface StackedColumnsProps extends Omit<React.ComponentProps<'div'>, '
   /** The columns worth a time label; a narrow plot shows every so many of them. */
   tickIndices: readonly number[];
   tickLabel: (index: number) => string;
-  readout: (index: number) => StackedReadout | null;
+  /** The readout for a column, and the series read in it when one is. */
+  readout: (index: number, seriesId: string | null) => StackedReadout | null;
   /** Draws a value axis with gridlines; without it the columns stand on a baseline alone. */
   formatValue?: (value: number) => string;
   /** A series the reader chose: the others step back. */
@@ -79,10 +80,13 @@ const SWEEP_THRESHOLD = 4;
  */
 const REACH_PX = { mouse: 8, touch: 20 } as const;
 
-/** What is being read: a column, and the segment in it when the pointer is on one. */
+/**
+ * What is being read: a column, and the series in it when the pointer or the keys are on one. The
+ * series is held by id, so a redraw that reorders the stack keeps reading the same series.
+ */
 interface Reading {
   at: number;
-  rank: number | null;
+  id: string | null;
 }
 
 /**
@@ -166,11 +170,14 @@ export function StackedColumns({
 
   const [reading, setReading] = React.useState<Reading | null>(null);
   const at = reading !== null && reading.at < count ? reading.at : null;
-  const rank = at === null ? null : reading?.rank ?? null;
+  const readRank = at === null || !reading?.id ? -1 : series.findIndex((item) => item.id === reading.id);
+  // A series no longer drawn in the column - gone from the stack or now too thin - is not read.
+  const rank = at !== null && readRank >= 0 && (shownLayouts[at]?.segments[readRank]?.h ?? 0) > 0 ? readRank : null;
   const pickedId = rank === null ? null : series[rank]?.id ?? null;
+  const idAt = (index: number | null) => (index === null ? null : series[index]?.id ?? null);
   const isTouchReadingRef = React.useRef(false);
   const read = React.useCallback((next: Reading | null) => {
-    setReading((current) => (current?.at === next?.at && current?.rank === next?.rank ? current : next));
+    setReading((current) => (current?.at === next?.at && current?.id === next?.id ? current : next));
   }, []);
   const clearReading = React.useCallback(() => {
     isTouchReadingRef.current = false;
@@ -259,13 +266,13 @@ export function StackedColumns({
       : null;
     if (hit) {
       const column = Array.prototype.indexOf.call(columnsRef.current?.children ?? [], hit.parentElement);
-      if (column >= 0) return { at: column, rank: Number(hit.dataset.rank) };
+      if (column >= 0) return { at: column, id: idAt(Number(hit.dataset.rank)) };
     }
     const layout = shownLayouts[index];
     const share = (box.bottom - clientY) / box.height;
     const reach = (pointerType === 'touch' ? REACH_PX.touch : REACH_PX.mouse) / box.height;
     if (!layout || share > layout.top + reach) return null;
-    return { at: index, rank: segmentAt(layout, share) };
+    return { at: index, id: idAt(segmentAt(layout, share)) };
   };
 
   // A sweep is drawn by moving one band - no render per column crossed - and committed on release.
@@ -358,17 +365,17 @@ export function StackedColumns({
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       if (at === null) return;
       event.preventDefault();
-      read({ at, rank: stepSegment(shownLayouts[at], rank, event.key) });
+      read({ at, id: idAt(stepSegment(shownLayouts[at], rank, event.key)) });
       return;
     }
     const next = stepColumn(at, event.key, count);
     if (next === null) return;
     event.preventDefault();
     isTouchReadingRef.current = false;
-    read({ at: next, rank: null });
+    read({ at: next, id: null });
   };
 
-  const current = at === null ? null : readout(at);
+  const current = at === null ? null : readout(at, pickedId);
   const isEased = count * Math.max(1, series.length) <= EASED_SEGMENT_LIMIT;
 
   return (

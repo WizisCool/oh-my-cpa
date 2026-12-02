@@ -71,8 +71,11 @@ function seriesKey(id: string): string {
 
 /**
  * The one readout both drawings give a bucket: the series that moved in it, then the bucket's total.
+ * It names every contributor, the ones folded into the remainder included; a reading of the drawn
+ * remainder itself lists the drawn series instead, so that segment has a row of its own and nothing
+ * is counted twice.
  */
-function useBucketReadout({ bucketStarts, bucket, tooltipGroups, totals, totalSamples, colorOf, labelOf, metric, showTotal, totalLabel }: InsightsTrendChartProps) {
+function useBucketReadout({ bucketStarts, bucket, groups, tooltipGroups, totals, totalSamples, colorOf, labelOf, metric, showTotal, totalLabel }: InsightsTrendChartProps) {
   const t = useT();
   const { theme } = useTheme();
   const { style } = useTokenDisplayStyle();
@@ -87,12 +90,16 @@ function useBucketReadout({ bucketStarts, bucket, tooltipGroups, totals, totalSa
     [formatMetric, isAdditive, style, t],
   );
 
-  return (idx: number): StackedReadout => {
+  return (idx: number, seriesId: string | null = null): StackedReadout => {
+    const isDrawnOnly = seriesId !== null
+      && !tooltipGroups.some((group) => group.id === seriesId)
+      && groups.some((group) => group.id === seriesId);
+    const contributors = isDrawnOnly ? groups : tooltipGroups;
     const heading = dayjs(bucketStarts[idx]).format(TOOLTIP_FORMATS[bucket]);
     const total = totals[idx] ?? null;
     if (total === null) return { heading, rows: [{ value: t('insights.no_requests_bucket') }] };
 
-    const contributorRows = tooltipGroups
+    const contributorRows = contributors
       .filter((group) => {
         const val = group.values[idx];
         return val !== null && val !== undefined && val !== 0;
@@ -104,7 +111,7 @@ function useBucketReadout({ bucketStarts, bucket, tooltipGroups, totals, totalSa
           name: labelOf(group.id),
           color: colorOf(group.id),
           value: formatMetric(metric, val, style),
-          share: isAdditive && tooltipGroups.length > 1 ? formatShare(total > 0 ? val / total : null) : undefined,
+          share: isAdditive && contributors.length > 1 ? formatShare(total > 0 ? val / total : null) : undefined,
           note: sampleNote(group.samples[idx] ?? 0),
         };
       });
