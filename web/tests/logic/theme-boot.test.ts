@@ -1869,3 +1869,25 @@ test('Combobox keeps caller layout classes on its outer control box and Switch l
     );
   }
 });
+
+test('ButtonGroup tolerates Base UI focus-guard and portal-owner siblings when a split trigger opens', () => {
+  const buttonGroupSrc = readStrippedSource('components/ui/button-group.tsx');
+  assert.doesNotMatch(buttonGroupSrc, /:first-child/);
+  assert.doesNotMatch(buttonGroupSrc, /:last-child/);
+  assert.doesNotMatch(buttonGroupSrc, /\[data-slot=button\]\+\[data-slot=button\]/);
+
+  const requiredClasses = [
+    '[&>[data-slot=button]~[data-slot=button]]:rounded-l-none',
+    '[&>[data-slot=button]:has(~[data-slot=button])]:rounded-r-none',
+    '[&>[data-slot=button]~[data-slot=button]]:border-l-[length:var(--hairline)]',
+    '[&>[data-slot=button]~[data-slot=button]]:border-l-border',
+    '[&>[data-slot=button][data-variant=primary]~[data-slot=button][data-variant=primary]]:border-l-[color-mix(in_srgb,var(--primary-on)_22%,transparent)]',
+    '[&>[data-slot=button][data-split-caret]]:w-[26px]',
+    '[&>[data-slot=button][data-split-caret]]:min-w-[26px]',
+    '[&>[data-slot=button][data-split-caret]]:px-0',
+  ] as const;
+  for (const token of requiredClasses) {
+    assert.ok(buttonGroupSrc.includes(token), `button-group.tsx must declare ${token}`);
+  }
+  assert.equal(cn(...requiredClasses), requiredClasses.join(' '));
+});
