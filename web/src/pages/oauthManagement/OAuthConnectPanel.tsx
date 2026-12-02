@@ -45,10 +45,11 @@ const GROUP_TITLES: Record<OAuthProviderGroup, MessageKey> = {
  * What kind of publisher a sign-in belongs to, on the card itself.
  *
  * A portal an OMC plugin declares carries the OMC origin badge: compact (logo mark only,
- * with tooltip and accessible label) inside dense picker grids and select rows so repeated
- * publisher text does not compete with provider names, and labelled in the selected provider
- * header. Another plugin's portal is plainly a plugin portal. The console's own sign-ins
- * carry no tag: they are the section they sit in.
+ * with tooltip and accessible label) inside the dense picker tile grid so repeated
+ * publisher text does not compete with provider names, and labelled in select options and
+ * the selected provider header so keyboard and screen-reader users always have the name
+ * without hover. Another plugin's portal is plainly a plugin portal. The console's own
+ * sign-ins carry no tag: they are the section they sit in.
  */
 function ProviderKindTag({ choice, isCompact = false }: { choice: OAuthProviderChoice; isCompact?: boolean }) {
   const t = useT();
@@ -159,7 +160,7 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
       <span className="inline-flex items-center gap-2">
         <ProviderBrandIcon mark={candidate} size={18} />
         <span>{candidate.title}</span>
-        <ProviderKindTag choice={candidate} isCompact />
+        <ProviderKindTag choice={candidate} />
       </span>
     ),
   }));

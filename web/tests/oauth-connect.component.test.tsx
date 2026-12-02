@@ -493,13 +493,11 @@ it('uses an icon-only OMC mark tag on OAuth picker tiles and keeps the full labe
     expect(communityTile.querySelector('[data-plugin-origin]')).toBeNull();
     expect(communityTile.textContent).toContain(t('oauth.plugin_tag'));
 
-    // Selecting the OMC tile opens the single-provider header with the full origin label
-    // while keeping the select trigger compact.
+    // Selecting the OMC tile opens the single-provider header and select value with the full origin label.
     await act(async () => { fireEvent.click(omcTile); });
     const badges = [...surface.baseElement.querySelectorAll<HTMLElement>('[data-plugin-origin="omc"]')];
-    const labelled = badges.find((badge) => !badge.classList.contains('is-icon-only'));
-    expect(labelled?.textContent?.trim()).toBe(t('plugin.badge_omc'));
-    expect(badges.some((badge) => badge.classList.contains('is-icon-only'))).toBe(true);
+    expect(badges.length).toBeGreaterThan(0);
+    expect(badges.every((badge) => !badge.classList.contains('is-icon-only') && badge.textContent?.trim() === t('plugin.badge_omc'))).toBe(true);
   } finally {
     surface.unmount();
   }
