@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip';
 import { hasOpenPopup, hoverIntentDelay, noteHintClosed, repeatsVisibleText } from '@/components/common/tooltipIntent';
 import { readTipCard, type TipCard, type TipTone } from '@/components/common/tipCard';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { cn } from '@/lib/utils';
 
 const TooltipProvider = TooltipPrimitive.Provider;
@@ -35,7 +36,8 @@ function TooltipContent({
         align={align}
         sideOffset={sideOffset}
         collisionPadding={12}
-        className={cn('z-[1160]', !interactive && 'pointer-events-none')}
+        style={{ zIndex: OVERLAY_Z.tooltip }}
+        className={cn(!interactive && 'pointer-events-none')}
       >
         <TooltipPrimitive.Popup
           data-slot="tooltip"

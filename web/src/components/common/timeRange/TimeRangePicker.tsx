@@ -2,6 +2,7 @@ import type { MessageKey } from '../../../i18n/catalog';
 import React from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Sheet, SheetBody, SheetContent, SheetHeader } from '@/components/ui/sheet';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { Button } from '@/components/ui/button';
 import { DropdownCaret } from '@/components/ui/dropdown-caret';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -332,7 +333,7 @@ export const TimeRangePicker: React.FC<TimeRangePickerProps> = ({
         >
           <SheetContent
             side="bottom"
-            zIndex={1050}
+            zIndex={OVERLAY_Z.popover}
             destroyOnHidden
             className="time-range-sheet h-auto max-h-[92dvh]"
           >

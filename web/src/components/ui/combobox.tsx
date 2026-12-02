@@ -5,6 +5,7 @@ import { Check, Loader2, Plus, Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { LineSlot } from '@/components/ui/line-slot';
 import { DropdownCaret } from '@/components/ui/dropdown-caret';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 
 export type ComboboxValue = string | number;
 
@@ -780,7 +781,8 @@ export function Combobox<
             align="start"
             sideOffset={6}
             collisionPadding={12}
-            className="z-[1150] outline-none"
+            style={{ zIndex: OVERLAY_Z.select }}
+            className="outline-none"
           >
             <PopoverPrimitive.Popup
               data-slot="combobox-content"

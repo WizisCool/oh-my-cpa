@@ -57,6 +57,7 @@ import {
 import { mixOklab, mixSrgb, oklchHue, oklchLightness } from '../../src/theme/colorMath.ts';
 import { RADIUS } from '../../src/theme/radius.ts';
 import { TEXT } from '../../src/theme/typography.ts';
+import { OVERLAY_Z } from '../../src/components/ui/overlay-z.ts';
 import { cn } from '../../src/lib/utils.ts';
 
 const indexHTML = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
@@ -714,6 +715,56 @@ test('slider thumb uses the semantic knob background token instead of a theme-mo
   const sliderTsx = readStrippedSource('components/ui/slider.tsx');
   assert.match(sliderTsx, /\bbg-knob\b/);
   assert.doesNotMatch(sliderTsx, /data-theme-mode/);
+});
+
+test('OVERLAY_Z defines a strictly monotonic overlay ladder with no raw overlay z-index classes left in web/src', () => {
+  const orderedLayers = [
+    'sheet',
+    'modal',
+    'popover',
+    'dropdownMenu',
+    'confirm',
+    'lightbox',
+    'toast',
+    'select',
+    'tooltip',
+  ] as const;
+  assert.deepEqual(Object.keys(OVERLAY_Z), orderedLayers);
+
+  for (let i = 0; i < orderedLayers.length; i += 1) {
+    const layer = orderedLayers[i]!;
+    const value = OVERLAY_Z[layer];
+    assert.ok(Number.isInteger(value) && value >= 1000, `OVERLAY_Z.${layer} must be an integer >= 1000`);
+    if (i > 0) {
+      const prevLayer = orderedLayers[i - 1]!;
+      const prevValue = OVERLAY_Z[prevLayer];
+      assert.ok(
+        value > prevValue,
+        `OVERLAY_Z.${layer} (${value}) must be greater than OVERLAY_Z.${prevLayer} (${prevValue})`,
+      );
+      assert.ok(
+        value - prevValue >= 2,
+        `OVERLAY_Z.${layer} (${value}) must leave a gap >= 2 above OVERLAY_Z.${prevLayer} (${prevValue}) so z + 1 surfaces never collide`,
+      );
+    }
+  }
+
+  const rawTailwindOverlayZ: string[] = [];
+  const hardcodedOverlayZ: string[] = [];
+  for (const entry of getSourceEntries()) {
+    const relativePosix = entry.relative.split(path.sep).join('/');
+    const text = strippedSource(entry);
+    if (/\bz-\[1[01]\d{2}\]/.test(text)) {
+      rawTailwindOverlayZ.push(relativePosix);
+    }
+    if (entry.isTs && relativePosix !== 'components/ui/overlay-z.ts') {
+      if (/\bzIndex\s*[:=]\s*\{?\s*1[01]\d{2}\b/.test(text) || /\bhasHigherOpenOverlay\(\s*1[01]\d{2}\b/.test(text)) {
+        hardcodedOverlayZ.push(relativePosix);
+      }
+    }
+  }
+  assert.deepEqual(rawTailwindOverlayZ, []);
+  assert.deepEqual(hardcodedOverlayZ, []);
 });
 
 const STRING_LITERAL_RE = /(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;

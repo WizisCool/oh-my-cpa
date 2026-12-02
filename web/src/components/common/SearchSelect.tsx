@@ -1,6 +1,7 @@
 import React from 'react';
 import { Combobox, type ComboboxOption, type ComboboxProps, type ComboboxValue } from '@/components/ui/combobox';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader } from '@/components/ui/sheet';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { Button } from '@/components/ui/button';
 import clsx from 'clsx';
 import { useT } from '../../i18n';
@@ -116,7 +117,7 @@ export function SearchSelect<
       >
         <SheetContent
           side="bottom"
-          zIndex={1150}
+          zIndex={OVERLAY_Z.select}
           destroyOnHidden
           className={styles['sheet']}
           style={{

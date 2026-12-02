@@ -1,5 +1,6 @@
 import React from 'react';
 import { hasHigherOpenOverlay } from '@/components/ui/dialog';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -115,7 +116,7 @@ export function ConfirmDialogHost() {
           if (
             (details.reason === 'escape-key' || details.reason === 'outside-press') &&
             ((details.reason === 'escape-key' && details.event.defaultPrevented) ||
-              hasHigherOpenOverlay(1081, popupRef.current))
+              hasHigherOpenOverlay(OVERLAY_Z.confirm + 1, popupRef.current))
           ) {
             details.cancel();
             return;
@@ -127,10 +128,10 @@ export function ConfirmDialogHost() {
       <AlertDialogPortal>
         <AlertDialogBackdrop
           data-slot="alert-dialog-backdrop"
-          style={{ zIndex: 1080 }}
-          className="omc-overlay-backdrop fixed inset-0 z-[1080] bg-overlay"
+          style={{ zIndex: OVERLAY_Z.confirm }}
+          className="omc-overlay-backdrop fixed inset-0 bg-overlay"
         />
-        <AlertDialogViewport style={{ zIndex: 1081 }} className="fixed inset-0 z-[1081] flex items-center justify-center p-4 max-sm:items-end max-sm:p-0">
+        <AlertDialogViewport style={{ zIndex: OVERLAY_Z.confirm + 1 }} className="fixed inset-0 flex items-center justify-center p-4 max-sm:items-end max-sm:p-0">
           <AlertDialogPopup
             ref={popupRef}
             data-slot="alert-dialog-content"

@@ -3,6 +3,7 @@ import { Dialog as SheetPrimitive } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { effectiveOverlayZIndex, hasHigherOpenOverlay } from '@/components/ui/dialog';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 
 export type SheetSide = 'right' | 'left' | 'top' | 'bottom';
 
@@ -30,7 +31,7 @@ export function Sheet({ onOpenChange, afterOpenChange, ...props }: SheetProps) {
               return;
             }
             if (details.reason === 'escape-key' || details.reason === 'outside-press') {
-              const ownZ = popupRef.current ? effectiveOverlayZIndex(popupRef.current) : 1001;
+              const ownZ = popupRef.current ? effectiveOverlayZIndex(popupRef.current) : OVERLAY_Z.sheet + 1;
               if (
                 (details.reason === 'escape-key' && details.event.defaultPrevented) ||
                 hasHigherOpenOverlay(ownZ, popupRef.current)
@@ -68,7 +69,7 @@ export function SheetContent({
   surface = 'elevated',
   destroyOnHidden = false,
   hasOpened = true,
-  zIndex = 1000,
+  zIndex = OVERLAY_Z.sheet,
   backdropClassName,
   className,
   style,

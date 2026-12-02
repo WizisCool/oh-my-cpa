@@ -11,6 +11,7 @@ import {
   DialogViewport,
   hasHigherOpenOverlay,
 } from '@/components/ui/dialog';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { Button, type ButtonProps } from '@/components/ui/button';
 import { CloseOutlined, LeftOutlined } from '../icons';
 import { useVisibleViewport } from '../../hooks/useVisibleViewport';
@@ -75,12 +76,10 @@ export function AppModal({
   keyboard = true,
   mask = true,
   /**
-   * Default z-index sits above Sheet/AppDrawer (1000/1001) regardless of portal mount order,
-   * while remaining below Popover (1050), TimeRangePicker mobile sheet (1050), SearchSelect mobile
-   * sheet (1055), DropdownMenu (1060), ConfirmDialogHost (1080), lightbox (1100), Toast (1120),
-   * Select/Combobox (1150), and Tooltip (1160).
+   * Default z-index from `OVERLAY_Z` (`web/src/components/ui/overlay-z.ts`), layered above
+   * Sheet/AppDrawer regardless of portal mount order and below higher floating overlays.
    */
-  zIndex = 1020,
+  zIndex = OVERLAY_Z.modal,
   afterOpenChange,
   className,
   children,

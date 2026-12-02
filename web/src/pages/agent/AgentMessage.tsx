@@ -8,6 +8,7 @@ import {
   DialogTitle,
   DialogViewport,
 } from '@/components/ui/dialog';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ActionBarPrimitive, MessagePartPrimitive, MessagePrimitive, groupPartByType, useAuiState } from '@assistant-ui/react';
@@ -120,10 +121,10 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
         }}
       >
         <DialogPortal>
-          <DialogBackdrop style={{ zIndex: 1100 }} className="omc-overlay-backdrop fixed inset-0 z-[1100] bg-overlay" />
+          <DialogBackdrop style={{ zIndex: OVERLAY_Z.lightbox }} className="omc-overlay-backdrop fixed inset-0 bg-overlay" />
           <DialogViewport
-            style={{ zIndex: 1101 }}
-            className="fixed inset-0 z-[1101] flex items-center justify-center p-6"
+            style={{ zIndex: OVERLAY_Z.lightbox + 1 }}
+            className="fixed inset-0 flex items-center justify-center p-6"
             onClick={() => setActiveIndex(null)}
           >
             <DialogPopup

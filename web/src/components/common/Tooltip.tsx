@@ -1,4 +1,5 @@
 import React from 'react';
+import { OVERLAY_Z } from '@/components/ui/overlay-z';
 import { TipCardView, TooltipPrimitive } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { TipCard } from './tipCard';
@@ -311,8 +312,8 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
                   align={align}
                   sideOffset={6}
                   collisionPadding={12}
-                  style={{ zIndex: 1160, ...styles?.root }}
-                  className={cn('z-[1160] pointer-events-none', classNames?.root)}
+                  style={{ zIndex: OVERLAY_Z.tooltip, ...styles?.root }}
+                  className={cn('pointer-events-none', classNames?.root)}
                 >
                   <TooltipPrimitive.Popup
                     id={resolvedId}
