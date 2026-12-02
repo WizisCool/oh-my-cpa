@@ -17,6 +17,8 @@ import {
   writeAuthShellHint,
 } from '../src/utils/reloadRecovery';
 import { Tooltip } from '../src/components/common/Tooltip';
+import { TooltipContent, TooltipRoot, TooltipTrigger } from '../src/components/ui/tooltip';
+import { resetHintWarmup } from '../src/components/common/tooltipIntent';
 import { progressTasks } from '../src/utils/progressTasks';
 import { AppDrawer } from '../src/components/common/AppDrawer';
 import { AppModal } from '../src/components/common/AppModal';
@@ -55,6 +57,18 @@ import { Combobox } from '../src/components/ui/combobox';
 import { AutoComplete } from '../src/components/ui/autocomplete';
 import { Sheet, SheetBody, SheetContent, SheetTitle } from '../src/components/ui/sheet';
 import { DataTable } from '../src/components/common/DataTable';
+import {
+  Field,
+  FieldControl,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldRoot,
+  FieldSet,
+} from '../src/components/ui/field';
+import { Input } from '../src/components/ui/input';
 import { AgentUserMessage } from '../src/pages/agent/AgentMessage';
 import { I18nProvider, useI18n, useT, type MessageKey } from '../src/i18n';
 import { ThemeProvider } from '../src/theme/ThemeContext';
@@ -479,6 +493,212 @@ describe('Tooltip', () => {
 
     fireEvent.scroll(document);
     expect(chart.querySelector('[data-slot="chart-tooltip"]')).toBeNull();
+  });
+
+  it('shares the root TooltipProvider warmup group across adjacent controls and honors overrides and intent guards', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let setFixtureState!: React.Dispatch<
+        React.SetStateAction<{ echoTitle: string; mountDisabledRoot: boolean }>
+      >;
+      function TooltipGroupFixture() {
+        const [state, update] = React.useState({ echoTitle: 'Save draft', mountDisabledRoot: false });
+        setFixtureState = update;
+        return (
+          <div>
+            <Tooltip title="Edit provider">
+              <button type="button" aria-label="Edit provider">E</button>
+            </Tooltip>
+            <Tooltip title="Delete provider">
+              <button type="button" aria-label="Delete provider">D</button>
+            </Tooltip>
+            <Tooltip title="Copy key">
+              <button type="button" aria-label="Copy key">C</button>
+            </Tooltip>
+            <Tooltip title="Custom delayed" mouseEnterDelay={120}>
+              <button type="button" aria-label="Custom delayed">M</button>
+            </Tooltip>
+            <Tooltip title={state.echoTitle}>
+              <button type="button">Save</button>
+            </Tooltip>
+            <Tooltip title="Expanded menu">
+              <button type="button" aria-expanded="true">Menu</button>
+            </Tooltip>
+            {state.mountDisabledRoot ? (
+              <TooltipRoot open disabled>
+                <TooltipTrigger render={<button type="button" aria-label="Disabled root">X</button>} />
+                <TooltipContent>Hidden disabled tooltip</TooltipContent>
+              </TooltipRoot>
+            ) : null}
+          </div>
+        );
+      }
+      const view = renderWithOmc(<TooltipGroupFixture />);
+      try {
+        const editBtn = screen.getByRole('button', { name: 'Edit provider' });
+        const deleteBtn = screen.getByRole('button', { name: 'Delete provider' });
+        const copyBtn = screen.getByRole('button', { name: 'Copy key' });
+        const customBtn = screen.getByRole('button', { name: 'Custom delayed' });
+        const echoBtn = screen.getByRole('button', { name: 'Save' });
+        const expandedBtn = screen.getByRole('button', { name: 'Menu' });
+
+        // Cold hover waits the root provider's 350ms delay.
+        fireEvent.pointerMove(editBtn, { pointerType: 'mouse' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(349); });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(screen.getByRole('tooltip').textContent).toBe('Edit provider');
+
+        // A disabled controlled TooltipRoot must not register or close an already-open sibling tooltip.
+        await act(async () => {
+          setFixtureState((prev) => ({ ...prev, mountDisabledRoot: true }));
+        });
+        expect(screen.getByRole('tooltip').textContent).toBe('Edit provider');
+
+        // Stationary pointerenter while warm must NOT open; moving onto an adjacent control opens in 0ms.
+        fireEvent.pointerLeave(editBtn, { pointerType: 'mouse' });
+        fireEvent.pointerEnter(deleteBtn, { pointerType: 'mouse' });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+        fireEvent.pointerMove(deleteBtn, { pointerType: 'mouse' });
+        expect(screen.getByRole('tooltip').textContent).toBe('Delete provider');
+
+        // Leaving and waiting past the 400ms warmup timeout cools the group back to 350ms.
+        fireEvent.pointerLeave(deleteBtn, { pointerType: 'mouse' });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+        await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+
+        // Changing title to match the trigger's visible text mid-wait blocks opening on expiry.
+        fireEvent.pointerMove(echoBtn, { pointerType: 'mouse' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+        await act(async () => {
+          setFixtureState((prev) => ({ ...prev, echoTitle: 'Save' }));
+        });
+        await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+        fireEvent.pointerLeave(echoBtn, { pointerType: 'mouse' });
+
+        fireEvent.pointerMove(copyBtn, { pointerType: 'mouse' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(349); });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(screen.getByRole('tooltip').textContent).toBe('Copy key');
+        fireEvent.pointerLeave(copyBtn, { pointerType: 'mouse' });
+
+        // Explicit mouseEnterDelay override still applies even while the group is warm.
+        fireEvent.pointerMove(customBtn, { pointerType: 'mouse' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(119); });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(screen.getByRole('tooltip').textContent).toBe('Custom delayed');
+        fireEvent.pointerLeave(customBtn, { pointerType: 'mouse' });
+
+        // Echo and open-popup guards keep redundant hints quiet even while warm.
+        fireEvent.pointerMove(echoBtn, { pointerType: 'mouse' });
+        fireEvent.pointerMove(expandedBtn, { pointerType: 'mouse' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+      } finally {
+        view.unmount();
+      }
+    } finally {
+      resetHintWarmup();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('Field', () => {
+  it('propagates invalid and disabled states across Base UI composable primitives and preserves declarative bindings', () => {
+    const onAliasClick = vi.fn();
+    const { rerender } = render(
+      <FieldSet disabled={false}>
+        <FieldLegend>Endpoint settings</FieldLegend>
+        <FieldDescription>Shared settings for upstream calls</FieldDescription>
+        <FieldGroup>
+          <FieldRoot data-testid="auto-field" invalid>
+            <FieldLabel required>Endpoint URL</FieldLabel>
+            <FieldControl defaultValue="bad-url" />
+            <FieldDescription>Enter an HTTPS origin</FieldDescription>
+            <FieldError errors={[{ message: 'Invalid URL' }, { message: 'Invalid URL' }]} />
+          </FieldRoot>
+          <Field
+            data-testid="decl-field"
+            label="API alias"
+            htmlFor="decl-alias-input"
+            hint="Optional display name"
+          >
+            <Input id="decl-alias-input" defaultValue="prod" onClick={onAliasClick} />
+          </Field>
+          <Field
+            data-testid="disabled-decl-field"
+            label="Read-only key"
+            htmlFor="decl-disabled-input"
+            disabled
+          >
+            <Input id="decl-disabled-input" defaultValue="locked" disabled />
+          </Field>
+        </FieldGroup>
+      </FieldSet>,
+    );
+
+    const group = screen.getByRole('group', { name: 'Endpoint settings' });
+    expect(group.getAttribute('data-slot')).toBe('field-set');
+    expect(screen.getByText('Shared settings for upstream calls').getAttribute('data-slot')).toBe('field-description');
+
+    const autoControl = screen.getByLabelText(/Endpoint URL/) as HTMLInputElement;
+    const autoField = screen.getByTestId('auto-field');
+    expect(autoControl.value).toBe('bad-url');
+    expect(autoField.getAttribute('data-invalid')).toBe('');
+    expect(autoControl.getAttribute('data-invalid')).toBe('');
+    const alertEl = screen.getByRole('alert');
+    expect(alertEl.textContent).toBe('Invalid URL');
+    const fieldDesc = autoField.querySelector('[data-slot="field-description"]');
+    const describedBy = (autoControl.getAttribute('aria-describedby') ?? '').split(/\s+/);
+    expect(alertEl.id).toBeTruthy();
+    expect(describedBy).toContain(alertEl.id);
+    expect(fieldDesc?.id).toBeTruthy();
+    expect(describedBy).toContain(fieldDesc!.id);
+
+    const declInput = screen.getByLabelText('API alias') as HTMLInputElement;
+    const declField = screen.getByTestId('decl-field');
+    const declLabel = declField.querySelector('label') as HTMLLabelElement;
+    expect(declInput.id).toBe('decl-alias-input');
+    expect(declLabel.control).toBe(declInput);
+    fireEvent.click(declLabel);
+    expect(onAliasClick).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Optional display name')).toBeTruthy();
+
+    const disabledDeclField = screen.getByTestId('disabled-decl-field');
+    expect(disabledDeclField.getAttribute('data-disabled')).toBe('');
+    expect(disabledDeclField.hasAttribute('disabled')).toBe(false);
+
+    // Disabling the enclosing FieldSet propagates data-disabled to nested FieldRoot and FieldControl.
+    rerender(
+      <FieldSet disabled>
+        <FieldLegend variant="label">Endpoint settings</FieldLegend>
+        <FieldGroup>
+          <FieldRoot data-testid="auto-field">
+            <FieldLabel>Endpoint URL</FieldLabel>
+            <FieldControl defaultValue="https://api.example.com" />
+          </FieldRoot>
+          <Field
+            data-testid="decl-field"
+            label="API alias"
+            htmlFor="decl-alias-input"
+            hint="Optional display name"
+            error="Alias already exists"
+          >
+            <Input id="decl-alias-input" defaultValue="prod" />
+          </Field>
+        </FieldGroup>
+      </FieldSet>,
+    );
+
+    expect(screen.getByTestId('auto-field').getAttribute('data-disabled')).toBe('');
+    expect((screen.getByLabelText('Endpoint URL') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByTestId('decl-field').getAttribute('data-invalid')).toBe('');
+    expect(screen.getByRole('alert').textContent).toBe('Alias already exists');
+    expect(screen.queryByText('Optional display name')).toBeNull();
   });
 });
 

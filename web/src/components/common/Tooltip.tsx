@@ -1,6 +1,6 @@
 import React from 'react';
 import { OVERLAY_Z } from '@/components/ui/overlay-z';
-import { TipCardView, TooltipPrimitive } from '@/components/ui/tooltip';
+import { TipCardView, TooltipPrimitive, useTooltipGroup } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { TipCard } from './tipCard';
 import { hasOpenPopup, hoverIntentDelay, isControl, noteHintClosed, repeatsVisibleText } from './tooltipIntent';
@@ -57,6 +57,12 @@ export interface TooltipProps extends TriggerEvents, Omit<React.AriaAttributes, 
   placement?: TooltipPlacement;
   open?: boolean;
   disabled?: boolean;
+  /** Open delay override in milliseconds; defaults to the root `TooltipProvider` delay. */
+  delay?: number;
+  /** Alias for `delay` (milliseconds) when callers override hover open delay. */
+  mouseEnterDelay?: number;
+  /** Close delay override in milliseconds; defaults to the root `TooltipProvider` closeDelay. */
+  closeDelay?: number;
   id?: string;
   className?: string;
   openClassName?: string;
@@ -118,6 +124,9 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       children,
       open: heldOpen,
       disabled = false,
+      delay,
+      mouseEnterDelay,
+      closeDelay,
       isTapReadable = false,
       isFocusOnly = false,
       title,
@@ -154,54 +163,98 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
     const [isOpen, setIsOpen] = React.useState(false);
     const [popupTarget, setPopupTarget] = React.useState<HTMLElement | null>(null);
     const popupId = React.useId();
+    const resolvedId = id ?? popupId;
     const triggerRef = React.useRef<HTMLElement | null>(null);
+    const group = useTooltipGroup();
 
-    const timerRef = React.useRef<number | undefined>(undefined);
+    const openTimerRef = React.useRef<number | undefined>(undefined);
+    const closeTimerRef = React.useRef<number | undefined>(undefined);
     const isPressedRef = React.useRef(false);
+    const isOpenRef = React.useRef(false);
+    const isRegisteredInGroupRef = React.useRef(false);
     const lastPointerRef = React.useRef<string>('mouse');
+    const explicitOpenDelay = delay ?? mouseEnterDelay;
+    const resolvedCloseDelay = closeDelay ?? group?.closeDelay ?? 0;
     const hasCard = Boolean(card && (card.heading || card.rows?.length || card.notes?.some(Boolean)));
     const hasContent =
       hasCard ||
       (title !== undefined && title !== null && title !== '' && title !== false) ||
       (overlay !== undefined && overlay !== null && overlay !== false);
+    const isHoverEligible = hasContent && !disabled && heldOpen === undefined && !isFocusOnly;
+    const isHoverEligibleRef = React.useRef(false);
 
     // A plain-text hint that only repeats the trigger's own visible words never opens.
-    const isEcho = (element: HTMLElement) => !hasCard && typeof title === 'string' && repeatsVisibleText(element, title);
-    const cancelPending = React.useCallback(() => {
-      if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
-      timerRef.current = undefined;
+    const isEcho = React.useCallback(
+      (element: HTMLElement) => !hasCard && typeof title === 'string' && repeatsVisibleText(element, title),
+      [hasCard, title],
+    );
+    const isEchoRef = React.useRef(isEcho);
+    const cancelTimers = React.useCallback(() => {
+      if (openTimerRef.current !== undefined) window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = undefined;
+      if (closeTimerRef.current !== undefined) window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = undefined;
     }, []);
-    const close = React.useCallback(() => {
-      cancelPending();
+    const closeImmediately = React.useCallback(() => {
+      cancelTimers();
+      if (isOpenRef.current) {
+        isOpenRef.current = false;
+        if (isRegisteredInGroupRef.current) {
+          isRegisteredInGroupRef.current = false;
+          group?.noteClose(popupId);
+        }
+      }
       setIsOpen(false);
-    }, [cancelPending]);
-
-    React.useEffect(() => cancelPending, [cancelPending]);
+    }, [cancelTimers, group, popupId]);
+    const openImmediately = React.useCallback(() => {
+      cancelTimers();
+      if (isOpenRef.current) return;
+      isOpenRef.current = true;
+      isRegisteredInGroupRef.current = true;
+      group?.noteOpen(popupId, closeImmediately);
+      setIsOpen(true);
+    }, [cancelTimers, closeImmediately, group, popupId]);
+    const scheduleClose = React.useCallback(() => {
+      if (openTimerRef.current !== undefined) {
+        window.clearTimeout(openTimerRef.current);
+        openTimerRef.current = undefined;
+      }
+      if (!isOpenRef.current) return;
+      if (resolvedCloseDelay <= 0) {
+        closeImmediately();
+        return;
+      }
+      if (closeTimerRef.current !== undefined) window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = undefined;
+        closeImmediately();
+      }, resolvedCloseDelay);
+    }, [closeImmediately, resolvedCloseDelay]);
 
     React.useEffect(() => {
       if (!isOpen) return;
       const handleOutsidePress = (event: Event) => {
         const trigger = triggerRef.current;
-        if (!trigger || !(event.target instanceof Node) || !trigger.contains(event.target)) close();
+        if (!trigger || !(event.target instanceof Node) || !trigger.contains(event.target)) closeImmediately();
       };
       const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') close();
+        if (event.key === 'Escape') closeImmediately();
       };
       document.addEventListener('pointerdown', handleOutsidePress, true);
       document.addEventListener('touchstart', handleOutsidePress, { capture: true, passive: true });
       document.addEventListener('keydown', handleKeyDown, true);
-      document.addEventListener('scroll', close, { capture: true, passive: true });
-      document.addEventListener('visibilitychange', close);
-      window.addEventListener('blur', close);
+      document.addEventListener('scroll', closeImmediately, { capture: true, passive: true });
+      document.addEventListener('visibilitychange', closeImmediately);
+      window.addEventListener('blur', closeImmediately);
       return () => {
         document.removeEventListener('pointerdown', handleOutsidePress, true);
         document.removeEventListener('touchstart', handleOutsidePress, true);
         document.removeEventListener('keydown', handleKeyDown, true);
-        document.removeEventListener('scroll', close, true);
-        document.removeEventListener('visibilitychange', close);
-        window.removeEventListener('blur', close);
+        document.removeEventListener('scroll', closeImmediately, true);
+        document.removeEventListener('visibilitychange', closeImmediately);
+        window.removeEventListener('blur', closeImmediately);
       };
-    }, [isOpen, close]);
+    }, [isOpen, closeImmediately]);
 
     const child = React.isValidElement<ChildProps>(children) ? children : <span>{children}</span>;
     const childProps = child.props;
@@ -220,22 +273,92 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
 
     const isShown = hasContent && !disabled && (heldOpen ?? isOpen);
     const wasShownRef = React.useRef(false);
+    const cleanupRef = React.useRef({ cancelTimers, group, popupId });
 
     React.useLayoutEffect(() => {
+      cleanupRef.current = { cancelTimers, group, popupId };
+    }, [cancelTimers, group, popupId]);
+
+    React.useEffect(() => () => {
+      const { cancelTimers: stopTimers, group: activeGroup, popupId: activeId } = cleanupRef.current;
+      stopTimers();
+      wasShownRef.current = false;
+      isOpenRef.current = false;
+      if (isRegisteredInGroupRef.current) {
+        isRegisteredInGroupRef.current = false;
+        activeGroup?.noteClose(activeId);
+      }
+    }, []);
+
+    React.useLayoutEffect(() => {
+      isHoverEligibleRef.current = isHoverEligible;
+      isEchoRef.current = isEcho;
+      if (!isHoverEligible || (triggerRef.current && isEcho(triggerRef.current))) {
+        if (openTimerRef.current !== undefined) {
+          window.clearTimeout(openTimerRef.current);
+          openTimerRef.current = undefined;
+        }
+      }
       if (isShown && triggerRef.current) {
         setPopupTarget(triggerRef.current);
       }
+      if ((disabled || heldOpen === false) && isOpenRef.current) {
+        setIsOpen(false);
+      }
       if (wasShownRef.current && !isShown) {
+        if (isRegisteredInGroupRef.current) {
+          isRegisteredInGroupRef.current = false;
+          group?.noteClose(popupId);
+        }
         noteHintClosed();
+        isOpenRef.current = false;
         setPopupTarget(null);
         afterOpenChange?.(false);
       } else if (!wasShownRef.current && isShown) {
+        isOpenRef.current = true;
+        if (heldOpen === undefined && !isRegisteredInGroupRef.current) {
+          isRegisteredInGroupRef.current = true;
+          group?.noteOpen(popupId, closeImmediately);
+        }
         afterOpenChange?.(true);
       }
       wasShownRef.current = isShown;
-    }, [isShown, afterOpenChange]);
+    }, [isShown, isHoverEligible, isEcho, disabled, afterOpenChange, closeImmediately, group, heldOpen, popupId]);
 
-    const resolvedId = id ?? popupId;
+    const resolveHoverDelay = () => {
+      if (explicitOpenDelay !== undefined) return Math.max(0, explicitOpenDelay);
+      if (group) return group.isWarm() ? 0 : Math.max(0, group.delay);
+      return hoverIntentDelay();
+    };
+
+    const handleHoverIntent = (element: HTMLElement) => {
+      if (!isHoverEligibleRef.current) return;
+      triggerRef.current = element;
+      if (closeTimerRef.current !== undefined) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = undefined;
+      }
+      if (isPressedRef.current || isOpenRef.current || openTimerRef.current !== undefined) return;
+      if (hasOpenPopup(element) || isEchoRef.current(element)) return;
+      const waitMs = resolveHoverDelay();
+      if (waitMs === 0) {
+        openImmediately();
+        return;
+      }
+      openTimerRef.current = window.setTimeout(() => {
+        openTimerRef.current = undefined;
+        if (
+          isHoverEligibleRef.current &&
+          element.isConnected &&
+          !isPressedRef.current &&
+          !hasOpenPopup(element) &&
+          !isEchoRef.current(element)
+        ) {
+          openImmediately();
+        }
+      }, waitMs);
+    };
+
     const trigger = React.cloneElement(child, {
       ...forwardedProps,
       ref: attachTrigger,
@@ -254,46 +377,46 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       onTouchStart: compose(childProps.onTouchStart, onTouchStart),
       onMouseEnter: compose(childProps.onMouseEnter, onMouseEnter),
       onMouseLeave: compose(childProps.onMouseLeave, onMouseLeave),
-      onPointerEnter: compose(childProps.onPointerEnter, onPointerEnter),
+      onPointerEnter: compose(compose(childProps.onPointerEnter, onPointerEnter), (event: React.PointerEvent<HTMLElement>) => {
+        if (event.pointerType === 'touch') return;
+        if (isOpenRef.current && closeTimerRef.current !== undefined) {
+          window.clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = undefined;
+        }
+      }),
       onContextMenu: compose(childProps.onContextMenu, onContextMenu),
       onPointerMove: compose(compose(childProps.onPointerMove, onPointerMove), (event: React.PointerEvent<HTMLElement>) => {
-        if (event.pointerType === 'touch' || isFocusOnly || heldOpen !== undefined) return;
-        triggerRef.current = event.currentTarget;
-        if (!hasContent || isPressedRef.current || isOpen || timerRef.current !== undefined) return;
-        const element = event.currentTarget;
-        if (hasOpenPopup(element) || isEcho(element)) return;
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = undefined;
-          if (element.isConnected && !isPressedRef.current && !hasOpenPopup(element)) setIsOpen(true);
-        }, hoverIntentDelay());
+        if (event.pointerType === 'touch') return;
+        handleHoverIntent(event.currentTarget);
       }),
       onPointerLeave: compose(compose(childProps.onPointerLeave, onPointerLeave), (event: React.PointerEvent<HTMLElement>) => {
         if (event.pointerType === 'touch') return;
         isPressedRef.current = false;
-        close();
+        scheduleClose();
       }),
       onPointerDown: compose(compose(childProps.onPointerDown, onPointerDown), (event: React.PointerEvent<HTMLElement>) => {
         lastPointerRef.current = event.pointerType;
         triggerRef.current = event.currentTarget;
         if (event.pointerType === 'touch') return;
         isPressedRef.current = true;
-        close();
+        closeImmediately();
       }),
       onClick: compose(compose(childProps.onClick, onClick), (event: React.MouseEvent<HTMLElement>) => {
         const isTap = lastPointerRef.current === 'touch';
         lastPointerRef.current = 'mouse';
-        if (!isTap || !hasContent || isFocusOnly || heldOpen !== undefined) return;
+        if (!isTap || !hasContent || disabled || isFocusOnly || heldOpen !== undefined) return;
         if (!isTapReadable && isControl(event.currentTarget)) return;
         if (isEcho(event.currentTarget)) return;
-        setIsOpen((current) => !current);
+        if (isOpenRef.current) closeImmediately();
+        else openImmediately();
       }),
       onFocus: compose(compose(childProps.onFocus, onFocus), (event: React.FocusEvent<HTMLElement>) => {
         const element = event.currentTarget;
-        if (!hasContent || heldOpen !== undefined || !element.matches(':focus-visible') || hasOpenPopup(element) || isEcho(element)) return;
+        if (!hasContent || disabled || heldOpen !== undefined || !element.matches(':focus-visible') || hasOpenPopup(element) || isEcho(element)) return;
         triggerRef.current = element;
-        setIsOpen(true);
+        openImmediately();
       }),
-      onBlur: compose(compose(childProps.onBlur, onBlur), () => close()),
+      onBlur: compose(compose(childProps.onBlur, onBlur), () => closeImmediately()),
     });
 
     const { side, align } = resolvePlacement(placement);
@@ -303,35 +426,33 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       <>
         {trigger}
         {isShown && popupTarget && renderedContent !== null && renderedContent !== undefined && renderedContent !== '' && (
-          <TooltipPrimitive.Provider delay={0}>
-            <TooltipPrimitive.Root open>
-              <TooltipPrimitive.Portal>
-                <TooltipPrimitive.Positioner
-                  anchor={popupTarget}
-                  side={side}
-                  align={align}
-                  sideOffset={6}
-                  collisionPadding={12}
-                  style={{ zIndex: OVERLAY_Z.tooltip, ...styles?.root }}
-                  className={cn('pointer-events-none', classNames?.root)}
+          <TooltipPrimitive.Root open>
+            <TooltipPrimitive.Portal>
+              <TooltipPrimitive.Positioner
+                anchor={popupTarget}
+                side={side}
+                align={align}
+                sideOffset={6}
+                collisionPadding={12}
+                style={{ zIndex: OVERLAY_Z.tooltip, ...styles?.root }}
+                className={cn('pointer-events-none', classNames?.root)}
+              >
+                <TooltipPrimitive.Popup
+                  id={resolvedId}
+                  role="tooltip"
+                  data-slot="tooltip"
+                  style={styles?.container}
+                  className={cn(
+                    'omc-float-surface max-w-[min(320px,calc(100vw-24px))] rounded-md bg-popover text-caption leading-tight text-popover-foreground shadow-float break-words',
+                    hasCard ? 'px-3 py-2' : 'px-2.5 py-1.5',
+                    classNames?.container,
+                  )}
                 >
-                  <TooltipPrimitive.Popup
-                    id={resolvedId}
-                    role="tooltip"
-                    data-slot="tooltip"
-                    style={styles?.container}
-                    className={cn(
-                      'omc-float-surface max-w-[min(320px,calc(100vw-24px))] rounded-md bg-popover text-caption leading-tight text-popover-foreground shadow-float break-words',
-                      hasCard ? 'px-3 py-2' : 'px-2.5 py-1.5',
-                      classNames?.container,
-                    )}
-                  >
-                    {renderedContent}
-                  </TooltipPrimitive.Popup>
-                </TooltipPrimitive.Positioner>
-              </TooltipPrimitive.Portal>
-            </TooltipPrimitive.Root>
-          </TooltipPrimitive.Provider>
+                  {renderedContent}
+                </TooltipPrimitive.Popup>
+              </TooltipPrimitive.Positioner>
+            </TooltipPrimitive.Portal>
+          </TooltipPrimitive.Root>
         )}
       </>
     );
