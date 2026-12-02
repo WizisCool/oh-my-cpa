@@ -2,7 +2,9 @@ import React from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLinkItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -335,31 +337,43 @@ export function InstalledPluginsPanel({
                           <DropdownMenu>
                             <DropdownMenuTrigger render={moreButton} />
                             <DropdownMenuContent placement="bottomRight">
-                              {repositoryURL && (
-                                <DropdownMenuItem
-                                  icon={<GithubOutlined />}
-                                  render={<a href={repositoryURL} target="_blank" rel="noreferrer noopener" />}
-                                >
-                                  {t('plugin.open_repository')}
-                                </DropdownMenuItem>
+                              {(repositoryURL || hasHomepage) && (
+                                <>
+                                  <DropdownMenuGroup>
+                                    {repositoryURL && (
+                                      <DropdownMenuLinkItem
+                                        icon={<GithubOutlined />}
+                                        href={repositoryURL}
+                                        target="_blank"
+                                        rel="noreferrer noopener"
+                                      >
+                                        {t('plugin.open_repository')}
+                                      </DropdownMenuLinkItem>
+                                    )}
+                                    {hasHomepage && (
+                                      <DropdownMenuLinkItem
+                                        icon={<ExternalLinkOutlined />}
+                                        href={homepageURL}
+                                        target="_blank"
+                                        rel="noreferrer noopener"
+                                      >
+                                        {t('plugin.open_homepage')}
+                                      </DropdownMenuLinkItem>
+                                    )}
+                                  </DropdownMenuGroup>
+                                  <DropdownMenuSeparator />
+                                </>
                               )}
-                              {hasHomepage && (
+                              <DropdownMenuGroup>
                                 <DropdownMenuItem
-                                  icon={<ExternalLinkOutlined />}
-                                  render={<a href={homepageURL} target="_blank" rel="noreferrer noopener" />}
+                                  icon={<DeleteOutlined />}
+                                  danger
+                                  disabled={isDemo || isUpdating}
+                                  onClick={() => setPendingDeleteId(plugin.id)}
                                 >
-                                  {t('plugin.open_homepage')}
+                                  {isDemo ? <Tooltip title={t('demo.blocked')}>{t('plugin.delete')}</Tooltip> : t('plugin.delete')}
                                 </DropdownMenuItem>
-                              )}
-                              {(repositoryURL || hasHomepage) && <DropdownMenuSeparator />}
-                              <DropdownMenuItem
-                                icon={<DeleteOutlined />}
-                                danger
-                                disabled={isDemo || isUpdating}
-                                onClick={() => setPendingDeleteId(plugin.id)}
-                              >
-                                {isDemo ? <Tooltip title={t('demo.blocked')}>{t('plugin.delete')}</Tooltip> : t('plugin.delete')}
-                              </DropdownMenuItem>
+                              </DropdownMenuGroup>
                             </DropdownMenuContent>
                           </DropdownMenu>
                         )}

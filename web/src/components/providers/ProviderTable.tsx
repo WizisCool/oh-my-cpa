@@ -4,7 +4,9 @@ import clsx from 'clsx';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLinkItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -531,27 +533,33 @@ export function ProviderTable({
               }
             />
             <DropdownMenuContent placement="bottomRight">
-              <DropdownMenuItem icon={<EditOutlined />} onClick={() => handleOpenEdit(record)}>
-                {t('common.edit')}
-              </DropdownMenuItem>
-              <DropdownMenuItem icon={<RenameOutlined />} onClick={() => setRenamingID(record.id)}>
-                {t('af.rename')}
-              </DropdownMenuItem>
-              <DropdownMenuItem icon={<PictureOutlined />} onClick={() => openIconPicker(record)}>
-                {t('pro.change_icon')}
-              </DropdownMenuItem>
-              {website && (
-                <DropdownMenuItem
-                  icon={<ExternalLinkOutlined />}
-                  render={<a href={website} target="_blank" rel="noopener noreferrer" />}
-                >
-                  {t('pro.field_website')}
+              <DropdownMenuGroup>
+                <DropdownMenuItem icon={<EditOutlined />} onClick={() => handleOpenEdit(record)}>
+                  {t('common.edit')}
                 </DropdownMenuItem>
-              )}
+                <DropdownMenuItem icon={<RenameOutlined />} onClick={() => setRenamingID(record.id)}>
+                  {t('af.rename')}
+                </DropdownMenuItem>
+                <DropdownMenuItem icon={<PictureOutlined />} onClick={() => openIconPicker(record)}>
+                  {t('pro.change_icon')}
+                </DropdownMenuItem>
+                {website && (
+                  <DropdownMenuLinkItem
+                    icon={<ExternalLinkOutlined />}
+                    href={website}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t('pro.field_website')}
+                  </DropdownMenuLinkItem>
+                )}
+              </DropdownMenuGroup>
               <DropdownMenuSeparator />
-              <DropdownMenuItem icon={<DeleteOutlined />} danger onClick={confirmDelete}>
-                {t('common.delete')}
-              </DropdownMenuItem>
+              <DropdownMenuGroup>
+                <DropdownMenuItem icon={<DeleteOutlined />} danger onClick={confirmDelete}>
+                  {t('common.delete')}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
           <RowContextHandle name={record.name} variant="inline" />

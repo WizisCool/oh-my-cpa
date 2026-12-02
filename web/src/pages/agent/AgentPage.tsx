@@ -4,6 +4,7 @@ import { clsx } from 'clsx';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -520,17 +521,19 @@ export function AgentPage() {
             }
           />
           <DropdownMenuContent placement="bottomRight">
-            {(['html', 'image', 'json'] as const).map((format) => (
-              <DropdownMenuItem
-                key={format}
-                onClick={() => {
-                  setIsExportMenuOpen(false);
-                  exportConversation(format);
-                }}
-              >
-                {t(`agent.export.${format}`)}
-              </DropdownMenuItem>
-            ))}
+            <DropdownMenuGroup>
+              {(['html', 'image', 'json'] as const).map((format) => (
+                <DropdownMenuItem
+                  key={format}
+                  onClick={() => {
+                    setIsExportMenuOpen(false);
+                    exportConversation(format);
+                  }}
+                >
+                  {t(`agent.export.${format}`)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       )}

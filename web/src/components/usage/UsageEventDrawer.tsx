@@ -11,6 +11,7 @@ import { DropdownCaret } from '@/components/ui/dropdown-caret';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -771,24 +772,26 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
                   }
                 />
                 <DropdownMenuContent side="top" align="end">
-                  <DropdownMenuItem
-                    icon={<FileTextOutlined />}
-                    onClick={() => downloadRecordLog('log')}
-                  >
-                    {t('events.download_record_log_text')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    icon={<CodeOutlined />}
-                    onClick={() => downloadRecordLog('json')}
-                  >
-                    {t('events.download_record_log_json')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    icon={<CopyOutlined />}
-                    onClick={() => void copyRecordLogJson()}
-                  >
-                    {t('events.export_copy_json')}
-                  </DropdownMenuItem>
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem
+                      icon={<FileTextOutlined />}
+                      onClick={() => downloadRecordLog('log')}
+                    >
+                      {t('events.download_record_log_text')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      icon={<CodeOutlined />}
+                      onClick={() => downloadRecordLog('json')}
+                    >
+                      {t('events.download_record_log_json')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      icon={<CopyOutlined />}
+                      onClick={() => void copyRecordLogJson()}
+                    >
+                      {t('events.export_copy_json')}
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
             </ButtonGroup>

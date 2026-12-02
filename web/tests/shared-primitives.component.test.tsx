@@ -36,6 +36,16 @@ import { SummaryStrip } from '../src/components/common/SummaryStrip';
 import { MaskedText } from '../src/components/common/MaskedText';
 import { MarkArtwork } from '../src/components/common/MarkArtwork';
 import { RemoteImage } from '../src/components/common/RemoteImage';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuLinkItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '../src/components/ui/dropdown-menu';
 import { Select } from '../src/components/ui/select';
 import { Tabs } from '../src/components/ui/tabs';
 import { Combobox } from '../src/components/ui/combobox';
@@ -1163,6 +1173,178 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(trigger.textContent).toContain('All protocols');
+  });
+
+  it('wraps ungrouped and mixed Select options inside SelectGroup in input order without breaking selection', async () => {
+    const onUngroupedChange = vi.fn();
+    const ungroupedView = renderWithOmc(
+      <Select
+        aria-label="Simple scope"
+        placeholder="Pick one"
+        onChange={onUngroupedChange}
+        options={[
+          { value: 'alpha', label: 'Alpha' },
+          { value: 'beta', label: 'Beta' },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Simple scope' }));
+    const simpleList = await waitFor(() => {
+      const list = document.querySelector<HTMLElement>('[data-slot="select-list"]');
+      expect(list).not.toBeNull();
+      return list!;
+    });
+    expect(simpleList.querySelectorAll(':scope > [data-slot="select-item"]')).toHaveLength(0);
+    const simpleGroups = simpleList.querySelectorAll<HTMLElement>(':scope > [data-slot="select-group"]');
+    expect(simpleGroups).toHaveLength(1);
+    expect(simpleGroups[0].querySelector('[data-slot="select-group-label"]')).toBeNull();
+    expect(
+      Array.from(simpleGroups[0].querySelectorAll('[role="option"]')).map((node) => node.textContent?.trim()),
+    ).toEqual(['Alpha', 'Beta']);
+
+    fireEvent.click(screen.getByRole('option', { name: 'Beta' }));
+    expect(onUngroupedChange).toHaveBeenCalledWith('beta', { value: 'beta', label: 'Beta' });
+    ungroupedView.unmount();
+
+    const onMixedChange = vi.fn();
+    renderWithOmc(
+      <Select
+        aria-label="Mixed scope"
+        placeholder="Pick mixed"
+        onChange={onMixedChange}
+        options={[
+          { value: 'auto', label: 'Auto' },
+          { value: 'fast', label: 'Fast' },
+          {
+            label: 'Providers',
+            options: [
+              { value: 'openai', label: 'OpenAI' },
+              { value: 'claude', label: 'Claude' },
+            ],
+          },
+          { value: 'custom', label: 'Custom' },
+          {
+            label: 'Fallback',
+            options: [{ value: 'local', label: 'Local' }],
+          },
+        ]}
+      />,
+    );
+
+    const mixedTrigger = screen.getByRole('combobox', { name: 'Mixed scope' });
+    fireEvent.click(mixedTrigger);
+    const mixedList = await waitFor(() => {
+      const list = document.querySelector<HTMLElement>('[data-slot="select-list"]');
+      expect(list).not.toBeNull();
+      return list!;
+    });
+    expect(mixedList.querySelectorAll(':scope > [data-slot="select-item"]')).toHaveLength(0);
+    const mixedGroups = Array.from(mixedList.querySelectorAll<HTMLElement>(':scope > [data-slot="select-group"]'));
+    expect(mixedGroups).toHaveLength(4);
+
+    const groupSummary = mixedGroups.map((group) => {
+      const label = group.querySelector<HTMLElement>('[data-slot="select-group-label"]');
+      return {
+        label: label?.textContent?.trim() ?? null,
+        labelledByMatches: label ? group.getAttribute('aria-labelledby') === label.id : group.getAttribute('aria-labelledby') === null,
+        options: Array.from(group.querySelectorAll('[role="option"]')).map((node) => node.textContent?.trim()),
+      };
+    });
+    expect(groupSummary).toEqual([
+      { label: null, labelledByMatches: true, options: ['Auto', 'Fast'] },
+      { label: 'Providers', labelledByMatches: true, options: ['OpenAI', 'Claude'] },
+      { label: null, labelledByMatches: true, options: ['Custom'] },
+      { label: 'Fallback', labelledByMatches: true, options: ['Local'] },
+    ]);
+
+    fireEvent.click(screen.getByRole('option', { name: 'Custom' }));
+    expect(onMixedChange).toHaveBeenCalledWith('custom', { value: 'custom', label: 'Custom' });
+    expect(mixedTrigger.textContent).toContain('Custom');
+  });
+
+  it('renders DropdownMenuGroup, DropdownMenuLabel, and DropdownMenuLinkItem with expected slots and semantics', async () => {
+    const onLinkClick = vi.fn((event: React.MouseEvent<HTMLAnchorElement>) => {
+      event.preventDefault();
+    });
+    const onStayOpenClick = vi.fn((event: React.MouseEvent<HTMLAnchorElement>) => {
+      event.preventDefault();
+    });
+    const onOpenChange = vi.fn();
+
+    renderWithOmc(
+      <DropdownMenu onOpenChange={onOpenChange}>
+        <DropdownMenuTrigger render={<button type="button">Row actions</button>} />
+        <DropdownMenuContent>
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Resources</DropdownMenuLabel>
+            <DropdownMenuItem>Edit</DropdownMenuItem>
+            <DropdownMenuLinkItem
+              href="https://example.com/docs"
+              target="_blank"
+              rel="noopener noreferrer"
+              icon={<span data-testid="docs-icon">icon</span>}
+              onClick={onLinkClick}
+            >
+              Documentation
+            </DropdownMenuLinkItem>
+            <DropdownMenuLinkItem
+              href="https://example.com/status"
+              target="_blank"
+              rel="noopener noreferrer"
+              closeOnClick={false}
+              onClick={onStayOpenClick}
+            >
+              Status page
+            </DropdownMenuLinkItem>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Danger</DropdownMenuLabel>
+            <DropdownMenuItem danger>Delete</DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Row actions' });
+    fireEvent.click(trigger);
+
+    const content = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]');
+      expect(node).not.toBeNull();
+      return node!;
+    });
+
+    const groups = Array.from(content.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-group"]'));
+    expect(groups).toHaveLength(2);
+    for (const [index, expectedLabel] of ['Resources', 'Danger'].entries()) {
+      const group = groups[index]!;
+      const label = group.querySelector<HTMLElement>('[data-slot="dropdown-menu-label"]');
+      expect(group.getAttribute('role')).toBe('group');
+      expect(label).not.toBeNull();
+      expect(label?.textContent?.trim()).toBe(expectedLabel);
+      expect(label?.id).toBeTruthy();
+      expect(group.getAttribute('aria-labelledby')).toBe(label?.id);
+    }
+
+    const docsLink = screen.getByRole('menuitem', { name: 'Documentation' });
+    expect(docsLink.tagName.toLowerCase()).toBe('a');
+    expect(docsLink.getAttribute('data-slot')).toBe('dropdown-menu-link-item');
+    expect(docsLink.getAttribute('href')).toBe('https://example.com/docs');
+    expect(docsLink.getAttribute('target')).toBe('_blank');
+    expect(docsLink.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(docsLink.querySelector('[data-testid="docs-icon"]')).not.toBeNull();
+
+    // closeOnClick={false} keeps the menu open when clicked.
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Status page' }));
+    expect(onStayOpenClick).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-slot="dropdown-menu-content"]')).not.toBeNull();
+
+    // Default closeOnClick={true} closes the menu after clicking a link item.
+    fireEvent.click(docsLink);
+    expect(onLinkClick).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 
   it('retains visited Tabs panel state when destroyOnHidden is false and discards it when true', () => {

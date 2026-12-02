@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { DropdownCaret } from '@/components/ui/dropdown-caret';
 import {
   CheckCircleOutlined,
@@ -122,8 +122,10 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
             )}
           />
           <DropdownMenuContent placement="topLeft">
-            <DropdownMenuItem disabled={selectablePageCount === 0} onClick={onSelectPage}>{t('af.select_page')}</DropdownMenuItem>
-            <DropdownMenuItem disabled={!canSelectFiltered} onClick={onSelectFiltered}>{t('af.select_filtered', { n: selectableFilteredCount })}</DropdownMenuItem>
+            <DropdownMenuGroup>
+              <DropdownMenuItem disabled={selectablePageCount === 0} onClick={onSelectPage}>{t('af.select_page')}</DropdownMenuItem>
+              <DropdownMenuItem disabled={!canSelectFiltered} onClick={onSelectFiltered}>{t('af.select_filtered', { n: selectableFilteredCount })}</DropdownMenuItem>
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (

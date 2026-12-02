@@ -2,6 +2,7 @@ import React from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -371,17 +372,19 @@ export const PlaygroundPage: React.FC = () => {
           }
         />
         <DropdownMenuContent placement="bottomRight">
-          {(['html', 'image', 'json'] as const).map((format) => (
-            <DropdownMenuItem
-              key={format}
-              onClick={() => {
-                setIsExportMenuOpen(false);
-                exportConversation(format);
-              }}
-            >
-              {t(`agent.export.${format}`)}
-            </DropdownMenuItem>
-          ))}
+          <DropdownMenuGroup>
+            {(['html', 'image', 'json'] as const).map((format) => (
+              <DropdownMenuItem
+                key={format}
+                onClick={() => {
+                  setIsExportMenuOpen(false);
+                  exportConversation(format);
+                }}
+              >
+                {t(`agent.export.${format}`)}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
       <ToolButton label={t('pg.new_chat')} icon={<MessageOutlined />} disabled={isRunning || !isRecoveryChecked || turns.length === 0} onClick={resetConversation} />

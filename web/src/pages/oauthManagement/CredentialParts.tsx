@@ -6,6 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -612,6 +613,8 @@ export function CredentialMenu({ record, facts, actions, onRename, hasRefresh = 
   const [isRedeemOpen, setIsRedeemOpen] = React.useState(false);
   const run = useRunAction(record, actions, onRename, () => setIsRedeemOpen(true));
   const list = actionList(record, facts, t, hasRefresh);
+  const splitIndex = list.findIndex((action) => action.key === 'download');
+  const groups = splitIndex > 0 ? [list.slice(0, splitIndex), list.slice(splitIndex)] : [list];
   const [isOpen, setIsOpen] = React.useState(false);
   return (
     <>
@@ -631,20 +634,25 @@ export function CredentialMenu({ record, facts, actions, onRename, hasRefresh = 
           }
         />
         <DropdownMenuContent placement="bottomRight" onClick={(event) => event.stopPropagation()}>
-          {list.map((action) => (
-            <React.Fragment key={action.key}>
-              {action.key === 'download' && <DropdownMenuSeparator />}
-              <DropdownMenuItem
-                icon={action.icon}
-                disabled={action.disabled}
-                danger={action.danger}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  run(action.key as ActionKey);
-                }}
-              >
-                {action.label}
-              </DropdownMenuItem>
+          {groups.map((group, groupIndex) => (
+            <React.Fragment key={group[0]?.key ?? groupIndex}>
+              {groupIndex > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuGroup>
+                {group.map((action) => (
+                  <DropdownMenuItem
+                    key={action.key}
+                    icon={action.icon}
+                    disabled={action.disabled}
+                    danger={action.danger}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      run(action.key as ActionKey);
+                    }}
+                  >
+                    {action.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
             </React.Fragment>
           ))}
         </DropdownMenuContent>
