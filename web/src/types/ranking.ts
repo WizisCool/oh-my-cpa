@@ -241,6 +241,30 @@ export interface RankingRollover {
     | { key: 'ranking.rollover.minutes'; params: { m: number } };
 }
 
+/** The UTC calendar day (`YYYY-MM-DD`) that contains `nowMS`, or `""` when not a positive finite instant. */
+export function formatRankingUTCDay(nowMS: number): string {
+  if (!Number.isFinite(nowMS) || nowMS <= 0) return '';
+  return new Date(nowMS).toISOString().slice(0, 10);
+}
+
+/** The next UTC midnight (`00:00:00.000Z`) strictly after `nowMS`. */
+export function nextRankingUTCDayStartMS(nowMS: number): number {
+  const now = new Date(nowMS);
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+}
+
+/**
+ * Caps a ranking query's freshness at the UTC midnight after it was fetched so cached status,
+ * previews and standings never read as fresh across 00:00 UTC on remount or dialog reopen.
+ */
+export function rankingUTCDayStaleTime(freshMS: number) {
+  return (query: { state: { dataUpdatedAt: number } }): number => {
+    const updatedAt = query.state.dataUpdatedAt;
+    if (!Number.isFinite(updatedAt) || updatedAt <= 0) return freshMS;
+    return Math.max(0, Math.min(freshMS, nextRankingUTCDayStartMS(updatedAt) - updatedAt));
+  };
+}
+
 /**
  * The service cuts every period on UTC boundaries (days at 00:00, weeks on Monday), which a reader
  * east or west of UTC does not expect; this names the next cut for the boards that roll. The running

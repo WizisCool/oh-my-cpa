@@ -14,10 +14,13 @@ import {
   formatRankingExactMetric,
   formatRankingMetric,
   formatRankingPercent,
+  formatRankingUTCDay,
   isRankingBoard,
   isRankingPeriod,
+  nextRankingUTCDayStartMS,
   rankingDayTone,
   rankingParticipationTone,
+  rankingUTCDayStaleTime,
   type RankingLeaderboardEntry,
 } from '../../src/types/ranking.ts';
 import { CATALOGS } from '../../src/i18n/resources.ts';
@@ -73,6 +76,24 @@ test('describeRankingRollover counts down to the next UTC cut of each rolling pe
     { key: 'ranking.rollover.minutes', params: { m: 1 } });
   assert.equal(describeRankingRollover('year', now), null);
   assert.equal(describeRankingRollover('all', now), null);
+});
+
+test('formatRankingUTCDay and rankingUTCDayStaleTime bound freshness at 00:00 UTC', () => {
+  assert.equal(formatRankingUTCDay(Date.UTC(2026, 11, 1, 23, 59, 55)), '2026-12-01');
+  assert.equal(formatRankingUTCDay(Date.UTC(2026, 11, 2, 0, 0, 0)), '2026-12-02');
+  assert.equal(formatRankingUTCDay(0), '');
+  assert.equal(formatRankingUTCDay(Number.NaN), '');
+
+  assert.equal(nextRankingUTCDayStartMS(Date.UTC(2026, 11, 1, 23, 59, 55)), Date.UTC(2026, 11, 2, 0, 0, 0));
+  assert.equal(nextRankingUTCDayStartMS(Date.UTC(2026, 11, 2, 0, 0, 0)), Date.UTC(2026, 11, 3, 0, 0, 0));
+
+  const staleTime = rankingUTCDayStaleTime(15_000);
+  // Before first fetch or midday, keep the full freshness window.
+  assert.equal(staleTime({ state: { dataUpdatedAt: 0 } }), 15_000);
+  assert.equal(staleTime({ state: { dataUpdatedAt: Date.UTC(2026, 11, 1, 14, 0, 0) } }), 15_000);
+  // Five seconds before UTC midnight, freshness ends right at 00:00:00.000 UTC.
+  assert.equal(staleTime({ state: { dataUpdatedAt: Date.UTC(2026, 11, 1, 23, 59, 55) } }), 5_000);
+  assert.equal(staleTime({ state: { dataUpdatedAt: Date.UTC(2026, 11, 2, 0, 0, 0) } }), 15_000);
 });
 
 test('formatRankingDuration mirrors upstream adaptive millisecond formatting', () => {

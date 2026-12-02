@@ -13,6 +13,7 @@ import { useI18n } from '../../i18n';
 import {
   BOARD_METRIC_KIND,
   formatRankingMetric,
+  rankingUTCDayStaleTime,
   type RankingBoard,
   type RankingLeaderboardResponse,
   type RankingPeriod,
@@ -25,6 +26,7 @@ import styles from './RankingPage.module.css';
 
 /** The quality parts of the overall score, each also ranked on its own. */
 export const SPECIALTY_BOARDS = ['cache', 'success', 'ttft'] as const satisfies readonly RankingBoard[];
+const SPECIALTY_STALE_TIME = rankingUTCDayStaleTime(60_000);
 export type RankingSpecialty = (typeof SPECIALTY_BOARDS)[number];
 
 export function isRankingSpecialty(board: RankingBoard): board is RankingSpecialty {
@@ -55,7 +57,7 @@ export const RankingSpecialties: React.FC<RankingSpecialtiesProps> = ({ period, 
     queries: SPECIALTY_BOARDS.map((board) => ({
       queryKey: QUERY_KEYS.rankingLeaderboard(board, period),
       queryFn: () => api.getRankingLeaderboard(board, period, false),
-      staleTime: 60_000,
+      staleTime: SPECIALTY_STALE_TIME,
       placeholderData: (prev: RankingLeaderboardResponse | undefined) => prev,
     })),
   });
@@ -151,7 +153,7 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = ({
     queries: [{
       queryKey: QUERY_KEYS.rankingLeaderboard(shownBoard, period),
       queryFn: () => api.getRankingLeaderboard(shownBoard, period, false),
-      staleTime: 60_000,
+      staleTime: SPECIALTY_STALE_TIME,
       enabled: board !== null,
     }],
   })[0];

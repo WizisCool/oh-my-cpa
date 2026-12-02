@@ -54,6 +54,7 @@ import {
 import { readTrendsView, trendsQuotaParams } from '../../src/pages/trends/trendsLogic.ts';
 import { buildNavGroupSpecs } from '../../src/types/sidebarNav.ts';
 import { dashboardHeatmapSwr } from '../../src/components/dashboard/dashboardQueries.ts';
+import { createVisibleClock } from '../../src/types/visibleClock.ts';
 
 test('frame scheduler separates priority tiers across slices, caps per-slice jobs, and yields across frames', () => {
   let clock = 0;
@@ -1430,4 +1431,26 @@ test('SWR query contract forwards route-gating overrides without clobbering defa
   assert.equal(fetches, 2, 're-subscribing an invalidated query must immediately revalidate');
   resubscribe();
   queryClient.clear();
+});
+
+test('createVisibleClock refreshes idle active snapshots once per render pass while keeping parked snapshots frozen', () => {
+  const realDateNow = Date.now;
+  let fakeNow = Date.UTC(2026, 3, 20, 12, 0, 0);
+  Date.now = () => fakeNow;
+  try {
+    const clock = createVisibleClock(15_000);
+    assert.equal(clock.getSnapshot(), Date.UTC(2026, 3, 20, 12, 0, 0));
+
+    // Advance time while idle (zero subscribers): parked getSnapshot stays frozen, while an active
+    // mount's getActiveSnapshot samples the live clock once and stays referentially stable within
+    // the render pass.
+    fakeNow = Date.UTC(2026, 11, 1, 23, 59, 55);
+    assert.equal(clock.getSnapshot(), Date.UTC(2026, 3, 20, 12, 0, 0));
+    assert.equal(clock.getActiveSnapshot(), Date.UTC(2026, 11, 1, 23, 59, 55));
+
+    fakeNow += 5;
+    assert.equal(clock.getActiveSnapshot(), Date.UTC(2026, 11, 1, 23, 59, 55));
+  } finally {
+    Date.now = realDateNow;
+  }
 });

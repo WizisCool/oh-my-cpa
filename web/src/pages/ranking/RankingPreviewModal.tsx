@@ -15,6 +15,7 @@ import {
   formatRankingCount,
   formatRankingDuration,
   formatRankingExactCount,
+  rankingUTCDayStaleTime,
   type PreviewModelShare,
 } from '../../types/ranking';
 import { resolveRankingClient } from './rankingClients';
@@ -51,6 +52,7 @@ export function RankingPreviewRows({ shares }: { shares: readonly PreviewModelSh
 }
 
 const PREVIEW_PLACEHOLDER_WIDTHS = ['52%', '38%', '46%'] as const;
+const PREVIEW_STALE_TIME = rankingUTCDayStaleTime(15_000);
 
 /** The preview rows' own shape, standing in while a day's report loads. */
 function RankingPreviewPlaceholder() {
@@ -88,7 +90,7 @@ export function RankingPreviewModal({ open, onClose }: RankingPreviewModalProps)
     queryKey: QUERY_KEYS.rankingPreview(previewDay),
     queryFn: () => api.getRankingPreview(previewDay),
     enabled: open,
-    staleTime: 15_000,
+    staleTime: PREVIEW_STALE_TIME,
     placeholderData: (prev) => prev,
   });
 
