@@ -1980,6 +1980,136 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     expect(fixedControl.classList.contains('w-full')).toBe(false);
   });
 
+  it('keeps virtualized Combobox scroll position on pointerLeave, stabilizes list across filtering, and scrolls to deep selection on reopen', async () => {
+    const origClientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight');
+    const origClientWidth = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth');
+    const origScrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    const origScrollTo = Element.prototype.scrollTo;
+
+    Object.defineProperty(Element.prototype, 'clientHeight', {
+      configurable: true,
+      get() {
+        if ((this as Element).getAttribute?.('data-slot') === 'combobox-list') return 300;
+        return origClientHeight?.get ? origClientHeight.get.call(this) : 0;
+      },
+    });
+    Object.defineProperty(Element.prototype, 'clientWidth', {
+      configurable: true,
+      get() {
+        if ((this as Element).getAttribute?.('data-slot') === 'combobox-list') return 240;
+        return origClientWidth?.get ? origClientWidth.get.call(this) : 0;
+      },
+    });
+    Object.defineProperty(Element.prototype, 'scrollHeight', {
+      configurable: true,
+      get() {
+        if ((this as Element).getAttribute?.('data-slot') === 'combobox-list') return 4200;
+        return origScrollHeight?.get ? origScrollHeight.get.call(this) : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get() {
+        const slot = this.getAttribute?.('data-slot');
+        if (slot === 'combobox-item') return 32;
+        if (slot === 'combobox-group-label') return 30;
+        return origOffsetHeight?.get ? origOffsetHeight.get.call(this) : 0;
+      },
+    });
+    Element.prototype.scrollTo = function (options?: ScrollToOptions | number, y?: number) {
+      const next =
+        typeof options === 'object' && options !== null && typeof options.top === 'number'
+          ? options.top
+          : typeof options === 'number' && typeof y === 'number'
+            ? y
+            : undefined;
+      if (next !== undefined && next !== this.scrollTop) {
+        this.scrollTop = next;
+        queueMicrotask(() => this.dispatchEvent(new Event('scroll')));
+      }
+    };
+
+    try {
+      const options = [
+        {
+          label: 'Built-in',
+          options: [
+            { value: 'builtin-0', label: 'System Sans' },
+            { value: 'builtin-1', label: 'System Mono' },
+          ],
+        },
+        {
+          label: 'Local',
+          options: Array.from({ length: 120 }, (_, i) => ({
+            value: `local-${String(i).padStart(3, '0')}`,
+            label: `Local Font ${String(i).padStart(3, '0')}`,
+          })),
+        },
+      ];
+
+      function VirtualHarness() {
+        const [val, setVal] = React.useState<string>('builtin-0');
+        return (
+          <Combobox<string>
+            aria-label="Font family"
+            value={val}
+            options={options}
+            onChange={(next) => setVal(next)}
+          />
+        );
+      }
+
+      renderWithOmc(<VirtualHarness />);
+      const trigger = screen.getByRole('combobox', { name: 'Font family' });
+      fireEvent.click(trigger);
+
+      const list = await waitFor(() => {
+        const node = document.querySelector<HTMLElement>('[data-slot="combobox-list"]');
+        expect(node).not.toBeNull();
+        return node!;
+      });
+
+      // Scroll down, hover a visible item, then leave it (e.g. moving onto the scrollbar).
+      list.scrollTop = 1200;
+      fireEvent.scroll(list);
+      const midItem = await screen.findByRole('option', { name: 'Local Font 038' });
+      fireEvent.mouseMove(midItem);
+      fireEvent.pointerLeave(midItem, { pointerType: 'mouse', relatedTarget: list });
+
+      await waitFor(() => expect(screen.queryByRole('option', { name: 'Local Font 038' })).not.toBeNull());
+      expect(list.scrollTop).toBe(1200);
+
+      // Filtering below the 80-row threshold and clearing must keep the same virtualized list element mounted.
+      const search = screen.getByRole('combobox', { name: 'Font family search' });
+      fireEvent.change(search, { target: { value: 'Local Font 110' } });
+      await screen.findByRole('option', { name: 'Local Font 110' });
+      expect(document.querySelector('[data-slot="combobox-list"]')).toBe(list);
+      fireEvent.change(search, { target: { value: '' } });
+      expect(document.querySelector('[data-slot="combobox-list"]')).toBe(list);
+
+      // Select a deep option, close, and reopen: the virtualized list must scroll to that selection instead of snapping to 0.
+      fireEvent.change(search, { target: { value: 'Local Font 110' } });
+      fireEvent.click(await screen.findByRole('option', { name: 'Local Font 110' }));
+      expect(trigger.textContent).toContain('Local Font 110');
+
+      fireEvent.click(trigger);
+      const reopenedList = await waitFor(() => {
+        const node = document.querySelector<HTMLElement>('[data-slot="combobox-list"]');
+        expect(node).not.toBeNull();
+        return node!;
+      });
+      await waitFor(() => expect(reopenedList.scrollTop).toBeGreaterThan(2000));
+      expect(await screen.findByRole('option', { name: 'Local Font 110' })).toBeTruthy();
+    } finally {
+      if (origClientHeight) Object.defineProperty(Element.prototype, 'clientHeight', origClientHeight);
+      if (origClientWidth) Object.defineProperty(Element.prototype, 'clientWidth', origClientWidth);
+      if (origScrollHeight) Object.defineProperty(Element.prototype, 'scrollHeight', origScrollHeight);
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+      Element.prototype.scrollTo = origScrollTo;
+    }
+  });
+
   it('layers AppModal above AppDrawer even when the modal portal mounted first', () => {
     installOmcApi();
     let setModalOpen!: (open: boolean) => void;

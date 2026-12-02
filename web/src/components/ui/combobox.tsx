@@ -469,7 +469,7 @@ export function Combobox<
     tokenSeparators,
     virtual,
     listHeight = 300,
-    listItemHeight = 36,
+    listItemHeight = 32,
     popupMatchSelectWidth = true,
     suffixIcon,
     notFoundContent,
@@ -526,6 +526,7 @@ export function Combobox<
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const inlineInputRef = React.useRef<HTMLInputElement>(null);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const highlightScrollSeqRef = React.useRef(0);
   const [scrollEl, setScrollEl] = React.useState<HTMLDivElement | null>(null);
 
   // Capture Escape while the popup is open so an enclosing AppModal/Sheet/ConfirmDialogHost
@@ -733,11 +734,20 @@ export function Combobox<
     }
   }, [disabled, emitValueChange, isMultiple]);
 
-  const useVirtual = Boolean(virtual) || flatRows.length > 80;
+  const unfilteredRowCount = React.useMemo(
+    () =>
+      optionGroups.reduce(
+        (sum, group) => sum + (group.label !== undefined && group.label !== null ? 1 : 0) + group.options.length,
+        0,
+      ),
+    [optionGroups],
+  );
+  const useVirtual = virtual ?? unfilteredRowCount > 80;
   const rowVirtualizer = useVirtualizer({
+    enabled: useVirtual && scrollEl !== null,
     count: useVirtual ? flatRows.length : 0,
     getScrollElement: () => scrollEl,
-    estimateSize: (index) => (flatRows[index]?.kind === 'group' ? 28 : listItemHeight),
+    estimateSize: (index) => (flatRows[index]?.kind === 'group' ? 30 : listItemHeight),
     overscan: 8,
   });
 
@@ -841,14 +851,31 @@ export function Combobox<
 
   const handleItemHighlighted = React.useCallback(
     (_highlightedValue: ComboboxSelectableItem | undefined, details: ComboboxPrimitive.Root.HighlightEventDetails) => {
-      if (!useVirtual || details.reason === 'pointer' || details.index < 0) return;
+      if (!useVirtual || details.reason === 'pointer') return;
+      const seq = ++highlightScrollSeqRef.current;
+      if (details.index < 0) return;
       const flatIndex = selectableToFlatIndex[details.index];
-      if (flatIndex !== undefined) {
-        rowVirtualizer.scrollToIndex(flatIndex, { align: 'auto' });
+      if (flatIndex === undefined) return;
+      const targetFlatIndex = flatIndex === 1 && flatRows[0]?.kind === 'group' ? 0 : flatIndex;
+      const scroll = () => rowVirtualizer.scrollToIndex(targetFlatIndex, { align: 'auto' });
+      if (rowVirtualizer.scrollElement) {
+        scroll();
+      } else {
+        queueMicrotask(() => {
+          if (highlightScrollSeqRef.current === seq && rowVirtualizer.scrollElement) scroll();
+        });
       }
     },
-    [rowVirtualizer, selectableToFlatIndex, useVirtual],
+    [flatRows, rowVirtualizer, selectableToFlatIndex, useVirtual],
   );
+
+  // `autoHighlight="always"` keeps the first/matching option ready for Enter while open, and
+  // `keepHighlight` stops `pointerleave` (moving onto the scrollbar or unmounting a scrolled
+  // virtualized row) from clearing the highlight back to index 0 and snapping scroll to the top.
+  const rootHighlightProps = {
+    autoHighlight: 'always',
+    keepHighlight: true,
+  } as unknown as { autoHighlight: boolean };
 
   const itemToStringLabel = React.useCallback(
     (item: ComboboxSelectableItem) => {
@@ -1377,7 +1404,7 @@ export function Combobox<
         disabled={disabled}
         items={selectableItems}
         filter={null}
-        autoHighlight={'always' as unknown as boolean}
+        {...rootHighlightProps}
         virtualized={useVirtual}
         inputValue={inputDisplayQuery}
         onInputValueChange={handleInputValueChange}
@@ -1432,7 +1459,7 @@ export function Combobox<
       disabled={disabled}
       items={selectableItems}
       filter={null}
-      autoHighlight={'always' as unknown as boolean}
+      {...rootHighlightProps}
       virtualized={useVirtual}
       inputValue={inputDisplayQuery}
       onInputValueChange={handleInputValueChange}
