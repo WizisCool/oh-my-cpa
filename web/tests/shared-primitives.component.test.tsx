@@ -30,6 +30,7 @@ import { ResponsiveSegmented } from '../src/components/common/ResponsiveSegmente
 import { SearchInput } from '../src/components/common/SearchInput';
 import { SectionHeading } from '../src/components/common/SectionHeading';
 import { SelectionBar } from '../src/components/common/SelectionBar';
+import { Switch } from '../src/components/common/Switch';
 import { EffortTag, Tag, ToggleTag } from '../src/components/common/Tag';
 import { PageHeader } from '../src/components/common/PageHeader';
 import { SummaryStrip } from '../src/components/common/SummaryStrip';
@@ -2611,5 +2612,160 @@ describe('ResponsiveSegmented', () => {
       />,
     );
     expect(screen.getByRole('radio', { name: 'Option 4' }).getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('Switch', () => {
+  it('renders a native switch button with data-slot attributes and reflects controlled and uncontrolled state', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <Switch checked={false} onChange={onChange} aria-label="Auto sync" data-tip="Sync automatically" />,
+    );
+
+    const control = screen.getByRole('switch', { name: 'Auto sync' });
+    expect(control.tagName).toBe('BUTTON');
+    expect(control.getAttribute('type')).toBe('button');
+    expect(control.getAttribute('data-slot')).toBe('switch');
+    expect(control.getAttribute('aria-checked')).toBe('false');
+    expect(control.hasAttribute('data-unchecked')).toBe(true);
+    expect(control.hasAttribute('data-checked')).toBe(false);
+    expect(control.getAttribute('data-tip')).toBe('Sync automatically');
+    expect(control.querySelector('[data-slot="switch-thumb"]')).not.toBeNull();
+
+    rerender(<Switch checked onChange={onChange} aria-label="Auto sync" />);
+    expect(control.getAttribute('aria-checked')).toBe('true');
+    expect(control.hasAttribute('data-checked')).toBe(true);
+    expect(control.hasAttribute('data-unchecked')).toBe(false);
+
+    const uncontrolledChange = vi.fn();
+    render(<Switch defaultChecked onChange={uncontrolledChange} aria-label="Uncontrolled toggle" />);
+    const uncontrolled = screen.getByRole('switch', { name: 'Uncontrolled toggle' });
+    expect(uncontrolled.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(uncontrolled);
+    expect(uncontrolled.getAttribute('aria-checked')).toBe('false');
+    expect(uncontrolledChange).toHaveBeenCalledTimes(1);
+    expect(uncontrolledChange.mock.calls[0]?.[0]).toBe(false);
+  });
+
+  it('toggles controlled state on activation and passes the triggering event to onChange', () => {
+    const onChange = vi.fn();
+    const Controlled = () => {
+      const [checked, setChecked] = React.useState(false);
+      return (
+        <Switch
+          checked={checked}
+          aria-label="Enable routing"
+          onChange={(next, event) => {
+            onChange(next, event);
+            setChecked(next);
+          }}
+        />
+      );
+    };
+
+    render(<Controlled />);
+    const control = screen.getByRole('switch', { name: 'Enable routing' });
+
+    fireEvent.click(control);
+    expect(control.getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.click(control);
+    expect(control.getAttribute('aria-checked')).toBe('false');
+
+    expect(onChange.mock.calls.map(([next]) => next)).toEqual([true, false]);
+    expect(onChange.mock.calls[0]?.[1]).toBeInstanceOf(Event);
+  });
+
+  it('respects disabled and loading states while preserving explicit aria-busy when not loading', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <Switch checked={false} disabled onChange={onChange} aria-label="Locked setting" />,
+    );
+    const control = screen.getByRole('switch', { name: 'Locked setting' }) as HTMLButtonElement;
+    expect(control.disabled).toBe(true);
+    expect(control.hasAttribute('data-disabled')).toBe(true);
+    expect(control.getAttribute('aria-busy')).toBeNull();
+
+    fireEvent.click(control);
+    fireEvent.keyDown(control, { key: 'Enter' });
+    fireEvent.keyDown(control, { key: ' ' });
+    fireEvent.keyUp(control, { key: ' ' });
+    expect(onChange).not.toHaveBeenCalled();
+
+    rerender(<Switch checked loading onChange={onChange} aria-label="Locked setting" />);
+    expect(control.disabled).toBe(true);
+    expect(control.hasAttribute('data-disabled')).toBe(true);
+    expect(control.getAttribute('aria-busy')).toBe('true');
+
+    fireEvent.click(control);
+    fireEvent.keyDown(control, { key: 'Enter' });
+    fireEvent.keyDown(control, { key: ' ' });
+    fireEvent.keyUp(control, { key: ' ' });
+    expect(onChange).not.toHaveBeenCalled();
+
+    rerender(<Switch checked aria-busy onChange={onChange} aria-label="Locked setting" />);
+    expect(control.disabled).toBe(false);
+    expect(control.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(control);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]?.[0]).toBe(false);
+  });
+
+  it('supports label htmlFor, wrapping label, onClick stopPropagation/preventDefault, and HTMLButtonElement ref forwarding', () => {
+    const onChange = vi.fn();
+    const onParentClick = vi.fn();
+    const ref = React.createRef<HTMLButtonElement>();
+
+    render(
+      <div>
+        <label htmlFor="switch-by-id">Named by label</label>
+        <div onClick={onParentClick}>
+          <Switch
+            id="switch-by-id"
+            ref={ref}
+            checked={false}
+            onClick={(event) => event.stopPropagation()}
+            onChange={onChange}
+          />
+        </div>
+      </div>,
+    );
+
+    const byLabel = screen.getByLabelText('Named by label');
+    expect(byLabel).toBe(ref.current);
+    expect(ref.current).toBeInstanceOf(HTMLButtonElement);
+    expect(byLabel.getAttribute('role')).toBe('switch');
+
+    fireEvent.click(screen.getByText('Named by label'));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]?.[0]).toBe(true);
+    expect(onParentClick).not.toHaveBeenCalled();
+
+    ref.current?.click();
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onParentClick).not.toHaveBeenCalled();
+
+    const preventedChange = vi.fn();
+    render(
+      <Switch
+        checked={false}
+        aria-label="Prevented switch"
+        onClick={(event) => event.preventDefault()}
+        onChange={preventedChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole('switch', { name: 'Prevented switch' }));
+    expect(preventedChange).not.toHaveBeenCalled();
+
+    const wrappedChange = vi.fn();
+    render(
+      <label>
+        <span>Wrapped label</span>
+        <Switch checked={false} onChange={wrappedChange} />
+      </label>,
+    );
+    fireEvent.click(screen.getByText('Wrapped label'));
+    expect(wrappedChange).toHaveBeenCalledTimes(1);
+    expect(wrappedChange.mock.calls[0]?.[0]).toBe(true);
   });
 });
