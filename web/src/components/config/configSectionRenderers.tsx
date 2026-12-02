@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { NumberInput } from '../common/NumberInput';
+import { SearchSelect } from '../common/SearchSelect';
 import { Switch } from '../common/Switch';
 import {
   ApiOutlined,
@@ -22,7 +23,7 @@ import { PatternRulesEditor } from './PatternRulesEditor';
 import { ServerIdField } from './ServerIdField';
 import { StringMapEditor } from './StringMapEditor';
 import { getFieldSemanticValue } from './configDirty';
-import { formatWholeSecondDurationIssue, trimGoSpace } from './goDuration';
+import { formatConfigStringIssue, trimGoSpace } from './goDuration';
 
 import type { useT } from '../../i18n';
 import {
@@ -122,7 +123,7 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
         placeholder={field.placeholderKey ? t(field.placeholderKey) : field.placeholder ?? ''}
         value={String(val ?? '')}
         onChange={(e) => updateFieldInDoc(field, e.target.value)}
-        onBlur={field.stringValidation ? (e) => {
+        onBlur={field.stringValidation === 'whole_second_duration' ? (e) => {
           const trimmed = trimGoSpace(e.target.value);
           const baseline = getFieldSemanticValue(view.serverDocRef.current, field);
           if (trimmed !== e.target.value && e.target.value !== baseline) {
@@ -159,6 +160,7 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
           className="config-mono-input"
           min={field.min ?? 0}
           max={field.max}
+          precision={field.precision}
           disabled={disabled}
           value={typeof val === 'number' ? val : Number(val) || 0}
           // A cleared box arrives as null. The draft layer reads that as the field's
@@ -203,22 +205,23 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
     // current value is matched by its string form and written back as the option's own value.
     const current = String(val ?? field.defaultValue ?? '');
     const selected = options.find((opt) => String(opt.yamlValue ?? opt.value) === current);
-    return (
-      <Select
-        id={`cfg-${field.id}`}
-        aria-describedby={ariaDescribedBy}
-        disabled={disabled}
-        value={selected?.value ?? current}
-        options={options.map((opt) => ({
-          value: opt.value,
-          label: t(opt.labelKey),
-        }))}
-        onChange={(key) => {
-          const option = options.find((opt) => opt.value === key);
-          updateFieldInDoc(field, option ? (option.yamlValue ?? option.value) : key);
-        }}
-      />
-    );
+    const props = {
+      id: `cfg-${field.id}`,
+      'aria-describedby': ariaDescribedBy,
+      disabled,
+      value: selected?.value ?? current,
+      options: options.map((opt) => ({
+        value: opt.value,
+        label: opt.labelKey ? t(opt.labelKey) : opt.value,
+      })),
+      onChange: (key: string) => {
+        const option = options.find((opt) => opt.value === key);
+        updateFieldInDoc(field, option ? (option.yamlValue ?? option.value) : key);
+      },
+    };
+    return field.isSearchable
+      ? <SearchSelect<string> {...props} label={t(field.labelKey)} showSearch />
+      : <Select {...props} />;
   }
 
   if (field.type === 'string_map') {
@@ -351,7 +354,7 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
   }
 
   const stringIssue = view.stringFieldIssues[field.id];
-  const stringErrorText = stringIssue ? formatWholeSecondDurationIssue(stringIssue, t) : '';
+  const stringErrorText = stringIssue ? formatConfigStringIssue(stringIssue, t) : '';
 
   return (
     <div key={field.id} className={`settings-field${isFull ? ' is-full' : ''}`}>
@@ -385,7 +388,7 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
   const descText = field.descKey ? t(field.descKey) : '';
   const isStacked = field.type === 'textarea' || field.type === 'json_editor';
   const stringIssue = view.stringFieldIssues[field.id];
-  const stringErrorText = stringIssue ? formatWholeSecondDurationIssue(stringIssue, t) : '';
+  const stringErrorText = stringIssue ? formatConfigStringIssue(stringIssue, t) : '';
 
   return (
     <div key={field.id} className={`settings-toggle-row${isStacked ? ' is-stacked' : ''}`}>

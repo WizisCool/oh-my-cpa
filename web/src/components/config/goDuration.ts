@@ -162,15 +162,25 @@ export function validateWholeSecondDuration(raw: unknown): WholeSecondDurationIs
   return null;
 }
 
-const VALIDATED_STRING_FIELDS = ALL_CONFIG_FIELDS.filter(
-  (field) => field.stringValidation === 'whole_second_duration',
-);
+type ConfigStringIssue = WholeSecondDurationIssue | { kind: 'positive_duration' };
 
-export function validateConfigStringFields(doc: Document | null): Record<string, WholeSecondDurationIssue> {
+const VALIDATED_STRING_FIELDS = ALL_CONFIG_FIELDS.filter((field) => field.stringValidation);
+
+function validatePositiveDuration(raw: unknown): ConfigStringIssue | null {
+  // Unlike thought-signature-ttl, CPA passes refresh-lead to ParseDuration without trimming it.
+  if (raw == null || raw === '') return null;
+  const parsed = typeof raw === 'string' ? parseGoDurationNs(raw) : null;
+  return parsed !== null && parsed > 0n ? null : { kind: 'positive_duration' };
+}
+
+export function validateConfigStringFields(doc: Document | null): Record<string, ConfigStringIssue> {
   if (!doc) return {};
-  const issues: Record<string, WholeSecondDurationIssue> = {};
+  const issues: Record<string, ConfigStringIssue> = {};
   for (const field of VALIDATED_STRING_FIELDS) {
-    const issue = validateWholeSecondDuration(getFieldSemanticValue(doc, field));
+    const value = getFieldSemanticValue(doc, field);
+    const issue = field.stringValidation === 'positive_duration'
+      ? validatePositiveDuration(value)
+      : validateWholeSecondDuration(value);
     if (issue) {
       issues[field.id] = issue;
     }
@@ -178,8 +188,10 @@ export function validateConfigStringFields(doc: Document | null): Record<string,
   return issues;
 }
 
-export function formatWholeSecondDurationIssue(issue: WholeSecondDurationIssue, t: TFunc): string {
+export function formatConfigStringIssue(issue: ConfigStringIssue, t: TFunc): string {
   switch (issue.kind) {
+    case 'positive_duration':
+      return t('cfg.f_ag_refresh_lead_err');
     case 'too_short':
       return t('cfg.f_thought_signature_ttl_err_too_short');
     case 'sub_second':
