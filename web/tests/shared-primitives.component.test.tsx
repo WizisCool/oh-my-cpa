@@ -1449,6 +1449,140 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     expect(onAutoSelect).not.toHaveBeenCalled();
   });
 
+  it('supports Combobox tags creation, grouped options, and inline tags without wiping on Escape', async () => {
+    function TagsHarness() {
+      const [popupTags, setPopupTags] = React.useState<string[]>(['text']);
+      const [inlineTags, setInlineTags] = React.useState<string[]>(['alpha']);
+      return (
+        <div>
+          <Combobox<string[]>
+            aria-label="Modalities"
+            mode="tags"
+            value={popupTags}
+            tokenSeparators={[',']}
+            options={[
+              {
+                label: 'Core',
+                options: [
+                  { value: 'text', label: 'Text' },
+                  { value: 'image', label: 'Image' },
+                ],
+              },
+            ]}
+            onChange={(next) => setPopupTags(next)}
+          />
+          <Combobox<string[]>
+            aria-label="Inline words"
+            mode="tags"
+            open={false}
+            tokenSeparators={[',']}
+            value={inlineTags}
+            onChange={(next) => setInlineTags(next)}
+          />
+        </div>
+      );
+    }
+    renderWithOmc(<TagsHarness />);
+
+    const trigger = screen.getByRole('combobox', { name: 'Modalities' });
+    fireEvent.click(trigger);
+
+    const searchInput = await screen.findByRole('combobox', { name: 'Modalities search' });
+    expect(screen.getByText('Core')).toBeTruthy();
+
+    // Enter commits a custom tag via the highlighted add row.
+    fireEvent.change(searchInput, { target: { value: 'audio' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    await waitFor(() => expect(trigger.textContent).toContain('audio'));
+
+    // Token separators split and commit multiple custom tags immediately.
+    fireEvent.change(searchInput, { target: { value: 'video,pdf' } });
+    await waitFor(() => {
+      expect(trigger.textContent).toContain('video');
+      expect(trigger.textContent).toContain('pdf');
+    });
+
+    // Inline tags (open={false}) commits on separator/Enter and preserves existing tags on Escape.
+    const inlineInput = screen.getByRole('combobox', { name: 'Inline words' });
+    fireEvent.change(inlineInput, { target: { value: 'beta,' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove beta' })).toBeTruthy());
+
+    fireEvent.keyDown(inlineInput, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Remove alpha' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove beta' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove beta' }));
+    expect(screen.queryByRole('button', { name: 'Remove beta' })).toBeNull();
+  });
+
+  it('supports uncontrolled AutoComplete defaultValue, allowClear, onSelect, and Escape isolation inside AppModal', async () => {
+    installOmcApi();
+    const onAutoSelect = vi.fn();
+    function ModalHarness() {
+      const [modalOpen, setModalOpen] = React.useState(true);
+      const [comboVal, setComboVal] = React.useState<string | undefined>(undefined);
+      return (
+        <AppModal open={modalOpen} title="Overlay Escape check" onCancel={() => setModalOpen(false)}>
+          <Combobox<string>
+            aria-label="Modal combobox"
+            value={comboVal}
+            options={[
+              { value: 'a', label: 'Alpha' },
+              { value: 'b', label: 'Beta' },
+            ]}
+            onChange={(next) => setComboVal(next)}
+          />
+          <AutoComplete
+            aria-label="Modal autocomplete"
+            defaultValue="gpt"
+            allowClear
+            options={[
+              { value: 'gpt-5', label: 'GPT-5' },
+              { value: 'gpt-4o', label: 'GPT-4o' },
+            ]}
+            onSelect={onAutoSelect}
+          />
+        </AppModal>
+      );
+    }
+    renderWithOmc(<ModalHarness />);
+
+    // Opening Combobox inside AppModal: first Escape closes only the Combobox popup, keeping AppModal open.
+    const comboTrigger = screen.getByRole('combobox', { name: 'Modal combobox' });
+    fireEvent.click(comboTrigger);
+    await waitFor(() => expect(document.querySelector('[data-slot="combobox-content"][data-open]')).not.toBeNull());
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(document.querySelector('[data-slot="combobox-content"][data-open]')).toBeNull());
+    expect(document.querySelector('[data-slot="dialog-content"][data-open]')).not.toBeNull();
+
+    // Opening AutoComplete inside AppModal: Escape closes only the popup and preserves the typed value.
+    const autoInput = screen.getByRole('combobox', { name: 'Modal autocomplete' }) as HTMLInputElement;
+    expect(autoInput.value).toBe('gpt');
+    fireEvent.focus(autoInput);
+    await waitFor(() => expect(autoInput.getAttribute('aria-expanded')).toBe('true'));
+
+    fireEvent.keyDown(autoInput, { key: 'Escape' });
+    await waitFor(() => expect(autoInput.getAttribute('aria-expanded')).toBe('false'));
+    expect(autoInput.value).toBe('gpt');
+    expect(document.querySelector('[data-slot="dialog-content"][data-open]')).not.toBeNull();
+
+    // Selecting an option updates uncontrolled value and invokes onSelect; allowClear resets it.
+    fireEvent.focus(autoInput);
+    fireEvent.click(await screen.findByRole('option', { name: 'GPT-5' }));
+    expect(autoInput.value).toBe('gpt-5');
+    expect(onAutoSelect).toHaveBeenCalledWith('gpt-5', expect.objectContaining({ value: 'gpt-5' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(autoInput.value).toBe('');
+
+    // Once popups are closed, Escape dismisses the enclosing AppModal without wiping input text.
+    fireEvent.change(autoInput, { target: { value: 'custom-value' } });
+    fireEvent.keyDown(autoInput, { key: 'Escape' });
+    await waitFor(() => expect(document.querySelector('[data-slot="dialog-content"][data-open]')).toBeNull());
+    expect(autoInput.value).toBe('custom-value');
+  });
+
   it('layers AppModal above AppDrawer even when the modal portal mounted first', () => {
     installOmcApi();
     let setModalOpen!: (open: boolean) => void;
