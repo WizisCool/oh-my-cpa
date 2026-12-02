@@ -1532,6 +1532,7 @@
 
 .field > :global([data-slot='number-input']),
 .field > :global([data-slot='select-trigger']),
+.field > :global([data-slot='combobox-control']),
 .field > :global([data-slot='combobox-trigger']),
 .field > :global([data-slot='input']) {
   width: 100%;

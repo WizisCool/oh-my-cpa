@@ -268,21 +268,22 @@
 }
 /* Stack wide text/select controls when the card column itself narrows (for example
    901px-1080px viewports where the sidebar and section rail sit beside the card),
-   while keeping lone switches inline beside their label. */
+   while keeping lone switches inline beside their label (Base UI's Switch emits a
+   visually hidden sibling <input>, so exclude other visible children instead of `:only-child`). */
 @container settings-list (max-width: 560px) {
-  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']:only-child)) {
+  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']):not(:has(> .settings-toggle-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden'])))) {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
-  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']:only-child)) > .settings-toggle-control {
+  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']):not(:has(> .settings-toggle-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden'])))) > .settings-toggle-control {
     width: 100%;
     justify-content: flex-start;
     min-width: 0;
   }
-  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']:only-child)) > .settings-toggle-control.is-number {
+  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']):not(:has(> .settings-toggle-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden'])))) > .settings-toggle-control.is-number {
     width: auto;
   }
-  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']:only-child)) > .settings-toggle-control:is(
+  .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']):not(:has(> .settings-toggle-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden'])))) > .settings-toggle-control:is(
     .is-string,
     .is-string_list,
     .is-string_map,

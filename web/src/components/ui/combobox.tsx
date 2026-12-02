@@ -1156,46 +1156,42 @@ export function Combobox<
   );
 
   const showClear = allowClear && selected.length > 0 && !disabled;
-  const hasExplicitWidthClass = /(?:^|\s)w-/.test(className ?? '');
 
   const comboboxBody = (
     <>
       <div
-        className={cn(
-          'relative inline-flex min-w-0 items-center',
-          !hasExplicitWidthClass && 'w-full',
-        )}
+        data-slot="combobox-control"
+        className={cn('relative inline-flex w-full min-w-0 items-center', className)}
         style={style}
       >
-      <ComboboxTrigger
-        ref={triggerRef}
-        nativeButton={false}
-        render={<div />}
-        id={id}
-        disabled={disabled}
-        aria-label={ariaLabel}
-        aria-labelledby={ariaLabelledBy}
-        aria-describedby={ariaDescribedBy}
-        data-size={size}
-        data-variant={variant}
-        data-status={status}
-        data-testid={testId}
-        className={cn(
-          'w-full',
-          variant === 'borderless' &&
-            'bg-transparent shadow-none hover:not-data-[popup-open]:bg-hover-inset hover:not-data-[popup-open]:shadow-none focus-visible:data-[popup-open]:shadow-field-focus',
-          disabled && 'pointer-events-none cursor-not-allowed opacity-50',
-          status === 'error' &&
-            'shadow-field-invalid focus-visible:shadow-field-invalid-focus data-[popup-open]:shadow-field-invalid-focus',
-          status === 'warning' &&
-            'shadow-field-warning hover:not-data-[popup-open]:shadow-field-warning focus-visible:shadow-field-warning-focus focus-visible:not-data-[popup-open]:shadow-field-warning-focus data-[popup-open]:shadow-field-warning-focus',
-          !isMultiple && size === 'sm' && 'h-7 pl-2.5 pr-2 text-body',
-          !isMultiple && size === 'default' && 'h-8 pl-3 pr-2.5 text-body',
-          !isMultiple && size === 'lg' && 'h-10 pl-3.5 pr-3 text-body',
-          isMultiple && 'min-h-8 py-1 pl-2 pr-2.5',
-          className,
-        )}
-      >
+        <ComboboxTrigger
+          ref={triggerRef}
+          nativeButton={false}
+          render={<div />}
+          id={id}
+          disabled={disabled}
+          aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
+          aria-describedby={ariaDescribedBy}
+          data-size={size}
+          data-variant={variant}
+          data-status={status}
+          data-testid={testId}
+          className={cn(
+            'w-full flex-1',
+            variant === 'borderless' &&
+              'bg-transparent shadow-none hover:not-data-[popup-open]:bg-hover-inset hover:not-data-[popup-open]:shadow-none focus-visible:data-[popup-open]:shadow-field-focus',
+            disabled && 'pointer-events-none cursor-not-allowed opacity-50',
+            status === 'error' &&
+              'shadow-field-invalid focus-visible:shadow-field-invalid-focus data-[popup-open]:shadow-field-invalid-focus',
+            status === 'warning' &&
+              'shadow-field-warning hover:not-data-[popup-open]:shadow-field-warning focus-visible:shadow-field-warning-focus focus-visible:not-data-[popup-open]:shadow-field-warning-focus data-[popup-open]:shadow-field-warning-focus',
+            !isMultiple && size === 'sm' && 'h-7 pl-2.5 pr-2 text-body',
+            !isMultiple && size === 'default' && 'h-8 pl-3 pr-2.5 text-body',
+            !isMultiple && size === 'lg' && 'h-10 pl-3.5 pr-3 text-body',
+            isMultiple && 'min-h-8 py-1 pl-2 pr-2.5',
+          )}
+        >
         {isMultiple ? (
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {selected.length === 0 ? (
@@ -1279,6 +1275,7 @@ export function Combobox<
       {showClear ? (
         <button
           type="button"
+          data-slot="combobox-clear"
           aria-label={clearLabel}
           disabled={disabled}
           onPointerDown={(e) => e.stopPropagation()}
