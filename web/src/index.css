@@ -3484,12 +3484,14 @@ button.app-menu-group-title { cursor: pointer; }
     max-width: 100%;
   }
   /* A lone switch is narrow enough to stay beside its name at any width, where a phone reader
-     expects it; dropped under the description it read as a second, unlabelled control. */
-  .settings-toggle-row:has(> .settings-toggle-control > [role='switch']:only-child) {
+     expects it; dropped under the description it read as a second, unlabelled control.
+     Base UI's Switch emits a visually hidden sibling <input>, so match lone switches by excluding
+     any other visible child instead of relying on `:only-child`. */
+  .settings-toggle-row:has(> .settings-toggle-control > [role='switch']):not(:has(> .settings-toggle-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden']))) {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: start;
   }
-  .settings-toggle-row:has(> .settings-toggle-control > [role='switch']:only-child) > .settings-toggle-control {
+  .settings-toggle-row:has(> .settings-toggle-control > [role='switch']):not(:has(> .settings-toggle-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden']))) > .settings-toggle-control {
     width: auto;
     padding-top: 2px;
   }
@@ -3917,4 +3919,4 @@ button.app-menu-group-title { cursor: pointer; }
   overflow-wrap: anywhere;
 }
 .phone-filter-content { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
-.phone-filter-content > :is([data-slot="select-trigger"], [data-slot="combobox-trigger"]) { width: 100%; min-width: 0; }
+.phone-filter-content > :is([data-slot="select-trigger"], [data-slot="combobox-control"], [data-slot="combobox-trigger"]) { width: 100%; min-width: 0; }

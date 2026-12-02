@@ -1833,3 +1833,39 @@ test('cn() is standardized across web/src, LoaderCircle replaces Loader2, Pager 
   }
   assert.deepEqual(staleFiles, [], 'stale Ant Design / @rc-component comments must be removed');
 });
+
+test('Combobox keeps caller layout classes on its outer control box and Switch lone-row CSS tolerates Base UI hidden inputs', () => {
+  // a) Combobox forwards className and style to its outer [data-slot="combobox-control"] wrapper
+  // without a `w-` regex heuristic, and direct-child CSS rules target combobox-control.
+  const comboboxSrc = readStrippedSource('components/ui/combobox.tsx');
+  assert.doesNotMatch(comboboxSrc, /hasExplicitWidthClass/);
+  assert.match(
+    comboboxSrc,
+    /data-slot="combobox-control"[\s\S]{0,160}className=\{cn\([^)]*w-full[^)]*,\s*className\)\}[\s\S]{0,80}style=\{style\}/,
+  );
+  for (const rel of [
+    'components/usage/RequestToolbar.css',
+    'components/usage/RequestFilterDrawer.module.css',
+    'components/workspace/Workspace.module.css',
+    'index.css',
+  ]) {
+    const css = readFileSync(path.join(sourceRoot, rel), 'utf8');
+    assert.match(css, /\[data-slot=['"]combobox-control['"]\]/, `${rel} must target [data-slot="combobox-control"]`);
+  }
+
+  // b) Base UI Switch renders a visually hidden sibling <input>, so lone-switch row selectors
+  // must not rely on `:only-child`.
+  for (const rel of ['index.css', 'components/config/config.css']) {
+    const css = readFileSync(path.join(sourceRoot, rel), 'utf8');
+    assert.doesNotMatch(
+      css,
+      /\[role=['"]switch['"]\]:only-child/,
+      `${rel} must not use [role='switch']:only-child after Base UI Switch migration`,
+    );
+    assert.match(
+      css,
+      /input\[aria-hidden=['"]true['"]\],\s*input\[type=['"]hidden['"]\]/,
+      `${rel} must ignore Base UI Switch hidden inputs when detecting lone switches`,
+    );
+  }
+});

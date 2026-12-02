@@ -80,8 +80,8 @@ export function ActionMenu({ children, label }: ActionMenuProps) {
             // Ignore clicks that bubbled through React portals (e.g. a SearchSelect bottom sheet or nested dialog).
             if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
             const action = target.closest('button, a[href]');
-            // A select or combobox opens its own list from inside the menu; closing the menu would take it away.
-            if (action && !action.hasAttribute('disabled') && !action.matches('[data-slot="select-trigger"], [data-slot="combobox-trigger"]')) {
+            // A select or combobox opens or clears its own value from inside the menu; closing the menu would take it away.
+            if (action && !action.hasAttribute('disabled') && !action.matches('[data-slot="select-trigger"], [data-slot="combobox-trigger"], [data-slot="combobox-clear"]')) {
               setIsOpen(false);
             }
           }}

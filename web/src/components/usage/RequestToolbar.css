@@ -9,7 +9,7 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.request-filters > :is([data-slot='select-trigger'], [data-slot='combobox-trigger']) {
+.request-filters > :is([data-slot='select-trigger'], [data-slot='combobox-control'], [data-slot='combobox-trigger']) {
   flex: 1 1 130px;
   min-width: 130px;
   max-width: 240px;

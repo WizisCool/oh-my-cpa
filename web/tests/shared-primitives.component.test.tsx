@@ -1932,6 +1932,7 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     // Clear control is a native focusable button outside the trigger, not nested inside it.
     const clearBtn = screen.getByRole('button', { name: 'Clear' });
     expect(clearBtn.tagName).toBe('BUTTON');
+    expect(clearBtn.getAttribute('data-slot')).toBe('combobox-clear');
     expect(singleTrigger.contains(clearBtn)).toBe(false);
     expect(clearBtn.getAttribute('tabindex')).not.toBe('-1');
     clearBtn.focus();
@@ -1939,6 +1940,44 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     fireEvent.click(clearBtn);
     expect(onSingleChange).toHaveBeenLastCalledWith(undefined);
     expect(document.activeElement).toBe(singleTrigger);
+  });
+
+  it('applies caller className and style to the outer Combobox control wrapper without duplicating them on the trigger', () => {
+    const { container } = renderWithOmc(
+      <div className="request-filters">
+        <Combobox<string[]>
+          mode="multiple"
+          aria-label="Model"
+          className="req-facet-select"
+          style={{ maxWidth: 280 }}
+          allowClear
+          value={['gpt-5']}
+          options={[{ value: 'gpt-5', label: 'GPT-5' }]}
+        />
+        <Combobox<string>
+          aria-label="Fixed width"
+          className="w-48"
+          value="a"
+          options={[{ value: 'a', label: 'Alpha' }]}
+        />
+      </div>,
+    );
+
+    const toolbar = container.querySelector('.request-filters')!;
+    const facetControl = toolbar.children[0] as HTMLElement;
+    const facetTrigger = screen.getByRole('combobox', { name: 'Model' });
+    const clearBtn = screen.getByRole('button', { name: 'Clear' });
+
+    expect(facetControl.getAttribute('data-slot')).toBe('combobox-control');
+    expect(facetControl.classList.contains('req-facet-select')).toBe(true);
+    expect(facetControl.style.maxWidth).toBe('280px');
+    expect(facetControl.contains(facetTrigger)).toBe(true);
+    expect(facetControl.contains(clearBtn)).toBe(true);
+    expect(facetTrigger.classList.contains('req-facet-select')).toBe(false);
+
+    const fixedControl = screen.getByRole('combobox', { name: 'Fixed width' }).closest<HTMLElement>('[data-slot="combobox-control"]')!;
+    expect(fixedControl.classList.contains('w-48')).toBe(true);
+    expect(fixedControl.classList.contains('w-full')).toBe(false);
   });
 
   it('layers AppModal above AppDrawer even when the modal portal mounted first', () => {
