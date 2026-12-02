@@ -48,6 +48,7 @@ import {
   DropdownMenuTrigger,
 } from '../src/components/ui/dropdown-menu';
 import { Button } from '../src/components/ui/button';
+import { Collapse } from '../src/components/common/Collapse';
 import { Select } from '../src/components/ui/select';
 import { DeclarativeTabs } from '../src/components/common/DeclarativeTabs';
 import { Combobox } from '../src/components/ui/combobox';
@@ -2265,8 +2266,46 @@ describe('Button Base UI primitive and data-icon slots', () => {
     fireEvent.click(disabledLink);
     expect(onDisabledHrefClick).not.toHaveBeenCalled();
 
-    const renderedAnchor = screen.getByText('Console').closest('a');
-    expect(renderedAnchor?.getAttribute('href')).toBe('/console');
+    const renderedAnchor = screen.getByRole('link', { name: 'Console' });
+    expect(renderedAnchor.getAttribute('href')).toBe('/console');
+    expect(renderedAnchor.hasAttribute('role')).toBe(false);
+  });
+
+  it('renders numeric AccordionTrigger extra values such as 0', () => {
+    renderWithOmc(
+      <Collapse
+        items={[{ key: 'zero', label: 'Zero item', extra: 0, children: 'Body' }]}
+      />,
+    );
+    expect(screen.getByText('0')).toBeTruthy();
+  });
+
+  it('keeps DataTable outer last-row border removal from matching nested table rows', () => {
+    const { container } = renderWithOmc(
+      <DataTable
+        rowKey="id"
+        pagination={false}
+        columns={[
+          {
+            key: 'detail',
+            title: 'Detail',
+            render: () => (
+              <table data-testid="nested-table">
+                <tbody>
+                  <tr data-testid="nested-row" className="border-b">
+                    <td>Nested cell</td>
+                  </tr>
+                </tbody>
+              </table>
+            ),
+          },
+        ]}
+        dataSource={[{ id: 'row-1' }]}
+      />,
+    );
+    const body = container.querySelector('[data-slot="table-body"]');
+    expect(body?.className).toContain('[&>tr:last-child]:border-b-0');
+    expect(body?.className).not.toContain('[&_tr:last-child]:border-b-0');
   });
 });
 

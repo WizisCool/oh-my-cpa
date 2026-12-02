@@ -93,6 +93,18 @@ function resolveDangerVariant(variant: ButtonVariant, danger: boolean | undefine
   return 'destructive-secondary';
 }
 
+function mergeButtonRefs<T>(...refs: Array<React.Ref<T> | undefined>): React.Ref<T> | undefined {
+  const activeRefs = refs.filter((item): item is React.Ref<T> => Boolean(item));
+  if (activeRefs.length === 0) return undefined;
+  if (activeRefs.length === 1) return activeRefs[0];
+  return (node: T | null) => {
+    for (const r of activeRefs) {
+      if (typeof r === 'function') r(node);
+      else (r as React.MutableRefObject<T | null>).current = node;
+    }
+  };
+}
+
 export function Button({
   className,
   variant = 'secondary',
@@ -116,13 +128,24 @@ export function Button({
   ...props
 }: ButtonProps) {
   const effectiveVariant = resolveDangerVariant(variant ?? 'secondary', danger);
-  const hasChildren = children !== undefined && children !== null && children !== false && children !== '';
+  const anchorRenderElement =
+    React.isValidElement<React.AnchorHTMLAttributes<HTMLAnchorElement> & { ref?: React.Ref<HTMLAnchorElement> }>(render) &&
+    render.type === 'a' &&
+    typeof render.props.href === 'string'
+      ? render
+      : null;
+  const effectiveChildren = children ?? anchorRenderElement?.props.children;
+  const hasChildren =
+    effectiveChildren !== undefined &&
+    effectiveChildren !== null &&
+    effectiveChildren !== false &&
+    effectiveChildren !== '';
   const isIconOnly = !hasChildren && (Boolean(icon) || loading) && size !== 'icon' && size !== 'icon-sm';
   const effectiveSize: ButtonSize = isIconOnly
     ? (size === 'sm' ? 'icon-sm' : 'icon')
     : (size ?? 'default');
   const isDisabled = disabled || loading;
-  const isAnchor = Boolean(href) && !render;
+  const isAnchor = (Boolean(href) && !render) || anchorRenderElement !== null;
   const hasTextChildren = hasChildren && effectiveSize !== 'icon' && effectiveSize !== 'icon-sm';
 
   const leadingGlyph = loading ? (
@@ -145,7 +168,7 @@ export function Button({
   const content = (
     <>
       {iconPlacement === 'start' && glyphNode}
-      {children}
+      {effectiveChildren}
       {iconPlacement === 'end' && glyphNode}
     </>
   );
@@ -169,6 +192,43 @@ export function Button({
 
   if (isAnchor) {
     const { onClick, tabIndex, role, ...anchorProps } = restProps;
+    const renderedProps = anchorRenderElement?.props;
+    const resolvedRole = role ?? renderedProps?.role ?? (isDisabled ? 'link' : undefined);
+    const resolvedTabIndex = isDisabled
+      ? focusableWhenDisabled
+        ? (tabIndex ?? renderedProps?.tabIndex ?? 0)
+        : -1
+      : (tabIndex ?? renderedProps?.tabIndex);
+    const mergedOnClick: React.MouseEventHandler<HTMLAnchorElement> = (event) => {
+      if (isDisabled) {
+        event.preventDefault();
+        return;
+      }
+      onClick?.(event as unknown as React.MouseEvent<HTMLButtonElement>);
+      renderedProps?.onClick?.(event);
+    };
+
+    if (anchorRenderElement) {
+      return React.cloneElement(
+        anchorRenderElement,
+        {
+          ...(anchorProps as React.AnchorHTMLAttributes<HTMLAnchorElement>),
+          ...sharedProps,
+          ref: mergeButtonRefs(ref as React.Ref<HTMLAnchorElement>, renderedProps?.ref),
+          className: cn(sharedProps.className, renderedProps?.className),
+          href: isDisabled ? undefined : renderedProps?.href,
+          target: target ?? renderedProps?.target,
+          rel: rel ?? renderedProps?.rel,
+          download: download ?? renderedProps?.download,
+          role: resolvedRole,
+          'aria-disabled': isDisabled || undefined,
+          tabIndex: resolvedTabIndex,
+          onClick: mergedOnClick,
+        },
+        content,
+      );
+    }
+
     return (
       <a
         ref={ref as React.Ref<HTMLAnchorElement>}
@@ -178,22 +238,10 @@ export function Button({
         target={target}
         rel={rel}
         download={download}
-        role={role ?? (isDisabled ? 'link' : undefined)}
+        role={resolvedRole}
         aria-disabled={isDisabled || undefined}
-        tabIndex={
-          isDisabled
-            ? focusableWhenDisabled
-              ? (tabIndex ?? 0)
-              : -1
-            : tabIndex
-        }
-        onClick={(event) => {
-          if (isDisabled) {
-            event.preventDefault();
-            return;
-          }
-          onClick?.(event as unknown as React.MouseEvent<HTMLButtonElement>);
-        }}
+        tabIndex={resolvedTabIndex}
+        onClick={mergedOnClick}
       >
         {content}
       </a>

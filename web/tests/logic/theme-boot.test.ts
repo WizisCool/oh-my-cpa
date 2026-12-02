@@ -1273,8 +1273,15 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   assert.match(configCss, /\.payload-collapse\s*>\s*\[data-slot="accordion-item"\]\s*\{[^}]*overflow:\s*visible\s*;/);
 
   // Accordion primitives and Collapse never apply overflow-hidden to outer shadow-bearing accordion roots or card items.
+  const accordionRootClassExpr =
+    collapseTsx.match(/<Accordion\b[\s\S]*?\bclassName=\{([\s\S]*?)\}\s*>/)?.[1] ?? '';
+  const accordionItemClassExpr =
+    collapseTsx.match(/<AccordionItem\b[\s\S]*?\bclassName=\{([\s\S]*?)\}\s*>/)?.[1] ?? '';
   assert.equal(/\boverflow-hidden\b/.test(accordionTsx), false);
-  assert.equal(/\boverflow-hidden\b/.test(collapseTsx), false);
+  assert.ok(accordionRootClassExpr.length > 0);
+  assert.ok(accordionItemClassExpr.length > 0);
+  assert.equal(/\boverflow-hidden\b/.test(accordionRootClassExpr), false);
+  assert.equal(/\boverflow-hidden\b/.test(accordionItemClassExpr), false);
   assert.match(collapseTsx, /isCards\s*&&\s*'rounded-xl bg-surface shadow-edge'/);
   assert.match(payloadEditorTsx, /<Collapse[\s\S]*?\bvariant="cards"/);
 
@@ -1401,23 +1408,46 @@ test('components/ui exports pure shadcn primitives separated from AntD config-dr
   const spinnerTsx = readStrippedSource('components/ui/spinner.tsx');
   const buttonTsx = readStrippedSource('components/ui/button.tsx');
 
+  const exportedNames = (source: string) =>
+    Array.from(source.matchAll(/export\s*\{([^}]*)\}/g))
+      .flatMap((match) => match[1].split(','))
+      .map((name) => name.trim())
+      .filter(Boolean)
+      .sort();
+
   // Accordion vs Collapse
-  assert.match(accordionTsx, /export\s*\{\s*Accordion,\s*AccordionItem,\s*AccordionTrigger,\s*AccordionContent\s*\}/);
+  assert.deepEqual(exportedNames(accordionTsx), [
+    'Accordion',
+    'AccordionContent',
+    'AccordionItem',
+    'AccordionTrigger',
+  ].sort());
   assert.doesNotMatch(accordionTsx, /\bCollapse\b|\bactiveKey\b|\bdefaultActiveKey\b/);
   assert.doesNotMatch(collapseTsx, /@base-ui\/react/);
   assert.match(collapseTsx, /from '@\/components\/ui\/accordion'/);
 
   // Tabs vs DeclarativeTabs
-  assert.match(tabsTsx, /export\s*\{\s*Tabs,\s*TabsList,\s*TabsTrigger,\s*TabsContent\s*\}/);
+  assert.deepEqual(exportedNames(tabsTsx), [
+    'Tabs',
+    'TabsContent',
+    'TabsList',
+    'TabsTrigger',
+  ].sort());
   assert.doesNotMatch(tabsTsx, /\bTabsRoot\b|\bDeclarativeTabs\b|\bactiveKey\b|\bdestroyOnHidden\b/);
   assert.doesNotMatch(declarativeTabsTsx, /@base-ui\/react/);
   assert.match(declarativeTabsTsx, /from '@\/components\/ui\/tabs'/);
 
   // Table vs DataTable
-  assert.match(
-    tableTsx,
-    /export\s*\{\s*Table,\s*TableHeader,\s*TableBody,\s*TableFooter,\s*TableHead,\s*TableRow,\s*TableCell,\s*TableCaption,?\s*\}/,
-  );
+  assert.deepEqual(exportedNames(tableTsx), [
+    'Table',
+    'TableBody',
+    'TableCaption',
+    'TableCell',
+    'TableFooter',
+    'TableHead',
+    'TableHeader',
+    'TableRow',
+  ].sort());
   assert.doesNotMatch(tableTsx, /\bDataTable\b|\bdataSource\b|\bColumnsType\b|\bLoader2\b|\bPager\b/);
   assert.match(dataTableTsx, /from '@\/components\/ui\/table'/);
   assert.match(dataTableTsx, /\bLoaderCircle\b/);

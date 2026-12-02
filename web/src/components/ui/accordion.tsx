@@ -37,8 +37,9 @@ export interface AccordionTriggerProps extends Omit<AccordionPrimitive.Trigger.P
 }
 
 function AccordionTrigger({ className, extra, children, ...props }: AccordionTriggerProps) {
+  const hasExtra = extra !== undefined && extra !== null && typeof extra !== 'boolean';
   const header = (
-    <AccordionPrimitive.Header className={cn('m-0 flex min-w-0', extra ? 'flex-1' : 'w-full')}>
+    <AccordionPrimitive.Header className={cn('m-0 flex min-w-0', hasExtra ? 'flex-1' : 'w-full')}>
       <AccordionPrimitive.Trigger
         data-slot="accordion-trigger"
         className={cn(
@@ -58,7 +59,7 @@ function AccordionTrigger({ className, extra, children, ...props }: AccordionTri
     </AccordionPrimitive.Header>
   );
 
-  if (!extra) return header;
+  if (!hasExtra) return header;
 
   return (
     <div className="flex items-center justify-between gap-2">
