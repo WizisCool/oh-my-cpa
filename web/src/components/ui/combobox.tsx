@@ -856,8 +856,25 @@ export function Combobox<
       if (details.index < 0) return;
       const flatIndex = selectableToFlatIndex[details.index];
       if (flatIndex === undefined) return;
-      const targetFlatIndex = flatIndex === 1 && flatRows[0]?.kind === 'group' ? 0 : flatIndex;
-      const scroll = () => rowVirtualizer.scrollToIndex(targetFlatIndex, { align: 'auto' });
+      const scroll = () => {
+        const scrollElement = rowVirtualizer.scrollElement;
+        const computed =
+          scrollElement && typeof getComputedStyle === 'function' ? getComputedStyle(scrollElement) : null;
+        const verticalPadding = computed
+          ? (parseFloat(computed.paddingTop) || 0) + (parseFloat(computed.paddingBottom) || 0)
+          : 0;
+        const viewportHeight = Math.max(0, (scrollElement?.clientHeight || listHeight) - verticalPadding);
+        const leadingHeaderSize = rowVirtualizer.measurementsCache[0]?.size ?? 30;
+        const firstOptionSize = rowVirtualizer.measurementsCache[1]?.size ?? listItemHeight;
+        // Include the leading group header only when the viewport can show both rows together.
+        const targetFlatIndex =
+          flatIndex === 1 &&
+          flatRows[0]?.kind === 'group' &&
+          viewportHeight >= leadingHeaderSize + firstOptionSize
+            ? 0
+            : flatIndex;
+        rowVirtualizer.scrollToIndex(targetFlatIndex, { align: 'auto' });
+      };
       if (rowVirtualizer.scrollElement) {
         scroll();
       } else {
@@ -866,7 +883,7 @@ export function Combobox<
         });
       }
     },
-    [flatRows, rowVirtualizer, selectableToFlatIndex, useVirtual],
+    [flatRows, listHeight, listItemHeight, rowVirtualizer, selectableToFlatIndex, useVirtual],
   );
 
   // `autoHighlight="always"` keeps the first/matching option ready for Enter while open, and

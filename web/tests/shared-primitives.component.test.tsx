@@ -1987,10 +1987,11 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
     const origScrollTo = Element.prototype.scrollTo;
 
+    let mockListHeight = 300;
     Object.defineProperty(Element.prototype, 'clientHeight', {
       configurable: true,
       get() {
-        if ((this as Element).getAttribute?.('data-slot') === 'combobox-list') return 300;
+        if ((this as Element).getAttribute?.('data-slot') === 'combobox-list') return mockListHeight;
         return origClientHeight?.get ? origClientHeight.get.call(this) : 0;
       },
     });
@@ -2080,13 +2081,17 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
       await waitFor(() => expect(screen.queryByRole('option', { name: 'Local Font 038' })).not.toBeNull());
       expect(list.scrollTop).toBe(1200);
 
-      // Filtering below the 80-row threshold and clearing must keep the same virtualized list element mounted.
+      // Filtering below the 80-row threshold and clearing must keep the virtualized renderer mounted.
+      const virtualCanvas = list.firstElementChild;
       const search = screen.getByRole('combobox', { name: 'Font family search' });
       fireEvent.change(search, { target: { value: 'Local Font 110' } });
-      await screen.findByRole('option', { name: 'Local Font 110' });
+      const filteredOption = await screen.findByRole('option', { name: 'Local Font 110' });
+      expect(filteredOption.getAttribute('data-index')).toBe('1');
       expect(document.querySelector('[data-slot="combobox-list"]')).toBe(list);
+      expect(list.firstElementChild).toBe(virtualCanvas);
       fireEvent.change(search, { target: { value: '' } });
       expect(document.querySelector('[data-slot="combobox-list"]')).toBe(list);
+      expect(list.firstElementChild).toBe(virtualCanvas);
 
       // Select a deep option, close, and reopen: the virtualized list must scroll to that selection instead of snapping to 0.
       fireEvent.change(search, { target: { value: 'Local Font 110' } });
@@ -2101,6 +2106,29 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
       });
       await waitFor(() => expect(reopenedList.scrollTop).toBeGreaterThan(2000));
       expect(await screen.findByRole('option', { name: 'Local Font 110' })).toBeTruthy();
+
+      // Close first combobox, then verify a short viewport keeps the first option visible rather than jumping to the leading header.
+      fireEvent.click(trigger);
+      mockListHeight = 32;
+      renderWithOmc(
+        <Combobox<string>
+          virtual
+          listHeight={32}
+          aria-label="Short list"
+          value="builtin-1"
+          options={options}
+        />,
+      );
+      fireEvent.click(screen.getByRole('combobox', { name: 'Short list' }));
+      const shortList = await waitFor(() => {
+        const node = document.querySelector<HTMLElement>('[data-slot="combobox-list"]');
+        expect(node).not.toBeNull();
+        return node!;
+      });
+      await waitFor(() => expect(shortList.scrollTop).toBe(62));
+      const shortSearch = screen.getByRole('combobox', { name: 'Short list search' });
+      fireEvent.keyDown(shortSearch, { key: 'ArrowUp' });
+      await waitFor(() => expect(shortList.scrollTop).toBe(30));
     } finally {
       if (origClientHeight) Object.defineProperty(Element.prototype, 'clientHeight', origClientHeight);
       if (origClientWidth) Object.defineProperty(Element.prototype, 'clientWidth', origClientWidth);
