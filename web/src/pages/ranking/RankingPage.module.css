@@ -878,6 +878,12 @@
   box-shadow: var(--shadow-edge);
 }
 
+.client-mark-img {
+  display: block;
+  border-radius: var(--radius-xs);
+  object-fit: cover;
+}
+
 .who-sub {
   display: none;
 }

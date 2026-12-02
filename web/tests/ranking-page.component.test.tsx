@@ -93,7 +93,7 @@ const LEADERBOARD_OVERALL: RankingLeaderboardResponse = {
       display_name: 'TopLeader',
       avatar_id: '01',
       avatar_url: 'https://avatars.githubusercontent.com/u/9919?v=4',
-      reporting_clients: ['oh-my-cpa', 'keeper'],
+      reporting_clients: ['oh-my-cpa', 'keeper', 'easy-cliproxyapi', 'ecpa'],
       metric: '96.25',
       details: {
         total_tokens: '12000000',
@@ -202,15 +202,23 @@ describe('RankingPage workflows', () => {
 
     // The leader stands on the podium and keeps its row in the full standings below it.
     expect(await screen.findAllByText('TopLeader')).toHaveLength(2);
-    const clientMarks = within(screen.getByTestId('ranking-row-clients')).getAllByRole('img');
+    const clientList = screen.getByTestId('ranking-row-clients');
+    const clientMarks = within(clientList).getAllByRole('img');
     expect(clientMarks.map((mark) => mark.getAttribute('data-tip'))).toEqual([
       'This user reports via the Oh-My-CPA client',
       'This user reports via the Keeper client',
+      'This user reports via the EasyCLIProxyAPI client',
     ]);
     expect(clientMarks.map((mark) => mark.getAttribute('aria-label'))).toEqual([
       'This user reports via the Oh-My-CPA client',
       'This user reports via the Keeper client',
+      'This user reports via the EasyCLIProxyAPI client',
     ]);
+    const ecpaImg = clientList.querySelector('img[aria-hidden="true"]');
+    expect(ecpaImg).not.toBeNull();
+    expect(ecpaImg?.getAttribute('width')).toBe('12');
+    expect(ecpaImg?.getAttribute('height')).toBe('12');
+    expect(ecpaImg?.getAttribute('src')).toBeTruthy();
     // A seat shows its GitHub avatar through the console, and the service's own when that fails.
     const podiumAvatar = screen.getByTestId('ranking-podium').querySelector('img')!;
     expect(podiumAvatar.getAttribute('src')).toBe('/api/v1/management/ranking/avatars/github/9919?v=4');
