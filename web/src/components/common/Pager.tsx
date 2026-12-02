@@ -48,7 +48,7 @@ export function Pager({
   };
 
   const navBtnClass =
-    "relative inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border-0 bg-secondary p-0 text-foreground shadow-control transition-colors hover:enabled:bg-secondary-hover focus-visible:outline-none focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-45 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-1 [@media(pointer:coarse)]:before:content-['']";
+    "relative inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border-0 bg-secondary p-0 text-foreground shadow-control transition-colors hover:enabled:bg-secondary-hover focus-visible:outline-hidden focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-45 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-1 [@media(pointer:coarse)]:before:content-['']";
 
   if (variant === 'stepped') {
     return (
@@ -99,7 +99,7 @@ export function Pager({
             aria-current={entry === safePage ? 'page' : undefined}
             onClick={() => go(entry)}
             className={cn(
-              "relative inline-flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-sm border-0 px-2 text-body font-medium transition-colors focus-visible:outline-none focus-visible:shadow-focus [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-1 [@media(pointer:coarse)]:before:content-['']",
+              "relative inline-flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-sm border-0 px-2 text-body font-medium transition-colors focus-visible:outline-hidden focus-visible:shadow-focus [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-1 [@media(pointer:coarse)]:before:content-['']",
               entry === safePage
                 ? 'bg-primary text-primary-foreground shadow-control'
                 : 'bg-secondary text-foreground shadow-control hover:bg-secondary-hover',

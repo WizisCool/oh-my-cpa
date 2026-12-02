@@ -457,7 +457,7 @@ describe('Pager', () => {
     expect(numberedButtons.length).toBeGreaterThanOrEqual(5);
     for (const button of numberedButtons) {
       expect(button.className).toContain('shadow-control');
-      expect(button.className).toContain('focus-visible:outline-none');
+      expect(button.className).toContain('focus-visible:outline-hidden');
       expect(button.className).toContain('focus-visible:shadow-focus');
       expect(button.className).toContain('[@media(pointer:coarse)]:before:-inset-1');
       expect(button.className).not.toContain('[@media(pointer:coarse)]:before:-inset-1.5');

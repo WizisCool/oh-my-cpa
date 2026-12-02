@@ -1797,7 +1797,7 @@ test('cn() is standardized across web/src, LoaderCircle replaces Loader2, Pager 
   assert.ok(navBtnMatch, 'Pager.tsx must define navBtnClass');
   const navBtnClass = navBtnMatch[2];
   assert.match(navBtnClass, /\bshadow-control\b/);
-  assert.match(navBtnClass, /\bfocus-visible:outline-none\b/);
+  assert.match(navBtnClass, /\bfocus-visible:outline-hidden\b/);
   assert.match(navBtnClass, /\bfocus-visible:shadow-focus\b/);
   assert.match(navBtnClass, /\[@media\(pointer:coarse\)\]:before:-inset-1(?:\s|$)/);
 
@@ -1810,7 +1810,7 @@ test('cn() is standardized across web/src, LoaderCircle replaces Loader2, Pager 
   assert.ok(numberedBtnMatch, 'Pager.tsx must style numbered page buttons via cn(...)');
   const numberedBtnExpr = numberedBtnMatch[1];
   assert.match(numberedBtnExpr, /\bshadow-control\b/);
-  assert.match(numberedBtnExpr, /\bfocus-visible:outline-none\b/);
+  assert.match(numberedBtnExpr, /\bfocus-visible:outline-hidden\b/);
   assert.match(numberedBtnExpr, /\bfocus-visible:shadow-focus\b/);
   assert.match(numberedBtnExpr, /\[@media\(pointer:coarse\)\]:before:-inset-1(?:\s|$)/);
   assert.doesNotMatch(
