@@ -400,6 +400,16 @@ export function StackedColumns({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // A key pressed on a pinned readout's row belongs to that button: Enter and Space press it, and
+    // the reading keys would unpin the readout and take the focused row with it. Escape lets the
+    // reading go and hands focus back to the plot first, so focus is never left on a removed row.
+    if (isInReadout(event.target)) {
+      if (event.key === 'Escape') {
+        plotRef.current?.focus();
+        clearReading();
+      }
+      return;
+    }
     if (event.key === 'Escape') {
       clearReading();
       return;

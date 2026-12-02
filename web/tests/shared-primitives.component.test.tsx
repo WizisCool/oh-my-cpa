@@ -3276,6 +3276,20 @@ describe('StackedColumns reading', () => {
     expect(onClear).not.toHaveBeenCalled();
     expect(screen.getByText('bucket-1')).toBeTruthy();
 
+    // A reading key pressed on a row stays with the row: the readout stays pinned and the row a button.
+    alpha.focus();
+    fireEvent.keyDown(alpha, { key: 'ArrowDown' });
+    fireEvent.keyDown(alpha, { key: 'ArrowLeft' });
+    expect(screen.getByText('bucket-1')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /alpha/ })).toBe(alpha);
+    expect(document.activeElement).toBe(alpha);
+    // Escape from a row lets the reading go and hands focus back to the plot.
+    fireEvent.keyDown(alpha, { key: 'Escape' });
+    expect(screen.queryByText('bucket-1')).toBeNull();
+    expect(document.activeElement).toBe(plot);
+    fireEvent.pointerDown(plot, { pointerType: 'touch', clientX: 150, clientY: 90 });
+    expect(screen.getByText('bucket-1')).toBeTruthy();
+
     // A tap outside the chart lets the reading go.
     fireEvent.pointerDown(document.body, { pointerType: 'touch' });
     expect(screen.queryByText('bucket-1')).toBeNull();
