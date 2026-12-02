@@ -1547,12 +1547,15 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     }
     renderWithOmc(<ModalHarness />);
 
-    // Opening Combobox inside AppModal: first Escape closes only the Combobox popup, keeping AppModal open.
+    // Opening Combobox inside AppModal: first Escape from the focused search input closes only the Combobox popup, keeping AppModal open.
     const comboTrigger = screen.getByRole('combobox', { name: 'Modal combobox' });
     fireEvent.click(comboTrigger);
     await waitFor(() => expect(document.querySelector('[data-slot="combobox-content"][data-open]')).not.toBeNull());
+    const comboSearch = await screen.findByRole('combobox', { name: /Modal combobox search/i });
+    comboSearch.focus();
+    expect(document.activeElement).toBe(comboSearch);
 
-    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.keyDown(comboSearch, { key: 'Escape' });
     await waitFor(() => expect(document.querySelector('[data-slot="combobox-content"][data-open]')).toBeNull());
     expect(document.querySelector('[data-slot="dialog-content"][data-open]')).not.toBeNull();
 
@@ -1581,6 +1584,68 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     fireEvent.keyDown(autoInput, { key: 'Escape' });
     await waitFor(() => expect(document.querySelector('[data-slot="dialog-content"][data-open]')).toBeNull());
     expect(autoInput.value).toBe('custom-value');
+  });
+
+  it('preserves hook order when toggling tags open prop, allows single-select replacement at maxCount=1, and exposes a keyboard-focusable Clear button', async () => {
+    const onSingleChange = vi.fn();
+    function Harness() {
+      const [tagsOpen, setTagsOpen] = React.useState<boolean | undefined>(false);
+      const [singleVal, setSingleVal] = React.useState<string | undefined>('a');
+      return (
+        <div>
+          <button type="button" onClick={() => setTagsOpen((prev) => (prev === false ? true : false))}>
+            Toggle tags mode
+          </button>
+          <Combobox<string[]>
+            mode="tags"
+            open={tagsOpen}
+            aria-label="Dynamic tags"
+            value={['one']}
+            options={[{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }]}
+            onChange={() => undefined}
+          />
+          <Combobox<string | undefined>
+            aria-label="Single bounded"
+            allowClear
+            showSearch={false}
+            maxCount={1}
+            value={singleVal}
+            options={[{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }]}
+            onChange={(next) => {
+              setSingleVal(next);
+              onSingleChange(next);
+            }}
+          />
+        </div>
+      );
+    }
+
+    renderWithOmc(<Harness />);
+
+    // Toggling `open` from false -> true -> false on a tags Combobox must not violate React hook order.
+    const toggleBtn = screen.getByRole('button', { name: 'Toggle tags mode' });
+    fireEvent.click(toggleBtn);
+    await waitFor(() => expect(document.querySelector('[data-slot="combobox-content"][data-open]')).not.toBeNull());
+    fireEvent.click(toggleBtn);
+    await waitFor(() => expect(document.querySelector('[data-slot="combobox-inline-tags"]')).not.toBeNull());
+
+    // Single-select with maxCount={1} allows replacing the current selection.
+    const singleTrigger = screen.getByRole('combobox', { name: 'Single bounded' });
+    fireEvent.click(singleTrigger);
+    const betaOption = await screen.findByRole('option', { name: 'Beta' });
+    expect(betaOption.getAttribute('aria-disabled')).not.toBe('true');
+    fireEvent.click(betaOption);
+    expect(onSingleChange).toHaveBeenLastCalledWith('b');
+
+    // Clear control is a native focusable button outside the trigger, not nested inside it.
+    const clearBtn = screen.getByRole('button', { name: 'Clear' });
+    expect(clearBtn.tagName).toBe('BUTTON');
+    expect(singleTrigger.contains(clearBtn)).toBe(false);
+    expect(clearBtn.getAttribute('tabindex')).not.toBe('-1');
+    clearBtn.focus();
+    expect(document.activeElement).toBe(clearBtn);
+    fireEvent.click(clearBtn);
+    expect(onSingleChange).toHaveBeenLastCalledWith(undefined);
   });
 
   it('layers AppModal above AppDrawer even when the modal portal mounted first', () => {
@@ -2210,7 +2275,7 @@ describe('Select and Combobox inline action controls', () => {
     const clearAll = screen.getByRole('button', { name: 'Clear' });
     expect(removeOne.className).toContain('relative');
     expect(removeOne.className).toContain('z-[1]');
-    expect(clearAll.className).toContain('relative');
+    expect(clearAll.className).toContain('absolute');
     expect(clearAll.className).toContain('z-[1]');
 
     fireEvent.click(removeOne);

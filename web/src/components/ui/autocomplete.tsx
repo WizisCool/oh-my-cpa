@@ -25,6 +25,7 @@ export interface AutoCompleteProps {
   prefix?: React.ReactNode;
   suffix?: React.ReactNode;
   allowClear?: boolean;
+  clearLabel?: string;
   showCaret?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -276,6 +277,7 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
     prefix,
     suffix,
     allowClear = false,
+    clearLabel = 'Clear',
     showCaret = false,
     open: controlledOpen,
     onOpenChange,
@@ -437,7 +439,7 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
         {hasTrailingAddon ? (
           <span className={cn('inline-flex shrink-0 items-center gap-1', !showCaret && 'pr-2')}>
             {allowClear && currentValue !== '' && !disabled ? (
-              <AutocompleteClear aria-label="Clear">
+              <AutocompleteClear aria-label={clearLabel}>
                 <X className="size-3" />
               </AutocompleteClear>
             ) : null}

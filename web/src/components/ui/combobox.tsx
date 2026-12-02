@@ -69,6 +69,7 @@ export interface ComboboxProps<
   notFoundContent?: React.ReactNode;
   searchPlaceholder?: string;
   emptyText?: React.ReactNode;
+  clearLabel?: string;
   formatAddLabel?: (value: string) => React.ReactNode;
   labelRender?: (item: { value: ComboboxValue; label: React.ReactNode }) => React.ReactNode;
   optionRender?: (
@@ -456,6 +457,7 @@ export function Combobox<
     notFoundContent,
     searchPlaceholder = 'Search…',
     emptyText = 'No matches',
+    clearLabel = 'Clear',
     formatAddLabel,
     labelRender,
     optionRender,
@@ -630,6 +632,7 @@ export function Combobox<
       rows.push({ kind: 'add', key: `__add__:${typed}`, text: typed, selectableIndex });
     }
 
+    const valueKey = (val: ComboboxValue) => `${typeof val}:${String(val)}`;
     let optionIdx = 0;
     optionGroups.forEach((group, groupIdx) => {
       const filtered = group.options.filter(matchesQuery);
@@ -643,7 +646,7 @@ export function Combobox<
         const optValue = opt.value ?? optionIdx;
         toFlat.push(rows.length);
         items.push(optValue);
-        const key = `opt:${String(opt.value ?? optionIdx)}`;
+        const key = opt.value !== undefined ? `opt:${valueKey(opt.value)}` : `opt-idx:${optionIdx}`;
         rows.push({
           kind: 'option',
           key,
@@ -763,6 +766,78 @@ export function Combobox<
     return labelRender ? labelRender({ value: val, label: fallbackLabel }) : fallbackLabel;
   };
 
+  const tagKey = (val: ComboboxValue) => `${typeof val}:${String(val)}`;
+
+  const handleOpenChange = React.useCallback(
+    (next: boolean, details: ComboboxPrimitive.Root.OpenChangeEventDetails) => {
+      if (isPopupDisabled) {
+        if (next) onOpenChange?.(true);
+        details.cancel();
+        return;
+      }
+      setOpen(next);
+    },
+    [isPopupDisabled, onOpenChange, setOpen],
+  );
+
+  const handleInputValueChange = React.useCallback(
+    (next: string, details: ComboboxPrimitive.Root.ChangeEventDetails) => {
+      if (details.reason === 'escape-key') {
+        details.cancel();
+        return;
+      }
+      if (details.reason === 'input-clear') {
+        if (details.isItemPress && searchCfg.autoClearSearchValue === false) {
+          details.cancel();
+          return;
+        }
+        if (!details.isItemPress && searchCfg.searchValue !== undefined) {
+          details.cancel();
+          return;
+        }
+      }
+      if (details.reason === 'input-change') {
+        if (!isSearchable) {
+          details.cancel();
+          return;
+        }
+        if (mode === 'tags' && hasTokenSeparator(next, tokenSeparators)) {
+          details.cancel();
+          commitTagsFromText(next);
+          return;
+        }
+      }
+      setQuery(next);
+    },
+    [commitTagsFromText, isSearchable, mode, searchCfg.autoClearSearchValue, searchCfg.searchValue, setQuery, tokenSeparators],
+  );
+
+  const handleItemHighlighted = React.useCallback(
+    (_highlightedValue: ComboboxSelectableItem | undefined, details: ComboboxPrimitive.Root.HighlightEventDetails) => {
+      if (!useVirtual || details.reason !== 'keyboard' || details.index < 0) return;
+      const flatIndex = selectableToFlatIndex[details.index];
+      if (flatIndex !== undefined) {
+        rowVirtualizer.scrollToIndex(flatIndex, { align: 'auto' });
+      }
+    },
+    [rowVirtualizer, selectableToFlatIndex, useVirtual],
+  );
+
+  const itemToStringLabel = React.useCallback(
+    (item: ComboboxSelectableItem) => {
+      if (isAddTagSentinel(item)) return typed;
+      const opt = byValue.get(item);
+      if (opt && typeof opt.label === 'string') return opt.label;
+      return String(item ?? '');
+    },
+    [byValue, typed],
+  );
+
+  const itemToStringValue = React.useCallback(
+    (item: ComboboxSelectableItem) => (isAddTagSentinel(item) ? '' : String(item ?? '')),
+    [],
+  );
+
   if (isPopupDisabled && mode === 'tags' && showSearch !== false) {
     return (
       <ComboboxRoot
@@ -816,7 +891,7 @@ export function Combobox<
         >
           {selected.map((val) =>
             tagRender ? (
-              <React.Fragment key={String(val)}>
+              <React.Fragment key={tagKey(val)}>
                 {tagRender({
                   value: val,
                   label: renderChipLabel(val),
@@ -825,7 +900,7 @@ export function Combobox<
                 })}
               </React.Fragment>
             ) : (
-              <ComboboxChip key={String(val)}>
+              <ComboboxChip key={tagKey(val)}>
                 <LineSlot className="leading-tight">{renderChipLabel(val)}</LineSlot>
                 {!disabled ? (
                   <ComboboxChipRemove aria-label={`Remove ${String(val)}`}>
@@ -913,7 +988,8 @@ export function Combobox<
     dataIndex?: number,
   ) => {
     const isSelected = option.value !== undefined && selected.includes(option.value);
-    const isOptionDisabled = option.value === undefined || Boolean(option.disabled) || (isFull && !isSelected);
+    const isOptionDisabled =
+      option.value === undefined || Boolean(option.disabled) || (isMultiple && isFull && !isSelected);
     const content = optionRender
       ? optionRender(
           {
@@ -1033,8 +1109,18 @@ export function Combobox<
     </>
   );
 
+  const showClear = allowClear && selected.length > 0 && !disabled;
+  const hasExplicitWidthClass = /(?:^|\s)w-/.test(className ?? '');
+
   const comboboxBody = (
     <>
+      <div
+        className={cn(
+          'relative inline-flex min-w-0 items-center',
+          !hasExplicitWidthClass && 'w-full',
+        )}
+        style={style}
+      >
       <ComboboxTrigger
         nativeButton={false}
         render={<div />}
@@ -1047,7 +1133,6 @@ export function Combobox<
         data-variant={variant}
         data-status={status}
         data-testid={testId}
-        style={style}
         className={cn(
           'w-full',
           variant === 'borderless' &&
@@ -1074,7 +1159,7 @@ export function Combobox<
               <>
                 {visibleTags.map((val) =>
                   tagRender ? (
-                    <React.Fragment key={String(val)}>
+                    <React.Fragment key={tagKey(val)}>
                       {tagRender({
                         value: val,
                         label: renderChipLabel(val),
@@ -1084,7 +1169,7 @@ export function Combobox<
                     </React.Fragment>
                   ) : (
                     <span
-                      key={String(val)}
+                      key={tagKey(val)}
                       className="inline-flex h-5 max-w-[180px] items-center gap-1 rounded-sm bg-selected px-[7px] text-caption font-medium leading-none text-foreground"
                     >
                       <LineSlot className="leading-tight">{renderChipLabel(val)}</LineSlot>
@@ -1136,29 +1221,7 @@ export function Combobox<
         )}
         <span className="inline-flex shrink-0 items-center gap-1">
           {loading ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" /> : null}
-          {allowClear && selected.length > 0 && !disabled ? (
-            <span
-              role="button"
-              tabIndex={-1}
-              aria-label="Clear"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                clearAll();
-              }}
-              className="relative z-[1] inline-flex size-4 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-hover-inset hover:text-foreground"
-            >
-              <X className="size-3" />
-            </span>
-          ) : null}
+          {showClear ? <span aria-hidden="true" className="inline-block size-4 shrink-0" /> : null}
           {suffixIcon !== null ? (
             suffixIcon ?? (
               <DropdownCaret className="group-data-[popup-open]/combobox:rotate-180 group-data-[popup-open]/combobox:text-foreground" />
@@ -1166,6 +1229,36 @@ export function Combobox<
           ) : null}
         </span>
       </ComboboxTrigger>
+      {showClear ? (
+        <button
+          type="button"
+          aria-label={clearLabel}
+          disabled={disabled}
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            clearAll();
+          }}
+          className={cn(
+            'absolute top-1/2 z-[1] inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent p-0 text-muted-foreground transition-colors hover:bg-hover-inset hover:text-foreground focus-visible:outline-none focus-visible:shadow-focus',
+            suffixIcon !== null
+              ? !isMultiple && resolvedSize === 'sm'
+                ? 'right-6'
+                : !isMultiple && resolvedSize === 'lg'
+                  ? 'right-7'
+                  : 'right-[26px]'
+              : !isMultiple && resolvedSize === 'sm'
+                ? 'right-2'
+                : !isMultiple && resolvedSize === 'lg'
+                  ? 'right-3'
+                  : 'right-2.5',
+          )}
+        >
+          <X className="size-3" aria-hidden="true" />
+        </button>
+      ) : null}
+      </div>
 
       {!isPopupDisabled ? (
         <ComboboxContent
@@ -1215,76 +1308,6 @@ export function Combobox<
         </ComboboxContent>
       ) : null}
     </>
-  );
-
-  const handleOpenChange = React.useCallback(
-    (next: boolean, details: ComboboxPrimitive.Root.OpenChangeEventDetails) => {
-      if (isPopupDisabled) {
-        if (next) onOpenChange?.(true);
-        details.cancel();
-        return;
-      }
-      setOpen(next);
-    },
-    [isPopupDisabled, onOpenChange, setOpen],
-  );
-
-  const handleInputValueChange = React.useCallback(
-    (next: string, details: ComboboxPrimitive.Root.ChangeEventDetails) => {
-      if (details.reason === 'escape-key') {
-        details.cancel();
-        return;
-      }
-      if (details.reason === 'input-clear') {
-        if (details.isItemPress && searchCfg.autoClearSearchValue === false) {
-          details.cancel();
-          return;
-        }
-        if (!details.isItemPress && searchCfg.searchValue !== undefined) {
-          details.cancel();
-          return;
-        }
-      }
-      if (details.reason === 'input-change') {
-        if (!isSearchable) {
-          details.cancel();
-          return;
-        }
-        if (mode === 'tags' && hasTokenSeparator(next, tokenSeparators)) {
-          details.cancel();
-          commitTagsFromText(next);
-          return;
-        }
-      }
-      setQuery(next);
-    },
-    [commitTagsFromText, isSearchable, mode, searchCfg.autoClearSearchValue, searchCfg.searchValue, setQuery, tokenSeparators],
-  );
-
-  const handleItemHighlighted = React.useCallback(
-    (_highlightedValue: ComboboxSelectableItem | undefined, details: ComboboxPrimitive.Root.HighlightEventDetails) => {
-      if (!useVirtual || details.reason !== 'keyboard' || details.index < 0) return;
-      const flatIndex = selectableToFlatIndex[details.index];
-      if (flatIndex !== undefined) {
-        rowVirtualizer.scrollToIndex(flatIndex, { align: 'auto' });
-      }
-    },
-    [rowVirtualizer, selectableToFlatIndex, useVirtual],
-  );
-
-  const itemToStringLabel = React.useCallback(
-    (item: ComboboxSelectableItem) => {
-      if (isAddTagSentinel(item)) return typed;
-      const opt = byValue.get(item);
-      if (opt && typeof opt.label === 'string') return opt.label;
-      return String(item ?? '');
-    },
-    [byValue, typed],
-  );
-
-  const itemToStringValue = React.useCallback(
-    (item: ComboboxSelectableItem) => (isAddTagSentinel(item) ? '' : String(item ?? '')),
-    [],
   );
 
   if (isMultiple) {
