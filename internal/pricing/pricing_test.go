@@ -1187,8 +1187,8 @@ func TestManualLinkLazilyEnrichesEndpointRates(t *testing.T) {
 		t.Fatalf("PreviewModeChange = %+v (%v)", preview, err)
 	}
 	// PreviewModeChange must leave the stored catalog unchanged until a write commits.
-	if catalog, err := svc.StoredCatalog(ctx); err != nil || len(catalog) != 1 || catalog[0].EndpointProvider != "" {
-		t.Fatalf("PreviewModeChange mutated StoredCatalog: %+v (%v)", catalog, err)
+	if catalog, err := store.ListUpstreamCatalog(ctx); err != nil || len(catalog) != 1 || catalog[0].EndpointProvider != "" || catalog[0].PromptPricePer1M != 0.2403 {
+		t.Fatalf("PreviewModeChange mutated backing catalog: %+v (%v)", catalog, err)
 	}
 	saved, err := svc.SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1})
 	if err != nil || saved.PromptPricePer1M != 2.0 || saved.EndpointProvider != "Moonshot AI" || saved.EndpointTag != "moonshotai/mxfp4" {
@@ -1279,6 +1279,7 @@ func TestLazyEndpointPersistenceFailureRemainsRetryable(t *testing.T) {
 			"moonshotai/kimi-k3.1-pro": {
 				ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro",
 				PromptPricePer1M: 2.0, CompletionPer1M: 10.0, EndpointProvider: "Moonshot AI", EndpointTag: "moonshotai/mxfp4",
+				Tiers: []PriceTier{{MinPromptTokens: 100_000, PromptPricePer1M: ptr(4.0)}},
 			},
 		},
 	}
@@ -1291,10 +1292,49 @@ func TestLazyEndpointPersistenceFailureRemainsRetryable(t *testing.T) {
 	store.mu.Lock()
 	store.failUpdate = false
 	store.mu.Unlock()
+	fetcher.errs = map[string]error{"moonshotai/kimi-k3.1-pro": errors.New("temporary endpoint failure")}
 
-	second, err := svc.SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1})
-	if err != nil || second.PromptPricePer1M != 2.0 || second.EndpointProvider != "Moonshot AI" || len(fetcher.calls) != 2 {
-		t.Fatalf("subsequent save did not retry catalog enrichment after UpdateUpstreamCatalogModel failure: %+v calls=%v err=%v", second, fetcher.calls, err)
+	second, err := svc.SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1.5})
+	if err != nil || second.PromptPricePer1M != 2.0 || second.EndpointProvider != "Moonshot AI" || second.EndpointTag != "moonshotai/mxfp4" || second.PriceMultiplier != 1.5 || len(second.Tiers) != 1 || *second.Tiers[0].PromptPricePer1M != 4 {
+		t.Fatalf("failed retry must preserve the saved rate and apply the new multiplier: %+v (%v)", second, err)
+	}
+	if saved, _ := base.price("custom-alias"); saved.PromptPricePer1M != 2.0 || saved.EndpointProvider != "Moonshot AI" || saved.PriceMultiplier != 1.5 {
+		t.Fatalf("failed retry overwrote the saved rate: %+v", saved)
+	}
+	delete(fetcher.errs, "moonshotai/kimi-k3.1-pro")
+	third, err := svc.SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1})
+	if err != nil || third.PromptPricePer1M != 2.0 || third.EndpointProvider != "Moonshot AI" || len(fetcher.calls) != 3 {
+		t.Fatalf("subsequent save did not retry catalog enrichment: %+v calls=%v err=%v", third, fetcher.calls, err)
+	}
+}
+
+func TestLazyEndpointEmptyResultFallsBackToCatalog(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("custom-alias")
+	store.upstream = []UpstreamModel{{ID: "vendor/model", Author: "vendor", PromptPricePer1M: 0.25, CompletionPer1M: 0.5}}
+	store.prices = []ModelPrice{{
+		Model: "custom-alias", Source: SourceOpenRouter, UpstreamID: "vendor/model",
+		PromptPricePer1M: 2, CompletionPer1M: 10, PriceMultiplier: 1, EndpointProvider: "Vendor", EndpointTag: "vendor/std",
+	}}
+	svc := NewService(store, &fakeEndpointFetcher{}, nil)
+	saved, err := svc.SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "vendor/model", Multiplier: 1})
+	if err != nil || saved.PromptPricePer1M != 0.25 || saved.EndpointProvider != "" {
+		t.Fatalf("successful empty lookup must use catalog rate: %+v (%v)", saved, err)
+	}
+}
+
+func TestLazyEndpointFailureDoesNotReuseAnotherUpstream(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("custom-alias")
+	store.upstream = []UpstreamModel{{ID: "vendor/new", Author: "vendor", PromptPricePer1M: 0.25, CompletionPer1M: 0.5}}
+	store.prices = []ModelPrice{{
+		Model: "custom-alias", Source: SourceOpenRouter, UpstreamID: "vendor/old",
+		PromptPricePer1M: 2, CompletionPer1M: 10, PriceMultiplier: 1, EndpointProvider: "Vendor", EndpointTag: "vendor/std",
+	}}
+	fetcher := &fakeEndpointFetcher{errs: map[string]error{"vendor/new": errors.New("temporary endpoint failure")}}
+	saved, err := NewService(store, fetcher, nil).SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "vendor/new", Multiplier: 1})
+	if err != nil || saved.PromptPricePer1M != 0.25 || saved.EndpointProvider != "" || saved.UpstreamID != "vendor/new" {
+		t.Fatalf("failed lookup reused a different model's endpoint price: %+v (%v)", saved, err)
 	}
 }
 
@@ -1345,7 +1385,13 @@ func TestLazyEndpointDiscardsStaleCatalogGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(release)
-	<-done
+	res := <-done
+	if res.err != nil || res.price.PromptPricePer1M != 9.0 || res.price.EndpointProvider != "Vendor" {
+		t.Fatalf("save did not use the replacement catalog: %+v (%v)", res.price, res.err)
+	}
+	if saved, _ := store.price("custom-alias"); saved.PromptPricePer1M != 9.0 || saved.EndpointProvider != "Vendor" {
+		t.Fatalf("stale endpoint result reached the price write: %+v", saved)
+	}
 
 	stored, err := svc.StoredCatalog(ctx)
 	if err != nil || len(stored) != 1 || stored[0].PromptPricePer1M != 9.0 || stored[0].EndpointProvider != "Vendor" {
@@ -1416,6 +1462,188 @@ func TestCheckedSaveDoesNotPublishStagedEndpointOnRevisionConflict(t *testing.T)
 	catalog, err := svc.StoredCatalog(ctx)
 	if err != nil || len(catalog) != 1 || catalog[0].EndpointProvider != "" || catalog[0].PromptPricePer1M != 0.2403 {
 		t.Fatalf("rejected save leaked staged endpoint update into catalog: %+v (%v)", catalog, err)
+	}
+}
+
+func TestSyncKeepsVerifiedPinWhenEmptyLookupOverlapsSave(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("alias-model")
+	store.models["alias-model"] = "vendor/model-x"
+	base := UpstreamModel{ID: "vendor/model-x", Author: "vendor", Name: "Model X", PromptPricePer1M: 0.2, CompletionPer1M: 0.4}
+	store.upstream = []UpstreamModel{base}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var calls int
+	var mu sync.Mutex
+	fetcher := &gatedEndpointFetcher{
+		catalog: NewCatalog([]UpstreamModel{base}, time.Now()),
+		fetchEndpoint: func(_ context.Context, model UpstreamModel) (UpstreamModel, bool, error) {
+			mu.Lock()
+			calls++
+			call := calls
+			mu.Unlock()
+			if call == 1 {
+				close(entered)
+				<-release
+				return model, false, nil
+			}
+			if call > 2 {
+				return model, false, nil
+			}
+			model.PromptPricePer1M = 2
+			model.CompletionPer1M = 10
+			model.EndpointProvider = "Vendor"
+			model.EndpointTag = "vendor/std"
+			return model, true, nil
+		},
+	}
+	svc := NewService(store, fetcher, nil)
+	done := make(chan error, 1)
+	go func() { _, err := svc.SyncOnce(ctx); done <- err }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("sync exited before lookup: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for sync endpoint lookup")
+	}
+	if _, err := svc.SetModelMode(ctx, ModeChange{Model: "alias-model", Mode: ModeLinked, UpstreamID: base.ID, Multiplier: 1}); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := store.price("alias-model"); got.PromptPricePer1M != 2 || got.EndpointProvider != "Vendor" {
+		t.Fatalf("sync discarded the newer verified pin: %+v", got)
+	}
+	if catalog, err := store.ListUpstreamCatalog(ctx); err != nil || len(catalog) != 1 || catalog[0].PromptPricePer1M != 2 || catalog[0].EndpointProvider != "Vendor" {
+		t.Fatalf("sync discarded the verified catalog rate: %+v (%v)", catalog, err)
+	}
+	// A later successful empty lookup, without another concurrent save, is
+	// authoritative and restores the catalog price.
+	if _, err := svc.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := store.price("alias-model"); got.PromptPricePer1M != 0.2 || got.EndpointProvider != "" {
+		t.Fatalf("later empty lookup should restore the catalog rate: %+v", got)
+	}
+}
+
+func TestSyncDoesNotReplayRateAfterNewerEmptySave(t *testing.T) {
+	ctx := context.Background()
+	base := newFakeStore("alias-model")
+	base.models["alias-model"] = "vendor/a"
+	base.links["alias-model"] = "vendor/b"
+	base.upstream = []UpstreamModel{
+		{ID: "vendor/a", Author: "vendor", PromptPricePer1M: 1, CompletionPer1M: 2},
+		{ID: "vendor/b", Author: "vendor", PromptPricePer1M: 0.2, CompletionPer1M: 0.4},
+	}
+	store := &failingUpdateStore{fakeStore: base, failUpdate: true}
+	entered, release := make(chan struct{}), make(chan struct{})
+	syncBReady := make(chan struct{})
+	var mu sync.Mutex
+	var bCalls int
+	fetcher := &gatedEndpointFetcher{
+		catalog: NewCatalog(append([]UpstreamModel(nil), base.upstream...), time.Now()),
+		fetchEndpoint: func(_ context.Context, model UpstreamModel) (UpstreamModel, bool, error) {
+			if model.ID == "vendor/a" {
+				close(entered)
+				<-release
+				return model, false, nil
+			}
+			mu.Lock()
+			bCalls++
+			call := bCalls
+			mu.Unlock()
+			if call == 1 {
+				model.PromptPricePer1M, model.CompletionPer1M = 3, 15
+				model.EndpointProvider, model.EndpointTag = "Sync Vendor", "sync/std"
+				close(syncBReady)
+				return model, true, nil
+			}
+			if call == 2 {
+				model.PromptPricePer1M, model.CompletionPer1M = 2, 10
+				model.EndpointProvider, model.EndpointTag = "Vendor B", "vendor-b/std"
+				return model, true, nil
+			}
+			return model, false, nil
+		},
+	}
+	svc := NewService(store, fetcher, nil)
+	done := make(chan error, 1)
+	go func() { _, err := svc.SyncOnce(ctx); done <- err }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("sync exited before lookup: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for sync endpoint lookup")
+	}
+	select {
+	case <-syncBReady:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("timed out waiting for the sync's earlier verified endpoint")
+	}
+	change := ModeChange{Model: "alias-model", Mode: ModeLinked, UpstreamID: "vendor/b", Multiplier: 1}
+	first, err := svc.SetModelMode(ctx, change)
+	if err != nil || first.PromptPricePer1M != 2 {
+		close(release)
+		t.Fatalf("first save did not verify endpoint: %+v (%v)", first, err)
+	}
+	second, err := svc.SetModelMode(ctx, change)
+	close(release)
+	if err != nil || second.PromptPricePer1M != 0.2 || second.EndpointProvider != "" {
+		t.Fatalf("second save did not adopt successful empty result: %+v (%v)", second, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := base.price("alias-model"); got.PromptPricePer1M != 0.2 || got.EndpointProvider != "" {
+		t.Fatalf("sync replayed a verified price invalidated by the newer save: %+v", got)
+	}
+}
+
+func TestSyncKeepsCachedVerifiedPinSavedDuringDownload(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("alias-model")
+	store.models["alias-model"] = "vendor/model-x"
+	base := UpstreamModel{ID: "vendor/model-x", Author: "vendor", PromptPricePer1M: 0.2, CompletionPer1M: 0.4}
+	verified := base
+	verified.PromptPricePer1M, verified.CompletionPer1M = 2, 10
+	verified.EndpointProvider, verified.EndpointTag = "Vendor", "vendor/std"
+	store.upstream = []UpstreamModel{verified}
+	entered, release := make(chan struct{}), make(chan struct{})
+	fetcher := &gatedEndpointFetcher{
+		catalog: NewCatalog([]UpstreamModel{base}, time.Now()),
+		fetchEndpoint: func(_ context.Context, model UpstreamModel) (UpstreamModel, bool, error) {
+			close(entered)
+			<-release
+			return model, false, nil
+		},
+	}
+	svc := NewService(store, fetcher, nil)
+	done := make(chan error, 1)
+	go func() { _, err := svc.SyncOnce(ctx); done <- err }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("sync exited before lookup: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for sync endpoint lookup")
+	}
+	_, err := svc.SetModelMode(ctx, ModeChange{Model: "alias-model", Mode: ModeLinked, UpstreamID: base.ID, Multiplier: 1})
+	close(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := store.price("alias-model"); got.PromptPricePer1M != 2 || got.EndpointProvider != "Vendor" {
+		t.Fatalf("sync discarded the cached verified pin: %+v", got)
 	}
 }
 

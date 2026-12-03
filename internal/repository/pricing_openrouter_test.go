@@ -754,7 +754,8 @@ func TestMigration076EndpointProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db.migrateUntil = 0
+	// Upgrade to 076 first to exercise databases that already applied it.
+	db.migrateUntil = 76
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -766,15 +767,41 @@ func TestMigration076EndpointProvenance(t *testing.T) {
 		t.Fatalf("migration minted versions: before=%d after=%d err=%v", beforeVersions, afterMigrateVersions, err)
 	}
 
-	// Updating only provenance at identical rates must not mint a spurious version.
+	// Requests already priced before provenance was available keep their version.
+	oldEventID, err := repo.InsertUsageEvents(ctx, []usage.Event{{
+		InstanceID: "default", EventKey: "kimi-before-provenance", Model: "kimi-k3.1-pro", TimestampMS: time.Now().Add(time.Minute).UnixMilli(), InputTokens: 1000,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.migrateUntil = 0
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Source changes are versioned even at identical rates, so future request
+	// breakdowns explain the provider whose price was actually in force.
 	if err := repo.UpsertModelPrices(ctx, []pricing.ModelPrice{
 		{Model: "kimi-k3.1-pro", PromptPricePer1M: 0.2403, CompletionPer1M: 8.1523, PriceMultiplier: 1, Source: pricing.SourceOpenRouter, UpstreamID: "moonshotai/kimi-k3.1-pro", EndpointProvider: "Relace", EndpointTag: "relace/fp4", MatchKind: pricing.MatchExact},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	var afterTagOnly int
-	if err := db.SQL.QueryRowContext(ctx, `SELECT count(*) FROM model_price_versions WHERE model='kimi-k3.1-pro'`).Scan(&afterTagOnly); err != nil || afterTagOnly != beforeVersions {
-		t.Fatalf("provenance-only update minted version: before=%d after=%d err=%v", beforeVersions, afterTagOnly, err)
+	if err := db.SQL.QueryRowContext(ctx, `SELECT count(*) FROM model_price_versions WHERE model='kimi-k3.1-pro'`).Scan(&afterTagOnly); err != nil || afterTagOnly != beforeVersions+1 {
+		t.Fatalf("provenance-only update did not mint a version: before=%d after=%d err=%v", beforeVersions, afterTagOnly, err)
+	}
+	oldBreakdown, err := repo.GetUsageEventCostBreakdown(ctx, oldEventID)
+	if err != nil || oldBreakdown.Version == nil || oldBreakdown.Version.Price.EndpointProvider != "" {
+		t.Fatalf("old request provenance changed: %+v (%v)", oldBreakdown, err)
+	}
+	newEventID, err := repo.InsertUsageEvents(ctx, []usage.Event{{
+		InstanceID: "default", EventKey: "kimi-after-provenance", Model: "kimi-k3.1-pro", TimestampMS: time.Now().Add(time.Minute).UnixMilli(), InputTokens: 1000,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newBreakdown, err := repo.GetUsageEventCostBreakdown(ctx, newEventID)
+	if err != nil || newBreakdown.Version == nil || newBreakdown.Version.Price.EndpointProvider != "Relace" || newBreakdown.Version.Price.EndpointTag != "relace/fp4" {
+		t.Fatalf("new request did not lock updated provenance: %+v (%v)", newBreakdown, err)
 	}
 
 	// Updating rates + provenance updates catalog, model_prices, version history, and cost breakdown.
@@ -800,7 +827,7 @@ func TestMigration076EndpointProvenance(t *testing.T) {
 		t.Fatalf("ListModelPrices = %+v (%v)", prices, err)
 	}
 	versions, err := repo.ListModelPriceVersions(ctx, "kimi-k3.1-pro", 10)
-	if err != nil || len(versions) != beforeVersions+1 || versions[0].Price.EndpointProvider != "Moonshot AI" || versions[0].Price.EndpointTag != "moonshotai/mxfp4" {
+	if err != nil || len(versions) != beforeVersions+2 || versions[0].Price.EndpointProvider != "Moonshot AI" || versions[0].Price.EndpointTag != "moonshotai/mxfp4" {
 		t.Fatalf("ListModelPriceVersions = %+v (%v)", versions, err)
 	}
 	eventID, err := repo.InsertUsageEvents(ctx, []usage.Event{

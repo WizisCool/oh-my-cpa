@@ -52,7 +52,7 @@ func (c *OpenRouterClient) FetchModelEndpoints(ctx context.Context, model Upstre
 		return model, false, nil
 	}
 	author, slug, hasSlash := strings.Cut(id, "/")
-	if !hasSlash || author == "" || slug == "" || strings.Contains(slug, "/") {
+	if !hasSlash || author == "" || slug == "" || author == "." || author == ".." || slug == "." || slug == ".." || strings.Contains(slug, "/") {
 		return model, false, nil
 	}
 	parsed, err := url.Parse(c.baseURL)
@@ -60,7 +60,9 @@ func (c *OpenRouterClient) FetchModelEndpoints(ctx context.Context, model Upstre
 		return model, false, fmt.Errorf("pricing source URL must be http(s)")
 	}
 	basePath := strings.TrimRight(parsed.Path, "/")
-	parsed.Path = basePath + "/" + url.PathEscape(author) + "/" + url.PathEscape(slug) + "/endpoints"
+	// URL.Path is decoded text; URL.String escapes each segment once.
+	parsed.Path = basePath + "/" + author + "/" + slug + "/endpoints"
+	parsed.RawPath = ""
 	parsed.RawQuery = ""
 
 	body, err := remotedata.Fetch(ctx, c.client, parsed.String(), "oh-my-cpa-pricing/3", endpointMaxBytes)
@@ -144,6 +146,13 @@ func SelectPreferredEndpoint(model UpstreamModel, endpoints []OpenRouterEndpoint
 		}
 		if epID := strings.TrimSpace(ep.ModelID); epID != "" && !endpointIdentityMatches(model, epID) {
 			continue
+		}
+		// Generic completion prices are text rates. They must not replace a
+		// pure-image model's catalog image-output rate when one is absent.
+		if len(model.OutputModalities) == 1 && model.OutputModalities[0] == "image" {
+			if _, ok := perMillion(ep.Pricing["image_output"]); !ok {
+				continue
+			}
 		}
 		rates, ok := decodePricingFields(ep.Pricing, model.OutputModalities)
 		if !ok {

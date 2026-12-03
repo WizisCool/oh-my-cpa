@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -496,7 +497,7 @@ func TestSelectPreferredEndpointWithoutFirstPartyUsesConsensusOrMedian(t *testin
 	_, llamaEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"meta-llama/llama-3.3-70b-instruct","endpoints":[
 		{"provider_name":"DeepInfra","tag":"deepinfra/turbo","quantization":"fp8","context_length":131072,"status":0,"pricing":{"prompt":"0.0000001","completion":"0.00000032","discount":0}},
 		{"provider_name":"AkashML","tag":"akashml/fp8","quantization":"fp8","context_length":131072,"status":0,"pricing":{"prompt":"0.0000002","completion":"0.00000052","discount":0}},
-		{"provider_name":"Cloudflare","tag":"cloudflare/fp8","quantization":"fp8","context_length":24000,"status":0,"pricing":{"prompt":"0.000000293","completion":"0.000002253","discount":0}},
+		{"provider_name":"Cloudflare","tag":"cloudflare/fp8","quantization":"fp8","context_length":24000,"status":0,"pricing":{"prompt":"0.0000002","completion":"0.0000007","discount":0}},
 		{"provider_name":"Groq","tag":"groq","context_length":131072,"status":0,"pricing":{"prompt":"0.00000059","completion":"0.00000079","discount":0}},
 		{"provider_name":"Amazon Bedrock","tag":"amazon-bedrock/us-east-1","context_length":131072,"status":0,"pricing":{"prompt":"0.00000072","completion":"0.00000072","discount":0}}
 	]}}`))
@@ -506,6 +507,27 @@ func TestSelectPreferredEndpointWithoutFirstPartyUsesConsensusOrMedian(t *testin
 	ep, rates, ok = SelectPreferredEndpoint(UpstreamModel{ID: "meta-llama/llama-3.3-70b-instruct", Author: "meta-llama", ContextLength: 131072}, llamaEndpoints)
 	if !ok || ep.ProviderName != "Groq" || ep.Tag != "groq" || rates.prompt != 0.59 || rates.completion != 0.79 {
 		t.Fatalf("llama-3.3-70b-instruct selected %+v rates=%+v ok=%v, want Groq 0.59/0.79", ep, rates, ok)
+	}
+}
+
+func TestPreferredEndpointRequiresImageOutputRate(t *testing.T) {
+	model := UpstreamModel{ID: "openai/gpt-image-2", Author: "openai", OutputModalities: []string{"image"}, PromptPricePer1M: 8, CompletionPer1M: 30}
+	_, endpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"openai/gpt-image-2","endpoints":[
+		{"provider_name":"OpenAI","tag":"openai","pricing":{"prompt":"0.000008","completion":"0.000008"}}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep, rates, ok := SelectPreferredEndpoint(model, endpoints); ok {
+		t.Fatalf("pure-image endpoint without image_output must not replace the catalog price: %+v %+v", ep, rates)
+	}
+	endpoints[0].Pricing["image_output"] = json.RawMessage(`"0.00003"`)
+	if _, rates, ok := SelectPreferredEndpoint(model, endpoints); !ok || rates.completion != 30 {
+		t.Fatalf("image_output endpoint should be accepted: %+v ok=%v", rates, ok)
+	}
+	model.OutputModalities = []string{"image", "text"}
+	if _, rates, ok := SelectPreferredEndpoint(model, endpoints); !ok || rates.completion != 8 {
+		t.Fatalf("mixed output keeps text completion rate: %+v ok=%v", rates, ok)
 	}
 }
 
@@ -538,6 +560,11 @@ func TestOpenRouterClientFetchModelEndpoints(t *testing.T) {
 				{"provider_name":"Vendor","tag":"bad","pricing":{"prompt":"1e400","completion":"0.000001"}},
 				{"provider_name":"Vendor","tag":"good","pricing":{"prompt":"0.000002","completion":"0.000008"}}
 			]}}`))
+		case "/api/v1/models/vendor/model?preview/endpoints":
+			if r.URL.EscapedPath() != "/api/v1/models/vendor/model%3Fpreview/endpoints" {
+				t.Errorf("endpoint path escaped incorrectly: %s", r.URL.EscapedPath())
+			}
+			_, _ = w.Write([]byte(`{"data":{"id":"vendor/model?preview","endpoints":[]}}`))
 		case "/api/v1/models/vendor/no-id/endpoints":
 			_, _ = w.Write([]byte(`{"data":{"endpoints":[
 				{"provider_name":"Vendor","tag":"vendor","pricing":{"prompt":"0.000002","completion":"0.000008"}}
@@ -570,6 +597,14 @@ func TestOpenRouterClientFetchModelEndpoints(t *testing.T) {
 	infModel, ok, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/inf-rate", Author: "vendor", PromptPricePer1M: 1.0, CompletionPer1M: 2.0})
 	if err != nil || !ok || infModel.EndpointTag != "good" || infModel.PromptPricePer1M != 2.0 {
 		t.Fatalf("infinite rate should be rejected before selection: %+v ok=%v err=%v", infModel, ok, err)
+	}
+	if _, _, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/model?preview", Author: "vendor"}); err != nil {
+		t.Fatalf("escaped endpoint path: %v", err)
+	}
+	for _, id := range []string{"vendor/.", "vendor/..", "./model", "../model"} {
+		if _, ok, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: id}); ok || err != nil {
+			t.Errorf("dot segment %q must not issue a request: ok=%v err=%v", id, ok, err)
+		}
 	}
 	if _, _, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/missing", Author: "vendor"}); err == nil {
 		t.Fatal("expected HTTP 404 error for missing endpoints route")

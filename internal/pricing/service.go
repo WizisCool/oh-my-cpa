@@ -123,6 +123,11 @@ type Service struct {
 	catalogGen          uint64
 	endpointChecked     map[string]bool
 	endpointBatchBudget time.Duration
+
+	// Protected by priceWrites. An interactive price saved during a refresh
+	// supersedes the older in-flight endpoint result for the same upstream.
+	endpointWriteSeq uint64
+	endpointWrites   map[string]endpointWrite
 }
 
 func NewService(store Store, fetcher Fetcher, logger *slog.Logger) *Service {
@@ -366,6 +371,11 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 }
 
+type endpointWrite struct {
+	seq   uint64
+	model UpstreamModel
+}
+
 const (
 	endpointFetchWorkers       = 6
 	endpointFetchTimeout       = 8 * time.Second
@@ -381,8 +391,11 @@ func (s *Service) currentCatalog(ctx context.Context, refresh bool, models map[s
 			return catalog, nil, nil
 		}
 	}
-	// The mutex guards the cache fields only and is never held across the
-	// download: an operator's link must not wait for a slow sync's fetch.
+	// Remember interactive endpoint saves that occur while the network is in
+	// flight. Neither the catalog download nor endpoint lookups hold a write lock.
+	s.priceWrites.Lock()
+	startedAt := s.endpointWriteSeq
+	s.priceWrites.Unlock()
 	catalog, err := s.fetcher.Fetch(ctx)
 	if err != nil {
 		return Catalog{}, nil, err
@@ -394,6 +407,8 @@ func (s *Service) currentCatalog(ctx context.Context, refresh bool, models map[s
 	if err := ctx.Err(); err != nil {
 		return Catalog{}, nil, err
 	}
+	s.priceWrites.Lock()
+	defer s.priceWrites.Unlock()
 	s.catalogStoreMu.Lock()
 	defer s.catalogStoreMu.Unlock()
 	if prevStored, prevErr := s.store.ListUpstreamCatalog(ctx); prevErr == nil && len(prevStored) > 0 {
@@ -410,19 +425,31 @@ func (s *Service) currentCatalog(ctx context.Context, refresh bool, models map[s
 				continue
 			}
 			if prev, ok := prevByID[key]; ok {
-				catalog.Models[i].PromptPricePer1M = prev.PromptPricePer1M
-				catalog.Models[i].CompletionPer1M = prev.CompletionPer1M
-				catalog.Models[i].CacheReadPer1M = prev.CacheReadPer1M
-				catalog.Models[i].CacheWritePer1M = prev.CacheWritePer1M
-				catalog.Models[i].Tiers = prev.Tiers
-				catalog.Models[i].EndpointProvider = prev.EndpointProvider
-				catalog.Models[i].EndpointTag = prev.EndpointTag
+				catalog.Models[i] = withEndpointRates(catalog.Models[i], prev)
 				rebuilt = true
 			}
 		}
 		if rebuilt {
 			catalog = NewCatalog(catalog.Models, catalog.FetchedAt)
 		}
+	}
+	// A newer interactive save wins over this older refresh, even if the save
+	// confirmed an empty endpoint list or its catalog patch could not persist.
+	// Keep the newly downloaded model metadata.
+	rebuilt := false
+	for i := range catalog.Models {
+		key := strings.ToLower(catalog.Models[i].ID)
+		if write, ok := s.endpointWrites[key]; ok && write.seq > startedAt {
+			catalog.Models[i] = withEndpointRates(catalog.Models[i], write.model)
+			if checked == nil {
+				checked = make(map[string]bool)
+			}
+			checked[key] = true
+			rebuilt = true
+		}
+	}
+	if rebuilt {
+		catalog = NewCatalog(catalog.Models, catalog.FetchedAt)
 	}
 	if err := s.store.ReplaceUpstreamCatalog(ctx, catalog.Models); err != nil {
 		return Catalog{}, nil, err
@@ -433,6 +460,25 @@ func (s *Service) currentCatalog(ctx context.Context, refresh bool, models map[s
 	s.endpointChecked = checked
 	s.catalogMu.Unlock()
 	return catalog, checked, nil
+}
+
+func withEndpointRates(model, endpoint UpstreamModel) UpstreamModel {
+	model.PromptPricePer1M = endpoint.PromptPricePer1M
+	model.CompletionPer1M = endpoint.CompletionPer1M
+	model.CacheReadPer1M = endpoint.CacheReadPer1M
+	model.CacheWritePer1M = endpoint.CacheWritePer1M
+	model.Tiers = endpoint.Tiers
+	model.EndpointProvider = endpoint.EndpointProvider
+	model.EndpointTag = endpoint.EndpointTag
+	return model
+}
+
+func endpointRatesFromPrice(price ModelPrice) UpstreamModel {
+	return UpstreamModel{
+		PromptPricePer1M: price.PromptPricePer1M, CompletionPer1M: price.CompletionPer1M,
+		CacheReadPer1M: price.CacheReadPer1M, CacheWritePer1M: price.CacheWritePer1M,
+		Tiers: price.Tiers, EndpointProvider: price.EndpointProvider, EndpointTag: price.EndpointTag,
+	}
 }
 
 func (s *Service) enrichCatalogEndpoints(ctx context.Context, catalog *Catalog, models map[string]string, observed map[string]ObservedModel) map[string]bool {
@@ -568,6 +614,7 @@ type stagedEndpointPatch struct {
 	gen      uint64
 	enriched UpstreamModel
 	updated  bool
+	failed   bool
 }
 
 // stageModeEndpoints lazily resolves endpoint pricing for an upstream model
@@ -618,7 +665,7 @@ func (s *Service) stageModeEndpoints(ctx context.Context, change ModeChange) (*s
 	defer cancel()
 	enriched, updated, err := endpointFetcher.FetchModelEndpoints(epCtx, upstream)
 	if err != nil {
-		return nil, false
+		return &stagedEndpointPatch{key: key, gen: gen, failed: true}, false
 	}
 	return &stagedEndpointPatch{key: key, gen: gen, enriched: enriched, updated: updated}, true
 }
@@ -812,6 +859,15 @@ func (s *Service) syncOnce(ctx context.Context, refreshPrices bool) (result Sync
 	// Prices and links are re-read under the write lock, so a link an operator set
 	// while the catalog was downloading is honoured rather than overwritten.
 	s.priceWrites.Lock()
+	if needCatalog {
+		// A save may have published endpoint enrichment after currentCatalog
+		// returned but before this lock was acquired.
+		s.catalogMu.Lock()
+		if s.cachedCatalog != nil {
+			catalog, checked = *s.cachedCatalog, s.endpointChecked
+		}
+		s.catalogMu.Unlock()
+	}
 	result, err = s.reconcilePrices(ctx, models, observed, catalog, checked, refreshPrices, pruned)
 	s.priceWrites.Unlock()
 	if err != nil {
@@ -1217,6 +1273,14 @@ func (s *Service) SetModelModeChecked(ctx context.Context, change ModeChange, ch
 	patch, hasPatch := s.stageModeEndpoints(ctx, change)
 	s.priceWrites.Lock()
 	defer s.priceWrites.Unlock()
+	if patch != nil {
+		s.catalogMu.Lock()
+		stale := patch.gen != s.catalogGen
+		s.catalogMu.Unlock()
+		if stale {
+			patch, hasPatch = nil, false
+		}
+	}
 	if check != nil {
 		current, err := s.ListStoredPrices(ctx)
 		if err != nil {
@@ -1240,7 +1304,15 @@ func (s *Service) SetModelModeChecked(ctx context.Context, change ModeChange, ch
 	if err := s.store.ApplyModelPrice(ctx, row, link); err != nil {
 		return ModelPrice{}, err
 	}
-	if hasPatch {
+	confirmedEmpty := hasPatch && !patch.updated && strings.EqualFold(row.UpstreamID, patch.key)
+	if row.Source == SourceOpenRouter && row.UpstreamID != "" && (row.EndpointProvider != "" || confirmedEmpty) {
+		if s.endpointWrites == nil {
+			s.endpointWrites = make(map[string]endpointWrite)
+		}
+		s.endpointWriteSeq++
+		s.endpointWrites[strings.ToLower(row.UpstreamID)] = endpointWrite{seq: s.endpointWriteSeq, model: endpointRatesFromPrice(row)}
+	}
+	if hasPatch && strings.EqualFold(row.UpstreamID, patch.key) {
 		s.commitEndpointPatch(ctx, patch)
 	}
 	s.acknowledgeCandidate(ctx, change.Model, target, change.Mode, link)
@@ -1248,8 +1320,8 @@ func (s *Service) SetModelModeChecked(ctx context.Context, change ModeChange, ch
 	return row, nil
 }
 
-// PreviewModeChange resolves the price a mode change would write, without
-// writing it, so a dry run and the write can never disagree about the rates.
+// PreviewModeChange resolves a mode change without writing; a later save can
+// observe newer endpoint rates.
 func (s *Service) PreviewModeChange(ctx context.Context, change ModeChange) (ModelPrice, error) {
 	if s == nil || s.store == nil {
 		return ModelPrice{}, errors.New("pricing service is not initialized")
@@ -1311,31 +1383,44 @@ func (s *Service) resolveModeChange(ctx context.Context, change ModeChange, patc
 	case ModeLinked, ModeAuto:
 		// Only the local snapshot: a write holds the lock here, and a link can only
 		// name a model the picker showed from that same snapshot.
-		catalog, ok := s.localCatalog(ctx)
+		catalog, gen, ok := s.localCatalogWithGen(ctx)
 		if !ok {
 			return ModelPrice{}, "", "", fmt.Errorf("%w: the price list has not been downloaded yet", ErrUpstreamNotFound)
 		}
+		var upstream UpstreamModel
+		kind := MatchLinked
 		if change.Mode == ModeLinked {
-			upstream, ok := catalog.Lookup(change.UpstreamID)
+			upstream, ok = catalog.Lookup(change.UpstreamID)
 			if !ok {
 				return ModelPrice{}, "", "", fmt.Errorf("%w: %q", ErrUpstreamNotFound, change.UpstreamID)
 			}
-			if patch != nil && patch.updated && strings.EqualFold(upstream.ID, patch.enriched.ID) {
-				upstream = patch.enriched
-			}
-			row = upstream.PriceFor(change.Model, MatchLinked, multiplier, s.clock().UnixMilli())
 			link = upstream.ID
 		} else {
-			match, ok := catalog.MatchModel(target)
-			if target == "" || !ok {
+			match, matched := catalog.MatchModel(target)
+			if target == "" || !matched {
 				return ModelPrice{}, "", "", fmt.Errorf("%w: %q", ErrNoAutomaticMatch, change.Model)
 			}
-			upstream := match.Model
-			if patch != nil && patch.updated && strings.EqualFold(upstream.ID, patch.enriched.ID) {
-				upstream = patch.enriched
-			}
-			row = upstream.PriceFor(change.Model, match.Kind, multiplier, s.clock().UnixMilli())
+			upstream, kind = match.Model, match.Kind
 		}
+		if patch != nil && patch.gen == gen && strings.EqualFold(upstream.ID, patch.key) {
+			if patch.updated {
+				upstream = patch.enriched
+			} else if patch.failed && upstream.EndpointProvider == "" {
+				// An endpoint lookup may fail after a previous save succeeded but
+				// its catalog update failed. Keep that same model's verified rate.
+				previous, err := s.store.ListModelPrices(ctx)
+				if err != nil {
+					return ModelPrice{}, "", "", err
+				}
+				for _, price := range previous {
+					if price.Model == change.Model && price.Source == SourceOpenRouter && price.EndpointProvider != "" && strings.EqualFold(price.UpstreamID, upstream.ID) {
+						upstream = withEndpointRates(upstream, endpointRatesFromPrice(price))
+						break
+					}
+				}
+			}
+		}
+		row = upstream.PriceFor(change.Model, kind, multiplier, s.clock().UnixMilli())
 	default:
 		return ModelPrice{}, "", "", ErrInvalidMode
 	}

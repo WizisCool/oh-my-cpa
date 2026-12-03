@@ -154,7 +154,8 @@
 
 .model-sub-line {
   display: inline-flex;
-  max-width: 360px;
+  max-width: min(360px, 100%);
+  min-width: 0;
   flex-wrap: nowrap;
   color: var(--muted);
   font-size: var(--text-caption);
@@ -168,8 +169,9 @@
 }
 
 .model-sub-line > :global(.meta-line-item + .meta-line-item) {
-  flex: none;
-  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--meta);
 }
 

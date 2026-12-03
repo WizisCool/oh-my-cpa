@@ -10,8 +10,9 @@ OpenRouter's public model catalog is the only automatic source, fetched from fix
 server-side OpenRouter URLs. For matched, linked, and top-suggested OpenRouter models,
 sync also resolves provider-level endpoint rates (preferring standard-tier first-party
 or mainstream consensus hosts over promotional/flex/quantized resellers), stores the
-chosen endpoint provenance alongside the rate, and falls back to the model-level
-catalog entry whenever an endpoint lookup is empty or unavailable. A persisted CPA
+chosen endpoint provenance alongside the rate. An empty endpoint list falls back to the
+model-level catalog entry; a failed lookup retains an existing verified endpoint rate
+when available. A persisted CPA
 catalog defines configured gateway routing and provider membership. Execution models
 and serving channels observed in recorded traffic (such as runtime-selected thinking-effort
 variants or pass-through models not enumerated by static discovery) extend **observed
