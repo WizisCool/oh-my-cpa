@@ -159,6 +159,9 @@ export async function capture(browser, { routePath, mode, lang, viewport }) {
   const page = await context.newPage();
   try {
     await page.goto(`${base}${routePath}`, { waitUntil: 'networkidle' });
+    const password = page.locator('#auth-password');
+    await password.fill('demo');
+    await password.press('Enter');
     await page.waitForFunction(hasReadmeScreenshotContent, contentSelectorFor(routePath), { timeout: 30_000 });
     await page.evaluate(() => document.fonts.ready);
     // Charts draw on animation frames after their data arrives; two frames settle them.

@@ -1016,6 +1016,72 @@ describe('DeferredMount', () => {
 });
 
 describe('AuthGate mobile session continuity', () => {
+  it('shows demo sign-in, enters with any password, and returns after signing out', async () => {
+    window.__OMCPA_CONFIG__ = { basePath: '/demo', demo: true };
+    window.sessionStorage.clear();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"authenticated":true}', {
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    const prefsSpy = vi.spyOn(api, 'getPreferences').mockResolvedValue({});
+    const renderGate = () => renderWithOmc(
+      <ThemeProvider>
+        <AuthGate><div data-testid="protected-console">Console ready</div></AuthGate>
+      </ThemeProvider>,
+    );
+
+    try {
+      const view = renderGate();
+      const keyInput = await screen.findByLabelText('Management key');
+      expect((keyInput as HTMLInputElement).value).toBe('');
+      expect(screen.queryByTestId('protected-console')).toBeNull();
+      fireEvent.change(keyInput, { target: { value: 'my arbitrary password' } });
+      fireEvent.submit(keyInput.closest('form')!);
+      expect(await screen.findByTestId('protected-console')).toBeTruthy();
+      expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('/api/auth/'))).toBe(false);
+
+      view.unmount();
+      const returningView = renderGate();
+      expect(await screen.findByTestId('protected-console')).toBeTruthy();
+      await api.logout();
+      returningView.unmount();
+      renderGate();
+      const emptyInput = await screen.findByLabelText('Management key');
+      expect(screen.queryByTestId('protected-console')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Enter demo' }));
+      expect(await screen.findByTestId('protected-console')).toBeTruthy();
+      expect(emptyInput.hasAttribute('required')).toBe(false);
+    } finally {
+      await api.logout();
+      window.sessionStorage.clear();
+      fetchSpy.mockRestore();
+      prefsSpy.mockRestore();
+      clearReloadRecoveryState();
+    }
+  });
+
+  it('requires a password before signing in to a normal deployment', async () => {
+    const sessionSpy = vi.spyOn(api, 'getSession').mockResolvedValue({ authenticated: false });
+    const loginSpy = vi.spyOn(api, 'login');
+    try {
+      renderWithOmc(
+        <ThemeProvider>
+          <AuthGate><div data-testid="protected-console">Console ready</div></AuthGate>
+        </ThemeProvider>,
+      );
+      const keyInput = await screen.findByLabelText('Management key');
+      expect(keyInput.hasAttribute('required')).toBe(true);
+      expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+      fireEvent.submit(keyInput.closest('form')!);
+      expect(await screen.findByRole('alert')).toBeTruthy();
+      expect(loginSpy).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('protected-console')).toBeNull();
+    } finally {
+      sessionSpy.mockRestore();
+      loginSpy.mockRestore();
+      clearReloadRecoveryState();
+    }
+  });
+
   it('shows shell loading with an auth hint, retries transient failures without kicking to sign-in, and preserves recovery state', async () => {
     clearReloadRecoveryState();
     writeAuthShellHint(true);

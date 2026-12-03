@@ -80,7 +80,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [status, setStatus] = React.useState<'loading' | 'authenticated' | 'reconnecting' | 'unauthenticated'>('loading');
   const statusRef = React.useRef(status);
   statusRef.current = status;
-  const [hasInitialShellHint] = React.useState<boolean>(() => isDemo || readAuthShellHint());
+  const [hasInitialShellHint] = React.useState<boolean>(readAuthShellHint);
   const checkGenerationRef = React.useRef(0);
   const retryTimerRef = React.useRef<number | null>(null);
   const [isRetryingSession, setIsRetryingSession] = React.useState(false);
@@ -140,7 +140,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     langRef.current = lang;
     setLanguageChanges((count) => count + 1);
   }, [lang]);
-  const [password, setPassword] = React.useState(() => (isDemo ? 'omc-demo' : ''));
+  const [password, setPassword] = React.useState('');
   const [fieldError, setFieldError] = React.useState<string>();
   // A refused password is the field's own failure, so the field shows it until the next keystroke;
   // a rate limit or an unreachable gateway is not, and stays in the notice alone.
@@ -264,7 +264,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       forgetGatewayCredential();
       await queryClient.invalidateQueries();
       writeAuthShellHint(true);
-      if (!isDemo) setPassword('');
+      setPassword('');
       warmAuthenticatedBootstrap();
       enterConsole(() => setStatus('authenticated'));
       toast.success(t('auth.success'));
@@ -366,7 +366,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!password) {
+                  if (!isDemo && !password) {
                     setFieldError(t('auth.required'));
                     inputRef.current?.focus();
                     return;
@@ -395,6 +395,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     size="lg"
                     autoFocus
                     name="password"
+                    required={!isDemo}
                     value={password}
                     aria-invalid={Boolean(fieldError) || isRejected || undefined}
                     aria-describedby={fieldError ? 'auth-password-error' : undefined}
@@ -433,7 +434,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     iconPlacement="end"
                     className={`auth-submit ${styles['submit']}`}
                   >
-                    {swap(t('auth.submit'))}
+                    {swap(t(isDemo ? 'demo.enter' : 'auth.submit'))}
                   </Button>
                 </div>
               </form>

@@ -519,14 +519,17 @@ describe('HeaderNav demo sandbox lazy loading', () => {
     const sandbox = await import('../src/demo/sandbox');
     sandbox.resetDemoSandbox();
     try {
+      const onLogout = vi.fn();
       const surface = renderWithOmc(
         <ThemeProvider>
-          <HeaderNav />
+          <HeaderNav onLogout={onLogout} />
         </ThemeProvider>,
         { isStrict: true },
       );
       const resetQueriesSpy = vi.spyOn(surface.client, 'resetQueries');
 
+      fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      expect(onLogout).toHaveBeenCalledOnce();
       expect(screen.getByTestId('demo-sandbox-badge').textContent).toBe('SANDBOX');
       expect(screen.queryByTestId('demo-sandbox-reset')).toBeNull();
 
