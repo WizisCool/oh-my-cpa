@@ -32,6 +32,7 @@ import { RankingAvatar } from './RankingAvatar';
 import { BOARD_LABEL_KEYS, BOARD_METRIC_KEYS } from './RankingBoardList';
 import { RankingPlaceBadge } from './RankingPodium';
 import { RankingClientList } from './rankingClients';
+import { RankingWithdrawAction, type RankingWithdraw } from './RankingWithdrawAction';
 import { useRankingFormat } from './useRankingFormat';
 import styles from './RankingPage.module.css';
 
@@ -139,6 +140,8 @@ interface RankingSeatDrawerProps {
   /** Names the period and its UTC days, as the board's own line does. */
   periodLabel: string;
   myClientId?: string;
+  /** Offered on the reader's own seat while they still hold it and the console may act on it. */
+  withdraw?: RankingWithdraw;
   onOpenBoard: (board: RankingBoard) => void;
   onClose: () => void;
 }
@@ -156,6 +159,7 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
   failedBoards,
   periodLabel,
   myClientId,
+  withdraw,
   onOpenBoard,
   onClose,
 }) => {
@@ -278,6 +282,16 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
               </div>
             </div>
           </section>
+
+          {isSelf && withdraw && (
+            <section className={styles['drawer-section']}>
+              <SectionHeading title={t('ranking.drawer.danger_section')} />
+              <div className={styles['danger-actions']}>
+                {/* The seat leaves every board, so the drawer that showed it closes with it. */}
+                <RankingWithdrawAction withdraw={withdraw} onWithdrawn={onClose} data-testid="ranking-seat-withdraw-btn" />
+              </div>
+            </section>
+          )}
         </div>
       )}
     </AppDrawer>
