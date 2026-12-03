@@ -10,6 +10,7 @@ import type { OfficialProviderSpec } from '../../types/knownProviders';
 import type { OpenCodeGoUsage, ProviderBalanceItem, ProviderKeyBalance, RefreshProviderBalancesPayload } from '../../types/providers';
 import type { QuotaWindow } from '../../types/quota';
 import { QuotaWindowCards } from '../../pages/quota/QuotaWindowCards';
+import { useVisibleNow } from '../../hooks/useVisibleNow';
 import { ExternalLinkOutlined, SyncOutlined } from '../icons';
 import { FactList, type Fact } from '../common/FactList';
 import { SecretInput } from '../common/SecretInput';
@@ -28,6 +29,16 @@ import {
   summarizeApiConnectionBalanceBadge,
 } from './apiConnectionBalances';
 import styles from './ApiConnectionBalanceSection.module.css';
+
+/**
+ * One key's OpenCode Go limits as quota window cards. The reset countdowns read the console's
+ * shared visible clock, as the OAuth quota cards do, so they keep counting while the drawer sits
+ * open; the clock re-renders only these cards and never reads usage again.
+ */
+function OpenCodeGoUsageCards({ usage }: { usage: OpenCodeGoUsage }) {
+  const nowMS = useVisibleNow();
+  return <QuotaWindowCards windows={openCodeGoQuotaWindows(usage)} nowMS={nowMS} />;
+}
 
 /** OpenCode Go's limits as the quota windows the OAuth pages draw, so a limit reads the same everywhere. */
 function openCodeGoQuotaWindows(usage: OpenCodeGoUsage): QuotaWindow[] {
@@ -322,7 +333,7 @@ export function ApiConnectionBalanceSection({
         ) : key.status === 'unfetched' ? (
           <div className={styles['key-empty']}>{t('pro.balance_not_queried')}</div>
         ) : usage ? (
-          <QuotaWindowCards windows={openCodeGoQuotaWindows(usage)} nowMS={Date.now()} />
+          <OpenCodeGoUsageCards usage={usage} />
         ) : (
           facts.length > 0 && <FactList facts={facts} />
         )}

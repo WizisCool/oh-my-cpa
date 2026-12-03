@@ -2,7 +2,7 @@ import React from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import apiConnectionCopy from '../src/i18n/locales/en/apiConnections';
 import { readConnectionPoolDraft } from '../src/components/apiConnections/connectionPool';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { useT } from '../src/i18n';
 import { api as omcHttpClient } from '../src/api/client';
@@ -545,6 +545,59 @@ it('keeps a manual disabled balance check when an earlier drawer GET resolves la
     expect(screen.getByText('$37.50')).toBeTruthy();
     expect(screen.queryByText('Not yet queried for the current key')).toBeNull();
   } finally { view.unmount(); }
+});
+
+it('keeps OpenCode Go reset countdowns counting while the drawer sits open, without reading again', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+  const baseNow = Date.parse('2026-12-04T10:00:00Z');
+  vi.setSystemTime(baseNow);
+  const api = installOmcApi();
+  let reads = 0;
+  api.on('POST', '/management/providers/balances/refresh', () => {
+    reads += 1;
+    return { providers: [] };
+  });
+  const openCode = OFFICIAL_PROVIDERS.find((p) => p.id === 'opencode')!;
+  const stored: ProviderBalanceItem = {
+    provider_id: 'openai-compat-3',
+    official_provider: 'opencode',
+    display_name: 'OpenCode Go',
+    base_url: 'https://opencode.ai/zen/go/v1',
+    keys: [{
+      key_index: 0,
+      key_mask: 'sk-oc••••••••4321',
+      status: 'ok',
+      observed_at_ms: baseNow,
+      opencode_go: {
+        rolling: { used_percent: 30, is_limited: false, resets_at_ms: baseNow + 30 * 60_000 },
+        weekly: { used_percent: 40, is_limited: false, resets_at_ms: baseNow + 3 * 86_400_000 },
+        monthly: { used_percent: 50, is_limited: false, resets_at_ms: baseNow + 20 * 86_400_000 },
+      },
+    }],
+  };
+  const view = renderWithOmc(
+    <ApiConnectionBalanceSection
+      official={openCode}
+      isOpen
+      onToggle={() => {}}
+      balanceKey={{ draft: '', onDraftChange: () => {}, isStored: false, isRemoved: false, onRemovedChange: () => {} }}
+      baseURL="https://opencode.ai/zen/go/v1"
+      apiConnectionId="openai-compat-3"
+      keys={[{ id: 'k1', apiKey: 'sk-oc-stored', proxyUrl: '' }]}
+      storedBalance={stored}
+      isStoredDirty={false}
+    />,
+  );
+  try {
+    expect(screen.getByText('Reset: 30m left')).toBeTruthy();
+    // Ten idle minutes later the countdown has moved on its own.
+    act(() => { vi.advanceTimersByTime(10 * 60_000); });
+    expect(screen.getByText('Reset: 20m left')).toBeTruthy();
+    expect(reads).toBe(0);
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
 });
 
 it('reads OpenCode Go usage limits for a draft key into quota window cards', async () => {

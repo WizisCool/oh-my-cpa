@@ -731,6 +731,24 @@ test('API Connections helpers', () => {
     ['weekly', '10%', 'warn'],
     ['monthly', '0%', 'danger'],
   ]);
+  // With several keys, each healthy key still lists all three limits with bars and resets under a
+  // line naming it; a failed key keeps its one-line state and its note.
+  const multiKeyOpenCode: ProviderBalanceItem = {
+    ...openCodeItem,
+    keys: [
+      { ...openCodeItem.keys[0], key_index: 0, key_mask: 'sk-oc-1111' },
+      { key_index: 1, key_mask: 'sk-oc-2222', status: 'error', http_status: 403, error: 'HTTP 403: forbidden' },
+    ],
+  };
+  const multiOcTip = buildApiConnectionBalanceTipCard(multiKeyOpenCode, tEn, nowMS);
+  assert.deepEqual(multiOcTip.rows?.map((row) => [row.label, row.value, row.meter?.value, Boolean(row.share)]), [
+    ['sk-oc-1111', 'Key #1', undefined, false],
+    ['quota.window_five_hour', '70%', 70, true],
+    ['quota.window_weekly', '10%', 10, true],
+    ['quota.window_monthly', '50%', 50, true],
+    ['sk-oc-2222', 'Check failed', undefined, false],
+  ]);
+  assert.equal(multiOcTip.notes?.includes('sk-oc-2222: HTTP 403: forbidden'), true);
 
   const merged = mergeApiConnectionBalancesResponse(
     { providers: [deepSeekItem, openRouterItem] },

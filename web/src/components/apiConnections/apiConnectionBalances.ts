@@ -257,6 +257,17 @@ export function buildApiConnectionBalanceTipCard(
 
   if (item.keys.length > 1) {
     for (const key of item.keys) {
+      // A usage reading has no one figure to stand for it, so each key names itself on a line of
+      // its own and lists all three limits under it, the way a single key does.
+      if (item.official_provider === 'opencode' && key.status === 'ok' && key.opencode_go) {
+        rows.push({
+          label: key.key_mask || t('pro.key_label', { n: key.key_index + 1 }),
+          value: t('pro.key_label', { n: key.key_index + 1 }),
+          tone: 'muted',
+        });
+        rows.push(...openCodeGoTipRows(key.opencode_go, t, nowMS));
+        continue;
+      }
       const summary = singleKeySummaryText(item.official_provider, key, t);
       rows.push({
         label: key.key_mask || t('pro.key_label', { n: key.key_index + 1 }),
@@ -322,20 +333,7 @@ export function buildApiConnectionBalanceTipCard(
         },
       );
     } else if (item.official_provider === 'opencode' && key.opencode_go) {
-      const usage = key.opencode_go;
-      for (const window of OPENCODE_GO_WINDOWS) {
-        const meter = usage[window.id];
-        const remaining = openCodeGoRemainingPercent(meter);
-        const reset = quotaResetCountdown({ reset_at_ms: meter.resets_at_ms }, nowMS, t);
-        rows.push({
-          label: t(window.name),
-          value: `${remaining}%`,
-          tone: remainingTone(remaining),
-          share: !reset || reset === t('quota.recovered') ? reset || undefined : t('quota.capacity_resets', { when: reset }),
-          isFigure: true,
-          meter: { value: remaining, color: quotaRemainingStroke(remaining) },
-        });
-      }
+      rows.push(...openCodeGoTipRows(key.opencode_go, t, nowMS));
     }
   }
 
@@ -347,6 +345,23 @@ export function buildApiConnectionBalanceTipCard(
   }
 
   return { heading, rows, notes };
+}
+
+/** One OpenCode Go key's three limits as tooltip rows: the share left, its bar and its reset. */
+function openCodeGoTipRows(usage: OpenCodeGoUsage, t: TFunc, nowMS: number): TipRow[] {
+  return OPENCODE_GO_WINDOWS.map((window) => {
+    const meter = usage[window.id];
+    const remaining = openCodeGoRemainingPercent(meter);
+    const reset = quotaResetCountdown({ reset_at_ms: meter.resets_at_ms }, nowMS, t);
+    return {
+      label: t(window.name),
+      value: `${remaining}%`,
+      tone: remainingTone(remaining),
+      share: !reset || reset === t('quota.recovered') ? reset || undefined : t('quota.capacity_resets', { when: reset }),
+      isFigure: true,
+      meter: { value: remaining, color: quotaRemainingStroke(remaining) },
+    };
+  });
 }
 
 function latestObservedMS(item: ProviderBalanceItem): number {
