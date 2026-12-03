@@ -126,7 +126,8 @@ type Handler struct {
 	warmupRuntime          warmupRuntime
 	// providerWrites serialises whole-list provider configuration writes; see
 	// management_provider_writes.go for why one global permit is required.
-	providerWrites providerWriteGate
+	providerWrites     providerWriteGate
+	providerBalancesMu sync.Mutex
 	// beforeProviderNamesSave is a test seam for holding one overlay write open
 	// while another provider request is issued. Production leaves it nil.
 	beforeProviderNamesSave func()
@@ -413,6 +414,8 @@ func (h *Handler) routes() chi.Router {
 				v1.Delete("/management/client-key-aliases/{fingerprint}", h.deleteClientKeyAlias)
 				v1.Get("/management/client-key-usage", h.clientKeyUsage)
 				v1.Get("/management/providers", h.listManagementProviders)
+				v1.Get("/management/providers/balances", h.listProviderBalances)
+				v1.Post("/management/providers/balances/refresh", h.refreshProviderBalances)
 				v1.Get("/management/identity-directory", h.getIdentityDirectory)
 				v1.Post("/management/providers", h.createManagementProvider)
 				v1.Post("/management/providers/pull-models", h.pullProviderModels)

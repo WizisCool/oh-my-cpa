@@ -911,6 +911,22 @@ export const api = {
     );
   },
 
+  async getProviderBalances(options?: { signal?: AbortSignal }): Promise<import('../types/providers').ProviderBalancesResponse> {
+    return request<import('../types/providers').ProviderBalancesResponse>('/management/providers/balances', {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  async refreshProviderBalances(
+    payload: import('../types/providers').RefreshProviderBalancesPayload = {},
+  ): Promise<import('../types/providers').ProviderBalancesResponse> {
+    return request<import('../types/providers').ProviderBalancesResponse>('/management/providers/balances/refresh', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async getIdentityDirectory(options?: { signal?: AbortSignal }): Promise<IdentityDirectoryResponse> {
     return request<IdentityDirectoryResponse>('/management/identity-directory', {
       method: 'GET',

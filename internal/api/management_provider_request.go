@@ -58,6 +58,10 @@ type SaveProviderRequest struct {
 	Website *string `json:"website,omitempty"`
 	// TestModel is console metadata; nil preserves it, empty selects automatic.
 	TestModel *string `json:"test_model,omitempty"`
+	// BalanceKey is the account key the provider's balance is read with (OpenRouter's
+	// management key), stored sealed by Oh My CPA and never written to CPA. It is
+	// write-only: nil keeps the stored key, a present empty string removes it.
+	BalanceKey *string `json:"balance_key,omitempty"`
 }
 
 // normalizeProviderWebsite accepts only a URL this console may render as a link.

@@ -19,6 +19,7 @@ export const QUERY_KEYS = {
   providers: (includeKeys: boolean) => ['management-providers', includeKeys] as const,
   providersPrefix: ['management-providers'] as const,
   providersSanitized: ['management-providers-sanitized'] as const,
+  providerBalances: ['management-providers-balances'] as const,
   identityDirectory: ['management-identity-directory'] as const,
   clientKeys: (mode: 'with-keys' | 'masked' = 'masked') => ['management-client-keys', mode] as const,
   clientKeysPrefix: ['management-client-keys'] as const,
@@ -66,7 +67,7 @@ export const MUTATION_KEYS = {
  */
 const SCOPE_TO_QUERY_KEYS = new Map<string, ReadonlyArray<QueryKey>>([
   ['management-config', [QUERY_KEYS.config, QUERY_KEYS.projectedState]],
-  ['management-providers', [QUERY_KEYS.providersPrefix, QUERY_KEYS.projectedState, QUERY_KEYS.identityDirectory]],
+  ['management-providers', [QUERY_KEYS.providersPrefix, QUERY_KEYS.providerBalances, QUERY_KEYS.projectedState, QUERY_KEYS.identityDirectory]],
   ['management-providers-sanitized', [QUERY_KEYS.providersSanitized, QUERY_KEYS.identityDirectory]],
   ['management-identity-directory', [QUERY_KEYS.identityDirectory]],
   ['management-client-keys', [QUERY_KEYS.clientKeysPrefix, QUERY_KEYS.projectedState]],

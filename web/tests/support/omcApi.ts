@@ -137,6 +137,7 @@ const BUILT_IN_ROUTES: Route[] = [
     },
   },
   { method: 'GET', path: '/management/providers', handler: (_request, state) => ({ providers: state.providers }) },
+  { method: 'GET', path: '/management/providers/balances', handler: () => ({ providers: [] }) },
   {
     method: 'GET', path: '/management/identity-directory', handler: (_request, state) => ({
       providers: state.providers,

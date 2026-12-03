@@ -4,12 +4,15 @@ import React, { useState, useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { api, apiErrorCode, describeError } from '../../api/client';
+import { QUERY_KEYS } from '../../api/queryKeys';
 import { useT } from '../../i18n';
 import type { Toast } from '../feedback';
 import { useOptimisticProviderStatusMutation } from '../../hooks/useConfigMutations';
 import { resolveProviderPickerIcon } from '../../types/brandMark';
 import { isSafeExternalURL } from '../../utils/externalUrl';
 import { lookupProviderFamily } from '../../types/providerFamilies';
+import { recognizeOfficialProvider } from '../../types/knownProviders';
+import { balanceKeyEdit } from './providerBalances';
 import { modelsToAdd } from '../../utils/modelOptions';
 import { isMotionReduced } from '../../utils/motionPreference';
 import { credentialNameProblem, MAX_CREDENTIAL_NAME_LENGTH } from '../authFiles/authFileLogic';
@@ -71,9 +74,10 @@ export function useProviderManagement({
 
   const invalidateProviderCatalogs = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['management-providers'] }),
-      queryClient.invalidateQueries({ queryKey: ['management-providers-sanitized'] }),
-      queryClient.invalidateQueries({ queryKey: ['management-identity-directory'] }),
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.providersPrefix }),
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.providersSanitized }),
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.providerBalances }),
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.identityDirectory }),
     ]);
   };
 
@@ -89,6 +93,10 @@ export function useProviderManagement({
    * string so clearing one is a real instruction and not an omission.
    */
   const [formWebsite, setFormWebsite] = useState<string>('');
+  // A balance key typed in this session, and whether the stored one is marked for removal. The
+  // stored key never reaches the browser, so these are the only two edits a save can carry.
+  const [formBalanceKey, setFormBalanceKey] = useState<string>('');
+  const [isBalanceKeyRemoved, setIsBalanceKeyRemoved] = useState<boolean>(false);
   const [formPrefix, setFormPrefix] = useState<string>('');
   const [formPriority, setFormPriority] = useState<number | null>(null);
   const [formDisabled, setFormDisabled] = useState<boolean>(false);
@@ -105,6 +113,7 @@ export function useProviderManagement({
   const [expandedKeyIds, setExpandedKeyIds] = useState<Set<string>>(new Set());
   const [headersSectionOpen, setHeadersSectionOpen] = useState<boolean>(false);
   const [modelsSectionOpen, setModelsSectionOpen] = useState<boolean>(false);
+  const [balanceSectionOpen, setBalanceSectionOpen] = useState<boolean>(false);
   const [formTestModel, setFormTestModel] = useState<string>('');
 
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
@@ -703,6 +712,8 @@ export function useProviderManagement({
     setFormName('');
     setFormBaseURL('');
     setFormWebsite('');
+    setFormBalanceKey('');
+    setIsBalanceKeyRemoved(false);
     setFormPrefix('');
     setFormPriority(null);
     setFormDisabled(false);
@@ -726,6 +737,7 @@ export function useProviderManagement({
     setKeysSectionOpen(true);
     setHeadersSectionOpen(false);
     setModelsSectionOpen(false);
+    setBalanceSectionOpen(false);
     setProviderDrawerOpen(true);
   };
 
@@ -735,6 +747,8 @@ export function useProviderManagement({
     setFormName(provider.name);
     setFormBaseURL(provider.base_url || '');
     setFormWebsite(provider.website || '');
+    setFormBalanceKey('');
+    setIsBalanceKeyRemoved(false);
     setFormPrefix(provider.prefix || '');
     setFormPriority(provider.priority != null ? provider.priority : null);
     setFormDisabled(provider.disabled);
@@ -782,6 +796,7 @@ export function useProviderManagement({
     setKeysSectionOpen(true);
     setHeadersSectionOpen(false);
     setModelsSectionOpen(false);
+    setBalanceSectionOpen(false);
 
     // Populate headers
     if (provider.headers && Object.keys(provider.headers).length > 0) {
@@ -912,6 +927,12 @@ export function useProviderManagement({
       name: formName.trim() || 'Custom Provider',
       base_url: formBaseURL.trim(),
       website: formWebsite.trim(),
+      balance_key: balanceKeyEdit({
+        isRequired: Boolean(recognizeOfficialProvider(formBaseURL)?.balanceKey),
+        draft: formBalanceKey,
+        isRemoved: isBalanceKeyRemoved,
+        isStored: Boolean(editingProvider?.balance_key_configured),
+      }),
       test_model: formModels.some((model) => model.name.trim() === formTestModel.trim()) ? formTestModel.trim() : '',
       prefix: formPrefix.trim(),
       priority: formPriority != null ? formPriority : undefined,
@@ -952,6 +973,10 @@ export function useProviderManagement({
     setFormBaseURL,
     formWebsite,
     setFormWebsite,
+    formBalanceKey,
+    setFormBalanceKey,
+    isBalanceKeyRemoved,
+    setIsBalanceKeyRemoved,
     formPrefix,
     setFormPrefix,
     formPriority,
@@ -989,6 +1014,8 @@ export function useProviderManagement({
     setHeadersSectionOpen,
     modelsSectionOpen,
     setModelsSectionOpen,
+    balanceSectionOpen,
+    setBalanceSectionOpen,
     expandedKeyIds,
     setExpandedKeyIds,
     expandedModelIds,

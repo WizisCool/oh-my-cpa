@@ -1,0 +1,115 @@
+/* The closed head's one-line reading: a figure in the data face, an exception in its tone's ink. */
+.summary {
+  overflow: hidden;
+  color: var(--fg-2);
+  font-size: var(--text-body);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary[data-figure] {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary[data-tone='warn'] {
+  color: color-mix(in srgb, var(--warn) var(--status-ink-share), var(--fg));
+}
+
+.summary[data-tone='danger'] {
+  color: color-mix(in srgb, var(--danger) var(--status-ink-share), var(--fg));
+}
+
+/* The same action row as the model group's: what the reading is on the left, the one way to take
+   it on the right, so the button keeps its place whether or not a reading exists. */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.note {
+  min-width: 0;
+  color: var(--meta);
+  font-size: var(--text-caption);
+}
+
+.keys {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.key {
+  min-width: 0;
+}
+
+.key-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 22px;
+  margin-bottom: 4px;
+}
+
+.key-id {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.key-label {
+  flex: none;
+  color: var(--fg);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.key-mask {
+  overflow: hidden;
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.key-empty {
+  color: var(--meta);
+  font-size: var(--text-caption);
+}
+
+/* The account key field opens the group: nothing below it reads until it holds a key. */
+.key-field {
+  padding-top: 4px;
+}
+
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.key-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.create-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.create-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

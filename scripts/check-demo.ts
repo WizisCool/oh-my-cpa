@@ -68,7 +68,7 @@ export const ROUTE_READS: Record<string, string[]> = {
   '/model-square': ['model-square', 'pricing', 'usage-facets'],
   '/playground': ['api-keys', 'playground-models', 'playground-run-active'],
   '/agent': ['api-keys', 'capabilities', 'agent-session'],
-  '/ai-providers': ['providers', 'dashboard-providers-24h'],
+  '/ai-providers': ['providers', 'dashboard-providers-24h', 'provider-balances'],
   '/api-keys': ['api-keys', 'client-key-aliases'],
   '/routing': ['routing', 'routing-models'],
   '/oauth-management': ['auth-files', 'auth-files-model-aliases', 'auth-files-excluded-models', 'auth-files-request-scoped-errors', 'auth-files-provider-models-claude', 'auth-files-provider-models-codex', 'auth-files-provider-models-none', 'plugins', 'quota', 'warmup-settings'],

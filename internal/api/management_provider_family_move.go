@@ -19,9 +19,9 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 	if spec.RequiresBaseURL && strings.TrimSpace(req.BaseURL) == "" {
 		return nil, newProviderWriteError(http.StatusBadRequest, "base URL is required for this provider family")
 	}
-	website, isWebsiteProvided, isWebsiteValid := resolveProviderWebsite(req.Website)
-	if !isWebsiteValid {
-		return nil, newProviderWriteError(http.StatusBadRequest, "website must be an absolute http or https URL")
+	meta, err := h.resolveProviderMetadataEdit(strings.TrimSpace(req.Name), req)
+	if err != nil {
+		return nil, err
 	}
 	models, err := editedProviderModels(targetFamily, req)
 	if err != nil {
@@ -58,7 +58,7 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 		},
 		func(*struct{}) error { return nil },
 		func(ctx context.Context, _ struct{}) error {
-			return h.moveProviderMetadata(ctx, id, ids, strings.TrimSpace(req.Name), website, isWebsiteProvided, req.TestModel)
+			return h.moveProviderMetadata(ctx, id, ids, meta)
 		})
 	if err != nil {
 		h.notifyPricingAfterPartialCommit(err)

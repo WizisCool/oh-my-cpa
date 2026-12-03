@@ -93,6 +93,26 @@ func TestSourceSuggestionsSeparateTechnicalDriver(t *testing.T) {
 	if resource.SuggestedSource != "DeepSeek" {
 		t.Fatalf("source suggestion = %q", resource.SuggestedSource)
 	}
+	openRouterResource, err := discoverer.fromOpenAICompatibility("default", 0, management.OpenAICompatibility{
+		Name:    "Main Route",
+		BaseURL: "https://openrouter.ai/api/v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(openRouterResource) != 1 || openRouterResource[0].SuggestedSource != "OpenRouter" {
+		t.Fatalf("openrouter source suggestion = %#v", openRouterResource)
+	}
+	openCodeResource, err := discoverer.fromOpenAICompatibility("default", 0, management.OpenAICompatibility{
+		Name:    "Coding Route",
+		BaseURL: "https://opencode.ai/zen/go/v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(openCodeResource) != 1 || openCodeResource[0].SuggestedSource != "OpenCode Go" {
+		t.Fatalf("opencode source suggestion = %#v", openCodeResource)
+	}
 }
 
 func TestAuthFileDiscoveryDoesNotPersistAccountOrCredentialMetadata(t *testing.T) {

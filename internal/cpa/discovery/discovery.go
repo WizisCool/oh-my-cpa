@@ -11,6 +11,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/providerid"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 )
 
@@ -309,6 +310,9 @@ func publicURL(value string) string { return security.PublicURL(value) }
 var nonAlphaNumeric = regexp.MustCompile(`[^a-z0-9.-]+`)
 
 func sourceSuggestion(name, baseURL string) string {
+	if spec, ok := providerid.RecognizeEndpoint(baseURL); ok && spec.SuggestedSource != "" {
+		return spec.SuggestedSource
+	}
 	candidate := strings.ToLower(strings.TrimSpace(name))
 	host := ""
 	if parsed, err := url.Parse(strings.TrimSpace(baseURL)); err == nil {
@@ -318,6 +322,8 @@ func sourceSuggestion(name, baseURL string) string {
 	switch {
 	case strings.Contains(combined, "deepseek"):
 		return "DeepSeek"
+	case strings.Contains(combined, "openrouter"):
+		return "OpenRouter"
 	case strings.Contains(combined, "openai") || strings.Contains(combined, "chatgpt"):
 		return "OpenAI"
 	case strings.Contains(combined, "goat"):

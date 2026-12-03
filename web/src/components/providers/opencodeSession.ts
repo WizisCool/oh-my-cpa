@@ -1,4 +1,5 @@
 import type { FormHeaderItem } from './managementProviders';
+import { isOfficialProviderEndpoint } from '../../types/knownProviders';
 
 /**
  * OpenCode identifies a conversation by the `x-opencode-session` request header;
@@ -12,19 +13,9 @@ import type { FormHeaderItem } from './managementProviders';
 export const OPENCODE_SESSION_HEADER = 'x-opencode-session';
 export const OPENCODE_SESSION_HEADER_VALUE = '$CPA-SESSION-ID';
 
-const OPENCODE_HOST = 'opencode.ai';
-
 /** True for an absolute HTTPS URL on OpenCode's own host, whichever lane its path selects. */
 export function isOpenCodeEndpoint(baseURL: string): boolean {
-  const trimmed = baseURL.trim();
-  if (!trimmed) return false;
-  let url: URL;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    return false;
-  }
-  return url.protocol === 'https:' && url.hostname.toLowerCase().replace(/\.$/, '') === OPENCODE_HOST;
+  return isOfficialProviderEndpoint('opencode', baseURL);
 }
 
 function isSessionHeader(row: { key: string }): boolean {

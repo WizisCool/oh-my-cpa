@@ -441,3 +441,9 @@ test('DOM and exported marks share ownership, revision, missing-resource and col
   assert.deepEqual(resolveMarkArtworks({ iconId: 'Codex' }, { ...sources, baseURL: '/', variant: 'mono' }), [{ url: '/lobe-icons/codex.svg', isMono: true }]);
   assert.deepEqual(resolveMarkArtworks({ iconId: 'no-such-icon', logo: 'javascript:alert(1)' }, sources), []);
 });
+
+test('official provider endpoints resolve their brand mark from base_url even under generic names', () => {
+  assert.equal(resolveProviderIcon('openai-compatibility', 'Main Route', 'https://api.deepseek.com/v1'), 'DeepSeek');
+  assert.equal(resolveProviderIcon('openai-compatibility', 'Primary', 'https://openrouter.ai/api/v1'), 'OpenRouter');
+  assert.equal(resolveProviderIcon('openai-compatibility', 'Go Route', 'https://opencode.ai/zen/v1'), 'OpenCode');
+});

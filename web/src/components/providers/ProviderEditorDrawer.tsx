@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import React, { useId } from 'react';
 import { ConnectionPoolEditor } from './ConnectionPoolEditor';
 import { EMPTY_CONNECTION_POOL_DRAFT, buildConnectionPool } from './connectionPool';
 import { AutoComplete } from '@/components/ui/autocomplete';
@@ -32,9 +32,11 @@ import {
   OPENCODE_SESSION_HEADER,
   OPENCODE_SESSION_HEADER_VALUE,
   openCodeSessionState,
-  isOpenCodeEndpoint,
   withOpenCodeSessionHeader,
 } from './opencodeSession';
+import { recognizeOfficialProvider } from '../../types/knownProviders';
+import type { ProviderBalanceItem } from '../../types/providers';
+import { ProviderBalanceSection } from './ProviderBalanceSection';
 import { Notice } from '../feedback';
 import { SecretInput } from '../common/SecretInput';
 import { IconTileButton } from '../common/IconTileButton';
@@ -58,6 +60,10 @@ interface ProviderEditorDrawerProps extends Pick<
   | 'setFormBaseURL'
   | 'formWebsite'
   | 'setFormWebsite'
+  | 'formBalanceKey'
+  | 'setFormBalanceKey'
+  | 'isBalanceKeyRemoved'
+  | 'setIsBalanceKeyRemoved'
   | 'formPrefix'
   | 'setFormPrefix'
   | 'formPriority'
@@ -94,6 +100,8 @@ interface ProviderEditorDrawerProps extends Pick<
   | 'setHeadersSectionOpen'
   | 'modelsSectionOpen'
   | 'setModelsSectionOpen'
+  | 'balanceSectionOpen'
+  | 'setBalanceSectionOpen'
   | 'expandedKeyIds'
   | 'setExpandedKeyIds'
   | 'expandedModelIds'
@@ -138,14 +146,21 @@ const THINKING_LEVEL_OPTIONS: readonly { value: string; labelKey: MessageKey }[]
  *
  * Every section it shows is one list CPA keeps whole - credentials, request
  * headers, model entries - so a save is one write of the complete record and the
- * drawer is the only place that shape exists. The three readable sections are
- * collapsed by default except the credentials, which are the field an operator
- * most often opens the drawer to change.
+ * drawer is the only place that shape exists. An official endpoint adds one
+ * read-only group, its account balance. Every group is collapsed by default
+ * except the credentials, which are the field an operator most often opens the
+ * drawer to change.
  */
 export function ProviderEditorDrawer({
   familyDisplayNames,
+  storedBalance,
+  onStoredBalanceUpdated,
   ...editor
-}: ProviderEditorDrawerProps & { familyDisplayNames: Record<string, string> }) {
+}: ProviderEditorDrawerProps & {
+  familyDisplayNames: Record<string, string>;
+  storedBalance?: ProviderBalanceItem;
+  onStoredBalanceUpdated?: (item: ProviderBalanceItem) => void;
+}) {
   const t = useT();
   const fieldIdPrefix = useId();
   const {
@@ -161,6 +176,10 @@ export function ProviderEditorDrawer({
     setFormBaseURL,
     formWebsite,
     setFormWebsite,
+    formBalanceKey,
+    setFormBalanceKey,
+    isBalanceKeyRemoved,
+    setIsBalanceKeyRemoved,
     formPrefix,
     setFormPrefix,
     formPriority,
@@ -197,6 +216,8 @@ export function ProviderEditorDrawer({
     setHeadersSectionOpen,
     modelsSectionOpen,
     setModelsSectionOpen,
+    balanceSectionOpen,
+    setBalanceSectionOpen,
     expandedKeyIds,
     setExpandedKeyIds,
     expandedModelIds,
@@ -244,7 +265,38 @@ export function ProviderEditorDrawer({
   const configuredModelNames = new Set(
     formModels.map((m) => m.name.trim()).filter((name) => name !== ''),
   );
-  const openCodeSession = isOpenCodeEndpoint(formBaseURL) ? openCodeSessionState(formHeaders) : null;
+  const officialProvider = recognizeOfficialProvider(formBaseURL);
+  const openCodeSession = officialProvider?.requiresSessionHeader ? openCodeSessionState(formHeaders) : null;
+  const balanceProvider = officialProvider?.supportsBalance ? officialProvider : undefined;
+  // The last recognised endpoint stays rendered while its group folds away, so it leaves with
+  // its own title rather than emptying first.
+  const [retainedBalanceProvider, setRetainedBalanceProvider] = React.useState(balanceProvider);
+  if (balanceProvider && balanceProvider !== retainedBalanceProvider) {
+    setRetainedBalanceProvider(balanceProvider);
+  }
+  const shownBalanceProvider = balanceProvider ?? retainedBalanceProvider;
+  const isStoredBalanceDirty = React.useMemo(() => {
+    if (!editingProvider) return true;
+    if (formBaseURL.trim() !== (editingProvider.base_url ?? '').trim()) return true;
+    const storedKeys = editingProvider.key_entries && editingProvider.key_entries.length > 0
+      ? editingProvider.key_entries.map((k) => ({
+          apiKey: (k.api_key ?? '').trim(),
+          proxyUrl: (k.proxy_url ?? '').trim(),
+        })).filter((k) => k.apiKey !== '')
+      : editingProvider.api_key?.trim()
+        ? [{ apiKey: editingProvider.api_key.trim(), proxyUrl: '' }]
+        : [];
+    const currentKeys = formKeys
+      .map((k) => ({
+        apiKey: (k.apiKey ?? '').trim(),
+        proxyUrl: (k.proxyUrl ?? '').trim(),
+      }))
+      .filter((k) => k.apiKey !== '');
+    if (storedKeys.length !== currentKeys.length) return true;
+    return storedKeys.some(
+      (sk, idx) => sk.apiKey !== currentKeys[idx]?.apiKey || sk.proxyUrl !== currentKeys[idx]?.proxyUrl,
+    );
+  }, [editingProvider, formBaseURL, formKeys]);
 
   // The one click only edits the draft: the header travels with the Save the
   // operator already has to make, so nothing is written behind their back.
@@ -428,6 +480,36 @@ export function ProviderEditorDrawer({
               }
             />
           )}
+
+          {/* Section: official balance, under the endpoint that makes it readable. It unfolds
+              when the typed URL is recognised and folds away when it no longer is, so the fields
+              below glide instead of jumping. A drawer opened on such an endpoint shows it at once,
+              and each record gets its own fold, so one record's group never folds into another's. */}
+          <div key={editingProvider?.id ?? 'create'} className={styles['balance-slot']}>
+            <Fold isOpen={Boolean(balanceProvider)} className={styles['balance-fold']}>
+              {shownBalanceProvider && (
+                <ProviderBalanceSection
+                  official={shownBalanceProvider}
+                  baseURL={formBaseURL}
+                  providerId={editingProvider?.id}
+                  keys={formKeys}
+                  balanceKey={{
+                    draft: formBalanceKey,
+                    onDraftChange: setFormBalanceKey,
+                    isStored: Boolean(editingProvider?.balance_key_configured),
+                    storedMask: editingProvider?.balance_key_mask,
+                    isRemoved: isBalanceKeyRemoved,
+                    onRemovedChange: setIsBalanceKeyRemoved,
+                  }}
+                  storedBalance={storedBalance}
+                  isStoredDirty={isStoredBalanceDirty}
+                  onStoredBalanceUpdated={onStoredBalanceUpdated}
+                  isOpen={balanceSectionOpen}
+                  onToggle={() => setBalanceSectionOpen((prev) => !prev)}
+                />
+              )}
+            </Fold>
+          </div>
 
           {/* Website: console metadata, deliberately not a CPA field. */}
           <Field
