@@ -772,3 +772,217 @@ func TestProviderBalancesUnreadableDocumentsAreNotOverwritten(t *testing.T) {
 		t.Fatal("the refreshed reading was not stored")
 	}
 }
+
+func TestProviderBalancesSkipsDisabledExceptExplicitDrawerQuery(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+
+	const (
+		enabledDSKey      = "deepseek-enabled-key"
+		disabledDSKey     = "deepseek-disabled-key"
+		disabledCodexDS   = "deepseek-codex-disabled-key"
+		disabledORKey     = "openrouter-disabled-api-key"
+		disabledORMgmtKey = "openrouter-disabled-mgmt-key"
+		enabledDSID       = "openai-compat-1"
+		disabledDSID      = "openai-compat-2"
+		disabledORID      = "openai-compat-3"
+		disabledCodexDSID = "codex-1"
+	)
+
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders = append(fixture.state.oaiProviders,
+		map[string]any{
+			"name":            "Enabled DeepSeek",
+			"base-url":        "https://api.deepseek.com/v1",
+			"disabled":        false,
+			"api-key-entries": []map[string]any{{"api-key": enabledDSKey}},
+		},
+		map[string]any{
+			"name":            "Disabled DeepSeek",
+			"base-url":        "https://api.deepseek.com/v1",
+			"disabled":        true,
+			"api-key-entries": []map[string]any{{"api-key": disabledDSKey}},
+		},
+		map[string]any{
+			"name":            "Disabled OpenRouter",
+			"base-url":        "https://openrouter.ai/api/v1",
+			"disabled":        true,
+			"api-key-entries": []map[string]any{{"api-key": disabledORKey}},
+		},
+	)
+	fixture.state.codexProviders = append(fixture.state.codexProviders, map[string]any{
+		"prefix":          "disabled-ds",
+		"auth-index":      "c-ds-disabled",
+		"base-url":        "https://api.deepseek.com/v1",
+		"api-key":         disabledCodexDS,
+		"excluded-models": []string{"*"},
+	})
+	fixture.state.mu.Unlock()
+
+	// Store management key on the disabled OpenRouter provider.
+	resp, rawBody := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/"+disabledORID,
+		fmt.Sprintf(`{"family":"openai-compatibility","name":"Disabled OpenRouter","base_url":"https://openrouter.ai/api/v1","disabled":true,"balance_key":%q}`, disabledORMgmtKey))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("save disabled openrouter balance key status = %d body=%s", resp.StatusCode, rawBody)
+	}
+
+	var (
+		mu          sync.Mutex
+		calledAuths []string
+	)
+	fixture.handler.outboundTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		calledAuths = append(calledAuths, req.Header.Get("Authorization"))
+		mu.Unlock()
+
+		switch req.URL.String() {
+		case deepSeekBalanceEndpoint:
+			return jsonHTTPResponse(http.StatusOK, `{
+				"is_available": true,
+				"balance_infos": [
+					{"currency": "CNY", "total_balance": "42.00", "granted_balance": "2.00", "topped_up_balance": "40.00"}
+				]
+			}`), nil
+		case openRouterCreditsURL:
+			return jsonHTTPResponse(http.StatusOK, `{"data": {"total_credits": 50.0, "total_usage": 12.5}}`), nil
+		default:
+			return nil, fmt.Errorf("unexpected URL: %s", req.URL.String())
+		}
+	})
+
+	getBalances := func(suffix string) ProviderBalancesResponseDTO {
+		t.Helper()
+		resp, rawBody := doJSON(t, fixture.client, http.MethodGet, fixture.baseURL+providersEndpoint+"/balances"+suffix, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /balances%s status = %d body=%s", suffix, resp.StatusCode, rawBody)
+		}
+		var out ProviderBalancesResponseDTO
+		if err := json.Unmarshal([]byte(rawBody), &out); err != nil {
+			t.Fatalf("decode GET /balances%s: %v", suffix, err)
+		}
+		return out
+	}
+
+	// 1. Default listing excludes all disabled providers.
+	listed := getBalances("")
+	if len(listed.Providers) != 1 || listed.Providers[0].ProviderID != enabledDSID {
+		t.Fatalf("expected only enabled provider %s in default list, got %+v", enabledDSID, listed.Providers)
+	}
+
+	// 2. Refresh-all ({}) queries only enabled providers.
+	resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", `{}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /balances/refresh {} status = %d body=%s", resp.StatusCode, rawBody)
+	}
+	var batchOut ProviderBalancesResponseDTO
+	if err := json.Unmarshal([]byte(rawBody), &batchOut); err != nil {
+		t.Fatalf("decode batch refresh: %v", err)
+	}
+	if len(batchOut.Providers) != 1 || batchOut.Providers[0].ProviderID != enabledDSID {
+		t.Fatalf("expected only enabled provider refreshed, got %+v", batchOut.Providers)
+	}
+	mu.Lock()
+	if len(calledAuths) != 1 || calledAuths[0] != "Bearer "+enabledDSKey {
+		t.Fatalf("expected only enabled key queried, got %v", calledAuths)
+	}
+	calledAuths = nil
+	mu.Unlock()
+
+	// 3. Explicit targeted refresh without include_disabled is refused with 409 provider_disabled and makes 0 outbound calls.
+	for _, body := range []string{
+		fmt.Sprintf(`{"provider_id":%q}`, disabledDSID),
+		fmt.Sprintf(`{"provider_id":%q}`, disabledORID),
+		fmt.Sprintf(`{"provider_id":%q}`, disabledCodexDSID),
+		fmt.Sprintf(`{"provider_ids":[%q,%q]}`, enabledDSID, disabledORID),
+	} {
+		resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", body)
+		var errDTO ErrorResponseDTO
+		if err := json.Unmarshal(rawBody, &errDTO); err != nil {
+			t.Fatalf("decode 409 error response for %s: %v (%s)", body, err, rawBody)
+		}
+		if resp.StatusCode != http.StatusConflict || errDTO.Code != "provider_disabled" {
+			t.Fatalf("expected 409 code=provider_disabled for %s, got status=%d code=%q (%s)", body, resp.StatusCode, errDTO.Code, rawBody)
+		}
+	}
+	mu.Lock()
+	if len(calledAuths) != 0 {
+		t.Fatalf("refused disabled refreshes must make 0 outbound calls, got %v", calledAuths)
+	}
+	mu.Unlock()
+
+	// 4. Manual drawer refresh (include_disabled: true) queries disabled providers, persists cache, and returns disabled: true.
+	for _, tc := range []struct {
+		id       string
+		wantAuth string
+	}{
+		{id: disabledDSID, wantAuth: "Bearer " + disabledDSKey},
+		{id: disabledORID, wantAuth: "Bearer " + disabledORMgmtKey},
+		{id: disabledCodexDSID, wantAuth: "Bearer " + disabledCodexDS},
+	} {
+		resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh",
+			fmt.Sprintf(`{"provider_id":%q,"include_disabled":true}`, tc.id))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("manual disabled refresh for %s status = %d body=%s", tc.id, resp.StatusCode, rawBody)
+		}
+		var manualOut ProviderBalancesResponseDTO
+		if err := json.Unmarshal([]byte(rawBody), &manualOut); err != nil {
+			t.Fatalf("decode manual refresh for %s: %v", tc.id, err)
+		}
+		if len(manualOut.Providers) != 1 || manualOut.Providers[0].ProviderID != tc.id || !manualOut.Providers[0].Disabled || manualOut.Providers[0].Keys[0].Status != "ok" {
+			t.Fatalf("unexpected manual refresh response for %s: %+v", tc.id, manualOut.Providers)
+		}
+		mu.Lock()
+		if len(calledAuths) != 1 || calledAuths[0] != tc.wantAuth {
+			t.Fatalf("expected %s queried with %s, got %v", tc.id, tc.wantAuth, calledAuths)
+		}
+		calledAuths = nil
+		mu.Unlock()
+	}
+
+	// 5. Drawer GET (?provider_id=...) reads the cached balance for a disabled provider without outbound calls,
+	// while default GET still omits disabled providers.
+	drawerDS := getBalances("?provider_id=" + disabledDSID)
+	if len(drawerDS.Providers) != 1 || !drawerDS.Providers[0].Disabled || drawerDS.Providers[0].Keys[0].Status != "ok" {
+		t.Fatalf("expected cached reading for disabled drawer GET, got %+v", drawerDS.Providers)
+	}
+	drawerOR := getBalances("?provider_id=" + disabledORID)
+	if len(drawerOR.Providers) != 1 || !drawerOR.Providers[0].Disabled || drawerOR.Providers[0].Keys[0].OpenRouter == nil || drawerOR.Providers[0].Keys[0].OpenRouter.RemainingCredits != 37.5 {
+		t.Fatalf("expected cached OpenRouter reading for disabled drawer GET, got %+v", drawerOR.Providers)
+	}
+	if stillExcluded := getBalances(""); len(stillExcluded.Providers) != 1 || stillExcluded.Providers[0].ProviderID != enabledDSID {
+		t.Fatalf("default GET /balances must continue omitting disabled providers, got %+v", stillExcluded.Providers)
+	}
+
+	// 6. Refreshing the enabled provider does not prune the disabled providers' cached balances;
+	// re-enabling a disabled provider immediately surfaces its cached reading without re-querying.
+	resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", `{}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("second batch refresh status = %d body=%s", resp.StatusCode, rawBody)
+	}
+	mu.Lock()
+	calledAuths = nil
+	mu.Unlock()
+
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders[2]["disabled"] = false
+	fixture.state.oaiProviders[1]["disabled"] = true
+	fixture.state.mu.Unlock()
+
+	afterToggle := getBalances("")
+	if len(afterToggle.Providers) != 1 || afterToggle.Providers[0].ProviderID != disabledDSID || afterToggle.Providers[0].Keys[0].Status != "ok" {
+		t.Fatalf("expected re-enabled provider to recover cached reading, got %+v", afterToggle.Providers)
+	}
+
+	// 7. When every balance-capable provider is disabled, {} returns 200 with an empty providers slice and 0 outbound calls.
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders[2]["disabled"] = true
+	fixture.state.mu.Unlock()
+	resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", `{}`)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(rawBody), `"providers":[]`) {
+		t.Fatalf("expected 200 empty providers when all disabled, got %d (%s)", resp.StatusCode, rawBody)
+	}
+	mu.Lock()
+	if len(calledAuths) != 0 {
+		t.Fatalf("expected 0 outbound calls when all disabled, got %v", calledAuths)
+	}
+	mu.Unlock()
+}

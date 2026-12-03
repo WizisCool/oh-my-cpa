@@ -1,9 +1,9 @@
 import React from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { api, describeError } from '../../api/client';
-import { QUERY_KEYS } from '../../api/queryKeys';
+import { DEFAULT_SWR_STALE_TIME_MS, QUERY_KEYS } from '../../api/queryKeys';
 import { useT } from '../../i18n';
 import { formatCurrency, USD_CURRENCY } from '../../types/currencyDisplay';
 import type { OfficialProviderSpec } from '../../types/knownProviders';
@@ -19,6 +19,7 @@ import {
   formatKeyBalanceError,
   formatObservedBalanceTime,
   formatProviderCurrencyAmount,
+  newerProviderBalanceReading,
   summarizeApiConnectionBalanceBadge,
 } from './apiConnectionBalances';
 import styles from './ApiConnectionBalanceSection.module.css';
@@ -39,6 +40,7 @@ interface ApiConnectionBalanceSectionProps {
   official: OfficialProviderSpec;
   baseURL: string;
   apiConnectionId?: string;
+  isConnectionDisabled?: boolean;
   keys: readonly FormKeyItem[];
   balanceKey: BalanceKeyDraft;
   storedBalance?: ProviderBalanceItem;
@@ -63,6 +65,7 @@ export function ApiConnectionBalanceSection({
   official,
   baseURL,
   apiConnectionId,
+  isConnectionDisabled = false,
   keys,
   balanceKey,
   storedBalance,
@@ -115,10 +118,26 @@ export function ApiConnectionBalanceSection({
     item: ProviderBalanceItem;
   } | null>(null);
 
+  // Disabled connections are omitted from the page balance query, so the drawer reads any cached
+  // observation directly for this connection without triggering an automatic upstream check.
+  const disabledStoredBalanceQuery = useQuery({
+    queryKey: QUERY_KEYS.providerBalance(apiConnectionId ?? ''),
+    queryFn: async ({ signal }) => {
+      const res = await api.getProviderBalances({ providerId: apiConnectionId, signal });
+      return res.providers.find((item) => item.provider_id === apiConnectionId) ?? null;
+    },
+    enabled: Boolean(apiConnectionId && isConnectionDisabled && isStoredCurrent && !storedBalance),
+    staleTime: DEFAULT_SWR_STALE_TIME_MS,
+    meta: { silent: true },
+  });
+
+  const resolvedStoredBalance = storedBalance ?? (disabledStoredBalanceQuery.data ?? undefined);
+  const isConnectionDisabledRef = React.useRef(isConnectionDisabled);
+  isConnectionDisabledRef.current = isConnectionDisabled;
   const activeDraftItem = draftResult && draftResult.signature === draftSignature
     ? draftResult.item
     : undefined;
-  const activeBalance = (isStoredCurrent && storedBalance) ? storedBalance : activeDraftItem;
+  const activeBalance = (isStoredCurrent && resolvedStoredBalance) ? resolvedStoredBalance : activeDraftItem;
 
   const handleCheck = async () => {
     if (isChecking || !canCheck) return;
@@ -128,18 +147,42 @@ export function ApiConnectionBalanceSection({
     setIsChecking(true);
     try {
       const response = await api.refreshProviderBalances(
-        isStoredRead ? { provider_id: apiConnectionId } : draftRequest,
+        isStoredRead ? { provider_id: apiConnectionId, include_disabled: true } : draftRequest,
       );
+      const isDisabledNow = isConnectionDisabledRef.current;
       if (seq !== requestSeqRef.current) {
         // The screen moved on, so the reading no longer describes it; but a stored read was still
-        // saved by the server, so the page re-reads its cache rather than keep the old figure.
-        if (isStoredRead) void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.providerBalances });
+        // saved by the server, so the drawer/page re-reads its cache rather than keep the old figure.
+        if (isStoredRead) {
+          void queryClient.invalidateQueries({
+            queryKey: isDisabledNow && apiConnectionId
+              ? QUERY_KEYS.providerBalance(apiConnectionId)
+              : QUERY_KEYS.providerBalances,
+          });
+        }
         return;
       }
       const item = response.providers[0];
       if (!item) return;
       if (isStoredRead) {
-        onStoredBalanceUpdated?.(item);
+        if (isDisabledNow && apiConnectionId) {
+          await queryClient.cancelQueries({
+            queryKey: QUERY_KEYS.providerBalance(apiConnectionId),
+            exact: true,
+          });
+          if (seq !== requestSeqRef.current) {
+            void queryClient.invalidateQueries({
+              queryKey: QUERY_KEYS.providerBalance(apiConnectionId),
+            });
+            return;
+          }
+          queryClient.setQueryData<ProviderBalanceItem | null>(
+            QUERY_KEYS.providerBalance(apiConnectionId),
+            (previous) => (previous ? newerProviderBalanceReading(previous, item) : item),
+          );
+        } else {
+          onStoredBalanceUpdated?.(item);
+        }
         if (response.persist_error) {
           toast.warning(t('pro.balance_persist_warning'));
         }

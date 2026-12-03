@@ -264,6 +264,7 @@ export interface ProviderBalanceItem {
   official_provider: 'deepseek' | 'openrouter' | string;
   display_name: string;
   base_url: string;
+  disabled?: boolean;
   keys: ProviderKeyBalance[];
 }
 
@@ -281,6 +282,7 @@ export interface RefreshProviderBalanceKeyInput {
 export interface RefreshProviderBalancesPayload {
   provider_id?: string;
   provider_ids?: string[];
+  include_disabled?: boolean;
   base_url?: string;
   api_key?: string;
   proxy_url?: string;

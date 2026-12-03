@@ -39,6 +39,7 @@ var (
 	errKeyIndexRequiresProvider    = errors.New("provider_id is required when key_index is set")
 	errInvalidBalanceKeyIndex      = errors.New("key_index must not be negative")
 	errBalanceKeyNotFound          = errors.New("provider key not found")
+	errProviderBalanceDisabled     = errors.New("provider is disabled")
 
 	balanceCurrencyPattern = regexp.MustCompile(`^[A-Z]{2,10}$`)
 	balanceDecimalPattern  = regexp.MustCompile(`^-?\d+(?:\.\d+)?$`)
@@ -84,6 +85,7 @@ type ProviderBalanceItemDTO struct {
 	OfficialProvider string                  `json:"official_provider"`
 	DisplayName      string                  `json:"display_name"`
 	BaseURL          string                  `json:"base_url"`
+	Disabled         bool                    `json:"disabled,omitempty"`
 	Keys             []ProviderKeyBalanceDTO `json:"keys"`
 }
 
@@ -104,14 +106,16 @@ type RefreshProviderBalanceKeyInputDTO struct {
 // A draft for a provider whose balance needs an account key (OpenRouter) carries that key in
 // balance_key and no API keys.
 type RefreshProviderBalancesRequestDTO struct {
-	ProviderID  string                              `json:"provider_id,omitempty"`
-	ProviderIDs []string                            `json:"provider_ids,omitempty"`
-	BaseURL     string                              `json:"base_url,omitempty"`
-	APIKey      string                              `json:"api_key,omitempty"`
-	ProxyURL    string                              `json:"proxy_url,omitempty"`
-	KeyIndex    *int                                `json:"key_index,omitempty"`
-	Keys        []RefreshProviderBalanceKeyInputDTO `json:"keys,omitempty"`
-	BalanceKey  string                              `json:"balance_key,omitempty"`
+	ProviderID  string   `json:"provider_id,omitempty"`
+	ProviderIDs []string `json:"provider_ids,omitempty"`
+	// IncludeDisabled permits querying a disabled stored provider, used for manual checks inside the editor drawer.
+	IncludeDisabled bool                                `json:"include_disabled,omitempty"`
+	BaseURL         string                              `json:"base_url,omitempty"`
+	APIKey          string                              `json:"api_key,omitempty"`
+	ProxyURL        string                              `json:"proxy_url,omitempty"`
+	KeyIndex        *int                                `json:"key_index,omitempty"`
+	Keys            []RefreshProviderBalanceKeyInputDTO `json:"keys,omitempty"`
+	BalanceKey      string                              `json:"balance_key,omitempty"`
 }
 
 type cachedProviderKeyBalance struct {
@@ -153,14 +157,16 @@ type balanceProviderTarget struct {
 	spec       providerid.Spec
 	name       string
 	baseURL    string
+	disabled   bool
 	keys       []balanceKeySpec
 }
 
 // @Summary List cached official provider balances
-// @Description Return the latest cached balance observations for recognized official DeepSeek providers and for OpenRouter providers with a stored management key, without making outbound requests to DeepSeek or OpenRouter.
+// @Description Return the latest cached balance observations for enabled official DeepSeek providers and enabled OpenRouter providers with a stored management key (or a single named provider including disabled ones), without making outbound requests to DeepSeek or OpenRouter.
 // @Tags Providers
 // @Produce json
 // @Security CookieAuth
+// @Param provider_id query string false "Optional provider ID to read cached balance for a single provider, including disabled connections"
 // @Success 200 {object} ProviderBalancesResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
@@ -179,6 +185,8 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 	}
 
 	targets, _ := h.balanceTargetsFromProviders(request.Context(), items)
+	providerID := strings.TrimSpace(request.URL.Query().Get("provider_id"))
+	targets = filterListedBalanceTargets(targets, providerID)
 	if h.cfg.IsDemoMode {
 		writeJSON(writer, http.StatusOK, ProviderBalancesResponseDTO{
 			Providers: h.demoProviderBalances(targets),
@@ -195,7 +203,7 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 }
 
 // @Summary Refresh official provider balances
-// @Description Query DeepSeek's balance API with a provider's API keys, or OpenRouter's credits API with its stored management key, for stored providers or an unsaved draft in the editor.
+// @Description Query DeepSeek's balance API with a provider's API keys, or OpenRouter's credits API with its stored management key, for enabled stored providers or an unsaved draft in the editor. Disabled stored providers are skipped or refused unless include_disabled is true.
 // @Tags Providers
 // @Accept json
 // @Produce json
@@ -205,6 +213,7 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 404 {object} ErrorResponseDTO
+// @Failure 409 {object} ErrorResponseDTO
 // @Failure 413 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
@@ -250,6 +259,10 @@ func (h *Handler) refreshProviderBalances(writer http.ResponseWriter, request *h
 		}
 		if errors.Is(err, errBalanceKeyNotFound) {
 			writeErrorCode(writer, http.StatusNotFound, "provider_key_not_found", err.Error())
+			return
+		}
+		if errors.Is(err, errProviderBalanceDisabled) {
+			writeErrorCode(writer, http.StatusConflict, "provider_disabled", err.Error())
 			return
 		}
 		writeErrorCode(writer, http.StatusNotFound, "provider_not_found", err.Error())
@@ -490,6 +503,7 @@ func (h *Handler) balanceTargetsFromProviders(ctx context.Context, items []Provi
 				spec:       spec,
 				name:       item.Name,
 				baseURL:    security.PublicURL(item.BaseURL),
+				disabled:   item.Disabled,
 				keys: []balanceKeySpec{{
 					apiKey:      balanceKey,
 					route:       route,
@@ -532,10 +546,27 @@ func (h *Handler) balanceTargetsFromProviders(ctx context.Context, items []Provi
 			spec:       spec,
 			name:       item.Name,
 			baseURL:    security.PublicURL(item.BaseURL),
+			disabled:   item.Disabled,
 			keys:       keys,
 		})
 	}
 	return targets, balanceKeysErr == nil
+}
+
+func filterListedBalanceTargets(targets []balanceProviderTarget, providerID string) []balanceProviderTarget {
+	out := make([]balanceProviderTarget, 0, len(targets))
+	for _, target := range targets {
+		if providerID != "" {
+			if target.providerID == providerID {
+				out = append(out, target)
+			}
+			continue
+		}
+		if !target.disabled {
+			out = append(out, target)
+		}
+	}
+	return out
 }
 
 func filterBalanceTargets(all []balanceProviderTarget, req RefreshProviderBalancesRequestDTO) ([]balanceProviderTarget, error) {
@@ -552,14 +583,29 @@ func filterBalanceTargets(all []balanceProviderTarget, req RefreshProviderBalanc
 		if req.KeyIndex != nil {
 			return nil, errKeyIndexRequiresProvider
 		}
-		return all, nil
+		if req.IncludeDisabled {
+			return all, nil
+		}
+		enabled := make([]balanceProviderTarget, 0, len(all))
+		for _, target := range all {
+			if !target.disabled {
+				enabled = append(enabled, target)
+			}
+		}
+		return enabled, nil
 	}
 	if req.KeyIndex != nil && *req.KeyIndex < 0 {
 		return nil, errInvalidBalanceKeyIndex
 	}
+	disabledIDs := make([]string, 0)
 	filtered := make([]balanceProviderTarget, 0, len(wanted))
 	for _, target := range all {
 		if wanted[target.providerID] {
+			delete(wanted, target.providerID)
+			if target.disabled && !req.IncludeDisabled {
+				disabledIDs = append(disabledIDs, target.providerID)
+				continue
+			}
 			// An omitted key_index reads every key of the provider; a named one must exist.
 			if req.KeyIndex != nil {
 				var matchedKeys []balanceKeySpec
@@ -574,7 +620,6 @@ func filterBalanceTargets(all []balanceProviderTarget, req RefreshProviderBalanc
 				target.keys = matchedKeys
 			}
 			filtered = append(filtered, target)
-			delete(wanted, target.providerID)
 		}
 	}
 	if len(wanted) > 0 {
@@ -584,6 +629,10 @@ func filterBalanceTargets(all []balanceProviderTarget, req RefreshProviderBalanc
 		}
 		slices.Sort(missing)
 		return nil, fmt.Errorf("balance-capable provider not found: %s", strings.Join(missing, ", "))
+	}
+	if len(disabledIDs) > 0 {
+		slices.Sort(disabledIDs)
+		return nil, fmt.Errorf("%w: %s", errProviderBalanceDisabled, strings.Join(disabledIDs, ", "))
 	}
 	return filtered, nil
 }
@@ -806,6 +855,7 @@ func projectProviderBalanceFromCache(target balanceProviderTarget, cache map[str
 		OfficialProvider: string(target.spec.ID),
 		DisplayName:      target.name,
 		BaseURL:          target.baseURL,
+		Disabled:         target.disabled,
 		Keys:             keys,
 	}
 }
@@ -842,6 +892,7 @@ func (h *Handler) demoProviderBalances(targets []balanceProviderTarget) []Provid
 			OfficialProvider: string(target.spec.ID),
 			DisplayName:      target.name,
 			BaseURL:          target.baseURL,
+			Disabled:         target.disabled,
 			Keys:             keys,
 		})
 	}
@@ -863,6 +914,7 @@ func (h *Handler) executeBalanceTargets(ctx context.Context, targets []balancePr
 			OfficialProvider: string(target.spec.ID),
 			DisplayName:      target.name,
 			BaseURL:          target.baseURL,
+			Disabled:         target.disabled,
 			Keys:             make([]ProviderKeyBalanceDTO, len(target.keys)),
 		}
 		for ki, key := range target.keys {

@@ -7504,7 +7504,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Return the latest cached balance observations for recognized official DeepSeek providers and for OpenRouter providers with a stored management key, without making outbound requests to DeepSeek or OpenRouter.",
+        "description": "Return the latest cached balance observations for enabled official DeepSeek providers and enabled OpenRouter providers with a stored management key (or a single named provider including disabled ones), without making outbound requests to DeepSeek or OpenRouter.",
         "produces": [
           "application/json"
         ],
@@ -7512,6 +7512,14 @@
           "Providers"
         ],
         "summary": "List cached official provider balances",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "Optional provider ID to read cached balance for a single provider, including disabled connections",
+            "name": "provider_id",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -7547,7 +7555,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Query DeepSeek's balance API with a provider's API keys, or OpenRouter's credits API with its stored management key, for stored providers or an unsaved draft in the editor.",
+        "description": "Query DeepSeek's balance API with a provider's API keys, or OpenRouter's credits API with its stored management key, for enabled stored providers or an unsaved draft in the editor. Disabled stored providers are skipped or refused unless include_disabled is true.",
         "consumes": [
           "application/json"
         ],
@@ -7589,6 +7597,12 @@
           },
           "404": {
             "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "schema": {
               "$ref": "#/definitions/api.ErrorResponseDTO"
             }
@@ -17984,6 +17998,9 @@
         "base_url": {
           "type": "string"
         },
+        "disabled": {
+          "type": "boolean"
+        },
         "display_name": {
           "type": "string"
         },
@@ -18985,6 +19002,10 @@
         },
         "base_url": {
           "type": "string"
+        },
+        "include_disabled": {
+          "description": "IncludeDisabled permits querying a disabled stored provider, used for manual checks inside the editor drawer.",
+          "type": "boolean"
         },
         "key_index": {
           "type": "integer"
