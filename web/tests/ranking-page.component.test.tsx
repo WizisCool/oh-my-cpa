@@ -612,6 +612,77 @@ describe('RankingPage workflows', () => {
     expect(within(tabs).getByRole('tab', { name: 'Total Cost' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it('withdraws from the own seat drawer once, leaves a seat opened meanwhile open, and a refresh sent before it never brings the seat back', async () => {
+    let currentStatus = ACTIVE_STATUS;
+    let isWithdrawn = false;
+    const lateRefreshes: Array<() => void> = [];
+    const board = (board: string, withSelf: boolean): RankingLeaderboardResponse => ({
+      ...LEADERBOARD_COST,
+      board: board as RankingLeaderboardResponse['board'],
+      my_entry: withSelf ? LEADERBOARD_COST.my_entry : null,
+      entries: withSelf ? LEADERBOARD_COST.entries : [LEADERBOARD_COST.entries[0]!],
+      total_entries: withSelf ? 2 : 1,
+    });
+    api.on('GET', '/management/ranking/status', () => currentStatus);
+    api.on('GET', '/management/ranking/leaderboard', ({ query }) => {
+      const name = query.get('board')!;
+      if (query.get('refresh') === 'true') {
+        // The refresh read the standings before the withdrawal and answers after it.
+        return new Promise<Response>((resolve) => lateRefreshes.push(() => resolve(json(board(name, true)))));
+      }
+      return board(name, !isWithdrawn);
+    });
+    const withdrawal = api.hold('POST', '/management/ranking/withdraw');
+    api.on('POST', '/management/ranking/withdraw', () => {
+      isWithdrawn = true;
+      currentStatus = { ...ACTIVE_STATUS, participation_state: 'withdrawn', reporting_enabled: false, config_revision: 4 };
+      return currentStatus;
+    });
+    const row = (clientId: string) => document.querySelector(`[role="row"][data-ranking-client="${clientId}"]`);
+
+    mount('/ranking');
+    await waitFor(() => expect(row('cli_self')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(lateRefreshes.length).toBe(5));
+    // A second press while the first refresh is out sends nothing more.
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+
+    // Another participant's seat offers no seat lifecycle.
+    fireEvent.click(row('cli_top')!);
+    const other = await screen.findByTestId('ranking-seat-drawer');
+    expect(within(other).queryByTestId('ranking-seat-withdraw-btn')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('ranking-seat-btn'));
+    const seat = await screen.findByTestId('ranking-seat-drawer');
+    await waitFor(() => expect(within(seat).getByText('SelfRunner')).toBeTruthy());
+    fireEvent.click(within(seat).getByTestId('ranking-seat-withdraw-btn'));
+    // The popover's confirm button joins the trigger of the same name.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Withdraw Seat' })).toHaveLength(2));
+    const confirm = screen.getAllByRole('button', { name: 'Withdraw Seat' }).at(-1)!;
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await withdrawal.arrived;
+
+    // Another seat opened while the withdrawal is out stays open when it lands.
+    fireEvent.click(row('cli_top')!);
+    await waitFor(() => expect(within(screen.getByTestId('ranking-seat-drawer')).getByText('TopLeader')).toBeTruthy());
+    await act(async () => withdrawal.release());
+    await waitFor(() => expect(screen.queryByTestId('ranking-seat-btn')).toBeNull());
+    const drawer = screen.getByTestId('ranking-seat-drawer');
+    expect(drawer.hasAttribute('data-closed')).toBe(false);
+    expect(within(drawer).getByText('TopLeader')).toBeTruthy();
+    expect(lateRefreshes).toHaveLength(5);
+    expect(api.requests.filter((r) => r.method === 'POST' && r.path === '/management/ranking/withdraw')).toHaveLength(1);
+    await waitFor(() => expect(row('cli_self')).toBeNull());
+
+    await act(async () => {
+      for (const release of lateRefreshes) release();
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh', hidden: true }).getAttribute('aria-busy')).toBe('false'));
+    expect(row('cli_self')).toBeNull();
+    expect(screen.queryByTestId('ranking-seat-btn')).toBeNull();
+  });
+
   it('keeps the boards a refresh did read when another board fails', async () => {
     let isRefreshed = false;
     api.on('GET', '/management/ranking/status', () => ACTIVE_STATUS);

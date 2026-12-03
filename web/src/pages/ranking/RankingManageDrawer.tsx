@@ -19,7 +19,6 @@ import {
   EyeOutlined,
   GithubOutlined,
   RollbackOutlined,
-  StopOutlined,
   SyncOutlined,
 } from '../../components/icons';
 import { useI18n } from '../../i18n';
@@ -35,6 +34,7 @@ import {
 import dayjs from '../../utils/time';
 import { RankingAvatar } from './RankingAvatar';
 import { RankingPreviewModal } from './RankingPreviewModal';
+import { RankingWithdrawAction, canWithdrawRanking, type RankingWithdraw } from './RankingWithdrawAction';
 import styles from './RankingPage.module.css';
 
 export interface RankingManageDrawerProps {
@@ -43,6 +43,7 @@ export interface RankingManageDrawerProps {
   onClose: () => void;
   onStatusUpdated: (next: RankingStatus) => void;
   onOpenSyncModal: () => void;
+  withdraw: RankingWithdraw;
 }
 
 export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
@@ -51,6 +52,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
   onClose,
   onStatusUpdated,
   onOpenSyncModal,
+  withdraw,
 }) => {
   const { t, lang } = useI18n();
   const toast = useToast();
@@ -92,16 +94,6 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
     onError: (err) => toast.error(describeError(err)),
   });
 
-  const withdrawMutation = useMutation({
-    mutationFn: () => api.withdrawRanking(),
-    onSuccess: (next) => {
-      onStatusUpdated(next);
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rankingLeaderboardPrefix });
-      toast.success(t('ranking.toast.withdrawn'));
-    },
-    onError: (err) => toast.error(describeError(err)),
-  });
-
   const resetMutation = useMutation({
     mutationFn: () => api.resetRankingLocal(),
     onSuccess: (next) => {
@@ -115,7 +107,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
 
   const canResetBinding = status.has_credential || status.participation_state === 'service_url_mismatch';
   const canToggleReporting = status.participation_state === 'active' || status.participation_state === 'paused';
-  const canWithdraw = status.has_credential && status.participation_state !== 'withdrawn';
+  const canWithdraw = canWithdrawRanking(status);
   const canSync = status.has_credential
     && status.usage_ingest_active
     && status.reporting_enabled
@@ -328,24 +320,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
             <SectionHeading title={t('ranking.drawer.danger_section')} />
             <div className={styles['danger-actions']}>
               {canWithdraw && (
-                <ConfirmAction
-                  title={t('ranking.drawer.withdraw_confirm_title')}
-                  description={t('ranking.drawer.withdraw_confirm_desc')}
-                  confirmLabel={t('ranking.action.withdraw')}
-                  isDanger
-                  onConfirm={async () => {
-                    await withdrawMutation.mutateAsync();
-                  }}
-                >
-                  <Button
-                    variant="destructive-secondary"
-                    icon={<StopOutlined />}
-                    loading={withdrawMutation.isPending}
-                    data-testid="ranking-withdraw-btn"
-                  >
-                    {t('ranking.action.withdraw')}
-                  </Button>
-                </ConfirmAction>
+                <RankingWithdrawAction withdraw={withdraw} data-testid="ranking-withdraw-btn" />
               )}
 
               <ConfirmAction
@@ -360,7 +335,7 @@ export const RankingManageDrawer: React.FC<RankingManageDrawerProps> = ({
                 <Button
                   variant="ghost"
                   icon={<RollbackOutlined />}
-                  disabled={status.reporting_enabled && status.participation_state === 'active'}
+                  disabled={(status.reporting_enabled && status.participation_state === 'active') || withdraw.isPending}
                   loading={resetMutation.isPending}
                   data-testid="ranking-reset-btn"
                 >

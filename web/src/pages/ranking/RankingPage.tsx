@@ -64,6 +64,7 @@ import { RankingAttribution } from './RankingMark';
 import { RankingPodium } from './RankingPodium';
 import { RankingJoinModal } from './RankingJoinModal';
 import { RankingManageDrawer } from './RankingManageDrawer';
+import { canWithdrawRanking, useRankingWithdraw } from './RankingWithdrawAction';
 import { RankingMyStanding, RankingSeatDrawer } from './RankingSeatDrawer';
 import { RankingSpecialties, RankingSpecialtyModal, type RankingSpecialtyRead } from './RankingSpecialties';
 import styles from './RankingPage.module.css';
@@ -199,9 +200,11 @@ export const RankingPage: React.FC = () => {
         queryClient.setQueryData(QUERY_KEYS.rankingStatus, nextStatus.value);
       }
       for (const next of nextBoards) {
-        if (next.status === 'fulfilled') {
-          queryClient.setQueryData(QUERY_KEYS.rankingLeaderboard(next.value.board, target.period), next.value);
-        }
+        if (next.status !== 'fulfilled') continue;
+        // A withdrawal or sync that landed meanwhile already refetched this board; keep its newer standings.
+        const key = QUERY_KEYS.rankingLeaderboard(next.value.board, target.period);
+        const boardUpdatedAt = queryClient.getQueryState(key)?.dataUpdatedAt ?? 0;
+        if (boardUpdatedAt <= target.startedAt) queryClient.setQueryData(key, next.value);
       }
       const failure = [nextStatus, ...nextBoards].find((result) => result.status === 'rejected');
       if (failure?.status === 'rejected') toast.error(describeError(failure.reason));
@@ -213,6 +216,7 @@ export const RankingPage: React.FC = () => {
     void queryClient.cancelQueries({ queryKey: QUERY_KEYS.rankingStatus, exact: true });
     queryClient.setQueryData(QUERY_KEYS.rankingStatus, next);
   }, [queryClient]);
+  const withdraw = useRankingWithdraw(handleStatusUpdated);
 
   const status = statusQuery.data;
   const leaderboard = leaderboardQuery.data;
@@ -527,7 +531,10 @@ export const RankingPage: React.FC = () => {
               />
             )}
             <RefreshButton
-              onRefresh={() => refreshAllMutation.mutate({ period, startedAt: Date.now() })}
+              onRefresh={() => {
+                // One refresh at a time: a later one could otherwise land first and lose to the earlier one's guard.
+                if (!refreshAllMutation.isPending) refreshAllMutation.mutate({ period, startedAt: Date.now() });
+              }}
               isRefreshing={refreshAllMutation.isPending || leaderboardQuery.isFetching}
             />
             {settingsAction}
@@ -629,8 +636,10 @@ export const RankingPage: React.FC = () => {
           ? `${t(PERIOD_LABEL_KEYS[shownPeriod])} (${t(boardWindow.key, boardWindow.params)})`
           : t(PERIOD_LABEL_KEYS[shownPeriod])}
         myClientId={myClientId}
+        withdraw={status && !isReadOnly && canWithdrawRanking(status) ? withdraw : undefined}
         onOpenBoard={openBoardFromSeat}
         onClose={() => setOpenSeat(null)}
+        onWithdrawn={(clientId) => setOpenSeat((current) => (current?.client_id === clientId ? null : current))}
       />
 
       <RankingSpecialtyModal
@@ -659,6 +668,7 @@ export const RankingPage: React.FC = () => {
             status={status}
             onClose={() => setIsManageOpen(false)}
             onStatusUpdated={handleStatusUpdated}
+            withdraw={withdraw}
             onOpenSyncModal={() => {
               setIsManageOpen(false);
               setJoinModalMode('sync');
