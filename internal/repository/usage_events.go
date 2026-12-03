@@ -741,10 +741,15 @@ type ClientKeyUsage struct {
 	TotalTokens    int64  `json:"total_tokens"`
 	// LastUsedMS is the newest request time observed in the window, which is the
 	// same clock the request list prints.
-	LastUsedMS int64 `json:"last_used_ms"`
+	LastUsedMS int64                  `json:"last_used_ms"`
+	Buckets    []ClientKeyUsageBucket `json:"-"`
 }
 
-// ClientKeyUsage aggregates the window by caller key identity.
+const clientKeyUsageFilter = `FROM usage_events
+	WHERE instance_id = ? AND timestamp_ms BETWEEN ? AND ?
+	  AND api_group_key <> '' AND api_group_label = 'api_key'`
+
+// ClientKeyUsage aggregates the window by caller key identity without buckets.
 //
 // The grouping key is `api_group_key` restricted to the api_key category, which
 // is exactly the fingerprint a stored alias is keyed by. Records whose caller was
@@ -765,9 +770,7 @@ func (r *Repository) ClientKeyUsage(ctx context.Context, instanceID string, from
 		       COALESCE(SUM(failed), 0),
 		       COALESCE(SUM(total_tokens), 0),
 		       COALESCE(MAX(timestamp_ms), 0)
-		FROM usage_events
-		WHERE instance_id = ? AND timestamp_ms BETWEEN ? AND ?
-		  AND api_group_key <> '' AND api_group_label = 'api_key'
+		`+clientKeyUsageFilter+`
 		GROUP BY api_group_key`, instanceID, fromMS, toMS)
 	if err != nil {
 		return nil, fmt.Errorf("read client key usage: %w", err)
@@ -794,13 +797,11 @@ type ClientKeyUsageBucket struct {
 	Failed   int64
 }
 
-// ClientKeyUsageBuckets reads the traffic ClientKeyUsage counts, per caller key and per
-// bucket of `bucketMS` on the epoch. It reads the same retained usage events with the same
-// filter, so a key's buckets always sum to its counts; usage facts outlive the records and
-// would draw traffic the counts no longer hold. Only buckets that served a request appear,
-// ascending per key.
-func (r *Repository) ClientKeyUsageBuckets(ctx context.Context, instanceID string, fromMS, toMS, bucketMS int64) (map[string][]ClientKeyUsageBucket, error) {
-	result := map[string][]ClientKeyUsageBucket{}
+// ClientKeyUsageWithBuckets derives the totals from the same retained records
+// as the epoch-aligned buckets, in one statement so concurrent ingestion cannot
+// split them across snapshots. Only nonempty buckets are returned, in order.
+func (r *Repository) ClientKeyUsageWithBuckets(ctx context.Context, instanceID string, fromMS, toMS, bucketMS int64) ([]ClientKeyUsage, error) {
+	result := []ClientKeyUsage{}
 	if r == nil || r.SQL() == nil {
 		return result, errors.New("repository is not initialized")
 	}
@@ -815,10 +816,10 @@ func (r *Repository) ClientKeyUsageBuckets(ctx context.Context, instanceID strin
 		SELECT api_group_key,
 		       (timestamp_ms / ?) * ? AS start_ms,
 		       COUNT(1),
-		       COALESCE(SUM(failed), 0)
-		FROM usage_events
-		WHERE instance_id = ? AND timestamp_ms BETWEEN ? AND ?
-		  AND api_group_key <> '' AND api_group_label = 'api_key'
+		       COALESCE(SUM(failed), 0),
+		       COALESCE(SUM(total_tokens), 0),
+		       MAX(timestamp_ms)
+		`+clientKeyUsageFilter+`
 		GROUP BY api_group_key, start_ms
 		ORDER BY api_group_key, start_ms`, bucketMS, bucketMS, instanceID, fromMS, toMS)
 	if err != nil {
@@ -829,10 +830,19 @@ func (r *Repository) ClientKeyUsageBuckets(ctx context.Context, instanceID strin
 	for rows.Next() {
 		var key string
 		var bucket ClientKeyUsageBucket
-		if errScan := rows.Scan(&key, &bucket.StartMS, &bucket.Requests, &bucket.Failed); errScan != nil {
+		var tokens, lastUsedMS int64
+		if errScan := rows.Scan(&key, &bucket.StartMS, &bucket.Requests, &bucket.Failed, &tokens, &lastUsedMS); errScan != nil {
 			return nil, fmt.Errorf("scan client key usage bucket: %w", errScan)
 		}
-		result[key] = append(result[key], bucket)
+		if len(result) == 0 || result[len(result)-1].KeyFingerprint != key {
+			result = append(result, ClientKeyUsage{KeyFingerprint: key, LastUsedMS: lastUsedMS})
+		}
+		entry := &result[len(result)-1]
+		entry.Requests += bucket.Requests
+		entry.Failed += bucket.Failed
+		entry.TotalTokens += tokens
+		entry.LastUsedMS = max(entry.LastUsedMS, lastUsedMS)
+		entry.Buckets = append(entry.Buckets, bucket)
 	}
 	if errRows := rows.Err(); errRows != nil {
 		return nil, fmt.Errorf("iterate client key usage buckets: %w", errRows)
