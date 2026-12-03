@@ -40,7 +40,7 @@ import {
 import { getIdentityDirectoryProjection } from '../../src/hooks/useIdentityDirectory.ts';
 import type { IdentityDirectoryResponse } from '../../src/types/identityDirectory.ts';
 import { dashboardWidgetSpec } from '../../src/types/dashboardLayout.ts';
-import { isDiscreteWheel, keyScrollFor, pageDistance, type WheelSample } from '../../src/utils/scrollSmoothing.ts';
+import { isDiscreteWheel, keyScrollFor, pageDistance, routeWheel, WHEEL_LATCH_MS, type WheelSample } from '../../src/utils/scrollSmoothing.ts';
 import { isSameDrawing } from '../../src/charts/useChartMorph.ts';
 import {
   columnAt,
@@ -586,6 +586,30 @@ test('isDiscreteWheel recognizes mouse notches at 1x and fractional HiDPI scales
   assert.equal(isDiscreteWheel(makeWheelSample(), { isApple: true, devicePixelRatio: 2 }), false);
   assert.equal(isDiscreteWheel(makeWheelSample({ deltaX: 8 }), { isApple: false, devicePixelRatio: 1 }), false);
   assert.equal(isDiscreteWheel(makeWheelSample({ ctrlKey: true }), { isApple: false, devicePixelRatio: 1 }), false);
+});
+
+test('a turning wheel stays with the scroller it started on until it pauses or leaves it', () => {
+  // The page contains the list; the pointer is over the list in every case but the last.
+  const route = (
+    latch: { scroller: string; at: number } | null,
+    timeStamp: number,
+    { canMove = ['page', 'list'], over = ['page', 'list'] }: { canMove?: string[]; over?: string[] } = {},
+  ) => routeWheel(latch, timeStamp, {
+    isOver: (scroller) => over.includes(scroller),
+    canMove: (scroller) => canMove.includes(scroller),
+    nearest: () => ['list', 'page'].find((scroller) => over.includes(scroller) && canMove.includes(scroller)) ?? null,
+  });
+
+  // A page scroll crossing the list carries on moving the page.
+  assert.deepEqual(route({ scroller: 'page', at: 1000 }, 1100), { kind: 'latched', scroller: 'page' });
+  // A spin that ran the list to its end stops there rather than carrying on into the page.
+  assert.deepEqual(route({ scroller: 'list', at: 1000 }, 1100, { canMove: ['page'] }), { kind: 'hold', scroller: 'list' });
+  // After a pause the wheel starts afresh from what is under the pointer: the list, or past its end the page.
+  assert.deepEqual(route({ scroller: 'page', at: 1000 }, 1000 + WHEEL_LATCH_MS), { kind: 'fresh', scroller: 'list' });
+  assert.deepEqual(route({ scroller: 'list', at: 1000 }, 1000 + WHEEL_LATCH_MS, { canMove: ['page'] }), { kind: 'fresh', scroller: 'page' });
+  // A pointer that has left the bound scroller has started a new scroll as well.
+  assert.deepEqual(route({ scroller: 'list', at: 1000 }, 1100, { over: ['page'] }), { kind: 'fresh', scroller: 'page' });
+  assert.deepEqual(route(null, 1000, { canMove: [] }), { kind: 'none' });
 });
 
 test('pageDistance and keyScrollFor step by the unoccluded scroller height when scroll-padding-bottom is present', () => {

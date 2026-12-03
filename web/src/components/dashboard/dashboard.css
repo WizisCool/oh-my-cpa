@@ -498,9 +498,10 @@
   /* Vertical only: `overflow-y: auto` alone computes the other axis to `auto` as well, and a list
      that can be nudged sideways under a finger reads as a broken page. */
   overflow: hidden auto;
-  /* The list keeps the wheel at either end: a reader scrolling to the last credential would
-     otherwise carry on into the page and lose the list they were reading. */
-  overscroll-behavior-y: contain;
+  /* The list lets its overscroll through to the page. A scroll stays with the scroller it began on
+     (the browser's latch for touch and trackpads, `WHEEL_LATCH_MS` for a notched wheel), so a page
+     scroll crossing the list carries on and a scroll that ran the list to its end stops there;
+     only a fresh scroll at the end moves the page. Containing it would stop that one too. */
 }
 .quota-row + .quota-row { border-top: 1px solid var(--border-soft); }
 /* The rows sit flush with the panel's text, so the edge grip lives in a gutter the list keeps on its
