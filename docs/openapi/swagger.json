@@ -23593,6 +23593,12 @@
         "completion_price_per_1m": {
           "type": "number"
         },
+        "endpoint_provider": {
+          "type": "string"
+        },
+        "endpoint_tag": {
+          "type": "string"
+        },
         "match_kind": {
           "type": "string"
         },
@@ -23645,6 +23651,12 @@
         },
         "completion_price_per_1m": {
           "type": "number"
+        },
+        "endpoint_provider": {
+          "type": "string"
+        },
+        "endpoint_tag": {
+          "type": "string"
         },
         "match_kind": {
           "type": "string"
@@ -23864,6 +23876,12 @@
         "context_length": {
           "type": "integer"
         },
+        "endpoint_provider": {
+          "type": "string"
+        },
+        "endpoint_tag": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },
@@ -23909,6 +23927,12 @@
         },
         "completion_price_per_1m": {
           "type": "number"
+        },
+        "endpoint_provider": {
+          "type": "string"
+        },
+        "endpoint_tag": {
+          "type": "string"
         },
         "match_kind": {
           "type": "string"
@@ -26579,6 +26603,12 @@
         },
         "completion_price_per_1m": {
           "type": "number"
+        },
+        "endpoint_provider": {
+          "type": "string"
+        },
+        "endpoint_tag": {
+          "type": "string"
         },
         "match_kind": {
           "type": "string"

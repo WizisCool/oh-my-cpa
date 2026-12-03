@@ -1412,6 +1412,12 @@
               "hugging_face_id": {
                 "type": "string"
               },
+              "endpoint_provider": {
+                "type": "string"
+              },
+              "endpoint_tag": {
+                "type": "string"
+              },
               "prompt_price_per_1m": {
                 "type": "number"
               },
@@ -1791,6 +1797,12 @@
             "upstream_id": {
               "type": "string"
             },
+            "endpoint_provider": {
+              "type": "string"
+            },
+            "endpoint_tag": {
+              "type": "string"
+            },
             "match_kind": {
               "type": "string"
             },
@@ -1913,6 +1925,12 @@
                   "type": "string"
                 },
                 "hugging_face_id": {
+                  "type": "string"
+                },
+                "endpoint_provider": {
+                  "type": "string"
+                },
+                "endpoint_tag": {
                   "type": "string"
                 },
                 "prompt_price_per_1m": {
@@ -2139,6 +2157,12 @@
               "hugging_face_id": {
                 "type": "string"
               },
+              "endpoint_provider": {
+                "type": "string"
+              },
+              "endpoint_tag": {
+                "type": "string"
+              },
               "prompt_price_per_1m": {
                 "type": "number"
               },
@@ -2353,6 +2377,12 @@
                   "type": "string"
                 },
                 "hugging_face_id": {
+                  "type": "string"
+                },
+                "endpoint_provider": {
+                  "type": "string"
+                },
+                "endpoint_tag": {
                   "type": "string"
                 },
                 "prompt_price_per_1m": {
@@ -2763,6 +2793,12 @@
               "upstream_id": {
                 "type": "string"
               },
+              "endpoint_provider": {
+                "type": "string"
+              },
+              "endpoint_tag": {
+                "type": "string"
+              },
               "match_kind": {
                 "type": "string"
               },
@@ -2885,6 +2921,12 @@
                     "type": "string"
                   },
                   "hugging_face_id": {
+                    "type": "string"
+                  },
+                  "endpoint_provider": {
+                    "type": "string"
+                  },
+                  "endpoint_tag": {
                     "type": "string"
                   },
                   "prompt_price_per_1m": {
@@ -3201,6 +3243,12 @@
                     },
                     "completion_price_per_1m": {
                       "type": "number"
+                    },
+                    "endpoint_provider": {
+                      "type": "string"
+                    },
+                    "endpoint_tag": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -3531,6 +3579,12 @@
               "type": "string"
             },
             "upstream_id": {
+              "type": "string"
+            },
+            "endpoint_provider": {
+              "type": "string"
+            },
+            "endpoint_tag": {
               "type": "string"
             },
             "match_kind": {
@@ -6841,6 +6895,12 @@
                   "type": "string"
                 },
                 "upstream_id": {
+                  "type": "string"
+                },
+                "endpoint_provider": {
+                  "type": "string"
+                },
+                "endpoint_tag": {
                   "type": "string"
                 },
                 "match_kind": {

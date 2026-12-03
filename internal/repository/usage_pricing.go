@@ -33,6 +33,21 @@ const priceVersionSelect = `SELECT id, available, effective_from_ms, model, prom
  cache_read_price_per_1m, cache_write_price_per_1m, price_multiplier, source, tiers_json, upstream_id, channel
  FROM model_price_versions`
 
+const priceVersionSelectWithEndpoint = `SELECT id, available, effective_from_ms, model, prompt_price_per_1m, completion_price_per_1m,
+ cache_read_price_per_1m, cache_write_price_per_1m, price_multiplier, source, tiers_json, upstream_id, endpoint_provider, endpoint_tag, channel
+ FROM model_price_versions`
+
+func (r *Repository) priceVersionQuery(ctx context.Context) (string, bool, error) {
+	withEndpoint, err := r.hasEndpointProvenance(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	if withEndpoint {
+		return priceVersionSelectWithEndpoint, true, nil
+	}
+	return priceVersionSelect, false, nil
+}
+
 // PriceVersion is one immutable price snapshot. Price carries only what a version
 // records; the bookkeeping fields of a current row (when it was synced or edited)
 // do not exist on a version and are left out of its JSON.
@@ -56,15 +71,21 @@ type VersionPrice struct {
 // prices as invalid rather than failing the insert.
 var errCorruptTiers = errors.New("stored price tiers are unreadable")
 
-func scanPriceVersion(row rowScanner) (PriceVersion, error) {
+func scanPriceVersion(row rowScanner, withEndpoint bool) (PriceVersion, error) {
 	var version PriceVersion
 	var tiers string
 	p := &version.Price
-	if err := row.Scan(&version.ID, &version.Available, &version.EffectiveFromMS, &p.Model, &p.PromptPricePer1M, &p.CompletionPer1M,
-		&p.CacheReadPer1M, &p.CacheWritePer1M, &p.PriceMultiplier, &p.Source, &tiers, &p.UpstreamID, &p.Channel); err != nil {
+	var err error
+	if withEndpoint {
+		err = row.Scan(&version.ID, &version.Available, &version.EffectiveFromMS, &p.Model, &p.PromptPricePer1M, &p.CompletionPer1M,
+			&p.CacheReadPer1M, &p.CacheWritePer1M, &p.PriceMultiplier, &p.Source, &tiers, &p.UpstreamID, &p.EndpointProvider, &p.EndpointTag, &p.Channel)
+	} else {
+		err = row.Scan(&version.ID, &version.Available, &version.EffectiveFromMS, &p.Model, &p.PromptPricePer1M, &p.CompletionPer1M,
+			&p.CacheReadPer1M, &p.CacheWritePer1M, &p.PriceMultiplier, &p.Source, &tiers, &p.UpstreamID, &p.Channel)
+	}
+	if err != nil {
 		return version, err
 	}
-	var err error
 	if p.Tiers, err = pricing.DecodeTiers(tiers); err != nil {
 		return version, fmt.Errorf("%w: %v", errCorruptTiers, err)
 	}
@@ -124,7 +145,7 @@ func (book *priceBook) price(ctx context.Context, channel, model string, atMS in
 		}
 		defer rows.Close()
 		for rows.Next() {
-			version, errScan := scanPriceVersion(rows)
+			version, errScan := scanPriceVersion(rows, false)
 			if errScan != nil && !errors.Is(errScan, errCorruptTiers) {
 				return PriceVersion{}, errScan
 			}
@@ -313,7 +334,11 @@ func (r *Repository) GetUsageEventCostBreakdown(ctx context.Context, id int64) (
 	if !versionID.Valid {
 		return result, nil
 	}
-	version, err := scanPriceVersion(r.SQL().QueryRowContext(ctx, priceVersionSelect+` WHERE id = ?`, versionID.Int64))
+	versionQuery, withEndpoint, err := r.priceVersionQuery(ctx)
+	if err != nil {
+		return result, err
+	}
+	version, err := scanPriceVersion(r.SQL().QueryRowContext(ctx, versionQuery+` WHERE id = ?`, versionID.Int64), withEndpoint)
 	if errors.Is(err, errCorruptTiers) {
 		result.Version = &version
 		result.InvalidReason = err.Error()
@@ -355,22 +380,20 @@ func (r *Repository) ListModelPriceVersions(ctx context.Context, model string, l
 	if len(channels) > 0 {
 		channel = channels[0]
 	}
-	rows, err := r.SQL().QueryContext(ctx, priceVersionSelect+` WHERE channel = ? AND model = ? ORDER BY effective_from_ms DESC, id DESC LIMIT ?`, channel, model, limit)
+	versionQuery, withEndpoint, err := r.priceVersionQuery(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.SQL().QueryContext(ctx, versionQuery+` WHERE channel = ? AND model = ? ORDER BY effective_from_ms DESC, id DESC LIMIT ?`, channel, model, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list price versions: %w", err)
 	}
 	defer rows.Close()
 	var versions []PriceVersion
 	for rows.Next() {
-		var version PriceVersion
-		var tiers string
-		p := &version.Price
-		if err := rows.Scan(&version.ID, &version.Available, &version.EffectiveFromMS, &p.Model, &p.PromptPricePer1M, &p.CompletionPer1M,
-			&p.CacheReadPer1M, &p.CacheWritePer1M, &p.PriceMultiplier, &p.Source, &tiers, &p.UpstreamID, &p.Channel); err != nil {
+		version, err := scanPriceVersion(rows, withEndpoint)
+		if err != nil {
 			return nil, fmt.Errorf("scan price version: %w", err)
-		}
-		if p.Tiers, err = pricing.DecodeTiers(tiers); err != nil {
-			return nil, err
 		}
 		versions = append(versions, version)
 	}

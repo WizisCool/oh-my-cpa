@@ -67,7 +67,7 @@ func newBookPricing() bookPricing {
 		},
 		channels: []pricing.ChannelMultiplier{{Channel: "relay", Multiplier: 0.5}},
 		catalog: []pricing.UpstreamModel{
-			{ID: "deepseek/deepseek-chat-v3", Name: "DeepSeek Chat V3", PromptPricePer1M: 0.3, CompletionPer1M: 1.2},
+			{ID: "deepseek/deepseek-chat-v3", Name: "DeepSeek Chat V3", PromptPricePer1M: 0.3, CompletionPer1M: 1.2, EndpointProvider: "DeepSeek", EndpointTag: "deepseek"},
 			{ID: "deepseek/deepseek-chat", Name: "DeepSeek Chat", PromptPricePer1M: 0.27, CompletionPer1M: 1.1},
 			{ID: "openai/gpt-5", Name: "GPT-5", PromptPricePer1M: 1.25, CompletionPer1M: 10},
 		},
@@ -497,5 +497,23 @@ func TestPricingWriteRevisionsCoverHistoricalObservedModels(t *testing.T) {
 	}
 	if stored, found, err := pricingSvc.GetPrice(ctx, "legacy-variant"); err != nil || !found || stored.PromptPricePer1M != 9 || stored.CompletionPer1M != 18 {
 		t.Fatalf("fresh historical price not stored: %+v found=%v err=%v", stored, found, err)
+	}
+}
+
+func TestPricingOverviewIncludesEndpointProvenanceOnSuggestions(t *testing.T) {
+	service := &Service{Pricing: newBookPricing()}
+	overview, err := service.OverviewPricing(context.Background(), OffsetInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var qwen *UnpricedModel
+	for i := range overview.Unpriced {
+		if overview.Unpriced[i].Model == "qwen-max" {
+			qwen = &overview.Unpriced[i]
+			break
+		}
+	}
+	if qwen == nil || len(qwen.Suggestions) == 0 || qwen.Suggestions[0].EndpointProvider != "DeepSeek" || qwen.Suggestions[0].EndpointTag != "deepseek" {
+		t.Fatalf("OverviewPricing suggestions missing provenance: %+v", overview.Unpriced)
 	}
 }

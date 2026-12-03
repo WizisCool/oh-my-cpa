@@ -103,6 +103,8 @@ type pricingModelPriceDTO struct {
 	Tiers            []pricingPriceTierDTO `json:"tiers"`
 	Source           string                `json:"source"`
 	UpstreamID       string                `json:"upstream_id"`
+	EndpointProvider string                `json:"endpoint_provider,omitempty"`
+	EndpointTag      string                `json:"endpoint_tag,omitempty"`
 	MatchKind        string                `json:"match_kind"`
 	Mode             string                `json:"mode,omitempty"`
 	SyncedAtMS       int64                 `json:"synced_at_ms"`
@@ -144,6 +146,8 @@ type pricingUpstreamModelDTO struct {
 	CompletionPer1M  float64               `json:"completion_price_per_1m"`
 	CacheReadPer1M   float64               `json:"cache_read_price_per_1m"`
 	CacheWritePer1M  float64               `json:"cache_write_price_per_1m"`
+	EndpointProvider string                `json:"endpoint_provider,omitempty"`
+	EndpointTag      string                `json:"endpoint_tag,omitempty"`
 	Tiers            []pricingPriceTierDTO `json:"tiers"`
 }
 
@@ -158,6 +162,8 @@ func projectPricingUpstreamModel(model pricing.UpstreamModel) pricingUpstreamMod
 		CompletionPer1M:  model.CompletionPer1M,
 		CacheReadPer1M:   model.CacheReadPer1M,
 		CacheWritePer1M:  model.CacheWritePer1M,
+		EndpointProvider: model.EndpointProvider,
+		EndpointTag:      model.EndpointTag,
 		Tiers:            projectPricingTiers(model.Tiers),
 	}
 }
@@ -188,7 +194,9 @@ func projectPricingModel(row pricing.ModelPrice) pricingModelPriceDTO {
 	return pricingModelPriceDTO{
 		Model: row.Model, Channel: row.Channel, PromptPricePer1M: row.PromptPricePer1M, CompletionPer1M: row.CompletionPer1M,
 		CacheReadPer1M: row.CacheReadPer1M, CacheWritePer1M: row.CacheWritePer1M, PriceMultiplier: row.PriceMultiplier,
-		Tiers: projectPricingTiers(row.Tiers), Source: row.Source, UpstreamID: row.UpstreamID, MatchKind: row.MatchKind, Mode: row.Mode,
+		Tiers: projectPricingTiers(row.Tiers), Source: row.Source, UpstreamID: row.UpstreamID,
+		EndpointProvider: row.EndpointProvider, EndpointTag: row.EndpointTag,
+		MatchKind: row.MatchKind, Mode: row.Mode,
 		SyncedAtMS: row.SyncedAtMS, UpdatedAtMS: row.UpdatedAtMS,
 	}
 }

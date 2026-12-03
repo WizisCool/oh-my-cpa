@@ -2,10 +2,12 @@ package pricing
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -361,5 +363,250 @@ func TestDecodeOpenRouterMetadataFields(t *testing.T) {
 	decodedOptIn, err := DecodeReasoning(encodedOptIn)
 	if err != nil || !reflect.DeepEqual(decodedOptIn, &UpstreamReasoning{Mandatory: false, DefaultEnabled: false, SupportedEfforts: []string{}}) {
 		t.Fatalf("DecodeReasoning(optIn) = (%+v, %v)", decodedOptIn, err)
+	}
+}
+
+func TestDecodeOpenRouterOverridesUTCDays(t *testing.T) {
+	body := []byte(`{"data":[{"id":"deepseek/deepseek-v4.1-flash-1017","pricing":{
+		"prompt":"0.00000015","completion":"0.0000006","input_cache_read":"0.000000003",
+		"overrides":[
+			{"utc_days":["saturday","sunday"],"prompt":"0.00000015","completion":"0.0000006"},
+			{"utc_start":100,"utc_end":400,"utc_days":[],"prompt":"0.0000009","completion":"0.000003"},
+			{"utc_start":100,"utc_end":400,"utc_days":[""],"prompt":"0.0000009","completion":"0.000003"},
+			{"utc_start":100,"utc_end":400,"utc_days":["monday","tuesday","wednesday","thursday","friday"],"prompt":"0.0000003","completion":"0.0000012","input_cache_read":"0.000000006"}
+		]
+	}}]}`)
+	models, err := DecodeOpenRouter(body)
+	if err != nil || len(models) != 1 {
+		t.Fatalf("decode failed: %+v %v", models, err)
+	}
+	price := models[0].PriceFor("deepseek-v4.1-flash-1017", MatchExact, 1, 0)
+	if len(price.Tiers) != 1 || !reflect.DeepEqual(price.Tiers[0].Weekdays, []int{1, 2, 3, 4, 5}) {
+		t.Fatalf("unexpected tiers: %+v", price.Tiers)
+	}
+	// Monday 02:00 UTC hits peak tier; Saturday 02:00 UTC stays at base rate.
+	mondayPeak := time.Date(2026, 11, 16, 2, 0, 0, 0, time.UTC).UnixMilli()
+	saturdayOffPeak := time.Date(2026, 11, 21, 2, 0, 0, 0, time.UTC).UnixMilli()
+	qMon, err := Quote(price, 1, Tokens{Input: 1_000_000}, mondayPeak, "")
+	if err != nil || qMon.TotalNanos != 300_000_000 {
+		t.Fatalf("monday peak quote = %+v (%v)", qMon, err)
+	}
+	qSat, err := Quote(price, 1, Tokens{Input: 1_000_000}, saturdayOffPeak, "")
+	if err != nil || qSat.TotalNanos != 150_000_000 {
+		t.Fatalf("saturday off-peak quote = %+v (%v)", qSat, err)
+	}
+}
+
+func TestSelectPreferredEndpointFirstPartyAndServiceTier(t *testing.T) {
+	// 1. First-party standard tier beats flex and priority tiers under the same provider.
+	_, gptEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"openai/gpt-5.4","endpoints":[
+		{"provider_name":"OpenAI","tag":"openai/flex","service_tier":"flex","context_length":1050000,"status":0,"pricing":{"prompt":"0.00000125","completion":"0.0000075","discount":0}},
+		{"provider_name":"Azure","tag":"azure","service_tier":null,"context_length":1050000,"status":0,"pricing":{"prompt":"0.0000025","completion":"0.000015","discount":0}},
+		{"provider_name":"OpenAI","tag":"openai","service_tier":null,"context_length":1050000,"status":0,"pricing":{"prompt":"0.0000025","completion":"0.000015","input_cache_read":"0.00000025","discount":0}},
+		{"provider_name":"OpenAI","tag":"openai/fast","service_tier":"priority","context_length":1050000,"status":0,"pricing":{"prompt":"0.000005","completion":"0.00003","discount":0}}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, rates, ok := SelectPreferredEndpoint(UpstreamModel{ID: "openai/gpt-5.4", Author: "openai", ContextLength: 1050000}, gptEndpoints)
+	if !ok || ep.ProviderName != "OpenAI" || ep.Tag != "openai" || rates.prompt != 2.5 || rates.completion != 15 {
+		t.Fatalf("openai/gpt-5.4 selected %+v rates=%+v ok=%v", ep, rates, ok)
+	}
+
+	// 2. First-party maker beats cheap quantized reseller and priority/cloud markup.
+	_, kimiEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"moonshotai/kimi-k3.1-pro","endpoints":[
+		{"provider_name":"Relace","tag":"relace/fp4","quantization":"fp4","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000002403","completion":"0.0000081523","discount":0}},
+		{"provider_name":"Moonshot AI","tag":"moonshotai/mxfp4","quantization":"mxfp4","context_length":1048576,"status":0,"pricing":{"prompt":"0.000002","completion":"0.00001","input_cache_read":"0.0000002","discount":0}},
+		{"provider_name":"Moonshot AI","tag":"moonshotai/highspeed","service_tier":"priority","quantization":"mxfp4","context_length":1048576,"status":0,"pricing":{"prompt":"0.000004","completion":"0.00002","discount":0}},
+		{"provider_name":"Amazon Bedrock","tag":"amazon-bedrock/us-east-2","context_length":1048576,"status":0,"pricing":{"prompt":"0.000004","completion":"0.00002","discount":0}}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, rates, ok = SelectPreferredEndpoint(UpstreamModel{ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", ContextLength: 1048576}, kimiEndpoints)
+	if !ok || ep.ProviderName != "Moonshot AI" || ep.Tag != "moonshotai/mxfp4" || rates.prompt != 2 || rates.completion != 10 {
+		t.Fatalf("kimi-k3.1-pro selected %+v rates=%+v ok=%v", ep, rates, ok)
+	}
+
+	// 3. First-party Alibaba beats regional variant lacking cache_write for qwen.
+	_, qwenEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"qwen/qwen3.8-max-0902","endpoints":[
+		{"provider_name":"Alibaba","tag":"alibaba/us-east-1","context_length":1000000,"status":0,"pricing":{"prompt":"0.000002","completion":"0.000006","input_cache_read":"0.00000025","discount":0}},
+		{"provider_name":"Alibaba","tag":"alibaba","context_length":1000000,"status":0,"pricing":{"prompt":"0.000002","completion":"0.000006","input_cache_read":"0.00000025","input_cache_write":"0.0000025","discount":0}}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, rates, ok = SelectPreferredEndpoint(UpstreamModel{ID: "qwen/qwen3.8-max-0902", Author: "qwen", ContextLength: 1000000}, qwenEndpoints)
+	if !ok || ep.ProviderName != "Alibaba" || ep.Tag != "alibaba" || rates.cacheWrite != 2.5 {
+		t.Fatalf("qwen3.8-max-0902 selected %+v rates=%+v ok=%v", ep, rates, ok)
+	}
+
+	// 4. First-party Z.AI is picked even when a third-party is cheaper.
+	_, glmEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"z-ai/glm-5.4","endpoints":[
+		{"provider_name":"PrimeIntellect","tag":"primeintellect","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000012","completion":"0.000004","discount":0}},
+		{"provider_name":"Z.AI","tag":"z-ai/fp8","quantization":"fp8","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000014","completion":"0.0000044","input_cache_read":"0.00000026","discount":0}}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, rates, ok = SelectPreferredEndpoint(UpstreamModel{ID: "z-ai/glm-5.4", Author: "z-ai", ContextLength: 1048576}, glmEndpoints)
+	if !ok || ep.ProviderName != "Z.AI" || rates.prompt != 1.4 || rates.completion != 4.4 {
+		t.Fatalf("glm-5.4 selected %+v rates=%+v ok=%v", ep, rates, ok)
+	}
+}
+
+func TestSelectPreferredEndpointWithoutFirstPartyUsesConsensusOrMedian(t *testing.T) {
+	// 1. Multi-host model with absent maker (deepseek-v4.1-flash): excludes Wafer fp4, DeepInfra flex/discount,
+	// Fireworks spot, and picks the modal 0.30/1.20 consensus even when clean median (0.20) differs.
+	_, dsEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"deepseek/deepseek-v4.1-flash","endpoints":[
+		{"provider_name":"Wafer","tag":"wafer/us","quantization":"mxfp4","context_length":1048576,"status":0,"pricing":{"prompt":"0.000000051","completion":"0.00000048","discount":0}},
+		{"provider_name":"DeepInfra","tag":"deepinfra/fp8/flex","service_tier":"flex","quantization":"fp8","context_length":1048576,"status":0,"pricing":{"prompt":"0.000000112","completion":"0.000000336","discount":0.3}},
+		{"provider_name":"DeepInfra","tag":"deepinfra/fp8","quantization":"fp8","context_length":1048576,"status":0,"pricing":{"prompt":"0.00000014","completion":"0.00000042","discount":0.3}},
+		{"provider_name":"Fireworks","tag":"fireworks/spot","context_length":1048576,"status":0,"pricing":{"prompt":"0.00000015","completion":"0.0000006","discount":0}},
+		{"provider_name":"Nebius","tag":"nebius","context_length":1048576,"status":0,"pricing":{"prompt":"0.00000016","completion":"0.00000064","discount":0}},
+		{"provider_name":"Alibaba","tag":"alibaba","context_length":1000000,"status":0,"pricing":{"prompt":"0.00000018","completion":"0.00000072","discount":0}},
+		{"provider_name":"Novita","tag":"novita","context_length":1048576,"status":0,"pricing":{"prompt":"0.00000020","completion":"0.00000080","discount":0}},
+		{"provider_name":"Parasail","tag":"parasail","context_length":1048576,"status":0,"pricing":{"prompt":"0.00000025","completion":"0.00000100","discount":0}},
+		{"provider_name":"Together","tag":"together","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000003","completion":"0.0000012","discount":0}},
+		{"provider_name":"Fireworks","tag":"fireworks","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000003","completion":"0.0000012","discount":0}},
+		{"provider_name":"Modal","tag":"modal","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000003","completion":"0.0000012","discount":0}}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, rates, ok := SelectPreferredEndpoint(UpstreamModel{ID: "deepseek/deepseek-v4.1-flash", Author: "deepseek", ContextLength: 1048576}, dsEndpoints)
+	if !ok || rates.prompt != 0.3 || rates.completion != 1.2 {
+		t.Fatalf("deepseek-v4.1-flash selected %+v rates=%+v ok=%v, want 0.30/1.20 consensus", ep, rates, ok)
+	}
+
+	// 2. Closed-model author via authorized cloud host beats competing third-party hosts.
+	_, claudeEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"anthropic/claude-sonnet-4.5","endpoints":[
+		{"provider_name":"ThirdPartyOne","tag":"tp1","context_length":1000000,"status":0,"pricing":{"prompt":"0.0000015","completion":"0.0000075","discount":0}},
+		{"provider_name":"ThirdPartyTwo","tag":"tp2","context_length":1000000,"status":0,"pricing":{"prompt":"0.000002","completion":"0.00001","discount":0}},
+		{"provider_name":"Amazon Bedrock","tag":"amazon-bedrock","context_length":1000000,"status":0,"pricing":{"prompt":"0.000003","completion":"0.000015","input_cache_read":"0.0000003","input_cache_write":"0.00000375","discount":0}}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, rates, ok = SelectPreferredEndpoint(UpstreamModel{ID: "anthropic/claude-sonnet-4.5", Author: "anthropic", ContextLength: 1000000}, claudeEndpoints)
+	if !ok || ep.ProviderName != "Amazon Bedrock" || rates.prompt != 3 || rates.completion != 15 {
+		t.Fatalf("claude-sonnet-4.5 selected %+v rates=%+v ok=%v", ep, rates, ok)
+	}
+
+	// 3. No maker and no consensus (llama-3.3-70b-instruct): drops truncated context and takes exact median (Groq 0.59/0.79).
+	_, llamaEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"meta-llama/llama-3.3-70b-instruct","endpoints":[
+		{"provider_name":"DeepInfra","tag":"deepinfra/turbo","quantization":"fp8","context_length":131072,"status":0,"pricing":{"prompt":"0.0000001","completion":"0.00000032","discount":0}},
+		{"provider_name":"AkashML","tag":"akashml/fp8","quantization":"fp8","context_length":131072,"status":0,"pricing":{"prompt":"0.0000002","completion":"0.00000052","discount":0}},
+		{"provider_name":"Cloudflare","tag":"cloudflare/fp8","quantization":"fp8","context_length":24000,"status":0,"pricing":{"prompt":"0.0000002","completion":"0.0000007","discount":0}},
+		{"provider_name":"Groq","tag":"groq","context_length":131072,"status":0,"pricing":{"prompt":"0.00000059","completion":"0.00000079","discount":0}},
+		{"provider_name":"Amazon Bedrock","tag":"amazon-bedrock/us-east-1","context_length":131072,"status":0,"pricing":{"prompt":"0.00000072","completion":"0.00000072","discount":0}}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, rates, ok = SelectPreferredEndpoint(UpstreamModel{ID: "meta-llama/llama-3.3-70b-instruct", Author: "meta-llama", ContextLength: 131072}, llamaEndpoints)
+	if !ok || ep.ProviderName != "Groq" || ep.Tag != "groq" || rates.prompt != 0.59 || rates.completion != 0.79 {
+		t.Fatalf("llama-3.3-70b-instruct selected %+v rates=%+v ok=%v, want Groq 0.59/0.79", ep, rates, ok)
+	}
+}
+
+func TestPreferredEndpointRequiresImageOutputRate(t *testing.T) {
+	model := UpstreamModel{ID: "openai/gpt-image-2", Author: "openai", OutputModalities: []string{"image"}, PromptPricePer1M: 8, CompletionPer1M: 30}
+	_, endpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"openai/gpt-image-2","endpoints":[
+		{"provider_name":"OpenAI","tag":"openai","pricing":{"prompt":"0.000008","completion":"0.000008"}}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep, rates, ok := SelectPreferredEndpoint(model, endpoints); ok {
+		t.Fatalf("pure-image endpoint without image_output must not replace the catalog price: %+v %+v", ep, rates)
+	}
+	endpoints[0].Pricing["image_output"] = json.RawMessage(`"0.00003"`)
+	if _, rates, ok := SelectPreferredEndpoint(model, endpoints); !ok || rates.completion != 30 {
+		t.Fatalf("image_output endpoint should be accepted: %+v ok=%v", rates, ok)
+	}
+	model.OutputModalities = []string{"image", "text"}
+	if _, rates, ok := SelectPreferredEndpoint(model, endpoints); !ok || rates.completion != 8 {
+		t.Fatalf("mixed output keeps text completion rate: %+v ok=%v", rates, ok)
+	}
+}
+
+func TestOpenRouterClientFetchModelEndpoints(t *testing.T) {
+	tooLongTag := strings.Repeat("t", 129)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/models/z-ai/glm-5.4/endpoints":
+			if r.URL.RawQuery != "" {
+				http.Error(w, "unexpected query on endpoints", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{"id":"z-ai/glm-5.4","endpoints":[
+				{"provider_name":"PrimeIntellect","tag":"primeintellect","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000012","completion":"0.000004"}},
+				{"provider_name":"Z.AI","tag":"z-ai/fp8","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000014","completion":"0.0000044","input_cache_read":"0.00000026"}}
+			]}}`))
+		case "/api/v1/models/google/gemini-2.5-pro/endpoints":
+			_, _ = w.Write([]byte(`{"data":{"id":"google/gemini-2.5-pro","endpoints":[]}}`))
+		case "/api/v1/models/vendor/redirected/endpoints":
+			_, _ = w.Write([]byte(`{"data":{"id":"other/different-model","endpoints":[
+				{"provider_name":"Other","tag":"other","pricing":{"prompt":"0.000009","completion":"0.00009"}}
+			]}}`))
+		case "/api/v1/models/vendor/long-tag/endpoints":
+			_, _ = w.Write([]byte(`{"data":{"id":"vendor/long-tag","endpoints":[
+				{"provider_name":"Vendor","tag":"` + tooLongTag + `","pricing":{"prompt":"0.000005","completion":"0.00001"}},
+				{"provider_name":"ValidHost","tag":"valid-host","pricing":{"prompt":"0.000002","completion":"0.000008"}}
+			]}}`))
+		case "/api/v1/models/vendor/inf-rate/endpoints":
+			_, _ = w.Write([]byte(`{"data":{"id":"vendor/inf-rate","endpoints":[
+				{"provider_name":"Vendor","tag":"bad","pricing":{"prompt":"1e400","completion":"0.000001"}},
+				{"provider_name":"Vendor","tag":"good","pricing":{"prompt":"0.000002","completion":"0.000008"}}
+			]}}`))
+		case "/api/v1/models/vendor/model?preview/endpoints":
+			if r.URL.EscapedPath() != "/api/v1/models/vendor/model%3Fpreview/endpoints" {
+				t.Errorf("endpoint path escaped incorrectly: %s", r.URL.EscapedPath())
+			}
+			_, _ = w.Write([]byte(`{"data":{"id":"vendor/model?preview","endpoints":[]}}`))
+		case "/api/v1/models/vendor/no-id/endpoints":
+			_, _ = w.Write([]byte(`{"data":{"endpoints":[
+				{"provider_name":"Vendor","tag":"vendor","pricing":{"prompt":"0.000002","completion":"0.000008"}}
+			]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := NewOpenRouterClientWithTransport(server.Client().Transport, server.URL+"/api/v1/models?source=test")
+
+	updated, ok, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "z-ai/glm-5.4", Author: "z-ai", PromptPricePer1M: 1.2, CompletionPer1M: 4.0})
+	if err != nil || !ok || updated.EndpointProvider != "Z.AI" || updated.EndpointTag != "z-ai/fp8" || updated.PromptPricePer1M != 1.4 {
+		t.Fatalf("FetchModelEndpoints z-ai/glm-5.4 = %+v ok=%v err=%v", updated, ok, err)
+	}
+	fallback, ok, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "google/gemini-2.5-pro", Author: "google", PromptPricePer1M: 1.25, CompletionPer1M: 10})
+	if err != nil || ok || fallback.PromptPricePer1M != 1.25 {
+		t.Fatalf("empty endpoints must keep model-level price: %+v ok=%v err=%v", fallback, ok, err)
+	}
+	if _, _, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/redirected", Author: "vendor", PromptPricePer1M: 1.0, CompletionPer1M: 2.0}); err == nil {
+		t.Fatal("mismatched endpoint model id should return a retryable error")
+	}
+	if _, _, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/no-id", Author: "vendor", PromptPricePer1M: 1.0, CompletionPer1M: 2.0}); err == nil {
+		t.Fatal("missing envelope data.id should return a retryable error")
+	}
+	longTagModel, ok, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/long-tag", Author: "vendor", PromptPricePer1M: 1.0, CompletionPer1M: 2.0})
+	if err != nil || !ok || longTagModel.EndpointProvider != "ValidHost" || longTagModel.EndpointTag != "valid-host" {
+		t.Fatalf("oversized tag should be excluded before ranking, keeping ValidHost: %+v ok=%v err=%v", longTagModel, ok, err)
+	}
+	infModel, ok, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/inf-rate", Author: "vendor", PromptPricePer1M: 1.0, CompletionPer1M: 2.0})
+	if err != nil || !ok || infModel.EndpointTag != "good" || infModel.PromptPricePer1M != 2.0 {
+		t.Fatalf("infinite rate should be rejected before selection: %+v ok=%v err=%v", infModel, ok, err)
+	}
+	if _, _, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/model?preview", Author: "vendor"}); err != nil {
+		t.Fatalf("escaped endpoint path: %v", err)
+	}
+	for _, id := range []string{"vendor/.", "vendor/..", "./model", "../model"} {
+		if _, ok, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: id}); ok || err != nil {
+			t.Errorf("dot segment %q must not issue a request: ok=%v err=%v", id, ok, err)
+		}
+	}
+	if _, _, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/missing", Author: "vendor"}); err == nil {
+		t.Fatal("expected HTTP 404 error for missing endpoints route")
 	}
 }

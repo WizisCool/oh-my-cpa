@@ -157,19 +157,30 @@ export const RateGrid: React.FC<{
   );
 };
 
+export function distinctEndpointTag(provider?: string, tag?: string): string {
+  const cleanTag = tag?.trim() ?? '';
+  if (!cleanTag) return '';
+  const cleanProvider = provider?.trim() ?? '';
+  if (cleanProvider && cleanTag.toLowerCase() === cleanProvider.toLowerCase()) return '';
+  return cleanTag;
+}
+
 /** One OpenRouter model: who publishes it, what it is called, and what it costs. */
 export const UpstreamSummary: React.FC<{ model: UpstreamModel; extra?: React.ReactNode }> = ({ model, extra }) => {
   useTimeZone();
   const t = useT();
+  const tag = distinctEndpointTag(model.endpoint_provider, model.endpoint_tag);
   return (
     <div className={styles['upstream-summary']} data-testid="pricing-upstream-summary">
       <div className={styles['upstream-head']}>
         <div className={styles['upstream-identity']}>
           <span className={styles['upstream-id']}>{model.id}</span>
-          {model.name && (
+          {(model.name || model.context_length > 0 || model.endpoint_provider || tag) && (
             <MetaLine className={styles['upstream-name']}>
-              {model.name}
+              {model.name || ''}
               {model.context_length > 0 && t('pricing.context_length', { n: formatTokensFull(model.context_length) })}
+              {model.endpoint_provider ? t('pricing.endpoint.provider', { provider: model.endpoint_provider }) : ''}
+              {tag ? <span className={styles['upstream-endpoint-tag']}>{tag}</span> : ''}
             </MetaLine>
           )}
         </div>
@@ -243,6 +254,9 @@ export const UpstreamPicker: React.FC<UpstreamPickerProps> = ({ models, suggesti
               <span className={styles['picker-option-id']}>{model.id}</span>
               {query.trim() === '' && suggestedIds.has(model.id) && (
                 <span className={styles['picker-suggested']}>{t('pricing.editor.pick_suggested')}</span>
+              )}
+              {model.endpoint_provider && (
+                <span className={styles['picker-option-provider']}>{model.endpoint_provider}</span>
               )}
               <span className={styles['picker-option-rates']}>
                 {formatRatePer1M(model.prompt_price_per_1m)} / {formatRatePer1M(model.completion_price_per_1m)}

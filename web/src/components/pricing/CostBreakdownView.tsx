@@ -11,7 +11,7 @@ import { useT } from '../../i18n';
 import { formatTokensFull } from '../../types/tokenDisplay';
 import type { RequestCostBreakdown } from '../../types/pricing';
 import { formatMultiplier, nanosToUsd } from '../../types/pricingDisplay';
-import { describeTier } from './PricingParts';
+import { describeTier, distinctEndpointTag } from './PricingParts';
 import { channelIdentity } from './pricingIdentity';
 import { useOpenPriceEditor } from './PricingEditorContext';
 import styles from './Pricing.module.css';
@@ -135,6 +135,12 @@ export const CostBreakdownView: React.FC<CostBreakdownViewProps> = ({ breakdown,
             : version.price.source === 'modelsdev'
               ? t('cost.source_modelsdev')
               : t('cost.source_openrouter', { id: version.price.upstream_id || version.price.model })}
+          {version.price.endpoint_provider ? t('pricing.endpoint.provider', { provider: version.price.endpoint_provider }) : ''}
+          {distinctEndpointTag(version.price.endpoint_provider, version.price.endpoint_tag) ? (
+            <span className={styles['upstream-endpoint-tag']}>
+              {distinctEndpointTag(version.price.endpoint_provider, version.price.endpoint_tag)}
+            </span>
+          ) : ''}
           {t('cost.effective', { time: dayjs(version.effective_from_ms).format('YYYY-MM-DD HH:mm') })}
         </MetaLine>
       )}

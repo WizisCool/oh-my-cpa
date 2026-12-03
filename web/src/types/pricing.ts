@@ -54,6 +54,8 @@ export interface ModelPrice {
   tiers: PriceTier[] | null;
   source: PricingSource;
   upstream_id: string;
+  endpoint_provider?: string;
+  endpoint_tag?: string;
   match_kind: PricingMatchKind;
   mode?: PricingMode;
   synced_at_ms: number;
@@ -78,6 +80,8 @@ export interface UpstreamModel {
   completion_price_per_1m: number;
   cache_read_price_per_1m: number;
   cache_write_price_per_1m: number;
+  endpoint_provider?: string;
+  endpoint_tag?: string;
   tiers: PriceTier[] | null;
 }
 
