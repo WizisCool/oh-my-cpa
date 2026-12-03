@@ -85,26 +85,28 @@ export interface EventCacheRateResult {
  * a guess.
  */
 export function eventCacheRate(tokens?: UsageEvent['tokens']): EventCacheRateResult {
-  if (!tokens) {
-    return { rate: 0, cached: 0, hasData: false };
-  }
+  const parts = cacheRateParts(tokens);
+  if (!parts) return { rate: 0, cached: 0, hasData: false };
+  if (parts.cached === 0) return { rate: 0, cached: 0, hasData: true };
+  const rate = Math.min(100, Math.max(0, (parts.cached / parts.prompt) * 100));
+  return { rate, cached: parts.cached, hasData: true };
+}
+
+/**
+ * cacheRateParts is one record's cache-hit numerator and denominator, so a window of records can
+ * sum them into one rate rather than averaging per-record percentages. Undefined when the record
+ * carries no prompt to measure against; `prompt` is positive whenever `cached` is.
+ */
+export function cacheRateParts(tokens?: UsageEvent['tokens']): { cached: number; prompt: number } | undefined {
+  if (!tokens) return undefined;
   const cached = Math.max(0, tokens.cache_read || tokens.cached || 0);
-  if (cached === 0) {
-    return { rate: 0, cached: 0, hasData: true };
-  }
   let prompt = Math.max(0, tokens.input || (tokens.total - tokens.output));
   if (prompt <= 0 && tokens.total > 0) {
     prompt = tokens.total;
   }
-  let denominator = prompt;
-  if (cached > prompt) {
-    denominator = prompt + cached;
-  }
-  if (denominator <= 0) {
-    return { rate: 0, cached: 0, hasData: false };
-  }
-  const rate = Math.min(100, Math.max(0, (cached / denominator) * 100));
-  return { rate, cached, hasData: true };
+  const denominator = cached > prompt ? prompt + cached : prompt;
+  if (cached === 0) return { cached: 0, prompt: denominator };
+  return denominator > 0 ? { cached, prompt: denominator } : undefined;
 }
 
 export { tpsCalculationHintKey, type TpsCalculationBasis, type EventTokensPerSecondResult } from './tpsCalculation';

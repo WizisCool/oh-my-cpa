@@ -229,6 +229,21 @@ export function resolveTokenRateFlowReadout(value: number | null | undefined): R
 }
 
 /**
+ * resolveTpsFlowReadout is `formatTps` (insightsFormat.ts) as an animated readout without its
+ * `t/s` unit, which the surface prints beside it: whole tokens from 100 up, one decimal below.
+ */
+export function resolveTpsFlowReadout(value: number | null | undefined): RollingReadout | undefined {
+  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) return undefined;
+  const fractionDigits = value >= 100 ? 0 : 1;
+  const factor = 10 ** fractionDigits;
+  return {
+    number: Math.round(value * factor) / factor,
+    suffix: '',
+    format: { minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits },
+  };
+}
+
+/**
  * formatTokenRate renders a token rate for a surface that cannot animate - a trend
  * tooltip - in the same compact style the rate's tile prints.
  */

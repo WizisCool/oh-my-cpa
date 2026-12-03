@@ -1,4 +1,6 @@
 import { eventClientId } from './clientAgents';
+import { DEFAULT_TPS_CALCULATION_MODE, type TpsCalculationMode } from './tpsCalculation';
+import { cacheRateParts, eventTokensPerSecond } from './usageEventMetrics';
 import type { UsageEvent } from './usageEvents';
 
 /**
@@ -188,6 +190,49 @@ export interface RoutingTopology {
   attempts: number;
   /** Nodes past the drawn limit, per stage, folded into one count each. */
   hidden: Record<RoutingStage, number>;
+}
+
+/** The window's throughput figures the card's header reads beside its request count. */
+export interface RoutingPulse {
+  tokens: number;
+  /** Output tokens per second across the window's measurable attempts; null when none was. */
+  tps: number | null;
+  /** Cache hits over prompt tokens across the window (0..100); null without prompt tokens. */
+  cacheRate: number | null;
+}
+
+/**
+ * Sums the window's attempts into one reading each. TPS honours the operator's calculation mode and
+ * weighs each attempt by its own measured duration, so one tiny reply cannot outvote a long stream;
+ * the cache rate sums hits and prompts rather than averaging per-attempt percentages.
+ */
+export function routingPulse(
+  records: readonly UsageEvent[],
+  mode: TpsCalculationMode = DEFAULT_TPS_CALCULATION_MODE,
+): RoutingPulse {
+  let tokens = 0;
+  let cached = 0;
+  let prompt = 0;
+  let rated = 0;
+  let ratedMs = 0;
+  for (const record of records) {
+    tokens += Math.max(0, record.tokens?.total ?? 0);
+    const parts = cacheRateParts(record.tokens);
+    if (parts) {
+      cached += parts.cached;
+      prompt += parts.prompt;
+    }
+    const { tps } = eventTokensPerSecond(record, mode);
+    if (tps === null) continue;
+    const durationMs = mode === 'include_ttft' ? record.latency_ms : record.latency_ms - (record.ttft_ms ?? 0);
+    rated += tps * durationMs;
+    ratedMs += durationMs;
+  }
+  return {
+    tokens,
+    tps: ratedMs > 0 ? rated / ratedMs : null,
+    cacheRate: prompt > 0 ? (cached / prompt) * 100 : null,
+  };
 }
 
 /** Four nodes a column: the map keeps one height (`routingLayout.ts`), so the board never moves. */
