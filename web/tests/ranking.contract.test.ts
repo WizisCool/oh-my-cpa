@@ -55,7 +55,7 @@ it('propagates ranking_unavailable structured error code cleanly', async () => {
     { status: 503, headers: { 'Content-Type': 'application/json' } },
   )));
 
-  await expect(api.getRankingLeaderboard('overall', 'today')).rejects.toMatchObject({
+  await expect(api.getRankingLeaderboard('cost', 'today')).rejects.toMatchObject({
     constructor: ApiError,
     status: 503,
     data: { code: 'ranking_unavailable' },

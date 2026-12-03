@@ -9159,7 +9159,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Proxy and cache a public leaderboard for any supported board (overall, usage, cache, success, ttft) and period (today, yesterday, week, month, year, all).",
+        "description": "Proxy and cache a public leaderboard for any supported board (cost, usage, cache, success, ttft) and period (today, yesterday, week, month, year, all).",
         "produces": [
           "application/json"
         ],
@@ -9170,7 +9170,7 @@
         "parameters": [
           {
             "type": "string",
-            "description": "Leaderboard type (overall|usage|cache|success|ttft)",
+            "description": "Leaderboard type (cost|usage|cache|success|ttft)",
             "name": "board",
             "in": "query"
           },
@@ -18476,29 +18476,6 @@
         }
       }
     },
-    "api.RankingLeaderboardDetailsDTO": {
-      "type": "object",
-      "properties": {
-        "cache_read_rate": {
-          "type": "string"
-        },
-        "latency_mean_ms": {
-          "type": "string"
-        },
-        "request_count": {
-          "type": "string"
-        },
-        "success_rate": {
-          "type": "string"
-        },
-        "total_tokens": {
-          "type": "string"
-        },
-        "ttft_mean_ms": {
-          "type": "string"
-        }
-      }
-    },
     "api.RankingLeaderboardEntryDTO": {
       "type": "object",
       "properties": {
@@ -18511,13 +18488,11 @@
         "client_id": {
           "type": "string"
         },
-        "details": {
-          "$ref": "#/definitions/api.RankingLeaderboardDetailsDTO"
-        },
         "display_name": {
           "type": "string"
         },
         "metric": {
+          "description": "Metric is the board's reading as a decimal string: USD on cost, tokens on usage, a percent\non cache, points on success and milliseconds on ttft.",
           "type": "string"
         },
         "rank": {

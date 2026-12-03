@@ -191,10 +191,10 @@ const PARAMETERISED_ROUTES = [
   {
     path: '/api/v1/management/ranking/leaderboard',
     resolve: (url) => {
-      const board = (url.searchParams.get('board') ?? 'overall').toLowerCase();
+      const board = (url.searchParams.get('board') ?? 'usage').toLowerCase();
       const period = (url.searchParams.get('period') ?? 'today').toLowerCase();
       const name = `ranking-leaderboard-${board}-${period}`;
-      return Object.hasOwn(dataset.responses, name) ? name : 'ranking-leaderboard-overall-today';
+      return Object.hasOwn(dataset.responses, name) ? name : 'ranking-leaderboard-usage-today';
     },
   },
   {
