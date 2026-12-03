@@ -606,6 +606,10 @@ export function renderLanding(lang, { version = '' } = {}) {
     <meta name="color-scheme" content="light dark">
     <script>
       document.documentElement.classList.add('js');
+      var platform = navigator.userAgentData?.platform || navigator.platform || '';
+      document.documentElement.dataset.fontPlatform = platform
+        ? (/^win/i.test(platform) ? 'windows' : 'other')
+        : (/\\bWindows\\b/.test(navigator.userAgent) ? 'windows' : 'other');
       setTimeout(function () {
         if (!document.documentElement.classList.contains('is-ready')) document.documentElement.classList.remove('js');
       }, 4000);

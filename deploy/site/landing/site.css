@@ -17,6 +17,17 @@
   }
 }
 
+/* Keep these platform stacks in step with the console's web/src/index.css. */
+:root {
+  --font-system-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-system-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root[data-font-platform='windows'] {
+  --font-system-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-system-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace;
+}
+
 /* Tokens live on body so composites resolve against the scheme's own values. */
 body {
   --bg: #f7f7f8;
@@ -112,10 +123,8 @@ body {
   --fs-body: 15px;
   --fs-ui: 13px;
 
-  --font-sans:
-    ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace;
+  --font-ui: var(--font-system-ui);
+  --font-mono: var(--font-system-mono);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-land: cubic-bezier(0.2, 0, 0, 1);
   --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
@@ -317,7 +326,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font-family: var(--font-sans);
+  font-family: var(--font-ui);
   font-size: var(--fs-body);
   line-height: 1.6;
   overflow-x: clip;
@@ -1147,7 +1156,7 @@ h3 {
 
 .console {
   background: var(--inset);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--fs-ui);
   line-height: 1.55;
   pointer-events: none;
@@ -1361,6 +1370,11 @@ h3 {
   color: var(--fg-2);
 }
 
+/* Labels and prose inherit the UI face; only measurements and identifiers use mono. */
+.c-cmp-row .c-cmp-num {
+  font-family: var(--font-mono);
+}
+
 .c-cmp-rate {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px;
@@ -1369,6 +1383,7 @@ h3 {
 }
 
 .c-cmp-rate b {
+  font-family: var(--font-mono);
   text-align: right;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -1565,6 +1580,7 @@ h3 {
 }
 
 .c-route-row b {
+  font-family: var(--font-mono);
   display: inline-grid;
   place-items: center;
   width: 18px;
@@ -1711,6 +1727,7 @@ h3 {
 
 .c-model {
   margin-left: auto;
+  font-family: var(--font-mono);
 }
 
 .c-chip .icon,
@@ -2177,7 +2194,7 @@ h3 {
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   background: var(--raised);
   box-shadow: var(--shadow-raised);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--fs-ui);
   line-height: 1.5;
   overflow: hidden;
@@ -2213,6 +2230,7 @@ h3 {
 }
 
 .r-model {
+  font-family: var(--font-mono);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2234,7 +2252,12 @@ h3 {
   font-variant-numeric: tabular-nums;
 }
 
+.r-row .r-num {
+  font-family: var(--font-mono);
+}
+
 .r-time {
+  font-family: var(--font-mono);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2275,6 +2298,7 @@ h3 {
 }
 
 .cost-value {
+  font-family: var(--font-mono);
   font-size: var(--fs-title);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -2334,6 +2358,7 @@ h3 {
 }
 
 .m-name {
+  font-family: var(--font-mono);
   color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2342,6 +2367,7 @@ h3 {
 
 .m-cost,
 .m-share {
+  font-family: var(--font-mono);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -2377,6 +2403,7 @@ h3 {
 }
 
 .o-track {
+  font-family: var(--font-mono);
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 40px;
   align-items: center;
@@ -2457,6 +2484,7 @@ h3 {
 }
 
 .rc-paper {
+  font-family: var(--font-mono);
   --rc-paper: #f6f4ef;
   --rc-ink: #1c1c1e;
   --rc-ink-2: #4b4b50;
@@ -2983,7 +3011,7 @@ h3 {
   border-radius: var(--radius-sm);
   background: var(--raised);
   color: var(--fg);
-  font-family: var(--font-sans);
+  font-family: var(--font-ui);
   white-space: nowrap;
   box-shadow: var(--shadow-raised);
   opacity: 0;

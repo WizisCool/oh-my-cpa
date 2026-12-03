@@ -22,7 +22,8 @@ const WEB = /^(?:web\/|vitest\.config\.[cm]?[jt]s$|deploy\/cloudflare\/|scripts\
 const SITE_WORKER_OR_BUNDLER = /^(?:deploy\/site\/(?:worker(?:\.test)?\.mjs$|wrangler\.jsonc$)|scripts\/build-site\.mjs$)/;
 const SITE_DOCS_SCRIPTS = /^scripts\/(?:sync-docs-site\.mjs|build-site\.test\.mjs|render-social-cards\.mjs)$/;
 const SITE_STATIC_DOCS = /^deploy\/site\/(?:docs\/|landing\/|api-reference\/|og\/|site-meta\.mjs$|_headers$)/;
-const DOCS_SHARED_WEB = /^(?:web\/src\/assets\/brand\/|web\/public\/favicon\.svg$)/;
+// The landing page mirrors the console's font stacks and platform selection.
+const DOCS_SHARED_WEB = /^(?:web\/src\/(?:assets\/brand\/|index\.css$|types\/fonts\.ts$)|web\/public\/favicon\.svg$)/;
 const DOCS_INPUTS = /^(?:README(?:\.zh-CN)?\.md|CONTEXT\.md|CONTRIBUTING\.md|docs\/(?:quickstart|how-it-works|install(?:-for-agents)?|operations|pricing|agent-capabilities|cpa-v8-compat)\.md|docs\/(?:install|operate|features|reference|ops)\/.*\.md|docs\/zh\/.*\.md|docs\/dev\/architecture\.md|docs\/images\/readme\/.*\.webp)$/;
 const DEPLOY_OR_WORKFLOW = /^(?:deploy\/[^/]+\.ya?ml$|deploy\/native\.env\.example$|\.env\.example$|\.github\/workflows\/.+\.ya?ml$)/;
 const SCRIPTS_OTHER = /^scripts\/.+/;

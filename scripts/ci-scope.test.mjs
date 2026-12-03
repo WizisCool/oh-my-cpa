@@ -36,13 +36,15 @@ test('public docs, landing page, and Fumadocs app changes trigger docs-site only
       docs: true,
     }, file);
   }
-  assert.deepEqual(scopeOf(['web/src/assets/brand/markup.ts']), {
-    go: false,
-    frontend: true,
-    browser: true,
-    docker: false,
-    docs: true,
-  });
+  for (const file of ['web/src/assets/brand/markup.ts', 'web/src/index.css', 'web/src/types/fonts.ts']) {
+    assert.deepEqual(scopeOf([file]), {
+      go: false,
+      frontend: true,
+      browser: true,
+      docker: false,
+      docs: true,
+    }, file);
+  }
 });
 
 test('Go backend changes trigger go + browser, and API/migration changes also verify demo parity in frontend', () => {
