@@ -4,10 +4,74 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { resolveSiteVersion, stageApiReference, stageSite } from './build-site.mjs';
 import { syncDocsSite, listDocsPages, DOCS_SECTIONS } from './sync-docs-site.mjs';
+import { renderLanding } from '../deploy/site/landing/render.mjs';
+import { fontPlatformOf } from '../web/src/types/fonts.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function cssProperty(css, selector, property) {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const [, selectors, declarations] of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!selectors.split(',').some((candidate) => candidate.trim() === selector)) continue;
+    const value = declarations.match(new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+)`))?.[1].trim();
+    if (value) return value;
+  }
+  return undefined;
+}
+
+test('landing page uses the console platform font stacks and text roles', () => {
+  const landingCss = fs.readFileSync(path.join(ROOT, 'deploy/site/landing/site.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(ROOT, 'web/src/index.css'), 'utf8');
+  for (const selector of [':root', ":root[data-font-platform='windows']"]) {
+    for (const property of ['--font-system-ui', '--font-system-mono']) {
+      const actual = cssProperty(landingCss, selector, property);
+      const expected = cssProperty(consoleCss, selector, property);
+      assert.ok(expected, `console is missing ${selector} ${property}`);
+      assert.equal(actual, expected, `landing ${selector} ${property} must match the console`);
+    }
+  }
+  assert.equal(cssProperty(landingCss, 'body', '--font-ui'), 'var(--font-system-ui)');
+  assert.equal(cssProperty(landingCss, 'body', '--font-mono'), 'var(--font-system-mono)');
+  for (const selector of ['body', '.console', '.mini']) {
+    assert.equal(cssProperty(landingCss, selector, 'font-family'), 'var(--font-ui)', selector);
+  }
+  assert.equal(cssProperty(landingCss, '.c-chip', 'font-family'), undefined, 'chat mode inherits the UI face');
+  for (const selector of ['.c-cmp-row .c-cmp-num', '.c-cmp-rate b', '.c-route-row b', '.c-model', '.r-time', '.r-model', '.r-row .r-num', '.cost-value', '.m-name', '.m-cost', '.m-share', '.o-track', '.rc-paper']) {
+    assert.equal(cssProperty(landingCss, selector, 'font-family'), 'var(--font-mono)', selector);
+  }
+});
+
+test('both landing pages choose the same platform as the console before loading the stylesheet', () => {
+  for (const lang of ['en', 'zh']) {
+    const html = renderLanding(lang, { version: '0.0.0' });
+    const boot = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    assert.ok(boot, `${lang} is missing its inline boot script`);
+    assert.ok(html.indexOf('<script>') < html.indexOf('<link rel="stylesheet"'), 'platform must be selected before the stylesheet loads');
+    for (const navigator of [
+      { userAgent: '', userAgentData: { platform: 'Windows' } },
+      { userAgent: '', platform: 'Win32' },
+      { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+      { userAgent: 'Darwin', platform: 'MacIntel' },
+      { userAgent: '', userAgentData: { platform: 'macOS' } },
+      { userAgent: '', platform: 'Linux x86_64' },
+    ]) {
+      const root = { dataset: {}, classList: { add() {}, contains() { return true; }, remove() {} } };
+      const storage = { getItem() { return null; } };
+      runInNewContext(boot, {
+        document: { documentElement: root, querySelector() { return {}; } },
+        localStorage: storage,
+        sessionStorage: storage,
+        location: { pathname: '/zh/' },
+        navigator,
+        setTimeout() {},
+      });
+      assert.equal(root.dataset.fontPlatform, fontPlatformOf(navigator), `${lang}: ${JSON.stringify(navigator)}`);
+    }
+  }
+});
 
 test('docs site manifest points every page to existing EN/ZH canonical repository files', () => {
   const slugs = new Set();
