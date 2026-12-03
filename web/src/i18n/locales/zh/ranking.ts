@@ -21,6 +21,7 @@ export default {
   'ranking.mine.locate': '定位到榜单',
   'ranking.seat.title': '参与者详情',
   'ranking.seat.board_rank': '{board} 第 {rank} 名',
+  'ranking.seat.load_failed': '读取失败',
   'ranking.seat.standings': '本期各榜排名',
   'ranking.seat.unranked': '未上榜',
   'ranking.boards.points_unit': '分',

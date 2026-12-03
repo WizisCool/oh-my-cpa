@@ -156,6 +156,9 @@ test('formatRankingCost reads published USD in the display currency, compact fro
   assert.equal(formatRankingCost('999999.99'), '$999,999.99');
   assert.equal(formatRankingCost('1234567.89'), '$1.23 M');
   assert.equal(formatRankingCost('2500000000.00'), '$2.50 B');
+  // A narrow place compacts from a thousand.
+  assert.equal(formatRankingCost('123456.78', undefined, 1e3), '$123.46 K');
+  assert.equal(formatRankingCost('999.99', undefined, 1e3), '$999.99');
   assert.equal(formatRankingCost('100.00', { code: 'CNY', rate: 7.2 }), '¥720.00');
   // A missing rate has no reading rather than passing USD off at 1:1.
   assert.equal(formatRankingCost('100.00', { code: 'CNY', rate: null }), '—');
@@ -170,11 +173,14 @@ test('indexRankingReadings keys each board of the drawn period by seat', () => {
     board: name, period, start: '2026-12-03', end: '2026-12-04', generated_at: '2026-12-03T00:00:00Z', total_entries: 1,
     entries: [{ rank: 1, client_id: 'cli_a', display_name: 'Alice', avatar_id: '1', metric }],
   });
-  const readings = indexRankingReadings([board('cost', 'today', '12.00'), undefined, board('cache', 'week', '50.00')], 'today');
+  const detached = { ...board('usage', 'today', '900'), my_entry: { rank: 140, client_id: 'cli_me', display_name: 'Me', avatar_id: '2', metric: '7' } };
+  const readings = indexRankingReadings([board('cost', 'today', '12.00'), detached, board('cache', 'week', '50.00')], 'today');
   assert.equal(readings.cost?.get('cli_a')?.metric, '12.00');
+  // The reader's own standing outside the published entries keeps its place.
+  assert.equal(readings.usage?.get('cli_me')?.rank, 140);
   assert.equal(readings.cost?.get('cli_b'), undefined);
   // A board still loading, or showing another period, has no readings yet.
-  assert.equal(readings.usage, undefined);
+  assert.equal(readings.success, undefined);
   assert.equal(readings.cache, undefined);
 });
 
@@ -192,6 +198,10 @@ test('rankingNeighborGap measures the race to the place above, or the lead over 
 
   assert.equal(rankingTopPercent(1, 10), 10);
   assert.equal(rankingTopPercent(14, 29), 49);
+  // An exact share stays exact rather than rounding up off a float just above it.
+  assert.equal(rankingTopPercent(7, 100), 7);
+  assert.equal(rankingTopPercent(14, 100), 14);
+  assert.equal(rankingTopPercent(12, 10), null);
   assert.equal(rankingTopPercent(1, 500), 1);
   assert.equal(rankingTopPercent(0, 10), null);
 });

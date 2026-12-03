@@ -24,6 +24,7 @@ export default {
   'ranking.mine.locate': 'Tunjuk dalam senarai',
   'ranking.seat.title': 'Peserta',
   'ranking.seat.board_rank': '{board} tempat ke-{rank}',
+  'ranking.seat.load_failed': 'Gagal dimuatkan',
   'ranking.seat.standings': 'Kedudukan tempoh ini',
   'ranking.seat.unranked': 'Tidak tersenarai',
   'ranking.boards.points_unit': 'mata',

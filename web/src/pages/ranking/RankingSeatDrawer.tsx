@@ -133,9 +133,9 @@ interface RankingSeatDrawerProps {
   /** The seat opened, from any board, or null while closed; it names who, not where they stand. */
   entry: RankingLeaderboardEntry | null;
   board: RankingPrimaryBoard;
-  /** The headline board's standings, which the gap to the neighbouring place is read from. */
-  entries: readonly RankingLeaderboardEntry[];
   readings: RankingReadings;
+  /** Boards whose read failed with no standings to show. */
+  failedBoards: ReadonlySet<RankingBoard>;
   /** Names the period and its UTC days, as the board's own line does. */
   periodLabel: string;
   myClientId?: string;
@@ -152,8 +152,8 @@ interface RankingSeatDrawerProps {
 export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
   entry,
   board,
-  entries,
   readings,
+  failedBoards,
   periodLabel,
   myClientId,
   onOpenBoard,
@@ -166,7 +166,8 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
   if (entry && entry !== shown) setShown(entry);
   const seat = entry ?? shown;
 
-  const standing = seat ? entries.find((item) => item.client_id === seat.client_id) : undefined;
+  // The headline board's index holds the reader's own standing even outside the published entries.
+  const standing = seat ? readings[board]?.get(seat.client_id) : undefined;
   const isSelf = Boolean(seat && myClientId && seat.client_id === myClientId);
   const place = standing && standing.rank <= 3 ? standing.rank : undefined;
 
@@ -217,6 +218,7 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
                   const top = onBoard && standings ? rankingTopPercent(onBoard.rank, standings.size) : null;
                   const ratio = onBoard ? computeRankingMetricRatio(onBoard.metric, item, leader?.metric) : 0;
                   const isCurrent = item === board;
+                  const isFailed = !standings && failedBoards.has(item);
                   const content = (
                     <>
                       <span className={styles['seat-card-head']}>
@@ -230,7 +232,9 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
                         data-tip={reading ? (reading.tip ?? reading.shown) : undefined}
                         data-tip-overflow={reading && !reading.tip ? '' : undefined}
                       >
-                        {!standings ? (
+                        {isFailed ? (
+                          <span className={styles['seat-card-unranked']}>{t('ranking.seat.load_failed')}</span>
+                        ) : !standings ? (
                           <Placeholder width={96} height={20} />
                         ) : reading ? reading.shown : (
                           <span className={styles['seat-card-unranked']}>{t('ranking.seat.unranked')}</span>
@@ -240,7 +244,7 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
                         <span style={{ transform: `scaleX(${ratio})` }} />
                       </span>
                       <span className={styles['seat-card-foot']}>
-                        {!standings ? (
+                        {isFailed ? null : !standings ? (
                           <Placeholder width={56} height={20} />
                         ) : onBoard && (
                           <>

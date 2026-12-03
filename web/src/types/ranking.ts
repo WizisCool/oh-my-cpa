@@ -217,7 +217,11 @@ export function indexRankingReadings(
   const readings: RankingReadings = {};
   for (const board of boards) {
     if (!board || board.period !== period) continue;
-    readings[board.board] = new Map(board.entries.map((entry) => [entry.client_id, entry]));
+    const standings = new Map(board.entries.map((entry) => [entry.client_id, entry]));
+    // The reader's own standing can lie outside the published entries; it still has a place.
+    const mine = board.my_entry;
+    if (mine && !standings.has(mine.client_id)) standings.set(mine.client_id, mine);
+    readings[board.board] = standings;
   }
   return readings;
 }
@@ -457,19 +461,25 @@ function parseHundredths(raw: string): bigint | null {
 const COST_COMPACT_UNITS = [
   { base: 1e9, suffix: 'B' },
   { base: 1e6, suffix: 'M' },
+  { base: 1e3, suffix: 'K' },
 ] as const;
 
 /**
  * Spend in the console's display currency. The service publishes USD to the cent; a figure of a
- * million or more reads compact (`$1.23 M`), like the token counts beside it.
+ * million or more reads compact (`$1.23 M`), like the token counts beside it. A narrow place such
+ * as a phone's podium compacts from a thousand (`compactFrom`), with the exact figure in its tooltip.
  */
-export function formatRankingCost(raw: string | null | undefined, currency: DisplayCurrency = USD_CURRENCY): string {
+export function formatRankingCost(
+  raw: string | null | undefined,
+  currency: DisplayCurrency = USD_CURRENCY,
+  compactFrom = 1e6,
+): string {
   if (raw === null || raw === undefined || raw === '') return '—';
   if (!DECIMAL_PATTERN.test(raw)) return raw;
   const usd = Number(raw);
   const amount = currency.rate === null ? null : usd * currency.rate;
   if (amount === null || !Number.isFinite(amount)) return '—';
-  const unit = COST_COMPACT_UNITS.find((item) => amount >= item.base);
+  const unit = COST_COMPACT_UNITS.find((item) => item.base >= compactFrom && amount >= item.base);
   if (!unit) return formatCurrency(usd, currency);
   return `${currencySymbol(currency.code)}${(amount / unit.base).toFixed(2)} ${unit.suffix}`;
 }
@@ -484,10 +494,14 @@ export function formatRankingExactCost(raw: string | null | undefined): string {
   return `$${fraction === undefined ? grouped : `${grouped}.${fraction}`}`;
 }
 
-/** The share of a board's standings at or above a place, rounded up: No. 1 of 10 is the top 10%. */
+/**
+ * The share of a board's standings at or above a place, rounded up: No. 1 of 10 is the top 10%. A
+ * place past the published standings has no share of them.
+ */
 export function rankingTopPercent(rank: number, total: number): number | null {
-  if (!Number.isFinite(rank) || !Number.isFinite(total) || rank < 1 || total < 1) return null;
-  return Math.min(100, Math.max(1, Math.ceil((rank / total) * 100)));
+  if (!Number.isFinite(rank) || !Number.isFinite(total) || rank < 1 || total < 1 || rank > total) return null;
+  // Multiplying first keeps an exact share exact: 7 of 100 is 7%, never a float just above it.
+  return Math.min(100, Math.max(1, Math.ceil((rank * 100) / total)));
 }
 
 /** How far a seat stands from its neighbour on a headline board, as a reading of that board. */
@@ -531,12 +545,12 @@ export function formatRankingPercent(raw: string | null | undefined): string {
 export function formatRankingMetric(
   raw: string | null | undefined,
   kind: RankingMetricKind,
-  options: { style?: TokenNumberStyle; lang?: Lang; pointsUnit?: string; currency?: DisplayCurrency } = {},
+  options: { style?: TokenNumberStyle; lang?: Lang; pointsUnit?: string; currency?: DisplayCurrency; isNarrow?: boolean } = {},
 ): string {
   if (raw === null || raw === undefined || raw === '') return '—';
   switch (kind) {
     case 'currency':
-      return formatRankingCost(raw, options.currency);
+      return formatRankingCost(raw, options.currency, options.isNarrow ? 1e3 : 1e6);
     case 'count':
       return formatRankingCount(raw, options.style, options.lang);
     case 'duration':

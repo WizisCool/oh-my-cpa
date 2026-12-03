@@ -185,8 +185,9 @@ export const RankingPage: React.FC = () => {
   // A refresh writes back to the boards it asked for, and never over a status a seat action
   // published while it was on its way.
   const refreshAllMutation = useMutation({
+    // Each read lands on its own: one board failing never throws away the others' fresh standings.
     mutationFn: async (target: { period: RankingPeriod; startedAt: number }) => {
-      const [nextStatus, ...nextBoards] = await Promise.all([
+      const [nextStatus, ...nextBoards] = await Promise.allSettled([
         api.getRankingStatus(),
         ...RANKING_BOARDS.map((item) => api.getRankingLeaderboard(item, target.period, true)),
       ]);
@@ -194,12 +195,17 @@ export const RankingPage: React.FC = () => {
     },
     onSuccess: ({ nextStatus, nextBoards }, target) => {
       const statusUpdatedAt = queryClient.getQueryState(QUERY_KEYS.rankingStatus)?.dataUpdatedAt ?? 0;
-      if (statusUpdatedAt <= target.startedAt) queryClient.setQueryData(QUERY_KEYS.rankingStatus, nextStatus);
-      for (const next of nextBoards) {
-        queryClient.setQueryData(QUERY_KEYS.rankingLeaderboard(next.board, target.period), next);
+      if (nextStatus.status === 'fulfilled' && statusUpdatedAt <= target.startedAt) {
+        queryClient.setQueryData(QUERY_KEYS.rankingStatus, nextStatus.value);
       }
+      for (const next of nextBoards) {
+        if (next.status === 'fulfilled') {
+          queryClient.setQueryData(QUERY_KEYS.rankingLeaderboard(next.value.board, target.period), next.value);
+        }
+      }
+      const failure = [nextStatus, ...nextBoards].find((result) => result.status === 'rejected');
+      if (failure?.status === 'rejected') toast.error(describeError(failure.reason));
     },
-    onError: (err) => toast.error(describeError(err)),
   });
 
   const handleStatusUpdated = React.useCallback((next: RankingStatus) => {
@@ -223,6 +229,11 @@ export const RankingPage: React.FC = () => {
   const readings = React.useMemo(
     () => indexRankingReadings(boardReads.map((read) => read.data), shownPeriod),
     [boardReads, shownPeriod],
+  );
+  // A board whose read failed with nothing to show tells the drawer so, rather than loading forever.
+  const failedBoards = React.useMemo(
+    () => new Set(RANKING_BOARDS.filter((item, index) => boardReads[index]?.isError && !readings[item])),
+    [boardReads, readings],
   );
   const specialtyReads = React.useMemo(() => {
     const reads = {} as Record<RankingSpecialtyBoard, RankingSpecialtyRead>;
@@ -612,8 +623,8 @@ export const RankingPage: React.FC = () => {
       <RankingSeatDrawer
         entry={openSeat}
         board={board}
-        entries={allEntries}
         readings={readings}
+        failedBoards={failedBoards}
         periodLabel={boardWindow
           ? `${t(PERIOD_LABEL_KEYS[shownPeriod])} (${t(boardWindow.key, boardWindow.params)})`
           : t(PERIOD_LABEL_KEYS[shownPeriod])}

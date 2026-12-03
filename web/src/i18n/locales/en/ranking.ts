@@ -24,6 +24,7 @@ export default {
   'ranking.mine.locate': 'Show in list',
   'ranking.seat.title': 'Participant',
   'ranking.seat.board_rank': '{board} No. {rank}',
+  'ranking.seat.load_failed': 'Could not load',
   'ranking.seat.standings': 'Standings this period',
   'ranking.seat.unranked': 'Not ranked',
   'ranking.boards.points_unit': 'pts',

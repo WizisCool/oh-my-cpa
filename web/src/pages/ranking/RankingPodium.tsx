@@ -1,6 +1,7 @@
 import React from 'react';
 import { Tag } from '../../components/common/Tag';
 import { CrownOutlined } from '../../components/icons';
+import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { useI18n } from '../../i18n';
 import {
   computeRankingMetricRatio,
@@ -70,6 +71,8 @@ export const RankingPlaceBadge: React.FC<{ place: number }> = ({ place }) => {
 export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, myClientId, onOpenSeat }) => {
   const { t } = useI18n();
   const format = useRankingFormat();
+  // A phone stands the three in narrow columns, where spend reads compact.
+  const isPhone = useIsPhoneViewport();
   if (entries.length === 0) return null;
   const metricLabel = t(BOARD_METRIC_KEYS[board]);
   const leaderMetric = entries[0]?.metric;
@@ -80,7 +83,7 @@ export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, my
         const entry = entries[place - 1];
         if (!entry) return <li key={place} className={styles['stand-vacant']} data-place={place} aria-hidden="true" />;
         const isSelf = Boolean(myClientId && entry.client_id === myClientId);
-        const reading = format(board, entry.metric);
+        const reading = format(board, entry.metric, true, isPhone);
         const ratio = computeRankingMetricRatio(entry.metric, board, leaderMetric);
         return (
           // The whole stand takes the press; its name is the button a keyboard reaches.

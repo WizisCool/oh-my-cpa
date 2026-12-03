@@ -612,6 +612,25 @@ describe('RankingPage workflows', () => {
     expect(within(tabs).getByRole('tab', { name: 'Total Cost' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it('keeps the boards a refresh did read when another board fails', async () => {
+    let isRefreshed = false;
+    api.on('GET', '/management/ranking/status', () => ACTIVE_STATUS);
+    api.on('GET', '/management/ranking/leaderboard', ({ query }) => {
+      const board = query.get('board') as RankingLeaderboardResponse['board'];
+      if (query.get('refresh') === 'true' && board === 'ttft') {
+        return json({ error: 'cache warming up', code: 'ranking_unavailable' }, 503);
+      }
+      if (query.get('refresh') === 'true') isRefreshed = true;
+      const leader = { ...LEADERBOARD_COST.entries[0]!, display_name: isRefreshed ? 'FreshLeader' : 'TopLeader' };
+      return { ...LEADERBOARD_COST, board, entries: [leader, LEADERBOARD_COST.entries[1]!] };
+    });
+
+    mount('/ranking');
+    expect((await screen.findAllByText('TopLeader')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect((await screen.findAllByText('FreshLeader')).length).toBeGreaterThan(0);
+  });
+
   it('loads snapshots on demand in a dialog and returns to the drawer on close', async () => {
     api.on('GET', '/management/ranking/status', () => NOT_JOINED_STATUS);
     api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);

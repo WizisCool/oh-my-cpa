@@ -24,6 +24,7 @@ export default {
   'ranking.mine.locate': 'Xem trong bảng',
   'ranking.seat.title': 'Người tham gia',
   'ranking.seat.board_rank': '{board} hạng {rank}',
+  'ranking.seat.load_failed': 'Không tải được',
   'ranking.seat.standings': 'Thứ hạng kỳ này',
   'ranking.seat.unranked': 'Chưa xếp hạng',
   'ranking.boards.points_unit': 'điểm',
