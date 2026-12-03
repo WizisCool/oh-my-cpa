@@ -911,8 +911,9 @@ export const api = {
     );
   },
 
-  async getProviderBalances(options?: { signal?: AbortSignal }): Promise<import('../types/providers').ProviderBalancesResponse> {
-    return request<import('../types/providers').ProviderBalancesResponse>('/management/providers/balances', {
+  async getProviderBalances(options?: { providerId?: string; signal?: AbortSignal }): Promise<import('../types/providers').ProviderBalancesResponse> {
+    const query = options?.providerId ? `?provider_id=${encodeURIComponent(options.providerId)}` : '';
+    return request<import('../types/providers').ProviderBalancesResponse>(`/management/providers/balances${query}`, {
       method: 'GET',
       signal: options?.signal,
     });

@@ -491,6 +491,7 @@ export function ApiConnectionEditorDrawer({
                   official={shownBalanceProvider}
                   baseURL={formBaseURL}
                   apiConnectionId={editingApiConnection?.id}
+                  isConnectionDisabled={Boolean(editingApiConnection?.disabled)}
                   keys={formKeys}
                   balanceKey={{
                     draft: formBalanceKey,

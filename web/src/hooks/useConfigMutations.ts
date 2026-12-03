@@ -120,7 +120,13 @@ export function useOptimisticProviderStatusMutation(options?: {
         flipProviderInCache,
       ),
     ],
-    invalidateKeys: [QUERY_KEYS.providersSanitized, QUERY_KEYS.identityDirectory, QUERY_KEYS.routing],
+    invalidateKeys: [
+      QUERY_KEYS.providersSanitized,
+      QUERY_KEYS.providerBalances,
+      QUERY_KEYS.providerBalancePrefix,
+      QUERY_KEYS.identityDirectory,
+      QUERY_KEYS.routing,
+    ],
     formatError: options?.formatError,
   });
 }

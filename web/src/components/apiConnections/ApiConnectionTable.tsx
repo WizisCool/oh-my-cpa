@@ -214,8 +214,11 @@ export function ApiConnectionTable({
         // in a column of its own because most rows have none, and a column of "none" was the
         // widest empty space on the page.
         const upstreamName = record.upstream_name && record.upstream_name !== record.name ? record.upstream_name : '';
+        const isEnabled = resolveEnabled(record);
         const officialProvider = recognizeOfficialProvider(record.base_url);
-        const balanceItem = officialProvider?.supportsBalance ? balancesByConnectionId?.get(record.id) : undefined;
+        const balanceItem = isEnabled && officialProvider?.supportsBalance
+          ? balancesByConnectionId?.get(record.id)
+          : undefined;
         const balanceSummary = summarizeApiConnectionBalanceBadge(balanceItem, t);
         const balanceTipCard = balanceItem && balanceSummary ? buildApiConnectionBalanceTipCard(balanceItem, t) : undefined;
         const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
@@ -497,9 +500,12 @@ export function ApiConnectionTable({
     const website = safeExternalURL(record.website);
     const tone = successRateTone(row?.successRate);
     const isLowRate = row !== undefined && row.total > 0 && (tone === 'warn' || tone === 'danger');
+    const isEnabled = resolveEnabled(record);
     const health = healthLabel(record, 'small');
     const officialProvider = recognizeOfficialProvider(record.base_url);
-    const balanceItem = officialProvider?.supportsBalance ? balancesByConnectionId?.get(record.id) : undefined;
+    const balanceItem = isEnabled && officialProvider?.supportsBalance
+      ? balancesByConnectionId?.get(record.id)
+      : undefined;
     const balanceSummary = summarizeApiConnectionBalanceBadge(balanceItem, t);
     const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
     const isRenaming = renamingID === record.id;
@@ -600,7 +606,7 @@ export function ApiConnectionTable({
                 <DropdownMenuItem icon={<PictureOutlined />} onClick={() => openIconPicker(record)}>
                   {t('pro.change_icon')}
                 </DropdownMenuItem>
-                {onRefreshBalance && officialProvider?.supportsBalance && (
+                {onRefreshBalance && isEnabled && officialProvider?.supportsBalance && (
                   <DropdownMenuItem
                     icon={<ReloadOutlined spin={isRefreshingBalance} />}
                     disabled={isRefreshingBalance}

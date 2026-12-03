@@ -77,6 +77,7 @@ export function useApiConnectionManagement({
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.providersPrefix }),
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.providersSanitized }),
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.providerBalances }),
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.providerBalancePrefix }),
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.identityDirectory }),
     ]);
   };

@@ -48,7 +48,13 @@ import type {
   ProviderItem,
   RefreshProviderBalancesPayload,
 } from '../types/providers';
-import { formatKeyBalanceError, mergeApiConnectionBalancesResponse, summarizeBalanceRefresh } from '../components/apiConnections/apiConnectionBalances';
+import {
+  collectUnfetchedEnabledBalanceTargets,
+  filterEnabledConnectionBalances,
+  formatKeyBalanceError,
+  mergeApiConnectionBalancesResponse,
+  summarizeBalanceRefresh,
+} from '../components/apiConnections/apiConnectionBalances';
 import { LoadFailure, useToast } from '../components/feedback';
 import { SearchInput } from '../components/common/SearchInput';
 import { Toolbar } from '../components/common/Toolbar';
@@ -257,36 +263,45 @@ export const ApiConnectionsPage: React.FC = () => {
     },
   });
 
+  const disabledConnectionIds = React.useMemo(
+    () => new Set(apiConnections.filter((conn) => conn.disabled).map((conn) => conn.id)),
+    [apiConnections],
+  );
+
   const autoFetchedBalanceKeysRef = React.useRef<Set<string>>(new Set());
   React.useEffect(() => {
-    if (isDemoMode() || refreshBalancesMutation.isPending) return;
-    const items = balancesQuery.data?.providers;
-    if (!items || items.length === 0) return;
-    const missingConnectionIds: string[] = [];
-    const signatures: string[] = [];
-    for (const item of items) {
-      const unfetched = item.keys.filter((key) => key.status === 'unfetched');
-      if (unfetched.length === 0) continue;
-      const sig = `${item.provider_id}:${unfetched.map((key) => `${key.key_index}:${key.key_mask}`).join(',')}`;
-      if (autoFetchedBalanceKeysRef.current.has(sig)) continue;
-      missingConnectionIds.push(item.provider_id);
-      signatures.push(sig);
+    if (
+      isDemoMode() ||
+      isApiConnectionsLoading ||
+      (hasApiConnectionsError && apiConnections.length === 0) ||
+      refreshBalancesMutation.isPending
+    ) {
+      return;
     }
-    if (missingConnectionIds.length === 0) return;
+    const { connectionIds, signatures } = collectUnfetchedEnabledBalanceTargets(
+      balancesQuery.data?.providers,
+      disabledConnectionIds,
+      autoFetchedBalanceKeysRef.current,
+    );
+    if (connectionIds.length === 0) return;
     for (const sig of signatures) autoFetchedBalanceKeysRef.current.add(sig);
-    refreshBalancesMutation.mutate({ provider_ids: missingConnectionIds });
-  }, [balancesQuery.data, refreshBalancesMutation]);
+    refreshBalancesMutation.mutate({ provider_ids: connectionIds });
+  }, [
+    apiConnections.length,
+    balancesQuery.data,
+    disabledConnectionIds,
+    hasApiConnectionsError,
+    isApiConnectionsLoading,
+    refreshBalancesMutation,
+  ]);
 
-  const balancesByConnectionId = React.useMemo(() => {
-    const map = new Map<string, ProviderBalanceItem>();
-    for (const item of balancesQuery.data?.providers ?? []) {
-      map.set(item.provider_id, item);
-    }
-    return map;
-  }, [balancesQuery.data]);
+  const balancesByConnectionId = React.useMemo(
+    () => filterEnabledConnectionBalances(balancesQuery.data?.providers, disabledConnectionIds),
+    [balancesQuery.data, disabledConnectionIds],
+  );
 
-  // An API connection has a balance to refresh once the server can read it: DeepSeek always, OpenRouter
-  // once its management key is stored.
+  // An API connection has a balance to refresh once it is enabled and the server can read it:
+  // DeepSeek always, OpenRouter once its management key is stored.
   const hasConnectionBalances = balancesByConnectionId.size > 0;
 
   const handleRefreshAllBalances = async () => {
@@ -300,7 +315,7 @@ export const ApiConnectionsPage: React.FC = () => {
         toast.warning(t('pro.balance_refresh_partial', { failed: outcome.failed, count: outcome.total }));
       } else if (result.persist_error) {
         toast.warning(t('pro.balance_persist_warning'));
-      } else {
+      } else if (outcome.total > 0) {
         toast.success(t('pro.balance_refreshed_toast', { count: outcome.total }));
       }
     } catch (err) {
@@ -330,7 +345,7 @@ export const ApiConnectionsPage: React.FC = () => {
   }, [refreshBalancesMutation.isPending, refreshBalancesMutation.variables, refreshingBalanceIds, balancesByConnectionId]);
 
   const handleRefreshConnectionBalance = React.useCallback(async (apiConnection: ProviderItem) => {
-    if (refreshBalancesMutation.isPending || refreshingBalanceIdsRef.current.has(apiConnection.id)) return;
+    if (apiConnection.disabled || refreshBalancesMutation.isPending || refreshingBalanceIdsRef.current.has(apiConnection.id)) return;
     refreshingBalanceIdsRef.current.add(apiConnection.id);
     setRefreshingBalanceIds(new Set(refreshingBalanceIdsRef.current));
     try {

@@ -176,7 +176,9 @@ management key always takes the inherited policy), while request-supplied `proxy
 overrides are permitted only alongside administrator-supplied draft credentials. Cached
 observations are keyed by HMAC fingerprints covering the provider, key, and resolved
 effective route, so changing the deployment outbound policy invalidates inherited
-readings without disturbing explicit per-key routes.
+readings without disturbing explicit per-key routes. Disabled connections are omitted
+from default balance listing and batch refreshes unless explicitly queried from the
+editor drawer (`include_disabled`).
 
 ### Agent and MCP
 

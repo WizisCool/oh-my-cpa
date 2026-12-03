@@ -250,7 +250,10 @@ function keySetSignature(item: ProviderBalanceItem): string {
 }
 
 /** The newer of two readings of one provider; a reading of different keys always wins. */
-function newerReading(cached: ProviderBalanceItem, next: ProviderBalanceItem): ProviderBalanceItem {
+export function newerProviderBalanceReading(
+  cached: ProviderBalanceItem,
+  next: ProviderBalanceItem,
+): ProviderBalanceItem {
   const isOlderReading = keySetSignature(next) === keySetSignature(cached)
     && latestObservedMS(next) < latestObservedMS(cached);
   return isOlderReading ? cached : next;
@@ -277,7 +280,7 @@ export function mergeApiConnectionBalancesResponse(
       ...incoming,
       providers: incoming.providers.map((item) => {
         const cached = cachedById.get(item.provider_id);
-        return cached ? newerReading(cached, item) : item;
+        return cached ? newerProviderBalanceReading(cached, item) : item;
       }),
     };
   }
@@ -287,7 +290,7 @@ export function mergeApiConnectionBalancesResponse(
   }
   const merged = previous.providers.map((item) => {
     const next = byId.get(item.provider_id);
-    return next ? newerReading(item, next) : item;
+    return next ? newerProviderBalanceReading(item, next) : item;
   });
   const existingIds = new Set(previous.providers.map((item) => item.provider_id));
   for (const item of incoming.providers) {
@@ -296,6 +299,37 @@ export function mergeApiConnectionBalancesResponse(
     }
   }
   return { providers: merged };
+}
+
+export function filterEnabledConnectionBalances(
+  items: readonly ProviderBalanceItem[] | undefined,
+  disabledConnectionIds: ReadonlySet<string>,
+): Map<string, ProviderBalanceItem> {
+  const map = new Map<string, ProviderBalanceItem>();
+  for (const item of items ?? []) {
+    if (item.disabled || disabledConnectionIds.has(item.provider_id)) continue;
+    map.set(item.provider_id, item);
+  }
+  return map;
+}
+
+export function collectUnfetchedEnabledBalanceTargets(
+  items: readonly ProviderBalanceItem[] | undefined,
+  disabledConnectionIds: ReadonlySet<string>,
+  attemptedSignatures: ReadonlySet<string>,
+): { connectionIds: string[]; signatures: string[] } {
+  const connectionIds: string[] = [];
+  const signatures: string[] = [];
+  for (const item of items ?? []) {
+    if (item.disabled || disabledConnectionIds.has(item.provider_id)) continue;
+    const unfetched = item.keys.filter((key) => key.status === 'unfetched');
+    if (unfetched.length === 0) continue;
+    const sig = `${item.provider_id}:${unfetched.map((key) => `${key.key_index}:${key.key_mask}`).join(',')}`;
+    if (attemptedSignatures.has(sig)) continue;
+    connectionIds.push(item.provider_id);
+    signatures.push(sig);
+  }
+  return { connectionIds, signatures };
 }
 
 /**
