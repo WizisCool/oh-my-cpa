@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -64,12 +63,12 @@ func projectClientKeyAliasesDTO(aliases map[string]repository.ClientKeyAlias) ma
 	return out
 }
 
-func projectClientKeyUsageDTOs(usage []repository.ClientKeyUsage, buckets map[string][]dashboardTrafficBucket) []ClientKeyUsageDTO {
+func projectClientKeyUsageDTOs(usage []repository.ClientKeyUsage) []ClientKeyUsageDTO {
 	out := make([]ClientKeyUsageDTO, 0, len(usage))
 	for _, entry := range usage {
-		keyBuckets := buckets[entry.KeyFingerprint]
-		if keyBuckets == nil {
-			keyBuckets = []dashboardTrafficBucket{}
+		buckets := make([]dashboardTrafficBucket, 0, len(entry.Buckets))
+		for _, bucket := range entry.Buckets {
+			buckets = append(buckets, dashboardTrafficBucket{StartMS: bucket.StartMS, Total: bucket.Requests, Failure: bucket.Failed})
 		}
 		out = append(out, ClientKeyUsageDTO{
 			KeyFingerprint: entry.KeyFingerprint,
@@ -77,30 +76,10 @@ func projectClientKeyUsageDTOs(usage []repository.ClientKeyUsage, buckets map[st
 			Failed:         entry.Failed,
 			TotalTokens:    entry.TotalTokens,
 			LastUsedMS:     entry.LastUsedMS,
-			Buckets:        keyBuckets,
+			Buckets:        buckets,
 		})
 	}
 	return out
-}
-
-// clientKeyUsageBuckets lays each client key's traffic on the dashboard's activity grid, so a
-// key's strip and a provider's strip draw an hour on the same bar. The buckets are read from the
-// same retained records as the key's counts, so the strip never shows traffic the counts lack.
-func (h *Handler) clientKeyUsageBuckets(ctx context.Context, window dashboardWindow) (map[string][]dashboardTrafficBucket, int64, error) {
-	bucketMS := dashboardBucketWidthFor(time.Duration(window.ToMS-window.FromMS)*time.Millisecond, dashboardActivityBuckets).Milliseconds()
-	buckets, err := h.repo.ClientKeyUsageBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, bucketMS)
-	if err != nil {
-		return nil, 0, err
-	}
-	byKey := make(map[string][]dashboardTrafficBucket, len(buckets))
-	for key, keyBuckets := range buckets {
-		out := make([]dashboardTrafficBucket, 0, len(keyBuckets))
-		for _, bucket := range keyBuckets {
-			out = append(out, dashboardTrafficBucket{StartMS: bucket.StartMS, Total: bucket.Requests, Failure: bucket.Failed})
-		}
-		byKey[key] = out
-	}
-	return byKey, bucketMS, nil
 }
 
 // ClientKeyAliasesResponseDTO maps usage key fingerprints to operator-assigned aliases.
@@ -279,21 +258,22 @@ func (h *Handler) clientKeyUsage(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, http.StatusBadRequest, windowErr)
 		return
 	}
-	usage, err := h.repo.ClientKeyUsage(request.Context(), defaultInstanceID(), window.FromMS, window.ToMS)
+	// Use the dashboard's activity grid so the key and provider strips align.
+	bucketMS := dashboardBucketWidthFor(time.Duration(window.ToMS-window.FromMS)*time.Millisecond, dashboardActivityBuckets).Milliseconds()
+	usage, err := h.repo.ClientKeyUsageWithBuckets(request.Context(), defaultInstanceID(), window.FromMS, window.ToMS, bucketMS)
 	if err != nil {
-		writeError(writer, http.StatusInternalServerError, "failed to read client key usage")
-		return
-	}
-	// The strip is an addition to the counts: a failed bucket read leaves the counts standing and
-	// says so with a zero grid, which the console draws as the plain rate meter.
-	buckets, bucketMS, bucketErr := h.clientKeyUsageBuckets(request.Context(), window)
-	if bucketErr != nil {
-		buckets, bucketMS = nil, 0
+		// A zero grid distinguishes unavailable buckets from an idle window.
+		bucketMS = 0
+		usage, err = h.repo.ClientKeyUsage(request.Context(), defaultInstanceID(), window.FromMS, window.ToMS)
+		if err != nil {
+			writeError(writer, http.StatusInternalServerError, "failed to read client key usage")
+			return
+		}
 	}
 	writeJSON(writer, http.StatusOK, ClientKeyUsageResponseDTO{
 		Window:   window,
 		BucketMS: bucketMS,
-		Usage:    projectClientKeyUsageDTOs(usage, buckets),
+		Usage:    projectClientKeyUsageDTOs(usage),
 	})
 }
 

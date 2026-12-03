@@ -1,16 +1,25 @@
 package api
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
+	"modernc.org/sqlite"
 )
 
 // aliasFor reads one key's alias out of the sanitized key list the console
@@ -372,4 +381,136 @@ func TestClientKeyUsageEndpointScopesToKeyCallers(t *testing.T) {
 	if badResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad preset status = %d, want 400", badResp.StatusCode)
 	}
+}
+
+func TestClientKeyUsageEndpointStaysConsistentDuringIngestion(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	t.Setenv("SQLITE_TMPDIR", dir)
+	path := filepath.Join(dir, "usage.db")
+	db, err := repository.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	writer := repository.New(db)
+	if err := writer.UpsertInstance(ctx, domain.CPAInstance{
+		ID: "default", Name: "Test CPA", ManagementKeyCiphertext: []byte{0}, ManagementKeyNonce: []byte{0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
+	first := eventFor("initial-success", base, usage.TokenStats{TotalTokens: 7}, false)
+	first.APIGroupKey, first.APIGroupLabel = "hmac:usage-fixture", "api_key"
+	second := first
+	second.EventKey, second.RequestID = "late-failure", "late-failure"
+	second.TimestampMS, second.TotalTokens, second.Failed = base.Add(2*time.Hour).UnixMilli(), 5, true
+	if _, err := writer.InsertUsageEvents(ctx, []usage.Event{first}); err != nil {
+		t.Fatal(err)
+	}
+
+	var writeErr error
+	commitDuringRead := sync.OnceFunc(func() {
+		// The first SELECT has stepped to a row while its WAL snapshot is still open.
+		// Wait for a separate writer to commit before letting the handler continue.
+		committed := make(chan error, 1)
+		go func() {
+			_, err := writer.InsertUsageEvents(ctx, []usage.Event{second})
+			committed <- err
+		}()
+		writeErr = <-committed
+	})
+	var nextReadErr error
+	reader := sql.OpenDB(clientKeyUsageReadConnector{path: path, afterQuery: func() error {
+		commitDuringRead()
+		err := nextReadErr
+		nextReadErr = nil
+		return err
+	}})
+	t.Cleanup(func() { _ = reader.Close() })
+	h := &Handler{repo: repository.New(&repository.DB{SQL: reader})}
+	url := fmt.Sprintf("/api/v1/management/client-key-usage?from=%d&to=%d", base.UnixMilli(), base.Add(24*time.Hour).UnixMilli())
+	read := func() ClientKeyUsageResponseDTO {
+		t.Helper()
+		resp := httptest.NewRecorder()
+		h.clientKeyUsage(resp, httptest.NewRequestWithContext(ctx, http.MethodGet, url, nil))
+		if resp.Code != http.StatusOK {
+			t.Fatalf("usage status = %d: %s", resp.Code, resp.Body)
+		}
+		var res ClientKeyUsageResponseDTO
+		if err := json.Unmarshal(resp.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Usage) != 1 || res.Usage[0].KeyFingerprint != first.APIGroupKey {
+			t.Fatalf("expected one caller key, got %+v", res)
+		}
+		return res
+	}
+	assertTraffic := func(res ClientKeyUsageResponseDTO, requests, failed, tokens, lastMS int64, bucketCount int) {
+		t.Helper()
+		if res.BucketMS <= 0 {
+			t.Fatal("expected traffic buckets on the activity grid")
+		}
+		row := res.Usage[0]
+		var total, failure int64
+		for _, bucket := range row.Buckets {
+			total += bucket.Total
+			failure += bucket.Failure
+		}
+		if total != row.Requests || failure != row.Failed {
+			t.Fatalf("usage %d/%d (requests/failed) differs from buckets %d/%d", row.Requests, row.Failed, total, failure)
+		}
+		if row.Requests != requests || row.Failed != failed || row.TotalTokens != tokens || row.LastUsedMS != lastMS || len(row.Buckets) != bucketCount {
+			t.Fatalf("unexpected key usage: %+v", row)
+		}
+	}
+
+	before := read()
+	if writeErr != nil {
+		t.Fatalf("ingest while the snapshot is open: %v", writeErr)
+	}
+	assertTraffic(before, 1, 0, 7, first.TimestampMS, 1)
+	assertTraffic(read(), 2, 1, 12, second.TimestampMS, 2)
+
+	// Refuse the next bucket read but allow its summary-only fallback.
+	nextReadErr = errors.New("test bucket read failure")
+	degraded := read()
+	row := degraded.Usage[0]
+	if degraded.BucketMS != 0 || row.Buckets == nil || len(row.Buckets) != 0 || row.Requests != 2 || row.Failed != 1 {
+		t.Fatalf("expected summary with an unavailable grid and empty buckets, got %+v", degraded)
+	}
+}
+
+// clientKeyUsageReadConnector lets the test interleave a write with a real SQLite read.
+type clientKeyUsageReadConnector struct {
+	path       string
+	afterQuery func() error
+}
+
+func (c clientKeyUsageReadConnector) Driver() driver.Driver { return &sqlite.Driver{} }
+
+func (c clientKeyUsageReadConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := c.Driver().Open(c.path)
+	if err != nil {
+		return nil, err
+	}
+	return clientKeyUsageReadConn{Conn: conn, afterQuery: c.afterQuery}, nil
+}
+
+type clientKeyUsageReadConn struct {
+	driver.Conn
+	afterQuery func() error
+}
+
+func (c clientKeyUsageReadConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	rows, err := c.Conn.(driver.QueryerContext).QueryContext(ctx, query, args)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.afterQuery(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	return rows, nil
 }
