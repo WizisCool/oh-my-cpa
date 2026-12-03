@@ -38,6 +38,52 @@ export const ARROW_KEY_PX = 40;
 export const CONTINUOUS_STREAM_MS = 200;
 
 /**
+ * How long a turning wheel stays bound to the scroller it started on.
+ *
+ * A wheel that is moving the page keeps moving the page when a list that scrolls on its own passes
+ * under the pointer, and a wheel that has run a list to its end stops there instead of carrying on
+ * into the page. Browsers bind a wheel this way natively (Chromium's scroll latch, Firefox's wheel
+ * transaction); a layer that picks a scroller for every notch afresh would lose it. The window is
+ * Chromium's latch for a notched wheel: notches of one spin arrive well inside it, and a reader who
+ * pauses to look at what is under the pointer has started a new scroll.
+ */
+export const WHEEL_LATCH_MS = 500;
+
+/** The scroller a wheel is bound to, and when it last turned. */
+export interface WheelLatch<T> {
+  scroller: T;
+  at: number;
+}
+
+/**
+ * Where a notch goes: on to the scroller the wheel is bound to (`latched`), nowhere because that
+ * scroller has reached its end (`hold`), to the nearest scroller that can move (`fresh`), or to
+ * nothing at all.
+ */
+export type WheelRoute<T> =
+  | { kind: 'latched' | 'hold' | 'fresh'; scroller: T }
+  | { kind: 'none' };
+
+/**
+ * routeWheel decides which scroller a notch belongs to.
+ *
+ * A latch holds while the wheel keeps turning and the pointer is still over the scroller it is bound
+ * to; once it lapses, or the pointer has left that scroller, the notch starts a new scroll from
+ * whatever is under the pointer, the way the first notch did.
+ */
+export function routeWheel<T>(
+  latch: WheelLatch<T> | null,
+  timeStamp: number,
+  probe: { isOver: (scroller: T) => boolean; canMove: (scroller: T) => boolean; nearest: () => T | null },
+): WheelRoute<T> {
+  if (latch && timeStamp - latch.at < WHEEL_LATCH_MS && probe.isOver(latch.scroller)) {
+    return { kind: probe.canMove(latch.scroller) ? 'latched' : 'hold', scroller: latch.scroller };
+  }
+  const scroller = probe.nearest();
+  return scroller ? { kind: 'fresh', scroller } : { kind: 'none' };
+}
+
+/**
  * A notch's legacy `wheelDeltaY` is a multiple of 120 on every engine that reports it; a trackpad's
  * is an arbitrary value. The legacy field is the only signal that separates the two in pixel mode.
  */
@@ -367,7 +413,8 @@ export interface ScrollSmoothing {
 export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: { durationMs?: number } = {}): ScrollSmoothing {
   let isEnabled = true;
   let lastContinuousAt = Number.NEGATIVE_INFINITY;
-  let pendingWheel: { event: WheelEvent; scroller: Element; distance: number } | null = null;
+  let pendingWheel: { event: WheelEvent; scroller: Element; distance: number; isHold: boolean } | null = null;
+  let latch: WheelLatch<Element> | null = null;
   let lastPointerTarget: Element | null = null;
   let frame = 0;
   const glides = new Map<Element, Glide>();
@@ -383,6 +430,11 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
    * the document's own scroller last, and stops early at a scroller that contains its overscroll,
    * as the native scroll would.
    */
+  const canMoveIn = (element: Element, direction: number) => {
+    const destination = destinationOf(element);
+    return direction > 0 ? destination < maxScrollTop(element) - 0.5 : destination > 0.5;
+  };
+
   const findScroller = (start: Element | null, direction: number): Element | null => {
     for (let element = start; element; element = element.parentElement) {
       if (!isVerticalScroller(element)) continue;
@@ -390,9 +442,7 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
       // Driving its offset frame by frame races that updater, which can undo the glide's last step.
       if (!isVirtualHolder(element)
         && element.querySelector(':scope > div > [class*="-holder-inner"]') !== null) return null;
-      const destination = destinationOf(element);
-      const canMove = direction > 0 ? destination < maxScrollTop(element) - 0.5 : destination > 0.5;
-      if (canMove) return element;
+      if (canMoveIn(element, direction)) return element;
       if (containsOverscroll(element)) return null;
     }
     return null;
@@ -503,14 +553,25 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
     if (event.timeStamp - lastContinuousAt < CONTINUOUS_STREAM_MS) return;
     const target = event.target instanceof Element ? event.target : null;
     const direction = Math.sign(event.deltaY);
-    const scroller = findScroller(target, direction);
-    if (!scroller) return;
+    const route = routeWheel(latch, event.timeStamp, {
+      isOver: (element) => element.isConnected && target !== null && element.contains(target),
+      canMove: (element) => isVerticalScroller(element) && canMoveIn(element, direction),
+      nearest: () => findScroller(target, direction),
+    });
+    if (route.kind === 'none') {
+      latch = null;
+      return;
+    }
+    const { scroller } = route;
+    latch = { scroller, at: event.timeStamp };
     const distance = wheelDistance(event, event.deltaMode === 2 ? visibleScrollerHeight(scroller) : scroller.clientHeight);
-    if (isVirtualHolder(scroller)) {
+    // A bound wheel passes over whatever lies inside its scroller, so a virtualized list it crosses
+    // must not take the notch for itself.
+    if (route.kind !== 'fresh' || isVirtualHolder(scroller)) {
       (event as ClaimableEvent)._virtualHandled = true;
       claimedWheels.add(event);
     }
-    pendingWheel = { event, scroller, distance };
+    pendingWheel = { event, scroller, distance, isHold: route.kind === 'hold' };
   };
 
   const onWheelBubble = (event: WheelEvent) => {
@@ -522,7 +583,7 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
       return;
     }
     event.preventDefault();
-    glideTo(pending.scroller, destinationOf(pending.scroller) + pending.distance);
+    if (!pending.isHold) glideTo(pending.scroller, destinationOf(pending.scroller) + pending.distance);
   };
 
   const onPointerDown = (event: PointerEvent) => {
@@ -565,7 +626,10 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
   return {
     setEnabled: (next) => {
       isEnabled = next;
-      if (!next) glides.clear();
+      if (!next) {
+        glides.clear();
+        latch = null;
+      }
     },
     dispose: () => {
       window.removeEventListener('wheel', onWheelCapture, { capture: true });
