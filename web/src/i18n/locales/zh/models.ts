@@ -33,7 +33,7 @@ export default {
   'models.icon_reset': '已恢复默认图标',
   'models.load_failed': '无法读取可用模型',
   'models.no_results': '没有匹配的模型',
-  'models.manage_connections': '管理接入来源',
+  'models.manage_connections': '管理 API 接入',
   'models.copy_model': '复制调用名',
   'models.context_window': '上下文窗口（Token）',
   'models.output_limit': '最大输出（Token）',

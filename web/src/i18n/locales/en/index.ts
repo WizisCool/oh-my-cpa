@@ -7,7 +7,7 @@ import trends from './trends';
 import ranking from './ranking';
 import logs from './logs';
 import usageEvents from './usageEvents';
-import providers from './providers';
+import apiConnections from './apiConnections';
 import authFiles from './authFiles';
 import oauth from './oauth';
 import quota from './quota';
@@ -29,7 +29,7 @@ export default {
   ...ranking,
   ...logs,
   ...usageEvents,
-  ...providers,
+  ...apiConnections,
   ...authFiles,
   ...oauth,
   ...quota,

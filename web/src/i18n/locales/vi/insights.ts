@@ -47,7 +47,7 @@ export default {
   'insights.filter_search': 'Tìm kiếm',
   'insights.filter_back': 'Quay lại chiều dữ liệu',
   'insights.filter_no_values': 'Không có giá trị khớp',
-  'insights.ranking.provider': 'Nhà cung cấp AI',
+  'insights.ranking.provider': 'Nhà cung cấp',
   'insights.ranking.credential': 'Thông tin xác thực OAuth',
   'insights.filter_clear_one': 'Xóa ({n})',
   'insights.open_detail': 'Mở chi tiết',

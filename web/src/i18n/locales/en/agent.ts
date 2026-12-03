@@ -434,7 +434,7 @@ export default {
   'pg.no_keys': 'No client keys are available. Create a key first.',
   'pg.manage_keys': 'Manage keys',
   'pg.no_models': 'The gateway returned no callable models. Check your provider configuration.',
-  'pg.manage_models': 'Manage providers',
+  'pg.manage_models': 'Manage API connections',
   'conversation.latest': 'Back to latest',
   'pg.input': 'Enter a message, or paste an image…',
   'pg.send': 'Send',

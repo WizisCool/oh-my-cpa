@@ -36,7 +36,7 @@ export default {
   'models.icon_reset': 'Đã khôi phục biểu tượng mặc định',
   'models.load_failed': 'Không thể đọc các model khả dụng',
   'models.no_results': 'Không có model phù hợp',
-  'models.manage_connections': 'Quản lý kết nối',
+  'models.manage_connections': 'Quản lý kết nối API',
   'models.copy_model': 'Sao chép tên gọi',
   'models.context_window': 'Cửa sổ ngữ cảnh (token)',
   'models.output_limit': 'Đầu ra tối đa (token)',

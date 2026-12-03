@@ -36,7 +36,7 @@ export default {
   'models.icon_reset': 'Default icon restored',
   'models.load_failed': 'Available models could not be read',
   'models.no_results': 'No matching models',
-  'models.manage_connections': 'Manage connections',
+  'models.manage_connections': 'Manage API connections',
   'models.copy_model': 'Copy call name',
   'models.context_window': 'Context window (tokens)',
   'models.output_limit': 'Maximum output (tokens)',

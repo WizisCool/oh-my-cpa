@@ -1390,6 +1390,14 @@ test('every route descriptor and static navigation entry declares a registered s
   }
 });
 
+test('legacy API Connections bookmarks preload the canonical page and loading body', () => {
+  const canonical = consoleRouteRegistry.resolve('/api-connections');
+  const legacy = consoleRouteRegistry.resolve('/ai-providers?provider=relay#details');
+  assert.equal(canonical?.loadingBody, 'directory');
+  assert.equal(legacy?.loadingBody, canonical.loadingBody);
+  assert.equal(legacy?.preloadChunk, canonical.preloadChunk);
+});
+
 test('lineSlotChildren recursively wraps fragment text children in spans while preserving keys', () => {
   const normalized = lineSlotChildren([
     React.createElement(React.Fragment, { key: 'frag-1' }, 'a-long-credential-name', 42),

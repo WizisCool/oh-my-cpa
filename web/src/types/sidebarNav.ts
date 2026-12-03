@@ -57,7 +57,7 @@ export const STATIC_NAV_GROUP_SPECS: readonly NavGroupSpec[] = [
     key: 'gateway',
     labelKey: 'nav.group.gateway',
     items: [
-      { key: '/ai-providers', labelKey: 'nav.providers', skeletonWidth: 64 },
+      { key: '/api-connections', labelKey: 'nav.api_connections', skeletonWidth: 64 },
       { key: '/oauth-management', labelKey: 'nav.auth_files', skeletonWidth: 68 },
       { key: '/api-keys', labelKey: 'nav.api_keys', skeletonWidth: 56 },
       { key: '/routing', labelKey: 'nav.routing', skeletonWidth: 58 },
@@ -175,6 +175,11 @@ function isNavKey(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_NAV_KEY_LENGTH;
 }
 
+/** Normalize saved layout preferences without writing them back during reads. */
+function normalizeStoredNavKey(key: string): string {
+  return key === '/ai-providers' ? '/api-connections' : key;
+}
+
 /**
  * parseHiddenNavKeys validates a stored hidden set.
  *
@@ -186,8 +191,9 @@ export function parseHiddenNavKeys(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const keys = new Set<string>();
   for (const value of raw) {
-    if (!isNavKey(value) || !isHideableNavKey(value)) continue;
-    keys.add(value);
+    if (!isNavKey(value)) continue;
+    const key = normalizeStoredNavKey(value);
+    if (isHideableNavKey(key)) keys.add(key);
   }
   return [...keys];
 }
@@ -206,8 +212,10 @@ export function parseNavOrder(raw: unknown): Record<string, string[]> | undefine
   for (const [groupKey, value] of Object.entries(raw)) {
     if (!isNavKey(groupKey) || !Array.isArray(value)) continue;
     const keys: string[] = [];
-    for (const key of value) {
-      if (isNavKey(key) && !keys.includes(key)) keys.push(key);
+    for (const storedKey of value) {
+      if (!isNavKey(storedKey)) continue;
+      const key = normalizeStoredNavKey(storedKey);
+      if (!keys.includes(key)) keys.push(key);
     }
     if (keys.length > 0) order[groupKey] = keys;
   }

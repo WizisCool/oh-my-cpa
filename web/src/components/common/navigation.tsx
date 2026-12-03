@@ -43,7 +43,7 @@ const NAV_ENTRY_ICONS: Readonly<Record<string, React.ReactNode>> = {
   '/agent': <RobotOutlined />,
   '/playground': <CodeSandboxOutlined />,
   '/model-square': <BlockOutlined />,
-  '/ai-providers': <CloudServerOutlined />,
+  '/api-connections': <CloudServerOutlined />,
   '/oauth-management': <LoginOutlined />,
   '/api-keys': <KeyOutlined />,
   '/routing': <LayersOutlined />,

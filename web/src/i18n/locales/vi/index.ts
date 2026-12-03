@@ -11,7 +11,7 @@ import models from './models';
 import oauth from './oauth';
 import plugins from './plugins';
 import pricing from './pricing';
-import providers from './providers';
+import apiConnections from './apiConnections';
 import quota from './quota';
 import resources from './resources';
 import settings from './settings';
@@ -33,7 +33,7 @@ export default {
   ...oauth,
   ...plugins,
   ...pricing,
-  ...providers,
+  ...apiConnections,
   ...quota,
   ...resources,
   ...settings,

@@ -285,3 +285,12 @@ test('sidebar nav', () => {
   assert.equal(resolveApiDocsUrl('/'), 'https://omc.junze.dev/api-reference/');
   assert.equal(resolveApiDocsUrl('/omc'), 'https://omc.junze.dev/api-reference/');
 });
+
+test('saved API Connections visibility and order accept the legacy route key', () => {
+  assert.deepEqual(parseHiddenNavKeys(['/ai-providers']), ['/api-connections']);
+  assert.deepEqual(parseHiddenNavKeys(['/ai-providers', '/api-connections']), ['/api-connections']);
+  assert.deepEqual(
+    parseNavOrder({ gateway: ['/routing', '/ai-providers', '/api-keys', '/api-connections'] }),
+    { gateway: ['/routing', '/api-connections', '/api-keys'] },
+  );
+});

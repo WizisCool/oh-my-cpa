@@ -44,7 +44,7 @@ export default {
   'insights.filter_search': '搜索',
   'insights.filter_back': '返回维度列表',
   'insights.filter_no_values': '没有匹配的值',
-  'insights.ranking.provider': 'AI 提供商',
+  'insights.ranking.provider': '提供商',
   'insights.ranking.credential': 'OAuth 凭据',
   'insights.filter_clear_one': '清除筛选 ({n})',
   'insights.open_detail': '查看详情',

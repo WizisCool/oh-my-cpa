@@ -714,7 +714,7 @@ export function AgentPage() {
                       emptyHint={!isDemo && keys.isSuccess && keys.data.keys.length === 0
                         ? <>{t('pg.no_keys')} <Link to="/api-keys">{t('pg.manage_keys')}</Link></>
                         : !isDemo && !!fingerprint && directory.isSuccess
-                          ? <>{t('pg.no_models')} <Link to="/ai-providers">{t('pg.manage_models')}</Link></>
+                          ? <>{t('pg.no_models')} <Link to="/api-connections">{t('pg.manage_models')}</Link></>
                           : undefined}
                     />
                   </>

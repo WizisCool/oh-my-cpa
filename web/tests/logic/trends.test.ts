@@ -698,7 +698,7 @@ test('stability failure attribution rolls up model, provider, credential and lan
   });
   assert.deepEqual(resolveTrendsManagementTarget('credential', 'key-idx-1', credentials, providers), {
     target: 'provider',
-    href: '/ai-providers?provider=prov-relay',
+    href: '/api-connections?provider=prov-relay',
   });
   // Ambiguous credential index claimed by multiple configured providers must hide the shortcut.
   assert.equal(resolveTrendsManagementTarget('credential', 'shared-idx', credentials, providers), null);
@@ -706,12 +706,12 @@ test('stability failure attribution rolls up model, provider, credential and lan
   assert.equal(resolveTrendsManagementTarget('credential', 'redacted:abc', credentials, providers), null);
   assert.deepEqual(resolveTrendsManagementTarget('provider', 'openai-compatible-relay-a', credentials, providers), {
     target: 'provider',
-    href: '/ai-providers?provider=prov-relay',
+    href: '/api-connections?provider=prov-relay',
   });
   // Exact provider ID match takes precedence over an earlier provider with that display name.
   assert.deepEqual(resolveTrendsManagementTarget('provider', 'team-west', credentials, providers), {
     target: 'provider',
-    href: '/ai-providers?provider=team-west',
+    href: '/api-connections?provider=team-west',
   });
   // Ambiguous upstream name shared by two providers hides the shortcut.
   assert.equal(resolveTrendsManagementTarget('provider', 'dup-upstream', credentials, providers), null);

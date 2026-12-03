@@ -7,7 +7,7 @@ import { CREDENTIAL_PROVIDERS, getCredentialProviderMetadata, providerDisplayNam
 import { formatMinuteSpan } from '../../utils/dateTimeFormat';
 
 export type ProviderKind = 'oauth' | 'ai_provider';
-export type ProviderManagementTarget = 'auth_files' | 'ai_providers';
+export type ProviderManagementTarget = 'auth_files' | 'api_connections';
 
 export interface AggregatedProvider extends BrandMark {
   /** Stable unique key for React lists, e.g. "oauth:codex", "traffic:vertex", or "configured:openai-compat-0" */
@@ -20,7 +20,7 @@ export interface AggregatedProvider extends BrandMark {
   name: string;
   /** Whether this is an OAuth channel or a non-OAuth provider/service-account channel */
   kind: ProviderKind;
-  /** Management route that owns this row's credentials (`/auth-files` vs `/ai-providers`).
+  /** Management route that owns this row's credentials (`/auth-files` vs `/api-connections`).
    *  File-backed credentials such as Vertex service accounts are managed under `/auth-files`
    *  even though they are not OAuth channels. */
   managementTarget: ProviderManagementTarget;
@@ -622,7 +622,7 @@ export function aggregateProviders({
       providerId: cp.id,
       name,
       kind: isOAuth ? 'oauth' : 'ai_provider',
-      managementTarget: isOAuth ? 'auth_files' : 'ai_providers',
+      managementTarget: isOAuth ? 'auth_files' : 'api_connections',
       family: cp.family,
       ...mark,
       iconId: mark.iconId ?? '',
@@ -724,7 +724,7 @@ export function aggregateProviders({
       id: op.id,
       name,
       kind: isOAuth ? 'oauth' : 'ai_provider',
-      managementTarget: isOAuth ? 'auth_files' : 'ai_providers',
+      managementTarget: isOAuth ? 'auth_files' : 'api_connections',
       family: normId,
       ...mark,
       iconId: mark.iconId ?? '',
@@ -765,7 +765,7 @@ export function providerManagementPath(provider: Pick<AggregatedProvider, 'id' |
     return `/auth-files?provider=${encodeURIComponent(provider.id)}`;
   }
   const target = provider.providerId || provider.id;
-  return `/ai-providers?provider=${encodeURIComponent(target)}`;
+  return `/api-connections?provider=${encodeURIComponent(target)}`;
 }
 
 /** Compute high-level summary statistics from aggregated providers. */

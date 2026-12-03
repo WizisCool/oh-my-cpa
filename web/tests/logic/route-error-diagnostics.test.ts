@@ -709,6 +709,12 @@ test('reloadRecovery enforces transient-vs-401 classification and strict non-sen
   assert.equal(rawRoute.includes('secret'), false);
   assert.equal(consumeStandaloneRoute({ storage: local, now: () => clock + 10_000, isStandalone: () => true }), '/trends');
 
+  // An upgrade can leave a snapshot and standalone destination written under the old route.
+  session.setItem(RELOAD_SCROLL_STORAGE_KEY, JSON.stringify({ path: '/ai-providers', scrollTop: 220, savedAt: clock }));
+  local.setItem(STANDALONE_ROUTE_STORAGE_KEY, JSON.stringify({ path: '/ai-providers', savedAt: clock }));
+  assert.equal(consumeScrollSnapshot('/api-connections', { storage: session, now: () => clock }), 220);
+  assert.equal(consumeStandaloneRoute({ storage: local, now: () => clock, isStandalone: () => true }), '/api-connections');
+
   // Clearing recovery state wipes auth shell hint, scroll snapshot, and standalone route together.
   writeAuthShellHint(true, session);
   saveScrollSnapshot('/dashboard', 120, { storage: session, now: () => clock });

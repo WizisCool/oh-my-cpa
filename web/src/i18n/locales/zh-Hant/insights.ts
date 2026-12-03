@@ -47,7 +47,7 @@ export default {
   "insights.filter_search": "搜尋",
   "insights.filter_back": "返回維度清單",
   "insights.filter_no_values": "沒有相符的值",
-  "insights.ranking.provider": "AI 供應商",
+  "insights.ranking.provider": "供應商",
   "insights.ranking.credential": "OAuth 憑證",
   "insights.filter_clear_one": "清除篩選 ({n})",
   "insights.open_detail": "查看詳情",

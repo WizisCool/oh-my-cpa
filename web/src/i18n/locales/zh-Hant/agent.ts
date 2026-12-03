@@ -434,7 +434,7 @@ export default {
   "pg.no_keys": "沒有可用的用戶端金鑰。請先建立金鑰。",
   "pg.manage_keys": "管理金鑰",
   "pg.no_models": "閘道未傳回可呼叫的模型。請檢查接入設定。",
-  "pg.manage_models": "管理接入",
+  "pg.manage_models": "管理 API 接入",
   "conversation.latest": "回到最新",
   "pg.input": "輸入訊息，或貼上圖片…",
   "pg.send": "傳送",

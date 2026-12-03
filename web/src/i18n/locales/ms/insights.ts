@@ -47,7 +47,7 @@ export default {
   "insights.filter_search": "Cari",
   "insights.filter_back": "Kembali ke dimensi",
   "insights.filter_no_values": "Tiada nilai sepadan",
-  "insights.ranking.provider": "Penyedia AI",
+  "insights.ranking.provider": "Penyedia",
   "insights.ranking.credential": "Kelayakan OAuth",
   "insights.filter_clear_one": "Kosongkan ({n})",
   "insights.open_detail": "Buka butiran",

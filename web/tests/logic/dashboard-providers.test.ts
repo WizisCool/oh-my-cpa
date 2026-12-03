@@ -733,7 +733,7 @@ test('dashboard providers', () => {
     })),
     [
       { key: 'traffic:gemini', kind: 'ai_provider', protocol: undefined, path: '/auth-files?provider=gemini', credentials: 1, total: 12 },
-      { key: 'configured:gemini-0', kind: 'ai_provider', protocol: 'Gemini Generate Content', path: '/ai-providers?provider=gemini-0', credentials: 1, total: 5 },
+      { key: 'configured:gemini-0', kind: 'ai_provider', protocol: 'Gemini Generate Content', path: '/api-connections?provider=gemini-0', credentials: 1, total: 5 },
     ],
   );
 
@@ -755,7 +755,7 @@ test('dashboard providers', () => {
   assert.equal(vertexMixed.length, 2, 'Vertex API key and Vertex service account each keep one row');
   assert.equal(vertexApiKeyRow?.credentials, 1);
   assert.equal(vertexApiKeyRow?.disabled, false, 'a disabled Vertex service account must not disable the API key');
-  assert.equal(vertexApiKeyRow && providerManagementPath(vertexApiKeyRow), '/ai-providers?provider=vertex-0');
+  assert.equal(vertexApiKeyRow && providerManagementPath(vertexApiKeyRow), '/api-connections?provider=vertex-0');
   assert.equal(vertexFileRow?.kind, 'ai_provider', 'a Vertex service account is not labelled as OAuth');
   assert.equal(vertexFileRow?.protocol, undefined, 'a Vertex service account does not carry an OAuth protocol label');
   assert.equal(vertexFileRow?.managementTarget, 'auth_files', 'a Vertex service account is managed under auth files');

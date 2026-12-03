@@ -614,7 +614,7 @@ export function CatalogSkeleton({
   );
 }
 
-/** Providers, API Keys, and Audit (`/ai-providers`, `/api-keys`, `/audit`): StatTiles + Toolbar + Table/List. */
+/** API Connections, API Keys, and Audit (`/api-connections`, `/api-keys`, `/audit`): StatTiles + Toolbar + Table/List. */
 export function DirectorySkeleton({
   hasHeader = true,
   isImmediate = false,

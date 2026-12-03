@@ -47,7 +47,7 @@ export default {
   'insights.filter_search': 'Search',
   'insights.filter_back': 'Back to dimensions',
   'insights.filter_no_values': 'No matching values',
-  'insights.ranking.provider': 'AI providers',
+  'insights.ranking.provider': 'Providers',
   'insights.ranking.credential': 'OAuth credentials',
   'insights.filter_clear_one': 'Clear ({n})',
   'insights.open_detail': 'Open details',

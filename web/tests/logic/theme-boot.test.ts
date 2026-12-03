@@ -1340,7 +1340,7 @@ test('no retired input-wrapper slot selectors remain and alignment invariants ho
 test('chip primitives keep unified breathing room, centered icons, and unclipped status labels', () => {
   const indexCss = readStrippedSource('index.css');
   const glyphCss = readStrippedSource('components/common/GlyphBadge.module.css');
-  const prefixCss = readStrippedSource('components/providers/ProviderTable.module.css');
+  const prefixCss = readStrippedSource('components/apiConnections/ApiConnectionTable.module.css');
   const requestListCss = readStrippedSource('components/usage/RequestList.css');
 
   // Small chips share a 20px box with 7px inline padding so 12px UI/CJK text and icons have room.

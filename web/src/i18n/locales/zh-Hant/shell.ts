@@ -124,7 +124,7 @@ export default {
   "nav.insights": "洞察",
   "nav.trends": "趨勢",
   "nav.ranking": "排行榜",
-  "nav.providers": "AI 供應商",
+  "nav.api_connections": "API 接入",
   "nav.api_keys": "金鑰管理",
   "nav.routing": "路由編排",
   "nav.auth_files": "OAuth 管理",

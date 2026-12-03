@@ -239,7 +239,7 @@ export function rowValue(cube: InsightsCube, row: CubeRow, dimension: InsightsDi
 
 /**
  * Whether a row was served through an OAuth sign-in rather than a configured API key - the
- * dashboard's split between OAuth channels and AI providers. A row that names no credential has no
+ * dashboard's split between OAuth channels and API-backed providers. A row that names no credential has no
  * sign-in to credit, so it counts with its provider.
  */
 export function isOAuthRow(cube: InsightsCube, row: CubeRow): boolean {

@@ -55,7 +55,7 @@
   }
 }
 
-/* The key editor: the provider editor's vertical form, the secret's two actions beside its field. */
+/* The key editor: a vertical form, the secret's two actions beside its field. */
 .secret-field {
   display: flex;
   align-items: center;
