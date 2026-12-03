@@ -612,7 +612,7 @@ describe('RankingPage workflows', () => {
     expect(within(tabs).getByRole('tab', { name: 'Total Cost' }).getAttribute('aria-selected')).toBe('true');
   });
 
-  it('withdraws from the own seat drawer once, and a refresh sent before it never brings the seat back', async () => {
+  it('withdraws from the own seat drawer once, leaves a seat opened meanwhile open, and a refresh sent before it never brings the seat back', async () => {
     let currentStatus = ACTIVE_STATUS;
     let isWithdrawn = false;
     const lateRefreshes: Array<() => void> = [];
@@ -632,6 +632,7 @@ describe('RankingPage workflows', () => {
       }
       return board(name, !isWithdrawn);
     });
+    const withdrawal = api.hold('POST', '/management/ranking/withdraw');
     api.on('POST', '/management/ranking/withdraw', () => {
       isWithdrawn = true;
       currentStatus = { ...ACTIVE_STATUS, participation_state: 'withdrawn', reporting_enabled: false, config_revision: 4 };
@@ -643,6 +644,8 @@ describe('RankingPage workflows', () => {
     await waitFor(() => expect(row('cli_self')).not.toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(lateRefreshes.length).toBe(5));
+    // A second press while the first refresh is out sends nothing more.
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
 
     // Another participant's seat offers no seat lifecycle.
     fireEvent.click(row('cli_top')!);
@@ -658,18 +661,24 @@ describe('RankingPage workflows', () => {
     const confirm = screen.getAllByRole('button', { name: 'Withdraw Seat' }).at(-1)!;
     fireEvent.click(confirm);
     fireEvent.click(confirm);
+    await withdrawal.arrived;
 
-    await waitFor(() => {
-      const drawer = screen.queryByTestId('ranking-seat-drawer');
-      expect(drawer === null || drawer.hasAttribute('data-closed')).toBe(true);
-    });
+    // Another seat opened while the withdrawal is out stays open when it lands.
+    fireEvent.click(row('cli_top')!);
+    await waitFor(() => expect(within(screen.getByTestId('ranking-seat-drawer')).getByText('TopLeader')).toBeTruthy());
+    await act(async () => withdrawal.release());
+    await waitFor(() => expect(screen.queryByTestId('ranking-seat-btn')).toBeNull());
+    const drawer = screen.getByTestId('ranking-seat-drawer');
+    expect(drawer.hasAttribute('data-closed')).toBe(false);
+    expect(within(drawer).getByText('TopLeader')).toBeTruthy();
+    expect(lateRefreshes).toHaveLength(5);
     expect(api.requests.filter((r) => r.method === 'POST' && r.path === '/management/ranking/withdraw')).toHaveLength(1);
     await waitFor(() => expect(row('cli_self')).toBeNull());
 
     await act(async () => {
       for (const release of lateRefreshes) release();
     });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' }).hasAttribute('disabled')).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh', hidden: true }).getAttribute('aria-busy')).toBe('false'));
     expect(row('cli_self')).toBeNull();
     expect(screen.queryByTestId('ranking-seat-btn')).toBeNull();
   });

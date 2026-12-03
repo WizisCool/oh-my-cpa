@@ -144,6 +144,8 @@ interface RankingSeatDrawerProps {
   withdraw?: RankingWithdraw;
   onOpenBoard: (board: RankingBoard) => void;
   onClose: () => void;
+  /** Names the seat that left, so only its own drawer closes if another seat was opened meanwhile. */
+  onWithdrawn: (clientId: string) => void;
 }
 
 /**
@@ -162,6 +164,7 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
   withdraw,
   onOpenBoard,
   onClose,
+  onWithdrawn,
 }) => {
   const { t } = useI18n();
   const format = useRankingFormat();
@@ -288,7 +291,7 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
               <SectionHeading title={t('ranking.drawer.danger_section')} />
               <div className={styles['danger-actions']}>
                 {/* The seat leaves every board, so the drawer that showed it closes with it. */}
-                <RankingWithdrawAction withdraw={withdraw} onWithdrawn={onClose} data-testid="ranking-seat-withdraw-btn" />
+                <RankingWithdrawAction withdraw={withdraw} onWithdrawn={() => onWithdrawn(seat.client_id)} data-testid="ranking-seat-withdraw-btn" />
               </div>
             </section>
           )}

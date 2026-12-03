@@ -531,7 +531,10 @@ export const RankingPage: React.FC = () => {
               />
             )}
             <RefreshButton
-              onRefresh={() => refreshAllMutation.mutate({ period, startedAt: Date.now() })}
+              onRefresh={() => {
+                // One refresh at a time: a later one could otherwise land first and lose to the earlier one's guard.
+                if (!refreshAllMutation.isPending) refreshAllMutation.mutate({ period, startedAt: Date.now() });
+              }}
               isRefreshing={refreshAllMutation.isPending || leaderboardQuery.isFetching}
             />
             {settingsAction}
@@ -636,6 +639,7 @@ export const RankingPage: React.FC = () => {
         withdraw={status && !isReadOnly && canWithdrawRanking(status) ? withdraw : undefined}
         onOpenBoard={openBoardFromSeat}
         onClose={() => setOpenSeat(null)}
+        onWithdrawn={(clientId) => setOpenSeat((current) => (current?.client_id === clientId ? null : current))}
       />
 
       <RankingSpecialtyModal
