@@ -432,6 +432,33 @@ export interface AuthSession {
   authenticated: boolean;
 }
 
+// This marker controls the demo's sign-in presentation only; the public API remains
+// sandboxed independently. Never send or retain the visitor's entered password.
+const DEMO_AUTH_STORAGE_KEY = 'omc:demo-authenticated:v1';
+let hasDemoSessionFallback = false;
+
+function readDemoSession(): boolean {
+  try {
+    return window.sessionStorage.getItem(DEMO_AUTH_STORAGE_KEY) === '1'
+      || window.localStorage.getItem(DEMO_AUTH_STORAGE_KEY) === '1';
+  } catch {
+    return hasDemoSessionFallback;
+  }
+}
+
+function writeDemoSession(isAuthenticated: boolean, remember = false): void {
+  hasDemoSessionFallback = isAuthenticated;
+  try {
+    window.sessionStorage.removeItem(DEMO_AUTH_STORAGE_KEY);
+    window.localStorage.removeItem(DEMO_AUTH_STORAGE_KEY);
+    if (isAuthenticated) {
+      (remember ? window.localStorage : window.sessionStorage).setItem(DEMO_AUTH_STORAGE_KEY, '1');
+    }
+  } catch {
+    // The current page can still sign in when browser storage is unavailable.
+  }
+}
+
 export const api = {
   getWarmupSettings(): Promise<WarmupStateView> {
     return request('/management/quota/warmup/settings', { method: 'GET' });
@@ -494,6 +521,10 @@ export const api = {
     return `${getAppConfig().apiBaseUrl}/custom-icons/${encodeURIComponent(id)}/content?revision=${revision}`;
   },
   async login(password: string, remember = false): Promise<AuthSession> {
+    if (isDemoMode()) {
+      writeDemoSession(true, remember);
+      return { authenticated: true };
+    }
     return request<AuthSession>(authUrl('/login'), {
       method: 'POST',
       body: JSON.stringify({ password, remember }),
@@ -501,6 +532,7 @@ export const api = {
   },
 
   async getSession(): Promise<AuthSession> {
+    if (isDemoMode()) return { authenticated: readDemoSession() };
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
     let response: Response;
@@ -534,6 +566,10 @@ export const api = {
   },
 
   async logout(): Promise<void> {
+    if (isDemoMode()) {
+      writeDemoSession(false);
+      return;
+    }
     await request<unknown>(authUrl('/logout'), { method: 'POST' });
   },
 

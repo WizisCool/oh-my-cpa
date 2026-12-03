@@ -75,7 +75,7 @@ export default {
   'demo.notice': '演示模式 — 修改仅保存在当前浏览器中，直到重置或清除浏览器存储。',
   'demo.replay_only': '演示站仅回放预设示例。',
   'demo.blocked': '此项外部连接操作在公开演示中不可用。',
-  'demo.login_hint': '这是一个可交互公开演示，直接进入即可体验完整控制台。',
+  'demo.login_hint': '输入任意密码即可体验公开演示。',
   'common.management': '管理中心',
   'common.retry': '重试',
   'common.refresh': '刷新',

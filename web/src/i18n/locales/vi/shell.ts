@@ -78,7 +78,7 @@ export default {
   'demo.notice': 'Chế độ sandbox: thay đổi chỉ lưu trong trình duyệt này cho đến khi đặt lại hoặc xóa dữ liệu trình duyệt.',
   'demo.replay_only': 'Bản demo chỉ phát lại các ví dụ có sẵn.',
   'demo.blocked': 'Thao tác bên ngoài này không khả dụng trong sandbox công khai.',
-  'demo.login_hint': 'Đây là sandbox công khai tương tác: đăng nhập để khám phá toàn bộ console.',
+  'demo.login_hint': 'Nhập mật khẩu bất kỳ để khám phá sandbox công khai.',
   'common.management': 'Trung tâm quản lý',
   'common.retry': 'Thử lại',
   'common.refresh': 'Làm mới',

@@ -22,7 +22,7 @@
 
 <br />
 
-**[Live Demo](https://omc-demo.junze.dev)** ·
+**[Live Demo](https://omc.junze.dev/demo/)** ·
 **[在线文档](https://omc.junze.dev/docs/zh/)** ·
 **[API 参考](https://omc.junze.dev/api-reference/)** ·
 [快速开始](#快速开始) ·
@@ -31,7 +31,7 @@
 
 <br />
 
-<a href="https://omc-demo.junze.dev">
+<a href="https://omc.junze.dev/demo/">
   <img src="docs/images/readme/hero-split.zh.webp" alt="Oh My CPA 仪表盘，左半为浅色主题，右半为深色主题" width="100%">
 </a>
 
@@ -40,7 +40,7 @@
 **Oh My CPA**（OMC）是面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) **v8+** 的自托管 Web 控制台与用量可观测层，基于 `shadcn/ui` 构建并适配桌面端与移动端。OMC 集中管理提供商、OAuth 账号、可视化路由与插件生态，并提供实时请求记录、基于 OpenRouter 的定价分析、额度窗口预热以及内置 Agent/MCP 工作流；所有敏感数据采用 AES-GCM 静态加密，每次写入配置前自动备份且全程审计。
 
 > [!TIP]
-> 立即体验 **[Live Demo](https://omc-demo.junze.dev)**，阅读完整 **[中文文档站](https://omc.junze.dev/docs/zh/)** 或浏览 **[API 接口参考](https://omc.junze.dev/api-reference/)**。
+> 立即体验 **[Live Demo](https://omc.junze.dev/demo/)**，阅读完整 **[中文文档站](https://omc.junze.dev/docs/zh/)** 或浏览 **[API 接口参考](https://omc.junze.dev/api-reference/)**。
 
 ## 界面一览
 

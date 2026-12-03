@@ -78,7 +78,7 @@ export default {
   "demo.notice": "Mod kotak pasir — perubahan kekal dalam pelayar ini sehingga ditetapkan semula atau storan pelayar dikosongkan.",
   "demo.replay_only": "Demo hanya memainkan semula contoh pratetap.",
   "demo.blocked": "Tindakan luaran ini tidak tersedia dalam kotak pasir awam.",
-  "demo.login_hint": "Ini kotak pasir awam interaktif: log masuk untuk meneroka konsol penuh.",
+  "demo.login_hint": "Masukkan sebarang kata laluan untuk meneroka kotak pasir awam.",
   "common.management": "Pusat pengurusan",
   "common.retry": "Cuba semula",
   "common.refresh": "Muat semula",

@@ -54,12 +54,6 @@ interface HeaderNavProps {
  * foot's, which is their one place, and a mount path is fixed for the life of a
  * deployment - neither is an action an operator reaches for here.
  *
- * On the demonstration the marker takes the sign-out button's place. That is not a
- * security measure - the server refuses the operations a demo must not perform -
- * but sign-out cannot mean anything here: the session is issued to whoever opens the
- * page, so the button would only appear to work. The marker says what the deployment
- * is instead, which is the thing the operator actually needs to know.
- *
  * Both renderings use the existing theme/language providers. `PreferenceMenus` keeps the
  * desktop and authentication-gate controls aligned with those same stored values.
  */
@@ -165,7 +159,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             {t('header.open_repository')}
             {stars === null ? null : <span className="header-star-count">{stars}</span>}
           </Button>
-          {!isDemo && <Button variant="ghost" icon={<LogoutOutlined />} loading={isLoggingOut} onClick={onLogout}>{t('header.logout')}</Button>}
+          <Button variant="ghost" icon={<LogoutOutlined />} loading={isLoggingOut} onClick={onLogout}>{t('header.logout')}</Button>
         </ActionMenu>
       </div>
     );
@@ -222,16 +216,14 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
       <span className="app-header-divider" aria-hidden="true" />
       <HeaderAction label={t('header.refresh_all')} icon={<ReloadOutlined />} loading={isDiscovering} onClick={onDiscover} />
       <PreferenceMenus />
-      {!isDemo && (
-        <HeaderAction
-          className="header-logout"
-          tone="muted"
-          label={t('header.logout')}
-          icon={<LogoutOutlined />}
-          loading={isLoggingOut}
-          onClick={onLogout}
-        />
-      )}
+      <HeaderAction
+        className="header-logout"
+        tone="muted"
+        label={t('header.logout')}
+        icon={<LogoutOutlined />}
+        loading={isLoggingOut}
+        onClick={onLogout}
+      />
     </div>
   );
 };

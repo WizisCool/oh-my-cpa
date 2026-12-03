@@ -22,7 +22,7 @@ Management · Routing · Observability · Agent & MCP
 
 <br />
 
-**[Live Demo](https://omc-demo.junze.dev)** ·
+**[Live Demo](https://omc.junze.dev/demo/)** ·
 **[Documentation](https://omc.junze.dev/docs/)** ·
 **[API Reference](https://omc.junze.dev/api-reference/)** ·
 [Quick Start](#quick-start) ·
@@ -31,7 +31,7 @@ Management · Routing · Observability · Agent & MCP
 
 <br />
 
-<a href="https://omc-demo.junze.dev">
+<a href="https://omc.junze.dev/demo/">
   <img src="docs/images/readme/hero-split.en.webp" alt="The Oh My CPA dashboard, half in the light theme and half in the dark theme" width="100%">
 </a>
 
@@ -45,7 +45,7 @@ quota window warmup, and built-in Agent/MCP workflows—protected by AES-GCM enc
 audit logging, and automatic pre-write configuration backups.
 
 > [!TIP]
-> Explore the **[Live Demo](https://omc-demo.junze.dev)**, browse the **[Documentation Site](https://omc.junze.dev/docs/)**, or inspect the **[API Reference](https://omc.junze.dev/api-reference/)**.
+> Explore the **[Live Demo](https://omc.junze.dev/demo/)**, browse the **[Documentation Site](https://omc.junze.dev/docs/)**, or inspect the **[API Reference](https://omc.junze.dev/api-reference/)**.
 
 ## Highlights
 
