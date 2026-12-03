@@ -132,6 +132,8 @@ export function ApiConnectionBalanceSection({
   });
 
   const resolvedStoredBalance = storedBalance ?? (disabledStoredBalanceQuery.data ?? undefined);
+  const isConnectionDisabledRef = React.useRef(isConnectionDisabled);
+  isConnectionDisabledRef.current = isConnectionDisabled;
   const activeDraftItem = draftResult && draftResult.signature === draftSignature
     ? draftResult.item
     : undefined;
@@ -147,12 +149,13 @@ export function ApiConnectionBalanceSection({
       const response = await api.refreshProviderBalances(
         isStoredRead ? { provider_id: apiConnectionId, include_disabled: true } : draftRequest,
       );
+      const isDisabledNow = isConnectionDisabledRef.current;
       if (seq !== requestSeqRef.current) {
         // The screen moved on, so the reading no longer describes it; but a stored read was still
         // saved by the server, so the drawer/page re-reads its cache rather than keep the old figure.
         if (isStoredRead) {
           void queryClient.invalidateQueries({
-            queryKey: isConnectionDisabled && apiConnectionId
+            queryKey: isDisabledNow && apiConnectionId
               ? QUERY_KEYS.providerBalance(apiConnectionId)
               : QUERY_KEYS.providerBalances,
           });
@@ -162,7 +165,7 @@ export function ApiConnectionBalanceSection({
       const item = response.providers[0];
       if (!item) return;
       if (isStoredRead) {
-        if (isConnectionDisabled && apiConnectionId) {
+        if (isDisabledNow && apiConnectionId) {
           await queryClient.cancelQueries({
             queryKey: QUERY_KEYS.providerBalance(apiConnectionId),
             exact: true,

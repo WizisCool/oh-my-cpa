@@ -38,6 +38,7 @@ import {
   buildApiConnectionBalanceTipCard,
   collectUnfetchedEnabledBalanceTargets,
   filterEnabledConnectionBalances,
+  isStoredConnectionDisabled,
   mergeApiConnectionBalancesResponse,
   summarizeBalanceRefresh,
   summarizeApiConnectionBalanceBadge,
@@ -733,4 +734,23 @@ test('API Connections helpers', () => {
   );
   assert.deepEqual(autoTargets.connectionIds, ['openai-compat-0']);
   assert.equal(autoTargets.signatures.length, 1);
+
+  // Drawer balance-cache routing follows the current saved status rather than the snapshot
+  // captured when the drawer opened.
+  assert.equal(
+    isStoredConnectionDisabled(
+      { id: 'openai-compat-0', disabled: true },
+      [{ id: 'openai-compat-0', disabled: false }],
+    ),
+    false,
+  );
+  assert.equal(
+    isStoredConnectionDisabled(
+      { id: 'openai-compat-0', disabled: false },
+      [{ id: 'openai-compat-0', disabled: true }],
+    ),
+    true,
+  );
+  assert.equal(isStoredConnectionDisabled({ id: 'openai-compat-0', disabled: true }, []), true);
+  assert.equal(isStoredConnectionDisabled(null, [{ id: 'openai-compat-0', disabled: true }]), false);
 });

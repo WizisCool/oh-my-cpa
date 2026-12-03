@@ -154,11 +154,13 @@ const THINKING_LEVEL_OPTIONS: readonly { value: string; labelKey: MessageKey }[]
 export function ApiConnectionEditorDrawer({
   familyDisplayNames,
   storedBalance,
+  isStoredConnectionDisabled: storedConnectionDisabled,
   onStoredBalanceUpdated,
   ...editor
 }: ApiConnectionEditorDrawerProps & {
   familyDisplayNames: Record<string, string>;
   storedBalance?: ProviderBalanceItem;
+  isStoredConnectionDisabled?: boolean;
   onStoredBalanceUpdated?: (item: ProviderBalanceItem) => void;
 }) {
   const t = useT();
@@ -491,7 +493,7 @@ export function ApiConnectionEditorDrawer({
                   official={shownBalanceProvider}
                   baseURL={formBaseURL}
                   apiConnectionId={editingApiConnection?.id}
-                  isConnectionDisabled={Boolean(editingApiConnection?.disabled)}
+                  isConnectionDisabled={storedConnectionDisabled ?? Boolean(editingApiConnection?.disabled)}
                   keys={formKeys}
                   balanceKey={{
                     draft: formBalanceKey,

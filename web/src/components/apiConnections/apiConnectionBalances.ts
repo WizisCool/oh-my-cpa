@@ -11,6 +11,7 @@ import type {
   DeepSeekCurrencyBalance,
   ProviderBalanceItem,
   ProviderBalancesResponse,
+  ProviderItem,
   ProviderKeyBalance,
   RefreshProviderBalancesPayload,
 } from '../../types/providers';
@@ -330,6 +331,19 @@ export function collectUnfetchedEnabledBalanceTargets(
     signatures.push(sig);
   }
   return { connectionIds, signatures };
+}
+
+/**
+ * Resolves a connection's current saved disabled state from the live connection list rather than
+ * the stale editor snapshot taken when the drawer opened.
+ */
+export function isStoredConnectionDisabled(
+  editingConnection: Pick<ProviderItem, 'id' | 'disabled'> | null,
+  liveConnections: readonly Pick<ProviderItem, 'id' | 'disabled'>[],
+): boolean {
+  if (!editingConnection) return false;
+  const live = liveConnections.find((item) => item.id === editingConnection.id);
+  return live ? live.disabled : Boolean(editingConnection.disabled);
 }
 
 /**

@@ -41,7 +41,6 @@ import {
 } from '../components/apiConnections/apiConnectionOverview';
 import { api, describeError } from '../api/client';
 import { DEFAULT_SWR_STALE_TIME_MS, QUERY_KEYS } from '../api/queryKeys';
-import { isDemoMode } from '../types/demoMode';
 import type {
   ProviderBalanceItem,
   ProviderBalancesResponse,
@@ -49,12 +48,13 @@ import type {
   RefreshProviderBalancesPayload,
 } from '../types/providers';
 import {
-  collectUnfetchedEnabledBalanceTargets,
   filterEnabledConnectionBalances,
   formatKeyBalanceError,
+  isStoredConnectionDisabled,
   mergeApiConnectionBalancesResponse,
   summarizeBalanceRefresh,
 } from '../components/apiConnections/apiConnectionBalances';
+import { useAutoRefreshApiConnectionBalances } from '../components/apiConnections/useAutoRefreshApiConnectionBalances';
 import { LoadFailure, useToast } from '../components/feedback';
 import { SearchInput } from '../components/common/SearchInput';
 import { Toolbar } from '../components/common/Toolbar';
@@ -268,32 +268,12 @@ export const ApiConnectionsPage: React.FC = () => {
     [apiConnections],
   );
 
-  const autoFetchedBalanceKeysRef = React.useRef<Set<string>>(new Set());
-  React.useEffect(() => {
-    if (
-      isDemoMode() ||
-      isApiConnectionsLoading ||
-      (hasApiConnectionsError && apiConnections.length === 0) ||
-      refreshBalancesMutation.isPending
-    ) {
-      return;
-    }
-    const { connectionIds, signatures } = collectUnfetchedEnabledBalanceTargets(
-      balancesQuery.data?.providers,
-      disabledConnectionIds,
-      autoFetchedBalanceKeysRef.current,
-    );
-    if (connectionIds.length === 0) return;
-    for (const sig of signatures) autoFetchedBalanceKeysRef.current.add(sig);
-    refreshBalancesMutation.mutate({ provider_ids: connectionIds });
-  }, [
-    apiConnections.length,
-    balancesQuery.data,
+  useAutoRefreshApiConnectionBalances({
+    balancesData: balancesQuery.data,
     disabledConnectionIds,
-    hasApiConnectionsError,
-    isApiConnectionsLoading,
-    refreshBalancesMutation,
-  ]);
+    isConnectionsReady: !isApiConnectionsLoading && !(hasApiConnectionsError && apiConnections.length === 0),
+    refreshMutation: refreshBalancesMutation,
+  });
 
   const balancesByConnectionId = React.useMemo(
     () => filterEnabledConnectionBalances(balancesQuery.data?.providers, disabledConnectionIds),
@@ -620,6 +600,7 @@ export const ApiConnectionsPage: React.FC = () => {
         <ApiConnectionEditorDrawer
           familyDisplayNames={familyDisplayNames}
           storedBalance={editingApiConnection ? balancesByConnectionId.get(editingApiConnection.id) : undefined}
+          isStoredConnectionDisabled={isStoredConnectionDisabled(editingApiConnection, apiConnections)}
           onStoredBalanceUpdated={handleStoredBalanceUpdated}
           createApiConnectionMutation={createApiConnectionMutation}
           updateApiConnectionMutation={updateApiConnectionMutation}

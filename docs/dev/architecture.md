@@ -177,8 +177,9 @@ overrides are permitted only alongside administrator-supplied draft credentials.
 observations are keyed by HMAC fingerprints covering the provider, key, and resolved
 effective route, so changing the deployment outbound policy invalidates inherited
 readings without disturbing explicit per-key routes. Disabled connections are omitted
-from default balance listing and batch refreshes unless explicitly queried from the
-editor drawer (`include_disabled`).
+from default cached balance listings (`GET`) unless a single connection is requested
+by `provider_id`, and are skipped or refused (`409 provider_disabled`) on stored
+balance refreshes (`POST`) unless `include_disabled: true` is specified.
 
 ### Agent and MCP
 
