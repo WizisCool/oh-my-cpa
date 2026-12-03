@@ -366,7 +366,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!password) {
+                  if (!isDemo && !password) {
                     setFieldError(t('auth.required'));
                     inputRef.current?.focus();
                     return;
@@ -395,7 +395,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     size="lg"
                     autoFocus
                     name="password"
-                    required
+                    required={!isDemo}
                     value={password}
                     aria-invalid={Boolean(fieldError) || isRejected || undefined}
                     aria-describedby={fieldError ? 'auth-password-error' : undefined}
@@ -434,7 +434,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     iconPlacement="end"
                     className={`auth-submit ${styles['submit']}`}
                   >
-                    {swap(t('auth.submit'))}
+                    {swap(t(isDemo ? 'demo.enter' : 'auth.submit'))}
                   </Button>
                 </div>
               </form>

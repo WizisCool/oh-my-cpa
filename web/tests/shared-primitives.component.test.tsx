@@ -1045,13 +1045,39 @@ describe('AuthGate mobile session continuity', () => {
       await api.logout();
       returningView.unmount();
       renderGate();
-      expect(await screen.findByLabelText('Management key')).toBeTruthy();
+      const emptyInput = await screen.findByLabelText('Management key');
       expect(screen.queryByTestId('protected-console')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Enter demo' }));
+      expect(await screen.findByTestId('protected-console')).toBeTruthy();
+      expect(emptyInput.hasAttribute('required')).toBe(false);
     } finally {
       await api.logout();
       window.sessionStorage.clear();
       fetchSpy.mockRestore();
       prefsSpy.mockRestore();
+      clearReloadRecoveryState();
+    }
+  });
+
+  it('requires a password before signing in to a normal deployment', async () => {
+    const sessionSpy = vi.spyOn(api, 'getSession').mockResolvedValue({ authenticated: false });
+    const loginSpy = vi.spyOn(api, 'login');
+    try {
+      renderWithOmc(
+        <ThemeProvider>
+          <AuthGate><div data-testid="protected-console">Console ready</div></AuthGate>
+        </ThemeProvider>,
+      );
+      const keyInput = await screen.findByLabelText('Management key');
+      expect(keyInput.hasAttribute('required')).toBe(true);
+      expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+      fireEvent.submit(keyInput.closest('form')!);
+      expect(await screen.findByRole('alert')).toBeTruthy();
+      expect(loginSpy).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('protected-console')).toBeNull();
+    } finally {
+      sessionSpy.mockRestore();
+      loginSpy.mockRestore();
       clearReloadRecoveryState();
     }
   });

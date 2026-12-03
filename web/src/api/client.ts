@@ -436,8 +436,10 @@ export interface AuthSession {
 // sandboxed independently. Never send or retain the visitor's entered password.
 const DEMO_AUTH_STORAGE_KEY = 'omc:demo-authenticated:v1';
 let hasDemoSessionFallback = false;
+let hasDemoStorageWriteFailure = false;
 
 function readDemoSession(): boolean {
+  if (hasDemoStorageWriteFailure) return hasDemoSessionFallback;
   try {
     return window.sessionStorage.getItem(DEMO_AUTH_STORAGE_KEY) === '1'
       || window.localStorage.getItem(DEMO_AUTH_STORAGE_KEY) === '1';
@@ -454,7 +456,9 @@ function writeDemoSession(isAuthenticated: boolean, remember = false): void {
     if (isAuthenticated) {
       (remember ? window.localStorage : window.sessionStorage).setItem(DEMO_AUTH_STORAGE_KEY, '1');
     }
+    hasDemoStorageWriteFailure = false;
   } catch {
+    hasDemoStorageWriteFailure = true;
     // The current page can still sign in when browser storage is unavailable.
   }
 }
