@@ -44,6 +44,7 @@ import {
   quotaWindowPeriod,
   quotaWindowRemaining,
   resolveCredentialQuotaStatusDetail,
+  type CredentialQuotaBoard,
   type CredentialQuotaRow,
   type CredentialQuotaState,
   type QuotaWindowPeriod,
@@ -233,6 +234,48 @@ const SortableQuotaList: React.FC<{ rows: CredentialQuotaRow[]; nowMS: number; p
   );
 };
 
+const FLEET_SEGMENTS = [
+  { id: 'serving', labelKey: 'dash.quota.summary_serving', countOf: (board: CredentialQuotaBoard) => board.servingCount },
+  { id: 'blocked', labelKey: 'dash.quota.summary_blocked', countOf: (board: CredentialQuotaBoard) => board.blockedCount },
+  { id: 'disabled', labelKey: 'dash.quota.summary_disabled', countOf: (board: CredentialQuotaBoard) => board.disabledCount },
+] as const satisfies readonly { id: string; labelKey: MessageKey; countOf: (board: CredentialQuotaBoard) => number }[];
+
+/**
+ * The fleet at a glance: one strip divided among the credentials that serve, the ones that cannot,
+ * and the ones the operator switched off, with the counts as its key. The strip is a picture of the
+ * key, so assistive technology reads the key alone. Only an exception takes its tone's ink; the
+ * serving share is coloured in the strip and stays quiet in the key. Disabled credentials are the
+ * operator's own decision, so they appear only when there are some.
+ */
+const QuotaFleetSummary: React.FC<{ board: CredentialQuotaBoard }> = ({ board }) => {
+  const t = useT();
+  const segments = FLEET_SEGMENTS
+    .map((segment) => ({ ...segment, count: segment.countOf(board) }))
+    .filter((segment) => segment.id !== 'disabled' || segment.count > 0);
+  return (
+    <div className="quota-fleet">
+      <div className="quota-fleet-strip" aria-hidden="true">
+        {segments.map((segment) => segment.count > 0 && (
+          <span key={segment.id} className={`quota-fleet-segment is-${segment.id}`} style={{ flexGrow: segment.count }} />
+        ))}
+      </div>
+      <ul className="quota-fleet-key" aria-label={t('dash.quota.title')}>
+        {segments.map((segment) => (
+          <li
+            key={segment.id}
+            className={cn(`is-${segment.id}`, segment.id === 'blocked' && segment.count > 0 && 'is-exception')}
+            data-quota-fleet={segment.id}
+          >
+            <i className="quota-fleet-swatch" aria-hidden="true" />
+            <span>{t(segment.labelKey)}</span>
+            <b>{segment.count}</b>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
 export interface CredentialQuotaPanelProps {
   pluginLogos?: PluginOAuthLogos;
   /** The login portals multi-portal plugins declare; a credential issued by one draws that portal. */
@@ -302,29 +345,18 @@ export const CredentialQuotaPanel: React.FC<CredentialQuotaPanelProps> = ({
       <div className="quota-inner">
         <div className="quota-head">
           <span className="tile-label">{t('dash.quota.title')}</span>
-          {board && state === 'ready' && (
-            <span className="quota-head-aside">
-            <span className="quota-summary">
-              <span>{t('dash.quota.summary_serving')} <b>{board.servingCount}</b></span>
-              <span className={cn(board.blockedCount > 0 && 'is-blocked')}>
-                {t('dash.quota.summary_blocked')} <b>{board.blockedCount}</b>
-              </span>
-              {board.disabledCount > 0 && (
-                <span>{t('dash.quota.summary_disabled')} <b>{board.disabledCount}</b></span>
-              )}
-            </span>
-            {onRefreshQuota && board.rows.length > 0 && (
-              <RefreshButton
-                size="sm"
-                className="quota-refresh"
-                label={t('quota.btn_refresh_quota')}
-                isRefreshing={isRefreshingQuota}
-                onRefresh={onRefreshQuota}
-              />
-            )}
-            </span>
+          {board && state === 'ready' && onRefreshQuota && board.rows.length > 0 && (
+            <RefreshButton
+              size="sm"
+              className="quota-refresh"
+              label={t('quota.btn_refresh_quota')}
+              isRefreshing={isRefreshingQuota}
+              onRefresh={onRefreshQuota}
+            />
           )}
         </div>
+
+        {board && state === 'ready' && <QuotaFleetSummary board={board} />}
 
         {state === 'loading' && (
           <LoadingRegion>
