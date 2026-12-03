@@ -45,37 +45,58 @@
 ## 界面一览
 
 <div align="center">
-  <img src="docs/images/readme/usage-events.zh.webp" width="100%" alt="请求记录：每条请求的耗时、Token 与费用">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/usage-events.narrow.zh.webp">
+    <img src="docs/images/readme/usage-events.zh.webp" width="100%" alt="请求记录：每条请求的耗时、Token 与费用">
+  </picture>
   <p><b>请求记录</b><br />按模型、提供商、密钥、状态与费用筛选每条请求</p>
 </div>
 
 <div align="center">
-  <img src="docs/images/readme/pricing.zh.webp" width="100%" alt="带匹配筛选、渠道筛选和近 30 天费用的模型定价列表">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/pricing.narrow.zh.webp">
+    <img src="docs/images/readme/pricing.zh.webp" width="100%" alt="带匹配筛选、渠道筛选和近 30 天费用的模型定价列表">
+  </picture>
   <p><b>模型定价</b><br />OpenRouter 自动匹配、渠道倍率与自定义阶梯价目表</p>
 </div>
 
 <div align="center">
-  <img src="docs/images/readme/insights.zh.webp" width="100%" alt="洞察：多维度用量对比与趋势分析">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/insights.narrow.zh.webp">
+    <img src="docs/images/readme/insights.zh.webp" width="100%" alt="洞察：多维度用量对比与趋势分析">
+  </picture>
   <p><b>洞察分析</b><br />多维度对比密钥、模型、提供商用量及流量去向</p>
 </div>
 
 <div align="center">
-  <img src="docs/images/readme/agent.zh.webp" width="100%" alt="智能体：内置对话助手与交互式管理">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/agent.narrow.zh.webp">
+    <img src="docs/images/readme/agent.zh.webp" width="100%" alt="智能体：内置对话助手与交互式管理">
+  </picture>
   <p><b>智能体与 MCP</b><br />自然语言查询用量与带人工审批的安全操作</p>
 </div>
 
 <div align="center">
-  <img src="docs/images/readme/oauth-management.zh.webp" width="100%" alt="OAuth 凭据及其状态与配额">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/oauth-management.narrow.zh.webp">
+    <img src="docs/images/readme/oauth-management.zh.webp" width="100%" alt="OAuth 凭据及其状态与配额">
+  </picture>
   <p><b>OAuth 与窗口预热</b><br />统一管理账号、窗口容量推算与定时预热任务</p>
 </div>
 
 <div align="center">
-  <img src="docs/images/readme/api-connections.zh.webp" width="100%" alt="API 接入列表、启停开关与流量">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/api-connections.narrow.zh.webp">
+    <img src="docs/images/readme/api-connections.zh.webp" width="100%" alt="API 接入列表、启停开关与流量">
+  </picture>
   <p><b>API 接入</b><br />配置上游端点、协议、模型、密钥和优先级，管理启停；兼容端点可免填密钥</p>
 </div>
 
 <div align="center">
-  <img src="docs/images/readme/mobile.zh.webp" alt="手机上的仪表盘、请求记录与 OAuth 管理" width="88%">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/mobile.narrow.zh.webp">
+    <img src="docs/images/readme/mobile.zh.webp" alt="手机尺寸屏幕上的控制台布局" width="88%">
+  </picture>
   <p><b>桌面与移动端</b><br />全路由一致的响应式控制台体验</p>
 </div>
 

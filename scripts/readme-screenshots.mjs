@@ -13,7 +13,10 @@
  * a Chinese picture when the browser can only draw replacement boxes.
  *
  * Feature pictures are cropped to the console's content pane: single-column READMEs
- * shrink them to a phone's width, and the navigation rail is what can be spared.
+ * shrink them to a phone's width, and the navigation rail is what can be spared. Each
+ * feature also gets a `.narrow` variant — the same page in the console's own phone
+ * layout — which the READMEs offer to phone-width readers, where a 1200px capture would
+ * draw its labels at about 4px.
  *
  * Usage:
  *   pnpm build && pnpm readme:screenshots
@@ -68,8 +71,13 @@ const ROUTE_CONTENT_SELECTORS = {
   '/api-connections': '.api-connections-page [data-slot="table-row"]',
 };
 
-function contentSelectorFor(routePath) {
-  const selector = ROUTE_CONTENT_SELECTORS[routePath];
+/** Routes whose list is a different element once the console switches to its phone layout. */
+const PHONE_CONTENT_SELECTORS = {
+  '/api-connections': '[data-testid="phone-row"]',
+};
+
+function contentSelectorFor(routePath, viewport) {
+  const selector = (viewport === PHONE && PHONE_CONTENT_SELECTORS[routePath]) || ROUTE_CONTENT_SELECTORS[routePath];
   if (!selector) throw new Error(`no demo route for ${routePath}`);
   return selector;
 }
@@ -183,7 +191,7 @@ export async function capture(browser, { routePath, mode, lang, viewport, conten
     const password = page.locator('#auth-password');
     await password.fill('demo');
     await password.press('Enter');
-    await page.waitForFunction(hasReadmeScreenshotContent, contentSelectorFor(routePath), { timeout: 30_000 });
+    await page.waitForFunction(hasReadmeScreenshotContent, contentSelectorFor(routePath, viewport), { timeout: 30_000 });
     await page.evaluate(() => document.fonts.ready);
     // Charts draw on animation frames after their data arrives; two frames settle them.
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -194,7 +202,7 @@ export async function capture(browser, { routePath, mode, lang, viewport, conten
       );
     }
     const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    await page.waitForFunction(hasReadmeScreenshotContent, contentSelectorFor(routePath), { timeout: 30_000 });
+    await page.waitForFunction(hasReadmeScreenshotContent, contentSelectorFor(routePath, viewport), { timeout: 30_000 });
     const clip = contentOnly ? await contentPaneClip(page, viewport) : undefined;
     const png = await page.screenshot({ type: 'png', ...(clip ? { clip } : {}) });
     return { dataUrl: `data:image/png;base64,${png.toString('base64')}`, background };
@@ -268,6 +276,29 @@ function phoneDocument(shots) {
 }
 
 /**
+ * The variant a phone-width reader gets: the page's own phone layout at close to its
+ * native size.
+ *
+ * A desktop capture is about 1200 CSS px wide, and a README column on a phone is about
+ * 350, so its 13px labels would land near 4px. This one is 390 CSS px of content drawn
+ * at ~0.85, which is what keeps the filters and headers legible without opening the
+ * original. The frame stays minimal: every pixel of bezel is a pixel of legibility.
+ */
+const NARROW_CSS = `
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: transparent; }
+  #stage { display: inline-block; padding: 16px; }
+  .screen { width: 390px; border-radius: 16px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.32), 0 18px 40px -14px rgba(0, 0, 0, 0.45); }
+  .screen img { display: block; width: 100%; }
+`;
+
+function narrowDocument(shot) {
+  return `<style>${NARROW_CSS}</style><div id="stage"><div class="screen"
+    style="background:${shot.background}"><img src="${shot.dataUrl}"></div></div>`;
+}
+
+/**
  * Renders a composition and writes it as WebP with its transparent margin intact.
  *
  * Chromium screenshots are PNG or JPEG only, and a 2x PNG of a dashboard is several
@@ -316,6 +347,8 @@ async function main(shotNames) {
         if (!shouldCapture(name)) continue;
         const shot = await capture(browser, { routePath, mode, lang, viewport: DESKTOP, contentOnly: true });
         await writeComposition(composer, windowDocument(shot), `${name}.${lang}.webp`);
+        const narrow = await capture(browser, { routePath, mode, lang, viewport: PHONE });
+        await writeComposition(composer, narrowDocument(narrow), `${name}.narrow.${lang}.webp`);
       }
 
       if (shouldCapture('mobile')) {
@@ -324,6 +357,7 @@ async function main(shotNames) {
           phones.push({ ...(await capture(browser, { routePath, mode, lang, viewport: PHONE })), mode });
         }
         await writeComposition(composer, phoneDocument(phones), `mobile.${lang}.webp`);
+        await writeComposition(composer, narrowDocument(phones[0]), `mobile.narrow.${lang}.webp`);
       }
     }
   } finally {
