@@ -885,6 +885,7 @@ func TestConfigETagCheck(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			isolateManagementCache(t, client)
 			// Warm the v8 gate cache once (matching production after Bootstrap).
 			if ok, err := client.SupportsManagementV8(context.Background()); err != nil || !ok {
 				t.Fatalf("SupportsManagementV8 = (%t, %v), want (true, nil)", ok, err)
@@ -946,6 +947,7 @@ func TestConfigETagCheck(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		isolateManagementCache(t, client)
 		if ok, err := client.SupportsManagementV8(context.Background()); err != nil || !ok {
 			t.Fatalf("SupportsManagementV8 = (%t, %v), want (true, nil)", ok, err)
 		}
@@ -989,6 +991,7 @@ func TestConfigETagCheck(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				isolateManagementCache(t, client)
 				if ok, err := client.SupportsManagementV8(context.Background()); err != nil || !ok {
 					t.Fatalf("SupportsManagementV8 = (%t, %v), want (true, nil)", ok, err)
 				}
