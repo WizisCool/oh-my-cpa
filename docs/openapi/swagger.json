@@ -7497,6 +7497,129 @@
         }
       }
     },
+    "/v1/management/providers/balances": {
+      "get": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Return the latest cached balance observations for recognized official DeepSeek providers and for OpenRouter providers with a stored management key, without making outbound requests to DeepSeek or OpenRouter.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "Providers"
+        ],
+        "summary": "List cached official provider balances",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/api.ProviderBalancesResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      }
+    },
+    "/v1/management/providers/balances/refresh": {
+      "post": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Query DeepSeek's balance API with a provider's API keys, or OpenRouter's credits API with its stored management key, for stored providers or an unsaved draft in the editor.",
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "Providers"
+        ],
+        "summary": "Refresh official provider balances",
+        "parameters": [
+          {
+            "description": "Optional stored provider ID(s) or unsaved draft credentials",
+            "name": "body",
+            "in": "body",
+            "schema": {
+              "$ref": "#/definitions/api.RefreshProviderBalancesRequestDTO"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/api.ProviderBalancesResponseDTO"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      }
+    },
     "/v1/management/providers/probe": {
       "post": {
         "security": [
@@ -16377,6 +16500,37 @@
         }
       }
     },
+    "api.DeepSeekBalanceDTO": {
+      "type": "object",
+      "properties": {
+        "balances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/api.DeepSeekCurrencyBalanceDTO"
+          }
+        },
+        "is_available": {
+          "type": "boolean"
+        }
+      }
+    },
+    "api.DeepSeekCurrencyBalanceDTO": {
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string"
+        },
+        "granted_balance": {
+          "type": "string"
+        },
+        "topped_up_balance": {
+          "type": "string"
+        },
+        "total_balance": {
+          "type": "string"
+        }
+      }
+    },
     "api.DeletePluginResponseDTO": {
       "type": "object",
       "properties": {
@@ -17186,6 +17340,20 @@
         }
       }
     },
+    "api.OpenRouterCreditsDTO": {
+      "type": "object",
+      "properties": {
+        "remaining_credits": {
+          "type": "number"
+        },
+        "total_credits": {
+          "type": "number"
+        },
+        "total_usage": {
+          "type": "number"
+        }
+      }
+    },
     "api.PatchProviderStatusResponseDTO": {
       "type": "object",
       "properties": {
@@ -17810,6 +17978,43 @@
         }
       }
     },
+    "api.ProviderBalanceItemDTO": {
+      "type": "object",
+      "properties": {
+        "base_url": {
+          "type": "string"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/api.ProviderKeyBalanceDTO"
+          }
+        },
+        "official_provider": {
+          "type": "string"
+        },
+        "provider_id": {
+          "type": "string"
+        }
+      }
+    },
+    "api.ProviderBalancesResponseDTO": {
+      "type": "object",
+      "properties": {
+        "persist_error": {
+          "type": "string"
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/api.ProviderBalanceItemDTO"
+          }
+        }
+      }
+    },
     "api.ProviderBehaviorDTO": {
       "type": "object",
       "properties": {
@@ -17914,6 +18119,13 @@
             "type": "string"
           }
         },
+        "balance_key_configured": {
+          "description": "BalanceKeyConfigured reports a stored account key the provider's balance is read with\n(OpenRouter's management key). The key is write-only: a save sets or clears it, and a\nread reports only that it exists and, in the key-management projection, its mask.",
+          "type": "boolean"
+        },
+        "balance_key_mask": {
+          "type": "string"
+        },
         "base_url": {
           "type": "string"
         },
@@ -17994,6 +18206,35 @@
         },
         "website": {
           "description": "Website is the provider's own homepage. It is Oh My CPA management metadata\nrather than a CPA configuration field - CPA has nowhere to put it - so it is\nstored beside the display name and joined on the same positional id. Only an\nabsolute http/https URL is ever reported, because the list renders it as a\nlink.",
+          "type": "string"
+        }
+      }
+    },
+    "api.ProviderKeyBalanceDTO": {
+      "type": "object",
+      "properties": {
+        "deepseek": {
+          "$ref": "#/definitions/api.DeepSeekBalanceDTO"
+        },
+        "error": {
+          "type": "string"
+        },
+        "http_status": {
+          "type": "integer"
+        },
+        "key_index": {
+          "type": "integer"
+        },
+        "key_mask": {
+          "type": "string"
+        },
+        "observed_at_ms": {
+          "type": "integer"
+        },
+        "openrouter": {
+          "$ref": "#/definitions/api.OpenRouterCreditsDTO"
+        },
+        "status": {
           "type": "string"
         }
       }
@@ -18719,6 +18960,55 @@
         }
       }
     },
+    "api.RefreshProviderBalanceKeyInputDTO": {
+      "type": "object",
+      "properties": {
+        "api_key": {
+          "type": "string"
+        },
+        "key_index": {
+          "type": "integer"
+        },
+        "proxy_url": {
+          "type": "string"
+        }
+      }
+    },
+    "api.RefreshProviderBalancesRequestDTO": {
+      "type": "object",
+      "properties": {
+        "api_key": {
+          "type": "string"
+        },
+        "balance_key": {
+          "type": "string"
+        },
+        "base_url": {
+          "type": "string"
+        },
+        "key_index": {
+          "type": "integer"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/api.RefreshProviderBalanceKeyInputDTO"
+          }
+        },
+        "provider_id": {
+          "type": "string"
+        },
+        "provider_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "proxy_url": {
+          "type": "string"
+        }
+      }
+    },
     "api.RequestErrorLogsResponseDTO": {
       "type": "object",
       "properties": {
@@ -18956,6 +19246,10 @@
       "type": "object",
       "properties": {
         "api_key": {
+          "type": "string"
+        },
+        "balance_key": {
+          "description": "BalanceKey is the account key the provider's balance is read with (OpenRouter's\nmanagement key), stored sealed by Oh My CPA and never written to CPA. It is\nwrite-only: nil keeps the stored key, a present empty string removes it.",
           "type": "string"
         },
         "base_url": {

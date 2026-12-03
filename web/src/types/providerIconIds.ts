@@ -1,3 +1,4 @@
+import { recognizeOfficialProvider } from './knownProviders';
 import { LOBE_ICON_CATALOG } from './lobeIconCatalog';
 
 /**
@@ -199,6 +200,12 @@ function computeProviderIcon(f: string, n: string, url: string): string | undefi
         return iconId;
       }
     }
+  }
+
+  // 3b. Official endpoint URL recognition (e.g. api.deepseek.com, openrouter.ai, opencode.ai)
+  const official = recognizeOfficialProvider(url);
+  if (official) {
+    return official.iconId;
   }
 
   // 4. Combined match (excluding generic 'compat' token so openai-compatibility doesn't falsely match OpenAI)

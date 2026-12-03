@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/providerid"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
@@ -23,33 +25,101 @@ func (h *Handler) loadProviderNamesStrict(ctx context.Context) (map[string]strin
 	return h.loadStringPreference(ctx, repository.PreferenceProviderNames)
 }
 
-// applyProviderMetadata persists the name and website overlays atomically after
-// CPA accepted the write.
-func (h *Handler) applyProviderMetadata(ctx context.Context, id, name, website string, isWebsiteProvided bool, testModel *string) error {
-	if id == "" || (name == "" && !isWebsiteProvided && testModel == nil) {
+// providerMetadataEdit is the console-owned metadata a provider save writes beside CPA's row,
+// keyed by the row's positional id. A nil or unprovided field leaves the stored value alone.
+type providerMetadataEdit struct {
+	name              string
+	website           string
+	isWebsiteProvided bool
+	testModel         *string
+	// sealedBalanceKey is the encrypted balance key; a present empty string clears it.
+	sealedBalanceKey *string
+}
+
+func (edit providerMetadataEdit) isEmpty() bool {
+	return edit.name == "" && !edit.isWebsiteProvided && edit.testModel == nil && edit.sealedBalanceKey == nil
+}
+
+// value returns what the edit writes into one overlay, starting from the stored value.
+func (edit providerMetadataEdit) value(preference, stored string) string {
+	switch {
+	case preference == repository.PreferenceProviderNames && edit.name != "":
+		return edit.name
+	case preference == repository.PreferenceProviderWebsites && edit.isWebsiteProvided:
+		return edit.website
+	case preference == repository.PreferenceProviderTestModels && edit.testModel != nil:
+		return strings.TrimSpace(*edit.testModel)
+	case preference == repository.PreferenceProviderBalanceKeys && edit.sealedBalanceKey != nil:
+		return *edit.sealedBalanceKey
+	}
+	return stored
+}
+
+// resolveProviderMetadataEdit validates and seals the console-owned fields of a save before any
+// CPA write, so a refused value cannot leave the console and CPA disagreeing.
+func (h *Handler) resolveProviderMetadataEdit(name string, req SaveProviderRequest) (providerMetadataEdit, error) {
+	website, isWebsiteProvided, isWebsiteValid := resolveProviderWebsite(req.Website)
+	if !isWebsiteValid {
+		return providerMetadataEdit{}, newProviderWriteError(http.StatusBadRequest, "website must be an absolute http or https URL")
+	}
+	edit := providerMetadataEdit{name: name, website: website, isWebsiteProvided: isWebsiteProvided, testModel: req.TestModel}
+	spec, isOfficial := providerid.RecognizeEndpoint(req.BaseURL)
+	if !isOfficial || !spec.RequiresBalanceKey {
+		// An endpoint that reads no balance key keeps none: a key left from an earlier endpoint
+		// is cleared by whichever client saved the move, the editor or an Agent alike.
+		if req.BalanceKey != nil && strings.TrimSpace(*req.BalanceKey) != "" {
+			return providerMetadataEdit{}, newProviderWriteError(http.StatusBadRequest, "balance_key does not apply to this provider")
+		}
+		cleared := ""
+		edit.sealedBalanceKey = &cleared
+		return edit, nil
+	}
+	if req.BalanceKey != nil {
+		key, err := normalizeProviderBalanceKey(*req.BalanceKey)
+		if err != nil {
+			return providerMetadataEdit{}, newProviderWriteError(http.StatusBadRequest, err.Error())
+		}
+		sealed := ""
+		if key != "" {
+			if sealed, err = h.sealProviderBalanceKey(key); err != nil {
+				return providerMetadataEdit{}, newProviderWriteError(http.StatusServiceUnavailable, err.Error())
+			}
+		}
+		edit.sealedBalanceKey = &sealed
+	}
+	return edit, nil
+}
+
+// applyProviderMetadata persists the console-owned overlays atomically after CPA accepted the
+// write.
+func (h *Handler) applyProviderMetadata(ctx context.Context, id string, edit providerMetadataEdit) error {
+	if id == "" || edit.isEmpty() {
 		return nil
 	}
-	return h.applyProviderMetadataForIDs(ctx, "", []string{id}, name, website, isWebsiteProvided, testModel)
+	return h.applyProviderMetadataForIDs(ctx, "", []string{id}, edit)
 }
 
 // Appended credential rows inherit the edited row's identity without re-keying
 // any neighbour. All overlays describe the same accepted CPA write and commit in
 // one local transaction, including inherited icons when a save expands a row.
-func (h *Handler) applyProviderMetadataForIDs(ctx context.Context, sourceID string, ids []string, name, website string, isWebsiteProvided bool, testModel *string) error {
+func (h *Handler) applyProviderMetadataForIDs(ctx context.Context, sourceID string, ids []string, edit providerMetadataEdit) error {
 	updates := make(map[string]map[string]string, len(positionalProviderOverlays))
 	for _, preference := range positionalProviderOverlays {
 		if preference == repository.PreferenceProviderNames {
-			if name == "" && sourceID == "" {
+			if edit.name == "" && sourceID == "" {
 				continue
 			}
-			if name != "" && h.beforeProviderNamesSave != nil {
+			if edit.name != "" && h.beforeProviderNamesSave != nil {
 				h.beforeProviderNamesSave()
 			}
 		}
-		if preference == repository.PreferenceProviderWebsites && !isWebsiteProvided && sourceID == "" {
+		if preference == repository.PreferenceProviderWebsites && !edit.isWebsiteProvided && sourceID == "" {
 			continue
 		}
-		if preference == repository.PreferenceProviderTestModels && testModel == nil && sourceID == "" {
+		if preference == repository.PreferenceProviderTestModels && edit.testModel == nil && sourceID == "" {
+			continue
+		}
+		if preference == repository.PreferenceProviderBalanceKeys && edit.sealedBalanceKey == nil && sourceID == "" {
 			continue
 		}
 		// The console-written overlays follow the edited row only when a save expands it into
@@ -62,16 +132,7 @@ func (h *Handler) applyProviderMetadataForIDs(ctx context.Context, sourceID stri
 			return fmt.Errorf("read provider metadata: %w", err)
 		}
 		keyPrefix := overlayKeyPrefix[preference]
-		value := values[keyPrefix+sourceID]
-		if preference == repository.PreferenceProviderNames && name != "" {
-			value = name
-		}
-		if preference == repository.PreferenceProviderWebsites && isWebsiteProvided {
-			value = website
-		}
-		if preference == repository.PreferenceProviderTestModels && testModel != nil {
-			value = strings.TrimSpace(*testModel)
-		}
+		value := edit.value(preference, values[keyPrefix+sourceID])
 		for _, id := range ids {
 			key := keyPrefix + id
 			previous, hasValue := values[key]
@@ -97,6 +158,7 @@ var positionalProviderOverlays = []string{
 	repository.PreferenceProviderNames,
 	repository.PreferenceProviderWebsites,
 	repository.PreferenceProviderTestModels,
+	repository.PreferenceProviderBalanceKeys,
 	repository.PreferenceProviderIcons,
 	repository.PreferenceProviderOrder,
 	repository.PreferenceRoutingCardOrder,
@@ -157,7 +219,7 @@ func (h *Handler) shiftProviderMetadataAfterDelete(ctx context.Context, idPrefix
 
 // moveProviderMetadata shifts the source family's positional overlays and copies
 // the moved row's identity to every destination row in the same local transaction.
-func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, newIDs []string, name, website string, isWebsiteProvided bool, testModel *string) error {
+func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, newIDs []string, edit providerMetadataEdit) error {
 	family, index, err := parseProviderID(oldID)
 	if err != nil {
 		return err
@@ -170,16 +232,7 @@ func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, newIDs
 			return err
 		}
 		keyPrefix := overlayKeyPrefix[preference]
-		value := values[keyPrefix+oldID]
-		if preference == repository.PreferenceProviderNames && name != "" {
-			value = name
-		}
-		if preference == repository.PreferenceProviderWebsites && isWebsiteProvided {
-			value = website
-		}
-		if preference == repository.PreferenceProviderTestModels && testModel != nil {
-			value = strings.TrimSpace(*testModel)
-		}
+		value := edit.value(preference, values[keyPrefix+oldID])
 		values = shiftPositionalProviderIDs(values, keyPrefix+prefix, index)
 		for _, id := range newIDs {
 			delete(values, keyPrefix+id)

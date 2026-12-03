@@ -4,9 +4,10 @@ import React, { useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PlusOutlined } from '../components/icons';
 import { PageHeader } from '../components/common/PageHeader';
+import { RefreshButton } from '../components/common/RefreshButton';
 import { StatTiles } from '../components/common/StatTiles';
 import { StatusLabel, type StatusTone } from '../components/common/StatusLabel';
 
@@ -38,7 +39,16 @@ import {
   type ProviderSortKey,
   type ProviderStatusFilter,
 } from '../components/providers/providerOverview';
-import { api } from '../api/client';
+import { api, describeError } from '../api/client';
+import { DEFAULT_SWR_STALE_TIME_MS, QUERY_KEYS } from '../api/queryKeys';
+import { isDemoMode } from '../types/demoMode';
+import type {
+  ProviderBalanceItem,
+  ProviderBalancesResponse,
+  ProviderItem,
+  RefreshProviderBalancesPayload,
+} from '../types/providers';
+import { formatKeyBalanceError, mergeProviderBalancesResponse, summarizeBalanceRefresh } from '../components/providers/providerBalances';
 import { LoadFailure, useToast } from '../components/feedback';
 import { SearchInput } from '../components/common/SearchInput';
 import { Toolbar } from '../components/common/Toolbar';
@@ -75,6 +85,7 @@ export const ProvidersPage: React.FC = () => {
   const isPhone = useIsPhoneViewport();
   const timeZone = useTimeZone();
   const toast = useToast();
+  const queryClient = useQueryClient();
 
   const { providerIcons, writeProviderIcon, shiftCachedProviderIcons } = useProviderIconOverrides();
   // A plugin-registered provider's own logo outranks everything the console stores
@@ -106,6 +117,10 @@ export const ProvidersPage: React.FC = () => {
     setFormBaseURL,
     formWebsite,
     setFormWebsite,
+    formBalanceKey,
+    setFormBalanceKey,
+    isBalanceKeyRemoved,
+    setIsBalanceKeyRemoved,
     formPrefix,
     setFormPrefix,
     formPriority,
@@ -143,6 +158,8 @@ export const ProvidersPage: React.FC = () => {
     setHeadersSectionOpen,
     modelsSectionOpen,
     setModelsSectionOpen,
+    balanceSectionOpen,
+    setBalanceSectionOpen,
     expandedKeyIds,
     setExpandedKeyIds,
     expandedModelIds,
@@ -221,6 +238,130 @@ export const ProvidersPage: React.FC = () => {
     placeholderData: keepPreviousData,
     meta: { silent: true },
   });
+
+  const balancesQuery = useQuery({
+    queryKey: QUERY_KEYS.providerBalances,
+    queryFn: ({ signal }) => api.getProviderBalances({ signal }),
+    staleTime: DEFAULT_SWR_STALE_TIME_MS,
+    placeholderData: keepPreviousData,
+    meta: { silent: true },
+  });
+
+  const refreshBalancesMutation = useMutation({
+    mutationFn: (payload: RefreshProviderBalancesPayload = {}) => api.refreshProviderBalances(payload),
+    onSuccess: (data, variables) => {
+      queryClient.setQueryData<ProviderBalancesResponse>(
+        QUERY_KEYS.providerBalances,
+        (previous) => mergeProviderBalancesResponse(previous, data, variables),
+      );
+    },
+  });
+
+  const autoFetchedBalanceKeysRef = React.useRef<Set<string>>(new Set());
+  React.useEffect(() => {
+    if (isDemoMode() || refreshBalancesMutation.isPending) return;
+    const items = balancesQuery.data?.providers;
+    if (!items || items.length === 0) return;
+    const missingProviderIds: string[] = [];
+    const signatures: string[] = [];
+    for (const item of items) {
+      const unfetched = item.keys.filter((key) => key.status === 'unfetched');
+      if (unfetched.length === 0) continue;
+      const sig = `${item.provider_id}:${unfetched.map((key) => `${key.key_index}:${key.key_mask}`).join(',')}`;
+      if (autoFetchedBalanceKeysRef.current.has(sig)) continue;
+      missingProviderIds.push(item.provider_id);
+      signatures.push(sig);
+    }
+    if (missingProviderIds.length === 0) return;
+    for (const sig of signatures) autoFetchedBalanceKeysRef.current.add(sig);
+    refreshBalancesMutation.mutate({ provider_ids: missingProviderIds });
+  }, [balancesQuery.data, refreshBalancesMutation]);
+
+  const balancesByProviderId = React.useMemo(() => {
+    const map = new Map<string, ProviderBalanceItem>();
+    for (const item of balancesQuery.data?.providers ?? []) {
+      map.set(item.provider_id, item);
+    }
+    return map;
+  }, [balancesQuery.data]);
+
+  // A provider has a balance to refresh once the server can read it: DeepSeek always, OpenRouter
+  // once its management key is stored.
+  const hasBalanceProviders = balancesByProviderId.size > 0;
+
+  const handleRefreshAllBalances = async () => {
+    if (refreshBalancesMutation.isPending) return;
+    try {
+      const result = await refreshBalancesMutation.mutateAsync({});
+      const outcome = summarizeBalanceRefresh(result);
+      if (outcome.failedKeys > 0 && outcome.okKeys === 0) {
+        toast.error((outcome.firstError && formatKeyBalanceError(outcome.firstError)) || t('pro.balance_error_short'));
+      } else if (outcome.failed > 0) {
+        toast.warning(t('pro.balance_refresh_partial', { failed: outcome.failed, count: outcome.total }));
+      } else if (result.persist_error) {
+        toast.warning(t('pro.balance_persist_warning'));
+      } else {
+        toast.success(t('pro.balance_refreshed_toast', { count: outcome.total }));
+      }
+    } catch (err) {
+      toast.error(describeError(err));
+    }
+  };
+
+  const [refreshingBalanceIds, setRefreshingBalanceIds] = React.useState<Set<string>>(() => new Set());
+  const refreshingBalanceIdsRef = React.useRef<Set<string>>(new Set());
+
+  const effectiveRefreshingBalanceIds = React.useMemo(() => {
+    if (!refreshBalancesMutation.isPending) return refreshingBalanceIds;
+    const combined = new Set(refreshingBalanceIds);
+    const targetedIds = refreshBalancesMutation.variables?.provider_ids;
+    if (targetedIds && targetedIds.length > 0) {
+      for (const id of targetedIds) {
+        combined.add(id);
+      }
+    } else if (refreshBalancesMutation.variables?.provider_id) {
+      combined.add(refreshBalancesMutation.variables.provider_id);
+    } else {
+      for (const id of balancesByProviderId.keys()) {
+        combined.add(id);
+      }
+    }
+    return combined;
+  }, [refreshBalancesMutation.isPending, refreshBalancesMutation.variables, refreshingBalanceIds, balancesByProviderId]);
+
+  const handleRefreshSingleProviderBalance = React.useCallback(async (provider: ProviderItem) => {
+    if (refreshBalancesMutation.isPending || refreshingBalanceIdsRef.current.has(provider.id)) return;
+    refreshingBalanceIdsRef.current.add(provider.id);
+    setRefreshingBalanceIds(new Set(refreshingBalanceIdsRef.current));
+    try {
+      const response = await api.refreshProviderBalances({ provider_id: provider.id });
+      queryClient.setQueryData<ProviderBalancesResponse>(
+        QUERY_KEYS.providerBalances,
+        (previous) => mergeProviderBalancesResponse(previous, response, { provider_id: provider.id }),
+      );
+      const refreshed = response.providers[0];
+      const failedKey = refreshed?.keys.find((key) => key.status === 'error');
+      if (failedKey) {
+        toast.error(formatKeyBalanceError(failedKey) || t('pro.balance_error_short'));
+      } else if (response.persist_error) {
+        toast.warning(t('pro.balance_persist_warning'));
+      } else {
+        toast.success(t('pro.balance_refreshed_one_toast', { name: provider.name }));
+      }
+    } catch (err) {
+      toast.error(describeError(err));
+    } finally {
+      refreshingBalanceIdsRef.current.delete(provider.id);
+      setRefreshingBalanceIds(new Set(refreshingBalanceIdsRef.current));
+    }
+  }, [queryClient, refreshBalancesMutation.isPending, t, toast]);
+
+  const handleStoredBalanceUpdated = React.useCallback((item: ProviderBalanceItem) => {
+    queryClient.setQueryData<ProviderBalancesResponse>(
+      QUERY_KEYS.providerBalances,
+      (previous) => mergeProviderBalancesResponse(previous, { providers: [item] }, { provider_id: item.provider_id }),
+    );
+  }, [queryClient]);
   // Read defensively: the traffic column is an addition to the list, so a malformed answer must
   // leave the column unknown rather than take the page down with it.
   const windowProviders = Array.isArray(trafficQuery.data?.providers) && !trafficQuery.data.partial_errors?.length
@@ -308,11 +449,25 @@ export const ProvidersPage: React.FC = () => {
         title={t('pro.title')}
         mobileActions={(
           <>
+            {hasBalanceProviders && (
+              <RefreshButton
+                label={t('pro.refresh_balances')}
+                isRefreshing={refreshBalancesMutation.isPending}
+                onRefresh={() => void handleRefreshAllBalances()}
+              />
+            )}
             <Button variant="primary" icon={<PlusOutlined />} onClick={handleOpenCreate}>{t('pro.add_provider')}</Button>
           </>
         )}
         actions={(
           <>
+            {hasBalanceProviders && (
+              <RefreshButton
+                label={t('pro.refresh_balances')}
+                isRefreshing={refreshBalancesMutation.isPending}
+                onRefresh={() => void handleRefreshAllBalances()}
+              />
+            )}
             {/* Creating a provider writes the gateway's configuration, which the demonstration
                 refuses; the drawer still opens so the form can be read. */}
             <Button variant="primary" icon={<PlusOutlined />} onClick={handleOpenCreate}>
@@ -422,6 +577,9 @@ export const ProvidersPage: React.FC = () => {
         emptyText={providers.length > 0 ? t('pro.providers_filter_empty') : t('pro.providers_empty')}
         traffic={traffic}
         trafficGrid={trafficGrid}
+        balancesByProviderId={balancesByProviderId}
+        refreshingBalanceIds={effectiveRefreshingBalanceIds}
+        onRefreshBalance={(provider) => void handleRefreshSingleProviderBalance(provider)}
         providerIcons={providerIcons}
         pluginLogos={pluginLogos}
         toggleProviderStatus={toggleProviderStatus}
@@ -447,6 +605,8 @@ export const ProvidersPage: React.FC = () => {
       <DeferredMount isActive={providerDrawerOpen}>
         <ProviderEditorDrawer
           familyDisplayNames={familyDisplayNames}
+          storedBalance={editingProvider ? balancesByProviderId.get(editingProvider.id) : undefined}
+          onStoredBalanceUpdated={handleStoredBalanceUpdated}
           createProviderMutation={createProviderMutation}
           updateProviderMutation={updateProviderMutation}
           providerDrawerOpen={providerDrawerOpen}
@@ -459,6 +619,10 @@ export const ProvidersPage: React.FC = () => {
           setFormBaseURL={setFormBaseURL}
           formWebsite={formWebsite}
           setFormWebsite={setFormWebsite}
+          formBalanceKey={formBalanceKey}
+          setFormBalanceKey={setFormBalanceKey}
+          isBalanceKeyRemoved={isBalanceKeyRemoved}
+          setIsBalanceKeyRemoved={setIsBalanceKeyRemoved}
           formPrefix={formPrefix}
           setFormPrefix={setFormPrefix}
           formPriority={formPriority}
@@ -495,6 +659,8 @@ export const ProvidersPage: React.FC = () => {
           setHeadersSectionOpen={setHeadersSectionOpen}
           modelsSectionOpen={modelsSectionOpen}
           setModelsSectionOpen={setModelsSectionOpen}
+          balanceSectionOpen={balanceSectionOpen}
+          setBalanceSectionOpen={setBalanceSectionOpen}
           expandedKeyIds={expandedKeyIds}
           setExpandedKeyIds={setExpandedKeyIds}
           expandedModelIds={expandedModelIds}

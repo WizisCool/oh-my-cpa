@@ -136,6 +136,7 @@ export default {
   "audit.action.provider.name_clear": "Mengosongkan nama penyedia",
   "audit.action.provider.reveal_keys": "Mendedahkan kunci penyedia",
   "audit.action.provider.probe": "Menguji kesambungan penyedia",
+  "audit.action.provider.balance_check": "Menyemak baki dan had penyedia",
   "audit.action.auth_file.delete": "Memadam fail kelayakan",
   "audit.action.auth_file.download": "Memuat turun fail kelayakan",
   "audit.action.auth_file.fields_read": "Membaca medan kelayakan",

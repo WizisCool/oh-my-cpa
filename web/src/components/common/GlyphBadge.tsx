@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import type { MouseEventHandler, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import type { TipCard } from './tipCard';
 import { Tooltip } from './Tooltip';
 import styles from './GlyphBadge.module.css';
 
@@ -13,7 +14,13 @@ export interface GlyphBadgeProps {
   hint?: string;
   /** The names the figure counts, one a line. */
   items?: readonly string[];
-  tone?: 'warn';
+  /** Multi-fact readout rendered through the shared `TooltipReadout` card. */
+  card?: TipCard | null;
+  tone?: 'warn' | 'danger';
+  /** Optional click handler that turns the badge into a compact button. */
+  onClick?: MouseEventHandler<HTMLButtonElement>;
+  /** Marks an interactive badge as busy without locking its hover hint. */
+  isBusy?: boolean;
   /**
    * Inside a control that already answers for the whole row (a card that opens its editor), the
    * badge is a picture only: no focus stop and no tooltip of its own.
@@ -30,14 +37,29 @@ const MAX_TIP_ITEMS = 8;
  * the fact out on hover and to assistive technology, so the glyph never has to be learnt; the
  * tooltip adds what the badge has no room for, a sentence on what it means or the names it counts.
  */
-export function GlyphBadge({ glyph, children, label, hint, items, tone, isStatic = false, ...data }: GlyphBadgeProps) {
-  const badge = (
+export function GlyphBadge({ glyph, children, label, hint, items, card, tone, onClick, isBusy = false, isStatic = false, ...data }: GlyphBadgeProps) {
+  const badge = onClick && !isStatic ? (
+    <button
+      type="button"
+      className={cn(styles.badge, styles['badge-action'], tone && styles[`badge-${tone}`])}
+      aria-label={label}
+      aria-busy={isBusy || undefined}
+      onClick={onClick}
+      {...data}
+    >
+      <span className={styles.glyph} aria-hidden="true">{glyph}</span>
+      {children}
+    </button>
+  ) : (
     <span className={cn(styles.badge, tone && styles[`badge-${tone}`])} tabIndex={isStatic ? undefined : 0} role="img" aria-label={label} {...data}>
       <span className={styles.glyph} aria-hidden="true">{glyph}</span>
       {children}
     </span>
   );
   if (isStatic) return badge;
+  if (card) {
+    return <Tooltip card={card}>{badge}</Tooltip>;
+  }
   const shown = items?.slice(0, MAX_TIP_ITEMS) ?? [];
   const rest = (items?.length ?? 0) - shown.length;
   const tip = (

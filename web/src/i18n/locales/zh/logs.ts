@@ -133,6 +133,7 @@ export default {
   'audit.action.provider.name_clear': '清除提供商名称',
   'audit.action.provider.reveal_keys': '查看提供商密钥明文',
   'audit.action.provider.probe': '测试提供商连通性',
+  'audit.action.provider.balance_check': '查询提供商余额与额度',
   'audit.action.auth_file.delete': '删除凭证文件',
   'audit.action.auth_file.download': '下载凭证文件',
   'audit.action.auth_file.fields_read': '查看凭证字段',

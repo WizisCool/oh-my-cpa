@@ -92,6 +92,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16px;
   width: 100%;
   padding: 12px 16px;
   border: 0;
@@ -130,8 +131,16 @@
   font-weight: 400;
 }
 
+.section-end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
 .section-chevron {
   display: inline-flex;
+  flex: none;
   color: var(--meta);
   font-size: var(--text-caption);
 }
@@ -444,4 +453,17 @@
   padding: 12px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-lg);
+}
+
+/* ── official balance ───────────────────────────────────────────────────── */
+
+/* The fold clips while it moves, which would shave the group's outer ring to a stray edge until
+   the motion ends. The slot widens the clip by the ring's reach on each side and the body gives it
+   back, so the card stands exactly where it would without the fold. */
+.balance-slot {
+  margin: 0 -4px;
+}
+
+.balance-fold {
+  padding: 1px 4px 0;
 }

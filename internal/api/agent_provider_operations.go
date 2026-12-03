@@ -151,7 +151,7 @@ func (h *Handler) bindProviderOperations(service *operations.Service) {
 		if err := check(id, revision)(ctx); err != nil {
 			return err
 		}
-		return h.applyProviderMetadata(ctx, id, name, "", false, nil)
+		return h.applyProviderMetadata(ctx, id, providerMetadataEdit{name: name})
 	}
 }
 func mapAgentProviderError(err error) error {

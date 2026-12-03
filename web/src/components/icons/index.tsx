@@ -124,6 +124,7 @@ import {
   Unlink,
   Upload,
   Video,
+  Wallet,
   WrapText,
   Wrench,
   X,
@@ -303,6 +304,7 @@ export const SwapOutlined = /*#__PURE__*/ createIcon(ArrowLeftRight, 'omc-icon-s
 export const UpOutlined = /*#__PURE__*/ createIcon(ChevronUp, 'omc-icon-up');
 export const UploadOutlined = /*#__PURE__*/ createIcon(Upload, 'omc-icon-upload');
 export const VerticalAlignTopOutlined = /*#__PURE__*/ createIcon(ArrowUpToLine, 'omc-icon-vertical-align-top');
+export const WalletOutlined = /*#__PURE__*/ createIcon(Wallet, 'omc-icon-wallet');
 export const WarningOutlined = /*#__PURE__*/ createIcon(AlertTriangle, 'omc-icon-warning');
 
 /**

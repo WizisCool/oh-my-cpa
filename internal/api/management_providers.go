@@ -81,6 +81,12 @@ type ProviderItemDTO struct {
 	Website   string `json:"website,omitempty"`
 	TestModel string `json:"test_model,omitempty"`
 
+	// BalanceKeyConfigured reports a stored account key the provider's balance is read with
+	// (OpenRouter's management key). The key is write-only: a save sets or clears it, and a
+	// read reports only that it exists and, in the key-management projection, its mask.
+	BalanceKeyConfigured bool   `json:"balance_key_configured,omitempty"`
+	BalanceKeyMask       string `json:"balance_key_mask,omitempty"`
+
 	// runtimeKeys stays internal so non-reveal projections can recover disabled
 	// auth_indexes and record key masks without exposing plaintext keys in JSON.
 	runtimeKeys          []providerRuntimeKey
@@ -282,6 +288,8 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 	includeKeys := h.revealKeysAllowed(request)
 
 	items, version := h.readProviderItemsWithVersion(request.Context(), client)
+	balanceKeys, _ := h.loadProviderBalanceKeys(request.Context())
+	attachProviderBalanceKeyMasks(items, balanceKeys)
 
 	if !includeKeys {
 		// The sanitized projection keeps the configured/absent signal but
@@ -289,6 +297,7 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 		for index := range items {
 			items[index].APIKey = ""
 			items[index].KeyEntries = nil
+			items[index].BalanceKeyMask = ""
 		}
 	} else {
 		// The reveal is the audit boundary: a masked response carries no credential,

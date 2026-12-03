@@ -30,8 +30,20 @@ import {
   openCodeSessionState,
   withOpenCodeSessionHeader,
 } from '../../src/components/providers/opencodeSession.ts';
+import {
+  isOfficialProviderEndpoint,
+  recognizeOfficialProvider,
+} from '../../src/types/knownProviders.ts';
+import {
+  balanceKeyEdit,
+  buildProviderBalanceTipCard,
+  mergeProviderBalancesResponse,
+  summarizeBalanceRefresh,
+  summarizeProviderBalanceBadge,
+} from '../../src/components/providers/providerBalances.ts';
+import enProviders from '../../src/i18n/locales/en/providers.ts';
 import type { FormHeaderItem } from '../../src/components/providers/managementProviders.ts';
-import type { ProviderItem } from '../../src/types/providers.ts';
+import type { ProviderBalanceItem, ProviderItem } from '../../src/types/providers.ts';
 import { test } from 'vitest';
 
 test('provider console', () => {
@@ -521,4 +533,171 @@ test('provider console', () => {
   // Conflicting ids are left exactly as the operator wrote them.
   const conflicting = [header('x-opencode-session', 'ses_a', 'hdr-1'), header('X-OpenCode-Session', 'ses_b', 'hdr-2')];
   assert.equal(withOpenCodeSessionHeader(conflicting, 'hdr-new'), conflicting);
+
+  // ---- Unified official provider detection and balance formatting ----
+
+  assert.equal(recognizeOfficialProvider('https://api.deepseek.com')?.id, 'deepseek');
+  assert.equal(recognizeOfficialProvider('https://api.deepseek.com/v1')?.id, 'deepseek');
+  assert.equal(recognizeOfficialProvider('https://openrouter.ai/api/v1')?.id, 'openrouter');
+  assert.equal(recognizeOfficialProvider('https://openrouter.ai/api')?.id, 'openrouter');
+  assert.equal(recognizeOfficialProvider('https://opencode.ai/zen/v1')?.id, 'opencode');
+  assert.equal(recognizeOfficialProvider('http://api.deepseek.com'), undefined);
+  assert.equal(recognizeOfficialProvider('https://api.deepseek.com.evil.test'), undefined);
+  assert.equal(isOfficialProviderEndpoint('deepseek', 'https://api.deepseek.com/v1'), true);
+  assert.equal(isOfficialProviderEndpoint('openrouter', 'https://api.deepseek.com/v1'), false);
+  assert.equal(recognizeOfficialProvider('https://api.deepseek.com')?.balanceKey, undefined);
+  assert.equal(
+    recognizeOfficialProvider('https://openrouter.ai/api/v1')?.balanceKey?.createURL,
+    'https://openrouter.ai/settings/management-keys',
+  );
+
+  // The write-only balance key: a typed key replaces, a removal clears, an endpoint that reads
+  // no balance key clears a leftover, and anything else leaves the stored key alone.
+  assert.equal(balanceKeyEdit({ isRequired: true, draft: ' sk-or-v1-new ', isRemoved: false, isStored: true }), 'sk-or-v1-new');
+  assert.equal(balanceKeyEdit({ isRequired: true, draft: '', isRemoved: false, isStored: true }), undefined);
+  assert.equal(balanceKeyEdit({ isRequired: true, draft: '', isRemoved: true, isStored: true }), '');
+  assert.equal(balanceKeyEdit({ isRequired: true, draft: 'sk-or-v1-new', isRemoved: true, isStored: true }), 'sk-or-v1-new');
+  assert.equal(balanceKeyEdit({ isRequired: false, draft: '', isRemoved: false, isStored: true }), '');
+  assert.equal(balanceKeyEdit({ isRequired: false, draft: '', isRemoved: false, isStored: false }), undefined);
+
+  const tEn = (key: string, params?: Record<string, string | number>) => {
+    const table = enProviders as Record<string, string>;
+    let text = table[key] ?? (key === 'quota.just_now' ? 'just now' : key);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        text = text.split(`{${k}}`).join(String(v));
+      }
+    }
+    return text;
+  };
+
+  const deepSeekItem: ProviderBalanceItem = {
+    provider_id: 'openai-compat-0',
+    official_provider: 'deepseek',
+    display_name: 'DeepSeek Official',
+    base_url: 'https://api.deepseek.com/v1',
+    keys: [
+      {
+        key_index: 0,
+        key_mask: 'sk-ds••••••••1234',
+        status: 'ok',
+        observed_at_ms: 1_700_000_000_000,
+        deepseek: {
+          is_available: true,
+          balances: [
+            { currency: 'CNY', total_balance: '110.00', granted_balance: '10.00', topped_up_balance: '100.00' },
+          ],
+        },
+      },
+    ],
+  };
+  const dsBadge = summarizeProviderBalanceBadge(deepSeekItem, tEn);
+  assert.deepEqual(dsBadge, {
+    text: '¥110.00',
+    staticText: '¥110.00',
+    tone: undefined,
+    status: 'ok',
+    label: 'Account balance: ¥110.00',
+  });
+  const unavailableDeepSeek: ProviderBalanceItem = {
+    ...deepSeekItem,
+    keys: [{
+      ...deepSeekItem.keys[0],
+      deepseek: {
+        ...deepSeekItem.keys[0].deepseek!,
+        is_available: false,
+      },
+    }],
+  };
+  assert.deepEqual(summarizeProviderBalanceBadge(unavailableDeepSeek, tEn), {
+    text: '¥110.00',
+    staticText: '¥110.00 (Unavailable)',
+    tone: 'danger',
+    status: 'ok',
+    label: 'Account balance: ¥110.00 (Unavailable)',
+  });
+  const dsTip = buildProviderBalanceTipCard(deepSeekItem, tEn, 1_700_000_010_000);
+  assert.equal(dsTip.heading, 'DeepSeek Balance');
+  assert.equal(dsTip.rows?.some((r) => r.label === 'Total balance' && r.value === '¥110.00'), true);
+  assert.equal(dsTip.rows?.some((r) => r.label === 'Topped-up' && r.value === '¥100.00'), true);
+  assert.equal(dsTip.rows?.some((r) => r.label === 'Granted' && r.value === '¥10.00'), true);
+
+  const multiUnavailableDeepSeek: ProviderBalanceItem = {
+    ...deepSeekItem,
+    keys: [
+      { ...unavailableDeepSeek.keys[0], key_index: 0, key_mask: 'sk-ds••••••••1111' },
+      { ...deepSeekItem.keys[0], key_index: 1, key_mask: 'sk-ds••••••••2222' },
+    ],
+  };
+  const multiDsTip = buildProviderBalanceTipCard(multiUnavailableDeepSeek, tEn, 1_700_000_010_000);
+  assert.equal(multiDsTip.rows?.some((r) => r.label === 'sk-ds••••••••1111' && r.value === '¥110.00 (Unavailable)'), true);
+
+  const openRouterItem: ProviderBalanceItem = {
+    provider_id: 'openai-compat-1',
+    official_provider: 'openrouter',
+    display_name: 'OpenRouter',
+    base_url: 'https://openrouter.ai/api/v1',
+    keys: [
+      {
+        key_index: 0,
+        key_mask: 'sk-or-v1••••••••7890',
+        status: 'ok',
+        observed_at_ms: 1_700_000_000_000,
+        openrouter: { total_credits: 100.5, total_usage: 25.75, remaining_credits: 74.75 },
+      },
+    ],
+  };
+  assert.equal(summarizeProviderBalanceBadge(openRouterItem, tEn)?.text, '$74.75');
+  const orTip = buildProviderBalanceTipCard(openRouterItem, tEn, 1_700_000_010_000);
+  assert.equal(orTip.heading, 'OpenRouter Credits');
+  assert.equal(orTip.rows?.some((r) => r.label === 'Credits purchased' && r.value === '$100.50'), true);
+  assert.equal(orTip.rows?.some((r) => r.label === 'Credits used' && r.value === '$25.75'), true);
+  const spentOpenRouter: ProviderBalanceItem = {
+    ...openRouterItem,
+    keys: [{ ...openRouterItem.keys[0], openrouter: { total_credits: 10, total_usage: 10, remaining_credits: 0 } }],
+  };
+  assert.equal(summarizeProviderBalanceBadge(spentOpenRouter, tEn)?.tone, 'warn');
+
+  const merged = mergeProviderBalancesResponse(
+    { providers: [deepSeekItem, openRouterItem] },
+    { providers: [{ ...openRouterItem, display_name: 'Updated OR' }] },
+    { provider_id: 'openai-compat-1' },
+  );
+  assert.equal(merged.providers.length, 2);
+  assert.equal(merged.providers[0].display_name, 'DeepSeek Official');
+  assert.equal(merged.providers[1].display_name, 'Updated OR');
+
+  // Two refreshes of one provider can land in either order: an older reading of the same keys
+  // never replaces a newer one, while a reading of different keys always does.
+  const newer: ProviderBalanceItem = { ...openRouterItem, keys: [{ ...openRouterItem.keys[0], observed_at_ms: 2_000 }] };
+  const older: ProviderBalanceItem = { ...openRouterItem, keys: [{ ...openRouterItem.keys[0], observed_at_ms: 1_000 }] };
+  assert.equal(
+    mergeProviderBalancesResponse({ providers: [newer] }, { providers: [older] }, { provider_id: 'openai-compat-1' }).providers[0],
+    newer,
+  );
+  const rotated: ProviderBalanceItem = { ...older, keys: [{ ...older.keys[0], key_mask: 'sk-or-v1••••••••0000' }] };
+  assert.equal(
+    mergeProviderBalancesResponse({ providers: [newer] }, { providers: [rotated] }, { provider_id: 'openai-compat-1' }).providers[0],
+    rotated,
+  );
+
+  // A full refresh finishing after a newer editor reading keeps that reading too.
+  const fullMerge = mergeProviderBalancesResponse({ providers: [newer] }, { providers: [older] });
+  assert.equal(fullMerge.providers[0], newer);
+
+  const failedKey = { ...deepSeekItem.keys[0], status: 'error' as const, error: 'HTTP 401: unauthorized', http_status: 401 };
+  assert.deepEqual(
+    summarizeBalanceRefresh({ providers: [deepSeekItem, openRouterItem] }),
+    { total: 2, failed: 0, okKeys: 2, failedKeys: 0, firstError: undefined },
+  );
+  assert.deepEqual(
+    summarizeBalanceRefresh({ providers: [{ ...deepSeekItem, keys: [failedKey] }, openRouterItem] }),
+    { total: 2, failed: 1, okKeys: 1, failedKeys: 1, firstError: failedKey },
+  );
+  // One good and one failed key on the only provider is a partial refresh, not a failed one.
+  const mixed = summarizeBalanceRefresh({
+    providers: [{ ...deepSeekItem, keys: [deepSeekItem.keys[0], { ...failedKey, key_index: 1 }] }],
+  });
+  assert.equal(mixed.failed, 1);
+  assert.equal(mixed.okKeys > 0 && mixed.failedKeys > 0, true);
 });

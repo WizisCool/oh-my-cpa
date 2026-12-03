@@ -158,6 +158,10 @@ export interface ProviderItem {
    *  http/https URL or absent. */
   website?: string;
   test_model?: string;
+  /** A stored account key reads this provider's balance (OpenRouter's management key). */
+  balance_key_configured?: boolean;
+  /** The stored account key's mask; the key itself is write-only. */
+  balance_key_mask?: string;
   prefix?: string;
   priority?: number;
   disable_cooling?: boolean;
@@ -215,8 +219,74 @@ export interface SaveProviderPayload {
   website?: string;
   /** Absent preserves the saved choice; empty selects automatic. */
   test_model?: string;
+  /** Write-only account key for the provider's balance: absent keeps the stored key, empty removes it. */
+  balance_key?: string;
   /** Authoritative for cooling, retry and error rules when present; `disable_cooling` is then ignored. */
   runtime_policy?: ProviderRuntimePolicy;
   /** Sets only the switches it names. */
   behavior?: ProviderBehavior;
 }
+
+export interface DeepSeekCurrencyBalance {
+  currency: string;
+  total_balance: string;
+  granted_balance: string;
+  topped_up_balance: string;
+}
+
+export interface DeepSeekBalance {
+  is_available: boolean;
+  balances: DeepSeekCurrencyBalance[];
+}
+
+/** OpenRouter account credits, read with the provider's stored management key. */
+export interface OpenRouterCredits {
+  total_credits: number;
+  total_usage: number;
+  remaining_credits: number;
+}
+
+export type ProviderKeyBalanceStatus = 'ok' | 'error' | 'unfetched';
+
+export interface ProviderKeyBalance {
+  key_index: number;
+  key_mask: string;
+  status: ProviderKeyBalanceStatus;
+  observed_at_ms?: number;
+  error?: string;
+  http_status?: number;
+  deepseek?: DeepSeekBalance;
+  openrouter?: OpenRouterCredits;
+}
+
+export interface ProviderBalanceItem {
+  provider_id: string;
+  official_provider: 'deepseek' | 'openrouter' | string;
+  display_name: string;
+  base_url: string;
+  keys: ProviderKeyBalance[];
+}
+
+export interface ProviderBalancesResponse {
+  providers: ProviderBalanceItem[];
+  persist_error?: string;
+}
+
+export interface RefreshProviderBalanceKeyInput {
+  key_index?: number;
+  api_key: string;
+  proxy_url?: string;
+}
+
+export interface RefreshProviderBalancesPayload {
+  provider_id?: string;
+  provider_ids?: string[];
+  base_url?: string;
+  api_key?: string;
+  proxy_url?: string;
+  key_index?: number;
+  keys?: RefreshProviderBalanceKeyInput[];
+  /** A draft provider's account key, for a provider whose balance needs one (OpenRouter). */
+  balance_key?: string;
+}
+

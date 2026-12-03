@@ -136,6 +136,7 @@ export default {
   "audit.action.provider.name_clear": "清除供應商名稱",
   "audit.action.provider.reveal_keys": "檢視供應商金鑰明文",
   "audit.action.provider.probe": "測試供應商連通性",
+  "audit.action.provider.balance_check": "查詢供應商餘額與額度",
   "audit.action.auth_file.delete": "刪除憑證檔案",
   "audit.action.auth_file.download": "下載憑證檔案",
   "audit.action.auth_file.fields_read": "檢視憑證欄位",

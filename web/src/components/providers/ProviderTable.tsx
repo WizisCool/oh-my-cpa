@@ -15,14 +15,15 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '../common/Switch';
 import { PriorityBadge } from '../common/PriorityBadge';
 import { GlyphBadge } from '../common/GlyphBadge';
-import { BoxOutlined, DeleteOutlined, EditOutlined, ExternalLinkOutlined, KeyOutlined, MoreOutlined, PictureOutlined, RenameOutlined, TagOutlined } from '../icons';
+import { BoxOutlined, DeleteOutlined, EditOutlined, ExternalLinkOutlined, KeyOutlined, MoreOutlined, PictureOutlined, ReloadOutlined, RenameOutlined, TagOutlined, WalletOutlined } from '../icons';
 import type { ColumnsType } from '@/components/common/DataTable';
 
 import { useT } from '../../i18n';
 import { LobeIcon, ProviderMark } from '../LobeIcon';
 import { safeExternalURL } from '../../utils/externalUrl';
 import { type PluginOAuthLogos } from '../../types/pluginOAuthProviders';
-import type { ProviderItem } from '../../types/providers';
+import type { ProviderBalanceItem, ProviderItem } from '../../types/providers';
+import { recognizeOfficialProvider } from '../../types/knownProviders';
 import { matchProviderFamily } from '../../types/providerFamilies';
 import { successRateTone } from '../../types/usageEventMetrics';
 import { ResponsiveList } from '../common/ResponsiveList';
@@ -38,6 +39,7 @@ import {
   providerKeyCount,
   type ProviderTraffic,
 } from './providerOverview';
+import { buildProviderBalanceTipCard, summarizeProviderBalanceBadge } from './providerBalances';
 import { Tag } from '../common/Tag';
 import { ConfirmAction } from '../common/ConfirmAction';
 import { Tooltip } from '../common/Tooltip';
@@ -61,6 +63,12 @@ interface ProviderTableProps {
   traffic: Map<string, ProviderTraffic> | undefined;
   /** The window's bucket grid for each row's activity strip; absent where no strip is drawn. */
   trafficGrid?: TrafficGrid;
+  /** Cached official DeepSeek / OpenRouter balance and limit observations by provider id. */
+  balancesByProviderId?: Map<string, ProviderBalanceItem>;
+  /** Provider ids currently refreshing balance/limit readings. */
+  refreshingBalanceIds?: ReadonlySet<string>;
+  /** Refreshes a single official provider's balance and limit readings. */
+  onRefreshBalance?: (provider: ProviderItem) => void;
   providerIcons: Record<string, string>;
   /** Logos published by installed plugins, keyed by the OAuth provider they register. */
   pluginLogos?: PluginOAuthLogos;
@@ -131,6 +139,9 @@ export function ProviderTable({
   emptyText,
   traffic,
   trafficGrid,
+  balancesByProviderId,
+  refreshingBalanceIds,
+  onRefreshBalance,
   providerIcons,
   pluginLogos,
   toggleProviderStatus,
@@ -203,7 +214,12 @@ export function ProviderTable({
         // in a column of its own because most rows have none, and a column of "none" was the
         // widest empty space on the page.
         const upstreamName = record.upstream_name && record.upstream_name !== record.name ? record.upstream_name : '';
-        const hasMeta = Boolean(record.prefix) || Boolean(upstreamName);
+        const officialProvider = recognizeOfficialProvider(record.base_url);
+        const balanceItem = officialProvider?.supportsBalance ? balancesByProviderId?.get(record.id) : undefined;
+        const balanceSummary = summarizeProviderBalanceBadge(balanceItem, t);
+        const balanceTipCard = balanceItem && balanceSummary ? buildProviderBalanceTipCard(balanceItem, t) : undefined;
+        const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
+        const hasMeta = Boolean(record.prefix) || Boolean(upstreamName) || Boolean(balanceSummary);
         return (
           <div className={styles['provider-identity']}>
             {!isPhone && <RowContextHandle name={record.name} />}
@@ -263,6 +279,19 @@ export function ProviderTable({
                         {record.prefix}
                       </span>
                     </Tooltip>
+                  )}
+                  {balanceSummary && (
+                    <GlyphBadge
+                      glyph={isRefreshingBalance ? <ReloadOutlined spin /> : <WalletOutlined />}
+                      label={onRefreshBalance ? t('pro.balance_badge_refresh_label', { summary: balanceSummary.staticText }) : balanceSummary.label}
+                      card={balanceTipCard}
+                      tone={balanceSummary.tone}
+                      isBusy={isRefreshingBalance}
+                      onClick={onRefreshBalance ? () => onRefreshBalance(record) : undefined}
+                      data-testid="provider-balance-badge"
+                    >
+                      <span>{balanceSummary.text}</span>
+                    </GlyphBadge>
                   )}
                   {upstreamName && <span className={styles['provider-meta-text']}>{upstreamName}</span>}
                 </div>
@@ -469,6 +498,10 @@ export function ProviderTable({
     const tone = successRateTone(row?.successRate);
     const isLowRate = row !== undefined && row.total > 0 && (tone === 'warn' || tone === 'danger');
     const health = healthLabel(record, 'small');
+    const officialProvider = recognizeOfficialProvider(record.base_url);
+    const balanceItem = officialProvider?.supportsBalance ? balancesByProviderId?.get(record.id) : undefined;
+    const balanceSummary = summarizeProviderBalanceBadge(balanceItem, t);
+    const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
     const isRenaming = renamingID === record.id;
     const confirmDelete = () => modal.confirm({
       title: t('pro.delete_provider_confirm'),
@@ -495,6 +528,17 @@ export function ProviderTable({
         </span>
         <span className={styles['phone-card-health']}>
           {health}
+          {balanceSummary && (
+            <GlyphBadge
+              isStatic
+              glyph={isRefreshingBalance ? <ReloadOutlined spin /> : <WalletOutlined />}
+              label={balanceSummary.label}
+              tone={balanceSummary.tone}
+              data-testid="provider-balance-badge"
+            >
+              <span>{balanceSummary.staticText}</span>
+            </GlyphBadge>
+          )}
           {row && (
             <span className={styles['phone-card-traffic']}>
               <MetaLine>
@@ -556,6 +600,15 @@ export function ProviderTable({
                 <DropdownMenuItem icon={<PictureOutlined />} onClick={() => openIconPicker(record)}>
                   {t('pro.change_icon')}
                 </DropdownMenuItem>
+                {onRefreshBalance && officialProvider?.supportsBalance && (
+                  <DropdownMenuItem
+                    icon={<ReloadOutlined spin={isRefreshingBalance} />}
+                    disabled={isRefreshingBalance}
+                    onClick={() => onRefreshBalance(record)}
+                  >
+                    {t('pro.balance_refresh_one')}
+                  </DropdownMenuItem>
+                )}
                 {website && (
                   <DropdownMenuLinkItem
                     icon={<ExternalLinkOutlined />}
