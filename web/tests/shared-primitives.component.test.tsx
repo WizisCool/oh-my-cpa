@@ -2695,7 +2695,7 @@ describe('RoutingPanel', () => {
       await client.refetchQueries({ queryKey: ['usage-routing'] });
     });
     await waitFor(() => expect(packets()).toBe(1));
-    expect(screen.getByTestId('routing-rate').textContent).toContain('3');
+    expect(screen.getByTestId('routing-pulse-requests').textContent).toContain('3');
 
   });
 

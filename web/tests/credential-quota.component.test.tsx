@@ -44,6 +44,7 @@ import type { ManagementAuthFile } from '../src/types/managementAuthFile';
 import type { CodexResetCreditsInfo, QuotaItem, QuotaWindow, QuotaWindowCapacity } from '../src/types/quota';
 
 vi.mock('../src/components/dashboard/RollingNumber', () => ({
+  RollingNumberGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   RollingNumber: ({ readout }: { readout?: { number: number; prefix?: string; suffix: string; format: Intl.NumberFormatOptions } }) =>
     <>{readout ? `${readout.prefix ?? ''}${new Intl.NumberFormat('en', readout.format).format(readout.number)}${readout.suffix}` : '—'}</>,
 }));

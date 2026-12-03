@@ -16,6 +16,7 @@ import { test } from 'vitest';
 import { DashboardTilesPlaceholder } from '../../src/components/dashboard/DashboardSkeleton.tsx';
 import { I18nProvider } from '../../src/i18n/index.tsx';
 import { DEFAULT_DASHBOARD_LAYOUT } from '../../src/types/dashboardLayout.ts';
+import { resolveTpsFlowReadout } from '../../src/types/tokenDisplay.ts';
 
 import {
   MAX_DRAWN_PER_STAGE,
@@ -30,6 +31,7 @@ import {
   pruneRoutingRecords,
   reconcilePresence,
   routesFinishedSince,
+  routingPulse,
   type Presence,
   type RoutingNode,
   type RoutingTopology,
@@ -68,6 +70,28 @@ test('an attempt belongs to the minute it finished in, however long ago it start
   const records = new Map([[1, long], [2, old]]);
   assert.deepEqual(liveRecords(records, NOW, MINUTE).map((record) => record.id), [1]);
   assert.deepEqual([...pruneRoutingRecords(records, NOW, MINUTE).keys()], [1]);
+});
+
+test('the pulse sums the window: tokens, duration-weighted TPS and one pooled cache rate', () => {
+  const tokens = (input: number, output: number, cacheRead: number) => ({
+    input, output, reasoning: 0, cached: 0, cache_read: cacheRead, cache_creation: 0, total: input + output,
+  });
+  const records = [
+    event(1, { tokens: tokens(1000, 200, 800), latency_ms: 2000, ttft_ms: 1000 }),
+    event(2, { tokens: tokens(1000, 50, 0), latency_ms: 1000 }),
+    event(3, { failed: true }),
+  ];
+  const pulse = routingPulse(records, 'include_ttft');
+  assert.equal(pulse.tokens, 2250);
+  assert.equal(pulse.tps, (250 * 1000) / 3000);
+  assert.equal(pulse.cacheRate, 40);
+  // Without a first-token time an attempt has no streaming rate, so it leaves the TPS altogether.
+  assert.equal(routingPulse(records, 'exclude_ttft').tps, 200);
+  assert.deepEqual(routingPulse([event(4)]), { tokens: 0, tps: null, cacheRate: null });
+
+  assert.deepEqual(resolveTpsFlowReadout(pulse.tps), { number: 83.3, suffix: '', format: { minimumFractionDigits: 1, maximumFractionDigits: 1 } });
+  assert.equal(resolveTpsFlowReadout(1234.5)?.number, 1235);
+  assert.equal(resolveTpsFlowReadout(null), undefined);
 });
 
 test('a full read replaces the window; an incremental read adds to it', () => {

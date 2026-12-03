@@ -45,18 +45,55 @@
   background: var(--success);
 }
 
-/* The minute's request rate, the one figure the card leads with. */
-.rate {
-  color: var(--muted);
+/* The minute's figures, set as quietly as the title they share a line with: each a caption label
+   and its rolling figure on one baseline, the figure alone in the reading ink. The map stays the
+   card's subject; this is its legend. */
+.pulse {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin: 0;
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+
+.pulse-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
   white-space: nowrap;
 }
 
-.rate b {
+.pulse-label {
+  color: var(--muted);
+}
+
+/* The rolling figure carries its own 0.25em roll mask above and below; the negative margin hands
+   that room back so the line keeps the caption's height. */
+.pulse-value {
+  margin: -0.25em 0;
   color: var(--fg);
-  font-weight: 500;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A narrow card: the line drops under the title and spreads its four readings across the width,
+   so each has room to grow a digit without nudging the rest. */
+@container routingmap (width < 640px) {
+  .pulse {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+}
+
+/* A phone held upright: each label sits over its figure, still one quiet row of four. */
+@container routingmap (width < 360px) {
+  .pulse-stat {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
 }
 
 .alert {
