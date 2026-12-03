@@ -14,6 +14,7 @@ import { ConfirmAction } from '../common/ConfirmAction';
 import { CopyButton } from '../common/CopyButton';
 import { StatusLabel } from '../common/StatusLabel';
 import { TrafficCell } from '../common/TrafficCell';
+import type { TrafficGrid } from '../dashboard/dashboardProvidersLogic';
 import { Meter } from '../common/Meter';
 import { Count } from '../common/Count';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
@@ -33,6 +34,8 @@ export interface ApiKeysListProps {
   isBlocked?: boolean;
   /** False until the window's traffic has been read, so no row claims to be idle before it is known. */
   isUsageKnown: boolean;
+  /** The window's bucket grid for each row's activity strip; absent where no strip is drawn. */
+  trafficGrid?: TrafficGrid;
   /** The empty copy: no key configured, or none matching the filters. */
   emptyText: React.ReactNode;
   formatTime: (ms: number) => string;
@@ -57,6 +60,7 @@ export const ApiKeysList: React.FC<ApiKeysListProps> = ({
   isLoading,
   isBlocked,
   isUsageKnown,
+  trafficGrid,
   emptyText,
   formatTime,
   isBusy = false,
@@ -145,7 +149,13 @@ export const ApiKeysList: React.FC<ApiKeysListProps> = ({
     return { total: requests, successRate: requests > 0 ? ((requests - failed) / requests) * 100 : null };
   };
 
-  const trafficCell = (record: ApiKeyRecord) => <TrafficCell traffic={trafficOf(record)} />;
+  const trafficCell = (record: ApiKeyRecord) => {
+    const traffic = trafficOf(record);
+    const activity = traffic && trafficGrid
+      ? { name: nameOf(record), buckets: record.usage?.buckets ?? [], grid: trafficGrid }
+      : undefined;
+    return <TrafficCell traffic={traffic} activity={activity} />;
+  };
 
   const tokensCell = (record: ApiKeyRecord) => {
     // A dash is unknown usage; a key the window saw nothing from used zero tokens, as its

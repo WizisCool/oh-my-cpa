@@ -2,7 +2,7 @@ import type { ProviderItem } from '../../types/providers';
 import { matchProviderFamily } from '../../types/providerFamilies';
 import { successRateTone } from '../../types/usageEventMetrics';
 import { aggregateProviders } from '../dashboard/dashboardProvidersLogic';
-import type { WindowCredentialTraffic, WindowProviderTraffic } from '../../types/dashboard';
+import type { TrafficBucket, WindowCredentialTraffic, WindowProviderTraffic } from '../../types/dashboard';
 
 /** The status tiles, in reading order; each one is also the list's status filter. */
 export const PROVIDER_STATUS_FILTERS = ['all', 'active', 'disabled', 'attention'] as const;
@@ -14,6 +14,8 @@ export interface ProviderTraffic {
   success: number;
   /** 0-100, or null when the window served nothing. */
   successRate: number | null;
+  /** The same traffic per bucket of the window's grid, ascending, idle buckets omitted. */
+  buckets: TrafficBucket[];
 }
 
 export interface ProviderListFilters {
@@ -116,24 +118,38 @@ export function providerTrafficById(
       total: row.total,
       success: row.success,
       successRate: row.successRate,
+      buckets: row.buckets,
     });
   }
   return traffic;
 }
 
 /**
- * needsAttention answers "is this provider switched on but unable to serve well?".
+ * A provider's health, the one verdict the status column, the phone card and the status tiles read.
  *
- * A switched-off provider is the operator's decision, not a fault, so it never counts. A
- * switched-on one counts when it holds no key - CPA has nothing to authenticate with - or when
- * its window's success rate falls below the console's healthy band (`successRateTone`), the
- * same band that colours the rate everywhere else.
+ * A switched-off provider is the operator's decision, not a fault, so it carries no verdict. A
+ * switched-on one is unable to serve when it holds no key - CPA has nothing to authenticate with -
+ * and degraded when its window's success rate falls below the console's healthy band
+ * (`successRateTone`), the same band that colours the rate everywhere else.
  */
-export function needsAttention(provider: ProviderItem, isEnabled: boolean, traffic: ProviderTraffic | undefined): boolean {
-  if (!isEnabled) return false;
-  if (providerKeyCount(provider) === 0) return true;
+export type ProviderHealth =
+  | { kind: 'disabled' }
+  | { kind: 'no-key' }
+  | { kind: 'degraded'; tone: 'warn' | 'danger' }
+  | { kind: 'healthy' };
+
+export function providerHealth(provider: ProviderItem, isEnabled: boolean, traffic: ProviderTraffic | undefined): ProviderHealth {
+  if (!isEnabled) return { kind: 'disabled' };
+  if (providerKeyCount(provider) === 0) return { kind: 'no-key' };
   const tone = successRateTone(traffic?.successRate);
-  return tone === 'warn' || tone === 'danger';
+  if (tone === 'warn' || tone === 'danger') return { kind: 'degraded', tone };
+  return { kind: 'healthy' };
+}
+
+/** needsAttention answers "is this provider switched on but unable to serve well?". */
+export function needsAttention(provider: ProviderItem, isEnabled: boolean, traffic: ProviderTraffic | undefined): boolean {
+  const { kind } = providerHealth(provider, isEnabled, traffic);
+  return kind === 'no-key' || kind === 'degraded';
 }
 
 /** Whether the search text names the row: its name, endpoint, prefix, id or one of its models. */
@@ -197,7 +213,7 @@ export function summarizeProviders(
 export function totalProviderTraffic(
   providers: readonly ProviderItem[],
   traffic: Map<string, ProviderTraffic> | undefined,
-): ProviderTraffic | undefined {
+): Omit<ProviderTraffic, 'buckets'> | undefined {
   if (!traffic) return undefined;
   let total = 0;
   let success = 0;

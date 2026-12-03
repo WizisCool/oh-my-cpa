@@ -4,6 +4,7 @@ import type { ProviderItem } from '../../types/providers';
 import type { TrafficBucket, WindowCredentialTraffic, WindowProviderTraffic } from '../../types/dashboard';
 import { type PluginOAuthLogos } from '../../types/pluginOAuthProviders';
 import { CREDENTIAL_PROVIDERS, getCredentialProviderMetadata, providerDisplayName } from '../../types/providerMetadata';
+import { formatMinuteSpan } from '../../utils/dateTimeFormat';
 
 export type ProviderKind = 'oauth' | 'ai_provider';
 export type ProviderManagementTarget = 'auth_files' | 'ai_providers';
@@ -188,6 +189,24 @@ export function activityBlocks(buckets: readonly TrafficBucket[], fromMs: number
     closing.successRate = (Math.max(0, closing.total - closing.failure) / closing.total) * 100;
   }
   return blocks;
+}
+
+/** A window's bucket grid, which every row's activity strip is laid on, and each bucket's label. */
+export interface TrafficGrid {
+  fromMs: number;
+  toMs: number;
+  bucketMs: number;
+  labels: readonly string[];
+}
+
+/**
+ * trafficGrid resolves the grid a windowed read was answered on, once for every row that shares
+ * it; `undefined` when the read carries no grid, so no strip claims the rows sat idle.
+ */
+export function trafficGrid(fromMs: number, toMs: number, bucketMs: number, timeZone: string): TrafficGrid | undefined {
+  if (!(bucketMs > 0) || toMs <= fromMs) return undefined;
+  const labels = activityBlocks([], fromMs, toMs, bucketMs).map((block) => formatMinuteSpan(block.startMs, block.endMs, timeZone));
+  return { fromMs, toMs, bucketMs, labels };
 }
 
 export interface AggregateProvidersOptions {

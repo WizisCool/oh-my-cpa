@@ -4028,7 +4028,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Return observed request counts and last-use timestamps grouped by client key fingerprint.",
+        "description": "Return observed request counts, last-use timestamps and per-bucket activity grouped by client key fingerprint.",
         "produces": [
           "application/json"
         ],
@@ -15900,6 +15900,13 @@
     "api.ClientKeyUsageDTO": {
       "type": "object",
       "properties": {
+        "buckets": {
+          "description": "Buckets is the same traffic on the response's `bucket_ms` grid, ascending; only buckets\nthat served a request are sent, so an absent bucket is an idle one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/api.dashboardTrafficBucket"
+          }
+        },
         "failed": {
           "type": "integer"
         },
@@ -15920,6 +15927,10 @@
     "api.ClientKeyUsageResponseDTO": {
       "type": "object",
       "properties": {
+        "bucket_ms": {
+          "description": "BucketMS is the activity grid each key's buckets sit on; zero when the buckets could not be\nread, in which case every key's buckets are empty rather than claiming an idle window.",
+          "type": "integer"
+        },
         "usage": {
           "type": "array",
           "items": {

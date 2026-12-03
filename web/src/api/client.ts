@@ -854,8 +854,8 @@ export const api = {
 
   async getClientKeyUsage(
     query: string,
-  ): Promise<{ window: { from: number; to: number }; usage: ClientKeyUsageItem[] }> {
-    return request<{ window: { from: number; to: number }; usage: ClientKeyUsageItem[] }>(
+  ): Promise<{ window: { from: number; to: number }; bucket_ms?: number; usage: ClientKeyUsageItem[] }> {
+    return request<{ window: { from: number; to: number }; bucket_ms?: number; usage: ClientKeyUsageItem[] }>(
       `/management/client-key-usage${query ? `?${query}` : ''}`,
       { method: 'GET' },
     );

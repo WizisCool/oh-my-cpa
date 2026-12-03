@@ -20,6 +20,8 @@ import { SUCCESS_RATE_HEALTHY_PERCENT, successRateTone } from '../types/usageEve
 import { useProviderIconOverrides } from '../components/providers/useProviderIconOverrides';
 import { usePluginOAuthLogos } from '../hooks/usePluginOAuthLogos';
 import { useIsPhoneViewport } from '../hooks/useIsPhoneViewport';
+import { useTimeZone } from '../utils/TimeZoneProvider';
+import { trafficGrid as resolveTrafficGrid } from '../components/dashboard/dashboardProvidersLogic';
 import { useProviderList } from '../components/providers/useProviderList';
 import { useProviderManagement } from '../components/providers/useProviderManagement';
 
@@ -58,7 +60,8 @@ const TRAFFIC_WINDOW_QUERY = 'preset=24h';
 const STATUS_TILES: readonly { key: ProviderStatusFilter; tone: StatusTone; labelKey: MessageKey }[] = [
   { key: 'all', tone: 'neutral', labelKey: 'pro.stat_all' },
   { key: 'active', tone: 'success', labelKey: 'pro.status_active' },
-  { key: 'disabled', tone: 'warn', labelKey: 'pro.status_disabled' },
+  // Switching a provider off is the operator's choice, not a fault: the tile counts it without a verdict.
+  { key: 'disabled', tone: 'neutral', labelKey: 'pro.status_disabled' },
   { key: 'attention', tone: 'danger', labelKey: 'pro.stat_attention' },
 ];
 
@@ -70,6 +73,7 @@ const SORT_LABELS: Record<ProviderSortKey, MessageKey> = {
 export const ProvidersPage: React.FC = () => {
   const t = useT();
   const isPhone = useIsPhoneViewport();
+  const timeZone = useTimeZone();
   const toast = useToast();
 
   const { providerIcons, writeProviderIcon, shiftCachedProviderIcons } = useProviderIconOverrides();
@@ -228,6 +232,15 @@ export const ProvidersPage: React.FC = () => {
     [providers, windowProviders, windowCredentials],
   );
   const windowTotals = React.useMemo(() => totalProviderTraffic(providers, traffic), [providers, traffic]);
+  // The grid the window was answered on, shared by every row's strip; its labels are resolved once
+  // rather than per row or per hint. A phone lists cards without a strip, so it skips the grid.
+  const fromMs = trafficQuery.data?.window?.from ?? 0;
+  const toMs = trafficQuery.data?.window?.to ?? 0;
+  const bucketMs = trafficQuery.data?.bucket_ms ?? 0;
+  const trafficGrid = React.useMemo(
+    () => (traffic && !isPhone ? resolveTrafficGrid(fromMs, toMs, bucketMs, timeZone) : undefined),
+    [traffic, isPhone, fromMs, toMs, bucketMs, timeZone],
+  );
 
   const [filters, setFilters] = React.useState<ProviderListFilters>(DEFAULT_PROVIDER_FILTERS);
   const updateFilters = (patch: Partial<ProviderListFilters>) => setFilters((previous) => ({ ...previous, ...patch }));
@@ -408,6 +421,7 @@ export const ProvidersPage: React.FC = () => {
         isBlocked={providersError && providers.length === 0}
         emptyText={providers.length > 0 ? t('pro.providers_filter_empty') : t('pro.providers_empty')}
         traffic={traffic}
+        trafficGrid={trafficGrid}
         providerIcons={providerIcons}
         pluginLogos={pluginLogos}
         toggleProviderStatus={toggleProviderStatus}
