@@ -49,41 +49,59 @@ audit logging, and automatic pre-write configuration backups.
 
 ## Highlights
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/readme/usage-events.en.webp" alt="Request records with latency, tokens and cost per request">
-<p align="center"><b>Request records</b><br />Filter every attempt by model, provider, key, status, and cost</p>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/readme/pricing.en.webp" alt="Model pricing list with match filters, channel filter and 30-day spend per model">
-<p align="center"><b>Model pricing</b><br />OpenRouter price book matching, channel multipliers, and custom tiers</p>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/readme/insights.en.webp" alt="Insights: multi-dimensional usage comparison and trend analytics">
-<p align="center"><b>Insights</b><br />Compare usage across keys, models, and providers with traffic flows</p>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/readme/agent.en.webp" alt="Agent: built-in conversational assistant with interactive management">
-<p align="center"><b>Agent &amp; MCP</b><br />Query usage and operate the console with human-approved capabilities</p>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/readme/oauth-management.en.webp" alt="OAuth credentials with their state and quota">
-<p align="center"><b>OAuth &amp; quota warmup</b><br />Sign in, track window capacity, and schedule quota window warmups</p>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/readme/api-connections.en.webp" alt="API Connections list with enable switches and traffic">
-<p align="center"><b>API Connections</b><br />Upstream endpoints, protocols, models, optional keys for compatible endpoints, priority, and enable switches</p>
-</td>
-</tr>
-</table>
+<div align="center">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/usage-events.narrow.en.webp">
+    <img src="docs/images/readme/usage-events.en.webp" width="100%" alt="Request records with latency, tokens and cost per request">
+  </picture>
+  <p><b>Request records</b><br />Filter every attempt by model, provider, key, status, and cost</p>
+</div>
 
 <div align="center">
-  <img src="docs/images/readme/mobile.en.webp" alt="The dashboard, request records and OAuth management on a phone" width="88%">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/pricing.narrow.en.webp">
+    <img src="docs/images/readme/pricing.en.webp" width="100%" alt="Model pricing list with match filters, channel filter and 30-day spend per model">
+  </picture>
+  <p><b>Model pricing</b><br />OpenRouter price book matching, channel multipliers, and custom tiers</p>
+</div>
+
+<div align="center">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/insights.narrow.en.webp">
+    <img src="docs/images/readme/insights.en.webp" width="100%" alt="Insights: multi-dimensional usage comparison and trend analytics">
+  </picture>
+  <p><b>Insights</b><br />Compare usage across keys, models, and providers with traffic flows</p>
+</div>
+
+<div align="center">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/agent.narrow.en.webp">
+    <img src="docs/images/readme/agent.en.webp" width="100%" alt="Agent: built-in conversational assistant with interactive management">
+  </picture>
+  <p><b>Agent &amp; MCP</b><br />Query usage and operate the console with human-approved capabilities</p>
+</div>
+
+<div align="center">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/oauth-management.narrow.en.webp">
+    <img src="docs/images/readme/oauth-management.en.webp" width="100%" alt="OAuth credentials with their state and quota">
+  </picture>
+  <p><b>OAuth &amp; quota warmup</b><br />Sign in, track window capacity, and schedule quota window warmups</p>
+</div>
+
+<div align="center">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/api-connections.narrow.en.webp">
+    <img src="docs/images/readme/api-connections.en.webp" width="100%" alt="API Connections list with enable switches and traffic">
+  </picture>
+  <p><b>API Connections</b><br />Upstream endpoints, protocols, models, optional keys for compatible endpoints, priority, and enable switches</p>
+</div>
+
+<div align="center">
+  <picture>
+    <source media="(max-width: 480px)" srcset="docs/images/readme/mobile.narrow.en.webp">
+    <img src="docs/images/readme/mobile.en.webp" alt="The console's phone layout on a phone-sized screen" width="88%">
+  </picture>
   <p><b>Desktop &amp; mobile</b><br />Responsive operator layouts across every console route</p>
 </div>
 

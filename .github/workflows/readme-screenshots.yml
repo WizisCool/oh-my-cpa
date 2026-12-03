@@ -30,6 +30,13 @@ jobs:
         uses: ./.github/actions/setup-go
       - name: Set up JavaScript workspace
         uses: ./.github/actions/setup-node
+      - name: Install Simplified Chinese font for the Chinese screenshots
+        run: |
+          if fc-list :lang=zh | grep -q .; then
+            exit 0
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Cache Playwright Chromium
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
