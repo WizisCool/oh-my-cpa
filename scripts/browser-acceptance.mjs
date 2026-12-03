@@ -27,7 +27,7 @@ import {
 } from './fake-cpa.mjs';
 import { createChecker, measureStable } from './acceptance/harness.mjs';
 import { runRequestListAcceptance } from './acceptance/request-list.mjs';
-import { runAddProviderAcceptance } from './acceptance/add-provider.mjs';
+import { runApiConnectionsAcceptance } from './acceptance/api-connections.mjs';
 import { runMcpAcceptance } from './acceptance/mcp.mjs';
 import { auditNativePluginHostResponse, isNativePluginHostResponse, settleNativeResponseAudits, runPluginHostedPageAcceptance } from './acceptance/plugin-host.mjs';
 import { createFakeRankingServer, runRankingAcceptance } from './acceptance/ranking.mjs';
@@ -357,7 +357,8 @@ try {
     } catch { /* navigation may dispose a response */ }
   });
 
-  const initialDocument = await page.goto(`${appURL}/dashboard`, { waitUntil: 'domcontentloaded' });
+  const legacyConnectionTarget = '?provider=codex-0&source=acceptance%20login#details';
+  const initialDocument = await page.goto(`${appURL}/ai-providers${legacyConnectionTarget}`, { waitUntil: 'domcontentloaded' });
   const initialHeaders = initialDocument?.headers() ?? {};
   check('console document sends report-only CSP allowing external HTTP(S) images',
     (initialHeaders['content-security-policy-report-only'] ?? '').includes("img-src 'self' data: blob: http: https:")
@@ -387,8 +388,18 @@ try {
   await page.locator('button[type="submit"]').click();
   await page.locator('.app-shell:not(.shell-loading)').waitFor({ state: 'visible', timeout: 15000 });
   check('valid sign-in creates an administrator session', await page.locator('.app-shell:not(.shell-loading)').isVisible());
+  await checkEventually('sign-in from an old connection bookmark preserves the canonical target, query, and hash',
+    () => page.url() === `${appURL}/api-connections${legacyConnectionTarget}`);
+  await checkEventually('sign-in from an old bookmark opens the requested connection',
+    async () => {
+      const endpoint = page.getByRole('dialog').getByPlaceholder(/api\.deepseek\.com\/v1/);
+      return await endpoint.isVisible() && (await endpoint.inputValue()) === 'https://provider.example.test';
+    });
 
   await page.goto(`${appURL}/omc-settings`, { waitUntil: 'domcontentloaded' });
+  // The signed-in connection editor is allowed to read its own keys. Keep those
+  // responses out of the subsequent per-route audit.
+  responseBodies.length = 0;
   await page.getByRole('combobox', { name: 'Language', exact: true }).click();
   await page.getByPlaceholder('Search', { exact: true }).fill('tieng');
   const languageOptions = page.getByRole('listbox', { name: 'Language' }).getByRole('option');
@@ -415,8 +426,8 @@ try {
     ['/agent', '[data-testid="agent-page"]', withProviderSecrets],
     ['/playground', '[data-testid="playground-empty"]', withProviderSecrets],
     ['/model-square', '.model-square-page [data-model-identity]', withProviderSecrets],
-    // Provider and client key management show plaintext keys by contract.
-    ['/ai-providers', '.providers-page'],
+    // API Connections and client key management show plaintext keys by contract.
+    ['/api-connections', '.api-connections-page'],
     ['/oauth-management', '.oauth-management-page', withProviderSecrets],
     ['/api-keys', '[data-testid="keys-count"]'],
     ['/routing', '[data-testid="routing-page"] [data-member]', withProviderSecrets],
@@ -431,6 +442,7 @@ try {
     ['/omc-settings', '.omc-settings-page .terminal-title', withProviderSecrets],
     ['/system', '.system-page [data-testid="sys-card-versions"]', withProviderSecrets],
     // Retired paths still land on the page that replaced them.
+    ['/ai-providers', '.api-connections-page'],
     ['/oauth', '.oauth-management-page', withProviderSecrets],
     ['/quota', '.oauth-management-page', withProviderSecrets],
     ['/auth-files', '.oauth-management-page', withProviderSecrets],
@@ -590,7 +602,7 @@ try {
   }
   if (!smokeOnly) {
     await runRankingAcceptance({ appURL, page, check, checkEventually, fakeRanking, fakeRankingURL });
-    await runAddProviderAcceptance({ appURL, page, check, checkEventually, fakeCpa });
+    await runApiConnectionsAcceptance({ appURL, page, checkEventually });
     await runPluginHostedPageAcceptance({ appURL, page, check });
   }
 

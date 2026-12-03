@@ -1468,13 +1468,13 @@ describe('RemoteImage', () => {
 
 describe('PageHeader', () => {
   it('renders a text subtitle in a paragraph element', () => {
-    render(<PageHeader title="AI 提供商" subtitle="5 个提供商，8 个模型" />);
-    const heading = screen.getByRole('heading', { level: 1, name: 'AI 提供商' });
+    render(<PageHeader title="API 接入" subtitle="5 条接入，8 个模型" />);
+    const heading = screen.getByRole('heading', { level: 1, name: 'API 接入' });
     expect(heading).toBeTruthy();
 
     const subtitle = document.querySelector('.terminal-subtitle');
     expect(subtitle?.tagName.toLowerCase()).toBe('p');
-    expect(subtitle?.textContent).toBe('5 个提供商，8 个模型');
+    expect(subtitle?.textContent).toBe('5 条接入，8 个模型');
   });
 
   it('renders a SummaryStrip child under the title without paragraph wrapping', () => {

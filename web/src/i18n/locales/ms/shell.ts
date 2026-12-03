@@ -124,7 +124,7 @@ export default {
   "nav.insights": "Wawasan",
   "nav.trends": "Trend",
   "nav.ranking": "Kedudukan",
-  "nav.providers": "Penyedia AI",
+  "nav.api_connections": "Sambungan API",
   "nav.api_keys": "Pengurusan kunci",
   "nav.routing": "Penghalaan",
   "nav.auth_files": "Pengurusan OAuth",

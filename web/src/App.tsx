@@ -6,6 +6,7 @@ import {
   RouterProvider,
   Navigate,
   Outlet,
+  useLocation,
 } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getAppConfig } from './types/config';
@@ -22,7 +23,7 @@ import {
   AppLayout,
   UsageEventsPage,
   PricingPage,
-  ProvidersPage,
+  ApiConnectionsPage,
   ApiKeysPage,
   DashboardPage,
   InsightsPage,
@@ -103,6 +104,12 @@ const ConsoleIndexRedirect: React.FC = () => {
   return <Navigate to={target} replace />;
 };
 
+/** Preserve bookmarked connection details without re-encoding the query string. */
+const LegacyApiConnectionsRedirect: React.FC = () => {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: '/api-connections', search, hash }} replace />;
+};
+
 const ThemedShell: React.FC = () => (
   <MotionProvider>
     <TooltipProvider delay={350} closeDelay={0}>
@@ -139,7 +146,8 @@ const AppRoutes: React.FC = () => {
         { path: 'playground', element: <PlaygroundPage /> },
         { path: 'agent', element: <AgentPage /> },
         { path: 'model-square', element: <ModelSquarePage /> },
-        { path: 'ai-providers', element: <ProvidersPage /> },
+        { path: 'api-connections', element: <ApiConnectionsPage /> },
+        { path: 'ai-providers', element: <LegacyApiConnectionsRedirect /> },
         { path: 'api-keys', element: <ApiKeysPage /> },
         { path: 'routing', element: <RoutingPage /> },
         { path: 'oauth-management', element: <OAuthManagementPage /> },

@@ -623,7 +623,7 @@ export const ModelSquarePage: React.FC = () => {
       </div>
       {directory.data.partial.length > 0 && <Notice tone="warning" title={t('models.provenance_partial')} />}
       {entries.length === 0 ? <EmptyState className={styles['empty']} title={t(directory.data.models.length ? 'models.no_results' : 'models.empty')}>
-        {directory.data.models.length ? <Button onClick={clearFilters}>{t('models.clear_filters')}</Button> : <Link to="/ai-providers">{t('models.manage_connections')}</Link>}
+        {directory.data.models.length ? <Button onClick={clearFilters}>{t('models.clear_filters')}</Button> : <Link to="/api-connections">{t('models.manage_connections')}</Link>}
       </EmptyState> : <ul className={styles['group-list']}>
         {groups.map(group => <li className={styles['model-group']} key={group.manufacturer.id} data-model-group={group.manufacturer.id}>
           <div className={styles['group-heading']}>

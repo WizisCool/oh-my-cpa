@@ -434,7 +434,7 @@ export default {
   'pg.no_keys': 'Không có khóa client nào. Hãy tạo khóa trước.',
   'pg.manage_keys': 'Quản lý khóa',
   'pg.no_models': 'Gateway không trả về model nào có thể gọi. Kiểm tra cấu hình nhà cung cấp.',
-  'pg.manage_models': 'Quản lý nhà cung cấp',
+  'pg.manage_models': 'Quản lý kết nối API',
   'conversation.latest': 'Về mới nhất',
   'pg.input': 'Nhập tin nhắn hoặc dán ảnh…',
   'pg.send': 'Gửi',

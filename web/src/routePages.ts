@@ -10,8 +10,8 @@ export const UsageEventsPage = lazyRoute(loadUsageEventsPage);
 export const loadPricingPage = createNamedLoader(() => import('./pages/pricing/PricingPage'), 'PricingPage');
 export const PricingPage = lazyRoute(loadPricingPage);
 
-export const loadProvidersPage = createNamedLoader(() => import('./pages/ProvidersPage'), 'ProvidersPage');
-export const ProvidersPage = lazyRoute(loadProvidersPage);
+export const loadApiConnectionsPage = createNamedLoader(() => import('./pages/ApiConnectionsPage'), 'ApiConnectionsPage');
+export const ApiConnectionsPage = lazyRoute(loadApiConnectionsPage);
 
 export const loadRoutingPage = createNamedLoader(() => import('./pages/routing/RoutingPage'), 'RoutingPage');
 export const RoutingPage = lazyRoute(loadRoutingPage);

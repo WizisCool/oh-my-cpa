@@ -1,4 +1,4 @@
-import { buildConnectionPool, readConnectionPoolDraft, connectionPoolEdit, isConnectionPoolValid } from '../../src/components/providers/connectionPool.ts';
+import { buildConnectionPool, readConnectionPoolDraft, connectionPoolEdit, isConnectionPoolValid } from '../../src/components/apiConnections/connectionPool.ts';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
@@ -19,7 +19,7 @@ import {
   countPolicyOverrides,
   readRuntimePolicyDraft,
   runtimePolicyProblem,
-} from '../../src/components/providers/runtimePolicy.ts';
+} from '../../src/components/apiConnections/runtimePolicy.ts';
 import { PROVIDER_FAMILIES } from '../../src/types/providerFamilies.ts';
 import {
   OAUTH_ERROR_RULE_LIMIT,

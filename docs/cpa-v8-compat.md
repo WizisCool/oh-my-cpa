@@ -140,8 +140,8 @@ and only its intended changes. Client access keys and upstream provider keys occ
 different configuration trees.
 
 API-key connection reuse is credential-scoped, not a global or OAuth policy.
-The provider editor keeps the group's connection-pool default separate from each
-key's raw override, with inheritance resolved per field. A missing or null key
+The API Connections editor keeps the group's connection-pool default separate from
+each key's raw override, with inheritance resolved per field. A missing or null key
 field inherits the group; an empty block remains an opt-in, and explicit false
 and zero remain explicit. Removing a key block restores inheritance, not a forced
 off state. Unrelated edits keep the original block ownership, including an

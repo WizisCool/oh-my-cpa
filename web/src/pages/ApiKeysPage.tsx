@@ -539,7 +539,7 @@ export const ApiKeysPage: React.FC = () => {
       />
 
       {/* One editor for both of a key's editable parts: the secret CPA authenticates it with,
-          and the name this console shows it by. It is a side panel, as the provider editor is. */}
+          and the name this console shows it by. */}
       <AppDrawer
         widthKey="api_key_editor"
         title={isEditing ? t('keys.modal_title_edit') : t('keys.modal_title_add')}
@@ -561,7 +561,7 @@ export const ApiKeysPage: React.FC = () => {
           </>
         )}
       >
-        {/* The provider editor's form: the name a reader knows the key by, then the secret, with
+        {/* The display name comes before the secret, with
             the two actions that produce and take it beside the field. */}
         <div>
           <Field label={t('keys.col_name')} htmlFor="gateway-key-alias">

@@ -37,14 +37,14 @@ export function resolveTrendsManagementTarget(
       (entry) => entry.auth_index === id || entry.auth_indexes?.includes(id),
     );
     if (claiming.length === 1 && claiming[0]!.id) {
-      return { target: 'provider', href: `/ai-providers?provider=${encodeURIComponent(claiming[0]!.id)}` };
+      return { target: 'provider', href: `/api-connections?provider=${encodeURIComponent(claiming[0]!.id)}` };
     }
     return null;
   }
   const norm = id.toLowerCase();
   const byId = configuredProviders.filter((entry) => entry.id.toLowerCase() === norm);
   if (byId.length === 1 && byId[0]!.id) {
-    return { target: 'provider', href: `/ai-providers?provider=${encodeURIComponent(byId[0]!.id)}` };
+    return { target: 'provider', href: `/api-connections?provider=${encodeURIComponent(byId[0]!.id)}` };
   }
   if (byId.length > 1) return null;
   const byName = configuredProviders.filter((entry) => {
@@ -55,12 +55,12 @@ export function resolveTrendsManagementTarget(
     );
   });
   if (byName.length === 1 && byName[0]!.id) {
-    return { target: 'provider', href: `/ai-providers?provider=${encodeURIComponent(byName[0]!.id)}` };
+    return { target: 'provider', href: `/api-connections?provider=${encodeURIComponent(byName[0]!.id)}` };
   }
   if (byName.length > 1) return null;
   const familyMatches = configuredProviders.filter((entry) => entry.family?.toLowerCase() === norm);
   if (familyMatches.length === 1 && familyMatches[0]!.id) {
-    return { target: 'provider', href: `/ai-providers?provider=${encodeURIComponent(familyMatches[0]!.id)}` };
+    return { target: 'provider', href: `/api-connections?provider=${encodeURIComponent(familyMatches[0]!.id)}` };
   }
   if (familyMatches.length > 1) return null;
   const oauthNorm = norm === 'anthropic' ? 'claude' : norm;

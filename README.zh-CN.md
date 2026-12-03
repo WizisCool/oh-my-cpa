@@ -37,7 +37,7 @@
 
 </div>
 
-**Oh My CPA**（OMC）是面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) **v8+** 的自托管 Web 控制台与用量可观测层，基于 `shadcn/ui` 构建并适配桌面端与移动端。OMC 集中管理提供商、OAuth 账号、可视化路由与插件生态，并提供实时请求记录、基于 OpenRouter 的定价分析、额度窗口预热以及内置 Agent/MCP 工作流；所有敏感数据采用 AES-GCM 静态加密，每次写入配置前自动备份且全程审计。
+**Oh My CPA**（OMC）是面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) **v8+** 的自托管 Web 控制台与用量可观测层，基于 `shadcn/ui` 构建并适配桌面端与移动端。OMC 集中管理 API 接入、OAuth 账号、可视化路由与插件生态，并提供实时请求记录、基于 OpenRouter 的定价分析、额度窗口预热以及内置 Agent/MCP 工作流；所有敏感数据采用 AES-GCM 静态加密，每次写入配置前自动备份且全程审计。
 
 > [!TIP]
 > 立即体验 **[Live Demo](https://omc.junze.dev/demo/)**，阅读完整 **[中文文档站](https://omc.junze.dev/docs/zh/)** 或浏览 **[API 接口参考](https://omc.junze.dev/api-reference/)**。
@@ -71,8 +71,8 @@
 <p align="center"><b>OAuth 与窗口预热</b><br />统一管理账号、窗口容量推算与定时预热任务</p>
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/readme/ai-providers.zh.webp" alt="AI 提供商列表、启停开关与流量">
-<p align="center"><b>AI 提供商</b><br />端点、模型、优先级与网关级启停开关</p>
+<img src="docs/images/readme/api-connections.zh.webp" alt="API 接入列表、启停开关与流量">
+<p align="center"><b>API 接入</b><br />配置上游端点、协议、模型、密钥和优先级，管理启停；兼容端点可免填密钥</p>
 </td>
 </tr>
 </table>
@@ -117,7 +117,7 @@ docker compose up -d
 
 ## 核心特性
 
-- **网关与路由管理**：统一管理 Codex、Claude、Gemini、Meta Muse、xAI、Vertex AI、DeepSeek 与 OpenAI 兼容渠道、客户端密钥、OAuth 凭据与额度窗口预热、可视化路由泳道、模型操练场，以及默认连接 [OMC-Community 插件源](https://github.com/omc-community/omc-plugins) 的插件生态。
+- **网关与路由管理**：统一管理 Codex、Claude、Gemini、Meta Muse、xAI、Vertex AI、DeepSeek 与 OpenAI 兼容端点的 API 接入，以及客户端密钥、OAuth 凭据与额度窗口预热、可视化路由泳道、模型操练场，以及默认连接 [OMC-Community 插件源](https://github.com/omc-community/omc-plugins) 的插件生态。
 - **全链路观测与计费**：SSE 实时请求记录与路由流向图、永久聚合统计、多维度洞察分析、OpenRouter 价格自动匹配（含长上下文/分时段/渠道倍率）、11 种展示货币换算与不可篡改审计日志。
 - **配置边界与安全**：结构化表单 / Monaco YAML 双模式配置编辑与改前加密备份、AES-GCM 静态加密、多套主题色板与字体库、内置 Agent 与 MCP 安全审批链路。
 

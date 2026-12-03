@@ -1,0 +1,227 @@
+import type { ProviderItem } from '../../types/providers';
+import { matchProviderFamily } from '../../types/providerFamilies';
+import { successRateTone } from '../../types/usageEventMetrics';
+import { aggregateProviders } from '../dashboard/dashboardProvidersLogic';
+import type { TrafficBucket, WindowCredentialTraffic, WindowProviderTraffic } from '../../types/dashboard';
+
+/** The status tiles, in reading order; each one is also the list's status filter. */
+export const API_CONNECTION_STATUS_FILTERS = ['all', 'active', 'disabled', 'attention'] as const;
+export type ApiConnectionStatusFilter = (typeof API_CONNECTION_STATUS_FILTERS)[number];
+
+/** One connection's traffic over the page's window. */
+export interface ApiConnectionTraffic {
+  total: number;
+  success: number;
+  /** 0-100, or null when the window served nothing. */
+  successRate: number | null;
+  /** The same traffic per bucket of the window's grid, ascending, idle buckets omitted. */
+  buckets: TrafficBucket[];
+}
+
+export interface ApiConnectionListFilters {
+  status: ApiConnectionStatusFilter;
+  /** A family id from `PROVIDER_FAMILIES`, the row's raw family otherwise, or `all`. */
+  family: string;
+  search: string;
+}
+
+export const DEFAULT_API_CONNECTION_FILTERS: ApiConnectionListFilters = { status: 'all', family: 'all', search: '' };
+
+/** The list's orders: the operator's dragged order, or CPA's routing priority, highest first. */
+export const API_CONNECTION_SORTS = ['custom', 'priority-desc'] as const;
+export type ApiConnectionSortKey = (typeof API_CONNECTION_SORTS)[number];
+
+/** The list's stored view. Filters stay per visit; the order is how the operator reads the list. */
+export interface ApiConnectionListView {
+  sort: ApiConnectionSortKey;
+}
+
+export const DEFAULT_API_CONNECTION_LIST_VIEW: ApiConnectionListView = { sort: 'custom' };
+
+export function parseApiConnectionListView(raw: unknown): ApiConnectionListView | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const sort = (raw as Record<string, unknown>).sort;
+  return { sort: API_CONNECTION_SORTS.find((key) => key === sort) ?? DEFAULT_API_CONNECTION_LIST_VIEW.sort };
+}
+
+/**
+ * sortApiConnections orders an already custom-ordered list. Rows of equal priority keep that order, so
+ * the operator's arrangement still decides within a priority. A row without a priority is CPA's
+ * default, 0.
+ */
+export function sortApiConnections(apiConnections: readonly ProviderItem[], sort: ApiConnectionSortKey): ProviderItem[] {
+  if (sort === 'custom') return [...apiConnections];
+  return [...apiConnections].sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0));
+}
+
+/** A model a row publishes: the name a client requests, and the request model it maps onto. */
+export interface ApiConnectionCallPoint {
+  name: string;
+  /** The request model behind an alias; absent when the entry publishes that model as itself. */
+  upstream?: string;
+}
+
+/**
+ * apiConnectionCallPoints lists what a connection publishes to clients, one entry per configured model:
+ * its alias when it has one, else its request model. The request model follows an alias, because
+ * the pair is what the entry maps and several entries can publish one upstream model under
+ * different aliases.
+ */
+export function apiConnectionCallPoints(apiConnection: ProviderItem): ApiConnectionCallPoint[] {
+  if (apiConnection.model_entries?.length) {
+    return apiConnection.model_entries.map(({ alias, name }) => {
+      const callPoint = alias || name;
+      return callPoint === name ? { name: callPoint } : { name: callPoint, upstream: name };
+    });
+  }
+  return (apiConnection.models ?? []).map((name) => ({ name }));
+}
+
+export function apiConnectionKeyCount(apiConnection: ProviderItem): number {
+  return apiConnection.key_entries?.length || (apiConnection.key_configured ? 1 : 0);
+}
+
+export function apiConnectionHeaderCount(apiConnection: ProviderItem): number {
+  return apiConnection.headers ? Object.keys(apiConnection.headers).length : 0;
+}
+
+/** The family the protocol filter groups a row under: the registry's id when it resolves. */
+export function apiConnectionFamilyKey(apiConnection: ProviderItem): string {
+  return matchProviderFamily(apiConnection.family, apiConnection.protocol)?.id ?? (apiConnection.family || apiConnection.protocol || '');
+}
+
+/**
+ * apiConnectionTrafficById joins the window's per-provider traffic onto the configured rows.
+ *
+ * A row is credited with what its own keys served, by auth index (`windowCredentials`), never by
+ * CPA's family label, which every key of a family and its OAuth channel share. The join is the
+ * dashboard's own (`aggregateProviders`) rather than a second matcher: the API Connections page and the
+ * dashboard's provider panel therefore always credit a request to the same row.
+ * `undefined` means the window could not be read, which the page shows as unknown rather than
+ * as zero traffic.
+ */
+export function apiConnectionTrafficById(
+  apiConnections: readonly ProviderItem[],
+  windowProviders: readonly WindowProviderTraffic[] | undefined,
+  windowCredentials: readonly WindowCredentialTraffic[] = [],
+): Map<string, ApiConnectionTraffic> | undefined {
+  if (!windowProviders) return undefined;
+  const joined = aggregateProviders({
+    configuredProviders: [...apiConnections],
+    windowProviders: [...windowProviders],
+    windowCredentials: [...windowCredentials],
+  });
+  const traffic = new Map<string, ApiConnectionTraffic>();
+  for (const row of joined) {
+    if (!row.providerId) continue;
+    traffic.set(row.providerId, {
+      total: row.total,
+      success: row.success,
+      successRate: row.successRate,
+      buckets: row.buckets,
+    });
+  }
+  return traffic;
+}
+
+/**
+ * A connection's health, the one verdict the status column, the phone card and the status tiles read.
+ *
+ * A switched-off connection is the operator's decision, not a fault, so it carries no verdict. A
+ * switched-on one is flagged when no key is configured, or marked degraded when its window's
+ * success rate falls below the console's healthy band
+ * (`successRateTone`), the same band that colours the rate everywhere else.
+ */
+export type ApiConnectionHealth =
+  | { kind: 'disabled' }
+  | { kind: 'no-key' }
+  | { kind: 'degraded'; tone: 'warn' | 'danger' }
+  | { kind: 'healthy' };
+
+export function apiConnectionHealth(apiConnection: ProviderItem, isEnabled: boolean, traffic: ApiConnectionTraffic | undefined): ApiConnectionHealth {
+  if (!isEnabled) return { kind: 'disabled' };
+  if (apiConnectionKeyCount(apiConnection) === 0) return { kind: 'no-key' };
+  const tone = successRateTone(traffic?.successRate);
+  if (tone === 'warn' || tone === 'danger') return { kind: 'degraded', tone };
+  return { kind: 'healthy' };
+}
+
+/** needsAttention answers "is this connection switched on but unable to serve well?". */
+export function needsAttention(apiConnection: ProviderItem, isEnabled: boolean, traffic: ApiConnectionTraffic | undefined): boolean {
+  const { kind } = apiConnectionHealth(apiConnection, isEnabled, traffic);
+  return kind === 'no-key' || kind === 'degraded';
+}
+
+/** Whether the search text names the row: its name, endpoint, prefix, id or one of its models. */
+export function matchesApiConnectionSearch(apiConnection: ProviderItem, search: string): boolean {
+  const needle = search.trim().toLowerCase();
+  if (!needle) return true;
+  const haystack = [
+    apiConnection.name,
+    apiConnection.upstream_name,
+    apiConnection.id,
+    apiConnection.base_url,
+    apiConnection.prefix,
+    ...(apiConnection.model_entries?.flatMap((model) => [model.name, model.alias]) ?? []),
+    ...(apiConnection.models ?? []),
+  ];
+  return haystack.some((value) => typeof value === 'string' && value.toLowerCase().includes(needle));
+}
+
+export interface ApiConnectionOverview {
+  /** Rows per status tile, counted under the family and search filters. */
+  statusCounts: Record<ApiConnectionStatusFilter, number>;
+  /** Rows per family, counted under the status and search filters. */
+  familyCounts: Record<string, number>;
+  visible: ProviderItem[];
+}
+
+/**
+ * summarizeApiConnections filters the list and counts each facet under the other facets' selection,
+ * so a tile or an option reports how many rows choosing it would show.
+ */
+export function summarizeApiConnections(
+  apiConnections: readonly ProviderItem[],
+  filters: ApiConnectionListFilters,
+  isEnabled: (apiConnection: ProviderItem) => boolean,
+  traffic: Map<string, ApiConnectionTraffic> | undefined,
+): ApiConnectionOverview {
+  const statusCounts: Record<ApiConnectionStatusFilter, number> = { all: 0, active: 0, disabled: 0, attention: 0 };
+  const familyCounts: Record<string, number> = {};
+  const visible: ProviderItem[] = [];
+
+  for (const apiConnection of apiConnections) {
+    if (!matchesApiConnectionSearch(apiConnection, filters.search)) continue;
+    const enabled = isEnabled(apiConnection);
+    const statuses: ApiConnectionStatusFilter[] = ['all', enabled ? 'active' : 'disabled'];
+    if (needsAttention(apiConnection, enabled, traffic?.get(apiConnection.id))) statuses.push('attention');
+    const family = apiConnectionFamilyKey(apiConnection);
+    const isFamilyMatch = filters.family === 'all' || filters.family === family;
+    const isStatusMatch = statuses.includes(filters.status);
+
+    if (isFamilyMatch) {
+      for (const status of statuses) statusCounts[status] += 1;
+    }
+    if (isStatusMatch) familyCounts[family] = (familyCounts[family] ?? 0) + 1;
+    if (isFamilyMatch && isStatusMatch) visible.push(apiConnection);
+  }
+
+  return { statusCounts, familyCounts, visible };
+}
+
+/** The whole list's traffic over the window, or undefined when the window is unknown. */
+export function totalApiConnectionTraffic(
+  apiConnections: readonly ProviderItem[],
+  traffic: Map<string, ApiConnectionTraffic> | undefined,
+): Omit<ApiConnectionTraffic, 'buckets'> | undefined {
+  if (!traffic) return undefined;
+  let total = 0;
+  let success = 0;
+  for (const apiConnection of apiConnections) {
+    const row = traffic.get(apiConnection.id);
+    if (!row) continue;
+    total += row.total;
+    success += row.success;
+  }
+  return { total, success, successRate: total > 0 ? (success / total) * 100 : null };
+}

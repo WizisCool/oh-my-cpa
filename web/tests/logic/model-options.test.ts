@@ -8,7 +8,7 @@ import {
   modelOptionsProblem,
   normalizeModalities,
   readModelOptionsDraft,
-} from '../../src/components/providers/modelOptions.ts';
+} from '../../src/components/apiConnections/modelOptions.ts';
 import { PROVIDER_FAMILIES } from '../../src/types/providerFamilies.ts';
 import type { ProviderModelOptionField, ProviderModelOptions } from '../../src/types/providers.ts';
 

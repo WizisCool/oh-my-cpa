@@ -36,7 +36,7 @@ export default {
   "models.icon_reset": "Ikon lalai dipulihkan",
   "models.load_failed": "Model tersedia tidak dapat dibaca",
   "models.no_results": "Tiada model sepadan",
-  "models.manage_connections": "Urus sambungan",
+  "models.manage_connections": "Urus sambungan API",
   "models.copy_model": "Salin nama panggilan",
   "models.context_window": "Tetingkap konteks (token)",
   "models.output_limit": "Output maksimum (token)",

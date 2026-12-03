@@ -32,13 +32,13 @@ const (
 	PreferenceUsageEventsColumns  = "usage_events_columns"
 	PreferenceOAuthManagementView = "oauth_management_view_v1"
 
-	// PreferenceProviderOrder is the AI providers list's display order: each provider's positional
+	// PreferenceProviderOrder is the API Connections list's display order: each provider's positional
 	// id mapped to a rank, as a decimal string so it shares the names', websites' and icons' shape
 	// and is re-keyed with them when a delete moves later entries down. It is presentation only;
 	// which provider serves a request is the routing arrangement's business, never this order.
 	PreferenceProviderOrder = "provider_order"
 
-	// PreferenceProviderListView is the AI providers list's stored view: the order it is drawn in,
+	// PreferenceProviderListView is the API Connections list's stored view: the order it is drawn in,
 	// the custom order above or CPA's routing priority. It only reads priority; it never writes it.
 	PreferenceProviderListView = "provider_list_view"
 

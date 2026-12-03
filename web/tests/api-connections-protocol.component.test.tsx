@@ -1,0 +1,295 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { useT } from '../src/i18n';
+import { useState } from 'react';
+import { ApiConnectionEditorDrawer } from '../src/components/apiConnections/ApiConnectionEditorDrawer';
+import { useApiConnectionManagement } from '../src/components/apiConnections/useApiConnectionManagement';
+import { useApiConnectionIconOverrides } from '../src/components/apiConnections/useApiConnectionIconOverrides';
+import type { Toast } from '../src/components/feedback';
+import type { ProviderItem } from '../src/types/providers';
+import { installOmcApi, json } from './support/omcApi';
+import { createTestQueryClient, renderWithOmc } from './support/render';
+
+const PROVIDER: ProviderItem = {
+  id: 'openai-compat-0', family: 'openai-compatibility', name: 'Relay', upstream_name: 'relay',
+  protocol: 'OpenAI Compatible', base_url: 'https://relay.example.test/v1', website: 'https://relay.example.test',
+  disabled: false, key_configured: true,
+  key_entries: [{ index: 0, api_key: 'fixture-key-one', weight: 3 }, { index: 1, api_key: 'fixture-key-two', weight: 4 }],
+  model_entries: [{ name: 'model-one', alias: 'one', image: true, options: { max_context_length: 32000, use_max_completion_tokens: true } }],
+};
+const toast: Toast = {
+  success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), pending: () => () => {}, dismiss: vi.fn(),
+};
+
+function DraftProbes() {
+  const t = useT();
+  const [hasOpened, setHasOpened] = useState(false);
+  const editor = useApiConnectionManagement({
+    t, toast, providerIcons: {}, writeApiConnectionIcon: async () => ({ ok: true }),
+    shiftCachedApiConnectionIcons: () => {}, settleApiConnectionRow: () => {},
+  });
+  return <>
+    <button onClick={() => { editor.handleOpenEdit(PROVIDER); setHasOpened(true); }}>Load draft</button>
+    {hasOpened && <>
+      <button onClick={() => editor.setFormFamily('claude')}>Switch to Messages</button>
+      <button onClick={() => { void editor.handleTestAllKeys(); }}>Probe draft</button>
+      <button onClick={() => { void editor.handlePullModels(); }}>Pull draft models</button>
+    </>}
+  </>;
+}
+
+it('uses the selected draft protocol for probes and model pulls without resolving the old provider id', async () => {
+  const api = installOmcApi();
+  api.on('POST', '/management/providers/probe', () => ({ ok: true }));
+  api.on('POST', '/management/providers/pull-models', () => ({ models: ['model-one'] }));
+  const requests = () => api.writes().map(request => request.body as Record<string, unknown>);
+  const view = renderWithOmc(<DraftProbes />);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Load draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Messages' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Probe draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pull draft models' }));
+    await waitFor(() => expect(requests()).toHaveLength(3));
+    for (const request of requests()) {
+      expect(request.family).toBe('claude');
+      expect(request.provider_id).toBeUndefined();
+      expect(request.base_url).toBe(PROVIDER.base_url);
+    }
+    expect(requests().slice(0, 2).map(request => request.api_key)).toEqual(['fixture-key-one', 'fixture-key-two']);
+  } finally { view.unmount(); }
+});
+
+function TestModelDraft() {
+  const t = useT();
+  const editor = useApiConnectionManagement({ t, toast, providerIcons: {}, writeApiConnectionIcon: async () => ({ ok: true }), shiftCachedApiConnectionIcons: () => {}, settleApiConnectionRow: () => {} });
+  const provider = { ...PROVIDER, test_model: 'model-two', model_entries: [{ name: 'model-one' }, { name: 'model-two' }, { name: 'auto' }] };
+  return <>
+    <button onClick={() => editor.handleOpenEdit(provider)}>Open test model</button>
+    <button onClick={() => editor.setFormTestModel('model-one')}>Select first model</button>
+    <button onClick={() => editor.setFormTestModel('auto')}>Select model named auto</button>
+    <button onClick={() => editor.setFormTestModel('')}>Select automatic</button>
+    <button onClick={editor.handleSaveApiConnection}>Save test model</button>
+    <button onClick={() => { void editor.handleTestAllKeys(); }}>Test selected model</button>
+    <button onClick={editor.handleCloseApiConnectionDrawer}>Close drawer</button>
+    <output>{editor.formTestModel}</output>
+  </>;
+}
+
+it('restores, probes and saves the chosen test model', async () => {
+  const api = installOmcApi({ providers: [PROVIDER] });
+  api.on('POST', '/management/providers/probe', () => ({ ok: true }));
+  const view = renderWithOmc(<TestModelDraft />);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open test model' }));
+    expect(screen.getByText('model-two')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Test selected model' }));
+    await waitFor(() => expect(api.writes().filter(request => request.path.endsWith('/probe'))).toHaveLength(2));
+    expect((api.writes()[0].body as Record<string, unknown>).model).toBe('model-two');
+    fireEvent.click(screen.getByRole('button', { name: 'Select first model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save test model' }));
+    await waitFor(() => expect(api.writes().some(request => request.method === 'PUT' && request.path.endsWith('/management/providers/openai-compat-0'))).toBe(true));
+    const saved = api.writes().find(request => request.method === 'PUT' && request.path.endsWith('/management/providers/openai-compat-0'));
+    expect((saved?.body as Record<string, unknown>).test_model).toBe('model-one');
+  } finally { view.unmount(); }
+});
+
+it('distinguishes automatic from a configured model named auto', async () => {
+  const api = installOmcApi({ providers: [PROVIDER] });
+  api.on('POST', '/management/providers/probe', () => ({ ok: true }));
+  const view = renderWithOmc(<TestModelDraft />);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open test model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Select model named auto' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Test selected model' }));
+    await waitFor(() => expect(api.writes().filter(request => request.path.endsWith('/probe'))).toHaveLength(2));
+    expect((api.writes()[0].body as Record<string, unknown>).model).toBe('auto');
+    fireEvent.click(screen.getByRole('button', { name: 'Save test model' }));
+    await waitFor(() => expect(api.writes().some(request => request.method === 'PUT' && request.path.endsWith('/management/providers/openai-compat-0'))).toBe(true));
+    expect((api.writes().find(request => request.method === 'PUT' && request.path.endsWith('/management/providers/openai-compat-0'))?.body as Record<string, unknown>).test_model).toBe('auto');
+    fireEvent.click(screen.getByRole('button', { name: 'Select automatic' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Test selected model' }));
+    await waitFor(() => expect(api.writes().filter(request => request.path.endsWith('/probe'))).toHaveLength(4));
+    expect((api.writes().filter(request => request.path.endsWith('/probe'))[2].body as Record<string, unknown>).model).toBe('model-one');
+  } finally { view.unmount(); }
+});
+
+it('keeps probe failures readable until dismissed', async () => {
+  const api = installOmcApi({ providers: [PROVIDER] });
+  const reason = `upstream answered 401: ${'long error '.repeat(40)}end`;
+  api.on('POST', '/management/providers/probe', () => ({ ok: false, error: reason }));
+  vi.mocked(toast.error).mockClear();
+  const view = renderWithOmc(<TestModelDraft />);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open test model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Test selected model' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Connectivity test failed', { detail: reason, isPersistent: true }));
+  } finally { view.unmount(); }
+});
+
+it('dismisses an in-flight pending probe toast immediately when the drawer closes', async () => {
+  const api = installOmcApi({ providers: [PROVIDER] });
+  const resolvers: Array<(value: Response) => void> = [];
+  api.on('POST', '/management/providers/probe', () => new Promise<Response>((resolve) => { resolvers.push(resolve); }));
+  const hide = vi.fn();
+  const originalPending = toast.pending;
+  toast.pending = vi.fn(() => hide);
+  const view = renderWithOmc(<TestModelDraft />);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open test model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Test selected model' }));
+    await waitFor(() => expect(resolvers).toHaveLength(2));
+    expect(toast.pending).toHaveBeenCalledTimes(1);
+    expect(hide).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
+    expect(hide).toHaveBeenCalledTimes(1);
+  } finally {
+    for (const resolve of resolvers) resolve(json({ ok: true }));
+    toast.pending = originalPending;
+    view.unmount();
+  }
+});
+
+function Editor({ provider = PROVIDER }: { provider?: ProviderItem }) {
+  const t = useT();
+  const icons = useApiConnectionIconOverrides();
+  const editor = useApiConnectionManagement({ ...icons, t, toast, settleApiConnectionRow: () => {} });
+  return <>
+    <button onClick={() => editor.handleOpenEdit(provider)}>Edit fixture</button>
+    <ApiConnectionEditorDrawer {...editor} familyDisplayNames={{}} />
+  </>;
+}
+
+it('saves a changed protocol with the original identity and refreshes migrated icons before writing them', async () => {
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  client.setQueryData(['preferences'], { provider_icons: { 'openai-compat-0': 'DeepSeek', 'openai-compat-1': 'Anthropic' } });
+  const api = installOmcApi({
+    providers: [PROVIDER],
+    preferences: { provider_icons: { 'openai-compat-0': 'Anthropic', 'codex-1': 'DeepSeek', 'codex-2': 'DeepSeek' } },
+  });
+  api.on('PUT', '/management/providers/openai-compat-0', () => ({ status: 'ok', id: 'codex-1', ids: ['codex-1', 'codex-2'] }));
+  const writes = () => api.writes() as { path: string; body: Record<string, unknown> }[];
+  const view = renderWithOmc(<Editor />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
+    const protocol = await screen.findByRole('combobox', { name: 'Driver / Protocol' });
+    expect((protocol as HTMLInputElement).disabled).toBe(false);
+    fireEvent.mouseDown(protocol);
+    fireEvent.click(await screen.findByText('Codex (Response) (codex)'));
+    expect(await screen.findByText(/Saving creates a separate connection for each key/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(3));
+    expect(writes()[0].path).toMatch(/\/management\/providers\/openai-compat-0$/);
+    expect(writes()[0].body).toMatchObject({
+      family: 'codex', expected_name: 'relay', name: 'Relay', base_url: PROVIDER.base_url, website: PROVIDER.website,
+      keys: [{ api_key: 'fixture-key-one', weight: 3 }, { api_key: 'fixture-key-two', weight: 4 }],
+      model_entries: [{ name: 'model-one', alias: 'one', image: false, options: { max_context_length: 32000 } }],
+    });
+    expect(writes()[2].body).toEqual({ 'openai-compat-0': 'Anthropic', 'codex-1': 'DeepSeek', 'codex-2': 'DeepSeek' });
+  } finally { view.unmount(); }
+});
+
+it('shows, validates, and saves request-scoped error rules for Vertex connections', async () => {
+  const vertexProvider: ProviderItem = {
+    id: 'vertex-0',
+    family: 'vertex',
+    name: 'Vertex AI',
+    protocol: 'Vertex Generate Content',
+    base_url: 'https://vertex.example.test/v1',
+    disabled: false,
+    key_configured: true,
+    auth_index: 'vx-1',
+    key_entries: [{ index: 0, api_key: 'fixture-vertex-key' }],
+    runtime_policy: {
+      cooling: 'inherit',
+      supports_error_rules: true,
+      error_rules: [{ status: 429, match: ['RESOURCE_EXHAUSTED'], action: 'stop-and-cooldown' }],
+    },
+  };
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const api = installOmcApi({ providers: [vertexProvider] });
+  api.on('PUT', '/management/providers/vertex-0', () => ({ status: 'ok', id: 'vertex-0' }));
+  vi.mocked(toast.warning).mockClear();
+  const view = renderWithOmc(<Editor provider={vertexProvider} />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Runtime policy/ }));
+    expect(await screen.findByTestId('error-rules-editor')).toBeTruthy();
+    expect(screen.getByLabelText('Rule 1: Status code')).toHaveProperty('value', '429');
+    expect(screen.getByLabelText('Rule 1: Pattern')).toHaveProperty('value', 'RESOURCE_EXHAUSTED');
+
+    // Adding an incomplete rule blocks saving until fixed.
+    fireEvent.click(screen.getByRole('button', { name: 'Add rule' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(toast.warning).toHaveBeenCalledWith('Error rule 2 is incomplete. Fix it before saving.');
+    expect(api.writes('/management/providers/vertex-0')).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText('Rule 2: Status code'), { target: { value: '400' } });
+    fireEvent.change(screen.getByLabelText('Rule 2: Pattern'), { target: { value: 'INVALID_ARGUMENT' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(api.writes('/management/providers/vertex-0')).toHaveLength(1));
+    expect((api.writes('/management/providers/vertex-0')[0].body as Record<string, unknown>).runtime_policy).toEqual({
+      cooling: 'inherit',
+      error_rules: [
+        { status: 429, match: ['RESOURCE_EXHAUSTED'], action: 'stop-and-cooldown' },
+        { status: 400, match: ['INVALID_ARGUMENT'], action: 'continue' },
+      ],
+    });
+  } finally { view.unmount(); }
+});
+
+it('associates every single-control Field label with its focusable control in ApiConnectionEditorDrawer', async () => {
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  installOmcApi({ providers: [PROVIDER] });
+  const view = renderWithOmc(<Editor />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
+
+    const family = await screen.findByRole('combobox', { name: 'Driver / Protocol' });
+    const name = screen.getByRole('textbox', { name: 'Connection Display Name' }) as HTMLInputElement;
+    const baseUrl = screen.getByRole('textbox', { name: 'Endpoint Base URL' }) as HTMLInputElement;
+    const website = screen.getByRole('textbox', { name: 'Website' }) as HTMLInputElement;
+    const prefix = screen.getByRole('textbox', { name: 'Prefix' }) as HTMLInputElement;
+    const priority = screen.getByRole('spinbutton', { name: 'Priority' }) as HTMLInputElement;
+    const testModel = screen.getByRole('combobox', { name: 'Test Model' });
+
+    // Confirm DOM <label htmlFor> lookup matches the exact same focusable controls.
+    expect(screen.getByLabelText(/Driver \/ Protocol/)).toBe(family);
+    expect(screen.getByLabelText(/Connection Display Name/)).toBe(name);
+    expect(screen.getByLabelText(/Endpoint Base URL/)).toBe(baseUrl);
+    expect(screen.getByLabelText('Website')).toBe(website);
+    expect(screen.getByLabelText('Prefix')).toBe(prefix);
+    expect(screen.getByLabelText('Priority')).toBe(priority);
+    expect(screen.getByLabelText('Test Model')).toBe(testModel);
+
+    expect(name.value).toBe('Relay');
+    expect(baseUrl.value).toBe(PROVIDER.base_url);
+    expect(website.value).toBe(PROVIDER.website);
+
+    const controls = [family, name, baseUrl, website, prefix, priority, testModel];
+    const ids = controls.map((control) => control.id);
+    expect(ids.every((id) => id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(controls.length);
+
+    for (const control of controls) {
+      const fieldRoot = control.closest('[data-slot="field"]');
+      const label = fieldRoot?.querySelector('label');
+      expect(label?.getAttribute('for')).toBe(control.id);
+    }
+
+    // Invalid website marks the enclosing Field with data-invalid without leaking DOM disabled.
+    const websiteField = website.closest('[data-slot="field"]')!;
+    const familyField = family.closest('[data-slot="field"]')!;
+    expect(familyField.hasAttribute('disabled')).toBe(false);
+    expect(websiteField.hasAttribute('data-invalid')).toBe(false);
+    fireEvent.change(website, { target: { value: 'invalid-url' } });
+    expect(websiteField.getAttribute('data-invalid')).toBe('');
+    expect(screen.getByRole('alert').textContent).toBeTruthy();
+    fireEvent.change(website, { target: { value: 'https://relay.example.test' } });
+    expect(websiteField.hasAttribute('data-invalid')).toBe(false);
+  } finally { view.unmount(); }
+});

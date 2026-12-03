@@ -31,7 +31,7 @@ function resolveToneClass(tone?: SummaryTone): string | undefined {
 /**
  * Functional subtitle / live summary strip.
  *
- * Drawn below the page title across management workspaces (OAuth management, AI providers,
+ * Drawn below the page title across management workspaces (OAuth management, API Connections,
  * API keys) to give an overview of total entities and their health/status breakdown.
  */
 export function SummaryStrip({ total, totalTestId, items, children, className, testId }: SummaryStripProps) {

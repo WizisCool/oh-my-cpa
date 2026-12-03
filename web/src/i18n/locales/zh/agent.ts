@@ -431,7 +431,7 @@ export default {
   'pg.no_keys': '没有可用的客户端密钥。请先创建一把密钥。',
   'pg.manage_keys': '管理密钥',
   'pg.no_models': '网关没有返回可调用的模型。请检查接入配置。',
-  'pg.manage_models': '管理接入',
+  'pg.manage_models': '管理 API 接入',
   'conversation.latest': '回到最新',
   'pg.input': '输入消息，或粘贴图片…',
   'pg.send': '发送',

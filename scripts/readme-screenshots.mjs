@@ -10,6 +10,7 @@
  *
  * Usage:
  *   pnpm build && pnpm readme:screenshots
+ *   pnpm readme:screenshots api-connections  # refresh only this image in both languages
  * Env overrides:
  *   OMCPA_BROWSER (explicit Chromium/Chrome/Edge executable), OMCPA_README_PORT
  */
@@ -39,7 +40,7 @@ const FEATURE_SHOTS = [
   { path: '/insights', mode: 'light' },
   { path: '/agent', mode: 'dark' },
   { path: '/oauth-management', mode: 'dark' },
-  { path: '/ai-providers', mode: 'dark' },
+  { path: '/api-connections', mode: 'dark' },
 ];
 /** The three phones, left to right; alternating themes shows both in one picture. */
 const PHONE_SHOTS = [
@@ -57,7 +58,7 @@ const ROUTE_CONTENT_SELECTORS = {
   '/insights': '[data-testid="insights-rhythm"] [data-testid="insights-hour-chart"]',
   '/agent': '[data-testid="agent-empty"]',
   '/oauth-management': '[data-testid="oauth-credential-record"]',
-  '/ai-providers': '.providers-page [data-slot="table-row"]',
+  '/api-connections': '.api-connections-page [data-slot="table-row"]',
 };
 
 function contentSelectorFor(routePath) {
@@ -265,7 +266,11 @@ async function writeComposition(page, html, file) {
   console.log(`${path.relative(root, target)}  ${(fs.statSync(target).size / 1024).toFixed(0)} KiB`);
 }
 
-async function main() {
+async function main(shotNames) {
+  const names = ['hero-split', ...FEATURE_SHOTS.map((shot) => fileNameFor(shot.path)), 'mobile'];
+  const unknown = shotNames.filter((name) => !names.includes(name));
+  if (unknown.length) throw new Error(`Unknown README screenshots: ${unknown.join(', ')}. Choose from: ${names.join(', ')}`);
+  const shouldCapture = (name) => shotNames.length === 0 || shotNames.includes(name);
   fs.mkdirSync(outDir, { recursive: true });
   const stopServer = await startDemoServer();
   const executablePath = (process.env.OMCPA_BROWSER || '').trim();
@@ -273,20 +278,26 @@ async function main() {
   try {
     const composer = await (await browser.newContext({ deviceScaleFactor: 2 })).newPage();
     for (const lang of LANGUAGES) {
-      const [light, dark] = await Promise.all(MODES.map((mode) =>
-        capture(browser, { routePath: '/dashboard', mode, lang, viewport: DESKTOP })));
-      await writeComposition(composer, windowDocument(light, dark), `hero-split.${lang}.webp`);
+      if (shouldCapture('hero-split')) {
+        const [light, dark] = await Promise.all(MODES.map((mode) =>
+          capture(browser, { routePath: '/dashboard', mode, lang, viewport: DESKTOP })));
+        await writeComposition(composer, windowDocument(light, dark), `hero-split.${lang}.webp`);
+      }
 
       for (const { path: routePath, mode } of FEATURE_SHOTS) {
+        const name = fileNameFor(routePath);
+        if (!shouldCapture(name)) continue;
         const shot = await capture(browser, { routePath, mode, lang, viewport: DESKTOP });
-        await writeComposition(composer, windowDocument(shot), `${fileNameFor(routePath)}.${lang}.webp`);
+        await writeComposition(composer, windowDocument(shot), `${name}.${lang}.webp`);
       }
 
-      const phones = [];
-      for (const { path: routePath, mode } of PHONE_SHOTS) {
-        phones.push({ ...(await capture(browser, { routePath, mode, lang, viewport: PHONE })), mode });
+      if (shouldCapture('mobile')) {
+        const phones = [];
+        for (const { path: routePath, mode } of PHONE_SHOTS) {
+          phones.push({ ...(await capture(browser, { routePath, mode, lang, viewport: PHONE })), mode });
+        }
+        await writeComposition(composer, phoneDocument(phones), `mobile.${lang}.webp`);
       }
-      await writeComposition(composer, phoneDocument(phones), `mobile.${lang}.webp`);
     }
   } finally {
     await browser.close();
@@ -295,7 +306,7 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
+  main(process.argv.slice(2)).catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });

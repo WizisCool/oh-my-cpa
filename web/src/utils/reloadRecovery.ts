@@ -24,7 +24,7 @@ export const RECOVERABLE_CONSOLE_ROUTES: ReadonlySet<string> = new Set([
   '/ranking',
   '/usage/events',
   '/pricing',
-  '/ai-providers',
+  '/api-connections',
   '/api-keys',
   '/routing',
   '/oauth-management',
@@ -62,7 +62,8 @@ function safeLocalStorage(): StorageLike | null {
 export function normalizeRecoverableRoute(rawPath: string): string | null {
   const withoutQuery = rawPath.split('?')[0]?.split('#')[0]?.trim() ?? '';
   const trimmed = withoutQuery.replace(/\/+$/, '') || '/';
-  return RECOVERABLE_CONSOLE_ROUTES.has(trimmed) ? trimmed : null;
+  const route = trimmed === '/ai-providers' ? '/api-connections' : trimmed;
+  return RECOVERABLE_CONSOLE_ROUTES.has(route) ? route : null;
 }
 
 /**
@@ -142,7 +143,7 @@ export function consumeScrollSnapshot(
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
     const record = parsed as { path?: unknown; scrollTop?: unknown; savedAt?: unknown };
-    if (record.path !== route) return null;
+    if (typeof record.path !== 'string' || normalizeRecoverableRoute(record.path) !== route) return null;
     if (typeof record.scrollTop !== 'number' || !Number.isFinite(record.scrollTop) || record.scrollTop <= 0) {
       return null;
     }

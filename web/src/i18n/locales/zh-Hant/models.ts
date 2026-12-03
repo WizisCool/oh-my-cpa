@@ -36,7 +36,7 @@ export default {
   "models.icon_reset": "已恢復預設圖示",
   "models.load_failed": "無法讀取可用模型",
   "models.no_results": "沒有符合的模型",
-  "models.manage_connections": "管理接入來源",
+  "models.manage_connections": "管理 API 接入",
   "models.copy_model": "複製呼叫名稱",
   "models.context_window": "上下文視窗（Token）",
   "models.output_limit": "最大輸出（Token）",

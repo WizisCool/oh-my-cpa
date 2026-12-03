@@ -1,0 +1,415 @@
+import React from 'react';
+import apiConnectionCopy from '../src/i18n/locales/en/apiConnections';
+import { readConnectionPoolDraft } from '../src/components/apiConnections/connectionPool';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { useT } from '../src/i18n';
+import { ApiConnectionBalanceSection } from '../src/components/apiConnections/ApiConnectionBalanceSection';
+import { ApiConnectionEditorDrawer } from '../src/components/apiConnections/ApiConnectionEditorDrawer';
+import { ApiConnectionTable } from '../src/components/apiConnections/ApiConnectionTable';
+import { OFFICIAL_PROVIDERS } from '../src/types/knownProviders';
+import { useApiConnectionManagement } from '../src/components/apiConnections/useApiConnectionManagement';
+import { useApiConnectionIconOverrides } from '../src/components/apiConnections/useApiConnectionIconOverrides';
+import type { ProviderBalanceItem, ProviderItem } from '../src/types/providers';
+import type { Toast } from '../src/components/feedback';
+import { installOmcApi } from './support/omcApi';
+import { createTestQueryClient, renderWithOmc } from './support/render';
+
+const toast: Toast = {
+  success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), pending: () => () => {}, dismiss: vi.fn(),
+};
+
+const renderEditor = (isCreate: boolean, withPool = false, hasInvalidKeyPool = false) => {
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  return renderWithOmc(<Editor isCreate={isCreate} withPool={withPool} hasInvalidKeyPool={hasInvalidKeyPool} />, { client });
+};
+
+function Editor({ isCreate, withPool, hasInvalidKeyPool }: { isCreate: boolean; withPool: boolean; hasInvalidKeyPool: boolean }) {
+  const t = useT();
+  const icons = useApiConnectionIconOverrides();
+  const editor = useApiConnectionManagement({ ...icons, t, toast, settleApiConnectionRow: () => {} });
+  return <>
+    <button onClick={() => {
+      if (isCreate) editor.handleOpenCreate();
+      else editor.handleOpenEdit({ id: 'codex-0', family: 'codex', name: 'Relay', protocol: 'OpenAI Responses', base_url: 'https://relay.test', disabled: false, key_configured: true, auth_index: 'fixture-index', ...(withPool ? { connection_pool: { group_name: 'team', group_size: 3, defaults: { enabled: false, idle_conn_timeout: '300s', max_idle_conns_per_host: 2 } } } : {}) });
+      editor.setFormFamily('codex');
+      editor.setFormName('Relay');
+      editor.setFormBaseURL('https://relay.test');
+      editor.setFormIcon('DeepSeek');
+      editor.setFormKeys([
+        { connectionPool: withPool ? readConnectionPoolDraft(hasInvalidKeyPool ? { idle_conn_timeout: '1'.repeat(129) } : {}) : undefined, storedConnectionPool: withPool ? {} : undefined, id: 'first', apiKey: 'fixture-key-one', proxyUrl: 'http://proxy-one.test', weight: 3, isChanging: true },
+        { id: 'second', apiKey: 'fixture-key-two', proxyUrl: 'http://proxy-two.test', weight: 7, isChanging: true },
+      ]);
+    }}>Load multi-key draft</button>
+    <ApiConnectionEditorDrawer {...editor} familyDisplayNames={{}} />
+  </>;
+}
+
+it('saves every Codex key and assigns the selected icon to every returned connection', async () => {
+  const ids = ['codex-2', 'codex-3'];
+  const api = installOmcApi({ preferences: { provider_icons: { 'codex-1': 'Anthropic' } } });
+  api.on('*', /^\/management\/providers(\/codex-0)?$/, request => request.method === 'GET' ? undefined : { status: 'ok', family: 'codex', id: ids[0], ids });
+  const writes = () => api.writes() as { path: string; method: string; body: Record<string, unknown> }[];
+  const view = renderEditor(true);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Load multi-key draft' }));
+    expect(await screen.findByText('Each API key is saved as a separate connection with the same shared settings.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(3));
+    expect(writes()[0].method).toBe('POST');
+    expect(writes()[0].body).toMatchObject({ family: 'codex', keys: [
+      { api_key: 'fixture-key-one', proxy_url: 'http://proxy-one.test', weight: 3 },
+      { api_key: 'fixture-key-two', proxy_url: 'http://proxy-two.test', weight: 7 },
+    ] });
+    expect(writes()[2].body).toEqual({ 'codex-1': 'Anthropic', [ids[0]]: 'DeepSeek', [ids[1]]: 'DeepSeek' });
+  } finally { view.unmount(); }
+});
+
+function RotationEditor() {
+  const t = useT();
+  const icons = useApiConnectionIconOverrides();
+  const editor = useApiConnectionManagement({ ...icons, t, toast, settleApiConnectionRow: () => {} });
+  return <>
+    <button onClick={() => {
+      editor.handleOpenEdit({
+        id: 'codex-0', family: 'codex', name: 'Relay', protocol: 'OpenAI Responses',
+        base_url: 'https://relay.test', disabled: false, key_configured: true, auth_index: 'fixture-index',
+        connection_pool: { group_name: 'team', group_size: 2, defaults: { enabled: true } },
+        key_entries: [
+          { index: 0, api_key: 'fixture-key-one', connection_pool: { enabled: false, max_idle_conns_per_host: 0 }, proxy_url: '', weight: 1 },
+          { index: 1, api_key: 'fixture-key-two', proxy_url: '', weight: 1 },
+        ],
+      });
+      editor.setFormFamily('claude');
+    }}>Load key rotation</button>
+    <ApiConnectionEditorDrawer {...editor} familyDisplayNames={{}} />
+  </>;
+}
+
+it('sends the stored row identity when a key is rotated to another family', async () => {
+  const api = installOmcApi();
+  api.on('PUT', '/management/providers/codex-0', () => ({ status: 'ok', family: 'claude', id: 'claude-0', ids: ['claude-0'] }));
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const view = renderWithOmc(<RotationEditor />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Load key rotation' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Key #1/ }));
+    fireEvent.change(screen.getByDisplayValue('fixture-key-one'), { target: { value: 'fixture-key-rotated' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.writes('/providers/codex-0')).toHaveLength(1));
+    const body = api.writes('/providers/codex-0')[0].body as Record<string, unknown>;
+    expect(body.family).toBe('claude');
+    expect((body.keys as Record<string, unknown>[])[0]).toMatchObject({
+      api_key: 'fixture-key-rotated',
+      source_index: 0,
+    });
+  } finally { view.unmount(); }
+});
+
+it('saves only the edited connection pool layer', async () => {
+  const api = installOmcApi();
+  api.on('PUT', '/management/providers/codex-0', () => ({ status: 'ok', family: 'codex', id: 'codex-0' }));
+  const view = renderEditor(false, true, false);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Load multi-key draft' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Key #1/ }));
+    const pool = screen.getAllByRole('group', { name: apiConnectionCopy['pool.key_title'] })[0];
+    fireEvent.click(within(pool).getByRole('radio', { name: 'On' }));
+    fireEvent.change(within(pool).getByRole('spinbutton'), { target: { value: '0' } });
+    fireEvent.blur(within(pool).getByRole('spinbutton'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.writes().some(write => write.path === '/management/providers/codex-0')).toBe(true));
+    const request = api.writes().find(write => write.path === '/management/providers/codex-0')!.body as Record<string, unknown>;
+    const keys = request.keys as Record<string, unknown>[];
+    expect(request.connection_pool).toBeUndefined();
+    expect(keys[0].connection_pool).toEqual({ enabled: true, max_idle_conns_per_host: 0 });
+    expect(keys[1].connection_pool).toBeUndefined();
+  } finally { view.unmount(); }
+});
+
+it('reads official DeepSeek and OpenRouter balances from a collapsed editor group', async () => {
+  const api = installOmcApi();
+  const balanceBodies: Record<string, unknown>[] = [];
+  api.on('*', '/management/providers', (request) => request.method === 'GET'
+    ? undefined
+    : { status: 'ok', family: 'openai-compatibility', id: 'openai-compat-0' });
+  api.on('POST', '/management/providers/balances/refresh', (request) => {
+    const body = request.body as { base_url?: string };
+    balanceBodies.push(request.body as Record<string, unknown>);
+    if (body.base_url?.includes('openrouter.ai')) {
+      return {
+        providers: [{
+          provider_id: '',
+          official_provider: 'openrouter',
+          display_name: 'OpenRouter',
+          base_url: 'https://openrouter.ai/api/v1',
+          keys: [{
+            key_index: 0,
+            key_mask: 'sk-or-v1••••••••9999',
+            status: 'ok',
+            observed_at_ms: Date.now(),
+            openrouter: { total_credits: 100.5, total_usage: 25.75, remaining_credits: 74.75 },
+          }],
+        }],
+      };
+    }
+    return {
+      providers: [{
+        provider_id: '',
+        official_provider: 'deepseek',
+        display_name: 'DeepSeek',
+        base_url: 'https://api.deepseek.com/v1',
+        keys: [{
+          key_index: 0,
+          key_mask: 'sk-ds••••••••1234',
+          status: 'ok',
+          observed_at_ms: Date.now(),
+          deepseek: {
+            is_available: true,
+            balances: [{ currency: 'CNY', total_balance: '110.00', granted_balance: '10.00', topped_up_balance: '100.00' }],
+          },
+        }],
+      }],
+    };
+  });
+
+  function OfficialDraftHarness() {
+    const t = useT();
+    const icons = useApiConnectionIconOverrides();
+    const editor = useApiConnectionManagement({ ...icons, t, toast, settleApiConnectionRow: () => {} });
+    return <>
+      <button onClick={() => editor.handleOpenCreate()}>Open Create</button>
+      <ApiConnectionEditorDrawer {...editor} familyDisplayNames={{}} />
+    </>;
+  }
+
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const view = renderWithOmc(<OfficialDraftHarness />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open Create' }));
+    const baseUrlInput = await screen.findByLabelText(/Endpoint Base URL/i);
+    expect(screen.queryByRole('button', { name: /DeepSeek Balance/ })).toBeNull();
+
+    // DeepSeek official endpoint adds a collapsed balance group that reads the draft key.
+    fireEvent.change(baseUrlInput, { target: { value: 'https://api.deepseek.com/v1' } });
+    const deepseekHead = await screen.findByRole('button', { name: /DeepSeek Balance/ });
+    expect(deepseekHead.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(deepseekHead);
+    const checkButton = await screen.findByRole('button', { name: 'Check balance' });
+    expect(checkButton.hasAttribute('disabled')).toBe(true);
+    fireEvent.change(screen.getByPlaceholderText('Enter upstream provider API key'), { target: { value: 'sk-ds-draft-key-1234' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check balance' }));
+    expect(await screen.findByText('¥110.00')).toBeTruthy();
+    expect(screen.getByText('¥100.00')).toBeTruthy();
+    expect(screen.getByText('¥10.00')).toBeTruthy();
+
+    // Closed, the head carries the reading; open, only the body says it.
+    fireEvent.click(deepseekHead);
+    expect(within(deepseekHead).getByText('¥110.00')).toBeTruthy();
+    fireEvent.click(deepseekHead);
+    expect(within(deepseekHead).queryByText('¥110.00')).toBeNull();
+
+    // OpenRouter's balance needs a management key: until one is entered the group reads nothing,
+    // and it points to where OpenRouter issues one.
+    fireEvent.change(baseUrlInput, { target: { value: 'https://openrouter.ai/api/v1' } });
+    expect(screen.queryByText('¥110.00')).toBeNull();
+    const openRouterHead = await screen.findByRole('button', { name: /OpenRouter Credits/ });
+    expect(screen.getByRole('button', { name: 'Check balance' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText('Enter a management key to check the balance')).toBeTruthy();
+    const createLink = screen.getByRole('link', { name: /Create a management key/ });
+    expect(createLink.getAttribute('href')).toBe('https://openrouter.ai/settings/management-keys');
+    expect(createLink.getAttribute('target')).toBe('_blank');
+    fireEvent.click(openRouterHead);
+    expect(within(openRouterHead).getByText('Off')).toBeTruthy();
+    fireEvent.click(openRouterHead);
+
+    fireEvent.change(screen.getByLabelText('Management key'), { target: { value: 'sk-or-v1-management-9999' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check balance' }));
+    expect(await screen.findByText('$74.75')).toBeTruthy();
+    expect(screen.getByText('$100.50')).toBeTruthy();
+    expect(screen.getByText('$25.75')).toBeTruthy();
+    expect(balanceBodies.at(-1)).toEqual({ base_url: 'https://openrouter.ai/api/v1', balance_key: 'sk-or-v1-management-9999' });
+
+    // The key travels with the provider save, never as a CPA credential.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const writes = () => api.writes() as { path: string; method: string; body: Record<string, unknown> }[];
+    await waitFor(() => expect(writes().some((write) => write.path === '/management/providers' && write.method === 'POST')).toBe(true));
+    const saved = writes().find((write) => write.path === '/management/providers' && write.method === 'POST')!;
+    expect(saved.body.balance_key).toBe('sk-or-v1-management-9999');
+    expect(JSON.stringify(saved.body.keys)).not.toContain('sk-or-v1-management-9999');
+  } finally { view.unmount(); }
+});
+
+it('renders balance badges in ApiConnectionTable only for recognized official providers', async () => {
+  const api = installOmcApi();
+  void api;
+  const rows: ProviderItem[] = [
+    {
+      id: 'openai-compat-0',
+      family: 'openai-compatibility',
+      name: 'DeepSeek Main',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://api.deepseek.com/v1',
+      disabled: false,
+      key_configured: true,
+    },
+    {
+      id: 'openai-compat-1',
+      family: 'openai-compatibility',
+      name: 'OpenRouter Main',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://openrouter.ai/api/v1',
+      disabled: false,
+      key_configured: true,
+    },
+    {
+      id: 'openai-compat-2',
+      family: 'openai-compatibility',
+      name: 'Custom Relay',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://relay.example.test/v1',
+      disabled: false,
+      key_configured: true,
+    },
+  ];
+  const balances = new Map<string, ProviderBalanceItem>([
+    ['openai-compat-0', {
+      provider_id: 'openai-compat-0',
+      official_provider: 'deepseek',
+      display_name: 'DeepSeek Main',
+      base_url: 'https://api.deepseek.com/v1',
+      keys: [{
+        key_index: 0,
+        key_mask: 'sk-ds••••••••1234',
+        status: 'ok',
+        observed_at_ms: Date.now(),
+        deepseek: {
+          is_available: true,
+          balances: [{ currency: 'CNY', total_balance: '110.00', granted_balance: '10.00', topped_up_balance: '100.00' }],
+        },
+      }],
+    }],
+    ['openai-compat-1', {
+      provider_id: 'openai-compat-1',
+      official_provider: 'openrouter',
+      display_name: 'OpenRouter Main',
+      base_url: 'https://openrouter.ai/api/v1',
+      keys: [{
+        key_index: 0,
+        key_mask: 'sk-or••••••••5678',
+        status: 'ok',
+        observed_at_ms: Date.now(),
+        openrouter: { total_credits: 100, total_usage: 40, remaining_credits: 60 },
+      }],
+    }],
+  ]);
+
+  const onRefreshBalance = vi.fn();
+  const client = createTestQueryClient();
+  const view = renderWithOmc(
+    <ApiConnectionTable
+      apiConnections={rows}
+      isApiConnectionsLoading={false}
+      emptyText="Empty"
+      traffic={undefined}
+      balancesByConnectionId={balances}
+      refreshingBalanceIds={new Set(['openai-compat-1'])}
+      onRefreshBalance={onRefreshBalance}
+      providerIcons={{}}
+      toggleApiConnectionStatus={vi.fn()}
+      busyApiConnectionIds={new Set()}
+      deleteApiConnectionMutation={{ mutate: vi.fn(), isPending: false } as never}
+      handleOpenEdit={vi.fn()}
+      setIconPickerOpen={vi.fn()}
+      setTargetApiConnectionForIcon={vi.fn()}
+      onRename={async () => true}
+    />,
+    { client },
+  );
+  try {
+    const badges = await screen.findAllByTestId('api-connection-balance-badge');
+    expect(badges).toHaveLength(2);
+    expect(badges[0].tagName).toBe('BUTTON');
+    expect(badges[0].textContent).toBe('¥110.00');
+    expect(badges[1].textContent).toBe('$60.00');
+    expect(badges[1].getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(badges[0]);
+    expect(onRefreshBalance).toHaveBeenCalledTimes(1);
+    expect(onRefreshBalance).toHaveBeenCalledWith(rows[0]);
+  } finally { view.unmount(); }
+});
+
+it('applies a stored balance reading only while the row credentials are unchanged', async () => {
+  const deepseekSpec = OFFICIAL_PROVIDERS.find((p) => p.id === 'deepseek')!;
+  const reading = {
+    providers: [{
+      provider_id: 'openai-compat-0',
+      official_provider: 'deepseek',
+      display_name: 'DeepSeek',
+      base_url: 'https://api.deepseek.com/v1',
+      keys: [{
+        key_index: 0,
+        key_mask: 'sk-d••••••••ey-a',
+        status: 'ok',
+        observed_at_ms: Date.now(),
+        deepseek: { is_available: true, balances: [{ currency: 'CNY', total_balance: '10.00', granted_balance: '0.00', topped_up_balance: '10.00' }] },
+      }],
+    }],
+  };
+
+  function CardHarness({ onStoredBalanceUpdated }: { onStoredBalanceUpdated: (item: ProviderBalanceItem) => void }) {
+    const [keyValue, setKeyValue] = React.useState('sk-ds-key-a');
+    return (
+      <>
+        <button type="button" onClick={() => setKeyValue('sk-ds-key-b')}>Rotate Key</button>
+        <ApiConnectionBalanceSection
+          official={deepseekSpec}
+          isOpen
+          onToggle={() => {}}
+          balanceKey={{ draft: '', onDraftChange: () => {}, isStored: false, isRemoved: false, onRemovedChange: () => {} }}
+          baseURL="https://api.deepseek.com/v1"
+          apiConnectionId="openai-compat-0"
+          keys={[{ id: 'k1', apiKey: keyValue, proxyUrl: '' }]}
+          isStoredDirty={false}
+          onStoredBalanceUpdated={onStoredBalanceUpdated}
+        />
+      </>
+    );
+  }
+
+  // Control: with the credentials unchanged, the stored reading reaches the page's cache.
+  {
+    const api = installOmcApi();
+    const held = api.hold('POST', '/management/providers/balances/refresh');
+    const onStoredBalanceUpdated = vi.fn();
+    const view = renderWithOmc(<CardHarness onStoredBalanceUpdated={onStoredBalanceUpdated} />);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Check balance' }));
+      await held.arrived;
+      held.release(reading);
+      await waitFor(() => expect(onStoredBalanceUpdated).toHaveBeenCalledTimes(1));
+    } finally { view.unmount(); }
+  }
+
+  // Rotated before the reading lands: the old key's figure is dropped, and the page re-reads the
+  // server's cache instead. The re-read is the barrier that proves the response was handled.
+  {
+    const api = installOmcApi();
+    const held = api.hold('POST', '/management/providers/balances/refresh');
+    const onStoredBalanceUpdated = vi.fn();
+    const client = createTestQueryClient();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const view = renderWithOmc(<CardHarness onStoredBalanceUpdated={onStoredBalanceUpdated} />, { client });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Check balance' }));
+      await held.arrived;
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate Key' }));
+      held.release(reading);
+      await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['management-providers-balances'] }));
+      expect(onStoredBalanceUpdated).not.toHaveBeenCalled();
+    } finally { view.unmount(); }
+  }
+});

@@ -1,0 +1,286 @@
+.api-connection-list { min-width: 0; }
+/* Nine columns of facts share the content column, so cells sit 12px from their neighbours rather
+   than the console's 16px: at 16px the row was wider than the frame and cut the actions off. */
+.api-connection-list :global(.data-table [data-slot='table-head']),
+.api-connection-list :global(.data-table [data-slot='table-cell']) { padding-inline: 12px; }
+
+.api-connection-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.name-cell {
+  position: relative;
+}
+
+/* The brand mark doubles as the icon picker's trigger, so it is drawn as a tile a pointer can
+   aim at and a keyboard can reach. */
+.api-connection-mark {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.api-connection-mark:hover {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+
+.api-connection-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.api-connection-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  color: var(--fg);
+  font-size: var(--text-body);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.api-connection-name a {
+  color: var(--accent);
+}
+
+/* The gateway's own name and the model prefix: facts a reader checks the row against, set
+   in the meta ink so they never compete with the operator's label above them. */
+.api-connection-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.api-connection-meta-text {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.protocol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.protocol-tag {
+  gap: 5px;
+}
+
+/* The family's brand colour arrives as `--family-color`; the tint is mixed over the page so the
+   tag sits on the active palette's surface in either mode, and carries no edge of its own. */
+.protocol-tag-branded {
+  --tag-tone: var(--family-color);
+  background: color-mix(in srgb, var(--family-color) 10%, var(--bg));
+}
+
+/* One line, cut at its end: an address broken mid-host reads as two addresses, and the tooltip
+   carries the whole of it. */
+.endpoint {
+  overflow: hidden;
+  color: var(--fg-2);
+  font-size: var(--text-caption);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+.prefix-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-2) 10%, transparent);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: 1;
+}
+
+.muted {
+  color: var(--meta);
+  font-size: var(--text-body);
+}
+
+.count-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* The band's three tones, as the dashboard paints them; neutral is a window with nothing to judge. */
+.tone-success { color: var(--success); }
+.tone-warn { color: var(--warn); }
+.tone-danger { color: var(--danger); }
+.tone-neutral { color: var(--meta); }
+
+/* ── phone card ─────────────────────────────────────────────────────────────── */
+/* On a phone the connections are one framed group, as the OAuth list's sections are, each card
+   ruled from the next. */
+.api-connection-list :global(.responsive-list) {
+  border: 0;
+  overflow: hidden;
+  box-shadow: var(--shadow-edge);
+  border-radius: var(--radius-xl);
+  background: var(--bg);
+}
+
+.api-connection-list :global(.responsive-list) > * + * {
+  border-top: 1px solid var(--border-soft);
+}
+
+/* The mark anchors the card; the facts read down beside it; the switch closes the first line and
+   the menu the last, both at the edge a thumb reaches. */
+.phone-card {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "mark main switch"
+    "mark main tools";
+  column-gap: 12px;
+  padding: 12px 10px 12px 14px;
+}
+
+.phone-card-mark {
+  grid-area: mark;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+
+.phone-card-main {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.phone-card-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--radius-xs);
+}
+
+.phone-card-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 20px;
+}
+
+.phone-card-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: var(--text-body);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What the connection speaks and to where, in the reading ink: a phone list keeps hue for its
+   exceptions, so the family is its words and its mark's shape. */
+.phone-card-route {
+  display: flex;
+  align-items: center;
+  /* The protocol, the host and the transport are separate facts: space sets them apart. */
+  gap: 10px;
+  min-width: 0;
+  color: var(--fg-2);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.phone-card-family {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.phone-card-family > :global(.omc-icon),
+.phone-card-family > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.phone-card-host {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+}
+
+.phone-card-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.phone-card-traffic {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-card-switch {
+  grid-area: switch;
+  display: flex;
+  justify-content: flex-end;
+  padding: 1px 4px 0 0;
+}
+
+.phone-card-tools {
+  grid-area: tools;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 4px;
+}

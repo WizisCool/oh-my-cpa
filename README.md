@@ -39,7 +39,7 @@ Management · Routing · Observability · Agent & MCP
 
 **Oh My CPA** (OMC) is a self-hosted web console and observability layer for
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) **v8+**, built on `shadcn/ui`
-with desktop and mobile layouts. OMC centralizes providers, OAuth accounts, visual
+with desktop and mobile layouts. OMC centralizes API connections, OAuth accounts, visual
 routing, a plugin ecosystem, live request records, OpenRouter-backed pricing analytics,
 quota window warmup, and built-in Agent/MCP workflows—protected by AES-GCM encryption,
 audit logging, and automatic pre-write configuration backups.
@@ -76,8 +76,8 @@ audit logging, and automatic pre-write configuration backups.
 <p align="center"><b>OAuth &amp; quota warmup</b><br />Sign in, track window capacity, and schedule quota window warmups</p>
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/readme/ai-providers.en.webp" alt="AI provider list with enable switches and traffic">
-<p align="center"><b>AI providers</b><br />Endpoints, models, priority, and gateway-enforced enable switches</p>
+<img src="docs/images/readme/api-connections.en.webp" alt="API Connections list with enable switches and traffic">
+<p align="center"><b>API Connections</b><br />Upstream endpoints, protocols, models, optional keys for compatible endpoints, priority, and enable switches</p>
 </td>
 </tr>
 </table>
@@ -126,7 +126,7 @@ or configure ports, reverse proxies, and host mounts in the **[Installation Guid
 
 ## Features
 
-- **Gateway & Routing**: Manage Codex, Claude, Gemini, Meta Muse, xAI, Vertex AI, DeepSeek, and OpenAI-compatible providers, client API keys, OAuth accounts with quota capacity & window warmup, visual routing tiers, Model Playground, and the [OMC-Community plugin registry](https://github.com/omc-community/omc-plugins).
+- **Gateway & Routing**: Manage API connections for Codex, Claude, Gemini, Meta Muse, xAI, Vertex AI, DeepSeek, and OpenAI-compatible endpoints, plus client API keys, OAuth accounts with quota capacity & window warmup, visual routing tiers, Model Playground, and the [OMC-Community plugin registry](https://github.com/omc-community/omc-plugins).
 - **Observability & Pricing**: Live SSE request streaming and routing map, permanent usage facts, multi-period Insights, OpenRouter price matching with time/tier/channel multipliers, 11 display currencies, and full audit trails.
 - **Configuration & Security**: Dual-mode form/Monaco YAML config editor with pre-write encrypted backups, AES-GCM secret storage, custom palettes & fonts, and safe Agent/MCP capability approvals.
 

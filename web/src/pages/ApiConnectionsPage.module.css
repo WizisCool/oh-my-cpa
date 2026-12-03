@@ -1,0 +1,66 @@
+/* ApiConnectionsPage.module.css — the connection list's overview: status tiles, then the toolbar.
+   The tiles and the toolbar are the audit trail's own (StatTiles, `.logs-toolbar`), so the two
+   pages that summarise their rows before listing them read as one console. */
+
+.api-connection-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The toolbar sits directly on the list below it; the page stack already spaces the two. */
+.api-connection-overview :global(.logs-toolbar) {
+  margin-bottom: 0;
+}
+
+/* Grows into the slack and gives it back when "Clear filters" arrives, so the row never wraps. */
+.api-connection-search {
+  flex: 1 1 120px;
+  max-width: 320px;
+}
+
+.api-connection-family-filter {
+  width: 180px;
+}
+
+.api-connection-sort {
+  width: 168px;
+}
+
+.family-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.window-summary {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-left: auto;
+  color: var(--fg-2);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.window-label {
+  color: var(--meta);
+  font-size: var(--text-caption);
+}
+
+@media (max-width: 640px) {
+  .api-connection-search {
+    width: 100%;
+  }
+
+  .api-connection-family-filter,
+  .api-connection-sort {
+    flex: 1 1 140px;
+  }
+
+  .window-summary {
+    margin-left: 0;
+  }
+}

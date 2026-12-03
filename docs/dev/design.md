@@ -211,7 +211,7 @@ weights; a page does not restyle one into another with a class.
 
 | Variant | Use it for | Never for |
 | --- | --- | --- |
-| `primary` | The one action that finishes the page's, dialog's or drawer's task: Save, Create, Sign in, Add provider. At most one per region. | A toggled state, a current page, a second action beside the first |
+| `primary` | The one action that finishes the page's, dialog's or drawer's task: Save, Create, Sign in, Add API Connection. At most one per region. | A toggled state, a current page, a second action beside the first |
 | `secondary` (default) | Every other labelled action, and the standing tools of a page header or toolbar (`ToolButton`) | Actions repeated on every row |
 | `ghost` | Actions that live inside content: a row's actions (`.row-actions` with `row-action-btn` for a glyph), a card head's action, the shell header (`HeaderAction`), menu rows | The page's main action |
 | `active` | The on state of a tool that toggles (`aria-pressed`) or a disclosure that is open: a filter panel, line wrap, an expanded restore | Anything that is not a toggle |

@@ -351,7 +351,7 @@ export const PlaygroundPage: React.FC = () => {
       )}
       {models.isError && <LoadFailure title={t(playgroundErrorKey(failureCode(models.error)))} onRetry={() => void models.refetch()} />}
       {models.isSuccess && models.data.models.length === 0 && (
-        <Notice tone="info" title={t('pg.no_models')} action={<Link to="/ai-providers">{t('pg.manage_models')}</Link>} />
+        <Notice tone="info" title={t('pg.no_models')} action={<Link to="/api-connections">{t('pg.manage_models')}</Link>} />
       )}
     </>
   );
@@ -500,7 +500,7 @@ export const PlaygroundPage: React.FC = () => {
                 emptyHint={keys.isSuccess && keys.data.length === 0
                   ? <>{t('pg.no_keys')} <Link to="/api-keys">{t('pg.manage_keys')}</Link></>
                   : !!target.fingerprint && models.isSuccess
-                    ? <>{t('pg.no_models')} <Link to="/ai-providers">{t('pg.manage_models')}</Link></>
+                    ? <>{t('pg.no_models')} <Link to="/api-connections">{t('pg.manage_models')}</Link></>
                     : undefined}
               />
             </>

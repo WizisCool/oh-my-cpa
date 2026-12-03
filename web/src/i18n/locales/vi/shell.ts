@@ -124,7 +124,7 @@ export default {
   'nav.insights': 'Phân tích',
   'nav.trends': 'Xu hướng',
   'nav.ranking': 'Bảng xếp hạng',
-  'nav.providers': 'Nhà cung cấp AI',
+  'nav.api_connections': 'Kết nối API',
   'nav.api_keys': 'Quản lý khóa',
   'nav.routing': 'Định tuyến',
   'nav.auth_files': 'Quản lý OAuth',

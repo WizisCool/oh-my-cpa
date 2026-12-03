@@ -19,7 +19,7 @@ let api: OmcApi;
 
 const MODEL_ORDER = [
   'Dashboard', 'Agent', 'Playground', 'Model Square',
-  'AI providers', 'OAuth management', 'Key management', 'Routing',
+  'API Connections', 'OAuth management', 'Key management', 'Routing',
   'Request Events', 'Logs', 'Audit trail',
   'Insights', 'Trends', 'Ranking', 'Model Pricing',
   'Plugin management', 'Plugin store',
@@ -76,6 +76,19 @@ describe('sidebar layout panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
     await waitFor(() => expect(api.preferenceWrites()).toHaveLength(2));
     expect(api.preferenceWrites()[1]).toEqual({ key: 'omc_nav_hidden', value: [] });
+  });
+
+  it('honors legacy API Connections layout preferences without rewriting them', async () => {
+    api.state.preferences.omc_nav_hidden = ['/ai-providers'];
+    api.state.preferences.omc_nav_order = {
+      gateway: ['/routing', '/oauth-management', '/ai-providers', '/api-keys'],
+    };
+    mount();
+    const dialog = await openPanel();
+    const connectionSwitch = await readySwitch('API Connections');
+    expect(connectionSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(rowOrder(dialog).slice(4, 8)).toEqual(['Routing', 'OAuth management', 'API Connections', 'Key management']);
+    expect(api.preferenceWrites()).toHaveLength(0);
   });
 
   it('reorders entries within their group and resets order without affecting visibility', async () => {
@@ -396,12 +409,12 @@ describe('sidebar selection highlight', () => {
     const frame = surface.container.querySelector<HTMLElement>('.app-menu-frame')!;
     const agent = surface.container.querySelector<HTMLElement>('[data-route-path="/agent"]')!;
     const modelSquare = surface.container.querySelector<HTMLElement>('[data-route-path="/model-square"]')!;
-    const providers = surface.container.querySelector<HTMLElement>('[data-route-path="/ai-providers"]')!;
+    const apiConnections = surface.container.querySelector<HTMLElement>('[data-route-path="/api-connections"]')!;
     frame.getBoundingClientRect = () => mockBox(0, 600);
     surface.container.querySelector<HTMLElement>('[data-route-path="/dashboard"]')!.getBoundingClientRect = () => mockBox(0);
     agent.getBoundingClientRect = () => mockBox(34);
     modelSquare.getBoundingClientRect = () => mockBox(102);
-    providers.getBoundingClientRect = () => mockBox(136);
+    apiConnections.getBoundingClientRect = () => mockBox(136);
 
     // Same-group move (/dashboard -> /model-square in Operate) slides the active layer.
     fireEvent.click(modelSquare);
@@ -411,9 +424,9 @@ describe('sidebar selection highlight', () => {
     expect(layer0?.style.transform).toBe('translate3d(0, 102px, 0)');
     expect(layer1?.style.opacity).toBe('0');
 
-    // Cross-group move (/model-square in Operate -> /ai-providers in Gateway) cross-fades to the second layer.
-    fireEvent.click(providers);
-    await waitFor(() => expect(providers.classList.contains('app-menu-item-selected')).toBe(true));
+    // Cross-group move (/model-square in Operate -> /api-connections in Gateway) cross-fades to the second layer.
+    fireEvent.click(apiConnections);
+    await waitFor(() => expect(apiConnections.classList.contains('app-menu-item-selected')).toBe(true));
     expect(layer0?.style.opacity).toBe('0');
     expect(layer1?.style.opacity).toBe('1');
     expect(layer1?.style.transform).toBe('translate3d(0, 136px, 0)');
