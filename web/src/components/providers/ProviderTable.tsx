@@ -28,11 +28,13 @@ import { successRateTone } from '../../types/usageEventMetrics';
 import { ResponsiveList } from '../common/ResponsiveList';
 import { StatusLabel } from '../common/StatusLabel';
 import { TrafficCell } from '../common/TrafficCell';
+import type { TrafficGrid } from '../dashboard/dashboardProvidersLogic';
 import styles from './ProviderTable.module.css';
 import type { useProviderManagement } from './useProviderManagement';
 import {
   providerCallPoints,
   providerHeaderCount,
+  providerHealth,
   providerKeyCount,
   type ProviderTraffic,
 } from './providerOverview';
@@ -57,6 +59,8 @@ interface ProviderTableProps {
   emptyText: React.ReactNode;
   /** Each row's traffic over the page's window, by provider id; `undefined` while unknown. */
   traffic: Map<string, ProviderTraffic> | undefined;
+  /** The window's bucket grid for each row's activity strip; absent where no strip is drawn. */
+  trafficGrid?: TrafficGrid;
   providerIcons: Record<string, string>;
   /** Logos published by installed plugins, keyed by the OAuth provider they register. */
   pluginLogos?: PluginOAuthLogos;
@@ -126,6 +130,7 @@ export function ProviderTable({
   isBlocked,
   emptyText,
   traffic,
+  trafficGrid,
   providerIcons,
   pluginLogos,
   toggleProviderStatus,
@@ -158,6 +163,21 @@ export function ProviderTable({
    * and the gateway's own value is the answer at rest.
    */
   const resolveEnabled = (record: ProviderItem): boolean => !record.disabled;
+
+  /**
+   * The row's health in the words the status tiles count, so a row and the tile it falls under
+   * agree. A switched-off row is the operator's choice, said quietly; the switch beside it already
+   * shows it. Only a row that cannot serve well takes its tone's ink.
+   */
+  const healthLabel = (record: ProviderItem, size?: 'small') => {
+    const health = providerHealth(record, resolveEnabled(record), traffic?.get(record.id));
+    switch (health.kind) {
+      case 'disabled': return <StatusLabel size={size} tone="neutral">{t('pro.status_disabled')}</StatusLabel>;
+      case 'no-key': return <StatusLabel size={size} tone="danger">{t('pro.health_no_key')}</StatusLabel>;
+      case 'degraded': return <StatusLabel size={size} tone={health.tone}>{t('pro.stat_attention')}</StatusLabel>;
+      case 'healthy': return <StatusLabel size={size} tone="success">{t('pro.status_active')}</StatusLabel>;
+    }
+  };
 
   const openIconPicker = (record: ProviderItem) => {
     setTargetProviderForIcon(record);
@@ -355,7 +375,11 @@ export function ProviderTable({
       title: t('pro.col_traffic'),
       key: 'traffic',
       width: columnWidth('traffic'),
-      render: (_, record) => <TrafficCell traffic={traffic?.get(record.id)} />,
+      render: (_, record) => {
+        const row = traffic?.get(record.id);
+        const activity = row && trafficGrid ? { name: record.name, buckets: row.buckets, grid: trafficGrid } : undefined;
+        return <TrafficCell traffic={row} activity={activity} />;
+      },
     },
 
     // 6. status
@@ -366,9 +390,7 @@ export function ProviderTable({
       // Read through the same resolution the switch uses. During a burst the row shows the
       // operator's newest intent in both places, so the label and the control can never
       // contradict each other on the same line while the gateway catches up.
-      render: (_, record) => (resolveEnabled(record)
-        ? <StatusLabel tone="success">{t('pro.status_active')}</StatusLabel>
-        : <StatusLabel tone="warn">{t('pro.status_disabled')}</StatusLabel>),
+      render: (_, record) => healthLabel(record),
     },
 
     // 7. enable switch
@@ -440,22 +462,13 @@ export function ProviderTable({
    * glyphs to aim between.
    */
   const renderPhoneCard = (record: ProviderItem, cell: (columnKey: string) => React.ReactNode) => {
-    const isEnabled = resolveEnabled(record);
     const row = traffic?.get(record.id);
-    const keyCount = providerKeyCount(record);
     const family = matchProviderFamily(record.family, record.protocol);
     const host = endpointHost(record.base_url);
     const website = safeExternalURL(record.website);
     const tone = successRateTone(row?.successRate);
     const isLowRate = row !== undefined && row.total > 0 && (tone === 'warn' || tone === 'danger');
-    // The same verdicts the status tiles count, so a card and the tile it falls under agree.
-    const health = !isEnabled
-      ? <StatusLabel size="small" tone="warn">{t('pro.status_disabled')}</StatusLabel>
-      : keyCount === 0
-        ? <StatusLabel size="small" tone="danger">{t('pro.health_no_key')}</StatusLabel>
-        : isLowRate
-          ? <StatusLabel size="small" tone="danger">{t('pro.stat_attention')}</StatusLabel>
-          : <StatusLabel size="small" tone="success">{t('pro.status_active')}</StatusLabel>;
+    const health = healthLabel(record, 'small');
     const isRenaming = renamingID === record.id;
     const confirmDelete = () => modal.confirm({
       title: t('pro.delete_provider_confirm'),

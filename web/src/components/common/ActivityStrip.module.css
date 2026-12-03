@@ -1,0 +1,40 @@
+/* ActivityStrip.module.css — a window drawn bucket by bucket: one bar per bucket, sharing the
+   strip's width so a short window and a long one fill the same space. */
+
+.strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+
+/* A bar is a mark: its height is the bucket's volume against the row's busiest bucket, and its ink
+   is the bucket's band. A healthy bar is the healthy green, deepening with volume from a soft tint
+   over the track to the full tone, so a busy hour reads stronger than a trickle. A bucket below the
+   healthy band caps its bar with its failures' share in the band's full tone, the strip's loudest
+   colour. An idle bucket is a tick of the meter's track on the baseline: no traffic is not a verdict. */
+.bar {
+  --bar-ink: color-mix(in oklch, var(--success) calc(40% + 60% * var(--bar-fill, 0)), var(--border));
+  --bar-cap: var(--bar-ink);
+  flex: 1 1 0;
+  min-width: 2px;
+  height: max(2px, calc(var(--bar-fill, 0) * 100%));
+  border-radius: var(--radius-xs);
+  background: linear-gradient(
+    to bottom,
+    var(--bar-cap) max(2px, calc(var(--bar-fail, 0) * 100%)),
+    var(--bar-ink) 0
+  );
+}
+
+/* The bar under the pointer is the one its hint reads: it takes its band's full tone. */
+.bar:hover { --bar-ink: var(--success); }
+
+.tone-idle,
+.tone-idle:hover { --bar-ink: var(--border); }
+.tone-warn { --bar-cap: var(--warn); }
+.tone-danger { --bar-cap: var(--danger); }
+
+/* One reading per line: wrapped readings doubled the hint's height past the viewport. */
+.history-tooltip :global([data-slot='tooltip']) { max-width: none; }
+.history { white-space: nowrap; }

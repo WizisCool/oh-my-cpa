@@ -1,4 +1,4 @@
-/* TrafficCell.module.css — a row's window traffic: the count and rate on one line, the rate's meter under it. */
+/* TrafficCell.module.css — a row's window traffic: the count and rate on one line, the window's strip (or the rate's meter) under it. */
 
 .traffic {
   display: flex;
@@ -31,11 +31,21 @@
   width: 100%;
 }
 
-/* The band's three tones, as the dashboard paints them; neutral is a window with nothing to judge. */
+/* A table row has the height for bars a little taller than the dashboard's: volume needs the room. */
+.strip {
+  height: 16px;
+}
+
+/* The band's three tones, as the strip paints them; neutral is a window with nothing to judge. */
 .tone-success { color: var(--success); }
 .tone-warn { color: var(--warn); }
 .tone-danger { color: var(--danger); }
 .tone-neutral { color: var(--meta); }
+
+.idle {
+  color: var(--meta);
+  font-size: var(--text-caption);
+}
 
 .muted {
   color: var(--meta);

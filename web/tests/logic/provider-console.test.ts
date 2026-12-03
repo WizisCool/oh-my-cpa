@@ -16,6 +16,7 @@ import {
   DEFAULT_PROVIDER_FILTERS,
   matchesProviderSearch,
   needsAttention,
+  providerHealth,
   providerCallPoints,
   providerTrafficById,
   summarizeProviders,
@@ -350,9 +351,11 @@ test('provider console', () => {
   ];
   const overviewTraffic = providerTrafficById(overviewRows, [
     { id: 'relay', total: 10, success: 10, failure: 0, success_rate: 100 },
-    { id: 'flaky', total: 10, success: 4, failure: 6, success_rate: 40 },
+    { id: 'flaky', total: 10, success: 4, failure: 6, success_rate: 40, buckets: [{ start_ms: 3_600_000, total: 10, failure: 6 }] },
   ]);
   assert.ok(overviewTraffic, 'a readable window yields a traffic map');
+  // The row's strip reads the same buckets the dashboard's provider panel draws.
+  assert.deepEqual(overviewTraffic.get('openai-compat-1')?.buckets, [{ start_ms: 3_600_000, total: 10, failure: 6 }]);
   assert.equal(overviewTraffic.get('openai-compat-0')?.total, 10, 'traffic joins on the upstream name');
   assert.equal(overviewTraffic.get('claude-0')?.total, 0, 'a provider absent from the window served nothing');
   // An unreadable window is unknown, not zero: the page must not claim a provider was idle.
@@ -366,6 +369,11 @@ test('provider console', () => {
   assert.equal(needsAttention(overviewRows[1], true, overviewTraffic.get('openai-compat-1')), true, 'a failing rate needs attention');
   assert.equal(needsAttention(overviewRows[2], true, overviewTraffic.get('claude-0')), true, 'a keyless enabled row needs attention');
   assert.equal(needsAttention(overviewRows[3], false, undefined), false, 'a switched-off row is a decision, not a fault');
+  // The status column, phone card and tiles read one verdict; a degraded row carries its band's tone.
+  assert.deepEqual(providerHealth(overviewRows[0], true, overviewTraffic.get('openai-compat-0')), { kind: 'healthy' });
+  assert.deepEqual(providerHealth(overviewRows[1], true, overviewTraffic.get('openai-compat-1')), { kind: 'degraded', tone: 'danger' });
+  assert.deepEqual(providerHealth(overviewRows[2], true, overviewTraffic.get('claude-0')), { kind: 'no-key' });
+  assert.deepEqual(providerHealth(overviewRows[3], false, undefined), { kind: 'disabled' });
 
   // Search reaches the models and the endpoint as well as the name.
   assert.equal(matchesProviderSearch(overviewRows[0], 'GPT-5'), true);

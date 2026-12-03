@@ -1,3 +1,5 @@
+import type { TrafficBucket } from './dashboard';
+
 export interface ClientAPIKeyItem {
   index: number;
   /** The key's display mask, or the key itself for a reader that opted in to the
@@ -28,6 +30,8 @@ export interface ClientKeyUsageItem {
   total_tokens: number;
   /** 0 when the window holds no matching record. */
   last_used_ms: number;
+  /** The same traffic on the response's `bucket_ms` grid, ascending, idle buckets omitted. */
+  buckets?: TrafficBucket[];
 }
 
 /** A present empty block opts in; omitted/null subfields inherit group values. */

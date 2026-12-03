@@ -1,5 +1,6 @@
 import type { MessageKey } from '../i18n/catalog';
 import { useTimeZone } from '../utils/TimeZoneProvider';
+import { trafficGrid as resolveTrafficGrid } from '../components/dashboard/dashboardProvidersLogic';
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Field } from '@/components/ui/field';
@@ -403,6 +404,13 @@ export const ApiKeysPage: React.FC = () => {
   // Traffic is joined by fingerprint, which the key read carries; until both are in, a use tile
   // would count every key as idle.
   const isUsageKnown = Boolean(usageQuery.data && keysQuery.data);
+  // The grid every key's strip is laid on; a phone lists cards without one.
+  const usageWindow = usageQuery.data?.window;
+  const usageBucketMs = usageQuery.data?.bucket_ms ?? 0;
+  const trafficGrid = React.useMemo(
+    () => (usageWindow && !isPhone ? resolveTrafficGrid(usageWindow.from, usageWindow.to, usageBucketMs, timeZone) : undefined),
+    [usageWindow, usageBucketMs, isPhone, timeZone],
+  );
   const overview = summarizeKeys(records, useFilter, searchQuery, isUsageKnown);
   const isFiltered = useFilter !== 'all' || searchQuery.trim() !== '';
   const isBlocked = keysQuery.isError && !keysQuery.data;
@@ -520,6 +528,7 @@ export const ApiKeysPage: React.FC = () => {
         isLoading={keysQuery.isPending}
         isBlocked={isBlocked}
         isUsageKnown={isUsageKnown}
+        trafficGrid={trafficGrid}
         emptyText={keyCount > 0 ? t('keys.search_empty') : t('keys.empty_title')}
         formatTime={formatUsageTime}
         isBusy={false}

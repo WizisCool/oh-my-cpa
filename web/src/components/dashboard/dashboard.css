@@ -137,25 +137,6 @@
   justify-content: center;
   min-width: 0;
 }
-/* The activity strip: one block per bucket, sharing the column's width so a short window and a
-   long one fill the same space. An idle block is the meter's track, not a band colour. */
-.provider-activity {
-  display: flex;
-  gap: 2px;
-  height: 14px;
-}
-.provider-activity-block {
-  flex: 1 1 0;
-  min-width: 2px;
-  border-radius: var(--radius-xs);
-  background: var(--border);
-}
-.provider-activity-block.tone-success { background: var(--success); }
-.provider-activity-block.tone-warn { background: var(--warn); }
-.provider-activity-block.tone-danger { background: var(--danger); }
-/* One reading per line: wrapped readings doubled the hint's height past the viewport. */
-.provider-activity-history-tooltip [data-slot='tooltip'] { max-width: none; }
-.provider-activity-history { white-space: nowrap; }
 @media (max-width: 768px) {
   .provider-row-enhanced {
     grid-template-columns: minmax(130px, 1fr) auto auto;

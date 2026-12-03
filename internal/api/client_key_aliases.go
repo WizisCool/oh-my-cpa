@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -40,6 +41,9 @@ type ClientKeyUsageDTO struct {
 	Failed         int64  `json:"failed"`
 	TotalTokens    int64  `json:"total_tokens"`
 	LastUsedMS     int64  `json:"last_used_ms"`
+	// Buckets is the same traffic on the response's `bucket_ms` grid, ascending; only buckets
+	// that served a request are sent, so an absent bucket is an idle one.
+	Buckets []dashboardTrafficBucket `json:"buckets"`
 }
 
 func projectClientKeyAliasDTO(alias repository.ClientKeyAlias) ClientKeyAliasDTO {
@@ -60,18 +64,43 @@ func projectClientKeyAliasesDTO(aliases map[string]repository.ClientKeyAlias) ma
 	return out
 }
 
-func projectClientKeyUsageDTOs(usage []repository.ClientKeyUsage) []ClientKeyUsageDTO {
+func projectClientKeyUsageDTOs(usage []repository.ClientKeyUsage, buckets map[string][]dashboardTrafficBucket) []ClientKeyUsageDTO {
 	out := make([]ClientKeyUsageDTO, 0, len(usage))
 	for _, entry := range usage {
+		keyBuckets := buckets[entry.KeyFingerprint]
+		if keyBuckets == nil {
+			keyBuckets = []dashboardTrafficBucket{}
+		}
 		out = append(out, ClientKeyUsageDTO{
 			KeyFingerprint: entry.KeyFingerprint,
 			Requests:       entry.Requests,
 			Failed:         entry.Failed,
 			TotalTokens:    entry.TotalTokens,
 			LastUsedMS:     entry.LastUsedMS,
+			Buckets:        keyBuckets,
 		})
 	}
 	return out
+}
+
+// clientKeyUsageBuckets lays each client key's traffic on the dashboard's activity grid, so a
+// key's strip and a provider's strip draw an hour on the same bar. The buckets are read from the
+// same retained records as the key's counts, so the strip never shows traffic the counts lack.
+func (h *Handler) clientKeyUsageBuckets(ctx context.Context, window dashboardWindow) (map[string][]dashboardTrafficBucket, int64, error) {
+	bucketMS := dashboardBucketWidthFor(time.Duration(window.ToMS-window.FromMS)*time.Millisecond, dashboardActivityBuckets).Milliseconds()
+	buckets, err := h.repo.ClientKeyUsageBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, bucketMS)
+	if err != nil {
+		return nil, 0, err
+	}
+	byKey := make(map[string][]dashboardTrafficBucket, len(buckets))
+	for key, keyBuckets := range buckets {
+		out := make([]dashboardTrafficBucket, 0, len(keyBuckets))
+		for _, bucket := range keyBuckets {
+			out = append(out, dashboardTrafficBucket{StartMS: bucket.StartMS, Total: bucket.Requests, Failure: bucket.Failed})
+		}
+		byKey[key] = out
+	}
+	return byKey, bucketMS, nil
 }
 
 // ClientKeyAliasesResponseDTO maps usage key fingerprints to operator-assigned aliases.
@@ -95,8 +124,11 @@ type ClientKeyAliasConflictResponseDTO struct {
 
 // ClientKeyUsageResponseDTO returns per-key usage aggregates for a dashboard time window.
 type ClientKeyUsageResponseDTO struct {
-	Window dashboardWindow     `json:"window"`
-	Usage  []ClientKeyUsageDTO `json:"usage"`
+	Window dashboardWindow `json:"window"`
+	// BucketMS is the activity grid each key's buckets sit on; zero when the buckets could not be
+	// read, in which case every key's buckets are empty rather than claiming an idle window.
+	BucketMS int64               `json:"bucket_ms"`
+	Usage    []ClientKeyUsageDTO `json:"usage"`
 }
 
 // listClientKeyAliases returns every stored alias for the instance.
@@ -221,7 +253,7 @@ func (h *Handler) putClientKeyAlias(writer http.ResponseWriter, request *http.Re
 // such date, and inventing one would be a fact the system does not have.
 //
 // @Summary Get per-key usage summary
-// @Description Return observed request counts and last-use timestamps grouped by client key fingerprint.
+// @Description Return observed request counts, last-use timestamps and per-bucket activity grouped by client key fingerprint.
 // @Tags ClientKeys
 // @Produce json
 // @Security CookieAuth
@@ -252,9 +284,16 @@ func (h *Handler) clientKeyUsage(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, http.StatusInternalServerError, "failed to read client key usage")
 		return
 	}
+	// The strip is an addition to the counts: a failed bucket read leaves the counts standing and
+	// says so with a zero grid, which the console draws as the plain rate meter.
+	buckets, bucketMS, bucketErr := h.clientKeyUsageBuckets(request.Context(), window)
+	if bucketErr != nil {
+		buckets, bucketMS = nil, 0
+	}
 	writeJSON(writer, http.StatusOK, ClientKeyUsageResponseDTO{
-		Window: window,
-		Usage:  projectClientKeyUsageDTOs(usage),
+		Window:   window,
+		BucketMS: bucketMS,
+		Usage:    projectClientKeyUsageDTOs(usage, buckets),
 	})
 }
 

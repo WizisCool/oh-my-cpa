@@ -345,7 +345,8 @@ func TestClientKeyUsageEndpointScopesToKeyCallers(t *testing.T) {
 		t.Fatalf("usage status = %d body %s", resp.StatusCode, payload)
 	}
 	var res struct {
-		Usage []repository.ClientKeyUsage `json:"usage"`
+		BucketMS int64               `json:"bucket_ms"`
+		Usage    []ClientKeyUsageDTO `json:"usage"`
 	}
 	if err := json.Unmarshal(payload, &res); err != nil {
 		t.Fatal(err)
@@ -355,6 +356,14 @@ func TestClientKeyUsageEndpointScopesToKeyCallers(t *testing.T) {
 	}
 	if res.Usage[0].KeyFingerprint != fingerprint || res.Usage[0].Requests != 1 || res.Usage[0].TotalTokens != 7 {
 		t.Fatalf("usage = %+v, want one request and 7 tokens against the key", res.Usage[0])
+	}
+	// The key's strip reads the same request on the activity grid, in the bucket that holds it.
+	if res.BucketMS <= 0 || len(res.Usage[0].Buckets) != 1 || res.Usage[0].Buckets[0].Total != 1 {
+		t.Fatalf("bucket_ms = %d buckets = %+v, want the one request in one bucket", res.BucketMS, res.Usage[0].Buckets)
+	}
+	requestMS := now.Add(-2 * time.Minute).UnixMilli()
+	if start := res.Usage[0].Buckets[0].StartMS; start%res.BucketMS != 0 || start > requestMS || requestMS >= start+res.BucketMS {
+		t.Fatalf("bucket start = %d, want the grid bucket holding the request", start)
 	}
 
 	// A malformed window is refused rather than silently ignored, which would

@@ -9,6 +9,7 @@ import type { ManagementOverview, ManagementOverviewProvider } from '../../types
 import { isSlidingRange, type DashboardRange } from '../../types/dashboard';
 import {
   activityBlocks,
+  trafficGrid,
   aggregateProviders,
   providerManagementPath,
   type AggregatedProvider,
@@ -19,12 +20,11 @@ import { SectionHeading } from '../common/SectionHeading';
 import { StatusLabel } from '../common/StatusLabel';
 import { Tag } from '../common/Tag';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
-import { ProviderActivityStrip } from './ProviderActivityStrip';
+import { ActivityStrip } from '../common/ActivityStrip';
 import { ReorderHandle, RowReorder, useReorderRow } from '../common/RowReorder';
 import { useRankedSortableList } from '../../hooks/useSortableList';
 import { DASHBOARD_PROVIDER_ORDER_PREFERENCE } from '../../types/dashboardLayout';
 import { useTimeZone } from '../../utils/TimeZoneProvider';
-import { formatMinuteSpan } from '../../utils/dateTimeFormat';
 import { defineSwrQuery, useSwrQuery } from '../../performance/swrContract';
 import './dashboard.css';
 
@@ -122,7 +122,7 @@ export const DashboardProviders = React.memo(function DashboardProviders({
   const hasActivityGrid = Boolean(windowProviders);
   // Every row shares its window and clock. Resolve labels once, not per row or per tooltip.
   const activityLabels = useMemo(() => hasActivityGrid && !isPhone
-    ? activityBlocks([], fromMs, toMs, bucketMs).map((block) => formatMinuteSpan(block.startMs, block.endMs, timeZone))
+    ? trafficGrid(fromMs, toMs, bucketMs, timeZone)?.labels ?? []
     : [], [hasActivityGrid, isPhone, fromMs, toMs, bucketMs, timeZone]);
 
   // Aggregated list: windowed traffic (or live overview fallback) + configured AI providers + OAuth channels
@@ -206,7 +206,7 @@ interface ProviderRowProps {
   blocks: ReturnType<typeof activityBlocks>;
   isPhone: boolean;
   hasActivityGrid: boolean;
-  activityLabels: string[];
+  activityLabels: readonly string[];
   onOpen: (provider: AggregatedProvider) => void;
 }
 
@@ -285,7 +285,7 @@ function ProviderRow({ provider, blocks, isPhone, hasActivityGrid, activityLabel
       {!isPhone && (
         <div className="provider-visual-col">
           {hasActivityGrid && (
-            <ProviderActivityStrip
+            <ActivityStrip
               name={provider.name}
               blocks={blocks}
               labels={activityLabels}

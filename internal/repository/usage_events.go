@@ -787,6 +787,59 @@ func (r *Repository) ClientKeyUsage(ctx context.Context, instanceID string, from
 	return result, nil
 }
 
+// ClientKeyUsageBucket is one bucket of a caller key's traffic on an epoch grid.
+type ClientKeyUsageBucket struct {
+	StartMS  int64
+	Requests int64
+	Failed   int64
+}
+
+// ClientKeyUsageBuckets reads the traffic ClientKeyUsage counts, per caller key and per
+// bucket of `bucketMS` on the epoch. It reads the same retained usage events with the same
+// filter, so a key's buckets always sum to its counts; usage facts outlive the records and
+// would draw traffic the counts no longer hold. Only buckets that served a request appear,
+// ascending per key.
+func (r *Repository) ClientKeyUsageBuckets(ctx context.Context, instanceID string, fromMS, toMS, bucketMS int64) (map[string][]ClientKeyUsageBucket, error) {
+	result := map[string][]ClientKeyUsageBucket{}
+	if r == nil || r.SQL() == nil {
+		return result, errors.New("repository is not initialized")
+	}
+	if bucketMS <= 0 {
+		return result, fmt.Errorf("invalid client key bucket width %d", bucketMS)
+	}
+	instanceID = strings.TrimSpace(instanceID)
+	if instanceID == "" {
+		return result, nil
+	}
+	rows, err := r.SQL().QueryContext(ctx, `
+		SELECT api_group_key,
+		       (timestamp_ms / ?) * ? AS start_ms,
+		       COUNT(1),
+		       COALESCE(SUM(failed), 0)
+		FROM usage_events
+		WHERE instance_id = ? AND timestamp_ms BETWEEN ? AND ?
+		  AND api_group_key <> '' AND api_group_label = 'api_key'
+		GROUP BY api_group_key, start_ms
+		ORDER BY api_group_key, start_ms`, bucketMS, bucketMS, instanceID, fromMS, toMS)
+	if err != nil {
+		return nil, fmt.Errorf("read client key usage buckets: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var key string
+		var bucket ClientKeyUsageBucket
+		if errScan := rows.Scan(&key, &bucket.StartMS, &bucket.Requests, &bucket.Failed); errScan != nil {
+			return nil, fmt.Errorf("scan client key usage bucket: %w", errScan)
+		}
+		result[key] = append(result[key], bucket)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate client key usage buckets: %w", errRows)
+	}
+	return result, nil
+}
+
 // GetUsageFacets enumerates filter options within a time window.
 func (r *Repository) GetUsageFacets(ctx context.Context, instanceID string, fromMS, toMS int64) (UsageFacets, error) {
 	facets := UsageFacets{
