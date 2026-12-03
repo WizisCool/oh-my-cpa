@@ -220,6 +220,8 @@ export default {
   "audit.action.pricing.model.price_unpriced": "按目前價格補計未計價請求",
   "audit.action.pricing.price_unpriced_all": "按目前價格補計有現價模型的未計價請求",
   "audit.action.quota.clear_cooldown.automatic": "自動解除冷卻",
+  "audit.action.quota.auto_pause": "達到閾值自動暫停憑證",
+  "audit.action.quota.auto_resume": "重設後自動恢復憑證",
   "audit.action.system.data_retention": "修改資料保留",
   "audit.action.system.update.apply": "要求更新版本",
   "audit.action.system.update.completed": "版本更新完成",

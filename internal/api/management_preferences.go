@@ -64,6 +64,7 @@ var knownPreferences = map[string]bool{
 	repository.PreferenceAgentTarget:            true,
 	repository.PreferenceUpdateDismissals:       true,
 	repository.PreferenceQuotaAutoRefresh:       true,
+	repository.PreferenceQuotaAutoPause:         true,
 	repository.PreferenceUpdateCheck:            true,
 	repository.PreferenceExchangeRateRefresh:    true,
 	repository.PreferenceOMCPluginSource:        true,
@@ -200,6 +201,12 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 			return
 		}
 	}
+	if key == repository.PreferenceQuotaAutoPause {
+		if _, err := quota.ParseAutoPauseSettings(body); err != nil {
+			writeError(writer, http.StatusBadRequest, quota.ErrInvalidAutoPauseSettings.Error())
+			return
+		}
+	}
 	// The update check intervals decide how often the background sweeps read GitHub and
 	// the plugin store, so they are validated strictly on write.
 	if key == repository.PreferenceUpdateCheck {
@@ -260,7 +267,18 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 			return
 		}
 	}
-	if err := h.repo.PutPreference(request.Context(), key, string(body)); err != nil {
+	if key == repository.PreferenceQuotaAutoPause {
+		h.quotaAutoPause.policyMu.Lock()
+		err := h.repo.PutPreference(request.Context(), key, string(body))
+		h.quotaAutoPause.policyMu.Unlock()
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			writeInternalError(writer, fmt.Errorf("write preference: %w", err))
+			return
+		}
+	} else if err := h.repo.PutPreference(request.Context(), key, string(body)); err != nil {
 		if errors.Is(err, repository.ErrCustomIconMissing) || errors.Is(err, repository.ErrCustomIconName) {
 			writeCustomIconError(writer, err)
 			return
@@ -294,6 +312,8 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 		if h.exchangeRates != nil {
 			h.exchangeRates.Wake()
 		}
+	} else if key == repository.PreferenceQuotaAutoPause {
+		h.wakeRefresh("quota_auto_refresh")
 	}
 	writeJSON(writer, http.StatusOK, PreferencePutResponseDTO{Key: key, Value: json.RawMessage(body)})
 }

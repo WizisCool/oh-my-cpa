@@ -40,8 +40,8 @@ func TestParseAutoRefreshSettingsIsStrict(t *testing.T) {
 
 func TestResolveAutoRefreshSettingsFallsBackToDefaults(t *testing.T) {
 	defaults := DefaultAutoRefreshSettings()
-	if defaults.IntervalMinutes != 360 || !defaults.IsRefreshOnResetEnabled {
-		t.Fatalf("defaults = %+v, want a six-hour schedule and reset-driven reads on", defaults)
+	if defaults.IntervalMinutes != 60 || !defaults.IsRefreshOnResetEnabled {
+		t.Fatalf("defaults = %+v, want an hourly schedule and reset-driven reads on", defaults)
 	}
 	for _, input := range []struct {
 		raw      string
@@ -55,8 +55,8 @@ func TestResolveAutoRefreshSettingsFallsBackToDefaults(t *testing.T) {
 	// the operator's choice for the other field back into the default.
 	for raw, want := range map[string]AutoRefreshSettings{
 		`{"interval_minutes":0,"refresh_on_reset":false,"future_field":1}`: {},
-		`{"refresh_on_reset":false}`:                                       {IntervalMinutes: 360},
-		`{"interval_minutes":3,"refresh_on_reset":false}`:                  {IntervalMinutes: 360},
+		`{"refresh_on_reset":false}`:                                       {IntervalMinutes: 60},
+		`{"interval_minutes":3,"refresh_on_reset":false}`:                  {IntervalMinutes: 60},
 		`{"interval_minutes":45,"refresh_on_reset":"no"}`:                  {IntervalMinutes: 45, IsRefreshOnResetEnabled: true},
 		`{"interval_minutes":"30","refresh_on_reset":true}`:                defaults,
 		`{"interval_minutes":15,"refresh_on_reset":null}`:                  {IntervalMinutes: 15, IsRefreshOnResetEnabled: true},
@@ -205,6 +205,43 @@ func TestAutoRefreshTrigger(t *testing.T) {
 			c.IsDisabled = true
 			c.IsSupported = true
 			c.Provider = "codex"
+			return c
+		}(), AutoRefreshTriggerNone},
+		{"dirty-on-traffic idle credential incurs zero polls", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(5 * minute)
+			c.AutoPauseEnabled = true
+			c.DirtyAtMS = c.LastObservedAtMS
+			return c
+		}(), AutoRefreshTriggerNone},
+		{"dirty-on-traffic waits 2m when far from threshold", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(1 * minute)
+			c.AutoPauseEnabled = true
+			c.DirtyAtMS = nowMS - 5_000
+			return c
+		}(), AutoRefreshTriggerNone},
+		{"dirty-on-traffic fires after 2m when dirty", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(2 * minute)
+			c.AutoPauseEnabled = true
+			c.DirtyAtMS = nowMS - 30_000
+			return c
+		}(), AutoRefreshTriggerDirty},
+		{"dirty-on-traffic tightens to 1m when near threshold", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(1 * minute)
+			c.AutoPauseEnabled = true
+			c.IsNearAutoPause = true
+			c.DirtyAtMS = nowMS - 10_000
+			return c
+		}(), AutoRefreshTriggerDirty},
+		{"dirty-on-traffic skips when auto-pause is not enabled", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(10 * minute)
+			c.DirtyAtMS = nowMS - 10_000
+			return c
+		}(), AutoRefreshTriggerNone},
+		{"dirty-on-traffic respects meta exclusion", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(10 * minute)
+			c.Provider = "meta"
+			c.AutoPauseEnabled = true
+			c.DirtyAtMS = nowMS - 10_000
 			return c
 		}(), AutoRefreshTriggerNone},
 	}

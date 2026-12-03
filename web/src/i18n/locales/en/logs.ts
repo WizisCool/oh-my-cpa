@@ -220,6 +220,8 @@ export default {
   'audit.action.pricing.model.price_unpriced': 'Priced unpriced requests at the current price',
   'audit.action.pricing.price_unpriced_all': 'Priced unpriced requests of models that have a current price',
   'audit.action.quota.clear_cooldown.automatic': 'Cleared a cooldown automatically',
+  'audit.action.quota.auto_pause': 'Auto-paused credential at quota threshold',
+  'audit.action.quota.auto_resume': 'Auto-resumed credential after quota reset',
   'audit.action.system.data_retention': 'Changed data retention',
   'audit.action.system.update.apply': 'Requested an update',
   'audit.action.system.update.completed': 'Finished an update',

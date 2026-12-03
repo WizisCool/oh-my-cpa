@@ -66,6 +66,7 @@ import { Switch } from '../../components/common/Switch';
 import { Tag } from '../../components/common/Tag';
 import { outlivedResetLine, refreshFailureLine } from '../quota/quotaAttempt';
 import { describeQuotaCooldown } from '../quota/quotaCooldown';
+import { describeAutoPause } from '../../types/quotaAutoPause';
 import { RedeemResetCreditDialog } from '../quota/RedeemResetCreditDialog';
 import { isRangeCheckboxClick } from '../../types/rowSelection';
 import { credentialStatusOf, quotaLinesOf, type CredentialStatus, type QuotaLine } from './credentialSections';
@@ -145,7 +146,11 @@ export function credentialFacts(record: OAuthWorkspaceRecord, actions: Credentia
   // A failed refresh leaves the last good reading standing, possibly under a status that still says
   // Normal; the credential has to say so, or whoever opens the page later trusts numbers nobody has.
   const failure = quota ? refreshFailureLine(quota, nowMS, t) : null;
-  const explanation = failure
+  const autoPauseExplanation = isDisabled && quota?.auto_pause?.is_active
+    ? describeAutoPause(quota.auto_pause, nowMS, t)
+    : null;
+  const explanation = autoPauseExplanation
+    ?? failure
     ?? (quota ? outlivedResetLine(quota, t) : null)
     ?? (record.quotaCondition === 'cooldown' ? describeQuotaCooldown(quota?.active_cooldown?.reason, t('quota.cooldown_active_desc')) : null);
   return {

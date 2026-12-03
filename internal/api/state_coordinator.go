@@ -999,7 +999,11 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 				state.CommittedETag = ""
 			})
 			_, err = client.PatchAuthFileStatus(ctx, pending.Name, pending.AuthIndex, pending.Disabled)
-			return err
+			if err != nil {
+				return err
+			}
+			h.syncQuotaAutoPauseOnManualStatusChange(ctx, pending.AuthIndex, pending.Disabled)
+			return nil
 		},
 		CleanPending: func(state *projectedConfigState, key statecoord.DomainKey, flushed projectedConfigState) {
 			selector := strings.TrimPrefix(string(key), stateDomainAuthFileStatusPrefix)

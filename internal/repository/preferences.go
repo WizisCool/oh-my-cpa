@@ -161,6 +161,10 @@ const (
 	// credentials are read, made from the console that shows the readings.
 	PreferenceQuotaAutoRefresh = "omc_quota_auto_refresh"
 
+	// PreferenceQuotaAutoPause stores the proactive quota threshold auto-pause policy and
+	// per-credential overrides (global and per-auth_index 5h / weekly max used percent).
+	PreferenceQuotaAutoPause = "omc_quota_auto_pause"
+
 	// PreferenceUpdateCheck is the deployment-wide scheduled update check intervals for
 	// OMC/CPA releases and the plugin store. The background refresh scheduler reads it on
 	// every wake/tick so changes in OMC Settings take effect without a restart.

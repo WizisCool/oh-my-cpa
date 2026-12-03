@@ -119,6 +119,8 @@ type Handler struct {
 	trustedProxies []*net.IPNet
 	// quotaAutoRefresh is the background quota refresh's memory of its own attempts.
 	quotaAutoRefresh quotaAutoRefreshState
+	// quotaAutoPause tracks dirty headerless traffic and serializes real-time header evaluations.
+	quotaAutoPause quotaAutoPauseState
 	// quotaReadGates paces the providers that rate-limit quota reads; see quota_read_gate.go.
 	quotaReadGates quotaReadGates
 	// claudeResetGrantsDelay overrides quota.DefaultClaudeResetGrantsDelay; tests set it to 0.

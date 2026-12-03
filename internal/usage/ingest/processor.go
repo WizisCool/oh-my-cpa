@@ -42,6 +42,8 @@ type Processor struct {
 	wake chan struct{}
 	// onCommit is told after each pass that committed events; see SetCommitHandler.
 	onCommit func()
+	// onEventsCommitted receives the committed batch of decoded events; see SetEventHandler.
+	onEventsCommitted func([]usage.Event)
 
 	mu     sync.RWMutex
 	status ProcessorStatus
@@ -94,6 +96,12 @@ func (p *Processor) Wake() {
 // set once during wiring, before Run starts.
 func (p *Processor) SetCommitHandler(handler func()) {
 	p.onCommit = handler
+}
+
+// SetEventHandler installs a callback invoked after a pass commits decoded events.
+// It must be non-blocking and is set once during wiring before Run starts.
+func (p *Processor) SetEventHandler(handler func([]usage.Event)) {
+	p.onEventsCommitted = handler
 }
 
 // Status copies the current decoder state.
@@ -270,6 +278,13 @@ func (p *Processor) processOnce(ctx context.Context) (int, error) {
 		p.mu.Unlock()
 		if committed > 0 && p.onCommit != nil {
 			p.onCommit()
+		}
+		if committed > 0 && p.onEventsCommitted != nil {
+			events := make([]usage.Event, len(decoded))
+			for i, item := range decoded {
+				events[i] = item.Event
+			}
+			p.onEventsCommitted(events)
 		}
 	}
 	if len(failures) > 0 {

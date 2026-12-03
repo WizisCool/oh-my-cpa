@@ -67,6 +67,9 @@ func (p *Pipeline) SubscribeChanges() (<-chan struct{}, func(), error) {
 // Runner exposes the collector for wiring and tests.
 func (p *Pipeline) Runner() *Runner { return p.runner }
 
+// Processor exposes the decoder for wiring and tests.
+func (p *Pipeline) Processor() *Processor { return p.processor }
+
 // Run starts every stage and blocks until the context is cancelled or a stage
 // exits, then stops the rest and returns only once all of them have.
 //

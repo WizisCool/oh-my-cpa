@@ -3,6 +3,8 @@ package operations
 import (
 	"context"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -133,6 +135,51 @@ func (s *Service) SetCredentialStatus(ctx context.Context, target CredentialTarg
 		return err
 	}
 	if _, err := client.PatchAuthFileStatus(ctx, target.Name, target.AuthIndex, isDisabled); err != nil {
+		return err
+	}
+	if s.Repo != nil && strings.TrimSpace(target.AuthIndex) != "" {
+		var syncErr error
+		if !isDisabled {
+			nowMS := time.Now().UnixMilli()
+			if s.Now != nil {
+				nowMS = s.Now().UnixMilli()
+			}
+			syncErr = s.Repo.SuppressActiveQuotaAutoPause(ctx, target.AuthIndex, nowMS)
+		} else {
+			syncErr = s.Repo.ClearActiveQuotaAutoPause(ctx, target.AuthIndex)
+		}
+		if s.OnQuotaAutoPauseSync != nil {
+			s.OnQuotaAutoPauseSync(target.AuthIndex, isDisabled, syncErr)
+		}
+	}
+	if s.Notify != nil {
+		s.Notify()
+	}
+	return nil
+}
+
+// SetCredentialStatusChecked acquires the shared provider write gate, verifies the live
+// credential identity and preconditions inside the lock, and toggles disabled status.
+func (s *Service) SetCredentialStatusChecked(ctx context.Context, target CredentialTarget, isDisabled bool, verify func(management.AuthFile) error) error {
+	release, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	file, err := s.authFile(ctx, target)
+	if err != nil {
+		return err
+	}
+	if verify != nil {
+		if err := verify(file); err != nil {
+			return err
+		}
+	}
+	client, err := s.Client(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := client.PatchAuthFileStatus(ctx, file.Name, file.AuthIndex, isDisabled); err != nil {
 		return err
 	}
 	if s.Notify != nil {

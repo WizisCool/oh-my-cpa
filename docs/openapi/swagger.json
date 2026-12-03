@@ -16204,6 +16204,9 @@
     "api.CredentialQuotaDetailResponseDTO": {
       "type": "object",
       "properties": {
+        "auto_pause": {
+          "$ref": "#/definitions/api.QuotaAutoPauseDTO"
+        },
         "history": {
           "type": "array",
           "items": {
@@ -18495,6 +18498,32 @@
         }
       }
     },
+    "api.QuotaAutoPauseDTO": {
+      "type": "object",
+      "properties": {
+        "is_active": {
+          "type": "boolean"
+        },
+        "paused_at_ms": {
+          "type": "integer"
+        },
+        "reason_window": {
+          "type": "string"
+        },
+        "recover_at_ms": {
+          "type": "integer"
+        },
+        "reset_at_ms": {
+          "type": "integer"
+        },
+        "threshold_percent": {
+          "type": "integer"
+        },
+        "used_percent": {
+          "type": "number"
+        }
+      }
+    },
     "api.QuotaCapacityHistoryResponseDTO": {
       "type": "object",
       "properties": {
@@ -18534,6 +18563,9 @@
         },
         "auth_index": {
           "type": "string"
+        },
+        "auto_pause": {
+          "$ref": "#/definitions/api.QuotaAutoPauseDTO"
         },
         "capabilities": {
           "$ref": "#/definitions/quota.QuotaCapabilities"

@@ -59,3 +59,14 @@ be deleted while its run is in flight. Disabled and unavailable credentials are 
 `credential_disabled` and `credential_unavailable` instead of being woken. An outcome left
 uncertain by the transport or by an OMC restart is recorded as unknown and never resent
 automatically. Each task keeps its newest 50 run records.
+
+## Auto-pause
+
+OAuth management's **Auto-pause** drawer (`omc_quota_auto_pause`) configures global 5-hour
+and weekly used-percentage thresholds (`1–100%`), with optional per-credential overrides
+(`inherit`, `custom`, or `off`) in the credential details drawer. When an eligible
+standard window meets or exceeds its threshold and reports a valid future reset time, OMC
+disables the credential in CPA and re-enables it automatically after the latest breached
+reset window plus a 60-second grace period, or immediately on reset-credit redemption.
+Manually disabled credentials are never re-enabled automatically, and manually re-enabling
+an auto-paused credential early suppresses re-pausing until that reset window rolls over.

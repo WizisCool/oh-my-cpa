@@ -239,6 +239,16 @@ export interface QuotaRefreshAttempt {
   error?: string;
 }
 
+export interface QuotaAutoPause {
+  is_active: boolean;
+  reason_window?: 'five_hour' | 'weekly' | string;
+  used_percent: number;
+  threshold_percent: number;
+  paused_at_ms: number;
+  reset_at_ms: number;
+  recover_at_ms: number;
+}
+
 export interface QuotaItem {
   auth_index: string;
   name: string;
@@ -261,6 +271,8 @@ export interface QuotaItem {
   error?: string;
   /** Absent until something has tried to read this credential; see QuotaRefreshAttempt. */
   last_refresh?: QuotaRefreshAttempt;
+  /** Active OMC-managed proactive threshold pause, present only while auto-paused. */
+  auto_pause?: QuotaAutoPause;
 
   // Backwards compatibility fields
   quota?: ManagementQuotaObservation;
@@ -305,4 +317,5 @@ export interface CredentialQuotaDetailResponse {
   history: QuotaSnapshotHistoryItem[];
   model_quotas?: Record<string, ManagementQuotaObservation>;
   last_refresh?: QuotaRefreshAttempt;
+  auto_pause?: QuotaAutoPause;
 }

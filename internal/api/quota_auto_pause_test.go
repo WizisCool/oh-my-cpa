@@ -1,0 +1,1131 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/auth"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
+)
+
+type autoPauseFixture struct {
+	mu                        sync.Mutex
+	files                     []map[string]any
+	authFilesErrCode          int
+	statusPatchErrCode        int
+	statusPatchErrBody        string
+	statusPatchApplyBeforeErr bool
+	statusPatchAttempts       int
+	onAuthFilesRead           func()
+	statusPatches             []struct {
+		name      string
+		authIndex string
+		disabled  bool
+	}
+	usageReads map[string]int
+	usageUsed  map[string]int
+	resetAtSec map[string]int64
+}
+
+func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (*Handler, *httptest.Server, *http.Client) {
+	t.Helper()
+	const managementKey = "management-secret"
+	fixture.mu.Lock()
+	if fixture.usageReads == nil {
+		fixture.usageReads = map[string]int{}
+	}
+	if fixture.usageUsed == nil {
+		fixture.usageUsed = map[string]int{}
+	}
+	if fixture.resetAtSec == nil {
+		fixture.resetAtSec = map[string]int64{}
+	}
+	fixture.mu.Unlock()
+
+	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer "+managementKey {
+			writer.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/v8/management/config/config-version":
+			_, _ = writer.Write([]byte(`8`))
+		case "/v8/management/config.yaml":
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte("observability:\n  logs:\n    debug: false\n"))
+		case "/v8/management/config":
+			_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
+		case "/v8/management/credentials":
+			fixture.mu.Lock()
+			errCode := fixture.authFilesErrCode
+			onRead := fixture.onAuthFilesRead
+			filesCopy := append([]map[string]any(nil), fixture.files...)
+			fixture.mu.Unlock()
+			if onRead != nil {
+				onRead()
+			}
+			if errCode != 0 {
+				writer.WriteHeader(errCode)
+				_, _ = writer.Write([]byte(`{"error":"temporary outage"}`))
+				return
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"files": filesCopy})
+		case "/v8/management/credentials/status":
+			var req struct {
+				Name      string `json:"name"`
+				AuthIndex string `json:"auth_index"`
+				Disabled  bool   `json:"disabled"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&req); err != nil {
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			fixture.mu.Lock()
+			fixture.statusPatchAttempts++
+			patchErrCode := fixture.statusPatchErrCode
+			patchErrBody := fixture.statusPatchErrBody
+			applyBeforeErr := fixture.statusPatchApplyBeforeErr
+			if applyBeforeErr {
+				for i := range fixture.files {
+					if fixture.files[i]["name"] == req.Name && (req.AuthIndex == "" || fixture.files[i]["auth_index"] == req.AuthIndex) {
+						fixture.files[i]["disabled"] = req.Disabled
+					}
+				}
+			}
+			fixture.mu.Unlock()
+			if patchErrCode != 0 {
+				writer.WriteHeader(patchErrCode)
+				if patchErrBody == "" {
+					patchErrBody = `{"error":"status patch refused"}`
+				}
+				_, _ = writer.Write([]byte(patchErrBody))
+				return
+			}
+			fixture.mu.Lock()
+			fixture.statusPatches = append(fixture.statusPatches, struct {
+				name      string
+				authIndex string
+				disabled  bool
+			}{req.Name, req.AuthIndex, req.Disabled})
+			for i := range fixture.files {
+				if fixture.files[i]["name"] == req.Name && (req.AuthIndex == "" || fixture.files[i]["auth_index"] == req.AuthIndex) {
+					fixture.files[i]["disabled"] = req.Disabled
+				}
+			}
+			fixture.mu.Unlock()
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		case "/v8/management/routing/cooldown/reset":
+			_, _ = writer.Write([]byte(`{}`))
+		case "/v8/management/requests/api-call":
+			var payload struct {
+				AuthIndex string `json:"auth_index"`
+				URL       string `json:"url"`
+			}
+			_ = json.NewDecoder(request.Body).Decode(&payload)
+			if strings.HasSuffix(payload.URL, "/rate-limit-reset-credits/consume") {
+				_, _ = writer.Write([]byte(`{"status_code": 200, "body": {"code": "reset"}}`))
+				return
+			}
+			if strings.Contains(payload.URL, "rate-limit-reset-credits") {
+				nowSec := time.Now().Unix()
+				_, _ = fmt.Fprintf(writer, `{"status_code": 200, "body": {"available_count": 1, "credits": [{"id": "cred-1", "status": "available", "reset_type": "codex_rate_limits", "granted_at": "%d", "expires_at": "%d"}]}}`, nowSec-60, nowSec+3600)
+				return
+			}
+			if strings.Contains(payload.URL, "backend-api/wham/usage") {
+				fixture.mu.Lock()
+				fixture.usageReads[payload.AuthIndex]++
+				used := fixture.usageUsed[payload.AuthIndex]
+				resetSec := fixture.resetAtSec[payload.AuthIndex]
+				fixture.mu.Unlock()
+				if resetSec <= 0 {
+					resetSec = time.Now().Add(2 * time.Hour).Unix()
+				}
+				_, _ = fmt.Fprintf(writer, `{"status_code": 200, "body": {
+					"plan_type": "pro",
+					"rate_limit": {"primary_window": {"used_percent": %d, "limit_window_seconds": 18000, "reset_at": %d}}
+				}}`, used, resetSec)
+				return
+			}
+			if strings.Contains(payload.URL, "oauth/usage") {
+				fixture.mu.Lock()
+				fixture.usageReads[payload.AuthIndex]++
+				used := fixture.usageUsed[payload.AuthIndex]
+				resetSec := fixture.resetAtSec[payload.AuthIndex]
+				fixture.mu.Unlock()
+				resetsAt := time.Unix(resetSec, 0).UTC().Format(time.RFC3339)
+				if resetSec <= 0 {
+					resetsAt = time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+				}
+				_, _ = fmt.Fprintf(writer, `{"status_code": 200, "body": {
+					"five_hour": {"utilization": %d, "resets_at": %q}
+				}}`, used, resetsAt)
+				return
+			}
+			_, _ = writer.Write([]byte(`{"status_code": 404, "body": {}}`))
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_autopause_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	repo := repository.New(db)
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, nonce, err := cipher.Encrypt([]byte(managementKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := repo.UpsertInstance(context.Background(), domain.CPAInstance{
+		ID: "default", Name: "Default", BaseURL: cpaServer.URL,
+		UsageAddr:               strings.TrimPrefix(cpaServer.URL, "http://"),
+		ManagementKeyCiphertext: ciphertext, ManagementKeyNonce: nonce,
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	authManager, err := auth.New(managementKey, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(config.Config{
+		IsDemoMode: isDemo,
+		CPA:        config.CPAConfig{BaseURL: cpaServer.URL, ManagementKey: managementKey},
+	}, repo, cipher, nil, authManager)
+	t.Cleanup(handler.CloseAutoPause)
+	appServer := httptest.NewServer(handler.Router())
+	t.Cleanup(appServer.Close)
+	client := signedInClient(t, appServer.URL+"/api/auth/login", managementKey)
+	return handler, appServer, client
+}
+
+func TestQuotaAutoPausePreferenceValidation(t *testing.T) {
+	fixture := &autoPauseFixture{}
+	handler, appServer, client := newAutoPauseTestEnv(t, fixture, false)
+
+	put := func(body string) (int, string) {
+		req, err := http.NewRequest(http.MethodPut, appServer.URL+"/api/v1/preferences/"+repository.PreferenceQuotaAutoPause, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var errResp struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&errResp)
+		return resp.StatusCode, errResp.Error
+	}
+
+	for _, bad := range []string{
+		`null`,
+		`{"five_hour_max_used_percent":0}`,
+		`{"weekly_max_used_percent":101}`,
+		`{"five_hour_max_used_percent":90,"extra":1}`,
+		`{"overrides":{"a1":{"mode":"bad"}}}`,
+	} {
+		status, msg := put(bad)
+		if status != http.StatusBadRequest || msg != "invalid_quota_auto_pause" {
+			t.Fatalf("%s: status=%d err=%q, want 400 invalid_quota_auto_pause", bad, status, msg)
+		}
+	}
+
+	valid := `{"five_hour_max_used_percent":90,"weekly_max_used_percent":95,"overrides":{"c1":{"mode":"custom","five_hour_max_used_percent":80},"c2":{"mode":"off"}}}`
+	status, msg := put(valid)
+	if status != http.StatusOK {
+		t.Fatalf("valid put failed: status=%d err=%q", status, msg)
+	}
+	stored, isStored, err := handler.repo.GetPreference(context.Background(), repository.PreferenceQuotaAutoPause)
+	if err != nil || !isStored || !strings.Contains(stored, `"five_hour_max_used_percent":90`) {
+		t.Fatalf("stored=%q isStored=%v err=%v", stored, isStored, err)
+	}
+}
+
+func TestQuotaAutoPauseHeadersLifecycleSuppressionAndAutoResume(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
+	nowMu := sync.Mutex{}
+	currentNow := now
+
+	fixture := &autoPauseFixture{
+		files: []map[string]any{
+			{
+				"id": "f-codex", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex",
+				"id_token": map[string]any{"chatgpt_account_id": "acct-codex-1"},
+			},
+			{
+				"id": "f-claude", "name": "claude-1.json", "auth_index": "claude-1", "type": "claude", "provider": "claude",
+			},
+			{
+				"id": "f-manual-off", "name": "codex-manual.json", "auth_index": "codex-manual", "type": "codex", "provider": "codex",
+				"disabled": true,
+			},
+		},
+		usageUsed: map[string]int{"codex-1": 5},
+	}
+	handler, appServer, client := newAutoPauseTestEnv(t, fixture, false)
+	handler.nowFn = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return currentNow
+	}
+	advance := func(d time.Duration) {
+		nowMu.Lock()
+		currentNow = currentNow.Add(d)
+		nowMu.Unlock()
+	}
+
+	// Disable scheduled refresh so we isolate auto-pause & auto-resume behavior.
+	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoRefresh, `{"interval_minutes":0,"refresh_on_reset":true}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90,"weekly_max_used_percent":95}`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Model-scoped Codex sub-limit (Spark) must NOT pause codex-1.
+	sparkRaw := fmt.Sprintf(`{"request_id":"r-spark","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-active-limit":"codex_bengalfox","x-codex-primary-used-percent":"100","x-codex-primary-window-minutes":"300","x-codex-primary-reset-after-seconds":"1800"}}`, currentNow.Format(time.RFC3339))
+	evSpark, err := usage.DecodeEvent(sparkRaw, "default", currentNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+		"codex-1": {signal: evSpark.QuotaSignal, timestampMS: evSpark.TimestampMS},
+	})
+	if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-1"); rec != nil {
+		t.Fatalf("Spark sub-limit should not auto-pause, got %+v", rec)
+	}
+
+	// 2. Real Codex 5h header at 92% (>= 90%) pauses codex-1 immediately and surfaces in GET /api/v1/management/quota.
+	codexResetAt := currentNow.Add(2 * time.Hour)
+	codexRaw := fmt.Sprintf(`{"request_id":"r-codex","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-active-limit":"codex","x-codex-primary-used-percent":"92","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+		currentNow.Format(time.RFC3339), codexResetAt.Unix())
+	evCodex, err := usage.DecodeEvent(codexRaw, "default", currentNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+		"codex-1": {signal: evCodex.QuotaSignal, timestampMS: evCodex.TimestampMS},
+	})
+
+	pauseRec, err := handler.repo.GetQuotaAutoPause(ctx, "codex-1")
+	if err != nil || pauseRec == nil || !pauseRec.IsActivePause() || pauseRec.RecoverAtMS != codexResetAt.UnixMilli()+60_000 {
+		t.Fatalf("pauseRec = %+v err=%v", pauseRec, err)
+	}
+
+	// Verify GET /api/v1/management/quota reports AutoPause on codex-1 only.
+	resp, err := client.Get(appServer.URL + "/api/v1/management/quota")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var overview struct {
+		Quotas []QuotaItemDTO `json:"quotas"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&overview); err != nil {
+		t.Fatal(err)
+	}
+	foundAutoPause := false
+	for _, item := range overview.Quotas {
+		if item.AuthIndex == "codex-1" {
+			if !item.Disabled || item.AutoPause == nil || !item.AutoPause.IsActive || item.AutoPause.ThresholdPercent != 90 {
+				t.Fatalf("codex-1 quota DTO = %+v", item)
+			}
+			foundAutoPause = true
+		}
+		if item.AuthIndex == "codex-manual" && item.AutoPause != nil {
+			t.Fatalf("manually disabled credential should not report AutoPause: %+v", item.AutoPause)
+		}
+	}
+	if !foundAutoPause {
+		t.Fatal("codex-1 missing from quota overview")
+	}
+
+	// 3. Manual early resume via PATCH /api/v1/management/auth-files/status sets suppression for the cycle.
+	patchReq, _ := http.NewRequest(http.MethodPatch, appServer.URL+"/api/v1/management/auth-files/status", strings.NewReader(`{"name":"codex-1.json","auth_index":"codex-1","disabled":false}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchResp, err := client.Do(patchReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patchResp.Body.Close()
+	if patchResp.StatusCode != http.StatusOK {
+		t.Fatalf("manual resume status=%d", patchResp.StatusCode)
+	}
+	pauseRec, _ = handler.repo.GetQuotaAutoPause(ctx, "codex-1")
+	if pauseRec == nil || pauseRec.IsActivePause() || pauseRec.SuppressedUntilMS == nil || *pauseRec.SuppressedUntilMS != codexResetAt.UnixMilli() {
+		t.Fatalf("expected suppressed pause record after manual resume, got %+v", pauseRec)
+	}
+
+	// Another header in the same reset cycle (with +3s jitter) must stay suppressed!
+	jitterRaw := fmt.Sprintf(`{"request_id":"r-codex-2","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"96","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+		currentNow.Format(time.RFC3339), codexResetAt.Add(3*time.Second).Unix())
+	evJitter, _ := usage.DecodeEvent(jitterRaw, "default", currentNow)
+	handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+		"codex-1": {signal: evJitter.QuotaSignal, timestampMS: evJitter.TimestampMS},
+	})
+	pauseRec, _ = handler.repo.GetQuotaAutoPause(ctx, "codex-1")
+	if pauseRec == nil || pauseRec.IsActivePause() {
+		t.Fatalf("expected re-pause to stay suppressed in same cycle, got %+v", pauseRec)
+	}
+
+	// 4. Next reset window (> suppressed_until_ms + 60s) re-arms auto-pause!
+	nextResetAt := codexResetAt.Add(5 * time.Hour)
+	nextCycleRaw := fmt.Sprintf(`{"request_id":"r-codex-3","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"93","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+		currentNow.Format(time.RFC3339), nextResetAt.Unix())
+	evNext, _ := usage.DecodeEvent(nextCycleRaw, "default", currentNow)
+	handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+		"codex-1": {signal: evNext.QuotaSignal, timestampMS: evNext.TimestampMS},
+	})
+	pauseRec, _ = handler.repo.GetQuotaAutoPause(ctx, "codex-1")
+	if pauseRec == nil || !pauseRec.IsActivePause() || pauseRec.ResetAtMS != nextResetAt.UnixMilli() {
+		t.Fatalf("expected new cycle to re-arm auto-pause, got %+v", pauseRec)
+	}
+
+	// 5. Before recover_at_ms, runQuotaAutoRefreshRound keeps codex-1 paused; after reset + 60s grace, it auto-resumes codex-1
+	// and NEVER enables codex-manual.
+	advance(time.Until(nextResetAt.Add(30*time.Second)) + nextResetAt.Sub(currentNow)) // set to nextResetAt + 30s
+	nowMu.Lock()
+	currentNow = nextResetAt.Add(30 * time.Second)
+	nowMu.Unlock()
+	round, err := handler.runQuotaAutoRefreshRound(ctx)
+	if err != nil || round.AutoResumed != 0 {
+		t.Fatalf("expected 0 resumed inside grace window, got %+v err=%v", round, err)
+	}
+
+	nowMu.Lock()
+	currentNow = nextResetAt.Add(65 * time.Second)
+	nowMu.Unlock()
+	fixture.mu.Lock()
+	fixture.resetAtSec["codex-1"] = nextResetAt.Add(5 * time.Hour).Unix()
+	fixture.usageUsed["codex-1"] = 0
+	fixture.mu.Unlock()
+
+	round, err = handler.runQuotaAutoRefreshRound(ctx)
+	if err != nil || round.AutoResumed != 1 {
+		t.Fatalf("expected 1 auto-resumed after grace, got %+v err=%v", round, err)
+	}
+	if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-1"); rec != nil {
+		t.Fatalf("expected pause row deleted after auto-resume, got %+v", rec)
+	}
+	fixture.mu.Lock()
+	codexDisabled := fixture.files[0]["disabled"]
+	manualDisabled := fixture.files[2]["disabled"]
+	fixture.mu.Unlock()
+	if codexDisabled != false {
+		t.Fatalf("codex-1 should be re-enabled, disabled=%v", codexDisabled)
+	}
+	if manualDisabled != true {
+		t.Fatalf("codex-manual must remain disabled, disabled=%v", manualDisabled)
+	}
+
+	// 6. Claude unified headers (0.94 >= 90%) also trigger auto-pause.
+	claudeResetAt := currentNow.Add(3 * time.Hour)
+	claudeRaw := fmt.Sprintf(`{"request_id":"r-claude","auth_index":"claude-1","provider":"claude","timestamp":%q,"response_headers":{"anthropic-ratelimit-unified-5h-utilization":"0.94","anthropic-ratelimit-unified-5h-reset":"%d"}}`,
+		currentNow.Format(time.RFC3339), claudeResetAt.Unix())
+	evClaude, _ := usage.DecodeEvent(claudeRaw, "default", currentNow)
+	handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+		"claude-1": {signal: evClaude.QuotaSignal, timestampMS: evClaude.TimestampMS},
+	})
+	if claudePause, _ := handler.repo.GetQuotaAutoPause(ctx, "claude-1"); claudePause == nil || !claudePause.IsActivePause() {
+		t.Fatalf("expected claude-1 auto-paused, got %+v", claudePause)
+	}
+}
+
+func TestQuotaAutoPauseDirtyOnTrafficAndIdentityGuardAndCreditRedeem(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 10, 23, 14, 0, 0, 0, time.UTC)
+	nowMu := sync.Mutex{}
+	currentNow := now
+
+	futureReset := now.Add(3 * time.Hour)
+	fixture := &autoPauseFixture{
+		files: []map[string]any{
+			{
+				"id": "f-codex-ws", "name": "codex-ws.json", "auth_index": "codex-ws", "type": "codex", "provider": "codex",
+				"id_token": map[string]any{"chatgpt_account_id": "acct-ws"},
+			},
+			{
+				"id": "f-replaced", "name": "codex-other.json", "auth_index": "codex-replaced", "type": "codex", "provider": "codex",
+				"disabled": true,
+				"id_token": map[string]any{"chatgpt_account_id": "acct-new"},
+			},
+		},
+		usageUsed:  map[string]int{"codex-ws": 80},
+		resetAtSec: map[string]int64{"codex-ws": futureReset.Unix()},
+	}
+	handler, appServer, client := newAutoPauseTestEnv(t, fixture, false)
+	handler.nowFn = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return currentNow
+	}
+
+	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoRefresh, `{"interval_minutes":0,"refresh_on_reset":false}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90}`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed stale pause record with mismatched identity on codex-replaced -> auto-resume must delete stale row & never touch CPA.
+	pausedAt := now.Add(-time.Hour).UnixMilli()
+	if err := handler.repo.SaveQuotaAutoPause(ctx, repository.QuotaAutoPauseRecord{
+		AuthIndex:        "codex-replaced",
+		FileName:         "codex-replaced.json",
+		Provider:         "codex",
+		AccountID:        "acct-old",
+		ReasonWindow:     "five_hour",
+		UsedPercent:      95,
+		ThresholdPercent: 90,
+		PausedAtMS:       &pausedAt,
+		ResetAtMS:        now.Add(-2 * time.Minute).UnixMilli(),
+		RecoverAtMS:      now.Add(-time.Minute).UnixMilli(),
+		UpdatedAtMS:      pausedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed prior snapshot 5m ago at 80% (within 15% of 90% threshold) for codex-ws.
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		AuthIndex:    "codex-ws",
+		Provider:     "codex",
+		Status:       "healthy",
+		WindowsJSON:  fmt.Sprintf(`[{"id":"five_hour","kind":"five_hour","scope":"standard","used_percent":80,"reset_at_ms":%d}]`, futureReset.UnixMilli()),
+		ObservedAtMS: now.Add(-5 * time.Minute).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Idle credential incurs 0 quota polls.
+	round, err := handler.runQuotaAutoRefreshRound(ctx)
+	if err != nil || round.Due != 0 || fixture.usageReads["codex-ws"] != 0 {
+		t.Fatalf("idle round = %+v reads=%d err=%v", round, fixture.usageReads["codex-ws"], err)
+	}
+	// Identity guard should have deleted codex-replaced without touching CPA!
+	if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-replaced"); rec != nil {
+		t.Fatalf("expected mismatched pause deleted, got %+v", rec)
+	}
+	fixture.mu.Lock()
+	replacedDisabled := fixture.files[1]["disabled"]
+	fixture.mu.Unlock()
+	if replacedDisabled != true {
+		t.Fatalf("replaced credential must not be enabled on identity mismatch")
+	}
+
+	// Headerless traffic marks codex-ws dirty; next 1m tick refreshes it once and auto-pauses when upstream hits 92%.
+	fixture.mu.Lock()
+	fixture.usageUsed["codex-ws"] = 92
+	fixture.mu.Unlock()
+	handler.HandleIngestedUsageEvents([]usage.Event{{
+		AuthIndex:   "codex-ws",
+		Provider:    "codex",
+		TimestampMS: now.Add(-10 * time.Second).UnixMilli(),
+	}})
+	round, err = handler.runQuotaAutoRefreshRound(ctx)
+	if err != nil || round.Refreshed != 1 || round.AutoPaused != 1 {
+		t.Fatalf("dirty round = %+v err=%v", round, err)
+	}
+	if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-ws"); rec == nil || !rec.IsActivePause() {
+		t.Fatalf("expected codex-ws auto-paused by Dirty-on-Traffic, got %+v", rec)
+	}
+
+	// Credit redemption releases auto-pause immediately and re-enables codex-ws on CPA.
+	fixture.mu.Lock()
+	fixture.usageUsed["codex-ws"] = 0
+	fixture.mu.Unlock()
+	redeemReq, _ := http.NewRequest(http.MethodPost, appServer.URL+"/api/v1/management/quota/redeem-credit", strings.NewReader(`{"auth_index":"codex-ws"}`))
+	redeemReq.Header.Set("Content-Type", "application/json")
+	redeemResp, err := client.Do(redeemReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redeemResp.Body.Close()
+	if redeemResp.StatusCode != http.StatusOK {
+		t.Fatalf("redeem status=%d", redeemResp.StatusCode)
+	}
+	if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-ws"); rec != nil {
+		t.Fatalf("expected auto-pause cleared after credit redemption, got %+v", rec)
+	}
+	fixture.mu.Lock()
+	wsDisabled := fixture.files[0]["disabled"]
+	fixture.mu.Unlock()
+	if wsDisabled != false {
+		t.Fatalf("expected codex-ws enabled after credit redemption, disabled=%v", wsDisabled)
+	}
+}
+
+func TestQuotaAutoPauseDemoModeAndFailClosedAudit(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	futureReset := now.Add(time.Hour)
+
+	// Demo mode must never trigger CPA mutations.
+	demoFixture := &autoPauseFixture{
+		files: []map[string]any{
+			{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex"},
+		},
+	}
+	demoHandler, _, _ := newAutoPauseTestEnv(t, demoFixture, true)
+	_ = demoHandler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":50}`)
+	raw := fmt.Sprintf(`{"request_id":"r-demo","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"99","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+		now.Format(time.RFC3339), futureReset.Unix())
+	ev, _ := usage.DecodeEvent(raw, "default", now)
+	demoHandler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{"codex-1": {signal: ev.QuotaSignal, timestampMS: ev.TimestampMS}})
+	demoFixture.mu.Lock()
+	demoPatches := len(demoFixture.statusPatches)
+	demoFixture.mu.Unlock()
+	if demoPatches != 0 {
+		t.Fatalf("demo mode performed %d CPA status patches, want 0", demoPatches)
+	}
+
+	// Fail-closed audit: if audit_events cannot be written, CPA status must not be mutated.
+	fixture := &autoPauseFixture{
+		files: []map[string]any{
+			{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex"},
+		},
+	}
+	handler, _, _ := newAutoPauseTestEnv(t, fixture, false)
+	_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":80}`)
+	if _, err := handler.repo.SQL().ExecContext(ctx, `DROP TABLE audit_events`); err != nil {
+		t.Fatal(err)
+	}
+	handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{"codex-1": {signal: ev.QuotaSignal, timestampMS: ev.TimestampMS}})
+	fixture.mu.Lock()
+	patches := len(fixture.statusPatches)
+	fixture.mu.Unlock()
+	if patches != 0 {
+		t.Fatalf("expected 0 CPA patches when audit fails closed, got %d", patches)
+	}
+
+	// Persist-before-CPA-write: if quota_auto_pauses write fails, CPA status must never be mutated.
+	compFixture := &autoPauseFixture{
+		files: []map[string]any{
+			{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex"},
+		},
+	}
+	compHandler, _, _ := newAutoPauseTestEnv(t, compFixture, false)
+	_ = compHandler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":80}`)
+	if _, err := compHandler.repo.SQL().ExecContext(ctx, `CREATE TRIGGER fail_pause_insert BEFORE INSERT ON quota_auto_pauses BEGIN SELECT RAISE(ABORT, 'disk full'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	compHandler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{"codex-1": {signal: ev.QuotaSignal, timestampMS: ev.TimestampMS}})
+	compFixture.mu.Lock()
+	compPatches := append([]struct {
+		name      string
+		authIndex string
+		disabled  bool
+	}(nil), compFixture.statusPatches...)
+	finalDisabled := compFixture.files[0]["disabled"]
+	compFixture.mu.Unlock()
+	if len(compPatches) != 0 || finalDisabled == true {
+		t.Fatalf("expected 0 CPA patches when pause persistence fails, got patches=%+v disabled=%v", compPatches, finalDisabled)
+	}
+
+	// 429 error-event fallback triggers immediate refresh and auto-pause.
+	errFixture := &autoPauseFixture{
+		files: []map[string]any{
+			{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex"},
+		},
+		usageUsed:  map[string]int{"codex-1": 94},
+		resetAtSec: map[string]int64{"codex-1": futureReset.Unix()},
+	}
+	errHandler, _, _ := newAutoPauseTestEnv(t, errFixture, false)
+	_ = errHandler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90}`)
+	errHandler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+		"codex-1": {timestampMS: now.UnixMilli(), is429: true},
+	})
+	if rec, _ := errHandler.repo.GetQuotaAutoPause(ctx, "codex-1"); rec == nil || !rec.IsActivePause() {
+		t.Fatalf("expected 429 fallback to refresh and auto-pause, got %+v", rec)
+	}
+}
+
+func TestQuotaAutoPauseReviewHardeningScenarios(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 10, 23, 15, 0, 0, 0, time.UTC)
+	futureReset := now.Add(2 * time.Hour)
+
+	t.Run("definitive CPA disable rejection rolls back pause row and omits raw CPA body from logs", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		fixture := &autoPauseFixture{
+			files: []map[string]any{
+				{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex"},
+			},
+			statusPatchErrCode: http.StatusInternalServerError,
+			statusPatchErrBody: `{"error":"secret-token-leak-123"}`,
+		}
+		handler, _, _ := newAutoPauseTestEnv(t, fixture, false)
+		handler.nowFn = func() time.Time { return now }
+		handler.logger = slog.New(slog.NewTextHandler(&logBuf, nil))
+		_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":80}`)
+
+		raw := fmt.Sprintf(`{"request_id":"r-rej","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"92","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+			now.Format(time.RFC3339), futureReset.Unix())
+		ev, _ := usage.DecodeEvent(raw, "default", now)
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: ev.QuotaSignal, timestampMS: ev.TimestampMS},
+		})
+		fixture.mu.Lock()
+		attempts := fixture.statusPatchAttempts
+		fixture.mu.Unlock()
+		if attempts != 1 {
+			t.Fatalf("expected 1 CPA status PATCH attempt, got %d", attempts)
+		}
+		if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-1"); rec != nil {
+			t.Fatalf("expected rejected CPA disable to roll back pause row, got %+v", rec)
+		}
+		if strings.Contains(logBuf.String(), "secret-token-leak-123") {
+			t.Fatalf("raw CPA response body leaked into logs: %s", logBuf.String())
+		}
+
+		// If CPA applied disabled=true before returning HTTP 500, live check keeps ownership for timed recovery.
+		ambFixture := &autoPauseFixture{
+			files: []map[string]any{
+				{"id": "f-2", "name": "codex-2.json", "auth_index": "codex-2", "type": "codex", "provider": "codex"},
+			},
+			statusPatchErrCode:        http.StatusInternalServerError,
+			statusPatchApplyBeforeErr: true,
+		}
+		ambHandler, _, _ := newAutoPauseTestEnv(t, ambFixture, false)
+		currentAmbNow := now
+		ambHandler.nowFn = func() time.Time { return currentAmbNow }
+		_ = ambHandler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":80}`)
+		ambRaw := fmt.Sprintf(`{"request_id":"r-amb","auth_index":"codex-2","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"92","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+			now.Format(time.RFC3339), futureReset.Unix())
+		evAmb, _ := usage.DecodeEvent(ambRaw, "default", now)
+		ambHandler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-2": {signal: evAmb.QuotaSignal, timestampMS: evAmb.TimestampMS},
+		})
+		if rec, _ := ambHandler.repo.GetQuotaAutoPause(ctx, "codex-2"); rec == nil || !rec.IsActivePause() {
+			t.Fatalf("expected post-application 500 to retain active pause ownership, got %+v", rec)
+		}
+		ambFixture.mu.Lock()
+		ambFixture.statusPatchErrCode = 0
+		ambFixture.statusPatchApplyBeforeErr = false
+		ambFixture.mu.Unlock()
+		currentAmbNow = futureReset.Add(2 * time.Minute)
+		round, err := ambHandler.runQuotaAutoRefreshRound(ctx)
+		if err != nil || round.AutoResumed != 1 {
+			t.Fatalf("expected timed recovery after post-application 500, got %+v err=%v", round, err)
+		}
+	})
+
+	t.Run("retains signal across transient AuthFiles outage and pauses once CPA recovers", func(t *testing.T) {
+		fixture := &autoPauseFixture{
+			files: []map[string]any{
+				{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex"},
+			},
+			authFilesErrCode: http.StatusServiceUnavailable,
+		}
+		handler, _, _ := newAutoPauseTestEnv(t, fixture, false)
+		handler.nowFn = func() time.Time { return now }
+		_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoRefresh, `{"interval_minutes":0,"refresh_on_reset":false}`)
+		_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90}`)
+
+		raw := fmt.Sprintf(`{"request_id":"r-retry","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"93","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+			now.Format(time.RFC3339), futureReset.Unix())
+		ev, _ := usage.DecodeEvent(raw, "default", now)
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: ev.QuotaSignal, timestampMS: ev.TimestampMS},
+		})
+		if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-1"); rec != nil {
+			t.Fatalf("expected no pause during CPA outage, got %+v", rec)
+		}
+
+		// CPA recovers; next 1m round drains retained signal and disables codex-1.
+		fixture.mu.Lock()
+		fixture.authFilesErrCode = 0
+		fixture.mu.Unlock()
+		round, err := handler.runQuotaAutoRefreshRound(ctx)
+		if err != nil || round.AutoPaused != 1 {
+			t.Fatalf("recovery round = %+v err=%v", round, err)
+		}
+		if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-1"); rec == nil || !rec.IsActivePause() {
+			t.Fatalf("expected codex-1 paused after CPA recovery, got %+v", rec)
+		}
+	})
+
+	t.Run("revalidates live policy at write admission and skips when off override saved mid-flight", func(t *testing.T) {
+		fixture := &autoPauseFixture{
+			files: []map[string]any{
+				{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex"},
+			},
+		}
+		handler, _, _ := newAutoPauseTestEnv(t, fixture, false)
+		handler.nowFn = func() time.Time { return now }
+		_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90}`)
+		fixture.mu.Lock()
+		fixture.onAuthFilesRead = func() {
+			_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90,"overrides":{"codex-1":{"mode":"off"}}}`)
+		}
+		fixture.mu.Unlock()
+
+		raw := fmt.Sprintf(`{"request_id":"r-race","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"95","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+			now.Format(time.RFC3339), futureReset.Unix())
+		ev, _ := usage.DecodeEvent(raw, "default", now)
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: ev.QuotaSignal, timestampMS: ev.TimestampMS},
+		})
+		fixture.mu.Lock()
+		patches := len(fixture.statusPatches)
+		fixture.mu.Unlock()
+		if patches != 0 {
+			t.Fatalf("expected 0 CPA patches when off override saved before write admission, got %d", patches)
+		}
+
+		// Control: with identical evidence and no mid-flight off override, the CPA write proceeds.
+		fixture.mu.Lock()
+		fixture.onAuthFilesRead = nil
+		fixture.mu.Unlock()
+		_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90}`)
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: ev.QuotaSignal, timestampMS: ev.TimestampMS},
+		})
+		fixture.mu.Lock()
+		controlPatches := len(fixture.statusPatches)
+		fixture.mu.Unlock()
+		if controlPatches != 1 {
+			t.Fatalf("control expected 1 CPA patch without off override, got %d", controlPatches)
+		}
+	})
+
+	t.Run("delayed pre-redemption header cutoff, stale reading guard, and name-only status sync", func(t *testing.T) {
+		fixture := &autoPauseFixture{
+			files: []map[string]any{
+				{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex"},
+			},
+			usageUsed:  map[string]int{"codex-1": 0},
+			resetAtSec: map[string]int64{"codex-1": futureReset.Unix()},
+		}
+		handler, appServer, client := newAutoPauseTestEnv(t, fixture, false)
+		currentNow := now
+		handler.nowFn = func() time.Time { return currentNow }
+		_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90}`)
+
+		// Stale or deferred quota readings must never trigger auto-pause.
+		used95 := 95.0
+		resetMS := futureReset.UnixMilli()
+		staleReading := &quota.NormalizedQuota{
+			AuthIndex: "codex-1",
+			Provider:  "codex",
+			Status:    "stale",
+			Windows:   []quota.QuotaWindow{{ID: "five_hour", Kind: "five_hour", Scope: "standard", UsedPercent: &used95, ResetAtMS: &resetMS}},
+		}
+		file := managementAuthFileForTest("f-1", "codex-1.json", "codex-1", "codex")
+		if handler.evaluateAutoPauseForReading(ctx, file, staleReading, "manual_refresh") {
+			t.Fatal("stale reading must not trigger auto-pause")
+		}
+		deferredReading := &quota.NormalizedQuota{
+			AuthIndex:  "codex-1",
+			Provider:   "codex",
+			Status:     "healthy",
+			IsDeferred: true,
+			Windows:    staleReading.Windows,
+		}
+		if handler.evaluateAutoPauseForReading(ctx, file, deferredReading, "manual_refresh") {
+			t.Fatal("deferred reading must not trigger auto-pause")
+		}
+
+		// Trigger real pause at T0, then redeem credit at T0 + 10s, then deliver delayed T0 + 1s header.
+		preRedeemRaw := fmt.Sprintf(`{"request_id":"r-pre","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"95","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+			currentNow.Format(time.RFC3339), futureReset.Unix())
+		evPre, _ := usage.DecodeEvent(preRedeemRaw, "default", currentNow)
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: evPre.QuotaSignal, timestampMS: evPre.TimestampMS},
+		})
+		if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-1"); rec == nil || !rec.IsActivePause() {
+			t.Fatalf("expected codex-1 active pause before redemption, got %+v", rec)
+		}
+
+		currentNow = now.Add(10 * time.Second)
+		redeemReq, _ := http.NewRequest(http.MethodPost, appServer.URL+"/api/v1/management/quota/redeem-credit", strings.NewReader(`{"auth_index":"codex-1"}`))
+		redeemReq.Header.Set("Content-Type", "application/json")
+		redeemResp, err := client.Do(redeemReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		redeemResp.Body.Close()
+
+		delayedTS := now.Add(time.Second).UnixMilli()
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: evPre.QuotaSignal, timestampMS: delayedTS},
+		})
+		if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-1"); rec != nil {
+			t.Fatalf("delayed pre-redemption header must not re-pause credential, got %+v", rec)
+		}
+
+		// A newer post-redemption breach pauses again, and name-only PATCH (without auth_index) suppresses it.
+		currentNow = now.Add(20 * time.Second)
+		postRaw := fmt.Sprintf(`{"request_id":"r-post","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"96","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+			currentNow.Format(time.RFC3339), futureReset.Unix())
+		evPost, _ := usage.DecodeEvent(postRaw, "default", currentNow)
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: evPost.QuotaSignal, timestampMS: evPost.TimestampMS},
+		})
+		if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-1"); rec == nil || !rec.IsActivePause() {
+			t.Fatalf("expected post-redemption header to pause, got %+v", rec)
+		}
+
+		patchReq, _ := http.NewRequest(http.MethodPatch, appServer.URL+"/api/v1/management/auth-files/status", strings.NewReader(`{"name":"codex-1.json","disabled":false}`))
+		patchReq.Header.Set("Content-Type", "application/json")
+		patchResp, err := client.Do(patchReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		patchResp.Body.Close()
+		if patchResp.StatusCode != http.StatusOK {
+			t.Fatalf("name-only patch status=%d", patchResp.StatusCode)
+		}
+		if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "codex-1"); rec == nil || rec.IsActivePause() || rec.SuppressedUntilMS == nil {
+			t.Fatalf("expected name-only early enable to suppress active pause, got %+v", rec)
+		}
+	})
+
+	t.Run("Claude replacement identity guard, coordinator flush failure preservation, and failed manual sync recovery", func(t *testing.T) {
+		fixture := &autoPauseFixture{
+			files: []map[string]any{
+				{"id": "c-1", "name": "claude-work.json", "auth_index": "claude-1", "type": "claude", "provider": "claude", "email": "alice@example.com"},
+			},
+		}
+		handler, appServer, client := newAutoPauseTestEnv(t, fixture, false)
+		currentNow := now
+		handler.nowFn = func() time.Time { return currentNow }
+		_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90}`)
+
+		claudeRaw := fmt.Sprintf(`{"request_id":"r-cl","auth_index":"claude-1","provider":"claude","timestamp":%q,"response_headers":{"anthropic-ratelimit-unified-5h-utilization":"0.94","anthropic-ratelimit-unified-5h-reset":"%d"}}`,
+			currentNow.Format(time.RFC3339), futureReset.Unix())
+		evClaude, _ := usage.DecodeEvent(claudeRaw, "default", currentNow)
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"claude-1": {signal: evClaude.QuotaSignal, timestampMS: evClaude.TimestampMS},
+		})
+		pausedRec, _ := handler.repo.GetQuotaAutoPause(ctx, "claude-1")
+		if pausedRec == nil || !pausedRec.IsActivePause() {
+			t.Fatalf("expected claude-1 active pause, got %+v", pausedRec)
+		}
+
+		// Replace claude-work.json in place with a different disabled Claude account at the same name and auth_index.
+		fixture.mu.Lock()
+		fixture.files[0]["email"] = "bob@example.com"
+		fixture.files[0]["id"] = "c-2"
+		fixture.mu.Unlock()
+		currentNow = futureReset.Add(2 * time.Minute)
+		round, err := handler.runQuotaAutoRefreshRound(ctx)
+		if err != nil || round.AutoResumed != 0 {
+			t.Fatalf("replacement round = %+v err=%v", round, err)
+		}
+		fixture.mu.Lock()
+		stillDisabled := fixture.files[0]["disabled"]
+		fixture.mu.Unlock()
+		if stillDisabled != true {
+			t.Fatalf("replaced Claude account must stay disabled")
+		}
+		if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "claude-1"); rec != nil {
+			t.Fatalf("expected mismatched Claude pause deleted, got %+v", rec)
+		}
+
+		// Coordinator deferred flush failure on manual enable keeps active pause ownership intact.
+		fixture.mu.Lock()
+		fixture.files[0]["disabled"] = false
+		fixture.mu.Unlock()
+		currentNow = now.Add(30 * time.Minute)
+		nextReset := currentNow.Add(2 * time.Hour)
+		claudeRaw2 := fmt.Sprintf(`{"request_id":"r-cl2","auth_index":"claude-1","provider":"claude","timestamp":%q,"response_headers":{"anthropic-ratelimit-unified-5h-utilization":"0.95","anthropic-ratelimit-unified-5h-reset":"%d"}}`,
+			currentNow.Format(time.RFC3339), nextReset.Unix())
+		evClaude2, _ := usage.DecodeEvent(claudeRaw2, "default", currentNow)
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"claude-1": {signal: evClaude2.QuotaSignal, timestampMS: evClaude2.TimestampMS},
+		})
+		handler.refreshCoordinatorBaseline(ctx)
+		fixture.mu.Lock()
+		fixture.statusPatchErrCode = http.StatusInternalServerError
+		fixture.mu.Unlock()
+
+		patchReq, _ := http.NewRequest(http.MethodPatch, appServer.URL+"/api/v1/management/auth-files/status", strings.NewReader(`{"name":"claude-work.json","auth_index":"claude-1","disabled":false}`))
+		patchReq.Header.Set("Content-Type", "application/json")
+		patchReq.Header.Set("X-OMC-Sync", "1")
+		patchResp, err := client.Do(patchReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		patchResp.Body.Close()
+		if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "claude-1"); rec == nil || !rec.IsActivePause() {
+			t.Fatalf("failed coordinator flush must preserve active pause ownership, got %+v", rec)
+		}
+
+		// Failed manual disable ownership clear blocks auto-resume until DB sync recovers.
+		fixture.mu.Lock()
+		fixture.statusPatchErrCode = 0
+		fixture.mu.Unlock()
+		if _, err := handler.repo.SQL().ExecContext(ctx, `CREATE TRIGGER fail_pause_clear BEFORE DELETE ON quota_auto_pauses BEGIN SELECT RAISE(ABORT, 'db busy'); END;`); err != nil {
+			t.Fatal(err)
+		}
+		handler.syncQuotaAutoPauseOnManualStatusChange(ctx, "claude-1", true)
+		currentNow = nextReset.Add(2 * time.Minute)
+		round, err = handler.runQuotaAutoRefreshRound(ctx)
+		if err != nil || round.AutoResumed != 0 {
+			t.Fatalf("unresolved manual disable must block auto-resume, got %+v err=%v", round, err)
+		}
+		if _, err := handler.repo.SQL().ExecContext(ctx, `DROP TRIGGER fail_pause_clear`); err != nil {
+			t.Fatal(err)
+		}
+		round, err = handler.runQuotaAutoRefreshRound(ctx)
+		if err != nil || round.AutoResumed != 0 {
+			t.Fatalf("recovery flush should clear stale pause without enabling manual disable, got %+v err=%v", round, err)
+		}
+		if rec, _ := handler.repo.GetQuotaAutoPause(ctx, "claude-1"); rec != nil {
+			t.Fatalf("expected pending manual disable sync flushed and cleared, got %+v", rec)
+		}
+	})
+
+	t.Run("suppressed manual-refresh does not report disabled, newer header clears retrySignals, and policy_sync skips superseded snapshots", func(t *testing.T) {
+		fixture := &autoPauseFixture{
+			files: []map[string]any{
+				{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex"},
+			},
+			usageUsed:  map[string]int{"codex-1": 95},
+			resetAtSec: map[string]int64{"codex-1": futureReset.Unix()},
+		}
+		handler, appServer, client := newAutoPauseTestEnv(t, fixture, false)
+		currentNow := now
+		handler.nowFn = func() time.Time { return currentNow }
+		_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoRefresh, `{"interval_minutes":0,"refresh_on_reset":false}`)
+		_ = handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90}`)
+
+		// Trigger pause then manually resume early so reset cycle is suppressed.
+		raw95 := fmt.Sprintf(`{"request_id":"r-95","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"95","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+			currentNow.Format(time.RFC3339), futureReset.Unix())
+		ev95, _ := usage.DecodeEvent(raw95, "default", currentNow)
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: ev95.QuotaSignal, timestampMS: ev95.TimestampMS},
+		})
+		handler.syncQuotaAutoPauseOnManualStatusChange(ctx, "codex-1", false)
+		fixture.mu.Lock()
+		fixture.files[0]["disabled"] = false
+		fixture.mu.Unlock()
+
+		// Manual refresh on suppressed credential must report disabled=false!
+		refreshReq, _ := http.NewRequest(http.MethodPost, appServer.URL+"/api/v1/management/quota/refresh", strings.NewReader(`{"auth_index":"codex-1"}`))
+		refreshReq.Header.Set("Content-Type", "application/json")
+		refreshResp, err := client.Do(refreshReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var refreshBody struct {
+			Quota quota.NormalizedQuota `json:"quota"`
+		}
+		_ = json.NewDecoder(refreshResp.Body).Decode(&refreshBody)
+		refreshResp.Body.Close()
+		if refreshBody.Quota.Disabled {
+			t.Fatalf("suppressed manual refresh must keep Disabled=false, got %+v", refreshBody.Quota)
+		}
+
+		// Newer healthy header clears older 95% retrySignals entry.
+		_, _ = handler.repo.SQL().ExecContext(ctx, `DELETE FROM quota_snapshots`)
+		_ = handler.repo.DeleteQuotaAutoPause(ctx, "codex-1")
+		handler.quotaAutoPause.retainBatchForRetry(map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: ev95.QuotaSignal, timestampMS: ev95.TimestampMS},
+		}, currentNow.UnixMilli())
+		newerTS := currentNow.Add(5 * time.Second)
+		raw40 := fmt.Sprintf(`{"request_id":"r-40","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"40","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+			newerTS.Format(time.RFC3339), futureReset.Unix())
+		ev40, _ := usage.DecodeEvent(raw40, "default", newerTS)
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: ev40.QuotaSignal, timestampMS: ev40.TimestampMS},
+		})
+		round, err := handler.runQuotaAutoRefreshRound(ctx)
+		if err != nil || round.AutoPaused != 0 {
+			t.Fatalf("superseded retrySignal should not pause after newer healthy header, got %+v err=%v", round, err)
+		}
+
+		// policy_sync must not pause from a stale cached snapshot superseded by a newer 0% snapshot.
+		used95 := 95.0
+		resetMS := futureReset.UnixMilli()
+		staleObsMS := currentNow.Add(10 * time.Second).UnixMilli()
+		newerObsMS := currentNow.Add(20 * time.Second).UnixMilli()
+		_ = handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			AuthIndex:    "codex-1",
+			Provider:     "codex",
+			Status:       "healthy",
+			WindowsJSON:  fmt.Sprintf(`[{"id":"five_hour","kind":"five_hour","scope":"standard","used_percent":0,"reset_at_ms":%d}]`, resetMS),
+			ObservedAtMS: newerObsMS,
+		})
+		supersededReading := &quota.NormalizedQuota{
+			AuthIndex:    "codex-1",
+			Provider:     "codex",
+			Status:       "warning",
+			ObservedAtMS: staleObsMS,
+			Windows:      []quota.QuotaWindow{{ID: "five_hour", Kind: "five_hour", Scope: "standard", UsedPercent: &used95, ResetAtMS: &resetMS}},
+		}
+		file := managementAuthFileForTest("f-1", "codex-1.json", "codex-1", "codex")
+		if handler.evaluateAutoPauseForReading(ctx, file, supersededReading, "policy_sync") {
+			t.Fatal("policy_sync must not pause from superseded snapshot")
+		}
+
+		// Unresolved pendingManualSync blocks credit redemption from re-enabling a manually disabled credential.
+		pausedAt := currentNow.UnixMilli()
+		_ = handler.repo.SaveQuotaAutoPause(ctx, repository.QuotaAutoPauseRecord{
+			AuthIndex:        "codex-1",
+			FileName:         "codex-1.json",
+			Provider:         "codex",
+			ReasonWindow:     "five_hour",
+			UsedPercent:      95,
+			ThresholdPercent: 90,
+			PausedAtMS:       &pausedAt,
+			ResetAtMS:        resetMS,
+			RecoverAtMS:      resetMS + 60_000,
+			UpdatedAtMS:      pausedAt,
+		})
+		fixture.mu.Lock()
+		fixture.files[0]["disabled"] = true
+		fixture.mu.Unlock()
+		if _, err := handler.repo.SQL().ExecContext(ctx, `CREATE TRIGGER fail_redeem_clear BEFORE DELETE ON quota_auto_pauses BEGIN SELECT RAISE(ABORT, 'db busy'); END;`); err != nil {
+			t.Fatal(err)
+		}
+		handler.syncQuotaAutoPauseOnManualStatusChange(ctx, "codex-1", true)
+		redeemReq, _ := http.NewRequest(http.MethodPost, appServer.URL+"/api/v1/management/quota/redeem-credit", strings.NewReader(`{"auth_index":"codex-1"}`))
+		redeemReq.Header.Set("Content-Type", "application/json")
+		redeemResp, err := client.Do(redeemReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		redeemResp.Body.Close()
+		fixture.mu.Lock()
+		disabledAfterRedeem := fixture.files[0]["disabled"]
+		fixture.mu.Unlock()
+		if disabledAfterRedeem != true {
+			t.Fatalf("unresolved manual disable must keep credential disabled after credit redemption")
+		}
+		_, _ = handler.repo.SQL().ExecContext(ctx, `DROP TRIGGER fail_redeem_clear`)
+	})
+}
+
+func managementAuthFileForTest(id, name, authIndex, provider string) management.AuthFile {
+	return management.AuthFile{ID: id, Name: name, AuthIndex: authIndex, Type: provider, Provider: provider}
+}

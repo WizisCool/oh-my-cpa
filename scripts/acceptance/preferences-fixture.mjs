@@ -30,6 +30,7 @@ export function createPreferenceFixture({ serverTimezone = PREFERENCE_CONTRACT.s
       }
     }
     if (key === 'omc_quota_auto_refresh' && !isQuotaAutoRefreshDocument(value)) return respond(400, { error: 'invalid_quota_auto_refresh' });
+    if (key === 'omc_quota_auto_pause' && !isQuotaAutoPauseDocument(value)) return respond(400, { error: 'invalid_quota_auto_pause' });
     if (key === 'omc_update_check' && !isUpdateCheckDocument(value)) return respond(400, { error: 'invalid_update_check' });
     if (key === 'omc_exchange_rate_refresh' && !isExchangeRateRefreshDocument(value)) return respond(400, { error: 'invalid_exchange_rate_refresh' });
     if (key === 'omc_plugin_source_enabled' && typeof value !== 'boolean') return respond(400, { error: 'the plugin source preference must be true or false' });
@@ -50,6 +51,29 @@ function isQuotaAutoRefreshDocument(value) {
   if (keys.length !== 2 || keys[0] !== 'interval_minutes' || keys[1] !== 'refresh_on_reset') return false;
   const minutes = value.interval_minutes;
   return Number.isInteger(minutes) && (minutes === 0 || (minutes >= 5 && minutes <= 1440)) && typeof value.refresh_on_reset === 'boolean';
+}
+
+/** The server's strict shape for the proactive quota auto-pause policy (`quota.ParseAutoPauseSettings`). */
+function isQuotaAutoPauseDocument(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const allowedKeys = new Set(['five_hour_max_used_percent', 'weekly_max_used_percent', 'overrides']);
+  for (const key of Object.keys(value)) {
+    if (!allowedKeys.has(key)) return false;
+  }
+  const validPct = (pct) => pct === undefined || pct === null || (Number.isInteger(pct) && pct >= 1 && pct <= 100);
+  if (!validPct(value.five_hour_max_used_percent) || !validPct(value.weekly_max_used_percent)) return false;
+  if (value.overrides !== undefined && value.overrides !== null) {
+    if (typeof value.overrides !== 'object' || Array.isArray(value.overrides)) return false;
+    for (const [k, ov] of Object.entries(value.overrides)) {
+      if (!k.trim() || !ov || typeof ov !== 'object' || Array.isArray(ov)) return false;
+      for (const ovKey of Object.keys(ov)) {
+        if (ovKey !== 'mode' && ovKey !== 'five_hour_max_used_percent' && ovKey !== 'weekly_max_used_percent') return false;
+      }
+      if (ov.mode !== 'inherit' && ov.mode !== 'custom' && ov.mode !== 'off') return false;
+      if (!validPct(ov.five_hour_max_used_percent) || !validPct(ov.weekly_max_used_percent)) return false;
+    }
+  }
+  return true;
 }
 
 /** The server's strict shape for the scheduled update check (`release.ParseUpdateCheckSettings`). */

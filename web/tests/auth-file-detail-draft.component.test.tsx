@@ -2,7 +2,9 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AuthFileDetailDrawer } from '../src/components/authFiles/AuthFileDetailDrawer';
 import { OAuthModelRulesDrawer } from '../src/components/authFiles/OAuthModelRulesDrawer';
+import { QuotaAutoPauseDrawer } from '../src/components/authFiles/QuotaAutoPauseDrawer';
 import type { ManagementAuthFile } from '../src/types/managementAuthFile';
+import { buildOAuthWorkspaceProjection } from '../src/pages/oauthManagement/oauthWorkspaceLogic';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
 
 // The configuration section lists the provider's model catalogue for its excluded-models picker.
@@ -246,6 +248,166 @@ it('edits and saves global OAuth request-scoped error rules for Copilot in OAuth
     });
     await waitFor(() => expect(saveButton.disabled).toBe(true));
     await waitFor(() => expect((screen.getByLabelText('Rule 2: Status code') as HTMLInputElement).disabled).toBe(false));
+  } finally {
+    view.unmount();
+  }
+});
+
+it('saves per-credential auto-pause override from AuthFileDetailDrawer without touching CPA fields', async () => {
+  const api = installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
+  serveProviderCatalog(api);
+  api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
+  const onSaved = vi.fn();
+  const view = renderWithOmc(
+    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
+  );
+  try {
+    await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+    const section = await screen.findByTestId('credential-auto-pause-section');
+    fireEvent.click(section.querySelector('button[aria-checked], [role="radio"]') ? screen.getByRole('radio', { name: 'Custom' }) : screen.getByText('Custom'));
+    const fiveHourInput = await screen.findByLabelText('5-hour window limit') as HTMLInputElement;
+    fireEvent.change(fiveHourInput, { target: { value: '85' } });
+    fireEvent.blur(fiveHourInput);
+
+    const saveButton = screen.getByRole('button', { name: 'Save Fields' }) as HTMLButtonElement;
+    await waitFor(() => expect(saveButton.disabled).toBe(false));
+    fireEvent.click(saveButton);
+
+    await waitFor(() => expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(1));
+    expect(api.writes('/preferences/omc_quota_auto_pause')[0].body).toEqual({
+      five_hour_max_used_percent: null,
+      weekly_max_used_percent: null,
+      overrides: {
+        [FILE.auth_index!]: {
+          mode: 'custom',
+          five_hour_max_used_percent: 85,
+          weekly_max_used_percent: null,
+        },
+      },
+    });
+    expect(api.writes('/management/auth-files/fields')).toHaveLength(0);
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  } finally {
+    view.unmount();
+  }
+});
+
+it('renders global auto-pause thresholds and resumes an actively paused credential in QuotaAutoPauseDrawer', async () => {
+  const nowMS = Date.parse('2026-10-10T10:00:00Z');
+  const api = installOmcApi({
+    preferences: {
+      omc_quota_auto_pause: { five_hour_max_used_percent: 90, weekly_max_used_percent: 95 },
+    },
+  });
+  api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
+
+  const pausedFile: ManagementAuthFile = { ...FILE, disabled: true };
+  const projection = buildOAuthWorkspaceProjection(
+    [pausedFile],
+    [{
+      auth_index: FILE.auth_index!,
+      name: FILE.name,
+      type: 'claude',
+      provider: 'claude',
+      disabled: true,
+      status: 'healthy',
+      observed_at_ms: nowMS,
+      windows: [],
+      recommendation: { status: 'healthy', priority: 'none', action: 'none', reason: '' },
+      capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false },
+      quota_exceeded: false,
+      auto_pause: {
+        is_active: true,
+        reason_window: 'five_hour',
+        used_percent: 92,
+        threshold_percent: 90,
+        paused_at_ms: nowMS - 60_000,
+        reset_at_ms: nowMS + 3_540_000,
+        recover_at_ms: nowMS + 3_600_000,
+      },
+    }],
+    [],
+  );
+  const onResumeCredential = vi.fn().mockResolvedValue(true);
+  const view = renderWithOmc(
+    <QuotaAutoPauseDrawer
+      open
+      onClose={vi.fn()}
+      records={projection.records}
+      nowMS={nowMS}
+      onResumeCredential={onResumeCredential}
+    />,
+  );
+  try {
+    const fiveHourInput = await screen.findByTestId('auto-pause-five-hour-input') as HTMLInputElement;
+    expect(fiveHourInput.value).toBe('90');
+    fireEvent.change(fiveHourInput, { target: { value: '88' } });
+    fireEvent.blur(fiveHourInput);
+
+    const saveBtn = screen.getByTestId('quota-auto-pause-save') as HTMLButtonElement;
+    await waitFor(() => expect(saveBtn.disabled).toBe(false));
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(1));
+    expect(api.writes('/preferences/omc_quota_auto_pause')[0].body).toEqual({
+      five_hour_max_used_percent: 88,
+      weekly_max_used_percent: 95,
+    });
+
+    const resumeBtn = screen.getByTestId(`auto-pause-resume-${FILE.auth_index}`);
+    fireEvent.click(resumeBtn);
+    await waitFor(() => expect(onResumeCredential).toHaveBeenCalledTimes(1));
+  } finally {
+    view.unmount();
+  }
+});
+
+it('disables clearing an override while a global threshold save is in flight', async () => {
+  const api = installOmcApi({
+    preferences: {
+      omc_quota_auto_pause: {
+        five_hour_max_used_percent: 80,
+        weekly_max_used_percent: null,
+        overrides: {
+          [FILE.auth_index!]: { mode: 'off' },
+        },
+      },
+    },
+  });
+  const held = api.hold('PUT', '/preferences/omc_quota_auto_pause');
+
+  const view = renderWithOmc(
+    <QuotaAutoPauseDrawer
+      open
+      onClose={vi.fn()}
+      records={[]}
+      nowMS={Date.parse('2026-10-10T10:00:00Z')}
+      onResumeCredential={vi.fn().mockResolvedValue(true)}
+    />,
+  );
+  try {
+    const fiveHourInput = await screen.findByTestId('auto-pause-five-hour-input') as HTMLInputElement;
+    fireEvent.change(fiveHourInput, { target: { value: '10' } });
+    fireEvent.blur(fiveHourInput);
+
+    const saveBtn = screen.getByTestId('quota-auto-pause-save') as HTMLButtonElement;
+    const clearBtn = screen.getByRole('button', { name: 'Use global default' }) as HTMLButtonElement;
+    expect(clearBtn.disabled).toBe(false);
+
+    fireEvent.click(saveBtn);
+    await held.arrived;
+    await waitFor(() => expect(clearBtn.disabled).toBe(true));
+    fireEvent.click(clearBtn);
+    expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(1);
+
+    held.release(json({ error: 'failed' }, 500));
+    await waitFor(() => expect(clearBtn.disabled).toBe(false));
+    expect(api.state.preferences['omc_quota_auto_pause']).toEqual({
+      five_hour_max_used_percent: 80,
+      weekly_max_used_percent: null,
+      overrides: {
+        [FILE.auth_index!]: { mode: 'off' },
+      },
+    });
   } finally {
     view.unmount();
   }

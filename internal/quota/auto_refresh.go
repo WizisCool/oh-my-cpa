@@ -57,14 +57,13 @@ type AutoRefreshSettings struct {
 }
 
 // AUTO_REFRESH_DEFAULT_INTERVAL_MINUTES is the schedule of a deployment that never chose
-// one. Six hours keeps every reading younger than the shortest common window (five hours)
-// is long, so a credential nobody has looked at still has a recent reading, at a cost of
-// four reads per credential a day.
-const AUTO_REFRESH_DEFAULT_INTERVAL_MINUTES = 6 * 60
+// one. One hour keeps every reading reasonably fresh without waiting across a whole
+// five-hour window, so credentials reflect recent usage within at most an hour.
+const AUTO_REFRESH_DEFAULT_INTERVAL_MINUTES = 60
 
 // DefaultAutoRefreshSettings is the policy of a deployment that never chose one: both
-// triggers on, the reset-driven read for the moment an operator waits on and the six-hour
-// schedule so no reading goes stale for long.
+// triggers on, the reset-driven read for the moment an operator waits on and the one-hour
+// schedule so readings stay current.
 func DefaultAutoRefreshSettings() AutoRefreshSettings {
 	return AutoRefreshSettings{IntervalMinutes: AUTO_REFRESH_DEFAULT_INTERVAL_MINUTES, IsRefreshOnResetEnabled: true}
 }
@@ -141,7 +140,12 @@ const (
 	AutoRefreshTriggerNone            = ""
 	AutoRefreshTriggerReset           = "reset"
 	AutoRefreshTriggerInterval        = "interval"
+	AutoRefreshTriggerDirty           = "dirty"
 	AutoRefreshTriggerCooldownExpired = "cooldown_expired"
+
+	dirtyRefreshDefaultSpacing = 2 * time.Minute
+	dirtyRefreshNearSpacing    = time.Minute
+	dirtyRefreshTickSlack      = 10 * time.Second
 )
 
 // AutoRefreshCandidate is what the scheduler knows about one credential at a tick.
@@ -160,6 +164,12 @@ type AutoRefreshCandidate struct {
 	// or zero. Until then no read trigger fires, so a refused credential neither repeats the
 	// request every tick nor spends the attempt its reset-driven retry depends on.
 	ReadBackoffUntilMS int64
+	// DirtyAtMS is the timestamp of the latest headerless usage event for this credential.
+	// When AutoPauseEnabled is true and DirtyAtMS > LastObservedAtMS, Dirty-on-Traffic
+	// refreshes the credential within 1-2 minutes instead of waiting for the full interval.
+	AutoPauseEnabled bool
+	DirtyAtMS        int64
+	IsNearAutoPause  bool
 }
 
 // IsAutoRefreshProvider reports whether the scheduler may read a provider on its own.
@@ -214,6 +224,22 @@ func AutoRefreshTrigger(settings AutoRefreshSettings, candidate AutoRefreshCandi
 		intervalMS := int64(settings.IntervalMinutes) * time.Minute.Milliseconds()
 		if lastMS == 0 || nowMS-lastMS+AUTO_REFRESH_INTERVAL_SLACK.Milliseconds() >= intervalMS {
 			return AutoRefreshTriggerInterval
+		}
+	}
+	if isReadable && candidate.AutoPauseEnabled && candidate.DirtyAtMS > candidate.LastObservedAtMS {
+		if candidate.LastAttemptAtMS > candidate.LastObservedAtMS {
+			if nowMS-candidate.LastAttemptAtMS >= AUTO_REFRESH_RESET_RETRY_BACKOFF.Milliseconds() {
+				return AutoRefreshTriggerDirty
+			}
+			return AutoRefreshTriggerNone
+		}
+		spacing := dirtyRefreshDefaultSpacing
+		if candidate.IsNearAutoPause {
+			spacing = dirtyRefreshNearSpacing
+		}
+		lastMS := max(candidate.LastObservedAtMS, candidate.LastAttemptAtMS)
+		if lastMS == 0 || nowMS-lastMS+dirtyRefreshTickSlack.Milliseconds() >= spacing.Milliseconds() {
+			return AutoRefreshTriggerDirty
 		}
 	}
 	return AutoRefreshTriggerNone

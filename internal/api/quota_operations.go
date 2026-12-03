@@ -127,12 +127,14 @@ func (h *Handler) redeemQuotaCredit(ctx context.Context, client *management.Clie
 	}
 
 	// Re-read usage right away so the redeemed credit is reflected before the
-	// next scheduled poll.
+	// next scheduled poll, and ignore delayed pre-redemption quota headers.
+	h.quotaAutoPause.recordCreditResetCutoff(authIndex, h.now().UnixMilli())
 	prior := h.loadPriorNormalizedQuota(ctx, authIndex)
 	refreshed, _ := h.refreshQuotaReading(ctx, svc, *foundFile, prior)
 	if refreshed != nil && h.repo != nil {
 		_ = h.persistNormalizedQuotaSnapshot(ctx, refreshed)
 	}
+	h.releaseQuotaAutoPauseOnCreditRedemption(ctx, client, *foundFile, refreshed)
 	h.attachQuotaCapacity(ctx, refreshed, h.now().UnixMilli())
 
 	_ = audit("quota.redeem_credit", "quota", authIndex, "success", map[string]any{

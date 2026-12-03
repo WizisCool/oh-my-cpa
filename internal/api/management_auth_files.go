@@ -336,6 +336,7 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 	if h.stateCoord != nil {
 		var useFallback bool
 		var canonicalSelector string
+		var resolvedAuthIndex string
 		if env, readErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) (string, error) {
 			if state.AuthFilesUnavailable {
 				return "", errStateSliceUnavailable
@@ -402,6 +403,8 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 						useFallback = true
 						return errStateSliceUnavailable
 					}
+					resolvedAuthIndex = canonicalAuthIndex
+					_ = resolvedAuthIndex
 					matched.Disabled = *payload.Disabled
 					if state.PendingAuthStatus == nil {
 						state.PendingAuthStatus = make(map[string]pendingAuthFileStatus)
@@ -432,7 +435,29 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 			}
 		}
 	}
-	if err := h.operationsService().SetCredentialStatus(request.Context(), operations.CredentialTarget{Name: name, AuthIndex: trimmedAuthIndex}, *payload.Disabled, ""); err != nil {
+	effectiveName := name
+	effectiveAuthIndex := trimmedAuthIndex
+	if effectiveAuthIndex == "" {
+		if client, clientErr := h.capabilityClient(request.Context()); clientErr == nil {
+			if filesResp, listErr := client.AuthFiles(request.Context()); listErr == nil {
+				var matched management.AuthFile
+				matches := 0
+				for _, file := range filesResp.Files {
+					if file.Name == name || file.ID == name {
+						matched = file
+						matches++
+					}
+				}
+				if matches == 1 {
+					effectiveName = firstNonEmpty(matched.Name, matched.ID, name)
+					if idx := strings.TrimSpace(matched.AuthIndex); idx != "" {
+						effectiveAuthIndex = idx
+					}
+				}
+			}
+		}
+	}
+	if err := h.operationsService().SetCredentialStatus(request.Context(), operations.CredentialTarget{Name: effectiveName, AuthIndex: effectiveAuthIndex}, *payload.Disabled, ""); err != nil {
 		_ = h.recordAudit(request, "auth_file.status_update", "auth_file", name, "failure", map[string]any{"error": publicCPAErrorMessage(err)})
 		writeCPAFacadeError(writer, err)
 		return

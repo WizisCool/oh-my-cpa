@@ -16,6 +16,17 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
 )
 
+// QuotaAutoPauseDTO describes an active OMC-managed proactive pause on a credential.
+type QuotaAutoPauseDTO struct {
+	IsActive         bool    `json:"is_active"`
+	ReasonWindow     string  `json:"reason_window,omitempty"`
+	UsedPercent      float64 `json:"used_percent"`
+	ThresholdPercent int     `json:"threshold_percent"`
+	PausedAtMS       int64   `json:"paused_at_ms"`
+	ResetAtMS        int64   `json:"reset_at_ms"`
+	RecoverAtMS      int64   `json:"recover_at_ms"`
+}
+
 // QuotaItemDTO keeps the legacy quota_exceeded/quota_reason fields alongside the
 // embedded normalized quota, so older clients still see the summary they expect.
 type QuotaItemDTO struct {
@@ -27,6 +38,7 @@ type QuotaItemDTO struct {
 	NextRecoverAtMS  *int64                                `json:"next_recover_at_ms,omitempty"`
 	NextRetryAfterMS *int64                                `json:"next_retry_after_ms,omitempty"`
 	LastRefresh      *QuotaRefreshAttemptDTO               `json:"last_refresh,omitempty"`
+	AutoPause        *QuotaAutoPauseDTO                    `json:"auto_pause,omitempty"`
 }
 
 func projectModelCooldowns(records []repository.ActiveCooldownRecord) []quota.ActiveCooldown {
@@ -158,6 +170,7 @@ type CredentialQuotaDetailResponseDTO struct {
 	History     []QuotaSnapshotDTO                    `json:"history"`
 	ModelQuotas map[string]managementQuotaObservation `json:"model_quotas"`
 	LastRefresh *QuotaRefreshAttemptDTO               `json:"last_refresh,omitempty"`
+	AutoPause   *QuotaAutoPauseDTO                    `json:"auto_pause,omitempty"`
 }
 
 // @Summary Get credential quota overview
@@ -445,6 +458,9 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 		}
 
 		_ = h.persistNormalizedQuotaSnapshot(ctx, refreshed)
+		if !h.cfg.IsDemoMode && h.evaluateAutoPauseForReading(ctx, file, refreshed, "manual_refresh") {
+			refreshed.Disabled = true
+		}
 		h.attachQuotaCapacity(ctx, refreshed, h.now().UnixMilli())
 
 		outcome := "success"
@@ -513,6 +529,9 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 			refreshed, rErr := h.refreshQuotaReading(ctx, svc, f, prior)
 			if rErr == nil && refreshed != nil {
 				_ = h.persistNormalizedQuotaSnapshot(ctx, refreshed)
+				if !h.cfg.IsDemoMode && h.evaluateAutoPauseForReading(ctx, f, refreshed, "manual_refresh") {
+					refreshed.Disabled = true
+				}
 				readings <- refreshed
 			}
 		}(cleanIdx, file)
@@ -1041,9 +1060,13 @@ func (h *Handler) getCredentialQuotaDetail(writer http.ResponseWriter, request *
 	h.attachQuotaCapacity(ctx, &normalized, nowMS)
 
 	var history []repository.QuotaSnapshotRecord
+	var autoPause *QuotaAutoPauseDTO
 	if h.repo != nil {
 		if hist, err := h.repo.GetQuotaSnapshotHistory(ctx, authIndex, 20); err == nil {
 			history = hist
+		}
+		if rec, err := h.repo.GetQuotaAutoPause(ctx, authIndex); err == nil && rec != nil {
+			autoPause = projectQuotaAutoPauseDTO(*targetFile, *rec, true)
 		}
 	}
 
@@ -1052,6 +1075,7 @@ func (h *Handler) getCredentialQuotaDetail(writer http.ResponseWriter, request *
 		History:     projectQuotaSnapshotDTOs(history),
 		ModelQuotas: projectModelQuotas(targetFile.ModelQuotas),
 		LastRefresh: quotaAttemptDTO(attempt),
+		AutoPause:   autoPause,
 	}
 	writeJSON(writer, http.StatusOK, response)
 }
@@ -1084,6 +1108,7 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 	var latestSnapshots map[string]repository.QuotaSnapshotRecord
 	var activeCooldowns map[string]repository.ActiveCooldownRecord
 	var modelCooldowns map[string][]repository.ActiveCooldownRecord
+	var activeAutoPauses map[string]repository.QuotaAutoPauseRecord
 
 	if h.repo != nil && len(authIndexes) > 0 {
 		// One alias read serves the whole fleet: it is what a stored cooldown spelling resolves to.
@@ -1097,6 +1122,9 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 		}
 		if cooldowns, err := h.repo.BatchModelCooldowns(ctx, authIndexes, nowMS, cooldownKeys); err == nil {
 			modelCooldowns = cooldowns
+		}
+		if pauses, err := h.repo.BatchActiveQuotaAutoPauses(ctx, authIndexes); err == nil {
+			activeAutoPauses = pauses
 		}
 	}
 	// Every row is read against the last attempt, because a reading alone cannot say whether the
@@ -1236,11 +1264,13 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 			attentionCount++
 		}
 
+		pauseRec, hasPause := activeAutoPauses[authIndex]
 		dto := QuotaItemDTO{
 			NormalizedQuota: normalized,
 			Quota:           projectQuota(file.Quota),
 			ModelQuotas:     projectModelQuotas(file.ModelQuotas),
 			LastRefresh:     quotaAttemptDTO(attempt),
+			AutoPause:       projectQuotaAutoPauseDTO(file, pauseRec, hasPause),
 		}
 		if normalized.ActiveCooldown != nil && normalized.ActiveCooldown.IsActive {
 			dto.QuotaExceeded = true
