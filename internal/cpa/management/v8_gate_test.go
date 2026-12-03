@@ -60,6 +60,12 @@ func (g *generationGateway) set(hasV8 bool) {
 	g.hasV8 = hasV8
 }
 
+func isolateManagementCache(t *testing.T, client *Client) {
+	t.Helper()
+	client.forgetManagementV8()
+	t.Cleanup(client.forgetManagementV8)
+}
+
 func newGenerationClient(t *testing.T, gateway *generationGateway) *Client {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(gateway.serve))
@@ -68,6 +74,7 @@ func newGenerationClient(t *testing.T, gateway *generationGateway) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
+	isolateManagementCache(t, client)
 	return client
 }
 
