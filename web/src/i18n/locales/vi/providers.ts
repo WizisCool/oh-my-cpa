@@ -185,6 +185,7 @@ export default {
   'pro.traffic_requests': '{n} request',
   'pro.refresh_balances': 'Làm mới số dư',
   'pro.balance_refreshed_toast': 'Đã cập nhật số dư cho {count} nhà cung cấp',
+  'pro.balance_refresh_partial': 'Kiểm tra số dư thất bại ở {failed} trong {count} nhà cung cấp',
   'pro.balance_title_deepseek': 'Số dư DeepSeek',
   'pro.balance_title_openrouter': 'Tín dụng OpenRouter',
   'pro.balance_refresh_one': 'Kiểm tra số dư',

@@ -182,6 +182,7 @@ export default {
   'pro.traffic_requests': '{n} 次请求',
   'pro.refresh_balances': '刷新余额',
   'pro.balance_refreshed_toast': '已更新 {count} 个提供商的余额',
+  'pro.balance_refresh_partial': '{count} 个提供商中有 {failed} 个余额查询失败',
   'pro.balance_title_deepseek': 'DeepSeek 官方余额',
   'pro.balance_title_openrouter': 'OpenRouter 账户余额',
   'pro.balance_refresh_one': '查询余额',

@@ -70,11 +70,12 @@ func (h *Handler) openProviderBalanceKey(sealed string) (string, bool) {
 
 // loadProviderBalanceKeys returns every stored balance key in plaintext, keyed by positional
 // provider id. A value that no longer opens (a rotated master key) is left out, which turns the
-// provider's balance off until the operator enters the key again.
-func (h *Handler) loadProviderBalanceKeys(ctx context.Context) map[string]string {
+// provider's balance off until the operator enters the key again. An error means the overlay
+// itself could not be read, which says nothing about which keys exist.
+func (h *Handler) loadProviderBalanceKeys(ctx context.Context) (map[string]string, error) {
 	sealed, err := h.loadStringPreference(ctx, repository.PreferenceProviderBalanceKeys)
-	if err != nil || len(sealed) == 0 {
-		return nil
+	if err != nil {
+		return nil, err
 	}
 	keys := make(map[string]string, len(sealed))
 	for id, value := range sealed {
@@ -82,7 +83,7 @@ func (h *Handler) loadProviderBalanceKeys(ctx context.Context) map[string]string
 			keys[id] = key
 		}
 	}
-	return keys
+	return keys, nil
 }
 
 // attachProviderBalanceKeyMasks reports, for each provider, whether a balance key is stored and

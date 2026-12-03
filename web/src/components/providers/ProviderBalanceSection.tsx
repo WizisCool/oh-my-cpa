@@ -1,7 +1,9 @@
 import React from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { api, describeError } from '../../api/client';
+import { QUERY_KEYS } from '../../api/queryKeys';
 import { useT } from '../../i18n';
 import { formatCurrency, USD_CURRENCY } from '../../types/currencyDisplay';
 import type { OfficialProviderSpec } from '../../types/knownProviders';
@@ -71,6 +73,7 @@ export function ProviderBalanceSection({
 }: ProviderBalanceSectionProps) {
   const t = useT();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const fieldId = React.useId();
   const [isChecking, setIsChecking] = React.useState(false);
   const requestSeqRef = React.useRef(0);
@@ -127,7 +130,12 @@ export function ProviderBalanceSection({
       const response = await api.refreshProviderBalances(
         isStoredRead ? { provider_id: providerId } : draftRequest,
       );
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current) {
+        // The screen moved on, so the reading no longer describes it; but a stored read was still
+        // saved by the server, so the page re-reads its cache rather than keep the old figure.
+        if (isStoredRead) void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.providerBalances });
+        return;
+      }
       const item = response.providers[0];
       if (!item) return;
       if (isStoredRead) {

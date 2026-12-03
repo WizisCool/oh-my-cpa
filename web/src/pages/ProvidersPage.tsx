@@ -48,7 +48,7 @@ import type {
   ProviderItem,
   RefreshProviderBalancesPayload,
 } from '../types/providers';
-import { formatKeyBalanceError, mergeProviderBalancesResponse } from '../components/providers/providerBalances';
+import { formatKeyBalanceError, mergeProviderBalancesResponse, summarizeBalanceRefresh } from '../components/providers/providerBalances';
 import { LoadFailure, useToast } from '../components/feedback';
 import { SearchInput } from '../components/common/SearchInput';
 import { Toolbar } from '../components/common/Toolbar';
@@ -293,10 +293,15 @@ export const ProvidersPage: React.FC = () => {
     if (refreshBalancesMutation.isPending) return;
     try {
       const result = await refreshBalancesMutation.mutateAsync({});
-      if (result.persist_error) {
+      const outcome = summarizeBalanceRefresh(result);
+      if (outcome.failed > 0 && outcome.failed === outcome.total) {
+        toast.error((outcome.firstError && formatKeyBalanceError(outcome.firstError)) || t('pro.balance_error_short'));
+      } else if (outcome.failed > 0) {
+        toast.warning(t('pro.balance_refresh_partial', { failed: outcome.failed, count: outcome.total }));
+      } else if (result.persist_error) {
         toast.warning(t('pro.balance_persist_warning'));
       } else {
-        toast.success(t('pro.balance_refreshed_toast', { count: result.providers.length }));
+        toast.success(t('pro.balance_refreshed_toast', { count: outcome.total }));
       }
     } catch (err) {
       toast.error(describeError(err));

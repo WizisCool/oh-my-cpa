@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/providerid"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
@@ -62,6 +63,17 @@ func (h *Handler) resolveProviderMetadataEdit(name string, req SaveProviderReque
 		return providerMetadataEdit{}, newProviderWriteError(http.StatusBadRequest, "website must be an absolute http or https URL")
 	}
 	edit := providerMetadataEdit{name: name, website: website, isWebsiteProvided: isWebsiteProvided, testModel: req.TestModel}
+	spec, isOfficial := providerid.RecognizeEndpoint(req.BaseURL)
+	if !isOfficial || !spec.RequiresBalanceKey {
+		// An endpoint that reads no balance key keeps none: a key left from an earlier endpoint
+		// is cleared by whichever client saved the move, the editor or an Agent alike.
+		if req.BalanceKey != nil && strings.TrimSpace(*req.BalanceKey) != "" {
+			return providerMetadataEdit{}, newProviderWriteError(http.StatusBadRequest, "balance_key does not apply to this provider")
+		}
+		cleared := ""
+		edit.sealedBalanceKey = &cleared
+		return edit, nil
+	}
 	if req.BalanceKey != nil {
 		key, err := normalizeProviderBalanceKey(*req.BalanceKey)
 		if err != nil {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -206,7 +207,27 @@ func TestProviderBalancesListRefreshAndCache(t *testing.T) {
 		t.Fatalf("expected rotated key to become unfetched, got %+v", rotated.Providers[0].Keys[0])
 	}
 
-	// 6. Clearing the management key turns OpenRouter's balance off again.
+	// 6. A save that moves the row off OpenRouter clears its management key even when the
+	// client never mentions the field, and a key for such an endpoint is refused.
+	resp, rawBody = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/"+openRouterID,
+		`{"family":"openai-compatibility","name":"Official OpenRouter","base_url":"https://relay.example.test/v1","balance_key":"sk-or-v1-elsewhere"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for a balance key on a relay endpoint, got %d (%s)", resp.StatusCode, rawBody)
+	}
+	resp, rawBody = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/"+openRouterID,
+		`{"family":"openai-compatibility","name":"Official OpenRouter","base_url":"https://relay.example.test/v1"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("move off OpenRouter status = %d body=%s", resp.StatusCode, rawBody)
+	}
+	if websiteOfProvider(t, fixture.client, fixture.baseURL, openRouterID).BalanceKeyConfigured {
+		t.Fatal("moving off OpenRouter must clear the stored balance key")
+	}
+	saveBalanceKey(openRouterMgmtKey)
+	if !websiteOfProvider(t, fixture.client, fixture.baseURL, openRouterID).BalanceKeyConfigured {
+		t.Fatal("expected the balance key stored again on the OpenRouter endpoint")
+	}
+
+	// 7. Clearing the management key turns OpenRouter's balance off again.
 	saveBalanceKey("")
 	if cleared := listBalances("cleared"); len(cleared.Providers) != 1 || cleared.Providers[0].OfficialProvider != "deepseek" {
 		t.Fatalf("expected OpenRouter to leave the balance list once its key is cleared, got %+v", cleared.Providers)
@@ -312,6 +333,30 @@ func TestProviderBalancesUpstreamValidationAndTransportDiagnostic(t *testing.T) 
 	}`)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for a balance_key on DeepSeek, got %d (%s)", resp.StatusCode, rawBody)
+	}
+
+	for _, body := range []string{
+		`{"base_url": "https://openrouter.ai/api/v1", "balance_key": "` + secretKey + `", "api_key": "sk-or-v1-inference"}`,
+		`{"base_url": "https://openrouter.ai/api/v1", "balance_key": "` + secretKey + `", "keys": [{"api_key": "sk-or-v1-inference"}]}`,
+	} {
+		resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", body)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for inference keys on an OpenRouter draft, got %d (%s)", resp.StatusCode, rawBody)
+		}
+	}
+
+	// Finite totals whose difference overflows are refused rather than sent as a non-finite figure.
+	fixture.handler.outboundTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return jsonHTTPResponse(http.StatusOK, `{"data": {"total_credits": 1e308, "total_usage": -1e308}}`), nil
+	})
+	resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", `{
+		"base_url": "https://openrouter.ai/api/v1",
+		"balance_key": "`+secretKey+`"
+	}`)
+	var overflowOR ProviderBalancesResponseDTO
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(rawBody), &overflowOR) != nil ||
+		overflowOR.Providers[0].Keys[0].Status != "error" || overflowOR.Providers[0].Keys[0].OpenRouter != nil {
+		t.Fatalf("expected an overflowing credits reading to be refused, got %d (%s)", resp.StatusCode, rawBody)
 	}
 
 	// An incomplete credits reading ({"data":{}}) must be rejected rather than reported as zero.
@@ -422,10 +467,26 @@ func TestProviderBalancesRouteScopedCacheAndPartialPruningGuards(t *testing.T) {
 	)
 	fixture.state.mu.Unlock()
 
+	// The inherited route falls back to the environment's proxy; pin it to direct so a
+	// developer's HTTPS_PROXY cannot change the fingerprints this test computes.
+	previousProxy := providerEnvironmentProxy
+	providerEnvironmentProxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	t.Cleanup(func() { providerEnvironmentProxy = previousProxy })
+
 	// Refreshing with key_index but no provider_id/provider_ids must be rejected with 400.
 	resp, rawBody := doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", `{"key_index":0}`)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 when key_index has no provider_id, got %d (%s)", resp.StatusCode, rawBody)
+	}
+	// A negative selector is refused, and a selector naming no key is not found, rather than
+	// widening the refresh to every key or answering with no readings.
+	resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", `{"provider_id":"openai-compat-1","key_index":-1}`)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(rawBody), "invalid_key_index") {
+		t.Fatalf("expected 400 invalid_key_index, got %d (%s)", resp.StatusCode, rawBody)
+	}
+	resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", `{"provider_id":"openai-compat-1","key_index":5}`)
+	if resp.StatusCode != http.StatusNotFound || !strings.Contains(string(rawBody), "provider_key_not_found") {
+		t.Fatalf("expected 404 provider_key_not_found, got %d (%s)", resp.StatusCode, rawBody)
 	}
 
 	// Refresh direct and explicit "direct" rows via the stub transport.
@@ -565,7 +626,7 @@ func TestProviderBalancesRouteScopedCacheAndPartialPruningGuards(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("persist stale reading: %v", err)
 	}
-	cacheAfterStale := fixture.handler.loadProviderBalanceCache(context.Background())
+	cacheAfterStale, _ := fixture.handler.loadProviderBalanceCache(context.Background())
 	if got := cacheAfterStale[directFP]; got.ObservedAtMS != newerTime || got.DeepSeek == nil || got.DeepSeek.Balances[0].TotalBalance != "99.00" {
 		t.Fatalf("stale observation overwrote newer reading: %+v", got)
 	}
@@ -598,7 +659,7 @@ func TestProviderBalancesRouteScopedCacheAndPartialPruningGuards(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("persist under partial CPA read: %v", err)
 	}
-	cacheAfterPartial := fixture.handler.loadProviderBalanceCache(context.Background())
+	cacheAfterPartial, _ := fixture.handler.loadProviderBalanceCache(context.Background())
 	if _, ok := cacheAfterPartial[proxiedFP]; !ok {
 		t.Fatalf("partial CPA read wrongly pruned cached entry for unseen provider")
 	}
@@ -612,7 +673,7 @@ func TestProviderBalancesRouteScopedCacheAndPartialPruningGuards(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("persist with complete inventory: %v", err)
 	}
-	cacheAfterComplete := fixture.handler.loadProviderBalanceCache(context.Background())
+	cacheAfterComplete, _ := fixture.handler.loadProviderBalanceCache(context.Background())
 	if _, ok := cacheAfterComplete[proxiedFP]; !ok {
 		t.Fatalf("expected active proxied entry present in current inventory to survive commit")
 	}
@@ -645,4 +706,69 @@ func (h *Handler) mustTestManagementClient(t *testing.T) *management.Client {
 		t.Fatalf("clientForInstance: %v", err)
 	}
 	return client
+}
+
+// A cache or key overlay that cannot be read says nothing about which readings exist, so a
+// refresh must neither replace the cache nor prune readings against it.
+func TestProviderBalancesUnreadableDocumentsAreNotOverwritten(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	ctx := context.Background()
+	dsSpec, ok := providerid.Lookup(providerid.IDDeepSeek)
+	if !ok {
+		t.Fatal("missing deepseek spec")
+	}
+	target := balanceProviderTarget{
+		providerID: "openai-compat-0",
+		spec:       dsSpec,
+		keys:       []balanceKeySpec{{apiKey: "deepseek-unreadable-key", fingerprint: "fp-target"}},
+	}
+	result := []ProviderBalanceItemDTO{{
+		ProviderID:       "openai-compat-0",
+		OfficialProvider: "deepseek",
+		Keys:             []ProviderKeyBalanceDTO{{Status: "ok", ObservedAtMS: time.Now().UnixMilli()}},
+	}}
+	mgmtClient := fixture.handler.mustTestManagementClient(t)
+
+	const unreadable = `{not json`
+	if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderBalances, unreadable); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.handler.persistProviderBalanceResults(ctx, mgmtClient, []balanceProviderTarget{target}, result); err == nil {
+		t.Fatal("expected a persist error when the cache cannot be read")
+	}
+	if raw, _, _ := fixture.handler.repo.GetPreference(ctx, repository.PreferenceProviderBalances); raw != unreadable {
+		t.Fatalf("an unreadable cache was overwritten: %q", raw)
+	}
+
+	// With a readable cache but an unreadable key overlay, an OpenRouter reading whose key
+	// cannot be confirmed survives the commit instead of being pruned as inactive.
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders = append(fixture.state.oaiProviders, map[string]any{
+		"name":            "Official OpenRouter",
+		"base-url":        "https://openrouter.ai/api/v1",
+		"api-key-entries": []map[string]any{{"api-key": "openrouter-inference-key"}},
+	})
+	fixture.state.mu.Unlock()
+	seeded, _ := json.Marshal(map[string]cachedProviderKeyBalance{
+		"fp-openrouter": {OfficialProvider: "openrouter", Status: "ok", ObservedAtMS: 1, OpenRouter: &OpenRouterCreditsDTO{TotalCredits: 1}},
+	})
+	if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderBalances, string(seeded)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderBalanceKeys, unreadable); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.handler.persistProviderBalanceResults(ctx, mgmtClient, []balanceProviderTarget{target}, result); err != nil {
+		t.Fatalf("persist with unreadable key overlay: %v", err)
+	}
+	cache, err := fixture.handler.loadProviderBalanceCache(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := cache["fp-openrouter"]; !kept {
+		t.Fatal("an unreadable key overlay pruned an OpenRouter reading")
+	}
+	if _, stored := cache["fp-target"]; !stored {
+		t.Fatal("the refreshed reading was not stored")
+	}
 }

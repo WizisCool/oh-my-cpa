@@ -185,6 +185,7 @@ export default {
   "pro.traffic_requests": "{n} 次請求",
   "pro.refresh_balances": "重新整理餘額",
   "pro.balance_refreshed_toast": "已更新 {count} 個供應商的餘額",
+  "pro.balance_refresh_partial": "{count} 個供應商中有 {failed} 個餘額查詢失敗",
   "pro.balance_title_deepseek": "DeepSeek 官方餘額",
   "pro.balance_title_openrouter": "OpenRouter 帳戶餘額",
   "pro.balance_refresh_one": "查詢餘額",

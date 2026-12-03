@@ -185,6 +185,7 @@ export default {
   "pro.traffic_requests": "{n} permintaan",
   "pro.refresh_balances": "Segar semula baki",
   "pro.balance_refreshed_toast": "Baki dikemas kini untuk {count} penyedia",
+  "pro.balance_refresh_partial": "Semakan baki gagal untuk {failed} daripada {count} penyedia",
   "pro.balance_title_deepseek": "Baki Rasmi DeepSeek",
   "pro.balance_title_openrouter": "Kredit OpenRouter",
   "pro.balance_refresh_one": "Semak baki",

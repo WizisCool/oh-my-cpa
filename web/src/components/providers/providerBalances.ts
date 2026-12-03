@@ -241,6 +241,19 @@ export function buildProviderBalanceTipCard(
   return { heading, rows, notes };
 }
 
+function latestObservedMS(item: ProviderBalanceItem): number {
+  return item.keys.reduce((max, key) => Math.max(max, key.observed_at_ms ?? 0), 0);
+}
+
+function keySetSignature(item: ProviderBalanceItem): string {
+  return item.keys.map((key) => `${key.key_index}:${key.key_mask}`).join(',');
+}
+
+/**
+ * Folds a refresh into the cached balances. A targeted refresh replaces only the providers it
+ * read, and never with a reading older than the one already cached for the same keys: two
+ * refreshes of one provider can finish in either order.
+ */
 export function mergeProviderBalancesResponse(
   previous: ProviderBalancesResponse | undefined,
   incoming: ProviderBalancesResponse,
@@ -257,7 +270,13 @@ export function mergeProviderBalancesResponse(
   for (const item of incoming.providers) {
     byId.set(item.provider_id, item);
   }
-  const merged = previous.providers.map((item) => byId.get(item.provider_id) ?? item);
+  const merged = previous.providers.map((item) => {
+    const next = byId.get(item.provider_id);
+    if (!next) return item;
+    const isOlderReading = keySetSignature(next) === keySetSignature(item)
+      && latestObservedMS(next) < latestObservedMS(item);
+    return isOlderReading ? item : next;
+  });
   const existingIds = new Set(previous.providers.map((item) => item.provider_id));
   for (const item of incoming.providers) {
     if (!existingIds.has(item.provider_id)) {
@@ -267,3 +286,20 @@ export function mergeProviderBalancesResponse(
   return { providers: merged };
 }
 
+/** How a refresh went, per provider: every key read, or at least one key failed. */
+export function summarizeBalanceRefresh(response: ProviderBalancesResponse): {
+  total: number;
+  failed: number;
+  firstError?: ProviderKeyBalance;
+} {
+  let failed = 0;
+  let firstError: ProviderKeyBalance | undefined;
+  for (const item of response.providers) {
+    const errorKey = item.keys.find((key) => key.status === 'error');
+    if (errorKey) {
+      failed += 1;
+      firstError ??= errorKey;
+    }
+  }
+  return { total: response.providers.length, failed, firstError };
+}

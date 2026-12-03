@@ -342,14 +342,25 @@ it('renders balance badges in ProviderTable only for recognized official provide
   } finally { view.unmount(); }
 });
 
-it('discards an in-flight stored balance response if the row credentials change before completion', async () => {
-  const api = installOmcApi();
-  const held = api.hold('POST', '/management/providers/balances/refresh');
-
+it('applies a stored balance reading only while the row credentials are unchanged', async () => {
   const deepseekSpec = OFFICIAL_PROVIDERS.find((p) => p.id === 'deepseek')!;
-  const onStoredBalanceUpdated = vi.fn();
+  const reading = {
+    providers: [{
+      provider_id: 'openai-compat-0',
+      official_provider: 'deepseek',
+      display_name: 'DeepSeek',
+      base_url: 'https://api.deepseek.com/v1',
+      keys: [{
+        key_index: 0,
+        key_mask: 'sk-d••••••••ey-a',
+        status: 'ok',
+        observed_at_ms: Date.now(),
+        deepseek: { is_available: true, balances: [{ currency: 'CNY', total_balance: '10.00', granted_balance: '0.00', topped_up_balance: '10.00' }] },
+      }],
+    }],
+  };
 
-  function CardHarness() {
+  function CardHarness({ onStoredBalanceUpdated }: { onStoredBalanceUpdated: (item: ProviderBalanceItem) => void }) {
     const [keyValue, setKeyValue] = React.useState('sk-ds-key-a');
     return (
       <>
@@ -369,29 +380,36 @@ it('discards an in-flight stored balance response if the row credentials change 
     );
   }
 
-  const view = renderWithOmc(<CardHarness />);
-  try {
-    fireEvent.click(screen.getByRole('button', { name: 'Check balance' }));
-    await held.arrived;
-    // Simulate saving key B in the same stored row before key A's refresh resolves.
-    fireEvent.click(screen.getByRole('button', { name: 'Rotate Key' }));
-    held.release({
-      providers: [{
-        provider_id: 'openai-compat-0',
-        official_provider: 'deepseek',
-        display_name: 'DeepSeek',
-        base_url: 'https://api.deepseek.com/v1',
-        keys: [{
-          key_index: 0,
-          key_mask: 'sk-d••••••••ey-a',
-          status: 'ok',
-          observed_at_ms: Date.now(),
-          deepseek: { is_available: true, balances: [{ currency: 'CNY', total_balance: '10.00', granted_balance: '0.00', topped_up_balance: '10.00' }] },
-        }],
-      }],
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(onStoredBalanceUpdated).not.toHaveBeenCalled();
-  } finally { view.unmount(); }
+  // Control: with the credentials unchanged, the stored reading reaches the page's cache.
+  {
+    const api = installOmcApi();
+    const held = api.hold('POST', '/management/providers/balances/refresh');
+    const onStoredBalanceUpdated = vi.fn();
+    const view = renderWithOmc(<CardHarness onStoredBalanceUpdated={onStoredBalanceUpdated} />);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Check balance' }));
+      await held.arrived;
+      held.release(reading);
+      await waitFor(() => expect(onStoredBalanceUpdated).toHaveBeenCalledTimes(1));
+    } finally { view.unmount(); }
+  }
+
+  // Rotated before the reading lands: the old key's figure is dropped, and the page re-reads the
+  // server's cache instead. The re-read is the barrier that proves the response was handled.
+  {
+    const api = installOmcApi();
+    const held = api.hold('POST', '/management/providers/balances/refresh');
+    const onStoredBalanceUpdated = vi.fn();
+    const client = createTestQueryClient();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const view = renderWithOmc(<CardHarness onStoredBalanceUpdated={onStoredBalanceUpdated} />, { client });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Check balance' }));
+      await held.arrived;
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate Key' }));
+      held.release(reading);
+      await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['management-providers-balances'] }));
+      expect(onStoredBalanceUpdated).not.toHaveBeenCalled();
+    } finally { view.unmount(); }
+  }
 });

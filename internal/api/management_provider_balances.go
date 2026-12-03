@@ -37,6 +37,8 @@ var (
 	errProviderBalanceInvalidProxy = errors.New("invalid proxy URL")
 	errProviderBalanceRedirect     = errors.New("provider balance redirect refused")
 	errKeyIndexRequiresProvider    = errors.New("provider_id is required when key_index is set")
+	errInvalidBalanceKeyIndex      = errors.New("key_index must not be negative")
+	errBalanceKeyNotFound          = errors.New("provider key not found")
 
 	balanceCurrencyPattern = regexp.MustCompile(`^[A-Z]{2,10}$`)
 	balanceDecimalPattern  = regexp.MustCompile(`^-?\d+(?:\.\d+)?$`)
@@ -176,7 +178,7 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 		return
 	}
 
-	targets := h.balanceTargetsFromProviders(request.Context(), items)
+	targets, _ := h.balanceTargetsFromProviders(request.Context(), items)
 	if h.cfg.IsDemoMode {
 		writeJSON(writer, http.StatusOK, ProviderBalancesResponseDTO{
 			Providers: h.demoProviderBalances(targets),
@@ -184,7 +186,7 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 		return
 	}
 
-	cache := h.loadProviderBalanceCache(request.Context())
+	cache, _ := h.loadProviderBalanceCache(request.Context())
 	providers := make([]ProviderBalanceItemDTO, 0, len(targets))
 	for _, target := range targets {
 		providers = append(providers, projectProviderBalanceFromCache(target, cache))
@@ -235,11 +237,19 @@ func (h *Handler) refreshProviderBalances(writer http.ResponseWriter, request *h
 		return
 	}
 
-	allTargets := h.balanceTargetsFromProviders(request.Context(), items)
+	allTargets, _ := h.balanceTargetsFromProviders(request.Context(), items)
 	selectedTargets, err := filterBalanceTargets(allTargets, req)
 	if err != nil {
 		if errors.Is(err, errKeyIndexRequiresProvider) {
 			writeErrorCode(writer, http.StatusBadRequest, "provider_id_required", err.Error())
+			return
+		}
+		if errors.Is(err, errInvalidBalanceKeyIndex) {
+			writeErrorCode(writer, http.StatusBadRequest, "invalid_key_index", err.Error())
+			return
+		}
+		if errors.Is(err, errBalanceKeyNotFound) {
+			writeErrorCode(writer, http.StatusNotFound, "provider_key_not_found", err.Error())
 			return
 		}
 		writeErrorCode(writer, http.StatusNotFound, "provider_not_found", err.Error())
@@ -256,7 +266,7 @@ func (h *Handler) refreshProviderBalances(writer http.ResponseWriter, request *h
 		}
 	}
 	if totalQueries == 0 {
-		cache := h.loadProviderBalanceCache(request.Context())
+		cache, _ := h.loadProviderBalanceCache(request.Context())
 		out := make([]ProviderBalanceItemDTO, 0, len(selectedTargets))
 		for _, target := range selectedTargets {
 			out = append(out, projectProviderBalanceFromCache(target, cache))
@@ -325,6 +335,10 @@ func (h *Handler) refreshDraftProviderBalances(writer http.ResponseWriter, reque
 			writeErrorCode(writer, http.StatusBadRequest, "balance_key_required", "balance_key is required for this provider")
 			return
 		}
+		if strings.TrimSpace(req.APIKey) != "" || len(req.Keys) > 0 {
+			writeErrorCode(writer, http.StatusBadRequest, "invalid_request", "api_key and keys do not apply to this provider")
+			return
+		}
 		draftKeys = append(draftKeys, balanceKeySpec{
 			apiKey:   balanceKey,
 			proxyURL: defaultProxy,
@@ -337,8 +351,7 @@ func (h *Handler) refreshDraftProviderBalances(writer http.ResponseWriter, reque
 	} else if strings.TrimSpace(req.APIKey) != "" && len(req.Keys) > 0 {
 		writeErrorCode(writer, http.StatusBadRequest, "invalid_request", "api_key and keys cannot both be set")
 		return
-	}
-	if len(req.Keys) > 0 {
+	} else if len(req.Keys) > 0 {
 		if len(req.Keys) > providerBalanceMaxDraft {
 			writeErrorCode(writer, http.StatusBadRequest, "too_many_keys", fmt.Sprintf("at most %d keys may be checked at once", providerBalanceMaxDraft))
 			return
@@ -446,17 +459,25 @@ func decodeOptionalManagementJSON(writer http.ResponseWriter, request *http.Requ
 	return nil
 }
 
-func (h *Handler) balanceTargetsFromProviders(ctx context.Context, items []ProviderItemDTO) []balanceProviderTarget {
+// balanceTargetsFromProviders joins the provider list with what each balance is read with. The
+// second result is false when the stored balance keys could not be read, so the targets are
+// missing every provider that needs one and must not be taken as the active set.
+func (h *Handler) balanceTargetsFromProviders(ctx context.Context, items []ProviderItemDTO) ([]balanceProviderTarget, bool) {
 	targets := make([]balanceProviderTarget, 0)
-	var balanceKeys map[string]string
+	var (
+		balanceKeys       map[string]string
+		balanceKeysLoaded bool
+		balanceKeysErr    error
+	)
 	for _, item := range items {
 		spec, ok := providerid.RecognizeEndpoint(item.BaseURL)
 		if !ok || !spec.SupportsBalance {
 			continue
 		}
 		if spec.RequiresBalanceKey {
-			if balanceKeys == nil {
-				balanceKeys = h.loadProviderBalanceKeys(ctx)
+			if !balanceKeysLoaded {
+				balanceKeys, balanceKeysErr = h.loadProviderBalanceKeys(ctx)
+				balanceKeysLoaded = true
 			}
 			// Without its account key the provider has no balance to show, so it is not a target.
 			balanceKey := balanceKeys[item.ID]
@@ -514,7 +535,7 @@ func (h *Handler) balanceTargetsFromProviders(ctx context.Context, items []Provi
 			keys:       keys,
 		})
 	}
-	return targets
+	return targets, balanceKeysErr == nil
 }
 
 func filterBalanceTargets(all []balanceProviderTarget, req RefreshProviderBalancesRequestDTO) ([]balanceProviderTarget, error) {
@@ -533,15 +554,22 @@ func filterBalanceTargets(all []balanceProviderTarget, req RefreshProviderBalanc
 		}
 		return all, nil
 	}
+	if req.KeyIndex != nil && *req.KeyIndex < 0 {
+		return nil, errInvalidBalanceKeyIndex
+	}
 	filtered := make([]balanceProviderTarget, 0, len(wanted))
 	for _, target := range all {
 		if wanted[target.providerID] {
-			if req.KeyIndex != nil && *req.KeyIndex >= 0 {
+			// An omitted key_index reads every key of the provider; a named one must exist.
+			if req.KeyIndex != nil {
 				var matchedKeys []balanceKeySpec
 				for _, k := range target.keys {
 					if k.index == *req.KeyIndex {
 						matchedKeys = append(matchedKeys, k)
 					}
+				}
+				if len(matchedKeys) == 0 {
+					return nil, fmt.Errorf("%w: %s key %d", errBalanceKeyNotFound, target.providerID, *req.KeyIndex)
 				}
 				target.keys = matchedKeys
 			}
@@ -644,19 +672,25 @@ func (h *Handler) providerBalanceKeyFingerprint(id providerid.ID, apiKey, routeI
 	return fp
 }
 
-func (h *Handler) loadProviderBalanceCache(ctx context.Context) map[string]cachedProviderKeyBalance {
+// loadProviderBalanceCache reads the cached readings. A missing document is an empty cache; a
+// document that cannot be read or decoded is an error, so a write never replaces readings it
+// could not see.
+func (h *Handler) loadProviderBalanceCache(ctx context.Context) (map[string]cachedProviderKeyBalance, error) {
 	if h.repo == nil {
-		return nil
+		return nil, nil
 	}
 	raw, ok, err := h.repo.GetPreference(ctx, repository.PreferenceProviderBalances)
-	if err != nil || !ok || strings.TrimSpace(raw) == "" {
-		return nil
+	if err != nil {
+		return nil, err
+	}
+	if !ok || strings.TrimSpace(raw) == "" {
+		return nil, nil
 	}
 	var decoded map[string]cachedProviderKeyBalance
-	if json.Unmarshal([]byte(raw), &decoded) != nil {
-		return nil
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		return nil, err
 	}
-	return decoded
+	return decoded, nil
 }
 
 func (h *Handler) persistProviderBalanceResults(
@@ -672,7 +706,10 @@ func (h *Handler) persistProviderBalanceResults(
 	h.providerBalancesMu.Lock()
 	defer h.providerBalancesMu.Unlock()
 
-	stored := h.loadProviderBalanceCache(ctx)
+	stored, err := h.loadProviderBalanceCache(ctx)
+	if err != nil {
+		return errors.New("failed to read cached provider balances")
+	}
 	if stored == nil {
 		stored = make(map[string]cachedProviderKeyBalance)
 	}
@@ -709,9 +746,10 @@ func (h *Handler) persistProviderBalanceResults(
 	// survive and partial CPA outages skip pruning rather than dropping unseen keys.
 	if client != nil {
 		currentItems, known := h.readProviderItemsWithStatus(ctx, client)
-		if known {
+		activeTargets, areKeysKnown := h.balanceTargetsFromProviders(ctx, currentItems)
+		if known && areKeysKnown {
 			activeFingerprints := make(map[string]bool)
-			for _, target := range h.balanceTargetsFromProviders(ctx, currentItems) {
+			for _, target := range activeTargets {
 				for _, key := range target.keys {
 					if key.fingerprint != "" {
 						activeFingerprints[key.fingerprint] = true
@@ -1074,10 +1112,15 @@ func fetchOpenRouterCredits(ctx context.Context, client *http.Client, management
 		!allFiniteFloats(*payload.Data.TotalCredits, *payload.Data.TotalUsage) {
 		return nil, statusCode, errors.New("invalid OpenRouter credits response")
 	}
+	// Finite totals can still overflow when subtracted; a non-finite figure cannot be encoded.
+	remaining := *payload.Data.TotalCredits - *payload.Data.TotalUsage
+	if !allFiniteFloats(remaining) {
+		return nil, statusCode, errors.New("invalid OpenRouter credits response")
+	}
 	return &OpenRouterCreditsDTO{
 		TotalCredits:     *payload.Data.TotalCredits,
 		TotalUsage:       *payload.Data.TotalUsage,
-		RemainingCredits: *payload.Data.TotalCredits - *payload.Data.TotalUsage,
+		RemainingCredits: remaining,
 	}, statusCode, nil
 }
 

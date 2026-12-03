@@ -185,6 +185,7 @@ export default {
   'pro.traffic_requests': '{n} requests',
   'pro.refresh_balances': 'Refresh balances',
   'pro.balance_refreshed_toast': 'Updated balances for {count, plural, one {# provider} other {# providers}}',
+  'pro.balance_refresh_partial': 'Balance check failed for {failed} of {count} providers',
   'pro.balance_title_deepseek': 'DeepSeek Balance',
   'pro.balance_title_openrouter': 'OpenRouter Credits',
   'pro.balance_refresh_one': 'Check balance',

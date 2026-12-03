@@ -732,6 +732,11 @@ func demoExportRebase(value any, deltaMS int64, requestIDs map[string]int) any {
 		if typed["board"] != nil && typed["period"] != nil && typed["entries"] != nil {
 			deltaMS = 0
 		}
+		// A provider balance reading is stamped on the pinned handler clock, four minutes
+		// before the reference; the Worker alone moves it onto the viewer's clock.
+		if typed["key_mask"] != nil && typed["observed_at_ms"] != nil && (typed["deepseek"] != nil || typed["openrouter"] != nil) {
+			deltaMS = 0
+		}
 		// The FX cache is seeded reference data, not an attempt made during export.
 		if typed["base_currency"] == "USD" && typed["source"] == "frankfurter_v2" && typed["rates"] != nil {
 			deltaMS = 0
@@ -1641,6 +1646,15 @@ func TestDemoExportPreservesSeededQuotaCyclesAndUsageEnds(t *testing.T) {
 		t.Fatalf("quota detail cycle was shifted twice: %+v", currentCycle)
 	}
 
+	balance := map[string]any{
+		"key_index": float64(0), "key_mask": "relay-de••••mary", "status": "ok",
+		"observed_at_ms": float64(reference - 240000),
+		"deepseek":       map[string]any{"is_available": true},
+	}
+	rebasedBalance := demoExportRebase(balance, -90*86400000, map[string]int{}).(map[string]any)
+	if rebasedBalance["observed_at_ms"] != float64(reference-240000) {
+		t.Fatalf("seeded balance reading shifted: %+v", rebasedBalance)
+	}
 }
 
 func TestDemoExportPreservesSeededLatencyAndSourceSize(t *testing.T) {

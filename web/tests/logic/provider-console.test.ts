@@ -38,6 +38,7 @@ import {
   balanceKeyEdit,
   buildProviderBalanceTipCard,
   mergeProviderBalancesResponse,
+  summarizeBalanceRefresh,
   summarizeProviderBalanceBadge,
 } from '../../src/components/providers/providerBalances.ts';
 import enProviders from '../../src/i18n/locales/en/providers.ts';
@@ -665,4 +666,25 @@ test('provider console', () => {
   assert.equal(merged.providers.length, 2);
   assert.equal(merged.providers[0].display_name, 'DeepSeek Official');
   assert.equal(merged.providers[1].display_name, 'Updated OR');
+
+  // Two refreshes of one provider can land in either order: an older reading of the same keys
+  // never replaces a newer one, while a reading of different keys always does.
+  const newer: ProviderBalanceItem = { ...openRouterItem, keys: [{ ...openRouterItem.keys[0], observed_at_ms: 2_000 }] };
+  const older: ProviderBalanceItem = { ...openRouterItem, keys: [{ ...openRouterItem.keys[0], observed_at_ms: 1_000 }] };
+  assert.equal(
+    mergeProviderBalancesResponse({ providers: [newer] }, { providers: [older] }, { provider_id: 'openai-compat-1' }).providers[0],
+    newer,
+  );
+  const rotated: ProviderBalanceItem = { ...older, keys: [{ ...older.keys[0], key_mask: 'sk-or-v1••••••••0000' }] };
+  assert.equal(
+    mergeProviderBalancesResponse({ providers: [newer] }, { providers: [rotated] }, { provider_id: 'openai-compat-1' }).providers[0],
+    rotated,
+  );
+
+  const failedKey = { ...deepSeekItem.keys[0], status: 'error' as const, error: 'HTTP 401: unauthorized', http_status: 401 };
+  assert.deepEqual(summarizeBalanceRefresh({ providers: [deepSeekItem, openRouterItem] }), { total: 2, failed: 0, firstError: undefined });
+  assert.deepEqual(
+    summarizeBalanceRefresh({ providers: [{ ...deepSeekItem, keys: [failedKey] }, openRouterItem] }),
+    { total: 2, failed: 1, firstError: failedKey },
+  );
 });

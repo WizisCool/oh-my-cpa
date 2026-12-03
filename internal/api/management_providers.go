@@ -288,7 +288,8 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 	includeKeys := h.revealKeysAllowed(request)
 
 	items, version := h.readProviderItemsWithVersion(request.Context(), client)
-	attachProviderBalanceKeyMasks(items, h.loadProviderBalanceKeys(request.Context()))
+	balanceKeys, _ := h.loadProviderBalanceKeys(request.Context())
+	attachProviderBalanceKeyMasks(items, balanceKeys)
 
 	if !includeKeys {
 		// The sanitized projection keeps the configured/absent signal but
