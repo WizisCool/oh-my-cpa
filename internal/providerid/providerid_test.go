@@ -12,7 +12,11 @@ func TestRecognizeEndpoint(t *testing.T) {
 		wantSourceLabel string
 	}{
 		{name: "opencode zen", baseURL: "https://opencode.ai/zen/v1", wantMatch: true, wantID: IDOpenCode, wantBalance: false, wantSourceLabel: "OpenCode Go"},
-		{name: "opencode go", baseURL: "https://opencode.ai/inference/go/openai/v1", wantMatch: true, wantID: IDOpenCode, wantBalance: false, wantSourceLabel: "OpenCode Go"},
+		{name: "opencode go", baseURL: "https://opencode.ai/inference/go/openai/v1", wantMatch: true, wantID: IDOpenCode, wantBalance: true, wantSourceLabel: "OpenCode Go"},
+		{name: "opencode go legacy zen lane", baseURL: "https://opencode.ai/zen/go/v1/", wantMatch: true, wantID: IDOpenCode, wantBalance: true, wantSourceLabel: "OpenCode Go"},
+		{name: "opencode go lane bare", baseURL: "https://opencode.ai/inference/go", wantMatch: true, wantID: IDOpenCode, wantBalance: true, wantSourceLabel: "OpenCode Go"},
+		{name: "opencode lookalike lane", baseURL: "https://opencode.ai/zen/gold/v1", wantMatch: true, wantID: IDOpenCode, wantBalance: false, wantSourceLabel: "OpenCode Go"},
+		{name: "opencode root", baseURL: "https://opencode.ai", wantMatch: true, wantID: IDOpenCode, wantBalance: false, wantSourceLabel: "OpenCode Go"},
 		{name: "deepseek root", baseURL: "https://api.deepseek.com", wantMatch: true, wantID: IDDeepSeek, wantBalance: true, wantSourceLabel: "DeepSeek"},
 		{name: "deepseek v1 padded uppercase", baseURL: "  https://API.DEEPSEEK.COM./v1  ", wantMatch: true, wantID: IDDeepSeek, wantBalance: true, wantSourceLabel: "DeepSeek"},
 		{name: "deepseek explicit 443", baseURL: "https://api.deepseek.com:443/v1", wantMatch: true, wantID: IDDeepSeek, wantBalance: true, wantSourceLabel: "DeepSeek"},

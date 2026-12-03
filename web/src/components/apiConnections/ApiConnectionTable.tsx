@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '../common/Switch';
 import { PriorityBadge } from '../common/PriorityBadge';
 import { GlyphBadge } from '../common/GlyphBadge';
-import { BoxOutlined, DeleteOutlined, EditOutlined, ExternalLinkOutlined, KeyOutlined, MoreOutlined, PictureOutlined, ReloadOutlined, RenameOutlined, TagOutlined, WalletOutlined } from '../icons';
+import { BoxOutlined, DeleteOutlined, EditOutlined, ExternalLinkOutlined, GaugeOutlined, KeyOutlined, MoreOutlined, PictureOutlined, ReloadOutlined, RenameOutlined, TagOutlined, WalletOutlined } from '../icons';
 import type { ColumnsType } from '@/components/common/DataTable';
 
 import { useT } from '../../i18n';
@@ -39,7 +39,8 @@ import {
   apiConnectionKeyCount,
   type ApiConnectionTraffic,
 } from './apiConnectionOverview';
-import { buildApiConnectionBalanceTipCard, summarizeApiConnectionBalanceBadge } from './apiConnectionBalances';
+import { balanceCopyKeys, buildApiConnectionBalanceTipCard, summarizeApiConnectionBalanceBadge } from './apiConnectionBalances';
+import { BalanceFigure } from './BalanceFigure';
 import { Tag } from '../common/Tag';
 import { ConfirmAction } from '../common/ConfirmAction';
 import { Tooltip } from '../common/Tooltip';
@@ -119,6 +120,11 @@ const COLUMN_COUNT = Object.keys(COLUMN_BASE_WIDTHS).length;
 const TABLE_FRAME = 2;
 
 /** The element's content width, kept current as the layout changes. */
+/** A wallet for an account balance, a gauge for a subscription's usage limits. */
+function balanceGlyph(officialProvider: string | undefined): React.ReactNode {
+  return officialProvider === 'opencode' ? <GaugeOutlined /> : <WalletOutlined />;
+}
+
 function useElementWidth<T extends HTMLElement>() {
   const ref = React.useRef<T>(null);
   const [width, setWidth] = React.useState(0);
@@ -285,15 +291,15 @@ export function ApiConnectionTable({
                   )}
                   {balanceSummary && (
                     <GlyphBadge
-                      glyph={isRefreshingBalance ? <ReloadOutlined spin /> : <WalletOutlined />}
-                      label={onRefreshBalance ? t('pro.balance_badge_refresh_label', { summary: balanceSummary.staticText }) : balanceSummary.label}
+                      glyph={isRefreshingBalance ? <ReloadOutlined spin /> : balanceGlyph(officialProvider?.id)}
+                      label={onRefreshBalance ? t(balanceCopyKeys(officialProvider?.id ?? '').badgeRefreshLabel, { summary: balanceSummary.staticText }) : balanceSummary.label}
                       card={balanceTipCard}
                       tone={balanceSummary.tone}
                       isBusy={isRefreshingBalance}
                       onClick={onRefreshBalance ? () => onRefreshBalance(record) : undefined}
                       data-testid="api-connection-balance-badge"
                     >
-                      <span>{balanceSummary.text}</span>
+                      <BalanceFigure summary={balanceSummary} />
                     </GlyphBadge>
                   )}
                   {upstreamName && <span className={styles['api-connection-meta-text']}>{upstreamName}</span>}
@@ -537,12 +543,12 @@ export function ApiConnectionTable({
           {balanceSummary && (
             <GlyphBadge
               isStatic
-              glyph={isRefreshingBalance ? <ReloadOutlined spin /> : <WalletOutlined />}
+              glyph={isRefreshingBalance ? <ReloadOutlined spin /> : balanceGlyph(officialProvider?.id)}
               label={balanceSummary.label}
               tone={balanceSummary.tone}
               data-testid="api-connection-balance-badge"
             >
-              <span>{balanceSummary.staticText}</span>
+              {balanceSummary.segments ? <BalanceFigure summary={balanceSummary} /> : <span>{balanceSummary.staticText}</span>}
             </GlyphBadge>
           )}
           {row && (
@@ -612,7 +618,7 @@ export function ApiConnectionTable({
                     disabled={isRefreshingBalance}
                     onClick={() => onRefreshBalance(record)}
                   >
-                    {t('pro.balance_refresh_one')}
+                    {t(balanceCopyKeys(officialProvider.id).refreshOne)}
                   </DropdownMenuItem>
                 )}
                 {website && (

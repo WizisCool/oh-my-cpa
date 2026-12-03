@@ -7,7 +7,10 @@ import { DEFAULT_SWR_STALE_TIME_MS, QUERY_KEYS } from '../../api/queryKeys';
 import { useT } from '../../i18n';
 import { formatCurrency, USD_CURRENCY } from '../../types/currencyDisplay';
 import type { OfficialProviderSpec } from '../../types/knownProviders';
-import type { ProviderBalanceItem, ProviderKeyBalance, RefreshProviderBalancesPayload } from '../../types/providers';
+import type { OpenCodeGoUsage, ProviderBalanceItem, ProviderKeyBalance, RefreshProviderBalancesPayload } from '../../types/providers';
+import type { QuotaWindow } from '../../types/quota';
+import { QuotaWindowCards } from '../../pages/quota/QuotaWindowCards';
+import { useVisibleNow } from '../../hooks/useVisibleNow';
 import { ExternalLinkOutlined, SyncOutlined } from '../icons';
 import { FactList, type Fact } from '../common/FactList';
 import { SecretInput } from '../common/SecretInput';
@@ -15,14 +18,43 @@ import { StatusLabel } from '../common/StatusLabel';
 import { Notice, useToast } from '../feedback';
 import { EditorSection } from './EditorSection';
 import type { FormKeyItem } from './apiConnectionModels';
+import { BalanceFigure } from './BalanceFigure';
 import {
+  balanceCopyKeys,
   formatKeyBalanceError,
   formatObservedBalanceTime,
   formatProviderCurrencyAmount,
   newerProviderBalanceReading,
+  OPENCODE_GO_WINDOWS,
   summarizeApiConnectionBalanceBadge,
 } from './apiConnectionBalances';
 import styles from './ApiConnectionBalanceSection.module.css';
+
+/**
+ * One key's OpenCode Go limits as quota window cards. The reset countdowns read the console's
+ * shared visible clock, as the OAuth quota cards do, so they keep counting while the drawer sits
+ * open; the clock re-renders only these cards and never reads usage again.
+ */
+function OpenCodeGoUsageCards({ usage }: { usage: OpenCodeGoUsage }) {
+  const nowMS = useVisibleNow();
+  return <QuotaWindowCards windows={openCodeGoQuotaWindows(usage)} nowMS={nowMS} />;
+}
+
+/** OpenCode Go's limits as the quota windows the OAuth pages draw, so a limit reads the same everywhere. */
+function openCodeGoQuotaWindows(usage: OpenCodeGoUsage): QuotaWindow[] {
+  return OPENCODE_GO_WINDOWS.map((window) => {
+    const meter = usage[window.id];
+    return {
+      id: window.id,
+      label: '',
+      kind: window.kind,
+      scope: 'standard',
+      used_percent: meter.is_limited ? 100 : meter.used_percent,
+      reset_at_ms: meter.resets_at_ms,
+      reset_accuracy: 'exact',
+    };
+  });
+}
 
 /** The write-only account key a balance is read with, for a provider that needs one. */
 export interface BalanceKeyDraft {
@@ -54,7 +86,7 @@ interface ApiConnectionBalanceSectionProps {
 /**
  * The official balance group of the API connection editor, for an endpoint the console recognises.
  *
- * DeepSeek reads each API key's balance. OpenRouter reads the account's credits, which only a
+ * DeepSeek reads each API key's balance and OpenCode Go each key's usage limits. OpenRouter reads the account's credits, which only a
  * management key may do, so its group asks for that key and reads nothing until one is entered.
  * The group owns its reading rather than the drawer: a saved line re-reads the stored
  * credentials and updates the page's cache, while an edited draft reads the credentials on
@@ -77,6 +109,7 @@ export function ApiConnectionBalanceSection({
   const t = useT();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const copy = balanceCopyKeys(official.id);
   const fieldId = React.useId();
   const [isChecking, setIsChecking] = React.useState(false);
   const requestSeqRef = React.useRef(0);
@@ -209,7 +242,7 @@ export function ApiConnectionBalanceSection({
   const isMultiKey = (reading?.keys.length ?? 0) > 1;
 
   const note = !canCheck
-    ? t(keyLink ? 'pro.balance_key_needed' : 'pro.balance_key_required')
+    ? t(keyLink ? 'pro.balance_key_needed' : copy.keyRequired)
     : !reading
       ? t('pro.balance_not_queried')
       : latestObservedMS > 0
@@ -219,7 +252,7 @@ export function ApiConnectionBalanceSection({
   // Closed, the head says what the body would: the reading, or that a key-gated balance is off.
   const summary = badge ? (
     <span className={styles['summary']} data-tone={badge.tone} data-figure={badge.status === 'ok' || undefined}>
-      {badge.staticText}
+      {badge.segments ? <BalanceFigure summary={badge} /> : badge.staticText}
     </span>
   ) : keyLink && !canCheck ? (
     <span className={styles['summary']}>{t('pro.balance_off')}</span>
@@ -281,6 +314,7 @@ export function ApiConnectionBalanceSection({
     ) : null;
     const hasHead = !keyLink && (isMultiKey || Boolean(key.key_mask) || state !== null);
     const facts = buildFacts(key);
+    const usage = key.status === 'ok' ? key.opencode_go : undefined;
     return (
       <div key={`${key.key_index}:${key.key_mask}`} className={styles['key']}>
         {hasHead && (
@@ -298,6 +332,8 @@ export function ApiConnectionBalanceSection({
           <Notice tone="warning" description={formatKeyBalanceError(key) || t('pro.balance_error_short')} />
         ) : key.status === 'unfetched' ? (
           <div className={styles['key-empty']}>{t('pro.balance_not_queried')}</div>
+        ) : usage ? (
+          <OpenCodeGoUsageCards usage={usage} />
         ) : (
           facts.length > 0 && <FactList facts={facts} />
         )}
@@ -305,9 +341,7 @@ export function ApiConnectionBalanceSection({
     );
   };
 
-  const title = official.id === 'deepseek'
-    ? t('pro.balance_title_deepseek')
-    : t('pro.balance_title_openrouter');
+  const title = t(copy.title);
 
   return (
     <EditorSection title={title} isOpen={isOpen} onToggle={onToggle} summary={summary}>
@@ -357,7 +391,7 @@ export function ApiConnectionBalanceSection({
           disabled={!canCheck}
           onClick={() => void handleCheck()}
         >
-          {t('pro.balance_refresh_one')}
+          {t(copy.refreshOne)}
         </Button>
       </div>
       {reading && (

@@ -7,7 +7,7 @@ import (
 )
 
 // ID identifies a recognized official AI provider whose endpoint carries known
-// capabilities (protocol guidance, balance/limit queries, brand identity).
+// capabilities (protocol guidance, balance/usage-limit queries, brand identity).
 type ID string
 
 const (
@@ -24,6 +24,10 @@ type Spec struct {
 	Hosts           []string
 	PathPrefixes    []string
 	SupportsBalance bool
+	// BalancePathPrefixes narrows SupportsBalance to the endpoint paths whose account the
+	// balance query describes. OpenCode's host serves both the Go subscription and the Zen
+	// pay-as-you-go lane, and only Go reports usage limits. Empty means every path.
+	BalancePathPrefixes []string
 	// RequiresBalanceKey marks a provider whose account balance is read with a separate
 	// account-level key (OpenRouter's management key) rather than the API keys that serve
 	// requests. Balance stays off for such a provider until the operator stores that key.
@@ -36,7 +40,9 @@ var registry = []Spec{
 		DisplayName:     "OpenCode",
 		SuggestedSource: "OpenCode Go",
 		Hosts:           []string{"opencode.ai"},
-		SupportsBalance: false,
+		SupportsBalance: true,
+		// Go is served at /inference/go and, for older clients, /zen/go; plain /zen is Zen.
+		BalancePathPrefixes: []string{"/inference/go", "/zen/go"},
 	},
 	{
 		ID:              IDDeepSeek,
@@ -94,7 +100,9 @@ func ParseOfficialHTTPS(raw string) (*url.URL, bool) {
 	return parsed, true
 }
 
-// RecognizeEndpoint matches raw against registered official HTTPS provider endpoints.
+// RecognizeEndpoint matches raw against registered official HTTPS provider endpoints. The
+// returned spec's SupportsBalance describes this endpoint: it is false on a path outside the
+// provider's BalancePathPrefixes.
 func RecognizeEndpoint(raw string) (Spec, bool) {
 	parsed, ok := ParseOfficialHTTPS(raw)
 	if !ok {
@@ -109,7 +117,11 @@ func RecognizeEndpoint(raw string) (Spec, bool) {
 		if len(spec.PathPrefixes) > 0 && !matchesAnyPathPrefix(path, spec.PathPrefixes) {
 			continue
 		}
-		return cloneSpec(spec), true
+		matched := cloneSpec(spec)
+		if len(spec.BalancePathPrefixes) > 0 && !matchesAnyPathPrefix(path, spec.BalancePathPrefixes) {
+			matched.SupportsBalance = false
+		}
+		return matched, true
 	}
 	return Spec{}, false
 }
@@ -134,5 +146,6 @@ func matchesAnyPathPrefix(path string, prefixes []string) bool {
 func cloneSpec(spec Spec) Spec {
 	spec.Hosts = slices.Clone(spec.Hosts)
 	spec.PathPrefixes = slices.Clone(spec.PathPrefixes)
+	spec.BalancePathPrefixes = slices.Clone(spec.BalancePathPrefixes)
 	return spec
 }

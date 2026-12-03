@@ -246,6 +246,20 @@ export interface OpenRouterCredits {
   remaining_credits: number;
 }
 
+/** One OpenCode Go usage limit: the share of it used (0-100) and when it resets. */
+export interface OpenCodeGoMeter {
+  used_percent: number;
+  is_limited: boolean;
+  resets_at_ms: number;
+}
+
+/** OpenCode Go's three limits, read with the connection's API key: 5-hour (rolling), weekly and monthly. */
+export interface OpenCodeGoUsage {
+  rolling: OpenCodeGoMeter;
+  weekly: OpenCodeGoMeter;
+  monthly: OpenCodeGoMeter;
+}
+
 export type ProviderKeyBalanceStatus = 'ok' | 'error' | 'unfetched';
 
 export interface ProviderKeyBalance {
@@ -257,11 +271,12 @@ export interface ProviderKeyBalance {
   http_status?: number;
   deepseek?: DeepSeekBalance;
   openrouter?: OpenRouterCredits;
+  opencode_go?: OpenCodeGoUsage;
 }
 
 export interface ProviderBalanceItem {
   provider_id: string;
-  official_provider: 'deepseek' | 'openrouter' | string;
+  official_provider: 'deepseek' | 'openrouter' | 'opencode' | string;
   display_name: string;
   base_url: string;
   disabled?: boolean;

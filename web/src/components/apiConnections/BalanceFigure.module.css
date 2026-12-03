@@ -1,0 +1,34 @@
+/* The figure spaces its own parts with margins on inline blocks, so it reads the same whether the
+   badge makes it a block (`.badge > *`) or it sits as plain inline text in the editor's closed head. */
+.figure {
+  white-space: nowrap;
+}
+
+.segment {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* The window's short name sits in quiet ink, the figure in its own. */
+.label {
+  margin-inline-end: 3px;
+  color: var(--muted);
+}
+
+.segment[data-tone='warn'] {
+  color: var(--warn);
+}
+
+.segment[data-tone='danger'] {
+  color: var(--danger);
+}
+
+.rule {
+  display: inline-block;
+  width: var(--hairline);
+  height: 10px;
+  margin-inline: 5px;
+  vertical-align: middle;
+  background: currentColor;
+  opacity: 0.3;
+}

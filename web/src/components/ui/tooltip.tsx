@@ -247,6 +247,8 @@ export interface TooltipReadoutRow {
   tone?: TipTone;
   /** A name rather than a figure (a model alias, a time range): it may wrap instead of overflowing. */
   isText?: boolean;
+  /** A share (0-100) drawn as a bar under the row; `color` is the fill, the secondary ink without one. */
+  meter?: { value: number; color?: string };
 }
 
 export interface TooltipReadoutProps {
@@ -316,7 +318,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
           const isReceded = hasActive && !row.isTotal && row.key !== activeKey;
           const pickKey = pick && !row.isTotal && row.key !== undefined && pick.keys.has(row.key) ? row.key : undefined;
           const Row = pickKey === undefined ? 'div' : 'button';
-          return (
+          const line = (
             <Row
               key={row.key ?? index}
               {...(pickKey === undefined ? {} : {
@@ -395,6 +397,17 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
               </span>
             </Row>
           );
+          if (!row.meter) return line;
+          const share = Math.max(0, Math.min(100, row.meter.value));
+          return (
+            <div key={row.key ?? index} className="flex flex-col gap-1">
+              {line}
+              {/* The figure above reads the share, so the bar is hidden from assistive technology. */}
+              <span aria-hidden="true" className="meter" style={{ background: 'var(--float-rule)' }}>
+                <span className="meter-fill" style={{ width: `${share}%`, background: row.meter.color }} />
+              </span>
+            </div>
+          );
         })}
       </div>}
       {shownNotes.length > 0 && (
@@ -430,6 +443,7 @@ function TipCardView({ card }: { card: TipCard }) {
         color: row.color,
         share: row.share,
         isText: !row.isFigure,
+        meter: row.meter,
       }))}
       notes={(card.notes ?? []).filter((note): note is string => typeof note === 'string' && note !== '')}
     />
