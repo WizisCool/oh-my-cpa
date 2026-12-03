@@ -681,10 +681,23 @@ test('provider console', () => {
     rotated,
   );
 
+  // A full refresh finishing after a newer editor reading keeps that reading too.
+  const fullMerge = mergeProviderBalancesResponse({ providers: [newer] }, { providers: [older] });
+  assert.equal(fullMerge.providers[0], newer);
+
   const failedKey = { ...deepSeekItem.keys[0], status: 'error' as const, error: 'HTTP 401: unauthorized', http_status: 401 };
-  assert.deepEqual(summarizeBalanceRefresh({ providers: [deepSeekItem, openRouterItem] }), { total: 2, failed: 0, firstError: undefined });
+  assert.deepEqual(
+    summarizeBalanceRefresh({ providers: [deepSeekItem, openRouterItem] }),
+    { total: 2, failed: 0, okKeys: 2, failedKeys: 0, firstError: undefined },
+  );
   assert.deepEqual(
     summarizeBalanceRefresh({ providers: [{ ...deepSeekItem, keys: [failedKey] }, openRouterItem] }),
-    { total: 2, failed: 1, firstError: failedKey },
+    { total: 2, failed: 1, okKeys: 1, failedKeys: 1, firstError: failedKey },
   );
+  // One good and one failed key on the only provider is a partial refresh, not a failed one.
+  const mixed = summarizeBalanceRefresh({
+    providers: [{ ...deepSeekItem, keys: [deepSeekItem.keys[0], { ...failedKey, key_index: 1 }] }],
+  });
+  assert.equal(mixed.failed, 1);
+  assert.equal(mixed.okKeys > 0 && mixed.failedKeys > 0, true);
 });

@@ -294,7 +294,7 @@ export const ProvidersPage: React.FC = () => {
     try {
       const result = await refreshBalancesMutation.mutateAsync({});
       const outcome = summarizeBalanceRefresh(result);
-      if (outcome.failed > 0 && outcome.failed === outcome.total) {
+      if (outcome.failedKeys > 0 && outcome.okKeys === 0) {
         toast.error((outcome.firstError && formatKeyBalanceError(outcome.firstError)) || t('pro.balance_error_short'));
       } else if (outcome.failed > 0) {
         toast.warning(t('pro.balance_refresh_partial', { failed: outcome.failed, count: outcome.total }));

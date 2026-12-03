@@ -249,22 +249,37 @@ function keySetSignature(item: ProviderBalanceItem): string {
   return item.keys.map((key) => `${key.key_index}:${key.key_mask}`).join(',');
 }
 
+/** The newer of two readings of one provider; a reading of different keys always wins. */
+function newerReading(cached: ProviderBalanceItem, next: ProviderBalanceItem): ProviderBalanceItem {
+  const isOlderReading = keySetSignature(next) === keySetSignature(cached)
+    && latestObservedMS(next) < latestObservedMS(cached);
+  return isOlderReading ? cached : next;
+}
+
 /**
- * Folds a refresh into the cached balances. A targeted refresh replaces only the providers it
- * read, and never with a reading older than the one already cached for the same keys: two
- * refreshes of one provider can finish in either order.
+ * Folds a refresh into the cached balances. A full refresh describes every provider and a
+ * targeted one only those it read; neither replaces a reading with an older one of the same
+ * keys, because refreshes from the page and the editor can finish in either order.
  */
 export function mergeProviderBalancesResponse(
   previous: ProviderBalancesResponse | undefined,
   incoming: ProviderBalancesResponse,
   requestPayload?: RefreshProviderBalancesPayload,
 ): ProviderBalancesResponse {
+  if (!previous) return incoming;
   const isTargeted = Boolean(
     requestPayload?.provider_id ||
     (requestPayload?.provider_ids && requestPayload.provider_ids.length > 0),
   );
-  if (!isTargeted || !previous) {
-    return incoming;
+  const cachedById = new Map(previous.providers.map((item) => [item.provider_id, item] as const));
+  if (!isTargeted) {
+    return {
+      ...incoming,
+      providers: incoming.providers.map((item) => {
+        const cached = cachedById.get(item.provider_id);
+        return cached ? newerReading(cached, item) : item;
+      }),
+    };
   }
   const byId = new Map<string, ProviderBalanceItem>();
   for (const item of incoming.providers) {
@@ -272,10 +287,7 @@ export function mergeProviderBalancesResponse(
   }
   const merged = previous.providers.map((item) => {
     const next = byId.get(item.provider_id);
-    if (!next) return item;
-    const isOlderReading = keySetSignature(next) === keySetSignature(item)
-      && latestObservedMS(next) < latestObservedMS(item);
-    return isOlderReading ? item : next;
+    return next ? newerReading(item, next) : item;
   });
   const existingIds = new Set(previous.providers.map((item) => item.provider_id));
   for (const item of incoming.providers) {
@@ -286,20 +298,31 @@ export function mergeProviderBalancesResponse(
   return { providers: merged };
 }
 
-/** How a refresh went, per provider: every key read, or at least one key failed. */
+/**
+ * How a refresh went. Keys are counted on their own, so a provider with one good and one failed
+ * key makes the refresh partial rather than failed; `failed` counts the providers with a failure.
+ */
 export function summarizeBalanceRefresh(response: ProviderBalancesResponse): {
   total: number;
   failed: number;
+  okKeys: number;
+  failedKeys: number;
   firstError?: ProviderKeyBalance;
 } {
   let failed = 0;
+  let okKeys = 0;
+  let failedKeys = 0;
   let firstError: ProviderKeyBalance | undefined;
   for (const item of response.providers) {
-    const errorKey = item.keys.find((key) => key.status === 'error');
-    if (errorKey) {
-      failed += 1;
-      firstError ??= errorKey;
+    let hasFailure = false;
+    for (const key of item.keys) {
+      if (key.status === 'ok') okKeys += 1;
+      if (key.status !== 'error') continue;
+      failedKeys += 1;
+      hasFailure = true;
+      firstError ??= key;
     }
+    if (hasFailure) failed += 1;
   }
-  return { total: response.providers.length, failed, firstError };
+  return { total: response.providers.length, failed, okKeys, failedKeys, firstError };
 }
