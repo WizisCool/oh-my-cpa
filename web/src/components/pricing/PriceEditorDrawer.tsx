@@ -35,7 +35,8 @@ import {
   type RateFields,
   type TierDraft,
 } from '../../types/pricingDisplay';
-import { PriceSchedule, RateGrid, TierBadges, TieredPricingEditor, UpstreamPicker, UpstreamSummary, describeTier } from './PricingParts';
+import { PriceSchedule, RateGrid, TierBadges, TieredPricingEditor, UpstreamPicker, UpstreamSummary, describeTier, distinctEndpointTag } from './PricingParts';
+import { MetaLine } from '../common/MetaLine';
 import { PRICING_QUERY_KEYS, pricingBookSwr } from './pricingQueries';
 import { channelIdentity } from './pricingIdentity';
 import styles from './Pricing.module.css';
@@ -818,13 +819,19 @@ const PriceHistory: React.FC<{ versions: PriceVersion[] }> = ({ versions }) => {
           </time>
           {version.available ? (
             <>
-              <span className={styles['history-source']}>
+              <MetaLine className={styles['history-source']}>
                 {version.price.source === 'manual'
                   ? t('pricing.source.manual')
                   : version.price.source === 'modelsdev'
                     ? t('pricing.source.modelsdev')
                     : version.price.upstream_id || t('pricing.source.openrouter')}
-              </span>
+                {version.price.endpoint_provider ? t('pricing.endpoint.provider', { provider: version.price.endpoint_provider }) : ''}
+                {distinctEndpointTag(version.price.endpoint_provider, version.price.endpoint_tag) ? (
+                  <span className={styles['upstream-endpoint-tag']}>
+                    {distinctEndpointTag(version.price.endpoint_provider, version.price.endpoint_tag)}
+                  </span>
+                ) : ''}
+              </MetaLine>
               <RateGrid
                 className={styles['history-rates']}
                 rates={{

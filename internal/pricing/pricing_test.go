@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -1066,5 +1067,418 @@ func TestObservedExecutionModelsArePriceableScopedAndSynced(t *testing.T) {
 	}
 	if row, _ := store.price("gemini-4-hydrogen-high"); row.PromptPricePer1M != 2.25 {
 		t.Fatalf("linked observed model was not refreshed by sync: %+v", row)
+	}
+}
+
+type fakeEndpointFetcher struct {
+	mu      sync.Mutex
+	catalog Catalog
+	updates map[string]UpstreamModel
+	errs    map[string]error
+	calls   []string
+}
+
+func (f *fakeEndpointFetcher) Fetch(context.Context) (Catalog, error) {
+	return f.catalog, nil
+}
+
+func (f *fakeEndpointFetcher) FetchModelEndpoints(_ context.Context, model UpstreamModel) (UpstreamModel, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, model.ID)
+	if err := f.errs[model.ID]; err != nil {
+		return model, false, err
+	}
+	if updated, ok := f.updates[model.ID]; ok {
+		return updated, true, nil
+	}
+	return model, false, nil
+}
+
+func (s *fakeStore) UpdateUpstreamCatalogModel(_ context.Context, model UpstreamModel) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.upstream {
+		if s.upstream[i].ID == model.ID {
+			s.upstream[i] = model
+			return nil
+		}
+	}
+	return nil
+}
+
+func TestSyncEnrichesMatchedAndSuggestedEndpointsWithoutFetchingWholeCatalog(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("deepseek-v4.1-flash", "kimi-k3.1-pro-high", "glm-5.4")
+	baseCatalog := NewCatalog([]UpstreamModel{
+		{ID: "deepseek/deepseek-v4.1-flash", Author: "deepseek", Name: "DeepSeek V4.1 Flash", PromptPricePer1M: 0.051, CompletionPer1M: 0.48, CacheReadPer1M: 0.018, CacheWritePer1M: 0.051},
+		{ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro", PromptPricePer1M: 0.2403, CompletionPer1M: 8.1523, CacheReadPer1M: 0.2, CacheWritePer1M: 0.2403},
+		{ID: "z-ai/glm-5.4", Author: "z-ai", Name: "GLM 5.4", PromptPricePer1M: 1.2, CompletionPer1M: 4.0, CacheReadPer1M: 0.1, CacheWritePer1M: 1.2},
+		{ID: "unused/never-configured", Author: "unused", Name: "Unused Model", PromptPricePer1M: 9.9, CompletionPer1M: 19.9},
+	}, time.Now())
+	fetcher := &fakeEndpointFetcher{
+		catalog: baseCatalog,
+		updates: map[string]UpstreamModel{
+			"deepseek/deepseek-v4.1-flash": {
+				ID: "deepseek/deepseek-v4.1-flash", Author: "deepseek", Name: "DeepSeek V4.1 Flash",
+				PromptPricePer1M: 0.3, CompletionPer1M: 1.2, CacheReadPer1M: 0.03, CacheWritePer1M: 0.3,
+				EndpointProvider: "Together", EndpointTag: "together",
+			},
+			"moonshotai/kimi-k3.1-pro": {
+				ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro",
+				PromptPricePer1M: 2.0, CompletionPer1M: 10.0, CacheReadPer1M: 0.2, CacheWritePer1M: 2.0,
+				EndpointProvider: "Moonshot AI", EndpointTag: "moonshotai/mxfp4",
+			},
+		},
+		// A single endpoint failure must fall back cleanly to the model-level catalog entry.
+		errs: map[string]error{"z-ai/glm-5.4": errors.New("temporary 503")},
+	}
+	svc := NewService(store, fetcher, nil)
+	if _, err := svc.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Only matched + top-suggested models are queried; the unused catalog model is never fetched.
+	sort.Strings(fetcher.calls)
+	wantCalls := []string{"deepseek/deepseek-v4.1-flash", "moonshotai/kimi-k3.1-pro", "z-ai/glm-5.4"}
+	if strings.Join(fetcher.calls, ",") != strings.Join(wantCalls, ",") {
+		t.Fatalf("endpoint calls = %v, want %v", fetcher.calls, wantCalls)
+	}
+
+	ds, _ := store.price("deepseek-v4.1-flash")
+	if ds.PromptPricePer1M != 0.3 || ds.CompletionPer1M != 1.2 || ds.EndpointProvider != "Together" || ds.EndpointTag != "together" {
+		t.Fatalf("deepseek-v4.1-flash price = %+v", ds)
+	}
+	glm, _ := store.price("glm-5.4")
+	if glm.PromptPricePer1M != 1.2 || glm.EndpointProvider != "" {
+		t.Fatalf("failed endpoint lookup must fall back to catalog price: %+v", glm)
+	}
+
+	// Suggestions and AutomaticMatch read the enriched snapshot from storage.
+	suggestions, err := svc.Suggestions(ctx, "kimi-k3.1-pro-high", 2)
+	if err != nil || len(suggestions) == 0 || suggestions[0].PromptPricePer1M != 2.0 || suggestions[0].EndpointProvider != "Moonshot AI" {
+		t.Fatalf("enriched suggestion = %+v (%v)", suggestions, err)
+	}
+	match, ok, err := svc.AutomaticMatch(ctx, "deepseek-v4.1-flash")
+	if err != nil || !ok || match.Model.PromptPricePer1M != 0.3 || match.Model.EndpointProvider != "Together" {
+		t.Fatalf("AutomaticMatch = %+v ok=%v err=%v", match, ok, err)
+	}
+}
+
+func TestManualLinkLazilyEnrichesEndpointRates(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("custom-alias")
+	store.upstream = []UpstreamModel{
+		{ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro", PromptPricePer1M: 0.2403, CompletionPer1M: 8.1523, CacheReadPer1M: 0.2, CacheWritePer1M: 0.2403},
+	}
+	fetcher := &fakeEndpointFetcher{
+		updates: map[string]UpstreamModel{
+			"moonshotai/kimi-k3.1-pro": {
+				ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro",
+				PromptPricePer1M: 2.0, CompletionPer1M: 10.0, CacheReadPer1M: 0.2, CacheWritePer1M: 2.0,
+				EndpointProvider: "Moonshot AI", EndpointTag: "moonshotai/mxfp4",
+			},
+		},
+	}
+	svc := NewService(store, fetcher, nil)
+
+	preview, err := svc.PreviewModeChange(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1})
+	if err != nil || preview.PromptPricePer1M != 2.0 || preview.EndpointProvider != "Moonshot AI" {
+		t.Fatalf("PreviewModeChange = %+v (%v)", preview, err)
+	}
+	// PreviewModeChange must leave the stored catalog unchanged until a write commits.
+	if catalog, err := svc.StoredCatalog(ctx); err != nil || len(catalog) != 1 || catalog[0].EndpointProvider != "" {
+		t.Fatalf("PreviewModeChange mutated StoredCatalog: %+v (%v)", catalog, err)
+	}
+	saved, err := svc.SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1})
+	if err != nil || saved.PromptPricePer1M != 2.0 || saved.EndpointProvider != "Moonshot AI" || saved.EndpointTag != "moonshotai/mxfp4" {
+		t.Fatalf("SetModelMode = %+v (%v)", saved, err)
+	}
+	// A subsequent mode save reuses the now-committed catalog entry without fetching again.
+	if _, err := svc.SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1.5}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fetcher.calls) != 2 {
+		t.Fatalf("expected 1 read-only preview + 1 cached save lookup, got %d (%v)", len(fetcher.calls), fetcher.calls)
+	}
+}
+
+type gatedEndpointFetcher struct {
+	catalog       Catalog
+	fetchEndpoint func(context.Context, UpstreamModel) (UpstreamModel, bool, error)
+}
+
+func (f *gatedEndpointFetcher) Fetch(context.Context) (Catalog, error) {
+	return f.catalog, nil
+}
+
+func (f *gatedEndpointFetcher) FetchModelEndpoints(ctx context.Context, model UpstreamModel) (UpstreamModel, bool, error) {
+	return f.fetchEndpoint(ctx, model)
+}
+
+type failingUpdateStore struct {
+	*fakeStore
+	failUpdate bool
+}
+
+func (s *failingUpdateStore) UpdateUpstreamCatalogModel(ctx context.Context, model UpstreamModel) error {
+	s.mu.Lock()
+	fail := s.failUpdate
+	s.mu.Unlock()
+	if fail {
+		return errors.New("sqlite busy")
+	}
+	return s.fakeStore.UpdateUpstreamCatalogModel(ctx, model)
+}
+
+func TestSyncPreservesCatalogWhenEndpointBudgetExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		store := newFakeStore("fast-model", "slow-model")
+		fetcher := &gatedEndpointFetcher{
+			catalog: NewCatalog([]UpstreamModel{
+				{ID: "vendor/fast-model", Author: "vendor", Name: "Fast", PromptPricePer1M: 0.5, CompletionPer1M: 1.0},
+				{ID: "vendor/slow-model", Author: "vendor", Name: "Slow", PromptPricePer1M: 1.5, CompletionPer1M: 3.0},
+			}, time.Now()),
+			fetchEndpoint: func(epCtx context.Context, model UpstreamModel) (UpstreamModel, bool, error) {
+				if model.ID == "vendor/slow-model" {
+					<-epCtx.Done()
+					return model, false, epCtx.Err()
+				}
+				model.PromptPricePer1M = 0.8
+				model.EndpointProvider = "Vendor"
+				return model, true, nil
+			},
+		}
+		svc := NewService(store, fetcher, nil)
+		svc.endpointBatchBudget = 40 * time.Millisecond
+
+		if _, err := svc.SyncOnce(ctx); err != nil {
+			t.Fatalf("SyncOnce should succeed using catalog rates for timed-out endpoints: %v", err)
+		}
+		fast, _ := store.price("fast-model")
+		slow, _ := store.price("slow-model")
+		if fast.PromptPricePer1M != 0.8 || fast.EndpointProvider != "Vendor" {
+			t.Fatalf("completed endpoint update was lost: %+v", fast)
+		}
+		if slow.PromptPricePer1M != 1.5 || slow.EndpointProvider != "" {
+			t.Fatalf("timed-out endpoint did not keep catalog rate: %+v", slow)
+		}
+	})
+}
+
+func TestLazyEndpointPersistenceFailureRemainsRetryable(t *testing.T) {
+	ctx := context.Background()
+	base := newFakeStore("custom-alias")
+	base.upstream = []UpstreamModel{
+		{ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro", PromptPricePer1M: 0.2403, CompletionPer1M: 8.1523},
+	}
+	store := &failingUpdateStore{fakeStore: base, failUpdate: true}
+	fetcher := &fakeEndpointFetcher{
+		updates: map[string]UpstreamModel{
+			"moonshotai/kimi-k3.1-pro": {
+				ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro",
+				PromptPricePer1M: 2.0, CompletionPer1M: 10.0, EndpointProvider: "Moonshot AI", EndpointTag: "moonshotai/mxfp4",
+			},
+		},
+	}
+	svc := NewService(store, fetcher, nil)
+
+	first, err := svc.SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1})
+	if err != nil || first.PromptPricePer1M != 2.0 {
+		t.Fatalf("SetModelMode should still save staged rate while keeping catalog update retryable: %+v (%v)", first, err)
+	}
+	store.mu.Lock()
+	store.failUpdate = false
+	store.mu.Unlock()
+
+	second, err := svc.SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1})
+	if err != nil || second.PromptPricePer1M != 2.0 || second.EndpointProvider != "Moonshot AI" || len(fetcher.calls) != 2 {
+		t.Fatalf("subsequent save did not retry catalog enrichment after UpdateUpstreamCatalogModel failure: %+v calls=%v err=%v", second, fetcher.calls, err)
+	}
+}
+
+func TestLazyEndpointDiscardsStaleCatalogGeneration(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("custom-alias")
+	store.upstream = []UpstreamModel{
+		{ID: "vendor/model-x", Author: "vendor", Name: "Old Snapshot", PromptPricePer1M: 1.0, CompletionPer1M: 2.0},
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	fetcher := &gatedEndpointFetcher{
+		catalog: NewCatalog([]UpstreamModel{
+			{ID: "vendor/model-x", Author: "vendor", Name: "Fresh Snapshot", PromptPricePer1M: 9.0, CompletionPer1M: 18.0, EndpointProvider: "Vendor", EndpointTag: "vendor"},
+		}, time.Now()),
+		fetchEndpoint: func(_ context.Context, model UpstreamModel) (UpstreamModel, bool, error) {
+			if model.Name == "Old Snapshot" {
+				close(entered)
+				<-release
+				model.PromptPricePer1M = 3.0
+				model.EndpointProvider = "StaleVendor"
+				return model, true, nil
+			}
+			return model, false, nil
+		},
+	}
+	svc := NewService(store, fetcher, nil)
+
+	type previewResult struct {
+		price ModelPrice
+		err   error
+	}
+	done := make(chan previewResult, 1)
+	go func() {
+		saved, err := svc.SetModelMode(ctx, ModeChange{Model: "custom-alias", Mode: ModeLinked, UpstreamID: "vendor/model-x", Multiplier: 1})
+		done <- previewResult{price: saved, err: err}
+	}()
+	select {
+	case <-entered:
+	case res := <-done:
+		t.Fatalf("PreviewModeChange exited before fetching endpoint: %+v", res)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for endpoint fetch")
+	}
+	// Force a fresh catalog replacement while the old preview fetch is still in flight.
+	if _, _, err := svc.currentCatalog(ctx, true, map[string]string{}, map[string]ObservedModel{}); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	close(release)
+	<-done
+
+	stored, err := svc.StoredCatalog(ctx)
+	if err != nil || len(stored) != 1 || stored[0].PromptPricePer1M != 9.0 || stored[0].EndpointProvider != "Vendor" {
+		t.Fatalf("stale endpoint result overwrote newer catalog snapshot: %+v (%v)", stored, err)
+	}
+}
+
+func TestSyncPreservesVerifiedEndpointRateOnTransientError(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("kimi-k3.1-pro")
+	store.prices = []ModelPrice{{
+		Model: "kimi-k3.1-pro", PromptPricePer1M: 2.0, CompletionPer1M: 10.0,
+		PriceMultiplier: 1, Source: SourceOpenRouter, UpstreamID: "moonshotai/kimi-k3.1-pro",
+		EndpointProvider: "Moonshot AI", EndpointTag: "moonshotai/mxfp4", MatchKind: MatchExact,
+	}}
+	store.upstream = []UpstreamModel{{
+		ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro",
+		PromptPricePer1M: 2.0, CompletionPer1M: 10.0,
+		EndpointProvider: "Moonshot AI", EndpointTag: "moonshotai/mxfp4",
+	}}
+	fetcher := &fakeEndpointFetcher{
+		catalog: NewCatalog([]UpstreamModel{{
+			ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro",
+			PromptPricePer1M: 0.2403, CompletionPer1M: 8.1523,
+		}}, time.Now()),
+		errs: map[string]error{"moonshotai/kimi-k3.1-pro": errors.New("upstream 503")},
+	}
+	svc := NewService(store, fetcher, nil)
+	if _, err := svc.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := store.price("kimi-k3.1-pro")
+	if got.PromptPricePer1M != 2.0 || got.CompletionPer1M != 10.0 || got.EndpointProvider != "Moonshot AI" {
+		t.Fatalf("transient endpoint error reverted verified price: %+v", got)
+	}
+}
+
+func TestCheckedSaveDoesNotPublishStagedEndpointOnRevisionConflict(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("custom-alias")
+	store.upstream = []UpstreamModel{{
+		ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro",
+		PromptPricePer1M: 0.2403, CompletionPer1M: 8.1523,
+	}}
+	fetcher := &fakeEndpointFetcher{
+		updates: map[string]UpstreamModel{
+			"moonshotai/kimi-k3.1-pro": {
+				ID: "moonshotai/kimi-k3.1-pro", Author: "moonshotai", Name: "Kimi K3.1 Pro",
+				PromptPricePer1M: 2.0, CompletionPer1M: 10.0, EndpointProvider: "Moonshot AI", EndpointTag: "moonshotai/mxfp4",
+			},
+		},
+	}
+	svc := NewService(store, fetcher, nil)
+	conflictErr := errors.New("revision conflict")
+	if _, err := svc.SetModelModeChecked(ctx, ModeChange{
+		Model: "custom-alias", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1,
+	}, func([]ModelPrice) error {
+		return conflictErr
+	}); !errors.Is(err, conflictErr) {
+		t.Fatalf("expected conflict error, got %v", err)
+	}
+	// A refused save for an unknown model must also leave StoredCatalog unmodified.
+	if _, err := svc.SetModelMode(ctx, ModeChange{
+		Model: "not-configured-model", Mode: ModeLinked, UpstreamID: "moonshotai/kimi-k3.1-pro", Multiplier: 1,
+	}); !errors.Is(err, ErrModelNotInCatalog) {
+		t.Fatalf("expected ErrModelNotInCatalog, got %v", err)
+	}
+	catalog, err := svc.StoredCatalog(ctx)
+	if err != nil || len(catalog) != 1 || catalog[0].EndpointProvider != "" || catalog[0].PromptPricePer1M != 0.2403 {
+		t.Fatalf("rejected save leaked staged endpoint update into catalog: %+v (%v)", catalog, err)
+	}
+}
+
+func TestSyncPreservesEndpointRateForPinSavedDuringDownload(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("alias-model")
+	store.upstream = []UpstreamModel{
+		{ID: "vendor/a", Author: "vendor", Name: "A", PromptPricePer1M: 1.0, CompletionPer1M: 2.0},
+		{ID: "vendor/b", Author: "vendor", Name: "B", PromptPricePer1M: 0.2, CompletionPer1M: 0.4},
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	fetcher := &gatedEndpointFetcher{
+		catalog: NewCatalog([]UpstreamModel{
+			{ID: "vendor/a", Author: "vendor", Name: "A", PromptPricePer1M: 1.0, CompletionPer1M: 2.0},
+			{ID: "vendor/b", Author: "vendor", Name: "B", PromptPricePer1M: 0.2, CompletionPer1M: 0.4},
+		}, time.Now()),
+		fetchEndpoint: func(_ context.Context, model UpstreamModel) (UpstreamModel, bool, error) {
+			if model.ID == "vendor/a" {
+				close(entered)
+				<-release
+				return model, false, nil
+			}
+			if model.ID == "vendor/b" {
+				model.PromptPricePer1M = 2.0
+				model.CompletionPer1M = 10.0
+				model.EndpointProvider = "Vendor B"
+				model.EndpointTag = "vendor-b/std"
+				return model, true, nil
+			}
+			return model, false, nil
+		},
+	}
+	svc := NewService(store, fetcher, nil)
+	store.models["alias-model"] = "vendor/a"
+
+	syncDone := make(chan error, 1)
+	go func() {
+		_, err := svc.SyncOnce(ctx)
+		syncDone <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-syncDone:
+		t.Fatalf("SyncOnce returned before endpoint fetch started: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for sync endpoint fetch")
+	}
+
+	// While SyncOnce is fetching vendor/a, operator pins alias-model -> vendor/b.
+	if _, err := svc.SetModelMode(ctx, ModeChange{
+		Model: "alias-model", Mode: ModeLinked, UpstreamID: "vendor/b", Multiplier: 1,
+	}); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-syncDone; err != nil {
+		t.Fatal(err)
+	}
+
+	got, _ := store.price("alias-model")
+	if got.UpstreamID != "vendor/b" || got.PromptPricePer1M != 2.0 || got.EndpointProvider != "Vendor B" {
+		t.Fatalf("sync overwrote concurrent pin's verified endpoint rate: %+v", got)
 	}
 }

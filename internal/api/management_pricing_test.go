@@ -1079,3 +1079,67 @@ func TestPricingWeekdayAndHolidayRoundTripHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestPricingEndpointProvenanceHTTPProjection(t *testing.T) {
+	fake := &fakePricing{
+		listRows: []pricing.ModelPrice{{
+			Model: "kimi-k3.1-pro", PromptPricePer1M: 2, CompletionPer1M: 10, PriceMultiplier: 1,
+			Source: pricing.SourceOpenRouter, UpstreamID: "moonshotai/kimi-k3.1-pro",
+			EndpointProvider: "Moonshot AI", EndpointTag: "moonshotai/mxfp4",
+			MatchKind: pricing.MatchExact, Mode: pricing.ModeAuto,
+		}},
+		suggestions: []pricing.UpstreamModel{{
+			ID: "anthropic/claude-sonnet-4.5", Name: "Claude Sonnet 4.5",
+			PromptPricePer1M: 3, CompletionPer1M: 15,
+			EndpointProvider: "Amazon Bedrock", EndpointTag: "amazon-bedrock",
+		}},
+		catalog: []pricing.UpstreamModel{{
+			ID: "z-ai/glm-5.4", Name: "GLM 5.4",
+			PromptPricePer1M: 1.4, CompletionPer1M: 4.4,
+			EndpointProvider: "Z.AI", EndpointTag: "z-ai/fp8",
+		}},
+	}
+	client, baseURL := startPricingTestServer(t, fake)
+
+	resp, body := getJSON(t, client, baseURL+"/omc/api/v1/pricing")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /pricing = %d %s", resp.StatusCode, body)
+	}
+	var book PricingBookResponseDTO
+	if err := json.Unmarshal(body, &book); err != nil {
+		t.Fatal(err)
+	}
+	if len(book.Models) != 1 || book.Models[0].EndpointProvider != "Moonshot AI" || book.Models[0].EndpointTag != "moonshotai/mxfp4" {
+		t.Fatalf("GET /pricing model provenance = %+v", book.Models)
+	}
+
+	resp, body = getJSON(t, client, baseURL+"/omc/api/v1/pricing/catalog")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /pricing/catalog = %d %s", resp.StatusCode, body)
+	}
+	var catalog PricingCatalogResponseDTO
+	if err := json.Unmarshal(body, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Models) != 1 || catalog.Models[0].EndpointProvider != "Z.AI" || catalog.Models[0].EndpointTag != "z-ai/fp8" {
+		t.Fatalf("GET /pricing/catalog provenance = %+v", catalog.Models)
+	}
+
+	resp, body = getJSON(t, client, baseURL+"/omc/api/v1/pricing/models/kimi-k3.1-pro")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /pricing/models/kimi-k3.1-pro = %d %s", resp.StatusCode, body)
+	}
+	var detail PricingModelDetailResponseDTO
+	if err := json.Unmarshal(body, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Price == nil || detail.Price.EndpointProvider != "Moonshot AI" || detail.Price.EndpointTag != "moonshotai/mxfp4" {
+		t.Fatalf("detail.Price provenance = %+v", detail.Price)
+	}
+	if detail.Automatic == nil || detail.Automatic.Model.EndpointProvider != "Amazon Bedrock" || detail.Automatic.Model.EndpointTag != "amazon-bedrock" {
+		t.Fatalf("detail.Automatic provenance = %+v", detail.Automatic)
+	}
+	if len(detail.Suggestions) != 1 || detail.Suggestions[0].EndpointProvider != "Amazon Bedrock" || detail.Suggestions[0].EndpointTag != "amazon-bedrock" {
+		t.Fatalf("detail.Suggestions provenance = %+v", detail.Suggestions)
+	}
+}

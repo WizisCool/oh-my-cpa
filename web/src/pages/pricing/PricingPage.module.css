@@ -152,6 +152,27 @@
   font-size: var(--text-caption);
 }
 
+.model-sub-line {
+  display: inline-flex;
+  max-width: 360px;
+  flex-wrap: nowrap;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.model-sub-line > :global(.meta-line-item:first-child) {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-sub-line > :global(.meta-line-item + .meta-line-item) {
+  flex: none;
+  white-space: nowrap;
+  color: var(--meta);
+}
+
 /* What the row offers to settle reads in the body ink, its answer in the words right after it. The
    id gives way first so the answer never leaves the line. */
 .attention {

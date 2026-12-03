@@ -20,15 +20,16 @@ import (
 var ErrNotFound = sql.ErrNoRows
 
 type Repository struct {
-	db                    *DB
-	timezone              *timezone.Settings
-	timezoneMu            sync.Mutex
-	pricingSchemaReady    bool
-	pricingReviewReady    bool
-	upstreamMetadataReady bool
-	pricingSchemaCacheMu  sync.Mutex
-	analyticsRev          atomic.Uint64
-	analyticsMetaRev      atomic.Uint64
+	db                      *DB
+	timezone                *timezone.Settings
+	timezoneMu              sync.Mutex
+	pricingSchemaReady      bool
+	pricingReviewReady      bool
+	upstreamMetadataReady   bool
+	endpointProvenanceReady bool
+	pricingSchemaCacheMu    sync.Mutex
+	analyticsRev            atomic.Uint64
+	analyticsMetaRev        atomic.Uint64
 }
 
 // AnalyticsRevision returns a monotonically increasing process-local revision

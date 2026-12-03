@@ -32,6 +32,8 @@ type ModelPrice struct {
 	Tiers            []PriceTier `json:"tiers"`
 	Source           string      `json:"source"`
 	UpstreamID       string      `json:"upstream_id"`
+	EndpointProvider string      `json:"endpoint_provider,omitempty"`
+	EndpointTag      string      `json:"endpoint_tag,omitempty"`
 	MatchKind        string      `json:"match_kind"`
 	Mode             string      `json:"mode,omitempty"`
 	SyncedAtMS       int64       `json:"synced_at_ms"`
@@ -176,6 +178,12 @@ func (p *ModelPrice) ValidateWrite() error {
 	}
 	if len(p.UpstreamID) > 256 {
 		return errors.New("upstream_id is too long (max 256 chars)")
+	}
+	if len(p.EndpointProvider) > 128 {
+		return errors.New("endpoint_provider is too long (max 128 chars)")
+	}
+	if len(p.EndpointTag) > 128 {
+		return errors.New("endpoint_tag is too long (max 128 chars)")
 	}
 	switch p.MatchKind {
 	case "", MatchExact, MatchCanonical, MatchNormalized, MatchDateStripped, MatchAlias, MatchLinked:

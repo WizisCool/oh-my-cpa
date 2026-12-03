@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { PriceEditorDrawer } from '../src/components/pricing/PriceEditorDrawer';
+import { CostBreakdownView } from '../src/components/pricing/CostBreakdownView';
 import type { ModelPrice, PricingModelDetail, PricingResponse } from '../src/types/pricing';
 import { configureTimeZone } from '../src/utils/time';
 import { installOmcApi, type OmcApi } from './support/omcApi';
@@ -180,5 +181,94 @@ it('blocks saving when all weekdays are deselected on a time window', async () =
     expect((screen.getByTestId('pricing-editor-save') as HTMLButtonElement).disabled).toBe(true);
   } finally {
     view.unmount();
+  }
+});
+
+it('displays OpenRouter endpoint provenance in the editor summary and cost breakdown without repeating identical tags', async () => {
+  const api = installOmcApi();
+  const autoPrice: ModelPrice = {
+    ...SHARED,
+    model: 'kimi-k3.1-pro',
+    prompt_price_per_1m: 2,
+    completion_price_per_1m: 10,
+    source: 'openrouter',
+    upstream_id: 'moonshotai/kimi-k3.1-pro',
+    endpoint_provider: 'Moonshot AI',
+    endpoint_tag: 'moonshotai/mxfp4',
+    match_kind: 'exact',
+    mode: 'auto',
+  };
+  api.on('GET', /\/pricing$/, () => ({ ...BOOK, models: [{ ...autoPrice, usage_30d: { requests: 1, priced_requests: 1 } }] }));
+  api.on('GET', /\/pricing\/models\/kimi-k3\.1-pro$/, () => ({
+    model: 'kimi-k3.1-pro',
+    price: autoPrice,
+    automatic: {
+      model: {
+        id: 'moonshotai/kimi-k3.1-pro',
+        canonical_slug: 'moonshotai/kimi-k3.1-pro',
+        name: 'Moonshot: Kimi K3.1 Pro',
+        author: 'moonshotai',
+        context_length: 1048576,
+        prompt_price_per_1m: 2,
+        completion_price_per_1m: 10,
+        cache_read_price_per_1m: 0.2,
+        cache_write_price_per_1m: 2,
+        endpoint_provider: 'Moonshot AI',
+        endpoint_tag: 'moonshotai/mxfp4',
+        tiers: null,
+      },
+      match_kind: 'exact',
+    },
+    suggestions: [],
+    candidate: null,
+    versions: [{ id: 1, available: true, effective_from_ms: 1700000000000, price: autoPrice }],
+    profile: { samples: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, max_input: 0 },
+  }));
+
+  const drawer = renderWithOmc(<PriceEditorDrawer model="kimi-k3.1-pro" isOpen onClose={vi.fn()} />);
+  try {
+    const summary = await screen.findByTestId('pricing-upstream-summary');
+    expect(summary.textContent).toContain('Endpoint: Moonshot AI');
+    expect(summary.textContent).toContain('moonshotai/mxfp4');
+  } finally {
+    drawer.unmount();
+  }
+
+  const breakdown = renderWithOmc(
+    <CostBreakdownView
+      model="gpt-5.4"
+      breakdown={{
+        accounting_status: 'complete',
+        status: 'priced',
+        stored_nanos: 2_500_000,
+        recomputed_matches: true,
+        price_version: {
+          id: 2,
+          available: true,
+          effective_from_ms: 1700000000000,
+          price: {
+            ...autoPrice,
+            model: 'gpt-5.4',
+            upstream_id: 'openai/gpt-5.4',
+            endpoint_provider: 'OpenAI',
+            endpoint_tag: 'openai',
+          },
+        },
+        quote: {
+          buckets: [{ kind: 'prompt', tokens: 1000, rate_per_1m: 2.5, nanos: 2_500_000 }],
+          model_multiplier: 1,
+          channel_multiplier: 1,
+          total_nanos: 2_500_000,
+        },
+      }}
+    />,
+  );
+  try {
+    const card = screen.getByTestId('cost-breakdown');
+    expect(card.textContent).toContain('Endpoint: OpenAI');
+    expect(card.textContent).not.toContain('OpenAIopenai');
+    expect(card.textContent).not.toMatch(/Endpoint: OpenAI\s*openai/);
+  } finally {
+    breakdown.unmount();
   }
 });

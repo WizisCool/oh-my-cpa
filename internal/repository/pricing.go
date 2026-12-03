@@ -61,9 +61,19 @@ func (r *Repository) ListModelPrices(ctx context.Context) ([]ModelPrice, error) 
 	if err := r.requirePricingSchema(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := r.SQL().QueryContext(ctx, `SELECT model, prompt_price_per_1m, completion_price_per_1m, cache_read_price_per_1m,
+	withEndpoint, err := r.hasEndpointProvenance(ctx)
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT model, prompt_price_per_1m, completion_price_per_1m, cache_read_price_per_1m,
  cache_write_price_per_1m, price_multiplier, tiers_json, source, upstream_id, match_kind, synced_at_ms, updated_at_ms
- FROM model_prices ORDER BY model`)
+ FROM model_prices ORDER BY model`
+	if withEndpoint {
+		query = `SELECT model, prompt_price_per_1m, completion_price_per_1m, cache_read_price_per_1m,
+ cache_write_price_per_1m, price_multiplier, tiers_json, source, upstream_id, endpoint_provider, endpoint_tag, match_kind, synced_at_ms, updated_at_ms
+ FROM model_prices ORDER BY model`
+	}
+	rows, err := r.SQL().QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list model prices: %w", err)
 	}
@@ -72,8 +82,14 @@ func (r *Repository) ListModelPrices(ctx context.Context) ([]ModelPrice, error) 
 	for rows.Next() {
 		var row ModelPrice
 		var tiers string
-		if err := rows.Scan(&row.Model, &row.PromptPricePer1M, &row.CompletionPer1M, &row.CacheReadPer1M, &row.CacheWritePer1M,
-			&row.PriceMultiplier, &tiers, &row.Source, &row.UpstreamID, &row.MatchKind, &row.SyncedAtMS, &row.UpdatedAtMS); err != nil {
+		if withEndpoint {
+			err = rows.Scan(&row.Model, &row.PromptPricePer1M, &row.CompletionPer1M, &row.CacheReadPer1M, &row.CacheWritePer1M,
+				&row.PriceMultiplier, &tiers, &row.Source, &row.UpstreamID, &row.EndpointProvider, &row.EndpointTag, &row.MatchKind, &row.SyncedAtMS, &row.UpdatedAtMS)
+		} else {
+			err = rows.Scan(&row.Model, &row.PromptPricePer1M, &row.CompletionPer1M, &row.CacheReadPer1M, &row.CacheWritePer1M,
+				&row.PriceMultiplier, &tiers, &row.Source, &row.UpstreamID, &row.MatchKind, &row.SyncedAtMS, &row.UpdatedAtMS)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("scan model price: %w", err)
 		}
 		if row.Tiers, err = pricing.DecodeTiers(tiers); err != nil {
@@ -104,7 +120,26 @@ ON CONFLICT(model) DO UPDATE SET
 	synced_at_ms = excluded.synced_at_ms,
 	updated_at_ms = excluded.updated_at_ms`
 
-func execModelPriceUpsert(ctx context.Context, tx *sql.Tx, row ModelPrice, guard string, now int64) error {
+const modelPriceUpsertWithEndpoint = `INSERT INTO model_prices (
+	model, prompt_price_per_1m, completion_price_per_1m, cache_read_price_per_1m, cache_write_price_per_1m,
+	price_multiplier, tiers_json, source, upstream_id, endpoint_provider, endpoint_tag, match_kind, synced_at_ms, updated_at_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(model) DO UPDATE SET
+	prompt_price_per_1m = excluded.prompt_price_per_1m,
+	completion_price_per_1m = excluded.completion_price_per_1m,
+	cache_read_price_per_1m = excluded.cache_read_price_per_1m,
+	cache_write_price_per_1m = excluded.cache_write_price_per_1m,
+	price_multiplier = excluded.price_multiplier,
+	tiers_json = excluded.tiers_json,
+	source = excluded.source,
+	upstream_id = excluded.upstream_id,
+	endpoint_provider = excluded.endpoint_provider,
+	endpoint_tag = excluded.endpoint_tag,
+	match_kind = excluded.match_kind,
+	synced_at_ms = excluded.synced_at_ms,
+	updated_at_ms = excluded.updated_at_ms`
+
+func execModelPriceUpsert(ctx context.Context, tx *sql.Tx, row ModelPrice, guard string, now int64, withEndpoint bool) error {
 	if err := row.ValidateWrite(); err != nil {
 		return fmt.Errorf("model price %q: %w", row.Model, err)
 	}
@@ -115,9 +150,16 @@ func execModelPriceUpsert(ctx context.Context, tx *sql.Tx, row ModelPrice, guard
 	// Bookkeeping is server-authoritative. UpdatedAtMS is shown as when the rate
 	// last changed, so a browser clock must not be able to misdate it; the value
 	// is stamped here rather than trusted from the request payload.
-	if _, err := tx.ExecContext(ctx, modelPriceUpsert+guard,
-		row.Model, row.PromptPricePer1M, row.CompletionPer1M, row.CacheReadPer1M, row.CacheWritePer1M,
-		row.PriceMultiplier, tiers, row.Source, row.UpstreamID, row.MatchKind, row.SyncedAtMS, now); err != nil {
+	if withEndpoint {
+		_, err = tx.ExecContext(ctx, modelPriceUpsertWithEndpoint+guard,
+			row.Model, row.PromptPricePer1M, row.CompletionPer1M, row.CacheReadPer1M, row.CacheWritePer1M,
+			row.PriceMultiplier, tiers, row.Source, row.UpstreamID, row.EndpointProvider, row.EndpointTag, row.MatchKind, row.SyncedAtMS, now)
+	} else {
+		_, err = tx.ExecContext(ctx, modelPriceUpsert+guard,
+			row.Model, row.PromptPricePer1M, row.CompletionPer1M, row.CacheReadPer1M, row.CacheWritePer1M,
+			row.PriceMultiplier, tiers, row.Source, row.UpstreamID, row.MatchKind, row.SyncedAtMS, now)
+	}
+	if err != nil {
 		return fmt.Errorf("upsert model price %q: %w", row.Model, err)
 	}
 	return nil
@@ -133,6 +175,10 @@ func (r *Repository) UpsertModelPrices(ctx context.Context, rows []ModelPrice) e
 	if len(rows) == 0 {
 		return nil
 	}
+	withEndpoint, err := r.hasEndpointProvenance(ctx)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UnixMilli()
 	tx, err := r.SQL().BeginTx(ctx, nil)
 	if err != nil {
@@ -142,7 +188,7 @@ func (r *Repository) UpsertModelPrices(ctx context.Context, rows []ModelPrice) e
 	for _, row := range rows {
 		if err := execModelPriceUpsert(ctx, tx, row, `
 	WHERE excluded.source = 'manual' OR (model_prices.source <> 'manual' AND NOT EXISTS (
-		SELECT 1 FROM pricing_model_links l WHERE l.model = excluded.model AND l.upstream_id <> excluded.upstream_id))`, now); err != nil {
+		SELECT 1 FROM pricing_model_links l WHERE l.model = excluded.model AND l.upstream_id <> excluded.upstream_id))`, now, withEndpoint); err != nil {
 			return err
 		}
 	}
@@ -160,13 +206,17 @@ func (r *Repository) ApplyModelPrice(ctx context.Context, row ModelPrice, link s
 	if err := r.requirePricingSchema(ctx); err != nil {
 		return err
 	}
+	withEndpoint, err := r.hasEndpointProvenance(ctx)
+	if err != nil {
+		return err
+	}
 	tx, err := r.SQL().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin apply model price: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UnixMilli()
-	if err := execModelPriceUpsert(ctx, tx, row, "", now); err != nil {
+	if err := execModelPriceUpsert(ctx, tx, row, "", now, withEndpoint); err != nil {
 		return err
 	}
 	link = strings.TrimSpace(link)
@@ -231,6 +281,10 @@ func (r *Repository) SeedModelPriceHistoryBackfill(ctx context.Context, rows []M
 	if effectiveFromMS <= 0 {
 		return errors.New("price backfill requires a positive effective time")
 	}
+	withEndpoint, err := r.hasEndpointProvenance(ctx)
+	if err != nil {
+		return err
+	}
 	tx, err := r.SQL().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin price backfill: %w", err)
@@ -244,13 +298,27 @@ func (r *Repository) SeedModelPriceHistoryBackfill(ctx context.Context, rows []M
 		if err != nil {
 			return err
 		}
-		if _, errExec := tx.ExecContext(ctx, `
-			INSERT INTO model_price_versions (
-				model, effective_from_ms, available, prompt_price_per_1m, completion_price_per_1m,
-				cache_read_price_per_1m, cache_write_price_per_1m, price_multiplier, source, tiers_json, upstream_id, channel
-			) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			row.Model, effectiveFromMS, row.PromptPricePer1M, row.CompletionPer1M,
-			row.CacheReadPer1M, row.CacheWritePer1M, row.PriceMultiplier, row.Source, tiers, row.UpstreamID, row.Channel); errExec != nil {
+		var errExec error
+		if withEndpoint {
+			_, errExec = tx.ExecContext(ctx, `
+				INSERT INTO model_price_versions (
+					model, effective_from_ms, available, prompt_price_per_1m, completion_price_per_1m,
+					cache_read_price_per_1m, cache_write_price_per_1m, price_multiplier, source, tiers_json,
+					upstream_id, endpoint_provider, endpoint_tag, channel
+				) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				row.Model, effectiveFromMS, row.PromptPricePer1M, row.CompletionPer1M,
+				row.CacheReadPer1M, row.CacheWritePer1M, row.PriceMultiplier, row.Source, tiers,
+				row.UpstreamID, row.EndpointProvider, row.EndpointTag, row.Channel)
+		} else {
+			_, errExec = tx.ExecContext(ctx, `
+				INSERT INTO model_price_versions (
+					model, effective_from_ms, available, prompt_price_per_1m, completion_price_per_1m,
+					cache_read_price_per_1m, cache_write_price_per_1m, price_multiplier, source, tiers_json, upstream_id, channel
+				) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				row.Model, effectiveFromMS, row.PromptPricePer1M, row.CompletionPer1M,
+				row.CacheReadPer1M, row.CacheWritePer1M, row.PriceMultiplier, row.Source, tiers, row.UpstreamID, row.Channel)
+		}
+		if errExec != nil {
 			return fmt.Errorf("backfill model price version %q: %w", row.Model, errExec)
 		}
 	}
@@ -383,6 +451,32 @@ const pricingReviewMigration = 31
 
 // upstreamMetadataMigration adds OpenRouter specification columns to pricing_upstream_catalog.
 const upstreamMetadataMigration = 66
+
+// endpointProvenanceMigration adds endpoint_provider and endpoint_tag columns.
+const endpointProvenanceMigration = 76
+
+func (r *Repository) hasEndpointProvenance(ctx context.Context) (bool, error) {
+	if r == nil || r.SQL() == nil {
+		return false, errors.New("repository is not initialized")
+	}
+	r.pricingSchemaCacheMu.Lock()
+	ready := r.endpointProvenanceReady
+	r.pricingSchemaCacheMu.Unlock()
+	if ready {
+		return true, nil
+	}
+	var applied int
+	if err := r.SQL().QueryRowContext(ctx, `SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, endpointProvenanceMigration).Scan(&applied); err != nil {
+		return false, fmt.Errorf("endpoint provenance schema check: %w", err)
+	}
+	if applied == 0 {
+		return false, nil
+	}
+	r.pricingSchemaCacheMu.Lock()
+	r.endpointProvenanceReady = true
+	r.pricingSchemaCacheMu.Unlock()
+	return true, nil
+}
 
 // hasMigration reports whether a migration is recorded, reading through the
 // caller's transaction; an unreadable state counts as absent.

@@ -73,6 +73,10 @@ function adoptLabel(t: TFunc, row: BookRow): string {
 }
 
 function ratesCard(t: TFunc, heading: string, model: UpstreamModel): TipCard {
+  const notes = [model.id];
+  if (model.endpoint_provider) {
+    notes.push(t('pricing.endpoint.provider', { provider: model.endpoint_provider }));
+  }
   return {
     heading,
     rows: [
@@ -81,7 +85,7 @@ function ratesCard(t: TFunc, heading: string, model: UpstreamModel): TipCard {
       { label: t('pricing.rate.cache_read'), value: formatRatePer1M(model.cache_read_price_per_1m) },
       { label: t('pricing.rate.cache_write'), value: formatRatePer1M(model.cache_write_price_per_1m) },
     ],
-    notes: [model.id],
+    notes,
   };
 }
 
@@ -180,7 +184,8 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
 
   const modelCell = (row: BookRow) => {
     const pending = attentionLine(t, row);
-    const line = pending ?? row.price?.upstream_id ?? '';
+    const upstreamId = row.price?.upstream_id ?? '';
+    const endpointProvider = row.price?.endpoint_provider ?? '';
     return (
       <div className={styles['model-cell']}>
         <ModelMark model={row.model} fallbackModel={row.price?.upstream_id} size={20} className={styles['model-mark']} />
@@ -189,8 +194,11 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
             <span className={styles['model-name']} data-tip={row.model} data-tip-overflow="">{row.model}</span>
             {badges(row)}
           </span>
-          {pending ? attentionCell(row, pending) : line && (
-            <span className={styles['model-sub']} data-tip={line} data-tip-overflow="">{line}</span>
+          {pending ? attentionCell(row, pending) : (upstreamId || endpointProvider) && (
+            <MetaLine className={styles['model-sub-line']}>
+              {upstreamId ? <span data-tip={upstreamId} data-tip-overflow="">{upstreamId}</span> : ''}
+              {endpointProvider ? t('pricing.endpoint.provider', { provider: endpointProvider }) : ''}
+            </MetaLine>
           )}
         </div>
       </div>
