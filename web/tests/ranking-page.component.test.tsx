@@ -64,8 +64,8 @@ const ACTIVE_STATUS: RankingStatus = {
   },
 };
 
-const LEADERBOARD_OVERALL: RankingLeaderboardResponse = {
-  board: 'overall',
+const LEADERBOARD_COST: RankingLeaderboardResponse = {
+  board: 'cost',
   period: 'today',
   start: '2026-04-20',
   end: '2026-04-20',
@@ -76,15 +76,7 @@ const LEADERBOARD_OVERALL: RankingLeaderboardResponse = {
     client_id: 'cli_self',
     display_name: 'SelfRunner',
     avatar_id: '02',
-    metric: '91.40',
-    details: {
-      total_tokens: '450000',
-      request_count: '120',
-      success_rate: '99.17',
-      cache_read_rate: '42.00',
-      ttft_mean_ms: '340.00',
-      latency_mean_ms: '1420.00',
-    },
+    metric: '18.40',
   },
   entries: [
     {
@@ -94,30 +86,14 @@ const LEADERBOARD_OVERALL: RankingLeaderboardResponse = {
       avatar_id: '01',
       avatar_url: 'https://avatars.githubusercontent.com/u/9919?v=4',
       reporting_clients: ['oh-my-cpa', 'keeper', 'easy-cliproxyapi', 'ecpa'],
-      metric: '96.25',
-      details: {
-        total_tokens: '12000000',
-        request_count: '5400',
-        success_rate: '99.80',
-        cache_read_rate: '64.20',
-        ttft_mean_ms: '280.00',
-        latency_mean_ms: '1120.00',
-      },
+      metric: '1234.50',
     },
     {
       rank: 2,
       client_id: 'cli_self',
       display_name: 'SelfRunner',
       avatar_id: '02',
-      metric: '91.40',
-      details: {
-        total_tokens: '450000',
-        request_count: '120',
-        success_rate: '99.17',
-        cache_read_rate: '42.00',
-        ttft_mean_ms: '340.00',
-        latency_mean_ms: '1420.00',
-      },
+      metric: '18.40',
     },
   ],
   total_entries: 2,
@@ -174,9 +150,9 @@ describe('RankingPage workflows', () => {
     let currentStatus = NOT_JOINED_STATUS;
     api.on('GET', '/management/ranking/status', () => currentStatus);
     api.on('GET', '/management/ranking/leaderboard', () => ({
-      ...LEADERBOARD_OVERALL,
+      ...LEADERBOARD_COST,
       my_client_id: currentStatus.client_id,
-      my_entry: currentStatus.client_id ? LEADERBOARD_OVERALL.my_entry : null,
+      my_entry: currentStatus.client_id ? LEADERBOARD_COST.my_entry : null,
     }));
     api.on('GET', '/management/ranking/preview', () => PREVIEW);
     api.on('POST', '/management/ranking/register/start', ({ body }) => {
@@ -200,8 +176,9 @@ describe('RankingPage workflows', () => {
 
     mount('/ranking');
 
-    // The leader stands on the podium and keeps its row in the full standings below it.
-    expect(await screen.findAllByText('TopLeader')).toHaveLength(2);
+    // The leader stands on the podium, leads the three specialty cards (this service answers every
+    // board alike) and keeps its row in the full standings below them.
+    expect(await screen.findAllByText('TopLeader')).toHaveLength(5);
     const clientList = screen.getByTestId('ranking-row-clients');
     const clientMarks = within(clientList).getAllByRole('img');
     expect(clientMarks.map((mark) => mark.getAttribute('data-tip'))).toEqual([
@@ -263,7 +240,7 @@ describe('RankingPage workflows', () => {
 
       let pollCount = 0;
       api.on('GET', '/management/ranking/status', () => currentStatus);
-      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);
       api.on('POST', '/management/ranking/register/start', () => {
         // The popup opens synchronously on the click before the backend issues authorize_url.
         expect(openSpy).toHaveBeenCalledWith('', 'omc-ranking-github', expect.stringContaining('popup'));
@@ -317,7 +294,7 @@ describe('RankingPage workflows', () => {
     vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
 
     api.on('GET', '/management/ranking/status', () => currentStatus);
-    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);
     api.on('POST', '/management/ranking/register/start', () => {
       currentStatus = pending;
       return pending;
@@ -376,7 +353,7 @@ describe('RankingPage workflows', () => {
     vi.spyOn(window, 'open').mockImplementation(() => authWindow as unknown as Window);
 
     api.on('GET', '/management/ranking/status', () => currentStatus);
-    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);
     api.on('POST', '/management/ranking/register/start', () => {
       currentStatus = pending;
       return pending;
@@ -419,7 +396,7 @@ describe('RankingPage workflows', () => {
 
       let pollCount = 0;
       api.on('GET', '/management/ranking/status', () => currentStatus);
-      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);
       api.on('POST', '/management/ranking/register/start', () => {
         currentStatus = pending;
         return pending;
@@ -495,7 +472,7 @@ describe('RankingPage workflows', () => {
       }
       return currentStatus;
     });
-    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);
     api.on('POST', '/management/ranking/register/start', () => {
       currentStatus = pending;
       return pending;
@@ -548,7 +525,7 @@ describe('RankingPage workflows', () => {
 
       let pollCount = 0;
       api.on('GET', '/management/ranking/status', () => currentStatus);
-      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);
       api.on('POST', '/management/ranking/register/start', () => {
         currentStatus = pending;
         return pending;
@@ -584,9 +561,79 @@ describe('RankingPage workflows', () => {
     }
   });
 
+  it('leads with usage, opens a seat across every board, and opens a specialty over either headline board', async () => {
+    const metrics: Record<RankingLeaderboardResponse['board'], Record<string, string>> = {
+      cost: { cli_top: '1234.50', cli_self: '18.40' },
+      usage: { cli_top: '12000000', cli_self: '450000' },
+      // The seat stands outside the cache board's published standings.
+      cache: { cli_top: '64.20' },
+      success: { cli_top: '99.10', cli_self: '97.30' },
+      ttft: { cli_self: '340.00', cli_top: '512.00' },
+    };
+    api.on('GET', '/management/ranking/status', () => ACTIVE_STATUS);
+    api.on('GET', '/management/ranking/leaderboard', ({ query }) => {
+      const board = query.get('board') as RankingLeaderboardResponse['board'];
+      const entries = Object.entries(metrics[board]).map(([clientId, metric], index) => ({
+        ...LEADERBOARD_COST.entries.find((entry) => entry.client_id === clientId)!,
+        rank: index + 1,
+        metric,
+      }));
+      return { ...LEADERBOARD_COST, board, my_entry: null, entries, total_entries: entries.length };
+    });
+
+    // A link to the retired overall board lands on the default usage board.
+    mount('/ranking?board=overall');
+    const tabs = await screen.findByTestId('ranking-board-tabs');
+    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Usage', 'Total Cost']);
+    expect(within(tabs).getByRole('tab', { name: 'Usage' }).getAttribute('aria-selected')).toBe('true');
+    const row = (clientId: string) => document.querySelector<HTMLElement>(`[role="row"][data-ranking-client="${clientId}"]`);
+    await waitFor(() => expect(row('cli_self')?.textContent).toContain('450.00 K'));
+    // The podium's three keep their rows in the list.
+    expect(row('cli_top')).not.toBeNull();
+
+    // The reader's own seat opens their standing on every board of the period.
+    fireEvent.click(screen.getByTestId('ranking-seat-btn'));
+    const seat = await screen.findByTestId('ranking-seat-drawer');
+    await waitFor(() => expect(within(seat).getByTestId('ranking-seat-board-cost').textContent).toContain('$18.40'));
+    expect(within(seat).getByTestId('ranking-seat-rank').textContent).toBe('Usage No. 2');
+    expect(within(seat).getByTestId('ranking-seat-board-cache').textContent).toContain('Not ranked');
+    expect(within(seat).getByTestId('ranking-seat-board-ttft').textContent).toContain('340 ms');
+    // Another board's card takes the page to that board.
+    fireEvent.click(within(seat).getByTestId('ranking-seat-board-cost'));
+    await waitFor(() => expect(within(tabs).getByRole('tab', { name: 'Total Cost' }).getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(row('cli_top')?.textContent).toContain('$1,234.50'));
+
+    // The specialty boards stand under the cost board too, and close back onto it.
+    fireEvent.click(screen.getByTestId('ranking-specialty-ttft'));
+    const modal = await screen.findByRole('dialog', { name: 'First-Token Latency' });
+    expect(await within(modal).findByText('340 ms')).toBeTruthy();
+    fireEvent.keyDown(modal, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'First-Token Latency' })).toBeNull());
+    expect(within(tabs).getByRole('tab', { name: 'Total Cost' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('keeps the boards a refresh did read when another board fails', async () => {
+    let isRefreshed = false;
+    api.on('GET', '/management/ranking/status', () => ACTIVE_STATUS);
+    api.on('GET', '/management/ranking/leaderboard', ({ query }) => {
+      const board = query.get('board') as RankingLeaderboardResponse['board'];
+      if (query.get('refresh') === 'true' && board === 'ttft') {
+        return json({ error: 'cache warming up', code: 'ranking_unavailable' }, 503);
+      }
+      if (query.get('refresh') === 'true') isRefreshed = true;
+      const leader = { ...LEADERBOARD_COST.entries[0]!, display_name: isRefreshed ? 'FreshLeader' : 'TopLeader' };
+      return { ...LEADERBOARD_COST, board, entries: [leader, LEADERBOARD_COST.entries[1]!] };
+    });
+
+    mount('/ranking');
+    expect((await screen.findAllByText('TopLeader')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect((await screen.findAllByText('FreshLeader')).length).toBeGreaterThan(0);
+  });
+
   it('loads snapshots on demand in a dialog and returns to the drawer on close', async () => {
     api.on('GET', '/management/ranking/status', () => NOT_JOINED_STATUS);
-    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);
     api.on('GET', '/management/ranking/preview', ({ query }) => query.get('day') === 'yesterday' ? {
       ...PREVIEW,
       utc_day: '2026-04-19',
@@ -594,8 +641,8 @@ describe('RankingPage workflows', () => {
     } : PREVIEW);
 
     mount('/ranking');
-    fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
-    const drawer = await screen.findByRole('dialog', { name: 'Participation & Sync' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Ranking Settings' });
     expect(within(drawer).queryByRole('textbox')).toBeNull();
     expect(within(drawer).queryByText('claude-sonnet-4-6')).toBeNull();
     expect(api.requests.some((r) => r.path === '/management/ranking/preview')).toBe(false);
@@ -611,14 +658,14 @@ describe('RankingPage workflows', () => {
     fireEvent.click(preview.getByRole('button', { name: 'Close' }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'Snapshot Preview' })).toBeNull();
-      expect(screen.getByRole('dialog', { name: 'Participation & Sync' })).toBe(drawer);
+      expect(screen.getByRole('dialog', { name: 'Ranking Settings' })).toBe(drawer);
     });
   });
 
   it('toggles reporting switch and runs manual sync from participation management drawer', async () => {
     let currentStatus = ACTIVE_STATUS;
     api.on('GET', '/management/ranking/status', () => currentStatus);
-    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+    api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);
     api.on('PUT', '/management/ranking/settings', ({ body }) => {
       const payload = body as { reporting_enabled?: boolean };
       currentStatus = {
@@ -668,18 +715,18 @@ describe('RankingPage workflows', () => {
         ? { ...ACTIVE_STATUS, today: dec2Day, yesterday: dec1Day }
         : { ...ACTIVE_STATUS, today: dec1Day, yesterday: { ...BASE_DAY, utc_day: '2026-11-30' } }));
       api.on('GET', '/management/ranking/leaderboard', ({ query }) => ({
-        ...LEADERBOARD_OVERALL,
-        board: (query.get('board') ?? 'overall') as RankingLeaderboardResponse['board'],
+        ...LEADERBOARD_COST,
+        board: (query.get('board') ?? 'cost') as RankingLeaderboardResponse['board'],
         period: (query.get('period') ?? 'today') as RankingLeaderboardResponse['period'],
         start: isNextDay ? '2026-12-02' : '2026-12-01',
         end: isNextDay ? '2026-12-02' : '2026-12-01',
         generated_at: isNextDay ? '2026-12-02T00:00:15Z' : '2026-12-01T23:59:55Z',
         entries: [
           {
-            ...LEADERBOARD_OVERALL.entries[0]!,
+            ...LEADERBOARD_COST.entries[0]!,
             display_name: isNextDay ? 'MidnightLeader' : 'TopLeader',
           },
-          LEADERBOARD_OVERALL.entries[1]!,
+          LEADERBOARD_COST.entries[1]!,
         ],
       }));
       api.on('GET', '/management/ranking/preview', () => (isNextDay
@@ -739,8 +786,8 @@ describe('RankingPage workflows', () => {
         ? { ...ACTIVE_STATUS, today: dec2Day, yesterday: dec1Day }
         : { ...ACTIVE_STATUS, today: dec1Day, yesterday: { ...BASE_DAY, utc_day: '2026-11-30' } }));
       api.on('GET', '/management/ranking/leaderboard', ({ query }) => ({
-        ...LEADERBOARD_OVERALL,
-        board: (query.get('board') ?? 'overall') as RankingLeaderboardResponse['board'],
+        ...LEADERBOARD_COST,
+        board: (query.get('board') ?? 'cost') as RankingLeaderboardResponse['board'],
         period: (query.get('period') ?? 'week') as RankingLeaderboardResponse['period'],
         start: '2026-11-30',
         end: '2026-12-07',
@@ -753,7 +800,7 @@ describe('RankingPage workflows', () => {
 
       const statusReads = () => api.requests.filter((r) => r.path === '/management/ranking/status').length;
       const weekBoardReads = () => api.requests.filter(
-        (r) => r.path === '/management/ranking/leaderboard' && r.query.get('board') === 'overall' && r.query.get('period') === 'week',
+        (r) => r.path === '/management/ranking/leaderboard' && r.query.get('board') === 'usage' && r.query.get('period') === 'week',
       ).length;
       const previewReads = () => api.requests.filter((r) => r.path === '/management/ranking/preview').length;
 
@@ -803,7 +850,7 @@ describe('RankingPage workflows', () => {
       let currentStatus: RankingStatus = { ...ACTIVE_STATUS, today: dec1Day, yesterday: { ...BASE_DAY, utc_day: '2026-11-30' } };
 
       api.on('GET', '/management/ranking/status', () => currentStatus);
-      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);
       api.on('PUT', '/management/ranking/settings', () => {
         currentStatus = pausedDay2;
         return pausedDay2;
@@ -865,7 +912,7 @@ describe('RankingPage workflows', () => {
 
       const heldInitialRead = api.hold('GET', '/management/ranking/status');
       api.on('GET', '/management/ranking/status', () => dec2Status);
-      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_OVERALL);
+      api.on('GET', '/management/ranking/leaderboard', () => LEADERBOARD_COST);
 
       const { client } = mount('/ranking');
       await heldInitialRead.arrived;

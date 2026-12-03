@@ -22,13 +22,13 @@ type demoSeatSeed struct {
 	displayName string
 	avatarID    string
 	// clients are the management panels the seat reports through, in the service's lexical order.
-	clients     []string
-	tokensDay   int64
-	requestsDay int64
-	successPct  float64
-	cachePct    float64
-	ttftMS      float64
-	latencyMS   float64
+	clients   []string
+	tokensDay int64
+	// usdPerMTok is the seat's blended reference price, so its spend ranks apart from its tokens.
+	usdPerMTok float64
+	successPct float64
+	cachePct   float64
+	ttftMS     float64
 }
 
 var (
@@ -41,16 +41,16 @@ var (
 )
 
 var demoSeats = []demoSeatSeed{
-	{clientID: "101", displayName: "Atlas Gateway", avatarID: "1", clients: omcAndKeeper, tokensDay: 842_500_000, requestsDay: 4820, successPct: 99.65, cachePct: 74.20, ttftMS: 245.40, latencyMS: 1420.50},
-	{clientID: "102", displayName: "Northwind Lab", avatarID: "2", clients: keeperOnly, tokensDay: 615_200_000, requestsDay: 3910, successPct: 99.41, cachePct: 68.80, ttftMS: 280.10, latencyMS: 1680.00},
-	{clientID: "103", displayName: "Kestrel Mesh", avatarID: "3", clients: omcOnly, tokensDay: 504_800_000, requestsDay: 3120, successPct: 99.78, cachePct: 79.10, ttftMS: 212.80, latencyMS: 1190.40},
-	{clientID: demoRankingSeatClientID, displayName: demoRankingSeatDisplayName, avatarID: demoRankingSeatAvatarID, clients: omcOnly, tokensDay: 389_400_000, requestsDay: 2640, successPct: 99.18, cachePct: 71.40, ttftMS: 268.50, latencyMS: 1540.20},
-	{clientID: "105", displayName: "Meridian Ops", avatarID: "5", clients: ecpaOnly, tokensDay: 312_900_000, requestsDay: 2190, successPct: 98.95, cachePct: 62.50, ttftMS: 318.20, latencyMS: 1890.00},
-	{clientID: "106", displayName: "Solstice Proxy", avatarID: "6", clients: omcOnly, tokensDay: 248_100_000, requestsDay: 1840, successPct: 99.52, cachePct: 81.60, ttftMS: 194.60, latencyMS: 1120.80},
-	{clientID: "107", displayName: "Harbor Compute", avatarID: "7", clients: selfBuilt, tokensDay: 194_600_000, requestsDay: 1420, successPct: 98.40, cachePct: 58.30, ttftMS: 356.00, latencyMS: 2150.40},
-	{clientID: "108", displayName: "Canopy Agents", avatarID: "8", clients: omcOnly, tokensDay: 146_300_000, requestsDay: 1120, successPct: 99.10, cachePct: 66.90, ttftMS: 295.70, latencyMS: 1710.00},
-	{clientID: "109", displayName: "Cobalt Foundry", avatarID: "9", clients: keeperOnly, tokensDay: 108_700_000, requestsDay: 890, successPct: 97.90, cachePct: 52.10, ttftMS: 410.30, latencyMS: 2380.60},
-	{clientID: "110", displayName: "Linden Cluster", avatarID: "10", clients: omcOnly, tokensDay: 78_500_000, requestsDay: 640, successPct: 99.25, cachePct: 64.00, ttftMS: 262.90, latencyMS: 1495.00},
+	{clientID: "101", displayName: "Atlas Gateway", avatarID: "1", clients: omcAndKeeper, tokensDay: 842_500_000, usdPerMTok: 2.10, successPct: 99.65, cachePct: 74.20, ttftMS: 245.40},
+	{clientID: "102", displayName: "Northwind Lab", avatarID: "2", clients: keeperOnly, tokensDay: 615_200_000, usdPerMTok: 4.80, successPct: 99.41, cachePct: 68.80, ttftMS: 280.10},
+	{clientID: "103", displayName: "Kestrel Mesh", avatarID: "3", clients: omcOnly, tokensDay: 504_800_000, usdPerMTok: 1.35, successPct: 99.78, cachePct: 79.10, ttftMS: 212.80},
+	{clientID: demoRankingSeatClientID, displayName: demoRankingSeatDisplayName, avatarID: demoRankingSeatAvatarID, clients: omcOnly, tokensDay: 389_400_000, usdPerMTok: 3.60, successPct: 99.18, cachePct: 71.40, ttftMS: 268.50},
+	{clientID: "105", displayName: "Meridian Ops", avatarID: "5", clients: ecpaOnly, tokensDay: 312_900_000, usdPerMTok: 6.20, successPct: 98.95, cachePct: 62.50, ttftMS: 318.20},
+	{clientID: "106", displayName: "Solstice Proxy", avatarID: "6", clients: omcOnly, tokensDay: 248_100_000, usdPerMTok: 1.10, successPct: 99.52, cachePct: 81.60, ttftMS: 194.60},
+	{clientID: "107", displayName: "Harbor Compute", avatarID: "7", clients: selfBuilt, tokensDay: 194_600_000, usdPerMTok: 5.40, successPct: 98.40, cachePct: 58.30, ttftMS: 356.00},
+	{clientID: "108", displayName: "Canopy Agents", avatarID: "8", clients: omcOnly, tokensDay: 146_300_000, usdPerMTok: 2.90, successPct: 99.10, cachePct: 66.90, ttftMS: 295.70},
+	{clientID: "109", displayName: "Cobalt Foundry", avatarID: "9", clients: keeperOnly, tokensDay: 108_700_000, usdPerMTok: 7.50, successPct: 97.90, cachePct: 52.10, ttftMS: 410.30},
+	{clientID: "110", displayName: "Linden Cluster", avatarID: "10", clients: omcOnly, tokensDay: 78_500_000, usdPerMTok: 0.85, successPct: 99.25, cachePct: 64.00, ttftMS: 262.90},
 }
 
 // RankingStatus returns a deterministic read-only status snapshot for demo mode.
@@ -118,12 +118,10 @@ func RankingLeaderboard(board, period string, nowUTC time.Time) (ranking.Leaderb
 	type scoredRow struct {
 		seed    demoSeatSeed
 		tokens  int64
-		reqs    int64
-		score   float64
+		costUSD float64
 		cache   float64
 		success float64
 		ttft    float64
-		latency float64
 	}
 
 	rows := make([]scoredRow, 0, len(demoSeats))
@@ -131,21 +129,14 @@ func RankingLeaderboard(board, period string, nowUTC time.Time) (ranking.Leaderb
 		// Subtle deterministic per-period drift so switching periods changes ordering realistically.
 		drift := 1.0 + float64((i+len(period))%5-2)*0.03
 		tokens := int64(math.Round(float64(s.tokensDay) * scale * drift))
-		reqs := int64(math.Round(float64(s.requestsDay) * scale * drift))
 		cache := math.Min(98.5, math.Max(15.0, s.cachePct+float64((len(period)+i)%3-1)*0.6))
 		success := math.Min(99.95, math.Max(92.0, s.successPct))
 		ttft := math.Max(80.0, s.ttftMS+float64((len(period)+i)%3-1)*4.5)
-		latency := math.Max(400.0, s.latencyMS+float64((len(period)+i)%3-1)*18.0)
-		// Approximate overall composite score (0-100).
-		usagePts := 40.0 * float64(len(demoSeats)-i) / float64(len(demoSeats))
-		relPts := 30.0 * (success / 100.0) * 0.96
-		cachePts := 20.0 * (cache / 100.0)
-		ttftPts := 10.0 * (1.0 / (1.0 + ttft/275.0))
-		overall := math.Round((usagePts+relPts+cachePts+ttftPts)*100) / 100
 		rows = append(rows, scoredRow{
-			seed: s, tokens: tokens, reqs: reqs, score: overall,
-			cache: math.Round(cache*100) / 100, success: math.Round(success*100) / 100,
-			ttft: math.Round(ttft*100) / 100, latency: math.Round(latency*100) / 100,
+			seed: s, tokens: tokens,
+			costUSD: math.Round(float64(tokens)*s.usdPerMTok/1e4) / 100,
+			cache:   math.Round(cache*100) / 100, success: math.Round(success*100) / 100,
+			ttft: math.Round(ttft*100) / 100,
 		})
 	}
 
@@ -159,8 +150,8 @@ func RankingLeaderboard(board, period string, nowUTC time.Time) (ranking.Leaderb
 	case ranking.BoardTTFT:
 		sort.Slice(rows, func(i, j int) bool { return rows[i].ttft < rows[j].ttft })
 	default:
-		board = ranking.BoardOverall
-		sort.Slice(rows, func(i, j int) bool { return rows[i].score > rows[j].score })
+		board = ranking.BoardCost
+		sort.Slice(rows, func(i, j int) bool { return rows[i].costUSD > rows[j].costUSD })
 	}
 
 	entries := make([]ranking.LeaderboardEntry, 0, len(rows))
@@ -176,30 +167,16 @@ func RankingLeaderboard(board, period string, nowUTC time.Time) (ranking.Leaderb
 		case ranking.BoardTTFT:
 			metric = fmt.Sprintf("%.2f", r.ttft)
 		default:
-			metric = fmt.Sprintf("%.2f", r.score)
+			metric = fmt.Sprintf("%.2f", r.costUSD)
 		}
-		entry := ranking.LeaderboardEntry{
+		entries = append(entries, ranking.LeaderboardEntry{
 			Rank:             idx + 1,
 			ClientID:         r.seed.clientID,
 			DisplayName:      r.seed.displayName,
 			AvatarID:         r.seed.avatarID,
 			ReportingClients: append([]string{}, r.seed.clients...),
 			Metric:           metric,
-		}
-		if board == ranking.BoardOverall {
-			cacheStr := fmt.Sprintf("%.2f", r.cache)
-			ttftStr := fmt.Sprintf("%.2f", r.ttft)
-			latStr := fmt.Sprintf("%.2f", r.latency)
-			entry.Details = &ranking.OverallDetails{
-				TotalTokens:   strconv.FormatInt(r.tokens, 10),
-				RequestCount:  strconv.FormatInt(r.reqs, 10),
-				SuccessRate:   fmt.Sprintf("%.2f", r.success),
-				CacheReadRate: &cacheStr,
-				TTFTMeanMS:    &ttftStr,
-				LatencyMeanMS: &latStr,
-			}
-		}
-		entries = append(entries, entry)
+		})
 	}
 
 	return ranking.LeaderboardResponse{

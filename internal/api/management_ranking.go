@@ -47,23 +47,14 @@ type RankingLeaderboardEntryDTO struct {
 	AvatarID    string  `json:"avatar_id"`
 	AvatarURL   *string `json:"avatar_url"`
 	// ReportingClients are the public slugs of the management panels reporting for the seat.
-	ReportingClients []string                      `json:"reporting_clients"`
-	Metric           string                        `json:"metric"`
-	Details          *RankingLeaderboardDetailsDTO `json:"details,omitempty"`
-}
-
-// RankingLeaderboardDetailsDTO carries the overall board's per-seat metrics as decimal strings.
-type RankingLeaderboardDetailsDTO struct {
-	TotalTokens   string  `json:"total_tokens"`
-	RequestCount  string  `json:"request_count"`
-	SuccessRate   string  `json:"success_rate"`
-	CacheReadRate *string `json:"cache_read_rate"`
-	TTFTMeanMS    *string `json:"ttft_mean_ms"`
-	LatencyMeanMS *string `json:"latency_mean_ms"`
+	ReportingClients []string `json:"reporting_clients"`
+	// Metric is the board's reading as a decimal string: USD on cost, tokens on usage, a percent
+	// on cache, points on success and milliseconds on ttft.
+	Metric string `json:"metric"`
 }
 
 func projectRankingLeaderboardEntry(entry ranking.LeaderboardEntry) RankingLeaderboardEntryDTO {
-	dto := RankingLeaderboardEntryDTO{
+	return RankingLeaderboardEntryDTO{
 		Rank:        entry.Rank,
 		ClientID:    entry.ClientID,
 		DisplayName: entry.DisplayName,
@@ -73,17 +64,6 @@ func projectRankingLeaderboardEntry(entry ranking.LeaderboardEntry) RankingLeade
 		ReportingClients: append([]string{}, entry.ReportingClients...),
 		Metric:           entry.Metric,
 	}
-	if details := entry.Details; details != nil {
-		dto.Details = &RankingLeaderboardDetailsDTO{
-			TotalTokens:   details.TotalTokens,
-			RequestCount:  details.RequestCount,
-			SuccessRate:   details.SuccessRate,
-			CacheReadRate: details.CacheReadRate,
-			TTFTMeanMS:    details.TTFTMeanMS,
-			LatencyMeanMS: details.LatencyMeanMS,
-		}
-	}
-	return dto
 }
 
 // RankingPreviewResponseDTO exposes the exact anonymized UTC daily snapshot OMC reports.
@@ -223,11 +203,11 @@ func (h *Handler) getRankingStatus(writer http.ResponseWriter, request *http.Req
 }
 
 // @Summary Get public CPA Usage Ranking leaderboard
-// @Description Proxy and cache a public leaderboard for any supported board (overall, usage, cache, success, ttft) and period (today, yesterday, week, month, year, all).
+// @Description Proxy and cache a public leaderboard for any supported board (cost, usage, cache, success, ttft) and period (today, yesterday, week, month, year, all).
 // @Tags Ranking
 // @Produce json
 // @Security CookieAuth
-// @Param board query string false "Leaderboard type (overall|usage|cache|success|ttft)"
+// @Param board query string false "Leaderboard type (cost|usage|cache|success|ttft)"
 // @Param period query string false "UTC period (today|yesterday|week|month|year|all)"
 // @Param refresh query boolean false "Bypass local short-TTL cache and revalidate upstream"
 // @Success 200 {object} RankingLeaderboardResponseDTO
@@ -241,7 +221,7 @@ func (h *Handler) getRankingLeaderboard(writer http.ResponseWriter, request *htt
 	writer.Header().Set("Cache-Control", "no-store")
 	board := strings.ToLower(strings.TrimSpace(request.URL.Query().Get("board")))
 	if board == "" {
-		board = ranking.BoardOverall
+		board = ranking.BoardUsage
 	}
 	period := strings.ToLower(strings.TrimSpace(request.URL.Query().Get("period")))
 	if period == "" {

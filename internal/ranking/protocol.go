@@ -31,7 +31,8 @@ import (
 const (
 	DefaultServiceURL = repository.DefaultRankingServiceURL
 
-	BoardOverall = "overall"
+	// BoardCost ranks estimated reference spend in USD, a decimal string with two places.
+	BoardCost    = "cost"
 	BoardUsage   = "usage"
 	BoardCache   = "cache"
 	BoardSuccess = "success"
@@ -62,7 +63,7 @@ const (
 )
 
 var (
-	AllBoards  = []string{BoardOverall, BoardUsage, BoardCache, BoardSuccess, BoardTTFT}
+	AllBoards  = []string{BoardUsage, BoardCost, BoardCache, BoardSuccess, BoardTTFT}
 	AllPeriods = []string{PeriodToday, PeriodYesterday, PeriodWeek, PeriodMonth, PeriodYear, PeriodAll}
 
 	ErrUpstreamRequestFailed = errors.New("ranking service request failed")
@@ -85,7 +86,7 @@ const maxGitHubAvatarDimension = 1024
 
 func IsValidBoard(board string) bool {
 	switch board {
-	case BoardOverall, BoardUsage, BoardCache, BoardSuccess, BoardTTFT:
+	case BoardCost, BoardUsage, BoardCache, BoardSuccess, BoardTTFT:
 		return true
 	default:
 		return false
@@ -147,16 +148,6 @@ type RegisterCompleteResult struct {
 	AvatarURL         *string `json:"avatar_url"`
 }
 
-// OverallDetails carries the six overall-board breakdown metrics.
-type OverallDetails struct {
-	TotalTokens   string  `json:"total_tokens"`
-	RequestCount  string  `json:"request_count"`
-	SuccessRate   string  `json:"success_rate"`
-	CacheReadRate *string `json:"cache_read_rate"`
-	TTFTMeanMS    *string `json:"ttft_mean_ms"`
-	LatencyMeanMS *string `json:"latency_mean_ms"`
-}
-
 // LeaderboardEntry is one public row from GET /v1/leaderboards/{board}/{period}.
 type LeaderboardEntry struct {
 	Rank        int    `json:"rank"`
@@ -168,9 +159,8 @@ type LeaderboardEntry struct {
 	AvatarURL *string `json:"avatar_url"`
 	// ReportingClients are the public product slugs of the panels that report for the seat,
 	// in the service's lexical order; empty when none named itself.
-	ReportingClients []string        `json:"reporting_clients"`
-	Metric           string          `json:"metric"`
-	Details          *OverallDetails `json:"details,omitempty"`
+	ReportingClients []string `json:"reporting_clients"`
+	Metric           string   `json:"metric"`
 }
 
 // LeaderboardResponse is the upstream public leaderboard payload.

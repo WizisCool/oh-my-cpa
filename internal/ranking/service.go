@@ -1686,26 +1686,7 @@ func cloneLeaderboard(in LeaderboardResponse) LeaderboardResponse {
 		out.End = &v
 	}
 	out.Entries = make([]LeaderboardEntry, len(in.Entries))
-	for i, entry := range in.Entries {
-		copied := entry
-		if entry.Details != nil {
-			d := *entry.Details
-			if d.CacheReadRate != nil {
-				v := *d.CacheReadRate
-				d.CacheReadRate = &v
-			}
-			if d.TTFTMeanMS != nil {
-				v := *d.TTFTMeanMS
-				d.TTFTMeanMS = &v
-			}
-			if d.LatencyMeanMS != nil {
-				v := *d.LatencyMeanMS
-				d.LatencyMeanMS = &v
-			}
-			copied.Details = &d
-		}
-		out.Entries[i] = copied
-	}
+	copy(out.Entries, in.Entries)
 	return out
 }
 

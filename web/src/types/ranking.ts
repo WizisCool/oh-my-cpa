@@ -1,9 +1,21 @@
 import type { StatusTone } from '../components/common/StatusLabel';
 import { isChineseLanguage, type Lang } from '../i18n/language';
+import { currencySymbol, formatCurrency, USD_CURRENCY, type DisplayCurrency } from './currencyDisplay';
 import type { TokenNumberStyle } from './tokenDisplay';
 
-export const RANKING_BOARDS = ['overall', 'usage', 'cache', 'success', 'ttft'] as const;
+export const RANKING_BOARDS = ['usage', 'cost', 'cache', 'success', 'ttft'] as const;
 export type RankingBoard = (typeof RANKING_BOARDS)[number];
+
+/**
+ * Usage and spend head the page; cache, success and first-token latency are specialty boards that
+ * stand under either. Every board of a period is read together, so a seat opened from one board
+ * shows where it stands on all of them (`indexRankingReadings`).
+ */
+export const RANKING_PRIMARY_BOARDS = ['usage', 'cost'] as const satisfies readonly RankingBoard[];
+export type RankingPrimaryBoard = (typeof RANKING_PRIMARY_BOARDS)[number];
+export const RANKING_SPECIALTY_BOARDS = ['cache', 'success', 'ttft'] as const satisfies readonly RankingBoard[];
+export type RankingSpecialtyBoard = (typeof RANKING_SPECIALTY_BOARDS)[number];
+
 
 export const RANKING_PERIODS = ['today', 'yesterday', 'week', 'month', 'year', 'all'] as const;
 export type RankingPeriod = (typeof RANKING_PERIODS)[number];
@@ -86,15 +98,6 @@ export interface RankingStatus {
   is_demo?: boolean;
 }
 
-export interface RankingOverallDetails {
-  total_tokens: string;
-  request_count: string;
-  success_rate: string;
-  cache_read_rate: string | null;
-  ttft_mean_ms: string | null;
-  latency_mean_ms: string | null;
-}
-
 export interface RankingLeaderboardEntry {
   rank: number;
   client_id: string;
@@ -103,8 +106,9 @@ export interface RankingLeaderboardEntry {
   avatar_url?: string | null;
   /** Public slugs of the management panels reporting for the seat, in the service's order. */
   reporting_clients?: string[];
+  /** The board's reading as a decimal string: USD on cost, tokens on usage, a percent on cache,
+   * points on success and milliseconds on ttft. */
   metric: string;
-  details?: RankingOverallDetails | null;
 }
 
 export interface RankingLeaderboardResponse {
@@ -178,10 +182,10 @@ export interface RankingSyncResult {
   status: RankingStatus;
 }
 
-export type RankingMetricKind = 'points' | 'count' | 'percent' | 'duration';
+export type RankingMetricKind = 'currency' | 'points' | 'count' | 'percent' | 'duration';
 
 export const BOARD_METRIC_KIND: Readonly<Record<RankingBoard, RankingMetricKind>> = {
-  overall: 'points',
+  cost: 'currency',
   usage: 'count',
   cache: 'percent',
   success: 'points',
@@ -190,6 +194,36 @@ export const BOARD_METRIC_KIND: Readonly<Record<RankingBoard, RankingMetricKind>
 
 export function isRankingBoard(value: string | null | undefined): value is RankingBoard {
   return value !== null && value !== undefined && (RANKING_BOARDS as readonly string[]).includes(value);
+}
+
+export function isRankingSpecialtyBoard(value: string | null | undefined): value is RankingSpecialtyBoard {
+  return value === 'cache' || value === 'success' || value === 'ttft';
+}
+
+/**
+ * A board's standings keyed by seat. `undefined` means the board has not loaded for this period; a
+ * seat absent from a loaded board is outside its published standings or not eligible on it.
+ */
+export type RankingReadings = Partial<Record<RankingBoard, ReadonlyMap<string, RankingLeaderboardEntry>>>;
+
+/**
+ * Indexes the boards that cover `period`. A board still showing another period's standings while
+ * its own load is on its way is left out, so a row never mixes two periods' readings.
+ */
+export function indexRankingReadings(
+  boards: readonly (RankingLeaderboardResponse | undefined)[],
+  period: RankingPeriod,
+): RankingReadings {
+  const readings: RankingReadings = {};
+  for (const board of boards) {
+    if (!board || board.period !== period) continue;
+    const standings = new Map(board.entries.map((entry) => [entry.client_id, entry]));
+    // The reader's own standing can lie outside the published entries; it still has a place.
+    const mine = board.my_entry;
+    if (mine && !standings.has(mine.client_id)) standings.set(mine.client_id, mine);
+    readings[board.board] = standings;
+  }
+  return readings;
 }
 
 export function isRankingPeriod(value: string | null | undefined): value is RankingPeriod {
@@ -415,6 +449,94 @@ export function formatRankingDuration(raw: string | number | null | undefined): 
   return parts.join(' ');
 }
 
+const DECIMAL_PATTERN = /^\d+(?:\.\d+)?$/;
+
+/** A decimal string in hundredths, exact past `Number.MAX_SAFE_INTEGER`; null when it is not one. */
+function parseHundredths(raw: string): bigint | null {
+  if (!DECIMAL_PATTERN.test(raw)) return null;
+  const [whole, fraction = ''] = raw.split('.');
+  return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2));
+}
+
+const COST_COMPACT_UNITS = [
+  { base: 1e9, suffix: 'B' },
+  { base: 1e6, suffix: 'M' },
+  { base: 1e3, suffix: 'K' },
+] as const;
+
+/**
+ * Spend in the console's display currency. The service publishes USD to the cent; a figure of a
+ * million or more reads compact (`$1.23 M`), like the token counts beside it. A narrow place such
+ * as a phone's podium compacts from a thousand (`compactFrom`), with the exact figure in its tooltip.
+ */
+export function formatRankingCost(
+  raw: string | null | undefined,
+  currency: DisplayCurrency = USD_CURRENCY,
+  compactFrom = 1e6,
+): string {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  if (!DECIMAL_PATTERN.test(raw)) return raw;
+  const usd = Number(raw);
+  const amount = currency.rate === null ? null : usd * currency.rate;
+  if (amount === null || !Number.isFinite(amount)) return '—';
+  const unit = COST_COMPACT_UNITS.find((item) => item.base >= compactFrom && amount >= item.base);
+  if (!unit) return formatCurrency(usd, currency);
+  return `${currencySymbol(currency.code)}${(amount / unit.base).toFixed(2)} ${unit.suffix}`;
+}
+
+/** The published USD figure in full, comma-grouped from its decimal string; a converted or compact
+ * reading shows it as its exact value. */
+export function formatRankingExactCost(raw: string | null | undefined): string {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  if (!DECIMAL_PATTERN.test(raw)) return raw;
+  const [whole, fraction] = raw.split('.');
+  const grouped = BigInt(whole).toLocaleString('en-US');
+  return `$${fraction === undefined ? grouped : `${grouped}.${fraction}`}`;
+}
+
+/**
+ * The share of a board's standings at or above a place, rounded up: No. 1 of 10 is the top 10%. A
+ * place past the published standings has no share of them.
+ */
+export function rankingTopPercent(rank: number, total: number): number | null {
+  if (!Number.isFinite(rank) || !Number.isFinite(total) || rank < 1 || total < 1 || rank > total) return null;
+  // Multiplying first keeps an exact share exact: 7 of 100 is 7%, never a float just above it.
+  return Math.min(100, Math.max(1, Math.ceil((rank * 100) / total)));
+}
+
+/** How far a seat stands from its neighbour on a headline board, as a reading of that board. */
+export type RankingNeighborGap =
+  | { kind: 'behind' | 'ahead'; neighbor: RankingLeaderboardEntry; gap: string }
+  | { kind: 'tied'; neighbor: RankingLeaderboardEntry };
+
+function formatHundredths(value: bigint, board: RankingPrimaryBoard): string {
+  if (board === 'usage') return (value / 100n).toString();
+  return `${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
+}
+
+/**
+ * The gap a seat has to close to the standing above it, or the lead it holds over the runner-up
+ * when it leads. Only spend and tokens read as a distance; the specialty boards are ratios and
+ * means, whose differences say little. Null when the seat is not listed or stands alone.
+ */
+export function rankingNeighborGap(
+  entries: readonly RankingLeaderboardEntry[],
+  clientId: string,
+  board: RankingPrimaryBoard,
+): RankingNeighborGap | null {
+  const index = entries.findIndex((entry) => entry.client_id === clientId);
+  if (index < 0) return null;
+  const mine = entries[index];
+  const other = index > 0 ? entries[index - 1] : entries[1];
+  if (!other) return null;
+  const mineValue = parseHundredths(mine.metric);
+  const otherValue = parseHundredths(other.metric);
+  if (mineValue === null || otherValue === null) return null;
+  const difference = index > 0 ? otherValue - mineValue : mineValue - otherValue;
+  if (difference <= 0n) return { kind: 'tied', neighbor: other };
+  return { kind: index > 0 ? 'behind' : 'ahead', neighbor: other, gap: formatHundredths(difference, board) };
+}
+
 export function formatRankingPercent(raw: string | null | undefined): string {
   if (raw === null || raw === undefined || raw === '') return '—';
   return `${raw}%`;
@@ -423,10 +545,12 @@ export function formatRankingPercent(raw: string | null | undefined): string {
 export function formatRankingMetric(
   raw: string | null | undefined,
   kind: RankingMetricKind,
-  options: { style?: TokenNumberStyle; lang?: Lang; pointsUnit?: string } = {},
+  options: { style?: TokenNumberStyle; lang?: Lang; pointsUnit?: string; currency?: DisplayCurrency; isNarrow?: boolean } = {},
 ): string {
   if (raw === null || raw === undefined || raw === '') return '—';
   switch (kind) {
+    case 'currency':
+      return formatRankingCost(raw, options.currency, options.isNarrow ? 1e3 : 1e6);
     case 'count':
       return formatRankingCount(raw, options.style, options.lang);
     case 'duration':
@@ -445,6 +569,8 @@ export function formatRankingExactMetric(
 ): string {
   if (raw === null || raw === undefined || raw === '') return '—';
   switch (kind) {
+    case 'currency':
+      return formatRankingExactCost(raw);
     case 'count':
       return formatRankingExactCount(raw);
     case 'duration':
@@ -518,7 +644,7 @@ function clampUnit(value: number): number {
 /**
  * Computes a normalized [0, 1] bar ratio for a leaderboard row's primary metric.
  * Bounded 0-100 boards scale honestly against 100 so even a single-entry board
- * communicates real score headroom; unbounded token usage uses BigInt scaling
+ * communicates real score headroom; unbounded spend and token usage use BigInt scaling
  * against the leader; lower-is-better TTFT scales inversely against the fastest entry.
  */
 export function computeRankingMetricRatio(
@@ -527,15 +653,14 @@ export function computeRankingMetricRatio(
   leaderMetric: string | null | undefined,
 ): number {
   if (!entryMetric) return 0;
-  if (board === 'overall' || board === 'cache' || board === 'success') {
+  if (board === 'cache' || board === 'success') {
     const val = Number.parseFloat(entryMetric);
     return clampUnit(val / 100);
   }
-  if (board === 'usage') {
-    if (!/^\d+$/.test(entryMetric) || !leaderMetric || !/^\d+$/.test(leaderMetric)) return 0;
-    const val = BigInt(entryMetric);
-    const max = BigInt(leaderMetric);
-    if (val <= 0n || max <= 0n) return 0;
+  if (board === 'cost' || board === 'usage') {
+    const val = leaderMetric ? parseHundredths(entryMetric) : null;
+    const max = leaderMetric ? parseHundredths(leaderMetric) : null;
+    if (val === null || max === null || val <= 0n || max <= 0n) return 0;
     if (val >= max) return 1;
     return clampUnit(Number((val * 1000n) / max) / 1000);
   }

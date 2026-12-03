@@ -88,17 +88,7 @@ export function createFakeRankingServer() {
           client_id: '10001',
           display_name: 'AlphaGateway',
           avatar_id: '1',
-          metric: board === 'ttft' ? '260.00' : board === 'usage' ? '15000000' : board === 'cache' ? '64.50' : '96.40',
-          ...(board === 'overall' ? {
-            details: {
-              total_tokens: '15000000',
-              request_count: '4200',
-              success_rate: '99.80',
-              cache_read_rate: '64.50',
-              ttft_mean_ms: '260.00',
-              latency_mean_ms: '1150.00',
-            },
-          } : {}),
+          metric: board === 'ttft' ? '260.00' : board === 'usage' ? '15000000' : board === 'cache' ? '64.50' : board === 'cost' ? '1842.60' : '96.40',
         },
       ];
       if (registered && !withdrawn) {
@@ -108,17 +98,7 @@ export function createFakeRankingServer() {
           display_name: displayName,
           avatar_id: '1',
           avatar_url: null,
-          metric: board === 'ttft' ? '320.00' : board === 'usage' ? '920000' : board === 'cache' ? '48.20' : '91.20',
-          ...(board === 'overall' ? {
-            details: {
-              total_tokens: '920000',
-              request_count: '180',
-              success_rate: '99.44',
-              cache_read_rate: '48.20',
-              ttft_mean_ms: '320.00',
-              latency_mean_ms: '1380.00',
-            },
-          } : {}),
+          metric: board === 'ttft' ? '320.00' : board === 'usage' ? '920000' : board === 'cache' ? '48.20' : board === 'cost' ? '12.40' : '91.20',
         });
       }
       json(response, 200, {
@@ -235,15 +215,27 @@ export async function runRankingAcceptance({ appURL, page, check, checkEventuall
     (await page.getByTestId('ranking-page').innerText()).includes('AlphaGateway'),
   );
 
-  // The overall board's specialty boards stand under its podium; one opens its full standings.
-  await checkEventually('overall board shows the TTFT leader among its specialty boards', async () =>
+  // Usage leads; a standing opens its seat with its readings on every board of the period.
+  await checkEventually('usage board leads with the seat\'s tokens', async () =>
+    fakeRanking.requests.some((req) => req.path === '/v1/leaderboards/usage/today')
+      && (await page.locator('[role="row"][data-ranking-client="10001"]').innerText()).includes('15.00 M'),
+  );
+  await page.locator('[role="row"][data-ranking-client="10001"]').click();
+  await checkEventually('a standing opens its seat with its spend from the cost board', async () =>
+    (await page.getByTestId('ranking-seat-board-cost').innerText()).includes('$1,842.60'),
+  );
+  await page.keyboard.press('Escape');
+  await page.getByTestId('ranking-seat-drawer').waitFor({ state: 'hidden' });
+
+  // The specialty boards stand under the podium; one opens its full standings.
+  await checkEventually('headline board shows the TTFT leader among its specialty boards', async () =>
     fakeRanking.requests.some((req) => req.path === '/v1/leaderboards/ttft/today')
       && (await page.getByTestId('ranking-specialty-ttft').innerText()).includes('AlphaGateway'),
   );
   await page.getByTestId('ranking-specialty-ttft').click();
   await page.getByTestId('ranking-specialty-modal').waitFor({ state: 'visible' });
   check('specialty board opens its full standings in a modal',
-    new URL(page.url()).searchParams.get('board') === 'ttft'
+    new URL(page.url()).searchParams.get('specialty') === 'ttft'
       && (await page.getByTestId('ranking-specialty-modal').innerText()).includes('AlphaGateway'));
   await page.keyboard.press('Escape');
   await page.getByTestId('ranking-specialty-modal').waitFor({ state: 'hidden' });

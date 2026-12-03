@@ -1,22 +1,16 @@
 import React from 'react';
 import { Tag } from '../../components/common/Tag';
 import { CrownOutlined } from '../../components/icons';
+import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { useI18n } from '../../i18n';
-import { useTokenDisplayStyle } from '../../types/tokenDisplayContext';
 import {
-  BOARD_METRIC_KIND,
   computeRankingMetricRatio,
-  formatRankingCount,
-  formatRankingDuration,
-  formatRankingExactCount,
-  formatRankingExactMetric,
-  formatRankingMetric,
-  formatRankingPercent,
   type RankingBoard,
   type RankingLeaderboardEntry,
 } from '../../types/ranking';
 import { RankingAvatar } from './RankingAvatar';
 import { BOARD_METRIC_KEYS } from './RankingBoardList';
+import { useRankingFormat } from './useRankingFormat';
 import styles from './RankingPage.module.css';
 
 const PLACES = [1, 2, 3] as const;
@@ -26,6 +20,7 @@ interface RankingPodiumProps {
   /** The board's published standings; the first three take the stand. */
   entries: readonly RankingLeaderboardEntry[];
   myClientId?: string;
+  onOpenSeat: (entry: RankingLeaderboardEntry) => void;
 }
 
 /**
@@ -67,17 +62,18 @@ export const RankingPlaceBadge: React.FC<{ place: number }> = ({ place }) => {
 };
 
 /**
- * The top three as a stand of cards above the list, each washed in its medal's hue. The DOM reads
- * first to third; the grid stands the champion in the middle, a step taller than the two beside
- * it. The cards keep their places across boards and periods, so a switch refills the same stand
+ * The top three as a stand of cards above the list, each washed in its medal's hue and carrying
+ * one figure, the board's reading, large enough to be read before anything else on the page. The
+ * DOM reads first to third; the grid stands the champion in the middle, a step taller than the two
+ * beside it. The cards keep their places across boards and periods, so a switch refills the same stand
  * and only its figures and bars change.
  */
-export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, myClientId }) => {
-  const { t, lang } = useI18n();
-  const { style: tokenStyle } = useTokenDisplayStyle();
+export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, myClientId, onOpenSeat }) => {
+  const { t } = useI18n();
+  const format = useRankingFormat();
+  // A phone stands the three in narrow columns, where spend reads compact.
+  const isPhone = useIsPhoneViewport();
   if (entries.length === 0) return null;
-  const kind = BOARD_METRIC_KIND[board];
-  const pointsUnit = t('ranking.boards.points_unit');
   const metricLabel = t(BOARD_METRIC_KEYS[board]);
   const leaderMetric = entries[0]?.metric;
 
@@ -87,14 +83,17 @@ export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, my
         const entry = entries[place - 1];
         if (!entry) return <li key={place} className={styles['stand-vacant']} data-place={place} aria-hidden="true" />;
         const isSelf = Boolean(myClientId && entry.client_id === myClientId);
-        const formatted = formatRankingMetric(entry.metric, kind, { style: tokenStyle, lang, pointsUnit });
-        const exact = formatRankingExactMetric(entry.metric, kind, pointsUnit);
+        const reading = format(board, entry.metric, true, isPhone);
         const ratio = computeRankingMetricRatio(entry.metric, board, leaderMetric);
-        const details = entry.details;
-        const tokens = formatRankingCount(details?.total_tokens, tokenStyle, lang);
-        const exactTokens = formatRankingExactCount(details?.total_tokens);
         return (
-          <li key={place} className={styles['stand']} data-place={place} data-ranking-stand={entry.client_id}>
+          // The whole stand takes the press; its name is the button a keyboard reaches.
+          <li
+            key={place}
+            className={styles['stand']}
+            data-place={place}
+            data-ranking-stand={entry.client_id}
+            onClick={() => onOpenSeat(entry)}
+          >
             <span className={styles['stand-place']} aria-hidden="true">{place}</span>
             <div className={styles['stand-head']}>
               <span className={styles['stand-avatar']}>
@@ -102,9 +101,9 @@ export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, my
                 <RankingPlaceBadge place={place} />
               </span>
               <div className={styles['stand-who']}>
-                <span className={styles['stand-name']} data-tip={entry.display_name} data-tip-overflow="">
-                  {entry.display_name}
-                </span>
+                <button type="button" className={styles['stand-name']} aria-haspopup="dialog">
+                  <span data-tip={entry.display_name} data-tip-overflow="">{entry.display_name}</span>
+                </button>
                 {isSelf ? (
                   <Tag tone="accent" size="small">{t('ranking.table.you_tag')}</Tag>
                 ) : (
@@ -113,27 +112,11 @@ export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, my
               </div>
             </div>
             <div className={styles['stand-reading']}>
-              <span className={styles['stand-value']} data-tip={exact !== formatted ? exact : undefined}>{formatted}</span>
+              <span className={styles['stand-value']} data-tip={reading.tip}>{reading.shown}</span>
               <span className={styles['stand-bar']} aria-hidden="true">
                 <span style={{ transform: `scaleX(${ratio})` }} />
               </span>
             </div>
-            {details && (
-              <dl className={styles['stand-facts']}>
-                <div>
-                  <dt>{t('ranking.table.tokens')}</dt>
-                  <dd data-tip={exactTokens !== tokens ? exactTokens : undefined}>{tokens}</dd>
-                </div>
-                <div>
-                  <dt>{t('ranking.table.success_rate')}</dt>
-                  <dd>{formatRankingPercent(details.success_rate)}</dd>
-                </div>
-                <div>
-                  <dt>{t('ranking.table.ttft')}</dt>
-                  <dd>{formatRankingDuration(details.ttft_mean_ms)}</dd>
-                </div>
-              </dl>
-            )}
           </li>
         );
       })}
