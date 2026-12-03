@@ -20,6 +20,8 @@ export interface TipRow {
   share?: string;
   /** A count or a measure rather than a name: drawn in the mono role, on one line. */
   isFigure?: boolean;
+  /** A share (0-100) drawn as a bar under the row, for a reading too small to draw where it sits. */
+  meter?: { value: number; color?: string };
 }
 
 export interface TipCard {

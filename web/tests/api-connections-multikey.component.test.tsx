@@ -279,7 +279,42 @@ it('renders balance badges in ApiConnectionTable only for recognized official pr
       disabled: false,
       key_configured: true,
     },
+    {
+      id: 'openai-compat-3',
+      family: 'openai-compatibility',
+      name: 'OpenCode Go',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://opencode.ai/zen/go/v1',
+      disabled: false,
+      key_configured: true,
+    },
+    {
+      id: 'openai-compat-4',
+      family: 'openai-compatibility',
+      name: 'OpenCode Zen',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://opencode.ai/zen/v1',
+      disabled: false,
+      key_configured: true,
+    },
   ];
+  const openCodeReading = (id: string, baseURL: string): ProviderBalanceItem => ({
+    provider_id: id,
+    official_provider: 'opencode',
+    display_name: 'OpenCode',
+    base_url: baseURL,
+    keys: [{
+      key_index: 0,
+      key_mask: 'sk-oc••••••••4321',
+      status: 'ok',
+      observed_at_ms: Date.now(),
+      opencode_go: {
+        rolling: { used_percent: 30, is_limited: false, resets_at_ms: Date.now() + 3_600_000 },
+        weekly: { used_percent: 40, is_limited: false, resets_at_ms: Date.now() + 86_400_000 },
+        monthly: { used_percent: 50, is_limited: false, resets_at_ms: Date.now() + 864_000_000 },
+      },
+    }],
+  });
   const balances = new Map<string, ProviderBalanceItem>([
     ['openai-compat-0', {
       provider_id: 'openai-compat-0',
@@ -310,6 +345,9 @@ it('renders balance badges in ApiConnectionTable only for recognized official pr
         openrouter: { total_credits: 100, total_usage: 40, remaining_credits: 60 },
       }],
     }],
+    ['openai-compat-3', openCodeReading('openai-compat-3', 'https://opencode.ai/zen/go/v1')],
+    // A reading left from when the row pointed at Go: the Zen lane has no usage, so no badge.
+    ['openai-compat-4', openCodeReading('openai-compat-4', 'https://opencode.ai/zen/v1')],
   ]);
 
   const onRefreshBalance = vi.fn();
@@ -336,10 +374,13 @@ it('renders balance badges in ApiConnectionTable only for recognized official pr
   );
   try {
     const badges = await screen.findAllByTestId('api-connection-balance-badge');
-    expect(badges).toHaveLength(2);
+    expect(badges).toHaveLength(3);
     expect(badges[0].tagName).toBe('BUTTON');
     expect(badges[0].textContent).toBe('¥110.00');
     expect(badges[1].textContent).toBe('$60.00');
+    // OpenCode Go: the 5-hour and monthly shares left, as two figures in one badge.
+    expect(badges[2].textContent).toBe('5h70%Mo50%');
+    expect(badges[2].getAttribute('aria-label')).toBe('Usage left: 5h 70%, Mo 50% (click to refresh)');
     expect(badges[1].getAttribute('aria-busy')).toBe('true');
     fireEvent.click(badges[0]);
     expect(onRefreshBalance).toHaveBeenCalledTimes(1);
@@ -503,6 +544,55 @@ it('keeps a manual disabled balance check when an earlier drawer GET resolves la
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.getByText('$37.50')).toBeTruthy();
     expect(screen.queryByText('Not yet queried for the current key')).toBeNull();
+  } finally { view.unmount(); }
+});
+
+it('reads OpenCode Go usage limits for a draft key into quota window cards', async () => {
+  const api = installOmcApi();
+  const bodies: unknown[] = [];
+  api.on('POST', '/management/providers/balances/refresh', (request) => {
+    bodies.push(request.body);
+    return {
+      providers: [{
+        provider_id: '',
+        official_provider: 'opencode',
+        display_name: 'OpenCode',
+        base_url: 'https://opencode.ai/inference/go/openai/v1',
+        keys: [{
+          key_index: 0,
+          key_mask: 'sk-oc••••••••4321',
+          status: 'ok',
+          observed_at_ms: Date.now(),
+          opencode_go: {
+            rolling: { used_percent: 30, is_limited: false, resets_at_ms: Date.now() + 3_600_000 },
+            weekly: { used_percent: 100, is_limited: true, resets_at_ms: Date.now() + 86_400_000 },
+            monthly: { used_percent: 50, is_limited: false, resets_at_ms: Date.now() + 864_000_000 },
+          },
+        }],
+      }],
+    };
+  });
+  const openCode = OFFICIAL_PROVIDERS.find((p) => p.id === 'opencode')!;
+  const view = renderWithOmc(
+    <ApiConnectionBalanceSection
+      official={openCode}
+      isOpen
+      onToggle={() => {}}
+      balanceKey={{ draft: '', onDraftChange: () => {}, isStored: false, isRemoved: false, onRemovedChange: () => {} }}
+      baseURL="https://opencode.ai/inference/go/openai/v1"
+      keys={[{ id: 'k1', apiKey: 'sk-oc-draft', proxyUrl: '' }]}
+      isStoredDirty
+    />,
+  );
+  try {
+    expect(screen.getByText('OpenCode Go Usage')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Check usage' }));
+    expect(await screen.findByText('5-hour limit')).toBeTruthy();
+    expect(screen.getByText('Weekly limit')).toBeTruthy();
+    expect(screen.getByText('Monthly limit')).toBeTruthy();
+    expect(screen.getByText('70%')).toBeTruthy();
+    expect(screen.getByText('0%')).toBeTruthy();
+    expect(bodies).toEqual([{ base_url: 'https://opencode.ai/inference/go/openai/v1', keys: [{ key_index: 0, api_key: 'sk-oc-draft', proxy_url: '' }] }]);
   } finally { view.unmount(); }
 });
 

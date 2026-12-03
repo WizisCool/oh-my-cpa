@@ -1,4 +1,6 @@
-import type { TFunc } from '../../i18n';
+import type { MessageKey, TFunc } from '../../i18n';
+import { quotaResetCountdown } from '../../pages/quota/quotaFormat';
+import { quotaRemainingStroke, QUOTA_LOW_PERCENT } from '../../pages/quota/quotaThresholds';
 import {
   currencySymbol,
   formatCurrency,
@@ -9,6 +11,8 @@ import {
 import type {
   DeepSeekBalance,
   DeepSeekCurrencyBalance,
+  OpenCodeGoMeter,
+  OpenCodeGoUsage,
   ProviderBalanceItem,
   ProviderBalancesResponse,
   ProviderItem,
@@ -19,8 +23,18 @@ import { formatErrorCode, formatTimeAgo } from '../../utils/format';
 import zonedDate from '../../utils/time';
 import type { TipCard, TipRow } from '../common/tipCard';
 
+/** One figure of a reading that has more than one, such as OpenCode Go's 5-hour and weekly limits. */
+export interface ProviderBalanceSegment {
+  key: string;
+  label: string;
+  value: string;
+  tone?: 'warn' | 'danger';
+}
+
 export interface ProviderBalanceBadgeSummary {
   text: string;
+  /** Set when the reading is several figures, drawn side by side with a rule between them. */
+  segments?: readonly ProviderBalanceSegment[];
   /** Phone-safe static text that adds a non-color unavailable indicator when no tooltip exists. */
   staticText: string;
   label: string;
@@ -49,6 +63,76 @@ export function formatProviderCurrencyAmount(currency: string, raw: string | num
     return `${currencySymbol(code)}${rawText}`;
   }
   return code ? `${code} ${rawText}` : rawText;
+}
+
+/**
+ * The words a provider's reading goes by: DeepSeek and OpenRouter report an account balance,
+ * OpenCode Go the usage limits of a subscription.
+ */
+export function balanceCopyKeys(officialProvider: string) {
+  if (officialProvider === 'opencode') {
+    return {
+      title: 'pro.usage_title_opencode',
+      // The tooltip lists shares left, so its heading says so once rather than every row.
+      tipHeading: 'pro.usage_tip_heading',
+      refreshOne: 'pro.usage_refresh_one',
+      badgeLabel: 'pro.usage_badge_label',
+      badgeRefreshLabel: 'pro.usage_badge_refresh_label',
+      refreshedOneToast: 'pro.usage_refreshed_one_toast',
+      keyRequired: 'pro.usage_key_required',
+    } as const satisfies Record<string, MessageKey>;
+  }
+  return {
+    title: officialProvider === 'deepseek' ? 'pro.balance_title_deepseek' : 'pro.balance_title_openrouter',
+    tipHeading: officialProvider === 'deepseek' ? 'pro.balance_title_deepseek' : 'pro.balance_title_openrouter',
+    refreshOne: 'pro.balance_refresh_one',
+    badgeLabel: 'pro.balance_badge_label',
+    badgeRefreshLabel: 'pro.balance_badge_refresh_label',
+    refreshedOneToast: 'pro.balance_refreshed_one_toast',
+    keyRequired: 'pro.balance_key_required',
+  } as const satisfies Record<string, MessageKey>;
+}
+
+/**
+ * OpenCode Go's limits, shortest first. The row's badge always shows the 5-hour and monthly
+ * shares; the weekly one joins them only once it runs low, since a used-up weekly limit stops
+ * requests too.
+ */
+export const OPENCODE_GO_WINDOWS = [
+  { id: 'rolling', kind: 'five_hour', name: 'quota.window_five_hour', short: 'pro.usage_short_rolling', isAlwaysShown: true },
+  { id: 'weekly', kind: 'weekly', name: 'quota.window_weekly', short: 'pro.usage_short_weekly', isAlwaysShown: false },
+  { id: 'monthly', kind: 'monthly', name: 'quota.window_monthly', short: 'pro.usage_short_monthly', isAlwaysShown: true },
+] as const satisfies ReadonlyArray<{
+  id: keyof OpenCodeGoUsage;
+  kind: 'five_hour' | 'weekly' | 'monthly';
+  name: MessageKey;
+  short: MessageKey;
+  isAlwaysShown: boolean;
+}>;
+
+/** The share of a limit still left, as the OAuth quota reads its windows; a limited meter has none. */
+export function openCodeGoRemainingPercent(meter: OpenCodeGoMeter): number {
+  if (meter.is_limited) return 0;
+  return Math.round(Math.max(0, Math.min(100, 100 - meter.used_percent)));
+}
+
+/**
+ * A share left in words: quiet while requests still go through, warn once it is nearly gone, danger
+ * when it is used up and the subscription stops serving. The bars keep the quota's three colour
+ * bands; text this small takes a tone only for an exception.
+ */
+function remainingTone(remaining: number): 'warn' | 'danger' | undefined {
+  if (remaining <= 0) return 'danger';
+  if (remaining < QUOTA_LOW_PERCENT) return 'warn';
+  return undefined;
+}
+
+function openCodeGoSegments(usage: OpenCodeGoUsage, t: TFunc): ProviderBalanceSegment[] {
+  return OPENCODE_GO_WINDOWS.flatMap((window) => {
+    const remaining = openCodeGoRemainingPercent(usage[window.id]);
+    if (!window.isAlwaysShown && remaining >= QUOTA_LOW_PERCENT) return [];
+    return [{ key: window.id, label: t(window.short), value: `${remaining}%`, tone: remainingTone(remaining) }];
+  });
 }
 
 export function pickPrimaryDeepSeekCurrency(ds: DeepSeekBalance): DeepSeekCurrencyBalance | undefined {
@@ -101,7 +185,7 @@ function singleKeySummaryText(
   officialProvider: string,
   key: ProviderKeyBalance,
   t: TFunc,
-): { text: string; unavailableText?: string; tone?: 'warn' | 'danger' } {
+): { text: string; unavailableText?: string; tone?: 'warn' | 'danger'; segments?: ProviderBalanceSegment[] } {
   if (key.status === 'unfetched') return { text: '—' };
   if (key.status === 'error') return { text: t('pro.balance_error_short'), tone: 'warn' };
   if (officialProvider === 'deepseek' && key.deepseek) {
@@ -122,6 +206,15 @@ function singleKeySummaryText(
   if (officialProvider === 'openrouter' && key.openrouter) {
     const remaining = key.openrouter.remaining_credits;
     return { text: formatCurrency(remaining, USD_CURRENCY), tone: remaining <= 0 ? 'warn' : undefined };
+  }
+  if (officialProvider === 'opencode' && key.opencode_go) {
+    // Each figure carries its own tone, so a used-up weekly limit does not paint a healthy
+    // 5-hour one beside it.
+    const segments = openCodeGoSegments(key.opencode_go, t);
+    return {
+      text: segments.map((segment) => t('pro.usage_segment', { window: segment.label, value: segment.value })).join(', '),
+      segments,
+    };
   }
   return { text: '—' };
 }
@@ -145,10 +238,11 @@ export function summarizeApiConnectionBalanceBadge(
   const staticText = summary.unavailableText ?? summary.text;
   return {
     text: summary.text,
+    ...(summary.segments ? { segments: summary.segments } : {}),
     staticText,
     tone: summary.tone,
     status: primary.status,
-    label: t('pro.balance_badge_label', { summary: staticText }),
+    label: t(balanceCopyKeys(item.official_provider).badgeLabel, { summary: staticText }),
   };
 }
 
@@ -157,9 +251,7 @@ export function buildApiConnectionBalanceTipCard(
   t: TFunc,
   nowMS = Date.now(),
 ): TipCard {
-  const heading = item.official_provider === 'deepseek'
-    ? t('pro.balance_title_deepseek')
-    : t('pro.balance_title_openrouter');
+  const heading = t(balanceCopyKeys(item.official_provider).tipHeading);
   const rows: TipRow[] = [];
   const notes: string[] = [];
 
@@ -229,6 +321,21 @@ export function buildApiConnectionBalanceTipCard(
           isFigure: true,
         },
       );
+    } else if (item.official_provider === 'opencode' && key.opencode_go) {
+      const usage = key.opencode_go;
+      for (const window of OPENCODE_GO_WINDOWS) {
+        const meter = usage[window.id];
+        const remaining = openCodeGoRemainingPercent(meter);
+        const reset = quotaResetCountdown({ reset_at_ms: meter.resets_at_ms }, nowMS, t);
+        rows.push({
+          label: t(window.name),
+          value: `${remaining}%`,
+          tone: remainingTone(remaining),
+          share: !reset || reset === t('quota.recovered') ? reset || undefined : t('quota.capacity_resets', { when: reset }),
+          isFigure: true,
+          meter: { value: remaining, color: quotaRemainingStroke(remaining) },
+        });
+      }
     }
   }
 

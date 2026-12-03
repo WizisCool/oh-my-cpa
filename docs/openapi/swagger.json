@@ -7504,7 +7504,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Return the latest cached balance observations for enabled official DeepSeek providers and enabled OpenRouter providers with a stored management key (or a single named provider including disabled ones), without making outbound requests to DeepSeek or OpenRouter.",
+        "description": "Return the latest cached balance and usage-limit observations for enabled official DeepSeek and OpenCode Go providers and enabled OpenRouter providers with a stored management key (or a single named provider including disabled ones), without making outbound requests to those providers.",
         "produces": [
           "application/json"
         ],
@@ -7555,7 +7555,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Query DeepSeek's balance API with a provider's API keys, or OpenRouter's credits API with its stored management key, for enabled stored providers or an unsaved draft in the editor. Disabled stored providers are skipped or refused unless include_disabled is true.",
+        "description": "Query DeepSeek's balance API or OpenCode Go's usage API with a provider's API keys, or OpenRouter's credits API with its stored management key, for enabled stored providers or an unsaved draft in the editor. Disabled stored providers are skipped or refused unless include_disabled is true.",
         "consumes": [
           "application/json"
         ],
@@ -17354,6 +17354,34 @@
         }
       }
     },
+    "api.OpenCodeGoMeterDTO": {
+      "type": "object",
+      "properties": {
+        "is_limited": {
+          "type": "boolean"
+        },
+        "resets_at_ms": {
+          "type": "integer"
+        },
+        "used_percent": {
+          "type": "integer"
+        }
+      }
+    },
+    "api.OpenCodeGoUsageDTO": {
+      "type": "object",
+      "properties": {
+        "monthly": {
+          "$ref": "#/definitions/api.OpenCodeGoMeterDTO"
+        },
+        "rolling": {
+          "$ref": "#/definitions/api.OpenCodeGoMeterDTO"
+        },
+        "weekly": {
+          "$ref": "#/definitions/api.OpenCodeGoMeterDTO"
+        }
+      }
+    },
     "api.OpenRouterCreditsDTO": {
       "type": "object",
       "properties": {
@@ -18247,6 +18275,9 @@
         },
         "observed_at_ms": {
           "type": "integer"
+        },
+        "opencode_go": {
+          "$ref": "#/definitions/api.OpenCodeGoUsageDTO"
         },
         "openrouter": {
           "$ref": "#/definitions/api.OpenRouterCreditsDTO"

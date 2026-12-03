@@ -660,6 +660,78 @@ test('API Connections helpers', () => {
   };
   assert.equal(summarizeApiConnectionBalanceBadge(spentOpenRouter, tEn)?.tone, 'warn');
 
+  // OpenCode Go reports usage limits on its Go lanes only; Zen on the same host has none.
+  assert.equal(recognizeOfficialProvider('https://opencode.ai/zen/go/v1')?.supportsBalance, true);
+  assert.equal(recognizeOfficialProvider('https://opencode.ai/inference/go/openai/v1')?.supportsBalance, true);
+  assert.equal(recognizeOfficialProvider('https://opencode.ai/zen/v1')?.supportsBalance, false);
+  assert.equal(recognizeOfficialProvider('https://opencode.ai/zen/gold/v1')?.supportsBalance, false);
+  assert.equal(recognizeOfficialProvider('https://opencode.ai/zen/v1'), recognizeOfficialProvider('https://opencode.ai/'));
+
+  const nowMS = 1_700_000_000_000;
+  const openCodeItem: ProviderBalanceItem = {
+    provider_id: 'openai-compat-2',
+    official_provider: 'opencode',
+    display_name: 'OpenCode Go',
+    base_url: 'https://opencode.ai/zen/go/v1',
+    keys: [{
+      key_index: 0,
+      key_mask: 'sk-oc••••••••4321',
+      status: 'ok',
+      observed_at_ms: nowMS,
+      opencode_go: {
+        rolling: { used_percent: 30, is_limited: false, resets_at_ms: nowMS + 2 * 3_600_000 },
+        weekly: { used_percent: 90, is_limited: false, resets_at_ms: nowMS + 3 * 86_400_000 },
+        monthly: { used_percent: 50, is_limited: false, resets_at_ms: nowMS + 20 * 86_400_000 },
+      },
+    }],
+  };
+  // The badge reads the 5-hour and monthly shares left; the weekly one joins only once it runs
+  // low, and a figure takes a tone only when nearly gone or used up.
+  assert.deepEqual(summarizeApiConnectionBalanceBadge(openCodeItem, tEn), {
+    text: '5h 70%, Wk 10%, Mo 50%',
+    segments: [
+      { key: 'rolling', label: '5h', value: '70%', tone: undefined },
+      { key: 'weekly', label: 'Wk', value: '10%', tone: 'warn' },
+      { key: 'monthly', label: 'Mo', value: '50%', tone: undefined },
+    ],
+    staticText: '5h 70%, Wk 10%, Mo 50%',
+    tone: undefined,
+    status: 'ok',
+    label: 'Usage left: 5h 70%, Wk 10%, Mo 50%',
+  });
+  const quietWeekly: ProviderBalanceItem = {
+    ...openCodeItem,
+    keys: [{ ...openCodeItem.keys[0], opencode_go: { ...openCodeItem.keys[0].opencode_go!, weekly: { used_percent: 40, is_limited: false, resets_at_ms: nowMS + 86_400_000 } } }],
+  };
+  assert.equal(summarizeApiConnectionBalanceBadge(quietWeekly, tEn)?.text, '5h 70%, Mo 50%');
+  // The tooltip has room for all three limits, each with its bar and reset.
+  const ocTip = buildApiConnectionBalanceTipCard(openCodeItem, tEn, nowMS);
+  assert.equal(ocTip.heading, 'OpenCode Go usage left');
+  assert.deepEqual(ocTip.rows?.map((row) => [row.label, row.value, row.meter?.value]), [
+    ['quota.window_five_hour', '70%', 70],
+    ['quota.window_weekly', '10%', 10],
+    ['quota.window_monthly', '50%', 50],
+  ]);
+  assert.equal(ocTip.rows?.every((row) => Boolean(row.share)), true);
+  // A used-up limit is danger on its own figure; the healthy ones beside it stay quiet.
+  const limitedOpenCode: ProviderBalanceItem = {
+    ...openCodeItem,
+    keys: [{
+      ...openCodeItem.keys[0],
+      opencode_go: {
+        ...openCodeItem.keys[0].opencode_go!,
+        monthly: { used_percent: 100, is_limited: true, resets_at_ms: nowMS + 86_400_000 },
+      },
+    }],
+  };
+  const limitedBadge = summarizeApiConnectionBalanceBadge(limitedOpenCode, tEn);
+  assert.equal(limitedBadge?.tone, undefined);
+  assert.deepEqual(limitedBadge?.segments?.map((segment) => [segment.key, segment.value, segment.tone]), [
+    ['rolling', '70%', undefined],
+    ['weekly', '10%', 'warn'],
+    ['monthly', '0%', 'danger'],
+  ]);
+
   const merged = mergeApiConnectionBalancesResponse(
     { providers: [deepSeekItem, openRouterItem] },
     { providers: [{ ...openRouterItem, display_name: 'Updated OR' }] },

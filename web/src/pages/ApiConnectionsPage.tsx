@@ -48,6 +48,7 @@ import type {
   RefreshProviderBalancesPayload,
 } from '../types/providers';
 import {
+  balanceCopyKeys,
   filterEnabledConnectionBalances,
   formatKeyBalanceError,
   isStoredConnectionDisabled,
@@ -281,7 +282,7 @@ export const ApiConnectionsPage: React.FC = () => {
   );
 
   // An API connection has a balance to refresh once it is enabled and the server can read it:
-  // DeepSeek always, OpenRouter once its management key is stored.
+  // DeepSeek and OpenCode Go always, OpenRouter once its management key is stored.
   const hasConnectionBalances = balancesByConnectionId.size > 0;
 
   const handleRefreshAllBalances = async () => {
@@ -341,7 +342,7 @@ export const ApiConnectionsPage: React.FC = () => {
       } else if (response.persist_error) {
         toast.warning(t('pro.balance_persist_warning'));
       } else {
-        toast.success(t('pro.balance_refreshed_one_toast', { name: apiConnection.name }));
+        toast.success(t(balanceCopyKeys(refreshed?.official_provider ?? '').refreshedOneToast, { name: apiConnection.name }));
       }
     } catch (err) {
       toast.error(describeError(err));

@@ -163,7 +163,9 @@ which browsers load as images rather than through an OMC outbound proxy.
 
 Official balance checks send credentials directly from OMC only to hardcoded official
 HTTPS endpoints with same-origin redirect guards and fixed local diagnostics: DeepSeek's
-`https://api.deepseek.com/user/balance` with each provider API key, and OpenRouter's
+`https://api.deepseek.com/user/balance` and OpenCode Go's
+`https://opencode.ai/inference/go/v1/usage` (Go lanes only, not Zen) with each provider
+API key, and OpenRouter's
 `https://openrouter.ai/api/v1/credits` with an OpenRouter management key. The management
 key is account-level and never serves requests, so it is not a CPA field: OMC stores it
 per provider row, sealed with the instance cipher in a positional overlay that moves with

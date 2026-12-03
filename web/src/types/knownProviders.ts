@@ -16,6 +16,11 @@ export interface OfficialProviderSpec {
   readonly requiresSessionHeader?: boolean;
   readonly supportsBalance?: boolean;
   /**
+   * Narrows `supportsBalance` to the endpoint paths whose account the query describes: OpenCode's
+   * host serves both the Go subscription and the Zen pay-as-you-go lane, and only Go reports usage.
+   */
+  readonly balancePathPrefixes?: readonly string[];
+  /**
    * The balance is read with a separate account key rather than the provider's API keys, and
    * stays off until the operator stores it. `createURL` is where the provider issues that key.
    */
@@ -29,7 +34,9 @@ export const OFFICIAL_PROVIDERS: readonly OfficialProviderSpec[] = [
     iconId: 'OpenCode',
     hosts: ['opencode.ai'],
     requiresSessionHeader: true,
-    supportsBalance: false,
+    supportsBalance: true,
+    // Go is served at /inference/go and, for older clients, /zen/go; plain /zen is Zen.
+    balancePathPrefixes: ['/inference/go', '/zen/go'],
   },
   {
     id: 'deepseek',
@@ -81,7 +88,18 @@ function matchesAnyPathPrefix(pathname: string, prefixes: readonly string[]): bo
   return false;
 }
 
-/** Matches an official provider specification from an HTTPS endpoint URL. */
+// One stable object per provider for an endpoint outside its balance paths, so a recognised spec
+// can be compared and memoised by identity.
+const WITHOUT_BALANCE = new Map<KnownProviderId, OfficialProviderSpec>(
+  OFFICIAL_PROVIDERS
+    .filter((spec) => spec.balancePathPrefixes?.length)
+    .map((spec) => [spec.id, { ...spec, supportsBalance: false }] as const),
+);
+
+/**
+ * Matches an official provider specification from an HTTPS endpoint URL. The spec's
+ * `supportsBalance` describes this endpoint: it is false on a path outside `balancePathPrefixes`.
+ */
 export function recognizeOfficialProvider(baseURL: string | undefined): OfficialProviderSpec | undefined {
   const parsed = parseOfficialHTTPSURL(baseURL);
   if (!parsed) return undefined;
@@ -90,6 +108,9 @@ export function recognizeOfficialProvider(baseURL: string | undefined): Official
     if (!spec.hosts.includes(host)) continue;
     if (spec.pathPrefixes && spec.pathPrefixes.length > 0 && !matchesAnyPathPrefix(parsed.pathname, spec.pathPrefixes)) {
       continue;
+    }
+    if (spec.balancePathPrefixes?.length && !matchesAnyPathPrefix(parsed.pathname, spec.balancePathPrefixes)) {
+      return WITHOUT_BALANCE.get(spec.id) ?? spec;
     }
     return spec;
   }

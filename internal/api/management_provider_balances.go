@@ -26,6 +26,7 @@ import (
 const (
 	deepSeekBalanceEndpoint  = "https://api.deepseek.com/user/balance"
 	openRouterCreditsURL     = "https://openrouter.ai/api/v1/credits"
+	openCodeGoUsageURL       = "https://opencode.ai/inference/go/v1/usage"
 	providerBalanceTimeout   = 15 * time.Second
 	providerBalanceMaxBytes  = 1 * 1024 * 1024
 	providerBalanceRedirects = 5
@@ -67,6 +68,20 @@ type OpenRouterCreditsDTO struct {
 	RemainingCredits float64 `json:"remaining_credits"`
 }
 
+// OpenCodeGoMeterDTO reports one OpenCode Go usage limit: the share used and when it resets.
+type OpenCodeGoMeterDTO struct {
+	UsedPercent int   `json:"used_percent"`
+	IsLimited   bool  `json:"is_limited"`
+	ResetsAtMS  int64 `json:"resets_at_ms"`
+}
+
+// OpenCodeGoUsageDTO reports the OpenCode Go subscription's three usage limits for one API key.
+type OpenCodeGoUsageDTO struct {
+	Rolling OpenCodeGoMeterDTO `json:"rolling"`
+	Weekly  OpenCodeGoMeterDTO `json:"weekly"`
+	Monthly OpenCodeGoMeterDTO `json:"monthly"`
+}
+
 // ProviderKeyBalanceDTO reports the latest cached or freshly queried balance reading for one provider key.
 type ProviderKeyBalanceDTO struct {
 	KeyIndex     int                   `json:"key_index"`
@@ -77,6 +92,7 @@ type ProviderKeyBalanceDTO struct {
 	HTTPStatus   int                   `json:"http_status,omitempty"`
 	DeepSeek     *DeepSeekBalanceDTO   `json:"deepseek,omitempty"`
 	OpenRouter   *OpenRouterCreditsDTO `json:"openrouter,omitempty"`
+	OpenCodeGo   *OpenCodeGoUsageDTO   `json:"opencode_go,omitempty"`
 }
 
 // ProviderBalanceItemDTO groups balance and limit readings for one recognized official AI provider.
@@ -126,6 +142,7 @@ type cachedProviderKeyBalance struct {
 	HTTPStatus       int                   `json:"http_status,omitempty"`
 	DeepSeek         *DeepSeekBalanceDTO   `json:"deepseek,omitempty"`
 	OpenRouter       *OpenRouterCreditsDTO `json:"openrouter,omitempty"`
+	OpenCodeGo       *OpenCodeGoUsageDTO   `json:"opencode_go,omitempty"`
 }
 
 type balanceRouteMode uint8
@@ -162,7 +179,7 @@ type balanceProviderTarget struct {
 }
 
 // @Summary List cached official provider balances
-// @Description Return the latest cached balance observations for enabled official DeepSeek providers and enabled OpenRouter providers with a stored management key (or a single named provider including disabled ones), without making outbound requests to DeepSeek or OpenRouter.
+// @Description Return the latest cached balance and usage-limit observations for enabled official DeepSeek and OpenCode Go providers and enabled OpenRouter providers with a stored management key (or a single named provider including disabled ones), without making outbound requests to those providers.
 // @Tags Providers
 // @Produce json
 // @Security CookieAuth
@@ -203,7 +220,7 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 }
 
 // @Summary Refresh official provider balances
-// @Description Query DeepSeek's balance API with a provider's API keys, or OpenRouter's credits API with its stored management key, for enabled stored providers or an unsaved draft in the editor. Disabled stored providers are skipped or refused unless include_disabled is true.
+// @Description Query DeepSeek's balance API or OpenCode Go's usage API with a provider's API keys, or OpenRouter's credits API with its stored management key, for enabled stored providers or an unsaved draft in the editor. Disabled stored providers are skipped or refused unless include_disabled is true.
 // @Tags Providers
 // @Accept json
 // @Produce json
@@ -641,6 +658,8 @@ func officialBalanceEndpointFor(id providerid.ID) string {
 	switch id {
 	case providerid.IDOpenRouter:
 		return openRouterCreditsURL
+	case providerid.IDOpenCode:
+		return openCodeGoUsageURL
 	default:
 		return deepSeekBalanceEndpoint
 	}
@@ -787,6 +806,7 @@ func (h *Handler) persistProviderBalanceResults(
 				HTTPStatus:       reading.HTTPStatus,
 				DeepSeek:         reading.DeepSeek,
 				OpenRouter:       reading.OpenRouter,
+				OpenCodeGo:       reading.OpenCodeGo,
 			}
 		}
 	}
@@ -840,6 +860,7 @@ func projectProviderBalanceFromCache(target balanceProviderTarget, cache map[str
 					HTTPStatus:   cached.HTTPStatus,
 					DeepSeek:     cached.DeepSeek,
 					OpenRouter:   cached.OpenRouter,
+					OpenCodeGo:   cached.OpenCodeGo,
 				})
 				continue
 			}
@@ -995,6 +1016,16 @@ func (h *Handler) fetchSingleProviderKeyBalance(ctx context.Context, id provider
 		}
 		reading.Status = "ok"
 		reading.OpenRouter = orBal
+	case providerid.IDOpenCode:
+		usage, statusCode, fetchErr := fetchOpenCodeGoUsage(reqCtx, client, key.apiKey)
+		reading.HTTPStatus = statusCode
+		if fetchErr != nil {
+			reading.Status = "error"
+			reading.Error = fetchErr.Error()
+			return reading
+		}
+		reading.Status = "ok"
+		reading.OpenCodeGo = usage
 	default:
 		reading.Status = "error"
 		reading.Error = "unsupported provider"
@@ -1174,6 +1205,55 @@ func fetchOpenRouterCredits(ctx context.Context, client *http.Client, management
 		TotalUsage:       *payload.Data.TotalUsage,
 		RemainingCredits: remaining,
 	}, statusCode, nil
+}
+
+// fetchOpenCodeGoUsage reads the Go subscription's 5-hour (rolling), weekly and monthly limits.
+// A key without a Go subscription is refused with 403.
+func fetchOpenCodeGoUsage(ctx context.Context, client *http.Client, apiKey string) (*OpenCodeGoUsageDTO, int, error) {
+	body, statusCode, err := performOfficialBalanceGET(ctx, client, openCodeGoUsageURL, apiKey)
+	if err != nil {
+		return nil, statusCode, err
+	}
+	type meter struct {
+		Status   string   `json:"status"`
+		Percent  *float64 `json:"percent"`
+		ResetsAt string   `json:"resetsAt"`
+	}
+	var payload struct {
+		Usage *struct {
+			Rolling *meter `json:"rolling"`
+			Weekly  *meter `json:"weekly"`
+			Monthly *meter `json:"monthly"`
+		} `json:"usage"`
+	}
+	invalid := errors.New("invalid OpenCode Go usage response")
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Usage == nil {
+		return nil, statusCode, invalid
+	}
+	parse := func(m *meter) (OpenCodeGoMeterDTO, bool) {
+		if m == nil || m.Percent == nil || !allFiniteFloats(*m.Percent) || *m.Percent < 0 || *m.Percent > 100 {
+			return OpenCodeGoMeterDTO{}, false
+		}
+		if m.Status != "ok" && m.Status != "rate-limited" {
+			return OpenCodeGoMeterDTO{}, false
+		}
+		resetsAt, err := time.Parse(time.RFC3339Nano, m.ResetsAt)
+		if err != nil {
+			return OpenCodeGoMeterDTO{}, false
+		}
+		return OpenCodeGoMeterDTO{
+			UsedPercent: int(math.Round(*m.Percent)),
+			IsLimited:   m.Status == "rate-limited",
+			ResetsAtMS:  resetsAt.UnixMilli(),
+		}, true
+	}
+	rolling, okRolling := parse(payload.Usage.Rolling)
+	weekly, okWeekly := parse(payload.Usage.Weekly)
+	monthly, okMonthly := parse(payload.Usage.Monthly)
+	if !okRolling || !okWeekly || !okMonthly {
+		return nil, statusCode, invalid
+	}
+	return &OpenCodeGoUsageDTO{Rolling: rolling, Weekly: weekly, Monthly: monthly}, statusCode, nil
 }
 
 func validateBalanceCurrency(raw string) (string, bool) {

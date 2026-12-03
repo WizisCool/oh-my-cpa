@@ -423,6 +423,109 @@ func TestProviderBalancesUpstreamValidationAndTransportDiagnostic(t *testing.T) 
 	}
 }
 
+func TestProviderBalancesOpenCodeGoUsage(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	const (
+		goKey  = "opencode-go-fixture-key-alpha"
+		zenKey = "opencode-zen-fixture-key-alpha"
+	)
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders = append(fixture.state.oaiProviders,
+		map[string]any{
+			"name":            "OpenCode Go",
+			"base-url":        "https://opencode.ai/zen/go/v1",
+			"api-key-entries": []map[string]any{{"api-key": goKey}},
+			"models":          []map[string]string{{"name": "kimi-k3"}},
+		},
+		map[string]any{
+			"name":            "OpenCode Zen",
+			"base-url":        "https://opencode.ai/zen/v1",
+			"api-key-entries": []map[string]any{{"api-key": zenKey}},
+			"models":          []map[string]string{{"name": "kimi-k3"}},
+		},
+	)
+	fixture.state.mu.Unlock()
+
+	var calls atomic.Int32
+	usageBody := `{"usage": {
+		"rolling": {"status": "ok", "percent": 30, "resetsAt": "2026-11-21T15:00:00.000Z"},
+		"weekly": {"status": "rate-limited", "percent": 100, "resetsAt": "2026-11-23T00:00:00.000Z"},
+		"monthly": {"status": "ok", "percent": 49.6, "resetsAt": "2026-12-01T00:00:00.000Z"}
+	}}`
+	fixture.handler.outboundTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if req.URL.String() != openCodeGoUsageURL || req.Header.Get("Authorization") != "Bearer "+goKey {
+			t.Errorf("unexpected usage request %s auth=%q", req.URL, req.Header.Get("Authorization"))
+			return jsonHTTPResponse(http.StatusUnauthorized, `{}`), nil
+		}
+		return jsonHTTPResponse(http.StatusOK, usageBody), nil
+	})
+
+	// Only the Go lane is a usage target; the Zen lane on the same host is not.
+	resp, rawBody := doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", `{}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("refresh status = %d body=%s", resp.StatusCode, rawBody)
+	}
+	var refreshed ProviderBalancesResponseDTO
+	if err := json.Unmarshal([]byte(rawBody), &refreshed); err != nil {
+		t.Fatalf("decode refresh: %v", err)
+	}
+	if len(refreshed.Providers) != 1 || refreshed.Providers[0].OfficialProvider != "opencode" || calls.Load() != 1 {
+		t.Fatalf("expected one OpenCode Go target read once, got %+v (calls=%d)", refreshed.Providers, calls.Load())
+	}
+	got := refreshed.Providers[0].Keys[0]
+	want := OpenCodeGoUsageDTO{
+		Rolling: OpenCodeGoMeterDTO{UsedPercent: 30, ResetsAtMS: time.Date(2026, 11, 21, 15, 0, 0, 0, time.UTC).UnixMilli()},
+		Weekly:  OpenCodeGoMeterDTO{UsedPercent: 100, IsLimited: true, ResetsAtMS: time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC).UnixMilli()},
+		Monthly: OpenCodeGoMeterDTO{UsedPercent: 50, ResetsAtMS: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).UnixMilli()},
+	}
+	if got.Status != "ok" || got.OpenCodeGo == nil || *got.OpenCodeGo != want || strings.Contains(string(rawBody), goKey) {
+		t.Fatalf("unexpected OpenCode Go reading: %+v (%s)", got, rawBody)
+	}
+
+	// The cached list serves the reading without another request.
+	resp, rawBody = doJSON(t, fixture.client, http.MethodGet, fixture.baseURL+providersEndpoint+"/balances", "")
+	var cached ProviderBalancesResponseDTO
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(rawBody), &cached) != nil ||
+		len(cached.Providers) != 1 || cached.Providers[0].Keys[0].OpenCodeGo == nil || *cached.Providers[0].Keys[0].OpenCodeGo != want || calls.Load() != 1 {
+		t.Fatalf("expected the cached OpenCode Go reading, got %d (%s) calls=%d", resp.StatusCode, rawBody, calls.Load())
+	}
+
+	// A Zen draft is refused before any request; a Go draft is read with the typed key.
+	resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh",
+		`{"base_url": "https://opencode.ai/zen/v1", "api_key": "`+zenKey+`"}`)
+	if resp.StatusCode != http.StatusBadRequest || calls.Load() != 1 {
+		t.Fatalf("expected 400 for a Zen draft without outbound calls, got %d (%s)", resp.StatusCode, rawBody)
+	}
+
+	// A key without a Go subscription and a malformed reading both come back as fixed errors.
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		wantErr string
+	}{
+		{"not subscribed", http.StatusForbidden, `{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}`, "HTTP 403: forbidden"},
+		{"percent out of range", http.StatusOK, strings.Replace(usageBody, `"percent": 30`, `"percent": 130`, 1), "invalid OpenCode Go usage response"},
+		{"unknown status", http.StatusOK, strings.Replace(usageBody, `"status": "ok"`, `"status": "paused"`, 1), "invalid OpenCode Go usage response"},
+		{"missing meter", http.StatusOK, `{"usage": {"rolling": {"status": "ok", "percent": 1, "resetsAt": "2026-11-21T15:00:00Z"}}}`, "invalid OpenCode Go usage response"},
+		{"bad reset", http.StatusOK, strings.Replace(usageBody, `"2026-11-21T15:00:00.000Z"`, `"soon"`, 1), "invalid OpenCode Go usage response"},
+	} {
+		fixture.handler.outboundTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			return jsonHTTPResponse(tc.status, tc.body), nil
+		})
+		resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh",
+			`{"base_url": "https://opencode.ai/inference/go/openai/v1", "keys": [{"api_key": "`+goKey+`"}]}`)
+		var out ProviderBalancesResponseDTO
+		if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(rawBody), &out) != nil {
+			t.Fatalf("%s: draft status = %d body=%s", tc.name, resp.StatusCode, rawBody)
+		}
+		if key := out.Providers[0].Keys[0]; key.Status != "error" || key.OpenCodeGo != nil || key.Error != tc.wantErr {
+			t.Fatalf("%s: expected %q, got %+v", tc.name, tc.wantErr, key)
+		}
+	}
+}
+
 func TestProviderBalancesRouteScopedCacheAndPartialPruningGuards(t *testing.T) {
 	fixture := newProviderTestFixture(t)
 	const (
