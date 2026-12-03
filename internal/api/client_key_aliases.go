@@ -83,30 +83,24 @@ func projectClientKeyUsageDTOs(usage []repository.ClientKeyUsage, buckets map[st
 	return out
 }
 
-// clientKeyUsageBuckets reads each client key's traffic per bucket of the activity grid, the same
-// grid and the same usage facts the dashboard's provider strip reads, so a key's strip and a
-// provider's strip lay an hour on the same bars.
+// clientKeyUsageBuckets lays each client key's traffic on the dashboard's activity grid, so a
+// key's strip and a provider's strip draw an hour on the same bar. The buckets are read from the
+// same retained records as the key's counts, so the strip never shows traffic the counts lack.
 func (h *Handler) clientKeyUsageBuckets(ctx context.Context, window dashboardWindow) (map[string][]dashboardTrafficBucket, int64, error) {
-	requestedBucketMS := dashboardBucketWidthFor(time.Duration(window.ToMS-window.FromMS)*time.Millisecond, dashboardActivityBuckets).Milliseconds()
-	facts, err := h.repo.QueryUsageFacts(ctx, repository.UsageFactQuery{
-		InstanceID: defaultInstanceID(),
-		FromMS:     window.FromMS,
-		ToMS:       window.ToMS,
-		BucketMS:   requestedBucketMS,
-		Dimensions: []repository.UsageDimension{repository.UsageDimensionKey},
-	})
+	bucketMS := dashboardBucketWidthFor(time.Duration(window.ToMS-window.FromMS)*time.Millisecond, dashboardActivityBuckets).Milliseconds()
+	buckets, err := h.repo.ClientKeyUsageBuckets(ctx, defaultInstanceID(), window.FromMS, window.ToMS, bucketMS)
 	if err != nil {
 		return nil, 0, err
 	}
-	byKey := map[string][]dashboardTrafficBucket{}
-	for _, row := range facts.Rows {
-		if row.Requests <= 0 {
-			continue
+	byKey := make(map[string][]dashboardTrafficBucket, len(buckets))
+	for key, keyBuckets := range buckets {
+		out := make([]dashboardTrafficBucket, 0, len(keyBuckets))
+		for _, bucket := range keyBuckets {
+			out = append(out, dashboardTrafficBucket{StartMS: bucket.StartMS, Total: bucket.Requests, Failure: bucket.Failed})
 		}
-		key := row.Keys[0]
-		byKey[key] = append(byKey[key], dashboardTrafficBucket{StartMS: row.StartMS, Total: row.Requests, Failure: row.Failures})
+		byKey[key] = out
 	}
-	return byKey, facts.BucketMS, nil
+	return byKey, bucketMS, nil
 }
 
 // ClientKeyAliasesResponseDTO maps usage key fingerprints to operator-assigned aliases.
