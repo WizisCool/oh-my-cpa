@@ -123,7 +123,12 @@ func NewListPriceCatalog(records []ListPriceRecord) ListPriceCatalog {
 		}
 		version := modelVersion(record.ModelID)
 		if canonical := strings.TrimSpace(record.CanonicalModelID); canonical != "" {
-			if canonicalVersion := modelVersion(canonical); canonicalVersion != "" && version != "" && canonicalVersion != version {
+			// Silence is not agreement: an alias whose own name carries no version cannot
+			// show that it belongs to the release its canonical identity names, and
+			// models.dev lists `deepseek-chat` against `deepseek-v4-flash` and
+			// `gpt-chat-latest` against `gpt-5.5-instant` exactly that way. Keeping it
+			// would let one release's rate answer for another's.
+			if canonicalVersion := modelVersion(canonical); canonicalVersion != "" && canonicalVersion != version {
 				continue
 			}
 		}
@@ -170,7 +175,12 @@ func DecodeListPrices(body []byte) (ListPriceCatalog, error) {
 			}
 			id := strings.TrimSpace(model.ID)
 			if id == "" {
-				id = modelID
+				id = strings.TrimSpace(modelID)
+			}
+			if id == "" {
+				// A record with no identity is not part of a usable download, and counting
+				// it would let an otherwise empty payload pass as one.
+				continue
 			}
 			records = append(records, ListPriceRecord{
 				Provider: provider, Region: region, ModelID: id,

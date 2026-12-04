@@ -284,3 +284,38 @@ func TestListPriceCollapsesCopiesUnderOneProviderKey(t *testing.T) {
 		t.Fatalf("disagreeing copies must not corroborate anything: %+v", price)
 	}
 }
+
+// An alias whose own name carries no version cannot show it belongs to the release
+// its canonical identity names. models.dev lists `deepseek-chat` against
+// `deepseek-v4-flash`, so accepting it would price one release by another's rate.
+func TestListPriceDropsVersionlessAliasWithVersionedCanonical(t *testing.T) {
+	catalog, err := DecodeListPrices([]byte(`{"acme":{"models":{
+		"chat":{"id":"acme/chat","canonical_model_id":"acme/acme-4.1-large","cost":{"input":9,"output":27}},
+		"chat-b":{"id":"acme/chat-2","canonical_model_id":"acme/acme-chat","cost":{"input":2,"output":6}}
+	}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unversioned := UpstreamModel{ID: "acme/chat", Author: "acme", OutputModalities: []string{"text"}, PromptPricePer1M: 1, CompletionPer1M: 3}
+	if price, ok := catalog.Corroborate(unversioned); ok {
+		t.Fatalf("a versionless alias borrowed a versioned release's rate: %+v", price)
+	}
+	// A canonical that names no version at all establishes nothing to disagree with,
+	// so that record stays eligible.
+	kept := UpstreamModel{ID: "acme/chat-2", Author: "acme", OutputModalities: []string{"text"}, PromptPricePer1M: 1, CompletionPer1M: 3}
+	if price, ok := catalog.Corroborate(kept); !ok || price.Prompt != 2 {
+		t.Fatalf("an unversioned pair must stay eligible: %+v ok=%v", price, ok)
+	}
+}
+
+// A record with no identity is not part of a usable download: counting it would let
+// an otherwise empty payload pass as a good one.
+func TestListPriceRejectsIdentitylessRecords(t *testing.T) {
+	catalog, err := DecodeListPrices([]byte(`{"acme":{"models":{"":{"cost":{"input":1,"output":2}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.records()) != 0 {
+		t.Fatalf("identityless record survived: %+v", catalog.records())
+	}
+}

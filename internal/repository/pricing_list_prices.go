@@ -25,6 +25,7 @@ func (r *Repository) ReplaceListPriceCatalog(ctx context.Context, records []pric
 	if _, err := tx.ExecContext(ctx, `DELETE FROM pricing_list_price_catalog`); err != nil {
 		return fmt.Errorf("clear list price catalog: %w", err)
 	}
+	written := 0
 	statement, err := tx.PrepareContext(ctx, `INSERT INTO pricing_list_price_catalog (
 		provider, model_key, region, model_id, canonical_model_id, version,
 		prompt_price_per_1m, completion_price_per_1m, cache_read_price_per_1m, cache_write_price_per_1m
@@ -44,6 +45,13 @@ func (r *Repository) ReplaceListPriceCatalog(ctx context.Context, records []pric
 		); err != nil {
 			return fmt.Errorf("store list price %q/%q: %w", record.Provider, record.ModelID, err)
 		}
+		written++
+	}
+	if written == 0 {
+		// Every row was refused, so this download is not a smaller catalog: committing
+		// it would delete a good snapshot and record a fetch that produced nothing. The
+		// deferred rollback keeps the previous one.
+		return fmt.Errorf("refusing to store a list price catalog with no usable row")
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO pricing_list_price_state (id, fetched_at_ms)
 		VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET fetched_at_ms = excluded.fetched_at_ms`,

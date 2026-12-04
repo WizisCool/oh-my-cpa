@@ -81,3 +81,26 @@ func TestReplaceListPriceCatalogKeepsBothRegions(t *testing.T) {
 		t.Fatalf("rebuilt selection = %+v ok=%v", price, ok)
 	}
 }
+
+// A download that produced no usable row is refused, so a good snapshot is not
+// replaced by an empty table and a fresh fetch time.
+func TestReplaceListPriceCatalogRefusesAnEmptyResult(t *testing.T) {
+	repo := usageTestRepository(t)
+	ctx := context.Background()
+	good := []pricing.ListPriceRecord{{Provider: "acme", ModelID: "acme/a", Prompt: 1, Completion: 2}}
+	if err := repo.ReplaceListPriceCatalog(ctx, good, 1234); err != nil {
+		t.Fatal(err)
+	}
+	// Every row is refused, so this download must not commit an empty table.
+	err := repo.ReplaceListPriceCatalog(ctx, []pricing.ListPriceRecord{{Provider: "acme", ModelID: "", Prompt: 1, Completion: 2}}, 5678)
+	if err == nil {
+		t.Fatal("a catalog with no usable row must be refused")
+	}
+	records, fetchedAtMS, err := repo.ListListPriceCatalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || fetchedAtMS != 1234 {
+		t.Fatalf("previous snapshot not preserved: %d rows, fetchedAt %d", len(records), fetchedAtMS)
+	}
+}

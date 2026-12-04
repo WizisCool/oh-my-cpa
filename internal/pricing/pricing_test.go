@@ -2063,3 +2063,70 @@ func TestEmptyListPriceDownloadKeepsSnapshotAndBacksOff(t *testing.T) {
 		t.Fatalf("a failed download must back off, got %d downloads", fetcher.listCalls)
 	}
 }
+
+// After a restart the sync may find no maker endpoint and then fail to read the list
+// prices. The saved list rate survives that sync, so a later save that only changes
+// the multiplier must keep it too: the catalog still holds the reseller floor.
+func TestSaveAfterUnreachableListPricesKeepsSavedRate(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("alias-model")
+	store.models["alias-model"] = "vendor/x"
+	store.upstream = []UpstreamModel{
+		{ID: "vendor/x", Author: "vendor", PromptPricePer1M: 0.09, CompletionPer1M: 0.18},
+	}
+	store.prices = []ModelPrice{{
+		Model: "alias-model", Source: SourceOpenRouter, UpstreamID: "vendor/x", Mode: ModeLinked,
+		PromptPricePer1M: 0.15, CompletionPer1M: 0.6, EndpointProvider: "Vendor", EndpointTag: ListPriceTag,
+		PriceMultiplier: 1,
+	}}
+	// The listing that produced the saved rate is gone, and so is the network.
+	offline := &fakeEndpointFetcher{catalog: NewCatalog(append([]UpstreamModel(nil), store.upstream...), time.Now()), listErr: errors.New("no network")}
+	svc := NewService(store, offline, nil)
+	if _, err := svc.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if kept, _ := store.price("alias-model"); kept.PromptPricePer1M != 0.15 || kept.CompletionPer1M != 0.6 {
+		t.Fatalf("sync dropped the saved list rate: %+v", kept)
+	}
+	// A multiplier edit must not fall back to the catalog floor either.
+	saved, err := svc.SetModelMode(ctx, ModeChange{Model: "alias-model", Mode: ModeLinked, UpstreamID: "vendor/x", Multiplier: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.PromptPricePer1M != 0.15 || saved.CompletionPer1M != 0.6 || saved.EndpointTag != ListPriceTag || saved.PriceMultiplier != 2 {
+		t.Fatalf("multiplier save lost the maker list rate: %+v", saved)
+	}
+}
+
+// A download whose store write failed keeps its rate in memory and on the price row.
+// After a restart that must not be replaced by the older stored snapshot, because a
+// list price may raise a catalog rate but never lower it.
+func TestStaleListSnapshotDoesNotLowerSavedRate(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore("alias-model")
+	store.models["alias-model"] = "vendor/x"
+	store.upstream = []UpstreamModel{
+		{ID: "vendor/x", Author: "vendor", PromptPricePer1M: 0.09, CompletionPer1M: 0.18},
+	}
+	store.prices = []ModelPrice{{
+		Model: "alias-model", Source: SourceOpenRouter, UpstreamID: "vendor/x", Mode: ModeLinked,
+		PromptPricePer1M: 0.2, CompletionPer1M: 0.8, EndpointProvider: "Vendor", EndpointTag: ListPriceTag,
+		PriceMultiplier: 1,
+	}}
+	older, err := DecodeListPrices([]byte(`{"vendor":{"models":{"x":{"id":"vendor/x","cost":{"input":0.15,"output":0.6}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceListPriceCatalog(ctx, older.records(), time.Now().Add(-2*time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	// The newer download is unreachable, so only the older stored snapshot can answer.
+	offline := &fakeEndpointFetcher{catalog: NewCatalog(append([]UpstreamModel(nil), store.upstream...), time.Now()), listErr: errors.New("no network")}
+	svc := NewService(store, offline, nil)
+	if _, err := svc.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if kept, _ := store.price("alias-model"); kept.PromptPricePer1M != 0.2 || kept.CompletionPer1M != 0.8 {
+		t.Fatalf("an older snapshot lowered a saved list rate: %+v", kept)
+	}
+}

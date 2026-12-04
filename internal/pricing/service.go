@@ -121,21 +121,26 @@ type Service struct {
 	autoSyncIntervalHours int64
 	clock                 func() time.Time
 
-	mu                  sync.Mutex
-	running             bool
-	stopped             bool
-	wakeCh              chan struct{}
-	pending             bool
-	force               bool
-	rootCtx             context.Context
-	workers             sync.WaitGroup
-	syncMu              sync.Mutex
-	catalogStoreMu      sync.Mutex
-	catalogMu           sync.Mutex
-	cachedCatalog       *Catalog
-	cachedAt            time.Time
-	catalogGen          uint64
-	endpointChecked     map[string]bool
+	mu              sync.Mutex
+	running         bool
+	stopped         bool
+	wakeCh          chan struct{}
+	pending         bool
+	force           bool
+	rootCtx         context.Context
+	workers         sync.WaitGroup
+	syncMu          sync.Mutex
+	catalogStoreMu  sync.Mutex
+	catalogMu       sync.Mutex
+	cachedCatalog   *Catalog
+	cachedAt        time.Time
+	catalogGen      uint64
+	endpointChecked map[string]bool
+	// catalogLookup is the lookup that built the cached catalog. A save that reuses
+	// that catalog reuses its answers too: without this, a model found to have no
+	// maker endpoint while the list prices were unreachable would look like one whose
+	// list-price state was never decided.
+	catalogLookup       endpointLookup
 	endpointBatchBudget time.Duration
 
 	// listPriceMu guards the cached list-price snapshot and its download budget.
@@ -483,6 +488,7 @@ func (s *Service) currentCatalog(ctx context.Context, refresh bool, models map[s
 	s.catalogGen++
 	s.cachedCatalog, s.cachedAt = &catalog, s.clock()
 	s.endpointChecked = checked
+	s.catalogLookup = endpointLookup{checked: checked, listPriceUnreached: listPriceUnreached}
 	s.catalogMu.Unlock()
 	return catalog, endpointLookup{checked: checked, listPriceUnreached: listPriceUnreached}, nil
 }
@@ -873,8 +879,15 @@ func (s *Service) stageModeEndpoints(ctx context.Context, change ModeChange, all
 	key := strings.ToLower(upstream.ID)
 	s.catalogMu.Lock()
 	alreadyChecked := s.catalogGen == gen && s.endpointChecked[key]
+	checkedLookup := s.catalogLookup
 	s.catalogMu.Unlock()
 	if alreadyChecked {
+		// The catalog already holds this model's answer, so nothing is fetched. Its
+		// list-price state travels with it either way, so a rate that answer could not
+		// confirm is still replaced by the saved one instead of the reseller floor.
+		if checkedLookup.listPriceUnreached {
+			return &stagedEndpointPatch{key: key, gen: gen, listPriceUnreached: true}, false
+		}
 		return nil, false
 	}
 	epCtx, cancel := context.WithTimeout(ctx, endpointFetchTimeout)
@@ -1092,7 +1105,7 @@ func (s *Service) syncOnce(ctx context.Context, refreshPrices bool) (result Sync
 		// returned but before this lock was acquired.
 		s.catalogMu.Lock()
 		if s.cachedCatalog != nil {
-			catalog, lookup.checked = *s.cachedCatalog, s.endpointChecked
+			catalog, lookup = *s.cachedCatalog, s.catalogLookup
 		}
 		s.catalogMu.Unlock()
 	}
@@ -1173,11 +1186,9 @@ func (s *Service) reconcilePrices(ctx context.Context, models map[string]string,
 		}
 		// A verified rate survives the lookup that failed to confirm it: the endpoint
 		// lookup, or the maker list prices a model without an endpoint depends on.
-		unreachable := !checked[strings.ToLower(upstream.ID)] ||
-			(previous.EndpointTag == ListPriceTag && lookup.listPriceUnreached)
 		if hasPrice && previous.Source == SourceOpenRouter &&
 			strings.EqualFold(previous.UpstreamID, upstream.ID) &&
-			previous.EndpointProvider != "" && upstream.EndpointProvider == "" && unreachable {
+			previous.EndpointProvider != "" && s.rateSurvivesLookup(previous, upstream, checked, lookup) {
 			upstream.PromptPricePer1M = previous.PromptPricePer1M
 			upstream.CompletionPer1M = previous.CompletionPer1M
 			upstream.CacheReadPer1M = previous.CacheReadPer1M
@@ -1194,6 +1205,22 @@ func (s *Service) reconcilePrices(ctx context.Context, models map[string]string,
 	}
 	result.Updated = int64(len(rows))
 	return result, nil
+}
+
+// rateSurvivesLookup reports whether a saved rate must outrank what this sync could
+// derive for the same upstream. A maker endpoint that answered now always wins, and
+// an unanswered lookup keeps the rate it could not reconfirm. So does a saved list
+// price when the list prices were unreachable: the stored snapshot may be older than
+// the listing that rate came from, and a list price may raise a catalog rate but
+// never lower one — including by falling back to an older download of itself.
+func (s *Service) rateSurvivesLookup(previous ModelPrice, upstream UpstreamModel, checked map[string]bool, lookup endpointLookup) bool {
+	if upstream.EndpointProvider != "" && upstream.EndpointTag != ListPriceTag {
+		return false
+	}
+	if previous.EndpointTag == ListPriceTag && lookup.listPriceUnreached {
+		return true
+	}
+	return upstream.EndpointProvider == "" && !checked[strings.ToLower(upstream.ID)]
 }
 
 // resolveUpstream applies an operator's link before any automatic match: a
