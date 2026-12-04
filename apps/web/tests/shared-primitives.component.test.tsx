@@ -24,7 +24,7 @@ import { AppDrawer } from '../src/shared/components/common/AppDrawer';
 import { AppModal } from '../src/shared/components/common/AppModal';
 import { ConfirmAction } from '../src/shared/components/common/ConfirmAction';
 import { CopyButton } from '../src/shared/components/common/CopyButton';
-import { confirmModal } from '../src/shared/components/feedback/index';
+import { confirmModal } from '../src/shared/components/feedback';
 import { EmptyState } from '../src/shared/components/common/EmptyState';
 import { Meter } from '../src/shared/components/common/Meter';
 import { NumberInput } from '../src/shared/components/common/NumberInput';
@@ -92,7 +92,7 @@ import {
   InputGroupTextarea,
 } from '../src/shared/components/ui/input-group';
 import { AgentUserMessage } from '../src/features/agent/AgentMessage';
-import { I18nProvider, useI18n, useT, type MessageKey } from '../src/shared/i18n/index';
+import { I18nProvider, useI18n, useT, type MessageKey } from '../src/shared/i18n';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { StackedColumns, type StackedSeries } from '../src/shared/charts/StackedColumns';
 import { InsightsTrendChart } from '../src/features/insights/charts/InsightsTrendChart';

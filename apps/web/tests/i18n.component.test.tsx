@@ -8,7 +8,7 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, LANGUAGES, useI18n, type Lang } from '../src/shared/i18n/index';
+import { I18nProvider, LANGUAGES, useI18n, type Lang } from '../src/shared/i18n';
 import { LanguageSelect } from '../src/shared/components/common/LanguageSelect';
 
 /** The language the console is reading, and the switch a reader would use to leave it. */

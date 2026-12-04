@@ -4,7 +4,7 @@ import apiConnectionCopy from '../src/shared/i18n/locales/en/apiConnections';
 import { readConnectionPoolDraft } from '../src/features/apiConnections/components/connectionPool';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { useT } from '../src/shared/i18n/index';
+import { useT } from '../src/shared/i18n';
 import { api as omcHttpClient } from '../src/shared/api/client';
 import { QUERY_KEYS } from '../src/shared/api/queryKeys';
 import { ApiConnectionBalanceSection } from '../src/features/apiConnections/components/ApiConnectionBalanceSection';
@@ -16,7 +16,7 @@ import { OFFICIAL_PROVIDERS } from '../src/shared/types/knownProviders';
 import { useApiConnectionManagement } from '../src/features/apiConnections/components/useApiConnectionManagement';
 import { useApiConnectionIconOverrides } from '../src/features/apiConnections/components/useApiConnectionIconOverrides';
 import type { ProviderBalanceItem, ProviderBalancesResponse, ProviderItem, RefreshProviderBalancesPayload } from '../src/shared/types/providers';
-import type { Toast } from '../src/shared/components/feedback/index';
+import type { Toast } from '../src/shared/components/feedback';
 import { installOmcApi, json } from './support/omcApi';
 import { createTestQueryClient, renderWithOmc } from './support/render';
 

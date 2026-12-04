@@ -3,7 +3,7 @@ import { act, render, screen, fireEvent, within, waitFor } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { onlineManager } from '@tanstack/react-query';
-import { I18nProvider, makeT } from '../src/shared/i18n/index';
+import { I18nProvider, makeT } from '../src/shared/i18n';
 import {
   CredentialQuota,
   CredentialQuotaPanel,

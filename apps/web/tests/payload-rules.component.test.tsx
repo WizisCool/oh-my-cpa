@@ -8,7 +8,7 @@ import { renderGroupPanel } from '../src/features/config/components/configSectio
 import { ConfigDirtyBar } from '../src/features/config/components/ConfigDirtyBar';
 import { ConfigOutline } from '../src/features/config/components/ConfigOutline';
 import { ALL_CONFIG_FIELDS, CONFIG_GROUPS } from '../src/shared/types/configSchema';
-import { I18nProvider, useT } from '../src/shared/i18n/index';
+import { I18nProvider, useT } from '../src/shared/i18n';
 import { PayloadRulesEditor, type PayloadRulesEditorProps } from '../src/features/config/components/PayloadRulesEditor';
 import { readPayloadCategory } from '../src/features/config/components/payloadRules';
 import { api } from '../src/shared/api/client';

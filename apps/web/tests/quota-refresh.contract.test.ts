@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { quotaRefreshFailureReason, refreshCredentialQuotas } from '../src/shared/utils/quotaRefresh';
 import { api, ApiError } from '../src/shared/api/client';
-import type { TFunc } from '../src/shared/i18n/index';
+import type { TFunc } from '../src/shared/i18n';
 import type { QuotaItem } from '../src/shared/types/quota';
 
 let cleanupDemoSandbox: (() => void) | null = null;

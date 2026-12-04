@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { makeT, useI18n, type Lang } from '../src/shared/i18n/index';
+import { makeT, useI18n, type Lang } from '../src/shared/i18n';
 import { PluginStorePanel } from '../src/features/plugins/components/PluginStorePanel';
 import { InstalledPluginsPanel } from '../src/features/plugins/components/InstalledPluginsPanel';
 import { storeListingsByPluginId } from '../src/features/plugins/components/pluginStoreLogic';

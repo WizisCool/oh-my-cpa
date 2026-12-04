@@ -2,13 +2,13 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, type RenderResult } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { I18nProvider } from '../../src/shared/i18n/index';
+import { I18nProvider } from '../../src/shared/i18n';
 import {
   clearActiveConfirmModal,
   clearAllToasts,
   ConfirmDialogHost,
   Toaster,
-} from '../../src/shared/components/feedback/index';
+} from '../../src/shared/components/feedback';
 import { TooltipProvider } from '../../src/shared/components/ui/tooltip';
 
 export interface RenderOptions {

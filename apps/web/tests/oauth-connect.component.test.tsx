@@ -3,7 +3,7 @@ import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile'
 import type { OAuthRecoveryTarget } from '../src/shared/types/oauth';
 import React from 'react';
 import { useLocation } from 'react-router-dom';
-import { useT, makeT } from '../src/shared/i18n/index';
+import { useT, makeT } from '../src/shared/i18n';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { OAuthConnectPanel } from '../src/features/oauth/OAuthConnectPanel';
