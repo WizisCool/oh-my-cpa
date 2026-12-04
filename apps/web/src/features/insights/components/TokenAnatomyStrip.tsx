@@ -3,7 +3,7 @@ import { Segmented } from '@/shared/components/ui/segmented';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
 import { Panel } from '../../../shared/components/common/Panel';
 import { PanelTitle } from '../../../shared/components/common/PanelTitle';
-import { RollingNumber } from '../../dashboard/components/RollingNumber';
+import { RollingNumber } from '../../../shared/components/common/RollingNumber';
 import { useT } from '../../../shared/i18n';
 import type { MessageKey } from '../../../shared/i18n/catalog';
 import { formatCacheRate } from '../../../shared/theme/cacheScale';

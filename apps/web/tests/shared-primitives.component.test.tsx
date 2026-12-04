@@ -39,6 +39,7 @@ import { EffortTag, Tag, ToggleTag } from '../src/shared/components/common/Tag';
 import { ToolButton } from '../src/shared/components/common/ToolButton';
 import { PageHeader } from '../src/shared/components/common/PageHeader';
 import { SummaryStrip } from '../src/shared/components/common/SummaryStrip';
+import { StatTiles } from '../src/shared/components/common/StatTiles';
 import { MaskedText } from '../src/shared/components/common/MaskedText';
 import { MarkArtwork } from '../src/shared/components/common/MarkArtwork';
 import { RemoteImage } from '../src/shared/components/common/RemoteImage';
@@ -98,7 +99,7 @@ import { StackedColumns, type StackedSeries } from '../src/shared/charts/Stacked
 import { InsightsTrendChart } from '../src/features/insights/charts/InsightsTrendChart';
 import { FOLDED_ID, type TrendGroup } from '../src/shared/types/insightsCube';
 import { DashboardTrendChart } from '../src/shared/charts/DashboardTrendChart';
-import { RollingNumber, RollingNumberGroup } from '../src/features/dashboard/components/RollingNumber';
+import { RollingNumber, RollingNumberGroup } from '../src/shared/components/common/RollingNumber';
 import { formatCacheRate } from '../src/shared/theme/cacheScale';
 import { RoutingPanel } from '../src/features/dashboard/components/routing/RoutingPanel';
 import { createPacketPlayer, type PacketRoute } from '../src/features/dashboard/components/routing/routingPackets';
@@ -3425,6 +3426,33 @@ describe('RollingNumber static box parity', () => {
     expect(emptyChild?.tagName).toBe('SPAN');
     expect(emptyChild?.className).toBe('rolling-number-static');
     expect(emptyChild?.textContent).toBe('—');
+    surface.unmount();
+  });
+});
+
+describe('StatTiles counts', () => {
+  it('prints a count through the shared rolling readout and leaves a caller-supplied reading alone', () => {
+    const surface = renderWithOmc(
+      <StatTiles
+        ariaLabel="Filter"
+        selected="all"
+        onSelect={() => {}}
+        tileTestIdPrefix="tile"
+        tiles={[
+          { key: 'all', label: 'All', value: 1234 },
+          { key: 'rolling', label: 'Rolling', value: <span data-testid="own-readout">1.2B</span> },
+          { key: 'unknown', label: 'Unknown', value: undefined },
+        ]}
+      />,
+    );
+
+    const count = screen.getByTestId('tile-all').querySelector('.rolling-number-static');
+    expect(count?.textContent).toBe('1,234');
+
+    expect(screen.getByTestId('own-readout').textContent).toBe('1.2B');
+
+    const unknown = screen.getByTestId('tile-unknown').querySelector('.rolling-number-static');
+    expect(unknown?.textContent).toBe('—');
     surface.unmount();
   });
 });

@@ -55,7 +55,7 @@ import {
   stepColumn,
   stepSegment,
 } from '../../src/shared/charts/stackedColumns.ts';
-import { isSameReadout } from '../../src/features/dashboard/components/RollingNumber.tsx';
+import { isSameReadout } from '../../src/shared/components/common/RollingNumber.tsx';
 import { PAGE_SKELETON_REGISTRY } from '../../src/shared/components/common/PageLoading.tsx';
 import {
   ROUTE_DESCRIPTORS,

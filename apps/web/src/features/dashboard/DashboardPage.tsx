@@ -37,7 +37,7 @@ import {
 } from '../../shared/types/tokenDisplay';
 import { successRateTone } from '../../shared/types/usageEventMetrics';
 import { TimeRangeControl } from './components/TimeRangeControl';
-import { RollingNumber, RollingNumberGroup } from './components/RollingNumber';
+import { RollingNumber, RollingNumberGroup } from '../../shared/components/common/RollingNumber';
 import { TokenHeatmap, TOKEN_HEATMAP_QUERY_KEY } from './components/TokenHeatmap';
 import { RoutingPanel } from './components/routing/RoutingPanel';
 import { RoutingPanelPlaceholder } from './components/routing/RoutingMapSkeleton';

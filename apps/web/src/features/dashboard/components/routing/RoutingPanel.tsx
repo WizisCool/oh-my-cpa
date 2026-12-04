@@ -12,7 +12,7 @@ import { useT } from '../../../../shared/i18n';
 import { resolveCacheRateReadout } from '../../../../shared/theme/cacheScale';
 import { resolveCountFlowReadout, resolveTokenFlowReadout, resolveTpsFlowReadout } from '../../../../shared/types/tokenDisplay';
 import { useTokenDisplayStyle } from '../../../../shared/types/tokenDisplayContext';
-import { RollingNumber, RollingNumberGroup } from '../RollingNumber';
+import { RollingNumber, RollingNumberGroup } from '../../../../shared/components/common/RollingNumber';
 import { useIsRouteActive, useIsRoutePollingActive } from '../../../../shared/performance/routeContract';
 import { EVENT_AUTO_REFRESH_MS } from '../../../../shared/types/usageEventCadence';
 import type { UsageEvent } from '../../../../shared/types/usageEvents';

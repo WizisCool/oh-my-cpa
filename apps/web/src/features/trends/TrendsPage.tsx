@@ -38,7 +38,7 @@ import { HistoryOutlined } from '../../shared/components/icons';
 import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
 import { quotaRefreshFailureReason, refreshCredentialQuotas } from '../../shared/utils/quotaRefresh';
 import { QUOTA_REFRESH_TOAST_KEY, quotaRefreshOutcomeKind } from '../../shared/utils/quotaRefreshOutcome';
-import { RollingNumber, RollingNumberGroup } from '../dashboard/components/RollingNumber';
+import { RollingNumber, RollingNumberGroup } from '../../shared/components/common/RollingNumber';
 import { useIsRouteActive, useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { isDemoMode } from '../../shared/types/demoMode';
 import { InsightsRangeControl } from '../insights/components/InsightsRangeControl';
