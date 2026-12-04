@@ -1,0 +1,57 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: clip;
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-edge);
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.row + .row {
+  border-top: 1px solid var(--border-soft);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.label {
+  min-width: 0;
+  font-size: var(--text-body);
+  font-weight: 500;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-body);
+  color: var(--fg-2);
+}
+
+.input {
+  flex: none;
+  width: 88px;
+}
+
+.input :global(input) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

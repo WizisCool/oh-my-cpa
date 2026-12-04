@@ -19,6 +19,13 @@
   min-width: 0;
 }
 
+.hint {
+  margin: 0;
+  color: var(--meta);
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
+}
+
 .card {
   display: flex;
   flex-direction: column;
@@ -40,23 +47,6 @@
 
 .row + .row {
   border-top: 1px solid var(--border-soft);
-}
-
-.row-label {
-  min-width: 0;
-  font-size: var(--text-body);
-  font-weight: 500;
-  color: var(--fg);
-}
-
-.input {
-  flex: none;
-  width: 132px;
-}
-
-.input :global(input) {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .item-main {

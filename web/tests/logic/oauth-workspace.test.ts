@@ -40,7 +40,10 @@ import { applyKeyOrder, moveKey, parseGroupedOrder, parseRankOrder, rankedKeys, 
 import { credentialStatusOf, compareSections, quotaCellsOf, quotaDetailWindowFullName, quotaDetailWindowName, quotaLinesOf, quotaReadingLabels, quotaReadingName, packQuotaLines, sortByQuotaColumn, isListQuotaFamilyExcluded, buildCredentialSections, orderBySection, providersInSectionOrder } from '../../src/pages/oauthManagement/credentialSections.ts';
 import {
   DEFAULT_QUOTA_AUTO_PAUSE,
+  autoPauseRemainingThreshold,
+  autoPauseUsedThreshold,
   describeAutoPause,
+  describeAutoPauseRules,
   getAutoPauseOverride,
   isActiveAutoPausePercent,
   parseQuotaAutoPause,
@@ -1294,6 +1297,12 @@ test('quota auto-pause policy helpers and credentialStatusOf distinction', () =>
   assert.equal(isActiveAutoPausePercent(99), true);
   assert.equal(isActiveAutoPausePercent(1), true);
   assert.equal(isActiveAutoPausePercent(null), false);
+  // The console states thresholds as remaining quota over the stored used-percent contract.
+  assert.equal(autoPauseRemainingThreshold(90), 10);
+  assert.equal(autoPauseRemainingThreshold(100), null);
+  assert.equal(autoPauseRemainingThreshold(null), null);
+  assert.equal(autoPauseUsedThreshold(10), 90);
+  assert.equal(autoPauseUsedThreshold(null), null);
 
   const parsed = parseQuotaAutoPause({
     five_hour_max_used_percent: 90,
@@ -1353,5 +1362,6 @@ test('quota auto-pause policy helpers and credentialStatusOf distinction', () =>
   assert.equal(pausedStatus.labelKey, 'auto_pause.status_paused');
   assert.equal(manualStatus.tone, 'neutral');
   assert.equal(manualStatus.labelKey, 'af.disabled');
-  assert.match(describeAutoPause(autoPausedProjection.records[0].quota!.auto_pause!, nowMS, en), /92%.*threshold 90%/);
+  assert.match(describeAutoPause(autoPausedProjection.records[0].quota!.auto_pause!, nowMS, en), /8% remaining \(below 10%\)/);
+  assert.equal(describeAutoPauseRules(90, 100, en), '5-hour pauses below 10% remaining, weekly off');
 });
