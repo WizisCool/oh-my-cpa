@@ -36,7 +36,6 @@ import {
 import {
   balanceKeyEdit,
   buildApiConnectionBalanceTipCard,
-  collectUnfetchedEnabledBalanceTargets,
   filterEnabledConnectionBalances,
   isStoredConnectionDisabled,
   mergeApiConnectionBalancesResponse,
@@ -793,37 +792,13 @@ test('API Connections helpers', () => {
   assert.equal(mixed.failed, 1);
   assert.equal(mixed.okKeys > 0 && mixed.failedKeys > 0, true);
 
-  // Disabled connections are excluded from page balance display and automatic refreshes,
-  // whether flagged on the balance item itself or optimistically toggled in the connection list.
-  const unfetchedDS: ProviderBalanceItem = {
-    ...deepSeekItem,
-    keys: [{ ...deepSeekItem.keys[0], status: 'unfetched', deepseek: undefined }],
-  };
-  const unfetchedDisabledItem: ProviderBalanceItem = {
-    ...openRouterItem,
-    disabled: true,
-    keys: [{ ...openRouterItem.keys[0], status: 'unfetched', openrouter: undefined }],
-  };
-  const unfetchedToggledOff: ProviderBalanceItem = {
-    ...openRouterItem,
-    provider_id: 'openai-compat-2',
-    keys: [{ ...openRouterItem.keys[0], status: 'unfetched', openrouter: undefined }],
-  };
+  // Hide balance display for disabled connections, including optimistic toggles.
   const disabledSet = new Set(['openai-compat-2']);
   const enabledMap = filterEnabledConnectionBalances(
     [deepSeekItem, { ...openRouterItem, disabled: true }, { ...openRouterItem, provider_id: 'openai-compat-2' }],
     disabledSet,
   );
   assert.deepEqual([...enabledMap.keys()], ['openai-compat-0']);
-
-  const attempted = new Set<string>();
-  const autoTargets = collectUnfetchedEnabledBalanceTargets(
-    [unfetchedDS, unfetchedDisabledItem, unfetchedToggledOff],
-    disabledSet,
-    attempted,
-  );
-  assert.deepEqual(autoTargets.connectionIds, ['openai-compat-0']);
-  assert.equal(autoTargets.signatures.length, 1);
 
   // Drawer balance-cache routing follows the current saved status rather than the snapshot
   // captured when the drawer opened.

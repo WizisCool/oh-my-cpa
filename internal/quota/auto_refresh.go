@@ -74,6 +74,12 @@ func (s AutoRefreshSettings) IsEnabled() bool {
 	return s.IntervalMinutes > 0 || s.IsRefreshOnResetEnabled
 }
 
+// IsIntervalDue reports whether an unread or aging observation is due on this tick.
+func (s AutoRefreshSettings) IsIntervalDue(nowMS, lastMS int64) bool {
+	intervalMS := int64(s.IntervalMinutes) * time.Minute.Milliseconds()
+	return intervalMS > 0 && (lastMS == 0 || nowMS-lastMS+AUTO_REFRESH_INTERVAL_SLACK.Milliseconds() >= intervalMS)
+}
+
 // Validate refuses an interval outside the supported bounds.
 func (s AutoRefreshSettings) Validate() error {
 	if s.IntervalMinutes == 0 {
@@ -222,12 +228,8 @@ func AutoRefreshTrigger(settings AutoRefreshSettings, candidate AutoRefreshCandi
 	if candidate.ActiveCooldownExpiredAtMS > 0 && candidate.ActiveCooldownExpiredAtMS <= nowMS && !isClearBackedOff {
 		return AutoRefreshTriggerCooldownExpired
 	}
-	if isReadable && settings.IntervalMinutes > 0 {
-		lastMS := max(candidate.LastObservedAtMS, candidate.LastAttemptAtMS)
-		intervalMS := int64(settings.IntervalMinutes) * time.Minute.Milliseconds()
-		if lastMS == 0 || nowMS-lastMS+AUTO_REFRESH_INTERVAL_SLACK.Milliseconds() >= intervalMS {
-			return AutoRefreshTriggerInterval
-		}
+	if isReadable && settings.IsIntervalDue(nowMS, max(candidate.LastObservedAtMS, candidate.LastAttemptAtMS)) {
+		return AutoRefreshTriggerInterval
 	}
 	if isReadable && candidate.AutoPauseEnabled && candidate.DirtyAtMS > candidate.LastObservedAtMS {
 		if candidate.LastAttemptAtMS > candidate.LastObservedAtMS {

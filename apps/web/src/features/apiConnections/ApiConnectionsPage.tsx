@@ -45,7 +45,6 @@ import type {
   ProviderBalanceItem,
   ProviderBalancesResponse,
   ProviderItem,
-  RefreshProviderBalancesPayload,
 } from '../../shared/types/providers';
 import {
   balanceCopyKeys,
@@ -55,7 +54,6 @@ import {
   mergeApiConnectionBalancesResponse,
   summarizeBalanceRefresh,
 } from './components/apiConnectionBalances';
-import { useAutoRefreshApiConnectionBalances } from './components/useAutoRefreshApiConnectionBalances';
 import { LoadFailure, useToast } from '../../shared/components/feedback';
 import { SearchInput } from '../../shared/components/common/SearchInput';
 import { Toolbar } from '../../shared/components/common/Toolbar';
@@ -255,11 +253,11 @@ export const ApiConnectionsPage: React.FC = () => {
   });
 
   const refreshBalancesMutation = useMutation({
-    mutationFn: (payload: RefreshProviderBalancesPayload = {}) => api.refreshProviderBalances(payload),
-    onSuccess: (data, variables) => {
+    mutationFn: () => api.refreshProviderBalances(),
+    onSuccess: (data) => {
       queryClient.setQueryData<ProviderBalancesResponse>(
         QUERY_KEYS.providerBalances,
-        (previous) => mergeApiConnectionBalancesResponse(previous, data, variables),
+        (previous) => mergeApiConnectionBalancesResponse(previous, data, {}),
       );
     },
   });
@@ -268,13 +266,6 @@ export const ApiConnectionsPage: React.FC = () => {
     () => new Set(apiConnections.filter((conn) => conn.disabled).map((conn) => conn.id)),
     [apiConnections],
   );
-
-  useAutoRefreshApiConnectionBalances({
-    balancesData: balancesQuery.data,
-    disabledConnectionIds,
-    isConnectionsReady: !isApiConnectionsLoading && !(hasApiConnectionsError && apiConnections.length === 0),
-    refreshMutation: refreshBalancesMutation,
-  });
 
   const balancesByConnectionId = React.useMemo(
     () => filterEnabledConnectionBalances(balancesQuery.data?.providers, disabledConnectionIds),
@@ -288,7 +279,7 @@ export const ApiConnectionsPage: React.FC = () => {
   const handleRefreshAllBalances = async () => {
     if (refreshBalancesMutation.isPending) return;
     try {
-      const result = await refreshBalancesMutation.mutateAsync({});
+      const result = await refreshBalancesMutation.mutateAsync();
       const outcome = summarizeBalanceRefresh(result);
       if (outcome.failedKeys > 0 && outcome.okKeys === 0) {
         toast.error((outcome.firstError && formatKeyBalanceError(outcome.firstError)) || t('pro.balance_error_short'));
@@ -309,21 +300,8 @@ export const ApiConnectionsPage: React.FC = () => {
 
   const effectiveRefreshingBalanceIds = React.useMemo(() => {
     if (!refreshBalancesMutation.isPending) return refreshingBalanceIds;
-    const combined = new Set(refreshingBalanceIds);
-    const targetedIds = refreshBalancesMutation.variables?.provider_ids;
-    if (targetedIds && targetedIds.length > 0) {
-      for (const id of targetedIds) {
-        combined.add(id);
-      }
-    } else if (refreshBalancesMutation.variables?.provider_id) {
-      combined.add(refreshBalancesMutation.variables.provider_id);
-    } else {
-      for (const id of balancesByConnectionId.keys()) {
-        combined.add(id);
-      }
-    }
-    return combined;
-  }, [refreshBalancesMutation.isPending, refreshBalancesMutation.variables, refreshingBalanceIds, balancesByConnectionId]);
+    return new Set([...refreshingBalanceIds, ...balancesByConnectionId.keys()]);
+  }, [refreshBalancesMutation.isPending, refreshingBalanceIds, balancesByConnectionId]);
 
   const handleRefreshConnectionBalance = React.useCallback(async (apiConnection: ProviderItem) => {
     if (apiConnection.disabled || refreshBalancesMutation.isPending || refreshingBalanceIdsRef.current.has(apiConnection.id)) return;

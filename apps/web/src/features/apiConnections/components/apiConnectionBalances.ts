@@ -436,25 +436,6 @@ export function filterEnabledConnectionBalances(
   return map;
 }
 
-export function collectUnfetchedEnabledBalanceTargets(
-  items: readonly ProviderBalanceItem[] | undefined,
-  disabledConnectionIds: ReadonlySet<string>,
-  attemptedSignatures: ReadonlySet<string>,
-): { connectionIds: string[]; signatures: string[] } {
-  const connectionIds: string[] = [];
-  const signatures: string[] = [];
-  for (const item of items ?? []) {
-    if (item.disabled || disabledConnectionIds.has(item.provider_id)) continue;
-    const unfetched = item.keys.filter((key) => key.status === 'unfetched');
-    if (unfetched.length === 0) continue;
-    const sig = `${item.provider_id}:${unfetched.map((key) => `${key.key_index}:${key.key_mask}`).join(',')}`;
-    if (attemptedSignatures.has(sig)) continue;
-    connectionIds.push(item.provider_id);
-    signatures.push(sig);
-  }
-  return { connectionIds, signatures };
-}
-
 /**
  * Resolves a connection's current saved disabled state from the live connection list rather than
  * the stale editor snapshot taken when the drawer opened.

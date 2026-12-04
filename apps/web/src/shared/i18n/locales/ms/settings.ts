@@ -41,7 +41,7 @@ export default {
   "omc.plugin_source": "Pendaftaran pemalam OMC-Community",
   "omc.plugin_source_desc": "Menyenaraikan pemalam yang diselenggara oleh OMC-Community dalam kedai pemalam dan memastikan sumber itu dihidupkan.",
   "omc.quota_auto_refresh_interval": "Penyegaran kuota berjadual",
-  "omc.quota_auto_refresh_interval_desc": "Menyegarkan kuota setiap kelayakan di latar belakang pada selang ini. Kelayakan Meta hanya disegarkan secara manual.",
+  "omc.quota_auto_refresh_interval_desc": "Menyegarkan had penggunaan dan baki kelayakan di latar belakang pada selang yang dipilih.",
   "omc.quota_refresh_on_reset": "Segarkan selepas kuota ditetapkan semula",
   "omc.quota_refresh_on_reset_desc": "Menyegarkan kelayakan sekali selepas mana-mana tetingkap kuotanya ditetapkan semula.",
   "omc.quota_auto_refresh_invalid": "Selang penyegaran mestilah antara 5 minit dan 24 jam",

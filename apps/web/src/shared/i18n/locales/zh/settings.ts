@@ -38,7 +38,7 @@ export default {
   'omc.plugin_source': 'OMC-Community 插件源',
   'omc.plugin_source_desc': '在插件商店中显示 OMC-Community 维护的插件列表，并保持该源启用。',
   'omc.quota_auto_refresh_interval': '凭证额度定时刷新',
-  'omc.quota_auto_refresh_interval_desc': '后台按所选间隔刷新所有凭证的额度；Meta 凭证仅支持手动刷新。',
+  'omc.quota_auto_refresh_interval_desc': '后台按所选间隔刷新凭证的用量限制和余额。',
   'omc.quota_refresh_on_reset': '额度重置后自动刷新',
   'omc.quota_refresh_on_reset_desc': '任一额度窗口重置后，自动刷新该凭证一次。',
   'omc.quota_auto_refresh_invalid': '刷新间隔需为 5 分钟到 24 小时之间',

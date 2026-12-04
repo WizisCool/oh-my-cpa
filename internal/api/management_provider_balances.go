@@ -286,58 +286,61 @@ func (h *Handler) refreshProviderBalances(writer http.ResponseWriter, request *h
 		return
 	}
 
-	// Count actual non-empty keys we will query externally.
-	totalQueries := 0
-	for _, target := range selectedTargets {
-		for _, key := range target.keys {
-			if key.apiKey != "" {
-				totalQueries++
-			}
-		}
-	}
-	if totalQueries == 0 {
-		cache, _ := h.loadProviderBalanceCache(request.Context())
-		out := make([]ProviderBalanceItemDTO, 0, len(selectedTargets))
-		for _, target := range selectedTargets {
-			out = append(out, projectProviderBalanceFromCache(target, cache))
-		}
-		writeJSON(writer, http.StatusOK, ProviderBalancesResponseDTO{Providers: out})
-		return
-	}
-
 	auditTarget := "all"
 	if id := strings.TrimSpace(req.ProviderID); id != "" {
 		auditTarget = id
 	} else if len(req.ProviderIDs) == 1 {
 		auditTarget = strings.TrimSpace(req.ProviderIDs[0])
 	}
-	if err := h.recordAudit(request, "provider.balance_check", "provider", auditTarget, "attempt", map[string]any{
-		"provider_count": len(selectedTargets),
-		"key_count":      totalQueries,
-	}); err != nil {
+	response, err := h.refreshStoredProviderBalances(request.Context(), client, selectedTargets, auditTarget, func(action, targetType, targetID, result string, details map[string]any) error {
+		return h.recordAudit(request, action, targetType, targetID, result, details)
+	})
+	if err != nil {
 		writeAuditFailure(writer, "audit log failure; provider balance check aborted")
 		return
 	}
+	writeJSON(writer, http.StatusOK, response)
+}
 
-	results, okCount, errCount := h.executeBalanceTargets(request.Context(), selectedTargets)
+func (h *Handler) refreshStoredProviderBalances(ctx context.Context, client *management.Client, targets []balanceProviderTarget, auditTarget string, audit providerAudit) (ProviderBalancesResponseDTO, error) {
+	keyCount := 0
+	for _, target := range targets {
+		keyCount += len(target.keys)
+	}
+	if keyCount == 0 {
+		cache, _ := h.loadProviderBalanceCache(ctx)
+		out := make([]ProviderBalanceItemDTO, 0, len(targets))
+		for _, target := range targets {
+			out = append(out, projectProviderBalanceFromCache(target, cache))
+		}
+		return ProviderBalancesResponseDTO{Providers: out}, nil
+	}
+
+	if err := audit("provider.balance_check", "provider", auditTarget, "attempt", map[string]any{
+		"provider_count": len(targets),
+		"key_count":      keyCount,
+	}); err != nil {
+		return ProviderBalancesResponseDTO{}, err
+	}
+
+	results, okCount, errCount := h.executeBalanceTargets(ctx, targets)
 	outcome := "success"
 	if errCount > 0 && okCount == 0 {
 		outcome = "failed"
 	} else if errCount > 0 {
 		outcome = "partial"
 	}
-	_ = h.recordAudit(request, "provider.balance_check", "provider", auditTarget, outcome, map[string]any{
-		"provider_count": len(selectedTargets),
+	_ = audit("provider.balance_check", "provider", auditTarget, outcome, map[string]any{
+		"provider_count": len(targets),
 		"ok_count":       okCount,
 		"error_count":    errCount,
 	})
 
-	persistErr := h.persistProviderBalanceResults(request.Context(), client, selectedTargets, results)
-	respDTO := ProviderBalancesResponseDTO{Providers: results}
-	if persistErr != nil {
-		respDTO.PersistError = persistErr.Error()
+	response := ProviderBalancesResponseDTO{Providers: results}
+	if err := h.persistProviderBalanceResults(ctx, client, targets, results); err != nil {
+		response.PersistError = err.Error()
 	}
-	writeJSON(writer, http.StatusOK, respDTO)
+	return response, nil
 }
 
 func (h *Handler) refreshDraftProviderBalances(writer http.ResponseWriter, request *http.Request, req RefreshProviderBalancesRequestDTO) {

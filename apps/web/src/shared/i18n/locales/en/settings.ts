@@ -41,7 +41,7 @@ export default {
   'omc.plugin_source': 'OMC-Community plugin registry',
   'omc.plugin_source_desc': 'Lists the plugins OMC-Community maintains in the store and keeps the source enabled.',
   'omc.quota_auto_refresh_interval': 'Scheduled quota refresh',
-  'omc.quota_auto_refresh_interval_desc': 'Refreshes every credential\'s quota in the background at this interval. Meta credentials refresh manually only.',
+  'omc.quota_auto_refresh_interval_desc': 'Refreshes credential usage limits and balances in the background at the selected interval.',
   'omc.quota_refresh_on_reset': 'Refresh after a quota resets',
   'omc.quota_refresh_on_reset_desc': 'Refreshes a credential once after any of its quota windows resets.',
   'omc.quota_auto_refresh_invalid': 'The refresh interval must be between 5 minutes and 24 hours',
