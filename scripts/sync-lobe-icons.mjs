@@ -24,24 +24,32 @@ export function syncLobeIcons({ quiet = false } = {}) {
     throw new Error(`static Lobe icon source is missing: ${source}`);
   }
 
-  const staging = `${target}.tmp-${process.pid}`;
-  fs.rmSync(staging, { recursive: true, force: true });
-  fs.mkdirSync(staging, { recursive: true });
-  let count = 0;
+  const icons = new Map();
   for (const item of catalog) {
     const names = [`${slug(item.id)}.svg`];
     if (item.hasColor) names.push(`${slug(item.id)}-color.svg`);
     for (const name of names) {
       const sourceFile = path.join(source, name);
       if (!fs.existsSync(sourceFile)) throw new Error(`missing static Lobe icon: ${name}`);
-      fs.copyFileSync(sourceFile, path.join(staging, name));
-      count += 1;
+      icons.set(name, fs.readFileSync(sourceFile));
     }
   }
-  fs.rmSync(target, { recursive: true, force: true });
-  fs.renameSync(staging, target);
 
-  if (!quiet) console.log(`synced ${count} Lobe icons to web/public/lobe-icons`);
+  // A build can run beside a dev server in the same checkout. Replacing the
+  // watched directory can drop entries from Vite's public-file index, making
+  // existing SVGs fall through to index.html. Keep existing paths in place.
+  fs.mkdirSync(target, { recursive: true });
+  for (const [name, content] of icons) {
+    const targetFile = path.join(target, name);
+    if (!fs.existsSync(targetFile) || !content.equals(fs.readFileSync(targetFile))) {
+      fs.writeFileSync(targetFile, content);
+    }
+  }
+  for (const name of fs.readdirSync(target)) {
+    if (!icons.has(name)) fs.rmSync(path.join(target, name), { recursive: true, force: true });
+  }
+
+  if (!quiet) console.log(`synced ${icons.size} Lobe icons to web/public/lobe-icons`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
