@@ -6,7 +6,7 @@ import {
   emptyOAuthModelAliasDraft,
   oauthModelAliasDraftsEqual,
   validateOAuthModelAliasDrafts,
-} from '../../src/components/authFiles/oauthModelAliasLogic.ts';
+} from '../../src/features/oauth/credentials/oauthModelAliasLogic.ts';
 
 test('provider aliases normalize to the CPA channel keys', () => {
   const valid = validateOAuthModelAliasDrafts('anti-gravity', [

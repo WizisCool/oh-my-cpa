@@ -2,12 +2,12 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { installOmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
-import { UpdateAction, UpdateStatusLine, UpdaterSetup, UPDATER_INSTALL_COMMAND } from '../src/pages/SystemPage/UpdateControls';
-import { UPDATER_QUERY_KEY, useConsoleUpdate, type UpdateOutcome } from '../src/pages/SystemPage/useConsoleUpdate';
-import { UPDATE_STATUS_REFRESH_MS, usePendingUpdates } from '../src/hooks/useUpdateNotice';
-import * as systemLive from '../src/api/systemLive';
-import { deriveUpdateOffer } from '../src/pages/SystemPage/versionPresentation';
-import type { SystemProductVersion } from '../src/types/system';
+import { UpdateAction, UpdateStatusLine, UpdaterSetup, UPDATER_INSTALL_COMMAND } from '../src/features/system/SystemPage/UpdateControls';
+import { UPDATER_QUERY_KEY, useConsoleUpdate, type UpdateOutcome } from '../src/features/system/SystemPage/useConsoleUpdate';
+import { UPDATE_STATUS_REFRESH_MS, usePendingUpdates } from '../src/shared/hooks/useUpdateNotice';
+import * as systemLive from '../src/shared/api/systemLive';
+import { deriveUpdateOffer } from '../src/features/system/SystemPage/versionPresentation';
+import type { SystemProductVersion } from '../src/shared/types/system';
 import { createSystemUpdaterFixture, SYSTEM_UPDATER_CONTRACT } from '../../../scripts/acceptance/system-updater-fixture.mjs';
 
 const VERSION: SystemProductVersion = {

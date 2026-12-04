@@ -8,13 +8,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
-import { createPageActivityMonitor, UNAVAILABLE_RETRY_MS } from '../../src/api/liveChannel.ts';
+import { createPageActivityMonitor, UNAVAILABLE_RETRY_MS } from '../../src/shared/api/liveChannel.ts';
 import {
   createLiveReadPolicy,
   createUsageLiveChannel,
   type UsageLiveSignal,
   type UsageLiveState,
-} from '../../src/api/usageLive.ts';
+} from '../../src/shared/api/usageLive.ts';
 
 const CONNECTING = 0;
 const OPEN = 1;

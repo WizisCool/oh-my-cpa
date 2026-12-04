@@ -1,20 +1,20 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { api, apiErrorCode } from './api/client';
-import { QUERY_KEYS } from './api/queryKeys';
-import { preloadDashboardCharts, preloadInsightsCharts, preloadTrendsCharts } from './charts/lazyCharts';
+import { api, apiErrorCode } from './shared/api/client';
+import { QUERY_KEYS } from './shared/api/queryKeys';
+import { preloadDashboardCharts, preloadInsightsCharts, preloadTrendsCharts } from './shared/charts/lazyCharts';
 import {
   dashboardHeatmapSwr,
   dashboardModelsSwr,
   dashboardWindowSwr,
   managementOverviewSwr,
-} from './components/dashboard/dashboardQueries';
-import { PRICING_QUERY_KEYS } from './components/pricing/pricingQueries';
+} from './features/dashboard/components/dashboardQueries';
+import { PRICING_QUERY_KEYS } from './features/pricing/components/pricingQueries';
 import {
   bindActiveRouteRegistry,
   createRouteRegistry,
   type RouteDescriptor,
   type RoutePrefetchContext,
-} from './performance/routeContract';
+} from './shared/performance/routeContract';
 import {
   loadAppLayout,
   loadUsageEventsPage,
@@ -45,20 +45,20 @@ import {
   dashboardRangeParams,
   DEFAULT_DASHBOARD_RANGE,
   parseDashboardRange,
-} from './types/dashboard';
-import { withGroupBy } from './types/dashboardModels';
+} from './shared/types/dashboard';
+import { withGroupBy } from './shared/types/dashboardModels';
 import {
   DEFAULT_INSIGHTS_RANGE,
   INSIGHTS_RANGE_PREFERENCE,
   insightsRangeParams,
   parseInsightsRange,
-} from './types/insights';
+} from './shared/types/insights';
 import {
   DEFAULT_MODEL_CHART_VIEW,
   parseModelChartView,
-} from './types/tokenDisplay';
-import { MODEL_VIEW_PREFERENCE } from './types/tokenDisplayContext';
-import { getAppConfig } from './types/config';
+} from './shared/types/tokenDisplay';
+import { MODEL_VIEW_PREFERENCE } from './shared/types/tokenDisplayContext';
+import { getAppConfig } from './shared/types/config';
 
 function readCachedPreferences(ctx: RoutePrefetchContext): Record<string, unknown> | undefined {
   return ctx.queryClient.getQueryData<Record<string, unknown>>(['preferences']);

@@ -19,7 +19,7 @@ Every script under `scripts/` lives in a purpose-scoped subdirectory. No loose s
 | Fast local check | `pnpm test:fast` (`scripts/verify/run-gates.mjs fast`) | Concurrent `gofmt`, `web` + tooling TypeScript type-check, Vitest `logic` suite and `go test -short ./...` | Local routine development |
 | Workflow lint | `pnpm verify:workflow:lint` (`scripts/verify/lint-workflows.mjs`) | Runs `actionlint` plus SHA-pin and `persist-credentials: false` checks on `.github/workflows/` and `.github/actions/` | CI `static-repo`, Release `static-frontend`, local `pnpm verify:workflow:lint` |
 | Toolchain pin | `pnpm verify:toolchain[:strict]` (`scripts/verify/verify-toolchain.mjs`) | Verifies Node.js, Go, pnpm and Playwright Chromium versions against `scripts/verify/tools-versions.json` | CI `static-repo`, Release `static-frontend` & `browser`, local `pnpm verify` |
-| Documentation links | `pnpm check-docs` (`scripts/verify/check-docs.mjs`) | Offline `lychee` link and anchor check across `*.md`, `docs/**/*.md`, `scripts/README.md` and `apps/web/src/i18n/*.md` | CI `static-repo`, Maintenance `native-runtime`, Release `static-frontend`, local `pnpm verify` & `pnpm verify:docs` |
+| Documentation links | `pnpm check-docs` (`scripts/verify/check-docs.mjs`) | Offline `lychee` link and anchor check across `*.md`, `docs/**/*.md`, `scripts/README.md` and `apps/web/src/shared/i18n/*.md` | CI `static-repo`, Maintenance `native-runtime`, Release `static-frontend`, local `pnpm verify` & `pnpm verify:docs` |
 | Secret scan | `pnpm verify:secrets[:worktree\|staged\|history]` (`scripts/verify/secret-scan.mjs`) | Runs pinned `gitleaks` against the worktree, staged diff or git history | CI `static-repo`, Release `static-frontend`, local `pnpm verify` |
 | Go formatting | `pnpm check:gofmt` (`scripts/verify/run-gates.mjs gofmt`) | Ensures every tracked or untracked Go file matches `gofmt` | Local `pnpm test:fast` & `pnpm verify:static:go` |
 | Go static suite | `pnpm verify:static:go` (`scripts/verify/run-gates.mjs static-go`) | Runs `gofmt`, `go test ./...` and `go vet ./...` (`ci.yml` also runs `golangci-lint`) | CI `static-go` (when `go=true`), Release `static-go`, local `pnpm verify` |
@@ -87,7 +87,7 @@ Every script under `scripts/` lives in a purpose-scoped subdirectory. No loose s
 - `generate-openapi.mjs`: Runs pinned `go tool swag` to regenerate or `--check` `docs/openapi/swagger.json`.
 - `generate-openui-prompt.ts`: Generates or `--check`s `internal/agent/openui/openui.json` from OpenUI prompt definitions and capability catalogue.
 - `render-social-cards.mjs`: Renders Open Graph cards (`apps/site/og/`) and GitHub social preview (`docs/images/social-preview.png`).
-- `sync-brand.mjs`: Generates or `--check`s README brand SVGs and `apps/web/public/favicon.svg` from `apps/web/src/assets/brand/markup.ts`.
+- `sync-brand.mjs`: Generates or `--check`s README brand SVGs and `apps/web/public/favicon.svg` from `apps/web/src/shared/assets/brand/markup.ts`.
 - `sync-docs-site.mjs`: Projects canonical EN/ZH Markdown guides into Fumadocs MDX, agent Markdown copies and `llms.txt`.
 - `sync-lobe-icon-catalog.mjs`: Refreshes `apps/web/src/generated/lobeIconCatalog.json` from upstream `@lobehub/icons`.
 - `sync-lobe-icons.mjs`: Copies active Lobe provider SVGs into `apps/web/public/lobe-icons/` without churning unchanged files.

@@ -1,4 +1,4 @@
-import { buildConnectionPool, readConnectionPoolDraft, connectionPoolEdit, isConnectionPoolValid } from '../../src/components/apiConnections/connectionPool.ts';
+import { buildConnectionPool, readConnectionPoolDraft, connectionPoolEdit, isConnectionPoolValid } from '../../src/features/apiConnections/components/connectionPool.ts';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
@@ -10,7 +10,7 @@ import {
   moveErrorRule,
   readErrorRuleDrafts,
   type ErrorRuleDraft,
-} from '../../src/components/policy/errorRules.ts';
+} from '../../src/shared/components/policy/errorRules.ts';
 import {
   EMPTY_BEHAVIOR_DRAFT,
   EMPTY_RUNTIME_POLICY_DRAFT,
@@ -19,15 +19,15 @@ import {
   countPolicyOverrides,
   readRuntimePolicyDraft,
   runtimePolicyProblem,
-} from '../../src/components/apiConnections/runtimePolicy.ts';
-import { PROVIDER_FAMILIES } from '../../src/types/providerFamilies.ts';
+} from '../../src/features/apiConnections/components/runtimePolicy.ts';
+import { PROVIDER_FAMILIES } from '../../src/shared/types/providerFamilies.ts';
 import {
   OAUTH_ERROR_RULE_LIMIT,
   oauthErrorRuleDraftsEqual,
   oauthErrorRuleProblem,
   validateOAuthErrorRuleDrafts,
-} from '../../src/components/authFiles/oauthRequestScopedErrorsLogic.ts';
-import type { ProviderErrorRule, ProviderItem } from '../../src/types/providers.ts';
+} from '../../src/features/oauth/credentials/oauthRequestScopedErrorsLogic.ts';
+import type { ProviderErrorRule, ProviderItem } from '../../src/shared/types/providers.ts';
 
 const storedRules: ProviderErrorRule[] = [
   { status: 429, match: ['quota'], match_regex: ['rate.?limit'], action: 'stop-and-cooldown' },

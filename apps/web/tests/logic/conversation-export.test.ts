@@ -9,11 +9,11 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { test } from 'vitest';
-import { agentSnapshot, playgroundSnapshot, snapshotImageSlices, snapshotInterfaces, snapshotValue, SNAPSHOT_IMAGE_PAGE_HEIGHT } from '../../src/agent/conversationSnapshot.ts';
-import { conversationHTML } from '../../src/agent/conversationHtml.ts';
-import type { SnapshotLabels } from '../../src/agent/conversationHtml.ts';
-import type { Conversation } from '../../src/agent/types.ts';
-import type { Turn as PlaygroundTurn } from '../../src/pages/playground/state.ts';
+import { agentSnapshot, playgroundSnapshot, snapshotImageSlices, snapshotInterfaces, snapshotValue, SNAPSHOT_IMAGE_PAGE_HEIGHT } from '../../src/features/agent/conversation/conversationSnapshot.ts';
+import { conversationHTML } from '../../src/features/agent/conversation/conversationHtml.ts';
+import type { SnapshotLabels } from '../../src/features/agent/conversation/conversationHtml.ts';
+import type { Conversation } from '../../src/features/agent/conversation/types.ts';
+import type { Turn as PlaygroundTurn } from '../../src/features/playground/state.ts';
 
 const LABELS: SnapshotLabels = {
   title: 'OMC conversation', operator: 'Operator', answer: 'Answer', model: 'Model', exportedAt: 'Exported',

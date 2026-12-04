@@ -23,7 +23,7 @@ const SITE_WORKER_OR_BUNDLER = /^(?:apps\/site\/(?:worker(?:\.test)?\.mjs$|wrang
 const SITE_DOCS_SCRIPTS = /^scripts\/build\/(?:sync-docs-site\.mjs|build-site\.test\.mjs|render-social-cards\.mjs)$/;
 const SITE_STATIC_DOCS = /^apps\/site\/(?:docs\/|landing\/|api-reference\/|og\/|site-meta\.mjs$|_headers$)/;
 // The landing page mirrors the console's font stacks and platform selection.
-const DOCS_SHARED_WEB = /^(?:apps\/web\/src\/(?:assets\/brand\/|index\.css$|types\/fonts\.ts$)|apps\/web\/public\/favicon\.svg$)/;
+const DOCS_SHARED_WEB = /^(?:apps\/web\/src\/(?:shared\/assets\/brand\/|index\.css$|shared\/types\/fonts\.ts$)|apps\/web\/public\/favicon\.svg$)/;
 const DOCS_INPUTS = /^(?:README(?:\.zh-CN)?\.md|CONTRIBUTING\.md|docs\/(?:quickstart|how-it-works|install(?:-for-agents)?|operations|pricing|agent-capabilities|cpa-v8-compat)\.md|docs\/(?:install|operate|features|reference|ops)\/.*\.md|docs\/zh\/.*\.md|docs\/dev\/(?:architecture|domain-language)\.md|docs\/images\/readme\/.*\.webp)$/;
 const DEPLOY_OR_WORKFLOW = /^(?:deploy\/compose\/[^/]+\.ya?ml$|deploy\/native\/(?:native\.env\.example|nginx\.conf)$|\.env\.example$|\.github\/workflows\/.+\.ya?ml$)/;
 const SCRIPTS_OTHER = /^scripts\/(?!README\.md$).+/;

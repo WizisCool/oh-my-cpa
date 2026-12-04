@@ -15,7 +15,7 @@ import {
   matchBrowserLanguage,
   matchesLanguageQuery,
   resolveInitialLang,
-} from '../../src/i18n/language.ts';
+} from '../../src/shared/i18n/language.ts';
 
 test('a saved choice outranks the deployment pin and the browser', () => {
   assert.equal(resolveInitialLang('ms', 'en', ['zh-CN']), 'ms');

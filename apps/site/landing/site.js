@@ -577,7 +577,7 @@
 
   /* ---------------------------------------------------------------- routing map */
 
-  // The console's live map (apps/web/src/components/dashboard/routing/) on a made-up stream of traffic:
+  // The console's live map (apps/web/src/features/dashboard/components/routing/) on a made-up stream of traffic:
   // a stroke of light leaves a client for its model, goes on to a credential, waits while it
   // answers and comes back green. Every few seconds the map moves to its next scene (render.mjs):
   // a card or lane that joins fades in where it stands, one that leaves fades out, and the rest

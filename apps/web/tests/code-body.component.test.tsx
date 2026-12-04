@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { inertMarkup, isInlineImageURL, sanitizeExportStyle } from '../src/agent/openui/exportMarkup';
-import { CodeBody, languageOf } from '../src/components/common/CodeBody';
-import { ModelMarkdown } from '../src/components/workspace/ModelMarkdown';
+import { inertMarkup, isInlineImageURL, sanitizeExportStyle } from '../src/features/agent/conversation/openui/exportMarkup';
+import { CodeBody, languageOf } from '../src/shared/components/common/CodeBody';
+import { ModelMarkdown } from '../src/shared/components/workspace/ModelMarkdown';
 import { renderWithOmc } from './support/render';
 
 describe('CodeBody', () => {

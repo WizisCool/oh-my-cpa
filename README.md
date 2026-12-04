@@ -1,10 +1,10 @@
 <div align="center">
 
 <a href="#gh-light-mode-only">
-  <img src="apps/web/src/assets/brand/omc-wordmark-light.svg#gh-light-mode-only" alt="Oh-My-CPA" width="340">
+  <img src="apps/web/src/shared/assets/brand/omc-wordmark-light.svg#gh-light-mode-only" alt="Oh-My-CPA" width="340">
 </a>
 <a href="#gh-dark-mode-only">
-  <img src="apps/web/src/assets/brand/omc-wordmark-dark.svg#gh-dark-mode-only" alt="Oh-My-CPA" width="340">
+  <img src="apps/web/src/shared/assets/brand/omc-wordmark-dark.svg#gh-dark-mode-only" alt="Oh-My-CPA" width="340">
 </a>
 
 ### Centralize APIs, OAuth and routing, observe requests, quota and cost

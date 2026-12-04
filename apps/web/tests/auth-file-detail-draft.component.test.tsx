@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { AuthFileDetailDrawer } from '../src/components/authFiles/AuthFileDetailDrawer';
-import { OAuthModelRulesDrawer } from '../src/components/authFiles/OAuthModelRulesDrawer';
-import { QuotaAutoPauseDrawer } from '../src/components/authFiles/QuotaAutoPauseDrawer';
-import { useOAuthWorkspaceActions, type OAuthWorkspaceActions } from '../src/pages/oauthManagement/useOAuthWorkspaceActions';
-import type { ManagementAuthFile } from '../src/types/managementAuthFile';
-import { buildOAuthWorkspaceProjection } from '../src/pages/oauthManagement/oauthWorkspaceLogic';
+import { AuthFileDetailDrawer } from '../src/features/oauth/credentials/AuthFileDetailDrawer';
+import { OAuthModelRulesDrawer } from '../src/features/oauth/credentials/OAuthModelRulesDrawer';
+import { QuotaAutoPauseDrawer } from '../src/features/oauth/credentials/QuotaAutoPauseDrawer';
+import { useOAuthWorkspaceActions, type OAuthWorkspaceActions } from '../src/features/oauth/useOAuthWorkspaceActions';
+import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
+import { buildOAuthWorkspaceProjection } from '../src/features/oauth/oauthWorkspaceLogic';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
 
 // The configuration section lists the provider's model catalogue for its excluded-models picker.

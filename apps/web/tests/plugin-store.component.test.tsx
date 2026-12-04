@@ -1,15 +1,15 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { makeT, useI18n, type Lang } from '../src/i18n';
-import { PluginStorePanel } from '../src/components/plugins/PluginStorePanel';
-import { InstalledPluginsPanel } from '../src/components/plugins/InstalledPluginsPanel';
-import { storeListingsByPluginId } from '../src/components/plugins/pluginStoreLogic';
-import type { PluginItem, PluginStoreResponse, StorePluginItem } from '../src/types/plugin';
+import { makeT, useI18n, type Lang } from '../src/shared/i18n';
+import { PluginStorePanel } from '../src/features/plugins/components/PluginStorePanel';
+import { InstalledPluginsPanel } from '../src/features/plugins/components/InstalledPluginsPanel';
+import { storeListingsByPluginId } from '../src/features/plugins/components/pluginStoreLogic';
+import type { PluginItem, PluginStoreResponse, StorePluginItem } from '../src/shared/types/plugin';
 import { installOmcApi, json } from './support/omcApi';
 import { renderWithOmc } from './support/render';
-import { ThemeProvider } from '../src/theme/ThemeContext';
-import { PluginsPage } from '../src/pages/PluginsPage';
+import { ThemeProvider } from '../src/shared/theme/ThemeContext';
+import { PluginsPage } from '../src/features/plugins/PluginsPage';
 
 const entry: StorePluginItem = {
   store_id: 'registry-source/stable-plugin', source_id: 'registry-source', source_name: 'Publisher registry',

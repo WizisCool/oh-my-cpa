@@ -382,7 +382,7 @@ func TestLoadRejectsAnUnknownConsoleDefaultLanguage(t *testing.T) {
 // this list that could be checked from its own side. An operator may configure any language the
 // console reads, so this list has to move with the registry instead of rejecting a new one at boot.
 func TestConsoleLanguagesMatchTheConsoleRegistry(t *testing.T) {
-	source, err := os.ReadFile("../../apps/web/src/i18n/language.ts")
+	source, err := os.ReadFile("../../apps/web/src/shared/i18n/language.ts")
 	if err != nil {
 		t.Fatal(err)
 	}

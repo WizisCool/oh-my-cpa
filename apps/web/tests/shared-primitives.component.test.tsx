@@ -4,44 +4,44 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider, useRouteError } from 'react-router-dom';
 import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike } from '@assistant-ui/react';
-import { DeferredMount } from '../src/components/common/DeferredMount';
-import { AuthGate } from '../src/components/common/AuthGate';
-import { RouteErrorPage } from '../src/components/common/RouteErrorPage';
-import * as chunkRecovery from '../src/utils/chunkRecovery';
-import { api, ApiError } from '../src/api/client';
+import { DeferredMount } from '../src/shared/components/common/DeferredMount';
+import { AuthGate } from '../src/shared/components/common/AuthGate';
+import { RouteErrorPage } from '../src/shared/components/common/RouteErrorPage';
+import * as chunkRecovery from '../src/shared/utils/chunkRecovery';
+import { api, ApiError } from '../src/shared/api/client';
 import {
   clearReloadRecoveryState,
   consumeStandaloneRoute,
   readAuthShellHint,
   saveStandaloneRoute,
   writeAuthShellHint,
-} from '../src/utils/reloadRecovery';
-import { Tooltip } from '../src/components/common/Tooltip';
-import { TooltipContent, TooltipRoot, TooltipTrigger } from '../src/components/ui/tooltip';
-import { resetHintWarmup } from '../src/components/common/tooltipIntent';
-import { progressTasks } from '../src/utils/progressTasks';
-import { AppDrawer } from '../src/components/common/AppDrawer';
-import { AppModal } from '../src/components/common/AppModal';
-import { ConfirmAction } from '../src/components/common/ConfirmAction';
-import { CopyButton } from '../src/components/common/CopyButton';
-import { confirmModal } from '../src/components/feedback';
-import { EmptyState } from '../src/components/common/EmptyState';
-import { Meter } from '../src/components/common/Meter';
-import { NumberInput } from '../src/components/common/NumberInput';
-import { Pager } from '../src/components/common/Pager';
-import { ResponsiveSegmented } from '../src/components/common/ResponsiveSegmented';
-import { SearchInput } from '../src/components/common/SearchInput';
-import { SecretInput } from '../src/components/common/SecretInput';
-import { SectionHeading } from '../src/components/common/SectionHeading';
-import { SelectionBar } from '../src/components/common/SelectionBar';
-import { Switch } from '../src/components/common/Switch';
-import { EffortTag, Tag, ToggleTag } from '../src/components/common/Tag';
-import { ToolButton } from '../src/components/common/ToolButton';
-import { PageHeader } from '../src/components/common/PageHeader';
-import { SummaryStrip } from '../src/components/common/SummaryStrip';
-import { MaskedText } from '../src/components/common/MaskedText';
-import { MarkArtwork } from '../src/components/common/MarkArtwork';
-import { RemoteImage } from '../src/components/common/RemoteImage';
+} from '../src/shared/utils/reloadRecovery';
+import { Tooltip } from '../src/shared/components/common/Tooltip';
+import { TooltipContent, TooltipRoot, TooltipTrigger } from '../src/shared/components/ui/tooltip';
+import { resetHintWarmup } from '../src/shared/components/common/tooltipIntent';
+import { progressTasks } from '../src/shared/utils/progressTasks';
+import { AppDrawer } from '../src/shared/components/common/AppDrawer';
+import { AppModal } from '../src/shared/components/common/AppModal';
+import { ConfirmAction } from '../src/shared/components/common/ConfirmAction';
+import { CopyButton } from '../src/shared/components/common/CopyButton';
+import { confirmModal } from '../src/shared/components/feedback';
+import { EmptyState } from '../src/shared/components/common/EmptyState';
+import { Meter } from '../src/shared/components/common/Meter';
+import { NumberInput } from '../src/shared/components/common/NumberInput';
+import { Pager } from '../src/shared/components/common/Pager';
+import { ResponsiveSegmented } from '../src/shared/components/common/ResponsiveSegmented';
+import { SearchInput } from '../src/shared/components/common/SearchInput';
+import { SecretInput } from '../src/shared/components/common/SecretInput';
+import { SectionHeading } from '../src/shared/components/common/SectionHeading';
+import { SelectionBar } from '../src/shared/components/common/SelectionBar';
+import { Switch } from '../src/shared/components/common/Switch';
+import { EffortTag, Tag, ToggleTag } from '../src/shared/components/common/Tag';
+import { ToolButton } from '../src/shared/components/common/ToolButton';
+import { PageHeader } from '../src/shared/components/common/PageHeader';
+import { SummaryStrip } from '../src/shared/components/common/SummaryStrip';
+import { MaskedText } from '../src/shared/components/common/MaskedText';
+import { MarkArtwork } from '../src/shared/components/common/MarkArtwork';
+import { RemoteImage } from '../src/shared/components/common/RemoteImage';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,17 +51,17 @@ import {
   DropdownMenuLinkItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '../src/components/ui/dropdown-menu';
-import { Button } from '../src/components/ui/button';
-import { Collapse } from '../src/components/common/Collapse';
-import { Select } from '../src/components/ui/select';
-import { Segmented } from '../src/components/ui/segmented';
-import { Spinner } from '../src/components/ui/spinner';
-import { DeclarativeTabs } from '../src/components/common/DeclarativeTabs';
-import { Combobox } from '../src/components/ui/combobox';
-import { AutoComplete } from '../src/components/ui/autocomplete';
-import { Sheet, SheetBody, SheetContent, SheetTitle } from '../src/components/ui/sheet';
-import { DataTable } from '../src/components/common/DataTable';
+} from '../src/shared/components/ui/dropdown-menu';
+import { Button } from '../src/shared/components/ui/button';
+import { Collapse } from '../src/shared/components/common/Collapse';
+import { Select } from '../src/shared/components/ui/select';
+import { Segmented } from '../src/shared/components/ui/segmented';
+import { Spinner } from '../src/shared/components/ui/spinner';
+import { DeclarativeTabs } from '../src/shared/components/common/DeclarativeTabs';
+import { Combobox } from '../src/shared/components/ui/combobox';
+import { AutoComplete } from '../src/shared/components/ui/autocomplete';
+import { Sheet, SheetBody, SheetContent, SheetTitle } from '../src/shared/components/ui/sheet';
+import { DataTable } from '../src/shared/components/common/DataTable';
 import {
   Field,
   FieldControl,
@@ -72,8 +72,8 @@ import {
   FieldLegend,
   FieldRoot,
   FieldSet,
-} from '../src/components/ui/field';
-import { Input } from '../src/components/ui/input';
+} from '../src/shared/components/ui/field';
+import { Input } from '../src/shared/components/ui/input';
 import {
   Dialog,
   DialogBody,
@@ -82,7 +82,7 @@ import {
   DialogHeader,
   DialogTitle,
   OVERLAY_Z,
-} from '../src/components/ui/dialog';
+} from '../src/shared/components/ui/dialog';
 import {
   InputGroup,
   InputGroupAddon,
@@ -90,23 +90,23 @@ import {
   InputGroupInput,
   InputGroupText,
   InputGroupTextarea,
-} from '../src/components/ui/input-group';
-import { AgentUserMessage } from '../src/pages/agent/AgentMessage';
-import { I18nProvider, useI18n, useT, type MessageKey } from '../src/i18n';
-import { ThemeProvider } from '../src/theme/ThemeContext';
-import { StackedColumns, type StackedSeries } from '../src/charts/StackedColumns';
-import { InsightsTrendChart } from '../src/pages/insights/charts/InsightsTrendChart';
-import { FOLDED_ID, type TrendGroup } from '../src/types/insightsCube';
-import { DashboardTrendChart } from '../src/charts/DashboardTrendChart';
-import { RollingNumber, RollingNumberGroup } from '../src/components/dashboard/RollingNumber';
-import { formatCacheRate } from '../src/theme/cacheScale';
-import { RoutingPanel } from '../src/components/dashboard/routing/RoutingPanel';
-import { createPacketPlayer, type PacketRoute } from '../src/components/dashboard/routing/routingPackets';
-import type { UsageEvent } from '../src/types/usageEvents';
-import { LoadingRegion, Placeholder } from '../src/components/common/Placeholder';
-import { PAGE_SKELETON_REGISTRY, RouteSkeleton, type RouteLoadingBody } from '../src/components/common/PageLoading';
-import { ShellLoading } from '../src/components/common/ShellLoading';
-import { ThreadPlaceholder } from '../src/components/workspace/ThreadPlaceholder';
+} from '../src/shared/components/ui/input-group';
+import { AgentUserMessage } from '../src/features/agent/AgentMessage';
+import { I18nProvider, useI18n, useT, type MessageKey } from '../src/shared/i18n';
+import { ThemeProvider } from '../src/shared/theme/ThemeContext';
+import { StackedColumns, type StackedSeries } from '../src/shared/charts/StackedColumns';
+import { InsightsTrendChart } from '../src/features/insights/charts/InsightsTrendChart';
+import { FOLDED_ID, type TrendGroup } from '../src/shared/types/insightsCube';
+import { DashboardTrendChart } from '../src/shared/charts/DashboardTrendChart';
+import { RollingNumber, RollingNumberGroup } from '../src/features/dashboard/components/RollingNumber';
+import { formatCacheRate } from '../src/shared/theme/cacheScale';
+import { RoutingPanel } from '../src/features/dashboard/components/routing/RoutingPanel';
+import { createPacketPlayer, type PacketRoute } from '../src/features/dashboard/components/routing/routingPackets';
+import type { UsageEvent } from '../src/shared/types/usageEvents';
+import { LoadingRegion, Placeholder } from '../src/shared/components/common/Placeholder';
+import { PAGE_SKELETON_REGISTRY, RouteSkeleton, type RouteLoadingBody } from '../src/shared/components/common/PageLoading';
+import { ShellLoading } from '../src/shared/components/common/ShellLoading';
+import { ThreadPlaceholder } from '../src/shared/components/workspace/ThreadPlaceholder';
 import { createTestQueryClient, renderWithOmc } from './support/render';
 import { installOmcApi, json } from './support/omcApi';
 
@@ -519,8 +519,8 @@ describe('Tooltip', () => {
   });
 
   it('opens a tap-readable or delegated data-tip on mobile touch and reliably closes on outside tap, repeat tap, or scroll', async () => {
-    const { ChartContainer, ChartTooltipContent } = await import('../src/components/ui/chart');
-    const { DelegatedTooltipLayer } = await import('../src/components/ui/tooltip');
+    const { ChartContainer, ChartTooltipContent } = await import('../src/shared/components/ui/chart');
+    const { DelegatedTooltipLayer } = await import('../src/shared/components/ui/tooltip');
 
     render(
       <div>
@@ -773,8 +773,8 @@ describe('Field', () => {
 
 describe('Delegated tooltip cards', () => {
   it('draws a card as rows, keeps an echo silent, and closes the open hint when the pointer reaches it', async () => {
-    const { DelegatedTooltipLayer } = await import('../src/components/ui/tooltip');
-    const { tipCard } = await import('../src/components/common/tipCard');
+    const { DelegatedTooltipLayer } = await import('../src/shared/components/ui/tooltip');
+    const { tipCard } = await import('../src/shared/components/common/tipCard');
     render(
       <div>
         <DelegatedTooltipLayer />
@@ -2807,8 +2807,8 @@ describe('RoutingPanel', () => {
   });
 
   it('shows a card again when it returns while it was fading out under its replacement', async () => {
-    const { RoutingMap } = await import('../src/components/dashboard/routing/RoutingMap');
-    const { buildRoutingTopology } = await import('../src/types/usageRouting');
+    const { RoutingMap } = await import('../src/features/dashboard/components/routing/RoutingMap');
+    const { buildRoutingTopology } = await import('../src/shared/types/usageRouting');
     const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
       () => ({ left: 0, right: 1200, top: 0, bottom: 320, width: 1200, height: 320, x: 0, y: 0, toJSON() {} }) as DOMRect,
     );

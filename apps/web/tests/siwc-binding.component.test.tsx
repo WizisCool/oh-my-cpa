@@ -1,9 +1,9 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { SIWCBindingPanel } from '../src/components/authFiles/SIWCBindingPanel';
-import { useSIWCBindings } from '../src/hooks/useSIWCBindings';
-import type { ManagementAuthFile } from '../src/types/managementAuthFile';
+import { SIWCBindingPanel } from '../src/features/oauth/credentials/SIWCBindingPanel';
+import { useSIWCBindings } from '../src/shared/hooks/useSIWCBindings';
+import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
 import { installOmcApi, json } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 

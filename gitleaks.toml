@@ -27,7 +27,7 @@ id = "generic-api-key"
   [[rules.allowlists]]
   description = "CPA's own timezone example in the config editor's field placeholder"
   condition = "AND"
-  paths = ['''(?:apps/)?web/src/types/configSchema\.ts''']
+  paths = ['''(?:apps/)?web/src/(?:shared/)?types/configSchema\.ts''']
   regexTarget = "secret"
   regexes = ['''^Asia/Singapore$''']
 
@@ -48,6 +48,6 @@ id = "generic-api-key"
   [[rules.allowlists]]
   description = "Trends i18n P95 band key adjacent to credential label in English catalog"
   condition = "AND"
-  paths = ['''(?:apps/)?web/src/i18n/locales/en/trends\.ts''']
+  paths = ['''(?:apps/)?web/src/(?:shared/)?i18n/locales/en/trends\.ts''']
   regexTarget = "secret"
   regexes = ['''^trends\.perf\.p95_band$''']

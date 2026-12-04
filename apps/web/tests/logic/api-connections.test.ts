@@ -2,15 +2,15 @@
  * Logic-level tests for API Connections helpers and their shared contracts.
  */
 import assert from 'node:assert/strict';
-import { filterModelOptions, modelOptionsFor, modelsToAdd } from '../../src/utils/modelOptions.ts';
-import { isSafeExternalURL, safeExternalURL } from '../../src/utils/externalUrl.ts';
-import { parseProviderID, providerStatusPayload, FAMILY_BY_PROVIDER_ID_PREFIX } from '../../src/types/providerId.ts';
-import { PROVIDER_FAMILIES, lookupProviderFamily, matchProviderFamily } from '../../src/types/providerFamilies.ts';
+import { filterModelOptions, modelOptionsFor, modelsToAdd } from '../../src/shared/utils/modelOptions.ts';
+import { isSafeExternalURL, safeExternalURL } from '../../src/shared/utils/externalUrl.ts';
+import { parseProviderID, providerStatusPayload, FAMILY_BY_PROVIDER_ID_PREFIX } from '../../src/shared/types/providerId.ts';
+import { PROVIDER_FAMILIES, lookupProviderFamily, matchProviderFamily } from '../../src/shared/types/providerFamilies.ts';
 import {
   providerIconIdPrefix,
   resolveProviderIcon,
   shiftProviderIconsAfterDelete,
-} from '../../src/types/providerIcons.ts';
+} from '../../src/shared/types/providerIcons.ts';
 import {
   DEFAULT_API_CONNECTION_FILTERS,
   matchesApiConnectionSearch,
@@ -23,16 +23,16 @@ import {
   sortApiConnections,
   parseApiConnectionListView,
   DEFAULT_API_CONNECTION_LIST_VIEW,
-} from '../../src/components/apiConnections/apiConnectionOverview.ts';
+} from '../../src/features/apiConnections/components/apiConnectionOverview.ts';
 import {
   isOpenCodeEndpoint,
   openCodeSessionState,
   withOpenCodeSessionHeader,
-} from '../../src/components/apiConnections/opencodeSession.ts';
+} from '../../src/features/apiConnections/components/opencodeSession.ts';
 import {
   isOfficialProviderEndpoint,
   recognizeOfficialProvider,
-} from '../../src/types/knownProviders.ts';
+} from '../../src/shared/types/knownProviders.ts';
 import {
   balanceKeyEdit,
   buildApiConnectionBalanceTipCard,
@@ -42,10 +42,10 @@ import {
   mergeApiConnectionBalancesResponse,
   summarizeBalanceRefresh,
   summarizeApiConnectionBalanceBadge,
-} from '../../src/components/apiConnections/apiConnectionBalances.ts';
-import enProviders from '../../src/i18n/locales/en/apiConnections.ts';
-import type { FormHeaderItem } from '../../src/components/apiConnections/apiConnectionModels.ts';
-import type { ProviderBalanceItem, ProviderItem } from '../../src/types/providers.ts';
+} from '../../src/features/apiConnections/components/apiConnectionBalances.ts';
+import enProviders from '../../src/shared/i18n/locales/en/apiConnections.ts';
+import type { FormHeaderItem } from '../../src/features/apiConnections/components/apiConnectionModels.ts';
+import type { ProviderBalanceItem, ProviderItem } from '../../src/shared/types/providers.ts';
 import { test } from 'vitest';
 
 test('API Connections helpers', () => {

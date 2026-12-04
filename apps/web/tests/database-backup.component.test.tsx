@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { DatabaseBackups } from '../src/pages/SystemPage/DatabaseBackups';
-import type { BackupAutomation, BackupAutomationInput, DatabaseBackupJob } from '../src/types/databaseBackup';
+import { DatabaseBackups } from '../src/features/system/SystemPage/DatabaseBackups';
+import type { BackupAutomation, BackupAutomationInput, DatabaseBackupJob } from '../src/shared/types/databaseBackup';
 import { installOmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 

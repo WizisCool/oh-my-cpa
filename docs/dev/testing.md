@@ -67,6 +67,6 @@ are the executable source of truth:
 
 - **Dependencies**: `pnpm install --frozen-lockfile`
 - **Chromium**: `node scripts/verify/install-chromium.mjs`
-- **Docs link & fragment checker**: `pnpm check-docs` (automatically fetches and caches the pinned `lychee` binary under `.tools/` and runs offline against `*.md`, `docs/**/*.md`, `scripts/README.md`, and `apps/web/src/i18n/*.md`)
+- **Docs link & fragment checker**: `pnpm check-docs` (automatically fetches and caches the pinned `lychee` binary under `.tools/` and runs offline against `*.md`, `docs/**/*.md`, `scripts/README.md`, and `apps/web/src/shared/i18n/*.md`)
 - **Workflow lint**: `pnpm verify:workflow:lint` (`actionlint` + supply-chain policy)
 - **Go lint**: `pnpm lint:go` (`golangci-lint`)

@@ -3,9 +3,9 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest';
 import { installOmcApi, json } from './support/omcApi';
 import { renderWithOmc } from './support/render';
-import { WarmupSettingsDrawer } from '../src/components/authFiles/CredentialWarmup';
+import { WarmupSettingsDrawer } from '../src/features/oauth/credentials/CredentialWarmup';
 import { createWarmupFixture } from '../../../scripts/acceptance/warmup-fixture.mjs';
-import { canSaveWarmupTask, defaultWarmupTaskInput, hasCustomTaskName, WARMUP_TASK_ORDER_PREFERENCE } from '../src/types/warmup';
+import { canSaveWarmupTask, defaultWarmupTaskInput, hasCustomTaskName, WARMUP_TASK_ORDER_PREFERENCE } from '../src/shared/types/warmup';
 
 function mount(children: React.ReactNode) {
   const omc = installOmcApi();

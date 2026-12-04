@@ -2,20 +2,20 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { MutationObserver, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { test } from 'vitest';
-import { lineSlotChildren } from '../../src/components/ui/line-slot.tsx';
+import { lineSlotChildren } from '../../src/shared/components/ui/line-slot.tsx';
 
-import { ApiError } from '../../src/api/client.ts';
-import { MUTATION_KEYS, QUERY_KEYS } from '../../src/api/queryKeys.ts';
+import { ApiError } from '../../src/shared/api/client.ts';
+import { MUTATION_KEYS, QUERY_KEYS } from '../../src/shared/api/queryKeys.ts';
 import {
   createStateLiveChannel,
   parseStateSyncEvent,
   resolveStateEventsURL,
   type MinimalEventSource,
   type StateSyncEvent,
-} from '../../src/api/stateLive.ts';
-import { buildOptimisticMutationOptions, defineOptimisticTarget } from '../../src/hooks/optimisticMutation.ts';
-import { reconcileStateSyncEvent, type StateVersionTracker } from '../../src/hooks/useEventSource.ts';
-import { invalidateQueriesSilently, queryProgressSource } from '../../src/utils/progressSources.ts';
+} from '../../src/shared/api/stateLive.ts';
+import { buildOptimisticMutationOptions, defineOptimisticTarget } from '../../src/shared/hooks/optimisticMutation.ts';
+import { reconcileStateSyncEvent, type StateVersionTracker } from '../../src/shared/hooks/useEventSource.ts';
+import { invalidateQueriesSilently, queryProgressSource } from '../../src/shared/utils/progressSources.ts';
 
 import {
   HOT_ACTIVITY_ROUTES,
@@ -30,18 +30,18 @@ import {
   invalidateSwrScopes,
   reconcileHotRouteSlots,
   type ObservedBoxSize,
-} from '../../src/performance/index.ts';
+} from '../../src/shared/performance/index.ts';
 import {
   buildMonotoneSparkline,
   fitSparklineDomain,
   resolveSparklineIndex,
   sparklineViewBoxToHostX,
-} from '../../src/charts/monotoneSparkline.ts';
-import { getIdentityDirectoryProjection } from '../../src/hooks/useIdentityDirectory.ts';
-import type { IdentityDirectoryResponse } from '../../src/types/identityDirectory.ts';
-import { dashboardWidgetSpec } from '../../src/types/dashboardLayout.ts';
-import { isDiscreteWheel, keyScrollFor, pageDistance, routeWheel, WHEEL_LATCH_MS, type WheelSample } from '../../src/utils/scrollSmoothing.ts';
-import { isSameDrawing } from '../../src/charts/useChartMorph.ts';
+} from '../../src/shared/charts/monotoneSparkline.ts';
+import { getIdentityDirectoryProjection } from '../../src/shared/hooks/useIdentityDirectory.ts';
+import type { IdentityDirectoryResponse } from '../../src/shared/types/identityDirectory.ts';
+import { dashboardWidgetSpec } from '../../src/shared/types/dashboardLayout.ts';
+import { isDiscreteWheel, keyScrollFor, pageDistance, routeWheel, WHEEL_LATCH_MS, type WheelSample } from '../../src/shared/utils/scrollSmoothing.ts';
+import { isSameDrawing } from '../../src/shared/charts/useChartMorph.ts';
 import {
   columnAt,
   columnBox,
@@ -54,9 +54,9 @@ import {
   segmentAt,
   stepColumn,
   stepSegment,
-} from '../../src/charts/stackedColumns.ts';
-import { isSameReadout } from '../../src/components/dashboard/RollingNumber.tsx';
-import { PAGE_SKELETON_REGISTRY } from '../../src/components/common/PageLoading.tsx';
+} from '../../src/shared/charts/stackedColumns.ts';
+import { isSameReadout } from '../../src/features/dashboard/components/RollingNumber.tsx';
+import { PAGE_SKELETON_REGISTRY } from '../../src/shared/components/common/PageLoading.tsx';
 import {
   ROUTE_DESCRIPTORS,
   consoleRouteRegistry,
@@ -64,10 +64,10 @@ import {
   retryTrendsQuery,
   trendsQuotaParamsFromSearch,
 } from '../../src/routePreload.ts';
-import { readTrendsView, trendsQuotaParams } from '../../src/pages/trends/trendsLogic.ts';
-import { buildNavGroupSpecs } from '../../src/types/sidebarNav.ts';
-import { dashboardHeatmapSwr } from '../../src/components/dashboard/dashboardQueries.ts';
-import { createVisibleClock } from '../../src/types/visibleClock.ts';
+import { readTrendsView, trendsQuotaParams } from '../../src/features/trends/trendsLogic.ts';
+import { buildNavGroupSpecs } from '../../src/shared/types/sidebarNav.ts';
+import { dashboardHeatmapSwr } from '../../src/features/dashboard/components/dashboardQueries.ts';
+import { createVisibleClock } from '../../src/shared/types/visibleClock.ts';
 
 test('frame scheduler separates priority tiers across slices, caps per-slice jobs, and yields across frames', () => {
   let clock = 0;
@@ -1454,7 +1454,7 @@ test('trendsQuotaParamsFromSearch matches readTrendsView + trendsQuotaParams and
 });
 
 test('settlePendingRouteLoaders stays pending until in-flight imports settle and drains handled rejections cleanly', async () => {
-  const { createNamedLoader, createRouteLoader, settlePendingRouteLoaders } = await import('../../src/utils/routeLoader.ts');
+  const { createNamedLoader, createRouteLoader, settlePendingRouteLoaders } = await import('../../src/shared/utils/routeLoader.ts');
   let release!: (mod: { Widget: () => null }) => void;
   const loadWidget = createNamedLoader(
     () =>

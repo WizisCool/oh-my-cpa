@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { UPDATE_STAGE_ORDER, deriveUpdateOffer, deriveVersionPresentation, summarizeUpdateCheck } from '../../src/pages/SystemPage/versionPresentation.ts';
-import { isUpdateDismissed, listPendingUpdates, parseUpdateDismissals, withDismissal } from '../../src/utils/updateDismissals.ts';
-import type { SystemProductVersion, SystemUpdateJob, SystemUpdaterResponse } from '../../src/types/system.ts';
-import { DEFAULT_UPDATE_CHECK, parseUpdateCheck } from '../../src/types/updateCheck.ts';
-import { DEFAULT_EXCHANGE_RATE_REFRESH, parseExchangeRateRefresh } from '../../src/types/exchangeRateRefresh.ts';
-import { isGitHubTokenError } from '../../src/types/githubToken.ts';
+import { UPDATE_STAGE_ORDER, deriveUpdateOffer, deriveVersionPresentation, summarizeUpdateCheck } from '../../src/features/system/SystemPage/versionPresentation.ts';
+import { isUpdateDismissed, listPendingUpdates, parseUpdateDismissals, withDismissal } from '../../src/shared/utils/updateDismissals.ts';
+import type { SystemProductVersion, SystemUpdateJob, SystemUpdaterResponse } from '../../src/shared/types/system.ts';
+import { DEFAULT_UPDATE_CHECK, parseUpdateCheck } from '../../src/shared/types/updateCheck.ts';
+import { DEFAULT_EXCHANGE_RATE_REFRESH, parseExchangeRateRefresh } from '../../src/shared/types/exchangeRateRefresh.ts';
+import { isGitHubTokenError } from '../../src/shared/types/githubToken.ts';
 
 function createVersion(overrides: Partial<SystemProductVersion> = {}): SystemProductVersion {
   return {

@@ -933,7 +933,7 @@ func TestRuntimeStoresTheEndpointInItsCanonicalForm(t *testing.T) {
 }
 
 // TestAgentLanguagesMatchConsoleLanguages ensures the Agent prompt's language map stays in lockstep
-// with config.ConsoleLanguages (which itself is verified against web/src/i18n/language.ts), so
+// with config.ConsoleLanguages (which itself is verified against apps/web/src/shared/i18n/language.ts), so
 // adding a console language never leaves the Agent refusing it as invalid_parameters.
 func TestAgentLanguagesMatchConsoleLanguages(t *testing.T) {
 	want := slices.Sorted(slices.Values(config.ConsoleLanguages))

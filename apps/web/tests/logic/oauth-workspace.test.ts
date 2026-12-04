@@ -1,4 +1,4 @@
-import { ApiError } from '../../src/api/client.ts';
+import { ApiError } from '../../src/shared/api/client.ts';
 import {
   isVerificationNotApplied,
   renewalDetail,
@@ -10,19 +10,19 @@ import {
   VERIFICATION_OUTCOMES,
   verificationOutcomeFromError,
   verificationOutcomeFromResult,
-} from '../../src/components/authFiles/credentialRecovery.ts';
-import { buildCredentialQuotaBoard, resolveCredentialQuotaStatusDetail } from '../../src/components/dashboard/credentialQuotaLogic.ts';
+} from '../../src/features/oauth/credentials/credentialRecovery.ts';
+import { buildCredentialQuotaBoard, resolveCredentialQuotaStatusDetail } from '../../src/features/dashboard/components/credentialQuotaLogic.ts';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import type { ManagementAuthFile } from '../../src/types/managementAuthFile.ts';
-import type { QuotaItem } from '../../src/types/quota.ts';
+import type { ManagementAuthFile } from '../../src/shared/types/managementAuthFile.ts';
+import type { QuotaItem } from '../../src/shared/types/quota.ts';
 import {
   evaluateQuotaWindows,
   groupScopeQuotaPool,
   QUOTA_EVALUATION_POLICIES,
   quotaExhaustedPoolsOf,
   quotaPartialExhaustionOf,
-} from '../../src/types/quotaPolicy.ts';
+} from '../../src/shared/types/quotaPolicy.ts';
 import {
   buildOAuthWorkspaceProjection,
   buildQuotaRefreshTargets,
@@ -36,15 +36,15 @@ import {
   sortOAuthWorkspaceRecords,
   updateWorkspaceSearch,
   workspaceProviderOptions,
-} from '../../src/pages/oauthManagement/oauthWorkspaceLogic.ts';
-import { canonicalDisplayProviderKey } from '../../src/types/credentialIdentity.ts';
-import { PRIMARY_CREDENTIAL_PROVIDERS } from '../../src/types/credentialProviders.ts';
-import { pluginOAuthProviderChoices, type OAuthProviderChoice } from '../../src/pages/oauthProviderLogic.ts';
-import { pluginMultiPortalKeys, pluginOAuthProviderTitles } from '../../src/types/pluginOAuthProviders.ts';
-import { providerDisplayName } from '../../src/types/providerMetadata.ts';
-import { orderQuotaWindows, quotaWindowFullName, quotaWindowGroupKey, quotaWindowKindOf, quotaWindowParts } from '../../src/pages/quota/quotaWindowSelection.ts';
-import { applyKeyOrder, moveKey, parseGroupedOrder, parseRankOrder, rankedKeys, ranksOf } from '../../src/types/displayOrder.ts';
-import { credentialStatusOf, compareSections, quotaCellsOf, quotaDetailWindowFullName, quotaDetailWindowName, quotaLinesOf, quotaReadingLabels, quotaReadingName, packQuotaLines, sortByQuotaColumn, isListQuotaFamilyExcluded, buildCredentialSections, orderBySection, providersInSectionOrder } from '../../src/pages/oauthManagement/credentialSections.ts';
+} from '../../src/features/oauth/oauthWorkspaceLogic.ts';
+import { canonicalDisplayProviderKey } from '../../src/shared/types/credentialIdentity.ts';
+import { PRIMARY_CREDENTIAL_PROVIDERS } from '../../src/shared/types/credentialProviders.ts';
+import { pluginOAuthProviderChoices, type OAuthProviderChoice } from '../../src/features/oauth/oauthProviderLogic.ts';
+import { pluginMultiPortalKeys, pluginOAuthProviderTitles } from '../../src/shared/types/pluginOAuthProviders.ts';
+import { providerDisplayName } from '../../src/shared/types/providerMetadata.ts';
+import { orderQuotaWindows, quotaWindowFullName, quotaWindowGroupKey, quotaWindowKindOf, quotaWindowParts } from '../../src/features/quota/quotaWindowSelection.ts';
+import { applyKeyOrder, moveKey, parseGroupedOrder, parseRankOrder, rankedKeys, ranksOf } from '../../src/shared/types/displayOrder.ts';
+import { credentialStatusOf, compareSections, quotaCellsOf, quotaDetailWindowFullName, quotaDetailWindowName, quotaLinesOf, quotaReadingLabels, quotaReadingName, packQuotaLines, sortByQuotaColumn, isListQuotaFamilyExcluded, buildCredentialSections, orderBySection, providersInSectionOrder } from '../../src/features/oauth/credentialSections.ts';
 import {
   DEFAULT_QUOTA_AUTO_PAUSE,
   autoPauseRemainingThreshold,
@@ -55,8 +55,8 @@ import {
   isActiveAutoPausePercent,
   parseQuotaAutoPause,
   withAutoPauseOverride,
-} from '../../src/types/quotaAutoPause.ts';
-import type { QuotaWindow } from '../../src/types/quota.ts';
+} from '../../src/shared/types/quotaAutoPause.ts';
+import type { QuotaWindow } from '../../src/shared/types/quota.ts';
 import {
   claudeResetGrantTotalLeft,
   formatResetReadError,
@@ -67,14 +67,14 @@ import {
   quotaResetCountdown,
   quotaResetText,
   resetAccuracyMarker,
-} from '../../src/pages/quota/quotaFormat.ts';
-import { matchesStatusFilter } from '../../src/components/authFiles/authFileLogic.ts';
-import { healthBucketOf, healthCounts, matchesHealthLens, parseHealthLens, providerSummaries } from '../../src/pages/oauthManagement/fleetPresentation.ts';
-import { siwcBadgeState } from '../../src/components/authFiles/siwcBadge.ts';
-import { makeT, type TFunc } from '../../src/i18n/index.tsx';
-import { CATALOGS } from '../../src/i18n/resources.ts';
-import { formatMessage } from '../../src/i18n/format.ts';
-import { languageLocale } from '../../src/i18n/language.ts';
+} from '../../src/features/quota/quotaFormat.ts';
+import { matchesStatusFilter } from '../../src/features/oauth/credentials/authFileLogic.ts';
+import { healthBucketOf, healthCounts, matchesHealthLens, parseHealthLens, providerSummaries } from '../../src/features/oauth/fleetPresentation.ts';
+import { siwcBadgeState } from '../../src/features/oauth/credentials/siwcBadge.ts';
+import { makeT, type TFunc } from '../../src/shared/i18n/index.tsx';
+import { CATALOGS } from '../../src/shared/i18n/resources.ts';
+import { formatMessage } from '../../src/shared/i18n/format.ts';
+import { languageLocale } from '../../src/shared/i18n/language.ts';
 
 /** Stands in for the dictionary: the countdown assertions only need the arguments back. */
 const echoT: TFunc = (key, vars) => (vars ? `${key}:${Object.values(vars).join('/')}` : key);

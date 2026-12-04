@@ -8,9 +8,9 @@ import {
   modelOptionsProblem,
   normalizeModalities,
   readModelOptionsDraft,
-} from '../../src/components/apiConnections/modelOptions.ts';
-import { PROVIDER_FAMILIES } from '../../src/types/providerFamilies.ts';
-import type { ProviderModelOptionField, ProviderModelOptions } from '../../src/types/providers.ts';
+} from '../../src/features/apiConnections/components/modelOptions.ts';
+import { PROVIDER_FAMILIES } from '../../src/shared/types/providerFamilies.ts';
+import type { ProviderModelOptionField, ProviderModelOptions } from '../../src/shared/types/providers.ts';
 
 const ALL_FIELDS: ProviderModelOptionField[] = [
   'openapi',

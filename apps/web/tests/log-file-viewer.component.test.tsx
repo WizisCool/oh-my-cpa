@@ -2,12 +2,12 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppModal } from '../src/components/common/AppModal';
-import { confirmModal } from '../src/components/feedback';
-import { CpaLogPanel } from '../src/components/logs/CpaLogPanel';
-import { LogFileViewer } from '../src/components/logs/LogFileViewer';
-import { I18nProvider } from '../src/i18n';
-import { MAX_LOG_PREVIEW_BYTES, type LogViewerTarget } from '../src/types/logs';
+import { AppModal } from '../src/shared/components/common/AppModal';
+import { confirmModal } from '../src/shared/components/feedback';
+import { CpaLogPanel } from '../src/features/logs/components/CpaLogPanel';
+import { LogFileViewer } from '../src/features/logs/components/LogFileViewer';
+import { I18nProvider } from '../src/shared/i18n';
+import { MAX_LOG_PREVIEW_BYTES, type LogViewerTarget } from '../src/shared/types/logs';
 import { installOmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 

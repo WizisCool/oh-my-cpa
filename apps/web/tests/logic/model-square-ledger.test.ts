@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { buildModelLedger, modelRequestsLink, routePricingTarget, MODEL_REQUEST_FACET_QUERY } from '../../src/types/modelSquareLedger.ts';
-import { readEventQuery } from '../../src/types/usageEventQuery.ts';
-import { USAGE_MULTI_FILTER_KEYS, type UsageFacetsResponse } from '../../src/types/usageEvents.ts';
-import type { PricingResponse } from '../../src/types/pricing.ts';
+import { buildModelLedger, modelRequestsLink, routePricingTarget, MODEL_REQUEST_FACET_QUERY } from '../../src/shared/types/modelSquareLedger.ts';
+import { readEventQuery } from '../../src/shared/types/usageEventQuery.ts';
+import { USAGE_MULTI_FILTER_KEYS, type UsageFacetsResponse } from '../../src/shared/types/usageEvents.ts';
+import type { PricingResponse } from '../../src/shared/types/pricing.ts';
 
 const USAGE = { requests: 12, priced_requests: 12, cost_usd: 0.5 };
 const PRICE = { model: 'gpt-5', prompt_price_per_1m: 1.25, completion_price_per_1m: 10, cache_read_price_per_1m: 0, cache_write_price_per_1m: 0, price_multiplier: 1, tiers: null, source: 'openrouter', upstream_id: 'openai/gpt-5', match_kind: 'exact', synced_at_ms: 0, updated_at_ms: 0, usage_30d: USAGE } as const;

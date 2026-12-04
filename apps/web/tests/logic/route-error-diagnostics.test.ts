@@ -9,8 +9,8 @@ import {
   isModuleLoadFailure,
   isSuppressedPreloadError,
   suppressChunkReload,
-} from '../../src/utils/chunkRecovery.ts';
-import { createNamedLoader } from '../../src/utils/routeLoader.ts';
+} from '../../src/shared/utils/chunkRecovery.ts';
+import { createNamedLoader } from '../../src/shared/utils/routeLoader.ts';
 import {
   clearReloadRecoveryState,
   consumeScrollSnapshot,
@@ -22,12 +22,12 @@ import {
   saveStandaloneRoute,
   STANDALONE_ROUTE_STORAGE_KEY,
   writeAuthShellHint,
-} from '../../src/utils/reloadRecovery.ts';
+} from '../../src/shared/utils/reloadRecovery.ts';
 import {
   createRouteErrorDiagnostics,
   formatRouteErrorReport,
   redactDiagnosticText,
-} from '../../src/utils/routeErrorDiagnostics.ts';
+} from '../../src/shared/utils/routeErrorDiagnostics.ts';
 
 const CONTEXT = {
   routePath: '/console/config?token=private-query#private-hash',

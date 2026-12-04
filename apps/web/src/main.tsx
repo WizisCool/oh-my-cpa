@@ -2,8 +2,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import './index.css';
-import { applyStoredFonts } from './theme/fontLibrary';
-import { installChunkLoadRecovery } from './utils/chunkRecovery';
+import { applyStoredFonts } from './shared/theme/fontLibrary';
+import { installChunkLoadRecovery } from './shared/utils/chunkRecovery';
 
 installChunkLoadRecovery();
 

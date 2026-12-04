@@ -29,7 +29,7 @@ External MCP clients → MCP adapter → the same capability executor
 | Credential observation | [`internal/quota`](../../internal/quota), [`internal/warmup`](../../internal/warmup): quota evidence, auto-pause policy and warmup task scheduling |
 | Automation | [`internal/agent`](../../internal/agent), [`internal/capability`](../../internal/capability), [`internal/mcpbridge`](../../internal/mcpbridge) |
 | Updates | [`internal/release`](../../internal/release) observes; [`internal/updater`](../../internal/updater) installs |
-| Browser | [`apps/web/src`](../../apps/web/src): route-owned pages, shared components, typed API and theme |
+| Browser | [`apps/web/src`](../../apps/web/src): domain features under `features/`, everything two or more features share under `shared/` |
 
 Discover individual endpoints from `internal/api/handler.go`, wire shapes from its
 DTOs, settings from `internal/config`, and schema from migrations. These are the
@@ -73,8 +73,8 @@ directly from the operator's browser under `Referrer-Policy: no-referrer`, witho
 server-side image proxy (`no-referrer` suppresses the `Referer` header, not the operator's IP
 address, request timing, or destination URL contents). Live OpenUI answers render directly in
 the console document without a client-side DOM mutation fence; off-screen rendering for HTML
-and PNG conversation exports (`apps/web/src/agent/openui/staticRender.tsx`,
-`apps/web/src/agent/conversationDownload.ts`) likewise mounts OpenUI interfaces in the live console
+and PNG conversation exports (`apps/web/src/features/agent/conversation/openui/staticRender.tsx`,
+`apps/web/src/features/agent/conversation/conversationDownload.ts`) likewise mounts OpenUI interfaces in the live console
 document before stripping non-inline URLs from the saved markup, so export creation can also
 initiate direct browser requests for any external image URLs in those interfaces (including
 interfaces not currently visible) before the saved HTML's enforced CSP applies. Avoiding an
@@ -85,17 +85,17 @@ enforced console CSP.
 Enforced CSP and rendering isolation apply to the specific surfaces OMC controls:
 
 - **Console and plugin frame shells**: `apps/web/index.html` and
-  `apps/web/src/components/plugins/pluginFrameShell.html` declare enforced
+  `apps/web/src/features/plugins/components/pluginFrameShell.html` declare enforced
   `frame-src 'self' blob:` so frames stay on the console's own origin or blobs.
 - **Uploaded user assets**: custom icons, uploaded fonts, and Agent conversation images
   are served with enforced `Content-Security-Policy: default-src 'none'; style-src 'none'; sandbox`.
 - **Sandboxed model HTML (`present_html`)**: renders inside an opaque-origin
   `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` prefixed with an
-  enforced `default-src 'none'` policy (`apps/web/src/agent/htmlDocument.ts`) that allows only
+  enforced `default-src 'none'` policy (`apps/web/src/features/agent/conversation/htmlDocument.ts`) that allows only
   inline styles/scripts and `data:`/`blob:` media, blocking remote subresources, fetches, and
   form submissions (a script inside the frame can still navigate its own frame, as noted in
   `htmlDocument.ts`).
-- **Exported standalone conversation HTML**: once written, enforces `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'` (`apps/web/src/agent/conversationHtml.ts`), and `inertMarkup` (`apps/web/src/agent/openui/exportMarkup.ts`) strips non-inline asset URLs from exported OpenUI markup so saved files remain self-contained offline.
+- **Exported standalone conversation HTML**: once written, enforces `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'` (`apps/web/src/features/agent/conversation/conversationHtml.ts`), and `inertMarkup` (`apps/web/src/features/agent/conversation/openui/exportMarkup.ts`) strips non-inline asset URLs from exported OpenUI markup so saved files remain self-contained offline.
 - **Model Markdown**: `ModelMarkdown` (via `safeMarkdownComponents`) renders Markdown image
   syntax as explicit external links rather than `<img>` elements.
 

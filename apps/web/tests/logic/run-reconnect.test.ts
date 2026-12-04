@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { createRunConnection, isConnectionFailure } from '../../src/agent/runConnection.ts';
+import { createRunConnection, isConnectionFailure } from '../../src/features/agent/conversation/runConnection.ts';
 class ApiError extends Error {
  status: number;
  data: unknown;
@@ -12,7 +12,7 @@ const { reconnectRun } = createRunConnection(async (path, init) => {
  if(!response.ok) throw new ApiError('terminal',response.status);
  return response;
 });
-import { readSSE } from '../../src/agent/sse.ts';
+import { readSSE } from '../../src/features/agent/conversation/sse.ts';
 
 function stream(body: string): Response { return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }); }
 const DONE = 'event: done\ndata: {}\n\n';

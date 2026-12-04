@@ -277,8 +277,8 @@ export async function stageSite({
   if (!existsSync(join(outDir, 'favicon.svg')) && existsSync(faviconPath)) {
     await cp(faviconPath, join(outDir, 'favicon.svg'));
   }
-  const wordmarkLight = join(repoRoot, 'apps', 'web', 'src', 'assets', 'brand', 'omc-wordmark-light.svg');
-  const wordmarkDark = join(repoRoot, 'apps', 'web', 'src', 'assets', 'brand', 'omc-wordmark-dark.svg');
+  const wordmarkLight = join(repoRoot, 'apps', 'web', 'src', 'shared', 'assets', 'brand', 'omc-wordmark-light.svg');
+  const wordmarkDark = join(repoRoot, 'apps', 'web', 'src', 'shared', 'assets', 'brand', 'omc-wordmark-dark.svg');
   if (!existsSync(join(outDir, 'wordmark-light.svg')) && existsSync(wordmarkLight)) {
     await cp(wordmarkLight, join(outDir, 'wordmark-light.svg'));
   }

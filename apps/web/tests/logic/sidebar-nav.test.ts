@@ -31,8 +31,8 @@ import {
   stepNavEntry,
   type NavGroup,
   type NavOrder,
-} from '../../src/types/sidebarNav.ts';
-import { resolveApiDocsUrl } from '../../src/types/config.ts';
+} from '../../src/shared/types/sidebarNav.ts';
+import { resolveApiDocsUrl } from '../../src/shared/types/config.ts';
 import { test } from 'vitest';
 
 test('sidebar nav', () => {

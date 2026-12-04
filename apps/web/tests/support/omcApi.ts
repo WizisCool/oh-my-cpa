@@ -1,10 +1,10 @@
 import { vi } from 'vitest';
-import type { ArchivedCredentialItem, ArchivedProviderItem } from '../../src/types/identityDirectory';
-import { PROVIDER_ICONS_PREFERENCE, parseProviderIcons } from '../../src/types/providerIcons';
-import { MODEL_ICONS_PREFERENCE, parseModelIcons } from '../../src/types/modelIcons';
-import type { ProviderItem } from '../../src/types/providers';
-import type { HealthStatus } from '../../src/types/resource';
-import type { ManagementAuthFile } from '../../src/types/managementAuthFile';
+import type { ArchivedCredentialItem, ArchivedProviderItem } from '../../src/shared/types/identityDirectory';
+import { PROVIDER_ICONS_PREFERENCE, parseProviderIcons } from '../../src/shared/types/providerIcons';
+import { MODEL_ICONS_PREFERENCE, parseModelIcons } from '../../src/shared/types/modelIcons';
+import type { ProviderItem } from '../../src/shared/types/providers';
+import type { HealthStatus } from '../../src/shared/types/resource';
+import type { ManagementAuthFile } from '../../src/shared/types/managementAuthFile';
 
 /** A stored OAuth credential: its listing row and the editable fields the detail reads. */
 export interface OmcAuthFile {

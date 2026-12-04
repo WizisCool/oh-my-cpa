@@ -46,7 +46,7 @@ share a lock and reread pins after downloads, so a concurrent operator choice wi
 Rates are USD per million tokens. A quote selects one applicable tier, applies model
 and channel multipliers as exact fractions, then rounds once, half-up, to USD nanos.
 The implementation is [`quote.go`](../internal/pricing/quote.go); browser previews use
-[`pricingDisplay.ts`](../apps/web/src/types/pricingDisplay.ts) against the same cases.
+[`pricingDisplay.ts`](../apps/web/src/shared/types/pricingDisplay.ts) against the same cases.
 
 A tier can constrain prompt size, service tier and time of day. All its conditions
 must hold. Selection prefers a service-tier rule, then the highest prompt threshold,

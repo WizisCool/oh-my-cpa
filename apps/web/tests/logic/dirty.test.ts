@@ -6,8 +6,8 @@ import {
   isConfigSemanticallyEqual,
   areValuesSemanticallyEqual,
   getFieldSemanticValue,
-} from '../../src/components/config/configDirty.ts';
-import { ALL_CONFIG_FIELDS, type ConfigFieldDefinition } from '../../src/types/configSchema.ts';
+} from '../../src/features/config/components/configDirty.ts';
+import { ALL_CONFIG_FIELDS, type ConfigFieldDefinition } from '../../src/shared/types/configSchema.ts';
 
 function schemaField(id: string): ConfigFieldDefinition {
   const found = ALL_CONFIG_FIELDS.find((item) => item.id === id);

@@ -2,14 +2,14 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, type RenderResult } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { I18nProvider } from '../../src/i18n';
+import { I18nProvider } from '../../src/shared/i18n';
 import {
   clearActiveConfirmModal,
   clearAllToasts,
   ConfirmDialogHost,
   Toaster,
-} from '../../src/components/feedback';
-import { TooltipProvider } from '../../src/components/ui/tooltip';
+} from '../../src/shared/components/feedback';
+import { TooltipProvider } from '../../src/shared/components/ui/tooltip';
 
 export interface RenderOptions {
   /** Wraps the tree in a router at this entry. */

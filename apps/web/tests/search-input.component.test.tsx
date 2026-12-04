@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { SearchInput } from '../src/components/common/SearchInput';
+import { SearchInput } from '../src/shared/components/common/SearchInput';
 
 /**
  * Fills the field the way an input method does: the value is set through the property React tracks,

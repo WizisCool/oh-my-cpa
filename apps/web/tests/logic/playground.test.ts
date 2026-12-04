@@ -1,4 +1,4 @@
-import { createID as sharedCreateID } from '../../src/utils/ids';
+import { createID as sharedCreateID } from '../../src/shared/utils/ids';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
@@ -6,10 +6,10 @@ import {
   hasCustomParameters, hasOmittedImage, inspectRequest, effectiveModel, MAX_EVENTS, parametersFromSession,
   parsePlaygroundSession, playgroundTpsEvidence, playgroundUserAgent, readCustomBody, retriedTurn,
   sanitizeTurnsForStorage, sessionDocument, STORED_IMAGE_URL_LIMIT, usageLink,
-} from '../../src/pages/playground/state.ts';
-import type { Turn } from '../../src/pages/playground/state.ts';
-import { readEventQuery } from '../../src/types/usageEventQuery.ts';
-import { calculateTokensPerSecond, outputTotalWithReasoning } from '../../src/types/tpsCalculation.ts';
+} from '../../src/features/playground/state.ts';
+import type { Turn } from '../../src/features/playground/state.ts';
+import { readEventQuery } from '../../src/shared/types/usageEventQuery.ts';
+import { calculateTokensPerSecond, outputTotalWithReasoning } from '../../src/shared/types/tpsCalculation.ts';
 
 function makeTurn(): Turn {
   const user = { role: 'user' as const, content: [{ type: 'text' as const, text: 'hello' }] };
@@ -459,7 +459,7 @@ test('the Playground compatibility export shares the neutral ID generator', () =
 });
 
 test('a machine error reads as one phrase: code, status in parentheses, then the parameter', async () => {
-  const { formatErrorCode } = await import('../../src/utils/format.ts');
+  const { formatErrorCode } = await import('../../src/shared/utils/format.ts');
   assert.equal(formatErrorCode({ code: 'invalid_request', status: 400, parameter: 'max_tokens' }), 'invalid_request (HTTP 400): max_tokens');
   assert.equal(formatErrorCode({ code: 'invalid_grant' }), 'invalid_grant');
   assert.equal(formatErrorCode({ status: 502 }), 'HTTP 502');

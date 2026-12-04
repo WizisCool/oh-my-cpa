@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { api, requestResponse } from '../src/api/client';
+import { api, requestResponse } from '../src/shared/api/client';
 import { createWarmupFixture, WARMUP_CONTRACT } from '../../../scripts/acceptance/warmup-fixture.mjs';
 
 afterEach(() => vi.unstubAllGlobals());

@@ -7,10 +7,10 @@ import {
   providerManagementPath,
   resolveChannelName,
   normalizeProviderKey,
-} from '../../src/components/dashboard/dashboardProvidersLogic';
-import type { ManagementOverviewProvider } from '../../src/types/management';
-import type { ProviderItem } from '../../src/types/providers';
-import { pluginOAuthProviderKeys } from '../../src/types/pluginOAuthProviders';
+} from '../../src/features/dashboard/components/dashboardProvidersLogic';
+import type { ManagementOverviewProvider } from '../../src/shared/types/management';
+import type { ProviderItem } from '../../src/shared/types/providers';
+import { pluginOAuthProviderKeys } from '../../src/shared/types/pluginOAuthProviders';
 import {
   applyTail,
   dashboardMetricComparison,
@@ -20,10 +20,10 @@ import {
   resolveCostCaption,
   type DashboardResponse,
   type DashboardTailResponse,
-} from '../../src/types/dashboard';
-import { formatCompareWindowBounds } from '../../src/types/insightsFormat';
-import { buildModelTrendColumns, buildModelTrendTooltipRows } from '../../src/charts/modelTrendData';
-import type { DashboardModelUsage } from '../../src/types/dashboardModels';
+} from '../../src/shared/types/dashboard';
+import { formatCompareWindowBounds } from '../../src/shared/types/insightsFormat';
+import { buildModelTrendColumns, buildModelTrendTooltipRows } from '../../src/shared/charts/modelTrendData';
+import type { DashboardModelUsage } from '../../src/shared/types/dashboardModels';
 import { test } from 'vitest';
 
 test('dashboard providers', () => {

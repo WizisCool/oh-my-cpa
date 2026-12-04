@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'vitest';
-import { pluginOwnsProvider } from '../../src/types/pluginOAuthProviders';
-import type { PluginItem } from '../../src/types/plugin';
+import { pluginOwnsProvider } from '../../src/shared/types/pluginOAuthProviders';
+import type { PluginItem } from '../../src/shared/types/plugin';
 import {
   customIconID,
   clearCustomIconAssignments,
@@ -10,7 +10,7 @@ import {
   shouldCloseIconPicker,
   resolveProviderArtwork,
   type CustomIcon,
-} from '../../src/types/customIcons';
+} from '../../src/shared/types/customIcons';
 
 test('custom references cannot collide with catalog marks or escape a URL segment', () => {
   const id = '0123456789abcdef0123456789abcdef';

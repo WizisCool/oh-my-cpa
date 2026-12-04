@@ -1,16 +1,16 @@
-import { CredentialRecoveryPanel } from '../src/components/authFiles/CredentialRecoveryPanel';
-import type { ManagementAuthFile } from '../src/types/managementAuthFile';
-import type { OAuthRecoveryTarget } from '../src/types/oauth';
+import { CredentialRecoveryPanel } from '../src/features/oauth/credentials/CredentialRecoveryPanel';
+import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
+import type { OAuthRecoveryTarget } from '../src/shared/types/oauth';
 import React from 'react';
 import { useLocation } from 'react-router-dom';
-import { useT, makeT } from '../src/i18n';
+import { useT, makeT } from '../src/shared/i18n';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { OAuthConnectPanel } from '../src/pages/oauthManagement/OAuthConnectPanel';
-import { OAuthSessionStrip } from '../src/pages/oauthManagement/OAuthSessionStrip';
-import { useOAuthSessions } from '../src/pages/oauthManagement/useOAuthSessions';
-import { builtinOAuthProviderChoices, pluginOAuthProviderChoices, type OAuthProviderChoice } from '../src/pages/oauthProviderLogic';
-import { ThemeProvider } from '../src/theme/ThemeContext';
+import { OAuthConnectPanel } from '../src/features/oauth/OAuthConnectPanel';
+import { OAuthSessionStrip } from '../src/features/oauth/OAuthSessionStrip';
+import { useOAuthSessions } from '../src/features/oauth/useOAuthSessions';
+import { builtinOAuthProviderChoices, pluginOAuthProviderChoices, type OAuthProviderChoice } from '../src/features/oauth/oauthProviderLogic';
+import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { installOmcApi, json } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 

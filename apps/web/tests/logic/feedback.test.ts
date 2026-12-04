@@ -8,8 +8,8 @@ import {
   toastDedupeSignature,
   toastDurationSeconds,
   type ToastTone,
-} from '../../src/components/feedback/toastContent.ts';
-import { ToastScheduler, type ToastSchedulerClock } from '../../src/components/feedback/toastScheduler.ts';
+} from '../../src/shared/components/feedback/toastContent.ts';
+import { ToastScheduler, type ToastSchedulerClock } from '../../src/shared/components/feedback/toastScheduler.ts';
 
 function createFakeClock() {
   let currentTime = 0;

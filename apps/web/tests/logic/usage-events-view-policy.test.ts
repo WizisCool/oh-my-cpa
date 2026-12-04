@@ -21,39 +21,39 @@ import {
   mergeFilters,
   replaceFilters,
   viewPreferenceFromUrl,
-} from '../../src/types/usageEventViewActions.ts';
-import { parseUsageEventsView } from '../../src/types/usageEventViewPreference.ts';
+} from '../../src/shared/types/usageEventViewActions.ts';
+import { parseUsageEventsView } from '../../src/shared/types/usageEventViewPreference.ts';
 import {
   createSearchDebounce,
   type SearchDebounceController,
-} from '../../src/components/usage/searchDebounce.ts';
+} from '../../src/features/usage/components/searchDebounce.ts';
 import {
   isListStale,
   isViewChange,
   pendingArrivalCount,
-} from '../../src/components/usage/pollingPolicy.ts';
+} from '../../src/features/usage/components/pollingPolicy.ts';
 import {
   presetKeys,
   QUICK_PRESETS,
   splitPresets,
-} from '../../src/components/usage/timeRangePolicy.ts';
+} from '../../src/features/usage/components/timeRangePolicy.ts';
 import {
   REFRESH_READS,
   shouldAnnounceStuckSync,
   syncOutcomeMessage,
   syncShortfallReason,
-} from '../../src/components/usage/syncPresentation.ts';
-import { chipDisplayValue } from '../../src/components/usage/chipDisplay.ts';
+} from '../../src/features/usage/components/syncPresentation.ts';
+import { chipDisplayValue } from '../../src/features/usage/components/chipDisplay.ts';
 import {
   buildGroupSegments,
   computeGroupedVirtualWindow,
   computeVirtualWindow,
   assignBandTones,
   planArrivalGlide,
-} from '../../src/components/usage/requestVirtualWindow.ts';
-import { EVENT_PRESETS, readEventQuery, readFilterParams, rejectedEventParams } from '../../src/types/usageEventQuery.ts';
-import { draftFromView, draftToView, isDraftDirty } from '../../src/types/usageEventFilters.ts';
-import { usageEventParams } from '../../src/types/usageEvents.ts';
+} from '../../src/features/usage/components/requestVirtualWindow.ts';
+import { EVENT_PRESETS, readEventQuery, readFilterParams, rejectedEventParams } from '../../src/shared/types/usageEventQuery.ts';
+import { draftFromView, draftToView, isDraftDirty } from '../../src/shared/types/usageEventFilters.ts';
+import { usageEventParams } from '../../src/shared/types/usageEvents.ts';
 import { test } from 'vitest';
 
 // ---------------------------------------------------------------------------

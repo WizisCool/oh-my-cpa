@@ -23,7 +23,7 @@ import {
   parseFontRoles,
   serializeFontRoles,
   withDeviceFonts,
-} from '../../src/types/fonts';
+} from '../../src/shared/types/fonts';
 import {
   ACCENT_LABEL_CONTRAST_FLOOR,
   BUILT_IN_PALETTES,
@@ -42,8 +42,8 @@ import {
   resolvePalette,
   resolvedBuiltInPalette,
   unregisterTheme,
-} from '../../src/theme/palette.ts';
-import { validateThemeManifest } from '../../src/theme/themeContract.ts';
+} from '../../src/shared/theme/palette.ts';
+import { validateThemeManifest } from '../../src/shared/theme/themeContract.ts';
 import {
   DEFAULT_THEME_PREFERENCES,
   migrateLegacyThemeValue,
@@ -53,12 +53,12 @@ import {
   THEME_STORAGE_KEY,
   writeStoredThemePreferences,
   type ThemePreferences,
-} from '../../src/theme/themePreference.ts';
-import { mixOklab, mixSrgb, oklchHue, oklchLightness } from '../../src/theme/colorMath.ts';
-import { RADIUS } from '../../src/theme/radius.ts';
-import { TEXT } from '../../src/theme/typography.ts';
-import { OVERLAY_Z } from '../../src/components/ui/overlay-z.ts';
-import { cn } from '../../src/lib/utils.ts';
+} from '../../src/shared/theme/themePreference.ts';
+import { mixOklab, mixSrgb, oklchHue, oklchLightness } from '../../src/shared/theme/colorMath.ts';
+import { RADIUS } from '../../src/shared/theme/radius.ts';
+import { TEXT } from '../../src/shared/theme/typography.ts';
+import { OVERLAY_Z } from '../../src/shared/components/ui/overlay-z.ts';
+import { cn } from '../../src/shared/lib/utils.ts';
 
 const indexHTML = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 
@@ -202,7 +202,7 @@ test('the other convention swaps the two state hues in the token pair', () => {
   assert.match(swapped, /--trend-up:\s*var\(--trend-success\);/);
   assert.match(swapped, /--trend-down:\s*var\(--trend-danger\);/);
 
-  const trendsCss = readSource('pages/trends/trends.module.css');
+  const trendsCss = readSource('features/trends/trends.module.css');
   assert.match(trendsCss, /\.tile-foot \[data-trend='up'\]\s*\{\s*color:\s*var\(--trend-up\);/);
   assert.match(trendsCss, /\.tile-foot \[data-trend='down'\]\s*\{\s*color:\s*var\(--trend-down\);/);
 });
@@ -712,7 +712,7 @@ test('slider thumb uses the semantic knob background token instead of a theme-mo
   assert.match(rootBlock, /--knob-bg:\s*var\(--fg\)\s*;/);
   assert.match(lightBlock, /--knob-bg:\s*var\(--bg\)\s*;/);
 
-  const sliderTsx = readStrippedSource('components/ui/slider.tsx');
+  const sliderTsx = readStrippedSource('shared/components/ui/slider.tsx');
   assert.match(sliderTsx, /\bbg-knob\b/);
   assert.doesNotMatch(sliderTsx, /data-theme-mode/);
 });
@@ -757,7 +757,7 @@ test('OVERLAY_Z defines a strictly monotonic overlay ladder with no raw overlay 
     if (/\bz-\[1[01]\d{2}\]/.test(text)) {
       rawTailwindOverlayZ.push(relativePosix);
     }
-    if (entry.isTs && relativePosix !== 'components/ui/overlay-z.ts') {
+    if (entry.isTs && relativePosix !== 'shared/components/ui/overlay-z.ts') {
       if (/\bzIndex\s*[:=]\s*\{?\s*1[01]\d{2}\b/.test(text) || /\bhasHigherOpenOverlay\(\s*1[01]\d{2}\b/.test(text)) {
         hardcodedOverlayZ.push(relativePosix);
       }
@@ -1259,12 +1259,12 @@ test('no retired Ant Design, rc-component, dayjs or ECharts packages or selector
 
 test('foldable panels, Collapse variants, and payload builder do not clip edge shadows or focus rings', () => {
   const indexCss = readStrippedSource('index.css');
-  const configCss = readStrippedSource('components/config/config.css');
-  const agentCss = readStrippedSource('pages/agent/AgentPage.module.css');
-  const accordionTsx = readStrippedSource('components/ui/accordion.tsx');
-  const collapseTsx = readStrippedSource('components/common/Collapse.tsx');
-  const payloadEditorTsx = readStrippedSource('components/config/PayloadRulesEditor.tsx');
-  const configRenderersTsx = readStrippedSource('components/config/configSectionRenderers.tsx');
+  const configCss = readStrippedSource('features/config/components/config.css');
+  const agentCss = readStrippedSource('features/agent/AgentPage.module.css');
+  const accordionTsx = readStrippedSource('shared/components/ui/accordion.tsx');
+  const collapseTsx = readStrippedSource('shared/components/common/Collapse.tsx');
+  const payloadEditorTsx = readStrippedSource('features/config/components/PayloadRulesEditor.tsx');
+  const configRenderersTsx = readStrippedSource('features/config/components/configSectionRenderers.tsx');
 
   assert.match(indexCss, /\.omc-fold-panel\[data-open\]:not\(\[data-starting-style\]\):not\(\[data-ending-style\]\)\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(agentCss, /\.fold\[data-open\]\s*>\s*\.fold-inner\s*\{[^}]*overflow:\s*visible\s*;/);
@@ -1316,8 +1316,8 @@ test('no retired input-wrapper slot selectors remain and alignment invariants ho
   assert.deepEqual(retiredInputWrapper, []);
 
   const indexCss = readStrippedSource('index.css');
-  const configCss = readStrippedSource('components/config/config.css');
-  const dashboardCss = readStrippedSource('components/dashboard/dashboard.css');
+  const configCss = readStrippedSource('features/config/components/config.css');
+  const dashboardCss = readStrippedSource('features/dashboard/components/dashboard.css');
 
   assert.match(
     indexCss,
@@ -1339,9 +1339,9 @@ test('no retired input-wrapper slot selectors remain and alignment invariants ho
 
 test('chip primitives keep unified breathing room, centered icons, and unclipped status labels', () => {
   const indexCss = readStrippedSource('index.css');
-  const glyphCss = readStrippedSource('components/common/GlyphBadge.module.css');
-  const prefixCss = readStrippedSource('components/apiConnections/ApiConnectionTable.module.css');
-  const requestListCss = readStrippedSource('components/usage/RequestList.css');
+  const glyphCss = readStrippedSource('shared/components/common/GlyphBadge.module.css');
+  const prefixCss = readStrippedSource('features/apiConnections/components/ApiConnectionTable.module.css');
+  const requestListCss = readStrippedSource('features/usage/components/RequestList.css');
 
   // Small chips share a 20px box with 7px inline padding so 12px UI/CJK text and icons have room.
   assert.match(indexCss, /\.tag\.is-small\s*\{[^}]*height:\s*20px;[^}]*padding:\s*0 7px;/);
@@ -1360,12 +1360,12 @@ test('chip primitives keep unified breathing room, centered icons, and unclipped
 
   // StatusLabel's ellipsizing text span and Combobox's chip LineSlot keep descender headroom inside overflow: hidden.
   assert.match(indexCss, /\.status-label-text\s*\{[^}]*overflow:\s*hidden;[^}]*line-height:\s*var\(--leading-tight\);/);
-  const comboboxTsx = readStrippedSource('components/ui/combobox.tsx');
+  const comboboxTsx = readStrippedSource('shared/components/ui/combobox.tsx');
   assert.equal((comboboxTsx.match(/<LineSlot className="leading-tight">\{renderChipLabel\(val\)\}<\/LineSlot>/g) ?? []).length, 2);
 
   // Secondary destructive buttons share the calm `--shadow-control` secondary material at rest and
   // reveal the WCAG-AA danger wash/ink when approached or open, never a bespoke red outline ring.
-  const buttonTsx = readStrippedSource('components/ui/button.tsx');
+  const buttonTsx = readStrippedSource('shared/components/ui/button.tsx');
   const destructiveSecondary = buttonTsx.match(/'destructive-secondary':\s*\n?\s*'([^']+)'/)?.[1] ?? '';
   assert.ok(destructiveSecondary.length > 0);
   assert.match(destructiveSecondary, /\bbg-secondary\b/);
@@ -1399,14 +1399,14 @@ test('chip primitives keep unified breathing room, centered icons, and unclipped
 });
 
 test('components/ui exports pure shadcn primitives separated from AntD config-driven common wrappers', () => {
-  const accordionTsx = readStrippedSource('components/ui/accordion.tsx');
-  const collapseTsx = readStrippedSource('components/common/Collapse.tsx');
-  const tabsTsx = readStrippedSource('components/ui/tabs.tsx');
-  const declarativeTabsTsx = readStrippedSource('components/common/DeclarativeTabs.tsx');
-  const tableTsx = readStrippedSource('components/ui/table.tsx');
-  const dataTableTsx = readStrippedSource('components/common/DataTable.tsx');
-  const spinnerTsx = readStrippedSource('components/ui/spinner.tsx');
-  const buttonTsx = readStrippedSource('components/ui/button.tsx');
+  const accordionTsx = readStrippedSource('shared/components/ui/accordion.tsx');
+  const collapseTsx = readStrippedSource('shared/components/common/Collapse.tsx');
+  const tabsTsx = readStrippedSource('shared/components/ui/tabs.tsx');
+  const declarativeTabsTsx = readStrippedSource('shared/components/common/DeclarativeTabs.tsx');
+  const tableTsx = readStrippedSource('shared/components/ui/table.tsx');
+  const dataTableTsx = readStrippedSource('shared/components/common/DataTable.tsx');
+  const spinnerTsx = readStrippedSource('shared/components/ui/spinner.tsx');
+  const buttonTsx = readStrippedSource('shared/components/ui/button.tsx');
 
   const exportedNames = (source: string) =>
     Array.from(source.matchAll(/export\s*\{([^}]*)\}/g))
@@ -1424,7 +1424,7 @@ test('components/ui exports pure shadcn primitives separated from AntD config-dr
   ].sort());
   assert.doesNotMatch(accordionTsx, /\bCollapse\b|\bactiveKey\b|\bdefaultActiveKey\b/);
   assert.doesNotMatch(collapseTsx, /@base-ui\/react/);
-  assert.match(collapseTsx, /from '@\/components\/ui\/accordion'/);
+  assert.match(collapseTsx, /from '@\/shared\/components\/ui\/accordion'/);
 
   // Tabs vs DeclarativeTabs
   assert.deepEqual(exportedNames(tabsTsx), [
@@ -1435,7 +1435,7 @@ test('components/ui exports pure shadcn primitives separated from AntD config-dr
   ].sort());
   assert.doesNotMatch(tabsTsx, /\bTabsRoot\b|\bDeclarativeTabs\b|\bactiveKey\b|\bdestroyOnHidden\b/);
   assert.doesNotMatch(declarativeTabsTsx, /@base-ui\/react/);
-  assert.match(declarativeTabsTsx, /from '@\/components\/ui\/tabs'/);
+  assert.match(declarativeTabsTsx, /from '@\/shared\/components\/ui\/tabs'/);
 
   // Table vs DataTable
   assert.deepEqual(exportedNames(tableTsx), [
@@ -1449,7 +1449,7 @@ test('components/ui exports pure shadcn primitives separated from AntD config-dr
     'TableRow',
   ].sort());
   assert.doesNotMatch(tableTsx, /\bDataTable\b|\bdataSource\b|\bColumnsType\b|\bLoader2\b|\bPager\b/);
-  assert.match(dataTableTsx, /from '@\/components\/ui\/table'/);
+  assert.match(dataTableTsx, /from '@\/shared\/components\/ui\/table'/);
   assert.match(dataTableTsx, /\bLoaderCircle\b/);
   assert.doesNotMatch(dataTableTsx, /\bLoader2\b/);
 
@@ -1524,23 +1524,23 @@ test('a family on one device is that device\'s own choice and never part of the 
 
 test('form controls apply semantic warning shadow tokens and preserve borderless keyboard focus', () => {
   for (const rel of [
-    'components/ui/input.tsx',
-    'components/ui/input-group.tsx',
-    'components/ui/textarea.tsx',
-    'components/ui/number-input.tsx',
-    'components/ui/select.tsx',
-    'components/ui/combobox.tsx',
-    'components/ui/autocomplete.tsx',
+    'shared/components/ui/input.tsx',
+    'shared/components/ui/input-group.tsx',
+    'shared/components/ui/textarea.tsx',
+    'shared/components/ui/number-input.tsx',
+    'shared/components/ui/select.tsx',
+    'shared/components/ui/combobox.tsx',
+    'shared/components/ui/autocomplete.tsx',
   ]) {
     const src = readStrippedSource(rel);
     assert.match(src, /(?<![\w-])shadow-field-warning(?![\w-])/, `${rel} must use shadow-field-warning`);
     assert.match(src, /(?<![\w-])shadow-field-warning-focus(?![\w-])/, `${rel} must use shadow-field-warning-focus`);
     assert.doesNotMatch(src, /shadow-\[inset_0_0_0_1px_var\(--warn\)\]/, `${rel} must not hardcode warning shadow`);
   }
-  const numberInputSrc = readStrippedSource('components/ui/number-input.tsx');
+  const numberInputSrc = readStrippedSource('shared/components/ui/number-input.tsx');
   assert.match(numberInputSrc, /variant === 'borderless'[\s\S]*?bg-transparent shadow-none focus-within:shadow-field-focus/);
 
-  const fieldSrc = readStrippedSource('components/ui/field.tsx');
+  const fieldSrc = readStrippedSource('shared/components/ui/field.tsx');
   assert.match(fieldSrc, /from '@base-ui\/react\/field'/);
   assert.match(fieldSrc, /from '@base-ui\/react\/fieldset'/);
   assert.match(fieldSrc, /<FieldPrimitive\.Root[\s\S]*?invalid=\{isInvalid\}[\s\S]*?disabled=\{Boolean\(isDisabled\)\}/);
@@ -1573,7 +1573,7 @@ test('form controls apply semantic warning shadow tokens and preserve borderless
 
 test('App and renderWithOmc mount a single root TooltipProvider wrapping routed UI without inner Tooltip shadowing', () => {
   const appSrc = readStrippedSource('App.tsx');
-  assert.match(appSrc, /import\s*\{[^}]*\bTooltipProvider\b[^}]*\}\s*from\s*['"]\.\/components\/ui\/tooltip['"]/);
+  assert.match(appSrc, /import\s*\{[^}]*\bTooltipProvider\b[^}]*\}\s*from\s*['"]\.\/shared\/components\/ui\/tooltip['"]/);
   assert.match(
     appSrc,
     /<TooltipProvider\s+delay=\{350\}\s+closeDelay=\{0\}>[\s\S]*?<AppRoutes\s*\/>[\s\S]*?<\/TooltipProvider>/,
@@ -1583,20 +1583,20 @@ test('App and renderWithOmc mount a single root TooltipProvider wrapping routed 
   const renderHelperSrc = stripCodeComments(
     readFileSync(new URL('../support/render.tsx', import.meta.url), 'utf8'),
   );
-  assert.match(renderHelperSrc, /import\s*\{[^}]*\bTooltipProvider\b[^}]*\}\s*from\s*['"]\.\.\/\.\.\/src\/components\/ui\/tooltip['"]/);
+  assert.match(renderHelperSrc, /import\s*\{[^}]*\bTooltipProvider\b[^}]*\}\s*from\s*['"]\.\.\/\.\.\/src\/shared\/components\/ui\/tooltip['"]/);
   assert.match(
     renderHelperSrc,
     /<TooltipProvider\s+delay=\{350\}\s+closeDelay=\{0\}>[\s\S]*?\{routed\}[\s\S]*?<\/TooltipProvider>/,
   );
   assert.equal((renderHelperSrc.match(/<TooltipProvider\b/g) ?? []).length, 1, 'render.tsx must mount exactly one TooltipProvider');
 
-  const commonTooltipSrc = readStrippedSource('components/common/Tooltip.tsx');
+  const commonTooltipSrc = readStrippedSource('shared/components/common/Tooltip.tsx');
   assert.doesNotMatch(commonTooltipSrc, /TooltipPrimitive\.Provider/);
   assert.doesNotMatch(commonTooltipSrc, /<TooltipProvider\b/);
 });
 
 test('Combobox and AutoComplete build on native Base UI primitives with OVERLAY_Z.select and LoaderCircle', () => {
-  const comboboxSrc = readStrippedSource('components/ui/combobox.tsx');
+  const comboboxSrc = readStrippedSource('shared/components/ui/combobox.tsx');
   assert.match(comboboxSrc, /from ['"]@base-ui\/react\/combobox['"]/);
   assert.doesNotMatch(comboboxSrc, /@base-ui\/react\/popover/);
   assert.match(comboboxSrc, /\bLoaderCircle\b/);
@@ -1606,7 +1606,7 @@ test('Combobox and AutoComplete build on native Base UI primitives with OVERLAY_
   assert.match(comboboxSrc, /(?<![\w-])shadow-field-warning(?![\w-])/);
   assert.match(comboboxSrc, /(?<![\w-])shadow-field-warning-focus(?![\w-])/);
 
-  const autocompleteSrc = readStrippedSource('components/ui/autocomplete.tsx');
+  const autocompleteSrc = readStrippedSource('shared/components/ui/autocomplete.tsx');
   assert.match(autocompleteSrc, /from ['"]@base-ui\/react\/autocomplete['"]/);
   assert.doesNotMatch(autocompleteSrc, /@base-ui\/react\/popover/);
   assert.match(autocompleteSrc, /\bOVERLAY_Z\.select\b/);
@@ -1616,11 +1616,11 @@ test('Combobox and AutoComplete build on native Base UI primitives with OVERLAY_
 });
 
 test('dialog and alert-dialog export styled OVERLAY_Z wrappers adopted by lightbox and confirm host, and input-group uses OMC field tokens', () => {
-  const dialogSrc = readStrippedSource('components/ui/dialog.tsx');
-  const alertDialogSrc = readStrippedSource('components/ui/alert-dialog.tsx');
-  const agentMessageSrc = readStrippedSource('pages/agent/AgentMessage.tsx');
-  const confirmModalSrc = readStrippedSource('components/feedback/confirmModal.tsx');
-  const inputGroupSrc = readStrippedSource('components/ui/input-group.tsx');
+  const dialogSrc = readStrippedSource('shared/components/ui/dialog.tsx');
+  const alertDialogSrc = readStrippedSource('shared/components/ui/alert-dialog.tsx');
+  const agentMessageSrc = readStrippedSource('features/agent/AgentMessage.tsx');
+  const confirmModalSrc = readStrippedSource('shared/components/feedback/confirmModal.tsx');
+  const inputGroupSrc = readStrippedSource('shared/components/ui/input-group.tsx');
 
   for (const name of [
     'DialogContent',
@@ -1694,25 +1694,25 @@ test('dialog and alert-dialog export styled OVERLAY_Z wrappers adopted by lightb
 
 test('refactored ui/ and common/ controls standardize size props onto sm, default, and lg without legacy aliases', () => {
   const controlFiles = [
-    'components/ui/button.tsx',
-    'components/ui/input.tsx',
-    'components/ui/select.tsx',
-    'components/ui/combobox.tsx',
-    'components/ui/autocomplete.tsx',
-    'components/ui/number-input.tsx',
-    'components/ui/segmented.tsx',
-    'components/ui/spinner.tsx',
-    'components/common/ToolButton.tsx',
-    'components/common/RefreshButton.tsx',
-    'components/common/CopyButton.tsx',
-    'components/common/SearchInput.tsx',
-    'components/common/SecretInput.tsx',
-    'components/common/Collapse.tsx',
-    'components/common/DeclarativeTabs.tsx',
-    'components/common/DataTable.tsx',
-    'components/common/ResponsiveSegmented.tsx',
-    'components/common/NumberInput.tsx',
-    'components/common/SearchSelect.tsx',
+    'shared/components/ui/button.tsx',
+    'shared/components/ui/input.tsx',
+    'shared/components/ui/select.tsx',
+    'shared/components/ui/combobox.tsx',
+    'shared/components/ui/autocomplete.tsx',
+    'shared/components/ui/number-input.tsx',
+    'shared/components/ui/segmented.tsx',
+    'shared/components/ui/spinner.tsx',
+    'shared/components/common/ToolButton.tsx',
+    'shared/components/common/RefreshButton.tsx',
+    'shared/components/common/CopyButton.tsx',
+    'shared/components/common/SearchInput.tsx',
+    'shared/components/common/SecretInput.tsx',
+    'shared/components/common/Collapse.tsx',
+    'shared/components/common/DeclarativeTabs.tsx',
+    'shared/components/common/DataTable.tsx',
+    'shared/components/common/ResponsiveSegmented.tsx',
+    'shared/components/common/NumberInput.tsx',
+    'shared/components/common/SearchSelect.tsx',
   ] as const;
 
   for (const rel of controlFiles) {
@@ -1729,28 +1729,28 @@ test('refactored ui/ and common/ controls standardize size props onto sm, defaul
     );
   }
 
-  const numberInputSrc = readStrippedSource('components/ui/number-input.tsx');
+  const numberInputSrc = readStrippedSource('shared/components/ui/number-input.tsx');
   assert.match(numberInputSrc, /size\?:\s*'sm'\s*\|\s*'default'\s*\|\s*'lg'/);
   assert.match(numberInputSrc, /isLarge\s*=\s*size === 'lg'/);
   assert.match(numberInputSrc, /h-9 pl-3 pr-2/);
 
-  const segmentedSrc = readStrippedSource('components/ui/segmented.tsx');
+  const segmentedSrc = readStrippedSource('shared/components/ui/segmented.tsx');
   assert.match(segmentedSrc, /size\?:\s*'sm'\s*\|\s*'default'\s*\|\s*'lg'/);
   assert.match(segmentedSrc, /min-h-6 px-2\.5 py-0\.5/);
   assert.match(segmentedSrc, /min-h-7 px-3 py-1/);
   assert.match(segmentedSrc, /min-h-8 px-3\.5 py-1\.5/);
 
-  const spinnerSrc = readStrippedSource('components/ui/spinner.tsx');
+  const spinnerSrc = readStrippedSource('shared/components/ui/spinner.tsx');
   assert.match(spinnerSrc, /size\?:\s*'sm'\s*\|\s*'default'\s*\|\s*'lg'/);
   assert.match(spinnerSrc, /size === 'sm'\s*\?\s*'size-3\.5'\s*:\s*size === 'lg'\s*\?\s*'size-6'\s*:\s*'size-4'/);
 
-  const copyButtonSrc = readStrippedSource('components/common/CopyButton.tsx');
+  const copyButtonSrc = readStrippedSource('shared/components/common/CopyButton.tsx');
   assert.match(copyButtonSrc, /size\?:\s*'sm'\s*\|\s*'default'/);
 
   for (const rel of [
-    'components/common/Collapse.tsx',
-    'components/common/DeclarativeTabs.tsx',
-    'components/common/DataTable.tsx',
+    'shared/components/common/Collapse.tsx',
+    'shared/components/common/DeclarativeTabs.tsx',
+    'shared/components/common/DataTable.tsx',
   ] as const) {
     const src = readStrippedSource(rel);
     assert.match(src, /size\?:\s*'sm'\s*\|\s*'default'\s*\|\s*'lg'/, `${rel} must type size as sm | default | lg`);
@@ -1764,12 +1764,12 @@ test('cn() is standardized across apps/web/src, LoaderCircle replaces Loader2, P
   for (const entry of getSourceEntries()) {
     if (!entry.isTs) continue;
     const relativePosix = entry.relative.split(path.sep).join('/');
-    if (relativePosix === 'lib/utils.ts') continue;
+    if (relativePosix === 'shared/lib/utils.ts') continue;
     if (/\bclsx\b/.test(strippedSource(entry))) {
       directClsxFiles.push(relativePosix);
     }
   }
-  assert.deepEqual(directClsxFiles, [], 'only apps/web/src/lib/utils.ts may import or call clsx');
+  assert.deepEqual(directClsxFiles, [], 'only apps/web/src/shared/lib/utils.ts may import or call clsx');
   assert.equal(cn('placeholder-list', 'placeholder-frame'), 'placeholder-list placeholder-frame');
   assert.equal(
     cn('route-transition', 'route-cached-view', 'is-inactive'),
@@ -1788,11 +1788,11 @@ test('cn() is standardized across apps/web/src, LoaderCircle replaces Loader2, P
     }
   }
   assert.deepEqual(loader2Files, [], 'Loader2 must not appear anywhere in apps/web/src');
-  const selectSrc = readStrippedSource('components/ui/select.tsx');
+  const selectSrc = readStrippedSource('shared/components/ui/select.tsx');
   assert.match(selectSrc, /\bLoaderCircle\b/);
 
   // c) Pager applies focus-visible:shadow-focus to all shadow-control buttons and expands touch hit-area via ::before without growing control boxes.
-  const pagerSrc = readStrippedSource('components/common/Pager.tsx');
+  const pagerSrc = readStrippedSource('shared/components/common/Pager.tsx');
   const navBtnMatch = pagerSrc.match(/const navBtnClass\s*=\s*(['"`])([\s\S]*?)\1;/);
   assert.ok(navBtnMatch, 'Pager.tsx must define navBtnClass');
   const navBtnClass = navBtnMatch[2];
@@ -1837,16 +1837,16 @@ test('cn() is standardized across apps/web/src, LoaderCircle replaces Loader2, P
 test('Combobox keeps caller layout classes on its outer control box and Switch lone-row CSS tolerates Base UI hidden inputs', () => {
   // a) Combobox forwards className and style to its outer [data-slot="combobox-control"] wrapper
   // without a `w-` regex heuristic, and direct-child CSS rules target combobox-control.
-  const comboboxSrc = readStrippedSource('components/ui/combobox.tsx');
+  const comboboxSrc = readStrippedSource('shared/components/ui/combobox.tsx');
   assert.doesNotMatch(comboboxSrc, /hasExplicitWidthClass/);
   assert.match(
     comboboxSrc,
     /data-slot="combobox-control"[\s\S]{0,160}className=\{cn\([^)]*w-full[^)]*,\s*className\)\}[\s\S]{0,80}style=\{style\}/,
   );
   for (const rel of [
-    'components/usage/RequestToolbar.css',
-    'components/usage/RequestFilterDrawer.module.css',
-    'components/workspace/Workspace.module.css',
+    'features/usage/components/RequestToolbar.css',
+    'features/usage/components/RequestFilterDrawer.module.css',
+    'shared/components/workspace/Workspace.module.css',
     'index.css',
   ]) {
     const css = readFileSync(path.join(sourceRoot, rel), 'utf8');
@@ -1855,7 +1855,7 @@ test('Combobox keeps caller layout classes on its outer control box and Switch l
 
   // b) Base UI Switch renders a visually hidden sibling <input>, so lone-switch row selectors
   // must not rely on `:only-child`.
-  for (const rel of ['index.css', 'components/config/config.css']) {
+  for (const rel of ['index.css', 'features/config/components/config.css']) {
     const css = readFileSync(path.join(sourceRoot, rel), 'utf8');
     assert.doesNotMatch(
       css,
@@ -1871,7 +1871,7 @@ test('Combobox keeps caller layout classes on its outer control box and Switch l
 });
 
 test('ButtonGroup tolerates Base UI focus-guard and portal-owner siblings when a split trigger opens', () => {
-  const buttonGroupSrc = readStrippedSource('components/ui/button-group.tsx');
+  const buttonGroupSrc = readStrippedSource('shared/components/ui/button-group.tsx');
   assert.doesNotMatch(buttonGroupSrc, /:first-child/);
   assert.doesNotMatch(buttonGroupSrc, /:last-child/);
   assert.doesNotMatch(buttonGroupSrc, /\[data-slot=button\]\+\[data-slot=button\]/);

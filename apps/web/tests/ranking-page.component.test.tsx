@@ -3,14 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes } from 'react-router-dom';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
-import { QUERY_KEYS } from '../src/api/queryKeys';
-import { RankingPage } from '../src/pages/ranking/RankingPage';
-import { ThemeProvider } from '../src/theme/ThemeContext';
+import { QUERY_KEYS } from '../src/shared/api/queryKeys';
+import { RankingPage } from '../src/features/ranking/RankingPage';
+import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import type {
   RankingLeaderboardResponse,
   RankingPreviewSnapshot,
   RankingStatus,
-} from '../src/types/ranking';
+} from '../src/shared/types/ranking';
 
 const BASE_DAY = {
   utc_day: '2026-04-20',

@@ -18,11 +18,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { messagePlaceholders, pluralBranches } from '../../apps/web/src/i18n/format.ts';
-import { LANGUAGES } from '../../apps/web/src/i18n/language.ts';
+import { messagePlaceholders, pluralBranches } from '../../apps/web/src/shared/i18n/format.ts';
+import { LANGUAGES } from '../../apps/web/src/shared/i18n/language.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const I18N = path.join(ROOT, 'apps', 'web', 'src', 'i18n');
+const I18N = path.join(ROOT, 'apps', 'web', 'src', 'shared', 'i18n');
 const LOCALES = path.join(I18N, 'locales');
 const SOURCE_LANG = 'zh';
 
@@ -120,10 +120,10 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name);
   for (const id of registered) {
-    if (!directories.includes(id)) fail('registry', `language "${id}" is registered but apps/web/src/i18n/locales/${id} is not a directory`);
+    if (!directories.includes(id)) fail('registry', `language "${id}" is registered but apps/web/src/shared/i18n/locales/${id} is not a directory`);
   }
   for (const id of directories) {
-    if (!registered.includes(id)) fail('registry', `apps/web/src/i18n/locales/${id} is not registered in apps/web/src/i18n/language.ts`);
+    if (!registered.includes(id)) fail('registry', `apps/web/src/shared/i18n/locales/${id} is not registered in apps/web/src/shared/i18n/language.ts`);
   }
 
   // The source catalog: ids are unique across its files.
@@ -268,12 +268,12 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
   // shown), the period words a quota label is parsed for, and the date strings the demo recorder
   // writes into its own fixture.
   const ALLOWED_COPY = new Set([
-    'src/i18n/language.ts',
-    'src/types/fonts.ts',
-    'src/types/tokenDisplay.ts',
-    'src/types/providerIconIds.ts',
-    'src/pages/quota/quotaWindowNaming.ts',
-    'src/demo/recordingTemplate.ts',
+    'src/shared/i18n/language.ts',
+    'src/shared/types/fonts.ts',
+    'src/shared/types/tokenDisplay.ts',
+    'src/shared/types/providerIconIds.ts',
+    'src/features/quota/quotaWindowNaming.ts',
+    'src/features/demo/recordingTemplate.ts',
   ]);
   for (const file of sourceFiles(path.join(ROOT, 'apps', 'web', 'src'))) {
     const relative = path.relative(path.join(ROOT, 'apps', 'web'), file).split(path.sep).join('/');

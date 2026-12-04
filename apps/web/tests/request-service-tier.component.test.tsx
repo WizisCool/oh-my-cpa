@@ -7,21 +7,21 @@ import {
   RequestCollapsibleHeader,
   RequestFoldToggle,
   RequestRestoreButton,
-} from '../src/components/usage/RequestFoldControls';
-import { RequestVirtualList } from '../src/components/usage/RequestVirtualList';
-import { useRequestListScroll } from '../src/components/usage/useRequestListScroll';
-import { UsageEventsPage } from '../src/pages/UsageEventsPage';
-import { ThemeProvider } from '../src/theme/ThemeContext';
-import { setReducedMotionPreference } from '../src/utils/motionPreference';
-import usageEventMessages from '../src/i18n/locales/en/usageEvents';
-import { StructuredUsageView } from '../src/components/usage/StructuredUsageView';
-import { UsageEventDrawer } from '../src/components/usage/UsageEventDrawer';
-import * as downloadUtils from '../src/utils/download';
-import { CostBreakdownView } from '../src/components/pricing/CostBreakdownView';
-import type { RequestCostBreakdown } from '../src/types/pricing';
-import { RequestRow } from '../src/components/usage/RequestRow';
-import { TokenDisplayProvider } from '../src/types/tokenDisplayContext';
-import { USAGE_FACET_KEYS, type UsageEvent } from '../src/types/usageEvents';
+} from '../src/features/usage/components/RequestFoldControls';
+import { RequestVirtualList } from '../src/features/usage/components/RequestVirtualList';
+import { useRequestListScroll } from '../src/features/usage/components/useRequestListScroll';
+import { UsageEventsPage } from '../src/features/usage/UsageEventsPage';
+import { ThemeProvider } from '../src/shared/theme/ThemeContext';
+import { setReducedMotionPreference } from '../src/shared/utils/motionPreference';
+import usageEventMessages from '../src/shared/i18n/locales/en/usageEvents';
+import { StructuredUsageView } from '../src/features/usage/components/StructuredUsageView';
+import { UsageEventDrawer } from '../src/features/usage/components/UsageEventDrawer';
+import * as downloadUtils from '../src/shared/utils/download';
+import { CostBreakdownView } from '../src/features/pricing/components/CostBreakdownView';
+import type { RequestCostBreakdown } from '../src/shared/types/pricing';
+import { RequestRow } from '../src/features/usage/components/RequestRow';
+import { TokenDisplayProvider } from '../src/shared/types/tokenDisplayContext';
+import { USAGE_FACET_KEYS, type UsageEvent } from '../src/shared/types/usageEvents';
 import { installOmcApi } from './support/omcApi';
 import { createTestQueryClient, renderWithOmc } from './support/render';
 

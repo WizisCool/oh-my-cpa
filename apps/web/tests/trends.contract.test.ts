@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { api, ApiError } from '../src/api/client';
-import { trendsQuotaParams, trendsWindowParams, usageGroupBy } from '../src/pages/trends/trendsLogic';
+import { api, ApiError } from '../src/shared/api/client';
+import { trendsQuotaParams, trendsWindowParams, usageGroupBy } from '../src/features/trends/trendsLogic';
 
 afterEach(() => vi.unstubAllGlobals());
 

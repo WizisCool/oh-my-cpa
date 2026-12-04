@@ -190,7 +190,7 @@
   /* The heatmap's continuous ramp: the quiet stop is the cell's own empty fill, so a day with no
      traffic and the lightest measured shade cannot be confused, and the busy stop is the theme
      accent. Everything between them is mixed in OKLCH by the browser, from a square root of the
-     day's volume - see apps/web/src/theme/heatmapRamp.ts for why that curve and not a linear one. */
+     day's volume - see apps/web/src/shared/theme/heatmapRamp.ts for why that curve and not a linear one. */
   --heatmap-quiet: #212122;
   --heatmap-busy: #00a2fb;
   /* The comfortable cell, the space between cells, and the weekday gutter. The painted cell is
@@ -3099,7 +3099,7 @@ button.app-menu-group-title { cursor: pointer; }
 @media (forced-colors: active) {
   .shell-loading-nav-item.is-selected { border: 1px solid Highlight; }
 }
-/* Console icon wrappers (`apps/web/src/components/icons`). */
+/* Console icon wrappers (`apps/web/src/shared/components/icons`). */
 .omc-icon {
   display: inline-flex;
   align-items: center;

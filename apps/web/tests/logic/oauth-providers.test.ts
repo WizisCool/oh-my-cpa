@@ -16,11 +16,11 @@ import {
   resolveStartedOAuthFlow,
   resolveXaiCallback,
   validateDevinCallback,
-} from '../../src/pages/oauthProviderLogic.ts';
-import { storeListingsByPluginId } from '../../src/components/plugins/pluginStoreLogic.ts';
-import type { PluginItem, StorePluginItem } from '../../src/types/plugin.ts';
-import { BUILTIN_OAUTH_IDS, OAUTH_PROVIDER_PATTERN, pluginOAuthProviderTitles } from '../../src/types/pluginOAuthProviders.ts';
-import { providerDisplayName } from '../../src/types/providerMetadata.ts';
+} from '../../src/features/oauth/oauthProviderLogic.ts';
+import { storeListingsByPluginId } from '../../src/features/plugins/components/pluginStoreLogic.ts';
+import type { PluginItem, StorePluginItem } from '../../src/shared/types/plugin.ts';
+import { BUILTIN_OAUTH_IDS, OAUTH_PROVIDER_PATTERN, pluginOAuthProviderTitles } from '../../src/shared/types/pluginOAuthProviders.ts';
+import { providerDisplayName } from '../../src/shared/types/providerMetadata.ts';
 
 test('Registry: provider ids are unique, routable and consistent with the lookup', () => {
   assert.ok(BUILTIN_OAUTH_PROVIDERS.length > 0, 'registry must not be empty');

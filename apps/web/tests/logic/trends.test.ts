@@ -56,15 +56,15 @@ import {
   usageGroupBy,
   writeTrendsView,
   GLOBAL_SERIES_ID,
-} from '../../src/pages/trends/trendsLogic.ts';
-import { resolveTrendsManagementTarget } from '../../src/pages/trends/useTrendsIdentity.tsx';
-import { readEventQuery } from '../../src/types/usageEventQuery.ts';
-import { MAX_USAGE_EVENT_FILTER_VALUES } from '../../src/types/usageEvents.ts';
-import type { TrendsFailureGroup, TrendsQuotaCredential, TrendsQuotaWindow, TrendsTelemetryBucket } from '../../src/types/trends.ts';
-import type { TFunc } from '../../src/i18n/index.tsx';
-import { CATALOGS } from '../../src/i18n/resources.ts';
-import { formatMessage } from '../../src/i18n/format.ts';
-import { languageLocale } from '../../src/i18n/language.ts';
+} from '../../src/features/trends/trendsLogic.ts';
+import { resolveTrendsManagementTarget } from '../../src/features/trends/useTrendsIdentity.tsx';
+import { readEventQuery } from '../../src/shared/types/usageEventQuery.ts';
+import { MAX_USAGE_EVENT_FILTER_VALUES } from '../../src/shared/types/usageEvents.ts';
+import type { TrendsFailureGroup, TrendsQuotaCredential, TrendsQuotaWindow, TrendsTelemetryBucket } from '../../src/shared/types/trends.ts';
+import type { TFunc } from '../../src/shared/i18n/index.tsx';
+import { CATALOGS } from '../../src/shared/i18n/resources.ts';
+import { formatMessage } from '../../src/shared/i18n/format.ts';
+import { languageLocale } from '../../src/shared/i18n/language.ts';
 
 const HOUR = 3_600_000;
 

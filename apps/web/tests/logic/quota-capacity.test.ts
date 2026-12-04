@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import type { TFunc } from '../../src/i18n/index.tsx';
-import type { QuotaWindowCapacity } from '../../src/types/quota.ts';
+import type { TFunc } from '../../src/shared/i18n/index.tsx';
+import type { QuotaWindowCapacity } from '../../src/shared/types/quota.ts';
 import {
   activeSubscriptionPeriodKey,
   compactQuotaCapacity,
@@ -12,7 +12,7 @@ import {
   quotaSubscriptionPeriodKey,
   subscriptionProjectionNote,
   supportsSubscriptionCycleTab,
-} from '../../src/pages/quota/quotaCapacity.ts';
+} from '../../src/features/quota/quotaCapacity.ts';
 import {
   formatQuotaMetric,
   isCodexResetCreditEligible,
@@ -20,8 +20,8 @@ import {
   orderCodexResetCredits,
   quotaPayloadSummary,
   resolveSelectedCodexResetCredit,
-} from '../../src/pages/quota/quotaFormat.ts';
-import { siblingCapacityWindows } from '../../src/pages/quota/quotaWindowSelection.ts';
+} from '../../src/features/quota/quotaFormat.ts';
+import { siblingCapacityWindows } from '../../src/features/quota/quotaWindowSelection.ts';
 
 const t = ((key: string, params?: Record<string, unknown>) => params ? `${key}(${Object.values(params).join(',')})` : key) as TFunc;
 const usage = { from_ms: 0, to_ms: 1, requests: 40, priced_requests: 40, tokens: 480_000, cost_nanos: 1_200_000_000 };

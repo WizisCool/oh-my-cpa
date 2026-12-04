@@ -182,7 +182,7 @@ type Config struct {
 	// DefaultLanguage pins the console's reading language for every visitor
 	// (OMCPA_DEFAULT_LANGUAGE). Empty follows each visitor's browser, which is what a
 	// deployment that configures nothing gets. The console's own registry
-	// (web/src/i18n/language.ts) owns the set; a value outside it fails the boot rather
+	// (apps/web/src/shared/i18n/language.ts) owns the set; a value outside it fails the boot rather
 	// than leaving every visitor in a language the operator did not ask for.
 	DefaultLanguage string
 	// IsDemoMode turns this process into the public demonstration build: the
@@ -257,7 +257,7 @@ const DemoModeEnv = "OMCPA_DEMO_MODE"
 const DefaultLanguageEnv = "OMCPA_DEFAULT_LANGUAGE"
 
 // ConsoleLanguages are the reading languages the console registers, in the order its
-// language menu lists them. The console's registry (web/src/i18n/language.ts) is the
+// language menu lists them. The console's registry (apps/web/src/shared/i18n/language.ts) is the
 // source of truth; a test reads it so this list cannot drift out of it and reject a
 // language the console already reads.
 var ConsoleLanguages = []string{"zh", "zh-Hant", "en", "ms", "vi"}

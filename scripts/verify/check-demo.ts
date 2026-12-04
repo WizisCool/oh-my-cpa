@@ -97,7 +97,7 @@ const FORBIDDEN = [
 ];
 
 /** The recordings the console replays in demonstration mode. */
-const RECORDINGS = ['apps/web/src/demo/agentRecording.json', 'apps/web/src/demo/playgroundRecording.json'];
+const RECORDINGS = ['apps/web/src/features/demo/agentRecording.json', 'apps/web/src/features/demo/playgroundRecording.json'];
 
 /** What a recording taken from a real conversation must have had removed. */
 const RECORDING_FORBIDDEN = [

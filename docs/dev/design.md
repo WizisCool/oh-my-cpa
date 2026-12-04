@@ -7,15 +7,15 @@ This guide explains design intent. Theme values and component APIs live in code.
 
 | Need | Read |
 | --- | --- |
-| Palette definition, derivation and open Theme SDK | [`palette.ts`](../../apps/web/src/theme/palette.ts), [`themeContract.ts`](../../apps/web/src/theme/themeContract.ts) |
-| Motion tokens and CSS variable projection | [`themeConfig.ts`](../../apps/web/src/theme/themeConfig.ts) |
+| Palette definition, derivation and open Theme SDK | [`palette.ts`](../../apps/web/src/shared/theme/palette.ts), [`themeContract.ts`](../../apps/web/src/shared/theme/themeContract.ts) |
+| Motion tokens and CSS variable projection | [`themeConfig.ts`](../../apps/web/src/shared/theme/themeConfig.ts) |
 | Global CSS, Tailwind token bridge and initial render | [`index.css`](../../apps/web/src/index.css) |
-| Corner scale for UI primitives, canvas painters and exports | [`radius.ts`](../../apps/web/src/theme/radius.ts) |
-| Type scale, typefaces and font roles | [`index.css`](../../apps/web/src/index.css), [`typography.ts`](../../apps/web/src/theme/typography.ts), [`fonts.ts`](../../apps/web/src/types/fonts.ts) |
-| Headless Base UI / shadcn primitives | [`apps/web/src/components/ui`](../../apps/web/src/components/ui) |
-| Shared console primitives | [`apps/web/src/components/common`](../../apps/web/src/components/common) |
-| Event and state feedback | [`apps/web/src/components/feedback`](../../apps/web/src/components/feedback) |
-| Copy and translation | [i18n README](../../apps/web/src/i18n/README.md), [style](../../apps/web/src/i18n/STYLE.md), [glossary](../../apps/web/src/i18n/GLOSSARY.md) |
+| Corner scale for UI primitives, canvas painters and exports | [`radius.ts`](../../apps/web/src/shared/theme/radius.ts) |
+| Type scale, typefaces and font roles | [`index.css`](../../apps/web/src/index.css), [`typography.ts`](../../apps/web/src/shared/theme/typography.ts), [`fonts.ts`](../../apps/web/src/shared/types/fonts.ts) |
+| Headless Base UI / shadcn primitives | [`apps/web/src/shared/components/ui`](../../apps/web/src/shared/components/ui) |
+| Shared console primitives | [`apps/web/src/shared/components/common`](../../apps/web/src/shared/components/common) |
+| Event and state feedback | [`apps/web/src/shared/components/feedback`](../../apps/web/src/shared/components/feedback) |
+| Copy and translation | [i18n README](../../apps/web/src/shared/i18n/README.md), [style](../../apps/web/src/shared/i18n/STYLE.md), [glossary](../../apps/web/src/shared/i18n/GLOSSARY.md) |
 
 Change a token in its implementation, not in a second table of color values. Use
 resolved tokens/CSS variables in components; derive relationships once in the theme.
@@ -179,11 +179,11 @@ stylesheet's first-frame edge values to the default palettes' solved ones.
 Connection branding, credential-provider identity and model manufacturer identity answer
 separate questions. A connection renamed or assigned custom artwork must not relabel the
 protocol it uses or the maker of a model it serves. Use the semantic provider/credential
-entry points in [`LobeIcon.tsx`](../../apps/web/src/components/LobeIcon.tsx) and `ModelMark`, not
+entry points in [`LobeIcon.tsx`](../../apps/web/src/shared/components/LobeIcon.tsx) and `ModelMark`, not
 page-local combinations of preferences, plugin logos and catalog guesses.
 
-[`brandMark.ts`](../../apps/web/src/types/brandMark.ts) owns the shared identity and ordered artwork
-resolution; [`useProviderBranding`](../../apps/web/src/hooks/useProviderBranding.ts) resolves
+[`brandMark.ts`](../../apps/web/src/shared/types/brandMark.ts) owns the shared identity and ordered artwork
+resolution; [`useProviderBranding`](../../apps/web/src/shared/hooks/useProviderBranding.ts) resolves
 collection-level sources through shared queries and revalidates the sanitized provider
 catalog on mount. The DOM renderer and request-image painter consume the same artwork
 candidates. Plugin ownership remains authoritative even when its logo is
@@ -231,21 +231,21 @@ carries the name the glyph cannot.
 Use the shared page, panel, toolbar, field, empty-state, drawer, dialog and
 confirmation primitives before creating another page-local version.
 
-An on/off setting is a [`Switch`](../../apps/web/src/components/common/Switch.tsx): on fills the track with
+An on/off setting is a [`Switch`](../../apps/web/src/shared/components/common/Switch.tsx): on fills the track with
 the healthy green, and the side the knob sits on states the value without the colour. A lone
 switch stays beside its setting's name at every width; a phone does not drop it under the
 description.
 
-The language picker ([`LanguageSelect`](../../apps/web/src/components/common/LanguageSelect.tsx)) is a globe and the language's own name (its endonym), never a flag: a flag
+The language picker ([`LanguageSelect`](../../apps/web/src/shared/components/common/LanguageSelect.tsx)) is a globe and the language's own name (its endonym), never a flag: a flag
 names a country, and the console's languages are not countries. Flags are kept for currencies,
 where the issuer is the fact.
 
-A [`Tag`](../../apps/web/src/components/common/Tag.tsx) has one geometry everywhere: 22px high (20px
+A [`Tag`](../../apps/web/src/shared/components/common/Tag.tsx) has one geometry everywhere: 22px high (20px
 small), `--radius-sm`, weight 500, a tint of its tone with a rim of the same tone drawn inside.
 Anything else shaped like a chip - a count, a prefix, a badge on a row - takes the small tag's
 height, radius and rim rather than its own.
 
-A state is a [`StatusLabel`](../../apps/web/src/components/common/StatusLabel.tsx): a round pip in the
+A state is a [`StatusLabel`](../../apps/web/src/shared/components/common/StatusLabel.tsx): a round pip in the
 semantic tone before a word, on the chip's line height (22px, 20px small) so a row never moves
 when a state changes form. It has two forms, chosen by what the state belongs to:
 
@@ -263,7 +263,7 @@ leading edge drags to resize it and a click restores the opening width. The widt
 server preference per `widthKey`, so panels that show the same kind of thing share one.
 Keep semantic HTML, labels,
 focus management and accessible names when adapting a library component. Number fields
-use [`NumberInput`](../../apps/web/src/components/common/NumberInput.tsx): once it holds the
+use [`NumberInput`](../../apps/web/src/shared/components/common/NumberInput.tsx): once it holds the
 caret, the wheel steps the field by its own step and bounds. A value never changes for a
 pointer that merely crosses the control, so a wheel scrolls the page it was meant for.
 
@@ -286,7 +286,7 @@ A disabled or pending action should not move surrounding controls.
 Nothing a state brings in moves what is already on screen. A reset or clear-filters control
 arrives at the end of its row, and the search beside it has a small flex basis so it gives the
 room back instead of wrapping the row. A selection docks as the floating
-[`SelectionBar`](../../apps/web/src/components/common/SelectionBar.tsx) over the foot of the list it acts
+[`SelectionBar`](../../apps/web/src/shared/components/common/SelectionBar.tsx) over the foot of the list it acts
 on; on a phone it is one line, with the actions as glyphs. A list carries no checkboxes until a
 choice starts, from the toolbar's select tool or a row menu's Select; while it lasts a plain click
 picks, and clearing the selection ends it. The checkbox column opens from no width on
@@ -301,14 +301,14 @@ it opens through its own way in (the chevron brightens and leans toward the draw
 choosing, through its checkbox's edge. The open record is a full-width face tinted with the
 accent.
 
-A record's name renames in place ([`InlineName`](../../apps/web/src/components/common/InlineName.tsx)).
+A record's name renames in place ([`InlineName`](../../apps/web/src/shared/components/common/InlineName.tsx)).
 The rename glyph is the last thing on the name's line and shows while the row is hovered or the
 glyph has focus; it keeps its width while hidden. The field takes the name's own place and type,
 selects the whole name, saves on Enter or on leaving, and restores it on Escape. Where nothing can
 hover, the row's menu carries the rename.
 
 The shell header's Refresh all re-reads every open view. A page adds its own
-[`RefreshButton`](../../apps/web/src/components/common/RefreshButton.tsx) only for work that re-read
+[`RefreshButton`](../../apps/web/src/shared/components/common/RefreshButton.tsx) only for work that re-read
 cannot do: pulling records from CPA, fetching quota, a model catalogue or exchange rates
 upstream, or reloading a log tail. A page that only refetches its own queries does not get one.
 
@@ -317,7 +317,7 @@ labelled-row representation, not a separately maintained mobile dataset. Preserv
 ordering, values, action reachability and empty/loading states in either presentation.
 
 A list the operator arranges by hand uses
-[`RowReorder`](../../apps/web/src/components/common/RowReorder.tsx); the dashboard grid and the
+[`RowReorder`](../../apps/web/src/shared/components/common/RowReorder.tsx); the dashboard grid and the
 routing board use the same drag library for their own layouts. Only a handle starts a
 drag. On a wide screen it stays hidden along the row's leading edge until the pointer
 reaches that edge, so it takes no column. On a phone it sits inline with the row's
@@ -327,7 +327,7 @@ its row with the arrow keys. A grid of [entity cards](#entity-cards) takes the s
 with `layout="grid"`: a card travels anywhere inside the grid, never past its edges, and its
 focused handle steps it one place earlier or later with any arrow key. A display order is
 presentation only: routing priority and weight belong to the routing board. A new list takes
-[`useSortableList`](../../apps/web/src/hooks/useSortableList.ts) rather than its own preference
+[`useSortableList`](../../apps/web/src/shared/hooks/useSortableList.ts) rather than its own preference
 wiring: a grouped order document when its keys are stable, such as credential file names, or a
 rank document of its own when they carry a provider's positional id, which the server re-keys
 with the other provider overlays when a delete or move shifts later entries.
@@ -336,7 +336,7 @@ with the other provider overlays when a delete or move shifts later entries.
 
 A grid of records of one kind (installed plugins, the plugin store, any catalogue the operator
 browses) draws every record on one anatomy,
-[`EntityCard`](../../apps/web/src/components/common/EntityCard.tsx), whatever state the record is in.
+[`EntityCard`](../../apps/web/src/shared/components/common/EntityCard.tsx), whatever state the record is in.
 An installed card and an available one differ in what their slots hold, never in where the slots
 are, so the grid scans across as well as down.
 
@@ -364,10 +364,10 @@ reads as one undifferentiated line. Pick the structure the content already has:
 
 | Content | Use |
 | --- | --- |
-| Short facts side by side (size and line count, provider and priority, requests and failures) | [`MetaLine`](../../apps/web/src/components/common/MetaLine.tsx): space between facts, each wraps whole; a figure that matters takes `<b>`, a failure its tone |
-| A label with its value | [`FactList`](../../apps/web/src/components/common/FactList.tsx) in a panel, label/value rows in a tooltip |
+| Short facts side by side (size and line count, provider and priority, requests and failures) | [`MetaLine`](../../apps/web/src/shared/components/common/MetaLine.tsx): space between facts, each wraps whole; a figure that matters takes `<b>`, a failure its tone |
+| A label with its value | [`FactList`](../../apps/web/src/shared/components/common/FactList.tsx) in a panel, label/value rows in a tooltip |
 | A name and the thing it qualifies (an instant and its countdown, a channel, an id behind a name) | Parentheses through a catalog sentence: `09/30 01:05 (4h left)`, `Channel multiplier (relay)` |
-| Clauses of one description | A sentence: `joinPhrases` in [`utils/format.ts`](../../apps/web/src/utils/format.ts) uses the locale's comma |
+| Clauses of one description | A sentence: `joinPhrases` in [`utils/format.ts`](../../apps/web/src/shared/utils/format.ts) uses the locale's comma |
 | A machine error | `formatErrorCode`: `invalid_grant (HTTP 400): max_tokens` |
 | An action on a target, as an accessible name | `common.action_on`: `Move earlier: Playground` |
 | A title and its secondary line | Two elements with two inks, never one joined string |
@@ -409,8 +409,8 @@ visible text, so an exact count beside a count already printed in full stays qui
 
 One phrase goes in `title` (or `data-tip`). More than one fact is a card: a heading, label/value
 rows and quiet notes, drawn by `TooltipReadout` in
-[`components/ui/tooltip.tsx`](../../apps/web/src/components/ui/tooltip.tsx). Every route takes the same
-card shape (`TipCard` in [`tipCard.ts`](../../apps/web/src/components/common/tipCard.ts)):
+[`components/ui/tooltip.tsx`](../../apps/web/src/shared/components/ui/tooltip.tsx). Every route takes the same
+card shape (`TipCard` in [`tipCard.ts`](../../apps/web/src/shared/components/common/tipCard.ts)):
 
 - `Tooltip card={...}` for a React trigger;
 - `{...tipCard(...)}` on any element for the document-level `data-tip` layer;
@@ -456,7 +456,7 @@ readouts settle. Do not animate every item on a large mount or duplicate scroll 
 The console's motion is brisk: it answers the hand at once and is finished before anyone
 waits for it, critically damped rather than bouncy.
 
-Elements React renders animate with Motion through [`apps/web/src/motion`](../../apps/web/src/motion/index.tsx)
+Elements React renders animate with Motion through [`apps/web/src/shared/motion`](../../apps/web/src/shared/motion/index.tsx)
 only: its named springs, its reduced-motion policy and its `MotionScope`, which keeps the
 library in the consuming route's lazy chunk. Give `animate` a target whose identity is
 stable across renders; a fresh object reads as a new target and fights a running exit.
@@ -466,12 +466,12 @@ the motion short of its end and snap the rest.
 
 Charts are the exception. A chart's marks are hundreds of SVG nodes, so a new dataset is rendered
 once inside an element-scoped view transition
-([`useChartMorph`](../../apps/web/src/charts/useChartMorph.ts)) that cross-fades the chart on the
+([`useChartMorph`](../../apps/web/src/shared/charts/useChartMorph.ts)) that cross-fades the chart on the
 compositor, and the chart library's own tween stays off. Where motion is reduced the new data simply
 lands, and so does a cross-fade where scoped transitions are missing.
 
 Stacked columns over time are the console's own drawing
-([`StackedColumns`](../../apps/web/src/charts/StackedColumns.tsx)) rather than a library's, because they
+([`StackedColumns`](../../apps/web/src/shared/charts/StackedColumns.tsx)) rather than a library's, because they
 are read by running along them. The column under the pointer, a finger or the arrow keys is picked
 up onto the selected plate at once while the others step back - their colour mixed toward the
 ground, never faded - and one readout glides beside it on the `answer` spring. A pointer on a segment
@@ -487,14 +487,14 @@ changing. A drawing with more segments than a frame can move lands at once.
 
 The request list is the other exception. Its rows are virtualized and placed by transforms the list
 owns, so a record arriving at the live edge is carried in by the list itself
-([`RequestVirtualList`](../../apps/web/src/components/usage/RequestVirtualList.tsx)): the drawn rows glide
+([`RequestVirtualList`](../../apps/web/src/features/usage/components/RequestVirtualList.tsx)): the drawn rows glide
 from where they stood on an additive Web Animations transform, the arrival fades in, and both run on
 `MOTION_ARRIVAL` under the console's reduced-motion policy. Each record keeps its band as it moves, so
 an arrival above the records on screen turns no tone over; only a record landing mid-list turns over
 the ones below it, which keeps the stripes alternating.
 
 A list that a search or a status filter narrows animates through the same layer
-([`motion/filter.tsx`](../../apps/web/src/motion/filter.tsx)): what remains glides to the place the shorter
+([`motion/filter.tsx`](../../apps/web/src/shared/motion/filter.tsx)): what remains glides to the place the shorter
 list gives it, and what starts to match fades in where it now belongs, as one move. A row the filter
 drops leaves at once - holding it for a fade before the rest close up reads as a pause, and the
 operator is already typing again by the end of it. Only a change that keeps something is drawn as a
@@ -556,7 +556,7 @@ tabs - takes the shared `scroll-fade-x` class, which fades the edge that has mor
 clipped label with no such cue reads as broken, not as more to see. Dialogs and drawers must keep
 the current action and focused field reachable when the keyboard appears. Opening a
 list must not raise the keyboard over it: a select the reader can type into uses
-[`SearchSelect`](../../apps/web/src/components/common/SearchSelect.tsx), which becomes a
+[`SearchSelect`](../../apps/web/src/shared/components/common/SearchSelect.tsx), which becomes a
 bottom sheet on narrow screens.
 
 Use visible labels, keyboard navigation, clear focus indicators and appropriate hit

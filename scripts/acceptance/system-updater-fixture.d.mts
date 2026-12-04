@@ -1,4 +1,4 @@
-import type { ReleaseProduct, SystemUpdateJob, SystemUpdateStage, SystemUpdaterResponse, SystemUpdaterState } from '../../apps/web/src/types/system';
+import type { ReleaseProduct, SystemUpdateJob, SystemUpdateStage, SystemUpdaterResponse, SystemUpdaterState } from '../../apps/web/src/shared/types/system';
 export const SYSTEM_UPDATER_CONTRACT: {
   version: number;
   ready: SystemUpdaterResponse;

@@ -1,9 +1,9 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { PriceEditorDrawer } from '../src/components/pricing/PriceEditorDrawer';
-import { CostBreakdownView } from '../src/components/pricing/CostBreakdownView';
-import type { ModelPrice, PricingModelDetail, PricingResponse } from '../src/types/pricing';
-import { configureTimeZone } from '../src/utils/time';
+import { PriceEditorDrawer } from '../src/features/pricing/components/PriceEditorDrawer';
+import { CostBreakdownView } from '../src/features/pricing/components/CostBreakdownView';
+import type { ModelPrice, PricingModelDetail, PricingResponse } from '../src/shared/types/pricing';
+import { configureTimeZone } from '../src/shared/utils/time';
 import { installOmcApi, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 

@@ -4,7 +4,7 @@ import {
   isValidAuthFileName,
   normalizeAuthFileName,
   readPastedAuthJson,
-} from '../../src/components/authFiles/pasteAuthJson.ts';
+} from '../../src/features/oauth/credentials/pasteAuthJson.ts';
 import {
   credentialNameProblem,
   MAX_CREDENTIAL_NAME_LENGTH,
@@ -19,8 +19,8 @@ import {
   filterAuthFiles,
   executeBatchStatus,
   chunkItems,
-} from '../../src/components/authFiles/authFileLogic.ts';
-import type { ManagementAuthFile } from '../../src/types/managementAuthFile.ts';
+} from '../../src/features/oauth/credentials/authFileLogic.ts';
+import type { ManagementAuthFile } from '../../src/shared/types/managementAuthFile.ts';
 
 const baseFile: ManagementAuthFile = {
   name: 'claude-1.json',

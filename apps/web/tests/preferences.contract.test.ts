@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { api, ApiError, requestResponse, setUnauthorizedHandler } from '../src/api/client';
+import { api, ApiError, requestResponse, setUnauthorizedHandler } from '../src/shared/api/client';
 import { createPreferenceFixture, PREFERENCE_CONTRACT, type PreferenceWireCase } from '../../../scripts/acceptance/preferences-fixture.mjs';
 
 afterEach(() => { setUnauthorizedHandler(undefined); });

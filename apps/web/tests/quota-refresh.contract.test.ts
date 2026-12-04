@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { quotaRefreshFailureReason, refreshCredentialQuotas } from '../src/utils/quotaRefresh';
-import { api, ApiError } from '../src/api/client';
-import type { TFunc } from '../src/i18n';
-import type { QuotaItem } from '../src/types/quota';
+import { quotaRefreshFailureReason, refreshCredentialQuotas } from '../src/shared/utils/quotaRefresh';
+import { api, ApiError } from '../src/shared/api/client';
+import type { TFunc } from '../src/shared/i18n';
+import type { QuotaItem } from '../src/shared/types/quota';
 
 let cleanupDemoSandbox: (() => void) | null = null;
 afterEach(() => {
@@ -73,7 +73,7 @@ it('the demonstration answers a batch refresh with the same stream', async () =>
       headers: { 'Content-Type': 'application/json' },
     });
   });
-  const { resetDemoSandbox } = await import('../src/demo/sandbox');
+  const { resetDemoSandbox } = await import('../src/features/demo/sandbox');
   cleanupDemoSandbox = resetDemoSandbox;
   resetDemoSandbox();
 
@@ -162,8 +162,8 @@ it('demo sandbox rejects duplicate explicit credit redemptions and applies legac
 
   vi.resetModules();
   const [{ DEMO_SANDBOX_STORAGE_KEY, resetDemoSandbox }, { api: freshApi }] = await Promise.all([
-    import('../src/demo/sandbox'),
-    import('../src/api/client'),
+    import('../src/features/demo/sandbox'),
+    import('../src/shared/api/client'),
   ]);
   cleanupDemoSandbox = resetDemoSandbox;
   resetDemoSandbox();
@@ -187,8 +187,8 @@ it('demo sandbox rejects duplicate explicit credit redemptions and applies legac
   // Trigger storage invalidation (or fresh module reload) so loadState() restores the legacy v1 payload.
   vi.resetModules();
   const [{ resetDemoSandbox: resetReloadedSandbox }, { api: reloadedApi }] = await Promise.all([
-    import('../src/demo/sandbox'),
-    import('../src/api/client'),
+    import('../src/features/demo/sandbox'),
+    import('../src/shared/api/client'),
   ]);
   cleanupDemoSandbox = resetReloadedSandbox;
 

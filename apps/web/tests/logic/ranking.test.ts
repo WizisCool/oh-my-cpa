@@ -27,9 +27,9 @@ import {
   rankingUTCDayStaleTime,
   type RankingLeaderboardEntry,
   type RankingLeaderboardResponse,
-} from '../../src/types/ranking.ts';
-import { resolveRankingClient } from '../../src/pages/ranking/rankingClients.tsx';
-import { CATALOGS } from '../../src/i18n/resources.ts';
+} from '../../src/shared/types/ranking.ts';
+import { resolveRankingClient } from '../../src/features/ranking/rankingClients.tsx';
+import { CATALOGS } from '../../src/shared/i18n/resources.ts';
 
 test('formatRankingCount scales decimal int64 strings with BigInt precision above MAX_SAFE_INTEGER', () => {
   assert.equal(formatRankingCount('0', 'en-compact', 'en'), '0');
