@@ -70,11 +70,26 @@ and weekly used-percentage thresholds (`1–99%` active; `100%` or unset disable
 with optional per-credential overrides (`inherit`, `custom`, or `off`) in the credential
 details drawer. The console states each rule as remaining quota with a per-window switch:
 "stop scheduling when remaining quota reaches 10%" stores a used threshold of `90`.
-When an eligible standard window meets or exceeds an active threshold
-(`1–99%`) and reports a valid future reset time, OMC disables the credential in CPA and
-re-enables it automatically after the latest breached reset window plus a 60-second grace
-period. Redeeming a reset credit can resume the credential earlier when a fresh
-reading confirms that no enabled threshold is still breached. A manual disable through
-OMC takes precedence; a manual early resume suppresses re-pausing for that reset cycle.
-If the credential identity changes while paused, OMC records the mismatch in the audit
-log and leaves enablement to the operator.
+
+Auto-pause applies to every credential whose quota is read as one account-wide five-hour or
+weekly window: Codex, Claude, Kimi, xAI, Devin and Meta. Disabling such a credential is a
+faithful expression of either window's threshold, and `capabilities.auto_pause_supported`
+reports the same rule to the console, which hides the per-credential editor on credentials
+it does not cover. A window is identified by the kind the provider declares, or by its
+length when it declares only a duration — Meta reports `window_duration_mins`, so its
+300-minute window is the 5-hour window. A provider's other windows stay out of it: a
+model-scoped quota, a daily bucket, or a monthly allowance never gates.
+
+Antigravity and plugin credentials publish one quota pool per model group instead. A pool
+exhausting says nothing about the models another pool still serves, and OMC's only
+scheduling write disables the whole credential — CPA exposes no per-model or per-pool
+write, and its provider-wide `oauth.excluded-models` list would affect every credential of
+that provider. Pausing those credentials is therefore unoffered rather than approximated.
+
+When an eligible window meets or exceeds an active threshold (`1–99%`) and reports a valid
+future reset time, OMC disables the credential in CPA and re-enables it automatically after
+the latest breached reset window plus a 60-second grace period. Redeeming a reset credit can
+resume the credential earlier when a fresh reading confirms that no enabled threshold is
+still breached. A manual disable through OMC takes precedence; a manual early resume
+suppresses re-pausing for that reset cycle. If the credential identity changes while paused,
+OMC records the mismatch in the audit log and leaves enablement to the operator.

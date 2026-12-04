@@ -109,6 +109,13 @@ interface AuthFileDetailDrawerProps {
   /** The provider the list files this credential under, which names and marks it here too. */
   provider?: string;
   pluginLogos?: PluginOAuthLogos;
+  /**
+   * Whether this credential's windows gate its whole schedule, so a threshold pause
+   * can act on it. `undefined` means the reading is not available yet and the rule
+   * editor stays visible; `false` hides it, because a rule that cannot pause anything
+   * would claim protection the credential does not have.
+   */
+  autoPauseSupported?: boolean;
   initialSection?: 'overview' | 'renewal' | 'configuration' | 'models';
   /**
    * Whether the safe fields may be written. The write is keyed by file name, so a
@@ -224,6 +231,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   canEdit = false,
   provider,
   pluginLogos,
+  autoPauseSupported,
 }) => {
   const t = useT();
   const modal = useConfirmModal();
@@ -246,7 +254,11 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const [autoPauseBaseline, setAutoPauseBaseline] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
   const [autoPauseRemembered, setAutoPauseRemembered] = useState<AutoPauseRuleValues>(EMPTY_AUTO_PAUSE_RULES);
   const isCredentialDirty = !sameFormValues(draft, baseline) || !isSameCredentialPolicy(policy, policyBaseline);
-  const isAutoPauseDirty = !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
+  // A credential without whole-schedule windows has no rule to edit: its section is not
+  // rendered, and a draft made before that was known must then neither enable Save nor
+  // reach the preference, which would store a rule the evaluator never applies.
+  const canAutoPause = Boolean(file?.auth_index) && autoPauseSupported !== false;
+  const isAutoPauseDirty = canAutoPause && !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
   const isDirty = isCredentialDirty || isAutoPauseDirty;
   const [modelFilter, setModelFilter] = useState('');
   const [activeSection, setActiveSection] = useState<'overview' | 'renewal' | 'configuration' | 'models'>(initialSection);
@@ -566,7 +578,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
         : t('af.rename_control'));
       return;
     }
-    const hasAutoPauseChange = Boolean(file.auth_index) && !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
+    const hasAutoPauseChange = canAutoPause && !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
     if (Object.keys(patch).length === 0 && !hasNameChange && !hasAutoPauseChange) {
       isPendingRef.current = false;
       setDraft(baseline);
@@ -1072,7 +1084,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                           </div>
                         </div>
 
-                        {file.auth_index && (
+                        {canAutoPause && (
                           <div className={styles['policy']} data-testid="credential-auto-pause-section">
                             <h4 className={styles['policy-title']}>{t('auto_pause.credential_section')}</h4>
                             <Segmented

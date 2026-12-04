@@ -225,6 +225,8 @@ export interface QuotaCapabilities {
   refresh_supported: boolean;
   clear_cooldown_supported: boolean;
   reset_credit_supported: boolean;
+  /** This credential's windows gate its whole schedule, so a threshold pause cannot strand capacity. */
+  auto_pause_supported: boolean;
 }
 
 /**

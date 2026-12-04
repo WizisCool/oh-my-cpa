@@ -219,6 +219,11 @@ func DetectProvider(fileType, provider string) string {
 // whose quota comes from a plugin resolves through its plugin reader, so
 // the overview and detail views advertise the same refresh the refresh path
 // serves. Everything else uses the built-in provider table.
+//
+// A plugin whose provider key is spelled like a built-in ("claude-proxy") is
+// folded onto that built-in everywhere in OMC, including here, so this function
+// cannot tell them apart either. That trade-off is pre-existing quota-detection
+// behaviour, not something the auto-pause capability should out-guess.
 func CapabilitiesForFile(file management.AuthFile) QuotaCapabilities {
 	if isPluginQuotaFile(file) {
 		return pluginQuotaCapabilities()
@@ -227,6 +232,17 @@ func CapabilitiesForFile(file management.AuthFile) QuotaCapabilities {
 }
 
 // CapabilitiesForProvider returns supported operations for a provider.
+//
+// Auto-pause is offered to every provider whose quota is read as one account-wide
+// five-hour or weekly window, because then disabling the credential is a faithful
+// expression of that window: Codex, Claude, Kimi, xAI, Devin and Meta all publish it,
+// and EvaluateAutoPause decides per reading which of their windows gates -- by the kind
+// the provider declares, or by the stated length when it declares only a duration.
+// Antigravity is excluded: it publishes one pool per model group, so a threshold reached
+// by one pool says nothing about the models another pool still serves, and CPA offers no
+// per-model or per-pool scheduling write (its provider-wide `oauth.excluded-models` list
+// would hit every credential of the provider). Plugin quotas are pools in the same shape
+// and stay excluded too.
 func CapabilitiesForProvider(provider string) QuotaCapabilities {
 	p := strings.ToLower(provider)
 	switch p {
@@ -235,8 +251,16 @@ func CapabilitiesForProvider(provider string) QuotaCapabilities {
 			RefreshSupported:       true,
 			ClearCooldownSupported: true,
 			ResetCreditSupported:   true,
+			AutoPauseSupported:     true,
 		}
-	case "claude", "antigravity", "kimi", "xai", "devin", "meta":
+	case "claude", "kimi", "xai", "devin", "meta":
+		return QuotaCapabilities{
+			RefreshSupported:       true,
+			ClearCooldownSupported: true,
+			ResetCreditSupported:   false,
+			AutoPauseSupported:     true,
+		}
+	case "antigravity":
 		return QuotaCapabilities{
 			RefreshSupported:       true,
 			ClearCooldownSupported: true,

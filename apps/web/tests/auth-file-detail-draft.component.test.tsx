@@ -296,6 +296,54 @@ it('saves per-credential auto-pause override from AuthFileDetailDrawer without t
   }
 });
 
+it('hides the auto-pause rule editor on a credential without whole-schedule windows', async () => {
+  const api = installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
+  serveProviderCatalog(api);
+  const view = renderWithOmc(
+    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" autoPauseSupported={false} onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />,
+  );
+  try {
+    await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+    expect(screen.queryByTestId('credential-auto-pause-section')).toBeNull();
+  } finally {
+    view.unmount();
+  }
+});
+
+it('never stores a rule drafted before the credential reported no auto-pause support', async () => {
+  const api = installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
+  serveProviderCatalog(api);
+  api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
+  // The capability arrives with the quota reading, so it can turn false after the operator acts.
+  const control: { setSupported?: (value: boolean | undefined) => void } = {};
+  const Harness = () => {
+    const [supported, setSupported] = useState<boolean | undefined>(undefined);
+    control.setSupported = setSupported;
+    return (
+      <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" autoPauseSupported={supported} onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />
+    );
+  };
+  const view = renderWithOmc(<Harness />);
+  try {
+    await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+    // Before the reading arrives the editor is offered, and the operator drafts a rule.
+    await screen.findByTestId('credential-auto-pause-section');
+    fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));
+    fireEvent.click(await screen.findByRole('switch', { name: '5-hour window' }));
+
+    // The reading then reports that this credential cannot be auto-paused at all.
+    act(() => control.setSupported?.(false));
+
+    await waitFor(() => expect(screen.queryByTestId('credential-auto-pause-section')).toBeNull());
+    const saveButton = screen.getByRole('button', { name: 'Save Fields' }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(0));
+  } finally {
+    view.unmount();
+  }
+});
+
 it('renders global auto-pause thresholds and resumes an actively paused credential in QuotaAutoPauseDrawer', async () => {
   const nowMS = Date.parse('2026-10-10T10:00:00Z');
   const api = installOmcApi({
@@ -318,7 +366,7 @@ it('renders global auto-pause thresholds and resumes an actively paused credenti
       observed_at_ms: nowMS,
       windows: [],
       recommendation: { status: 'healthy', priority: 'none', action: 'none', reason: '' },
-      capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false },
+      capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false, auto_pause_supported: true },
       quota_exceeded: false,
       auto_pause: {
         is_active: true,

@@ -182,6 +182,10 @@ type QuotaCapabilities struct {
 	RefreshSupported       bool `json:"refresh_supported"`
 	ClearCooldownSupported bool `json:"clear_cooldown_supported"`
 	ResetCreditSupported   bool `json:"reset_credit_supported"`
+	// AutoPauseSupported reports that this credential's windows gate the whole
+	// schedule -- one account-wide 5-hour or weekly window, not a pool per model
+	// group -- so pausing on a threshold cannot strand capacity it still serves.
+	AutoPauseSupported bool `json:"auto_pause_supported"`
 }
 
 // Quota reading statuses that mean more than the window arithmetic does.

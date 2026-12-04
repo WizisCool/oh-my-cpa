@@ -112,7 +112,7 @@ function quota(overrides: Partial<QuotaItem> = {}): QuotaItem {
     observed_at_ms: 1,
     windows: [{ id: 'weekly', label: 'Weekly', kind: 'weekly', scope: 'standard', remaining_percent: 80 }],
     recommendation: { status: 'healthy', priority: 'none', action: 'none', reason: '' },
-    capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true },
+    capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true, auto_pause_supported: true },
     quota_exceeded: false,
     ...overrides,
   };
@@ -258,7 +258,7 @@ test('quota conditions: capability is independent from observed health and authe
     [file()],
     [quota({
       status: 'warning',
-      capabilities: { refresh_supported: false, clear_cooldown_supported: false, reset_credit_supported: false },
+      capabilities: { refresh_supported: false, clear_cooldown_supported: false, reset_credit_supported: false, auto_pause_supported: true },
     })],
     choices,
   );
@@ -339,7 +339,7 @@ test('refresh planning deduplicates indexes and reports every skip reason', () =
     [
       quota({ auth_index: 'ok' }),
       quota({ auth_index: 'disabled' }),
-      quota({ auth_index: 'unsupported', capabilities: { refresh_supported: false, clear_cooldown_supported: false, reset_credit_supported: false } }),
+      quota({ auth_index: 'unsupported', capabilities: { refresh_supported: false, clear_cooldown_supported: false, reset_credit_supported: false, auto_pause_supported: true } }),
     ],
     choices,
   );
@@ -550,7 +550,7 @@ test('applicability alone never offers a redemption the account cannot spend', (
 test('the redemption offer respects capability, disablement and identity ambiguity', () => {
   const noCreditSupport = buildOAuthWorkspaceProjection(
     [file({ type: 'claude', provider: 'claude' })],
-    [quota({ capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false }, reset_credits: creditInfo(1, 1) })],
+    [quota({ capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false, auto_pause_supported: true }, reset_credits: creditInfo(1, 1) })],
     choices,
   );
   assert.equal(noCreditSupport.records[0].canRedeemCredit, false);

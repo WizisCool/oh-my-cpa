@@ -21,7 +21,9 @@ var builtInQuotaProviders = map[string]bool{
 }
 
 // pluginQuotaCapabilities is what a plugin-provided credential supports: live
-// refresh and cooldown clearing, but no reset credit and no probe of its own.
+// refresh and cooldown clearing, but no reset credit and no probe of its own. A
+// plugin quota is a display payload of model-group pools, not a whole-schedule
+// window set, so it never supports auto-pause.
 func pluginQuotaCapabilities() QuotaCapabilities {
 	return QuotaCapabilities{
 		RefreshSupported:       true,

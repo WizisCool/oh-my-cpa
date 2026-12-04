@@ -71,7 +71,7 @@ function quota(authIndex: string, windows: QuotaWindow[], overrides: Partial<Quo
     observed_at_ms: NOW_MS,
     windows,
     recommendation: { status: 'healthy', priority: 'none', action: 'none', reason: '' },
-    capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false },
+    capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false, auto_pause_supported: true },
     quota_exceeded: false,
     ...overrides,
   };
@@ -134,7 +134,7 @@ describe('credential quota board', () => {
     const quotas = [
       ...QUOTAS,
       quota('off', []),
-      quota('unread', [], { capabilities: { refresh_supported: false, clear_cooldown_supported: false, reset_credit_supported: false } }),
+      quota('unread', [], { capabilities: { refresh_supported: false, clear_cooldown_supported: false, reset_credit_supported: false, auto_pause_supported: true } }),
     ];
     expect(credentialQuotaRefreshTargets(FILES, quotas)).toEqual(['ample', 'low', 'cooling', 'expired']);
     expect(credentialQuotaRefreshTargets([file('twin'), file('twin')], [quota('twin', [])])).toEqual([]);
@@ -260,7 +260,7 @@ describe('credential quota body details', () => {
         <I18nProvider>
           <CredentialQuotaBody
             item={quota('codex-credits', [quotaWindow('five_hour', 20, 3)], {
-              capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true },
+              capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true, auto_pause_supported: true },
               reset_credits: {
                 available_count: 3,
                 applicable_available_count: 1,
@@ -302,7 +302,7 @@ describe('credential quota body details', () => {
         <I18nProvider>
           <CredentialQuotaBody
             item={quota('codex-credits', [quotaWindow('five_hour', 20, 3)], {
-              capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true },
+              capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true, auto_pause_supported: true },
               reset_credits: {
                 available_count: 2,
                 applicable_available_count: 2,
@@ -330,7 +330,7 @@ describe('credential quota body details', () => {
         <I18nProvider>
           <CredentialQuotaBody
             item={quota('codex-credits', [quotaWindow('five_hour', 20, 3)], {
-              capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true },
+              capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true, auto_pause_supported: true },
               reset_credits: { available_count: 2, applicable_available_count: 2 },
             })}
             credentialLabel="codex-credits"
@@ -349,7 +349,7 @@ describe('credential quota body details', () => {
         <I18nProvider>
           <CredentialQuotaBody
             item={quota('codex-credits', [quotaWindow('five_hour', 20, 3)], {
-              capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true },
+              capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true, auto_pause_supported: true },
               reset_credits: {
                 available_count: 0,
                 applicable_available_count: 0,
@@ -440,7 +440,7 @@ describe('credential quota body details', () => {
         <I18nProvider>
           <CredentialQuotaBody
             item={quota('codex-select', [quotaWindow('five_hour', 20, 3)], {
-              capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true },
+              capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true, auto_pause_supported: true },
               reset_credits: resetCredits,
             })}
             credentialLabel="Primary Codex"
@@ -664,7 +664,7 @@ describe('credential list row', () => {
     const codexItem = quota('codex-credits-card', [quotaWindow('five_hour', 30, 2)], {
       type: 'codex',
       provider: 'codex',
-      capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true },
+      capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true, auto_pause_supported: true },
       reset_credits: {
         available_count: 2,
         applicable_available_count: 2,
@@ -854,7 +854,7 @@ describe('credential list row', () => {
     const onRedeemCredit = vi.fn(async () => undefined);
     renderCredentialRow(
       quota('codex-menu-redeem', [quotaWindow('five_hour', 20, 3)], {
-        capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true },
+        capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true, auto_pause_supported: true },
         reset_credits: {
           available_count: 2,
           applicable_available_count: 2,
@@ -895,7 +895,7 @@ describe('credential list row', () => {
     try {
       const renderMenuRow = () => renderCredentialRow(
         quota('codex-menu-expiry', [quotaWindow('five_hour', 20, 3)], {
-          capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true },
+          capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: true, auto_pause_supported: true },
           reset_credits: {
             available_count: 2,
             applicable_available_count: 2,

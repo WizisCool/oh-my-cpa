@@ -977,6 +977,7 @@ export const OAuthManagementPage: React.FC = () => {
           initialSection={drawerSection}
           canEdit={Boolean(selectedRecord?.canEditFile)}
           provider={selectedRecord?.displayProvider}
+          autoPauseSupported={selectedRecord?.quota?.capabilities?.auto_pause_supported}
           pluginLogos={pluginLogos}
           quotaContent={selectedRecord ? quotaBodyForRecord(selectedRecord) : undefined}
         />

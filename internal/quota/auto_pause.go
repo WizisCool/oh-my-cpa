@@ -274,6 +274,15 @@ type AutoPauseBreach struct {
 	RecoverAtMS      int64
 }
 
+// classifyAutoPauseWindow decides whether a window is the account-wide 5-hour or
+// weekly limit that gates a credential's whole schedule.
+//
+// A window is named by its kind when the provider states one, and by its length when
+// it states only a duration: xAI's credit window and Meta's usage window report how
+// long they are rather than a fixed kind, so a 5-hour window there is still a 5-hour
+// window. Everything else stays out -- a model-scoped quota, a daily bucket, a
+// monthly allowance -- because reaching a threshold in those says nothing about the
+// credential's whole schedule.
 func classifyAutoPauseWindow(window QuotaWindow) (isFiveHour, isWeekly bool) {
 	if window.Scope != "standard" {
 		return false, false
@@ -285,16 +294,23 @@ func classifyAutoPauseWindow(window QuotaWindow) (isFiveHour, isWeekly bool) {
 		return true, false
 	case "weekly", "seven_day":
 		return false, true
-	case "xai_credit_usage":
-		if window.PeriodHours != nil && *window.PeriodHours >= 144 && *window.PeriodHours <= 192 {
-			return false, true
-		}
-		return false, false
 	}
 	switch window.Kind {
 	case "five_hour":
 		return true, false
 	case "weekly":
+		return false, true
+	}
+	if window.PeriodHours == nil {
+		return false, false
+	}
+	// The same tolerances the window-kind classifiers use elsewhere: a stated length
+	// is rounded to the period it names, and a seven-day span may arrive either as a
+	// week or as the 6-to-8-day billing span upstream reported.
+	switch hours := *window.PeriodHours; {
+	case math.Abs(hours-5) < 1:
+		return true, false
+	case hours >= 144 && hours <= 192:
 		return false, true
 	default:
 		return false, false
