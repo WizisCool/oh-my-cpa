@@ -612,6 +612,68 @@ describe('RankingPage workflows', () => {
     expect(within(tabs).getByRole('tab', { name: 'Total Cost' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it('keeps an open seat on the displayed UTC window while other boards refresh at midnight', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.UTC(2026, 11, 4, 23, 59, 0) });
+    try {
+      const oldWindow = { start: '2026-12-04', end: '2026-12-05', generated_at: '2026-12-04T23:59:00Z' };
+      const newWindow = { start: '2026-12-05', end: '2026-12-06', generated_at: '2026-12-05T00:00:15Z' };
+      const self = LEADERBOARD_COST.my_entry!;
+      let isAfterMidnight = false;
+      let releaseCost!: (response: Response) => void;
+      const nextCost = new Promise<Response>((resolve) => { releaseCost = resolve; });
+      api.on('GET', '/management/ranking/status', () => ACTIVE_STATUS);
+      api.on('GET', '/management/ranking/leaderboard', ({ query }) => {
+        const board = query.get('board') as RankingLeaderboardResponse['board'];
+        if (isAfterMidnight && board === 'cost') return nextCost;
+        if (isAfterMidnight && board === 'cache') return json({ error: 'Unavailable' }, 503);
+        const metric = board === 'cost' ? '12.30' : board === 'cache' ? '64.20' : '450000';
+        const entry = { ...self, rank: board === 'cost' ? 4 : 2, metric };
+        return {
+          ...LEADERBOARD_COST,
+          ...(isAfterMidnight ? newWindow : oldWindow),
+          board,
+          entries: [entry],
+          my_entry: entry,
+        };
+      });
+
+      mount();
+      fireEvent.click(await screen.findByTestId('ranking-seat-btn'));
+      const drawer = within(await screen.findByTestId('ranking-seat-drawer'));
+      const cost = within(drawer.getByTestId('ranking-seat-board-cost'));
+      const cache = within(drawer.getByTestId('ranking-seat-board-cache'));
+      expect(await drawer.findByText('Today (UTC 12-04)')).toBeTruthy();
+      expect(await cost.findByText('$12.30')).toBeTruthy();
+      expect(cost.getByText('No. 4')).toBeTruthy();
+      expect(await cache.findByText('64.20%')).toBeTruthy();
+
+      isAfterMidnight = true;
+      vi.setSystemTime(Date.UTC(2026, 11, 5, 0, 0, 15));
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      expect(await drawer.findByText('Today (UTC 12-05)')).toBeTruthy();
+      expect(cost.queryByText('$12.30')).toBeNull();
+      expect(cost.queryByText('No. 4')).toBeNull();
+      expect(cost.queryByText('Not ranked')).toBeNull();
+      expect(cost.queryByText('Could not load')).toBeNull();
+      expect(await cache.findByText('Could not load')).toBeTruthy();
+      expect(cache.queryByText('64.20%')).toBeNull();
+      expect(cache.queryByText('No. 2')).toBeNull();
+
+      releaseCost(json({
+        ...LEADERBOARD_COST,
+        ...newWindow,
+        entries: [LEADERBOARD_COST.entries[0]!],
+        my_entry: { ...self, rank: 140, metric: '7.50' },
+        total_entries: 140,
+      }));
+      expect(await cost.findByText('$7.50')).toBeTruthy();
+      expect(cost.getByText('No. 140')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('withdraws from the own seat drawer once, leaves a seat opened meanwhile open, and a refresh sent before it never brings the seat back', async () => {
     let currentStatus = ACTIVE_STATUS;
     let isWithdrawn = false;

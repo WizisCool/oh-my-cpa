@@ -227,12 +227,11 @@ export const RankingPage: React.FC = () => {
   const filteredEntries = React.useMemo(() => filterRankingEntries(allEntries, searchText), [allEntries, searchText]);
   const isSelfListed = Boolean(myClientId && allEntries.some((entry) => entry.client_id === myClientId));
   const isSearching = searchText.trim() !== '';
-  // Readings come from the period the drawn standings cover, so a board standing in for the period
-  // being loaded never borrows the new period's figures.
+  // The headline standings and the drawer label share the same UTC window, even during a refresh.
   const shownPeriod = leaderboard?.period ?? period;
   const readings = React.useMemo(
-    () => indexRankingReadings(boardReads.map((read) => read.data), shownPeriod),
-    [boardReads, shownPeriod],
+    () => leaderboard ? indexRankingReadings(boardReads.map((read) => read.data), leaderboard) : {},
+    [boardReads, leaderboard],
   );
   // A board whose read failed with nothing to show tells the drawer so, rather than loading forever.
   const failedBoards = React.useMemo(
