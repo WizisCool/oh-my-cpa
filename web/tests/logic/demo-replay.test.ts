@@ -915,5 +915,80 @@ describe('sandbox verify cooldown behavior', () => {
   );
   assert.equal(retryRes?.status, 200);
   assert.equal(authFetchCalls, 2);
+
+  // Clearing a cooldown on an Antigravity credential with Gemini > 0% and Claude & GPT = 0%
+  // recomputes to partial exhaustion (warning) rather than exhausted.
+  resetDemoSandbox();
+  const agBaselineQuota = {
+    summary: { total_credentials: 1, healthy_count: 0, warning_count: 0, exhausted_count: 0, cooldown_count: 1, attention_count: 1 },
+    total: 1,
+    quotas: [{
+      auth_index: 'idx-ag',
+      name: 'ag.json',
+      type: 'antigravity',
+      provider: 'antigravity',
+      disabled: false,
+      status: 'cooldown',
+      observed_at_ms: nowMS,
+      windows: [
+        { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', remaining_percent: 100 },
+        { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group', remaining_percent: 0 },
+      ],
+      active_cooldown: { is_active: true, reason: 'credential_quota', recover_at_ms: futureMS },
+      recommendation: { status: 'cooldown', priority: 'high', action: 'clear_cooldown', reason: 'credential_quota' },
+      capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false },
+      quota_exceeded: true,
+    }],
+  };
+  const agFetch = async (urlPath: string): Promise<Response> => {
+    if (urlPath.startsWith('/management/auth-files')) {
+      return new Response(JSON.stringify({ total: 1, files: [{ name: 'ag.json', auth_index: 'idx-ag', type: 'antigravity', provider: 'antigravity', disabled: false, unavailable: false }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (urlPath.startsWith('/management/quota')) {
+      return new Response(JSON.stringify(agBaselineQuota), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  const clearAg = await interceptDemoRequest('/management/quota/clear-cooldown', { method: 'POST', body: JSON.stringify({ auth_index: 'idx-ag' }) }, agFetch);
+  assert.equal(clearAg?.status, 200);
+  const agQuotaRes = await interceptDemoRequest('/management/quota', { method: 'GET' }, agFetch);
+  const agPayload = (await agQuotaRes!.json()) as {
+    summary: { exhausted_count: number; warning_count: number };
+    quotas: Array<{ status: string; quota_exceeded: boolean; exhausted_pools?: string[] }>;
+  };
+  assert.equal(agPayload.quotas[0]?.status, 'warning');
+  assert.equal(agPayload.quotas[0]?.quota_exceeded, false);
+  assert.deepEqual(agPayload.quotas[0]?.exhausted_pools, ['Claude and GPT models']);
+  assert.equal(agPayload.summary.exhausted_count, 0);
+  assert.equal(agPayload.summary.warning_count, 1);
+
+  // When the peer pool has no readable remainder, sandbox recompute does not claim it is available.
+  resetDemoSandbox();
+  const agUnknownPeerBaseline = {
+    ...agBaselineQuota,
+    quotas: [{
+      ...agBaselineQuota.quotas[0]!,
+      windows: [
+        { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group' },
+        { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group', remaining_percent: 0 },
+      ],
+    }],
+  };
+  const agUnknownFetch = async (urlPath: string): Promise<Response> => {
+    if (urlPath.startsWith('/management/quota')) {
+      return new Response(JSON.stringify(agUnknownPeerBaseline), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return agFetch(urlPath);
+  };
+  await interceptDemoRequest('/management/quota/clear-cooldown', { method: 'POST', body: JSON.stringify({ auth_index: 'idx-ag' }) }, agUnknownFetch);
+  const agUnknownRes = await interceptDemoRequest('/management/quota', { method: 'GET' }, agUnknownFetch);
+  const agUnknownPayload = (await agUnknownRes!.json()) as {
+    quotas: Array<{ status: string; quota_exceeded: boolean; exhausted_pools?: string[]; recommendation: { reason: string; priority: string } }>;
+  };
+  assert.equal(agUnknownPayload.quotas[0]?.status, 'warning');
+  assert.equal(agUnknownPayload.quotas[0]?.quota_exceeded, false);
+  assert.deepEqual(agUnknownPayload.quotas[0]?.exhausted_pools, ['Claude and GPT models']);
+  assert.equal(agUnknownPayload.quotas[0]?.recommendation.priority, 'low');
+  assert.match(agUnknownPayload.quotas[0]?.recommendation.reason ?? '', /unknown/i);
   });
 });

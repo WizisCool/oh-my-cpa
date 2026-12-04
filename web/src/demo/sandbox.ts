@@ -57,6 +57,7 @@ import type {
   SaveProviderPayload,
 } from '../types/providers';
 import type { CodexResetCredit, CodexResetCreditsInfo, QuotaItem, QuotaOverviewResponse, QuotaOverviewSummary } from '../types/quota';
+import { evaluateQuotaWindows } from '../types/quotaPolicy';
 import type {
   RoutingBoard,
   RoutingMember,
@@ -607,7 +608,7 @@ function looksLikeSandboxAuthFailure(text: string): boolean {
 }
 
 function recomputeSandboxQuotaItem(item: QuotaItem): QuotaItem {
-  const next: QuotaItem = { ...item };
+  const next: QuotaItem = { ...item, exhausted_pools: undefined };
   const hasActiveCooldown = Boolean(next.active_cooldown?.is_active);
   if (hasActiveCooldown) {
     next.status = 'cooldown';
@@ -665,14 +666,10 @@ function recomputeSandboxQuotaItem(item: QuotaItem): QuotaItem {
     return next;
   }
 
-  const remainingPercents = next.windows
-    .map((w) => w.remaining_percent)
-    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
-
-  if (remainingPercents.length > 0) {
-    const minRemaining = Math.min(...remainingPercents);
+  const evaluation = evaluateQuotaWindows(next);
+  if (evaluation.hasReadable) {
     const hasCredits = (next.reset_credits?.available_count ?? 0) > 0;
-    if (minRemaining <= 0) {
+    if (evaluation.isAllExhausted) {
       next.status = 'exhausted';
       next.quota_exceeded = true;
       next.quota_reason = 'quota_exhausted';
@@ -681,7 +678,24 @@ function recomputeSandboxQuotaItem(item: QuotaItem): QuotaItem {
         : { status: 'exhausted', priority: 'medium', action: 'none', reason: 'Quota exhausted' };
       return next;
     }
-    if (minRemaining < 20) {
+    if (evaluation.isPartiallyExhausted) {
+      next.status = 'warning';
+      next.exhausted_pools = evaluation.exhaustedPools;
+      const pools = evaluation.exhaustedPools.join(', ');
+      const hasKnownAvailable = evaluation.availablePools.length > 0;
+      next.recommendation = hasCredits
+        ? { status: 'credits_available', priority: 'medium', action: 'redeem_credit', reason: `Partially exhausted (${pools}); Codex reset credits available` }
+        : {
+            status: 'warning',
+            priority: hasKnownAvailable && evaluation.availableMinRemaining < 20 ? 'medium' : 'low',
+            action: 'none',
+            reason: hasKnownAvailable
+              ? `Exhausted: ${pools}; other model groups remain available`
+              : `Exhausted: ${pools}; remaining capacity for other model groups is unknown`,
+          };
+      return next;
+    }
+    if (evaluation.availableMinRemaining < 20) {
       next.status = 'warning';
       next.recommendation = hasCredits
         ? { status: 'credits_available', priority: 'medium', action: 'redeem_credit', reason: 'Quota below 20%; Codex reset credits available' }

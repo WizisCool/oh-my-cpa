@@ -1739,3 +1739,197 @@ func TestRefreshClaudeProfilePlanWithGateState(t *testing.T) {
 			suppressedLiveProfileUsageFail.Status, suppressedLiveProfileUsageFail.ObservedAtMS, len(suppressedLiveProfileUsageFail.Windows), suppressedLiveProfileUsageFail.ClaudeProfileObserved, suppressedLiveProfileUsageFail.Error, suppressedLiveProfileUsageFail.Plan)
 	}
 }
+
+func TestIndependentPoolQuotaEvaluationPolicy(t *testing.T) {
+	nowMS := time.Now().UnixMilli()
+	pct := func(v float64) *float64 { return &v }
+	agWindow := func(group, bucket string, remaining float64) QuotaWindow {
+		return QuotaWindow{
+			ID:               "ag_" + group + "_" + bucket,
+			Label:            group + " · " + bucket,
+			Scope:            "group",
+			RemainingPercent: pct(remaining),
+		}
+	}
+
+	t.Run("antigravity keeps credential serving when only Claude and GPT is exhausted", func(t *testing.T) {
+		q := &NormalizedQuota{
+			Provider: "antigravity",
+			Windows: []QuotaWindow{
+				agWindow("Gemini Models", "5小时限制 (5-Hour)", 26),
+				agWindow("Gemini Models", "每周限制 (Weekly)", 82),
+				agWindow("Claude and GPT models", "5小时限制 (5-Hour)", 0),
+				agWindow("Claude and GPT models", "每周限制 (Weekly)", 50),
+			},
+		}
+		EvaluateStatusAndRecommendation(q, nowMS)
+		if q.Status != "warning" {
+			t.Fatalf("status = %q, want warning (partial exhaustion)", q.Status)
+		}
+		if len(q.ExhaustedPools) != 1 || q.ExhaustedPools[0] != "Claude and GPT models" {
+			t.Fatalf("exhausted_pools = %v, want [Claude and GPT models]", q.ExhaustedPools)
+		}
+		if q.Recommendation.Status != "warning" || q.Recommendation.Priority != "low" || q.Recommendation.Action != "none" {
+			t.Fatalf("recommendation = %+v, want low-priority warning", q.Recommendation)
+		}
+	})
+
+	t.Run("antigravity reports medium priority when surviving pool is also below 20%", func(t *testing.T) {
+		q := &NormalizedQuota{
+			Type: "antigravity",
+			Windows: []QuotaWindow{
+				agWindow("Gemini Models", "5小时限制 (5-Hour)", 15),
+				agWindow("Claude and GPT models", "5小时限制 (5-Hour)", 0),
+			},
+		}
+		EvaluateStatusAndRecommendation(q, nowMS)
+		if q.Status != "warning" || q.Recommendation.Priority != "medium" || len(q.ExhaustedPools) != 1 {
+			t.Fatalf("status=%q priority=%q exhausted_pools=%v", q.Status, q.Recommendation.Priority, q.ExhaustedPools)
+		}
+	})
+
+	t.Run("antigravity supports three groups when one remains available", func(t *testing.T) {
+		q := &NormalizedQuota{
+			Provider: "antigravity",
+			Windows: []QuotaWindow{
+				agWindow("Gemini Models", "5小时限制 (5-Hour)", 0),
+				agWindow("Claude and GPT models", "5小时限制 (5-Hour)", 0),
+				agWindow("Gemini 4 Argon", "每周限制 (Weekly)", 50),
+			},
+		}
+		EvaluateStatusAndRecommendation(q, nowMS)
+		if q.Status != "warning" {
+			t.Fatalf("status = %q, want warning while Gemini 4 Argon remains", q.Status)
+		}
+		if len(q.ExhaustedPools) != 2 || q.ExhaustedPools[0] != "Gemini Models" || q.ExhaustedPools[1] != "Claude and GPT models" {
+			t.Fatalf("exhausted_pools = %v", q.ExhaustedPools)
+		}
+	})
+
+	t.Run("antigravity marks credential exhausted only when every group is at 0%", func(t *testing.T) {
+		q := &NormalizedQuota{
+			Provider: "antigravity",
+			Windows: []QuotaWindow{
+				agWindow("Gemini Models", "5小时限制 (5-Hour)", 0),
+				agWindow("Gemini Models", "每周限制 (Weekly)", 82),
+				agWindow("Claude and GPT models", "5小时限制 (5-Hour)", 0),
+				agWindow("Claude and GPT models", "每周限制 (Weekly)", 50),
+			},
+		}
+		EvaluateStatusAndRecommendation(q, nowMS)
+		if q.Status != "exhausted" {
+			t.Fatalf("status = %q, want exhausted when all pools are 0%%", q.Status)
+		}
+		if len(q.ExhaustedPools) != 0 {
+			t.Fatalf("exhausted_pools = %v, want nil when fully exhausted", q.ExhaustedPools)
+		}
+	})
+
+	t.Run("antigravity clears stale ExhaustedPools when pools recover or cooldown takes over", func(t *testing.T) {
+		q := &NormalizedQuota{
+			Provider:       "antigravity",
+			ExhaustedPools: []string{"Claude and GPT models"},
+			Windows: []QuotaWindow{
+				agWindow("Gemini Models", "5小时限制 (5-Hour)", 100),
+				agWindow("Claude and GPT models", "5小时限制 (5-Hour)", 80),
+			},
+		}
+		EvaluateStatusAndRecommendation(q, nowMS)
+		if q.Status != "healthy" || len(q.ExhaustedPools) != 0 {
+			t.Fatalf("healthy recovery = status:%q exhausted_pools:%v", q.Status, q.ExhaustedPools)
+		}
+		q.ActiveCooldown = &ActiveCooldown{IsActive: true, Reason: "rate limited"}
+		q.ExhaustedPools = []string{"stale"}
+		EvaluateStatusAndRecommendation(q, nowMS)
+		if q.Status != "cooldown" || len(q.ExhaustedPools) != 0 {
+			t.Fatalf("cooldown override = status:%q exhausted_pools:%v", q.Status, q.ExhaustedPools)
+		}
+	})
+
+	t.Run("antigravity does not treat an unreadable independent pool as exhausted", func(t *testing.T) {
+		q := &NormalizedQuota{
+			Provider: "antigravity",
+			Windows: []QuotaWindow{
+				agWindow("Gemini Models", "5小时限制 (5-Hour)", 0),
+				{ID: "ag_claude_5h", Label: "Claude and GPT models · 5小时限制 (5-Hour)", Scope: "group", RemainingPercent: nil},
+			},
+		}
+		eval := EvaluateWindowPools(q)
+		if eval.IsAllExhausted {
+			t.Fatalf("IsAllExhausted = true, want false when Claude/GPT pool has no readable remainder: %+v", eval)
+		}
+		if !eval.IsPartiallyExhausted || len(eval.ExhaustedPools) != 1 || eval.ExhaustedPools[0] != "Gemini Models" {
+			t.Fatalf("eval = %+v, want partial exhaustion on Gemini Models only", eval)
+		}
+		EvaluateStatusAndRecommendation(q, nowMS)
+		if q.Status != "warning" {
+			t.Fatalf("status = %q, want warning while Claude/GPT remainder is unknown", q.Status)
+		}
+		if len(q.ExhaustedPools) != 1 || q.ExhaustedPools[0] != "Gemini Models" {
+			t.Fatalf("exhausted_pools = %v, want [Gemini Models]", q.ExhaustedPools)
+		}
+
+		// A surviving pool that still has an unstated window (100% + nil) must also stay
+		// in the unknown-capacity recommendation branch rather than claiming normal use.
+		incompleteSurviving := &NormalizedQuota{
+			Provider: "antigravity",
+			Windows: []QuotaWindow{
+				agWindow("Claude and GPT models", "5小时限制 (5-Hour)", 0),
+				agWindow("Gemini Models", "5小时限制 (5-Hour)", 100),
+				{ID: "ag_gem_7d", Label: "Gemini Models · 每周限制 (Weekly)", Scope: "group", RemainingPercent: nil},
+			},
+		}
+		EvaluateStatusAndRecommendation(incompleteSurviving, nowMS)
+		if incompleteSurviving.Status != "warning" {
+			t.Fatalf("status = %q, want warning", incompleteSurviving.Status)
+		}
+		if !strings.Contains(incompleteSurviving.Recommendation.Reason, "余量未知") {
+			t.Fatalf("reason = %q, want unknown-capacity wording when surviving pool has nil window", incompleteSurviving.Recommendation.Reason)
+		}
+	})
+
+	t.Run("default all-required providers still exhaust on any 0% window", func(t *testing.T) {
+		q := &NormalizedQuota{
+			Provider: "codex",
+			Windows: []QuotaWindow{
+				{ID: "five_hour", Scope: "standard", RemainingPercent: pct(0)},
+				{ID: "weekly", Scope: "standard", RemainingPercent: pct(80)},
+			},
+		}
+		EvaluateStatusAndRecommendation(q, nowMS)
+		if q.Status != "exhausted" || len(q.ExhaustedPools) != 0 {
+			t.Fatalf("codex status = %q exhausted_pools = %v, want exhausted", q.Status, q.ExhaustedPools)
+		}
+	})
+
+	t.Run("policy registry supports adding or removing provider policies cleanly", func(t *testing.T) {
+		q := &NormalizedQuota{
+			Provider: "custom-plugin",
+			Windows: []QuotaWindow{
+				agWindow("Alpha", "5h", 0),
+				agWindow("Beta", "5h", 90),
+			},
+		}
+		// Unregistered provider falls back to all_required.
+		if eval := EvaluateWindowPoolsWithPolicy(q, resolveQuotaEvaluationPolicyFrom(q, quotaEvaluationPolicies)); !eval.IsAllExhausted {
+			t.Fatalf("unregistered provider = %+v, want all_required exhaustion", eval)
+		}
+		// Adding one policy entry switches the provider to independent pools.
+		extended := append([]QuotaEvaluationPolicy(nil), quotaEvaluationPolicies...)
+		extended = append(extended, QuotaEvaluationPolicy{
+			Provider: "custom-plugin",
+			Mode:     QuotaPoolModeIndependentPools,
+			PoolOf:   GroupScopeQuotaPool,
+		})
+		eval := EvaluateWindowPoolsWithPolicy(q, resolveQuotaEvaluationPolicyFrom(q, extended))
+		if eval.IsAllExhausted || !eval.IsPartiallyExhausted || len(eval.ExhaustedPools) != 1 || eval.ExhaustedPools[0] != "Alpha" {
+			t.Fatalf("registered provider = %+v, want partial exhaustion on Alpha", eval)
+		}
+		// Removing antigravity from a custom slice reverts it cleanly to all_required.
+		ag := &NormalizedQuota{Provider: "antigravity", Windows: q.Windows}
+		reverted := EvaluateWindowPoolsWithPolicy(ag, resolveQuotaEvaluationPolicyFrom(ag, nil))
+		if !reverted.IsAllExhausted || reverted.IsPartiallyExhausted {
+			t.Fatalf("without policy entry = %+v, want all_required fallback", reverted)
+		}
+	})
+}

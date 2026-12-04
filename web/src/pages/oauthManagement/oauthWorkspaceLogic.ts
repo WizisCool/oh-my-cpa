@@ -7,6 +7,7 @@ import type { ManagementAuthFile } from '../../types/managementAuthFile';
 import { OAUTH_PROVIDER_PATTERN } from '../../types/pluginOAuthProviders';
 import type { OAuthProviderChoice } from '../oauthProviderLogic';
 import type { QuotaItem } from '../../types/quota';
+import { evaluateQuotaWindows, quotaExhaustedPoolsOf } from '../../types/quotaPolicy';
 import { parseHealthLens, type HealthLens } from './fleetPresentation';
 
 export type OAuthWorkspaceDensity = 'compact' | 'expanded';
@@ -213,15 +214,11 @@ function hasMeaningfulObservation(item: QuotaItem): boolean {
 }
 
 function conditionFromWindows(item: QuotaItem): OAuthWorkspaceQuotaCondition {
-  const values = (item.windows ?? [])
-    .map((window) => {
-      if (window.remaining_percent != null) return window.remaining_percent;
-      if (window.used_percent != null) return 100 - window.used_percent;
-      return null;
-    })
-    .filter((value): value is number => value != null);
-  if (values.length === 0) return 'unobserved';
-  const minimum = Math.min(...values.map((value) => Math.max(0, Math.min(100, value))));
+  const evaluation = evaluateQuotaWindows(item);
+  if (!evaluation.hasReadable) return 'unobserved';
+  if (evaluation.isAllExhausted) return 'exhausted';
+  if (evaluation.isPartiallyExhausted) return 'warning';
+  const minimum = Math.max(0, Math.min(100, evaluation.availableMinRemaining));
   if (minimum >= 70) return 'healthy';
   if (minimum >= 25) return 'warning';
   return 'exhausted';
@@ -231,7 +228,10 @@ export function quotaConditionOf(item: QuotaItem | undefined): OAuthWorkspaceQuo
   if (!item) return 'unobserved';
   if (item.status === 'loading') return 'loading';
   if (item.active_cooldown?.is_active || item.status === 'cooldown') return 'cooldown';
-  if (item.status === 'exhausted') return 'exhausted';
+  if (item.status === 'exhausted') {
+    if (quotaExhaustedPoolsOf(item).length > 0) return 'warning';
+    return 'exhausted';
+  }
   if (item.status === 'warning') return 'warning';
   if (item.status === 'error') return 'error';
   if (item.status === 'stale') return 'stale';

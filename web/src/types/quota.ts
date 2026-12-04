@@ -265,6 +265,8 @@ export interface QuotaItem {
   reset_grants_error?: string;
   active_cooldown?: ActiveCooldown;
   model_cooldowns?: ActiveCooldown[];
+  /** Independent quota pools at 0% while at least one other pool still has capacity. */
+  exhausted_pools?: string[];
   recommendation: QuotaRecommendation;
   capabilities: QuotaCapabilities;
   raw_signals?: Record<string, string>;

@@ -24,6 +24,7 @@ type Quota struct {
 	Status         string                    `json:"status"`
 	ObservedAtMS   int64                     `json:"observed_at_ms"`
 	Windows        []quota.QuotaWindow       `json:"windows"`
+	ExhaustedPools []string                  `json:"exhausted_pools,omitempty"`
 	Recommendation quota.QuotaRecommendation `json:"recommendation"`
 }
 
@@ -32,7 +33,16 @@ func SafeQuota(value *quota.NormalizedQuota) Quota {
 	if windows == nil {
 		windows = []quota.QuotaWindow{}
 	}
-	result := Quota{AuthIndex: value.AuthIndex, Name: safeLabel(value.Name), Provider: value.Provider, Status: value.Status, ObservedAtMS: value.ObservedAtMS, Windows: windows, Recommendation: value.Recommendation}
+	result := Quota{
+		AuthIndex:      value.AuthIndex,
+		Name:           safeLabel(value.Name),
+		Provider:       value.Provider,
+		Status:         value.Status,
+		ObservedAtMS:   value.ObservedAtMS,
+		Windows:        windows,
+		ExhaustedPools: value.ExhaustedPools,
+		Recommendation: value.Recommendation,
+	}
 	if value.Plan != nil {
 		result.Plan = &QuotaSubscription{PlanType: safeLabel(value.Plan.PlanType), PlanLabel: safeLabel(value.Plan.PlanLabel), Tier: value.Plan.Tier, IsSubscriptionActive: value.Plan.IsSubscriptionActive}
 	}

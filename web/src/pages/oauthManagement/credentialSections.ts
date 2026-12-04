@@ -2,6 +2,7 @@ import { applyKeyOrder } from '../../types/displayOrder';
 import type { MessageKey } from '../../i18n/catalog';
 import { PRIMARY_CREDENTIAL_PROVIDERS } from '../../types/credentialProviders';
 import type { QuotaWindow } from '../../types/quota';
+import { quotaExhaustedPoolsOf } from '../../types/quotaPolicy';
 import {
   formatQuotaDuration,
   inferQuotaWindowKind,
@@ -259,6 +260,10 @@ export function credentialStatusOf(record: OAuthWorkspaceRecord, isDisabled: boo
     case 'error': return status('warn', 'omc.status_read_failed', { canRefreshFix: true });
     case 'stale': return status('neutral', 'quota.status_stale', { canRefreshFix: true });
     case 'loading': return status('accent', 'common.loading');
-    default: return status('success', 'quota.status_normal');
+    default:
+      if (quotaExhaustedPoolsOf(record.quota).length > 0) {
+        return status('warn', 'quota.status_partial_exhausted');
+      }
+      return status('success', 'quota.status_normal');
   }
 }

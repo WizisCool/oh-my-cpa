@@ -1,6 +1,9 @@
 package quota
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // EvaluateStatusAndRecommendation calculates the lifecycle status and actionable
 // guidance. The checks are exclusive and ordered by how much they constrain the
@@ -8,6 +11,7 @@ import "strings"
 // transport error, which outranks window arithmetic, and only a credential that
 // fails none of them is reported as idle.
 func EvaluateStatusAndRecommendation(q *NormalizedQuota, nowMS int64) {
+	q.ExhaustedPools = nil
 	if q.ActiveCooldown != nil && q.ActiveCooldown.IsActive && activeCooldownExpired(q.ActiveCooldown, nowMS) {
 		q.ActiveCooldown.IsActive = false
 	}
@@ -64,21 +68,11 @@ func EvaluateStatusAndRecommendation(q *NormalizedQuota, nowMS int64) {
 	}
 
 	if len(q.Windows) > 0 {
-		minRemaining := 100.0
-		hasRemaining := false
-		for _, w := range q.Windows {
-			if w.RemainingPercent != nil {
-				hasRemaining = true
-				if *w.RemainingPercent < minRemaining {
-					minRemaining = *w.RemainingPercent
-				}
-			}
-		}
-
-		if hasRemaining {
+		eval := EvaluateWindowPools(q)
+		if eval.HasReadable {
 			hasCredits := q.ResetCredits != nil && q.ResetCredits.AvailableCount > 0
 
-			if minRemaining <= 0 {
+			if eval.IsAllExhausted {
 				q.Status = "exhausted"
 				if hasCredits {
 					q.Recommendation = QuotaRecommendation{
@@ -98,7 +92,43 @@ func EvaluateStatusAndRecommendation(q *NormalizedQuota, nowMS int64) {
 				return
 			}
 
-			if minRemaining < 20 {
+			if eval.IsPartiallyExhausted {
+				q.Status = "warning"
+				q.ExhaustedPools = eval.ExhaustedPools
+				exhaustedText := strings.Join(eval.ExhaustedPools, "、")
+				if hasCredits {
+					q.Recommendation = QuotaRecommendation{
+						Status:   "credits_available",
+						Priority: "medium",
+						Action:   "redeem_credit",
+						Reason:   fmt.Sprintf("部分模型组配额已耗尽（%s），检测到有可用重置积分储备", exhaustedText),
+					}
+				} else if len(eval.AvailablePools) > 0 && eval.AvailableMinRemaining < 20 {
+					q.Recommendation = QuotaRecommendation{
+						Status:   "warning",
+						Priority: "medium",
+						Action:   "none",
+						Reason:   fmt.Sprintf("部分模型组配额已耗尽（%s），其余可用模型组余量不足 20%%", exhaustedText),
+					}
+				} else if !eval.HasCapacity {
+					q.Recommendation = QuotaRecommendation{
+						Status:   "warning",
+						Priority: "low",
+						Action:   "none",
+						Reason:   fmt.Sprintf("部分模型组配额已耗尽（%s），其余模型组余量未知", exhaustedText),
+					}
+				} else {
+					q.Recommendation = QuotaRecommendation{
+						Status:   "warning",
+						Priority: "low",
+						Action:   "none",
+						Reason:   fmt.Sprintf("部分模型组配额已耗尽（%s），其余模型组仍可正常使用", exhaustedText),
+					}
+				}
+				return
+			}
+
+			if eval.AvailableMinRemaining < 20 {
 				q.Status = "warning"
 				if hasCredits {
 					q.Recommendation = QuotaRecommendation{

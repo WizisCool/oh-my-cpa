@@ -746,3 +746,125 @@ func TestRedeemQuotaCreditDistinguishesPreflightRefusalsFromUnknownConsumeOutcom
 		})
 	}
 }
+
+func TestQuotaOverviewAndDetailRecomputeAntigravityPartialExhaustion(t *testing.T) {
+	const managementKey = "management-secret"
+	now := time.Now().UTC().Truncate(time.Second)
+
+	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer "+managementKey {
+			writer.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/v8/management/credentials" {
+			_, _ = writer.Write([]byte(`{"files":[
+				{"id":"ag-1","name":"student-pro.json","auth_index":"ag-partial","type":"antigravity","provider":"antigravity","disabled":false},
+				{"id":"ag-2","name":"all-spent.json","auth_index":"ag-spent","type":"antigravity","provider":"antigravity","disabled":false}
+			]}`))
+			return
+		}
+		_, _ = writer.Write([]byte(`{}`))
+	}))
+	defer cpaServer.Close()
+
+	handler := testHandler(t, "")
+	appServer := httptest.NewServer(handler.Router())
+	defer appServer.Close()
+
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, nonce, err := cipher.Encrypt([]byte(managementKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.UpsertInstance(context.Background(), domain.CPAInstance{
+		ID:                      "default",
+		Name:                    "Default",
+		BaseURL:                 cpaServer.URL,
+		UsageAddr:               strings.TrimPrefix(cpaServer.URL, "http://"),
+		ManagementKeyCiphertext: ciphertext,
+		ManagementKeyNonce:      nonce,
+		CreatedAt:               now,
+		UpdatedAt:               now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	obsMS := now.UnixMilli()
+	rem := func(v float64) *float64 { return &v }
+	resetMS := now.Add(3 * time.Hour).UnixMilli()
+	// Persist legacy snapshots marked "exhausted" to prove read-time recomputation
+	// fixes existing Antigravity snapshots without requiring a migration or manual refresh.
+	partialWinJSON, _ := json.Marshal([]quota.QuotaWindow{
+		{ID: "ag_gem_5h", Label: "Gemini Models · 5小时限制 (5-Hour)", Scope: "group", RemainingPercent: rem(26), ResetAtMS: &resetMS},
+		{ID: "ag_gem_7d", Label: "Gemini Models · 每周限制 (Weekly)", Scope: "group", RemainingPercent: rem(82), ResetAtMS: &resetMS},
+		{ID: "ag_claude_5h", Label: "Claude and GPT models · 5小时限制 (5-Hour)", Scope: "group", RemainingPercent: rem(0), ResetAtMS: &resetMS},
+		{ID: "ag_claude_7d", Label: "Claude and GPT models · 每周限制 (Weekly)", Scope: "group", RemainingPercent: rem(50), ResetAtMS: &resetMS},
+	})
+	spentWinJSON, _ := json.Marshal([]quota.QuotaWindow{
+		{ID: "ag_gem_5h", Label: "Gemini Models · 5小时限制 (5-Hour)", Scope: "group", RemainingPercent: rem(0), ResetAtMS: &resetMS},
+		{ID: "ag_claude_5h", Label: "Claude and GPT models · 5小时限制 (5-Hour)", Scope: "group", RemainingPercent: rem(0), ResetAtMS: &resetMS},
+	})
+	for _, snap := range []repository.QuotaSnapshotRecord{
+		{AuthIndex: "ag-partial", Provider: "antigravity", Status: "exhausted", WindowsJSON: string(partialWinJSON), ObservedAtMS: obsMS},
+		{AuthIndex: "ag-spent", Provider: "antigravity", Status: "exhausted", WindowsJSON: string(spentWinJSON), ObservedAtMS: obsMS},
+	} {
+		if err := handler.repo.SaveQuotaSnapshot(ctx, snap); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	client := signedInClient(t, appServer.URL+"/api/auth/login", managementKey)
+	resp, err := client.Get(appServer.URL + "/api/v1/management/quota")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("overview status = %d", resp.StatusCode)
+	}
+	var overview struct {
+		Summary quota.QuotaOverviewSummary `json:"summary"`
+		Quotas  []QuotaItemDTO             `json:"quotas"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&overview); err != nil {
+		t.Fatal(err)
+	}
+	if overview.Summary.ExhaustedCount != 1 || overview.Summary.WarningCount != 1 {
+		t.Fatalf("summary = %+v, want exhausted_count=1 warning_count=1", overview.Summary)
+	}
+	byIndex := make(map[string]QuotaItemDTO, len(overview.Quotas))
+	for _, q := range overview.Quotas {
+		byIndex[q.AuthIndex] = q
+	}
+	partial := byIndex["ag-partial"]
+	if partial.Status != "warning" || partial.QuotaExceeded || len(partial.ExhaustedPools) != 1 || partial.ExhaustedPools[0] != "Claude and GPT models" {
+		t.Fatalf("partial item = status:%q quota_exceeded:%v exhausted_pools:%v", partial.Status, partial.QuotaExceeded, partial.ExhaustedPools)
+	}
+	spent := byIndex["ag-spent"]
+	if spent.Status != "exhausted" || !spent.QuotaExceeded || len(spent.ExhaustedPools) != 0 {
+		t.Fatalf("spent item = status:%q quota_exceeded:%v exhausted_pools:%v", spent.Status, spent.QuotaExceeded, spent.ExhaustedPools)
+	}
+
+	detailResp, err := client.Get(appServer.URL + "/api/v1/management/quota/ag-partial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detailResp.Body.Close()
+	if detailResp.StatusCode != http.StatusOK {
+		t.Fatalf("detail status = %d", detailResp.StatusCode)
+	}
+	var detail struct {
+		Quota quota.NormalizedQuota `json:"quota"`
+	}
+	if err := json.NewDecoder(detailResp.Body).Decode(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Quota.Status != "warning" || len(detail.Quota.ExhaustedPools) != 1 || detail.Quota.ExhaustedPools[0] != "Claude and GPT models" {
+		t.Fatalf("detail quota = status:%q exhausted_pools:%v", detail.Quota.Status, detail.Quota.ExhaustedPools)
+	}
+}

@@ -2,6 +2,7 @@ import React from 'react';
 
 import type { TFunc } from '../../i18n';
 import type { QuotaItem } from '../../types/quota';
+import { quotaPartialExhaustionOf } from '../../types/quotaPolicy';
 import { describeAutoPause } from '../../types/quotaAutoPause';
 import { describeQuotaCooldown } from './quotaCooldown';
 import { StatusLabel } from '../../components/common/StatusLabel';
@@ -26,6 +27,15 @@ export function quotaStatusTag(item: QuotaItem, t: TFunc): React.ReactNode {
     return (
       <Tooltip title={describeQuotaCooldown(reason, t('quota.cooldown_active_desc'))}>
         <StatusLabel tone="danger">{t('quota.status_cooldown')}</StatusLabel>
+      </Tooltip>
+    );
+  }
+  const partial = quotaPartialExhaustionOf(item);
+  if (partial.exhaustedPools.length > 0 && ['healthy', 'warning', 'exhausted'].includes(item.status)) {
+    const descKey = partial.hasKnownAvailable ? 'quota.partial_exhausted_desc' : 'quota.partial_exhausted_unknown_desc';
+    return (
+      <Tooltip title={t(descKey, { pools: partial.exhaustedPools.join(', ') })}>
+        <StatusLabel tone="warn">{t('quota.status_partial_exhausted')}</StatusLabel>
       </Tooltip>
     );
   }

@@ -69,6 +69,7 @@ import { describeQuotaCooldown } from '../quota/quotaCooldown';
 import { describeAutoPause } from '../../types/quotaAutoPause';
 import { RedeemResetCreditDialog } from '../quota/RedeemResetCreditDialog';
 import { isRangeCheckboxClick } from '../../types/rowSelection';
+import { quotaPartialExhaustionOf } from '../../types/quotaPolicy';
 import { credentialStatusOf, quotaLinesOf, type CredentialStatus, type QuotaLine } from './credentialSections';
 import { maskedCredentialLabel, type OAuthWorkspaceRecord } from './oauthWorkspaceLogic';
 import styles from './CredentialParts.module.css';
@@ -149,10 +150,16 @@ export function credentialFacts(record: OAuthWorkspaceRecord, actions: Credentia
   const autoPauseExplanation = isDisabled && quota?.auto_pause?.is_active
     ? describeAutoPause(quota.auto_pause, nowMS, t)
     : null;
+  const partial = !isDisabled
+    && (record.quotaCondition === 'warning' || record.quotaCondition === 'healthy')
+    ? quotaPartialExhaustionOf(quota)
+    : { exhaustedPools: [] as string[], hasKnownAvailable: false };
+  const partialDescKey = partial.hasKnownAvailable ? 'quota.partial_exhausted_desc' : 'quota.partial_exhausted_unknown_desc';
   const explanation = autoPauseExplanation
     ?? failure
     ?? (quota ? outlivedResetLine(quota, t) : null)
-    ?? (record.quotaCondition === 'cooldown' ? describeQuotaCooldown(quota?.active_cooldown?.reason, t('quota.cooldown_active_desc')) : null);
+    ?? (record.quotaCondition === 'cooldown' ? describeQuotaCooldown(quota?.active_cooldown?.reason, t('quota.cooldown_active_desc')) : null)
+    ?? (partial.exhaustedPools.length > 0 ? t(partialDescKey, { pools: partial.exhaustedPools.join(', ') }) : null);
   return {
     displayName,
     account,

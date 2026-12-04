@@ -18582,6 +18582,13 @@
         "error": {
           "type": "string"
         },
+        "exhausted_pools": {
+          "description": "ExhaustedPools lists independent quota pools at 0% while at least one\nother pool still has remaining capacity.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "last_refresh": {
           "$ref": "#/definitions/api.QuotaRefreshAttemptDTO"
         },
@@ -25935,6 +25942,13 @@
         },
         "error": {
           "type": "string"
+        },
+        "exhausted_pools": {
+          "description": "ExhaustedPools lists independent quota pools at 0% while at least one\nother pool still has remaining capacity.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "model_cooldowns": {
           "type": "array",

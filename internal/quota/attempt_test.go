@@ -241,3 +241,59 @@ func TestHasRestoredCapacityNeedsAFreshReadWithRoomStatedInEveryWindow(t *testin
 		t.Fatal("no reading is not restored capacity")
 	}
 }
+
+func TestHasRestoredCapacityRespectsIndependentPoolPolicies(t *testing.T) {
+	startedAtMS := time.Now().UnixMilli()
+	agPartial := &NormalizedQuota{
+		Provider:     "antigravity",
+		Status:       "warning",
+		ObservedAtMS: startedAtMS,
+		Windows: []QuotaWindow{
+			{ID: "ag_gem_5h", Label: "Gemini Models · 5h", Scope: "group", RemainingPercent: floatPtr(100)},
+			{ID: "ag_claude_5h", Label: "Claude and GPT models · 5h", Scope: "group", RemainingPercent: floatPtr(0)},
+		},
+	}
+	if !HasRestoredCapacity(agPartial, startedAtMS) {
+		t.Fatal("antigravity with Gemini at 100% still has usable capacity despite exhausted Claude and GPT")
+	}
+
+	agAllExhausted := &NormalizedQuota{
+		Provider:     "antigravity",
+		Status:       "exhausted",
+		ObservedAtMS: startedAtMS,
+		Windows: []QuotaWindow{
+			{ID: "ag_gem_5h", Label: "Gemini Models · 5h", Scope: "group", RemainingPercent: floatPtr(0)},
+			{ID: "ag_claude_5h", Label: "Claude and GPT models · 5h", Scope: "group", RemainingPercent: floatPtr(0)},
+		},
+	}
+	if HasRestoredCapacity(agAllExhausted, startedAtMS) {
+		t.Fatal("antigravity with every pool at 0% must not report restored capacity")
+	}
+
+	agSurvivingPoolUnstated := &NormalizedQuota{
+		Provider:     "antigravity",
+		Status:       "warning",
+		ObservedAtMS: startedAtMS,
+		Windows: []QuotaWindow{
+			{ID: "ag_gem_5h", Label: "Gemini Models · 5h", Scope: "group", RemainingPercent: floatPtr(100)},
+			{ID: "ag_gem_7d", Label: "Gemini Models · 7d", Scope: "group"},
+			{ID: "ag_claude_5h", Label: "Claude and GPT models · 5h", Scope: "group", RemainingPercent: floatPtr(0)},
+		},
+	}
+	if HasRestoredCapacity(agSurvivingPoolUnstated, startedAtMS) {
+		t.Fatal("a surviving pool with an unstated window must not confirm restored capacity")
+	}
+
+	agExhaustedWithUnreadablePeer := &NormalizedQuota{
+		Provider:     "antigravity",
+		Status:       "warning",
+		ObservedAtMS: startedAtMS,
+		Windows: []QuotaWindow{
+			{ID: "ag_gem_5h", Label: "Gemini Models · 5h", Scope: "group", RemainingPercent: floatPtr(0)},
+			{ID: "ag_claude_5h", Label: "Claude and GPT models · 5h", Scope: "group"},
+		},
+	}
+	if HasRestoredCapacity(agExhaustedWithUnreadablePeer, startedAtMS) {
+		t.Fatal("an exhausted pool paired only with an unreadable peer must not confirm restored capacity")
+	}
+}
