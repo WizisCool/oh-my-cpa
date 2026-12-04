@@ -49,6 +49,7 @@ import enProviders from '../../src/shared/i18n/locales/en/apiConnections.ts';
 import type { FormHeaderItem } from '../../src/features/apiConnections/components/apiConnectionModels.ts';
 import type { ProviderBalanceItem, ProviderBalancesResponse, ProviderItem } from '../../src/shared/types/providers.ts';
 import { test } from 'vitest';
+import { deepSeekPricingPeriod } from '../../src/features/apiConnections/components/deepSeekPricingPeriod.ts';
 
 test('API Connections helpers', () => {
   // ---- provider ids: the list's key is not the API's family name ----
@@ -752,14 +753,17 @@ test('API Connections helpers', () => {
   ]);
   assert.equal(multiOcTip.notes?.includes('sk-oc-2222: HTTP 403: forbidden'), true);
 
+  const deepseek_holidays = [{ year: 2027, off_days: ['2027-01-01'] }];
   const merged = mergeApiConnectionBalancesResponse(
-    { providers: [deepSeekItem, openRouterItem] },
+    { providers: [deepSeekItem, openRouterItem], deepseek_holidays },
     { providers: [{ ...openRouterItem, display_name: 'Updated OR' }] },
     { provider_id: 'openai-compat-1' },
   );
   assert.equal(merged.providers.length, 2);
   assert.equal(merged.providers[0].display_name, 'DeepSeek Official');
   assert.equal(merged.providers[1].display_name, 'Updated OR');
+  assert.deepEqual(merged.deepseek_holidays, deepseek_holidays);
+  assert.deepEqual(mergeApiConnectionBalancesResponse(merged, { providers: [deepSeekItem] }).deepseek_holidays, deepseek_holidays);
 
   // Two refreshes of one provider can land in either order: an older reading of the same keys
   // never replaces a newer one, while a reading of different keys always does.
@@ -847,5 +851,30 @@ test('a stale balance list read cannot overwrite a manual refresh result', async
     assert.deepEqual(client.getQueryData(key), fresh);
   } finally {
     client.clear();
+  }
+});
+
+
+test('DeepSeek price periods use Beijing windows, weekends, and the matching holiday year', () => {
+  const calendars = [
+    { year: 2026, off_days: ['2026-01-01'] },
+    { year: 2027, off_days: ['2027-01-01', '2027-02-05'] },
+  ];
+  for (const [instant, expected] of [
+    ['2026-12-31T01:00:00Z', 'peak'], // January 1 in the previous year does not carry over.
+    ['2027-01-01T01:00:00Z', 'offPeak'],
+    ['2027-01-04T00:59:59Z', 'offPeak'],
+    ['2027-01-04T01:00:00Z', 'peak'],
+    ['2027-01-04T03:59:59Z', 'peak'],
+    ['2027-01-04T04:00:00Z', 'offPeak'],
+    ['2027-01-04T06:00:00Z', 'peak'],
+    ['2027-01-04T09:59:59Z', 'peak'],
+    ['2027-01-04T10:00:00Z', 'offPeak'],
+    ['2027-02-05T06:00:00Z', 'offPeak'], // Spring Festival on a Friday.
+    ['2027-02-14T01:00:00Z', 'offPeak'], // Sunday makeup day.
+    ['2028-01-03T01:00:00Z', 'unknown'],
+    ['2028-01-03T04:00:00Z', 'offPeak'], // Lunch is off-peak even without the calendar.
+  ]) {
+    assert.equal(deepSeekPricingPeriod(Date.parse(instant), calendars), expected, instant);
   }
 });

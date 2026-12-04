@@ -283,9 +283,15 @@ export interface ProviderBalanceItem {
   keys: ProviderKeyBalance[];
 }
 
+export interface DeepSeekHolidayYear {
+  year: number;
+  off_days: string[];
+}
+
 export interface ProviderBalancesResponse {
   providers: ProviderBalanceItem[];
   persist_error?: string;
+  deepseek_holidays?: DeepSeekHolidayYear[];
 }
 
 export interface RefreshProviderBalanceKeyInput {

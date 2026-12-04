@@ -430,13 +430,13 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
 }
 
 /** Draws a serialised `TipCard` (see `shared/components/common/tipCard.ts`) with the shared readout. */
-function TipCardView({ card }: { card: TipCard }) {
+function TipCardView({ card, leadingRow }: { card: TipCard; leadingRow?: TooltipReadoutRow }) {
   return (
     <TooltipReadout
       heading={card.heading}
       // A card's values are whatever a caller wrote, model names included, so they may wrap rather
       // than run past the popup; a row that says it is a figure is short enough never to.
-      rows={(card.rows ?? []).map((row) => ({
+      rows={[...(leadingRow ? [leadingRow] : []), ...(card.rows ?? []).map((row) => ({
         name: row.label,
         value: row.value,
         tone: row.tone,
@@ -444,7 +444,7 @@ function TipCardView({ card }: { card: TipCard }) {
         share: row.share,
         isText: !row.isFigure,
         meter: row.meter,
-      }))}
+      }))]}
       notes={(card.notes ?? []).filter((note): note is string => typeof note === 'string' && note !== '')}
     />
   );

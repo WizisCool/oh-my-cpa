@@ -38,6 +38,7 @@ func jsonHTTPResponse(status int, body string) *http.Response {
 
 func TestProviderBalancesListRefreshAndCache(t *testing.T) {
 	fixture := newProviderTestFixture(t)
+	fixture.handler.nowFn = func() time.Time { return time.Date(2026, time.December, 31, 10, 0, 0, 0, time.UTC) }
 
 	const (
 		deepSeekKey        = "deepseek-fixture-token-alpha"
@@ -123,6 +124,9 @@ func TestProviderBalancesListRefreshAndCache(t *testing.T) {
 	initial := listBalances("initial")
 	if len(initial.Providers) != 1 || initial.Providers[0].OfficialProvider != "deepseek" || initial.Providers[0].Keys[0].Status != "unfetched" {
 		t.Fatalf("expected only an unfetched DeepSeek entry, got %+v", initial.Providers)
+	}
+	if len(initial.DeepSeekHolidays) != 2 || initial.DeepSeekHolidays[1].Year != 2027 || !slices.Contains(initial.DeepSeekHolidays[1].OffDays, "2027-01-01") {
+		t.Fatalf("expected the upcoming Beijing-year holiday calendar in the cached response, got %+v", initial.DeepSeekHolidays)
 	}
 	if len(requests) != 0 {
 		t.Fatalf("GET /balances must not perform outbound calls, got %v", requests)

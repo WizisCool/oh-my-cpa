@@ -31,6 +31,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/exchangerate"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/fontasset"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/ranking"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
@@ -130,6 +131,7 @@ type Handler struct {
 	// management_provider_writes.go for why one global permit is required.
 	providerWrites     providerWriteGate
 	providerBalancesMu sync.Mutex
+	chineseHolidays    *pricing.ChinaHolidayReference
 	// beforeProviderNamesSave is a test seam for holding one overlay write open
 	// while another provider request is issued. Production leaves it nil.
 	beforeProviderNamesSave func()
@@ -181,6 +183,7 @@ func NewHandler(cfg config.Config, repo *repository.Repository, cipher *appcrypt
 		limiter:          newLoginLimiter(),
 		trustedProxies:   parseTrustedProxyNetworks(cfg.TrustedProxyCIDRs),
 		providerWrites:   newProviderWriteGate(),
+		chineseHolidays:  pricing.NewChinaHolidayReference(),
 		providerKeyMasks: newProviderKeyMaskCache(),
 		pluginIdentities: newPluginIdentityCache(),
 		analyticsCache:   newAnalyticsCache(),

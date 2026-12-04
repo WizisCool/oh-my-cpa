@@ -136,6 +136,12 @@
   gap: 4px;
 }
 
+.price-period {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 /* The band's three tones, as the dashboard paints them; neutral is a window with nothing to judge. */
 .tone-success { color: var(--success); }
 .tone-warn { color: var(--warn); }

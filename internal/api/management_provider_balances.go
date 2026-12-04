@@ -105,10 +105,17 @@ type ProviderBalanceItemDTO struct {
 	Keys             []ProviderKeyBalanceDTO `json:"keys"`
 }
 
+// DeepSeekHolidayYearDTO lists the Chinese statutory days off for a published year.
+type DeepSeekHolidayYearDTO struct {
+	Year    int      `json:"year"`
+	OffDays []string `json:"off_days"`
+}
+
 // ProviderBalancesResponseDTO returns observed balance and limit records for recognized official providers.
 type ProviderBalancesResponseDTO struct {
-	Providers    []ProviderBalanceItemDTO `json:"providers"`
-	PersistError string                   `json:"persist_error,omitempty"`
+	Providers        []ProviderBalanceItemDTO `json:"providers"`
+	PersistError     string                   `json:"persist_error,omitempty"`
+	DeepSeekHolidays []DeepSeekHolidayYearDTO `json:"deepseek_holidays,omitempty"`
 }
 
 // RefreshProviderBalanceKeyInputDTO specifies one unsaved draft key for ad-hoc balance verification.
@@ -179,7 +186,7 @@ type balanceProviderTarget struct {
 }
 
 // @Summary List cached official provider balances
-// @Description Return the latest cached balance and usage-limit observations for enabled official DeepSeek and OpenCode Go providers and enabled OpenRouter providers with a stored management key (or a single named provider including disabled ones), without making outbound requests to those providers.
+// @Description Return the latest cached balance and usage-limit observations for enabled official DeepSeek and OpenCode Go providers and enabled OpenRouter providers with a stored management key (or a single named provider including disabled ones), without making outbound requests to those providers. Includes available Chinese holiday calendars for DeepSeek pricing windows.
 // @Tags Providers
 // @Produce json
 // @Security CookieAuth
@@ -206,7 +213,8 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 	targets = filterListedBalanceTargets(targets, providerID)
 	if h.cfg.IsDemoMode {
 		writeJSON(writer, http.StatusOK, ProviderBalancesResponseDTO{
-			Providers: h.demoProviderBalances(targets),
+			Providers:        h.demoProviderBalances(targets),
+			DeepSeekHolidays: h.deepSeekHolidays(targets),
 		})
 		return
 	}
@@ -216,7 +224,26 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 	for _, target := range targets {
 		providers = append(providers, projectProviderBalanceFromCache(target, cache))
 	}
-	writeJSON(writer, http.StatusOK, ProviderBalancesResponseDTO{Providers: providers})
+	writeJSON(writer, http.StatusOK, ProviderBalancesResponseDTO{Providers: providers, DeepSeekHolidays: h.deepSeekHolidays(targets)})
+}
+
+func (h *Handler) deepSeekHolidays(targets []balanceProviderTarget) []DeepSeekHolidayYearDTO {
+	if !slices.ContainsFunc(targets, func(target balanceProviderTarget) bool {
+		return !target.disabled && target.spec.ID == "deepseek"
+	}) {
+		return nil
+	}
+	var calendars []DeepSeekHolidayYearDTO
+	for _, data := range h.chineseHolidays.Available(h.now()) {
+		calendars = append(calendars, DeepSeekHolidayYearDTO{Year: data.Number, OffDays: data.OffDays})
+	}
+	return calendars
+}
+
+func (h *Handler) RefreshChineseHolidays(ctx context.Context) {
+	if err := h.chineseHolidays.Refresh(ctx, h.outboundTransport, h.now()); err != nil && ctx.Err() == nil {
+		h.logger.Warn("refresh Chinese holiday calendar", "error", err)
+	}
 }
 
 // @Summary Refresh official provider balances
@@ -299,6 +326,7 @@ func (h *Handler) refreshProviderBalances(writer http.ResponseWriter, request *h
 		writeAuditFailure(writer, "audit log failure; provider balance check aborted")
 		return
 	}
+	response.DeepSeekHolidays = h.deepSeekHolidays(selectedTargets)
 	writeJSON(writer, http.StatusOK, response)
 }
 
