@@ -4,7 +4,7 @@ import { useComparisonTip } from '../../../shared/hooks/useCompareWindowLabel';
 import { tipCard } from '../../../shared/components/common/tipCard';
 import React from 'react';
 import { StatTiles } from '../../../shared/components/common/StatTiles';
-import { RollingNumber } from '../../dashboard/components/RollingNumber';
+import { RollingNumber } from '../../../shared/components/common/RollingNumber';
 import { ArrowDownOutlined, ArrowUpOutlined } from '../../../shared/components/icons';
 import { useT } from '../../../shared/i18n';
 import { useDisplayCurrency } from '../../../shared/types/CurrencyDisplayContext';

@@ -87,7 +87,7 @@ import { PanelNarrowing } from './components/PanelNarrowing';
 import { RhythmGrid } from './components/RhythmGrid';
 import { EntityDetailDrawer, type InsightsEntity } from './components/EntityDetailDrawer';
 import { TokenAnatomyStrip } from './components/TokenAnatomyStrip';
-import { RollingNumberGroup } from '../dashboard/components/RollingNumber';
+import { RollingNumberGroup } from '../../shared/components/common/RollingNumber';
 import { ClientAttributionPanel } from './components/ClientAttributionPanel';
 import { canDrillUsageEvents, insightsCsv, usageEventsHref, type ExportEntity } from './insightsDrill';
 import {

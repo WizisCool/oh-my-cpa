@@ -43,7 +43,7 @@ import { buildOAuthWorkspaceProjection } from '../src/features/oauth/oauthWorksp
 import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
 import type { CodexResetCreditsInfo, QuotaItem, QuotaWindow, QuotaWindowCapacity } from '../src/shared/types/quota';
 
-vi.mock('../src/features/dashboard/components/RollingNumber', () => ({
+vi.mock('../src/shared/components/common/RollingNumber', () => ({
   RollingNumberGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   RollingNumber: ({ readout }: { readout?: { number: number; prefix?: string; suffix: string; format: Intl.NumberFormatOptions } }) =>
     <>{readout ? `${readout.prefix ?? ''}${new Intl.NumberFormat('en', readout.format).format(readout.number)}${readout.suffix}` : '—'}</>,

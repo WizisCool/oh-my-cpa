@@ -1,10 +1,10 @@
 import React from 'react';
 import NumberFlow, { NumberFlowGroup } from '@number-flow/react';
-import { usePrefersReducedMotion } from '../../../shared/hooks/usePrefersReducedMotion';
-import { useFrameBudgetMount } from '../../../shared/performance/frameScheduler';
-import { useIsRouteActive } from '../../../shared/performance/routeContract';
-import { MOTION_ROLL, MOTION_ROLL_PRESENCE } from '../../../shared/theme/themeConfig';
-import type { RollingReadout } from '../../../shared/types/rollingNumber';
+import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
+import { useFrameBudgetMount } from '../../performance/frameScheduler';
+import { useIsRouteActive } from '../../performance/routeContract';
+import { MOTION_ROLL, MOTION_ROLL_PRESENCE } from '../../theme/themeConfig';
+import type { RollingReadout } from '../../types/rollingNumber';
 
 export const RollingNumberGroup: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const isRouteActive = useIsRouteActive();
@@ -38,9 +38,10 @@ interface RollingNumberProps {
 /**
  * RollingNumber prints a readout and sweeps it to the next one.
  *
- * Readout motion is scoped to the dashboard KPI numbers and the Insights headline tiles and token parts.
- * The timings are the `roll` and glyph-presence tokens from `themeConfig.ts`, so the
- * exception is a named token rather than a duration buried in a component.
+ * Readout motion is shared: the dashboard's KPI numbers, the stat tiles every summary strip is built
+ * from, and the Insights headline tiles and token parts. The timings are the `roll` and glyph-presence
+ * tokens from `themeConfig.ts`, so the exception is a named token rather than a duration buried in a
+ * component.
  *
  * Everything it knows about the number comes from the readout, which the formatting layer derived
  * from the formatter that owns that reading - so this component decides *how* a value moves and

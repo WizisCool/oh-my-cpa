@@ -1,18 +1,28 @@
 import React from 'react';
 import { cn } from '@/shared/lib/utils';
 
+import type { RollingReadout } from '@/shared/types/rollingNumber';
+import { RollingNumber } from './RollingNumber';
 import { type StatusTone } from './StatusLabel';
 import styles from './StatTiles.module.css';
 import { Tooltip } from './Tooltip';
 import { useSelectionThumb } from '@/shared/components/ui/selection-thumb';
 
+/** A tile's count is a whole number of rows, so it prints grouped with no fraction and no unit word. */
+const COUNT_FORMAT: RollingReadout['format'] = { maximumFractionDigits: 0 };
+
+function countReadout(value: number): RollingReadout {
+  return { number: value, suffix: '', format: COUNT_FORMAT };
+}
+
 export interface StatTile<K extends string> {
   key: K;
   label: React.ReactNode;
   /**
-   * The tile's reading. A number is a count: printed grouped, and in the tile's tone once it is
-   * non-zero. Anything else is a reading the caller already formatted (a rolling figure, a price).
-   * `undefined` is not known yet and is drawn as a dash rather than as zero.
+   * The tile's reading. A number is a count: it rolls to a new reading, prints grouped, and takes
+   * the tile's tone once it is non-zero. Anything else is a reading the caller already formatted
+   * (its own readout, an exact figure). `undefined` is not known yet and is drawn as a dash rather
+   * than as zero.
    */
   value: number | React.ReactNode | undefined;
   /** `neutral` draws the label as plain text: the tile that means "everything" carries no verdict. */
@@ -51,6 +61,10 @@ export interface StatTilesProps<K extends string> {
  * in exactly the details (the pressed state, the tone of a non-zero count, the figure's type) a
  * reader moving between the pages compares. A count paints in its tone only when it is non-zero: an
  * empty "failed" is good news and must not look like an alarm.
+ *
+ * A count is printed by `RollingNumber`, so a strip of them sweeps to the window it was just given
+ * the way the dashboard's KPI numbers do - the same readout, the same `roll` tokens - and a caller
+ * whose tile carries its own readout (`insights`, `trends`) still supplies that readout itself.
  */
 export function StatTiles<K extends string>({
   tiles, selected, onSelect, ariaLabel, phoneLayout = 'segmented', testId, tileTestIdPrefix, className,
@@ -89,7 +103,11 @@ export function StatTiles<K extends string>({
               <span className={styles['stat-tile-label-text']}>{tile.label}</span>
             </span>
             <span className={cn(styles['stat-tile-value'], isToned && styles[`stat-${tone}`])}>
-              {tile.value === undefined ? '—' : isCount ? (tile.value as number).toLocaleString() : tile.value}
+              {isCount || tile.value === undefined ? (
+                <RollingNumber readout={isCount ? countReadout(tile.value as number) : undefined} />
+              ) : (
+                tile.value
+              )}
             </span>
             {hasFoot && <span className={styles['stat-tile-foot']}>{tile.foot ?? null}</span>}
           </button>

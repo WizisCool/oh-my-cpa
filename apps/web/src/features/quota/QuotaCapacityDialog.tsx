@@ -7,7 +7,7 @@ import { Meter } from '../../shared/components/common/Meter';
 import { PanelTitle } from '../../shared/components/common/PanelTitle';
 import { ResponsiveSegmented } from '../../shared/components/common/ResponsiveSegmented';
 import { Tag } from '../../shared/components/common/Tag';
-import { RollingNumber } from '../dashboard/components/RollingNumber';
+import { RollingNumber } from '../../shared/components/common/RollingNumber';
 import { HistoryOutlined, HourglassOutlined, InfoCircleOutlined, InsightsOutlined } from '../../shared/components/icons';
 import { useT } from '../../shared/i18n';
 import { cacheScaleMix } from '../../shared/theme/cacheScale';

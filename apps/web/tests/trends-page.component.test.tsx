@@ -18,7 +18,7 @@ import type {
   TrendsUsageResponse,
 } from '../src/shared/types/trends';
 
-vi.mock('../src/features/dashboard/components/RollingNumber', () => ({
+vi.mock('../src/shared/components/common/RollingNumber', () => ({
   RollingNumberGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   RollingNumber: ({ readout }: { readout?: { number: number; prefix?: string; suffix: string; format: Intl.NumberFormatOptions } }) =>
     <>{readout ? `${readout.prefix ?? ''}${new Intl.NumberFormat('en', readout.format).format(readout.number)}${readout.suffix}` : '—'}</>,
