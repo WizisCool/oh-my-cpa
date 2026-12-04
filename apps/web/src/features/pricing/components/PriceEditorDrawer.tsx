@@ -36,6 +36,7 @@ import {
   type TierDraft,
 } from '../../../shared/types/pricingDisplay';
 import { PriceSchedule, RateGrid, TierBadges, TieredPricingEditor, UpstreamPicker, UpstreamSummary, describeTier, distinctEndpointTag } from './PricingParts';
+import { endpointProvenance } from '../../../shared/types/pricingDisplay';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
 import { PRICING_QUERY_KEYS, pricingBookSwr } from './pricingQueries';
 import { channelIdentity } from './pricingIdentity';
@@ -149,14 +150,14 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
   const isReadOnly = isInherited && !isOverriding;
 
   // The first answer decides the starting point: the model's own mode, or for an unpriced model
-  // the cheapest route to a price - automatic when it matches, then an OpenRouter model that
-  // merely resembles it, hand-set rates otherwise.
+  // the cheapest route that is still a decision the console can defend - the automatic match, or
+  // hand-set rates. A model that only resembles another in name is offered as a choice, never
+  // preselected: resemblance is not identity.
   React.useEffect(() => {
     if (!detail.data || isSeeded) return;
     const price = detail.data.price;
     const startMode = (channel ? 'custom' : initialMode)
-      ?? (price ? modeOf(price) : detail.data.automatic ? 'auto'
-        : detail.data.suggestions.length > 0 ? 'linked' : 'custom');
+      ?? (price ? modeOf(price) : detail.data.automatic ? 'auto' : 'custom');
     setMode(startMode);
     if (price) {
       setMultiplier(price.price_multiplier || 1);
@@ -167,7 +168,10 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
     }
     if (!initialUpstream && startMode === 'linked') {
       const pinned = price && modeOf(price) === 'linked' ? price.upstream_id : '';
-      setLinked(detail.data.suggestions.find((item) => item.id === pinned) ?? detail.data.suggestions[0] ?? null);
+      // An existing pin is the model this price follows, even when it is not among the
+      // suggestions; the catalog read fills it in. Only a pinless start falls back to the
+      // exact match, and never to a merely similar listing.
+      setLinked(pinned ? detail.data.suggestions.find((item) => item.id === pinned) ?? null : detail.data.automatic?.model ?? null);
     }
     setIsSeeded(true);
   }, [detail.data, channel, initialMode, initialUpstream, isSeeded]);
@@ -219,8 +223,8 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
     setLinked(catalog.data.models.find((item) => item.id === current.upstream_id) ?? null);
   }, [mode, linked, current, catalog.data]);
 
-  /** The OpenRouter figures a custom price is compared against, when there are any. */
-  const reference: UpstreamModel | null = automatic?.model ?? linked ?? suggestions[0] ?? null;
+  /** The OpenRouter figures a custom price is compared against: only an exact match or the operator's own pin. */
+  const reference: UpstreamModel | null = automatic?.model ?? linked ?? null;
 
   const customRates = React.useMemo(() => ({
     prompt: parseRateText(rates.prompt),
@@ -442,7 +446,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
                   setRates(ratesDraftFrom(upstreamRates(reference)));
                   if (tierDrafts.length === 0) setTierDrafts(tierDraftsFrom(reference.tiers, upstreamRates(reference)));
                 }
-                if (value === 'linked' && !linked && suggestions[0]) setLinked(suggestions[0]);
+                if (value === 'linked' && !linked && automatic) setLinked(automatic.model);
               }}
               options={(['auto', 'linked', 'custom'] as const).map((value) => ({
                 value,
@@ -825,7 +829,7 @@ const PriceHistory: React.FC<{ versions: PriceVersion[] }> = ({ versions }) => {
                   : version.price.source === 'modelsdev'
                     ? t('pricing.source.modelsdev')
                     : version.price.upstream_id || t('pricing.source.openrouter')}
-                {version.price.endpoint_provider ? t('pricing.endpoint.provider', { provider: version.price.endpoint_provider }) : ''}
+                {endpointProvenance(t, version.price.endpoint_provider, version.price.endpoint_tag)}
                 {distinctEndpointTag(version.price.endpoint_provider, version.price.endpoint_tag) ? (
                   <span className={styles['upstream-endpoint-tag']}>
                     {distinctEndpointTag(version.price.endpoint_provider, version.price.endpoint_tag)}

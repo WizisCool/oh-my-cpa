@@ -131,6 +131,8 @@ var TABLE_LIFECYCLES = map[string]TableLifecycle{
 	"exchange_rate_cache":           {Kind: LifecycleReplaced, Reason: "latest complete display-currency reference snapshot and refresh state"},
 	"pricing_sync_state":            {Kind: LifecycleReplaced, Reason: "current sync state"},
 	"pricing_upstream_catalog":      {Kind: LifecycleReplaced, Reason: "replaced whole on every successful sync"},
+	"pricing_list_price_catalog":    {Kind: LifecycleReplaced, Reason: "replaced whole on every successful list-price download"},
+	"pricing_list_price_state":      {Kind: LifecycleReplaced, Reason: "one row: when the list prices were fetched"},
 	"release_check_state":           {Kind: LifecycleReplaced, Reason: "current release-check state"},
 	"release_index":                 {Kind: LifecycleReplaced, Reason: "replaced per product on every check"},
 	"ui_preferences":                {Kind: LifecycleReplaced, Reason: "one row per preference key"},

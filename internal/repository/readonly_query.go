@@ -71,6 +71,8 @@ var QUERY_READABLE_TABLES = map[string][]string{
 	"exchange_rate_cache":           nil,
 	"pricing_sync_state":            nil,
 	"pricing_upstream_catalog":      nil,
+	"pricing_list_price_catalog":    nil,
+	"pricing_list_price_state":      nil,
 	"quota_refresh_attempts":        nil,
 	"quota_auto_pauses":             {"account_id"},
 	"quota_snapshots":               nil,

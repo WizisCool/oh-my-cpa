@@ -24030,6 +24030,10 @@
         "model": {
           "type": "string"
         },
+        "pin_unverified": {
+          "description": "PinUnverified marks a linked price that only name resemblance connects to its\npin: no configured name of the model resolves in the catalog, so nothing\nconfirms the link.",
+          "type": "boolean"
+        },
         "price_multiplier": {
           "type": "number"
         },

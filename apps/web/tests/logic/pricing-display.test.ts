@@ -18,6 +18,7 @@ import {
   formatRatePer1M,
   formatTokenCount,
   clockShiftMinutes,
+  endpointProvenance,
   formatUsd,
   formatUsdPreview,
   minuteOfDayIn,
@@ -593,4 +594,17 @@ test('clauses of one description join with the reading language\'s comma', async
   assert.equal(joinPhrases(zh, ['长上下文 ≥ 200K', '', null, '09:00–18:00 UTC', 'Flex 服务等级']), '长上下文 ≥ 200K，09:00–18:00 UTC，Flex 服务等级');
   assert.equal(joinPhrases(zh, ['标准价']), '标准价');
   assert.equal(joinPhrases(zh, []), '');
+});
+
+test('a list-price rate says so, and an endpoint rate names its host', () => {
+  // The server marks a maker's published list price with the "list" tag; every surface
+  // reads the same sentence for it instead of inventing its own wording.
+  const t = ((key: string, vars?: Record<string, unknown>) =>
+    key === 'pricing.endpoint.list' ? `List price (${vars?.provider})` : `Endpoint: ${vars?.provider}`) as Parameters<typeof endpointProvenance>[0];
+  assert.equal(endpointProvenance(t, 'deepseek', 'list'), 'List price (deepseek)');
+  assert.equal(endpointProvenance(t, 'OpenAI', 'openai'), 'Endpoint: OpenAI');
+  assert.equal(endpointProvenance(t, 'OpenAI', ''), 'Endpoint: OpenAI');
+  assert.equal(endpointProvenance(t, ' LIST ', 'List'), 'List price (LIST)');
+  assert.equal(endpointProvenance(t, '', 'list'), '');
+  assert.equal(endpointProvenance(t, undefined, undefined), '');
 });

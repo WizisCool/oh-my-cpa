@@ -67,6 +67,8 @@ type Store interface {
 	ReplacePricingModels(context.Context, map[string]string, ...CatalogProvider) (int64, error)
 	ReplaceUpstreamCatalog(context.Context, []UpstreamModel) error
 	ListUpstreamCatalog(context.Context) ([]UpstreamModel, error)
+	ReplaceListPriceCatalog(context.Context, []ListPriceRecord, int64) error
+	ListListPriceCatalog(context.Context) ([]ListPriceRecord, int64, error)
 	GetPricingSyncState(context.Context, string) (SyncState, error)
 	SavePricingSyncState(context.Context, SyncState) error
 	UpdatePricingSyncSchedule(context.Context, string, int64) error
@@ -91,8 +93,20 @@ type SyncResult struct {
 }
 
 // catalogCacheTTL lets catalog-only reconciliation reuse a recent download: a
-// burst of CPA configuration changes must not become a burst of fetches.
+// price book changes on the order of days, so refetching every few minutes would
+// only add requests, and a burst of CPA configuration changes must not become a
+// burst of fetches.
 const catalogCacheTTL = 15 * time.Minute
+
+// listPriceCacheTTL keeps one stored list-price download current across the syncs
+// and interactive saves of the hour. The snapshot lives in SQLite, so the TTL
+// only decides when to ask the network again; it never decides whether a verified
+// maker price is available.
+const listPriceCacheTTL = time.Hour
+
+// listPriceRetryInterval is how long a failed list-price download waits before the
+// next attempt. The stored snapshot stays in use meanwhile.
+const listPriceRetryInterval = 15 * time.Minute
 
 // Service keeps the current CPA catalog and its prices fresh with zero operator
 // setup. Catalog changes are coalesced, custom rows win, links are honoured, and
@@ -107,22 +121,37 @@ type Service struct {
 	autoSyncIntervalHours int64
 	clock                 func() time.Time
 
-	mu                  sync.Mutex
-	running             bool
-	stopped             bool
-	wakeCh              chan struct{}
-	pending             bool
-	force               bool
-	rootCtx             context.Context
-	workers             sync.WaitGroup
-	syncMu              sync.Mutex
-	catalogStoreMu      sync.Mutex
-	catalogMu           sync.Mutex
-	cachedCatalog       *Catalog
-	cachedAt            time.Time
-	catalogGen          uint64
-	endpointChecked     map[string]bool
+	mu              sync.Mutex
+	running         bool
+	stopped         bool
+	wakeCh          chan struct{}
+	pending         bool
+	force           bool
+	rootCtx         context.Context
+	workers         sync.WaitGroup
+	syncMu          sync.Mutex
+	catalogStoreMu  sync.Mutex
+	catalogMu       sync.Mutex
+	cachedCatalog   *Catalog
+	cachedAt        time.Time
+	catalogGen      uint64
+	endpointChecked map[string]bool
+	// catalogLookup is the lookup that built the cached catalog. A save that reuses
+	// that catalog reuses its answers too: without this, a model found to have no
+	// maker endpoint while the list prices were unreachable would look like one whose
+	// list-price state was never decided.
+	catalogLookup       endpointLookup
 	endpointBatchBudget time.Duration
+
+	// listPriceMu guards the cached list-price snapshot and its download budget.
+	// The rows themselves live in SQLite beside the OpenRouter catalog.
+	listPriceMu      sync.Mutex
+	listPriceCatalog *ListPriceCatalog
+	listPriceAt      time.Time
+	listPriceBudget  time.Duration
+	// listPriceRetryAt defers the next download after one failed, so an outage does
+	// not make every eligible save wait out the full timeout.
+	listPriceRetryAt time.Time
 
 	// Protected by priceWrites. An interactive price saved during a refresh
 	// supersedes the older in-flight endpoint result for the same upstream.
@@ -385,10 +414,10 @@ const (
 // currentCatalog returns the freshest snapshot available without the network
 // when allowed: the in-memory download, then the stored snapshot. A refresh, or
 // a process that has never stored one, downloads.
-func (s *Service) currentCatalog(ctx context.Context, refresh bool, models map[string]string, observed map[string]ObservedModel) (Catalog, map[string]bool, error) {
+func (s *Service) currentCatalog(ctx context.Context, refresh bool, models map[string]string, observed map[string]ObservedModel) (Catalog, endpointLookup, error) {
 	if !refresh {
 		if catalog, ok := s.localCatalog(ctx); ok {
-			return catalog, nil, nil
+			return catalog, endpointLookup{}, nil
 		}
 	}
 	// Remember interactive endpoint saves that occur while the network is in
@@ -398,14 +427,15 @@ func (s *Service) currentCatalog(ctx context.Context, refresh bool, models map[s
 	s.priceWrites.Unlock()
 	catalog, err := s.fetcher.Fetch(ctx)
 	if err != nil {
-		return Catalog{}, nil, err
+		return Catalog{}, endpointLookup{}, err
 	}
 	if catalog.index == nil {
 		catalog = NewCatalog(catalog.Models, catalog.FetchedAt)
 	}
-	checked := s.enrichCatalogEndpoints(ctx, &catalog, models, observed)
+	lookup := s.enrichCatalogEndpoints(ctx, &catalog, models, observed)
+	checked, listPriceUnreached := lookup.checked, lookup.listPriceUnreached
 	if err := ctx.Err(); err != nil {
-		return Catalog{}, nil, err
+		return Catalog{}, endpointLookup{}, err
 	}
 	s.priceWrites.Lock()
 	defer s.priceWrites.Unlock()
@@ -452,14 +482,15 @@ func (s *Service) currentCatalog(ctx context.Context, refresh bool, models map[s
 		catalog = NewCatalog(catalog.Models, catalog.FetchedAt)
 	}
 	if err := s.store.ReplaceUpstreamCatalog(ctx, catalog.Models); err != nil {
-		return Catalog{}, nil, err
+		return Catalog{}, endpointLookup{}, err
 	}
 	s.catalogMu.Lock()
 	s.catalogGen++
 	s.cachedCatalog, s.cachedAt = &catalog, s.clock()
 	s.endpointChecked = checked
+	s.catalogLookup = endpointLookup{checked: checked, listPriceUnreached: listPriceUnreached}
 	s.catalogMu.Unlock()
-	return catalog, checked, nil
+	return catalog, endpointLookup{checked: checked, listPriceUnreached: listPriceUnreached}, nil
 }
 
 func withEndpointRates(model, endpoint UpstreamModel) UpstreamModel {
@@ -481,14 +512,32 @@ func endpointRatesFromPrice(price ModelPrice) UpstreamModel {
 	}
 }
 
-func (s *Service) enrichCatalogEndpoints(ctx context.Context, catalog *Catalog, models map[string]string, observed map[string]ObservedModel) map[string]bool {
+// endpointLookup is what one enrichment pass learned: which upstream models were
+// looked up, and whether the maker list prices could be reached at all. Both travel
+// with the sync result, because a later interactive save uses the same download
+// machinery and would otherwise rewrite the answer for a lookup it did not make.
+type endpointLookup struct {
+	checked            map[string]bool
+	listPriceUnreached bool
+}
+
+// listPriceRead is what one read of the maker list prices could do. The two answers
+// differ on purpose: a stored or in-memory snapshot is usable while the source itself
+// may not have answered, and only an unanswered source lets a list-tagged rate stand.
+type listPriceRead struct {
+	catalog   ListPriceCatalog
+	available bool
+	reached   bool
+}
+
+func (s *Service) enrichCatalogEndpoints(ctx context.Context, catalog *Catalog, models map[string]string, observed map[string]ObservedModel) endpointLookup {
 	endpointFetcher, ok := s.fetcher.(EndpointFetcher)
 	if !ok || len(catalog.Models) == 0 {
-		return nil
+		return endpointLookup{}
 	}
 	targets := s.collectEndpointTargets(ctx, *catalog, models, observed)
 	if len(targets) == 0 {
-		return map[string]bool{}
+		return endpointLookup{checked: map[string]bool{}}
 	}
 	budget := s.endpointBatchBudget
 	if budget <= 0 {
@@ -541,6 +590,7 @@ func (s *Service) enrichCatalogEndpoints(ctx context.Context, catalog *Catalog, 
 
 	checked := make(map[string]bool, len(targets))
 	changed := false
+	var uncorroborated []int
 	for i, target := range targets {
 		res := updates[i]
 		if res.checked {
@@ -549,12 +599,176 @@ func (s *Service) enrichCatalogEndpoints(ctx context.Context, catalog *Catalog, 
 		if res.updated {
 			catalog.Models[res.index] = res.model
 			changed = true
+			continue
+		}
+		// A lookup that succeeded and found no maker endpoint leaves the rate
+		// OpenRouter publishes, which for an open-weight model is often the cheapest
+		// reseller's floor. Those are the only rows a maker's list price may raise.
+		if res.checked {
+			// The lookup may also have learned the model's output modalities without
+			// choosing a rate. That decides whether a token list price applies at all, so
+			// it is kept even when the rate is not.
+			if len(res.model.OutputModalities) > 0 {
+				catalog.Models[res.index].OutputModalities = res.model.OutputModalities
+			}
+			uncorroborated = append(uncorroborated, res.index)
+		}
+	}
+	reached := true
+	if len(uncorroborated) > 0 {
+		listPrices := s.listPrices(ctx)
+		reached = listPrices.reached
+		if listPrices.available && corroborateWith(listPrices.catalog, catalog, uncorroborated) {
+			changed = true
 		}
 	}
 	if changed {
 		*catalog = NewCatalog(catalog.Models, catalog.FetchedAt)
 	}
-	return checked
+	return endpointLookup{checked: checked, listPriceUnreached: !reached}
+}
+
+// corroborateWith raises the reseller-floor rate of the named catalog rows to the
+// maker's own published list price, when that price only raises it. One download
+// serves every model, and a model with no listing keeps the rate it had.
+func corroborateWith(listPrices ListPriceCatalog, catalog *Catalog, indexes []int) bool {
+	changed := false
+	for _, index := range indexes {
+		if index < 0 || index >= len(catalog.Models) || len(catalog.Models[index].Tiers) > 0 {
+			continue
+		}
+		model := catalog.Models[index]
+		price, corroborated := listPrices.Corroborate(model)
+		if !corroborated {
+			continue
+		}
+		catalog.Models[index] = withListPrice(model, price)
+		changed = true
+	}
+	return changed
+}
+
+// listPrices returns the maker list-price catalog. The rows live in SQLite, like
+// the OpenRouter catalog: a download is stored whole, so a restart, an offline
+// period or a failed request still has a verified maker price to corroborate a
+// reseller floor with. A download happens at most once per listPriceCacheTTL, and
+// not again until a retry interval after one fails — an outage must not turn every
+// eligible save into a twenty-second wait.
+func (s *Service) listPrices(ctx context.Context) listPriceRead {
+	s.listPriceMu.Lock()
+	if s.listPriceCatalog != nil && s.clock().Sub(s.listPriceAt) < listPriceCacheTTL {
+		catalog := *s.listPriceCatalog
+		s.listPriceMu.Unlock()
+		return listPriceRead{catalog: catalog, available: true, reached: true}
+	}
+	s.listPriceMu.Unlock()
+
+	records, fetchedAtMS, err := s.store.ListListPriceCatalog(ctx)
+	if err != nil {
+		s.logger.Debug("stored maker list prices unreadable", "error", err)
+	}
+	if len(records) > 0 {
+		fetchedAt := time.UnixMilli(fetchedAtMS)
+		stored := NewListPriceCatalog(records)
+		s.listPriceMu.Lock()
+		// A newer snapshot may already be in memory when storing the last download
+		// failed; the older stored copy must not replace it.
+		if s.listPriceCatalog == nil || s.listPriceAt.Before(fetchedAt) {
+			s.listPriceCatalog, s.listPriceAt = &stored, fetchedAt
+		}
+		s.listPriceMu.Unlock()
+		if s.clock().Sub(fetchedAt) < listPriceCacheTTL {
+			return listPriceRead{catalog: stored, available: true, reached: true}
+		}
+	}
+
+	// A failed download waits before the next attempt, keeping the snapshot in hand.
+	s.listPriceMu.Lock()
+	if retryAt := s.listPriceRetryAt; !retryAt.IsZero() && s.clock().Before(retryAt) {
+		s.listPriceMu.Unlock()
+		return s.listPriceFallback()
+	}
+	s.listPriceMu.Unlock()
+
+	fetcher, ok := s.fetcher.(ListPriceFetcher)
+	if !ok {
+		return s.listPriceFallback()
+	}
+	budget := s.listPriceBudget
+	if budget <= 0 {
+		budget = listPriceTimeout
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	downloaded, err := fetcher.FetchListPrices(fetchCtx)
+	if err != nil || len(downloaded.records()) == 0 {
+		// An empty payload decodes successfully, so it is only ever a failed read. A
+		// download that is not a usable snapshot never replaces one that is.
+		if err != nil {
+			s.logger.Debug("maker list prices unavailable; keeping stored rates", "error", err)
+		} else {
+			s.logger.Debug("maker list prices came back empty; keeping stored rates")
+		}
+		if ctx.Err() != nil {
+			// The caller gave up, so this attempt says nothing about the source. Waiting
+			// out a retry interval here would withhold list prices from every other
+			// caller because one request ended early.
+			return s.listPriceFallback()
+		}
+		s.listPriceMu.Lock()
+		s.listPriceRetryAt = s.clock().Add(listPriceRetryInterval)
+		s.listPriceMu.Unlock()
+		return s.listPriceFallback()
+	}
+	if err := s.store.ReplaceListPriceCatalog(ctx, downloaded.records(), s.clock().UnixMilli()); err != nil {
+		// A store failure must not lose a good download: the catalog stays usable for
+		// this run, and the next sync rewrites it.
+		s.logger.Warn("maker list prices could not be stored", "error", err)
+	}
+	s.listPriceMu.Lock()
+	s.listPriceCatalog, s.listPriceAt = &downloaded, s.clock()
+	s.listPriceRetryAt = time.Time{}
+	s.listPriceMu.Unlock()
+	return listPriceRead{catalog: downloaded, available: true, reached: true}
+}
+
+// listPriceSnapshot returns the maker list prices already in hand, without the
+// network. A read-only caller such as a preview uses this, so showing a proposal
+// never refreshes or replaces the shared stored snapshot.
+func (s *Service) listPriceSnapshot(ctx context.Context, allowDownload bool) listPriceRead {
+	if allowDownload {
+		return s.listPrices(ctx)
+	}
+	s.listPriceMu.Lock()
+	if s.listPriceCatalog != nil {
+		catalog := *s.listPriceCatalog
+		s.listPriceMu.Unlock()
+		return listPriceRead{catalog: catalog, available: true}
+	}
+	s.listPriceMu.Unlock()
+	records, _, err := s.store.ListListPriceCatalog(ctx)
+	if err != nil || len(records) == 0 {
+		return listPriceRead{}
+	}
+	stored := NewListPriceCatalog(records)
+	s.listPriceMu.Lock()
+	if s.listPriceCatalog == nil {
+		s.listPriceCatalog = &stored
+	}
+	s.listPriceMu.Unlock()
+	return listPriceRead{catalog: stored, available: true}
+}
+
+// listPriceFallback reports the snapshot already in hand after a source that did not
+// answer. It is marked unreached, which is what lets a previously verified list price
+// survive this sync instead of being re-derived from a reseller floor.
+func (s *Service) listPriceFallback() listPriceRead {
+	s.listPriceMu.Lock()
+	defer s.listPriceMu.Unlock()
+	if s.listPriceCatalog != nil {
+		return listPriceRead{catalog: *s.listPriceCatalog, available: true}
+	}
+	return listPriceRead{}
 }
 
 func (s *Service) collectEndpointTargets(ctx context.Context, catalog Catalog, models map[string]string, observed map[string]ObservedModel) []UpstreamModel {
@@ -615,12 +829,20 @@ type stagedEndpointPatch struct {
 	enriched UpstreamModel
 	updated  bool
 	failed   bool
+	// listPriceUnreached reports that the maker list prices could not be read for
+	// this save, so a rate already verified from them must be kept rather than
+	// re-derived from the catalog's reseller floor.
+	listPriceUnreached bool
 }
 
 // stageModeEndpoints lazily resolves endpoint pricing for an upstream model
 // selected interactively (e.g., manual link or preview) when it was not yet
 // checked in the current sync snapshot. Runs outside priceWrites.Lock().
-func (s *Service) stageModeEndpoints(ctx context.Context, change ModeChange) (*stagedEndpointPatch, bool) {
+//
+// allowDownload is false for a preview: previewing must not write anything, and a
+// maker list price it needed would replace the shared stored snapshot. A preview
+// reads the snapshot already in hand and reports the rate it can honestly show.
+func (s *Service) stageModeEndpoints(ctx context.Context, change ModeChange, allowDownload bool) (*stagedEndpointPatch, bool) {
 	if change.Channel != "" || (change.Mode != ModeLinked && change.Mode != ModeAuto) {
 		return nil, false
 	}
@@ -657,8 +879,15 @@ func (s *Service) stageModeEndpoints(ctx context.Context, change ModeChange) (*s
 	key := strings.ToLower(upstream.ID)
 	s.catalogMu.Lock()
 	alreadyChecked := s.catalogGen == gen && s.endpointChecked[key]
+	checkedLookup := s.catalogLookup
 	s.catalogMu.Unlock()
 	if alreadyChecked {
+		// The catalog already holds this model's answer, so nothing is fetched. Its
+		// list-price state travels with it either way, so a rate that answer could not
+		// confirm is still replaced by the saved one instead of the reseller floor.
+		if checkedLookup.listPriceUnreached {
+			return &stagedEndpointPatch{key: key, gen: gen, listPriceUnreached: true}, false
+		}
 		return nil, false
 	}
 	epCtx, cancel := context.WithTimeout(ctx, endpointFetchTimeout)
@@ -666,6 +895,18 @@ func (s *Service) stageModeEndpoints(ctx context.Context, change ModeChange) (*s
 	enriched, updated, err := endpointFetcher.FetchModelEndpoints(epCtx, upstream)
 	if err != nil {
 		return &stagedEndpointPatch{key: key, gen: gen, failed: true}, false
+	}
+	if !updated {
+		// The model has no maker endpoint, so the operator's link would follow the
+		// cheapest reseller's floor. The maker's own list price speaks for it instead
+		// when it only raises the rate.
+		listPrices := s.listPriceSnapshot(ctx, allowDownload)
+		if listPrices.available {
+			if price, corroborated := listPrices.catalog.Corroborate(enriched); corroborated {
+				return &stagedEndpointPatch{key: key, gen: gen, enriched: withListPrice(enriched, price), updated: true}, true
+			}
+		}
+		return &stagedEndpointPatch{key: key, gen: gen, enriched: enriched, listPriceUnreached: !listPrices.reached}, true
 	}
 	return &stagedEndpointPatch{key: key, gen: gen, enriched: enriched, updated: updated}, true
 }
@@ -847,11 +1088,11 @@ func (s *Service) syncOnce(ctx context.Context, refreshPrices bool) (result Sync
 		}
 	}
 	var catalog Catalog
-	var checked map[string]bool
+	var lookup endpointLookup
 	if needCatalog {
 		// The download happens outside the write lock: an operator edit must not
 		// wait on the network.
-		catalog, checked, err = s.currentCatalog(ctx, refreshPrices, models, observed)
+		catalog, lookup, err = s.currentCatalog(ctx, refreshPrices, models, observed)
 		if err != nil {
 			return result, err
 		}
@@ -864,11 +1105,11 @@ func (s *Service) syncOnce(ctx context.Context, refreshPrices bool) (result Sync
 		// returned but before this lock was acquired.
 		s.catalogMu.Lock()
 		if s.cachedCatalog != nil {
-			catalog, checked = *s.cachedCatalog, s.endpointChecked
+			catalog, lookup = *s.cachedCatalog, s.catalogLookup
 		}
 		s.catalogMu.Unlock()
 	}
-	result, err = s.reconcilePrices(ctx, models, observed, catalog, checked, refreshPrices, pruned)
+	result, err = s.reconcilePrices(ctx, models, observed, catalog, lookup, refreshPrices, pruned)
 	s.priceWrites.Unlock()
 	if err != nil {
 		return result, err
@@ -888,7 +1129,8 @@ func (s *Service) observedModels(ctx context.Context) (map[string]ObservedModel,
 }
 
 // reconcilePrices runs with priceWrites held.
-func (s *Service) reconcilePrices(ctx context.Context, models map[string]string, observed map[string]ObservedModel, catalog Catalog, checked map[string]bool, refreshPrices bool, pruned int64) (SyncResult, error) {
+func (s *Service) reconcilePrices(ctx context.Context, models map[string]string, observed map[string]ObservedModel, catalog Catalog, lookup endpointLookup, refreshPrices bool, pruned int64) (SyncResult, error) {
+	checked := lookup.checked
 	result := SyncResult{Pruned: pruned}
 	existing, err := s.store.ListModelPrices(ctx)
 	if err != nil {
@@ -942,10 +1184,11 @@ func (s *Service) reconcilePrices(ctx context.Context, models map[string]string,
 		if hasPrice && previous.PriceMultiplier > 0 {
 			multiplier = previous.PriceMultiplier
 		}
+		// A verified rate survives the lookup that failed to confirm it: the endpoint
+		// lookup, or the maker list prices a model without an endpoint depends on.
 		if hasPrice && previous.Source == SourceOpenRouter &&
 			strings.EqualFold(previous.UpstreamID, upstream.ID) &&
-			previous.EndpointProvider != "" && upstream.EndpointProvider == "" &&
-			!checked[strings.ToLower(upstream.ID)] {
+			previous.EndpointProvider != "" && s.rateSurvivesLookup(previous, upstream, checked, lookup) {
 			upstream.PromptPricePer1M = previous.PromptPricePer1M
 			upstream.CompletionPer1M = previous.CompletionPer1M
 			upstream.CacheReadPer1M = previous.CacheReadPer1M
@@ -962,6 +1205,22 @@ func (s *Service) reconcilePrices(ctx context.Context, models map[string]string,
 	}
 	result.Updated = int64(len(rows))
 	return result, nil
+}
+
+// rateSurvivesLookup reports whether a saved rate must outrank what this sync could
+// derive for the same upstream. A maker endpoint that answered now always wins, and
+// an unanswered lookup keeps the rate it could not reconfirm. So does a saved list
+// price when the list prices were unreachable: the stored snapshot may be older than
+// the listing that rate came from, and a list price may raise a catalog rate but
+// never lower one — including by falling back to an older download of itself.
+func (s *Service) rateSurvivesLookup(previous ModelPrice, upstream UpstreamModel, checked map[string]bool, lookup endpointLookup) bool {
+	if upstream.EndpointProvider != "" && upstream.EndpointTag != ListPriceTag {
+		return false
+	}
+	if previous.EndpointTag == ListPriceTag && lookup.listPriceUnreached {
+		return true
+	}
+	return upstream.EndpointProvider == "" && !checked[strings.ToLower(upstream.ID)]
 }
 
 // resolveUpstream applies an operator's link before any automatic match: a
@@ -1270,7 +1529,7 @@ func (s *Service) SetModelModeChecked(ctx context.Context, change ModeChange, ch
 	change.Model = strings.TrimSpace(change.Model)
 	change.Channel = strings.TrimSpace(change.Channel)
 	change.UpstreamID = strings.TrimSpace(change.UpstreamID)
-	patch, hasPatch := s.stageModeEndpoints(ctx, change)
+	patch, hasPatch := s.stageModeEndpoints(ctx, change, true)
 	s.priceWrites.Lock()
 	defer s.priceWrites.Unlock()
 	if patch != nil {
@@ -1329,7 +1588,7 @@ func (s *Service) PreviewModeChange(ctx context.Context, change ModeChange) (Mod
 	change.Model = strings.TrimSpace(change.Model)
 	change.Channel = strings.TrimSpace(change.Channel)
 	change.UpstreamID = strings.TrimSpace(change.UpstreamID)
-	patch, _ := s.stageModeEndpoints(ctx, change)
+	patch, _ := s.stageModeEndpoints(ctx, change, false)
 	row, _, _, err := s.resolveModeChange(ctx, change, patch)
 	row.Mode = change.Mode
 	return row, err
@@ -1405,18 +1664,16 @@ func (s *Service) resolveModeChange(ctx context.Context, change ModeChange, patc
 		if patch != nil && patch.gen == gen && strings.EqualFold(upstream.ID, patch.key) {
 			if patch.updated {
 				upstream = patch.enriched
-			} else if patch.failed && upstream.EndpointProvider == "" {
-				// An endpoint lookup may fail after a previous save succeeded but
-				// its catalog update failed. Keep that same model's verified rate.
-				previous, err := s.store.ListModelPrices(ctx)
-				if err != nil {
+			} else if (patch.failed || patch.listPriceUnreached) && upstream.EndpointProvider == "" {
+				// The maker's rate this model was priced by may be missing from the
+				// catalog without being wrong: an endpoint lookup can fail, and after a
+				// restart a maker list price lives only on the stored price row. Saving
+				// anything — even just a multiplier — must not rewrite it back down to
+				// the reseller floor the catalog happens to hold.
+				if previous, found, err := s.verifiedRateFor(ctx, change.Model, upstream.ID); err != nil {
 					return ModelPrice{}, "", "", err
-				}
-				for _, price := range previous {
-					if price.Model == change.Model && price.Source == SourceOpenRouter && price.EndpointProvider != "" && strings.EqualFold(price.UpstreamID, upstream.ID) {
-						upstream = withEndpointRates(upstream, endpointRatesFromPrice(price))
-						break
-					}
+				} else if found && (patch.failed || previous.EndpointTag == ListPriceTag) {
+					upstream = withEndpointRates(upstream, endpointRatesFromPrice(previous))
 				}
 			}
 		}
@@ -1464,6 +1721,67 @@ func candidateFor(catalog Catalog, target, mode, link string) (Candidate, bool) 
 		}
 	}
 	return Candidate{}, false
+}
+
+// UnverifiedPins reports the linked prices that rest on name resemblance alone:
+// no configured name of the model resolves in the catalog, yet the pin's slug is
+// close enough that a similarity rank would have offered it. Such a link is how
+// a lookalike becomes a model's price source unnoticed, because nothing in the
+// catalog confirms it. A pin automatic matching does find is reported through
+// Candidates instead, together with the model it now matches, and a pin on a name
+// this model shares nothing with stays the operator's own choice.
+func (s *Service) UnverifiedPins(ctx context.Context, prices []ModelPrice) (map[string]bool, error) {
+	if s == nil || s.store == nil {
+		return nil, errors.New("pricing service is not initialized")
+	}
+	result := map[string]bool{}
+	linked := make([]ModelPrice, 0, len(prices))
+	for _, price := range prices {
+		if price.Mode == ModeLinked {
+			linked = append(linked, price)
+		}
+	}
+	if len(linked) == 0 {
+		return result, nil
+	}
+	catalog, ok := s.localCatalog(ctx)
+	if !ok {
+		return result, nil
+	}
+	models, err := s.store.ListPricingModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, price := range linked {
+		target, inCatalog := models[price.Model]
+		if !inCatalog {
+			target = price.Model
+		}
+		if _, matched := catalog.MatchModel(target); !matched && resemblesName(target, price.UpstreamID) {
+			result[price.Model] = true
+		}
+	}
+	return result, nil
+}
+
+// verifiedRateFor returns the price row already priced from a verified maker rate
+// for this model, when its upstream is still the same. Such a rate is stored on the
+// price row and nowhere else, so this is what keeps it across a restart that happens
+// while the maker's own data is unreachable.
+func (s *Service) verifiedRateFor(ctx context.Context, model, upstreamID string) (ModelPrice, bool, error) {
+	previous, err := s.store.ListModelPrices(ctx)
+	if err != nil {
+		return ModelPrice{}, false, err
+	}
+	for _, price := range previous {
+		if price.Model != model || price.Source != SourceOpenRouter || price.EndpointProvider == "" {
+			continue
+		}
+		if strings.EqualFold(price.UpstreamID, upstreamID) {
+			return price, true, nil
+		}
+	}
+	return ModelPrice{}, false, nil
 }
 
 // acknowledgeCandidate records the candidate an operator decided against by

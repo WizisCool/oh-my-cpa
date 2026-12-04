@@ -41,8 +41,9 @@ type openRouterEndpointsEnvelope struct {
 }
 
 // FetchModelEndpoints downloads provider-level endpoint pricing for model and
-// returns an updated UpstreamModel when an endpoint yields a preferred rate.
-// Models without published endpoints return (model, false, nil).
+// returns an updated UpstreamModel when the maker's own endpoint yields a rate.
+// Models without a published official endpoint return (model, false, nil), so
+// the model-level rate OpenRouter publishes stays in effect.
 func (c *OpenRouterClient) FetchModelEndpoints(ctx context.Context, model UpstreamModel) (UpstreamModel, bool, error) {
 	if c == nil || c.client == nil {
 		return model, false, fmt.Errorf("pricing client is not initialized")
@@ -126,8 +127,8 @@ type scoredEndpoint struct {
 	hasCacheInfo int
 }
 
-// SelectPreferredEndpoint picks the most representative standard-tier rate from
-// a model's OpenRouter provider endpoints:
+// SelectPreferredEndpoint picks the model maker's own rate from a model's
+// OpenRouter provider endpoints:
 //
 //  1. Active, standard-tier endpoints (excluding flex/priority/spot/batch flavors;
 //     when a model publishes only non-standard tiers everywhere, all valid
@@ -136,8 +137,12 @@ type scoredEndpoint struct {
 //     Google AI Studio/Google, DeepSeek, Z.AI, Alibaba, Moonshot AI).
 //  3. Authorized first-tier cloud hosts for closed-model authors when the maker
 //     does not expose a direct endpoint (e.g. Amazon Bedrock for Claude).
-//  4. Non-discounted, full-context, non-fp4 mainstream consensus (modal rate
-//     shared by >=2 providers) or median rate when only third-party hosts exist.
+//
+// Only those hosts speak for the model's price. A reseller's rate is a retail
+// price for one route, not the model's price, and its presence — or a rate it
+// happens to share with other resellers — never makes it one. A model with no
+// official host returns ok=false and keeps the rate OpenRouter publishes for the
+// model itself.
 func SelectPreferredEndpoint(model UpstreamModel, endpoints []OpenRouterEndpoint) (OpenRouterEndpoint, decodedRates, bool) {
 	candidates := make([]scoredEndpoint, 0, len(endpoints))
 	for _, ep := range endpoints {
@@ -182,128 +187,39 @@ func SelectPreferredEndpoint(model UpstreamModel, endpoints []OpenRouterEndpoint
 	// endpoints everywhere intentionally fall through so provenance remains visible.
 	candidates = preferFilter(candidates, func(item scoredEndpoint) bool { return isStandardEndpointTier(item.ep) })
 
-	// Tier 1: first-party maker provider.
-	firstParty := firstPartyProvidersForAuthor(model.Author)
-	if len(firstParty) > 0 {
-		var maker []scoredEndpoint
-		for _, item := range candidates {
-			if providerIndex(item.ep.ProviderName, firstParty) >= 0 {
-				maker = append(maker, item)
-			}
-		}
-		if len(maker) > 0 {
-			sortEndpointPreferences(maker, firstParty)
-			return maker[0].ep, maker[0].rates, true
-		}
-	} else {
-		authorKey := normalizeProviderKey(model.Author)
-		if authorKey != "" {
-			var maker []scoredEndpoint
-			for _, item := range candidates {
-				if normalizeProviderKey(item.ep.ProviderName) == authorKey {
-					maker = append(maker, item)
-				}
-			}
-			if len(maker) > 0 {
-				sortEndpointPreferences(maker, nil)
-				return maker[0].ep, maker[0].rates, true
-			}
+	official := officialProvidersFor(model)
+	hosts := make([]scoredEndpoint, 0, len(candidates))
+	for _, item := range candidates {
+		if isOfficialHost(model, official, item.ep) {
+			hosts = append(hosts, item)
 		}
 	}
-
-	// Tier 1.5: authorized enterprise cloud hosts for closed-model authors.
-	if clouds := authorizedCloudProvidersForAuthor(model.Author); len(clouds) > 0 {
-		var cloud []scoredEndpoint
-		for _, item := range candidates {
-			if providerIndex(item.ep.ProviderName, clouds) >= 0 {
-				cloud = append(cloud, item)
-			}
-		}
-		if len(cloud) > 0 {
-			sortEndpointPreferences(cloud, clouds)
-			return cloud[0].ep, cloud[0].rates, true
-		}
+	if len(hosts) == 0 {
+		return OpenRouterEndpoint{}, decodedRates{}, false
 	}
-
-	// Tier 2: multi-provider open-weight fallback — exclude discounts, severely
-	// truncated contexts, and low-precision fp4/int4 resellers when standard hosts exist.
-	clean := preferFilter(candidates, func(item scoredEndpoint) bool { return item.discount == 0 })
-	if model.ContextLength > 0 {
-		clean = preferFilter(clean, func(item scoredEndpoint) bool {
-			return item.ep.ContextLength == 0 || item.ep.ContextLength*2 >= model.ContextLength
-		})
-	}
-	clean = preferFilter(clean, func(item scoredEndpoint) bool { return item.quantRank < 2 })
-
-	if winner, ok := pickConsensusEndpoint(clean); ok {
-		return winner.ep, winner.rates, true
-	}
-
-	// No strict modal consensus: pick the median by total token price to avoid
-	// outlier cheap resellers at the bottom or regional markups at the top.
-	sort.SliceStable(clean, func(i, j int) bool {
-		left, right := clean[i], clean[j]
-		leftSum := left.rates.prompt + left.rates.completion
-		rightSum := right.rates.prompt + right.rates.completion
-		if leftSum != rightSum {
-			return leftSum < rightSum
-		}
-		if left.rates.prompt != right.rates.prompt {
-			return left.rates.prompt < right.rates.prompt
-		}
-		if left.rates.completion != right.rates.completion {
-			return left.rates.completion < right.rates.completion
-		}
-		return endpointTieBreakLess(left, right)
-	})
-	median := clean[len(clean)/2]
-	return median.ep, median.rates, true
+	sortEndpointPreferences(hosts, official)
+	return hosts[0].ep, hosts[0].rates, true
 }
 
-func pickConsensusEndpoint(candidates []scoredEndpoint) (scoredEndpoint, bool) {
-	if len(candidates) < 2 {
-		return scoredEndpoint{}, false
-	}
-	type rateGroup struct {
-		items     []scoredEndpoint
-		providers map[string]struct{}
-	}
-	groups := make(map[string]*rateGroup, len(candidates))
-	order := make([]string, 0, len(candidates))
-	for _, item := range candidates {
-		key := fmt.Sprintf("%.12g|%.12g", item.rates.prompt, item.rates.completion)
-		group, exists := groups[key]
-		if !exists {
-			group = &rateGroup{providers: make(map[string]struct{})}
-			groups[key] = group
-			order = append(order, key)
-		}
-		group.items = append(group.items, item)
-		provider := strings.ToLower(strings.TrimSpace(item.ep.ProviderName))
-		if provider == "" {
-			provider = strings.ToLower(strings.TrimSpace(item.ep.Tag))
-		}
-		group.providers[provider] = struct{}{}
-	}
-	bestKey := ""
-	bestCount := 0
-	tied := false
-	for _, key := range order {
-		count := len(groups[key].providers)
-		if count > bestCount {
-			bestKey = key
-			bestCount = count
-			tied = false
-		} else if count == bestCount {
-			tied = true
+// officialProvidersFor ranks the provider names that may speak for a model's
+// price: the maker's own hosting, then an authorized cloud for a closed-model
+// author. An author with no known maker is identified by its namespace instead.
+func officialProvidersFor(model UpstreamModel) []string {
+	providers := firstPartyProvidersForAuthor(model.Author)
+	for _, cloud := range authorizedCloudProvidersForAuthor(model.Author) {
+		if providerIndex(cloud, providers) < 0 {
+			providers = append(providers, cloud)
 		}
 	}
-	if bestCount < 2 || tied {
-		return scoredEndpoint{}, false
+	return providers
+}
+
+func isOfficialHost(model UpstreamModel, official []string, ep OpenRouterEndpoint) bool {
+	if len(official) > 0 {
+		return providerIndex(ep.ProviderName, official) >= 0
 	}
-	winners := append([]scoredEndpoint(nil), groups[bestKey].items...)
-	sortEndpointPreferences(winners, nil)
-	return winners[0], true
+	authorKey := normalizeProviderKey(model.Author)
+	return authorKey != "" && normalizeProviderKey(ep.ProviderName) == authorKey
 }
 
 func preferFilter(candidates []scoredEndpoint, keep func(scoredEndpoint) bool) []scoredEndpoint {

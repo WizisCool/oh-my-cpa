@@ -6,13 +6,15 @@ catalog downloads, edits and credential changes must not rewrite that evidence.
 
 ## Price selection
 
-OpenRouter's public model catalog is the only automatic source, fetched from fixed
-server-side OpenRouter URLs. For matched, linked, and top-suggested OpenRouter models,
-sync also resolves provider-level endpoint rates (preferring standard-tier first-party
-or mainstream consensus hosts over promotional/flex/quantized resellers), stores the
-chosen endpoint provenance alongside the rate. An empty endpoint list falls back to the
-model-level catalog entry; a failed lookup retains an existing verified endpoint rate
-when available. A persisted CPA
+OpenRouter's public model catalog is the one automatic source of the model catalog,
+its per-route prices and the endpoints that serve them, fetched from fixed server-side
+OpenRouter URLs. For matched, linked, and top-suggested OpenRouter models,
+sync also reads provider-level endpoint rates and applies one only when the model
+maker (or, for a closed-model author, an authorized first-tier cloud) publishes it.
+A reseller's rate is a retail price for one route, not the model's price, so a model
+with no official endpoint keeps the rate OpenRouter publishes for the model itself and
+records no endpoint. A failed lookup retains an existing verified endpoint rate when
+available. A persisted CPA
 catalog defines configured gateway routing and provider membership. Execution models
 and serving channels observed in recorded traffic (such as runtime-selected thinking-effort
 variants or pass-through models not enumerated by static discovery) extend **observed
@@ -25,15 +27,43 @@ authoritative current gateway routing configuration.
 - **Custom** preserves operator-entered rates and tiers across synchronization.
 
 Suggestions are advisory, not matches. Name similarity or a reasoning-effort suffix
-must not silently select a price. Ambiguous OAuth aliases remain visible without an
-automatic match; explicit links and custom prices remain authoritative. Matching is
-deterministic; its normalization and precedence belong to
+must not silently select a price, and the console never starts a model on a lookalike.
+A suggestion is only the requested name plus decorations a gateway appends — a release
+date, `latest`, a reasoning effort — and never a different version or model qualifier.
+Ambiguous OAuth aliases remain visible without an automatic match; explicit links and
+custom prices remain authoritative. A linked price that only name resemblance
+connects to its pin is marked unconfirmed in the book, so a lookalike link stays
+visible. Matching is deterministic; its normalization and precedence belong to
 [`internal/pricing`](../internal/pricing), not a duplicated vendor table here.
 
 OpenRouter's synced catalog also supplies model specifications, modalities, supported
 parameters, reasoning metadata, knowledge cutoff, and Hugging Face identifiers stored in
 `pricing_upstream_catalog` for Model Square and workspace context readouts; pricing and
 metadata matching stay separate so effort suffixes never alter automatic billing.
+
+When a model has no maker endpoint, the rate OpenRouter publishes for it is often the
+cheapest reseller's floor rather than the maker's own price. For exactly those models,
+sync corroborates the rate with the maker's published list price from
+`https://models.dev/api.json`. That catalog is downloaded at run time and stored in
+SQLite (`pricing_list_price_catalog`), exactly as the OpenRouter catalog is: it is
+replaced whole on every successful download, never edited by hand, and never committed
+to the repository, so nothing about a vendor's file has to be maintained here. A
+restart or an offline period still has a verified maker price to fall back on.
+
+A list price may only raise a rate, never lower one, and only for the same version —
+so a catalog entry that collapses several releases onto one newer model cannot lend its
+price. A maker that sells through separate regional platforms publishes one list per
+region (`StepFun (China)` lists 1.05043/3.00124 where `StepFun (Global)` lists 1/2.7);
+the global list is read first because that is the platform OpenRouter routes through,
+and a regional one only when the maker publishes nothing global. A rate already
+carrying tiers keeps them, because endpoint windows and long-context steps are precise
+evidence a single flat list price cannot represent. Only text-token models are
+corroborated at all, a model the catalog prices at zero keeps that zero, and a list
+record whose own name and canonical identity disagree about the version is dropped
+whole — so a catalog that collapses releases onto one newer model cannot lend its
+price. The chosen rate is recorded with the
+maker as its source and the `list` tag, and the console reads it as a list price rather
+than an endpoint.
 
 A channel-specific custom price overrides the shared model price for that channel.
 Removing an override appends a tombstone so later requests use shared pricing without

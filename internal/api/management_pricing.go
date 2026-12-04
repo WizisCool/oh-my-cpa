@@ -207,6 +207,10 @@ type pricingModelDTO struct {
 	// Candidate is an OpenRouter model a custom or linked price could follow
 	// that the operator has not seen yet.
 	Candidate *pricingCandidateDTO `json:"candidate,omitempty"`
+	// PinUnverified marks a linked price that only name resemblance connects to its
+	// pin: no configured name of the model resolves in the catalog, so nothing
+	// confirms the link.
+	PinUnverified bool `json:"pin_unverified,omitempty"`
 }
 
 // History omits current-row bookkeeping, preserving its existing wire format.
@@ -440,9 +444,25 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 		slog.Warn("pricing candidates unavailable", "error", err)
 		partial, candidates = append(partial, "candidates"), nil
 	}
+	// Whether a pin rests on a name OpenRouter does not publish is advice beside
+	// the book too, and degrades the same way.
+	unverifiedPins := map[string]bool{}
+	if verifier, ok := h.pricing.(interface {
+		UnverifiedPins(context.Context, []pricing.ModelPrice) (map[string]bool, error)
+	}); ok {
+		if read, err := verifier.UnverifiedPins(ctx, rows); err != nil {
+			slog.Warn("pricing pin verification unavailable", "error", err)
+			partial = append(partial, "pins")
+		} else if read != nil {
+			unverifiedPins = read
+		}
+	}
 	models := make([]pricingModelDTO, 0, len(rows))
 	for _, row := range rows {
-		dto := pricingModelDTO{pricingModelPriceDTO: projectPricingModel(row), Usage: projectPricingUsage(modelUsage[row.Model])}
+		dto := pricingModelDTO{
+			pricingModelPriceDTO: projectPricingModel(row), Usage: projectPricingUsage(modelUsage[row.Model]),
+			PinUnverified: unverifiedPins[row.Model],
+		}
 		if candidate, ok := candidates[row.Model]; ok {
 			projected := projectPricingCandidate(candidate)
 			dto.Candidate = &projected

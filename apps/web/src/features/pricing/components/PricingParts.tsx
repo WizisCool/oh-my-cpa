@@ -1,5 +1,6 @@
 import type { MessageKey } from '../../../shared/i18n/catalog';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
+import { LIST_PRICE_TAG, endpointProvenance } from '../../../shared/types/pricingDisplay';
 import { joinPhrases } from '../../../shared/utils/format';
 import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import React from 'react';
@@ -159,7 +160,7 @@ export const RateGrid: React.FC<{
 
 export function distinctEndpointTag(provider?: string, tag?: string): string {
   const cleanTag = tag?.trim() ?? '';
-  if (!cleanTag) return '';
+  if (!cleanTag || cleanTag.toLowerCase() === LIST_PRICE_TAG) return '';
   const cleanProvider = provider?.trim() ?? '';
   if (cleanProvider && cleanTag.toLowerCase() === cleanProvider.toLowerCase()) return '';
   return cleanTag;
@@ -179,7 +180,7 @@ export const UpstreamSummary: React.FC<{ model: UpstreamModel; extra?: React.Rea
             <MetaLine className={styles['upstream-name']}>
               {model.name || ''}
               {model.context_length > 0 && t('pricing.context_length', { n: formatTokensFull(model.context_length) })}
-              {model.endpoint_provider ? t('pricing.endpoint.provider', { provider: model.endpoint_provider }) : ''}
+              {endpointProvenance(t, model.endpoint_provider, model.endpoint_tag)}
               {tag ? <span className={styles['upstream-endpoint-tag']}>{tag}</span> : ''}
             </MetaLine>
           )}
@@ -256,7 +257,7 @@ export const UpstreamPicker: React.FC<UpstreamPickerProps> = ({ models, suggesti
                 <span className={styles['picker-suggested']}>{t('pricing.editor.pick_suggested')}</span>
               )}
               {model.endpoint_provider && (
-                <span className={styles['picker-option-provider']}>{model.endpoint_provider}</span>
+                <span className={styles['picker-option-provider']}>{endpointProvenance(t, model.endpoint_provider, model.endpoint_tag)}</span>
               )}
               <span className={styles['picker-option-rates']}>
                 {formatRatePer1M(model.prompt_price_per_1m)} / {formatRatePer1M(model.completion_price_per_1m)}

@@ -1,6 +1,7 @@
 package pricing
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,6 +69,77 @@ func TestCatalogMatchMetadata(t *testing.T) {
 	for _, miss := range []string{"", "   ", "model-low-high", "gpt-5.10", "totally-unknown"} {
 		if got, ok := catalog.MatchMetadata(miss); ok {
 			t.Fatalf("MatchMetadata(%q) unexpectedly matched %q", miss, got.ID)
+		}
+	}
+}
+
+// A suggestion may only be the requested model under another spelling. A listed
+// name that would have to gain a version or a family qualifier is a different
+// model, and offering it is how a lookalike became the price source of a model
+// that OpenRouter does not list under that name at all.
+func TestSuggestKeepsIdentity(t *testing.T) {
+	catalog := NewCatalog([]UpstreamModel{
+		{ID: "deepseek/deepseek-v4-flash", Author: "deepseek"},
+		{ID: "deepseek/deepseek-v4-flash-0731", Author: "deepseek"},
+		{ID: "deepseek/deepseek-v4.1-flash", Author: "deepseek"},
+		{ID: "deepseek/deepseek-v4.1-flash-1017", Author: "deepseek"},
+		{ID: "deepseek/deepseek-chat", Author: "deepseek"},
+		{ID: "deepseek/deepseek-r1-0528", Author: "deepseek"},
+		{ID: "~deepseek/deepseek-flash-latest", Author: "deepseek"},
+		{ID: "openai/gpt-5.4", Author: "openai"},
+		{ID: "openai/gpt-5.4-mini", Author: "openai"},
+		{ID: "openai/gpt-5.1-mini", Author: "openai"},
+	}, time.Now())
+
+	cases := []struct {
+		model string
+		want  []string
+	}{
+		// No version to inherit: only the unversioned listing qualifies.
+		{"deepseek-flash", []string{"~deepseek/deepseek-flash-latest"}},
+		// A version never changes, and a dated release of the same version still does.
+		{"deepseek-v4.1-flash", []string{"deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1017"}},
+		{"deepseek-v4-flash", []string{"deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-flash-0731"}},
+		// A family qualifier is identity, not decoration.
+		{"deepseek-chat-high", []string{"deepseek/deepseek-chat"}},
+		// Effort decorations still resolve to their base model — and only to it: the
+		// non-mini model next to it is a different variant, not a spelling of this one.
+		{"gpt-5.4-mini-high", []string{"openai/gpt-5.4-mini"}},
+	}
+	for _, tc := range cases {
+		var got []string
+		for _, model := range catalog.Suggest(tc.model, 5) {
+			got = append(got, model.ID)
+		}
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Fatalf("Suggest(%q) = %v, want %v", tc.model, got, tc.want)
+		}
+	}
+	for _, similar := range []string{"deepseek", "deepseek-flash-high"} {
+		for _, model := range catalog.Suggest(similar, 5) {
+			if model.ID != "~deepseek/deepseek-flash-latest" {
+				t.Fatalf("Suggest(%q) offered the lookalike %q", similar, model.ID)
+			}
+		}
+	}
+}
+
+func TestModelVersion(t *testing.T) {
+	cases := map[string]string{
+		"deepseek-v4.1-flash":             "4.1",
+		"deepseek-v4-flash":               "4",
+		"gpt-5.4-mini-high":               "5.4",
+		"claude-3-5-sonnet":               "3.5",
+		"claude-3-7-sonnet":               "3.7",
+		"claude-sonnet-4.5":               "4.5",
+		"qwen3.8-max-0902":                "3.8",
+		"deepseek/deepseek-v4-flash":      "4",
+		"gpt-4o-2024-11-20":               "4",
+		"~deepseek/deepseek-flash-latest": "",
+	}
+	for name, want := range cases {
+		if got := modelVersion(name); got != want {
+			t.Fatalf("modelVersion(%q) = %q, want %q", name, got, want)
 		}
 	}
 }
