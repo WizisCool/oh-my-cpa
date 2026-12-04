@@ -12,6 +12,8 @@ export default {
   'recovery.detail_unknown': 'Chưa ghi nhận lần làm mới tự động nào.',
   'recovery.refresh_outcome_unknown_hint': 'Chưa rõ kết quả làm mới; đăng nhập lại bằng tài khoản gốc của thông tin xác thực này để nhận quyền mới.',
   'recovery.antigravity_terminal_oauth_grant_hint': 'Quyền OAuth Antigravity không còn hiệu lực; đăng nhập lại bằng tài khoản gốc của thông tin xác thực này.',
+  'recovery.account_restricted': 'Tài khoản bị hạn chế',
+  'recovery.account_on_hold_hint': 'Nhà cung cấp đã hạn chế tài khoản này. Hãy kiểm tra trạng thái với nhà cung cấp hoặc thay thế thông tin xác thực.',
   'recovery.tos_violation_hint': 'Upstream đã đình chỉ tài khoản này do vi phạm điều khoản dịch vụ; hãy gửi khiếu nại hoặc thay thế thông tin xác thực.',
   'recovery.validation_required_hint': 'Upstream yêu cầu xác minh tài khoản trước khi tiếp tục; hãy hoàn tất xác minh với nhà cung cấp.',
   'recovery.terminal_unauthorized_hint': 'Upstream từ chối tài khoản này bằng lỗi ủy quyền không thể làm mới; hãy kiểm tra thanh toán tài khoản hoặc thay thông tin xác thực.',

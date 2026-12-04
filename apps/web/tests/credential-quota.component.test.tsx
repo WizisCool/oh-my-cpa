@@ -586,11 +586,12 @@ describe('credential quota body details', () => {
 
 function renderCredentialRow(
   item: QuotaItem,
-  { onRefresh, onOpen = vi.fn(), onRename = vi.fn(async () => true), onRedeemCredit = vi.fn(), fileOverrides = {} }: {
+  { onRefresh, onOpen = vi.fn(), onRename = vi.fn(async () => true), onRedeemCredit = vi.fn(), onReauthenticate = vi.fn(), fileOverrides = {} }: {
     onRefresh?: () => void;
     onOpen?: CredentialActions['onOpen'];
     onRename?: CredentialActions['onRename'];
     onRedeemCredit?: CredentialActions['onRedeemCredit'];
+    onReauthenticate?: CredentialActions['onReauthenticate'];
     fileOverrides?: Partial<ManagementAuthFile>;
   } = {},
 ) {
@@ -599,7 +600,7 @@ function renderCredentialRow(
   const actions: CredentialActions = {
     isBusy: () => false, isRefreshingQuota: () => false, siwcBadge: () => undefined,
     onSelect: vi.fn(), onPick: vi.fn(), onToggle: vi.fn(), onDownload: vi.fn(), onDelete: vi.fn(), onOpen, onRename,
-    onRefreshQuota: onRefresh ?? vi.fn(), onClearCooldown: vi.fn(), onRedeemCredit, onReauthenticate: vi.fn(), onOpenSIWC: vi.fn(), onOpenModelRules: vi.fn(),
+    onRefreshQuota: onRefresh ?? vi.fn(), onClearCooldown: vi.fn(), onRedeemCredit, onReauthenticate, onOpenSIWC: vi.fn(), onOpenModelRules: vi.fn(),
   };
   if (!onRefresh) section.records = section.records.map((record) => ({ ...record, canRefreshQuota: false }));
   return render(
@@ -612,6 +613,22 @@ function renderCredentialRow(
 }
 
 describe('credential list row', () => {
+  it('opens targeted sign-in from a quota authentication failure', () => {
+    const onReauthenticate = vi.fn();
+    const onRefresh = vi.fn();
+    renderCredentialRow(quota('expired', [], {
+      status: 'error',
+      recommendation: { status: 'needs_reauth', priority: 'critical', action: 'reauth', reason: '' },
+      last_refresh: { attempted_at_ms: NOW_MS - 60_000, outcome: 'failed', error: 'HTTP 401' },
+    }), { onReauthenticate, onRefresh, fileOverrides: { unavailable: true, requires_sign_in: false } });
+
+    const status = screen.getByTestId('oauth-credential-status');
+    fireEvent.click(within(status).getByRole('button', { name: /Reauthenticate/ }));
+    expect(onReauthenticate).toHaveBeenCalledWith(expect.objectContaining({ authIndex: 'expired' }));
+    expect(screen.getByTestId('oauth-credential-refresh').hasAttribute('data-needs-refresh')).toBe(false);
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
   it('makes credential warnings reachable by keyboard', async () => {
     renderCredentialRow(quota('warning', []), { fileOverrides: { status_message: 'Credential needs attention' } });
     const warning = screen.getByTestId('oauth-credential-warning');

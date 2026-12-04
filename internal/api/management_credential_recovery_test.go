@@ -27,6 +27,7 @@ func TestCredentialRecoveryProjectionAndVerification(t *testing.T) {
 		{"invalid_grant", "invalid_grant"},
 		{"refresh_outcome_unknown", "refresh_outcome_unknown"},
 		{"antigravity_terminal_oauth_grant", "antigravity_terminal_oauth_grant"},
+		{"account_on_hold", "account_on_hold"},
 		{"tos_violation", "tos_violation"},
 		{"validation_required", "validation_required"},
 		{"terminal_unauthorized", "terminal_unauthorized"},

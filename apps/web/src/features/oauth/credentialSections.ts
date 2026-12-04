@@ -19,6 +19,7 @@ import {
   type QuotaPeriod,
   type QuotaSlot,
 } from '../quota/quotaWindowNaming';
+import { isAccountRestricted } from './credentials/authFileLogic';
 import type { OAuthWorkspaceRecord } from './oauthWorkspaceLogic';
 
 export {
@@ -236,14 +237,15 @@ export interface CredentialStatus {
  *
  * The switch beside it already says whether the credential is on, so "enabled" is not a state worth
  * a word: a healthy credential reads "Normal", and every other label names the one thing that stops
- * it serving, most blocking first. A credential the operator turned off reads as off whatever its
- * last quota reading said, because that reading is not being acted on.
+ * it serving, most blocking first. An upstream account restriction can itself explain why the
+ * credential is off; otherwise disabled credentials ignore quota readings.
  */
 export function credentialStatusOf(record: OAuthWorkspaceRecord, isDisabled: boolean, isProblem: boolean): CredentialStatus {
   const status = (tone: CredentialStatus['tone'], labelKey: MessageKey, extra: Partial<CredentialStatus> = {}): CredentialStatus => (
     { tone, labelKey, canRefreshFix: false, needsReauth: false, ...extra }
   );
   if (record.file.runtime_only) return status('neutral', 'af.runtime_only_badge');
+  if (isAccountRestricted(record.file)) return status('danger', 'recovery.account_restricted');
   if (isDisabled) {
     if (record.quota?.auto_pause?.is_active) return status('warn', 'auto_pause.status_paused');
     return status('neutral', 'af.disabled');

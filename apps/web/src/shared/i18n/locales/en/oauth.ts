@@ -12,6 +12,8 @@ export default {
   "recovery.detail_unknown": "No automatic refresh has been observed yet.",
   "recovery.refresh_outcome_unknown_hint": "The refresh result is unresolved; sign in again with this credential’s original account to obtain a new grant.",
   "recovery.antigravity_terminal_oauth_grant_hint": "The Antigravity OAuth grant is no longer valid; sign in again with this credential’s original account.",
+  "recovery.account_restricted": "Account restricted",
+  "recovery.account_on_hold_hint": "The provider has put this account on hold. Check its status with the provider or replace the credential.",
   "recovery.tos_violation_hint": "Upstream suspended this account for a terms-of-service violation; submit an appeal or replace the credential.",
   "recovery.validation_required_hint": "Upstream requires account validation before requests can resume; complete verification with the provider.",
   "recovery.terminal_unauthorized_hint": "Upstream rejected this account with a non-refreshable authorization denial; check account billing or replace the credential.",

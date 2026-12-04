@@ -892,6 +892,55 @@ test('renewal evidence stays independent of healthy quota, SIWC and inference', 
   assert.equal(renewalKind(file({ inference_verified: true, adopted: true })), 'unknown');
 });
 
+test('quota reauthentication takes precedence over generic refresh failures', () => {
+  const credential = file({
+    provider: 'claude', type: 'claude', status: 'error', unavailable: true,
+    requires_sign_in: false, renewal_state: 'retry_scheduled', refresh_error: { code: 'invalid_grant', http_status: 400 },
+  });
+  for (const [status, recommendation] of [
+    ['error', { status: 'needs_reauth', action: 'reauth' }],
+    ['error', { status: 'needs_reauth', action: 'none' }],
+    ['stale', { status: 'warning', action: 'reauth' }],
+  ] as const) {
+    const [record] = buildOAuthWorkspaceProjection([credential], [quota({
+      provider: 'claude', type: 'claude', status, error: 'HTTP 401',
+      recommendation: { ...recommendation, priority: 'critical', reason: '' },
+    })], choices).records;
+    assert.equal(record.quotaCondition, 'reauth');
+    assert.equal(matchesQuotaFilter(record, 'attention'), true);
+    assert.deepEqual(credentialStatusOf(record, false, true), {
+      tone: 'danger', labelKey: 'omc.status_reauth', canRefreshFix: false, needsReauth: true,
+    });
+  }
+
+  const [retry] = buildOAuthWorkspaceProjection([credential], [quota({
+    status: 'error', error: 'HTTP 503', recommendation: { status: 'warning', priority: 'medium', action: 'refresh', reason: '' },
+  })], choices).records;
+  assert.equal(retry.quotaCondition, 'error');
+  assert.equal(credentialStatusOf(retry, false, true).labelKey, 'af.status_problem');
+  assert.equal(renewalLabel(retry.file), 'recovery.retry_scheduled');
+  assert.equal(credentialStatusOf(retry, false, true).needsReauth, false);
+});
+
+test('explicit upstream account restrictions take precedence over disabled and sign-in states', () => {
+  for (const [code, disabled, hint] of [
+    ['account_on_hold', false, 'recovery.account_on_hold_hint'],
+    ['tos_violation', true, 'recovery.tos_violation_hint'],
+  ] as const) {
+    const credential = file({
+      disabled, requires_sign_in: true, renewal_state: 'retry_scheduled', refresh_error: { code },
+    });
+    const [record] = buildOAuthWorkspaceProjection([credential], [], choices).records;
+    assert.deepEqual(credentialStatusOf(record, disabled, false), {
+      tone: 'danger', labelKey: 'recovery.account_restricted', canRefreshFix: false, needsReauth: false,
+    });
+    assert.equal(renewalKind(record.file), 'restricted');
+    assert.equal(renewalLabel(record.file), 'recovery.account_restricted');
+    assert.equal(renewalTone(record.file), 'danger');
+    assert.equal(renewalDetail(record.file), hint);
+  }
+});
+
 test('an unresolved refresh has specific guidance without changing independent evidence', () => {
   const unresolved = file({
     requires_sign_in: true,
