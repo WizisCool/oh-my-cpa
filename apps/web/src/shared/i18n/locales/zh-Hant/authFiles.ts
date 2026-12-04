@@ -92,6 +92,7 @@ export default {
   "af.batch_enable_success": "已啟用 {n} 個憑證",
   "af.batch_disable_success": "已禁用 {n} 個憑證",
   "af.select_page": "選擇本頁",
+  "af.deselect_page": "取消本頁",
   "af.select_filtered": "選擇全部 {n} 個",
   "af.clear_selection": "取消選擇",
   "af.runtime_only_badge": "執行時虛擬",

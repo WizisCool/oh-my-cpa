@@ -92,6 +92,7 @@ export default {
   'af.batch_enable_success': 'Enabled {n} credentials',
   'af.batch_disable_success': 'Disabled {n} credentials',
   'af.select_page': 'Select page',
+  'af.deselect_page': 'Deselect page',
   'af.select_filtered': 'Select all {n}',
   'af.clear_selection': 'Clear Selection',
   'af.runtime_only_badge': 'Runtime Only',

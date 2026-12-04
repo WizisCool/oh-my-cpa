@@ -1022,6 +1022,7 @@ describe('OAuth selection bar', () => {
       <BatchActionBar
         selectedCount={2}
         selectablePageCount={4}
+        selectedPageCount={2}
         selectableFilteredCount={9}
         canSelectFiltered
         isSelectionReady
@@ -1048,6 +1049,37 @@ describe('OAuth selection bar', () => {
     // The workspace's busy flag is shared with uploads and row actions; a later one spins nothing here.
     view.rerender(bar(true));
     expect(busyLabels()).toEqual([]);
+  });
+
+  it('offers the page scope as a release once the whole page is chosen', () => {
+    const onSelectPage = vi.fn();
+    const bar = (selectedPageCount: number) => (
+      <BatchActionBar
+        selectedCount={4}
+        selectablePageCount={4}
+        selectedPageCount={selectedPageCount}
+        selectableFilteredCount={9}
+        canSelectFiltered
+        isSelectionReady
+        onSelectFiltered={vi.fn()}
+        isMutating={false}
+        onSelectPage={onSelectPage}
+        onClearSelection={vi.fn()}
+        onEnable={vi.fn()}
+        onDisable={vi.fn()}
+        onRefresh={vi.fn()}
+        canRefresh
+        onDelete={vi.fn()}
+      />
+    );
+    const view = render(bar(2), { wrapper: ({ children }) => <I18nProvider>{children}</I18nProvider> });
+    fireEvent.click(screen.getByRole('button', { name: 'Select page' }));
+    expect(onSelectPage).toHaveBeenLastCalledWith(true);
+
+    // A choice spread over several pages keeps the ability to drop the page on screen.
+    view.rerender(bar(4));
+    fireEvent.click(screen.getByRole('button', { name: 'Deselect page' }));
+    expect(onSelectPage).toHaveBeenLastCalledWith(false);
   });
 });
 

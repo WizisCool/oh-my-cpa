@@ -89,6 +89,7 @@ export default {
   'af.batch_enable_success': '已启用 {n} 个凭证',
   'af.batch_disable_success': '已禁用 {n} 个凭证',
   'af.select_page': '选择本页',
+  'af.deselect_page': '取消本页',
   'af.select_filtered': '选择全部 {n} 个',
   'af.clear_selection': '取消选择',
   'af.runtime_only_badge': '运行时虚拟',

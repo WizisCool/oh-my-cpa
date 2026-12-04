@@ -899,6 +899,7 @@ export const OAuthManagementPage: React.FC = () => {
           <BatchActionBar
             selectedCount={selectedRecords.length}
             selectablePageCount={selectablePage.length}
+            selectedPageCount={selectedOnPage}
             selectableFilteredCount={selectableFilteredRecords.length}
             canSelectFiltered={hasUnselectedFilteredRecords}
             isSelectionReady={isViewLoaded}
@@ -909,7 +910,7 @@ export const OAuthManagementPage: React.FC = () => {
             }}
             hiddenCount={hiddenSelectionCount}
             isMutating={actions.isOperating}
-            onSelectPage={() => credentialActions.onSelect(selectablePage, true)}
+            onSelectPage={(isSelected) => credentialActions.onSelect(selectablePage, isSelected)}
             onClearSelection={clearSelection}
             onEnable={() => actions.batchStatus(false, selectedRecords)}
             onDisable={() => actions.batchStatus(true, selectedRecords)}
