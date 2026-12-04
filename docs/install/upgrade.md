@@ -41,9 +41,13 @@ docker compose pull oh-my-cpa oh-my-cpa-updater
 docker compose up -d --no-deps oh-my-cpa oh-my-cpa-updater
 ```
 
-Leave `oh-my-cpa-updater` out of both commands when the file does not declare it. If your
-Compose file is named `deploy/compose.full.yml` or `deploy/compose.omc.yml`, add
-`-f deploy/compose.full.yml` or `-f deploy/compose.omc.yml` to both commands.
+Leave `oh-my-cpa-updater` out of both commands when the file does not declare it. When
+running from a repository checkout instead of a standalone `compose.yml` directory, pass
+`-f deploy/compose/compose.full.yml` or `-f deploy/compose/compose.omc.yml` for fresh
+installs under `deploy/compose/`. For earlier checkouts that kept `deploy/.env` and
+relative paths under `deploy/`, run from the repository root with
+`--project-directory deploy -f <path>` so Compose preserves `deploy/.env`, the relative
+bind paths, and the `deploy` project name and data volume.
 
 This upgrades OMC and leaves CPA as it is. To move to a specific version, set
 `OMCPA_IMAGE=wiziscool/oh-my-cpa:vX.Y.Z` in `.env` (or change the `image:` tag in a

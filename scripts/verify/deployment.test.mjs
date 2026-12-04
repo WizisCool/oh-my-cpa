@@ -7,7 +7,7 @@ import YAML from 'yaml';
 import { compareGoVersions, parseGoVersion, resolveGoBinary } from '../build/generate-demo-data.mjs';
 
 function readDeployment(name) {
-  return YAML.parse(fs.readFileSync(new URL(`../../deploy/${name}`, import.meta.url), 'utf8'));
+  return YAML.parse(fs.readFileSync(new URL(`../../deploy/compose/${name}`, import.meta.url), 'utf8'));
 }
 
 function validateTopology(document, isFullStack) {

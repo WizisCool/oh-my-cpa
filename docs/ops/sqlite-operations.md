@@ -45,11 +45,15 @@ chmod 600 "${BACKUP_DIR}/oh-my-cpa-backup-${TIMESTAMP}.db"
 
 ### 2.2 Cold Backup Procedure (Scheduled Maintenance)
 
-When performing scheduled maintenance during an offline window:
+When performing scheduled maintenance during an offline window, select your deployment's
+Compose project explicitly with `-p <project>` (or `COMPOSE_PROJECT_NAME`). Fresh
+installs using `deploy/compose/compose.full.yml` default to project `compose` with
+`--env-file deploy/compose/.env`; existing deployments created from the earlier
+`deploy/compose.full.yml` layout use `-p deploy --env-file deploy/.env`:
 
 1. Gracefully stop the Oh My CPA service container:
    ```bash
-   docker compose --env-file deploy/.env -f deploy/compose.full.yml stop oh-my-cpa
+   docker compose -p <project> --env-file deploy/compose/.env -f deploy/compose/compose.full.yml stop oh-my-cpa
    ```
 2. Wait for the process to exit completely. On `SIGTERM`, the Go process stops accepting HTTP traffic and closes the database connection; SQLite checkpoints pending WAL pages and cleans up `-wal` and `-shm` files upon closing the final handle.
 3. Archive the entire data directory to a destination outside the source data directory:
@@ -142,7 +146,7 @@ oh-my-cpa database restore --rollback-id <restore-job-id> --confirm
 
 For Docker Compose installations, stop the OMC service and run the same command
 through its existing service definition, preserving its environment and data mount:
-`docker compose --env-file deploy/.env -f deploy/compose.full.yml run --rm --no-deps oh-my-cpa database cancel`, for example.
+`docker compose -p <project> --env-file deploy/compose/.env -f deploy/compose/compose.full.yml run --rm --no-deps oh-my-cpa database cancel`, for example.
 
 A restore into an existing database refuses to proceed if its rollback snapshot
 cannot be created. For a damaged database that cannot be read, preserve the stopped
@@ -272,9 +276,9 @@ When recovering from host failures or database corruption, choose the procedure 
 
 ### 3.1 Restoring from a `VACUUM INTO` Snapshot (`.db`)
 
-1. **Stop the service container**:
+1. **Stop the service container** (using your deployment's Compose project name, e.g. `compose` for `deploy/compose/` or `deploy` for earlier `deploy/compose.full.yml` layouts):
    ```bash
-   docker compose --env-file deploy/.env -f deploy/compose.full.yml stop oh-my-cpa
+   docker compose -p <project> --env-file deploy/compose/.env -f deploy/compose/compose.full.yml stop oh-my-cpa
    ```
 
 2. **Verify snapshot integrity on the host**:
@@ -305,9 +309,9 @@ When recovering from host failures or database corruption, choose the procedure 
 
 ### 3.2 Restoring from a Cold Tarball (`.tar.gz`)
 
-1. **Stop the service container**:
+1. **Stop the service container** (with the same `-p <project>` and `--env-file` used by your deployment):
    ```bash
-   docker compose --env-file deploy/.env -f deploy/compose.full.yml stop oh-my-cpa
+   docker compose -p <project> --env-file deploy/compose/.env -f deploy/compose/compose.full.yml stop oh-my-cpa
    ```
 
 2. **Verify archive checksum**:
@@ -344,8 +348,8 @@ These internal migration recovery points are separate from passphrase-protected
 Start the container, read its normalized mount path, and inspect the health endpoint:
 
 ```bash
-docker compose --env-file deploy/.env -f deploy/compose.full.yml start oh-my-cpa
-BASE_PATH=$(docker compose --env-file deploy/.env -f deploy/compose.full.yml \
+docker compose -p <project> --env-file deploy/compose/.env -f deploy/compose/compose.full.yml start oh-my-cpa
+BASE_PATH=$(docker compose -p <project> --env-file deploy/compose/.env -f deploy/compose/compose.full.yml \
   exec -T oh-my-cpa sh /usr/local/bin/omc-base-path)
 ```
 
@@ -360,7 +364,7 @@ BASE_PATH=$(docker compose --env-file deploy/.env -f deploy/compose.full.yml \
   ```
 - Or via container exec:
   ```bash
-  docker compose --env-file deploy/.env -f deploy/compose.full.yml exec -T oh-my-cpa \
+  docker compose -p <project> --env-file deploy/compose/.env -f deploy/compose/compose.full.yml exec -T oh-my-cpa \
     sh -c 'path=$(sh /usr/local/bin/omc-base-path); wget -q -O - "http://127.0.0.1:8080${path}/api/healthz"' | jq .
   ```
 

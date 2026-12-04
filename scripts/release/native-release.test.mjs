@@ -124,7 +124,7 @@ test('tar and zip archives extract the exact payload with executable permission 
 }));
 
 test('native environment template preserves embedded identity and requires operator-owned secrets', () => {
-  const source = fs.readFileSync(new URL('../../deploy/native.env.example', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../../deploy/native/native.env.example', import.meta.url), 'utf8');
   assert.ok(!source.includes('OMCPA_VERSION='));
   assert.ok(source.includes('OMCPA_LISTEN_ADDR=127.0.0.1:8080'));
   assert.ok(source.includes('OMCPA_DATA_DIR=./data'));
@@ -137,7 +137,8 @@ test('native environment template preserves embedded identity and requires opera
 
 test('native builder embeds once before all Go targets, cleans stale files and pins target environments', () => runWithDirectory(root => {
   fs.mkdirSync(path.join(root, 'web'), { recursive: true });
-  fs.mkdirSync(path.join(root, 'deploy'));
+  fs.mkdirSync(path.join(root, 'deploy', 'compose'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'deploy', 'native'), { recursive: true });
   fs.mkdirSync(path.join(root, 'tmp/native-release'), { recursive: true });
   fs.writeFileSync(path.join(root, 'tmp/native-release', 'stale.tar.gz'), 'stale');
   for (const directory of [root, path.join(root, 'web')]) {
@@ -147,8 +148,9 @@ test('native builder embeds once before all Go targets, cleans stale files and p
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), name);
   }
-  for (const name of ['native.env.example', 'compose.full.yml', 'compose.omc.yml', 'cpa.config.example.yaml']) {
-    fs.writeFileSync(path.join(root, 'deploy', name), name);
+  fs.writeFileSync(path.join(root, 'deploy', 'native', 'native.env.example'), 'native.env.example');
+  for (const name of ['compose.full.yml', 'compose.omc.yml', 'cpa.config.example.yaml']) {
+    fs.writeFileSync(path.join(root, 'deploy', 'compose', name), name);
   }
   const commands = [];
   const execute = (command, args, options) => {
@@ -197,7 +199,8 @@ test('native builder embeds once before all Go targets, cleans stale files and p
 
 test('split native web, per-target, and finalize steps produce the same verified assets and fail closed on missing archives', () => runWithDirectory(root => {
   fs.mkdirSync(path.join(root, 'web'), { recursive: true });
-  fs.mkdirSync(path.join(root, 'deploy'));
+  fs.mkdirSync(path.join(root, 'deploy', 'compose'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'deploy', 'native'), { recursive: true });
   for (const directory of [root, path.join(root, 'web')]) {
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ version: '0.1.2' }));
   }
@@ -205,8 +208,9 @@ test('split native web, per-target, and finalize steps produce the same verified
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), name);
   }
-  for (const name of ['native.env.example', 'compose.full.yml', 'compose.omc.yml', 'cpa.config.example.yaml']) {
-    fs.writeFileSync(path.join(root, 'deploy', name), name);
+  fs.writeFileSync(path.join(root, 'deploy', 'native', 'native.env.example'), 'native.env.example');
+  for (const name of ['compose.full.yml', 'compose.omc.yml', 'cpa.config.example.yaml']) {
+    fs.writeFileSync(path.join(root, 'deploy', 'compose', name), name);
   }
   const commands = [];
   const execute = (command, args, options) => {

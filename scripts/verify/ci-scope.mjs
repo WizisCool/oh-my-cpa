@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 export const SHARED_INPUTS = /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.node-version|tsconfig\.tooling\.json|scripts\/verify\/tools-versions\.json|\.github\/workflows\/ci\.yml|\.github\/actions\/.*|scripts\/verify\/ci-scope\.(?:mjs|test\.mjs)|scripts\/verify\/run-gates\.mjs)$/;
 
-const DOCKER_INPUTS = /^(?:Dockerfile|\.dockerignore|deploy\/(?:base-path|healthcheck)\.sh)$/;
+const DOCKER_INPUTS = /^(?:Dockerfile|\.dockerignore|deploy\/native\/(?:base-path|healthcheck)\.sh)$/;
 const GO_ONLY = /(?:\.go$|^go\.(?:mod|sum)$|^\.golangci\.yml$|^\.swaggo$|^(?:cmd|internal|migrations)\/|^scripts\/fixture\/)/;
 const GO_CROSS_FRONTEND = /^(?:internal\/(?:agent|api|capability|demo|domain|operations|web)\/|migrations\/|^\.swaggo$|go\.(?:mod|sum)$)/;
 const OPENAPI_SPEC = /^docs\/openapi\/swagger\.json$/;
@@ -25,7 +25,7 @@ const SITE_STATIC_DOCS = /^deploy\/site\/(?:docs\/|landing\/|api-reference\/|og\
 // The landing page mirrors the console's font stacks and platform selection.
 const DOCS_SHARED_WEB = /^(?:web\/src\/(?:assets\/brand\/|index\.css$|types\/fonts\.ts$)|web\/public\/favicon\.svg$)/;
 const DOCS_INPUTS = /^(?:README(?:\.zh-CN)?\.md|CONTRIBUTING\.md|docs\/(?:quickstart|how-it-works|install(?:-for-agents)?|operations|pricing|agent-capabilities|cpa-v8-compat)\.md|docs\/(?:install|operate|features|reference|ops)\/.*\.md|docs\/zh\/.*\.md|docs\/dev\/(?:architecture|domain-language)\.md|docs\/images\/readme\/.*\.webp)$/;
-const DEPLOY_OR_WORKFLOW = /^(?:deploy\/[^/]+\.ya?ml$|deploy\/native\.env\.example$|\.env\.example$|\.github\/workflows\/.+\.ya?ml$)/;
+const DEPLOY_OR_WORKFLOW = /^(?:deploy\/compose\/[^/]+\.ya?ml$|deploy\/native\/(?:native\.env\.example|nginx\.conf)$|\.env\.example$|\.github\/workflows\/.+\.ya?ml$)/;
 const SCRIPTS_OTHER = /^scripts\/(?!README\.md$).+/;
 // Always verified by the unconditional `static-repo` lane (workflow lint, docs links, secret scan).
 const REPO_HYGIENE = /(?:^[^/]+\.md$|^docs\/|^scripts\/README\.md$|^\.coderabbit\.yaml$|^lychee\.toml$|^gitleaks\.toml$|^LICENSE$|^\.(?:editorconfig|gitignore|gitattributes)$|^\.github\/(?:CODEOWNERS|ISSUE_TEMPLATE\/.*|PULL_REQUEST_TEMPLATE(?:\.md|\/.*))$)/;

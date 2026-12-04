@@ -158,13 +158,24 @@ test('frontend-only changes skip Go unit tests while keeping browser and fronten
 });
 
 test('container, lockfile, CI, and unrecognized changes trigger docker or full verification conservatively', () => {
-  assert.deepEqual(scopeOf(['Dockerfile']), {
-    go: false,
-    frontend: false,
-    browser: false,
-    docker: true,
-    docs: false,
-  });
+  for (const file of ['Dockerfile', 'deploy/native/base-path.sh', 'deploy/native/healthcheck.sh']) {
+    assert.deepEqual(scopeOf([file]), {
+      go: false,
+      frontend: false,
+      browser: false,
+      docker: true,
+      docs: false,
+    }, file);
+  }
+  for (const file of ['deploy/compose/compose.full.yml', 'deploy/native/native.env.example', 'deploy/native/nginx.conf']) {
+    assert.deepEqual(scopeOf([file]), {
+      go: false,
+      frontend: true,
+      browser: false,
+      docker: false,
+      docs: false,
+    }, file);
+  }
   assert.deepEqual(scopeOf(['pnpm-lock.yaml']), {
     go: true,
     frontend: true,

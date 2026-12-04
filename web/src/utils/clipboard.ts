@@ -2,7 +2,7 @@
  * The console's one copy path.
  *
  * `navigator.clipboard` is defined only in a secure context, and a plain-HTTP
- * origin is a first-class deployment of this console: `deploy/nginx.conf` listens
+ * origin is a first-class deployment of this console: `deploy/native/nginx.conf` listens
  * on :80 without TLS, the Vite dev server binds 0.0.0.0 so a LAN or Tailscale
  * device can reach it, and `OMCPA_BIND` may publish the container on a LAN
  * address. On every one of those the Clipboard API is simply `undefined`, so a

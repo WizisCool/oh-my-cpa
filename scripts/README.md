@@ -47,7 +47,7 @@ Every script under `scripts/` lives in a purpose-scoped subdirectory. No loose s
 
 ### `scripts/verify/`
 
-- `base-path.test.mjs`: Tests `deploy/base-path.sh` normalization parity with server base-path rules.
+- `base-path.test.mjs`: Tests `deploy/native/base-path.sh` normalization parity with server base-path rules.
 - `browser-acceptance.mjs`: Built-artifact Playwright Chromium acceptance runner (`--smoke` and full modes).
 - `bundle-baseline.mjs`: Loads the comparison bundle baseline from GitHub Actions artifacts or seed reference.
 - `bundle-reference.json`: Seed bundle metrics reference used when no prior CI artifact baseline is available.
