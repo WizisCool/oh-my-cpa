@@ -282,6 +282,38 @@ it('updates the focused DeepSeek balance tooltip when Beijing enters the lunch w
   }
 });
 
+it('names the DeepSeek price window on a static phone badge', () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T03:59:59Z'));
+  const item: ProviderBalanceItem = {
+    provider_id: 'openai-compat-0',
+    official_provider: 'deepseek',
+    display_name: 'DeepSeek',
+    base_url: 'https://api.deepseek.com/v1',
+    keys: [{ key_index: 0, key_mask: 'sk-ds••••1234', status: 'unfetched' }],
+  };
+  const summary = { status: 'unfetched' as const, text: '—', staticText: '—', label: 'Balance not checked' };
+  const peak = renderWithOmc(<ApiConnectionBalanceBadge
+    isStatic
+    item={item}
+    summary={summary}
+    calendars={[{ year: 2027, off_days: ['2027-01-01'] }]}
+    isRefreshing={false}
+  />);
+  now.mockReturnValue(Date.parse('2028-01-03T01:30:00Z'));
+  const unknown = renderWithOmc(<ApiConnectionBalanceBadge isStatic item={item} summary={summary} isRefreshing={false} />);
+  try {
+    // The tooltip is gone in static mode, so the window has to be readable without it.
+    expect(peak.container.textContent).toContain('Peak price');
+    expect(peak.container.querySelector('svg.lucide-flame')).not.toBeNull();
+    expect(within(peak.container).getByRole('img').getAttribute('aria-label')).toBe('Balance not checked');
+    expect(unknown.container.textContent).toContain('Holiday calendar unavailable');
+  } finally {
+    peak.unmount();
+    unknown.unmount();
+    now.mockRestore();
+  }
+});
+
 it('renders balance badges in ApiConnectionTable only for recognized official providers', async () => {
   const api = installOmcApi();
   void api;

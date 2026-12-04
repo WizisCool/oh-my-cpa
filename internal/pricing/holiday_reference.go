@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,25 +27,48 @@ type ChinaHolidayYear struct {
 // ChinaHolidayReference is a best-effort calendar for the live display only. The
 // immutable, bundled calendar still governs saved price tiers and historical costs.
 type ChinaHolidayReference struct {
-	mu    sync.RWMutex
-	years map[int]ChinaHolidayYear
+	mu sync.RWMutex
+	// notices are keyed by the year of the notice that announced them, not by the civil year of
+	// each date, so every date keeps the announcement it came from.
+	notices map[int]ChinaHolidayYear
 }
 
 func NewChinaHolidayReference() *ChinaHolidayReference {
-	return &ChinaHolidayReference{years: make(map[int]ChinaHolidayYear)}
+	return &ChinaHolidayReference{notices: make(map[int]ChinaHolidayYear)}
 }
 
 // Available returns immutable calendar snapshots for this Beijing year and the next.
 func (c *ChinaHolidayReference) Available(now time.Time) []ChinaHolidayYear {
 	year := now.In(beijing).Year()
-	c.mu.RLock()
-	defer c.mu.RUnlock()
 	var result []ChinaHolidayYear
 	for _, number := range []int{year, year + 1} {
-		if data, ok := c.years[number]; ok {
-			result = append(result, data)
-		} else if days := bundledChinaOffDays(number); len(days) > 0 {
+		if days := c.offDays(number); len(days) > 0 {
 			result = append(result, ChinaHolidayYear{Number: number, OffDays: days})
+		}
+	}
+	return result
+}
+
+// offDays collects one civil year's days off from the notice published for that year and from the
+// next notice, which carries any dates over the New Year break after its own year.
+func (c *ChinaHolidayReference) offDays(year int) []string {
+	c.mu.RLock()
+	days := datesInYear(c.notices[year].OffDays, year)
+	days = append(days, datesInYear(c.notices[year+1].OffDays, year)...)
+	c.mu.RUnlock()
+	if len(days) == 0 {
+		return bundledChinaOffDays(year)
+	}
+	slices.Sort(days)
+	return slices.Compact(days)
+}
+
+func datesInYear(days []string, year int) []string {
+	prefix := strconv.Itoa(year) + "-"
+	var result []string
+	for _, day := range days {
+		if strings.HasPrefix(day, prefix) {
+			result = append(result, day)
 		}
 	}
 	return result
@@ -88,7 +114,7 @@ func (c *ChinaHolidayReference) refreshYear(ctx context.Context, client *http.Cl
 		return err
 	}
 	c.mu.Lock()
-	c.years[year] = data
+	c.notices[year] = data
 	c.mu.Unlock()
 	return nil
 }
@@ -109,12 +135,12 @@ func decodeChinaHolidayYear(body []byte, year int) (ChinaHolidayYear, error) {
 	}
 	data := ChinaHolidayYear{Number: year}
 	for _, day := range payload.Days {
-		date, err := time.Parse(time.DateOnly, day.Date)
-		if err != nil || day.IsOffDay == nil {
+		if _, err := time.Parse(time.DateOnly, day.Date); err != nil || day.IsOffDay == nil {
 			return ChinaHolidayYear{}, fmt.Errorf("invalid holiday calendar entry for %d", year)
 		}
-		// The source can include dates on either side of a New Year break.
-		if *day.IsOffDay && date.Year() == year {
+		// The source can include dates on either side of a New Year break; each one stays with
+		// this notice and joins its own civil year in offDays.
+		if *day.IsOffDay {
 			data.OffDays = append(data.OffDays, day.Date)
 		}
 	}

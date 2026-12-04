@@ -59,3 +59,37 @@ func TestCalendarRefreshFollowsBeijingYear(t *testing.T) {
 		t.Fatalf("failed refresh replaced the last valid data: %v", got)
 	}
 }
+
+// A notice also lists the dates of the New Year break after its own year: 2019.json announces
+// 2018-12-31, which 2018.json omits. Those dates still belong to the earlier calendar.
+func TestCalendarKeepsDatesAnnouncedByTheNextNotice(t *testing.T) {
+	calendar := NewChinaHolidayReference()
+	december := time.Date(2018, time.December, 31, 2, 0, 0, 0, time.UTC) // 10:00 in Beijing, inside the peak window
+	transport := calendarTransport(func(request *http.Request) (*http.Response, error) {
+		body, isPublished := map[string]string{
+			chinaHolidaySource + "2018.json": `{"year":2018,"days":[{"date":"2018-12-30","isOffDay":true},{"date":"2019-01-01","isOffDay":true}]}`,
+			chinaHolidaySource + "2019.json": `{"year":2019,"days":[{"date":"2018-12-31","isOffDay":true},{"date":"2019-01-01","isOffDay":true},{"date":"2019-02-04","isOffDay":true}]}`,
+		}[request.URL.String()]
+		if !isPublished {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found"))}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	want := []ChinaHolidayYear{
+		{Number: 2018, OffDays: []string{"2018-12-30", "2018-12-31"}},
+		{Number: 2019, OffDays: []string{"2019-01-01", "2019-02-04"}},
+	}
+	if err := calendar.Refresh(t.Context(), transport, december); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if got := calendar.Available(december); !reflect.DeepEqual(got, want) {
+		t.Fatalf("dropped a date announced by the next year's notice: %v", got)
+	}
+	// Refreshing the current year replaces only its own notice, so the carried-over date survives.
+	if err := calendar.Refresh(t.Context(), transport, december.AddDate(0, 1, 0)); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if got := calendar.Available(december); !reflect.DeepEqual(got, want) {
+		t.Fatalf("a current-year refresh dropped the carried-over date: %v", got)
+	}
+}

@@ -47,11 +47,14 @@ function BalanceBadge({ item, summary, isRefreshing, isStatic, onRefresh, period
   const label = onRefresh
     ? t(balanceCopyKeys(item.official_provider).badgeRefreshLabel, { summary: summary.staticText })
     : summary.label;
+  // A static badge sits inside the row's own control and has no tooltip, so the window it names
+  // stands beside the glyph as a word instead of folding into the accessible name alone.
+  const announced = priceLabel && !isStatic ? t('pro.balance_with_price', { balance: label, price: priceLabel }) : label;
   const card = isStatic ? undefined : buildApiConnectionBalanceTipCard(item, t);
   const badge = (
     <GlyphBadge
       glyph={isRefreshing ? <ReloadOutlined spin /> : item.official_provider === 'opencode' ? <GaugeOutlined /> : <WalletOutlined />}
-      label={priceLabel ? t('pro.balance_with_price', { balance: label, price: priceLabel }) : label}
+      label={announced}
       card={card && (priceLabel ? (
         <TipCardView card={card} leadingRow={{
           name: t('pro.deepseek_price_period'),
@@ -68,5 +71,11 @@ function BalanceBadge({ item, summary, isRefreshing, isStatic, onRefresh, period
       {isStatic && !summary.segments ? <span>{summary.staticText}</span> : <BalanceFigure summary={summary} />}
     </GlyphBadge>
   );
-  return period ? <span className={styles['price-period']}>{badge}{marker}</span> : badge;
+  return period ? (
+    <span className={styles['price-period']}>
+      {badge}
+      {marker}
+      {isStatic && priceLabel}
+    </span>
+  ) : badge;
 }
