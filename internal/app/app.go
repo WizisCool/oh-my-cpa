@@ -386,6 +386,11 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		refreshScheduler = refresh.New(logger)
 		refreshScheduler.Add(refresh.Task{Name: "pricing_sync", Run: pricingService.Run})
 		refreshScheduler.Add(refresh.Task{Name: "exchange_rates", Run: exchangeRateService.Run, Wake: exchangeRateService.Wake})
+		refreshScheduler.AddPeriodic(refresh.PeriodicConfig{
+			Name: "chinese_holiday_calendar", RunOnStart: true,
+			Interval: func(context.Context) time.Duration { return pricing.ChinaHolidayRefreshInterval },
+			Run:      handler.RefreshChineseHolidays,
+		})
 		if rankingService != nil {
 			refreshScheduler.Add(refresh.Task{Name: "ranking_reporter", Run: rankingService.Run, Wake: rankingService.Wake})
 		}

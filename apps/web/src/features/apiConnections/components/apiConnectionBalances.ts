@@ -395,6 +395,8 @@ export function mergeApiConnectionBalancesResponse(
   requestPayload?: RefreshProviderBalancesPayload,
 ): ProviderBalancesResponse {
   if (!previous) return incoming;
+  const calendar = incoming.deepseek_holidays ?? previous.deepseek_holidays;
+  const calendarFields = calendar ? { deepseek_holidays: calendar } : {};
   const isTargeted = Boolean(
     requestPayload?.provider_id ||
     (requestPayload?.provider_ids && requestPayload.provider_ids.length > 0),
@@ -403,6 +405,7 @@ export function mergeApiConnectionBalancesResponse(
   if (!isTargeted) {
     return {
       ...incoming,
+      ...calendarFields,
       providers: incoming.providers.map((item) => {
         const cached = cachedById.get(item.provider_id);
         return cached ? newerProviderBalanceReading(cached, item) : item;
@@ -423,7 +426,7 @@ export function mergeApiConnectionBalancesResponse(
       merged.push(item);
     }
   }
-  return { providers: merged };
+  return { ...calendarFields, providers: merged };
 }
 
 export async function updateApiConnectionBalancesCache(

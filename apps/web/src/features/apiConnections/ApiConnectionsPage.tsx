@@ -20,6 +20,7 @@ import { lookupProviderFamily, PROVIDER_FAMILIES } from '../../shared/types/prov
 import { SUCCESS_RATE_HEALTHY_PERCENT, successRateTone } from '../../shared/types/usageEventMetrics';
 import { useApiConnectionIconOverrides } from './components/useApiConnectionIconOverrides';
 import { usePluginOAuthLogos } from '../../shared/hooks/usePluginOAuthLogos';
+import { useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { useTimeZone } from '../../shared/utils/TimeZoneProvider';
 import { trafficGrid as resolveTrafficGrid } from '../dashboard/components/dashboardProvidersLogic';
@@ -243,12 +244,17 @@ export const ApiConnectionsPage: React.FC = () => {
     meta: { silent: true },
   });
 
+  const isRoutePollingActive = useIsRoutePollingActive();
   const balancesQuery = useQuery({
     queryKey: QUERY_KEYS.providerBalances,
     queryFn: ({ signal }) => api.getProviderBalances({ signal }),
     staleTime: DEFAULT_SWR_STALE_TIME_MS,
     placeholderData: keepPreviousData,
     meta: { silent: true },
+    // Check for calendar updates on a long-lived page without re-querying upstream balances.
+    refetchInterval: ({ state }) => isRoutePollingActive && state.data?.providers.some(
+      (provider) => provider.official_provider === 'deepseek',
+    ) ? 60 * 60_000 : false,
   });
 
   const refreshBalancesMutation = useMutation({
@@ -540,6 +546,7 @@ export const ApiConnectionsPage: React.FC = () => {
         traffic={traffic}
         trafficGrid={trafficGrid}
         balancesByConnectionId={balancesByConnectionId}
+        deepSeekHolidays={balancesQuery.data?.deepseek_holidays}
         refreshingBalanceIds={effectiveRefreshingBalanceIds}
         onRefreshBalance={(apiConnection) => void handleRefreshConnectionBalance(apiConnection)}
         providerIcons={providerIcons}

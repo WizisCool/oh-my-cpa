@@ -15,14 +15,14 @@ import { Button } from '@/shared/components/ui/button';
 import { Switch } from '../../../shared/components/common/Switch';
 import { PriorityBadge } from '../../../shared/components/common/PriorityBadge';
 import { GlyphBadge } from '../../../shared/components/common/GlyphBadge';
-import { BoxOutlined, DeleteOutlined, EditOutlined, ExternalLinkOutlined, GaugeOutlined, KeyOutlined, MoreOutlined, PictureOutlined, ReloadOutlined, RenameOutlined, TagOutlined, WalletOutlined } from '../../../shared/components/icons';
+import { BoxOutlined, DeleteOutlined, EditOutlined, ExternalLinkOutlined, KeyOutlined, MoreOutlined, PictureOutlined, ReloadOutlined, RenameOutlined, TagOutlined } from '../../../shared/components/icons';
 import type { ColumnsType } from '@/shared/components/common/DataTable';
 
 import { useT } from '../../../shared/i18n';
 import { LobeIcon, ProviderMark } from '../../../shared/components/LobeIcon';
 import { safeExternalURL } from '../../../shared/utils/externalUrl';
 import { type PluginOAuthLogos } from '../../../shared/types/pluginOAuthProviders';
-import type { ProviderBalanceItem, ProviderItem } from '../../../shared/types/providers';
+import type { DeepSeekHolidayYear, ProviderBalanceItem, ProviderItem } from '../../../shared/types/providers';
 import { recognizeOfficialProvider } from '../../../shared/types/knownProviders';
 import { matchProviderFamily } from '../../../shared/types/providerFamilies';
 import { successRateTone } from '../../../shared/types/usageEventMetrics';
@@ -39,8 +39,8 @@ import {
   apiConnectionKeyCount,
   type ApiConnectionTraffic,
 } from './apiConnectionOverview';
-import { balanceCopyKeys, buildApiConnectionBalanceTipCard, summarizeApiConnectionBalanceBadge } from './apiConnectionBalances';
-import { BalanceFigure } from './BalanceFigure';
+import { balanceCopyKeys, summarizeApiConnectionBalanceBadge } from './apiConnectionBalances';
+import { ApiConnectionBalanceBadge } from './ApiConnectionBalanceBadge';
 import { Tag } from '../../../shared/components/common/Tag';
 import { ConfirmAction } from '../../../shared/components/common/ConfirmAction';
 import { Tooltip } from '../../../shared/components/common/Tooltip';
@@ -66,6 +66,7 @@ interface ApiConnectionTableProps {
   trafficGrid?: TrafficGrid;
   /** Cached official DeepSeek / OpenRouter balance and limit observations by connection id. */
   balancesByConnectionId?: Map<string, ProviderBalanceItem>;
+  deepSeekHolidays?: readonly DeepSeekHolidayYear[];
   /** Connection ids currently refreshing balance/limit readings. */
   refreshingBalanceIds?: ReadonlySet<string>;
   /** Refreshes a single connection's balance and limit readings. */
@@ -120,11 +121,6 @@ const COLUMN_COUNT = Object.keys(COLUMN_BASE_WIDTHS).length;
 const TABLE_FRAME = 2;
 
 /** The element's content width, kept current as the layout changes. */
-/** A wallet for an account balance, a gauge for a subscription's usage limits. */
-function balanceGlyph(officialProvider: string | undefined): React.ReactNode {
-  return officialProvider === 'opencode' ? <GaugeOutlined /> : <WalletOutlined />;
-}
-
 function useElementWidth<T extends HTMLElement>() {
   const ref = React.useRef<T>(null);
   const [width, setWidth] = React.useState(0);
@@ -146,6 +142,7 @@ export function ApiConnectionTable({
   traffic,
   trafficGrid,
   balancesByConnectionId,
+  deepSeekHolidays,
   refreshingBalanceIds,
   onRefreshBalance,
   providerIcons,
@@ -226,7 +223,6 @@ export function ApiConnectionTable({
           ? balancesByConnectionId?.get(record.id)
           : undefined;
         const balanceSummary = summarizeApiConnectionBalanceBadge(balanceItem, t);
-        const balanceTipCard = balanceItem && balanceSummary ? buildApiConnectionBalanceTipCard(balanceItem, t) : undefined;
         const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
         const hasMeta = Boolean(record.prefix) || Boolean(upstreamName) || Boolean(balanceSummary);
         return (
@@ -289,18 +285,14 @@ export function ApiConnectionTable({
                       </span>
                     </Tooltip>
                   )}
-                  {balanceSummary && (
-                    <GlyphBadge
-                      glyph={isRefreshingBalance ? <ReloadOutlined spin /> : balanceGlyph(officialProvider?.id)}
-                      label={onRefreshBalance ? t(balanceCopyKeys(officialProvider?.id ?? '').badgeRefreshLabel, { summary: balanceSummary.staticText }) : balanceSummary.label}
-                      card={balanceTipCard}
-                      tone={balanceSummary.tone}
-                      isBusy={isRefreshingBalance}
-                      onClick={onRefreshBalance ? () => onRefreshBalance(record) : undefined}
-                      data-testid="api-connection-balance-badge"
-                    >
-                      <BalanceFigure summary={balanceSummary} />
-                    </GlyphBadge>
+                  {balanceItem && balanceSummary && (
+                    <ApiConnectionBalanceBadge
+                      item={balanceItem}
+                      summary={balanceSummary}
+                      calendars={deepSeekHolidays}
+                      isRefreshing={isRefreshingBalance}
+                      onRefresh={onRefreshBalance ? () => onRefreshBalance(record) : undefined}
+                    />
                   )}
                   {upstreamName && <span className={styles['api-connection-meta-text']}>{upstreamName}</span>}
                 </div>
@@ -540,16 +532,14 @@ export function ApiConnectionTable({
         </span>
         <span className={styles['phone-card-health']}>
           {health}
-          {balanceSummary && (
-            <GlyphBadge
+          {balanceItem && balanceSummary && (
+            <ApiConnectionBalanceBadge
               isStatic
-              glyph={isRefreshingBalance ? <ReloadOutlined spin /> : balanceGlyph(officialProvider?.id)}
-              label={balanceSummary.label}
-              tone={balanceSummary.tone}
-              data-testid="api-connection-balance-badge"
-            >
-              {balanceSummary.segments ? <BalanceFigure summary={balanceSummary} /> : <span>{balanceSummary.staticText}</span>}
-            </GlyphBadge>
+              item={balanceItem}
+              summary={balanceSummary}
+              calendars={deepSeekHolidays}
+              isRefreshing={isRefreshingBalance}
+            />
           )}
           {row && (
             <span className={styles['phone-card-traffic']}>

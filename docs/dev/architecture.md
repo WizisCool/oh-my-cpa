@@ -184,6 +184,11 @@ from default cached balance listings (`GET`) unless a single connection is reque
 by `provider_id`, and are skipped or refused (`409 provider_disabled`) on stored
 balance refreshes (`POST`) unless `include_disabled: true` is specified.
 
+DeepSeek's pricing window adds one credential-free egress: a daily background fetch of
+`https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/<year>.json` through the
+same outbound policy. That calendar only labels the live window; saved price tiers and
+historical costs stay on the bundled immutable calendar.
+
 ### Agent and MCP
 
 The [capability executor](../agent-capabilities.md) owns authorization, approval and audit

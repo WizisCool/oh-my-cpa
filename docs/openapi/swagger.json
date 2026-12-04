@@ -7510,7 +7510,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Return the latest cached balance and usage-limit observations for enabled official DeepSeek and OpenCode Go providers and enabled OpenRouter providers with a stored management key (or a single named provider including disabled ones), without making outbound requests to those providers.",
+        "description": "Return the latest cached balance and usage-limit observations for enabled official DeepSeek and OpenCode Go providers and enabled OpenRouter providers with a stored management key (or a single named provider including disabled ones), without making outbound requests to those providers. Includes available Chinese holiday calendars for DeepSeek pricing windows.",
         "produces": [
           "application/json"
         ],
@@ -16554,6 +16554,20 @@
         }
       }
     },
+    "api.DeepSeekHolidayYearDTO": {
+      "type": "object",
+      "properties": {
+        "off_days": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "year": {
+          "type": "integer"
+        }
+      }
+    },
     "api.DeletePluginResponseDTO": {
       "type": "object",
       "properties": {
@@ -18058,6 +18072,12 @@
     "api.ProviderBalancesResponseDTO": {
       "type": "object",
       "properties": {
+        "deepseek_holidays": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/api.DeepSeekHolidayYearDTO"
+          }
+        },
         "persist_error": {
           "type": "string"
         },

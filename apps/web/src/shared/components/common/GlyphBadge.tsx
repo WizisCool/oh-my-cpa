@@ -1,4 +1,4 @@
-import type { MouseEventHandler, ReactNode } from 'react';
+import { isValidElement, type MouseEventHandler, type ReactElement, type ReactNode } from 'react';
 import { cn } from '@/shared/lib/utils';
 import type { TipCard } from './tipCard';
 import { Tooltip } from './Tooltip';
@@ -15,7 +15,7 @@ export interface GlyphBadgeProps {
   /** The names the figure counts, one a line. */
   items?: readonly string[];
   /** Multi-fact readout rendered through the shared `TooltipReadout` card. */
-  card?: TipCard | null;
+  card?: TipCard | ReactElement | null;
   tone?: 'warn' | 'danger';
   /** Optional click handler that turns the badge into a compact button. */
   onClick?: MouseEventHandler<HTMLButtonElement>;
@@ -57,6 +57,7 @@ export function GlyphBadge({ glyph, children, label, hint, items, card, tone, on
     </span>
   );
   if (isStatic) return badge;
+  if (isValidElement(card)) return <Tooltip overlay={card}>{badge}</Tooltip>;
   if (card) {
     return <Tooltip card={card}>{badge}</Tooltip>;
   }
