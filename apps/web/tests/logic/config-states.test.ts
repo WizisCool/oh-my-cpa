@@ -4,7 +4,7 @@ import { parseDocument } from 'yaml';
 import {
   updateFieldWithBaseline,
   isConfigSemanticallyEqual,
-} from '../../src/components/config/configDirty.ts';
+} from '../../src/features/config/components/configDirty.ts';
 import {
   ALL_CONFIG_FIELDS,
   ANTIGRAVITY_AICODE_ENDPOINT_MODES,
@@ -12,11 +12,11 @@ import {
   CLAUDE_CLOAK_ENTRYPOINTS,
   CONFIG_GROUPS,
   type ConfigFieldDefinition,
-} from '../../src/types/configSchema.ts';
-import { readOutline } from '../../src/components/config/outlineReading.ts';
-import { describeConfigSaveError } from '../../src/components/config/configSaveErrors.ts';
-import { ApiError } from '../../src/api/client.ts';
-import type { TFunc } from '../../src/i18n/catalog.ts';
+} from '../../src/shared/types/configSchema.ts';
+import { readOutline } from '../../src/features/config/components/outlineReading.ts';
+import { describeConfigSaveError } from '../../src/features/config/components/configSaveErrors.ts';
+import { ApiError } from '../../src/shared/api/client.ts';
+import type { TFunc } from '../../src/shared/i18n/catalog.ts';
 
 function schemaField(id: string): ConfigFieldDefinition {
   const found = ALL_CONFIG_FIELDS.find((item) => item.id === id);

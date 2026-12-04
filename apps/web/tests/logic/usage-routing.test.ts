@@ -13,10 +13,10 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { test } from 'vitest';
 
-import { DashboardTilesPlaceholder } from '../../src/components/dashboard/DashboardSkeleton.tsx';
-import { I18nProvider } from '../../src/i18n/index.tsx';
-import { DEFAULT_DASHBOARD_LAYOUT } from '../../src/types/dashboardLayout.ts';
-import { resolveTpsFlowReadout } from '../../src/types/tokenDisplay.ts';
+import { DashboardTilesPlaceholder } from '../../src/features/dashboard/components/DashboardSkeleton.tsx';
+import { I18nProvider } from '../../src/shared/i18n/index.tsx';
+import { DEFAULT_DASHBOARD_LAYOUT } from '../../src/shared/types/dashboardLayout.ts';
+import { resolveTpsFlowReadout } from '../../src/shared/types/tokenDisplay.ts';
 
 import {
   MAX_DRAWN_PER_STAGE,
@@ -35,8 +35,8 @@ import {
   type Presence,
   type RoutingNode,
   type RoutingTopology,
-} from '../../src/types/usageRouting.ts';
-import { nextRoutingExpiryDelayMs } from '../../src/components/dashboard/routing/RoutingPanel.tsx';
+} from '../../src/shared/types/usageRouting.ts';
+import { nextRoutingExpiryDelayMs } from '../../src/features/dashboard/components/routing/RoutingPanel.tsx';
 import fs from 'node:fs';
 
 import {
@@ -44,8 +44,8 @@ import {
   computeRoutingLayout,
   laneBetween,
   routingMetrics,
-} from '../../src/components/dashboard/routing/routingLayout.ts';
-import type { UsageEvent } from '../../src/types/usageEvents.ts';
+} from '../../src/features/dashboard/components/routing/routingLayout.ts';
+import type { UsageEvent } from '../../src/shared/types/usageEvents.ts';
 
 const NOW = 1_000_000;
 const MINUTE = 60_000;
@@ -207,7 +207,7 @@ test('the plane keeps one height whatever the traffic, so the board under it nev
     }
   }
   // The empty state holds the same place (RoutingPanel.module.css), so traffic stopping moves nothing.
-  const css = fs.readFileSync(new URL('../../src/components/dashboard/routing/RoutingPanel.module.css', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../../src/features/dashboard/components/routing/RoutingPanel.module.css', import.meta.url), 'utf8');
   const empty = css.match(/\.empty \{[^}]*min-height: (\d+)px/);
   const compact = css.match(new RegExp(`@container routingmap \\(width < ${COMPACT_MAP_WIDTH}px\\) \\{\\s*\\.empty \\{\\s*min-height: (\\d+)px`));
   assert.equal(Number(empty?.[1]), routingMetrics(COMPACT_MAP_WIDTH).planeHeight);

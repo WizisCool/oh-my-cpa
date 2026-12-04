@@ -7,9 +7,9 @@ import {
   credentialPolicyProblem,
   isSameCredentialPolicy,
   readCredentialPolicyDraft,
-} from '../../src/components/authFiles/credentialPolicy.ts';
-import { createErrorRuleDraft } from '../../src/components/policy/errorRules.ts';
-import type { ManagementAuthFileSafeFields } from '../../src/types/managementAuthFile.ts';
+} from '../../src/features/oauth/credentials/credentialPolicy.ts';
+import { createErrorRuleDraft } from '../../src/shared/components/policy/errorRules.ts';
+import type { ManagementAuthFileSafeFields } from '../../src/shared/types/managementAuthFile.ts';
 
 const stored: ManagementAuthFileSafeFields = {
   name: 'codex.json',

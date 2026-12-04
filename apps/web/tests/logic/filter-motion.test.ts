@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { keepsSomething, movesKeys, sameOrder } from '../../src/motion/filterMove';
+import { keepsSomething, movesKeys, sameOrder } from '../../src/shared/motion/filterMove';
 
 test('a change that keeps a key is the same list narrowing', () => {
   assert.equal(keepsSomething(['a', 'b', 'c'], ['b']), true);

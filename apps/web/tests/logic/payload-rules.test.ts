@@ -24,7 +24,7 @@ import {
   isValidJson,
   validateAllPayloadRules,
   validatePayloadDocument,
-} from '../../src/components/config/payloadRules.ts';
+} from '../../src/features/config/components/payloadRules.ts';
 
 // CPA's payload-rule engine matches `models[].protocol` against each executor's protocol identifier
 // (`openai`, `gemini`, `claude`, `codex`, `antigravity`, `meta`), while an omitted `protocol` leaves

@@ -5,10 +5,10 @@ import {
   CREDENTIAL_PROVIDERS,
   credentialProviderIconId,
   getCredentialProviderMetadata,
-} from '../../src/types/providerMetadata.ts';
-import { LOBE_ICON_CATALOG, lobeIconSlug } from '../../src/types/lobeIconCatalog.ts';
-import { providerIconId, resolveProviderIcon } from '../../src/types/providerIconIds.ts';
-import { BUILTIN_OAUTH_PROVIDERS } from '../../src/pages/oauthProviderLogic.ts';
+} from '../../src/shared/types/providerMetadata.ts';
+import { LOBE_ICON_CATALOG, lobeIconSlug } from '../../src/shared/types/lobeIconCatalog.ts';
+import { providerIconId, resolveProviderIcon } from '../../src/shared/types/providerIconIds.ts';
+import { BUILTIN_OAUTH_PROVIDERS } from '../../src/features/oauth/oauthProviderLogic.ts';
 import {
   isRenderableLogoURL,
   pluginOAuthLogoFor,
@@ -18,12 +18,12 @@ import {
   pluginOAuthProviderLogos,
   pluginOAuthProviderTitles,
   pluginMultiPortalKeys,
-} from '../../src/types/pluginOAuthProviders.ts';
-import { resolveProviderMark, resolveProviderPickerIcon, resolveCredentialMark, resolveMarkArtworks } from '../../src/types/brandMark';
-import { credentialBrandIdentity, credentialPortalKey } from '../../src/types/credentialIdentity';
-import { modelMarkIconId } from '../../src/types/modelSquare';
-import type { CustomIcon } from '../../src/types/customIcons';
-import type { PluginItem } from '../../src/types/plugin.ts';
+} from '../../src/shared/types/pluginOAuthProviders.ts';
+import { resolveProviderMark, resolveProviderPickerIcon, resolveCredentialMark, resolveMarkArtworks } from '../../src/shared/types/brandMark';
+import { credentialBrandIdentity, credentialPortalKey } from '../../src/shared/types/credentialIdentity';
+import { modelMarkIconId } from '../../src/shared/types/modelSquare';
+import type { CustomIcon } from '../../src/shared/types/customIcons';
+import type { PluginItem } from '../../src/shared/types/plugin.ts';
 
 /** Self-contained artwork remains supported alongside publisher-hosted logos. */
 const INLINE_LOGO = 'data:image/svg+xml,%3Csvg/%3E';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { eventClientId } from '../../src/types/clientAgents';
+import { eventClientId } from '../../src/shared/types/clientAgents';
 import {
   readEventQuery,
   readFilterParams,
@@ -13,30 +13,30 @@ import {
   activeFilterCount,
   EVENT_FILTER_KEYS,
   hasExplicitEventQuery,
-} from '../../src/types/usageEventQuery.ts';
-import { targetIdentity } from '../../src/components/dashboard/routing/routingIdentity.ts';
-import { EVENT_AUTO_REFRESH_MS } from '../../src/types/usageEventCadence.ts';
-import { pluginMultiPortalKeys, pluginOAuthProviderLogos, pluginOAuthProviderTitles } from '../../src/types/pluginOAuthProviders.ts';
+} from '../../src/shared/types/usageEventQuery.ts';
+import { targetIdentity } from '../../src/features/dashboard/components/routing/routingIdentity.ts';
+import { EVENT_AUTO_REFRESH_MS } from '../../src/shared/types/usageEventCadence.ts';
+import { pluginMultiPortalKeys, pluginOAuthProviderLogos, pluginOAuthProviderTitles } from '../../src/shared/types/pluginOAuthProviders.ts';
 import {
   USAGE_EVENTS_VIEW_PREFERENCE,
   EVENT_GROUPING_VALUES,
   parseEventGrouping,
   parseUsageEventsView,
-} from '../../src/types/usageEventViewPreference.ts';
+} from '../../src/shared/types/usageEventViewPreference.ts';
 import {
   indexCredentialFiles,
   resolveCredential,
   resolveProviderInfo,
   createProviderNameResolver,
   createServingProviderResolver,
-} from '../../src/types/usageEventIdentity.ts';
+} from '../../src/shared/types/usageEventIdentity.ts';
 import {
   requestGroupName,
   eventKeyLabel,
   eventResultLabelKey,
   usageFacetLabel,
   providerFacetLabel,
-} from '../../src/types/usageEventLabels.ts';
+} from '../../src/shared/types/usageEventLabels.ts';
 import {
   eventPageMetrics,
   formatEventDuration,
@@ -48,22 +48,22 @@ import {
   isFastTierEvent,
   fastTierHintKey,
   requestTransport,
-} from '../../src/types/usageEventMetrics.ts';
-import { requestFailureCause, tokenComposition } from '../../src/types/requestDetailSummary.ts';
+} from '../../src/shared/types/usageEventMetrics.ts';
+import { requestFailureCause, tokenComposition } from '../../src/shared/types/requestDetailSummary.ts';
 import {
   eventProviderIdentity,
   eventCredentialIdentity,
   formatEventSourceGroupTitle,
   providersWithMultipleAuthSources,
   UNKNOWN_EVENT_GROUP,
-} from '../../src/types/usageEventGrouping.ts';
+} from '../../src/shared/types/usageEventGrouping.ts';
 import {
   EMPTY_FILTER_DRAFT,
   draftFromView,
   draftToView,
   isDraftDirty,
   validateFilterDraft,
-} from '../../src/types/usageEventFilters.ts';
+} from '../../src/shared/types/usageEventFilters.ts';
 import {
   REQUEST_COLUMNS,
   REQUEST_COLUMN_IDS,
@@ -90,7 +90,7 @@ import {
   buildGridTemplateColumns,
   LIST_GRID_CHROME,
   computeGridMinWidth,
-} from '../../src/components/usage/requestColumns.ts';
+} from '../../src/features/usage/components/requestColumns.ts';
 import {
   usageEventParams,
   USAGE_RANGE_MAX,
@@ -98,10 +98,10 @@ import {
   formatUsageRangeBound,
   parseUsageRangeBound,
   type UsageEvent,
-} from '../../src/types/usageEvents.ts';
-import { cacheScaleMix, formatCacheRate, MAX_CACHE_RATE } from '../../src/theme/cacheScale.ts';
-import { DURATION_SCALE_MAX_MS, durationScaleMix, durationScalePosition } from '../../src/theme/durationScale.ts';
-import { twoStopMix } from '../../src/theme/twoStopMix.ts';
+} from '../../src/shared/types/usageEvents.ts';
+import { cacheScaleMix, formatCacheRate, MAX_CACHE_RATE } from '../../src/shared/theme/cacheScale.ts';
+import { DURATION_SCALE_MAX_MS, durationScaleMix, durationScalePosition } from '../../src/shared/theme/durationScale.ts';
+import { twoStopMix } from '../../src/shared/theme/twoStopMix.ts';
 import { test } from 'vitest';
 
 test('request provider artwork follows the credential issuing portal', () => {
@@ -1770,8 +1770,8 @@ test('usage event view', () => {
   assert.ok(customOrderGrid.startsWith('76px 108px '));
 
   // Request-row scalar cells stay on one line and keep CSS/TS layout constants in lockstep.
-  const requestListCss = fs.readFileSync(new URL('../../src/components/usage/RequestList.css', import.meta.url), 'utf8');
-  const usageEventsCss = fs.readFileSync(new URL('../../src/pages/UsageEventsPage.css', import.meta.url), 'utf8');
+  const requestListCss = fs.readFileSync(new URL('../../src/features/usage/components/RequestList.css', import.meta.url), 'utf8');
+  const usageEventsCss = fs.readFileSync(new URL('../../src/features/usage/UsageEventsPage.css', import.meta.url), 'utf8');
   for (const selector of ['.req-time-text', '.req-tps-val', '.req-latency-val', '.req-ttft-val', '.req-tokens-total', '.req-cost-val', '.req-cache-pill']) {
     const escaped = selector.replace('.', '\\.');
     const block = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(requestListCss)?.[1] ?? '';
@@ -2078,7 +2078,7 @@ test('archived providers and credentials preserve names, custom marks, portals, 
   assert.notEqual(conflictedResolved.iconId, 'custom:inc-mark', 'conflicting live providers must not borrow archived custom artwork');
 
   // Merged plugin logos preserve a null prototype so keys like "constructor" remain usable.
-  const { buildMergedPluginLogos } = await import('../../src/hooks/useIdentityDirectory.ts');
+  const { buildMergedPluginLogos } = await import('../../src/shared/hooks/useIdentityDirectory.ts');
   const logosDict = buildMergedPluginLogos({
     providers: [],
     credentials: [],

@@ -4,16 +4,16 @@ import { MemoryRouter, Route, Routes, useNavigate, useSearchParams } from 'react
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
-import { AppLayout } from '../src/components/common/AppLayout';
-import { HeaderNav } from '../src/components/common/HeaderNav';
-import { NavSelectionHighlight } from '../src/components/common/NavSelectionHighlight';
-import { useIsRouteActive } from '../src/performance/routeContract';
+import { AppLayout } from '../src/shared/components/common/AppLayout';
+import { HeaderNav } from '../src/shared/components/common/HeaderNav';
+import { NavSelectionHighlight } from '../src/shared/components/common/NavSelectionHighlight';
+import { useIsRouteActive } from '../src/shared/performance/routeContract';
 import { consoleRouteRegistry } from '../src/routePreload';
-import { ThemeProvider } from '../src/theme/ThemeContext';
-import { SidebarNavSettings } from '../src/components/settings/SidebarNavSettings';
-import { buildNavGroups } from '../src/components/common/navigation';
-import { UPDATE_STATUS_QUERY_KEY } from '../src/hooks/useUpdateNotice';
-import { LOCKED_NAV_KEYS, applyNavOrder, retainVisibleGroups } from '../src/types/sidebarNav';
+import { ThemeProvider } from '../src/shared/theme/ThemeContext';
+import { SidebarNavSettings } from '../src/features/settings/components/SidebarNavSettings';
+import { buildNavGroups } from '../src/shared/components/common/navigation';
+import { UPDATE_STATUS_QUERY_KEY } from '../src/shared/hooks/useUpdateNotice';
+import { LOCKED_NAV_KEYS, applyNavOrder, retainVisibleGroups } from '../src/shared/types/sidebarNav';
 
 let api: OmcApi;
 
@@ -529,7 +529,7 @@ describe('HeaderNav demo sandbox lazy loading', () => {
   it('subscribes dynamically in demo mode, tracks dirty changes, and resets sandbox state cleanly', async () => {
     window.__OMCPA_CONFIG__ = { demo: true };
     api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
-    const sandbox = await import('../src/demo/sandbox');
+    const sandbox = await import('../src/features/demo/sandbox');
     sandbox.resetDemoSandbox();
     try {
       const onLogout = vi.fn();
@@ -577,7 +577,7 @@ describe('HeaderNav demo sandbox lazy loading', () => {
   it('cleans up demo sandbox subscription without leaking when unmounted before resolution', async () => {
     window.__OMCPA_CONFIG__ = { demo: true };
     api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
-    const sandbox = await import('../src/demo/sandbox');
+    const sandbox = await import('../src/features/demo/sandbox');
     sandbox.resetDemoSandbox();
     const subscribeSpy = vi.spyOn(sandbox, 'subscribeDemoSandbox');
     const errorSpy = vi.spyOn(console, 'error');
@@ -602,7 +602,7 @@ describe('HeaderNav demo sandbox lazy loading', () => {
 
   it('never subscribes to the demo sandbox in normal mode', async () => {
     api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
-    const sandbox = await import('../src/demo/sandbox');
+    const sandbox = await import('../src/features/demo/sandbox');
     const subscribeSpy = vi.spyOn(sandbox, 'subscribeDemoSandbox');
     renderWithOmc(
       <ThemeProvider>

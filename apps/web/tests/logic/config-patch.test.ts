@@ -1,36 +1,36 @@
 /**
- * What a configuration save sends (apps/web/src/components/config/configPatch.ts), and
+ * What a configuration save sends (apps/web/src/features/config/components/configPatch.ts), and
  * the schema it is computed over.
  */
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { parseDocument } from 'yaml';
 
-import { getFieldSemanticValue, isConfigSemanticallyEqual, updateFieldWithBaseline } from '../../src/components/config/configDirty.ts';
-import { computeConfigChanges, rebaseDraft } from '../../src/components/config/configPatch.ts';
+import { getFieldSemanticValue, isConfigSemanticallyEqual, updateFieldWithBaseline } from '../../src/features/config/components/configDirty.ts';
+import { computeConfigChanges, rebaseDraft } from '../../src/features/config/components/configPatch.ts';
 import {
   findRe2PatternProblem,
   patternRulesRowsToWire,
   rebasePatternRulesDraft,
   reconcileWirePatternRows,
   validatePatternRuleRows,
-} from '../../src/components/config/PatternRulesEditor.tsx';
-import { validateGoRe2Pattern } from '../../src/components/config/goRegex.ts';
+} from '../../src/features/config/components/PatternRulesEditor.tsx';
+import { validateGoRe2Pattern } from '../../src/features/config/components/goRegex.ts';
 import {
   parseGoDurationNs,
   trimGoSpace,
   validateConfigStringFields,
   validateWholeSecondDuration,
-} from '../../src/components/config/goDuration.ts';
-import { rebaseStringMapDraft, stringMapRowsToWire } from '../../src/components/config/StringMapEditor.tsx';
+} from '../../src/features/config/components/goDuration.ts';
+import { rebaseStringMapDraft, stringMapRowsToWire } from '../../src/features/config/components/StringMapEditor.tsx';
 import {
   generateServerId,
   isValidServerId,
   reconcileServerIdDraft,
   validateServerIdInput,
-} from '../../src/components/config/ServerIdField.tsx';
-import { writePayloadCategory } from '../../src/components/config/payloadRules.ts';
-import { ALL_CONFIG_FIELDS, ANTIGRAVITY_REFRESH_MODES, CONFIG_GROUPS, type ConfigFieldDefinition } from '../../src/types/configSchema.ts';
+} from '../../src/features/config/components/ServerIdField.tsx';
+import { writePayloadCategory } from '../../src/features/config/components/payloadRules.ts';
+import { ALL_CONFIG_FIELDS, ANTIGRAVITY_REFRESH_MODES, CONFIG_GROUPS, type ConfigFieldDefinition } from '../../src/shared/types/configSchema.ts';
 
 // The top-level sections CPA v8 accepts. A name outside them is refused by CPA as
 // an unknown section or a legacy field, so an editor field placed there could
@@ -842,7 +842,7 @@ for (const setting of [
     initial: { 'old/phrase': 'masked' },
     // Slash, dot, interior space, and empty-string deletion must travel inside one map replacement,
     // never as child configuration path segments.
-    edited: { 'api/v1.internal': 'public', 'Claude Code': '' },
+    edited: { 'shared/api/v1.internal': 'public', 'Claude Code': '' },
   },
   {
     id: 'devinSensitiveWordsReplace',

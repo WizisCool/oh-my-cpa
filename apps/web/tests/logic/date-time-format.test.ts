@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { getDateTimeFormatter, formatCalendarDay, formatMinuteSpan } from '../../src/utils/dateTimeFormat.ts';
-import dayjs, { configureTimeZone } from '../../src/utils/time.ts';
+import { getDateTimeFormatter, formatCalendarDay, formatMinuteSpan } from '../../src/shared/utils/dateTimeFormat.ts';
+import dayjs, { configureTimeZone } from '../../src/shared/utils/time.ts';
 import {
   createHeatmapCellClassifier,
   heatmapCellState,
   parseHeatmapView,
   type DashboardTokenHeatmapDay,
-} from '../../src/types/tokenHeatmap.ts';
+} from '../../src/shared/types/tokenHeatmap.ts';
 import {
   buildIsoPrismFrame,
   buildIsoThemeColors,
@@ -46,9 +46,9 @@ import {
   smoothstep,
   zoomIsoAtPoint,
   type IsoBarGeometry,
-} from '../../src/types/tokenHeatmap3d.ts';
-import { BUILT_IN_PALETTES, resolvedBuiltInPalette } from '../../src/theme/palette.ts';
-import { formatClock } from '../../src/pages/agent/state.ts';
+} from '../../src/shared/types/tokenHeatmap3d.ts';
+import { BUILT_IN_PALETTES, resolvedBuiltInPalette } from '../../src/shared/theme/palette.ts';
+import { formatClock } from '../../src/features/agent/state.ts';
 
 function createDay(day: string, requests = 1): DashboardTokenHeatmapDay {
   return { day, requests, tokens: 0, from_ms: 0, to_ms: 0, failures: 0, input: 0, output: 0, reasoning: 0, cache_read: 0, cache_creation: 0 };

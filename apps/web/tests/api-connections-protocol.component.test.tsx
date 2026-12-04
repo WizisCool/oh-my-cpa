@@ -1,12 +1,12 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { useT } from '../src/i18n';
+import { useT } from '../src/shared/i18n/index';
 import { useState } from 'react';
-import { ApiConnectionEditorDrawer } from '../src/components/apiConnections/ApiConnectionEditorDrawer';
-import { useApiConnectionManagement } from '../src/components/apiConnections/useApiConnectionManagement';
-import { useApiConnectionIconOverrides } from '../src/components/apiConnections/useApiConnectionIconOverrides';
-import type { Toast } from '../src/components/feedback';
-import type { ProviderItem } from '../src/types/providers';
+import { ApiConnectionEditorDrawer } from '../src/features/apiConnections/components/ApiConnectionEditorDrawer';
+import { useApiConnectionManagement } from '../src/features/apiConnections/components/useApiConnectionManagement';
+import { useApiConnectionIconOverrides } from '../src/features/apiConnections/components/useApiConnectionIconOverrides';
+import type { Toast } from '../src/shared/components/feedback/index';
+import type { ProviderItem } from '../src/shared/types/providers';
 import { installOmcApi, json } from './support/omcApi';
 import { createTestQueryClient, renderWithOmc } from './support/render';
 

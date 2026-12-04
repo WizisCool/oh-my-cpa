@@ -33,7 +33,7 @@ Exports use closed, fixed windows and pinned synthetic runtime facts. Repeated e
 
 The Worker moves real instants relative to the export reference while keeping zero (`never`) unset and retaining durations. Local-day boundaries follow the dataset's reported time zone; epoch-aligned buckets retain their meaning. Simulated live traffic and the annual activity grid remain synthetic rather than evidence of a running CPA.
 
-Agent and Playground examples are local recordings under `apps/web/src/demo`, rendered through the normal stream/reducer contracts. Only the offered example is replayable; no model call is sent. Agent snapshots exclude private model history, queued calls and raw database-query results. Browser-local sandbox mutations (`omc-demo-sandbox:v1`) persist across reloads in `localStorage` without writing to the shared Worker, and can be reset from the header badge. Keep recordings covered by the demo privacy check when changing them.
+Agent and Playground examples are local recordings under `apps/web/src/features/demo`, rendered through the normal stream/reducer contracts. Only the offered example is replayable; no model call is sent. Agent snapshots exclude private model history, queued calls and raw database-query results. Browser-local sandbox mutations (`omc-demo-sandbox:v1`) persist across reloads in `localStorage` without writing to the shared Worker, and can be reset from the header badge. Keep recordings covered by the demo privacy check when changing them.
 
 ## Build and verify
 

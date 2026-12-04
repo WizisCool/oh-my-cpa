@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 import { resolveSiteVersion, stageApiReference, stageSite } from './build-site.mjs';
 import { syncDocsSite, listDocsPages, DOCS_SECTIONS } from './sync-docs-site.mjs';
 import { renderLanding } from '../../apps/site/landing/render.mjs';
-import { fontPlatformOf } from '../../apps/web/src/types/fonts.ts';
+import { fontPlatformOf } from '../../apps/web/src/shared/types/fonts.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 

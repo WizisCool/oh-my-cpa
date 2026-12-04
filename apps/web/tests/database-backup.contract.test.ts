@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { api } from '../src/api/client';
-import { databaseBackupErrorKey } from '../src/utils/databaseBackupErrors';
+import { api } from '../src/shared/api/client';
+import { databaseBackupErrorKey } from '../src/shared/utils/databaseBackupErrors';
 
 afterEach(() => vi.unstubAllGlobals());
 

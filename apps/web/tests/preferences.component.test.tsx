@@ -1,17 +1,17 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { usePreference, type PreferenceWrite } from '../src/hooks/usePreference';
+import { usePreference, type PreferenceWrite } from '../src/shared/hooks/usePreference';
 import { installOmcApi, json as jsonResponse, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
-import { TokenDisplayProvider, useTokenDisplayStyle } from '../src/types/tokenDisplayContext';
-import { MotionPreferenceSync, MotionProvider, useReducedMotionPreference } from '../src/hooks/useReducedMotionPreference';
-import { usePrefersReducedMotion } from '../src/hooks/usePrefersReducedMotion';
-import { isMotionReduced, REDUCED_MOTION_QUERY } from '../src/utils/motionPreference';
-import { ContextReadout } from '../src/components/workspace/ContextReadout';
-import { OutboundProxySettings } from '../src/components/settings/OutboundProxySettings';
-import { AutoRefreshSettings } from '../src/components/settings/AutoRefreshSettings';
-import { GitHubTokenSettings } from '../src/components/settings/GitHubTokenSettings';
+import { TokenDisplayProvider, useTokenDisplayStyle } from '../src/shared/types/tokenDisplayContext';
+import { MotionPreferenceSync, MotionProvider, useReducedMotionPreference } from '../src/shared/hooks/useReducedMotionPreference';
+import { usePrefersReducedMotion } from '../src/shared/hooks/usePrefersReducedMotion';
+import { isMotionReduced, REDUCED_MOTION_QUERY } from '../src/shared/utils/motionPreference';
+import { ContextReadout } from '../src/shared/components/workspace/ContextReadout';
+import { OutboundProxySettings } from '../src/features/settings/components/OutboundProxySettings';
+import { AutoRefreshSettings } from '../src/features/settings/components/AutoRefreshSettings';
+import { GitHubTokenSettings } from '../src/features/settings/components/GitHubTokenSettings';
 
 function deferred<Value>() {
   let resolve!: (value: Value) => void;

@@ -8,25 +8,25 @@ import {
   loadedSelectionState,
   setLoadedSelection,
   toggleSelection,
-} from '../../src/components/usage/requestSelection.ts';
-import { buildRequestExport, REQUEST_EXPORT_SCHEMA } from '../../src/components/usage/requestExportJson.ts';
+} from '../../src/features/usage/components/requestSelection.ts';
+import { buildRequestExport, REQUEST_EXPORT_SCHEMA } from '../../src/features/usage/components/requestExportJson.ts';
 import {
   buildRequestRecordLog,
   formatRequestRecordLog,
   REQUEST_RECORD_LOG_SCHEMA,
   requestRecordLogFileName,
-} from '../../src/components/usage/requestRecordLog.ts';
-import { buildRequestSheet, sheetStrings } from '../../src/components/usage/requestSheetModel.ts';
-import { tokenBarSegmentWidths } from '../../src/components/usage/requestSheetPainter.ts';
-import { TEXT } from '../../src/theme/typography.ts';
-import type { Catalog, MessageKey, MessageVars, TFunc } from '../../src/i18n/catalog.ts';
-import enCatalog from '../../src/i18n/locales/en/index.ts';
-import zhCatalog from '../../src/i18n/locales/zh/index.ts';
-import { modelMarkIconId } from '../../src/types/modelSquare.ts';
-import { indexCredentialFiles } from '../../src/types/usageEventIdentity.ts';
-import { pluginMultiPortalKeys, pluginOAuthProviderLogos, pluginOAuthProviderTitles } from '../../src/types/pluginOAuthProviders.ts';
-import type { UsageEvent } from '../../src/types/usageEvents.ts';
-import type { SelectionAnchor } from '../../src/types/rowSelection.ts';
+} from '../../src/features/usage/components/requestRecordLog.ts';
+import { buildRequestSheet, sheetStrings } from '../../src/features/usage/components/requestSheetModel.ts';
+import { tokenBarSegmentWidths } from '../../src/features/usage/components/requestSheetPainter.ts';
+import { TEXT } from '../../src/shared/theme/typography.ts';
+import type { Catalog, MessageKey, MessageVars, TFunc } from '../../src/shared/i18n/catalog.ts';
+import enCatalog from '../../src/shared/i18n/locales/en/index.ts';
+import zhCatalog from '../../src/shared/i18n/locales/zh/index.ts';
+import { modelMarkIconId } from '../../src/shared/types/modelSquare.ts';
+import { indexCredentialFiles } from '../../src/shared/types/usageEventIdentity.ts';
+import { pluginMultiPortalKeys, pluginOAuthProviderLogos, pluginOAuthProviderTitles } from '../../src/shared/types/pluginOAuthProviders.ts';
+import type { UsageEvent } from '../../src/shared/types/usageEvents.ts';
+import type { SelectionAnchor } from '../../src/shared/types/rowSelection.ts';
 import { test } from 'vitest';
 
 test('request image export uses the same issuing portal name and artwork as the request row', () => {

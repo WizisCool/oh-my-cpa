@@ -11,8 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { brandDrawing, brandMarkup } from '../../../apps/web/src/assets/brand/markup.ts';
-import { computeRoutingLayout, laneBetween, routingMetrics } from '../../../apps/web/src/components/dashboard/routing/routingLayout.ts';
+import { brandDrawing, brandMarkup } from '../../../apps/web/src/shared/assets/brand/markup.ts';
+import { computeRoutingLayout, laneBetween, routingMetrics } from '../../../apps/web/src/features/dashboard/components/routing/routingLayout.ts';
 import { CPA_URL, GITHUB_URL, SITE_ORIGIN } from '../site-meta.mjs';
 import {
   COPY,
@@ -208,7 +208,7 @@ function consoleWindow(text) {
 /* ------------------------------------------------------------------ routing map */
 
 /**
- * The console's live routing map (`apps/web/src/components/dashboard/routing/`): clients, the models
+ * The console's live routing map (`apps/web/src/features/dashboard/components/routing/`): clients, the models
  * they call and the credentials CPA sends each call to, placed by the console's own layout
  * function. The map plays a short rotation of scenes - a client joining, a model spread over two
  * credentials, two models sharing one, a client leaving - and each scene's places are worked out

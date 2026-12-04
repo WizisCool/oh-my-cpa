@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, vi } from 'vitest';
-import { resetSettledRemoteSources } from '../src/components/common/RemoteImage';
-import { resetHintWarmup } from '../src/components/common/tooltipIntent';
-import { settlePendingRouteLoaders } from '../src/utils/routeLoader';
+import { resetSettledRemoteSources } from '../src/shared/components/common/RemoteImage';
+import { resetHintWarmup } from '../src/shared/components/common/tooltipIntent';
+import { settlePendingRouteLoaders } from '../src/shared/utils/routeLoader';
 import { finishOmcApi } from './support/omcApi';
 
 const isBrowserEnvironment = typeof window !== 'undefined';

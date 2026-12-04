@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { defaultWarmupTaskInput, groupWarmupAccounts, groupWarmupTasks, type WarmupCatalog, type WarmupCatalogAccount, type WarmupTask } from '../../src/types/warmup';
+import { defaultWarmupTaskInput, groupWarmupAccounts, groupWarmupTasks, type WarmupCatalog, type WarmupCatalogAccount, type WarmupTask } from '../../src/shared/types/warmup';
 
 function account(authIndex: string, provider: string, patch: Partial<WarmupCatalogAccount> = {}): WarmupCatalogAccount {
   return {

@@ -15,7 +15,7 @@ import {
   parseLogLine,
   shouldExitLogFullscreen,
   type LogFilters,
-} from '../../src/types/logs.ts';
+} from '../../src/shared/types/logs.ts';
 
 // "Hide management traffic" must hide this console's own polling on either CPA
 // generation: a v8 gateway serves its reads on the grouped /v8/management routes.

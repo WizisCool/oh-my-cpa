@@ -4,11 +4,11 @@ import {
   findPluginPage,
   pluginPageFrameURL,
   pluginPageRoute,
-} from '../../src/components/plugins/pluginPages.ts';
-import { pluginRuntimeStatus, waitForPluginRuntime } from '../../src/components/plugins/pluginRuntime.ts';
-import { CPAMC_AUTH_STORAGE_KEY, mirrorCPAMCCredential } from '../../src/components/plugins/pluginHostCredential.ts';
-import { isSecretPluginField, buildPluginConfigDraft, composePluginConfig, readPluginInstallRecord, undeclaredPluginKeys } from '../../src/components/plugins/pluginConfigForm.ts';
-import type { PluginItem, PluginsResponse } from '../../src/types/plugin.ts';
+} from '../../src/features/plugins/components/pluginPages.ts';
+import { pluginRuntimeStatus, waitForPluginRuntime } from '../../src/features/plugins/components/pluginRuntime.ts';
+import { CPAMC_AUTH_STORAGE_KEY, mirrorCPAMCCredential } from '../../src/features/plugins/components/pluginHostCredential.ts';
+import { isSecretPluginField, buildPluginConfigDraft, composePluginConfig, readPluginInstallRecord, undeclaredPluginKeys } from '../../src/features/plugins/components/pluginConfigForm.ts';
+import type { PluginItem, PluginsResponse } from '../../src/shared/types/plugin.ts';
 import { test } from 'vitest';
 
 test('plugin pages', async () => {

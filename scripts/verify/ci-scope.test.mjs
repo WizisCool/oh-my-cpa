@@ -37,7 +37,7 @@ test('public docs, landing page, and Fumadocs app changes trigger docs-site only
       docs: true,
     }, file);
   }
-  for (const file of ['apps/web/src/assets/brand/markup.ts', 'apps/web/src/index.css', 'apps/web/src/types/fonts.ts']) {
+  for (const file of ['apps/web/src/shared/assets/brand/markup.ts', 'apps/web/src/index.css', 'apps/web/src/shared/types/fonts.ts']) {
     assert.deepEqual(scopeOf([file]), {
       go: false,
       frontend: true,
@@ -93,7 +93,7 @@ test('Go backend changes trigger go + browser, and API/migration changes also ve
 });
 
 test('frontend-only changes skip Go unit tests while keeping browser and frontend gates', () => {
-  assert.deepEqual(scopeOf(['apps/web/src/pages/Dashboard.tsx']), {
+  assert.deepEqual(scopeOf(['apps/web/src/features/dashboard/DashboardPage.tsx']), {
     go: false,
     frontend: true,
     browser: true,
@@ -101,7 +101,7 @@ test('frontend-only changes skip Go unit tests while keeping browser and fronten
     docs: false,
   });
   // Combined web + site edits trigger frontend, browser, and docs lanes together.
-  assert.deepEqual(scopeOf(['apps/web/src/pages/Dashboard.tsx', 'apps/site/landing/render.mjs']), {
+  assert.deepEqual(scopeOf(['apps/web/src/features/dashboard/DashboardPage.tsx', 'apps/site/landing/render.mjs']), {
     go: false,
     frontend: true,
     browser: true,

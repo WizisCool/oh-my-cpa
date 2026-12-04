@@ -5,9 +5,9 @@
  *
  * - retired packages (`antd`, `@ant-design/*`, `@rc-component/*`, `rc-*`, `dayjs`, `echarts`) are
  *   refused everywhere;
- * - headless Base UI primitives (`@base-ui/react/*`) are wrapped once in `apps/web/src/components/ui/`;
- * - toasts go through `useToast` (`components/feedback`), never raw `@/components/ui/toast`;
- * - confirmation dialogs go through `ConfirmAction` or `components/feedback`, never raw `alert-dialog`;
+ * - headless Base UI primitives (`@base-ui/react/*`) are wrapped once in `apps/web/src/shared/components/ui/`;
+ * - toasts go through `useToast` (`shared/components/feedback`), never raw `@/shared/components/ui/toast`;
+ * - confirmation dialogs go through `ConfirmAction` or `shared/components/feedback`, never raw `alert-dialog`;
  * - drawers and sheets go through `AppDrawer` or the designated mobile/navigation sheets;
  * - modal dialogs go through `AppModal` (plus the Agent full-screen canvas lightbox);
  * - tooltips go through `Tooltip`, `DelegatedTooltipLayer`, or the dedicated chart/list/heatmap layers;
@@ -26,30 +26,30 @@ const ts = createRequire(path.join(DEFAULT_ROOT, 'apps', 'web', 'package.json'))
 
 const RETIRED_MODULE_PATTERN = /^(?:antd(?:\/.*)?|@ant-design\/.*|@rc-component\/.*|rc-[^/]+(?:\/.*)?|dayjs(?:\/.*)?|echarts(?:\/.*)?)$/;
 
-const UI_LAYER = 'apps/web/src/components/ui/';
-const FEEDBACK_LAYER = 'apps/web/src/components/feedback/';
+const UI_LAYER = 'apps/web/src/shared/components/ui/';
+const FEEDBACK_LAYER = 'apps/web/src/shared/components/feedback/';
 
 const MODULE_OWNERS = {
-  '@/components/ui/toast': [FEEDBACK_LAYER, UI_LAYER],
-  '@/components/ui/alert-dialog': [FEEDBACK_LAYER, UI_LAYER],
-  '@/components/ui/sheet': [
-    'apps/web/src/components/common/AppDrawer.tsx',
-    'apps/web/src/components/common/AppLayout.tsx',
-    'apps/web/src/components/common/SearchSelect.tsx',
-    'apps/web/src/components/common/timeRange/TimeRangePicker.tsx',
+  '@/shared/components/ui/toast': [FEEDBACK_LAYER, UI_LAYER],
+  '@/shared/components/ui/alert-dialog': [FEEDBACK_LAYER, UI_LAYER],
+  '@/shared/components/ui/sheet': [
+    'apps/web/src/shared/components/common/AppDrawer.tsx',
+    'apps/web/src/shared/components/common/AppLayout.tsx',
+    'apps/web/src/shared/components/common/SearchSelect.tsx',
+    'apps/web/src/shared/components/common/timeRange/TimeRangePicker.tsx',
     UI_LAYER,
   ],
-  '@/components/ui/dialog': [
-    'apps/web/src/components/common/AppModal.tsx',
-    'apps/web/src/pages/agent/AgentMessage.tsx',
+  '@/shared/components/ui/dialog': [
+    'apps/web/src/shared/components/common/AppModal.tsx',
+    'apps/web/src/features/agent/AgentMessage.tsx',
     FEEDBACK_LAYER,
     UI_LAYER,
   ],
-  '@/components/ui/tooltip': [
-    'apps/web/src/components/common/Tooltip.tsx',
-    'apps/web/src/components/usage/RequestTooltip.tsx',
-    'apps/web/src/components/dashboard/TokenHeatmap.tsx',
-    'apps/web/src/pages/insights/charts/InsightsFlowChart.tsx',
+  '@/shared/components/ui/tooltip': [
+    'apps/web/src/shared/components/common/Tooltip.tsx',
+    'apps/web/src/features/usage/components/RequestTooltip.tsx',
+    'apps/web/src/features/dashboard/components/TokenHeatmap.tsx',
+    'apps/web/src/features/insights/charts/InsightsFlowChart.tsx',
     UI_LAYER,
   ],
 };
@@ -95,7 +95,7 @@ export function findViolations(source, relative = 'apps/web/src/unknown.tsx') {
       violations.push({
         line,
         rule: 'retired-dependency',
-        message: `retired package \`${spec}\` must not be imported; use OMC primitives in components/ui or components/common`,
+        message: `retired package \`${spec}\` must not be imported; use OMC primitives in shared/components/ui or shared/components/common`,
       });
       continue;
     }

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearAllToasts, LoadFailure, Notice, Toaster, useToast } from '../src/components/feedback';
-import { I18nProvider } from '../src/i18n';
+import { clearAllToasts, LoadFailure, Notice, Toaster, useToast } from '../src/shared/components/feedback/index';
+import { I18nProvider } from '../src/shared/i18n/index';
 
 describe('Notice', () => {
   beforeEach(() => { window.localStorage.setItem('omc-lang', 'en'); });

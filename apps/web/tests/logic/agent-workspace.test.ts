@@ -24,22 +24,22 @@ import {
   argumentSummary,
   callStatusKey,
   callDuration,
-} from '../../src/pages/agent/state.ts';
-import { attachedFileBlock, decodeAttachedText, splitAttachedFiles } from '../../src/pages/agent/attachments.ts';
-import { contextShare } from '../../src/components/workspace/contextShare.ts';
-import { referenceContextWindow } from '../../src/types/modelSquare.ts';
-import type { ModelSquareDirectory } from '../../src/types/modelSquare.ts';
-import { CONNECT_CLIENTS, connectSnippet, isInsecureOrigin, isOperationID, mcpEndpoint } from '../../src/pages/agent/connect.ts';
-import type { Capability, Conversation, Trace, Turn } from '../../src/pages/agent/state.ts';
+} from '../../src/features/agent/state.ts';
+import { attachedFileBlock, decodeAttachedText, splitAttachedFiles } from '../../src/features/agent/attachments.ts';
+import { contextShare } from '../../src/shared/components/workspace/contextShare.ts';
+import { referenceContextWindow } from '../../src/shared/types/modelSquare.ts';
+import type { ModelSquareDirectory } from '../../src/shared/types/modelSquare.ts';
+import { CONNECT_CLIENTS, connectSnippet, isInsecureOrigin, isOperationID, mcpEndpoint } from '../../src/features/agent/connect.ts';
+import type { Capability, Conversation, Trace, Turn } from '../../src/features/agent/state.ts';
 
-import { applyAgentEvent, EMPTY_FRAME, invalidatedKeys, parseReceipt } from '../../src/agent/runReducer.ts';
-import type { RunFrame } from '../../src/agent/runReducer.ts';
-import { buildRunInput, parseAgentEvent } from '../../src/agent/protocol.ts';
-import type { AgentEvent } from '../../src/agent/protocol.ts';
-import { readSSE } from '../../src/agent/sse.ts';
-import { exportFileName } from '../../src/agent/export.ts';
-import { agentThreadMessages, appendMessageText, mergeLiveTurn, storedMessages, toolCallPart, turnMessageStatus } from '../../src/pages/agent/thread.ts';
-import { fencedDocument, htmlOf, isHTMLDocument } from '../../src/agent/htmlDocument.ts';
+import { applyAgentEvent, EMPTY_FRAME, invalidatedKeys, parseReceipt } from '../../src/features/agent/conversation/runReducer.ts';
+import type { RunFrame } from '../../src/features/agent/conversation/runReducer.ts';
+import { buildRunInput, parseAgentEvent } from '../../src/features/agent/conversation/protocol.ts';
+import type { AgentEvent } from '../../src/features/agent/conversation/protocol.ts';
+import { readSSE } from '../../src/features/agent/conversation/sse.ts';
+import { exportFileName } from '../../src/features/agent/conversation/export.ts';
+import { agentThreadMessages, appendMessageText, mergeLiveTurn, storedMessages, toolCallPart, turnMessageStatus } from '../../src/features/agent/thread.ts';
+import { fencedDocument, htmlOf, isHTMLDocument } from '../../src/features/agent/conversation/htmlDocument.ts';
 import { test } from 'vitest';
 
 test('agent workspace', async () => {
@@ -534,16 +534,16 @@ test('agent workspace', async () => {
   });
 
   check('phone agent starter list clears the shared example card edge shadow', () => {
-    const agentCss = readFileSync(new URL('../../src/pages/agent/AgentPage.module.css', import.meta.url), 'utf8');
+    const agentCss = readFileSync(new URL('../../src/features/agent/AgentPage.module.css', import.meta.url), 'utf8');
     const phoneRule = /\.shell\s+\.examples\s*>\s*\*\s*\{([^}]*)\}/.exec(agentCss);
     assert.ok(phoneRule, 'phone .examples item rule must outrank .example regardless of stylesheet order');
     assert.match(phoneRule[1], /\bbox-shadow:\s*none\s*;/);
   });
 
   check('agent notices stay column-aligned at the top without colliding with the empty-state hero', () => {
-    const agentTsx = readFileSync(new URL('../../src/pages/agent/AgentPage.tsx', import.meta.url), 'utf8');
-    const agentCss = readFileSync(new URL('../../src/pages/agent/AgentPage.module.css', import.meta.url), 'utf8');
-    const workspaceCss = readFileSync(new URL('../../src/components/workspace/Workspace.module.css', import.meta.url), 'utf8');
+    const agentTsx = readFileSync(new URL('../../src/features/agent/AgentPage.tsx', import.meta.url), 'utf8');
+    const agentCss = readFileSync(new URL('../../src/features/agent/AgentPage.module.css', import.meta.url), 'utf8');
+    const workspaceCss = readFileSync(new URL('../../src/shared/components/workspace/Workspace.module.css', import.meta.url), 'utf8');
 
     assert.match(agentTsx, /workspace\['notices'\][^>]*>\{notices\}<\/div>/);
     const noticesRule = /^\.notices\s*\{([^}]*)\}/m.exec(workspaceCss);
@@ -559,8 +559,8 @@ test('agent workspace', async () => {
   });
 
   check('live OpenUI surface does not maintain a MutationObserver asset fence and keeps open_url web-only', () => {
-    const openuiTsx = readFileSync(new URL('../../src/pages/agent/tools/openui.tsx', import.meta.url), 'utf8');
-    const staticRenderTsx = readFileSync(new URL('../../src/agent/openui/staticRender.tsx', import.meta.url), 'utf8');
+    const openuiTsx = readFileSync(new URL('../../src/features/agent/tools/openui.tsx', import.meta.url), 'utf8');
+    const staticRenderTsx = readFileSync(new URL('../../src/features/agent/conversation/openui/staticRender.tsx', import.meta.url), 'utf8');
     assert.doesNotMatch(openuiTsx, /noRemoteAssets|fenceRemoteAssets|MutationObserver/);
     assert.doesNotMatch(staticRenderTsx, /noRemoteAssets|fenceRemoteAssets/);
     assert.match(openuiTsx, /isWebURL\(event\.params\?\.url\)/);

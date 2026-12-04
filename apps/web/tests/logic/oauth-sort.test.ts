@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { sortOAuthWorkspaceRecords } from '../../src/pages/oauthManagement/oauthWorkspaceLogic';
-import type { AuthFileSortKey } from '../../src/components/authFiles/authFileLogic';
+import { sortOAuthWorkspaceRecords } from '../../src/features/oauth/oauthWorkspaceLogic';
+import type { AuthFileSortKey } from '../../src/features/oauth/credentials/authFileLogic';
 import { createOAuthSortRecords, legacyOAuthSort, OAUTH_SORT_KEYS } from '../fixtures/oauth-sort';
 
 test('every OAuth sort preserves the baseline order, stable ties and input identity', () => {

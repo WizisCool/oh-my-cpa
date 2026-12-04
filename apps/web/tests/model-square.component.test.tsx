@@ -1,11 +1,11 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { QUERY_KEYS } from '../src/api/queryKeys';
-import { reconcileStateSyncEvent } from '../src/hooks/useEventSource';
-import { ModelSquarePage } from '../src/pages/ModelSquarePage';
-import { ModelMark } from '../src/components/ModelMark';
-import { MODEL_ICONS_PREFERENCE } from '../src/types/modelIcons';
-import type { ModelSquareDirectory } from '../src/types/modelSquare';
+import { QUERY_KEYS } from '../src/shared/api/queryKeys';
+import { reconcileStateSyncEvent } from '../src/shared/hooks/useEventSource';
+import { ModelSquarePage } from '../src/features/modelSquare/ModelSquarePage';
+import { ModelMark } from '../src/shared/components/ModelMark';
+import { MODEL_ICONS_PREFERENCE } from '../src/shared/types/modelIcons';
+import type { ModelSquareDirectory } from '../src/shared/types/modelSquare';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { createTestQueryClient, renderWithOmc } from './support/render';
 

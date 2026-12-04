@@ -4,21 +4,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { createTestQueryClient, renderWithOmc } from './support/render';
-import { TrendsPage } from '../src/pages/trends/TrendsPage';
-import { QuotaBurnChart } from '../src/pages/trends/charts/QuotaBurnChart';
-import { buildQuotaBurnSeries } from '../src/pages/trends/trendsLogic';
-import { ChartContainer, ChartTooltipContent } from '../src/components/ui/chart';
-import { sharedResizeObserverHub } from '../src/performance/resizeObserverHub';
-import { ThemeProvider } from '../src/theme/ThemeContext';
+import { TrendsPage } from '../src/features/trends/TrendsPage';
+import { QuotaBurnChart } from '../src/features/trends/charts/QuotaBurnChart';
+import { buildQuotaBurnSeries } from '../src/features/trends/trendsLogic';
+import { ChartContainer, ChartTooltipContent } from '../src/shared/components/ui/chart';
+import { sharedResizeObserverHub } from '../src/shared/performance/resizeObserverHub';
+import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import type {
   TrendsQuotaResponse,
   TrendsQuotaWindow,
   TrendsTelemetryBucket,
   TrendsTelemetryResponse,
   TrendsUsageResponse,
-} from '../src/types/trends';
+} from '../src/shared/types/trends';
 
-vi.mock('../src/components/dashboard/RollingNumber', () => ({
+vi.mock('../src/features/dashboard/components/RollingNumber', () => ({
   RollingNumberGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   RollingNumber: ({ readout }: { readout?: { number: number; prefix?: string; suffix: string; format: Intl.NumberFormatOptions } }) =>
     <>{readout ? `${readout.prefix ?? ''}${new Intl.NumberFormat('en', readout.format).format(readout.number)}${readout.suffix}` : '—'}</>,

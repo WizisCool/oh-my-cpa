@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { api } from '../src/api/client';
+import { api } from '../src/shared/api/client';
 import { createSystemUpdaterFixture, SYSTEM_UPDATER_CONTRACT } from '../../../scripts/acceptance/system-updater-fixture.mjs';
 
 afterEach(() => vi.unstubAllGlobals());

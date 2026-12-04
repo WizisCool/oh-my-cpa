@@ -64,16 +64,20 @@ export function walkStaticGraph(chunks, roots) {
   return [...visited].sort();
 }
 
+// Route entry modules are the lazy pages: the file directly under a feature root that the
+// router loads. A feature's own components and logic are eager wherever they are imported.
+const ROUTE_PAGE_MODULE = /^apps\/web\/src\/features\/[^/]+\/[A-Za-z]*(?:Page|PageHost|Redirect)\.tsx$/;
+
 function isDeferredModule(moduleId) {
-  return moduleId.startsWith('apps/web/src/pages/')
-    || moduleId === 'apps/web/src/components/common/AppLayout.tsx'
-    || moduleId === 'apps/web/src/components/common/LanguageSelect.tsx'
-    || moduleId === 'apps/web/src/components/common/SearchSelect.tsx'
-    || moduleId === 'apps/web/src/components/ui/combobox.tsx'
-    || moduleId === 'apps/web/src/components/config/YamlSourceEditor.tsx'
-    || moduleId === 'apps/web/src/components/dashboard/TokenHeatmap3D.tsx'
-    || moduleId === 'apps/web/src/types/tokenHeatmap3d.ts'
-    || moduleId === 'apps/web/src/demo/sandbox.ts'
+  return ROUTE_PAGE_MODULE.test(moduleId)
+    || moduleId === 'apps/web/src/shared/components/common/AppLayout.tsx'
+    || moduleId === 'apps/web/src/shared/components/common/LanguageSelect.tsx'
+    || moduleId === 'apps/web/src/shared/components/common/SearchSelect.tsx'
+    || moduleId === 'apps/web/src/shared/components/ui/combobox.tsx'
+    || moduleId === 'apps/web/src/features/config/components/YamlSourceEditor.tsx'
+    || moduleId === 'apps/web/src/features/dashboard/components/TokenHeatmap3D.tsx'
+    || moduleId === 'apps/web/src/shared/types/tokenHeatmap3d.ts'
+    || moduleId === 'apps/web/src/features/demo/sandbox.ts'
     || /^node_modules\/(?:recharts\/|d3-[^/]+\/|monaco-editor\/|react-markdown\/|remark-gfm\/)/.test(moduleId);
 }
 
@@ -81,32 +85,32 @@ export function findLoadingViolations(chunks, initialFiles) {
   const initial = new Set(initialFiles);
   const violations = chunks.filter((chunk) => initial.has(chunk.file)).flatMap((chunk) =>
     chunk.modules.filter(isDeferredModule).map((moduleId) => `${moduleId} is eager through ${chunk.file}`));
-  const configRoots = chunks.filter((chunk) => chunk.modules.includes('apps/web/src/pages/ConfigPage.tsx')).map((chunk) => chunk.file);
+  const configRoots = chunks.filter((chunk) => chunk.modules.includes('apps/web/src/features/config/ConfigPage.tsx')).map((chunk) => chunk.file);
   if (configRoots.length === 0) violations.push('Missing ConfigPage module ownership; cannot verify the on-demand editor boundary');
   const configFiles = new Set(walkStaticGraph(chunks, configRoots));
   for (const chunk of chunks.filter((candidate) => configFiles.has(candidate.file))) {
     for (const moduleId of chunk.modules) {
-      if (moduleId === 'apps/web/src/components/config/YamlSourceEditor.tsx' || moduleId.startsWith('node_modules/monaco-editor/')) {
+      if (moduleId === 'apps/web/src/features/config/components/YamlSourceEditor.tsx' || moduleId.startsWith('node_modules/monaco-editor/')) {
         violations.push(`${moduleId} loads with ConfigPage instead of the on-demand editor through ${chunk.file}`);
       }
     }
   }
-  const appLayoutRoots = chunks.filter((chunk) => chunk.modules.includes('apps/web/src/components/common/AppLayout.tsx')).map((chunk) => chunk.file);
+  const appLayoutRoots = chunks.filter((chunk) => chunk.modules.includes('apps/web/src/shared/components/common/AppLayout.tsx')).map((chunk) => chunk.file);
   if (appLayoutRoots.length === 0) violations.push('Missing AppLayout module ownership; cannot verify the on-demand demo sandbox boundary');
   const appLayoutFiles = new Set(walkStaticGraph(chunks, appLayoutRoots));
   for (const chunk of chunks.filter((candidate) => appLayoutFiles.has(candidate.file))) {
-    if (chunk.modules.includes('apps/web/src/demo/sandbox.ts')) {
-      violations.push(`apps/web/src/demo/sandbox.ts loads with AppLayout instead of the on-demand demo sandbox through ${chunk.file}`);
+    if (chunk.modules.includes('apps/web/src/features/demo/sandbox.ts')) {
+      violations.push(`apps/web/src/features/demo/sandbox.ts loads with AppLayout instead of the on-demand demo sandbox through ${chunk.file}`);
     }
   }
   const dashboardRoots = chunks.filter((chunk) =>
-    chunk.modules.includes('apps/web/src/pages/DashboardPage.tsx')
-    || chunk.modules.includes('apps/web/src/components/dashboard/TokenHeatmap.tsx')).map((chunk) => chunk.file);
+    chunk.modules.includes('apps/web/src/features/dashboard/DashboardPage.tsx')
+    || chunk.modules.includes('apps/web/src/features/dashboard/components/TokenHeatmap.tsx')).map((chunk) => chunk.file);
   if (dashboardRoots.length === 0) violations.push('Missing DashboardPage module ownership; cannot verify the on-demand 3D heatmap boundary');
   const dashboardFiles = new Set(walkStaticGraph(chunks, dashboardRoots));
   for (const chunk of chunks.filter((candidate) => dashboardFiles.has(candidate.file))) {
     for (const moduleId of chunk.modules) {
-      if (moduleId === 'apps/web/src/components/dashboard/TokenHeatmap3D.tsx' || moduleId === 'apps/web/src/types/tokenHeatmap3d.ts') {
+      if (moduleId === 'apps/web/src/features/dashboard/components/TokenHeatmap3D.tsx' || moduleId === 'apps/web/src/shared/types/tokenHeatmap3d.ts') {
         violations.push(`${moduleId} loads with DashboardPage instead of the on-demand 3D heatmap through ${chunk.file}`);
       }
     }

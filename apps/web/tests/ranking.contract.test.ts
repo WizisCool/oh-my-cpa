@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { api, ApiError } from '../src/api/client';
+import { api, ApiError } from '../src/shared/api/client';
 
 afterEach(() => vi.unstubAllGlobals());
 

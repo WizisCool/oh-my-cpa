@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest';
-import { api } from '../src/api/client';
+import { api } from '../src/shared/api/client';
 
 function createStorage() {
   const entries = new Map<string, string>();

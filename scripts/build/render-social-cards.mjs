@@ -132,7 +132,7 @@ function providerSprite(providers) {
 }
 
 function cardDocument(card) {
-  const wordmark = dataUrl(path.join(root, 'apps', 'web', 'src', 'assets', 'brand', 'omc-wordmark-dark.svg'), 'image/svg+xml');
+  const wordmark = dataUrl(path.join(root, 'apps', 'web', 'src', 'shared', 'assets', 'brand', 'omc-wordmark-dark.svg'), 'image/svg+xml');
   const hero = dataUrl(path.join(root, 'docs', 'images', 'readme', `hero-split.${card.lang}.webp`), 'image/webp');
   const visual =
     card.visual === 'hero'
@@ -174,7 +174,7 @@ function cardDocument(card) {
 }
 
 function githubSocialPreviewDocument() {
-  const wordmark = dataUrl(path.join(root, 'apps', 'web', 'src', 'assets', 'brand', 'omc-wordmark-dark.svg'), 'image/svg+xml');
+  const wordmark = dataUrl(path.join(root, 'apps', 'web', 'src', 'shared', 'assets', 'brand', 'omc-wordmark-dark.svg'), 'image/svg+xml');
   const hero = dataUrl(path.join(root, 'docs', 'images', 'readme', 'hero-split.en.webp'), 'image/webp');
   const pillarsHtml = GITHUB_PILLARS.map(
     ({ icon, label }) => `<div class="pillar">${lucideIcon(icon)}<span>${escapeHtml(label)}</span></div>`,

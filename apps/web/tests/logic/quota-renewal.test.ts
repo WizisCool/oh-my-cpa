@@ -11,11 +11,11 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import type { TFunc } from '../../src/i18n/index.tsx';
+import type { TFunc } from '../../src/shared/i18n/index.tsx';
 import {
   formatSnapshotRenewalBound,
   formatTimeWithCountdown,
-} from '../../src/pages/quota/quotaFormat.ts';
+} from '../../src/features/quota/quotaFormat.ts';
 
 // The formatter under test only needs the countdown keys; the stub keeps the
 // suite independent of the dictionary contents.

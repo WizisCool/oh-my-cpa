@@ -32,26 +32,26 @@ import {
   tokenAnatomy,
   trendSeries,
   type Measures,
-} from '../../src/types/insightsCube.ts';
-import { canDrillUsageEvents, cleanValues, csvCell, insightsCsv, usageEventsHref } from '../../src/pages/insights/insightsDrill.ts';
-import { MAX_USAGE_EVENT_FILTER_VALUES } from '../../src/types/usageEvents.ts';
-import { clientCoverageShare, clientIconId, clientMeasures, clientProductName } from '../../src/types/clientAgents.ts';
-import { readEventQuery } from '../../src/types/usageEventQuery.ts';
-import { formatCountBaseline, formatMetric, formatTps, metricReadout } from '../../src/types/insightsFormat.ts';
-import { insightsRangeParams, parseInsightsRange } from '../../src/types/insights.ts';
-import { canShowWeekView, peakHourSet, summarizeRhythm } from '../../src/pages/insights/insightsRhythm.ts';
+} from '../../src/shared/types/insightsCube.ts';
+import { canDrillUsageEvents, cleanValues, csvCell, insightsCsv, usageEventsHref } from '../../src/features/insights/insightsDrill.ts';
+import { MAX_USAGE_EVENT_FILTER_VALUES } from '../../src/shared/types/usageEvents.ts';
+import { clientCoverageShare, clientIconId, clientMeasures, clientProductName } from '../../src/shared/types/clientAgents.ts';
+import { readEventQuery } from '../../src/shared/types/usageEventQuery.ts';
+import { formatCountBaseline, formatMetric, formatTps, metricReadout } from '../../src/shared/types/insightsFormat.ts';
+import { insightsRangeParams, parseInsightsRange } from '../../src/shared/types/insights.ts';
+import { canShowWeekView, peakHourSet, summarizeRhythm } from '../../src/features/insights/insightsRhythm.ts';
 import {
   DEFAULT_INSIGHTS_VIEW,
   readInsightsView,
   requestFilterValues,
   toggleFilter,
   writeInsightsView,
-} from '../../src/pages/insights/insightsViewState.ts';
-import type { InsightsCubeResponse } from '../../src/types/insights.ts';
-import { buildReceiptLedger, receiptCubeParams } from '../../src/components/dashboard/receipt/receiptModel.ts';
-import { isSlidingRange, requestListWindowParams } from '../../src/types/dashboard.ts';
+} from '../../src/features/insights/insightsViewState.ts';
+import type { InsightsCubeResponse } from '../../src/shared/types/insights.ts';
+import { buildReceiptLedger, receiptCubeParams } from '../../src/features/dashboard/components/receipt/receiptModel.ts';
+import { isSlidingRange, requestListWindowParams } from '../../src/shared/types/dashboard.ts';
 import { test } from 'vitest';
-import { buildSankeyLayout } from '../../src/pages/insights/charts/InsightsFlowChart.tsx';
+import { buildSankeyLayout } from '../../src/features/insights/charts/InsightsFlowChart.tsx';
 
 test('insights cube', () => {
   const COLUMNS = [
@@ -501,7 +501,7 @@ test('dashboard receipt ledger and calendar windows', () => {
 });
 
 test('a tooltip card travels as one fact per line plus its structure, and an empty card adds no hint', async () => {
-  const { readTipCard, tipCard } = await import('../../src/components/common/tipCard.ts');
+  const { readTipCard, tipCard } = await import('../../src/shared/components/common/tipCard.ts');
   const card = { heading: 'Versus the previous period', rows: [{ label: 'Change', value: '+230%', tone: 'up' as const }, { label: 'Previous average', value: '867' }], notes: [false as const, 'Scaled from the previous period'] };
   const attributes = tipCard(card);
   assert.equal(attributes['data-tip'], 'Versus the previous period\nChange: +230%\nPrevious average: 867\nScaled from the previous period');
@@ -511,8 +511,8 @@ test('a tooltip card travels as one fact per line plus its structure, and an emp
 });
 
 test('insights label resolver handles deleted OAuth credentials, deleted OpenAI-compatible providers, and live ambiguity', async () => {
-  const { createInsightsLabelResolver } = await import('../../src/hooks/useInsightsLabels.ts');
-  const { createServingProviderResolver, indexCredentialFiles } = await import('../../src/types/usageEventIdentity.ts');
+  const { createInsightsLabelResolver } = await import('../../src/shared/hooks/useInsightsLabels.ts');
+  const { createServingProviderResolver, indexCredentialFiles } = await import('../../src/shared/types/usageEventIdentity.ts');
 
   const archivedCredentials = [
     {

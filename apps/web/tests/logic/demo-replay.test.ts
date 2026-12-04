@@ -8,15 +8,15 @@
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'vitest';
-import { applyAgentEvent, EMPTY_FRAME } from '../../src/agent/runReducer.ts';
-import type { AgentRunRequest } from '../../src/agent/protocol.ts';
-import { DEMO_REPLAY_ONLY, replayAgentRun } from '../../src/demo/agentReplay.ts';
-import agentRecording from '../../src/demo/agentRecording.json' with { type: 'json' };
-import { programOf } from '../../src/agent/openui/program.ts';
-import { chunkText, recordingLanguage } from '../../src/demo/pacing.ts';
-import { replayPlaygroundChat } from '../../src/demo/playgroundReplay.ts';
-import playgroundRecording from '../../src/demo/playgroundRecording.json' with { type: 'json' };
-import { resolveRecording } from '../../src/demo/recordingTemplate.ts';
+import { applyAgentEvent, EMPTY_FRAME } from '../../src/features/agent/conversation/runReducer.ts';
+import type { AgentRunRequest } from '../../src/features/agent/conversation/protocol.ts';
+import { DEMO_REPLAY_ONLY, replayAgentRun } from '../../src/features/demo/agentReplay.ts';
+import agentRecording from '../../src/features/demo/agentRecording.json' with { type: 'json' };
+import { programOf } from '../../src/features/agent/conversation/openui/program.ts';
+import { chunkText, recordingLanguage } from '../../src/features/demo/pacing.ts';
+import { replayPlaygroundChat } from '../../src/features/demo/playgroundReplay.ts';
+import playgroundRecording from '../../src/features/demo/playgroundRecording.json' with { type: 'json' };
+import { resolveRecording } from '../../src/features/demo/recordingTemplate.ts';
 import {
   buildSandboxIdentityArchive,
   countDemoSandboxChanges,
@@ -24,10 +24,10 @@ import {
   resetDemoSandbox,
   subscribeDemoSandbox,
   type DemoSandboxState,
-} from '../../src/demo/sandbox.ts';
-import { readDemoConversation, resetDemoConversation, writeDemoQuestion } from '../../src/demo/session.ts';
-import { applyEvent } from '../../src/pages/playground/state.ts';
-import type { ChatRequest, StreamEvent, Turn } from '../../src/pages/playground/state.ts';
+} from '../../src/features/demo/sandbox.ts';
+import { readDemoConversation, resetDemoConversation, writeDemoQuestion } from '../../src/features/demo/session.ts';
+import { applyEvent } from '../../src/features/playground/state.ts';
+import type { ChatRequest, StreamEvent, Turn } from '../../src/features/playground/state.ts';
 
 const instant = async () => {};
 const QUESTION = agentRecording.turn.user;

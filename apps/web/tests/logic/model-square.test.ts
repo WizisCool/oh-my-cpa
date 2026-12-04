@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { buildModelSquareEntries, buildModelReferenceLinks, countModelManufacturers, filterModelSquareEntries, isSafeReferenceURL, referenceContextWindow, resolveEntryReference, resolveModelManufacturer, type ModelSquareDirectory, type ModelReference } from '../../src/types/modelSquare.ts';
-import { LOBE_ICON_CATALOG } from '../../src/types/lobeIconCatalog.ts';
-import { EMPTY_MODEL_ICONS, parseModelIcons, resolveModelIconOverride, withModelIcon } from '../../src/types/modelIcons.ts';
+import { buildModelSquareEntries, buildModelReferenceLinks, countModelManufacturers, filterModelSquareEntries, isSafeReferenceURL, referenceContextWindow, resolveEntryReference, resolveModelManufacturer, type ModelSquareDirectory, type ModelReference } from '../../src/shared/types/modelSquare.ts';
+import { LOBE_ICON_CATALOG } from '../../src/shared/types/lobeIconCatalog.ts';
+import { EMPTY_MODEL_ICONS, parseModelIcons, resolveModelIconOverride, withModelIcon } from '../../src/shared/types/modelIcons.ts';
 
 const GPT: ModelReference = {
   id: 'openai/gpt-5', name: 'GPT-5', context_length: 400_000, max_completion_tokens: 128_000,

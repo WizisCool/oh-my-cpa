@@ -8,8 +8,8 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, LANGUAGES, useI18n, type Lang } from '../src/i18n';
-import { LanguageSelect } from '../src/components/common/LanguageSelect';
+import { I18nProvider, LANGUAGES, useI18n, type Lang } from '../src/shared/i18n/index';
+import { LanguageSelect } from '../src/shared/components/common/LanguageSelect';
 
 /** The language the console is reading, and the switch a reader would use to leave it. */
 function Probe() {
@@ -139,7 +139,7 @@ describe('LanguageSelect', () => {
   });
 
   it('opens cleanly inside ActionMenu on phone viewports without closing the picker sheet', async () => {
-    const { ActionMenu } = await import('../src/components/common/ActionMenu');
+    const { ActionMenu } = await import('../src/shared/components/common/ActionMenu');
     const originalMatchMedia = window.matchMedia;
     vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
       matches: query.includes('max-width: 900px') || query.includes('max-width: 640px'),

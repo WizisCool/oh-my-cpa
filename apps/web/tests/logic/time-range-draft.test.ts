@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { configureTimeZone } from '../../src/utils/time.ts';
+import { configureTimeZone } from '../../src/shared/utils/time.ts';
 import {
   CALENDAR_CELLS,
   buildMonthGrid,
@@ -14,7 +14,7 @@ import {
   shiftDay,
   shiftMonth,
   type RangeDraft,
-} from '../../src/components/common/timeRange/rangeDraft.ts';
+} from '../../src/shared/components/common/timeRange/rangeDraft.ts';
 
 const EMPTY: RangeDraft = { startTime: '00:00', endTime: '23:59', isOpenEnded: false };
 const at = (iso: string) => Date.parse(iso);

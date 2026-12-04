@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { routingMemberAffinitySelectors, type RoutingBoard, type RoutingMember, type RoutingModels } from '../../src/types/routing.ts';
+import { routingMemberAffinitySelectors, type RoutingBoard, type RoutingMember, type RoutingModels } from '../../src/shared/types/routing.ts';
 import {
   assignTierPriorities,
   diffPlan,
@@ -16,7 +16,7 @@ import {
   stepMember,
   tiersFromMembers,
   type RoutingTier,
-} from '../../src/types/routingPlan.ts';
+} from '../../src/shared/types/routingPlan.ts';
 
 const member = (key: string, priority: number, overrides: Partial<RoutingMember> = {}): RoutingMember => ({
   key,

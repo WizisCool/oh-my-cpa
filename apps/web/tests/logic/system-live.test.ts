@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
-import { createUpdateLiveChannel, systemLiveURL } from '../../src/api/systemLive.ts';
+import { createUpdateLiveChannel, systemLiveURL } from '../../src/shared/api/systemLive.ts';
 
 const CONNECTING = 0;
 

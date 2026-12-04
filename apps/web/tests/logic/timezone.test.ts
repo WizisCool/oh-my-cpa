@@ -1,9 +1,9 @@
-import { parseLogLine } from '../../src/types/logs.ts';
+import { parseLogLine } from '../../src/shared/types/logs.ts';
 import assert from 'node:assert/strict';
-import dayjs, { configureTimeZone, formatGatewayTimestamp, getTimeZone, parseTimeZone, formatTimeZoneOffset, timeZoneOptions } from '../../src/utils/time.ts';
-import { dayKey } from '../../src/types/audit.ts';
-import { localDayOf } from '../../src/types/tokenHeatmap.ts';
-import { formatGmtOffsetLabel, formatShortDateTime } from '../../src/pages/quota/quotaFormat.ts';
+import dayjs, { configureTimeZone, formatGatewayTimestamp, getTimeZone, parseTimeZone, formatTimeZoneOffset, timeZoneOptions } from '../../src/shared/utils/time.ts';
+import { dayKey } from '../../src/shared/types/audit.ts';
+import { localDayOf } from '../../src/shared/types/tokenHeatmap.ts';
+import { formatGmtOffsetLabel, formatShortDateTime } from '../../src/features/quota/quotaFormat.ts';
 import { test } from 'vitest';
 
 test('timezone', () => {

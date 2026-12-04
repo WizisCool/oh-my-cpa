@@ -1,5 +1,5 @@
-import { CurrencyDisplayProvider } from './types/CurrencyDisplayContext';
-import { TimeZoneProvider } from './utils/TimeZoneProvider';
+import { CurrencyDisplayProvider } from './shared/types/CurrencyDisplayContext';
+import { TimeZoneProvider } from './shared/utils/TimeZoneProvider';
 import React from 'react';
 import {
   createBrowserRouter,
@@ -9,15 +9,15 @@ import {
   useLocation,
 } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { getAppConfig } from './types/config';
-import { AuthGate } from './components/common/AuthGate';
-import { RouteErrorPage } from './components/common/RouteErrorPage';
-import { DemoNotice } from './components/common/DemoNotice';
-import { ConfirmDialogHost, Toaster } from './components/feedback';
-import { TooltipProvider } from './components/ui/tooltip';
+import { getAppConfig } from './shared/types/config';
+import { AuthGate } from './shared/components/common/AuthGate';
+import { RouteErrorPage } from './shared/components/common/RouteErrorPage';
+import { DemoNotice } from './shared/components/common/DemoNotice';
+import { ConfirmDialogHost, Toaster } from './shared/components/feedback';
+import { TooltipProvider } from './shared/components/ui/tooltip';
 // Eager: it stands in for the shell while the shell's own download and the stored preferences are
 // in flight. It reads the locale, so a language change re-renders it rather than recreating the router.
-import { ShellLoading } from './components/common/ShellLoading';
+import { ShellLoading } from './shared/components/common/ShellLoading';
 
 import {
   AppLayout,
@@ -44,15 +44,15 @@ import {
   PluginPageHost,
   OmcSettingsPage,
 } from './routePages';
-import { ThemeProvider, ThemeServerSync } from './theme/ThemeContext';
-import { I18nProvider } from './i18n';
-import { TokenDisplayProvider } from './types/tokenDisplayContext';
-import { useScrollSmoothing } from './hooks/useScrollSmoothing';
-import { MotionPreferenceSync, MotionProvider } from './hooks/useReducedMotionPreference';
-import { useConsoleFonts } from './hooks/useFonts';
-import { DEFAULT_SWR_STALE_TIME_MS } from './api/queryKeys';
-import { useEventSource } from './hooks/useEventSource';
-import { consumeStandaloneRoute } from './utils/reloadRecovery';
+import { ThemeProvider, ThemeServerSync } from './shared/theme/ThemeContext';
+import { I18nProvider } from './shared/i18n';
+import { TokenDisplayProvider } from './shared/types/tokenDisplayContext';
+import { useScrollSmoothing } from './shared/hooks/useScrollSmoothing';
+import { MotionPreferenceSync, MotionProvider } from './shared/hooks/useReducedMotionPreference';
+import { useConsoleFonts } from './shared/hooks/useFonts';
+import { DEFAULT_SWR_STALE_TIME_MS } from './shared/api/queryKeys';
+import { useEventSource } from './shared/hooks/useEventSource';
+import { consumeStandaloneRoute } from './shared/utils/reloadRecovery';
 
 const queryClient = new QueryClient({
   defaultOptions: {

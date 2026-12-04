@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parsePluginConfig, pluginConfigsEqual, pluginConfigSummary } from '../../src/components/plugins/pluginConfig.ts';
+import { parsePluginConfig, pluginConfigsEqual, pluginConfigSummary } from '../../src/features/plugins/components/pluginConfig.ts';
 import {
   buildPluginConfigDraft,
   composePluginConfig,
@@ -7,7 +7,7 @@ import {
   pluginFieldDefaultText,
   pluginFieldKind,
   undeclaredPluginKeys,
-} from '../../src/components/plugins/pluginConfigForm.ts';
+} from '../../src/features/plugins/components/pluginConfigForm.ts';
 import {
   filterInstalledPlugins,
   filterStorePlugins,
@@ -23,10 +23,10 @@ import {
   STORE_SECTION_PREVIEW,
   matchesInstalledState,
   validatePluginSettingsDraft,
-} from '../../src/components/plugins/pluginStoreLogic.ts';
-import type { PluginConfigField, PluginItem, StorePluginItem } from '../../src/types/plugin.ts';
+} from '../../src/features/plugins/components/pluginStoreLogic.ts';
+import type { PluginConfigField, PluginItem, StorePluginItem } from '../../src/shared/types/plugin.ts';
 import { test } from 'vitest';
-import { selectInstalledPluginMetadata, selectStorePluginMetadata } from '../../src/types/pluginStoreMetadata.ts';
+import { selectInstalledPluginMetadata, selectStorePluginMetadata } from '../../src/shared/types/pluginStoreMetadata.ts';
 
 test('plugin config', () => {
   assert.equal(parsePluginConfig('').error, 'object-required');

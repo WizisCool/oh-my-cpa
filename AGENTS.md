@@ -74,12 +74,11 @@ and operator procedures.
   - `apps/site/`: The Cloudflare Workers Assets public site; its Fumadocs app lives in `apps/site/docs/`.
   - `packages/config/`: Shared `tsconfig` presets and the Vitest pool preset, consumed by path rather than by package name.
 - **Frontend structure (`apps/web/src/`)**:
-  - `pages/`: Route-level views loaded through `App.tsx` and `PageLoading.tsx`.
-  - `components/ui/`: Headless `shadcn/ui` primitives backed by `@base-ui/react` and styled with OMC palette tokens.
-  - `components/common/` & `components/feedback/`: Shared console primitives (`AppModal`, `ConfirmAction`, `NumberInput`, `SearchSelect`, `RowReorder`, `RefreshButton`, `Notice`, `useToast`, etc.). Always reuse shared primitives before building page-local controls.
-  - `api/` & `hooks/`: Typed HTTP client and React Query hooks.
-  - `types/`: Domain models and pure state/derivation helpers.
-  - `theme/` & `i18n/`: Tokenized palette/theme projection and multi-locale catalogs registered in `apps/web/src/i18n/language.ts`.
+  - `features/`: One directory per product domain (`dashboard`, `usage`, `oauth`, `quota`, `insights`, `trends`, `ranking`, `agent`, `config`, `plugins`, `system`, …). Each holds its route page, the components only it uses, and its logic.
+  - `shared/`: Everything more than one feature consumes — `components/ui/` (headless `shadcn/ui` primitives backed by `@base-ui/react`), `components/common/` & `components/feedback/` (shared console primitives: `AppModal`, `ConfirmAction`, `NumberInput`, `SearchSelect`, `RowReorder`, `RefreshButton`, `Notice`, `useToast`, …), `api/`, `hooks/`, `types/`, `theme/`, `i18n/`, `charts/`, `motion/`, `assets/` and `utils/`.
+  - `generated/`: Machine-generated catalogs; regenerate them, never hand-edit.
+  - Always reuse a shared primitive before building a page-local control, and put a new domain helper in the feature that owns it rather than in `shared/`.
+  - The typed HTTP client is `shared/api/client.ts`; domain models and pure derivations live in `shared/types/` when shared, in the feature otherwise. Multi-locale catalogs are registered in `shared/i18n/language.ts`.
 - **Security & data invariants**:
   - Never expose raw keys, OAuth tokens or auth files in ordinary DTOs, logs, preferences or browser storage. Caller keys use masks and keyed-HMAC identities, never masks as join keys. CPA's management key is the one deliberate exception: the console mirrors it into the CPAMC-compatible browser storage that plugin pages written for CPAMC read, and puts it nowhere else.
   - Sensitive operations fail closed when their required audit record cannot be written.
@@ -124,7 +123,7 @@ To keep local feedback and CI fast, follow the 3-tier testing pyramid in [Testin
 
 ## Code style & documentation hygiene
 
-- Write all technical documentation (`AGENTS.md`, `CONTRIBUTING.md`, English guides under `docs/`) and code comments in English. Only `README.zh-CN.md`, `docs/zh/**`, and `apps/web/src/i18n/locales/zh*` use Chinese.
+- Write all technical documentation (`AGENTS.md`, `CONTRIBUTING.md`, English guides under `docs/`) and code comments in English. Only `README.zh-CN.md`, `docs/zh/**`, and `apps/web/src/shared/i18n/locales/zh*` use Chinese.
 - Corners use the five-step scale (`--radius-xs|sm|md|lg|xl`, `RADIUS` in TypeScript) by role, never a literal length, and nested shapes stay concentric (inner = outer − gap); see [Design](docs/dev/design.md#corners).
 - Text sits on the six-step type scale by role (`--text-caption|body|title|heading|figure|display`, `TEXT` in TypeScript) at weight 400, 500 or 600, and takes one of two roles: `--font-mono` for every data value (numbers, times, model ids, keys, ids, paths, URLs, code), `--font-ui` for labels, prose, controls and translated sentences; see [Design](docs/dev/design.md#typography).
 - Edges are shadows, not borders: a surface takes `--shadow-edge|raised|float|overlay`, a control `--shadow-control`, a field or track `--shadow-well`, and a state recolours the ring. Ring strength is solved per palette (`EDGE_STEPS`), so never hand-tune one surface's shadow; see [Design](docs/dev/design.md#edges-and-elevation).
@@ -136,6 +135,6 @@ To keep local feedback and CI fast, follow the 3-tier testing pyramid in [Testin
 - A tooltip is a last resort: it names an icon-only control, explains a disabled one, completes truncated text, or reads an exact value or a data mark. It never repeats visible text or explains how to click. More than one fact is a `TipCard` (heading, label/value rows, notes) rendered by `TooltipReadout`, never a joined string; see [Design](docs/dev/design.md#tooltips).
 - Read only declared tokens (no `var(--x, fallback)` for a token that does not exist), keep `--meta` for quiet prose rather than anything pressable, key motion on `data-reduced-motion` rather than `prefers-reduced-motion`, and use 900px for shell-shaped rules and 640px only for phone content; see [Design](docs/dev/design.md#small-screens-keyboard-and-touch).
 - Keep external contract spellings (`JSON`, `SQL`, CPA YAML fields) exact. Use `is`/`has`/`can`/`should` prefixes for booleans and kebab-case CSS module classes via `styles['class-name']`.
-- User-visible copy belongs in every registered locale catalog under `apps/web/src/i18n/locales/` (see `apps/web/src/i18n/language.ts`).
+- User-visible copy belongs in every registered locale catalog under `apps/web/src/shared/i18n/locales/` (see `apps/web/src/shared/i18n/language.ts`).
 - **No defensive copy or condition enumeration**: When authoring UI subtitles, descriptions, and hints, never write defensive disclaimers (e.g. "不是xxx", "并非xxx"), fallback/empty-state condition enumeration (e.g. "为空时xxx，为xx时xxx", "0 表示xxx", "留空则xxx"), or operational commands (e.g. "修改后需重启"). State capabilities directly in a single calm sentence; let placeholders, units, and control defaults communicate fallback behavior. If a control is self-explanatory (ports, paths, URLs with placeholders, standard switches), omit the subtitle entirely.
 - Prefer self-documenting code, types, tests, and adjacent comments over standalone prose. Update `docs/` only when an architectural boundary, operator procedure, or public contract actually changes. Never append migration numbers, internal function names, or historical change logs to operational docs.

@@ -16,8 +16,8 @@ function readBranch() {
 
 /** Console assets the public site reuses: `[repository source, published file name]`. */
 export const BRAND_ASSETS = [
-  ['apps/web/src/assets/brand/omc-wordmark-light.svg', 'wordmark-light.svg'],
-  ['apps/web/src/assets/brand/omc-wordmark-dark.svg', 'wordmark-dark.svg'],
+  ['apps/web/src/shared/assets/brand/omc-wordmark-light.svg', 'wordmark-light.svg'],
+  ['apps/web/src/shared/assets/brand/omc-wordmark-dark.svg', 'wordmark-dark.svg'],
   ['apps/web/public/favicon.svg', 'mark.svg'],
 ];
 

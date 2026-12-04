@@ -2,9 +2,9 @@ import type { QueryClient } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { RoutingPage } from '../src/pages/routing/RoutingPage';
-import type { RoutingBoard, RoutingMember } from '../src/types/routing';
-import type { ManagementAuthFile } from '../src/types/managementAuthFile';
+import { RoutingPage } from '../src/features/routing/RoutingPage';
+import type { RoutingBoard, RoutingMember } from '../src/shared/types/routing';
+import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
 import { installOmcApi, json } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 

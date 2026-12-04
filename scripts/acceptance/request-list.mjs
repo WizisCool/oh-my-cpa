@@ -3,7 +3,7 @@
  * end even when the browser's clock is behind, and a provider key appears only as its
  * mask, on the row it answered and nowhere else.
  */
-import { maskKeyText } from '../../apps/web/src/utils/maskKey.ts';
+import { maskKeyText } from '../../apps/web/src/shared/utils/maskKey.ts';
 import { FAKE_PROVIDER_SECRET } from '../dev/fake-cpa.mjs';
 
 export async function runRequestListAcceptance({ appURL, page, check }) {

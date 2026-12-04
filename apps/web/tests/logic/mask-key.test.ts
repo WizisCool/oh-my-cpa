@@ -18,8 +18,8 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { maskKeyText } from '../../src/utils/maskKey.ts';
-import { maskAccount, maskAccountIn, maskEmailAddresses } from '../../src/utils/maskAccount.ts';
+import { maskKeyText } from '../../src/shared/utils/maskKey.ts';
+import { maskAccount, maskAccountIn, maskEmailAddresses } from '../../src/shared/utils/maskAccount.ts';
 
 const MASK_RUN = '••••••••';
 

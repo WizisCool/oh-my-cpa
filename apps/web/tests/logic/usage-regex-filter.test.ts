@@ -5,9 +5,9 @@ import {
   parseUsageRegex,
   usageEventParams,
   usageRegexProblem,
-} from '../../src/types/usageEvents.ts';
-import { EMPTY_FILTER_DRAFT, draftFromView, draftToView, validateFilterDraft } from '../../src/types/usageEventFilters.ts';
-import { activeFilterCount, readEventQuery, readFilterParams } from '../../src/types/usageEventQuery.ts';
+} from '../../src/shared/types/usageEvents.ts';
+import { EMPTY_FILTER_DRAFT, draftFromView, draftToView, validateFilterDraft } from '../../src/shared/types/usageEventFilters.ts';
+import { activeFilterCount, readEventQuery, readFilterParams } from '../../src/shared/types/usageEventQuery.ts';
 import { test } from 'vitest';
 
 test('usage regex filter', () => {

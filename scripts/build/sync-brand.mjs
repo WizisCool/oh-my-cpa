@@ -4,7 +4,7 @@
  * The README files are rendered by GitHub, which cannot inline the app's SVG or read its theme
  * tokens, and the browser fetches the favicon outside the app, so both need drawing *files* on disk.
  * The app itself does not: it inlines the same artwork so the accent can follow the active theme (see
- * `apps/web/src/assets/brand/markup.ts`).
+ * `apps/web/src/shared/assets/brand/markup.ts`).
  *
  * Those two needs used to be met by keeping four hand-maintained SVGs, which is how the mark's blue
  * drifted from the console's accent - nothing connected the two, so nothing could notice. This
@@ -13,7 +13,7 @@
  * "The same source" has to include the *colours*, not just the drawings: reading the paths from
  * `markup.ts` while holding the accent as a literal here would have connected one half and left the
  * other free to drift, and the staleness check would have passed while the two disagreed. The
- * palette is read out of `apps/web/src/theme/palette.ts` for that reason.
+ * palette is read out of `apps/web/src/shared/theme/palette.ts` for that reason.
  *
  * Run it with `pnpm sync-brand`; `pnpm check-brand` fails if the committed files are stale.
  */
@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /**
- * Reads one authored token out of `apps/web/src/theme/palette.ts`.
+ * Reads one authored token out of `apps/web/src/shared/theme/palette.ts`.
  *
  * Parsed rather than imported because that module is TypeScript with a dependency chain this script
  * runs without, and it runs under plain Node before any bundler exists. Only the *authored* tokens
@@ -33,7 +33,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
  * read of a literal rather than a second implementation of the derivation.
  */
 export function paletteValue(mode, key) {
-  const source = fs.readFileSync(path.join(root, 'apps/web/src/theme/palette.ts'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'apps/web/src/shared/theme/palette.ts'), 'utf8');
   // The mode's default palette, selected by id rather than by being the first entry carrying that mode:
   // matching on `mode` alone would silently follow a registry reorder and paint the READMEs' wordmark in
   // another palette's accent, with nothing to fail.
@@ -61,7 +61,7 @@ export function readmeBrandColors() {
 }
 
 function markupSource() {
-  return fs.readFileSync(path.join(root, 'apps/web/src/assets/brand/markup.ts'), 'utf8');
+  return fs.readFileSync(path.join(root, 'apps/web/src/shared/assets/brand/markup.ts'), 'utf8');
 }
 
 /**
@@ -133,8 +133,8 @@ export const FAVICON_FILE = 'apps/web/public/favicon.svg';
 /** The files the READMEs reference, and what each should contain. */
 export function brandArtifacts() {
   return [
-    { file: 'apps/web/src/assets/brand/omc-wordmark-dark.svg', shape: 'wordmark', colors: readmeBrandColors().dark },
-    { file: 'apps/web/src/assets/brand/omc-wordmark-light.svg', shape: 'wordmark', colors: readmeBrandColors().light },
+    { file: 'apps/web/src/shared/assets/brand/omc-wordmark-dark.svg', shape: 'wordmark', colors: readmeBrandColors().dark },
+    { file: 'apps/web/src/shared/assets/brand/omc-wordmark-light.svg', shape: 'wordmark', colors: readmeBrandColors().light },
   ];
 }
 

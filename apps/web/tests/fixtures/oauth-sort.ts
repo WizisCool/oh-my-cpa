@@ -1,5 +1,5 @@
-import { buildOAuthWorkspaceProjection, type OAuthWorkspaceRecord } from '../../src/pages/oauthManagement/oauthWorkspaceLogic';
-import type { AuthFileSortKey } from '../../src/components/authFiles/authFileLogic';
+import { buildOAuthWorkspaceProjection, type OAuthWorkspaceRecord } from '../../src/features/oauth/oauthWorkspaceLogic';
+import type { AuthFileSortKey } from '../../src/features/oauth/credentials/authFileLogic';
 
 export const OAUTH_SORT_KEYS: AuthFileSortKey[] = ['name-asc', 'name-desc', 'priority-desc', 'weight-desc'];
 

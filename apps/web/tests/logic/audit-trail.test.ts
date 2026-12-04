@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'vitest';
 
-import { auditActionLabel } from '../../src/components/audit/auditText.ts';
+import { auditActionLabel } from '../../src/features/audit/components/auditText.ts';
 
 import {
   auditFacets,
@@ -20,7 +20,7 @@ import {
   readableTarget,
   resultTone,
   type AuditEvent,
-} from '../../src/types/audit.ts';
+} from '../../src/shared/types/audit.ts';
 
 const event = (fields: Partial<AuditEvent>): AuditEvent => ({
   id: 1,

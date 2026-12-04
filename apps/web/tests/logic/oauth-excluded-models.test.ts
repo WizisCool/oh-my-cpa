@@ -9,7 +9,7 @@ import {
   normalizeExcludedModelRules,
   setExcludedModelRule,
   validateExcludedModelRule,
-} from '../../src/components/authFiles/oauthExcludedModelLogic.ts';
+} from '../../src/features/oauth/credentials/oauthExcludedModelLogic.ts';
 
 const CATALOG = [
   { id: 'gpt-5', display_name: 'GPT-5' },

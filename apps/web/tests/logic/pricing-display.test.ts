@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPriceBook, compareModelNames, filterPriceBook, modelScopes, multiplierDelta, priceBookCounts } from '../../src/types/pricingBook.ts';
-import { pricingProviderIdentity, pricingModelIdentity } from '../../src/components/pricing/pricingIdentity.ts';
-import type { PricedModel, PricingProvider, PricingResponse, UpstreamModel } from '../../src/types/pricing.ts';
+import { buildPriceBook, compareModelNames, filterPriceBook, modelScopes, multiplierDelta, priceBookCounts } from '../../src/shared/types/pricingBook.ts';
+import { pricingProviderIdentity, pricingModelIdentity } from '../../src/features/pricing/components/pricingIdentity.ts';
+import type { PricedModel, PricingProvider, PricingResponse, UpstreamModel } from '../../src/shared/types/pricing.ts';
 import {
   CHINA_HOLIDAY_RANGES,
   canonicalExcludeDates,
   groupContiguousWeekdays,
-} from '../../src/types/pricingHolidays.ts';
+} from '../../src/shared/types/pricingHolidays.ts';
 import {
   billedServiceTier,
   convertTierDraftUnit,
@@ -35,8 +35,8 @@ import {
   tierDraftsFrom,
   tiersFromDrafts,
   upstreamAuthor,
-} from '../../src/types/pricingDisplay.ts';
-import type { PriceTier } from '../../src/types/pricing.ts';
+} from '../../src/shared/types/pricingDisplay.ts';
+import type { PriceTier } from '../../src/shared/types/pricing.ts';
 import { test } from 'vitest';
 
 test('pricing display', () => {
@@ -588,7 +588,7 @@ test('built-in China holiday table matches internal/pricing/holidays.go exactly'
 });
 
 test('clauses of one description join with the reading language\'s comma', async () => {
-  const { joinPhrases } = await import('../../src/utils/format.ts');
+  const { joinPhrases } = await import('../../src/shared/utils/format.ts');
   const zh = ((_key: string, vars?: Record<string, unknown>) => `${vars?.first}，${vars?.rest}`) as Parameters<typeof joinPhrases>[0];
   assert.equal(joinPhrases(zh, ['长上下文 ≥ 200K', '', null, '09:00–18:00 UTC', 'Flex 服务等级']), '长上下文 ≥ 200K，09:00–18:00 UTC，Flex 服务等级');
   assert.equal(joinPhrases(zh, ['标准价']), '标准价');

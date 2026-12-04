@@ -3,16 +3,16 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDocument } from 'yaml';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useConfigDraft } from '../src/components/config/useConfigDraft';
-import { renderGroupPanel } from '../src/components/config/configSectionRenderers';
-import { ConfigDirtyBar } from '../src/components/config/ConfigDirtyBar';
-import { ConfigOutline } from '../src/components/config/ConfigOutline';
-import { ALL_CONFIG_FIELDS, CONFIG_GROUPS } from '../src/types/configSchema';
-import { I18nProvider, useT } from '../src/i18n';
-import { PayloadRulesEditor, type PayloadRulesEditorProps } from '../src/components/config/PayloadRulesEditor';
-import { readPayloadCategory } from '../src/components/config/payloadRules';
-import { api } from '../src/api/client';
-import type { ConfigScalarsResponse } from '../src/types/configManagement';
+import { useConfigDraft } from '../src/features/config/components/useConfigDraft';
+import { renderGroupPanel } from '../src/features/config/components/configSectionRenderers';
+import { ConfigDirtyBar } from '../src/features/config/components/ConfigDirtyBar';
+import { ConfigOutline } from '../src/features/config/components/ConfigOutline';
+import { ALL_CONFIG_FIELDS, CONFIG_GROUPS } from '../src/shared/types/configSchema';
+import { I18nProvider, useT } from '../src/shared/i18n/index';
+import { PayloadRulesEditor, type PayloadRulesEditorProps } from '../src/features/config/components/PayloadRulesEditor';
+import { readPayloadCategory } from '../src/features/config/components/payloadRules';
+import { api } from '../src/shared/api/client';
+import type { ConfigScalarsResponse } from '../src/shared/types/configManagement';
 import { createTestQueryClient, renderWithOmc } from './support/render';
 
 const TEST_SCALARS_STUB: Pick<ConfigScalarsResponse, 'scalars' | 'supported_keys'> = {

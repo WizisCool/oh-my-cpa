@@ -3,47 +3,47 @@ import { act, render, screen, fireEvent, within, waitFor } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { onlineManager } from '@tanstack/react-query';
-import { I18nProvider, makeT } from '../src/i18n';
+import { I18nProvider, makeT } from '../src/shared/i18n/index';
 import {
   CredentialQuota,
   CredentialQuotaPanel,
   type CredentialQuotaPanelProps,
-} from '../src/components/dashboard/CredentialQuota';
-import { DashboardProviders } from '../src/components/dashboard/DashboardProviders';
-import { RoutingPanel } from '../src/components/dashboard/routing/RoutingPanel';
-import { dashboardTailSwr } from '../src/components/dashboard/dashboardQueries';
-import { RouteActivityContext, RoutePollingContext } from '../src/performance/routeContract';
-import { useSwrQuery } from '../src/performance/swrContract';
-import { livePollInterval } from '../src/types/dashboard';
-import { setReducedMotionPreference } from '../src/utils/motionPreference';
+} from '../src/features/dashboard/components/CredentialQuota';
+import { DashboardProviders } from '../src/features/dashboard/components/DashboardProviders';
+import { RoutingPanel } from '../src/features/dashboard/components/routing/RoutingPanel';
+import { dashboardTailSwr } from '../src/features/dashboard/components/dashboardQueries';
+import { RouteActivityContext, RoutePollingContext } from '../src/shared/performance/routeContract';
+import { useSwrQuery } from '../src/shared/performance/swrContract';
+import { livePollInterval } from '../src/shared/types/dashboard';
+import { setReducedMotionPreference } from '../src/shared/utils/motionPreference';
 import {
   ModelPanelsProvider,
   ModelTrendPanel,
   ModelUsagePanel,
-} from '../src/components/dashboard/ModelUsagePanels';
-import { TokenHeatmap } from '../src/components/dashboard/TokenHeatmap';
-import { ThemeProvider } from '../src/theme/ThemeContext';
-import { TokenDisplayProvider } from '../src/types/tokenDisplayContext';
-import { CurrencyDisplayProvider } from '../src/types/CurrencyDisplayContext';
-import { buildCredentialQuotaBoard, credentialQuotaRefreshTargets } from '../src/components/dashboard/credentialQuotaLogic';
-import { resolveCredentialMark } from '../src/types/brandMark';
-import { CredentialQuotaBody } from '../src/pages/quota/CredentialQuotaBody';
-import { QuotaCapacityButton, QuotaCapacityScope } from '../src/pages/quota/QuotaCapacityButton';
-import QuotaCapacityDialog from '../src/pages/quota/QuotaCapacityDialog';
-import { CredentialList } from '../src/pages/oauthManagement/CredentialList';
-import { CredentialCards } from '../src/pages/oauthManagement/CredentialCards';
-import { ProviderStrip } from '../src/pages/oauthManagement/ProviderStrip';
-import type { CredentialActions } from '../src/pages/oauthManagement/CredentialParts';
-import { OAuthManagementPage } from '../src/pages/oauthManagement/OAuthManagementPage';
-import { BatchActionBar } from '../src/components/authFiles/BatchActionBar';
+} from '../src/features/dashboard/components/ModelUsagePanels';
+import { TokenHeatmap } from '../src/features/dashboard/components/TokenHeatmap';
+import { ThemeProvider } from '../src/shared/theme/ThemeContext';
+import { TokenDisplayProvider } from '../src/shared/types/tokenDisplayContext';
+import { CurrencyDisplayProvider } from '../src/shared/types/CurrencyDisplayContext';
+import { buildCredentialQuotaBoard, credentialQuotaRefreshTargets } from '../src/features/dashboard/components/credentialQuotaLogic';
+import { resolveCredentialMark } from '../src/shared/types/brandMark';
+import { CredentialQuotaBody } from '../src/features/quota/CredentialQuotaBody';
+import { QuotaCapacityButton, QuotaCapacityScope } from '../src/features/quota/QuotaCapacityButton';
+import QuotaCapacityDialog from '../src/features/quota/QuotaCapacityDialog';
+import { CredentialList } from '../src/features/oauth/CredentialList';
+import { CredentialCards } from '../src/features/oauth/CredentialCards';
+import { ProviderStrip } from '../src/features/oauth/ProviderStrip';
+import type { CredentialActions } from '../src/features/oauth/CredentialParts';
+import { OAuthManagementPage } from '../src/features/oauth/OAuthManagementPage';
+import { BatchActionBar } from '../src/features/oauth/credentials/BatchActionBar';
 import { installOmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
-import { buildCredentialSections } from '../src/pages/oauthManagement/credentialSections';
-import { buildOAuthWorkspaceProjection } from '../src/pages/oauthManagement/oauthWorkspaceLogic';
-import type { ManagementAuthFile } from '../src/types/managementAuthFile';
-import type { CodexResetCreditsInfo, QuotaItem, QuotaWindow, QuotaWindowCapacity } from '../src/types/quota';
+import { buildCredentialSections } from '../src/features/oauth/credentialSections';
+import { buildOAuthWorkspaceProjection } from '../src/features/oauth/oauthWorkspaceLogic';
+import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
+import type { CodexResetCreditsInfo, QuotaItem, QuotaWindow, QuotaWindowCapacity } from '../src/shared/types/quota';
 
-vi.mock('../src/components/dashboard/RollingNumber', () => ({
+vi.mock('../src/features/dashboard/components/RollingNumber', () => ({
   RollingNumberGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   RollingNumber: ({ readout }: { readout?: { number: number; prefix?: string; suffix: string; format: Intl.NumberFormatOptions } }) =>
     <>{readout ? `${readout.prefix ?? ''}${new Intl.NumberFormat('en', readout.format).format(readout.number)}${readout.suffix}` : '—'}</>,

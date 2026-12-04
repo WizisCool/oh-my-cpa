@@ -1,7 +1,7 @@
 /**
  * Behavioural tests for the last-intent queue controller.
  *
- * These import `apps/web/src/hooks/lastIntentQueue.ts` directly - the same controller
+ * These import `apps/web/src/shared/hooks/lastIntentQueue.ts` directly - the same controller
  * the React hook wraps and the provider row uses - rather than restating its
  * drain loop in the test. A transcription can drift from the implementation and
  * then pins nothing, which is how the previous version of this suite could stay
@@ -16,8 +16,8 @@ import {
   createLastIntentQueue,
   LastIntentTimeoutError,
   type LastIntentControllerOptions,
-} from '../../src/hooks/lastIntentQueue.ts';
-import { createDisposableSlot } from '../../src/hooks/disposableSlot.ts';
+} from '../../src/shared/hooks/lastIntentQueue.ts';
+import { createDisposableSlot } from '../../src/shared/hooks/disposableSlot.ts';
 import { test } from 'vitest';
 
 test('provider toggle queue', async () => {
