@@ -209,12 +209,15 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 	}
 
 	targets, _ := h.balanceTargetsFromProviders(request.Context(), items)
+	// The price marker is independent of whether a connection may be read, so its calendar comes
+	// from every recognized DeepSeek target before the list drops disabled balance rows.
+	holidays := h.deepSeekHolidays(targets)
 	providerID := strings.TrimSpace(request.URL.Query().Get("provider_id"))
 	targets = filterListedBalanceTargets(targets, providerID)
 	if h.cfg.IsDemoMode {
 		writeJSON(writer, http.StatusOK, ProviderBalancesResponseDTO{
 			Providers:        h.demoProviderBalances(targets),
-			DeepSeekHolidays: h.deepSeekHolidays(targets),
+			DeepSeekHolidays: holidays,
 		})
 		return
 	}
@@ -224,12 +227,12 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 	for _, target := range targets {
 		providers = append(providers, projectProviderBalanceFromCache(target, cache))
 	}
-	writeJSON(writer, http.StatusOK, ProviderBalancesResponseDTO{Providers: providers, DeepSeekHolidays: h.deepSeekHolidays(targets)})
+	writeJSON(writer, http.StatusOK, ProviderBalancesResponseDTO{Providers: providers, DeepSeekHolidays: holidays})
 }
 
 func (h *Handler) deepSeekHolidays(targets []balanceProviderTarget) []DeepSeekHolidayYearDTO {
 	if !slices.ContainsFunc(targets, func(target balanceProviderTarget) bool {
-		return !target.disabled && target.spec.ID == "deepseek"
+		return target.spec.ID == providerid.IDDeepSeek
 	}) {
 		return nil
 	}
@@ -326,7 +329,7 @@ func (h *Handler) refreshProviderBalances(writer http.ResponseWriter, request *h
 		writeAuditFailure(writer, "audit log failure; provider balance check aborted")
 		return
 	}
-	response.DeepSeekHolidays = h.deepSeekHolidays(selectedTargets)
+	response.DeepSeekHolidays = h.deepSeekHolidays(allTargets)
 	writeJSON(writer, http.StatusOK, response)
 }
 

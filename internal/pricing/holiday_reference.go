@@ -54,6 +54,11 @@ func (c *ChinaHolidayReference) offDays(year int) []string {
 	var days []string
 	if notice, ok := c.notices[year]; ok {
 		days = append(days, offDaysInYear(notice.OffDays, year)...)
+		// A notice that carries only the next New Year break says nothing about this year's
+		// coverage, so the bundled calendar remains the annual base.
+		if len(days) == 0 {
+			days = append(days, bundledChinaOffDays(year)...)
+		}
 	} else {
 		days = append(days, bundledChinaOffDays(year)...)
 	}

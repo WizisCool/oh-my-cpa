@@ -783,6 +783,24 @@ test('API Connections helpers', () => {
   const fullMerge = mergeApiConnectionBalancesResponse({ providers: [newer] }, { providers: [older] });
   assert.equal(fullMerge.providers[0], newer);
 
+  // A full refresh that started while a connection was disabled omits it. A targeted switch
+  // refresh may land first; the later full response must not discard that newer reading.
+  const switchedDeepSeek: ProviderBalanceItem = {
+    ...deepSeekItem,
+    keys: [{ ...deepSeekItem.keys[0], observed_at_ms: 3_000 }],
+  };
+  const afterSwitch = mergeApiConnectionBalancesResponse(
+    { providers: [openRouterItem] },
+    { providers: [switchedDeepSeek] },
+    { provider_id: deepSeekItem.provider_id },
+  );
+  const afterStaleFullRefresh = mergeApiConnectionBalancesResponse(afterSwitch, { providers: [openRouterItem] });
+  assert.equal(afterStaleFullRefresh.providers.length, 2);
+  assert.equal(
+    afterStaleFullRefresh.providers.find((item) => item.provider_id === deepSeekItem.provider_id),
+    switchedDeepSeek,
+  );
+
   const failedKey = { ...deepSeekItem.keys[0], status: 'error' as const, error: 'HTTP 401: unauthorized', http_status: 401 };
   assert.deepEqual(
     summarizeBalanceRefresh({ providers: [deepSeekItem, openRouterItem] }),

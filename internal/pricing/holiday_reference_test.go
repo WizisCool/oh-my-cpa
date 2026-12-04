@@ -46,6 +46,23 @@ func TestCalendarKeepsOffDaysFromAdjacentNoticeYears(t *testing.T) {
 	}
 }
 
+func TestCalendarFallsBackWhenANoticeHasNoOwnYearDates(t *testing.T) {
+	calendar := NewChinaHolidayReference()
+	client := &http.Client{Transport: calendarTransport(func(*http.Request) (*http.Response, error) {
+		body := `{"year":2027,"days":[{"date":"2028-01-01","isOffDay":true}]}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	if err := calendar.refreshYear(t.Context(), client, 2027); err != nil {
+		t.Fatalf("refresh 2027: %v", err)
+	}
+
+	got := calendar.offDays(2027)
+	want := bundledChinaOffDays(2027)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("an adjacent-only notice hid the bundled calendar: got %v want %v", got, want)
+	}
+}
+
 func TestCalendarDoesNotPublishAnAdjacentDateAsACompleteYear(t *testing.T) {
 	calendar := NewChinaHolidayReference()
 	client := &http.Client{Transport: calendarTransport(func(*http.Request) (*http.Response, error) {

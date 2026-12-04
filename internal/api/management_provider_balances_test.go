@@ -36,6 +36,19 @@ func jsonHTTPResponse(status int, body string) *http.Response {
 	}
 }
 
+func TestDeepSeekHolidaysCoverDisabledProviders(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	fixture.handler.nowFn = func() time.Time { return time.Date(2026, time.December, 31, 10, 0, 0, 0, time.UTC) }
+
+	calendars := fixture.handler.deepSeekHolidays([]balanceProviderTarget{{
+		spec:     providerid.Spec{ID: providerid.IDDeepSeek},
+		disabled: true,
+	}})
+	if len(calendars) != 2 || calendars[1].Year != 2027 {
+		t.Fatalf("expected the disabled DeepSeek row to keep its pricing calendars, got %+v", calendars)
+	}
+}
+
 func TestProviderBalancesListRefreshAndCache(t *testing.T) {
 	fixture := newProviderTestFixture(t)
 	fixture.handler.nowFn = func() time.Time { return time.Date(2026, time.December, 31, 10, 0, 0, 0, time.UTC) }
