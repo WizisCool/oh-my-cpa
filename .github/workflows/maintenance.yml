@@ -24,7 +24,7 @@ jobs:
         uses: ./.github/actions/setup-node
       - name: Set up Go
         uses: ./.github/actions/setup-go
-      - run: node scripts/maintenance-checks.mjs ${{ matrix.mode }}
+      - run: node scripts/verify/maintenance-checks.mjs ${{ matrix.mode }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -63,4 +63,4 @@ jobs:
           binary=tmp/native-smoke
           if [ "$RUNNER_OS" = Windows ]; then binary=tmp/native-smoke.exe; fi
           go build -trimpath -tags timetzdata -o "$binary" ./cmd/oh-my-cpa
-          node scripts/native-runtime-smoke.mjs "$binary"
+          node scripts/verify/native-runtime-smoke.mjs "$binary"

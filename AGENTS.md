@@ -86,7 +86,7 @@ and operator procedures.
   - The production SPA is embedded into the Go binary (`internal/web`). Both root (`/`) and configured `OMCPA_BASE_PATH` must work.
 - **Public site (`omc.junze.dev`)**:
   - `deploy/site/`: Cloudflare Workers Assets configuration (`oh-my-cpa-site`) assembling `/` and `/zh/` (`landing/render.mjs`, static bilingual HTML), `/docs/` (bilingual EN/ZH Fumadocs static export synced from canonical `docs/`, with per-page Markdown and `llms.txt`), `/api-reference/` (standalone Scalar UI + `swagger.json`), `/demo/` (`stageDemo({ basePath: '/demo' })`), `/og/` social cards (`pnpm site:social-cards`), `sitemap.xml` and `robots.txt`.
-  - `scripts/sync-docs-site.mjs` & `scripts/build-site.mjs`: Single-source docs sync (`DOCS_SECTIONS` owns the docs navigation, simple to advanced) and static site bundler (`pnpm build:docs`, `pnpm build:api-reference`, `pnpm build:site`).
+  - `scripts/build/sync-docs-site.mjs` & `scripts/build/build-site.mjs`: Single-source docs sync (`DOCS_SECTIONS` owns the docs navigation, simple to advanced) and static site bundler (`pnpm build:docs`, `pnpm build:api-reference`, `pnpm build:site`).
 - **OpenAPI / Swagger contract (`docs/openapi/swagger.json`)**:
   - Every `/api` route registered in `internal/api/handler.go` MUST carry `swaggo` annotations (`@Summary`, `@Description`, `@Tags`, `@Param`, `@Success`, `@Failure`, `@Security`, `@Router` relative to `@BasePath /api`) referencing explicit, safe DTO structs (never unprojected domain/repository/secret-bearing models or inline `map[string]any` payloads for documented responses).
   - After adding, modifying, or removing any `/api` handler, route, or DTO, regenerate `docs/openapi/swagger.json` with `pnpm openapi:generate` and commit the updated spec.
@@ -104,14 +104,14 @@ To keep local feedback and CI fast, follow the 3-tier testing pyramid in [Testin
    - Exercised in Vitest `components` (jsdom, `isolate: false`, via `renderWithOmc`).
    - Use only for non-trivial stateful React/UI primitive workflows (form drafts, optimistic rollback, multi-step dialogs, keyboard focus).
    - **Rule**: Never mount full pages in jsdom just to test static rendering, copy strings, CSS class names, or pure view-model derivations that belong in Tier 1.
-3. **Tier 3 — Built-Artifact Browser Acceptance (`scripts/browser-acceptance.mjs`)**:
+3. **Tier 3 — Built-Artifact Browser Acceptance (`scripts/verify/browser-acceptance.mjs`)**:
    - Runs Playwright Chromium against the real compiled Go binary, embedded SPA, SQLite, and fake CPA (`pnpm verify:browser:smoke` for PRs, `pnpm verify:browser` for full acceptance).
    - **Rule**: Do not maintain a mocked dev-server Playwright probe suite. Do not reintroduce per-feature browser probe scripts or use Playwright to test CSS geometry, static copy, or isolated component states already covered by Tier 1/2.
 
 ## Verification workflow
 
 - `pnpm test:fast`: Fast local verification (`pnpm type-check && pnpm test:logic && go test -short ./...`). Runs in seconds without building the binary or launching a browser.
-- `pnpm verify:docs`: Verifies repository links (`pnpm check-docs`), Fumadocs TypeScript types (`pnpm type-check:docs`), bilingual static export (`pnpm build:docs`), and docs sync/staging tests (`scripts/build-site.test.mjs`).
+- `pnpm verify:docs`: Verifies repository links (`pnpm check-docs`), Fumadocs TypeScript types (`pnpm type-check:docs`), bilingual static export (`pnpm build:docs`), and docs sync/staging tests (`scripts/build/build-site.test.mjs`).
 - `pnpm openapi:generate` / `pnpm check:openapi`: Regenerates `docs/openapi/swagger.json` via the pinned `swag` Go tool (`go tool swag`) or verifies it is up to date without mutating the worktree.
 - `pnpm test:frontend`: Runs all Vitest `logic` and `components` suites (`~20s`). For targeted iteration, run `pnpm exec vitest run --config web/vitest.config.ts <file>`.
 - `pnpm verify:browser:smoke`: Builds the embedded SPA + Go binary and runs the fast end-to-end Chromium smoke check.

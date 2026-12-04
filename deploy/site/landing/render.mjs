@@ -1,7 +1,7 @@
 /**
  * Renders the public landing page for each language as static HTML.
  *
- * `scripts/build-site.mjs` imports this module, writes one document per entry in
+ * `scripts/build/build-site.mjs` imports this module, writes one document per entry in
  * `LANDING_PAGES`, and copies the rest of this directory (styles, script) beside them.
  * Every story on the page is rendered in its finished state, so crawlers, readers without
  * JavaScript and reduced-motion readers get the complete content; `site.js` replays the

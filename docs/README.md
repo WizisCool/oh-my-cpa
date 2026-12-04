@@ -25,7 +25,7 @@ Operator guides run from simple to advanced, and the docs site keeps the same or
 ## Single-source sync workflow
 
 The public documentation site under `deploy/site/docs/` does not store duplicate copies
-of prose in Git. Instead, `scripts/sync-docs-site.mjs` (invoked automatically by
+of prose in Git. Instead, `scripts/build/sync-docs-site.mjs` (invoked automatically by
 `pnpm build:docs` and `pnpm build:site`) projects canonical Markdown files into
 `deploy/site/docs/content/docs/`, plus a Markdown copy of every page and `llms.txt` for
 agents:

@@ -10,5 +10,5 @@ runs:
       with:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-    - run: node scripts/install-chromium.mjs
+    - run: node scripts/verify/install-chromium.mjs
       shell: bash

@@ -1,5 +1,5 @@
 # Static HTTP cache rules for the public site (`deploy/site/`).
-# Copied into `tmp/site/dist/_headers` by `scripts/build-site.mjs` for hosts
+# Copied into `tmp/site/dist/_headers` by `scripts/build/build-site.mjs` for hosts
 # that read `_headers` (Cloudflare Workers Assets, Cloudflare Pages, Netlify).
 
 # HTML documents, favicons, search indexes, and the OpenAPI spec always revalidate on

@@ -4,7 +4,7 @@
  * mask, on the row it answered and nowhere else.
  */
 import { maskKeyText } from '../../web/src/utils/maskKey.ts';
-import { FAKE_PROVIDER_SECRET } from '../fake-cpa.mjs';
+import { FAKE_PROVIDER_SECRET } from '../dev/fake-cpa.mjs';
 
 export async function runRequestListAcceptance({ appURL, page, check }) {
   await page.goto(`${appURL}/usage/events`, { waitUntil: 'domcontentloaded' });

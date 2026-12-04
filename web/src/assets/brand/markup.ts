@@ -13,7 +13,7 @@
  *
  * The favicon still ships as a file: the browser requests it outside the app, so it cannot read the
  * console's theme setting and selects on `prefers-color-scheme` instead. That file is the `mark`
- * drawing, written by `scripts/sync-brand.mjs` from this module.
+ * drawing, written by `scripts/build/sync-brand.mjs` from this module.
  */
 export type BrandShape = 'wordmark' | 'mark';
 

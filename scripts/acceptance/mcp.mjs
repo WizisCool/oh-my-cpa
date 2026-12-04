@@ -1,4 +1,4 @@
-import { FAKE_CPA_MANAGEMENT_KEY } from '../fake-cpa.mjs';
+import { FAKE_CPA_MANAGEMENT_KEY } from '../dev/fake-cpa.mjs';
 
 /**
  * An external agent connects to the built console over MCP (Streamable HTTP under the

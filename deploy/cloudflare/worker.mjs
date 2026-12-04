@@ -2,7 +2,7 @@
  * The public demonstration's API.
  *
  * This Worker serves the responses the console reads, from a dataset generated out of
- * the real Go handlers (`scripts/generate-demo-data.mjs`). It exists because the
+ * the real Go handlers (`scripts/build/generate-demo-data.mjs`). It exists because the
  * demonstration used to run the whole Go binary for one purpose - to answer these
  * reads - and the hosting that could run it imposed a container-image quota that broke
  * deployments. The console is the same build either way; what changes is that the
