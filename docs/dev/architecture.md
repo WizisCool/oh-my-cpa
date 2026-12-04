@@ -29,7 +29,7 @@ External MCP clients → MCP adapter → the same capability executor
 | Credential observation | [`internal/quota`](../../internal/quota), [`internal/warmup`](../../internal/warmup): quota evidence, auto-pause policy and warmup task scheduling |
 | Automation | [`internal/agent`](../../internal/agent), [`internal/capability`](../../internal/capability), [`internal/mcpbridge`](../../internal/mcpbridge) |
 | Updates | [`internal/release`](../../internal/release) observes; [`internal/updater`](../../internal/updater) installs |
-| Browser | [`apps/web/src`](../../apps/web/src): route-owned pages, shared components, typed API and theme |
+| Browser | [`apps/web/src`](../../apps/web/src): domain features under `features/`, everything two or more features share under `shared/` |
 
 Discover individual endpoints from `internal/api/handler.go`, wire shapes from its
 DTOs, settings from `internal/config`, and schema from migrations. These are the
