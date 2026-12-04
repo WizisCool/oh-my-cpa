@@ -334,6 +334,16 @@ test('describeConfigSaveError highlights outdated CPA when unknown or unsupporte
     describeConfigSaveError(
       new ApiError('CPA rejected the configuration', 422, {
         code: 'config_rejected',
+        reason: 'json: unknown field "legacy-mode"',
+      }),
+      t,
+    ),
+    'cfg.save_rejected_unsupported_field:json: unknown field "legacy-mode"',
+  );
+  assert.equal(
+    describeConfigSaveError(
+      new ApiError('CPA rejected the configuration', 422, {
+        code: 'config_rejected',
         reason: 'legacy field debug is not accepted by v8; use observability.logs.debug',
       }),
       t,

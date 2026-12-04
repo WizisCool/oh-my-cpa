@@ -358,7 +358,7 @@ export default {
   'cfg.save_busy': 'Another setting is still being saved; try again shortly',
   'cfg.save_rejected': 'CPA rejected the configuration and nothing was written: {reason}',
   'cfg.save_rejected_unsupported_field': 'CLIProxyAPI rejected this field; check whether CPA is updated to the latest version ({reason})',
-  'cfg.save_capability_missing': 'CLIProxyAPI rejected this field: check whether CPA is updated to the latest version',
+  'cfg.save_capability_missing': 'CPA does not support this management operation; check whether CPA is updated to the latest version',
   'cfg.save_partially_applied': 'CPA applied only part of the change before a request failed. Reload the configuration to see what was saved, then save the rest again.',
   'cfg.save_sentinel_unrestorable': 'Not saved: a masked secret in the change no longer exists on the server and cannot be restored. Reload and make the change again.',
   'cfg.save_backup_failed': 'The current configuration file could not be backed up before the save, so nothing was written. Check the Oh My CPA database and master key, then try again.',

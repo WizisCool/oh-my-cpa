@@ -355,7 +355,7 @@ export default {
   'cfg.save_busy': '有其他设置正在保存中，请稍后重试',
   'cfg.save_rejected': 'CPA 拒绝了这份配置，没有写入任何内容：{reason}',
   'cfg.save_rejected_unsupported_field': 'CLIProxyAPI 拒绝了此字段，请检查 CPA 是否已更新到最新版本（{reason}）',
-  'cfg.save_capability_missing': 'CLIProxyAPI 拒绝了此字段：请检查 CPA 是否已更新到最新版本',
+  'cfg.save_capability_missing': 'CPA 不支持此管理操作，请检查 CPA 是否已更新到最新版本',
   'cfg.save_partially_applied': 'CPA 只应用了部分修改，随后一个请求失败。请重新加载配置，查看已保存的内容后再保存其余修改。',
   'cfg.save_sentinel_unrestorable': '保存已取消：其中一个被遮蔽的密钥在服务器上已不存在，无法还原。请重新加载后再修改。',
   'cfg.save_backup_failed': '保存前无法备份当前配置文件，因此没有写入任何内容。请检查 Oh My CPA 的数据库与主密钥后重试。',

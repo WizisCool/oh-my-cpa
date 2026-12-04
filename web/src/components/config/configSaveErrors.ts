@@ -8,9 +8,12 @@ const UNKNOWN_FIELD_PATTERNS = [
   /\b(?:field|key|path|section|setting|option|property)\s+\S+\s+is\s+(?:not\s+supported|not\s+recognized|unknown)\b/i,
 ];
 
+const LEGACY_MIGRATION_DIAGNOSTIC =
+  /\blegacy\s+(?:field|key|path|section|setting|option|property)\b|\bnot accepted by v8\b/i;
+
 function isUnknownConfigFieldReason(reason: string): boolean {
   const trimmed = reason.trim();
-  if (!trimmed || /\blegacy\b/i.test(trimmed)) return false;
+  if (!trimmed || LEGACY_MIGRATION_DIAGNOSTIC.test(trimmed)) return false;
   return UNKNOWN_FIELD_PATTERNS.some((pattern) => pattern.test(trimmed));
 }
 
