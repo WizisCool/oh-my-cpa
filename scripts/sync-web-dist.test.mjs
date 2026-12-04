@@ -176,3 +176,33 @@ for (const base of ['/', '/omc/']) {
     }
   });
 }
+
+test('resyncing public icons leaves unchanged files in place for a running dev server', (t) => {
+  const { sandbox, write } = fixture();
+  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  const syncScript = path.join(sandbox, 'scripts/sync-lobe-icons.mjs');
+  fs.copyFileSync(path.join(root, 'scripts/sync-lobe-icons.mjs'), syncScript);
+  write('web/package.json', '{"type":"module"}');
+  write('web/src/generated/lobeIconCatalog.json', JSON.stringify([
+    { id: 'OpenCode', hasColor: false },
+    { id: 'OpenRouter', hasColor: true },
+  ]));
+  fs.symlinkSync(path.join(root, 'web/node_modules'), path.join(sandbox, 'web/node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+
+  const syncIcons = () => execFileSync(process.execPath, [syncScript], { encoding: 'utf8' });
+  const icons = path.join(sandbox, 'web/public/lobe-icons');
+  syncIcons();
+  const unchanged = path.join(icons, 'opencode.svg');
+  const priorTimestamp = new Date('2020-01-01T00:00:00Z');
+  fs.utimesSync(unchanged, priorTimestamp, priorTimestamp);
+  write('web/public/lobe-icons/openrouter-color.svg', '<svg>stale</svg>');
+  write('web/public/lobe-icons/retired.svg', '<svg/>');
+  fs.rmSync(path.join(icons, 'openrouter.svg'));
+
+  syncIcons();
+
+  assert.equal(fs.statSync(unchanged).mtimeMs, priorTimestamp.getTime(), 'identical SVG must not be replaced');
+  assert.match(fs.readFileSync(path.join(icons, 'openrouter-color.svg'), 'utf8'), /<title>OpenRouter<\/title>/);
+  assert.match(fs.readFileSync(path.join(icons, 'openrouter.svg'), 'utf8'), /<title>OpenRouter<\/title>/);
+  assert.equal(fs.existsSync(path.join(icons, 'retired.svg')), false);
+});
