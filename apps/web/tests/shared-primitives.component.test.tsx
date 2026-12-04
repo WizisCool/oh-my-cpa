@@ -228,7 +228,7 @@ describe('AppDrawer', () => {
     renderWithOmc(<AppDrawer open widthKey="price" title="Edit price">body</AppDrawer>);
     const edge = await screen.findByRole('separator', { name: 'Resize panel' });
     expect(edge.getAttribute('aria-valuemax')).toBe('776');
-    expect(edge.getAttribute('aria-valuemin')).toBe('360');
+    expect(edge.getAttribute('aria-valuemin')).toBe('600');
 
     fireEvent.keyDown(edge, { key: 'Home' });
     await waitFor(() => expect(omc.preferenceWrites()).toEqual([
