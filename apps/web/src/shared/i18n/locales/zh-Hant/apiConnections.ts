@@ -205,6 +205,8 @@ export default {
   "pro.deepseek_price_period": "目前價格（北京時間）",
   "pro.deepseek_price_peak": "峰價",
   "pro.deepseek_price_off_peak": "谷價",
+  "pro.deepseek_price_peak_tip": "此時段為DeepSeek峰價時段",
+  "pro.deepseek_price_off_peak_tip": "此時段為DeepSeek谷價時段",
   "pro.deepseek_price_unknown": "國定假日日曆無法使用",
   "pro.balance_with_price": "{balance}（{price}）",
   "pro.balance_badge_label": "帳戶餘額：{summary}",

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -27,10 +25,8 @@ type ChinaHolidayYear struct {
 // ChinaHolidayReference is a best-effort calendar for the live display only. The
 // immutable, bundled calendar still governs saved price tiers and historical costs.
 type ChinaHolidayReference struct {
-	mu sync.RWMutex
-	// notices are keyed by the year of the notice that announced them, not by the civil year of
-	// each date, so every date keeps the announcement it came from.
-	notices map[int]ChinaHolidayYear
+	mu      sync.RWMutex
+	notices map[int]ChinaHolidayYear // keyed by the source notice's year, whose dates may cross years.
 }
 
 func NewChinaHolidayReference() *ChinaHolidayReference {
@@ -40,6 +36,8 @@ func NewChinaHolidayReference() *ChinaHolidayReference {
 // Available returns immutable calendar snapshots for this Beijing year and the next.
 func (c *ChinaHolidayReference) Available(now time.Time) []ChinaHolidayYear {
 	year := now.In(beijing).Year()
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	var result []ChinaHolidayYear
 	for _, number := range []int{year, year + 1} {
 		if days := c.offDays(number); len(days) > 0 {
@@ -49,25 +47,41 @@ func (c *ChinaHolidayReference) Available(now time.Time) []ChinaHolidayYear {
 	return result
 }
 
-// offDays collects one civil year's days off from the notice published for that year and from the
-// next notice, which carries any dates over the New Year break after its own year.
+// offDays resolves one civil year from its own notice when that exists, the bundled calendar when
+// it does not, and every adjacent notice that published a date in that year. A New Year break can
+// be announced by either side, so refreshing one notice must not discard the other's contribution.
 func (c *ChinaHolidayReference) offDays(year int) []string {
-	c.mu.RLock()
-	days := datesInYear(c.notices[year].OffDays, year)
-	days = append(days, datesInYear(c.notices[year+1].OffDays, year)...)
-	c.mu.RUnlock()
+	var days []string
+	if notice, ok := c.notices[year]; ok {
+		days = append(days, offDaysInYear(notice.OffDays, year)...)
+		// A notice that carries only the next New Year break says nothing about this year's
+		// coverage, so the bundled calendar remains the annual base.
+		if len(days) == 0 {
+			days = append(days, bundledChinaOffDays(year)...)
+		}
+	} else {
+		days = append(days, bundledChinaOffDays(year)...)
+	}
+	// An adjacent notice can contribute a New Year date, but one date is not an annual calendar:
+	// without this year's own notice or bundled fallback the frontend must keep reporting unknown.
 	if len(days) == 0 {
-		return bundledChinaOffDays(year)
+		return nil
+	}
+	for noticeYear, notice := range c.notices {
+		if noticeYear == year {
+			continue
+		}
+		days = append(days, offDaysInYear(notice.OffDays, year)...)
 	}
 	slices.Sort(days)
 	return slices.Compact(days)
 }
 
-func datesInYear(days []string, year int) []string {
-	prefix := strconv.Itoa(year) + "-"
+func offDaysInYear(days []string, year int) []string {
 	var result []string
 	for _, day := range days {
-		if strings.HasPrefix(day, prefix) {
+		date, err := time.Parse(time.DateOnly, day)
+		if err == nil && date.Year() == year {
 			result = append(result, day)
 		}
 	}
@@ -138,8 +152,8 @@ func decodeChinaHolidayYear(body []byte, year int) (ChinaHolidayYear, error) {
 		if _, err := time.Parse(time.DateOnly, day.Date); err != nil || day.IsOffDay == nil {
 			return ChinaHolidayYear{}, fmt.Errorf("invalid holiday calendar entry for %d", year)
 		}
-		// The source can include dates on either side of a New Year break; each one stays with
-		// this notice and joins its own civil year in offDays.
+		// The source can include dates on either side of a New Year break. Keep every off-day:
+		// Available folds a notice's cross-year dates into the civil year they belong to.
 		if *day.IsOffDay {
 			data.OffDays = append(data.OffDays, day.Date)
 		}

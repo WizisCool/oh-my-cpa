@@ -202,6 +202,8 @@ export default {
   'pro.deepseek_price_period': '当前价格（北京时间）',
   'pro.deepseek_price_peak': '峰价',
   'pro.deepseek_price_off_peak': '谷价',
+  'pro.deepseek_price_peak_tip': '此时段为DeepSeek峰价时段',
+  'pro.deepseek_price_off_peak_tip': '此时段为DeepSeek谷价时段',
   'pro.deepseek_price_unknown': '节假日日历不可用',
   'pro.balance_with_price': '{balance}（{price}）',
   'pro.balance_badge_label': '账户余额：{summary}',

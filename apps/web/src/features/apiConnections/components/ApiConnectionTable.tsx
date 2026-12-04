@@ -40,7 +40,8 @@ import {
   type ApiConnectionTraffic,
 } from './apiConnectionOverview';
 import { balanceCopyKeys, summarizeApiConnectionBalanceBadge } from './apiConnectionBalances';
-import { ApiConnectionBalanceBadge } from './ApiConnectionBalanceBadge';
+import { ApiConnectionTagPresence } from './ApiConnectionTagPresence';
+import { ApiConnectionBalanceBadge, DeepSeekPriceMarker } from './ApiConnectionBalanceBadge';
 import { Tag } from '../../../shared/components/common/Tag';
 import { ConfirmAction } from '../../../shared/components/common/ConfirmAction';
 import { Tooltip } from '../../../shared/components/common/Tooltip';
@@ -49,7 +50,7 @@ import { RowContextHandle, RowHandleContext, RowReorder, useReorderList, useReor
 import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
 import type { DropSide } from '../../../shared/types/displayOrder';
 import { useFilterItemMotion } from '../../../shared/motion/filter';
-import { m } from '../../../shared/motion';
+import { INSTANT, m, useSpringTransition } from '../../../shared/motion';
 
 type ApiConnectionManagement = ReturnType<typeof useApiConnectionManagement>;
 
@@ -71,6 +72,8 @@ interface ApiConnectionTableProps {
   refreshingBalanceIds?: ReadonlySet<string>;
   /** Refreshes a single connection's balance and limit readings. */
   onRefreshBalance?: (apiConnection: ProviderItem) => void;
+  /** Refreshes a balance-capable connection once its switch write has succeeded. */
+  onToggleBalance?: (apiConnection: ProviderItem) => void;
   providerIcons: Record<string, string>;
   /** Logos published by installed plugins, keyed by the OAuth provider they register. */
   pluginLogos?: PluginOAuthLogos;
@@ -145,6 +148,7 @@ export function ApiConnectionTable({
   deepSeekHolidays,
   refreshingBalanceIds,
   onRefreshBalance,
+  onToggleBalance,
   providerIcons,
   pluginLogos,
   toggleApiConnectionStatus,
@@ -167,6 +171,28 @@ export function ApiConnectionTable({
   // field is a full save that also rewrites CPA's entry; the glyph is the only overlay-only rename,
   // so it stays painted on touch screens and phones.
   const [renamingID, setRenamingID] = React.useState<string | null>(null);
+  // Only a switch operation advances a row's revision. Tags and the facts line read it to tell a
+  // toggle from a refresh, poll or list update, so those never replay an entrance.
+  const [tagMotionRevisions, setTagMotionRevisions] = React.useState<Map<string, number>>(() => new Map());
+  const advanceTagMotion = React.useCallback((id: string) => {
+    setTagMotionRevisions((current) => {
+      const next = new Map(current);
+      next.set(id, (current.get(id) ?? 0) + 1);
+      return next;
+    });
+  }, []);
+  const tagMotionRevision = React.useCallback((id: string) => tagMotionRevisions.get(id) ?? 0, [tagMotionRevisions]);
+  const handleToggle = React.useCallback((record: ProviderItem, checked: boolean) => {
+    advanceTagMotion(record.id);
+    void toggleApiConnectionStatus(record.id, checked).then((isApplied) => {
+      if (!isApplied) {
+        // The optimistic rollback is the same switch operation, so it gets its own settled move.
+        advanceTagMotion(record.id);
+        return;
+      }
+      if (canRefreshConnectionBalance(record)) onToggleBalance?.(record);
+    });
+  }, [advanceTagMotion, onToggleBalance, toggleApiConnectionStatus]);
 
   // ── Shared helpers ────────────────────────────────────────────────────────
   /**
@@ -224,7 +250,7 @@ export function ApiConnectionTable({
           : undefined;
         const balanceSummary = summarizeApiConnectionBalanceBadge(balanceItem, t);
         const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
-        const hasMeta = Boolean(record.prefix) || Boolean(upstreamName) || Boolean(balanceSummary);
+        const hasFacts = Boolean(record.priority) || Boolean(record.prefix) || Boolean(upstreamName) || Boolean(balanceItem && balanceSummary);
         return (
           <div className={styles['api-connection-identity']}>
             {!isPhone && <RowContextHandle name={record.name} />}
@@ -244,7 +270,11 @@ export function ApiConnectionTable({
             >
               <ProviderMark provider={record} sources={{ providerIcons, pluginLogos }} size={22} />
             </div>
-            <div className={cn(styles['api-connection-text'], inlineNameEditableClass, inlineNamePersistentClass)}>
+            <ApiConnectionIdentityText
+              className={cn(styles['api-connection-text'], inlineNameEditableClass, inlineNamePersistentClass)}
+              hasFacts={hasFacts}
+              revision={tagMotionRevision(record.id)}
+            >
               <div className={styles['api-connection-name']}>
                 {renamingID === record.id ? (
                   <InlineNameEditor
@@ -259,32 +289,35 @@ export function ApiConnectionTable({
                     onCancel={() => setRenamingID(null)}
                     data-testid="api-connection-name-input"
                   />
-                ) : website ? (
-                  // The name is the link when a website is known: the operator's own label is what
-                  // they look for on the row, so making it the target avoids a column for one URL.
-                  // rel/target keep the destination from reaching back through window.opener.
-                  <a href={website} target="_blank" rel="noopener noreferrer">
-                    {record.name}
-                  </a>
                 ) : (
-                  record.name
+                  <span className={styles['api-connection-name-label']} data-tip={record.name} data-tip-overflow="">
+                    {website ? (
+                      // The name is the link when a website is known: the operator's own label is what
+                      // they look for on the row, so making it the target avoids a column for one URL.
+                      // rel/target keep the destination from reaching back through window.opener.
+                      <a href={website} target="_blank" rel="noopener noreferrer">
+                        {record.name}
+                      </a>
+                    ) : record.name}
+                  </span>
                 )}
-                {/* The table is wide enough for the priority to follow the name, as the OAuth list's
-                    badge does, rather than take a line of its own. */}
-                {renamingID !== record.id && Boolean(record.priority) && <PriorityBadge priority={record.priority} />}
+                <DeepSeekPriceMarker
+                  calendars={deepSeekHolidays}
+                  isVisible={officialProvider?.id === 'deepseek'}
+                  revision={tagMotionRevision(record.id)}
+                />
                 {renamingID !== record.id && (
                   <RenameButton label={record.name} onClick={() => setRenamingID(record.id)} data-testid="api-connection-rename" />
                 )}
               </div>
-              {hasMeta && (
-                <div className={styles['api-connection-meta']}>
-                  {record.prefix && (
-                    <Tooltip title={t('pro.field_prefix')}>
-                      <span className={styles['prefix-chip']} aria-label={`${t('pro.field_prefix')}: ${record.prefix}`}>
-                        {record.prefix}
-                      </span>
-                    </Tooltip>
-                  )}
+              <div className={styles['api-connection-meta']} data-testid="api-connection-facts">
+                <ApiConnectionTagPresence isVisible={Boolean(record.priority)} revision={tagMotionRevision(record.id)}>
+                  <PriorityBadge priority={record.priority} />
+                </ApiConnectionTagPresence>
+                <ApiConnectionTagPresence
+                  isVisible={Boolean(balanceItem && balanceSummary)}
+                  revision={tagMotionRevision(record.id)}
+                >
                   {balanceItem && balanceSummary && (
                     <ApiConnectionBalanceBadge
                       item={balanceItem}
@@ -294,10 +327,21 @@ export function ApiConnectionTable({
                       onRefresh={onRefreshBalance ? () => onRefreshBalance(record) : undefined}
                     />
                   )}
-                  {upstreamName && <span className={styles['api-connection-meta-text']}>{upstreamName}</span>}
-                </div>
-              )}
-            </div>
+                </ApiConnectionTagPresence>
+                <ApiConnectionTagPresence
+                  isVisible={Boolean(record.prefix)}
+                  revision={tagMotionRevision(record.id)}
+                  className={styles['prefix-presence']}
+                >
+                  <Tooltip title={t('pro.field_prefix')}>
+                    <span className={styles['prefix-chip']} aria-label={`${t('pro.field_prefix')}: ${record.prefix}`}>
+                      {record.prefix}
+                    </span>
+                  </Tooltip>
+                </ApiConnectionTagPresence>
+                {upstreamName && <span className={styles['api-connection-meta-text']}>{upstreamName}</span>}
+              </div>
+            </ApiConnectionIdentityText>
           </div>
         );
       },
@@ -441,7 +485,7 @@ export function ApiConnectionTable({
             checked={resolveEnabled(record)}
             aria-busy={busyApiConnectionIds.has(record.id)}
             aria-label={`${t('pro.col_switch')}: ${record.name}`}
-            onChange={(checked) => toggleApiConnectionStatus(record.id, checked)}
+            onChange={(checked) => handleToggle(record, checked)}
           />
         );
       },
@@ -507,6 +551,7 @@ export function ApiConnectionTable({
     const balanceSummary = summarizeApiConnectionBalanceBadge(balanceItem, t);
     const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
     const isRenaming = renamingID === record.id;
+    const priceDescriptionId = `deepseek-price-${encodeURIComponent(record.id)}`;
     const confirmDelete = () => modal.confirm({
       title: t('pro.delete_connection_confirm'),
       content: record.name,
@@ -519,8 +564,16 @@ export function ApiConnectionTable({
       <>
         <span className={styles['phone-card-name-line']}>
           <span className={styles['phone-card-name']}>{record.name}</span>
-          {Boolean(record.priority) && <PriorityBadge priority={record.priority} isStatic />}
-          {record.prefix && <span className={styles['prefix-chip']}>{record.prefix}</span>}
+          <DeepSeekPriceMarker
+            calendars={deepSeekHolidays}
+            isVisible={officialProvider?.id === 'deepseek'}
+            revision={tagMotionRevision(record.id)}
+            isInsideAction
+            descriptionId={priceDescriptionId}
+          />
+          <ApiConnectionTagPresence isVisible={Boolean(record.prefix)} revision={tagMotionRevision(record.id)}>
+            <span className={styles['prefix-chip']}>{record.prefix}</span>
+          </ApiConnectionTagPresence>
         </span>
         <span className={styles['phone-card-route']}>
           <span className={styles['phone-card-family']}>
@@ -532,23 +585,31 @@ export function ApiConnectionTable({
         </span>
         <span className={styles['phone-card-health']}>
           {health}
-          {balanceItem && balanceSummary && (
-            <ApiConnectionBalanceBadge
-              isStatic
-              item={balanceItem}
-              summary={balanceSummary}
-              calendars={deepSeekHolidays}
-              isRefreshing={isRefreshingBalance}
-            />
-          )}
+          <ApiConnectionTagPresence isVisible={Boolean(record.priority)} revision={tagMotionRevision(record.id)}>
+            <PriorityBadge priority={record.priority} isStatic />
+          </ApiConnectionTagPresence>
+          <ApiConnectionTagPresence
+            isVisible={Boolean(balanceItem && balanceSummary)}
+            revision={tagMotionRevision(record.id)}
+          >
+            {balanceItem && balanceSummary && (
+              <ApiConnectionBalanceBadge
+                isStatic
+                item={balanceItem}
+                summary={balanceSummary}
+                calendars={deepSeekHolidays}
+                isRefreshing={isRefreshingBalance}
+              />
+            )}
+          </ApiConnectionTagPresence>
+        </span>
+        <span className={styles['phone-card-traffic']}>
           {row && (
-            <span className={styles['phone-card-traffic']}>
-              <MetaLine>
-                {t('pro.window_24h')}
-                {row.total === 0 ? t('pro.traffic_none') : t('pro.traffic_requests', { n: row.total.toLocaleString() })}
-                {row.total > 0 && <span className={cn(isLowRate && styles[`tone-${tone}`])}>{`${(row.successRate ?? 0).toFixed(1)}%`}</span>}
-              </MetaLine>
-            </span>
+            <MetaLine>
+              {t('pro.window_24h')}
+              {row.total === 0 ? t('pro.traffic_none') : t('pro.traffic_requests', { n: row.total.toLocaleString() })}
+              {row.total > 0 && <span className={cn(isLowRate && styles[`tone-${tone}`])}>{`${(row.successRate ?? 0).toFixed(1)}%`}</span>}
+            </MetaLine>
           )}
         </span>
       </>
@@ -579,6 +640,7 @@ export function ApiConnectionTable({
             className={styles['phone-card-main']}
             onClick={() => handleOpenEdit(record)}
             aria-label={`${t('common.edit')}: ${record.name}`}
+            aria-describedby={officialProvider?.id === 'deepseek' ? priceDescriptionId : undefined}
           >
             {facts}
           </button>
@@ -664,6 +726,47 @@ export function ApiConnectionTable({
 }
 
 const apiConnectionKey = (apiConnection: ProviderItem) => apiConnection.id;
+
+/** A stored provider can be read when its endpoint supports it and any separate account key exists. */
+function canRefreshConnectionBalance(apiConnection: ProviderItem): boolean {
+  const officialProvider = recognizeOfficialProvider(apiConnection.base_url);
+  if (!officialProvider?.supportsBalance) return false;
+  return !officialProvider.balanceKey || Boolean(apiConnection.balance_key_configured);
+}
+
+const FACTS_CENTERED = { y: 11 } as const;
+const FACTS_SETTLED = { y: 0 } as const;
+
+/**
+ * The identity's two lines keep one height. A row without facts centres its name in that space;
+ * a switch that brings facts moves the pair up with the tags, while a refresh that changes the
+ * same facts lands at once.
+ */
+function ApiConnectionIdentityText({ className, hasFacts, revision, children }: {
+  className: string;
+  hasFacts: boolean;
+  revision: number;
+  children: React.ReactNode;
+}) {
+  const settle = useSpringTransition('settle');
+  const drawnRevision = React.useRef(revision);
+  const isSwitchChange = drawnRevision.current !== revision;
+
+  React.useEffect(() => {
+    drawnRevision.current = revision;
+  }, [revision]);
+
+  return (
+    <m.div
+      className={className}
+      initial={false}
+      animate={hasFacts ? FACTS_SETTLED : FACTS_CENTERED}
+      transition={isSwitchChange ? settle : INSTANT}
+    >
+      {children}
+    </m.div>
+  );
+}
 
 /** The endpoint's host, the part a reader tells two connections apart by; the path is the editor's. */
 function endpointHost(baseURL: string | undefined): string {

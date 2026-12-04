@@ -385,9 +385,10 @@ export function newerProviderBalanceReading(
 }
 
 /**
- * Folds a refresh into the cached balances. A full refresh describes every provider and a
- * targeted one only those it read; neither replaces a reading with an older one of the same
- * keys, because refreshes from the page and the editor can finish in either order.
+ * Folds a refresh into the cached balances. A targeted refresh describes only what it read; a full
+ * refresh describes the providers that were eligible when it started. Neither replaces a reading
+ * with an older one of the same keys, and a full response cannot discard a provider it omitted:
+ * a switch may have enabled and refreshed that provider while the full request was in flight.
  */
 export function mergeApiConnectionBalancesResponse(
   previous: ProviderBalancesResponse | undefined,
@@ -401,16 +402,17 @@ export function mergeApiConnectionBalancesResponse(
     requestPayload?.provider_id ||
     (requestPayload?.provider_ids && requestPayload.provider_ids.length > 0),
   );
-  const cachedById = new Map(previous.providers.map((item) => [item.provider_id, item] as const));
   if (!isTargeted) {
-    return {
-      ...incoming,
-      ...calendarFields,
-      providers: incoming.providers.map((item) => {
-        const cached = cachedById.get(item.provider_id);
-        return cached ? newerProviderBalanceReading(cached, item) : item;
-      }),
-    };
+    const incomingById = new Map(incoming.providers.map((item) => [item.provider_id, item] as const));
+    const merged = previous.providers.map((item) => {
+      const next = incomingById.get(item.provider_id);
+      return next ? newerProviderBalanceReading(item, next) : item;
+    });
+    const existingIds = new Set(previous.providers.map((item) => item.provider_id));
+    for (const item of incoming.providers) {
+      if (!existingIds.has(item.provider_id)) merged.push(item);
+    }
+    return { ...incoming, ...calendarFields, providers: merged };
   }
   const byId = new Map<string, ProviderBalanceItem>();
   for (const item of incoming.providers) {
