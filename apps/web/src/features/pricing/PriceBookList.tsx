@@ -13,6 +13,7 @@ import type { TipCard } from '../../shared/components/common/tipCard';
 import { isRecordBodyClick } from '../../shared/components/common/recordClick';
 import { ModelMark } from '../../shared/components/ModelMark';
 import { describeTier } from './components/PricingParts';
+import { endpointProvenance } from '../../shared/types/pricingDisplay';
 import type { UpstreamModel } from '../../shared/types/pricing';
 import type { BookMode, BookRow } from '../../shared/types/pricingBook';
 import { formatMultiplier, formatRatePer1M } from '../../shared/types/pricingDisplay';
@@ -75,7 +76,7 @@ function adoptLabel(t: TFunc, row: BookRow): string {
 function ratesCard(t: TFunc, heading: string, model: UpstreamModel): TipCard {
   const notes = [model.id];
   if (model.endpoint_provider) {
-    notes.push(t('pricing.endpoint.provider', { provider: model.endpoint_provider }));
+    notes.push(endpointProvenance(t, model.endpoint_provider, model.endpoint_tag));
   }
   return {
     heading,
@@ -194,10 +195,15 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
             <span className={styles['model-name']} data-tip={row.model} data-tip-overflow="">{row.model}</span>
             {badges(row)}
           </span>
-          {pending ? attentionCell(row, pending) : (upstreamId || endpointProvider) && (
+          {pending ? attentionCell(row, pending) : (upstreamId || endpointProvider || row.pinUnverified) && (
             <MetaLine className={styles['model-sub-line']}>
               {upstreamId ? <span data-tip={upstreamId} data-tip-overflow="">{upstreamId}</span> : ''}
-              {endpointProvider ? t('pricing.endpoint.provider', { provider: endpointProvider }) : ''}
+              {endpointProvenance(t, endpointProvider, row.price?.endpoint_tag)}
+              {row.pinUnverified ? (
+                <StatusLabel tone="warn" size="small" data-testid="pricing-row-pin-unverified">
+                  {t('pricing.pin_unverified')}
+                </StatusLabel>
+              ) : ''}
             </MetaLine>
           )}
         </div>

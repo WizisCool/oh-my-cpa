@@ -86,26 +86,34 @@ type Fetcher interface {
 	Fetch(context.Context) (Catalog, error)
 }
 
-// EndpointFetcher resolves provider-specific endpoint rates for one OpenRouter
-// model so automatic pricing prefers standard first-party or consensus rates
-// over discounted reseller or flex defaults.
+// EndpointFetcher resolves the model maker's own provider endpoint rate for one
+// OpenRouter model, so automatic pricing reads the maker's rate rather than a
+// reseller's. A model with no official endpoint keeps its catalog rate.
 type EndpointFetcher interface {
 	FetchModelEndpoints(context.Context, UpstreamModel) (UpstreamModel, bool, error)
 }
 
-// OpenRouterClient fetches and decodes OpenRouter's model list. Production uses
-// the fixed HTTPS endpoint and its configured outbound transport.
+// OpenRouterClient fetches and decodes OpenRouter's model list and the makers'
+// published list prices. Production uses the fixed HTTPS endpoints and the
+// configured outbound transport.
 type OpenRouterClient struct {
-	client  *http.Client
-	baseURL string
+	client       *http.Client
+	baseURL      string
+	listPriceURL string
 }
 
 func NewOpenRouterClient() *OpenRouterClient {
-	return &OpenRouterClient{client: &http.Client{Timeout: upstreamTimeout}, baseURL: OpenRouterModelsURL}
+	return &OpenRouterClient{
+		client: &http.Client{Timeout: upstreamTimeout}, baseURL: OpenRouterModelsURL,
+		listPriceURL: ListPriceURL,
+	}
 }
 
 func NewOpenRouterClientWithTransport(transport http.RoundTripper, baseURL string) *OpenRouterClient {
-	return &OpenRouterClient{client: &http.Client{Timeout: upstreamTimeout, Transport: transport}, baseURL: baseURL}
+	return &OpenRouterClient{
+		client: &http.Client{Timeout: upstreamTimeout, Transport: transport}, baseURL: baseURL,
+		listPriceURL: ListPriceURL,
+	}
 }
 
 // Fetch downloads and decodes the catalog. Any HTTP error, truncation or an

@@ -51,6 +51,8 @@ export interface BookRow {
   usage: PricingUsage;
   suggestions: UpstreamModel[];
   attention: BookAttention | null;
+  /** A linked price that only name resemblance connects to its pin. */
+  pinUnverified: boolean;
   /** Channels whose providers serve the model, highest provider priority first. */
   channels: string[];
   /** The channels that bill the model at their own price instead of the shared one. */
@@ -89,6 +91,7 @@ export function buildPriceBook(response: PricingResponse): BookRow[] {
     usage: price.usage_30d,
     suggestions: [],
     attention: price.candidate ? { kind: 'candidate', candidate: price.candidate } : null,
+    pinUnverified: Boolean(price.pin_unverified),
     channels: served.get(price.model) ?? [],
     channelPrices: overrides.get(price.model) ?? [],
   }));
@@ -99,6 +102,7 @@ export function buildPriceBook(response: PricingResponse): BookRow[] {
     usage: item.usage_30d,
     suggestions: item.suggestions,
     attention: item.suggestions[0] ? { kind: 'suggestion', upstream: item.suggestions[0] } : null,
+    pinUnverified: false,
     channels: served.get(item.model) ?? [],
     channelPrices: overrides.get(item.model) ?? [],
   }));

@@ -99,6 +99,8 @@ export interface PricingCandidate {
 export interface PricedModel extends ModelPrice {
   usage_30d: PricingUsage;
   candidate?: PricingCandidate;
+  /** A linked price that only name resemblance connects to its pin. */
+  pin_unverified?: boolean;
 }
 
 export interface UnpricedModel {

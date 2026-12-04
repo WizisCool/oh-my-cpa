@@ -455,18 +455,13 @@ func TestSelectPreferredEndpointFirstPartyAndServiceTier(t *testing.T) {
 	}
 }
 
-func TestSelectPreferredEndpointWithoutFirstPartyUsesConsensusOrMedian(t *testing.T) {
-	// 1. Multi-host model with absent maker (deepseek-v4.1-flash): excludes Wafer fp4, DeepInfra flex/discount,
-	// Fireworks spot, and picks the modal 0.30/1.20 consensus even when clean median (0.20) differs.
+func TestSelectPreferredEndpointWithoutOfficialHostKeepsCatalogRate(t *testing.T) {
+	// 1. Open-weight model whose maker hosts no endpoint (deepseek-v4.1-flash): every
+	// listed provider is a reseller, so no rate replaces the model-level catalog price
+	// — not even the 0.30/1.20 rate most resellers happen to share.
 	_, dsEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"deepseek/deepseek-v4.1-flash","endpoints":[
 		{"provider_name":"Wafer","tag":"wafer/us","quantization":"mxfp4","context_length":1048576,"status":0,"pricing":{"prompt":"0.000000051","completion":"0.00000048","discount":0}},
 		{"provider_name":"DeepInfra","tag":"deepinfra/fp8/flex","service_tier":"flex","quantization":"fp8","context_length":1048576,"status":0,"pricing":{"prompt":"0.000000112","completion":"0.000000336","discount":0.3}},
-		{"provider_name":"DeepInfra","tag":"deepinfra/fp8","quantization":"fp8","context_length":1048576,"status":0,"pricing":{"prompt":"0.00000014","completion":"0.00000042","discount":0.3}},
-		{"provider_name":"Fireworks","tag":"fireworks/spot","context_length":1048576,"status":0,"pricing":{"prompt":"0.00000015","completion":"0.0000006","discount":0}},
-		{"provider_name":"Nebius","tag":"nebius","context_length":1048576,"status":0,"pricing":{"prompt":"0.00000016","completion":"0.00000064","discount":0}},
-		{"provider_name":"Alibaba","tag":"alibaba","context_length":1000000,"status":0,"pricing":{"prompt":"0.00000018","completion":"0.00000072","discount":0}},
-		{"provider_name":"Novita","tag":"novita","context_length":1048576,"status":0,"pricing":{"prompt":"0.00000020","completion":"0.00000080","discount":0}},
-		{"provider_name":"Parasail","tag":"parasail","context_length":1048576,"status":0,"pricing":{"prompt":"0.00000025","completion":"0.00000100","discount":0}},
 		{"provider_name":"Together","tag":"together","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000003","completion":"0.0000012","discount":0}},
 		{"provider_name":"Fireworks","tag":"fireworks","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000003","completion":"0.0000012","discount":0}},
 		{"provider_name":"Modal","tag":"modal","context_length":1048576,"status":0,"pricing":{"prompt":"0.0000003","completion":"0.0000012","discount":0}}
@@ -474,12 +469,11 @@ func TestSelectPreferredEndpointWithoutFirstPartyUsesConsensusOrMedian(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	ep, rates, ok := SelectPreferredEndpoint(UpstreamModel{ID: "deepseek/deepseek-v4.1-flash", Author: "deepseek", ContextLength: 1048576}, dsEndpoints)
-	if !ok || rates.prompt != 0.3 || rates.completion != 1.2 {
-		t.Fatalf("deepseek-v4.1-flash selected %+v rates=%+v ok=%v, want 0.30/1.20 consensus", ep, rates, ok)
+	if ep, rates, ok := SelectPreferredEndpoint(UpstreamModel{ID: "deepseek/deepseek-v4.1-flash", Author: "deepseek", ContextLength: 1048576}, dsEndpoints); ok {
+		t.Fatalf("a reseller rate must not replace the catalog price: %+v rates=%+v", ep, rates)
 	}
 
-	// 2. Closed-model author via authorized cloud host beats competing third-party hosts.
+	// 2. Closed-model author via authorized cloud host: still official.
 	_, claudeEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"anthropic/claude-sonnet-4.5","endpoints":[
 		{"provider_name":"ThirdPartyOne","tag":"tp1","context_length":1000000,"status":0,"pricing":{"prompt":"0.0000015","completion":"0.0000075","discount":0}},
 		{"provider_name":"ThirdPartyTwo","tag":"tp2","context_length":1000000,"status":0,"pricing":{"prompt":"0.000002","completion":"0.00001","discount":0}},
@@ -488,25 +482,22 @@ func TestSelectPreferredEndpointWithoutFirstPartyUsesConsensusOrMedian(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	ep, rates, ok = SelectPreferredEndpoint(UpstreamModel{ID: "anthropic/claude-sonnet-4.5", Author: "anthropic", ContextLength: 1000000}, claudeEndpoints)
+	ep, rates, ok := SelectPreferredEndpoint(UpstreamModel{ID: "anthropic/claude-sonnet-4.5", Author: "anthropic", ContextLength: 1000000}, claudeEndpoints)
 	if !ok || ep.ProviderName != "Amazon Bedrock" || rates.prompt != 3 || rates.completion != 15 {
 		t.Fatalf("claude-sonnet-4.5 selected %+v rates=%+v ok=%v", ep, rates, ok)
 	}
 
-	// 3. No maker and no consensus (llama-3.3-70b-instruct): drops truncated context and takes exact median (Groq 0.59/0.79).
-	_, llamaEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"meta-llama/llama-3.3-70b-instruct","endpoints":[
-		{"provider_name":"DeepInfra","tag":"deepinfra/turbo","quantization":"fp8","context_length":131072,"status":0,"pricing":{"prompt":"0.0000001","completion":"0.00000032","discount":0}},
-		{"provider_name":"AkashML","tag":"akashml/fp8","quantization":"fp8","context_length":131072,"status":0,"pricing":{"prompt":"0.0000002","completion":"0.00000052","discount":0}},
-		{"provider_name":"Cloudflare","tag":"cloudflare/fp8","quantization":"fp8","context_length":24000,"status":0,"pricing":{"prompt":"0.0000002","completion":"0.0000007","discount":0}},
-		{"provider_name":"Groq","tag":"groq","context_length":131072,"status":0,"pricing":{"prompt":"0.00000059","completion":"0.00000079","discount":0}},
-		{"provider_name":"Amazon Bedrock","tag":"amazon-bedrock/us-east-1","context_length":131072,"status":0,"pricing":{"prompt":"0.00000072","completion":"0.00000072","discount":0}}
+	// 3. A maker with no provider mapping is identified by its author namespace.
+	_, localEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"acme/acme-large","endpoints":[
+		{"provider_name":"CheapReseller","tag":"cheap","context_length":131072,"status":0,"pricing":{"prompt":"0.0000001","completion":"0.0000003","discount":0}},
+		{"provider_name":"Acme","tag":"acme","context_length":131072,"status":0,"pricing":{"prompt":"0.0000009","completion":"0.000003","discount":0}}
 	]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ep, rates, ok = SelectPreferredEndpoint(UpstreamModel{ID: "meta-llama/llama-3.3-70b-instruct", Author: "meta-llama", ContextLength: 131072}, llamaEndpoints)
-	if !ok || ep.ProviderName != "Groq" || ep.Tag != "groq" || rates.prompt != 0.59 || rates.completion != 0.79 {
-		t.Fatalf("llama-3.3-70b-instruct selected %+v rates=%+v ok=%v, want Groq 0.59/0.79", ep, rates, ok)
+	ep, rates, ok = SelectPreferredEndpoint(UpstreamModel{ID: "acme/acme-large", Author: "acme", ContextLength: 131072}, localEndpoints)
+	if !ok || ep.ProviderName != "Acme" || rates.prompt != 0.9 || rates.completion != 3 {
+		t.Fatalf("acme-large selected %+v rates=%+v ok=%v", ep, rates, ok)
 	}
 }
 
@@ -531,6 +522,42 @@ func TestPreferredEndpointRequiresImageOutputRate(t *testing.T) {
 	}
 }
 
+// A reseller-only model keeps the rate OpenRouter publishes for the model. The
+// fixture is deepseek/deepseek-v4-flash as OpenRouter served it: thirteen hosts,
+// none of them DeepSeek, whose cheapest promoted rates made the console show a
+// third-party retailer's price as the model's price.
+func TestResellerOnlyModelKeepsCatalogRate(t *testing.T) {
+	body, err := os.ReadFile("testdata/deepseek_v4_flash_endpoints.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, endpoints, outputs, err := DecodeOpenRouterEndpoints(body)
+	if err != nil || id != "deepseek/deepseek-v4-flash" || len(endpoints) != 13 {
+		t.Fatalf("decode fixture: id=%q endpoints=%d err=%v", id, len(endpoints), err)
+	}
+	model := UpstreamModel{ID: id, Author: "deepseek", OutputModalities: outputs, ContextLength: 1048576, PromptPricePer1M: 0.09, CompletionPer1M: 0.18, CacheReadPer1M: 0.018, CacheWritePer1M: 0.09}
+	if ep, rates, ok := SelectPreferredEndpoint(model, endpoints); ok {
+		t.Fatalf("reseller %q must not price %s: rates=%+v", ep.ProviderName, id, rates)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/models/deepseek/deepseek-v4-flash/endpoints" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+	client := NewOpenRouterClientWithTransport(server.Client().Transport, server.URL+"/api/v1/models")
+	resolved, ok, err := client.FetchModelEndpoints(context.Background(), model)
+	if err != nil || ok {
+		t.Fatalf("FetchModelEndpoints = ok=%v err=%v, want the catalog rate", ok, err)
+	}
+	if resolved.PromptPricePer1M != 0.09 || resolved.CompletionPer1M != 0.18 || resolved.EndpointProvider != "" || resolved.EndpointTag != "" {
+		t.Fatalf("catalog rate lost: %+v", resolved)
+	}
+}
+
 func TestOpenRouterClientFetchModelEndpoints(t *testing.T) {
 	tooLongTag := strings.Repeat("t", 129)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -552,8 +579,8 @@ func TestOpenRouterClientFetchModelEndpoints(t *testing.T) {
 			]}}`))
 		case "/api/v1/models/vendor/long-tag/endpoints":
 			_, _ = w.Write([]byte(`{"data":{"id":"vendor/long-tag","endpoints":[
-				{"provider_name":"Vendor","tag":"` + tooLongTag + `","pricing":{"prompt":"0.000005","completion":"0.00001"}},
-				{"provider_name":"ValidHost","tag":"valid-host","pricing":{"prompt":"0.000002","completion":"0.000008"}}
+				{"provider_name":"Vendor","tag":"` + tooLongTag + `","pricing":{"prompt":"0.000002","completion":"0.000008"}},
+				{"provider_name":"Vendor","tag":"vendor","pricing":{"prompt":"0.000003","completion":"0.000009"}}
 			]}}`))
 		case "/api/v1/models/vendor/inf-rate/endpoints":
 			_, _ = w.Write([]byte(`{"data":{"id":"vendor/inf-rate","endpoints":[
@@ -591,8 +618,8 @@ func TestOpenRouterClientFetchModelEndpoints(t *testing.T) {
 		t.Fatal("missing envelope data.id should return a retryable error")
 	}
 	longTagModel, ok, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/long-tag", Author: "vendor", PromptPricePer1M: 1.0, CompletionPer1M: 2.0})
-	if err != nil || !ok || longTagModel.EndpointProvider != "ValidHost" || longTagModel.EndpointTag != "valid-host" {
-		t.Fatalf("oversized tag should be excluded before ranking, keeping ValidHost: %+v ok=%v err=%v", longTagModel, ok, err)
+	if err != nil || !ok || longTagModel.EndpointProvider != "Vendor" || longTagModel.EndpointTag != "vendor" || longTagModel.PromptPricePer1M != 3.0 {
+		t.Fatalf("oversized tag should be excluded before ranking, keeping the Vendor endpoint: %+v ok=%v err=%v", longTagModel, ok, err)
 	}
 	infModel, ok, err := client.FetchModelEndpoints(context.Background(), UpstreamModel{ID: "vendor/inf-rate", Author: "vendor", PromptPricePer1M: 1.0, CompletionPer1M: 2.0})
 	if err != nil || !ok || infModel.EndpointTag != "good" || infModel.PromptPricePer1M != 2.0 {

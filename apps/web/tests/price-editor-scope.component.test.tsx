@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest';
 import { PriceEditorDrawer } from '../src/features/pricing/components/PriceEditorDrawer';
 import { CostBreakdownView } from '../src/features/pricing/components/CostBreakdownView';
-import type { ModelPrice, PricingModelDetail, PricingResponse } from '../src/shared/types/pricing';
+import type { ModelPrice, PricingModelDetail, PricingResponse, UpstreamModel } from '../src/shared/types/pricing';
 import { configureTimeZone } from '../src/shared/utils/time';
 import { installOmcApi, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
@@ -270,5 +270,45 @@ it('displays OpenRouter endpoint provenance in the editor summary and cost break
     expect(card.textContent).not.toMatch(/Endpoint: OpenAI\s*openai/);
   } finally {
     breakdown.unmount();
+  }
+});
+
+const LOOKALIKE: UpstreamModel = {
+  id: 'deepseek/deepseek-v4-flash', canonical_slug: 'deepseek/deepseek-v4-flash-20260423',
+  name: 'DeepSeek: DeepSeek V4 Flash 0423', author: 'deepseek', context_length: 1_048_576,
+  prompt_price_per_1m: 0.09, completion_price_per_1m: 0.18,
+  cache_read_price_per_1m: 0.018, cache_write_price_per_1m: 0.09, tiers: null,
+};
+
+it('opens a model that only resembles a listed one on its own rates, never on the lookalike', async () => {
+  const api = installOmcApi();
+  api.on('GET', /\/pricing$/, () => BOOK);
+  api.on('GET', /\/pricing\/catalog$/, () => ({ source: 'openrouter', fetched_at_ms: 0, models: [LOOKALIKE], total: 1 }));
+  api.on('GET', /\/pricing\/models\/deepseek-v4\.1-flash$/, () => ({
+    model: 'deepseek-v4.1-flash', price: null, automatic: null, suggestions: [LOOKALIKE], candidate: null,
+    versions: [], profile: { samples: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, max_input: 0 },
+  }));
+  api.on('PUT', /\/pricing\/models\/deepseek-v4\.1-flash$/, (request) => ({ price: { ...SHARED, model: 'deepseek-v4.1-flash', ...(request.body as object) } }));
+  const view = renderWithOmc(<PriceEditorDrawer model="deepseek-v4.1-flash" isOpen onClose={vi.fn()} />);
+  try {
+    // The lookalike is offered, not chosen: the draft starts on the operator's own rates.
+    expect((await screen.findByTestId('pricing-mode-custom')).closest('[role="radio"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('pricing-mode-linked').closest('[role="radio"]')?.getAttribute('aria-checked')).toBe('false');
+    expect((screen.getByTestId('pricing-editor-save') as HTMLButtonElement).disabled).toBe(true);
+
+    // Choosing to link now opens an unselected picker, so saving still needs a deliberate click.
+    fireEvent.click(screen.getByTestId('pricing-mode-linked'));
+    expect(await screen.findByRole('listbox')).toBeTruthy();
+    expect((screen.getByTestId('pricing-editor-save') as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole('option', { name: /deepseek\/deepseek-v4-flash/ }));
+    expect((screen.getByTestId('pricing-editor-save') as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId('pricing-editor-save'));
+    await waitFor(() => expect(api.writes('/pricing/models/deepseek-v4.1-flash')).toHaveLength(1));
+    expect(api.writes('/pricing/models/deepseek-v4.1-flash')[0].body).toMatchObject({
+      mode: 'linked', upstream_id: 'deepseek/deepseek-v4-flash',
+    });
+  } finally {
+    view.unmount();
   }
 });

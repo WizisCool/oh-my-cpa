@@ -3,6 +3,7 @@
  * pin them, and every figure they print derives from what the server stored: the editor's preview
  * mirrors the server's tier rule, but a recorded request's amount is always the stored one.
  */
+import type { TFunc } from '../i18n/catalog';
 import type { ModelPrice, PriceTier, PricingMode, UpstreamModel } from './pricing';
 import { formatCurrency, USD_CURRENCY } from './currencyDisplay';
 import {
@@ -280,6 +281,21 @@ export function previewCostUsd(
   uncached -= Math.min(uncached, write);
   const base = (uncached * prompt + Math.max(tokens.output, 0) * completion + read * cacheRead + write * cacheWrite) / 1_000_000;
   return { usd: base * price.price_multiplier * (options.channelMultiplier ?? 1), tierIndex };
+}
+
+/** The marker a price carries when its rate came from a maker's list, not an endpoint. */
+export const LIST_PRICE_TAG = 'list';
+
+/**
+ * Where a rate came from, said the same way wherever a price is read: the endpoint
+ * that served it, or the maker's own list price when no endpoint exists.
+ */
+export function endpointProvenance(t: TFunc, provider?: string, tag?: string): string {
+  const name = provider?.trim() ?? '';
+  if (!name) return '';
+  return tag?.trim().toLowerCase() === LIST_PRICE_TAG
+    ? t('pricing.endpoint.list', { provider: name })
+    : t('pricing.endpoint.provider', { provider: name });
 }
 
 /** The mode a row is maintained in, for rows from a server that did not send one. */
