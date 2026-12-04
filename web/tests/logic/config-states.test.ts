@@ -305,3 +305,80 @@ test('describeConfigSaveError distinguishes OMC and CPA request size refusals', 
     'cfg.save_too_large',
   );
 });
+
+test('describeConfigSaveError highlights outdated CPA when unknown or unsupported fields are rejected', () => {
+  const t = ((key: string, vars?: Record<string, string | number>) =>
+    vars && 'reason' in vars ? `${key}:${vars.reason}` : key) as TFunc;
+
+  assert.equal(
+    describeConfigSaveError(
+      new ApiError('CPA rejected the configuration', 422, {
+        code: 'config_rejected',
+        reason: 'yaml: unmarshal errors:\n  line 3: field native-entrypoints not found in type config.ClaudeHeaderDefaults',
+      }),
+      t,
+    ),
+    'cfg.save_rejected_unsupported_field:yaml: unmarshal errors:\n  line 3: field native-entrypoints not found in type config.ClaudeHeaderDefaults',
+  );
+  assert.equal(
+    describeConfigSaveError(
+      new ApiError('CPA rejected the configuration', 422, {
+        code: 'config_rejected',
+        reason: 'json: unknown field "native-entrypoints"',
+      }),
+      t,
+    ),
+    'cfg.save_rejected_unsupported_field:json: unknown field "native-entrypoints"',
+  );
+  assert.equal(
+    describeConfigSaveError(
+      new ApiError('CPA rejected the configuration', 422, {
+        code: 'config_rejected',
+        reason: 'json: unknown field "legacy-mode"',
+      }),
+      t,
+    ),
+    'cfg.save_rejected_unsupported_field:json: unknown field "legacy-mode"',
+  );
+  assert.equal(
+    describeConfigSaveError(
+      new ApiError('CPA rejected the configuration', 422, {
+        code: 'config_rejected',
+        reason: 'legacy field debug is not accepted by v8; use observability.logs.debug',
+      }),
+      t,
+    ),
+    'cfg.save_rejected:legacy field debug is not accepted by v8; use observability.logs.debug',
+  );
+  assert.equal(
+    describeConfigSaveError(
+      new ApiError('CPA rejected the configuration', 422, {
+        code: 'config_rejected',
+        reason: 'parse config payload: cannot unmarshal !!str into []config.PayloadRule',
+      }),
+      t,
+    ),
+    'cfg.save_rejected:parse config payload: cannot unmarshal !!str into []config.PayloadRule',
+  );
+  assert.equal(
+    describeConfigSaveError(
+      new ApiError('CPA does not support this management operation', 501, { code: 'capability_missing' }),
+      t,
+    ),
+    'cfg.save_capability_missing',
+  );
+  assert.equal(
+    describeConfigSaveError(
+      new ApiError('CPA rejected the management request: unknown_field', 502, { code: 'cpa_rejected_request' }),
+      t,
+    ),
+    'cfg.save_rejected_unsupported_field:unknown_field',
+  );
+  assert.equal(
+    describeConfigSaveError(
+      new ApiError('CPA rejected the management request: bad_request', 502, { code: 'cpa_rejected_request' }),
+      t,
+    ),
+    'CPA rejected the management request: bad_request',
+  );
+});

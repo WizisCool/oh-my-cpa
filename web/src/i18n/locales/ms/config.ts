@@ -357,6 +357,8 @@ export default {
   "cfg.payload_adv_add_path": "Tambah Laluan",
   "cfg.save_busy": "Tetapan lain masih disimpan; cuba lagi sebentar lagi",
   "cfg.save_rejected": "CPA menolak konfigurasi ini dan tiada apa-apa ditulis: {reason}",
+  "cfg.save_rejected_unsupported_field": "CLIProxyAPI menolak medan ini; semak sama ada CPA telah dikemas kini kepada versi terkini ({reason})",
+  "cfg.save_capability_missing": "CPA tidak menyokong operasi pengurusan ini; semak sama ada CPA telah dikemas kini kepada versi terkini",
   "cfg.save_partially_applied": "CPA hanya menggunakan sebahagian perubahan sebelum satu permintaan gagal. Muat semula konfigurasi untuk melihat apa yang telah disimpan, kemudian simpan selebihnya sekali lagi.",
   "cfg.save_sentinel_unrestorable": "Tidak disimpan: rahsia bertopeng dalam perubahan ini tidak lagi wujud pada pelayan dan tidak dapat dipulihkan. Muat semula dan buat perubahan sekali lagi.",
   "cfg.save_backup_failed": "Fail konfigurasi semasa tidak dapat disandarkan sebelum simpanan, jadi tiada apa-apa ditulis. Semak pangkalan data dan kunci induk Oh My CPA, kemudian cuba lagi.",
