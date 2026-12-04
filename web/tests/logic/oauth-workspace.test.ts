@@ -17,6 +17,12 @@ import { test } from 'vitest';
 import type { ManagementAuthFile } from '../../src/types/managementAuthFile.ts';
 import type { QuotaItem } from '../../src/types/quota.ts';
 import {
+  evaluateQuotaWindows,
+  groupScopeQuotaPool,
+  QUOTA_EVALUATION_POLICIES,
+  quotaExhaustedPoolsOf,
+} from '../../src/types/quotaPolicy.ts';
+import {
   buildOAuthWorkspaceProjection,
   buildQuotaRefreshTargets,
   consumeOneShotIntent,
@@ -1364,4 +1370,132 @@ test('quota auto-pause policy helpers and credentialStatusOf distinction', () =>
   assert.equal(manualStatus.labelKey, 'af.disabled');
   assert.match(describeAutoPause(autoPausedProjection.records[0].quota!.auto_pause!, nowMS, en), /8% remaining \(threshold 10%\)/);
   assert.equal(describeAutoPauseRules(90, 100, en), '5-hour pauses at 10% remaining, weekly off');
+});
+
+test('independent pool policy prevents Antigravity partial exhaustion from blocking credential and supports policy adjustments', () => {
+  const en = makeT('en');
+  const agWindows: QuotaWindow[] = [
+    { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 0 },
+    { id: 'ag_claude_7d', label: 'Claude and GPT models · 每周限制 (Weekly)', scope: 'group', period_hours: 168, remaining_percent: 50 },
+    { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 26 },
+    { id: 'ag_gem_7d', label: 'Gemini Models · 每周限制 (Weekly)', scope: 'group', period_hours: 168, remaining_percent: 82 },
+  ];
+
+  const evalPartial = evaluateQuotaWindows({ provider: 'antigravity', type: 'antigravity', windows: agWindows });
+  assert.equal(evalPartial.isAllExhausted, false);
+  assert.equal(evalPartial.isPartiallyExhausted, true);
+  assert.deepEqual(evalPartial.exhaustedPools, ['Claude and GPT models']);
+  assert.equal(evalPartial.availableMinRemaining, 26);
+
+  // Removing Antigravity from the policy list reverts it to all_required; adding a new provider enables it.
+  const reverted = evaluateQuotaWindows({ provider: 'antigravity', type: 'antigravity', windows: agWindows }, []);
+  assert.equal(reverted.isAllExhausted, true);
+  assert.equal(reverted.isPartiallyExhausted, false);
+  const customAdded = evaluateQuotaWindows(
+    { provider: 'custom-provider', type: 'custom-provider', windows: agWindows },
+    [...QUOTA_EVALUATION_POLICIES, { provider: 'custom-provider', mode: 'independent_pools', poolOf: groupScopeQuotaPool }],
+  );
+  assert.equal(customAdded.isPartiallyExhausted, true);
+  assert.deepEqual(customAdded.exhaustedPools, ['Claude and GPT models']);
+
+  // OAuth workspace projection & status: partial exhaustion shows warning status, stays out of attention/exhausted filters.
+  const partialQuota = quota({
+    auth_index: 'ag-partial',
+    name: 'student-pro.json',
+    type: 'antigravity',
+    provider: 'antigravity',
+    status: 'warning',
+    exhausted_pools: ['Claude and GPT models'],
+    windows: agWindows,
+    model_cooldowns: [{ is_active: true, model: 'claude-opus-5-5-high', backoff_level: 1 }],
+  });
+  const agFile = file({ name: 'student-pro.json', auth_index: 'ag-partial', type: 'antigravity', provider: 'antigravity' });
+  const projection = buildOAuthWorkspaceProjection([agFile], [partialQuota], choices);
+  const record = projection.records[0]!;
+  assert.equal(record.quotaCondition, 'warning');
+  assert.equal(record.isQuotaAttention, false);
+  assert.equal(healthBucketOf(record), 'healthy');
+  assert.equal(matchesQuotaFilter(record, 'exhausted'), false);
+  assert.deepEqual(credentialStatusOf(record, false, false), {
+    tone: 'warn',
+    labelKey: 'quota.status_partial_exhausted',
+    canRefreshFix: false,
+    needsReauth: false,
+  });
+  assert.deepEqual(quotaExhaustedPoolsOf({ provider: 'antigravity', windows: agWindows }), ['Claude and GPT models']);
+
+  // Dashboard board skips the exhausted pool even when it appears first in windows, and stays Serving.
+  const board = buildCredentialQuotaBoard([agFile], [partialQuota]);
+  assert.equal(board.servingCount, 1);
+  assert.equal(board.blockedCount, 0);
+  assert.equal(board.rows[0]!.slots[0]?.id, 'ag_gem_5h');
+  assert.equal(board.rows[0]!.slots[1]?.id, 'ag_gem_7d');
+  assert.equal(board.rows[0]!.state, 'model-cooldown');
+
+  const cleanPartialQuota = quota({
+    auth_index: 'ag-clean',
+    name: 'turkey-ultra.json',
+    type: 'antigravity',
+    provider: 'antigravity',
+    status: 'warning',
+    exhausted_pools: ['Claude and GPT models'],
+    windows: [
+      ...agWindows.slice(0, 2),
+      { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 100 },
+      { id: 'ag_gem_7d', label: 'Gemini Models · 每周限制 (Weekly)', scope: 'group', period_hours: 168, remaining_percent: 100 },
+    ],
+    recommendation: { status: 'warning', priority: 'low', action: 'none', reason: '部分模型组配额已耗尽' },
+  });
+  const cleanBoard = buildCredentialQuotaBoard(
+    [file({ name: 'turkey-ultra.json', auth_index: 'ag-clean', type: 'antigravity', provider: 'antigravity' })],
+    [cleanPartialQuota],
+  );
+  assert.equal(cleanBoard.servingCount, 1);
+  assert.equal(cleanBoard.blockedCount, 0);
+  assert.equal(cleanBoard.rows[0]!.state, 'healthy');
+  assert.match(resolveCredentialQuotaStatusDetail(cleanBoard.rows[0]!, en) ?? '', /Claude and GPT models/);
+
+  // Stale cached payloads marked exhausted still fall back to partial exhaustion on the frontend when another pool remains available,
+  // while fully exhausted Antigravity payloads report empty quotaExhaustedPoolsOf and stay exhausted.
+  const staleExhaustedPartial = quota({
+    auth_index: 'ag-stale-partial',
+    name: 'stale.json',
+    type: 'antigravity',
+    provider: 'antigravity',
+    status: 'exhausted',
+    quota_exceeded: true,
+    windows: agWindows,
+  });
+  const staleProjection = buildOAuthWorkspaceProjection([file({ name: 'stale.json', auth_index: 'ag-stale-partial', type: 'antigravity', provider: 'antigravity' })], [staleExhaustedPartial], choices);
+  assert.equal(staleProjection.records[0]!.quotaCondition, 'warning');
+  assert.deepEqual(credentialStatusOf(staleProjection.records[0]!, false, false), {
+    tone: 'warn',
+    labelKey: 'quota.status_partial_exhausted',
+    canRefreshFix: false,
+    needsReauth: false,
+  });
+
+  const allExhaustedAg = quota({
+    auth_index: 'ag-all-spent',
+    name: 'spent.json',
+    type: 'antigravity',
+    provider: 'antigravity',
+    status: 'exhausted',
+    quota_exceeded: true,
+    windows: agWindows.map((w) => ({ ...w, remaining_percent: 0 })),
+  });
+  assert.deepEqual(quotaExhaustedPoolsOf(allExhaustedAg), []);
+
+  // An exhausted pool paired with an unreadable peer pool does not count as all-exhausted.
+  const unreadablePeerEval = evaluateQuotaWindows({
+    provider: 'antigravity',
+    type: 'antigravity',
+    windows: [
+      { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', remaining_percent: 0 },
+      { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group' },
+    ],
+  });
+  assert.equal(unreadablePeerEval.isAllExhausted, false);
+  assert.equal(unreadablePeerEval.isPartiallyExhausted, true);
+  assert.deepEqual(unreadablePeerEval.exhaustedPools, ['Gemini Models']);
 });

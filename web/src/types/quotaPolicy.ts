@@ -1,0 +1,208 @@
+import type { QuotaItem, QuotaWindow } from './quota';
+
+export type QuotaPoolMode = 'all_required' | 'independent_pools';
+
+export interface QuotaPoolIdentity {
+  key: string;
+  label: string;
+}
+
+export type QuotaPoolResolver = (window: QuotaWindow) => QuotaPoolIdentity;
+
+export type QuotaEvaluationInput = Pick<QuotaItem, 'windows'> & Partial<Pick<QuotaItem, 'provider' | 'type' | 'plan' | 'exhausted_pools'>>;
+
+export interface QuotaEvaluationPolicy {
+  provider: string;
+  mode: QuotaPoolMode;
+  poolOf?: QuotaPoolResolver;
+  matches?: (item: QuotaEvaluationInput) => boolean;
+}
+
+export const QUOTA_GROUP_LABEL_SEPARATOR = ' \u00b7 '; // separator-ok: parses the stored Antigravity label
+
+/**
+ * Provider-specific subscription quota evaluation strategies.
+ *
+ * Keep aligned with `quotaEvaluationPolicies` in `internal/quota/policy.go`.
+ * Add, adjust, or remove entries here when upstream subscription policies change.
+ */
+export const QUOTA_EVALUATION_POLICIES: readonly QuotaEvaluationPolicy[] = [
+  {
+    provider: 'antigravity',
+    mode: 'independent_pools',
+    poolOf: groupScopeQuotaPool,
+  },
+];
+
+export function groupScopeQuotaPool(window: QuotaWindow): QuotaPoolIdentity {
+  const scope = (window.scope ?? '').trim().toLowerCase();
+  if (scope === 'group') {
+    const label = window.label ?? '';
+    const sepIndex = label.indexOf(QUOTA_GROUP_LABEL_SEPARATOR);
+    const group = (sepIndex >= 0 ? label.slice(0, sepIndex) : label).trim()
+      || window.model_families?.join(', ').trim()
+      || window.id.trim();
+    return group ? { key: `group:${group.toLowerCase()}`, label: group } : { key: '', label: '' };
+  }
+  if (scope === 'model') {
+    const name = (window.model || window.label || window.id).trim();
+    return name ? { key: `model:${name.toLowerCase()}`, label: name } : { key: '', label: '' };
+  }
+  const normalizedScope = scope || 'standard';
+  return { key: `scope:${normalizedScope}`, label: normalizedScope };
+}
+
+function normalizedQuotaProvider(item: Partial<Pick<QuotaItem, 'provider' | 'type'>>): string {
+  const type = (item.type ?? '').trim().toLowerCase();
+  const provider = (item.provider ?? '').trim().toLowerCase();
+  if (type === 'antigravity' || provider === 'antigravity') return 'antigravity';
+  return provider || type;
+}
+
+function windowRemainingShare(window: QuotaWindow): number | undefined {
+  const remaining = window.remaining_percent ?? (window.used_percent != null ? 100 - window.used_percent : undefined);
+  return remaining != null && Number.isFinite(remaining) ? remaining : undefined;
+}
+
+export interface QuotaPoolEvaluation {
+  policy: QuotaEvaluationPolicy;
+  exhaustedPools: string[];
+  exhaustedPoolKeys: Set<string>;
+  availablePools: string[];
+  hasReadable: boolean;
+  isAllExhausted: boolean;
+  isPartiallyExhausted: boolean;
+  availableMinRemaining: number;
+  overallMinRemaining: number;
+}
+
+export function resolveQuotaEvaluationPolicy(
+  item: QuotaEvaluationInput,
+  policies: readonly QuotaEvaluationPolicy[] = QUOTA_EVALUATION_POLICIES,
+): QuotaEvaluationPolicy {
+  const provider = normalizedQuotaProvider(item);
+  for (const policy of policies) {
+    const target = policy.provider.trim().toLowerCase();
+    if (target && target !== provider) continue;
+    if (policy.matches && !policy.matches(item)) continue;
+    return policy;
+  }
+  return { provider, mode: 'all_required' };
+}
+
+export function evaluateQuotaWindows(
+  item: QuotaEvaluationInput,
+  policies: readonly QuotaEvaluationPolicy[] = QUOTA_EVALUATION_POLICIES,
+): QuotaPoolEvaluation {
+  const policy = resolveQuotaEvaluationPolicy(item, policies);
+  const windows = item.windows ?? [];
+  if (windows.length === 0) {
+    return {
+      policy,
+      exhaustedPools: [],
+      exhaustedPoolKeys: new Set(),
+      availablePools: [],
+      hasReadable: false,
+      isAllExhausted: false,
+      isPartiallyExhausted: false,
+      availableMinRemaining: 100,
+      overallMinRemaining: 100,
+    };
+  }
+
+  if (policy.mode !== 'independent_pools') {
+    let minRemaining = 100;
+    let hasReadable = false;
+    for (const window of windows) {
+      const rem = windowRemainingShare(window);
+      if (rem == null) continue;
+      if (!hasReadable || rem < minRemaining) minRemaining = rem;
+      hasReadable = true;
+    }
+    return {
+      policy,
+      exhaustedPools: [],
+      exhaustedPoolKeys: new Set(),
+      availablePools: [],
+      hasReadable,
+      isAllExhausted: hasReadable && minRemaining <= 0,
+      isPartiallyExhausted: false,
+      availableMinRemaining: minRemaining,
+      overallMinRemaining: minRemaining,
+    };
+  }
+
+  const resolver = policy.poolOf ?? groupScopeQuotaPool;
+  const pools: Array<{ key: string; label: string; minRemaining: number; hasReadable: boolean }> = [];
+  const byKey = new Map<string, number>();
+
+  for (const window of windows) {
+    const { key, label } = resolver(window);
+    if (!key) continue;
+    let idx = byKey.get(key);
+    if (idx == null) {
+      idx = pools.length;
+      byKey.set(key, idx);
+      pools.push({ key, label: label || key, minRemaining: 100, hasReadable: false });
+    }
+    const rem = windowRemainingShare(window);
+    if (rem == null) continue;
+    const pool = pools[idx]!;
+    if (!pool.hasReadable || rem < pool.minRemaining) pool.minRemaining = rem;
+    pool.hasReadable = true;
+  }
+
+  const exhaustedPools: string[] = [];
+  const exhaustedPoolKeys = new Set<string>();
+  const availablePools: string[] = [];
+  let hasReadable = false;
+  let availableMinRemaining = 100;
+  let hasAvailableMin = false;
+  let overallMinRemaining = 100;
+  let hasOverallMin = false;
+
+  for (const pool of pools) {
+    if (!pool.hasReadable) continue;
+    hasReadable = true;
+    if (!hasOverallMin || pool.minRemaining < overallMinRemaining) {
+      overallMinRemaining = pool.minRemaining;
+      hasOverallMin = true;
+    }
+    if (pool.minRemaining <= 0) {
+      exhaustedPools.push(pool.label);
+      exhaustedPoolKeys.add(pool.key);
+    } else {
+      availablePools.push(pool.label);
+      if (!hasAvailableMin || pool.minRemaining < availableMinRemaining) {
+        availableMinRemaining = pool.minRemaining;
+        hasAvailableMin = true;
+      }
+    }
+  }
+
+  const isAllExhausted = hasReadable && pools.length > 0 && exhaustedPools.length === pools.length;
+  const isPartiallyExhausted = hasReadable && exhaustedPools.length > 0 && !isAllExhausted;
+  return {
+    policy,
+    exhaustedPools,
+    exhaustedPoolKeys,
+    availablePools,
+    hasReadable,
+    isAllExhausted,
+    isPartiallyExhausted,
+    availableMinRemaining: isAllExhausted ? 0 : availableMinRemaining,
+    overallMinRemaining,
+  };
+}
+
+export function quotaExhaustedPoolsOf(
+  item: QuotaEvaluationInput | undefined,
+  policies: readonly QuotaEvaluationPolicy[] = QUOTA_EVALUATION_POLICIES,
+): string[] {
+  if (!item) return [];
+  const evaluation = evaluateQuotaWindows(item, policies);
+  if (evaluation.hasReadable) {
+    return evaluation.isPartiallyExhausted ? evaluation.exhaustedPools : [];
+  }
+  return item.exhausted_pools && item.exhausted_pools.length > 0 ? item.exhausted_pools : [];
+}

@@ -2188,4 +2188,85 @@ describe('dashboard model panels and heatmap alignment states', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders partially exhausted status instead of exceeded in Antigravity drawer and list views', () => {
+    const partialItem = quota('ag-student', [
+      { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', kind: 'five_hour', scope: 'group', remaining_percent: 26, reset_at_ms: NOW_MS + 2 * HOUR_MS, reset_accuracy: 'exact' },
+      { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', kind: 'five_hour', scope: 'group', remaining_percent: 0, reset_at_ms: NOW_MS + 4 * HOUR_MS, reset_accuracy: 'exact' },
+    ], {
+      type: 'antigravity',
+      provider: 'antigravity',
+      status: 'warning',
+      exhausted_pools: ['Claude and GPT models'],
+      model_cooldowns: [{ is_active: true, model: 'claude-opus-5-5-high', recover_at_ms: NOW_MS + 4 * HOUR_MS }],
+    });
+    const allSpentItem = quota('ag-spent', [
+      { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', kind: 'five_hour', scope: 'group', remaining_percent: 0, reset_at_ms: NOW_MS + 2 * HOUR_MS, reset_accuracy: 'exact' },
+      { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', kind: 'five_hour', scope: 'group', remaining_percent: 0, reset_at_ms: NOW_MS + 4 * HOUR_MS, reset_accuracy: 'exact' },
+    ], {
+      type: 'antigravity',
+      provider: 'antigravity',
+      status: 'exhausted',
+      quota_exceeded: true,
+    });
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <I18nProvider>
+          <CredentialQuotaBody item={partialItem} credentialLabel="Student Pro" nowMS={NOW_MS} isDemo={false} />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Partially exhausted')).toBeTruthy();
+    expect(screen.queryByText('Exceeded')).toBeNull();
+    expect(screen.getByText(/claude-opus-5-5-high/)).toBeTruthy();
+
+    rerender(
+      <MemoryRouter>
+        <I18nProvider>
+          <CredentialQuotaBody item={allSpentItem} credentialLabel="All Spent" nowMS={NOW_MS} isDemo={false} />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Exceeded')).toBeTruthy();
+
+    const agFiles = [
+      file('student.json', { auth_index: 'ag-student', type: 'antigravity', provider: 'antigravity' }),
+      file('spent.json', { auth_index: 'ag-spent', type: 'antigravity', provider: 'antigravity' }),
+    ];
+    const projection = buildOAuthWorkspaceProjection(agFiles, [partialItem, allSpentItem], []);
+    const sections = buildCredentialSections(projection.records, projection.records);
+    const noopActions: CredentialActions = {
+      isBusy: () => false,
+      isRefreshingQuota: () => false,
+      siwcBadge: () => undefined,
+      onSelect: () => {},
+      onPick: () => {},
+      onToggle: () => {},
+      onDownload: () => {},
+      onDelete: () => {},
+      onOpen: () => {},
+      onRename: async () => true,
+      onRefreshQuota: () => {},
+      onClearCooldown: () => {},
+      onRedeemCredit: () => {},
+      onReauthenticate: () => {},
+      onOpenSIWC: () => {},
+      onOpenModelRules: () => {},
+    };
+    renderWithOmc(
+      <MemoryRouter>
+        <CredentialList
+          groups={sections.map((section) => ({ ...section, title: 'Antigravity' }))}
+          selectedKeys={new Set()}
+          isSelecting={false}
+          nowMS={NOW_MS}
+          actions={noopActions}
+        />
+      </MemoryRouter>,
+    );
+    const rows = screen.getAllByTestId('oauth-credential-record');
+    expect(within(rows[0]!).getByText('Partially exhausted')).toBeTruthy();
+    expect(within(rows[1]!).getByText('Exceeded')).toBeTruthy();
+  });
 });

@@ -16,6 +16,8 @@ export default {
   'quota.recovered': 'Recovered',
   'quota.status_normal': 'Normal',
   'quota.status_warning': 'Warning',
+  'quota.status_partial_exhausted': 'Partially exhausted',
+  'quota.partial_exhausted_desc': 'Exhausted: {pools}; other model groups remain available',
   'quota.status_exceeded': 'Exceeded',
   'quota.status_cooldown': 'CPA Cooldown',
   'quota.status_error': 'Error',

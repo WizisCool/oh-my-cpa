@@ -13,6 +13,8 @@ export default {
   'quota.recovered': '已恢复',
   'quota.status_normal': '正常',
   'quota.status_warning': '余量偏低',
+  'quota.status_partial_exhausted': '部分配额已耗尽',
+  'quota.partial_exhausted_desc': '已耗尽分组：{pools}；其余模型组仍可用',
   'quota.status_exceeded': '配额已耗尽',
   'quota.status_cooldown': 'CPA 冷却中',
   'quota.status_error': '异常',

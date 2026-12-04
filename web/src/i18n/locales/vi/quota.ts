@@ -16,6 +16,8 @@ export default {
   'quota.recovered': 'Đã khôi phục',
   'quota.status_normal': 'Bình thường',
   'quota.status_warning': 'Cảnh báo',
+  'quota.status_partial_exhausted': 'Hết hạn mức một phần',
+  'quota.partial_exhausted_desc': 'Đã hết: {pools}; các nhóm model khác vẫn khả dụng',
   'quota.status_exceeded': 'Vượt hạn mức',
   'quota.status_cooldown': 'Thời gian chờ CPA',
   'quota.status_error': 'Lỗi',

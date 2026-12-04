@@ -4684,6 +4684,15 @@
                   "additionalProperties": false
                 }
               },
+              "exhausted_pools": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
               "recommendation": {
                 "type": "object",
                 "properties": {
@@ -5000,6 +5009,15 @@
               "scope"
             ],
             "additionalProperties": false
+          }
+        },
+        "exhausted_pools": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
           }
         },
         "recommendation": {

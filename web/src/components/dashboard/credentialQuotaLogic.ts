@@ -3,6 +3,7 @@ import { credentialBrandIdentity, credentialProviderFamily, type CredentialBrand
 import { quotaWindowParts } from '../../pages/quota/quotaWindowSelection';
 import type { ManagementAuthFile } from '../../types/managementAuthFile';
 import type { QuotaItem, QuotaWindow } from '../../types/quota';
+import { evaluateQuotaWindows, groupScopeQuotaPool, quotaExhaustedPoolsOf, resolveQuotaEvaluationPolicy } from '../../types/quotaPolicy';
 import { credentialTitle } from '../../types/usageEventIdentity';
 
 /*
@@ -71,13 +72,28 @@ function familyOf(window: QuotaWindow): string {
 
 /**
  * The family a row reads - the credential's own plan when it publishes one, otherwise the first
- * family the provider reports - placed into its two fixed slots, short limit first. A slot the
+ * available family the provider reports (skipping exhausted pools on independent-pool providers
+ * while other pools still serve) - placed into its two fixed slots, short limit first. A slot the
  * credential has no limit for stays empty, so every row's five-hour reading sits under the one
  * above it whichever limits each credential reports. Per-model and side allowances belong to the
  * workspace's detail view.
  */
-function pickRowWindows(windows: QuotaWindow[]): [QuotaWindow?, QuotaWindow?] {
-  const first = windows.find((window) => window.scope === 'standard') ?? windows[0];
+function pickRowWindows(
+  windows: QuotaWindow[],
+  item?: Pick<QuotaItem, 'provider' | 'type' | 'plan' | 'windows'>,
+): [QuotaWindow?, QuotaWindow?] {
+  let first = windows.find((window) => window.scope === 'standard');
+  if (!first && windows.length > 0) {
+    const policy = item ? resolveQuotaEvaluationPolicy(item) : undefined;
+    if (policy?.mode === 'independent_pools') {
+      const evaluation = evaluateQuotaWindows({ ...item, windows }, [policy]);
+      if (!evaluation.isAllExhausted && evaluation.exhaustedPoolKeys.size > 0) {
+        const resolver = policy.poolOf ?? groupScopeQuotaPool;
+        first = windows.find((window) => !evaluation.exhaustedPoolKeys.has(resolver(window).key));
+      }
+    }
+    first ??= windows[0];
+  }
   if (!first) return [];
   const family = familyOf(first);
   const seenIds = new Set<string>();
@@ -144,6 +160,7 @@ export interface CredentialQuotaRow {
   recommendationStatus?: string;
   recommendationReason?: string;
   itemStatus?: string;
+  exhaustedPools?: string[];
 }
 
 export interface CredentialQuotaBoard {
@@ -160,6 +177,17 @@ export function isCredentialQuotaBlocked(state: CredentialQuotaState): boolean {
 
 export function resolveCredentialQuotaStatusDetail(row: CredentialQuotaRow, t: TFunc): string | undefined {
   if (row.detail) return row.detail;
+  if (
+    row.exhaustedPools
+    && row.exhaustedPools.length > 0
+    && row.state !== 'cooldown'
+    && row.state !== 'reauth'
+    && row.state !== 'problem'
+    && row.itemStatus !== 'stale'
+    && row.itemStatus !== 'error'
+  ) {
+    return t('quota.partial_exhausted_desc', { pools: row.exhaustedPools.join(', ') });
+  }
   if (row.recommendationReason && !/[^\x00-\x7f]/.test(row.recommendationReason)) {
     return row.recommendationReason;
   }
@@ -181,16 +209,24 @@ export function resolveCredentialQuotaStatusDetail(row: CredentialQuotaRow, t: T
     case 'warning':
       if (row.itemStatus === 'stale') return t('quota.reading_outlived_reset');
       if (row.itemStatus === 'error' || row.state === 'problem') return t('quota.reading_failed');
+      if (row.exhaustedPools && row.exhaustedPools.length > 0) {
+        return t('quota.partial_exhausted_desc', { pools: row.exhaustedPools.join(', ') });
+      }
       return t('quota.low_quota_hint');
     default:
       return row.state === 'problem' ? t('quota.reading_failed') : undefined;
   }
 }
 
-function resolveState(file: ManagementAuthFile, item: QuotaItem | undefined, remainingPercent: number | undefined): CredentialQuotaState {
+function resolveState(
+  file: ManagementAuthFile,
+  item: QuotaItem | undefined,
+  remainingPercent: number | undefined,
+  isAllPoolsExhausted = true,
+): CredentialQuotaState {
   if (item?.recommendation?.action === 'reauth' || item?.recommendation?.status === 'needs_reauth') return 'reauth';
   if (item?.active_cooldown?.is_active || item?.status === 'cooldown') return 'cooldown';
-  if (item?.status === 'exhausted' || remainingPercent === 0) return 'exhausted';
+  if ((item?.status === 'exhausted' || remainingPercent === 0) && isAllPoolsExhausted) return 'exhausted';
   if (isUnavailable(file) || item?.status === 'error') return 'problem';
   if ((item?.model_cooldowns?.length ?? 0) > 0) return 'model-cooldown';
   if (remainingPercent == null) return 'unread';
@@ -238,7 +274,8 @@ export function buildCredentialQuotaBoard(
       continue;
     }
     const item = file.auth_index ? quotaByAuthIndex.get(file.auth_index) : undefined;
-    const slots = pickRowWindows(item?.windows ?? []);
+    const evaluation = item ? evaluateQuotaWindows(item) : undefined;
+    const slots = pickRowWindows(item?.windows ?? [], item);
     const windows = slots.filter((window): window is QuotaWindow => window !== undefined);
     let bindingWindow: QuotaWindow | undefined;
     let remainingPercent: number | undefined;
@@ -249,7 +286,9 @@ export function buildCredentialQuotaBoard(
         bindingWindow = window;
       }
     }
-    const state = resolveState(file, item, remainingPercent);
+    const isAllPoolsExhausted = evaluation?.hasReadable ? evaluation.isAllExhausted : true;
+    const state = resolveState(file, item, remainingPercent, isAllPoolsExhausted);
+    const exhaustedPools = item ? quotaExhaustedPoolsOf(item) : undefined;
     rows.push({
       key: file.auth_index || file.name,
       fileName: file.name,
@@ -264,6 +303,7 @@ export function buildCredentialQuotaBoard(
       recommendationStatus: item?.recommendation?.status,
       recommendationReason: item?.recommendation?.reason?.trim() || undefined,
       itemStatus: item?.status,
+      exhaustedPools: exhaustedPools && exhaustedPools.length > 0 ? exhaustedPools : undefined,
     });
   }
 

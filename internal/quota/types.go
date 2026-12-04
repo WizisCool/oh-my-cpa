@@ -218,13 +218,16 @@ type NormalizedQuota struct {
 	ResetGrantsObserved bool `json:"reset_grants_observed,omitempty"`
 	// ResetGrantsError carries a short sanitized status code when the supplementary
 	// Claude reset-grants read failed, so a refusal or outage is not mistaken for zero.
-	ResetGrantsError string              `json:"reset_grants_error,omitempty"`
-	ActiveCooldown   *ActiveCooldown     `json:"active_cooldown,omitempty"`
-	ModelCooldowns   []ActiveCooldown    `json:"model_cooldowns,omitempty"`
-	Recommendation   QuotaRecommendation `json:"recommendation"`
-	Capabilities     QuotaCapabilities   `json:"capabilities"`
-	RawSignals       map[string]string   `json:"raw_signals,omitempty"`
-	Error            string              `json:"error,omitempty"`
+	ResetGrantsError string           `json:"reset_grants_error,omitempty"`
+	ActiveCooldown   *ActiveCooldown  `json:"active_cooldown,omitempty"`
+	ModelCooldowns   []ActiveCooldown `json:"model_cooldowns,omitempty"`
+	// ExhaustedPools lists independent quota pools at 0% while at least one
+	// other pool still has remaining capacity.
+	ExhaustedPools []string            `json:"exhausted_pools,omitempty"`
+	Recommendation QuotaRecommendation `json:"recommendation"`
+	Capabilities   QuotaCapabilities   `json:"capabilities"`
+	RawSignals     map[string]string   `json:"raw_signals,omitempty"`
+	Error          string              `json:"error,omitempty"`
 	// RateLimit is set when the provider refused the read for asking too often. It schedules the
 	// next read and never leaves the process: the reading's Error already tells the operator.
 	RateLimit *RateLimitSignal `json:"-"`

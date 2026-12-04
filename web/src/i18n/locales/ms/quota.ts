@@ -16,6 +16,8 @@ export default {
   "quota.recovered": "Pulih",
   "quota.status_normal": "Biasa",
   "quota.status_warning": "Amaran",
+  "quota.status_partial_exhausted": "Sebahagian habis",
+  "quota.partial_exhausted_desc": "Habis: {pools}; kumpulan model lain masih tersedia",
   "quota.status_exceeded": "Melebihi",
   "quota.status_cooldown": "Cooldown CPA",
   "quota.status_error": "Ralat",
