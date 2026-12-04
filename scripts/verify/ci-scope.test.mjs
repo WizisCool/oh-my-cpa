@@ -22,11 +22,11 @@ test('public docs, landing page, and Fumadocs app changes trigger docs-site only
     'docs/features/agent.md',
     'docs/zh/operations.md',
     'docs/dev/domain-language.md',
-    'deploy/site/landing/render.mjs',
-    'deploy/site/api-reference/index.html',
-    'deploy/site/og/home-en.png',
-    'deploy/site/_headers',
-    'deploy/site/docs/src/lib/source.ts',
+    'apps/site/landing/render.mjs',
+    'apps/site/api-reference/index.html',
+    'apps/site/og/home-en.png',
+    'apps/site/_headers',
+    'apps/site/docs/src/lib/source.ts',
     'scripts/build/render-social-cards.mjs',
   ]) {
     assert.deepEqual(scopeOf([file]), {
@@ -37,7 +37,7 @@ test('public docs, landing page, and Fumadocs app changes trigger docs-site only
       docs: true,
     }, file);
   }
-  for (const file of ['web/src/assets/brand/markup.ts', 'web/src/index.css', 'web/src/types/fonts.ts']) {
+  for (const file of ['apps/web/src/assets/brand/markup.ts', 'apps/web/src/index.css', 'apps/web/src/types/fonts.ts']) {
     assert.deepEqual(scopeOf([file]), {
       go: false,
       frontend: true,
@@ -93,14 +93,22 @@ test('Go backend changes trigger go + browser, and API/migration changes also ve
 });
 
 test('frontend-only changes skip Go unit tests while keeping browser and frontend gates', () => {
-  assert.deepEqual(scopeOf(['web/src/pages/Dashboard.tsx']), {
+  assert.deepEqual(scopeOf(['apps/web/src/pages/Dashboard.tsx']), {
     go: false,
     frontend: true,
     browser: true,
     docker: false,
     docs: false,
   });
-  // Shared API contracts and web/public assets are also read by Go tests.
+  // Combined web + site edits trigger frontend, browser, and docs lanes together.
+  assert.deepEqual(scopeOf(['apps/web/src/pages/Dashboard.tsx', 'apps/site/landing/render.mjs']), {
+    go: false,
+    frontend: true,
+    browser: true,
+    docker: false,
+    docs: true,
+  });
+  // Shared API contracts and apps/web/public assets are also read by Go tests.
   assert.deepEqual(scopeOf(['scripts/acceptance/contracts/warmup.json']), {
     go: true,
     frontend: true,
@@ -108,7 +116,7 @@ test('frontend-only changes skip Go unit tests while keeping browser and fronten
     docker: false,
     docs: false,
   });
-  assert.deepEqual(scopeOf(['web/index.html']), {
+  assert.deepEqual(scopeOf(['apps/web/index.html']), {
     go: true,
     frontend: true,
     browser: true,
@@ -135,8 +143,8 @@ test('frontend-only changes skip Go unit tests while keeping browser and fronten
   }
   for (const siteRuntime of [
     'scripts/build/build-site.mjs',
-    'deploy/site/worker.mjs',
-    'deploy/site/wrangler.jsonc',
+    'apps/site/worker.mjs',
+    'apps/site/wrangler.jsonc',
   ]) {
     assert.deepEqual(scopeOf([siteRuntime]), {
       go: false,
@@ -184,6 +192,13 @@ test('container, lockfile, CI, and unrecognized changes trigger docker or full v
     docs: true,
   });
   assert.deepEqual(scopeOf(['.github/workflows/ci.yml']), {
+    go: true,
+    frontend: true,
+    browser: true,
+    docker: true,
+    docs: true,
+  });
+  assert.deepEqual(scopeOf(['packages/config/tsconfig.base.json']), {
     go: true,
     frontend: true,
     browser: true,

@@ -23,11 +23,11 @@ import (
 // the embed is fixed when the Go test binary is compiled, and a checkout that has not
 // run `pnpm build` must still be able to prove this contract. pwa.go reads the same
 // root in production.
-const publicConsoleDir = "../../web/public"
+const publicConsoleDir = "../../apps/web/public"
 
 // consoleIndexFile is the entry document Vite transforms; it is a sibling of public/, not
 // inside it, so the deep-link test reads it by its source path.
-const consoleIndexFile = "../../web/index.html"
+const consoleIndexFile = "../../apps/web/index.html"
 
 type pwaManifest struct {
 	Name            string    `json:"name"`

@@ -23,10 +23,11 @@ id = "generic-api-key"
   # threshold this rule uses, and the placeholder is a timezone name rather than a value:
   # no credential is involved. Allowed by rule + path + value, so the same string stays
   # visible in a file that could plausibly hold a key, and no rule or file is disabled.
+  # The `apps/` prefix is optional because a history scan still walks the pre-monorepo path.
   [[rules.allowlists]]
   description = "CPA's own timezone example in the config editor's field placeholder"
   condition = "AND"
-  paths = ['''web/src/types/configSchema\.ts''']
+  paths = ['''(?:apps/)?web/src/types/configSchema\.ts''']
   regexTarget = "secret"
   regexes = ['''^Asia/Singapore$''']
 
@@ -43,9 +44,10 @@ id = "generic-api-key"
 
   # The English Trends i18n key `trends.perf.p95_band` sits right after
   # `'trends.perf.all_group.credential': 'All credentials'`, triggering generic-api-key.
+  # The `apps/` prefix is optional for the same history-scan reason as above.
   [[rules.allowlists]]
   description = "Trends i18n P95 band key adjacent to credential label in English catalog"
   condition = "AND"
-  paths = ['''web/src/i18n/locales/en/trends\.ts''']
+  paths = ['''(?:apps/)?web/src/i18n/locales/en/trends\.ts''']
   regexTarget = "secret"
   regexes = ['''^trends\.perf\.p95_band$''']

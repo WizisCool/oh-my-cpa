@@ -15,7 +15,7 @@ their actual endpoint/response behavior, not by inventing data when a field is a
 
 Plugin login discovery follows the identifiers declared in the installed-plugin list,
 bounded by the [plugin DTO projection](../internal/api/management_plugin_projection.go).
-The [shared identity resolver](../web/src/types/pluginOAuthProviders.ts) distinguishes
+The [shared identity resolver](../apps/web/src/types/pluginOAuthProviders.ts) distinguishes
 login entries from their owning plugin's credential identity and branding, while retaining
 older single-entry declarations. A plugin that publishes `oauth_provider_entries` names
 and draws each login portal for itself; the plugin-wide logo remains the fallback, so a
@@ -53,7 +53,7 @@ Plugin-store translations are optional publisher metadata, not a plugin page's
 language or installation identity. The [locale projection](../internal/api/management_plugin_projection.go)
 decodes CPA's HTML entities once before bounding the allowlisted text and validating
 URLs. Consumers still render the decoded values as text. The browser's
-[shared metadata selector](../web/src/types/pluginStoreMetadata.ts) maps OMC's reading
+[shared metadata selector](../apps/web/src/types/pluginStoreMetadata.ts) maps OMC's reading
 languages explicitly, keeps Simplified and Traditional Chinese separate, and falls
 back to base metadata per missing field. Cards, catalog-derived installed information,
 confirmation names and search use that selection; IDs, provenance, trust and install
@@ -99,7 +99,7 @@ of CPA's runtime hot reload. Applied-runtime changes are observed separately, so
 later hot reload cannot remain hidden behind an unchanged file revision.
 
 The visual editor exposes shared Claude header and OAuth login scope settings through
-the [configuration schema](../web/src/types/configSchema.ts) and the existing change-set
+the [configuration schema](../apps/web/src/types/configSchema.ts) and the existing change-set
 path. When `oauth.providers.claude.oauth-include-create-api-key` is omitted from the
 saved baseline, it stays omitted while matching CPA's default (`true`) and persists an
 explicit `false` opt-out; saved explicit values follow the baseline-aware writer
@@ -200,7 +200,7 @@ without OAuth interaction material.
 | --- | --- |
 | Endpoint handling and configuration changes | [`internal/cpa/management`](../internal/cpa/management) |
 | Layout parsing, masking and lossless node edits | [`internal/cpa/configyaml`](../internal/cpa/configyaml) |
-| Configuration editor fields and validation | [`web/src/components/config`](../web/src/components/config) |
+| Configuration editor fields and validation | [`apps/web/src/components/config`](../apps/web/src/components/config) |
 | Credential discovery and stable identity | [`internal/cpa/discovery`](../internal/cpa/discovery) |
 | Usage wire evidence and accounting | [`internal/usage`](../internal/usage) |
 | Quota observations | [`internal/quota`](../internal/quota) |

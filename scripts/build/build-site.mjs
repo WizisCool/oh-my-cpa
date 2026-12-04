@@ -7,9 +7,9 @@
  * - `pnpm build:api-reference` (`--api-reference-only`) emits a self-contained static
  *   directory (`index.html`, `scalar.<hash>.js`, `swagger.json`, `favicon.svg`) for
  *   `/api-reference/`.
- * - `pnpm build:docs` syncs curated repository docs into `deploy/site/docs/content/docs/`
- *   and runs the Next.js Fumadocs static export (`deploy/site/docs/out/`).
- * - `pnpm build:site` composes the replaceable landing root (`deploy/site/landing/` or
+ * - `pnpm build:docs` syncs curated repository docs into `apps/site/docs/content/docs/`
+ *   and runs the Next.js Fumadocs static export (`apps/site/docs/out/`).
+ * - `pnpm build:site` composes the replaceable landing root (`apps/site/landing/` or
  *   `--landing-dir <dir>`), `/docs/`, `/api-reference/`, `/demo/` (via `stageDemo`), the
  *   social cards (`/og/`), `sitemap.xml`, `robots.txt` and `_headers` into `tmp/site/dist/`.
  *   A landing directory with `render.mjs` is rendered per language; any other directory is
@@ -25,14 +25,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stageDemo } from './build-demo.mjs';
 import { ensureDemoDataset } from './generate-demo-data.mjs';
 import { DOCS_LANGUAGES, SITE_ORIGIN, docsUrl, listDocsPages } from './sync-docs-site.mjs';
-import { GITHUB_REPO } from '../../deploy/site/site-meta.mjs';
+import { GITHUB_REPO } from '../../apps/site/site-meta.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const require = createRequire(import.meta.url);
 
 export const DEFAULT_SITE_OUTPUT = join(root, 'tmp', 'site', 'dist');
 export const DEFAULT_API_REFERENCE_OUTPUT = join(root, 'tmp', 'api-reference');
-export const DEFAULT_DOCS_PROJECT = join(root, 'deploy', 'site', 'docs');
+export const DEFAULT_DOCS_PROJECT = join(root, 'apps', 'site', 'docs');
 export const DEFAULT_DOCS_OUTPUT = join(DEFAULT_DOCS_PROJECT, 'out');
 
 function resolveScalarStandalone(repoRoot) {
@@ -46,8 +46,8 @@ export async function stageApiReference({
   repoRoot = root,
   outDir = DEFAULT_API_REFERENCE_OUTPUT,
   specPath = join(repoRoot, 'docs', 'openapi', 'swagger.json'),
-  templatePath = join(repoRoot, 'deploy', 'site', 'api-reference', 'index.html'),
-  faviconPath = join(repoRoot, 'web', 'public', 'favicon.svg'),
+  templatePath = join(repoRoot, 'apps', 'site', 'api-reference', 'index.html'),
+  faviconPath = join(repoRoot, 'apps', 'web', 'public', 'favicon.svg'),
   scalarPath = resolveScalarStandalone(repoRoot),
 } = {}) {
   for (const [label, file] of [
@@ -83,7 +83,7 @@ export async function stageApiReference({
 
 export async function buildDocs({
   repoRoot = root,
-  docsDir = join(repoRoot, 'deploy', 'site', 'docs'),
+  docsDir = join(repoRoot, 'apps', 'site', 'docs'),
   execute = execFileSync,
 } = {}) {
   const env = { ...process.env, NEXT_TELEMETRY_DISABLED: '1' };
@@ -216,18 +216,18 @@ ${entries.join('\n')}
 export async function stageSite({
   repoRoot = root,
   outDir = DEFAULT_SITE_OUTPUT,
-  landingDir = join(repoRoot, 'deploy', 'site', 'landing'),
-  headersPath = join(repoRoot, 'deploy', 'site', '_headers'),
-  faviconPath = join(repoRoot, 'web', 'public', 'favicon.svg'),
+  landingDir = join(repoRoot, 'apps', 'site', 'landing'),
+  headersPath = join(repoRoot, 'apps', 'site', '_headers'),
+  faviconPath = join(repoRoot, 'apps', 'web', 'public', 'favicon.svg'),
   specPath = join(repoRoot, 'docs', 'openapi', 'swagger.json'),
-  templatePath = join(repoRoot, 'deploy', 'site', 'api-reference', 'index.html'),
+  templatePath = join(repoRoot, 'apps', 'site', 'api-reference', 'index.html'),
   scalarPath = resolveScalarStandalone(repoRoot),
   includeDocs = true,
-  docsSourceDir = join(repoRoot, 'deploy', 'site', 'docs', 'out'),
+  docsSourceDir = join(repoRoot, 'apps', 'site', 'docs', 'out'),
   includeDemo = true,
   consoleSourceDir = join(repoRoot, 'internal', 'web', 'dist'),
   demoBasePath = '/demo',
-  socialCardsDir = join(repoRoot, 'deploy', 'site', 'og'),
+  socialCardsDir = join(repoRoot, 'apps', 'site', 'og'),
   readmeImagesDir = join(repoRoot, 'docs', 'images', 'readme'),
   releaseVersion,
   resolveLatestRelease = false,
@@ -277,8 +277,8 @@ export async function stageSite({
   if (!existsSync(join(outDir, 'favicon.svg')) && existsSync(faviconPath)) {
     await cp(faviconPath, join(outDir, 'favicon.svg'));
   }
-  const wordmarkLight = join(repoRoot, 'web', 'src', 'assets', 'brand', 'omc-wordmark-light.svg');
-  const wordmarkDark = join(repoRoot, 'web', 'src', 'assets', 'brand', 'omc-wordmark-dark.svg');
+  const wordmarkLight = join(repoRoot, 'apps', 'web', 'src', 'assets', 'brand', 'omc-wordmark-light.svg');
+  const wordmarkDark = join(repoRoot, 'apps', 'web', 'src', 'assets', 'brand', 'omc-wordmark-dark.svg');
   if (!existsSync(join(outDir, 'wordmark-light.svg')) && existsSync(wordmarkLight)) {
     await cp(wordmarkLight, join(outDir, 'wordmark-light.svg'));
   }

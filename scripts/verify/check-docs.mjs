@@ -7,7 +7,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const executable = await ensureTool('lychee');
 const result = spawnSync(executable, [
   '--offline', '--include-fragments', '--no-progress',
-  '*.md', 'docs/**/*.md', 'scripts/README.md', 'web/src/i18n/*.md',
+  '*.md', 'docs/**/*.md', 'scripts/README.md', 'apps/web/src/i18n/*.md',
 ], { cwd: root, stdio: 'inherit' });
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;

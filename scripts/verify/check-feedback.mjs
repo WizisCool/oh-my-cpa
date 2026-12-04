@@ -5,7 +5,7 @@
  *
  * - retired packages (`antd`, `@ant-design/*`, `@rc-component/*`, `rc-*`, `dayjs`, `echarts`) are
  *   refused everywhere;
- * - headless Base UI primitives (`@base-ui/react/*`) are wrapped once in `web/src/components/ui/`;
+ * - headless Base UI primitives (`@base-ui/react/*`) are wrapped once in `apps/web/src/components/ui/`;
  * - toasts go through `useToast` (`components/feedback`), never raw `@/components/ui/toast`;
  * - confirmation dialogs go through `ConfirmAction` or `components/feedback`, never raw `alert-dialog`;
  * - drawers and sheets go through `AppDrawer` or the designated mobile/navigation sheets;
@@ -22,34 +22,34 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const ts = createRequire(path.join(DEFAULT_ROOT, 'web', 'package.json'))('typescript');
+const ts = createRequire(path.join(DEFAULT_ROOT, 'apps', 'web', 'package.json'))('typescript');
 
 const RETIRED_MODULE_PATTERN = /^(?:antd(?:\/.*)?|@ant-design\/.*|@rc-component\/.*|rc-[^/]+(?:\/.*)?|dayjs(?:\/.*)?|echarts(?:\/.*)?)$/;
 
-const UI_LAYER = 'web/src/components/ui/';
-const FEEDBACK_LAYER = 'web/src/components/feedback/';
+const UI_LAYER = 'apps/web/src/components/ui/';
+const FEEDBACK_LAYER = 'apps/web/src/components/feedback/';
 
 const MODULE_OWNERS = {
   '@/components/ui/toast': [FEEDBACK_LAYER, UI_LAYER],
   '@/components/ui/alert-dialog': [FEEDBACK_LAYER, UI_LAYER],
   '@/components/ui/sheet': [
-    'web/src/components/common/AppDrawer.tsx',
-    'web/src/components/common/AppLayout.tsx',
-    'web/src/components/common/SearchSelect.tsx',
-    'web/src/components/common/timeRange/TimeRangePicker.tsx',
+    'apps/web/src/components/common/AppDrawer.tsx',
+    'apps/web/src/components/common/AppLayout.tsx',
+    'apps/web/src/components/common/SearchSelect.tsx',
+    'apps/web/src/components/common/timeRange/TimeRangePicker.tsx',
     UI_LAYER,
   ],
   '@/components/ui/dialog': [
-    'web/src/components/common/AppModal.tsx',
-    'web/src/pages/agent/AgentMessage.tsx',
+    'apps/web/src/components/common/AppModal.tsx',
+    'apps/web/src/pages/agent/AgentMessage.tsx',
     FEEDBACK_LAYER,
     UI_LAYER,
   ],
   '@/components/ui/tooltip': [
-    'web/src/components/common/Tooltip.tsx',
-    'web/src/components/usage/RequestTooltip.tsx',
-    'web/src/components/dashboard/TokenHeatmap.tsx',
-    'web/src/pages/insights/charts/InsightsFlowChart.tsx',
+    'apps/web/src/components/common/Tooltip.tsx',
+    'apps/web/src/components/usage/RequestTooltip.tsx',
+    'apps/web/src/components/dashboard/TokenHeatmap.tsx',
+    'apps/web/src/pages/insights/charts/InsightsFlowChart.tsx',
     UI_LAYER,
   ],
 };
@@ -80,7 +80,7 @@ function isAllowedOwner(relative, owners) {
   return owners.some((owner) => owner.endsWith('/') ? relative.startsWith(owner) : relative === owner);
 }
 
-export function findViolations(source, relative = 'web/src/unknown.tsx') {
+export function findViolations(source, relative = 'apps/web/src/unknown.tsx') {
   const violations = [];
   const file = ts.createSourceFile(relative, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
@@ -132,11 +132,11 @@ function walkSourceFiles(directory, found = []) {
 }
 
 export function runCheck({ projectRoot = DEFAULT_ROOT, output = console, files } = {}) {
-  const sourceRoot = path.join(projectRoot, 'web', 'src');
+  const sourceRoot = path.join(projectRoot, 'apps', 'web', 'src');
   const failures = [];
   for (const file of files ? files.map((item) => path.join(projectRoot, item)).filter((item) => fs.existsSync(item)) : walkSourceFiles(sourceRoot)) {
     const relative = path.relative(projectRoot, file).split(path.sep).join('/');
-    if (!relative.startsWith('web/src/')) continue;
+    if (!relative.startsWith('apps/web/src/')) continue;
     const source = fs.readFileSync(file, 'utf8');
     const violations = relative.endsWith('.css')
       ? findSeparatorViolations(source)

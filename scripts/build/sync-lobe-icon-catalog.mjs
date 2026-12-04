@@ -72,9 +72,9 @@ if (process.argv[1]?.endsWith('sync-lobe-icon-catalog.mjs')) {
   const tarball = Buffer.from(await (await fetchChecked(manifest.dist.tarball)).arrayBuffer());
   const entry = readTarEntry(gunzipSync(tarball), CATALOG_ENTRY);
   if (!entry) throw new Error(`${CATALOG_PACKAGE}@${manifest.version} has no ${CATALOG_ENTRY}`);
-  const require = createRequire(new URL('../../web/package.json', import.meta.url));
+  const require = createRequire(new URL('../../apps/web/package.json', import.meta.url));
   const assets = path.join(path.dirname(require.resolve('@lobehub/icons-static-svg/package.json')), 'icons');
   const catalog = projectLobeIconCatalog(JSON.parse(entry.toString('utf8')), name => fs.existsSync(path.join(assets, name)));
-  await writeFile(new URL('../../web/src/generated/lobeIconCatalog.json', import.meta.url), `${JSON.stringify(catalog, null, 2)}\n`);
+  await writeFile(new URL('../../apps/web/src/generated/lobeIconCatalog.json', import.meta.url), `${JSON.stringify(catalog, null, 2)}\n`);
   console.log(`${CATALOG_PACKAGE}@${manifest.version}: ${catalog.length} marks`);
 }

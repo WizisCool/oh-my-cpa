@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { resolveSiteVersion, stageApiReference, stageSite } from './build-site.mjs';
 import { syncDocsSite, listDocsPages, DOCS_SECTIONS } from './sync-docs-site.mjs';
-import { renderLanding } from '../../deploy/site/landing/render.mjs';
-import { fontPlatformOf } from '../../web/src/types/fonts.ts';
+import { renderLanding } from '../../apps/site/landing/render.mjs';
+import { fontPlatformOf } from '../../apps/web/src/types/fonts.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -23,8 +23,8 @@ function cssProperty(css, selector, property) {
 }
 
 test('landing page uses the console platform font stacks and text roles', () => {
-  const landingCss = fs.readFileSync(path.join(ROOT, 'deploy/site/landing/site.css'), 'utf8');
-  const consoleCss = fs.readFileSync(path.join(ROOT, 'web/src/index.css'), 'utf8');
+  const landingCss = fs.readFileSync(path.join(ROOT, 'apps/site/landing/site.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(ROOT, 'apps/web/src/index.css'), 'utf8');
   for (const selector of [':root', ":root[data-font-platform='windows']"]) {
     for (const property of ['--font-system-ui', '--font-system-mono']) {
       const actual = cssProperty(landingCss, selector, property);
@@ -105,7 +105,7 @@ test('syncDocsSite generates EN/ZH MDX, agent Markdown and llms.txt with rewritt
   const zhRemote = fs.readFileSync(path.join(result.contentDir, 'install', 'remote-access.zh.mdx'), 'utf8');
   assert.ok(!zhRemote.includes('```caddyfile'), 'unsupported caddyfile language must be normalized for Shiki');
 
-  const publicDir = path.join(ROOT, 'deploy', 'site', 'docs', 'public');
+  const publicDir = path.join(ROOT, 'apps', 'site', 'docs', 'public');
   const agentMarkdown = fs.readFileSync(path.join(publicDir, 'en', 'start', 'quickstart.md'), 'utf8');
   assert.ok(agentMarkdown.startsWith('# Quickstart'));
   assert.ok(agentMarkdown.includes('](https://omc.junze.dev/docs/en/install/standalone/)'), 'agent Markdown links are absolute');
@@ -133,7 +133,7 @@ test('stageApiReference emits self-contained assets and hashed Scalar bundle', a
     const stagedSpec = fs.readFileSync(path.join(outDir, 'swagger.json'), 'utf8');
     assert.equal(stagedSpec, committedSpec);
 
-    const headersText = fs.readFileSync(path.join(ROOT, 'deploy', 'site', '_headers'), 'utf8');
+    const headersText = fs.readFileSync(path.join(ROOT, 'apps', 'site', '_headers'), 'utf8');
     const catchAllPos = headersText.indexOf('\n/*\n');
     const docsRulePos = headersText.indexOf('/docs/_next/static/*');
     const scalarRulePos = headersText.indexOf('/api-reference/scalar.*.js');

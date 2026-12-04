@@ -19,11 +19,11 @@ Every script under `scripts/` lives in a purpose-scoped subdirectory. No loose s
 | Fast local check | `pnpm test:fast` (`scripts/verify/run-gates.mjs fast`) | Concurrent `gofmt`, `web` + tooling TypeScript type-check, Vitest `logic` suite and `go test -short ./...` | Local routine development |
 | Workflow lint | `pnpm verify:workflow:lint` (`scripts/verify/lint-workflows.mjs`) | Runs `actionlint` plus SHA-pin and `persist-credentials: false` checks on `.github/workflows/` and `.github/actions/` | CI `static-repo`, Release `static-frontend`, local `pnpm verify:workflow:lint` |
 | Toolchain pin | `pnpm verify:toolchain[:strict]` (`scripts/verify/verify-toolchain.mjs`) | Verifies Node.js, Go, pnpm and Playwright Chromium versions against `scripts/verify/tools-versions.json` | CI `static-repo`, Release `static-frontend` & `browser`, local `pnpm verify` |
-| Documentation links | `pnpm check-docs` (`scripts/verify/check-docs.mjs`) | Offline `lychee` link and anchor check across `*.md`, `docs/**/*.md`, `scripts/README.md` and `web/src/i18n/*.md` | CI `static-repo`, Maintenance `native-runtime`, Release `static-frontend`, local `pnpm verify` & `pnpm verify:docs` |
+| Documentation links | `pnpm check-docs` (`scripts/verify/check-docs.mjs`) | Offline `lychee` link and anchor check across `*.md`, `docs/**/*.md`, `scripts/README.md` and `apps/web/src/i18n/*.md` | CI `static-repo`, Maintenance `native-runtime`, Release `static-frontend`, local `pnpm verify` & `pnpm verify:docs` |
 | Secret scan | `pnpm verify:secrets[:worktree\|staged\|history]` (`scripts/verify/secret-scan.mjs`) | Runs pinned `gitleaks` against the worktree, staged diff or git history | CI `static-repo`, Release `static-frontend`, local `pnpm verify` |
 | Go formatting | `pnpm check:gofmt` (`scripts/verify/run-gates.mjs gofmt`) | Ensures every tracked or untracked Go file matches `gofmt` | Local `pnpm test:fast` & `pnpm verify:static:go` |
 | Go static suite | `pnpm verify:static:go` (`scripts/verify/run-gates.mjs static-go`) | Runs `gofmt`, `go test ./...` and `go vet ./...` (`ci.yml` also runs `golangci-lint`) | CI `static-go` (when `go=true`), Release `static-go`, local `pnpm verify` |
-| Frontend static suite | `pnpm verify:static:frontend` | Runs `pnpm type-check` (`web` + `tsconfig.tooling.json`) and Vitest `logic` + `components` suites | CI `static-frontend` (when `frontend=true`), Release `static-frontend`, local `pnpm verify` |
+| Frontend static suite | `pnpm verify:static:frontend` | Runs `pnpm type-check` (`apps/web` + `packages/config/tsconfig.tooling.json`) and Vitest `logic` + `components` suites | CI `static-frontend` (when `frontend=true`), Release `static-frontend`, local `pnpm verify` |
 | Repository contracts | `pnpm verify:static:repository` (`scripts/verify/run-gates.mjs static-repository`) | Runs `check:openui-prompt`, `check-i18n`, `check-brand`, `check-css-modules`, `check:feedback`, `check:openapi`, demo dataset generation, `test:self` and `check:demo` | CI `static-frontend` (when `frontend=true`), Release `static-frontend`, local `pnpm verify` |
 | OpenUI prompt check | `pnpm check:openui-prompt` (`scripts/build/generate-openui-prompt.ts --check`) | Verifies `internal/agent/openui/openui.json` matches the OpenUI prompt generator | Part of `verify:static:repository` |
 | i18n catalog gate | `pnpm check-i18n` (`scripts/verify/check-i18n.ts`) | Verifies locale registry parity, duplicate keys, ICU plurals, placeholders, unused keys and capability copy | Part of `verify:static:repository` |
@@ -32,7 +32,7 @@ Every script under `scripts/` lives in a purpose-scoped subdirectory. No loose s
 | Feedback & UI boundary check | `pnpm check:feedback` (`scripts/verify/check-feedback.mjs`) | Enforces design-system boundaries (no retired packages, no middle-dot joins, shared modal/drawer/toast/tooltip primitives) | Part of `verify:static:repository` |
 | OpenAPI freshness check | `pnpm check:openapi` (`scripts/build/generate-openapi.mjs --check`) | Verifies `docs/openapi/swagger.json` matches `internal/api` swaggo annotations without mutating the tree | Part of `verify:static:repository` |
 | Demo contract check | `pnpm check:demo` (`scripts/verify/check-demo.ts`) | Verifies exported demo dataset covers every console read route and contains no private data | Part of `verify:static:repository`, Cloudflare Workers Builds |
-| Node self-tests | `pnpm test:self` (`scripts/verify/run-gates.mjs self-tests`) | Discovers and runs every `*.test.mjs` across `scripts/{verify,build,release,dev}` and `deploy/{cloudflare,site}` | Part of `verify:static:repository` |
+| Node self-tests | `pnpm test:self` (`scripts/verify/run-gates.mjs self-tests`) | Discovers and runs every `*.test.mjs` across `scripts/{verify,build,release,dev}`, `deploy/cloudflare` and `apps/site` | Part of `verify:static:repository` |
 | Docs site verification | `pnpm verify:docs` | Runs `check-docs`, Fumadocs `type-check:docs`, static export `build:docs` and `scripts/build/build-site.test.mjs` | CI `docs-site` (when `docs=true`), local `pnpm verify:docs` |
 | Bundle budget & boundaries | `pnpm check:bundle` (`scripts/verify/check-bundle-budget.mjs`) | Checks Vite production bundle ceilings and eager/lazy loading boundaries against `scripts/verify/bundle-reference.json` | CI `browser-acceptance`, Release `browser`, local `pnpm verify:build` |
 | Built-artifact browser acceptance | `pnpm verify:browser[:smoke]` (`scripts/verify/browser-acceptance.mjs`) | Runs Playwright Chromium against the compiled Go binary, embedded SPA, SQLite and fake CPA (`--smoke` on PRs, full on `main`/release) | CI `browser-acceptance` (when `browser=true`), Release `browser`, local `pnpm verify:browser[:smoke]` |
@@ -83,15 +83,15 @@ Every script under `scripts/` lives in a purpose-scoped subdirectory. No loose s
 - `bundle-graph.mjs`: Vite build plugin emitting `tmp/bundle/graph.json` for `check-bundle-budget.mjs`.
 - `compact-locales.mjs`: Vite build plugin compacting the English locale catalog in production builds.
 - `generate-demo-data.mjs`: Exports synthetic demo dataset from Go `TestExportDemoDataset` into `deploy/cloudflare/data/responses.json`.
-- `generate-lucide-icons.mjs`: Generates `web/src/generated/lucideIcons.json` drawing data for Agent UI panels.
+- `generate-lucide-icons.mjs`: Generates `apps/web/src/generated/lucideIcons.json` drawing data for Agent UI panels.
 - `generate-openapi.mjs`: Runs pinned `go tool swag` to regenerate or `--check` `docs/openapi/swagger.json`.
 - `generate-openui-prompt.ts`: Generates or `--check`s `internal/agent/openui/openui.json` from OpenUI prompt definitions and capability catalogue.
-- `render-social-cards.mjs`: Renders Open Graph cards (`deploy/site/og/`) and GitHub social preview (`docs/images/social-preview.png`).
-- `sync-brand.mjs`: Generates or `--check`s README brand SVGs and `web/public/favicon.svg` from `web/src/assets/brand/markup.ts`.
+- `render-social-cards.mjs`: Renders Open Graph cards (`apps/site/og/`) and GitHub social preview (`docs/images/social-preview.png`).
+- `sync-brand.mjs`: Generates or `--check`s README brand SVGs and `apps/web/public/favicon.svg` from `apps/web/src/assets/brand/markup.ts`.
 - `sync-docs-site.mjs`: Projects canonical EN/ZH Markdown guides into Fumadocs MDX, agent Markdown copies and `llms.txt`.
-- `sync-lobe-icon-catalog.mjs`: Refreshes `web/src/generated/lobeIconCatalog.json` from upstream `@lobehub/icons`.
-- `sync-lobe-icons.mjs`: Copies active Lobe provider SVGs into `web/public/lobe-icons/` without churning unchanged files.
-- `sync-web-dist.mjs`: Atomically copies `web/dist/` into `internal/web/dist/` for Go `embed`, preserving `.gitkeep`.
+- `sync-lobe-icon-catalog.mjs`: Refreshes `apps/web/src/generated/lobeIconCatalog.json` from upstream `@lobehub/icons`.
+- `sync-lobe-icons.mjs`: Copies active Lobe provider SVGs into `apps/web/public/lobe-icons/` without churning unchanged files.
+- `sync-web-dist.mjs`: Atomically copies `apps/web/dist/` into `internal/web/dist/` for Go `embed`, preserving `.gitkeep`.
 - `sync-web-dist.test.mjs`: Tests atomic sync ordering, `.gitkeep` preservation and Vite dev icon generation.
 
 ### `scripts/release/`

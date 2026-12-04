@@ -7,7 +7,7 @@
  * import as `Record<string, string>`, so `tsc --noEmit` accepts
  * `styles.doesNotExist` without complaint. A renamed or deleted class therefore
  * fails silently at runtime — the element simply loses its styling, and no build
- * or type gate notices. Design tokens live in `web/src/index.css`, but layout
+ * or type gate notices. Design tokens live in `apps/web/src/index.css`, but layout
  * lives here, so a silent miss shows up as a broken page rather than an error.
  *
  * Class names are kebab-case (AGENTS.md §6); CSS Modules are consumed through
@@ -91,7 +91,7 @@ export function checkSourceFile(absolutePath) {
 }
 
 export function runCheck({ projectRoot = DEFAULT_ROOT, output = console } = {}) {
-  const sourceDirectory = path.join(projectRoot, 'web', 'src');
+  const sourceDirectory = path.join(projectRoot, 'apps', 'web', 'src');
   const files = fs.existsSync(sourceDirectory) ? walkSourceFiles(sourceDirectory) : [];
   const findings = files.flatMap((file) => checkSourceFile(file));
 

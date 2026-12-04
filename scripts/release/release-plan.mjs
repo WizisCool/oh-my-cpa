@@ -38,7 +38,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     tag: process.env.RELEASE_TAG,
     image: process.env.RELEASE_IMAGE ?? 'wiziscool/oh-my-cpa',
     packageVersion: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version,
-    webVersion: JSON.parse(fs.readFileSync(path.join(root, 'web/package.json'), 'utf8')).version,
+    webVersion: JSON.parse(fs.readFileSync(path.join(root, 'apps/web/package.json'), 'utf8')).version,
     releases: process.env.RELEASE_INDEX ? JSON.parse(fs.readFileSync(process.env.RELEASE_INDEX, 'utf8')) : [],
   });
   if (process.env.GITHUB_OUTPUT) {

@@ -1,6 +1,7 @@
 packages:
-  - 'web'
-  - 'deploy/site/docs'
+  - 'apps/*'
+  - 'apps/site/docs'
+  - 'packages/*'
 allowBuilds:
   # OpenUI's install hook only sends installation telemetry; the console builds offline.
   '@openuidev/lang-core': false

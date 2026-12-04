@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Renders social preview cards:
- * - Public site Open Graph / Twitter cards (1200x630) into `deploy/site/og/`.
+ * - Public site Open Graph / Twitter cards (1200x630) into `apps/site/og/`.
  * - GitHub repository social preview (1280x640) into `docs/images/social-preview.png`.
  *
  * The PNGs are committed; run `pnpm site:social-cards` (or pass `--only=github` / `--only=site`)
@@ -15,14 +15,14 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const outDir = path.join(root, 'deploy', 'site', 'og');
+const outDir = path.join(root, 'apps', 'site', 'og');
 const GITHUB_SOCIAL_PREVIEW = path.join(root, 'docs', 'images', 'social-preview.png');
 const SITE_WIDTH = 1200;
 const SITE_HEIGHT = 630;
 const GITHUB_WIDTH = 1280;
 const GITHUB_HEIGHT = 640;
 
-const webRequire = createRequire(path.join(root, 'web', 'package.json'));
+const webRequire = createRequire(path.join(root, 'apps', 'web', 'package.json'));
 const LUCIDE_DIR = path.join(path.dirname(webRequire.resolve('lucide-react/package.json')), 'dist', 'esm', 'icons');
 const PROVIDER_DIR = path.join(path.dirname(webRequire.resolve('@lobehub/icons-static-svg/package.json')), 'icons');
 
@@ -132,7 +132,7 @@ function providerSprite(providers) {
 }
 
 function cardDocument(card) {
-  const wordmark = dataUrl(path.join(root, 'web', 'src', 'assets', 'brand', 'omc-wordmark-dark.svg'), 'image/svg+xml');
+  const wordmark = dataUrl(path.join(root, 'apps', 'web', 'src', 'assets', 'brand', 'omc-wordmark-dark.svg'), 'image/svg+xml');
   const hero = dataUrl(path.join(root, 'docs', 'images', 'readme', `hero-split.${card.lang}.webp`), 'image/webp');
   const visual =
     card.visual === 'hero'
@@ -174,7 +174,7 @@ function cardDocument(card) {
 }
 
 function githubSocialPreviewDocument() {
-  const wordmark = dataUrl(path.join(root, 'web', 'src', 'assets', 'brand', 'omc-wordmark-dark.svg'), 'image/svg+xml');
+  const wordmark = dataUrl(path.join(root, 'apps', 'web', 'src', 'assets', 'brand', 'omc-wordmark-dark.svg'), 'image/svg+xml');
   const hero = dataUrl(path.join(root, 'docs', 'images', 'readme', 'hero-split.en.webp'), 'image/webp');
   const pillarsHtml = GITHUB_PILLARS.map(
     ({ icon, label }) => `<div class="pillar">${lucideIcon(icon)}<span>${escapeHtml(label)}</span></div>`,

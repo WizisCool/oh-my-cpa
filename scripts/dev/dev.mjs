@@ -83,7 +83,7 @@ function resolveAir() {
 }
 
 function resolveVite() {
-  const vite = path.join(root, 'web', 'node_modules', 'vite', 'bin', 'vite.js');
+  const vite = path.join(root, 'apps', 'web', 'node_modules', 'vite', 'bin', 'vite.js');
   if (!fs.existsSync(vite)) {
     throw new Error('Vite is not installed. Run `pnpm install --frozen-lockfile` first.');
   }
@@ -186,7 +186,7 @@ try {
   console.log('[dev] CPA is external; start it separately with `pnpm cpa:start` when needed.\n');
 
   start('Go API', air, []);
-  if (!apiOnly) start('Vite', process.execPath, [resolveVite()], { cwd: path.join(root, 'web') });
+  if (!apiOnly) start('Vite', process.execPath, [resolveVite()], { cwd: path.join(root, 'apps', 'web') });
 } catch (error) {
   await shutdown(1, error instanceof Error ? error.message : String(error));
 }

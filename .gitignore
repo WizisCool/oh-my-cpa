@@ -6,31 +6,31 @@ node_modules
 
 # Generated from @lobehub/icons-static-svg by scripts/build/sync-lobe-icons.mjs. A build that is
 # interrupted leaves its staging directory behind, which must not become a commit.
-web/public/lobe-icons/
-web/public/lobe-icons.tmp-*/
+apps/web/public/lobe-icons/
+apps/web/public/lobe-icons.tmp-*/
 
 # Generated Cloudflare demo dataset (built in CI / Cloudflare Workers Builds, never committed).
 deploy/cloudflare/data/responses.json
 deploy/cloudflare/data/responses.stamp
 
 # Production builds
-web/dist/
+apps/web/dist/
 dist/
 internal/web/dist/*
 !internal/web/dist/
 !internal/web/dist/.gitkeep
 
 # Fumadocs static docs build and generated source artifacts
-deploy/site/docs/.next/
-deploy/site/docs/.source/
-deploy/site/docs/content/docs/
-deploy/site/docs/public/images/
-deploy/site/docs/public/llms.txt
-deploy/site/docs/public/en/
-deploy/site/docs/public/zh/
-deploy/site/docs/public/brand/
-deploy/site/docs/out/
-deploy/site/docs/next-env.d.ts
+apps/site/docs/.next/
+apps/site/docs/.source/
+apps/site/docs/content/docs/
+apps/site/docs/public/images/
+apps/site/docs/public/llms.txt
+apps/site/docs/public/en/
+apps/site/docs/public/zh/
+apps/site/docs/public/brand/
+apps/site/docs/out/
+apps/site/docs/next-env.d.ts
 
 # TypeScript build info
 *.tsbuildinfo

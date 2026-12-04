@@ -7,7 +7,7 @@ export function normalizeModuleId(moduleId, root) {
   const packageOffset = normalized.lastIndexOf('/node_modules/');
   if (packageOffset >= 0) return normalized.slice(packageOffset + 1);
   const relative = path.relative(root, normalized).replaceAll('\\', '/');
-  return relative.startsWith('web/src/') ? relative : null;
+  return relative.startsWith('apps/web/src/') ? relative : null;
 }
 
 // Record Rollup's actual ownership and import edges, not content-hash filenames.

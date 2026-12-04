@@ -136,12 +136,12 @@ test('native environment template preserves embedded identity and requires opera
 
 
 test('native builder embeds once before all Go targets, cleans stale files and pins target environments', () => runWithDirectory(root => {
-  fs.mkdirSync(path.join(root, 'web'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'apps', 'web'), { recursive: true });
   fs.mkdirSync(path.join(root, 'deploy', 'compose'), { recursive: true });
   fs.mkdirSync(path.join(root, 'deploy', 'native'), { recursive: true });
   fs.mkdirSync(path.join(root, 'tmp/native-release'), { recursive: true });
   fs.writeFileSync(path.join(root, 'tmp/native-release', 'stale.tar.gz'), 'stale');
-  for (const directory of [root, path.join(root, 'web')]) {
+  for (const directory of [root, path.join(root, 'apps', 'web')]) {
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ version: '0.1.2' }));
   }
   for (const name of ARCHIVE_DOCUMENTS) {
@@ -198,10 +198,10 @@ test('native builder embeds once before all Go targets, cleans stale files and p
 }));
 
 test('split native web, per-target, and finalize steps produce the same verified assets and fail closed on missing archives', () => runWithDirectory(root => {
-  fs.mkdirSync(path.join(root, 'web'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'apps', 'web'), { recursive: true });
   fs.mkdirSync(path.join(root, 'deploy', 'compose'), { recursive: true });
   fs.mkdirSync(path.join(root, 'deploy', 'native'), { recursive: true });
-  for (const directory of [root, path.join(root, 'web')]) {
+  for (const directory of [root, path.join(root, 'apps', 'web')]) {
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ version: '0.1.2' }));
   }
   for (const name of ARCHIVE_DOCUMENTS) {
