@@ -189,13 +189,38 @@ func TestCapabilitiesForFileFollowsTheQuotaReader(t *testing.T) {
 	if caps := CapabilitiesForFile(plugin); !caps.RefreshSupported {
 		t.Fatalf("plugin capabilities = %+v, want refresh supported", caps)
 	}
+	if caps := CapabilitiesForFile(plugin); caps.AutoPauseSupported {
+		t.Fatalf("plugin capabilities = %+v, want no auto-pause", caps)
+	}
 	builtIn := management.AuthFile{Type: "codex", Provider: "codex"}
-	if caps := CapabilitiesForFile(builtIn); !caps.RefreshSupported || !caps.ResetCreditSupported {
-		t.Fatalf("codex capabilities = %+v, want refresh and reset credit", caps)
+	if caps := CapabilitiesForFile(builtIn); !caps.RefreshSupported || !caps.ResetCreditSupported || !caps.AutoPauseSupported {
+		t.Fatalf("codex capabilities = %+v, want refresh, reset credit and auto-pause", caps)
 	}
 	plain := management.AuthFile{Type: "codebuddy", Provider: "codebuddy"}
 	if caps := CapabilitiesForFile(plain); caps.RefreshSupported {
 		t.Fatalf("unadvertised capabilities = %+v, want no refresh", caps)
+	}
+}
+
+// TestAutoPauseSupportedProviders pins which providers may be paused at all: those
+// whose quota is one account-wide 5-hour or weekly window. Pausing anything else
+// would disable capacity it still has, because CPA has no per-model or per-pool
+// scheduling write.
+func TestAutoPauseSupportedProviders(t *testing.T) {
+	cases := map[string]bool{
+		"codex":       true,
+		"claude":      true,
+		"kimi":        true,
+		"xai":         true,
+		"devin":       true,
+		"meta":        true,
+		"antigravity": false,
+		"codebuddy":   false,
+	}
+	for provider, want := range cases {
+		if got := CapabilitiesForProvider(provider).AutoPauseSupported; got != want {
+			t.Errorf("CapabilitiesForProvider(%q).AutoPauseSupported = %v, want %v", provider, got, want)
+		}
 	}
 }
 

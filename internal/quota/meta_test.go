@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -78,6 +79,51 @@ func TestMetaQuotaUsesOnlyPersistedDcaAndRedactsFailures(t *testing.T) {
 			}
 			if (scenario == "missing-dca" || scenario == "invalid-token" || scenario == "download-error" || scenario == "runtime-only" || scenario == "disabled") && requestCount != 0 {
 				t.Fatal("called Meta without verified DCA")
+			}
+		})
+	}
+}
+
+// TestMetaWindowGatesAutoPauseByItsStatedLength covers Meta's quota shape, which
+// reports how long its usage window is instead of naming a window kind. The 300-minute
+// window is the 5-hour window an operator configures a threshold against, so it must
+// gate; a window of some other length says nothing about the credential's schedule.
+func TestMetaWindowGatesAutoPauseByItsStatedLength(t *testing.T) {
+	const nowMS = int64(1_700_000_000_000)
+	resetAt := (nowMS + 3*60*60*1000) / 1000
+	weeklyResetAt := (nowMS + 4*24*60*60*1000) / 1000
+	thresholds := EffectiveAutoPauseThresholds{
+		FiveHourMaxUsedPercent: intPtr(90),
+		WeeklyMaxUsedPercent:   intPtr(90),
+	}
+
+	for _, tc := range []struct {
+		name         string
+		durationMins int
+		wantWindow   string
+	}{
+		{"five-hour window", 300, "five_hour"},
+		{"seven-day window", 10080, "weekly"},
+		{"three-hour window", 180, ""},
+		{"daily window", 1440, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"subs_tier_name":"Muse Pro","is_subs_active":true,"subs_usage":{"window":{"used_percent":95,"window_duration_mins":%d,"resets_at":%d},"weekly":{"used_percent":10,"resets_at":%d}}}`,
+				tc.durationMins, resetAt, weeklyResetAt)
+			plan, windows, err := ParseMetaUsage([]byte(raw), nowMS)
+			if err != nil || plan == nil || len(windows) != 2 {
+				t.Fatalf("ParseMetaUsage = %+v, %v, windows=%d", plan, err, len(windows))
+			}
+			breach := EvaluateAutoPause(thresholds, windows[:1], nowMS)
+			switch {
+			case tc.wantWindow == "":
+				if breach != nil {
+					t.Fatalf("a %d-minute window must not gate, got %+v", tc.durationMins, breach)
+				}
+			case breach == nil:
+				t.Fatalf("%d-minute window should gate as %s", tc.durationMins, tc.wantWindow)
+			case breach.WindowID != tc.wantWindow:
+				t.Fatalf("breach window = %q, want %q", breach.WindowID, tc.wantWindow)
 			}
 		})
 	}

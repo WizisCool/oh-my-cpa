@@ -261,7 +261,7 @@ it('saves per-credential auto-pause override from AuthFileDetailDrawer without t
   api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
   const onSaved = vi.fn();
   const view = renderWithOmc(
-    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
+    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" autoPauseSupported onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
   );
   try {
     await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
@@ -296,6 +296,59 @@ it('saves per-credential auto-pause override from AuthFileDetailDrawer without t
   }
 });
 
+it('hides the auto-pause rule editor on a credential without whole-schedule windows', async () => {
+  const api = installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
+  serveProviderCatalog(api);
+  const view = renderWithOmc(
+    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" autoPauseSupported={false} onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />,
+  );
+  try {
+    await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+    expect(screen.queryByTestId('credential-auto-pause-section')).toBeNull();
+  } finally {
+    view.unmount();
+  }
+});
+
+it('holds the auto-pause rule inert until the credential confirms support', async () => {
+  const api = installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
+  serveProviderCatalog(api);
+  api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
+  // The capability arrives with the quota reading, so it can change after the drawer opens.
+  const control: { setSupported?: (value: boolean | undefined) => void } = {};
+  const Harness = () => {
+    const [supported, setSupported] = useState<boolean | undefined>(undefined);
+    control.setSupported = setSupported;
+    return (
+      <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" autoPauseSupported={supported} onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />
+    );
+  };
+  const view = renderWithOmc(<Harness />);
+  try {
+    await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+
+    // Unknown: the section is visible so the layout does not jump, and it accepts no input.
+    await screen.findByTestId('credential-auto-pause-section');
+    fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));
+    expect(screen.queryByRole('switch', { name: '5-hour window' })).toBeNull();
+
+    // Confirmed: the operator drafts a rule.
+    act(() => control.setSupported?.(true));
+    fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));
+    fireEvent.click(await screen.findByRole('switch', { name: '5-hour window' }));
+
+    // Withdrawn: the draft neither enables Save nor reaches the preference.
+    act(() => control.setSupported?.(false));
+    await waitFor(() => expect(screen.queryByTestId('credential-auto-pause-section')).toBeNull());
+    const saveButton = screen.getByRole('button', { name: 'Save Fields' }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(0));
+  } finally {
+    view.unmount();
+  }
+});
+
 it('renders global auto-pause thresholds and resumes an actively paused credential in QuotaAutoPauseDrawer', async () => {
   const nowMS = Date.parse('2026-10-10T10:00:00Z');
   const api = installOmcApi({
@@ -318,7 +371,7 @@ it('renders global auto-pause thresholds and resumes an actively paused credenti
       observed_at_ms: nowMS,
       windows: [],
       recommendation: { status: 'healthy', priority: 'none', action: 'none', reason: '' },
-      capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false },
+      capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false, auto_pause_supported: true },
       quota_exceeded: false,
       auto_pause: {
         is_active: true,
@@ -513,7 +566,7 @@ it('initializes safe fields when auto-pause is edited first and preserves partia
 
   const onSaved = vi.fn();
   const view = renderWithOmc(
-    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
+    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" autoPauseSupported onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
   );
   try {
     await heldSafeFields.arrived;

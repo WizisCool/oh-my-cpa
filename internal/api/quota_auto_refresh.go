@@ -205,14 +205,18 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 	dueIndex := make(map[string]bool)
 	for _, authIndex := range authIndexes {
 		file := filesByIndex[authIndex]
+		caps := quota.CapabilitiesForFile(file)
 		effectivePause := pauseSettings.EffectiveFor(authIndex)
+		// Only a credential whose windows gate its whole schedule can be paused, so
+		// only it earns the denser Dirty-on-Traffic polling the threshold needs.
+		canAutoPause := caps.AutoPauseSupported && effectivePause.IsActive()
 		candidate := quota.AutoRefreshCandidate{
 			Provider:             quota.DetectProvider(file.Type, file.Provider),
 			IsDisabled:           file.Disabled,
-			IsSupported:          quota.CapabilitiesForFile(file).RefreshSupported,
+			IsSupported:          caps.RefreshSupported,
 			LastAttemptAtMS:      lastAttempts[authIndex],
 			LastClearAttemptAtMS: lastClearAttempts[authIndex],
-			AutoPauseEnabled:     effectivePause.IsActive(),
+			AutoPauseEnabled:     canAutoPause,
 			DirtyAtMS:            dirtyMap[authIndex],
 		}
 		var prior *quota.NormalizedQuota
@@ -220,7 +224,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 			prior = normalizedQuotaFromSnapshot(authIndex, snapshot)
 			candidate.LastObservedAtMS = snapshot.ObservedAtMS
 			candidate.ResetAtMS = quota.WindowResetTimes(prior.Windows)
-			candidate.IsNearAutoPause = quota.ShouldDirtyRefreshNearThreshold(effectivePause, prior.Windows)
+			candidate.IsNearAutoPause = canAutoPause && quota.ShouldDirtyRefreshNearThreshold(effectivePause, prior.Windows)
 		}
 		if recoverAtMS, ok := expiredCooldowns[authIndex]; ok {
 			candidate.ActiveCooldownExpiredAtMS = recoverAtMS

@@ -164,6 +164,7 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
     >
       <div className={styles['body']}>
         <p className={styles['intro']}>{t('auto_pause.description')}</p>
+        <p className={styles['hint']} data-testid="quota-auto-pause-scope">{t('auto_pause.scope_note')}</p>
 
         {!pref.loaded ? (
           pref.ready ? (

@@ -106,6 +106,68 @@ func TestEvaluateAutoPause(t *testing.T) {
 		}
 	})
 
+	t.Run("gates the account-wide window of every supported provider", func(t *testing.T) {
+		// Each supported provider reads one account-wide 5-hour or weekly window, named by
+		// its kind or by its stated length. Its other windows (a daily bucket, a
+		// model-scoped quota, a monthly allowance) stay out of it.
+		cases := []struct {
+			name    string
+			window  QuotaWindow
+			gates   string
+			reasons string
+		}{
+			{"kimi 5-hour", QuotaWindow{ID: "kimi_0", Kind: "five_hour", Scope: "standard"}, "five_hour", ""},
+			{"kimi weekly", QuotaWindow{ID: "kimi_1", Kind: "weekly", Scope: "standard"}, "weekly", ""},
+			{"kimi model-scoped", QuotaWindow{ID: "kimi_2", Kind: "five_hour", Scope: "model", Model: "kimi-k2"}, "", "a model quota does not gate the credential"},
+			{"kimi custom period", QuotaWindow{ID: "kimi_3", Kind: "custom", Scope: "standard", PeriodHours: floatPtr(5)}, "", "a declared custom kind is not the five-hour limit"},
+			{"codex custom 4.5-hour primary", QuotaWindow{ID: "custom_4.5h", Kind: "custom", Scope: "standard", PeriodHours: floatPtr(4.5)}, "", "Codex declares a 16200-second primary window as custom"},
+			{"codex custom 5-hour-period weekly", QuotaWindow{ID: "custom_7d", Kind: "custom", Scope: "standard", PeriodHours: floatPtr(168)}, "", "a declared custom kind is not the weekly limit"},
+			{"devin weekly", QuotaWindow{ID: "devin_weekly", Kind: "weekly", Scope: "standard"}, "weekly", ""},
+			{"devin daily", QuotaWindow{ID: "devin_daily", Kind: "daily", Scope: "standard"}, "", "a daily window is not a threshold window"},
+			{"xai weekly credit", QuotaWindow{ID: "xai_credit_usage", Scope: "standard", PeriodHours: floatPtr(168)}, "weekly", ""},
+			{"xai 5-hour credit", QuotaWindow{ID: "xai_credit_usage", Scope: "standard", PeriodHours: floatPtr(5)}, "five_hour", "a stated length names the window"},
+			{"xai non-weekly credit", QuotaWindow{ID: "xai_credit_usage", Scope: "standard", PeriodHours: floatPtr(24)}, "", "only a 5-hour or weekly length gates"},
+			{"meta weekly", QuotaWindow{ID: "meta_weekly", Kind: "weekly", Scope: "standard"}, "weekly", ""},
+			{"meta 5-hour usage window", QuotaWindow{ID: "meta_window", Scope: "standard", PeriodHours: floatPtr(300.0 / 60)}, "five_hour", "Meta states a length, not a kind"},
+			{"meta 7-day usage window", QuotaWindow{ID: "meta_window", Scope: "standard", PeriodHours: floatPtr(10080.0 / 60)}, "weekly", ""},
+			{"meta 3-hour usage window", QuotaWindow{ID: "meta_window", Scope: "standard", PeriodHours: floatPtr(180.0 / 60)}, "", "a length that names no threshold window does not gate"},
+		}
+		for _, tc := range cases {
+			window := tc.window
+			window.UsedPercent = floatPtr(99)
+			window.ResetAtMS = &future7d
+			got := EvaluateAutoPause(thresholds, []QuotaWindow{window}, nowMS)
+			switch {
+			case tc.gates == "":
+				if got != nil {
+					t.Errorf("%s: expected no breach (%s), got %+v", tc.name, tc.reasons, got)
+				}
+			case got == nil:
+				t.Errorf("%s: expected a %s breach", tc.name, tc.gates)
+			case got.WindowID != tc.gates:
+				t.Errorf("%s: breach window = %q, want %q", tc.name, got.WindowID, tc.gates)
+			}
+		}
+	})
+
+	t.Run("never pauses a credential whose windows are model-group pools", func(t *testing.T) {
+		// An Antigravity or plugin credential publishes one pool per model group. OMC's
+		// only scheduling write is the whole-credential disable, so even full exhaustion
+		// of every pool must not pause: the console offers no rule that could act.
+		windows := []QuotaWindow{
+			{ID: "ag_Gemini Models_5h", Label: "Gemini Models · 5h", Scope: "group", ModelFamilies: []string{"gemini"}, UsedPercent: floatPtr(100), RemainingPercent: floatPtr(0), ResetAtMS: &future5h},
+			{ID: "ag_Gemini Models_weekly", Label: "Gemini Models · Weekly", Scope: "group", ModelFamilies: []string{"gemini"}, UsedPercent: floatPtr(100), RemainingPercent: floatPtr(0), ResetAtMS: &future7d},
+			{ID: "ag_Claude and GPT models_5h", Label: "Claude and GPT models · 5h", Scope: "group", ModelFamilies: []string{"claude", "gpt"}, UsedPercent: floatPtr(100), RemainingPercent: floatPtr(0), ResetAtMS: &future5h},
+			{ID: "ag_Claude and GPT models_weekly", Label: "Claude and GPT models · Weekly", Scope: "group", ModelFamilies: []string{"claude", "gpt"}, UsedPercent: floatPtr(100), RemainingPercent: floatPtr(0), ResetAtMS: &future7d},
+		}
+		if got := EvaluateAutoPause(thresholds, windows, nowMS); got != nil {
+			t.Fatalf("expected no breach for model-group pools, got %+v", got)
+		}
+		if ShouldDirtyRefreshNearThreshold(thresholds, windows) {
+			t.Fatal("model-group pools must not tighten Dirty-on-Traffic polling")
+		}
+	})
+
 	t.Run("does not pause without valid future reset_at", func(t *testing.T) {
 		windows := []QuotaWindow{
 			{ID: "five_hour", Scope: "standard", UsedPercent: floatPtr(95), ResetAtMS: nil},

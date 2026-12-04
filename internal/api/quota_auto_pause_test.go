@@ -402,6 +402,11 @@ func TestQuotaAutoPauseHeadersLifecycleSuppressionAndAutoResume(t *testing.T) {
 			if !item.Disabled || item.AutoPause == nil || !item.AutoPause.IsActive || item.AutoPause.ThresholdPercent != 90 {
 				t.Fatalf("codex-1 quota DTO = %+v", item)
 			}
+			// The console hides the per-credential editor on capabilities without auto-pause,
+			// so this flag has to survive the projection for a credential that was paused.
+			if !item.Capabilities.AutoPauseSupported {
+				t.Fatalf("codex-1 capabilities = %+v, want auto_pause_supported", item.Capabilities)
+			}
 			foundAutoPause = true
 		}
 		if item.AuthIndex == "codex-manual" && item.AutoPause != nil {
@@ -1749,4 +1754,59 @@ func TestQuotaAutoPauseCreditRedemptionRetriesFailedExtension(t *testing.T) {
 
 func managementAuthFileForTest(id, name, authIndex, provider string) management.AuthFile {
 	return management.AuthFile{ID: id, Name: name, AuthIndex: authIndex, Type: provider, Provider: provider}
+}
+
+// TestQuotaAutoPauseSkipsProvidersWithoutWholeScheduleWindows covers credentials a
+// threshold cannot honestly act on: Antigravity and plugin credentials publish one
+// quota pool per model group, and OMC's only scheduling write disables the whole
+// credential. Header evidence relayed for them is real but must not pause, or one
+// exhausted pool would stop every model the credential still serves.
+func TestQuotaAutoPauseSkipsProvidersWithoutWholeScheduleWindows(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
+
+	fixture := &autoPauseFixture{
+		files: []map[string]any{
+			{"id": "f-ag", "name": "antigravity-1.json", "auth_index": "ag-1", "type": "antigravity", "provider": "antigravity"},
+			{"id": "f-plugin", "name": "codebuddy-1.json", "auth_index": "plugin-1", "type": "codebuddy", "provider": "codebuddy",
+				"supports_quota": true, "quota_provider": "codebuddy"},
+		},
+	}
+	handler, _, _ := newAutoPauseTestEnv(t, fixture, false)
+	handler.nowFn = func() time.Time { return now }
+
+	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90,"weekly_max_used_percent":95}`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both credentials carry a fully utilized Codex 5-hour window in their headers.
+	for _, authIndex := range []string{"ag-1", "plugin-1"} {
+		raw := fmt.Sprintf(`{"request_id":"r-%s","auth_index":%q,"provider":"codex","timestamp":%q,"response_headers":{"x-codex-active-limit":"codex","x-codex-primary-used-percent":"99","x-codex-primary-window-minutes":"300","x-codex-primary-reset-after-seconds":"1800"}}`,
+			authIndex, authIndex, now.Format(time.RFC3339))
+		event, err := usage.DecodeEvent(raw, "default", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if event.QuotaSignal == nil {
+			t.Fatalf("%s: expected a decoded quota signal", authIndex)
+		}
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			authIndex: {signal: event.QuotaSignal, timestampMS: event.TimestampMS},
+		})
+		if rec, err := handler.repo.GetQuotaAutoPause(ctx, authIndex); err != nil || rec != nil {
+			t.Fatalf("%s: header evidence must not pause this provider, got %+v err=%v", authIndex, rec, err)
+		}
+	}
+
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	for _, file := range fixture.files {
+		if disabled, _ := file["disabled"].(bool); disabled {
+			t.Fatalf("%v was disabled by auto-pause", file["name"])
+		}
+	}
+	if fixture.statusPatchAttempts != 0 {
+		t.Fatalf("CPA status writes attempted = %d, want 0", fixture.statusPatchAttempts)
+	}
+
 }

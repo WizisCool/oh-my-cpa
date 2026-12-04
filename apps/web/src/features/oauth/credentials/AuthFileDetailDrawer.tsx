@@ -109,6 +109,13 @@ interface AuthFileDetailDrawerProps {
   /** The provider the list files this credential under, which names and marks it here too. */
   provider?: string;
   pluginLogos?: PluginOAuthLogos;
+  /**
+   * Whether this credential's windows gate its whole schedule, so a threshold pause
+   * can act on it. `undefined` means the reading is not available yet and the rule
+   * editor stays visible; `false` hides it, because a rule that cannot pause anything
+   * would claim protection the credential does not have.
+   */
+  autoPauseSupported?: boolean;
   initialSection?: 'overview' | 'renewal' | 'configuration' | 'models';
   /**
    * Whether the safe fields may be written. The write is keyed by file name, so a
@@ -224,6 +231,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   canEdit = false,
   provider,
   pluginLogos,
+  autoPauseSupported,
 }) => {
   const t = useT();
   const modal = useConfirmModal();
@@ -246,7 +254,13 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const [autoPauseBaseline, setAutoPauseBaseline] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
   const [autoPauseRemembered, setAutoPauseRemembered] = useState<AutoPauseRuleValues>(EMPTY_AUTO_PAUSE_RULES);
   const isCredentialDirty = !sameFormValues(draft, baseline) || !isSameCredentialPolicy(policy, policyBaseline);
-  const isAutoPauseDirty = !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
+  // A credential without whole-schedule windows has no rule to edit, and one whose reading
+  // has not arrived yet has no confirmed answer. The section stays visible in both cases so
+  // the layout does not jump, but its controls stay inert until support is confirmed: a
+  // draft made before then could otherwise be saved as a rule the evaluator never applies.
+  const isAutoPauseVisible = Boolean(file?.auth_index) && autoPauseSupported !== false;
+  const canAutoPause = Boolean(file?.auth_index) && autoPauseSupported === true;
+  const isAutoPauseDirty = canAutoPause && !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
   const isDirty = isCredentialDirty || isAutoPauseDirty;
   const [modelFilter, setModelFilter] = useState('');
   const [activeSection, setActiveSection] = useState<'overview' | 'renewal' | 'configuration' | 'models'>(initialSection);
@@ -566,7 +580,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
         : t('af.rename_control'));
       return;
     }
-    const hasAutoPauseChange = Boolean(file.auth_index) && !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
+    const hasAutoPauseChange = canAutoPause && !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
     if (Object.keys(patch).length === 0 && !hasNameChange && !hasAutoPauseChange) {
       isPendingRef.current = false;
       setDraft(baseline);
@@ -1072,12 +1086,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                           </div>
                         </div>
 
-                        {file.auth_index && (
+                        {isAutoPauseVisible && (
                           <div className={styles['policy']} data-testid="credential-auto-pause-section">
                             <h4 className={styles['policy-title']}>{t('auto_pause.credential_section')}</h4>
                             <Segmented
                               value={autoPause.mode}
-                              disabled={!autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
+                              disabled={!canAutoPause || !autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
                               onChange={(val) => {
                                 const mode = val as QuotaAutoPauseOverrideMode;
                                 if (mode === 'custom') {
@@ -1106,7 +1120,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                             {autoPause.mode === 'custom' && (
                               <AutoPauseRules
                                 idPrefix="af-auto-pause"
-                                disabled={!autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
+                                disabled={!canAutoPause || !autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
                                 value={{
                                   fiveHour: autoPauseRemainingThreshold(autoPause.five_hour_max_used_percent),
                                   weekly: autoPauseRemainingThreshold(autoPause.weekly_max_used_percent),

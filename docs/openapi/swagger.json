@@ -26060,6 +26060,10 @@
     "quota.QuotaCapabilities": {
       "type": "object",
       "properties": {
+        "auto_pause_supported": {
+          "description": "AutoPauseSupported reports that this credential's windows gate the whole\nschedule -- one account-wide 5-hour or weekly window, not a pool per model\ngroup -- so pausing on a threshold cannot strand capacity it still serves.",
+          "type": "boolean"
+        },
         "clear_cooldown_supported": {
           "type": "boolean"
         },

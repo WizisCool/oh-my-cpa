@@ -581,6 +581,12 @@ func (h *Handler) processAutoPauseSignalsWithFiles(
 		}
 
 		if item.signal != nil {
+			if !quota.CapabilitiesForFile(file).AutoPauseSupported {
+				// The header evidence is real, but this provider's schedule is not
+				// whole-credential: pausing it would stop every model it still serves.
+				h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				continue
+			}
 			if isRetry && h.hasNewerAcceptedSnapshot(ctx, authIndex, item.timestampMS, snapshots) {
 				h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
 				continue
@@ -780,6 +786,9 @@ func (h *Handler) evaluateAutoPauseForReadingWithSettings(
 		return false
 	}
 	if isUsable, _ := quota.ReadOutcome(reading, nil); !isUsable {
+		return false
+	}
+	if !quota.CapabilitiesForFile(file).AutoPauseSupported {
 		return false
 	}
 	authIndex := strings.TrimSpace(file.AuthIndex)
