@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AuthFileDetailDrawer } from '../src/components/authFiles/AuthFileDetailDrawer';
 import { OAuthModelRulesDrawer } from '../src/components/authFiles/OAuthModelRulesDrawer';
@@ -366,6 +366,37 @@ it('renders global auto-pause thresholds and resumes an actively paused credenti
     const resumeBtn = screen.getByTestId(`auto-pause-resume-${FILE.auth_index}`);
     fireEvent.click(resumeBtn);
     await waitFor(() => expect(onResumeCredential).toHaveBeenCalledTimes(1));
+  } finally {
+    view.unmount();
+  }
+});
+
+it('restores a switched-off threshold after QuotaAutoPauseDrawer closes and reopens', async () => {
+  installOmcApi({
+    preferences: { omc_quota_auto_pause: { five_hour_max_used_percent: null, weekly_max_used_percent: null } },
+  });
+  const nowMS = Date.parse('2026-10-10T10:00:00Z');
+  let setDrawerOpen: (open: boolean) => void = () => {};
+  const Host = () => {
+    const [open, setOpen] = useState(true);
+    setDrawerOpen = setOpen;
+    return <QuotaAutoPauseDrawer open={open} onClose={() => setOpen(false)} records={[]} nowMS={nowMS} onResumeCredential={vi.fn().mockResolvedValue(true)} />;
+  };
+  const view = renderWithOmc(<Host />);
+  try {
+    fireEvent.click(await screen.findByTestId('auto-pause-five-hour-switch'));
+    const input = await screen.findByTestId('auto-pause-five-hour-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '30' } });
+    fireEvent.blur(input);
+    fireEvent.click(screen.getByTestId('auto-pause-five-hour-switch'));
+
+    // The drawer body unmounts while closed; the parent drawer component stays mounted.
+    act(() => setDrawerOpen(false));
+    await waitFor(() => expect(screen.queryByTestId('auto-pause-five-hour-switch')).toBeNull());
+    act(() => setDrawerOpen(true));
+
+    fireEvent.click(await screen.findByTestId('auto-pause-five-hour-switch'));
+    expect((await screen.findByTestId('auto-pause-five-hour-input') as HTMLInputElement).value).toBe('30');
   } finally {
     view.unmount();
   }
