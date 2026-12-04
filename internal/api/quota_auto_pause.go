@@ -34,6 +34,7 @@ type quotaAutoPauseSignal struct {
 type quotaAutoPauseState struct {
 	policyMu             sync.Mutex
 	mu                   sync.Mutex
+	pendingExtensions    map[string]repository.QuotaAutoPauseRecord
 	dirtyAtMS            map[string]int64
 	pending              map[string]quotaAutoPauseSignal
 	retrySignals         map[string]quotaAutoPauseSignal
@@ -285,6 +286,28 @@ func (s *quotaAutoPauseState) snapshotPendingManualSync() map[string]bool {
 	return maps.Clone(s.pendingManualSync)
 }
 
+func (s *quotaAutoPauseState) setPendingExtension(authIndex string, rec *repository.QuotaAutoPauseRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rec == nil {
+		delete(s.pendingExtensions, authIndex)
+		return
+	}
+	if s.pendingExtensions == nil {
+		s.pendingExtensions = make(map[string]repository.QuotaAutoPauseRecord)
+	}
+	s.pendingExtensions[authIndex] = *rec
+}
+
+func (s *quotaAutoPauseState) pendingExtension(authIndex string) (repository.QuotaAutoPauseRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.pendingExtensions[authIndex]
+	return rec, ok
+}
+
+// forgetExcept leaves pendingExtensions alone: dropping a retry signal would let a
+// later round resume against a deadline this process already knows is obsolete.
 func (s *quotaAutoPauseState) forgetExcept(current map[string]management.AuthFile) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -958,9 +981,16 @@ func (h *Handler) applyQuotaAutoPause(
 		savedRecord = &record
 		auditDetails["threshold_percent"] = liveThreshold
 		return nil
+	}, func() error {
+		// Admission is ordered with header acceptance at the watermark mutex,
+		// after the CPA backup and without holding that mutex on network I/O.
+		if h.now().UnixMilli() >= breach.ResetAtMS || h.quotaAutoPause.hasNewerAcceptedEvidence(authIndex, observationMS) {
+			return errAutoPauseStateMismatch
+		}
+		return nil
 	})
 	if err != nil {
-		if savedRecord != nil && (operations.IsCredentialStatusRejected(err) || shouldRollbackAfterAmbiguousCPADisable(ctx, client, *savedRecord)) {
+		if savedRecord != nil && (errors.Is(err, errAutoPauseStateMismatch) || operations.IsCredentialStatusRejected(err) || shouldRollbackAfterAmbiguousCPADisable(ctx, client, *savedRecord)) {
 			restoreCtx, cancel := context.WithTimeout(context.Background(), autoPauseAuditTimeout)
 			if prevRecord != nil {
 				_ = h.repo.SaveQuotaAutoPause(restoreCtx, *prevRecord)
@@ -1157,10 +1187,10 @@ func (h *Handler) reconcileAutoPausesInRound(
 		}
 
 		target := operations.CredentialTarget{Name: file.Name, AuthIndex: rec.AuthIndex}
-		mismatchSawUnresolvedSync := false
+		shouldPreservePause := false
 		err := h.operationsService().SetCredentialStatusChecked(ctx, target, false, func(live management.AuthFile) error {
 			if h.quotaAutoPause.hasPendingManualSync(rec.AuthIndex) {
-				mismatchSawUnresolvedSync = true
+				shouldPreservePause = true
 				return errAutoPauseStateMismatch
 			}
 			if !live.Disabled {
@@ -1175,17 +1205,25 @@ func (h *Handler) reconcileAutoPausesInRound(
 				return curErr
 			}
 			if cur == nil || !cur.IsActivePause() || cur.PendingVerify || cur.RecoverAtMS > h.now().UnixMilli() {
-				mismatchSawUnresolvedSync = true
+				shouldPreservePause = true
 				return errAutoPauseStateMismatch
 			}
 			if *cur.PausedAtMS != pausedAtMS {
+				return errAutoPauseStateMismatch
+			}
+			shouldWait, err := h.reconcileExtendedAutoPause(ctx, live, *cur)
+			if err != nil {
+				return err
+			}
+			if shouldWait {
+				shouldPreservePause = true
 				return errAutoPauseStateMismatch
 			}
 			return nil
 		})
 		if err != nil {
 			if errors.Is(err, errAutoPauseStateMismatch) {
-				if !mismatchSawUnresolvedSync {
+				if !shouldPreservePause {
 					_ = h.repo.DeleteQuotaAutoPauseIfPausedAt(ctx, rec.AuthIndex, pausedAtMS)
 				}
 			} else {
@@ -1225,6 +1263,7 @@ func (h *Handler) recordOperationsAutoPauseSync(authIndex string, isDisabled boo
 		return
 	}
 	h.quotaAutoPause.clearPendingManualSync(authIndex, isDisabled)
+	h.quotaAutoPause.setPendingExtension(authIndex, nil)
 }
 
 func (h *Handler) syncQuotaAutoPauseOnManualStatusChange(ctx context.Context, authIndex string, disabled bool) {
@@ -1316,13 +1355,15 @@ func (h *Handler) releaseQuotaAutoPauseOnCreditRedemption(
 		return false
 	}
 	if breach != nil {
-		rec.ReasonWindow = breach.WindowID
-		rec.UsedPercent = breach.UsedPercent
-		rec.ThresholdPercent = breach.ThresholdPercent
-		rec.ResetAtMS = breach.ResetAtMS
-		rec.RecoverAtMS = breach.RecoverAtMS
-		rec.UpdatedAtMS = nowMS
-		_ = h.repo.SaveQuotaAutoPause(ctx, *rec)
+		updated := autoPauseWithBreach(*rec, breach, nowMS)
+		if err := h.repo.SaveQuotaAutoPause(ctx, updated); err != nil {
+			h.quotaAutoPause.setPendingExtension(authIndex, &updated)
+			if h.logger != nil {
+				h.logger.Warn("could not save quota pause after credit redemption; will retry before resuming", "auth_index", authIndex, "error", err)
+			}
+		} else {
+			h.quotaAutoPause.setPendingExtension(authIndex, nil)
+		}
 		return false
 	}
 	auditDetails := map[string]any{
@@ -1344,7 +1385,7 @@ func (h *Handler) releaseQuotaAutoPauseOnCreditRedemption(
 			return errAutoPauseStateMismatch
 		}
 		return h.recordBackgroundAuditStrict(ctx, "quota.auto_resume", "auth_file", file.Name, "attempt", auditDetails)
-	})
+	}, nil)
 	if err != nil && !isAlreadyEnabled {
 		if !errors.Is(err, errAutoPauseStateMismatch) {
 			h.recordAuditWithoutRequest("quota.auto_resume", "auth_file", file.Name, "failure", map[string]any{
@@ -1356,10 +1397,63 @@ func (h *Handler) releaseQuotaAutoPauseOnCreditRedemption(
 		return false
 	}
 	_ = h.repo.DeleteQuotaAutoPauseIfPausedAt(ctx, authIndex, *rec.PausedAtMS)
+	h.quotaAutoPause.setPendingExtension(authIndex, nil)
 	if !isAlreadyEnabled {
 		h.recordAuditWithoutRequest("quota.auto_resume", "auth_file", file.Name, "success", auditDetails)
 	}
 	return true
+}
+
+func autoPauseWithBreach(rec repository.QuotaAutoPauseRecord, breach *quota.AutoPauseBreach, nowMS int64) repository.QuotaAutoPauseRecord {
+	rec.ReasonWindow = breach.WindowID
+	rec.UsedPercent = breach.UsedPercent
+	rec.ThresholdPercent = breach.ThresholdPercent
+	rec.ResetAtMS = breach.ResetAtMS
+	rec.RecoverAtMS = breach.RecoverAtMS
+	rec.UpdatedAtMS = nowMS
+	return rec
+}
+
+// reconcileExtendedAutoPause runs under the provider gate, after checking the live
+// identity and current ownership. Never resume against an obsolete deadline.
+func (h *Handler) reconcileExtendedAutoPause(ctx context.Context, live management.AuthFile, current repository.QuotaAutoPauseRecord) (bool, error) {
+	index := current.AuthIndex
+	if pending, ok := h.quotaAutoPause.pendingExtension(index); ok {
+		ownsSamePause := pending.PausedAtMS != nil && current.PausedAtMS != nil && *pending.PausedAtMS == *current.PausedAtMS
+		if ownsSamePause && matchesAutoPauseIdentity(live, pending) && pending.RecoverAtMS > current.RecoverAtMS {
+			if err := h.repo.SaveQuotaAutoPause(ctx, pending); err != nil {
+				return true, err
+			}
+			h.quotaAutoPause.setPendingExtension(index, nil)
+			return pending.RecoverAtMS > h.now().UnixMilli(), nil
+		}
+		h.quotaAutoPause.setPendingExtension(index, nil)
+	}
+	if current.Provider != "codex" {
+		return false, nil
+	}
+	// The quota snapshot is saved separately from pause ownership after redemption.
+	// When only the snapshot landed, it can recover the extension after a restart.
+	snapshots, err := h.repo.GetLatestQuotaSnapshots(ctx, []string{index})
+	if err != nil {
+		return true, err
+	}
+	snapshot, ok := snapshots[index]
+	if !ok || snapshot.Provider != current.Provider || snapshot.ObservedAtMS < current.UpdatedAtMS {
+		return false, nil
+	}
+	raw, isStored, err := h.repo.GetPreference(ctx, repository.PreferenceQuotaAutoPause)
+	if err != nil {
+		return true, err
+	}
+	reading := normalizedQuotaFromSnapshot(index, snapshot)
+	settings := quota.ResolveAutoPauseSettings(raw, isStored).EffectiveFor(index)
+	breach := quota.EvaluateAutoPause(settings, reading.Windows, snapshot.ObservedAtMS)
+	nowMS := h.now().UnixMilli()
+	if breach == nil || breach.RecoverAtMS <= max(current.RecoverAtMS, nowMS) {
+		return false, nil
+	}
+	return true, h.repo.SaveQuotaAutoPause(ctx, autoPauseWithBreach(current, breach, nowMS))
 }
 
 func projectQuotaAutoPauseDTO(file management.AuthFile, rec repository.QuotaAutoPauseRecord, ok bool) *QuotaAutoPauseDTO {

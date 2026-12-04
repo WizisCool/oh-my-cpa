@@ -239,7 +239,7 @@ func (s *Service) SetCredentialStatusChecked(ctx context.Context, target Credent
 	if err != nil {
 		return err
 	}
-	if err := SetCredentialStatusCheckedUnderGate(ctx, client, target, isDisabled, verify); err != nil {
+	if err := SetCredentialStatusCheckedUnderGate(ctx, client, target, isDisabled, verify, nil); err != nil {
 		return err
 	}
 	if s.Notify != nil {
@@ -250,7 +250,7 @@ func (s *Service) SetCredentialStatusChecked(ctx context.Context, target Credent
 
 // SetCredentialStatusCheckedUnderGate is the checked status write for callers
 // already holding the provider write gate.
-func SetCredentialStatusCheckedUnderGate(ctx context.Context, client *management.Client, target CredentialTarget, isDisabled bool, verify func(management.AuthFile) error) error {
+func SetCredentialStatusCheckedUnderGate(ctx context.Context, client *management.Client, target CredentialTarget, isDisabled bool, verify func(management.AuthFile) error, admit func() error) error {
 	file, err := resolveAuthFileForStatus(ctx, client, target, true)
 	if err != nil {
 		return err
@@ -260,7 +260,7 @@ func SetCredentialStatusCheckedUnderGate(ctx context.Context, client *management
 			return err
 		}
 	}
-	_, err = client.PatchAuthFileStatus(ctx, file.Name, file.AuthIndex, isDisabled)
+	_, err = client.PatchAuthFileStatusWithAdmission(ctx, file.Name, file.AuthIndex, isDisabled, admit)
 	return err
 }
 

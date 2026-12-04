@@ -146,10 +146,19 @@ var errUnreadableAnswer = errors.New("decode CPA response")
 
 // do sends a gated request and decodes its JSON answer.
 func (c *Client) do(request *http.Request, output any) (ResponseMeta, error) {
+	return c.doWithAdmission(request, output, nil)
+}
+
+func (c *Client) doWithAdmission(request *http.Request, output any, admit func() error) (ResponseMeta, error) {
 	if err := c.requireManagementV8(request.Context()); err != nil {
 		return ResponseMeta{}, err
 	}
 	request.Header.Set("Accept", "application/json")
+	if admit != nil {
+		if err := admit(); err != nil {
+			return ResponseMeta{}, err
+		}
+	}
 	response, meta, err := c.send(request)
 	if err != nil {
 		return meta, err

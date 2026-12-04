@@ -42,6 +42,12 @@ func (c *Client) ResetQuota(ctx context.Context, authIndex string) error {
 // HTTP caller. For a credential that lives in the configuration file CPA saves
 // that file in the v8 layout, so the stored one is kept first.
 func (c *Client) PatchAuthFileStatus(ctx context.Context, name, authIndex string, disabled bool) (map[string]any, error) {
+	return c.PatchAuthFileStatusWithAdmission(ctx, name, authIndex, disabled, nil)
+}
+
+// PatchAuthFileStatusWithAdmission runs an optional final check after the
+// backup, just before dispatch. A refused check does not send the PATCH.
+func (c *Client) PatchAuthFileStatusWithAdmission(ctx context.Context, name, authIndex string, disabled bool, admit func() error) (map[string]any, error) {
 	if _, err := c.keepStoredConfig(WithBackupReason(ctx, BackupReasonCredentialStatus)); err != nil {
 		return nil, err
 	}
@@ -50,8 +56,16 @@ func (c *Client) PatchAuthFileStatus(ctx context.Context, name, authIndex string
 		"auth_index": strings.TrimSpace(authIndex),
 		"disabled":   disabled,
 	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	request, err := c.newRequest(ctx, http.MethodPatch, "/credentials/status", bytes.NewReader(data), "application/json")
+	if err != nil {
+		return nil, err
+	}
 	var response map[string]any
-	if err := c.doJSONBody(ctx, http.MethodPatch, "/credentials/status", payload, &response); err != nil {
+	if _, err := c.doWithAdmission(request, &response, admit); err != nil {
 		return nil, err
 	}
 	return response, nil

@@ -3605,7 +3605,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Set the disabled state of a uniquely resolved CPA credential. By default the coordinator may accept a write for later flush. Set X-OMC-Sync to 1 to wait for CPA.",
+        "description": "Set the disabled state of a uniquely resolved CPA credential. Disabling an auto-paused credential waits for CPA. Other writes may be accepted for later flush unless X-OMC-Sync is 1.",
         "consumes": [
           "application/json"
         ],

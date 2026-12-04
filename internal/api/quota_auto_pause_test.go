@@ -32,6 +32,8 @@ type autoPauseFixture struct {
 	statusPatchApplyBeforeErr bool
 	statusPatchAttempts       int
 	onAuthFilesRead           func()
+	onStoredConfigRead        func()
+	onStatusPatch             func(bool)
 	statusPatches             []struct {
 		name      string
 		authIndex string
@@ -70,7 +72,7 @@ func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (
 	}
 	fixture.mu.Unlock()
 
-	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") != "Bearer "+managementKey {
 			writer.WriteHeader(http.StatusUnauthorized)
 			return
@@ -79,6 +81,11 @@ func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (
 		switch request.URL.Path {
 		case "/v8/management/config/config-version":
 			_, _ = writer.Write([]byte(`8`))
+		case "/v0/management/config.yaml":
+			if fixture.onStoredConfigRead != nil {
+				fixture.onStoredConfigRead()
+			}
+			_, _ = writer.Write([]byte("config-version: 8\n"))
 		case "/v8/management/config.yaml":
 			writer.Header().Set("Content-Type", "application/yaml")
 			_, _ = writer.Write([]byte("observability:\n  logs:\n    debug: false\n"))
@@ -113,6 +120,7 @@ func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (
 			}
 			fixture.mu.Lock()
 			fixture.statusPatchAttempts++
+			onPatch := fixture.onStatusPatch
 			patchErrCode := fixture.statusPatchErrCode
 			patchErrBody := fixture.statusPatchErrBody
 			applyBeforeErr := fixture.statusPatchApplyBeforeErr
@@ -124,6 +132,9 @@ func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (
 				}
 			}
 			fixture.mu.Unlock()
+			if onPatch != nil {
+				onPatch(req.Disabled)
+			}
 			if patchErrCode != 0 {
 				writer.WriteHeader(patchErrCode)
 				if patchErrBody == "" {
@@ -1504,6 +1515,236 @@ func TestQuotaAutoPauseReviewHardeningScenarios(t *testing.T) {
 			t.Fatalf("Codex 429 fallback should fire once and pace repeats, reads delta=%d", readsAfter429-readsBefore429)
 		}
 	})
+}
+
+func TestQuotaAutoPauseNewEvidenceWhilePreparingStatusWrite(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	now := time.Now().UTC().Truncate(time.Second)
+	reset := now.Add(time.Hour).Unix()
+	backupStarted := make(chan struct{})
+	allowBackup := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(allowBackup) }) }
+	fixture := &autoPauseFixture{
+		files: []map[string]any{{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex"}},
+		onStoredConfigRead: func() {
+			close(backupStarted)
+			<-allowBackup
+		},
+	}
+	handler, _, _ := newAutoPauseTestEnv(t, fixture, false)
+	defer release()
+	handler.nowFn = func() time.Time { return now }
+	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90}`); err != nil {
+		t.Fatal(err)
+	}
+	signal := func(at time.Time, used int) map[string]quotaAutoPauseSignal {
+		raw := fmt.Sprintf(`{"request_id":"r-%d","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"%d","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`, used, at.Format(time.RFC3339), used, reset)
+		event, err := usage.DecodeEvent(raw, "default", at)
+		if err != nil || event.QuotaSignal == nil {
+			t.Fatalf("decode quota signal: %+v, %v", event.QuotaSignal, err)
+		}
+		return map[string]quotaAutoPauseSignal{"codex-1": {signal: event.QuotaSignal, timestampMS: event.TimestampMS}}
+	}
+	handler.quotaAutoPause.retainBatchForRetry(signal(now.Add(-time.Minute), 95), now.UnixMilli())
+	done := make(chan error, 1)
+	go func() {
+		_, err := handler.runQuotaAutoRefreshRound(ctx)
+		done <- err
+	}()
+	select {
+	case <-backupStarted:
+	case err := <-done:
+		t.Fatalf("round did not reach status-write preparation: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	// The old breach already passed its live checks, but has not been sent to CPA.
+	handler.processAutoPauseSignals(ctx, signal(now, 40))
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	fixture.mu.Lock()
+	writes := fixture.statusPatchAttempts
+	fixture.mu.Unlock()
+	if writes != 0 {
+		t.Fatalf("sent %d status patches after accepting newer healthy quota evidence", writes)
+	}
+	if pause, err := handler.repo.GetQuotaAutoPause(ctx, "codex-1"); err != nil || pause != nil {
+		t.Fatalf("cancelled write left tentative pause ownership: %+v, %v", pause, err)
+	}
+}
+
+func TestQuotaAutoPauseCoordinatorPersistsManualDisableBeforeAck(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	now := time.Now()
+	arrived := make(chan struct{})
+	allowPatch := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(allowPatch) }) }
+	fixture := &autoPauseFixture{
+		files: []map[string]any{{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "disabled": true}},
+		onStatusPatch: func(disabled bool) {
+			if disabled {
+				close(arrived)
+				<-allowPatch
+			}
+		},
+	}
+	handler, server, client := newAutoPauseTestEnv(t, fixture, false)
+	if err := handler.EnableStateCoordinator(ctx, StateCoordinatorOptions{DebounceWindow: time.Minute, MaxBatchWait: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+	defer release()
+	recovery := now.Add(2 * time.Hour)
+	pausedAt := now.UnixMilli()
+	provider, account := credentialAutoPauseIdentity(managementAuthFileForTest("f-1", "codex-1.json", "codex-1", "codex"))
+	if err := handler.repo.SaveQuotaAutoPause(ctx, repository.QuotaAutoPauseRecord{
+		AuthIndex: "codex-1", FileName: "codex-1.json", Provider: provider, AccountID: account,
+		ReasonWindow: "five_hour", PausedAtMS: &pausedAt, ResetAtMS: recovery.Add(-time.Minute).UnixMilli(),
+		RecoverAtMS: recovery.UnixMilli(), UpdatedAtMS: pausedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Use the default path (no sync header), with a name-only target.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, server.URL+"/api/v1/management/auth-files/status", strings.NewReader(`{"name":"codex-1.json","disabled":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	type result struct {
+		resp *http.Response
+		err  error
+	}
+	finished := make(chan result, 1)
+	go func() {
+		resp, err := client.Do(req)
+		finished <- result{resp: resp, err: err}
+	}()
+	select {
+	case <-arrived:
+	case outcome := <-finished:
+		if outcome.resp == nil {
+			t.Fatal(outcome.err)
+		}
+		outcome.resp.Body.Close()
+		t.Fatalf("acknowledged status %d without flushing the manual disable", outcome.resp.StatusCode)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	pause, err := handler.repo.GetQuotaAutoPause(ctx, "codex-1")
+	if err != nil || pause == nil || pause.ManualDisablePendingAtMS == nil {
+		t.Fatalf("CPA write started without durable manual disable intent: pause=%+v err=%v", pause, err)
+	}
+	// A fresh handler sees the database and CPA, but none of the pending coordinator state.
+	restarted := NewHandler(handler.cfg, handler.repo, handler.cipher, nil, handler.auth)
+	restarted.nowFn = func() time.Time { return recovery }
+	if round, err := restarted.runQuotaAutoRefreshRound(ctx); err != nil || round.AutoResumed != 0 {
+		t.Fatalf("restarted before the flush completed: round=%+v err=%v", round, err)
+	}
+	fixture.mu.Lock()
+	attempts := fixture.statusPatchAttempts
+	fixture.mu.Unlock()
+	if attempts != 1 {
+		t.Fatalf("expected only the pending disable write, got %d CPA writes", attempts)
+	}
+	release()
+	outcome := <-finished
+	if outcome.err != nil {
+		t.Fatal(outcome.err)
+	}
+	defer outcome.resp.Body.Close()
+	if outcome.resp.StatusCode != http.StatusOK {
+		t.Fatalf("manual disable status after flush = %d", outcome.resp.StatusCode)
+	}
+}
+
+func TestQuotaAutoPauseCreditRedemptionRetriesFailedExtension(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Now().UTC().Truncate(time.Second)
+			reset5h := now.Add(time.Hour)
+			resetWeekly := now.Add(48 * time.Hour)
+			const index = "codex-1"
+			fixture := &autoPauseFixture{
+				files: []map[string]any{
+					{"id": "f-1", "name": "codex-1.json", "auth_index": index, "type": "codex", "disabled": true},
+				},
+				resetAtSec:       map[string]int64{index: reset5h.Unix()},
+				weeklyUsed:       map[string]int{index: 95},
+				weeklyResetAtSec: map[string]int64{index: resetWeekly.Unix()},
+			}
+			handler, server, client := newAutoPauseTestEnv(t, fixture, false)
+			handler.nowFn = func() time.Time { return now }
+			if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90,"weekly_max_used_percent":90}`); err != nil {
+				t.Fatal(err)
+			}
+			provider, account := credentialAutoPauseIdentity(managementAuthFileForTest("f-1", "codex-1.json", index, "codex"))
+			pausedAt := now.Add(-time.Minute).UnixMilli()
+			oldRecovery := reset5h.Add(quota.AUTO_REFRESH_RESET_GRACE)
+			if err := handler.repo.SaveQuotaAutoPause(ctx, repository.QuotaAutoPauseRecord{
+				AuthIndex: index, FileName: "codex-1.json", Provider: provider, AccountID: account,
+				ReasonWindow: "five_hour", UsedPercent: 95, ThresholdPercent: 90, PausedAtMS: &pausedAt,
+				ResetAtMS: reset5h.UnixMilli(), RecoverAtMS: oldRecovery.UnixMilli(), UpdatedAtMS: pausedAt,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := handler.repo.SQL().ExecContext(ctx, `CREATE TRIGGER reject_pause_extension BEFORE UPDATE OF recover_at_ms ON quota_auto_pauses
+				WHEN NEW.recover_at_ms > OLD.recover_at_ms BEGIN SELECT RAISE(ABORT, 'pause write failed'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if !restart {
+				// When neither write lands, the running process still knows about the breach.
+				if _, err := handler.repo.SQL().ExecContext(ctx, `CREATE TRIGGER reject_quota_snapshot BEFORE INSERT ON quota_snapshots
+					BEGIN SELECT RAISE(ABORT, 'snapshot write failed'); END`); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			resp, body := doJSON(t, client, http.MethodPost, server.URL+"/api/v1/management/quota/redeem-credit", `{"auth_index":"codex-1"}`)
+			var redeemed QuotaRedeemCreditResponseDTO
+			if err := json.Unmarshal(body, &redeemed); err != nil || resp.StatusCode != http.StatusOK ||
+				redeemed.Status != "ok" || redeemed.CreditID != "cred-1" || redeemed.Quota == nil || !redeemed.Quota.Disabled {
+				t.Fatalf("redeem status=%d body=%s err=%v", resp.StatusCode, body, err)
+			}
+			if pause, err := handler.repo.GetQuotaAutoPause(ctx, index); err != nil || pause == nil || pause.RecoverAtMS != oldRecovery.UnixMilli() {
+				t.Fatalf("expected extension write to fail, pause=%+v err=%v", pause, err)
+			}
+			if restart {
+				handler = NewHandler(handler.cfg, handler.repo, handler.cipher, nil, handler.auth)
+				handler.nowFn = func() time.Time { return now }
+			}
+			now = oldRecovery
+			round, err := handler.runQuotaAutoRefreshRound(ctx)
+			fixture.mu.Lock()
+			attempts := fixture.statusPatchAttempts
+			fixture.mu.Unlock()
+			if err != nil || round.AutoResumed != 0 || attempts != 0 {
+				t.Fatalf("resumed at the old deadline: round=%+v writes=%d err=%v", round, attempts, err)
+			}
+
+			if _, err := handler.repo.SQL().ExecContext(ctx, `DROP TRIGGER reject_pause_extension`); err != nil {
+				t.Fatal(err)
+			}
+			if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.AutoResumed != 0 {
+				t.Fatalf("resumed while retrying the extension: round=%+v err=%v", round, err)
+			}
+			weeklyRecovery := resetWeekly.Add(quota.AUTO_REFRESH_RESET_GRACE)
+			if pause, err := handler.repo.GetQuotaAutoPause(ctx, index); err != nil || pause == nil || pause.ReasonWindow != "weekly" || pause.RecoverAtMS != weeklyRecovery.UnixMilli() {
+				t.Fatalf("weekly recovery not persisted: pause=%+v err=%v", pause, err)
+			}
+			now = weeklyRecovery
+			if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.AutoResumed != 1 {
+				t.Fatalf("did not resume after the weekly reset: round=%+v err=%v", round, err)
+			}
+		})
+	}
 }
 
 func managementAuthFileForTest(id, name, authIndex, provider string) management.AuthFile {

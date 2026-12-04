@@ -293,7 +293,7 @@ func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *h
 }
 
 // @Summary Enable or disable a credential auth file
-// @Description Set the disabled state of a uniquely resolved CPA credential. By default the coordinator may accept a write for later flush. Set X-OMC-Sync to 1 to wait for CPA.
+// @Description Set the disabled state of a uniquely resolved CPA credential. Disabling an auto-paused credential waits for CPA. Other writes may be accepted for later flush unless X-OMC-Sync is 1.
 // @Tags AuthFiles
 // @Accept json
 // @Produce json
@@ -336,10 +336,10 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 	trimmedAuthIndex := strings.TrimSpace(payload.AuthIndex)
 	if h.stateCoord != nil {
 		var useFallback bool
-		var canonicalSelector string
-		if env, readErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) (string, error) {
+		var target operations.CredentialTarget
+		if env, readErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) (operations.CredentialTarget, error) {
 			if state.AuthFilesUnavailable {
-				return "", errStateSliceUnavailable
+				return operations.CredentialTarget{}, errStateSliceUnavailable
 			}
 			matches := 0
 			var matched management.AuthFile
@@ -355,25 +355,35 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 				matches++
 			}
 			if matches != 1 {
-				return "", errStateSliceUnavailable
+				return operations.CredentialTarget{}, errStateSliceUnavailable
 			}
-			canonicalName := firstNonEmpty(matched.Name, matched.ID)
-			return encodeAuthFileSelector(canonicalName, strings.TrimSpace(matched.AuthIndex)), nil
+			return operations.CredentialTarget{Name: firstNonEmpty(matched.Name, matched.ID), AuthIndex: strings.TrimSpace(matched.AuthIndex)}, nil
 		}); readErr == nil {
-			canonicalSelector = env.Data
+			target = env.Data
 		} else {
 			useFallback = true
 		}
 
 		if !useFallback {
+			var shouldFlush func(context.Context) (bool, error)
+			if *payload.Disabled && !h.cfg.IsDemoMode && h.repo != nil && target.AuthIndex != "" {
+				// An acknowledged manual disable must outlive a restart. Check ownership
+				// under the same gate that creates it and serializes the CPA write.
+				shouldFlush = func(ctx context.Context) (bool, error) {
+					pause, err := h.repo.GetQuotaAutoPause(ctx, target.AuthIndex)
+					return pause != nil && pause.PausedAtMS != nil, err
+				}
+			}
+			canonicalSelector := encodeAuthFileSelector(target.Name, target.AuthIndex)
 			domain := statecoord.DomainKey(stateDomainAuthFileStatusPrefix + canonicalSelector)
-			version, mutErr := h.mutateCoordinatorWithAudit(
+			version, mutErr := h.mutateCoordinatorWithAuditAndFlushCheck(
 				request,
 				domain,
 				"auth_file.status_update",
 				"auth_file",
 				name,
 				map[string]any{"disabled": *payload.Disabled},
+				shouldFlush,
 				func(state *projectedConfigState) error {
 					if state.AuthFilesUnavailable {
 						useFallback = true
