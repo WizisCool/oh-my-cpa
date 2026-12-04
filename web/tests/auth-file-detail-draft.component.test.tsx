@@ -346,7 +346,11 @@ it('renders global auto-pause thresholds and resumes an actively paused credenti
     const fiveHourInput = await screen.findByTestId('auto-pause-five-hour-input') as HTMLInputElement;
     expect(fiveHourInput.value).toBe('10');
     fireEvent.change(fiveHourInput, { target: { value: '12' } });
-    // Switching the weekly window off stores no weekly threshold.
+    // Switching a window back on restores its last threshold; switching it off stores none.
+    fireEvent.click(screen.getByTestId('auto-pause-weekly-switch'));
+    expect(screen.queryByTestId('auto-pause-weekly-input')).toBeNull();
+    fireEvent.click(screen.getByTestId('auto-pause-weekly-switch'));
+    expect((await screen.findByTestId('auto-pause-weekly-input') as HTMLInputElement).value).toBe('5');
     fireEvent.click(screen.getByTestId('auto-pause-weekly-switch'));
     fireEvent.blur(fiveHourInput);
 
@@ -456,7 +460,7 @@ it('shows retry state in QuotaAutoPauseDrawer when preferences fail to load and 
     expect(fiveHourInput.value).toBe('15');
     expect(screen.queryByTestId('auto-pause-weekly-input')).toBeNull();
     // A stored threshold of 100 reads as off; 90% used reads as 10% remaining.
-    expect(screen.getByTestId('quota-auto-pause-overrides-list').textContent).toContain('5-hour off, weekly pauses below 10% remaining');
+    expect(screen.getByTestId('quota-auto-pause-overrides-list').textContent).toContain('5-hour off, weekly pauses at 10% remaining');
   } finally {
     view.unmount();
   }

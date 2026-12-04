@@ -1,6 +1,6 @@
 import { CredentialRecoveryPanel } from './CredentialRecoveryPanel';
 import { MetaLine } from '../common/MetaLine';
-import { AutoPauseRules } from './AutoPauseRules';
+import { AutoPauseRules, EMPTY_AUTO_PAUSE_RULES, type AutoPauseRuleValues } from './AutoPauseRules';
 import {
   DEFAULT_QUOTA_AUTO_PAUSE,
   QUOTA_AUTO_PAUSE_PREFERENCE,
@@ -243,6 +243,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   );
   const [autoPause, setAutoPause] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
   const [autoPauseBaseline, setAutoPauseBaseline] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
+  const [autoPauseRemembered, setAutoPauseRemembered] = useState<AutoPauseRuleValues>(EMPTY_AUTO_PAUSE_RULES);
   const isCredentialDirty = !sameFormValues(draft, baseline) || !isSameCredentialPolicy(policy, policyBaseline);
   const isAutoPauseDirty = !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
   const isDirty = isCredentialDirty || isAutoPauseDirty;
@@ -287,6 +288,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       const initialAutoPause = getAutoPauseOverride(autoPausePref.value, file.auth_index);
       setAutoPauseBaseline(initialAutoPause);
       setAutoPause(initialAutoPause);
+      setAutoPauseRemembered(EMPTY_AUTO_PAUSE_RULES);
     } else {
       currentSessionRef.current = 0;
       setDraft({});
@@ -295,6 +297,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       const emptyAutoPause: QuotaAutoPauseOverride = { mode: 'inherit', five_hour_max_used_percent: null, weekly_max_used_percent: null };
       setAutoPauseBaseline(emptyAutoPause);
       setAutoPause(emptyAutoPause);
+      setAutoPauseRemembered(EMPTY_AUTO_PAUSE_RULES);
     }
   }, [file?.name, file?.auth_index, open, resetPolicy]);
 
@@ -1089,7 +1092,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                                 { value: 'off', label: t('auto_pause.mode_off') },
                               ]}
                             />
-                            {autoPause.mode === 'inherit' && (
+                            {autoPause.mode === 'inherit' && autoPausePref.loaded && (
                               <div className={styles['policy-desc']}>
                                 {t('auto_pause.inherit_summary', {
                                   rules: describeAutoPauseRules(autoPausePref.value.five_hour_max_used_percent, autoPausePref.value.weekly_max_used_percent, t),
@@ -1103,6 +1106,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                                 value={{
                                   fiveHour: autoPauseRemainingThreshold(autoPause.five_hour_max_used_percent),
                                   weekly: autoPauseRemainingThreshold(autoPause.weekly_max_used_percent),
+                                }}
+                                remembered={autoPauseRemembered}
+                                onRememberedChange={setAutoPauseRemembered}
+                                fallback={{
+                                  fiveHour: autoPauseRemainingThreshold(autoPausePref.value.five_hour_max_used_percent),
+                                  weekly: autoPauseRemainingThreshold(autoPausePref.value.weekly_max_used_percent),
                                 }}
                                 onChange={(next) => handleAutoPauseChange({
                                   mode: 'custom',

@@ -15,9 +15,19 @@ export interface AutoPauseRuleValues {
   weekly: number | null;
 }
 
+export const EMPTY_AUTO_PAUSE_RULES: AutoPauseRuleValues = { fiveHour: null, weekly: null };
+
 interface AutoPauseRulesProps {
   value: AutoPauseRuleValues;
   onChange: (next: AutoPauseRuleValues) => void;
+  /**
+   * The threshold each window had when it was switched off, restored when it is switched back on.
+   * The owner keeps it beside its draft so it outlives the drawer body, which unmounts on close.
+   */
+  remembered: AutoPauseRuleValues;
+  onRememberedChange: (next: AutoPauseRuleValues) => void;
+  /** Where a window with nothing remembered starts, such as the global rule a credential inherits. */
+  fallback?: AutoPauseRuleValues;
   disabled?: boolean;
   idPrefix: string;
   testIdPrefix?: string;
@@ -28,15 +38,16 @@ interface RuleRowProps {
   label: string;
   value: number | null;
   onChange: (next: number | null) => void;
+  /** The value switching the window on restores. */
+  restoreValue: number;
+  onRemember: (value: number) => void;
   disabled?: boolean;
   testId?: string;
 }
 
-const RuleRow: React.FC<RuleRowProps> = ({ id, label, value, onChange, disabled, testId }) => {
+const RuleRow: React.FC<RuleRowProps> = ({ id, label, value, onChange, restoreValue, onRemember, disabled, testId }) => {
   const t = useT();
   const isEnabled = value !== null;
-  // Re-enabling a window restores the value it had before it was switched off.
-  const [lastValue, setLastValue] = React.useState(value ?? AUTO_PAUSE_DEFAULT_REMAINING_PERCENT);
 
   const [before, after = ''] = t('auto_pause.rule').split('{value}');
 
@@ -50,8 +61,8 @@ const RuleRow: React.FC<RuleRowProps> = ({ id, label, value, onChange, disabled,
           checked={isEnabled}
           disabled={disabled}
           onChange={(checked) => {
-            if (!checked && value !== null) setLastValue(value);
-            onChange(checked ? lastValue : null);
+            if (!checked && value !== null) onRemember(value);
+            onChange(checked ? restoreValue : null);
           }}
           data-testid={testId ? `${testId}-switch` : undefined}
         />
@@ -84,8 +95,20 @@ const RuleRow: React.FC<RuleRowProps> = ({ id, label, value, onChange, disabled,
 };
 
 /** The 5-hour and weekly auto-pause rules, each a switch and a remaining-quota threshold. */
-export const AutoPauseRules: React.FC<AutoPauseRulesProps> = ({ value, onChange, disabled, idPrefix, testIdPrefix }) => {
+export const AutoPauseRules: React.FC<AutoPauseRulesProps> = ({
+  value,
+  onChange,
+  remembered,
+  onRememberedChange,
+  fallback,
+  disabled,
+  idPrefix,
+  testIdPrefix,
+}) => {
   const t = useT();
+  const restoreValue = (window: keyof AutoPauseRuleValues) => (
+    remembered[window] ?? fallback?.[window] ?? AUTO_PAUSE_DEFAULT_REMAINING_PERCENT
+  );
   return (
     <div className={styles['card']}>
       <RuleRow
@@ -94,6 +117,8 @@ export const AutoPauseRules: React.FC<AutoPauseRulesProps> = ({ value, onChange,
         value={value.fiveHour}
         disabled={disabled}
         onChange={(fiveHour) => onChange({ ...value, fiveHour })}
+        restoreValue={restoreValue('fiveHour')}
+        onRemember={(fiveHour) => onRememberedChange({ ...remembered, fiveHour })}
         testId={testIdPrefix ? `${testIdPrefix}-five-hour` : undefined}
       />
       <RuleRow
@@ -102,6 +127,8 @@ export const AutoPauseRules: React.FC<AutoPauseRulesProps> = ({ value, onChange,
         value={value.weekly}
         disabled={disabled}
         onChange={(weekly) => onChange({ ...value, weekly })}
+        restoreValue={restoreValue('weekly')}
+        onRemember={(weekly) => onRememberedChange({ ...remembered, weekly })}
         testId={testIdPrefix ? `${testIdPrefix}-weekly` : undefined}
       />
     </div>

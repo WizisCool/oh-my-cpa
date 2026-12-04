@@ -158,7 +158,7 @@ export function autoPauseOverridesEqual(left: QuotaAutoPauseOverride, right: Quo
     && (left.weekly_max_used_percent ?? null) === (right.weekly_max_used_percent ?? null);
 }
 
-/** One line naming both window rules, e.g. "5-hour below 10%, weekly off". */
+/** One line naming both window rules, e.g. "5-hour pauses at 10% remaining, weekly off". */
 export function describeAutoPauseRules(
   fiveHourUsedPercent: number | null | undefined,
   weeklyUsedPercent: number | null | undefined,

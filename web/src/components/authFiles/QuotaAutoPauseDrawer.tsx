@@ -23,7 +23,7 @@ import { ToolButton } from '../common/ToolButton';
 import { DeleteOutlined, PlayCircleOutlined, SaveOutlined } from '../icons';
 import { CredentialMark } from '../LobeIcon';
 import { LoadFailure, useToast } from '../feedback';
-import { AutoPauseRules, type AutoPauseRuleValues } from './AutoPauseRules';
+import { AutoPauseRules, EMPTY_AUTO_PAUSE_RULES, type AutoPauseRuleValues } from './AutoPauseRules';
 import styles from './QuotaAutoPauseDrawer.module.css';
 
 interface QuotaAutoPauseDrawerProps {
@@ -63,6 +63,7 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
   );
   const [rules, setRules] = React.useState<AutoPauseRuleValues>(() => globalRules(pref.value));
   const [baseline, setBaseline] = React.useState<AutoPauseRuleValues>(() => globalRules(pref.value));
+  const [remembered, setRemembered] = React.useState<AutoPauseRuleValues>(EMPTY_AUTO_PAUSE_RULES);
   const [isSaving, setIsSaving] = React.useState(false);
   const [clearingAuthIndex, setClearingAuthIndex] = React.useState<string | null>(null);
   const [resumingKey, setResumingKey] = React.useState<string | null>(null);
@@ -185,6 +186,8 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
                 value={rules}
                 disabled={isMutating}
                 onChange={setRules}
+                remembered={remembered}
+                onRememberedChange={setRemembered}
               />
               <p className={styles['hint']}>{t('auto_pause.credential_hint', { tab: t('omc.tab_configuration') })}</p>
             </section>

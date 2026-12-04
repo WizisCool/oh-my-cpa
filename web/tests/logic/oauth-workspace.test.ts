@@ -1362,6 +1362,6 @@ test('quota auto-pause policy helpers and credentialStatusOf distinction', () =>
   assert.equal(pausedStatus.labelKey, 'auto_pause.status_paused');
   assert.equal(manualStatus.tone, 'neutral');
   assert.equal(manualStatus.labelKey, 'af.disabled');
-  assert.match(describeAutoPause(autoPausedProjection.records[0].quota!.auto_pause!, nowMS, en), /8% remaining \(below 10%\)/);
-  assert.equal(describeAutoPauseRules(90, 100, en), '5-hour pauses below 10% remaining, weekly off');
+  assert.match(describeAutoPause(autoPausedProjection.records[0].quota!.auto_pause!, nowMS, en), /8% remaining \(threshold 10%\)/);
+  assert.equal(describeAutoPauseRules(90, 100, en), '5-hour pauses at 10% remaining, weekly off');
 });
