@@ -36,6 +36,7 @@ export interface OAuthWorkspaceActions {
   download: (record: OAuthWorkspaceRecord) => void;
   deleteOne: (record: OAuthWorkspaceRecord) => Promise<void>;
   toggleOne: (record: OAuthWorkspaceRecord) => Promise<void>;
+  resumeOne: (record: OAuthWorkspaceRecord) => Promise<boolean>;
   isTogglingStatus: (record: OAuthWorkspaceRecord) => boolean;
   batchStatus: (disabled: boolean, records: OAuthWorkspaceRecord[]) => Promise<void>;
   batchRefresh: (records: OAuthWorkspaceRecord[]) => Promise<void>;
@@ -339,19 +340,9 @@ export function useOAuthWorkspaceActions(
     t,
   ]);
 
-  const toggleOne = React.useCallback(async (record: OAuthWorkspaceRecord) => {
+  const setStatusOne = React.useCallback(async (record: OAuthWorkspaceRecord, nextDisabled: boolean, waitForFlush = false): Promise<boolean> => {
     const latest = recordsRef.current.find((candidate) => candidate.key === record.key) ?? record;
-    if (!latest.canToggleFile) return;
-    // Read newest optimistic state directly from the Query cache so rapid reversals
-    // (on -> off -> on) always invert the latest displayed state on the exact click frame
-    // without acquiring workspace-wide operationLockRef or disabling the switch.
-    const cachedFiles = queryClient.getQueryData<ManagementAuthFilesResponse>(['management-auth-files'])?.files;
-    const cachedFile = cachedFiles?.find(
-      (candidate) =>
-        candidate.name === latest.fileName &&
-        (!latest.authIndex || !candidate.auth_index || candidate.auth_index === latest.authIndex),
-    ) ?? latest.file;
-    const nextDisabled = !isAuthFileDisabled(cachedFile);
+    if (!latest.canToggleFile) return false;
 
     // Apply synchronous click-frame cache update immediately before awaiting per-credential wire queue.
     queryClient.setQueryData<ManagementAuthFilesResponse>(['management-auth-files'], (current) => {
@@ -378,10 +369,13 @@ export function useOAuthWorkspaceActions(
           fileName: latest.fileName,
           disabled: nextDisabled,
           authIndex: latest.authIndex,
+          waitForFlush,
         }),
       );
+      return true;
     } catch {
       // Snapshot rollback and error toast are handled uniformly by useOptimisticAuthFileStatusMutation.
+      return false;
     } finally {
       const rem = (toggleCountsRef.current.get(latest.key) ?? 1) - 1;
       if (rem <= 0) {
@@ -396,6 +390,22 @@ export function useOAuthWorkspaceActions(
       }
     }
   }, [enqueueCredentialStatusWrite, queryClient, statusToggleMutation]);
+
+  const toggleOne = React.useCallback(async (record: OAuthWorkspaceRecord) => {
+    const latest = recordsRef.current.find((candidate) => candidate.key === record.key) ?? record;
+    if (!latest.canToggleFile) return;
+    // Read newest optimistic state directly from the Query cache so rapid reversals
+    // (on -> off -> on) always invert the latest displayed state on the exact click frame
+    // without acquiring workspace-wide operationLockRef or disabling the switch.
+    const cachedFiles = queryClient.getQueryData<ManagementAuthFilesResponse>(['management-auth-files'])?.files;
+    const cachedFile = cachedFiles?.find(
+      (candidate) =>
+        candidate.name === latest.fileName &&
+        (!latest.authIndex || !candidate.auth_index || candidate.auth_index === latest.authIndex),
+    ) ?? latest.file;
+    const nextDisabled = !isAuthFileDisabled(cachedFile);
+    await setStatusOne(latest, nextDisabled);
+  }, [queryClient, setStatusOne]);
 
   const batchStatus = React.useCallback(async (disabled: boolean, selectedRecords: OAuthWorkspaceRecord[]) => {
     const eligible = selectedRecords.filter((record) => record.canToggleFile);
@@ -832,6 +842,7 @@ export function useOAuthWorkspaceActions(
     download,
     deleteOne,
     toggleOne,
+    resumeOne: (record) => setStatusOne(record, false, true),
     batchStatus,
     batchRefresh,
     batchDelete,

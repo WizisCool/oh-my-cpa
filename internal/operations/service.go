@@ -16,19 +16,21 @@ import (
 )
 
 type Service struct {
-	WarmupSettings   func(context.Context) (warmup.StateView, error)
-	SaveWarmupTask   func(context.Context, warmup.TaskSaveInput) (warmup.StateView, error)
-	DeleteWarmupTask func(context.Context, string) (warmup.StateView, error)
-	RunWarmupTask    func(context.Context, string) (warmup.RunResponse, error)
-	TLSSkipVerify    bool
-	Pricing          Pricing
-	Repo             *repository.Repository
-	Cipher           *appcrypto.Cipher
-	Client           func(context.Context) (*management.Client, error)
-	Now              func() time.Time
-	Acquire          func(context.Context) error
-	Release          func()
-	Notify           func()
+	WarmupSettings       func(context.Context) (warmup.StateView, error)
+	SaveWarmupTask       func(context.Context, warmup.TaskSaveInput) (warmup.StateView, error)
+	DeleteWarmupTask     func(context.Context, string) (warmup.StateView, error)
+	RunWarmupTask        func(context.Context, string) (warmup.RunResponse, error)
+	TLSSkipVerify        bool
+	Pricing              Pricing
+	Repo                 *repository.Repository
+	Cipher               *appcrypto.Cipher
+	Client               func(context.Context) (*management.Client, error)
+	Now                  func() time.Time
+	Acquire              func(context.Context) error
+	Release              func()
+	Notify               func()
+	SkipQuotaAutoPause   bool
+	OnQuotaAutoPauseSync func(authIndex string, isDisabled bool, syncErr error)
 
 	// ModelSquareProvenance reads the background cache for the current gateway.
 	ModelSquareProvenance func(string) ModelSquareDirectory

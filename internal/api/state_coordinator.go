@@ -17,6 +17,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/configyaml"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
@@ -998,8 +999,8 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 			h.stateCoord.UpdateBaseline(func(state *projectedConfigState, _ []statecoord.DomainKey) {
 				state.CommittedETag = ""
 			})
-			_, err = client.PatchAuthFileStatus(ctx, pending.Name, pending.AuthIndex, pending.Disabled)
-			return err
+			return h.operationsService().SetManualCredentialStatusUnderGate(ctx, client,
+				operations.CredentialTarget{Name: pending.Name, AuthIndex: pending.AuthIndex}, pending.Disabled, "")
 		},
 		CleanPending: func(state *projectedConfigState, key statecoord.DomainKey, flushed projectedConfigState) {
 			selector := strings.TrimPrefix(string(key), stateDomainAuthFileStatusPrefix)
@@ -1537,14 +1538,36 @@ func (h *Handler) mutateCoordinatorWithAudit(
 	details map[string]any,
 	mutateFn func(state *projectedConfigState) error,
 ) (uint64, error) {
+	return h.mutateCoordinatorWithAuditAndFlushCheck(request, domain, action, targetType, targetID, details, nil, mutateFn)
+}
+
+func (h *Handler) mutateCoordinatorWithAuditAndFlushCheck(
+	request *http.Request,
+	domain statecoord.DomainKey,
+	action, targetType, targetID string,
+	details map[string]any,
+	shouldFlushUnderGate func(context.Context) (bool, error),
+	mutateFn func(state *projectedConfigState) error,
+) (uint64, error) {
+	ctx := request.Context()
 	rec := h.buildPendingAuditRecord(request, action, targetType, targetID, details)
-	if !isSyncWriteRequested(request) {
-		return h.stateCoord.MutateWithAudit(request.Context(), domain, &rec, mutateFn)
+	isSync := isSyncWriteRequested(request)
+	if !isSync && shouldFlushUnderGate == nil {
+		return h.stateCoord.MutateWithAudit(ctx, domain, &rec, mutateFn)
 	}
-	if err := h.providerWrites.acquire(request.Context()); err != nil {
+	if err := h.providerWrites.acquire(ctx); err != nil {
 		return 0, err
 	}
 	defer h.providerWrites.release()
+	if !isSync {
+		shouldFlush, err := shouldFlushUnderGate(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if !shouldFlush {
+			return h.stateCoord.MutateWithAudit(ctx, domain, &rec, mutateFn)
+		}
+	}
 	h.configMu.Lock()
 	defer h.configMu.Unlock()
 	// Drain any pre-existing dirty domains before publishing this synchronous mutation so

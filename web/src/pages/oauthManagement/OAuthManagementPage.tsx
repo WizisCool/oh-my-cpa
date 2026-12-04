@@ -19,6 +19,7 @@ import {
   BranchesOutlined,
   CloudUploadOutlined,
   LoginOutlined,
+  PauseCircleOutlined,
   TimerResetOutlined,
   UploadOutlined,
 } from '../../components/icons';
@@ -79,6 +80,8 @@ import { invalidateQueriesSilently } from '../../utils/progressSources';
 
 const AuthFileDetailDrawer = React.lazy(createRouteLoader(() =>
   import('../../components/authFiles/AuthFileDetailDrawer').then(module => ({ default: module.AuthFileDetailDrawer }))));
+const QuotaAutoPauseDrawer = React.lazy(createRouteLoader(() =>
+  import('../../components/authFiles/QuotaAutoPauseDrawer').then(module => ({ default: module.QuotaAutoPauseDrawer }))));
 const OAuthModelRulesDrawer = React.lazy(createRouteLoader(() =>
   import('../../components/authFiles/OAuthModelRulesDrawer').then(module => ({ default: module.OAuthModelRulesDrawer }))));
 const AuthJsonUploadModal = React.lazy(createRouteLoader(() =>
@@ -437,6 +440,7 @@ export const OAuthManagementPage: React.FC = () => {
   }, [selectedIdentity, selectedRecord]);
 
   const [isWarmupSettingsOpen, setIsWarmupSettingsOpen] = React.useState(false);
+  const [isAutoPauseOpen, setIsAutoPauseOpen] = React.useState(false);
   const [isModelRulesOpen, setIsModelRulesOpen] = React.useState(false);
   // Reached from a provider tab or one credential, the rules open at that provider.
   const [modelRulesProvider, setModelRulesProvider] = React.useState<string>();
@@ -480,6 +484,7 @@ export const OAuthManagementPage: React.FC = () => {
     || isVertexImportOpen
     || Boolean(siwcRecord)
     || isWarmupSettingsOpen
+    || isAutoPauseOpen
     || isModelRulesOpen;
 
   const openConnect = () => {
@@ -702,6 +707,11 @@ export const OAuthManagementPage: React.FC = () => {
       {t('warmup.settings')}
     </Button>
   );
+  const autoPauseButton = (
+    <Button icon={<PauseCircleOutlined />} onClick={() => { if (!hasActiveOverlay) setIsAutoPauseOpen(true); }} data-testid="oauth-auto-pause-settings">
+      {t('auto_pause.settings')}
+    </Button>
+  );
   // Signing in is how a credential usually arrives, so it is the button; a file or a Vertex key are
   // the other ways in, under its caret.
   const connectButton = (
@@ -744,6 +754,7 @@ export const OAuthManagementPage: React.FC = () => {
             {/* Disabling a model and warming windows up are routine tasks, so both entries carry words. */}
             {modelRulesButton}
             {warmupButton}
+            {autoPauseButton}
             {connectButton}
           </>
         )}
@@ -754,6 +765,7 @@ export const OAuthManagementPage: React.FC = () => {
             <ActionMenu>
               {modelRulesButton}
               {warmupButton}
+              {autoPauseButton}
             </ActionMenu>
             {connectButton}
           </>
@@ -975,6 +987,16 @@ export const OAuthManagementPage: React.FC = () => {
       </DeferredMount>
       <DeferredMount isActive={isWarmupSettingsOpen}>
         <WarmupSettingsDrawer open={isWarmupSettingsOpen} onClose={() => setIsWarmupSettingsOpen(false)} />
+      </DeferredMount>
+      <DeferredMount isActive={isAutoPauseOpen}>
+        <QuotaAutoPauseDrawer
+          open={isAutoPauseOpen}
+          onClose={() => setIsAutoPauseOpen(false)}
+          records={records}
+          nowMS={visibleNow}
+          pluginLogos={pluginLogos}
+          onResumeCredential={actions.resumeOne}
+        />
       </DeferredMount>
       <DeferredMount isActive={isModelRulesOpen}>
         <OAuthModelRulesDrawer

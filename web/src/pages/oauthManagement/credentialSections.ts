@@ -243,7 +243,10 @@ export function credentialStatusOf(record: OAuthWorkspaceRecord, isDisabled: boo
     { tone, labelKey, canRefreshFix: false, needsReauth: false, ...extra }
   );
   if (record.file.runtime_only) return status('neutral', 'af.runtime_only_badge');
-  if (isDisabled) return status('neutral', 'af.disabled');
+  if (isDisabled) {
+    if (record.quota?.auto_pause?.is_active) return status('warn', 'auto_pause.status_paused');
+    return status('neutral', 'af.disabled');
+  }
   if (record.file.requires_sign_in) return status('warn', 'recovery.sign_in_required', { needsReauth: true });
   switch (record.quotaCondition) {
     case 'reauth': return status('danger', 'omc.status_reauth', { needsReauth: true });

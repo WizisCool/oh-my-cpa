@@ -3,6 +3,8 @@ package operations
 import (
 	"context"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -112,6 +114,50 @@ func (s *Service) credentialPreview(ctx context.Context, target CredentialTarget
 	return capability.Preview{Target: target.Name, Revision: s.revision(file), Changes: changes}, err
 }
 
+func resolveAuthFileForStatus(ctx context.Context, client *management.Client, target CredentialTarget, isExact bool) (management.AuthFile, error) {
+	files, err := client.AuthFiles(ctx)
+	if err != nil {
+		return management.AuthFile{}, err
+	}
+	var found management.AuthFile
+	matches := 0
+	for _, file := range files.Files {
+		if file.Name != target.Name && (isExact || file.ID != target.Name) {
+			continue
+		}
+		if (isExact || target.AuthIndex != "") && strings.TrimSpace(file.AuthIndex) != target.AuthIndex {
+			continue
+		}
+		found = file
+		matches++
+	}
+	if matches != 1 {
+		return management.AuthFile{}, errors.New("resource_conflict")
+	}
+	if index := strings.TrimSpace(found.AuthIndex); index != "" {
+		claims := 0
+		for _, file := range files.Files {
+			if strings.TrimSpace(file.AuthIndex) == index {
+				claims++
+			}
+		}
+		if claims != 1 {
+			return management.AuthFile{}, errors.New("resource_conflict")
+		}
+	}
+	return found, nil
+}
+
+// IsCredentialStatusRejected distinguishes a refusal from an uncertain write.
+func IsCredentialStatusRejected(err error) bool {
+	if errors.Is(err, management.ErrManagementDisabled) || errors.Is(err, management.ErrManagementV8Required) ||
+		errors.Is(err, management.ErrConfigBackupUnavailable) {
+		return true
+	}
+	var httpErr *management.HTTPError
+	return errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500
+}
+
 // SetCredentialStatus shares the same write gate with console updates and provider writes.
 func (s *Service) SetCredentialStatus(ctx context.Context, target CredentialTarget, isDisabled bool, revision string) error {
 	release, err := s.lock(ctx)
@@ -119,26 +165,103 @@ func (s *Service) SetCredentialStatus(ctx context.Context, target CredentialTarg
 		return err
 	}
 	defer release()
-	if revision != "" {
-		file, err := s.authFile(ctx, target)
-		if err != nil {
-			return err
-		}
-		if err := s.checkRevision(file, revision); err != nil {
-			return err
-		}
-	}
 	client, err := s.Client(ctx)
 	if err != nil {
 		return err
 	}
-	if _, err := client.PatchAuthFileStatus(ctx, target.Name, target.AuthIndex, isDisabled); err != nil {
+	if err := s.SetManualCredentialStatusUnderGate(ctx, client, target, isDisabled, revision); err != nil {
 		return err
 	}
 	if s.Notify != nil {
 		s.Notify()
 	}
 	return nil
+}
+
+// SetManualCredentialStatusUnderGate also serves coordinator flushes, which
+// already own the provider write gate. Persist manual disable intent before CPA
+// so a failed cleanup or restart cannot transfer ownership back to automation.
+func (s *Service) SetManualCredentialStatusUnderGate(ctx context.Context, client *management.Client, target CredentialTarget, isDisabled bool, revision string) error {
+	file, err := resolveAuthFileForStatus(ctx, client, target, false)
+	if err != nil {
+		return err
+	}
+	if err := s.checkRevision(file, revision); err != nil {
+		return err
+	}
+	name := strings.TrimSpace(file.Name)
+	if name == "" {
+		name = strings.TrimSpace(file.ID)
+	}
+	authIndex := strings.TrimSpace(file.AuthIndex)
+	shouldSync := !s.SkipQuotaAutoPause && s.Repo != nil && authIndex != ""
+	nowMS := s.now().UnixMilli()
+	var hasNewIntent bool
+	if isDisabled && shouldSync {
+		hasNewIntent, err = s.Repo.MarkQuotaAutoPauseManualDisablePending(ctx, authIndex, nowMS)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := client.PatchAuthFileStatus(ctx, name, authIndex, isDisabled); err != nil {
+		if hasNewIntent && IsCredentialStatusRejected(err) {
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = s.Repo.ClearQuotaAutoPauseManualDisablePending(rollbackCtx, authIndex, nowMS)
+		}
+		// If the write might have landed, keep the intent. The next authoritative
+		// listing can retire it without ever re-enabling the credential.
+		return err
+	}
+	if shouldSync {
+		var syncErr error
+		if isDisabled {
+			syncErr = s.Repo.ClearActiveQuotaAutoPause(ctx, authIndex)
+		} else {
+			syncErr = s.Repo.SuppressActiveQuotaAutoPause(ctx, authIndex, nowMS)
+		}
+		if s.OnQuotaAutoPauseSync != nil {
+			s.OnQuotaAutoPauseSync(authIndex, isDisabled, syncErr)
+		}
+	}
+	return nil
+}
+
+// SetCredentialStatusChecked acquires the shared provider write gate and
+// verifies live credential identity and preconditions before patching CPA.
+func (s *Service) SetCredentialStatusChecked(ctx context.Context, target CredentialTarget, isDisabled bool, verify func(management.AuthFile) error) error {
+	release, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	client, err := s.Client(ctx)
+	if err != nil {
+		return err
+	}
+	if err := SetCredentialStatusCheckedUnderGate(ctx, client, target, isDisabled, verify, nil); err != nil {
+		return err
+	}
+	if s.Notify != nil {
+		s.Notify()
+	}
+	return nil
+}
+
+// SetCredentialStatusCheckedUnderGate is the checked status write for callers
+// already holding the provider write gate.
+func SetCredentialStatusCheckedUnderGate(ctx context.Context, client *management.Client, target CredentialTarget, isDisabled bool, verify func(management.AuthFile) error, admit func() error) error {
+	file, err := resolveAuthFileForStatus(ctx, client, target, true)
+	if err != nil {
+		return err
+	}
+	if verify != nil {
+		if err := verify(file); err != nil {
+			return err
+		}
+	}
+	_, err = client.PatchAuthFileStatusWithAdmission(ctx, file.Name, file.AuthIndex, isDisabled, admit)
+	return err
 }
 
 // RefreshCredential renews one credential's tokens now. The target is resolved

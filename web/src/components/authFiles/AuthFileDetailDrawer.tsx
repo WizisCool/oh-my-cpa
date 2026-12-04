@@ -1,5 +1,20 @@
 import { CredentialRecoveryPanel } from './CredentialRecoveryPanel';
 import { MetaLine } from '../common/MetaLine';
+import {
+  AUTO_PAUSE_MAX_PERCENT,
+  AUTO_PAUSE_MIN_PERCENT,
+  DEFAULT_QUOTA_AUTO_PAUSE,
+  QUOTA_AUTO_PAUSE_PREFERENCE,
+  autoPauseOverridesEqual,
+  getAutoPauseOverride,
+  isValidAutoPausePercent,
+  parseQuotaAutoPause,
+  withAutoPauseOverride,
+  type QuotaAutoPauseOverride,
+  type QuotaAutoPauseOverrideMode,
+  type QuotaAutoPauseSettings,
+} from '../../types/quotaAutoPause';
+import { usePreference } from '../../hooks/usePreference';
 import { SecretInput } from '../common/SecretInput';
 import { StatusLabel } from '../common/StatusLabel';
 import type { MessageKey } from '../../i18n/catalog';
@@ -215,12 +230,21 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const [draft, setDraft] = useState<FormValues>({});
   const [baseline, setBaseline] = useState<FormValues>({});
   const isVertex = file ? isVertexServiceAccount(file) : false;
-  const [isDirty, setIsDirty] = useState(false);
   // The policy lives beside the form rather than in it: its rules are a nested, reorderable
   // list, which the flat field comparison the form's dirty check relies on cannot express.
   const [policy, setPolicy] = useState<CredentialPolicyDraft>(EMPTY_CREDENTIAL_POLICY_DRAFT);
   const [policyBaseline, setPolicyBaseline] = useState<CredentialPolicyDraft>(EMPTY_CREDENTIAL_POLICY_DRAFT);
   const [isPolicyChecked, setIsPolicyChecked] = useState(false);
+  const autoPausePref = usePreference<QuotaAutoPauseSettings>(
+    QUOTA_AUTO_PAUSE_PREFERENCE,
+    DEFAULT_QUOTA_AUTO_PAUSE,
+    parseQuotaAutoPause,
+  );
+  const [autoPause, setAutoPause] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
+  const [autoPauseBaseline, setAutoPauseBaseline] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
+  const isCredentialDirty = !sameFormValues(draft, baseline) || !isSameCredentialPolicy(policy, policyBaseline);
+  const isAutoPauseDirty = !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
+  const isDirty = isCredentialDirty || isAutoPauseDirty;
   const [modelFilter, setModelFilter] = useState('');
   const [activeSection, setActiveSection] = useState<'overview' | 'renewal' | 'configuration' | 'models'>(initialSection);
 
@@ -258,28 +282,39 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       const initial = formValues(file);
       setBaseline(initial);
       setDraft(initial);
-      setIsDirty(false);
       resetPolicy(EMPTY_CREDENTIAL_POLICY_DRAFT);
+      const initialAutoPause = getAutoPauseOverride(autoPausePref.value, file.auth_index);
+      setAutoPauseBaseline(initialAutoPause);
+      setAutoPause(initialAutoPause);
     } else {
       currentSessionRef.current = 0;
       setDraft({});
       setBaseline({});
-      setIsDirty(false);
       resetPolicy(EMPTY_CREDENTIAL_POLICY_DRAFT);
+      const emptyAutoPause: QuotaAutoPauseOverride = { mode: 'inherit', five_hour_max_used_percent: null, weekly_max_used_percent: null };
+      setAutoPauseBaseline(emptyAutoPause);
+      setAutoPause(emptyAutoPause);
     }
   }, [file?.name, file?.auth_index, open, resetPolicy]);
 
+  useEffect(() => {
+    if (!file || !open || isAutoPauseDirty) return;
+    const synced = getAutoPauseOverride(autoPausePref.value, file.auth_index);
+    if (autoPauseOverridesEqual(synced, autoPauseBaseline)) return;
+    setAutoPauseBaseline(synced);
+    setAutoPause(synced);
+  }, [autoPauseBaseline, autoPausePref.value, file, isAutoPauseDirty, open]);
+
   const updateDraft = (patch: Partial<FormValues>) => {
-    setDraft((prev) => {
-      const next = { ...prev, ...patch };
-      setIsDirty(!sameFormValues(next, baseline) || !isSameCredentialPolicy(policy, policyBaseline));
-      return next;
-    });
+    setDraft((prev) => ({ ...prev, ...patch }));
   };
 
   const handlePolicyChange = (next: CredentialPolicyDraft) => {
     setPolicy(next);
-    setIsDirty(!sameFormValues(draft, baseline) || !isSameCredentialPolicy(next, policyBaseline));
+  };
+
+  const handleAutoPauseChange = (next: QuotaAutoPauseOverride) => {
+    setAutoPause(next);
   };
 
   const saveMutation = useMutation({
@@ -289,14 +324,24 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       patch,
       displayName,
       nameVersion,
+      autoPauseOverride,
+      sessionId,
     }: {
       fileName: string;
       displayName?: string;
       nameVersion: number;
       authIndex?: string;
       patch: Record<string, unknown>;
+      autoPauseOverride?: QuotaAutoPauseOverride;
       sessionId: number;
     }) => {
+      if (autoPauseOverride && authIndex) {
+        const res = await autoPausePref.set(withAutoPauseOverride(autoPausePref.value, authIndex, autoPauseOverride));
+        if (!res.ok) throw new Error('__preference_failed__');
+        if (sessionId === currentSessionRef.current) {
+          setAutoPauseBaseline(autoPauseOverride);
+        }
+      }
       let savedName: { display_name?: string; display_name_version?: number } | undefined;
       if (displayName !== undefined) {
         savedName = await api.setManagementAuthFileDisplayName(fileName, displayName, nameVersion);
@@ -321,6 +366,10 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
           setDraft(next);
         }
         if (response.fields) resetPolicy(readCredentialPolicyDraft(response.fields));
+        if (variables.autoPauseOverride) {
+          setAutoPauseBaseline(variables.autoPauseOverride);
+          setAutoPause(variables.autoPauseOverride);
+        }
         if (response.fields) {
           queryClient.setQueryData(
             ['auth-file-safe-fields', variables.fileName, variables.authIndex],
@@ -328,12 +377,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
           );
         }
         toast.success(t('af.save_fields_success'));
-        setIsDirty(false);
         onClose();
       }
     },
     onError: (err: unknown) => {
       isPendingRef.current = false;
+      if (err instanceof Error && err.message === '__preference_failed__') return;
       const msg = describeError(err);
       toast.error(msg);
     },
@@ -388,12 +437,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const savedWeight = savedNumber(safeFieldsQuery.data?.weight) ?? savedNumber(file?.weight);
 
   useEffect(() => {
-    if (!file || !open || !safeFieldsQuery.data || isDirty) return;
+    if (!file || !open || !safeFieldsQuery.data || isCredentialDirty) return;
     const next = formValues(file, safeFieldsQuery.data);
     setBaseline(next);
     setDraft(next);
     resetPolicy(readCredentialPolicyDraft(safeFieldsQuery.data));
-  }, [file, isDirty, open, resetPolicy, safeFieldsQuery.data]);
+  }, [file, isCredentialDirty, open, resetPolicy, safeFieldsQuery.data]);
 
   const {
     data: modelsData,
@@ -461,6 +510,13 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       toast.warning(t(VERTEX_PROBLEM_KEYS[vertexProblem], { n: MAX_VERTEX_OPENAPI_MODELS }));
       return;
     }
+    const autoPauseInvalid = autoPause.mode === 'custom'
+      && (!isValidAutoPausePercent(autoPause.five_hour_max_used_percent ?? null)
+        || !isValidAutoPausePercent(autoPause.weekly_max_used_percent ?? null));
+    if (autoPauseInvalid) {
+      toast.warning(t('auto_pause.invalid'));
+      return;
+    }
     isPendingRef.current = true;
 
     const patch: Record<string, unknown> = {
@@ -512,10 +568,10 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
         : t('af.rename_control'));
       return;
     }
-    if (Object.keys(patch).length === 0 && !hasNameChange) {
+    const hasAutoPauseChange = Boolean(file.auth_index) && !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
+    if (Object.keys(patch).length === 0 && !hasNameChange && !hasAutoPauseChange) {
       isPendingRef.current = false;
       setDraft(baseline);
-      setIsDirty(false);
       onClose();
       return;
     }
@@ -526,6 +582,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       nameVersion: file.display_name_version ?? 0,
       authIndex: file.auth_index,
       patch,
+      autoPauseOverride: hasAutoPauseChange ? autoPause : undefined,
       sessionId: currentSessionRef.current,
     });
   };
@@ -1013,6 +1070,71 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                             )}
                           </div>
                         </div>
+
+                        {file.auth_index && (
+                          <div className={styles['policy']} data-testid="credential-auto-pause-section">
+                            <h4 className={styles['policy-title']}>{t('auto_pause.credential_section')}</h4>
+                            <Segmented
+                              value={autoPause.mode}
+                              disabled={!autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
+                              onChange={(val) => {
+                                const mode = val as QuotaAutoPauseOverrideMode;
+                                if (mode === 'custom') {
+                                  handleAutoPauseChange({
+                                    mode: 'custom',
+                                    five_hour_max_used_percent: autoPause.five_hour_max_used_percent ?? autoPausePref.value.five_hour_max_used_percent,
+                                    weekly_max_used_percent: autoPause.weekly_max_used_percent ?? autoPausePref.value.weekly_max_used_percent,
+                                  });
+                                } else {
+                                  handleAutoPauseChange({ mode, five_hour_max_used_percent: null, weekly_max_used_percent: null });
+                                }
+                              }}
+                              options={[
+                                { value: 'inherit', label: t('auto_pause.mode_inherit') },
+                                { value: 'custom', label: t('auto_pause.mode_custom') },
+                                { value: 'off', label: t('auto_pause.mode_off') },
+                              ]}
+                            />
+                            {autoPause.mode === 'custom' && (
+                              <div className={styles['field-grid']}>
+                                <Field label={t('auto_pause.five_hour_label')} htmlFor="af-auto-pause-5h">
+                                  <NumberInput
+                                    id="af-auto-pause-5h"
+                                    style={{ width: '100%' }}
+                                    min={AUTO_PAUSE_MIN_PERCENT}
+                                    max={AUTO_PAUSE_MAX_PERCENT}
+                                    precision={0}
+                                    suffix="%"
+                                    placeholder={t('auto_pause.off_placeholder')}
+                                    disabled={!autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
+                                    value={autoPause.five_hour_max_used_percent ?? null}
+                                    onChange={(val) => handleAutoPauseChange({
+                                      ...autoPause,
+                                      five_hour_max_used_percent: val === null || !Number.isFinite(val) ? null : Math.round(val),
+                                    })}
+                                  />
+                                </Field>
+                                <Field label={t('auto_pause.weekly_label')} htmlFor="af-auto-pause-weekly">
+                                  <NumberInput
+                                    id="af-auto-pause-weekly"
+                                    style={{ width: '100%' }}
+                                    min={AUTO_PAUSE_MIN_PERCENT}
+                                    max={AUTO_PAUSE_MAX_PERCENT}
+                                    precision={0}
+                                    suffix="%"
+                                    placeholder={t('auto_pause.off_placeholder')}
+                                    disabled={!autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
+                                    value={autoPause.weekly_max_used_percent ?? null}
+                                    onChange={(val) => handleAutoPauseChange({
+                                      ...autoPause,
+                                      weekly_max_used_percent: val === null || !Number.isFinite(val) ? null : Math.round(val),
+                                    })}
+                                  />
+                                </Field>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {isVertex && (
                           <div className={styles['policy']} data-testid="vertex-openapi-section">

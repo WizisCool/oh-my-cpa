@@ -32,6 +32,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/timezone"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/updater"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/usage/ingest"
 )
 
@@ -546,6 +547,23 @@ func (l *cpaModelLister) ListConfiguredModelSnapshot(ctx context.Context) (prici
 	return pricing.ModelCatalogSnapshot{Models: snapshot.Models, Providers: providers}, nil
 }
 
+type autoPauseErrorSink struct {
+	store   *repository.Repository
+	handler *api.Handler
+}
+
+func (s *autoPauseErrorSink) CaptureErrorEvent(ctx context.Context, instanceID, raw string, observedAt time.Time) error {
+	if err := s.store.CaptureErrorEvent(ctx, instanceID, raw, observedAt); err != nil {
+		return err
+	}
+	if s.handler != nil && (strings.Contains(raw, "429") || strings.Contains(raw, "exceeded")) {
+		if ev, err := usage.DecodeErrorEvent(raw, instanceID, observedAt); err == nil {
+			s.handler.HandleIngestedErrorEvent(ev.AuthIndex, ev.StatusCode, ev.QuotaExceeded, ev.TimestampMS)
+		}
+	}
+	return nil
+}
+
 // buildUsagePipeline wires capture and decode over the default CPA instance. It is
 // intentionally skipped, not failed, when CPA is not configured: the UI must still
 // boot and explain what is missing. Maintenance is built and run by the caller in
@@ -565,7 +583,11 @@ func buildUsagePipeline(cfg config.Config, repo *repository.Repository, handler 
 	if err != nil {
 		return nil, fmt.Errorf("build CPA usage client: %w", err)
 	}
-	runner, err := ingest.NewRunner("default", usageUpstream{client}, repo, repo, logger, ingest.Config{
+	var errorSink ingest.ErrorSink = repo
+	if !cfg.IsDemoMode && handler != nil {
+		errorSink = &autoPauseErrorSink{store: repo, handler: handler}
+	}
+	runner, err := ingest.NewRunner("default", usageUpstream{client}, repo, errorSink, logger, ingest.Config{
 		Mode:            ingest.Mode(cfg.Usage.Mode),
 		IdleInterval:    cfg.Usage.IdleInterval,
 		MaxIdleInterval: cfg.Usage.MaxIdleInterval,
@@ -582,6 +604,9 @@ func buildUsagePipeline(cfg config.Config, repo *repository.Repository, handler 
 	pipeline, err := ingest.NewPipeline(runner, processor, maintenance, repo)
 	if err != nil {
 		return nil, fmt.Errorf("build usage pipeline: %w", err)
+	}
+	if !cfg.IsDemoMode && handler != nil {
+		processor.SetEventHandler(handler.HandleIngestedUsageEvents)
 	}
 	handler.SetUsagePipeline(pipeline)
 	return pipeline, nil
@@ -719,6 +744,7 @@ func (a *App) Run(ctx context.Context) error {
 	shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	a.handler.CloseBrowserRuns()
+	a.handler.CloseAutoPause()
 	a.handler.CloseUpdateWatchers()
 	// Event streams never go idle, so they are ended before Shutdown waits on connections.
 	a.handler.CloseUpdateStreams()
@@ -758,6 +784,7 @@ func (a *App) Close() error {
 		return nil
 	}
 	a.handler.CloseBrowserRuns()
+	a.handler.CloseAutoPause()
 	a.handler.CloseUpdateWatchers()
 	a.handler.CloseUpdateStreams()
 	closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)

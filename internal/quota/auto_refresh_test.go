@@ -190,21 +190,65 @@ func TestAutoRefreshTrigger(t *testing.T) {
 		{"a failed clear waits out the retry backoff", AutoRefreshSettings{}, func() AutoRefreshCandidate {
 			c := read(30 * minute)
 			c.ActiveCooldownExpiredAtMS = nowMS - 20*minute
-			c.LastAttemptAtMS = nowMS - 5*minute
+			c.LastClearAttemptAtMS = nowMS - 5*minute
 			return c
 		}(), AutoRefreshTriggerNone},
 		{"a failed clear is retried after the backoff", AutoRefreshSettings{}, func() AutoRefreshCandidate {
 			c := read(30 * minute)
 			c.ActiveCooldownExpiredAtMS = nowMS - 20*minute
-			c.LastAttemptAtMS = nowMS - 15*minute
+			c.LastClearAttemptAtMS = nowMS - 15*minute
 			return c
 		}(), AutoRefreshTriggerCooldownExpired},
+		{"successful cooldown clear does not back off subsequent dirty read", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(3 * minute)
+			c.LastClearAttemptAtMS = nowMS - minute
+			c.AutoPauseEnabled = true
+			c.DirtyAtMS = nowMS - 10_000
+			return c
+		}(), AutoRefreshTriggerDirty},
 		{"expired cooldown on disabled credential does not trigger", AutoRefreshSettings{}, func() AutoRefreshCandidate {
 			c := read(30 * minute)
 			c.ActiveCooldownExpiredAtMS = nowMS - 2*minute
 			c.IsDisabled = true
 			c.IsSupported = true
 			c.Provider = "codex"
+			return c
+		}(), AutoRefreshTriggerNone},
+		{"dirty-on-traffic idle credential incurs zero polls", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(5 * minute)
+			c.AutoPauseEnabled = true
+			c.DirtyAtMS = c.LastObservedAtMS
+			return c
+		}(), AutoRefreshTriggerNone},
+		{"dirty-on-traffic waits 2m when far from threshold", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(1 * minute)
+			c.AutoPauseEnabled = true
+			c.DirtyAtMS = nowMS - 5_000
+			return c
+		}(), AutoRefreshTriggerNone},
+		{"dirty-on-traffic fires after 2m when dirty", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(2 * minute)
+			c.AutoPauseEnabled = true
+			c.DirtyAtMS = nowMS - 30_000
+			return c
+		}(), AutoRefreshTriggerDirty},
+		{"dirty-on-traffic tightens to 1m when near threshold", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(1 * minute)
+			c.AutoPauseEnabled = true
+			c.IsNearAutoPause = true
+			c.DirtyAtMS = nowMS - 10_000
+			return c
+		}(), AutoRefreshTriggerDirty},
+		{"dirty-on-traffic skips when auto-pause is not enabled", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(10 * minute)
+			c.DirtyAtMS = nowMS - 10_000
+			return c
+		}(), AutoRefreshTriggerNone},
+		{"dirty-on-traffic respects meta exclusion", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(10 * minute)
+			c.Provider = "meta"
+			c.AutoPauseEnabled = true
+			c.DirtyAtMS = nowMS - 10_000
 			return c
 		}(), AutoRefreshTriggerNone},
 	}

@@ -34,8 +34,9 @@ const (
 // in memory because it only exists to stop a failing read from repeating every tick: a
 // failed read is never persisted, so the stored observation alone would keep it due.
 type quotaAutoRefreshState struct {
-	mu             sync.Mutex
-	lastAttemptsMS map[string]int64
+	mu                  sync.Mutex
+	lastAttemptsMS      map[string]int64
+	lastClearAttemptsMS map[string]int64
 	// lastRoundError keeps a gateway that stays unreachable from logging the same warning
 	// every minute: a failure is logged when it starts or changes, and recovery once.
 	lastRoundError string
@@ -48,6 +49,8 @@ type quotaAutoRefreshRound struct {
 	Failed           int
 	ByReset          int
 	CooldownsCleared int
+	AutoResumed      int
+	AutoPaused       int
 	// Deferred reads were skipped because the provider asked to wait; they stay due.
 	Deferred int
 }
@@ -70,10 +73,11 @@ func (h *Handler) RunQuotaAutoRefresh(ctx context.Context) error {
 				return ctx.Err()
 			}
 			h.logQuotaAutoRefreshFailure(err)
-			if round.Due > 0 && h.logger != nil {
+			if (round.Due > 0 || round.AutoResumed > 0 || round.AutoPaused > 0) && h.logger != nil {
 				h.logger.Info("automatic quota refresh round",
 					"due", round.Due, "refreshed", round.Refreshed, "failed", round.Failed,
-					"after_reset", round.ByReset, "cooldowns_cleared", round.CooldownsCleared, "deferred", round.Deferred)
+					"after_reset", round.ByReset, "cooldowns_cleared", round.CooldownsCleared,
+					"auto_resumed", round.AutoResumed, "auto_paused", round.AutoPaused, "deferred", round.Deferred)
 			}
 		}
 	}
@@ -89,7 +93,15 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		return quotaAutoRefreshRound{}, err
 	}
 	settings := quota.ResolveAutoRefreshSettings(raw, isStored)
-	if !settings.IsEnabled() {
+	pauseSettings := h.loadAutoPauseSettings(ctx)
+	hasActivePauses := false
+	if !h.cfg.IsDemoMode {
+		if active, activeErr := h.repo.HasActiveQuotaAutoPauses(ctx); activeErr == nil {
+			hasActivePauses = active
+		}
+	}
+	hasPendingSync := len(h.quotaAutoPause.snapshotPendingManualSync()) > 0
+	if !settings.IsEnabled() && !pauseSettings.AnyEnabled() && !hasActivePauses && !hasPendingSync {
 		return quotaAutoRefreshRound{}, nil
 	}
 
@@ -129,18 +141,28 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 			authIndexes = append(authIndexes, authIndex)
 		}
 	}
-	if len(authIndexes) == 0 {
-		return quotaAutoRefreshRound{}, nil
-	}
-	snapshots, err := h.repo.GetLatestQuotaSnapshots(ctx, authIndexes)
-	if err != nil {
-		return quotaAutoRefreshRound{}, err
-	}
 
 	// A cooldown whose recovery times have all passed still blocks the credential until its
 	// evidence is cleared. BatchCorrelatedCooldowns cannot find it: its six-hour lookback
 	// drops evidence that expired earlier, which is exactly the evidence nobody cleared.
 	nowMS := h.now().UnixMilli()
+	resumed := h.reconcileAutoPausesInRound(ctx, filesByIndex, claims, nowMS)
+	if len(authIndexes) == 0 {
+		h.quotaAutoPause.forgetExcept(filesByIndex)
+		return quotaAutoRefreshRound{AutoResumed: resumed}, nil
+	}
+	snapshots, err := h.repo.GetLatestQuotaSnapshots(ctx, authIndexes)
+	if err != nil {
+		return quotaAutoRefreshRound{}, err
+	}
+	retryPaused := 0
+	if !h.cfg.IsDemoMode && pauseSettings.AnyEnabled() {
+		if retryBatch := h.quotaAutoPause.takeRetrySignals(nowMS); len(retryBatch) > 0 {
+			retryPaused = h.processAutoPauseSignalsWithFiles(ctx, retryBatch, pauseSettings, client, filesByIndex, claims, snapshots, true)
+		}
+	}
+	h.quotaAutoPause.forgetExcept(filesByIndex)
+
 	var expiredCooldowns map[string]int64
 	var reconciledCleared, reconciledFailed int
 	if h.repo != nil {
@@ -170,20 +192,28 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		cooldownRecoverAtMS int64
 	}
 	lastAttempts := h.quotaAutoRefresh.snapshotAttempts()
+	lastClearAttempts := h.quotaAutoRefresh.snapshotClearAttempts()
+	dirtyMap := h.quotaAutoPause.snapshotDirty()
 	due := make([]dueCredential, 0)
+	dueIndex := make(map[string]bool)
 	for _, authIndex := range authIndexes {
 		file := filesByIndex[authIndex]
+		effectivePause := pauseSettings.EffectiveFor(authIndex)
 		candidate := quota.AutoRefreshCandidate{
-			Provider:        quota.DetectProvider(file.Type, file.Provider),
-			IsDisabled:      file.Disabled,
-			IsSupported:     quota.CapabilitiesForFile(file).RefreshSupported,
-			LastAttemptAtMS: lastAttempts[authIndex],
+			Provider:             quota.DetectProvider(file.Type, file.Provider),
+			IsDisabled:           file.Disabled,
+			IsSupported:          quota.CapabilitiesForFile(file).RefreshSupported,
+			LastAttemptAtMS:      lastAttempts[authIndex],
+			LastClearAttemptAtMS: lastClearAttempts[authIndex],
+			AutoPauseEnabled:     effectivePause.IsActive(),
+			DirtyAtMS:            dirtyMap[authIndex],
 		}
 		var prior *quota.NormalizedQuota
 		if snapshot, ok := snapshots[authIndex]; ok {
 			prior = normalizedQuotaFromSnapshot(authIndex, snapshot)
 			candidate.LastObservedAtMS = snapshot.ObservedAtMS
 			candidate.ResetAtMS = quota.WindowResetTimes(prior.Windows)
+			candidate.IsNearAutoPause = quota.ShouldDirtyRefreshNearThreshold(effectivePause, prior.Windows)
 		}
 		if recoverAtMS, ok := expiredCooldowns[authIndex]; ok {
 			candidate.ActiveCooldownExpiredAtMS = recoverAtMS
@@ -193,6 +223,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		}
 		if trigger := quota.AutoRefreshTrigger(settings, candidate, nowMS); trigger != quota.AutoRefreshTriggerNone {
 			due = append(due, dueCredential{file: file, prior: prior, trigger: trigger, observedMS: candidate.LastObservedAtMS, cooldownRecoverAtMS: expiredCooldowns[authIndex]})
+			dueIndex[authIndex] = true
 		}
 	}
 	// Reset-driven reads go first, because they answer whether a credential can serve
@@ -202,7 +233,9 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 			if a.trigger == quota.AutoRefreshTriggerReset {
 				return -1
 			}
-			return 1
+			if b.trigger == quota.AutoRefreshTriggerReset {
+				return 1
+			}
 		}
 		return cmp.Or(cmp.Compare(a.observedMS, b.observedMS), strings.Compare(a.file.AuthIndex, b.file.AuthIndex))
 	})
@@ -210,6 +243,27 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		Due:              len(due),
 		CooldownsCleared: reconciledCleared,
 		Failed:           reconciledFailed,
+		AutoResumed:      resumed,
+		AutoPaused:       retryPaused,
+	}
+	// Also check non-due credentials whose latest snapshot in the current window already
+	// crosses a newly lowered auto-pause threshold (0 upstream requests).
+	if !h.cfg.IsDemoMode && pauseSettings.AnyEnabled() {
+		for _, authIndex := range authIndexes {
+			if dueIndex[authIndex] {
+				continue
+			}
+			file := filesByIndex[authIndex]
+			if file.Disabled {
+				continue
+			}
+			if snapshot, ok := snapshots[authIndex]; ok {
+				prior := normalizedQuotaFromSnapshot(authIndex, snapshot)
+				if h.evaluateAutoPauseForReadingWithSettings(ctx, file, prior, pauseSettings, "policy_sync") {
+					round.AutoPaused++
+				}
+			}
+		}
 	}
 	if len(due) > QUOTA_AUTO_REFRESH_ROUND_LIMIT {
 		due = due[:QUOTA_AUTO_REFRESH_ROUND_LIMIT]
@@ -222,7 +276,11 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 	for _, credential := range due {
 		authIndex := strings.TrimSpace(credential.file.AuthIndex)
 		previousAttemptMS := lastAttempts[authIndex]
-		h.quotaAutoRefresh.recordAttempt(authIndex, nowMS)
+		if credential.trigger == quota.AutoRefreshTriggerCooldownExpired {
+			h.quotaAutoRefresh.recordClearAttempt(authIndex, nowMS)
+		} else {
+			h.quotaAutoRefresh.recordAttempt(authIndex, nowMS)
+		}
 		wg.Add(1)
 		go func(file management.AuthFile, prior *quota.NormalizedQuota, trigger string, recoverAtMS int64) {
 			defer wg.Done()
@@ -270,7 +328,13 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 					isRefreshed = false
 				} else if persistErr := h.persistNormalizedQuotaSnapshot(ctx, refreshed); persistErr != nil {
 					isRefreshed = false
+				} else {
+					h.quotaAutoPause.clearDirtyUpTo(authIndex, refreshed.ObservedAtMS)
 				}
+			}
+			paused := false
+			if isRefreshed {
+				paused = h.evaluateAutoPauseForReadingWithSettings(ctx, file, refreshed, pauseSettings, "quota_refresh")
 			}
 			countMu.Lock()
 			defer countMu.Unlock()
@@ -279,6 +343,9 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 				return
 			}
 			round.Refreshed++
+			if paused {
+				round.AutoPaused++
+			}
 			if trigger == quota.AutoRefreshTriggerReset {
 				round.ByReset++
 			}
@@ -318,6 +385,12 @@ func (s *quotaAutoRefreshState) snapshotAttempts() map[string]int64 {
 	return maps.Clone(s.lastAttemptsMS)
 }
 
+func (s *quotaAutoRefreshState) snapshotClearAttempts() map[string]int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.lastClearAttemptsMS)
+}
+
 func (s *quotaAutoRefreshState) recordAttempt(authIndex string, nowMS int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -325,6 +398,15 @@ func (s *quotaAutoRefreshState) recordAttempt(authIndex string, nowMS int64) {
 		s.lastAttemptsMS = make(map[string]int64)
 	}
 	s.lastAttemptsMS[authIndex] = nowMS
+}
+
+func (s *quotaAutoRefreshState) recordClearAttempt(authIndex string, nowMS int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastClearAttemptsMS == nil {
+		s.lastClearAttemptsMS = make(map[string]int64)
+	}
+	s.lastClearAttemptsMS[authIndex] = nowMS
 }
 
 // restoreAttempt puts back the attempt a round recorded for a read it did not send.
@@ -346,6 +428,11 @@ func (s *quotaAutoRefreshState) forgetExcept(current map[string]management.AuthF
 	for authIndex := range s.lastAttemptsMS {
 		if _, ok := current[authIndex]; !ok {
 			delete(s.lastAttemptsMS, authIndex)
+		}
+	}
+	for authIndex := range s.lastClearAttemptsMS {
+		if _, ok := current[authIndex]; !ok {
+			delete(s.lastClearAttemptsMS, authIndex)
 		}
 	}
 }

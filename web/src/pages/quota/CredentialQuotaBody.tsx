@@ -33,6 +33,7 @@ import { SectionHeading } from '../../components/common/SectionHeading';
 import { StatusLabel } from '../../components/common/StatusLabel';
 import { Tag } from '../../components/common/Tag';
 import { describeQuotaCooldown } from './quotaCooldown';
+import { describeAutoPause } from '../../types/quotaAutoPause';
 
 interface CredentialQuotaBodyProps {
   item: QuotaItem;
@@ -187,6 +188,14 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
           )}
         </div>
       </div>
+
+      {item.disabled && item.auto_pause?.is_active && (
+        <Notice
+          tone="warning"
+          description={describeAutoPause(item.auto_pause, nowMS, t)}
+          className={styles['quota-diagnostic-alert']}
+        />
+      )}
 
       {failureLine ? (
         <Notice

@@ -217,6 +217,8 @@ export default {
   'audit.action.pricing.model.price_unpriced': '按当前价格补计未计价请求',
   'audit.action.pricing.price_unpriced_all': '按当前价格补计有现价模型的未计价请求',
   'audit.action.quota.clear_cooldown.automatic': '自动解除冷却',
+  'audit.action.quota.auto_pause': '达到阈值自动暂停凭据',
+  'audit.action.quota.auto_resume': '重置后自动恢复凭据',
   'audit.action.system.data_retention': '修改数据保留',
   'audit.action.system.update.apply': '请求更新版本',
   'audit.action.system.update.completed': '版本更新完成',

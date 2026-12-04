@@ -3605,7 +3605,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Toggle the disabled state of a CPA credential auth file and return the updated state version.",
+        "description": "Set the disabled state of a uniquely resolved CPA credential. Disabling an auto-paused credential waits for CPA. Other writes may be accepted for later flush unless X-OMC-Sync is 1.",
         "consumes": [
           "application/json"
         ],
@@ -3625,6 +3625,12 @@
             "schema": {
               "$ref": "#/definitions/api.AuthFileStatusPatchRequestDTO"
             }
+          },
+          {
+            "type": "string",
+            "description": "Set to 1 to wait for CPA",
+            "name": "X-OMC-Sync",
+            "in": "header"
           }
         ],
         "responses": {
@@ -16204,6 +16210,9 @@
     "api.CredentialQuotaDetailResponseDTO": {
       "type": "object",
       "properties": {
+        "auto_pause": {
+          "$ref": "#/definitions/api.QuotaAutoPauseDTO"
+        },
         "history": {
           "type": "array",
           "items": {
@@ -18495,6 +18504,32 @@
         }
       }
     },
+    "api.QuotaAutoPauseDTO": {
+      "type": "object",
+      "properties": {
+        "is_active": {
+          "type": "boolean"
+        },
+        "paused_at_ms": {
+          "type": "integer"
+        },
+        "reason_window": {
+          "type": "string"
+        },
+        "recover_at_ms": {
+          "type": "integer"
+        },
+        "reset_at_ms": {
+          "type": "integer"
+        },
+        "threshold_percent": {
+          "type": "integer"
+        },
+        "used_percent": {
+          "type": "number"
+        }
+      }
+    },
     "api.QuotaCapacityHistoryResponseDTO": {
       "type": "object",
       "properties": {
@@ -18534,6 +18569,9 @@
         },
         "auth_index": {
           "type": "string"
+        },
+        "auto_pause": {
+          "$ref": "#/definitions/api.QuotaAutoPauseDTO"
         },
         "capabilities": {
           "$ref": "#/definitions/quota.QuotaCapabilities"

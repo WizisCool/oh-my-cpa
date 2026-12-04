@@ -220,6 +220,8 @@ export default {
   'audit.action.pricing.model.price_unpriced': 'Tính giá request chưa có giá theo giá hiện tại',
   'audit.action.pricing.price_unpriced_all': 'Tính giá request chưa có giá của các model đã có giá hiện tại',
   'audit.action.quota.clear_cooldown.automatic': 'Tự động xóa thời gian chờ',
+  'audit.action.quota.auto_pause': 'Tự động tạm dừng thông tin xác thực khi đạt ngưỡng hạn mức',
+  'audit.action.quota.auto_resume': 'Tự động khôi phục thông tin xác thực sau khi đặt lại hạn mức',
   'audit.action.system.data_retention': 'Thay đổi thời gian lưu giữ dữ liệu',
   'audit.action.system.update.apply': 'Yêu cầu cập nhật',
   'audit.action.system.update.completed': 'Hoàn tất cập nhật',

@@ -135,6 +135,7 @@ export interface AuthFileStatusMutationInput {
   readonly fileName: string;
   readonly disabled: boolean;
   readonly authIndex?: string;
+  readonly waitForFlush?: boolean;
 }
 
 /**
@@ -147,8 +148,8 @@ export function useOptimisticAuthFileStatusMutation(options?: {
 }) {
   return useOptimisticMutation({
     mutationKey: MUTATION_KEYS.authFileStatus,
-    mutationFn: ({ fileName, disabled, authIndex }: AuthFileStatusMutationInput) =>
-      api.setManagementAuthFileStatus(fileName, disabled, authIndex),
+    mutationFn: ({ fileName, disabled, authIndex, waitForFlush }: AuthFileStatusMutationInput) =>
+      api.setManagementAuthFileStatus(fileName, disabled, authIndex, waitForFlush),
     targets: [
       defineOptimisticTarget<AuthFileStatusMutationInput, ManagementAuthFilesResponse>(
         QUERY_KEYS.authFiles,

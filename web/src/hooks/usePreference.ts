@@ -14,6 +14,8 @@ export interface Preference<T> {
    * a caller whose write is derived from the stored value must not build one on the fallback.
    */
   loaded: boolean;
+  error?: unknown;
+  retry: () => void;
   set: (next: T) => Promise<PreferenceWrite>;
 }
 
@@ -220,7 +222,7 @@ export function usePreference<T>(
   const t = useT();
   const queryClient = useQueryClient();
   const selectPreference = React.useCallback((preferences: Record<string, unknown>) => preferences[key], [key]);
-  const { data: raw, isPending, isError } = useQuery({
+  const { data: raw, isPending, isError, error, refetch } = useQuery({
     queryKey: ['preferences'],
     queryFn: api.getPreferences,
     select: selectPreference,
@@ -228,6 +230,9 @@ export function usePreference<T>(
     meta: { silent: true },
   });
   const loaded = useIsPreferencesLoaded(queryClient);
+  const retry = React.useCallback(() => {
+    void refetch();
+  }, [refetch]);
 
   // The parsed value must be reference-stable across renders. Callers feed it
   // straight into effect deps (e.g. the request-events column widths sync
@@ -274,8 +279,10 @@ export function usePreference<T>(
           ? 'omc.timezone_invalid'
           : code === 'display_currency_unavailable'
             ? 'omc.exchange_missing'
-            : code === 'invalid_quota_auto_refresh'
-              ? 'omc.quota_auto_refresh_invalid'
+          : code === 'invalid_quota_auto_refresh'
+            ? 'omc.quota_auto_refresh_invalid'
+            : code === 'invalid_quota_auto_pause'
+              ? 'auto_pause.invalid'
               : code === 'invalid_update_check'
                 ? 'omc.update_check_invalid'
                 : code === 'invalid_exchange_rate_refresh'
@@ -332,5 +339,5 @@ export function usePreference<T>(
     return nextPromise.then(() => ({ ok }));
   }, [key, toast, queryClient, t]);
 
-  return { value, ready: !isPending || isError, loaded, set };
+  return { value, ready: !isPending || isError, loaded, error: isError ? error : undefined, retry, set };
 }

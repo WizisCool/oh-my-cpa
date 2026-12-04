@@ -61,15 +61,13 @@ func (h *Handler) redeemQuotaCredit(ctx context.Context, client *management.Clie
 		return nil, err
 	}
 
-	var foundFile *management.AuthFile
-	for _, f := range filesResp.Files {
-		if strings.TrimSpace(f.AuthIndex) == authIndex {
-			foundFile = &f
-			break
-		}
-	}
-	if foundFile == nil {
+	filesByIndex, claims := indexAuthFilesByAuthIndex(filesResp.Files)
+	foundFile, exists := filesByIndex[authIndex]
+	if !exists {
 		return nil, newProviderWriteError(http.StatusNotFound, fmt.Sprintf("credential %q not found", authIndex))
+	}
+	if claims[authIndex] != 1 {
+		return nil, newProviderWriteErrorWithCode(http.StatusConflict, "credential identity is ambiguous", "resource_conflict")
 	}
 	if quota.DetectProvider(foundFile.Type, foundFile.Provider) != "codex" {
 		return nil, newProviderWriteError(http.StatusBadRequest, "rate limit reset credit is only supported for Codex credentials")
@@ -85,7 +83,7 @@ func (h *Handler) redeemQuotaCredit(ctx context.Context, client *management.Clie
 	}
 
 	svc := h.newQuotaService(client)
-	redeemedCreditID, err := svc.RedeemCodexCredit(ctx, *foundFile, requestedCreditID)
+	redeemedCreditID, err := svc.RedeemCodexCredit(ctx, foundFile, requestedCreditID)
 	if err != nil {
 		failureDetails := map[string]any{"error": err.Error()}
 		if requestedCreditID != "" {
@@ -103,6 +101,10 @@ func (h *Handler) redeemQuotaCredit(ctx context.Context, client *management.Clie
 		}
 		return nil, newProviderWriteError(http.StatusBadGateway, fmt.Sprintf("redeem reset credit failed: %v", err))
 	}
+
+	// Reject delayed pre-redemption evidence from the instant CPA confirms redemption.
+	cutoffMS := h.now().UnixMilli()
+	h.quotaAutoPause.recordCreditResetCutoff(authIndex, cutoffMS)
 
 	// A spent credit does not clear the gateway's own error cooldown: without
 	// this second step the credential stays cooled down and the operator's next
@@ -126,12 +128,21 @@ func (h *Handler) redeemQuotaCredit(ctx context.Context, client *management.Clie
 		_ = h.repo.ClearCooldownEvidence(ctx, authIndex)
 	}
 
-	// Re-read usage right away so the redeemed credit is reflected before the
-	// next scheduled poll.
+	// Only an OMC-owned pause allows an explicit post-redemption read of a disabled
+	// credential. The copy permits the quota probe without touching CPA's status.
 	prior := h.loadPriorNormalizedQuota(ctx, authIndex)
-	refreshed, _ := h.refreshQuotaReading(ctx, svc, *foundFile, prior)
-	if refreshed != nil && h.repo != nil {
+	probeFile := foundFile
+	if probeFile.Disabled && h.isActiveAutoPauseForRedemption(ctx, probeFile) {
+		probeFile.Disabled = false
+	}
+	refreshed, readErr := h.refreshQuotaReading(ctx, svc, probeFile, prior)
+	if readErr == nil && refreshed != nil {
 		_ = h.persistNormalizedQuotaSnapshot(ctx, refreshed)
+	}
+	isResumed := readErr == nil && h.releaseQuotaAutoPauseOnCreditRedemption(ctx, client, foundFile, refreshed, cutoffMS)
+	if refreshed != nil && foundFile.Disabled && !isResumed {
+		refreshed.Disabled = true
+		quota.EvaluateStatusAndRecommendation(refreshed, h.now().UnixMilli())
 	}
 	h.attachQuotaCapacity(ctx, refreshed, h.now().UnixMilli())
 

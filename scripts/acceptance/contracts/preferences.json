@@ -42,6 +42,7 @@
     "agent_target",
     "update_dismissals",
     "omc_quota_auto_refresh",
+    "omc_quota_auto_pause",
     "omc_update_check",
     "omc_exchange_rate_refresh",
     "omc_plugin_source_enabled",

@@ -181,10 +181,13 @@ const MaxFailBodyRunes = 4096
 type Event struct {
 	StructuredUsage *StructuredUsageDetails
 	Accounting      *TokenAccounting
-	InstanceID      string
-	EventKey        string
-	APIGroupKey     string
-	APIGroupLabel   string
+	// QuotaSignal holds real-time account-level quota headers extracted prior to
+	// diagnostic header truncation; it is transient in memory and never persisted.
+	QuotaSignal   *QuotaSignalSnapshot `json:"-"`
+	InstanceID    string
+	EventKey      string
+	APIGroupKey   string
+	APIGroupLabel string
 	// APIKeyMask is the display mask of the client key CPA published. It is not
 	// an identity: grouping, filtering and credential binding all use
 	// APIGroupKey, because two different keys can share a mask.
@@ -347,6 +350,7 @@ func DecodeEventWithFingerprinter(raw string, instanceID string, observedAt time
 	event.ResponseModel = boundedSafe(payload.ResponseModel, 256)
 	event.ModelSubstituted = isServedModelSubstituted(event.Model, event.ModelAlias, event.ResponseModel)
 	event.FailStatusCode, event.FailBody, event.FailCode = failDetail(payload)
+	event.QuotaSignal = ExtractQuotaSignal(payload.ResponseHeaders, event.Provider, event.TimestampMS)
 	event.ResponseHeaders = responseHeadersFromPayload(payload.ResponseHeaders)
 	return event, nil
 }

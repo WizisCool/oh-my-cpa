@@ -2,6 +2,7 @@ import React from 'react';
 
 import type { TFunc } from '../../i18n';
 import type { QuotaItem } from '../../types/quota';
+import { describeAutoPause } from '../../types/quotaAutoPause';
 import { describeQuotaCooldown } from './quotaCooldown';
 import { StatusLabel } from '../../components/common/StatusLabel';
 import { Tooltip } from '../../components/common/Tooltip';
@@ -13,6 +14,13 @@ import { Tooltip } from '../../components/common/Tooltip';
  * "Normal" in one place and something else in the other.
  */
 export function quotaStatusTag(item: QuotaItem, t: TFunc): React.ReactNode {
+  if (item.disabled && item.auto_pause?.is_active) {
+    return (
+      <Tooltip title={describeAutoPause(item.auto_pause, Date.now(), t)}>
+        <StatusLabel tone="warn">{t('auto_pause.status_paused')}</StatusLabel>
+      </Tooltip>
+    );
+  }
   if (item.active_cooldown?.is_active || item.status === 'cooldown') {
     const reason = item.active_cooldown?.reason;
     return (

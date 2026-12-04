@@ -38,6 +38,14 @@ import { providerDisplayName } from '../../src/types/providerMetadata.ts';
 import { orderQuotaWindows, quotaWindowFullName, quotaWindowGroupKey, quotaWindowKindOf, quotaWindowParts } from '../../src/pages/quota/quotaWindowSelection.ts';
 import { applyKeyOrder, moveKey, parseGroupedOrder, parseRankOrder, rankedKeys, ranksOf } from '../../src/types/displayOrder.ts';
 import { credentialStatusOf, compareSections, quotaCellsOf, quotaDetailWindowFullName, quotaDetailWindowName, quotaLinesOf, quotaReadingLabels, quotaReadingName, packQuotaLines, sortByQuotaColumn, isListQuotaFamilyExcluded, buildCredentialSections, orderBySection, providersInSectionOrder } from '../../src/pages/oauthManagement/credentialSections.ts';
+import {
+  DEFAULT_QUOTA_AUTO_PAUSE,
+  describeAutoPause,
+  getAutoPauseOverride,
+  isActiveAutoPausePercent,
+  parseQuotaAutoPause,
+  withAutoPauseOverride,
+} from '../../src/types/quotaAutoPause.ts';
 import type { QuotaWindow } from '../../src/types/quota.ts';
 import {
   claudeResetGrantTotalLeft,
@@ -1276,4 +1284,74 @@ test('Claude reset grants ordering, totals, error formatting, and workspace obse
     choices,
   );
   assert.equal(withError.records[0].isQuotaObserved, true);
+});
+
+test('quota auto-pause policy helpers and credentialStatusOf distinction', () => {
+  assert.equal(parseQuotaAutoPause(null), undefined);
+  assert.equal(parseQuotaAutoPause({ five_hour_max_used_percent: 0 }), undefined);
+  assert.equal(parseQuotaAutoPause({ weekly_max_used_percent: 101 }), undefined);
+  assert.equal(isActiveAutoPausePercent(100), false);
+  assert.equal(isActiveAutoPausePercent(99), true);
+  assert.equal(isActiveAutoPausePercent(1), true);
+  assert.equal(isActiveAutoPausePercent(null), false);
+
+  const parsed = parseQuotaAutoPause({
+    five_hour_max_used_percent: 90,
+    weekly_max_used_percent: null,
+    overrides: {
+      'idx-1': { mode: 'custom', five_hour_max_used_percent: 80 },
+      'idx-2': { mode: 'off' },
+      'idx-3': { mode: 'inherit' },
+    },
+  });
+  assert.deepEqual(parsed, {
+    five_hour_max_used_percent: 90,
+    weekly_max_used_percent: null,
+    overrides: {
+      'idx-1': { mode: 'custom', five_hour_max_used_percent: 80, weekly_max_used_percent: null },
+      'idx-2': { mode: 'off' },
+    },
+  });
+
+  assert.deepEqual(getAutoPauseOverride(parsed!, 'idx-1'), {
+    mode: 'custom',
+    five_hour_max_used_percent: 80,
+    weekly_max_used_percent: null,
+  });
+  const cleared = withAutoPauseOverride(parsed!, 'idx-1', { mode: 'inherit' });
+  assert.equal(cleared.overrides?.['idx-1'], undefined);
+  assert.deepEqual(DEFAULT_QUOTA_AUTO_PAUSE, { five_hour_max_used_percent: null, weekly_max_used_percent: null });
+
+  const en = makeT('en');
+  const nowMS = 1_750_000_000_000;
+  const autoPausedProjection = buildOAuthWorkspaceProjection(
+    [
+      file({ name: 'codex-paused.json', auth_index: 'idx-paused', type: 'codex', provider: 'codex', disabled: true }),
+      file({ name: 'codex-manual.json', auth_index: 'idx-manual', type: 'codex', provider: 'codex', disabled: true }),
+    ],
+    [
+      quota({
+        auth_index: 'idx-paused',
+        disabled: true,
+        auto_pause: {
+          is_active: true,
+          reason_window: 'five_hour',
+          used_percent: 92,
+          threshold_percent: 90,
+          paused_at_ms: nowMS - 60_000,
+          reset_at_ms: nowMS + 3_540_000,
+          recover_at_ms: nowMS + 3_600_000,
+        },
+      }),
+      quota({ auth_index: 'idx-manual', disabled: true }),
+    ],
+    choices,
+  );
+  const pausedStatus = credentialStatusOf(autoPausedProjection.records[0], true, false);
+  const manualStatus = credentialStatusOf(autoPausedProjection.records[1], true, false);
+  assert.equal(pausedStatus.tone, 'warn');
+  assert.equal(pausedStatus.labelKey, 'auto_pause.status_paused');
+  assert.equal(manualStatus.tone, 'neutral');
+  assert.equal(manualStatus.labelKey, 'af.disabled');
+  assert.match(describeAutoPause(autoPausedProjection.records[0].quota!.auto_pause!, nowMS, en), /92%.*threshold 90%/);
 });
