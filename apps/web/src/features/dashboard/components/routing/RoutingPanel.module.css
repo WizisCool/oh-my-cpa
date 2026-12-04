@@ -72,10 +72,32 @@
 /* The rolling figure carries its own 0.25em roll mask above and below; the negative margin hands
    that room back so the line keeps the caption's height. */
 .pulse-value {
+  min-width: var(--pulse-slot);
   margin: -0.25em 0;
   color: var(--fg);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* Each reading holds its place for the width its own figures reach in the live minute, measured in
+   the value's monospace `ch` because that is the grid the digits sit on: a count of requests or a
+   cached share loses and gains a digit every few seconds, and a reading sized to its content would
+   drag every reading beside it along as it rolled. A figure wider than its usual range still grows
+   rather than being cut. */
+.pulse-stat[data-metric='requests'] {
+  --pulse-slot: 5ch;
+}
+
+.pulse-stat[data-metric='tokens'] {
+  --pulse-slot: 6ch;
+}
+
+.pulse-stat[data-metric='tps'] {
+  --pulse-slot: 5ch;
+}
+
+.pulse-stat[data-metric='cache'] {
+  --pulse-slot: 6ch;
 }
 
 /* A narrow card: the line drops under the title and spreads its four readings across the width,

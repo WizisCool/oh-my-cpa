@@ -73,7 +73,7 @@ const RoutingPulseReadout = React.memo(function RoutingPulseReadout({ requests, 
     <dl className={styles['pulse']} aria-label={t('routing.pulse_window')} data-testid="routing-pulse">
       <RollingNumberGroup>
         {stats.map((stat) => (
-          <div key={stat.key} className={styles['pulse-stat']} data-testid={`routing-pulse-${stat.key}`}>
+          <div key={stat.key} className={styles['pulse-stat']} data-metric={stat.key} data-testid={`routing-pulse-${stat.key}`}>
             <dt className={styles['pulse-label']}>{stat.label}</dt>
             <dd className={styles['pulse-value']}><RollingNumber readout={stat.readout} /></dd>
           </div>
