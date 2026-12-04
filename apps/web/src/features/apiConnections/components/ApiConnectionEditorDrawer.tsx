@@ -161,7 +161,7 @@ export function ApiConnectionEditorDrawer({
   familyDisplayNames: Record<string, string>;
   storedBalance?: ProviderBalanceItem;
   isStoredConnectionDisabled?: boolean;
-  onStoredBalanceUpdated?: (item: ProviderBalanceItem) => void;
+  onStoredBalanceUpdated?: (item: ProviderBalanceItem) => void | Promise<void>;
 }) {
   const t = useT();
   const fieldIdPrefix = useId();

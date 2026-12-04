@@ -41,7 +41,7 @@ export default {
   "omc.plugin_source": "OMC-Community 外掛來源",
   "omc.plugin_source_desc": "在外掛商店中顯示 OMC-Community 維護的外掛清單，並保持該來源啟用。",
   "omc.quota_auto_refresh_interval": "憑證額度定時重新整理",
-  "omc.quota_auto_refresh_interval_desc": "背景依所選間隔重新整理所有憑證的額度；Meta 憑證僅支援手動重新整理。",
+  "omc.quota_auto_refresh_interval_desc": "背景依所選間隔重新整理憑證的用量限制和餘額。",
   "omc.quota_refresh_on_reset": "額度重設後自動重新整理",
   "omc.quota_refresh_on_reset_desc": "任一額度視窗重設後，自動重新整理該憑證一次。",
   "omc.quota_auto_refresh_invalid": "重新整理間隔需介於 5 分鐘到 24 小時之間",

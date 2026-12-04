@@ -1,3 +1,5 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { QUERY_KEYS } from '../../../shared/api/queryKeys';
 import type { MessageKey, TFunc } from '../../../shared/i18n';
 import { quotaResetCountdown } from '../../quota/quotaFormat';
 import { quotaRemainingStroke, QUOTA_LOW_PERCENT } from '../../quota/quotaThresholds';
@@ -424,6 +426,19 @@ export function mergeApiConnectionBalancesResponse(
   return { providers: merged };
 }
 
+export async function updateApiConnectionBalancesCache(
+  queryClient: QueryClient,
+  response: ProviderBalancesResponse,
+  requestPayload?: RefreshProviderBalancesPayload,
+): Promise<void> {
+  // A scheduled or navigation refetch may still be returning the pre-refresh observation.
+  await queryClient.cancelQueries({ queryKey: QUERY_KEYS.providerBalances, exact: true });
+  queryClient.setQueryData<ProviderBalancesResponse>(
+    QUERY_KEYS.providerBalances,
+    (previous) => mergeApiConnectionBalancesResponse(previous, response, requestPayload),
+  );
+}
+
 export function filterEnabledConnectionBalances(
   items: readonly ProviderBalanceItem[] | undefined,
   disabledConnectionIds: ReadonlySet<string>,
@@ -434,25 +449,6 @@ export function filterEnabledConnectionBalances(
     map.set(item.provider_id, item);
   }
   return map;
-}
-
-export function collectUnfetchedEnabledBalanceTargets(
-  items: readonly ProviderBalanceItem[] | undefined,
-  disabledConnectionIds: ReadonlySet<string>,
-  attemptedSignatures: ReadonlySet<string>,
-): { connectionIds: string[]; signatures: string[] } {
-  const connectionIds: string[] = [];
-  const signatures: string[] = [];
-  for (const item of items ?? []) {
-    if (item.disabled || disabledConnectionIds.has(item.provider_id)) continue;
-    const unfetched = item.keys.filter((key) => key.status === 'unfetched');
-    if (unfetched.length === 0) continue;
-    const sig = `${item.provider_id}:${unfetched.map((key) => `${key.key_index}:${key.key_mask}`).join(',')}`;
-    if (attemptedSignatures.has(sig)) continue;
-    connectionIds.push(item.provider_id);
-    signatures.push(sig);
-  }
-  return { connectionIds, signatures };
 }
 
 /**

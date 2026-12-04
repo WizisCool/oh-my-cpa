@@ -391,6 +391,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		}
 		refreshScheduler.Add(refresh.Task{Name: "model_provenance", Run: handler.RunModelSquareProvenance})
 		refreshScheduler.Add(refresh.Task{Name: "quota_auto_refresh", Run: handler.RunQuotaAutoRefresh})
+		refreshScheduler.Add(refresh.Task{Name: "provider_balance_auto_refresh", Run: handler.RunProviderBalanceAutoRefresh})
 		if releaseService != nil && cfg.Release.Enabled {
 			updatePolicy := func(ctx context.Context) release.UpdateCheckSettings {
 				raw, isStored, err := repo.GetPreference(ctx, repository.PreferenceUpdateCheck)

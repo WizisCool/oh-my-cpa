@@ -171,8 +171,9 @@ key is account-level and never serves requests, so it is not a CPA field: OMC st
 per provider row, sealed with the instance cipher in a positional overlay that moves with
 the row's other metadata, and accepts it write-only (a read reports only that it is set
 and, in the key-management projection, its mask). OpenRouter's balance stays off until
-that key is stored. Only authenticated console administrators may invoke these checks;
-the public demo refuses live refreshes. Stored refreshes follow the stored route
+that key is stored. Authenticated console administrators can run checks manually, and
+OMC can refresh eligible stored connections on the scheduled quota interval. The public
+demo does not run live refreshes. Stored refreshes follow the stored route
 (`direct`/`none`, an explicit `proxy_url`, or OMC's inherited outbound proxy policy; the
 management key always takes the inherited policy), while request-supplied `proxy_url`
 overrides are permitted only alongside administrator-supplied draft credentials. Cached

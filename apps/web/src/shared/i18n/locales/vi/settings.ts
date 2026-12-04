@@ -41,7 +41,7 @@ export default {
   'omc.plugin_source': 'Registry plugin OMC-Community',
   'omc.plugin_source_desc': 'Hiển thị các plugin do OMC-Community duy trì trong kho và giữ nguồn này luôn bật.',
   'omc.quota_auto_refresh_interval': 'Làm mới hạn mức theo lịch',
-  'omc.quota_auto_refresh_interval_desc': 'Làm mới hạn mức của mọi thông tin xác thực ở chế độ nền theo chu kỳ này. Thông tin xác thực Meta chỉ làm mới thủ công.',
+  'omc.quota_auto_refresh_interval_desc': 'Làm mới giới hạn sử dụng và số dư của thông tin xác thực trong nền theo chu kỳ đã chọn.',
   'omc.quota_refresh_on_reset': 'Làm mới sau khi hạn mức đặt lại',
   'omc.quota_refresh_on_reset_desc': 'Làm mới thông tin xác thực một lần sau khi bất kỳ cửa sổ hạn mức nào của nó đặt lại.',
   'omc.quota_auto_refresh_invalid': 'Chu kỳ làm mới phải từ 5 phút đến 24 giờ',

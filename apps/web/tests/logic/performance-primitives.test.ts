@@ -922,6 +922,20 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   assert.equal(queryClient.getQueryState(QUERY_KEYS.quota)?.isInvalidated, true);
   assert.equal(queryClient.getQueryState([...QUERY_KEYS.trendsQuota, ''])?.isInvalidated, true);
 
+  // A saved background balance check invalidates the list and drawer without reloading CPA settings.
+  const drawerBalanceKey = QUERY_KEYS.providerBalance('openai-compat-0');
+  queryClient.setQueryData(QUERY_KEYS.providerBalances, { providers: [] });
+  queryClient.setQueryData(drawerBalanceKey, { keys: [] });
+  queryClient.setQueryData(QUERY_KEYS.providers(false), { providers: [], total: 0 });
+  await reconcileStateSyncEvent(
+    queryClient,
+    { type: 'state_sync', version: 4, scopes: ['management-providers-balances'] },
+    tracker,
+  );
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.providerBalances)?.isInvalidated, true);
+  assert.equal(queryClient.getQueryState(drawerBalanceKey)?.isInvalidated, true);
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.providers(false))?.isInvalidated, false);
+
   // Verify resolveStateEventsURL honors root and custom OMCPA_BASE_PATH via window.__OMCPA_CONFIG__.
   const g = globalThis as { window?: { __OMCPA_CONFIG__?: { basePath?: string; apiBaseUrl?: string } } };
   const prevWindow = g.window;

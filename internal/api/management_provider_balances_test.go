@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -234,6 +235,165 @@ func TestProviderBalancesListRefreshAndCache(t *testing.T) {
 	}
 	if websiteOfProvider(t, fixture.client, fixture.baseURL, openRouterID).BalanceKeyConfigured {
 		t.Fatal("cleared balance key still reported as configured")
+	}
+}
+
+func TestProviderBalancesScheduledRefreshSharesQuotaInterval(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	handler := fixture.handler
+	ctx := t.Context()
+	unsavedAttempts := make(map[string]int64)
+	var elapsedMS atomic.Int64
+	start := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	handler.nowFn = func() time.Time { return start.Add(time.Duration(elapsedMS.Load()) * time.Millisecond) }
+
+	connection := func(name, baseURL string, disabled bool, keys ...string) map[string]any {
+		entries := make([]map[string]string, 0, len(keys))
+		for _, key := range keys {
+			entries = append(entries, map[string]string{"api-key": key})
+		}
+		return map[string]any{"name": name, "base-url": baseURL, "disabled": disabled, "api-key-entries": entries}
+	}
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders = []map[string]any{
+		connection("DeepSeek", "https://api.deepseek.com/v1", false, "ds-active-a", "ds-active-b"),
+		connection("OpenCode Go", "https://opencode.ai/zen/go/v1", false, "oc-active"),
+		connection("OpenRouter", "https://openrouter.ai/api/v1", false, "or-inference"),
+		connection("Disabled", "https://api.deepseek.com/v1", true, "ds-disabled"),
+		connection("OpenCode Zen", "https://opencode.ai/zen/v1", false, "oc-zen"),
+	}
+	fixture.state.mu.Unlock()
+
+	var mu sync.Mutex
+	var seen []string
+	handler.outboundTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		mu.Lock()
+		seen = append(seen, key)
+		mu.Unlock()
+		switch req.URL.String() {
+		case deepSeekBalanceEndpoint:
+			return jsonHTTPResponse(http.StatusOK, `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"11","granted_balance":"1","topped_up_balance":"10"}]}`), nil
+		case openCodeGoUsageURL:
+			return jsonHTTPResponse(http.StatusServiceUnavailable, `{}`), nil
+		case openRouterCreditsURL:
+			return jsonHTTPResponse(http.StatusOK, `{"data":{"total_credits":20,"total_usage":7}}`), nil
+		default:
+			return nil, fmt.Errorf("unexpected provider endpoint %s", req.URL)
+		}
+	})
+	checkRound := func(elapsed time.Duration, want ...string) {
+		t.Helper()
+		elapsedMS.Store(elapsed.Milliseconds())
+		seen = nil
+		if err := handler.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(seen)
+		if !slices.Equal(seen, want) {
+			t.Fatalf("outbound keys after %s = %v, want %v", elapsed, seen, want)
+		}
+	}
+
+	setAutoRefreshPolicy(t, handler, `{"interval_minutes":0,"refresh_on_reset":true}`)
+	checkRound(0)
+	setAutoRefreshPolicy(t, handler, `{"interval_minutes":10,"refresh_on_reset":false}`)
+	if _, err := handler.repo.SQL().ExecContext(ctx, `CREATE TRIGGER reject_balance_audit BEFORE INSERT ON audit_events
+		WHEN NEW.action = 'provider.balance_check' AND NEW.result = 'attempt'
+		BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts); err == nil || len(seen) != 0 {
+		t.Fatalf("failed audit must block scheduled balance requests: err=%v calls=%d", err, len(seen))
+	}
+	if _, err := handler.repo.SQL().ExecContext(ctx, `DROP TRIGGER reject_balance_audit`); err != nil {
+		t.Fatal(err)
+	}
+	checkRound(time.Minute, "ds-active-a", "ds-active-b", "oc-active")
+	checkRound(6 * time.Minute)
+
+	// A newly configured OpenRouter account key is fetched on the next tick. Its inference key
+	// cannot substitute for it, and the other connections (including a failed read) are still fresh.
+	body := `{"family":"openai-compatibility","name":"OpenRouter","base_url":"https://openrouter.ai/api/v1","balance_key":"or-management"}`
+	response, raw := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-2", body)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("save OpenRouter balance key = %d: %s", response.StatusCode, raw)
+	}
+	checkRound(7*time.Minute, "or-management")
+
+	// A targeted manual check updates the same cache and postpones only that key's scheduled read.
+	elapsedMS.Store((8 * time.Minute).Milliseconds())
+	response, raw = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh", `{"provider_id":"openai-compat-0","key_index":0}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("manual refresh = %d: %s", response.StatusCode, raw)
+	}
+
+	// Shortening the interval is honored without restarting the worker.
+	setAutoRefreshPolicy(t, handler, `{"interval_minutes":5,"refresh_on_reset":false}`)
+	checkRound(9*time.Minute, "ds-active-b", "oc-active")
+	checkRound(12*time.Minute, "or-management")
+
+	response, raw = doJSON(t, fixture.client, http.MethodGet, fixture.baseURL+providersEndpoint+"/balances", "")
+	var balances ProviderBalancesResponseDTO
+	if response.StatusCode != http.StatusOK || json.Unmarshal([]byte(raw), &balances) != nil || len(balances.Providers) != 3 {
+		t.Fatalf("cached provider balances = %d: %s", response.StatusCode, raw)
+	}
+	for _, provider := range balances.Providers {
+		switch provider.OfficialProvider {
+		case "deepseek":
+			if len(provider.Keys) != 2 || provider.Keys[0].ObservedAtMS != start.Add(8*time.Minute).UnixMilli() || provider.Keys[1].ObservedAtMS != start.Add(9*time.Minute).UnixMilli() {
+				t.Fatalf("incorrect per-key observations: %+v", provider.Keys)
+			}
+		case "opencode":
+			if provider.Keys[0].Status != "error" || provider.Keys[0].HTTPStatus != http.StatusServiceUnavailable {
+				t.Fatalf("failed scheduled checks should be visible in the cached reading: %+v", provider.Keys)
+			}
+		case "openrouter":
+			if credits := provider.Keys[0].OpenRouter; credits == nil || credits.RemainingCredits != 13 {
+				t.Fatalf("scheduled credits not cached: %+v", provider.Keys)
+			}
+		}
+	}
+
+	setAutoRefreshPolicy(t, handler, `{"interval_minutes":0,"refresh_on_reset":true}`)
+	checkRound(time.Hour)
+}
+
+func TestProviderBalancesScheduledRefreshBacksOffAfterCacheWriteFailure(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	handler := fixture.handler
+	ctx := t.Context()
+	unsavedAttempts := make(map[string]int64)
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	handler.nowFn = func() time.Time { return now }
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders = []map[string]any{{
+		"name": "DeepSeek", "base-url": "https://api.deepseek.com/v1", "api-keys": []string{"ds-active"},
+	}}
+	fixture.state.mu.Unlock()
+	var calls atomic.Int32
+	handler.outboundTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return jsonHTTPResponse(http.StatusServiceUnavailable, `{}`), nil
+	})
+	setAutoRefreshPolicy(t, handler, `{"interval_minutes":10,"refresh_on_reset":false}`)
+	if _, err := handler.repo.SQL().ExecContext(ctx, `CREATE TRIGGER reject_balance_cache BEFORE INSERT ON ui_preferences
+		WHEN NEW.pref_key = 'omc_provider_balances' BEGIN SELECT RAISE(ABORT, 'cache unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts); err == nil || calls.Load() != 1 {
+		t.Fatalf("expected a failed cache write after one attempt: calls=%d, err=%v", calls.Load(), err)
+	}
+	if _, err := handler.repo.SQL().ExecContext(ctx, `DROP TRIGGER reject_balance_cache`); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if err := handler.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts); err != nil || calls.Load() != 1 {
+		t.Fatalf("cache write failure must not trigger another request next tick: calls=%d, err=%v", calls.Load(), err)
+	}
+	now = now.Add(9 * time.Minute)
+	if err := handler.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts); err != nil || calls.Load() != 2 {
+		t.Fatalf("expected a retry at the configured interval: calls=%d, err=%v", calls.Load(), err)
 	}
 }
 

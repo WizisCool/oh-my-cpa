@@ -83,16 +83,23 @@ func (h *Handler) RunQuotaAutoRefresh(ctx context.Context) error {
 	}
 }
 
+func (h *Handler) loadQuotaAutoRefreshSettings(ctx context.Context) (quota.AutoRefreshSettings, error) {
+	raw, isStored, err := h.repo.GetPreference(ctx, repository.PreferenceQuotaAutoRefresh)
+	if err != nil {
+		return quota.AutoRefreshSettings{}, err
+	}
+	return quota.ResolveAutoRefreshSettings(raw, isStored), nil
+}
+
 // runQuotaAutoRefreshRound performs one tick's work and reports what it did.
 func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefreshRound, error) {
 	if h.repo == nil {
 		return quotaAutoRefreshRound{}, nil
 	}
-	raw, isStored, err := h.repo.GetPreference(ctx, repository.PreferenceQuotaAutoRefresh)
+	settings, err := h.loadQuotaAutoRefreshSettings(ctx)
 	if err != nil {
 		return quotaAutoRefreshRound{}, err
 	}
-	settings := quota.ResolveAutoRefreshSettings(raw, isStored)
 	pauseSettings := h.loadAutoPauseSettings(ctx)
 	hasActivePauses := false
 	if !h.cfg.IsDemoMode {

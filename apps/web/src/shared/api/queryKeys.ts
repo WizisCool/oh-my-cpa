@@ -70,6 +70,7 @@ export const MUTATION_KEYS = {
 const SCOPE_TO_QUERY_KEYS = new Map<string, ReadonlyArray<QueryKey>>([
   ['management-config', [QUERY_KEYS.config, QUERY_KEYS.projectedState]],
   ['management-providers', [QUERY_KEYS.providersPrefix, QUERY_KEYS.providerBalances, QUERY_KEYS.providerBalancePrefix, QUERY_KEYS.projectedState, QUERY_KEYS.identityDirectory]],
+  ['management-providers-balances', [QUERY_KEYS.providerBalances, QUERY_KEYS.providerBalancePrefix]],
   ['management-providers-sanitized', [QUERY_KEYS.providersSanitized, QUERY_KEYS.identityDirectory]],
   ['management-identity-directory', [QUERY_KEYS.identityDirectory]],
   ['management-client-keys', [QUERY_KEYS.clientKeysPrefix, QUERY_KEYS.projectedState]],
