@@ -1,6 +1,19 @@
 import { ApiError, apiErrorCode } from '../../api/client';
 import type { TFunc } from '../../i18n/catalog';
 
+const UNKNOWN_FIELD_PATTERNS = [
+  /\bfield\s+\S+\s+not found in type\b/i,
+  /\b(?:unknown|unrecognized|unsupported)\s+(?:config(?:uration)?\s+)?(?:field|key|path|section|setting|option|property|api-key provider)\b/i,
+  /\b(?:unknown_field|unsupported_field|unknown_path)\b/i,
+  /\b(?:field|key|path|section|setting|option|property)\s+\S+\s+is\s+(?:not\s+supported|not\s+recognized|unknown)\b/i,
+];
+
+function isUnknownConfigFieldReason(reason: string): boolean {
+  const trimmed = reason.trim();
+  if (!trimmed || /\blegacy\b/i.test(trimmed)) return false;
+  return UNKNOWN_FIELD_PATTERNS.some((pattern) => pattern.test(trimmed));
+}
+
 /**
  * The sentence a refused configuration save shows, from the dictionary where the
  * server's refusal has a code. A revision conflict is not described here: each
@@ -18,8 +31,23 @@ export function describeConfigSaveError(
       return t('cfg.save_busy');
     case 'config_rejected': {
       // CPA's own reason names the offending path; it is quoted, not translated.
-      const reason = err instanceof ApiError ? (err.data as { reason?: unknown } | null)?.reason : undefined;
-      return t('cfg.save_rejected', { reason: typeof reason === 'string' ? reason : '' });
+      const rawReason = err instanceof ApiError ? (err.data as { reason?: unknown } | null)?.reason : undefined;
+      const reason = typeof rawReason === 'string' ? rawReason.trim() : '';
+      if (isUnknownConfigFieldReason(reason)) {
+        return t('cfg.save_rejected_unsupported_field', { reason });
+      }
+      return t('cfg.save_rejected', { reason });
+    }
+    case 'capability_missing':
+      return t('cfg.save_capability_missing');
+    case 'cpa_rejected_request': {
+      const msg = err instanceof ApiError ? err.message.trim() : '';
+      const prefix = 'CPA rejected the management request:';
+      const detail = msg.startsWith(prefix) ? msg.slice(prefix.length).trim() : msg;
+      if (detail && isUnknownConfigFieldReason(detail)) {
+        return t('cfg.save_rejected_unsupported_field', { reason: detail });
+      }
+      return err instanceof ApiError ? err.message : String(err);
     }
     case 'config_backup_failed':
       return t('cfg.save_backup_failed');

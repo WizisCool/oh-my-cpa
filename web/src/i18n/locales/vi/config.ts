@@ -357,6 +357,8 @@ export default {
   'cfg.payload_adv_add_path': 'Thêm đường dẫn',
   'cfg.save_busy': 'Một cài đặt khác vẫn đang được lưu, hãy thử lại sau giây lát',
   'cfg.save_rejected': 'CPA đã từ chối cấu hình và không ghi gì: {reason}',
+  'cfg.save_rejected_unsupported_field': 'CLIProxyAPI đã từ chối trường này; hãy kiểm tra xem CPA đã được cập nhật lên phiên bản mới nhất chưa ({reason})',
+  'cfg.save_capability_missing': 'CLIProxyAPI đã từ chối trường này: hãy kiểm tra xem CPA đã được cập nhật lên phiên bản mới nhất chưa',
   'cfg.save_partially_applied': 'CPA chỉ áp dụng một phần thay đổi trước khi một request thất bại. Tải lại cấu hình để xem phần đã lưu, rồi lưu lại phần còn lại.',
   'cfg.save_sentinel_unrestorable': 'Chưa lưu: một bí mật bị che trong thay đổi không còn tồn tại trên máy chủ và không thể khôi phục. Tải lại rồi thực hiện lại thay đổi.',
   'cfg.save_backup_failed': 'Không thể sao lưu tệp cấu hình hiện tại trước khi lưu, nên không có gì được ghi. Kiểm tra cơ sở dữ liệu Oh My CPA và khóa chính, rồi thử lại.',
