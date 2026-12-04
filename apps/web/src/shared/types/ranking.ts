@@ -201,22 +201,22 @@ export function isRankingSpecialtyBoard(value: string | null | undefined): value
 }
 
 /**
- * A board's standings keyed by seat. `undefined` means the board has not loaded for this period; a
- * seat absent from a loaded board is outside its published standings or not eligible on it.
+ * A board's standings keyed by seat. `undefined` means no standings are available for this UTC
+ * window; a seat absent from a loaded board is outside its published standings or not eligible.
  */
 export type RankingReadings = Partial<Record<RankingBoard, ReadonlyMap<string, RankingLeaderboardEntry>>>;
 
 /**
- * Indexes the boards that cover `period`. A board still showing another period's standings while
- * its own load is on its way is left out, so a row never mixes two periods' readings.
+ * Indexes the boards that cover the displayed UTC window. Relative periods such as `today`
+ * can have different bounds while boards refresh independently at rollover.
  */
 export function indexRankingReadings(
   boards: readonly (RankingLeaderboardResponse | undefined)[],
-  period: RankingPeriod,
+  { period, start, end }: Pick<RankingLeaderboardResponse, 'period' | 'start' | 'end'>,
 ): RankingReadings {
   const readings: RankingReadings = {};
   for (const board of boards) {
-    if (!board || board.period !== period) continue;
+    if (!board || board.period !== period || board.start !== start || board.end !== end) continue;
     const standings = new Map(board.entries.map((entry) => [entry.client_id, entry]));
     // The reader's own standing can lie outside the published entries; it still has a place.
     const mine = board.my_entry;
