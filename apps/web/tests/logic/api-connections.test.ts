@@ -2,6 +2,8 @@
  * Logic-level tests for API Connections helpers and their shared contracts.
  */
 import assert from 'node:assert/strict';
+import { QueryClient } from '@tanstack/react-query';
+import { QUERY_KEYS } from '../../src/shared/api/queryKeys.ts';
 import { filterModelOptions, modelOptionsFor, modelsToAdd } from '../../src/shared/utils/modelOptions.ts';
 import { isSafeExternalURL, safeExternalURL } from '../../src/shared/utils/externalUrl.ts';
 import { parseProviderID, providerStatusPayload, FAMILY_BY_PROVIDER_ID_PREFIX } from '../../src/shared/types/providerId.ts';
@@ -41,10 +43,11 @@ import {
   mergeApiConnectionBalancesResponse,
   summarizeBalanceRefresh,
   summarizeApiConnectionBalanceBadge,
+  updateApiConnectionBalancesCache,
 } from '../../src/features/apiConnections/components/apiConnectionBalances.ts';
 import enProviders from '../../src/shared/i18n/locales/en/apiConnections.ts';
 import type { FormHeaderItem } from '../../src/features/apiConnections/components/apiConnectionModels.ts';
-import type { ProviderBalanceItem, ProviderItem } from '../../src/shared/types/providers.ts';
+import type { ProviderBalanceItem, ProviderBalancesResponse, ProviderItem } from '../../src/shared/types/providers.ts';
 import { test } from 'vitest';
 
 test('API Connections helpers', () => {
@@ -818,4 +821,31 @@ test('API Connections helpers', () => {
   );
   assert.equal(isStoredConnectionDisabled({ id: 'openai-compat-0', disabled: true }, []), true);
   assert.equal(isStoredConnectionDisabled(null, [{ id: 'openai-compat-0', disabled: true }]), false);
+});
+
+test('a stale balance list read cannot overwrite a manual refresh result', async () => {
+  const client = new QueryClient();
+  const key = QUERY_KEYS.providerBalances;
+  const provider: ProviderBalanceItem = {
+    provider_id: 'openai-compat-0',
+    official_provider: 'deepseek',
+    display_name: 'DeepSeek',
+    base_url: 'https://api.deepseek.com/v1',
+    keys: [{ key_index: 0, key_mask: 'masked', status: 'ok', observed_at_ms: 100 }],
+  };
+  const stale = { providers: [provider] };
+  const fresh = { providers: [{ ...provider, keys: [{ ...provider.keys[0], observed_at_ms: 200 }] }] };
+  client.setQueryData(key, stale);
+
+  let releaseStale!: (value: ProviderBalancesResponse) => void;
+  const held = new Promise<ProviderBalancesResponse>((resolve) => { releaseStale = resolve; });
+  const inflight = client.fetchQuery({ queryKey: key, queryFn: () => held }).catch(() => undefined);
+  try {
+    await updateApiConnectionBalancesCache(client, fresh, { provider_id: provider.provider_id });
+    releaseStale(stale);
+    await inflight;
+    assert.deepEqual(client.getQueryData(key), fresh);
+  } finally {
+    client.clear();
+  }
 });

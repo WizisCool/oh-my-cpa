@@ -43,7 +43,6 @@ import { api, describeError } from '../../shared/api/client';
 import { DEFAULT_SWR_STALE_TIME_MS, QUERY_KEYS } from '../../shared/api/queryKeys';
 import type {
   ProviderBalanceItem,
-  ProviderBalancesResponse,
   ProviderItem,
 } from '../../shared/types/providers';
 import {
@@ -51,8 +50,8 @@ import {
   filterEnabledConnectionBalances,
   formatKeyBalanceError,
   isStoredConnectionDisabled,
-  mergeApiConnectionBalancesResponse,
   summarizeBalanceRefresh,
+  updateApiConnectionBalancesCache,
 } from './components/apiConnectionBalances';
 import { LoadFailure, useToast } from '../../shared/components/feedback';
 import { SearchInput } from '../../shared/components/common/SearchInput';
@@ -254,12 +253,7 @@ export const ApiConnectionsPage: React.FC = () => {
 
   const refreshBalancesMutation = useMutation({
     mutationFn: () => api.refreshProviderBalances(),
-    onSuccess: (data) => {
-      queryClient.setQueryData<ProviderBalancesResponse>(
-        QUERY_KEYS.providerBalances,
-        (previous) => mergeApiConnectionBalancesResponse(previous, data, {}),
-      );
-    },
+    onSuccess: (data) => updateApiConnectionBalancesCache(queryClient, data),
   });
 
   const disabledConnectionIds = React.useMemo(
@@ -309,10 +303,7 @@ export const ApiConnectionsPage: React.FC = () => {
     setRefreshingBalanceIds(new Set(refreshingBalanceIdsRef.current));
     try {
       const response = await api.refreshProviderBalances({ provider_id: apiConnection.id });
-      queryClient.setQueryData<ProviderBalancesResponse>(
-        QUERY_KEYS.providerBalances,
-        (previous) => mergeApiConnectionBalancesResponse(previous, response, { provider_id: apiConnection.id }),
-      );
+      await updateApiConnectionBalancesCache(queryClient, response, { provider_id: apiConnection.id });
       const refreshed = response.providers[0];
       const failedKey = refreshed?.keys.find((key) => key.status === 'error');
       if (failedKey) {
@@ -330,12 +321,9 @@ export const ApiConnectionsPage: React.FC = () => {
     }
   }, [queryClient, refreshBalancesMutation.isPending, t, toast]);
 
-  const handleStoredBalanceUpdated = React.useCallback((item: ProviderBalanceItem) => {
-    queryClient.setQueryData<ProviderBalancesResponse>(
-      QUERY_KEYS.providerBalances,
-      (previous) => mergeApiConnectionBalancesResponse(previous, { providers: [item] }, { provider_id: item.provider_id }),
-    );
-  }, [queryClient]);
+  const handleStoredBalanceUpdated = React.useCallback((item: ProviderBalanceItem) => (
+    updateApiConnectionBalancesCache(queryClient, { providers: [item] }, { provider_id: item.provider_id })
+  ), [queryClient]);
   // Read defensively: the traffic column is an addition to the list, so a malformed answer must
   // leave the column unknown rather than take the page down with it.
   const windowProviders = Array.isArray(trafficQuery.data?.providers) && !trafficQuery.data.partial_errors?.length

@@ -1,3 +1,5 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { QUERY_KEYS } from '../../../shared/api/queryKeys';
 import type { MessageKey, TFunc } from '../../../shared/i18n';
 import { quotaResetCountdown } from '../../quota/quotaFormat';
 import { quotaRemainingStroke, QUOTA_LOW_PERCENT } from '../../quota/quotaThresholds';
@@ -422,6 +424,19 @@ export function mergeApiConnectionBalancesResponse(
     }
   }
   return { providers: merged };
+}
+
+export async function updateApiConnectionBalancesCache(
+  queryClient: QueryClient,
+  response: ProviderBalancesResponse,
+  requestPayload?: RefreshProviderBalancesPayload,
+): Promise<void> {
+  // A scheduled or navigation refetch may still be returning the pre-refresh observation.
+  await queryClient.cancelQueries({ queryKey: QUERY_KEYS.providerBalances, exact: true });
+  queryClient.setQueryData<ProviderBalancesResponse>(
+    QUERY_KEYS.providerBalances,
+    (previous) => mergeApiConnectionBalancesResponse(previous, response, requestPayload),
+  );
 }
 
 export function filterEnabledConnectionBalances(

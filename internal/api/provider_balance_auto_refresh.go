@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 )
 
@@ -16,12 +17,13 @@ func (h *Handler) RunProviderBalanceAutoRefresh(ctx context.Context) error {
 	ticker := time.NewTicker(QUOTA_AUTO_REFRESH_TICK)
 	defer ticker.Stop()
 	var lastError string
+	unsavedAttempts := make(map[string]int64)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			err := h.runProviderBalanceAutoRefreshRound(ctx)
+			err := h.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -37,7 +39,7 @@ func (h *Handler) RunProviderBalanceAutoRefresh(ctx context.Context) error {
 	}
 }
 
-func (h *Handler) runProviderBalanceAutoRefreshRound(ctx context.Context) error {
+func (h *Handler) runProviderBalanceAutoRefreshRound(ctx context.Context, unsavedAttempts map[string]int64) error {
 	if h.repo == nil || h.cipher == nil || h.cfg.IsDemoMode {
 		return nil
 	}
@@ -69,6 +71,9 @@ func (h *Handler) runProviderBalanceAutoRefreshRound(ctx context.Context) error 
 	// Cached observations (including failed checks) set the cadence per key and route.
 	// Using the same cache as manual checks avoids another request right after one.
 	nowMS := h.now().UnixMilli()
+	maps.DeleteFunc(unsavedAttempts, func(fp string, attemptMS int64) bool {
+		return cache[fp].ObservedAtMS >= attemptMS || settings.IsIntervalDue(nowMS, attemptMS)
+	})
 	due := make([]balanceProviderTarget, 0, len(targets))
 	seen := make(map[string]bool)
 	for _, target := range targets {
@@ -78,7 +83,7 @@ func (h *Handler) runProviderBalanceAutoRefreshRound(ctx context.Context) error 
 		keys := target.keys[:0]
 		for _, key := range target.keys {
 			fp := key.fingerprint
-			if fp == "" || seen[fp] || !settings.IsIntervalDue(nowMS, cache[fp].ObservedAtMS) {
+			if fp == "" || seen[fp] || !settings.IsIntervalDue(nowMS, max(cache[fp].ObservedAtMS, unsavedAttempts[fp])) {
 				continue
 			}
 			seen[fp] = true
@@ -98,6 +103,12 @@ func (h *Handler) runProviderBalanceAutoRefreshRound(ctx context.Context) error 
 			return fmt.Errorf("record provider balance audit: %w", err)
 		}
 		if response.PersistError != "" {
+			// Keep completed reads on the configured cadence even when the cache cannot be written.
+			for ti, target := range due {
+				for ki, key := range target.keys {
+					unsavedAttempts[key.fingerprint] = response.Providers[ti].Keys[ki].ObservedAtMS
+				}
+			}
 			return errors.New(response.PersistError)
 		}
 		h.publishStateSync(stateScopeProviderBalances)

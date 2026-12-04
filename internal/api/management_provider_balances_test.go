@@ -242,6 +242,7 @@ func TestProviderBalancesScheduledRefreshSharesQuotaInterval(t *testing.T) {
 	fixture := newProviderTestFixture(t)
 	handler := fixture.handler
 	ctx := t.Context()
+	unsavedAttempts := make(map[string]int64)
 	var elapsedMS atomic.Int64
 	start := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	handler.nowFn = func() time.Time { return start.Add(time.Duration(elapsedMS.Load()) * time.Millisecond) }
@@ -285,7 +286,7 @@ func TestProviderBalancesScheduledRefreshSharesQuotaInterval(t *testing.T) {
 		t.Helper()
 		elapsedMS.Store(elapsed.Milliseconds())
 		seen = nil
-		if err := handler.runProviderBalanceAutoRefreshRound(ctx); err != nil {
+		if err := handler.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts); err != nil {
 			t.Fatal(err)
 		}
 		slices.Sort(seen)
@@ -302,7 +303,7 @@ func TestProviderBalancesScheduledRefreshSharesQuotaInterval(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := handler.runProviderBalanceAutoRefreshRound(ctx); err == nil || len(seen) != 0 {
+	if err := handler.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts); err == nil || len(seen) != 0 {
 		t.Fatalf("failed audit must block scheduled balance requests: err=%v calls=%d", err, len(seen))
 	}
 	if _, err := handler.repo.SQL().ExecContext(ctx, `DROP TRIGGER reject_balance_audit`); err != nil {
@@ -356,6 +357,44 @@ func TestProviderBalancesScheduledRefreshSharesQuotaInterval(t *testing.T) {
 
 	setAutoRefreshPolicy(t, handler, `{"interval_minutes":0,"refresh_on_reset":true}`)
 	checkRound(time.Hour)
+}
+
+func TestProviderBalancesScheduledRefreshBacksOffAfterCacheWriteFailure(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	handler := fixture.handler
+	ctx := t.Context()
+	unsavedAttempts := make(map[string]int64)
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	handler.nowFn = func() time.Time { return now }
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders = []map[string]any{{
+		"name": "DeepSeek", "base-url": "https://api.deepseek.com/v1", "api-keys": []string{"ds-active"},
+	}}
+	fixture.state.mu.Unlock()
+	var calls atomic.Int32
+	handler.outboundTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return jsonHTTPResponse(http.StatusServiceUnavailable, `{}`), nil
+	})
+	setAutoRefreshPolicy(t, handler, `{"interval_minutes":10,"refresh_on_reset":false}`)
+	if _, err := handler.repo.SQL().ExecContext(ctx, `CREATE TRIGGER reject_balance_cache BEFORE INSERT ON ui_preferences
+		WHEN NEW.pref_key = 'omc_provider_balances' BEGIN SELECT RAISE(ABORT, 'cache unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts); err == nil || calls.Load() != 1 {
+		t.Fatalf("expected a failed cache write after one attempt: calls=%d, err=%v", calls.Load(), err)
+	}
+	if _, err := handler.repo.SQL().ExecContext(ctx, `DROP TRIGGER reject_balance_cache`); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if err := handler.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts); err != nil || calls.Load() != 1 {
+		t.Fatalf("cache write failure must not trigger another request next tick: calls=%d, err=%v", calls.Load(), err)
+	}
+	now = now.Add(9 * time.Minute)
+	if err := handler.runProviderBalanceAutoRefreshRound(ctx, unsavedAttempts); err != nil || calls.Load() != 2 {
+		t.Fatalf("expected a retry at the configured interval: calls=%d, err=%v", calls.Load(), err)
+	}
 }
 
 func TestProviderBalancesErrorRedactionAndDraftValidation(t *testing.T) {

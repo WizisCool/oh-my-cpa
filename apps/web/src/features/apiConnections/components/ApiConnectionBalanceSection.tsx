@@ -78,7 +78,7 @@ interface ApiConnectionBalanceSectionProps {
   storedBalance?: ProviderBalanceItem;
   /** The API keys on screen differ from the stored ones. */
   isStoredDirty: boolean;
-  onStoredBalanceUpdated?: (item: ProviderBalanceItem) => void;
+  onStoredBalanceUpdated?: (item: ProviderBalanceItem) => void | Promise<void>;
   isOpen: boolean;
   onToggle: () => void;
 }
@@ -214,7 +214,7 @@ export function ApiConnectionBalanceSection({
             (previous) => (previous ? newerProviderBalanceReading(previous, item) : item),
           );
         } else {
-          onStoredBalanceUpdated?.(item);
+          await onStoredBalanceUpdated?.(item);
         }
         if (response.persist_error) {
           toast.warning(t('pro.balance_persist_warning'));
