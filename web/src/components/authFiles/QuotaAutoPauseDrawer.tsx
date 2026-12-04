@@ -3,13 +3,12 @@ import { Button } from '@/components/ui/button';
 import { useT } from '../../i18n';
 import { usePreference } from '../../hooks/usePreference';
 import {
-  AUTO_PAUSE_MAX_PERCENT,
-  AUTO_PAUSE_MIN_PERCENT,
   DEFAULT_QUOTA_AUTO_PAUSE,
   QUOTA_AUTO_PAUSE_PREFERENCE,
+  autoPauseRemainingThreshold,
+  autoPauseUsedThreshold,
   describeAutoPause,
-  isActiveAutoPausePercent,
-  isValidAutoPausePercent,
+  describeAutoPauseRules,
   parseQuotaAutoPause,
   withAutoPauseOverride,
   type QuotaAutoPauseSettings,
@@ -18,15 +17,13 @@ import type { PluginOAuthLogos } from '../../types/pluginOAuthProviders';
 import { maskedCredentialLabel, type OAuthWorkspaceRecord } from '../../pages/oauthManagement/oauthWorkspaceLogic';
 import { maskAccount } from '../../utils/maskAccount';
 import { AppDrawer } from '../common/AppDrawer';
-import { MetaLine } from '../common/MetaLine';
-import { NumberInput } from '../common/NumberInput';
 import { ListPlaceholder } from '../common/Placeholder';
 import { SectionHeading } from '../common/SectionHeading';
-import { StatusLabel } from '../common/StatusLabel';
 import { ToolButton } from '../common/ToolButton';
 import { DeleteOutlined, PlayCircleOutlined, SaveOutlined } from '../icons';
 import { CredentialMark } from '../LobeIcon';
 import { LoadFailure, useToast } from '../feedback';
+import { AutoPauseRules, EMPTY_AUTO_PAUSE_RULES, type AutoPauseRuleValues } from './AutoPauseRules';
 import styles from './QuotaAutoPauseDrawer.module.css';
 
 interface QuotaAutoPauseDrawerProps {
@@ -38,9 +35,15 @@ interface QuotaAutoPauseDrawerProps {
   onResumeCredential: (record: OAuthWorkspaceRecord) => Promise<boolean>;
 }
 
-function normalizeInputPercent(value: number | null): number | null {
-  if (value === null || !Number.isFinite(value)) return null;
-  return Math.round(value);
+function globalRules(settings: QuotaAutoPauseSettings): AutoPauseRuleValues {
+  return {
+    fiveHour: autoPauseRemainingThreshold(settings.five_hour_max_used_percent),
+    weekly: autoPauseRemainingThreshold(settings.weekly_max_used_percent),
+  };
+}
+
+function sameRules(left: AutoPauseRuleValues, right: AutoPauseRuleValues): boolean {
+  return left.fiveHour === right.fiveHour && left.weekly === right.weekly;
 }
 
 export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
@@ -58,28 +61,23 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
     DEFAULT_QUOTA_AUTO_PAUSE,
     parseQuotaAutoPause,
   );
-  const [fiveHour, setFiveHour] = React.useState<number | null>(pref.value.five_hour_max_used_percent);
-  const [weekly, setWeekly] = React.useState<number | null>(pref.value.weekly_max_used_percent);
-  const [baselineFiveHour, setBaselineFiveHour] = React.useState<number | null>(pref.value.five_hour_max_used_percent);
-  const [baselineWeekly, setBaselineWeekly] = React.useState<number | null>(pref.value.weekly_max_used_percent);
+  const [rules, setRules] = React.useState<AutoPauseRuleValues>(() => globalRules(pref.value));
+  const [baseline, setBaseline] = React.useState<AutoPauseRuleValues>(() => globalRules(pref.value));
+  const [remembered, setRemembered] = React.useState<AutoPauseRuleValues>(EMPTY_AUTO_PAUSE_RULES);
   const [isSaving, setIsSaving] = React.useState(false);
   const [clearingAuthIndex, setClearingAuthIndex] = React.useState<string | null>(null);
   const [resumingKey, setResumingKey] = React.useState<string | null>(null);
 
   const isMutating = isSaving || clearingAuthIndex !== null;
-  const isDirty = fiveHour !== baselineFiveHour || weekly !== baselineWeekly;
-  const isDraftValid = isValidAutoPausePercent(fiveHour) && isValidAutoPausePercent(weekly);
+  const isDirty = !sameRules(rules, baseline);
 
   React.useEffect(() => {
     if (!open || isDirty) return;
-    const nextFive = pref.value.five_hour_max_used_percent;
-    const nextWeekly = pref.value.weekly_max_used_percent;
-    if (nextFive === baselineFiveHour && nextWeekly === baselineWeekly) return;
-    setBaselineFiveHour(nextFive);
-    setBaselineWeekly(nextWeekly);
-    setFiveHour(nextFive);
-    setWeekly(nextWeekly);
-  }, [open, pref.value, isDirty, baselineFiveHour, baselineWeekly]);
+    const next = globalRules(pref.value);
+    if (sameRules(next, baseline)) return;
+    setBaseline(next);
+    setRules(next);
+  }, [open, pref.value, isDirty, baseline]);
 
   const recordsByAuthIndex = React.useMemo(() => {
     const map = new Map<string, OAuthWorkspaceRecord>();
@@ -101,20 +99,15 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
 
   const handleSave = async () => {
     if (!pref.loaded || isMutating) return;
-    if (!isDraftValid) {
-      toast.warning(t('auto_pause.invalid'));
-      return;
-    }
     setIsSaving(true);
     try {
       const result = await pref.set({
-        five_hour_max_used_percent: fiveHour,
-        weekly_max_used_percent: weekly,
+        five_hour_max_used_percent: autoPauseUsedThreshold(rules.fiveHour),
+        weekly_max_used_percent: autoPauseUsedThreshold(rules.weekly),
         ...(pref.value.overrides ? { overrides: pref.value.overrides } : {}),
       });
       if (result.ok) {
-        setBaselineFiveHour(fiveHour);
-        setBaselineWeekly(weekly);
+        setBaseline(rules);
         toast.success(t('auto_pause.saved'));
       }
     } finally {
@@ -161,7 +154,7 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
           variant="primary"
           icon={<SaveOutlined />}
           loading={isSaving}
-          disabled={!pref.loaded || !isDirty || !isDraftValid || isMutating}
+          disabled={!pref.loaded || !isDirty || isMutating}
           onClick={() => void handleSave()}
           data-testid="quota-auto-pause-save"
         >
@@ -187,44 +180,16 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
           <>
             <section className={styles['block']}>
               <SectionHeading level="label" as="h4" title={t('auto_pause.global_title')} />
-              <div className={styles['card']}>
-                <div className={styles['row']}>
-                  <label className={styles['row-label']} htmlFor="auto-pause-five-hour">
-                    {t('auto_pause.five_hour_label')}
-                  </label>
-                  <NumberInput
-                    id="auto-pause-five-hour"
-                    className={styles['input']}
-                    min={AUTO_PAUSE_MIN_PERCENT}
-                    max={AUTO_PAUSE_MAX_PERCENT}
-                    precision={0}
-                    suffix="%"
-                    placeholder={t('auto_pause.off_placeholder')}
-                    value={fiveHour}
-                    disabled={isMutating}
-                    onChange={(val) => setFiveHour(normalizeInputPercent(val))}
-                    data-testid="auto-pause-five-hour-input"
-                  />
-                </div>
-                <div className={styles['row']}>
-                  <label className={styles['row-label']} htmlFor="auto-pause-weekly">
-                    {t('auto_pause.weekly_label')}
-                  </label>
-                  <NumberInput
-                    id="auto-pause-weekly"
-                    className={styles['input']}
-                    min={AUTO_PAUSE_MIN_PERCENT}
-                    max={AUTO_PAUSE_MAX_PERCENT}
-                    precision={0}
-                    suffix="%"
-                    placeholder={t('auto_pause.off_placeholder')}
-                    value={weekly}
-                    disabled={isMutating}
-                    onChange={(val) => setWeekly(normalizeInputPercent(val))}
-                    data-testid="auto-pause-weekly-input"
-                  />
-                </div>
-              </div>
+              <AutoPauseRules
+                idPrefix="auto-pause"
+                testIdPrefix="auto-pause"
+                value={rules}
+                disabled={isMutating}
+                onChange={setRules}
+                remembered={remembered}
+                onRememberedChange={setRemembered}
+              />
+              <p className={styles['hint']}>{t('auto_pause.credential_hint', { tab: t('omc.tab_configuration') })}</p>
             </section>
 
             {pausedRecords.length > 0 && (
@@ -269,15 +234,8 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
                     const record = recordsByAuthIndex.get(authIndex);
                     const label = record ? maskedCredentialLabel(record) : maskAccount(authIndex);
                     const summary = ov.mode === 'off'
-                      ? <StatusLabel tone="neutral">{t('auto_pause.mode_off')}</StatusLabel>
-                      : (
-                        <MetaLine className="terminal-mono">
-                          {t('auto_pause.override_summary_custom', {
-                            fiveHour: isActiveAutoPausePercent(ov.five_hour_max_used_percent) ? `${ov.five_hour_max_used_percent}%` : t('auto_pause.off_placeholder'),
-                            weekly: isActiveAutoPausePercent(ov.weekly_max_used_percent) ? `${ov.weekly_max_used_percent}%` : t('auto_pause.off_placeholder'),
-                          })}
-                        </MetaLine>
-                      );
+                      ? t('auto_pause.override_off')
+                      : describeAutoPauseRules(ov.five_hour_max_used_percent, ov.weekly_max_used_percent, t);
                     return (
                       <div key={authIndex} className={styles['row']}>
                         <div className={styles['item-main']}>

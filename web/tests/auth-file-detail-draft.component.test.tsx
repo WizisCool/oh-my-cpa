@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AuthFileDetailDrawer } from '../src/components/authFiles/AuthFileDetailDrawer';
 import { OAuthModelRulesDrawer } from '../src/components/authFiles/OAuthModelRulesDrawer';
@@ -267,8 +267,10 @@ it('saves per-credential auto-pause override from AuthFileDetailDrawer without t
     await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
     const section = await screen.findByTestId('credential-auto-pause-section');
     fireEvent.click(section.querySelector('button[aria-checked], [role="radio"]') ? screen.getByRole('radio', { name: 'Custom' }) : screen.getByText('Custom'));
-    const fiveHourInput = await screen.findByLabelText('5-hour window limit') as HTMLInputElement;
-    fireEvent.change(fiveHourInput, { target: { value: '85' } });
+    // Custom starts from the global rules; the 5-hour window is off globally here.
+    fireEvent.click(await screen.findByRole('switch', { name: '5-hour window' }));
+    const fiveHourInput = await screen.findByLabelText(/^5-hour window Stop scheduling/) as HTMLInputElement;
+    fireEvent.change(fiveHourInput, { target: { value: '15' } });
     fireEvent.blur(fiveHourInput);
 
     const saveButton = screen.getByRole('button', { name: 'Save Fields' }) as HTMLButtonElement;
@@ -342,8 +344,14 @@ it('renders global auto-pause thresholds and resumes an actively paused credenti
   );
   try {
     const fiveHourInput = await screen.findByTestId('auto-pause-five-hour-input') as HTMLInputElement;
-    expect(fiveHourInput.value).toBe('90');
-    fireEvent.change(fiveHourInput, { target: { value: '88' } });
+    expect(fiveHourInput.value).toBe('10');
+    fireEvent.change(fiveHourInput, { target: { value: '12' } });
+    // Switching a window back on restores its last threshold; switching it off stores none.
+    fireEvent.click(screen.getByTestId('auto-pause-weekly-switch'));
+    expect(screen.queryByTestId('auto-pause-weekly-input')).toBeNull();
+    fireEvent.click(screen.getByTestId('auto-pause-weekly-switch'));
+    expect((await screen.findByTestId('auto-pause-weekly-input') as HTMLInputElement).value).toBe('5');
+    fireEvent.click(screen.getByTestId('auto-pause-weekly-switch'));
     fireEvent.blur(fiveHourInput);
 
     const saveBtn = screen.getByTestId('quota-auto-pause-save') as HTMLButtonElement;
@@ -352,12 +360,43 @@ it('renders global auto-pause thresholds and resumes an actively paused credenti
     await waitFor(() => expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(1));
     expect(api.writes('/preferences/omc_quota_auto_pause')[0].body).toEqual({
       five_hour_max_used_percent: 88,
-      weekly_max_used_percent: 95,
+      weekly_max_used_percent: null,
     });
 
     const resumeBtn = screen.getByTestId(`auto-pause-resume-${FILE.auth_index}`);
     fireEvent.click(resumeBtn);
     await waitFor(() => expect(onResumeCredential).toHaveBeenCalledTimes(1));
+  } finally {
+    view.unmount();
+  }
+});
+
+it('restores a switched-off threshold after QuotaAutoPauseDrawer closes and reopens', async () => {
+  installOmcApi({
+    preferences: { omc_quota_auto_pause: { five_hour_max_used_percent: null, weekly_max_used_percent: null } },
+  });
+  const nowMS = Date.parse('2026-10-10T10:00:00Z');
+  let setDrawerOpen: (open: boolean) => void = () => {};
+  const Host = () => {
+    const [open, setOpen] = useState(true);
+    setDrawerOpen = setOpen;
+    return <QuotaAutoPauseDrawer open={open} onClose={() => setOpen(false)} records={[]} nowMS={nowMS} onResumeCredential={vi.fn().mockResolvedValue(true)} />;
+  };
+  const view = renderWithOmc(<Host />);
+  try {
+    fireEvent.click(await screen.findByTestId('auto-pause-five-hour-switch'));
+    const input = await screen.findByTestId('auto-pause-five-hour-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '30' } });
+    fireEvent.blur(input);
+    fireEvent.click(screen.getByTestId('auto-pause-five-hour-switch'));
+
+    // The drawer body unmounts while closed; the parent drawer component stays mounted.
+    act(() => setDrawerOpen(false));
+    await waitFor(() => expect(screen.queryByTestId('auto-pause-five-hour-switch')).toBeNull());
+    act(() => setDrawerOpen(true));
+
+    fireEvent.click(await screen.findByTestId('auto-pause-five-hour-switch'));
+    expect((await screen.findByTestId('auto-pause-five-hour-input') as HTMLInputElement).value).toBe('30');
   } finally {
     view.unmount();
   }
@@ -449,9 +488,10 @@ it('shows retry state in QuotaAutoPauseDrawer when preferences fail to load and 
     shouldFail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     const fiveHourInput = await screen.findByTestId('auto-pause-five-hour-input') as HTMLInputElement;
-    expect(fiveHourInput.value).toBe('85');
-    // Override threshold 100 displays as Unlimited rather than 100%.
-    expect(screen.getByTestId('quota-auto-pause-overrides-list').textContent).toContain('5h Unlimited / Weekly 90%');
+    expect(fiveHourInput.value).toBe('15');
+    expect(screen.queryByTestId('auto-pause-weekly-input')).toBeNull();
+    // A stored threshold of 100 reads as off; 90% used reads as 10% remaining.
+    expect(screen.getByTestId('quota-auto-pause-overrides-list').textContent).toContain('5-hour off, weekly pauses at 10% remaining');
   } finally {
     view.unmount();
   }

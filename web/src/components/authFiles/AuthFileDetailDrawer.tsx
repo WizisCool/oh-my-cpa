@@ -1,13 +1,14 @@
 import { CredentialRecoveryPanel } from './CredentialRecoveryPanel';
 import { MetaLine } from '../common/MetaLine';
+import { AutoPauseRules, EMPTY_AUTO_PAUSE_RULES, type AutoPauseRuleValues } from './AutoPauseRules';
 import {
-  AUTO_PAUSE_MAX_PERCENT,
-  AUTO_PAUSE_MIN_PERCENT,
   DEFAULT_QUOTA_AUTO_PAUSE,
   QUOTA_AUTO_PAUSE_PREFERENCE,
   autoPauseOverridesEqual,
+  autoPauseRemainingThreshold,
+  autoPauseUsedThreshold,
+  describeAutoPauseRules,
   getAutoPauseOverride,
-  isValidAutoPausePercent,
   parseQuotaAutoPause,
   withAutoPauseOverride,
   type QuotaAutoPauseOverride,
@@ -242,6 +243,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   );
   const [autoPause, setAutoPause] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
   const [autoPauseBaseline, setAutoPauseBaseline] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
+  const [autoPauseRemembered, setAutoPauseRemembered] = useState<AutoPauseRuleValues>(EMPTY_AUTO_PAUSE_RULES);
   const isCredentialDirty = !sameFormValues(draft, baseline) || !isSameCredentialPolicy(policy, policyBaseline);
   const isAutoPauseDirty = !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
   const isDirty = isCredentialDirty || isAutoPauseDirty;
@@ -286,6 +288,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       const initialAutoPause = getAutoPauseOverride(autoPausePref.value, file.auth_index);
       setAutoPauseBaseline(initialAutoPause);
       setAutoPause(initialAutoPause);
+      setAutoPauseRemembered(EMPTY_AUTO_PAUSE_RULES);
     } else {
       currentSessionRef.current = 0;
       setDraft({});
@@ -294,6 +297,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       const emptyAutoPause: QuotaAutoPauseOverride = { mode: 'inherit', five_hour_max_used_percent: null, weekly_max_used_percent: null };
       setAutoPauseBaseline(emptyAutoPause);
       setAutoPause(emptyAutoPause);
+      setAutoPauseRemembered(EMPTY_AUTO_PAUSE_RULES);
     }
   }, [file?.name, file?.auth_index, open, resetPolicy]);
 
@@ -508,13 +512,6 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     const vertexProblem = isVertex ? vertexOpenAPIProblem(vertexDraft(values)) : null;
     if (vertexProblem) {
       toast.warning(t(VERTEX_PROBLEM_KEYS[vertexProblem], { n: MAX_VERTEX_OPENAPI_MODELS }));
-      return;
-    }
-    const autoPauseInvalid = autoPause.mode === 'custom'
-      && (!isValidAutoPausePercent(autoPause.five_hour_max_used_percent ?? null)
-        || !isValidAutoPausePercent(autoPause.weekly_max_used_percent ?? null));
-    if (autoPauseInvalid) {
-      toast.warning(t('auto_pause.invalid'));
       return;
     }
     isPendingRef.current = true;
@@ -1095,43 +1092,33 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                                 { value: 'off', label: t('auto_pause.mode_off') },
                               ]}
                             />
-                            {autoPause.mode === 'custom' && (
-                              <div className={styles['field-grid']}>
-                                <Field label={t('auto_pause.five_hour_label')} htmlFor="af-auto-pause-5h">
-                                  <NumberInput
-                                    id="af-auto-pause-5h"
-                                    style={{ width: '100%' }}
-                                    min={AUTO_PAUSE_MIN_PERCENT}
-                                    max={AUTO_PAUSE_MAX_PERCENT}
-                                    precision={0}
-                                    suffix="%"
-                                    placeholder={t('auto_pause.off_placeholder')}
-                                    disabled={!autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
-                                    value={autoPause.five_hour_max_used_percent ?? null}
-                                    onChange={(val) => handleAutoPauseChange({
-                                      ...autoPause,
-                                      five_hour_max_used_percent: val === null || !Number.isFinite(val) ? null : Math.round(val),
-                                    })}
-                                  />
-                                </Field>
-                                <Field label={t('auto_pause.weekly_label')} htmlFor="af-auto-pause-weekly">
-                                  <NumberInput
-                                    id="af-auto-pause-weekly"
-                                    style={{ width: '100%' }}
-                                    min={AUTO_PAUSE_MIN_PERCENT}
-                                    max={AUTO_PAUSE_MAX_PERCENT}
-                                    precision={0}
-                                    suffix="%"
-                                    placeholder={t('auto_pause.off_placeholder')}
-                                    disabled={!autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
-                                    value={autoPause.weekly_max_used_percent ?? null}
-                                    onChange={(val) => handleAutoPauseChange({
-                                      ...autoPause,
-                                      weekly_max_used_percent: val === null || !Number.isFinite(val) ? null : Math.round(val),
-                                    })}
-                                  />
-                                </Field>
+                            {autoPause.mode === 'inherit' && autoPausePref.loaded && (
+                              <div className={styles['policy-desc']}>
+                                {t('auto_pause.inherit_summary', {
+                                  rules: describeAutoPauseRules(autoPausePref.value.five_hour_max_used_percent, autoPausePref.value.weekly_max_used_percent, t),
+                                })}
                               </div>
+                            )}
+                            {autoPause.mode === 'custom' && (
+                              <AutoPauseRules
+                                idPrefix="af-auto-pause"
+                                disabled={!autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
+                                value={{
+                                  fiveHour: autoPauseRemainingThreshold(autoPause.five_hour_max_used_percent),
+                                  weekly: autoPauseRemainingThreshold(autoPause.weekly_max_used_percent),
+                                }}
+                                remembered={autoPauseRemembered}
+                                onRememberedChange={setAutoPauseRemembered}
+                                fallback={{
+                                  fiveHour: autoPauseRemainingThreshold(autoPausePref.value.five_hour_max_used_percent),
+                                  weekly: autoPauseRemainingThreshold(autoPausePref.value.weekly_max_used_percent),
+                                }}
+                                onChange={(next) => handleAutoPauseChange({
+                                  mode: 'custom',
+                                  five_hour_max_used_percent: autoPauseUsedThreshold(next.fiveHour),
+                                  weekly_max_used_percent: autoPauseUsedThreshold(next.weekly),
+                                })}
+                              />
                             )}
                           </div>
                         )}

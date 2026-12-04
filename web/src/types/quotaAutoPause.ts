@@ -6,6 +6,23 @@ export const QUOTA_AUTO_PAUSE_PREFERENCE = 'omc_quota_auto_pause';
 export const AUTO_PAUSE_MIN_PERCENT = 1;
 export const AUTO_PAUSE_MAX_PERCENT = 100;
 
+/**
+ * The console states a threshold as the remaining quota that stops scheduling, matching the
+ * remaining-first quota readings beside it. The stored policy keeps the server's used-percent
+ * contract, so `remaining = 100 - used` and an inactive threshold (unset or 100) reads as off.
+ */
+export const AUTO_PAUSE_MIN_REMAINING_PERCENT = 1;
+export const AUTO_PAUSE_MAX_REMAINING_PERCENT = 99;
+export const AUTO_PAUSE_DEFAULT_REMAINING_PERCENT = 10;
+
+export function autoPauseRemainingThreshold(usedPercent: number | null | undefined): number | null {
+  return isActiveAutoPausePercent(usedPercent) ? AUTO_PAUSE_MAX_PERCENT - usedPercent : null;
+}
+
+export function autoPauseUsedThreshold(remainingPercent: number | null): number | null {
+  return remainingPercent === null ? null : AUTO_PAUSE_MAX_PERCENT - remainingPercent;
+}
+
 export type QuotaAutoPauseOverrideMode = 'inherit' | 'custom' | 'off';
 
 export interface QuotaAutoPauseOverride {
@@ -141,17 +158,28 @@ export function autoPauseOverridesEqual(left: QuotaAutoPauseOverride, right: Quo
     && (left.weekly_max_used_percent ?? null) === (right.weekly_max_used_percent ?? null);
 }
 
+/** One line naming both window rules, e.g. "5-hour pauses at 10% remaining, weekly off". */
+export function describeAutoPauseRules(
+  fiveHourUsedPercent: number | null | undefined,
+  weeklyUsedPercent: number | null | undefined,
+  t: TFunc,
+): string {
+  const rule = (usedPercent: number | null | undefined) => {
+    const remaining = autoPauseRemainingThreshold(usedPercent);
+    return remaining === null ? t('auto_pause.rule_off') : t('auto_pause.rule_below', { value: remaining });
+  };
+  return t('auto_pause.rules_summary', { fiveHour: rule(fiveHourUsedPercent), weekly: rule(weeklyUsedPercent) });
+}
+
 export function describeAutoPause(pause: QuotaAutoPause, nowMS: number, t: TFunc): string {
   const windowLabel = pause.reason_window === 'weekly'
     ? t('quota.window_weekly')
     : t('quota.window_five_hour');
-  const used = Number.isInteger(pause.used_percent)
-    ? String(pause.used_percent)
-    : String(Math.round(pause.used_percent * 10) / 10);
+  const remaining = Math.max(0, Math.round((AUTO_PAUSE_MAX_PERCENT - pause.used_percent) * 10) / 10);
   return t('auto_pause.reason_detail', {
     window: windowLabel,
-    used,
-    threshold: pause.threshold_percent,
+    remaining,
+    threshold: AUTO_PAUSE_MAX_PERCENT - pause.threshold_percent,
     when: formatTimeWithCountdown(pause.recover_at_ms, nowMS, t),
   });
 }
