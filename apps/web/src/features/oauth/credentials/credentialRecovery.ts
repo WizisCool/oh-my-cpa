@@ -1,6 +1,7 @@
 import { apiErrorCode } from '../../../shared/api/client';
 import type { MessageKey } from '../../../shared/i18n/catalog';
 import type { ManagementAuthFile } from '../../../shared/types/managementAuthFile';
+import { isAccountRestricted } from './authFileLogic';
 
 export const VERIFICATION_OUTCOMES = [
   'verified',
@@ -53,9 +54,10 @@ const RENEWAL_DETAILS = {
   renewal_verified: 'recovery.detail_verified',
 } as const satisfies Record<string, MessageKey>;
 
-export type RenewalKind = 'verified' | 'awaiting' | 'retry' | 'reauth' | 'unknown';
+export type RenewalKind = 'verified' | 'awaiting' | 'retry' | 'reauth' | 'restricted' | 'unknown';
 
 export function renewalKind(file: ManagementAuthFile): RenewalKind {
+  if (isAccountRestricted(file)) return 'restricted';
   if (file.requires_sign_in || file.renewal_state === 'sign_in_required' || file.renewal_state === 'expired_sign_in_required') {
     return 'reauth';
   }
@@ -66,6 +68,7 @@ export function renewalKind(file: ManagementAuthFile): RenewalKind {
 }
 
 export function renewalLabel(file: ManagementAuthFile): MessageKey {
+  if (isAccountRestricted(file)) return 'recovery.account_restricted';
   if (file.requires_sign_in) return file.renewal_state === 'expired_sign_in_required'
     ? 'recovery.expired_sign_in_required' : 'recovery.sign_in_required';
   return RENEWAL_LABELS[file.renewal_state as keyof typeof RENEWAL_LABELS] ?? 'recovery.unknown';
@@ -74,6 +77,7 @@ export function renewalLabel(file: ManagementAuthFile): MessageKey {
 const REFRESH_ERROR_HINTS: Partial<Record<string, MessageKey>> = {
   refresh_outcome_unknown: 'recovery.refresh_outcome_unknown_hint',
   antigravity_terminal_oauth_grant: 'recovery.antigravity_terminal_oauth_grant_hint',
+  account_on_hold: 'recovery.account_on_hold_hint',
   tos_violation: 'recovery.tos_violation_hint',
   validation_required: 'recovery.validation_required_hint',
   terminal_unauthorized: 'recovery.terminal_unauthorized_hint',
@@ -88,7 +92,8 @@ export function renewalDetail(file: ManagementAuthFile): MessageKey {
   return RENEWAL_DETAILS[file.renewal_state as keyof typeof RENEWAL_DETAILS] ?? 'recovery.detail_unknown';
 }
 
-export function renewalTone(file: ManagementAuthFile): 'warn' | 'success' | 'neutral' {
+export function renewalTone(file: ManagementAuthFile): 'warn' | 'success' | 'neutral' | 'danger' {
+  if (isAccountRestricted(file)) return 'danger';
   if (file.requires_sign_in || file.renewal_state === 'sign_in_required' || file.renewal_state === 'expired_sign_in_required') return 'warn';
   return file.renewal_state === 'renewal_verified' ? 'success' : 'neutral';
 }

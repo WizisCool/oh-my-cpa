@@ -50,6 +50,8 @@ func TestCredentialRecoverySummaryRefreshErrors(t *testing.T) {
 		{"status below bound", "refresh_outcome_unknown", "refresh_outcome_unknown", 399, 0},
 		{"status above bound", "refresh_outcome_unknown", "refresh_outcome_unknown", 600, 0},
 		{"antigravity terminal oauth grant", "antigravity_terminal_oauth_grant", "antigravity_terminal_oauth_grant", 401, 401},
+		{"account on hold", "account_on_hold", "account_on_hold", 400, 400},
+		{"secret bearing account hold", "account_on_hold https://provider.test/?token=SECRET", "refresh_failed", 400, 400},
 		{"tos violation", "tos_violation", "tos_violation", 403, 403},
 		{"validation required", "validation_required", "validation_required", 403, 403},
 		{"terminal unauthorized", "terminal_unauthorized", "terminal_unauthorized", 401, 401},

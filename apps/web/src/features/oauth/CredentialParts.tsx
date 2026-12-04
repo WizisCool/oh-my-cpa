@@ -13,7 +13,7 @@ import {
 } from '@/shared/components/ui/dropdown-menu';
 import { useConfirmModal } from '../../shared/components/feedback';
 import { CredentialRenewalBadge } from './credentials/CredentialRenewalBadge';
-import { renewalLabel } from './credentials/credentialRecovery';
+import { renewalDetail, renewalLabel } from './credentials/credentialRecovery';
 import {
   deriveAuthFileIdentity,
   hasAuthFileStatusWarning,
@@ -155,7 +155,10 @@ export function credentialFacts(record: OAuthWorkspaceRecord, actions: Credentia
     ? quotaPartialExhaustionOf(quota)
     : { exhaustedPools: [] as string[], hasKnownAvailable: false };
   const partialDescKey = partial.hasKnownAvailable ? 'quota.partial_exhausted_desc' : 'quota.partial_exhausted_unknown_desc';
-  const explanation = autoPauseExplanation
+  const isRestricted = status.labelKey === 'recovery.account_restricted';
+  const restrictionHint = isRestricted ? t(renewalDetail(file)) : null;
+  const explanation = restrictionHint
+    ?? autoPauseExplanation
     ?? failure
     ?? (quota ? outlivedResetLine(quota, t) : null)
     ?? (record.quotaCondition === 'cooldown' ? describeQuotaCooldown(quota?.active_cooldown?.reason, t('quota.cooldown_active_desc')) : null)
@@ -180,8 +183,9 @@ export function credentialFacts(record: OAuthWorkspaceRecord, actions: Credentia
     isFileBusy: actions.isFileBusy?.(record) ?? actions.isBusy(record),
     isTogglingStatus: actions.isTogglingStatus?.(record) ?? false,
     isRefreshing: actions.isRefreshingQuota(record),
-    needsRefresh: (status.canRefreshFix || Boolean(failure)) && record.canRefreshQuota,
-    isQuotaMuted: isDisabled || record.quotaCondition === 'stale' || record.quotaCondition === 'error',
+    needsRefresh: !isRestricted && !status.needsReauth && (status.canRefreshFix || Boolean(failure)) && record.canRefreshQuota,
+    isQuotaMuted: isDisabled || isRestricted || record.quotaCondition === 'stale'
+      || record.quotaCondition === 'error' || record.quotaCondition === 'reauth',
   };
 }
 
@@ -410,7 +414,7 @@ export function CredentialState({ record, facts, actions, nowMS, hasSIWC = true,
         {hasStatus && <Tooltip card={{
           heading: status.needsReauth ? t('omc.reauthenticate') : undefined,
           rows: [
-            { label: t('recovery.renewal'), value: t(renewalLabel(file)) },
+            status.labelKey !== 'recovery.account_restricted' ? { label: t('recovery.renewal'), value: t(renewalLabel(file)) } : null,
             file.access_token_expires_at ? { label: t('recovery.access_expires'), value: formatGatewayTimestamp(file.access_token_expires_at) } : null,
             file.next_refresh_after ? { label: t('recovery.next_refresh'), value: formatGatewayTimestamp(file.next_refresh_after) } : null,
             file.refresh_error

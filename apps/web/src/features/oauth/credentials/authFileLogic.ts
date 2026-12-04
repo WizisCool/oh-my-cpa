@@ -79,10 +79,15 @@ export function isAuthFileDisabled(file: ManagementAuthFile): boolean {
   );
 }
 
+export function isAccountRestricted(file: ManagementAuthFile): boolean {
+  const code = file.refresh_error?.code;
+  return code === 'account_on_hold' || code === 'tos_violation';
+}
+
 export function isAuthFileProblem(file: ManagementAuthFile): boolean {
   if (isAuthFileDisabled(file)) return false;
   const status = typeof file.status === 'string' ? file.status.trim().toLowerCase() : '';
-  return file.unavailable === true || status === 'error' || hasAuthFileStatusWarning(file);
+  return isAccountRestricted(file) || file.unavailable === true || status === 'error' || hasAuthFileStatusWarning(file);
 }
 
 export function isAuthFileHealthy(file: ManagementAuthFile): boolean {

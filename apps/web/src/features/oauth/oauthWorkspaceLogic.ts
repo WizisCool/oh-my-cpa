@@ -233,9 +233,9 @@ export function quotaConditionOf(item: QuotaItem | undefined): OAuthWorkspaceQuo
     return 'exhausted';
   }
   if (item.status === 'warning') return 'warning';
+  if (item.recommendation?.status === 'needs_reauth' || item.recommendation?.action === 'reauth') return 'reauth';
   if (item.status === 'error') return 'error';
   if (item.status === 'stale') return 'stale';
-  if (item.recommendation?.status === 'needs_reauth' || item.recommendation?.action === 'reauth') return 'reauth';
   if ((item.model_cooldowns?.length ?? 0) > 0) return 'warning';
   if (item.status === 'healthy') return 'healthy';
   return conditionFromWindows(item);

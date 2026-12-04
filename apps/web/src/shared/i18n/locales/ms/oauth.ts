@@ -12,6 +12,8 @@ export default {
   "recovery.detail_unknown": "Belum ada penyegaran automatik yang diperhatikan.",
   "recovery.refresh_outcome_unknown_hint": "Hasil penyegaran belum dapat dipastikan; log masuk semula dengan akaun asal kelayakan ini untuk mendapatkan kebenaran baharu.",
   "recovery.antigravity_terminal_oauth_grant_hint": "Kebenaran OAuth Antigravity tidak lagi sah; log masuk semula dengan akaun asal kelayakan ini.",
+  "recovery.account_restricted": "Akaun disekat",
+  "recovery.account_on_hold_hint": "Penyedia telah menyekat akaun ini. Semak status akaun dengan penyedia atau gantikan kelayakan ini.",
   "recovery.tos_violation_hint": "Huluan telah menggantung akaun ini kerana pelanggaran terma perkhidmatan; kemukakan rayuan atau ganti kelayakan ini.",
   "recovery.validation_required_hint": "Huluan memerlukan pengesahan akaun sebelum permintaan dapat disambung; lengkapkan pengesahan dengan penyedia.",
   "recovery.terminal_unauthorized_hint": "Huluan menolak akaun ini dengan penolakan kebenaran yang tidak boleh diperbaharui; semak pengebilan akaun atau ganti kelayakan.",

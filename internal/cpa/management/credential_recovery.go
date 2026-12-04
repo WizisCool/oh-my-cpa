@@ -54,6 +54,7 @@ var AllowedRefreshErrorCodes = []string{
 	"refresh_outcome_unknown",
 	"refresh_failed",
 	"antigravity_terminal_oauth_grant",
+	"account_on_hold",
 	"tos_violation",
 	"validation_required",
 	"terminal_unauthorized",

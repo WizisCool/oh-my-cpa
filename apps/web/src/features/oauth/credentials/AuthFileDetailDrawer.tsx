@@ -53,6 +53,7 @@ import {
   deriveAuthFileIdentity,
   deriveAuthFileTOSAppeal,
   hasAuthFileStatusWarning,
+  isAccountRestricted,
   isAuthFileDisabled,
   isAuthFileProblem,
   MAX_CREDENTIAL_NAME_LENGTH,
@@ -596,9 +597,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const identity = file ? deriveAuthFileIdentity(file) : null;
   const isProblem = file ? isAuthFileProblem(file) : false;
   const isDisabled = file ? isAuthFileDisabled(file) : false;
+  const isRestricted = file ? isAccountRestricted(file) : false;
   const hasWarning = file ? hasAuthFileStatusWarning(file) : false;
   const statusBadge = file?.runtime_only ? (
     <StatusLabel tone="neutral">{t('af.runtime_only_badge')}</StatusLabel>
+  ) : isRestricted ? (
+    <StatusLabel tone="danger">{t('recovery.account_restricted')}</StatusLabel>
   ) : isDisabled ? (
     <StatusLabel tone="danger">{t('af.disabled')}</StatusLabel>
   ) : isProblem ? (
