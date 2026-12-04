@@ -3605,7 +3605,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Toggle the disabled state of a CPA credential auth file and return the updated state version.",
+        "description": "Set the disabled state of a uniquely resolved CPA credential. By default the coordinator may accept a write for later flush. Set X-OMC-Sync to 1 to wait for CPA.",
         "consumes": [
           "application/json"
         ],
@@ -3625,6 +3625,12 @@
             "schema": {
               "$ref": "#/definitions/api.AuthFileStatusPatchRequestDTO"
             }
+          },
+          {
+            "type": "string",
+            "description": "Set to 1 to wait for CPA",
+            "name": "X-OMC-Sync",
+            "in": "header"
           }
         ],
         "responses": {

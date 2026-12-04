@@ -726,7 +726,7 @@ func (h *Handler) persistNormalizedQuotaSnapshot(ctx context.Context, q *quota.N
 			warmupJSON = string(raw)
 		}
 	}
-	return h.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+	err := h.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
 		WarmupJSON:       warmupJSON,
 		AuthIndex:        q.AuthIndex,
 		Provider:         q.Provider,
@@ -739,6 +739,10 @@ func (h *Handler) persistNormalizedQuotaSnapshot(ctx context.Context, q *quota.N
 		ResetGrantsJSON:  grantsJSON,
 		ObservedAtMS:     q.ObservedAtMS,
 	})
+	if err == nil {
+		h.quotaAutoPause.recordAcceptedEvidence(q.AuthIndex, q.ObservedAtMS)
+	}
+	return err
 }
 
 // planFromSnapshot rebuilds the full normalized plan (including subscription

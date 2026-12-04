@@ -293,12 +293,13 @@ func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *h
 }
 
 // @Summary Enable or disable a credential auth file
-// @Description Toggle the disabled state of a CPA credential auth file and return the updated state version.
+// @Description Set the disabled state of a uniquely resolved CPA credential. By default the coordinator may accept a write for later flush. Set X-OMC-Sync to 1 to wait for CPA.
 // @Tags AuthFiles
 // @Accept json
 // @Produce json
 // @Security CookieAuth
 // @Param body body AuthFileStatusPatchRequestDTO true "Auth file status update"
+// @Param X-OMC-Sync header string false "Set to 1 to wait for CPA"
 // @Success 200 {object} AuthFileStatusPatchResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
@@ -336,7 +337,6 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 	if h.stateCoord != nil {
 		var useFallback bool
 		var canonicalSelector string
-		var resolvedAuthIndex string
 		if env, readErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) (string, error) {
 			if state.AuthFilesUnavailable {
 				return "", errStateSliceUnavailable
@@ -403,8 +403,6 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 						useFallback = true
 						return errStateSliceUnavailable
 					}
-					resolvedAuthIndex = canonicalAuthIndex
-					_ = resolvedAuthIndex
 					matched.Disabled = *payload.Disabled
 					if state.PendingAuthStatus == nil {
 						state.PendingAuthStatus = make(map[string]pendingAuthFileStatus)
@@ -435,30 +433,12 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 			}
 		}
 	}
-	effectiveName := name
-	effectiveAuthIndex := trimmedAuthIndex
-	if effectiveAuthIndex == "" {
-		if client, clientErr := h.capabilityClient(request.Context()); clientErr == nil {
-			if filesResp, listErr := client.AuthFiles(request.Context()); listErr == nil {
-				var matched management.AuthFile
-				matches := 0
-				for _, file := range filesResp.Files {
-					if file.Name == name || file.ID == name {
-						matched = file
-						matches++
-					}
-				}
-				if matches == 1 {
-					effectiveName = firstNonEmpty(matched.Name, matched.ID, name)
-					if idx := strings.TrimSpace(matched.AuthIndex); idx != "" {
-						effectiveAuthIndex = idx
-					}
-				}
-			}
-		}
-	}
-	if err := h.operationsService().SetCredentialStatus(request.Context(), operations.CredentialTarget{Name: effectiveName, AuthIndex: effectiveAuthIndex}, *payload.Disabled, ""); err != nil {
+	if err := h.operationsService().SetCredentialStatus(request.Context(), operations.CredentialTarget{Name: name, AuthIndex: trimmedAuthIndex}, *payload.Disabled, ""); err != nil {
 		_ = h.recordAudit(request, "auth_file.status_update", "auth_file", name, "failure", map[string]any{"error": publicCPAErrorMessage(err)})
+		if err.Error() == "resource_conflict" {
+			writeJSON(writer, http.StatusConflict, map[string]string{"code": "resource_conflict", "error": "credential identity not found or ambiguous"})
+			return
+		}
 		writeCPAFacadeError(writer, err)
 		return
 	}

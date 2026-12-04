@@ -29,6 +29,7 @@ type Service struct {
 	Acquire              func(context.Context) error
 	Release              func()
 	Notify               func()
+	SkipQuotaAutoPause   bool
 	OnQuotaAutoPauseSync func(authIndex string, isDisabled bool, syncErr error)
 
 	// ModelSquareProvenance reads the background cache for the current gateway.

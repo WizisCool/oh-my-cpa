@@ -150,7 +150,7 @@ export default {
   'quota.days_ago': '{n}d ago',
   'auto_pause.settings': 'Auto-pause',
   'auto_pause.title': 'Auto-pause scheduling',
-  'auto_pause.description': 'Automatically pause credentials at configured quota thresholds and resume them after the window resets.',
+  'auto_pause.description': 'Pause credentials at 1–99% quota thresholds (100% disables) and resume after reset.',
   'auto_pause.global_title': 'Global thresholds',
   'auto_pause.five_hour_label': '5-hour window limit',
   'auto_pause.weekly_label': 'Weekly window limit',

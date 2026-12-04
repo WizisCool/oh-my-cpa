@@ -150,7 +150,7 @@ export default {
   "quota.days_ago": "{n}h yang lalu",
   "auto_pause.settings": "Jeda automatik",
   "auto_pause.title": "Penjadualan jeda automatik",
-  "auto_pause.description": "Menjeda kelayakan secara automatik apabila penggunaan mencapai ambang dan menyambungnya semula selepas tetingkap ditetapkan semula.",
+  "auto_pause.description": "Jeda kelayakan pada ambang kuota 1–99% (100% mematikan) dan sambung semula selepas tetapan semula.",
   "auto_pause.global_title": "Ambang lalai global",
   "auto_pause.five_hour_label": "Had tetingkap 5 jam",
   "auto_pause.weekly_label": "Had tetingkap mingguan",

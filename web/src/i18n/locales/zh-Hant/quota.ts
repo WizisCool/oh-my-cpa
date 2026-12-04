@@ -150,7 +150,7 @@ export default {
   "quota.days_ago": "{n}天前",
   "auto_pause.settings": "自動暫停",
   "auto_pause.title": "自動暫停調度",
-  "auto_pause.description": "在憑證達到設定用量閾值時自動停用調度，待額度視窗重設後自動恢復。",
+  "auto_pause.description": "在額度達到 1–99% 閾值時自動暫停調度（100% 不限制），視窗重設後自動恢復。",
   "auto_pause.global_title": "全域預設閾值",
   "auto_pause.five_hour_label": "5 小時視窗上限",
   "auto_pause.weekly_label": "週視窗上限",

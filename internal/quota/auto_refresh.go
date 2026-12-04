@@ -57,13 +57,14 @@ type AutoRefreshSettings struct {
 }
 
 // AUTO_REFRESH_DEFAULT_INTERVAL_MINUTES is the schedule of a deployment that never chose
-// one. One hour keeps every reading reasonably fresh without waiting across a whole
-// five-hour window, so credentials reflect recent usage within at most an hour.
-const AUTO_REFRESH_DEFAULT_INTERVAL_MINUTES = 60
+// one. Six hours keeps every reading younger than the shortest common window (five hours)
+// is long, so a credential nobody has looked at still has a recent reading, at a cost of
+// four reads per credential a day.
+const AUTO_REFRESH_DEFAULT_INTERVAL_MINUTES = 6 * 60
 
 // DefaultAutoRefreshSettings is the policy of a deployment that never chose one: both
-// triggers on, the reset-driven read for the moment an operator waits on and the one-hour
-// schedule so readings stay current.
+// triggers on, the reset-driven read for the moment an operator waits on and the six-hour
+// schedule so no reading goes stale for long.
 func DefaultAutoRefreshSettings() AutoRefreshSettings {
 	return AutoRefreshSettings{IntervalMinutes: AUTO_REFRESH_DEFAULT_INTERVAL_MINUTES, IsRefreshOnResetEnabled: true}
 }
@@ -150,12 +151,13 @@ const (
 
 // AutoRefreshCandidate is what the scheduler knows about one credential at a tick.
 type AutoRefreshCandidate struct {
-	Provider         string
-	IsDisabled       bool
-	IsSupported      bool
-	LastObservedAtMS int64 // zero when the credential has never been read
-	LastAttemptAtMS  int64 // zero when this process has not tried it
-	ResetAtMS        []int64
+	Provider             string
+	IsDisabled           bool
+	IsSupported          bool
+	LastObservedAtMS     int64 // zero when the credential has never been read
+	LastAttemptAtMS      int64 // zero when this process has not tried a quota read
+	LastClearAttemptAtMS int64 // zero when this process has not tried clearing a cooldown
+	ResetAtMS            []int64
 	// ActiveCooldownExpiredAtMS is the latest recovery time of stored cooldown evidence once
 	// every one of them has passed, or zero. CPA keeps the credential blocked until that
 	// evidence is cleared, whatever the clock says.
@@ -215,7 +217,8 @@ func AutoRefreshTrigger(settings AutoRefreshSettings, candidate AutoRefreshCandi
 	}
 	// A clear that failed leaves the evidence in place, so it waits out the same backoff a
 	// failed reset read does instead of repeating every minute and filling the round.
-	isClearBackedOff := candidate.LastAttemptAtMS > 0 && nowMS-candidate.LastAttemptAtMS < AUTO_REFRESH_RESET_RETRY_BACKOFF.Milliseconds()
+	// Tracked separately from read attempts so a successful clear never backs off a dirty read.
+	isClearBackedOff := candidate.LastClearAttemptAtMS > 0 && nowMS-candidate.LastClearAttemptAtMS < AUTO_REFRESH_RESET_RETRY_BACKOFF.Milliseconds()
 	if candidate.ActiveCooldownExpiredAtMS > 0 && candidate.ActiveCooldownExpiredAtMS <= nowMS && !isClearBackedOff {
 		return AutoRefreshTriggerCooldownExpired
 	}

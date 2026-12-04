@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AuthFileDetailDrawer } from '../src/components/authFiles/AuthFileDetailDrawer';
 import { OAuthModelRulesDrawer } from '../src/components/authFiles/OAuthModelRulesDrawer';
 import { QuotaAutoPauseDrawer } from '../src/components/authFiles/QuotaAutoPauseDrawer';
+import { useOAuthWorkspaceActions, type OAuthWorkspaceActions } from '../src/pages/oauthManagement/useOAuthWorkspaceActions';
 import type { ManagementAuthFile } from '../src/types/managementAuthFile';
 import { buildOAuthWorkspaceProjection } from '../src/pages/oauthManagement/oauthWorkspaceLogic';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
@@ -408,6 +410,144 @@ it('disables clearing an override while a global threshold save is in flight', a
         [FILE.auth_index!]: { mode: 'off' },
       },
     });
+  } finally {
+    view.unmount();
+  }
+});
+
+it('shows retry state in QuotaAutoPauseDrawer when preferences fail to load and recovers on retry', async () => {
+  const api = installOmcApi({
+    preferences: {
+      omc_quota_auto_pause: {
+        five_hour_max_used_percent: 85,
+        weekly_max_used_percent: 100,
+        overrides: {
+          [FILE.auth_index!]: { mode: 'custom', five_hour_max_used_percent: 100, weekly_max_used_percent: 90 },
+        },
+      },
+    },
+  });
+  let shouldFail = true;
+  api.on('GET', '/preferences', () => (
+    shouldFail
+      ? json({ error: 'database unavailable' }, 503)
+      : { preferences: api.state.preferences, time_zone: { timezone: '', server_timezone: 'UTC', effective_timezone: 'UTC' } }
+  ));
+
+  const view = renderWithOmc(
+    <QuotaAutoPauseDrawer
+      open
+      onClose={vi.fn()}
+      records={[]}
+      nowMS={Date.parse('2026-10-10T10:00:00Z')}
+      onResumeCredential={vi.fn().mockResolvedValue(true)}
+    />,
+  );
+  try {
+    const failure = await screen.findByTestId('quota-auto-pause-load-failure');
+    expect(failure.textContent).toContain('database unavailable');
+    shouldFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const fiveHourInput = await screen.findByTestId('auto-pause-five-hour-input') as HTMLInputElement;
+    expect(fiveHourInput.value).toBe('85');
+    // Override threshold 100 displays as Unlimited rather than 100%.
+    expect(screen.getByTestId('quota-auto-pause-overrides-list').textContent).toContain('5h Unlimited / Weekly 90%');
+  } finally {
+    view.unmount();
+  }
+});
+
+it('initializes safe fields when auto-pause is edited first and preserves partial auto-pause save baseline on retry', async () => {
+  const fieldsWithPrefix = { ...FIELDS, prefix: 'team-', note: 'Saved note' };
+  const api = installOmcApi({
+    authFiles: [{ file: FILE, fields: fieldsWithPrefix }],
+    preferences: { omc_quota_auto_pause: { five_hour_max_used_percent: 90, weekly_max_used_percent: null } },
+  });
+  serveProviderCatalog(api);
+  const heldSafeFields = api.hold('GET', '/management/auth-files/safe-fields');
+  api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
+  let rejectFields = true;
+  api.on('PATCH', '/management/auth-files/fields', () => (
+    rejectFields ? json({ error: 'cpa rejected' }, 502) : { status: 'ok', file: FILE, fields: { ...fieldsWithPrefix, prefix: 'next-' } }
+  ));
+
+  const onSaved = vi.fn();
+  const view = renderWithOmc(
+    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
+  );
+  try {
+    await heldSafeFields.arrived;
+    // Edit auto-pause before safe-fields load completes.
+    const section = await screen.findByTestId('credential-auto-pause-section');
+    fireEvent.click(section.querySelector('button[aria-checked], [role="radio"]') ? screen.getByRole('radio', { name: 'Off' }) : screen.getByText('Off'));
+
+    heldSafeFields.release();
+    const prefixInput = await screen.findByLabelText('Prefix') as HTMLInputElement;
+    await waitFor(() => expect(prefixInput.disabled).toBe(false));
+    expect(prefixInput.value).toBe('team-');
+
+    // Edit prefix too, then fail CPA fields write after auto-pause preference succeeds.
+    fireEvent.change(prefixInput, { target: { value: 'next-' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Fields' }));
+    await waitFor(() => expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(1));
+    await waitFor(() => expect(api.writes('/management/auth-files/fields')).toHaveLength(1));
+
+    // Reselecting 'Default' (inherit) after partial save must remain dirty and persist on retry.
+    fireEvent.click(screen.getByRole('radio', { name: 'Default' }));
+    rejectFields = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Save Fields' }));
+    await waitFor(() => expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(2));
+    expect(api.writes('/preferences/omc_quota_auto_pause')[1].body).toEqual({
+      five_hour_max_used_percent: 90,
+      weekly_max_used_percent: null,
+    });
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  } finally {
+    view.unmount();
+  }
+});
+
+it('explicitly sets disabled=false on resume and returns the real mutation outcome when another toggle is pending', async () => {
+  const pausedFile: ManagementAuthFile = { ...FILE, disabled: true };
+  const secondFile: ManagementAuthFile = { ...FILE, name: 'second.json', auth_index: 'second-idx', disabled: false };
+  const api = installOmcApi({
+    authFiles: [{ file: pausedFile, fields: FIELDS }, { file: secondFile, fields: { ...FIELDS, name: secondFile.name } }],
+  });
+  const projection = buildOAuthWorkspaceProjection([pausedFile, secondFile], [], []);
+  const heldSecond = api.hold('PATCH', '/management/auth-files/status');
+  api.on('PATCH', '/management/auth-files/status', (req) => {
+    const body = req.body as { name: string; disabled: boolean };
+    if (body.name === FILE.name) {
+      return json({ error: 'cpa error' }, 500);
+    }
+    return { status: 'ok', disabled: body.disabled };
+  });
+
+  let latestActions!: OAuthWorkspaceActions;
+  function Harness() {
+    const [selected, setSelected] = useState<string[]>([]);
+    const actions = useOAuthWorkspaceActions(projection.records, selected, setSelected, vi.fn());
+    latestActions = actions;
+    return null;
+  }
+
+  const view = renderWithOmc(<Harness />);
+  try {
+    // Hold second credential's status mutation so optimistic cache rollback is deferred while first fails.
+    const secondPromise = latestActions.toggleOne(projection.records[1]);
+    await heldSecond.arrived;
+
+    expect(await latestActions.resumeOne(projection.records[0])).toBe(false);
+    heldSecond.release();
+    await secondPromise;
+
+    api.on('PATCH', '/management/auth-files/status', (req) => ({ status: 'ok', disabled: (req.body as { disabled: boolean }).disabled }));
+    // The first record has no active hold. Seed it as enabled while retaining the stale row.
+    view.client.setQueryData(['management-auth-files'], { files: [{ ...pausedFile, disabled: false }] });
+    expect(await latestActions.resumeOne(projection.records[0])).toBe(true);
+    const write = api.writes('/management/auth-files/status').at(-1)!;
+    expect(write.body).toEqual({ name: FILE.name, auth_index: FILE.auth_index, disabled: false });
+    expect(new Headers(write.init.headers).get('X-OMC-Sync')).toBe('1');
   } finally {
     view.unmount();
   }

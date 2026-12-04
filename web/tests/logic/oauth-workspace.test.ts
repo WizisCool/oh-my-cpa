@@ -42,6 +42,7 @@ import {
   DEFAULT_QUOTA_AUTO_PAUSE,
   describeAutoPause,
   getAutoPauseOverride,
+  isActiveAutoPausePercent,
   parseQuotaAutoPause,
   withAutoPauseOverride,
 } from '../../src/types/quotaAutoPause.ts';
@@ -1289,6 +1290,10 @@ test('quota auto-pause policy helpers and credentialStatusOf distinction', () =>
   assert.equal(parseQuotaAutoPause(null), undefined);
   assert.equal(parseQuotaAutoPause({ five_hour_max_used_percent: 0 }), undefined);
   assert.equal(parseQuotaAutoPause({ weekly_max_used_percent: 101 }), undefined);
+  assert.equal(isActiveAutoPausePercent(100), false);
+  assert.equal(isActiveAutoPausePercent(99), true);
+  assert.equal(isActiveAutoPausePercent(1), true);
+  assert.equal(isActiveAutoPausePercent(null), false);
 
   const parsed = parseQuotaAutoPause({
     five_hour_max_used_percent: 90,

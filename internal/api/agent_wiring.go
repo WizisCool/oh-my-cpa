@@ -143,6 +143,7 @@ func (h *Handler) operationsService() *operations.Service {
 			"management-oauth-excluded-models",
 		)
 	}}
+	service.SkipQuotaAutoPause = h.cfg.IsDemoMode
 	if !h.cfg.IsDemoMode {
 		service.OnQuotaAutoPauseSync = h.recordOperationsAutoPauseSync
 	}

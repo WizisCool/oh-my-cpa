@@ -154,17 +154,17 @@ func setAutoRefreshPolicy(t *testing.T, handler *Handler, policy string) {
 	}
 }
 
-func TestQuotaAutoRefreshDefaultsReadResetsAndAnHourSchedule(t *testing.T) {
+func TestQuotaAutoRefreshDefaultsReadResetsAndASixHourSchedule(t *testing.T) {
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
 	nowMS := time.Now().UnixMilli()
 	hour := time.Hour.Milliseconds()
 	saveAutoRefreshSnapshot(t, handler, "codex-reset", "codex", nowMS-2*hour, nowMS-2*time.Minute.Milliseconds())
-	saveAutoRefreshSnapshot(t, handler, "codex-fresh", "codex", nowMS-30*time.Minute.Milliseconds(), nowMS+4*hour)
+	saveAutoRefreshSnapshot(t, handler, "codex-fresh", "codex", nowMS-5*hour, nowMS+4*hour)
 
 	// No stored policy: the reset credential is read after its reset, the one nobody has
-	// read is read on schedule, and a 30-minute-old reading is not yet an hour old.
+	// read is read on schedule, and a five-hour-old reading is not yet six hours old.
 	round, err := handler.runQuotaAutoRefreshRound(ctx)
 	if err != nil || round.Due != 2 || round.Refreshed != 2 || round.ByReset != 1 {
 		t.Fatalf("default round = %+v err=%v", round, err)

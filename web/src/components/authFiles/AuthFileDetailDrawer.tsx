@@ -230,7 +230,6 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const [draft, setDraft] = useState<FormValues>({});
   const [baseline, setBaseline] = useState<FormValues>({});
   const isVertex = file ? isVertexServiceAccount(file) : false;
-  const [isDirty, setIsDirty] = useState(false);
   // The policy lives beside the form rather than in it: its rules are a nested, reorderable
   // list, which the flat field comparison the form's dirty check relies on cannot express.
   const [policy, setPolicy] = useState<CredentialPolicyDraft>(EMPTY_CREDENTIAL_POLICY_DRAFT);
@@ -243,6 +242,9 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   );
   const [autoPause, setAutoPause] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
   const [autoPauseBaseline, setAutoPauseBaseline] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
+  const isCredentialDirty = !sameFormValues(draft, baseline) || !isSameCredentialPolicy(policy, policyBaseline);
+  const isAutoPauseDirty = !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
+  const isDirty = isCredentialDirty || isAutoPauseDirty;
   const [modelFilter, setModelFilter] = useState('');
   const [activeSection, setActiveSection] = useState<'overview' | 'renewal' | 'configuration' | 'models'>(initialSection);
 
@@ -280,7 +282,6 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       const initial = formValues(file);
       setBaseline(initial);
       setDraft(initial);
-      setIsDirty(false);
       resetPolicy(EMPTY_CREDENTIAL_POLICY_DRAFT);
       const initialAutoPause = getAutoPauseOverride(autoPausePref.value, file.auth_index);
       setAutoPauseBaseline(initialAutoPause);
@@ -289,7 +290,6 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       currentSessionRef.current = 0;
       setDraft({});
       setBaseline({});
-      setIsDirty(false);
       resetPolicy(EMPTY_CREDENTIAL_POLICY_DRAFT);
       const emptyAutoPause: QuotaAutoPauseOverride = { mode: 'inherit', five_hour_max_used_percent: null, weekly_max_used_percent: null };
       setAutoPauseBaseline(emptyAutoPause);
@@ -297,7 +297,6 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     }
   }, [file?.name, file?.auth_index, open, resetPolicy]);
 
-  const isAutoPauseDirty = !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
   useEffect(() => {
     if (!file || !open || isAutoPauseDirty) return;
     const synced = getAutoPauseOverride(autoPausePref.value, file.auth_index);
@@ -307,33 +306,15 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   }, [autoPauseBaseline, autoPausePref.value, file, isAutoPauseDirty, open]);
 
   const updateDraft = (patch: Partial<FormValues>) => {
-    setDraft((prev) => {
-      const next = { ...prev, ...patch };
-      setIsDirty(
-        !sameFormValues(next, baseline)
-        || !isSameCredentialPolicy(policy, policyBaseline)
-        || !autoPauseOverridesEqual(autoPause, autoPauseBaseline),
-      );
-      return next;
-    });
+    setDraft((prev) => ({ ...prev, ...patch }));
   };
 
   const handlePolicyChange = (next: CredentialPolicyDraft) => {
     setPolicy(next);
-    setIsDirty(
-      !sameFormValues(draft, baseline)
-      || !isSameCredentialPolicy(next, policyBaseline)
-      || !autoPauseOverridesEqual(autoPause, autoPauseBaseline),
-    );
   };
 
   const handleAutoPauseChange = (next: QuotaAutoPauseOverride) => {
     setAutoPause(next);
-    setIsDirty(
-      !sameFormValues(draft, baseline)
-      || !isSameCredentialPolicy(policy, policyBaseline)
-      || !autoPauseOverridesEqual(next, autoPauseBaseline),
-    );
   };
 
   const saveMutation = useMutation({
@@ -344,6 +325,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       displayName,
       nameVersion,
       autoPauseOverride,
+      sessionId,
     }: {
       fileName: string;
       displayName?: string;
@@ -356,6 +338,9 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       if (autoPauseOverride && authIndex) {
         const res = await autoPausePref.set(withAutoPauseOverride(autoPausePref.value, authIndex, autoPauseOverride));
         if (!res.ok) throw new Error('__preference_failed__');
+        if (sessionId === currentSessionRef.current) {
+          setAutoPauseBaseline(autoPauseOverride);
+        }
       }
       let savedName: { display_name?: string; display_name_version?: number } | undefined;
       if (displayName !== undefined) {
@@ -392,7 +377,6 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
           );
         }
         toast.success(t('af.save_fields_success'));
-        setIsDirty(false);
         onClose();
       }
     },
@@ -453,12 +437,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const savedWeight = savedNumber(safeFieldsQuery.data?.weight) ?? savedNumber(file?.weight);
 
   useEffect(() => {
-    if (!file || !open || !safeFieldsQuery.data || isDirty) return;
+    if (!file || !open || !safeFieldsQuery.data || isCredentialDirty) return;
     const next = formValues(file, safeFieldsQuery.data);
     setBaseline(next);
     setDraft(next);
     resetPolicy(readCredentialPolicyDraft(safeFieldsQuery.data));
-  }, [file, isDirty, open, resetPolicy, safeFieldsQuery.data]);
+  }, [file, isCredentialDirty, open, resetPolicy, safeFieldsQuery.data]);
 
   const {
     data: modelsData,
@@ -588,7 +572,6 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     if (Object.keys(patch).length === 0 && !hasNameChange && !hasAutoPauseChange) {
       isPendingRef.current = false;
       setDraft(baseline);
-      setIsDirty(false);
       onClose();
       return;
     }

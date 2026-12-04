@@ -26,7 +26,7 @@ External MCP clients → MCP adapter → the same capability executor
 | CPA integration | [`internal/cpa`](../../internal/cpa): discovery, management and inference clients |
 | Persistence | [`internal/repository`](../../internal/repository), [`migrations`](../../migrations): transactions, retention and schema |
 | Usage and cost | [`internal/usage`](../../internal/usage), [`internal/pricing`](../../internal/pricing): ingestion, accounting and immutable quotes |
-| Credential observation | [`internal/quota`](../../internal/quota), [`internal/warmup`](../../internal/warmup): quota evidence and warmup task scheduling |
+| Credential observation | [`internal/quota`](../../internal/quota), [`internal/warmup`](../../internal/warmup): quota evidence, auto-pause policy and warmup task scheduling |
 | Automation | [`internal/agent`](../../internal/agent), [`internal/capability`](../../internal/capability), [`internal/mcpbridge`](../../internal/mcpbridge) |
 | Updates | [`internal/release`](../../internal/release) observes; [`internal/updater`](../../internal/updater) installs |
 | Browser | [`web/src`](../../web/src): route-owned pages, shared components, typed API and theme |
@@ -239,6 +239,15 @@ failed background flush attempts to reload CPA's authoritative state (marking th
 unready for lazy re-fetch if CPA is unreachable) and broadcasts a secret-scrubbed
 `sync_error` frame on `/api/events` while recording the deferred audit outcome.
 [CPA integration](../cpa-v8-compat.md) explains adoption and legacy-layout handling.
+
+[Quota auto-pause](../features/quota.md#auto-pause) evaluates account-level quota
+headers from committed usage events. Traffic without usable headers can trigger a
+targeted read on the existing quota refresh loop. Header evidence does not replace
+stored quota observations. OMC records pause ownership and the required audit attempt
+before changing scheduling in CPA. Recovery is limited to the credential OMC paused:
+the live selector, provider and account fingerprint must still match. That fingerprint
+is stored as a digest, and an explicit disable through OMC takes precedence over
+automatic recovery.
 
 Probe availability with AUTH, never with a pop. Persist and sanitize input before
 deriving facts; report ingestion gaps rather than inventing events. Request details and decoded inbox rows have retention;

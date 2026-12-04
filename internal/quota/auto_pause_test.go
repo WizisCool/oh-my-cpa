@@ -130,6 +130,42 @@ func TestEvaluateAutoPause(t *testing.T) {
 		}
 	})
 
+	t.Run("treats threshold 100 as disabled while preserving 1-99", func(t *testing.T) {
+		disabled100 := EffectiveAutoPauseThresholds{
+			FiveHourMaxUsedPercent: intPtr(100),
+			WeeklyMaxUsedPercent:   intPtr(100),
+		}
+		if disabled100.IsActive() {
+			t.Fatal("100 thresholds must be inactive")
+		}
+		if (AutoPauseSettings{FiveHourMaxUsedPercent: intPtr(100)}).AnyEnabled() {
+			t.Fatal("AnyEnabled must ignore 100 threshold")
+		}
+		windows := []QuotaWindow{
+			{ID: "five_hour", Kind: "five_hour", Scope: "standard", UsedPercent: floatPtr(100), ResetAtMS: &future5h},
+			{ID: "seven_day", Kind: "weekly", Scope: "standard", UsedPercent: floatPtr(100), ResetAtMS: &future7d},
+		}
+		if got := EvaluateAutoPause(disabled100, windows, nowMS); got != nil {
+			t.Fatalf("expected nil breach for 100 thresholds, got %+v", got)
+		}
+		if ShouldDirtyRefreshNearThreshold(disabled100, windows) {
+			t.Fatal("ShouldDirtyRefreshNearThreshold must return false when thresholds are 100")
+		}
+
+		// Weekly threshold 100 must not extend a valid 5-hour breach to the weekly reset.
+		mixed := EffectiveAutoPauseThresholds{
+			FiveHourMaxUsedPercent: intPtr(99),
+			WeeklyMaxUsedPercent:   intPtr(100),
+		}
+		if !mixed.IsActive() {
+			t.Fatal("99 five-hour threshold should be active")
+		}
+		got := EvaluateAutoPause(mixed, windows, nowMS)
+		if got == nil || got.WindowID != "five_hour" || got.ThresholdPercent != 99 || got.ResetAtMS != future5h {
+			t.Fatalf("expected 5h-only breach when weekly=100, got %+v", got)
+		}
+	})
+
 	t.Run("computes used_percent from remaining_percent when needed", func(t *testing.T) {
 		windows := []QuotaWindow{
 			{ID: "five_hour", Kind: "five_hour", Scope: "standard", RemainingPercent: floatPtr(8), ResetAtMS: &future5h},

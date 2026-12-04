@@ -5,23 +5,34 @@ import (
 	"testing"
 )
 
-func TestQuotaAutoPauseRepositoryLifecycleAndMigration078(t *testing.T) {
+func TestQuotaAutoPauseRepositoryLifecycle(t *testing.T) {
 	ctx := context.Background()
-	db, err := Open(ctx, "file:mig078_quota_auto_pauses?mode=memory&cache=shared", withMigrationsUntil(77))
+	db, err := Open(ctx, "file:quota_auto_pause_upgrade?mode=memory&cache=shared", withMigrationsUntil(78))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 
-	db.migrateUntil = 0
-	if err := db.Migrate(ctx); err != nil {
-		t.Fatalf("Migrate(078) failed: %v", err)
-	}
-
-	repo := New(db)
 	pausedAt := int64(1_700_000_000_000)
 	resetAt := pausedAt + 3_600_000
 	recoverAt := resetAt + 60_000
+	if _, err := db.SQL.ExecContext(ctx, `INSERT INTO quota_auto_pauses
+		(auth_index, paused_at_ms, reset_at_ms, recover_at_ms, updated_at_ms)
+		VALUES ('existing', ?, ?, ?, ?)`, pausedAt, resetAt, recoverAt, pausedAt); err != nil {
+		t.Fatal(err)
+	}
+	db.migrateUntil = 0
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("upgrade quota auto-pause schema: %v", err)
+	}
+	repo := New(db)
+	if existing, err := repo.GetQuotaAutoPause(ctx, "existing"); err != nil || existing == nil ||
+		!existing.IsActivePause() || existing.PendingVerify || existing.RecoverAtMS != recoverAt {
+		t.Fatalf("migration did not preserve active ownership: %+v, %v", existing, err)
+	}
+	if err := repo.DeleteQuotaAutoPause(ctx, "existing"); err != nil {
+		t.Fatal(err)
+	}
 
 	rec := QuotaAutoPauseRecord{
 		AuthIndex:        "codex-1",
@@ -96,5 +107,41 @@ func TestQuotaAutoPauseRepositoryLifecycleAndMigration078(t *testing.T) {
 	}
 	if got, _ := repo.GetQuotaAutoPause(ctx, "codex-1"); got != nil {
 		t.Fatalf("matching paused_at_ms should delete row, got %+v", got)
+	}
+
+	// PendingVerify pauses remain tracked until confirmed, and are withheld from due listing.
+	tentative := rec
+	tentative.PendingVerify = true
+	if err := repo.SaveQuotaAutoPause(ctx, tentative); err != nil {
+		t.Fatal(err)
+	}
+	if dueTentative, err := repo.ListDueQuotaAutoPauses(ctx, recoverAt); err != nil || len(dueTentative) != 0 {
+		t.Fatalf("pending_verify row must not appear in ListDueQuotaAutoPauses, got %+v err=%v", dueTentative, err)
+	}
+	if pendingList, err := repo.ListPendingVerifyQuotaAutoPauses(ctx); err != nil || len(pendingList) != 1 {
+		t.Fatalf("ListPendingVerifyQuotaAutoPauses = %+v err=%v", pendingList, err)
+	}
+	if err := repo.ConfirmQuotaAutoPause(ctx, "codex-1", pausedAt, pausedAt+500); err != nil {
+		t.Fatal(err)
+	}
+	if dueConfirmed, err := repo.ListDueQuotaAutoPauses(ctx, recoverAt); err != nil || len(dueConfirmed) != 1 {
+		t.Fatalf("confirmed pause should appear in ListDueQuotaAutoPauses, got %+v err=%v", dueConfirmed, err)
+	}
+
+	// Durable manual-disable intent removes row from active/due lists and survives failed deletes.
+	if changed, err := repo.MarkQuotaAutoPauseManualDisablePending(ctx, "codex-1", pausedAt+1000); err != nil || !changed {
+		t.Fatalf("persist manual disable intent: changed=%v err=%v", changed, err)
+	}
+	if dueAfterIntent, err := repo.ListDueQuotaAutoPauses(ctx, recoverAt); err != nil || len(dueAfterIntent) != 0 {
+		t.Fatalf("manual disable intent must exclude row from due resumes, got %+v err=%v", dueAfterIntent, err)
+	}
+	if got, _ := repo.GetQuotaAutoPause(ctx, "codex-1"); got == nil || got.IsActivePause() || got.ManualDisablePendingAtMS == nil {
+		t.Fatalf("expected non-active record with manual_disable_pending_at_ms, got %+v", got)
+	}
+	if err := repo.ClearQuotaAutoPauseManualDisablePending(ctx, "codex-1", pausedAt+1000); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := repo.GetQuotaAutoPause(ctx, "codex-1"); got == nil || !got.IsActivePause() || got.ManualDisablePendingAtMS != nil {
+		t.Fatalf("expected active pause restored after clearing pending manual disable, got %+v", got)
 	}
 }

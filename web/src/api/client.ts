@@ -1181,9 +1181,10 @@ export const api = {
     return request<ManagementAuthFilesResponse>(`/management/auth-files${query ? `?${query}` : ''}`, { method: 'GET' });
   },
 
-  async setManagementAuthFileStatus(name: string, disabled: boolean, authIndex?: string): Promise<ManagementAuthFileMutationResponse> {
+  async setManagementAuthFileStatus(name: string, disabled: boolean, authIndex?: string, waitForFlush = false): Promise<ManagementAuthFileMutationResponse> {
     return request<ManagementAuthFileMutationResponse>('/management/auth-files/status', {
       method: 'PATCH',
+      ...(waitForFlush ? { headers: { 'X-OMC-Sync': '1' } } : {}),
       body: JSON.stringify({ name, disabled, ...(authIndex ? { auth_index: authIndex } : {}) }),
     });
   },

@@ -33,8 +33,6 @@ import { useVisibleNow } from '../../hooks/useVisibleNow';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { pluginMultiPortalKeys, pluginOAuthProviderLogos, pluginOAuthProviderTitles } from '../../types/pluginOAuthProviders';
 import { storeListingsByPluginId } from '../../components/plugins/pluginStoreLogic';
-import type { ManagementAuthFilesResponse } from '../../types/managementAuthFile';
-import { isAuthFileDisabled } from '../../components/authFiles/authFileLogic';
 import { BatchActionBar } from '../../components/authFiles/BatchActionBar';
 import { useCredentialRename } from '../../components/authFiles/useCredentialRename';
 import { WarmupSettingsDrawer } from '../../components/authFiles/CredentialWarmup';
@@ -997,13 +995,7 @@ export const OAuthManagementPage: React.FC = () => {
           records={records}
           nowMS={visibleNow}
           pluginLogos={pluginLogos}
-          onResumeCredential={async (record) => {
-            await actions.toggleOne(record);
-            const updated = queryClient
-              .getQueryData<ManagementAuthFilesResponse>(['management-auth-files'])
-              ?.files.find((f) => f.name === record.fileName && (!record.authIndex || f.auth_index === record.authIndex));
-            return Boolean(updated && !isAuthFileDisabled(updated));
-          }}
+          onResumeCredential={actions.resumeOne}
         />
       </DeferredMount>
       <DeferredMount isActive={isModelRulesOpen}>

@@ -9,36 +9,41 @@ import (
 )
 
 // QuotaAutoPauseRecord persists either an active OMC-managed proactive pause
-// (PausedAtMS != nil && SuppressedUntilMS == nil) or an early-resume suppression
-// marker (PausedAtMS == nil && SuppressedUntilMS != nil) for one credential auth_index.
+// (PausedAtMS != nil && SuppressedUntilMS == nil && ManualDisablePendingAtMS == nil)
+// or an early-resume suppression marker (PausedAtMS == nil && SuppressedUntilMS != nil)
+// for one credential auth_index.
 type QuotaAutoPauseRecord struct {
-	AuthIndex         string  `json:"auth_index"`
-	FileName          string  `json:"file_name"`
-	Provider          string  `json:"provider"`
-	AccountID         string  `json:"account_id,omitempty"`
-	ReasonWindow      string  `json:"reason_window"`
-	UsedPercent       float64 `json:"used_percent"`
-	ThresholdPercent  int     `json:"threshold_percent"`
-	PausedAtMS        *int64  `json:"paused_at_ms,omitempty"`
-	ResetAtMS         int64   `json:"reset_at_ms"`
-	RecoverAtMS       int64   `json:"recover_at_ms"`
-	SuppressedUntilMS *int64  `json:"suppressed_until_ms,omitempty"`
-	UpdatedAtMS       int64   `json:"updated_at_ms"`
+	AuthIndex                string  `json:"auth_index"`
+	FileName                 string  `json:"file_name"`
+	Provider                 string  `json:"provider"`
+	AccountID                string  `json:"account_id,omitempty"`
+	ReasonWindow             string  `json:"reason_window"`
+	UsedPercent              float64 `json:"used_percent"`
+	ThresholdPercent         int     `json:"threshold_percent"`
+	PausedAtMS               *int64  `json:"paused_at_ms,omitempty"`
+	ResetAtMS                int64   `json:"reset_at_ms"`
+	RecoverAtMS              int64   `json:"recover_at_ms"`
+	SuppressedUntilMS        *int64  `json:"suppressed_until_ms,omitempty"`
+	PendingVerify            bool    `json:"pending_verify,omitempty"`
+	ManualDisablePendingAtMS *int64  `json:"manual_disable_pending_at_ms,omitempty"`
+	UpdatedAtMS              int64   `json:"updated_at_ms"`
 }
 
 // IsActivePause reports whether OMC currently owns an active auto-pause on this credential.
 func (r QuotaAutoPauseRecord) IsActivePause() bool {
-	return r.PausedAtMS != nil && r.SuppressedUntilMS == nil
+	return r.PausedAtMS != nil && r.SuppressedUntilMS == nil && r.ManualDisablePendingAtMS == nil
 }
 
 const quotaAutoPauseSelectColumns = `
 	auth_index, file_name, provider, account_id, reason_window, used_percent,
-	threshold_percent, paused_at_ms, reset_at_ms, recover_at_ms, suppressed_until_ms, updated_at_ms
+	threshold_percent, paused_at_ms, reset_at_ms, recover_at_ms, suppressed_until_ms,
+	pending_verify, manual_disable_pending_at_ms, updated_at_ms
 `
 
 func scanQuotaAutoPauseRow(scanner interface{ Scan(dest ...any) error }) (QuotaAutoPauseRecord, error) {
 	var rec QuotaAutoPauseRecord
-	var pausedAt, suppressedUntil sql.NullInt64
+	var pausedAt, suppressedUntil, manualDisablePending sql.NullInt64
+	var pendingVerify int
 	err := scanner.Scan(
 		&rec.AuthIndex,
 		&rec.FileName,
@@ -51,6 +56,8 @@ func scanQuotaAutoPauseRow(scanner interface{ Scan(dest ...any) error }) (QuotaA
 		&rec.ResetAtMS,
 		&rec.RecoverAtMS,
 		&suppressedUntil,
+		&pendingVerify,
+		&manualDisablePending,
 		&rec.UpdatedAtMS,
 	)
 	if err != nil {
@@ -63,6 +70,11 @@ func scanQuotaAutoPauseRow(scanner interface{ Scan(dest ...any) error }) (QuotaA
 	if suppressedUntil.Valid {
 		v := suppressedUntil.Int64
 		rec.SuppressedUntilMS = &v
+	}
+	rec.PendingVerify = pendingVerify != 0
+	if manualDisablePending.Valid {
+		v := manualDisablePending.Int64
+		rec.ManualDisablePendingAtMS = &v
 	}
 	return rec, nil
 }
@@ -126,6 +138,7 @@ func (r *Repository) BatchActiveQuotaAutoPauses(ctx context.Context, authIndexes
 			FROM quota_auto_pauses
 			WHERE paused_at_ms IS NOT NULL
 			  AND suppressed_until_ms IS NULL
+			  AND manual_disable_pending_at_ms IS NULL
 			  AND auth_index IN (`+placeholders+`)`, args...)
 		if err != nil {
 			return nil, fmt.Errorf("batch active quota auto pauses: %w", err)
@@ -147,7 +160,8 @@ func (r *Repository) BatchActiveQuotaAutoPauses(ctx context.Context, authIndexes
 	return out, nil
 }
 
-// HasActiveQuotaAutoPauses reports whether any credential currently has an active OMC pause.
+// HasActiveQuotaAutoPauses reports whether any credential currently has an active,
+// tentative, or pending-manual-reconcile OMC auto-pause row.
 func (r *Repository) HasActiveQuotaAutoPauses(ctx context.Context) (bool, error) {
 	if r == nil || r.SQL() == nil {
 		return false, errors.New("repository is not initialized")
@@ -156,7 +170,8 @@ func (r *Repository) HasActiveQuotaAutoPauses(ctx context.Context) (bool, error)
 	err := r.SQL().QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM quota_auto_pauses
-			WHERE paused_at_ms IS NOT NULL AND suppressed_until_ms IS NULL
+			WHERE (paused_at_ms IS NOT NULL AND suppressed_until_ms IS NULL)
+			   OR manual_disable_pending_at_ms IS NOT NULL
 		)`).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("check active quota auto pauses: %w", err)
@@ -164,7 +179,7 @@ func (r *Repository) HasActiveQuotaAutoPauses(ctx context.Context) (bool, error)
 	return exists == 1, nil
 }
 
-// ListDueQuotaAutoPauses returns active pauses whose recovery instant has arrived.
+// ListDueQuotaAutoPauses returns confirmed active pauses whose recovery instant has arrived.
 func (r *Repository) ListDueQuotaAutoPauses(ctx context.Context, nowMS int64) ([]QuotaAutoPauseRecord, error) {
 	if r == nil || r.SQL() == nil {
 		return nil, errors.New("repository is not initialized")
@@ -174,6 +189,8 @@ func (r *Repository) ListDueQuotaAutoPauses(ctx context.Context, nowMS int64) ([
 		FROM quota_auto_pauses
 		WHERE paused_at_ms IS NOT NULL
 		  AND suppressed_until_ms IS NULL
+		  AND pending_verify = 0
+		  AND manual_disable_pending_at_ms IS NULL
 		  AND recover_at_ms <= ?
 		ORDER BY recover_at_ms ASC`, nowMS)
 	if err != nil {
@@ -212,11 +229,20 @@ func (r *Repository) SaveQuotaAutoPause(ctx context.Context, rec QuotaAutoPauseR
 	if rec.SuppressedUntilMS != nil {
 		suppressedVal = *rec.SuppressedUntilMS
 	}
+	pendingVerifyVal := 0
+	if rec.PendingVerify {
+		pendingVerifyVal = 1
+	}
+	var manualDisableVal any
+	if rec.ManualDisablePendingAtMS != nil {
+		manualDisableVal = *rec.ManualDisablePendingAtMS
+	}
 	if _, err := r.SQL().ExecContext(ctx, `
 		INSERT INTO quota_auto_pauses (
 			auth_index, file_name, provider, account_id, reason_window, used_percent,
-			threshold_percent, paused_at_ms, reset_at_ms, recover_at_ms, suppressed_until_ms, updated_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			threshold_percent, paused_at_ms, reset_at_ms, recover_at_ms, suppressed_until_ms,
+			pending_verify, manual_disable_pending_at_ms, updated_at_ms
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(auth_index) DO UPDATE SET
 			file_name = excluded.file_name,
 			provider = excluded.provider,
@@ -228,6 +254,8 @@ func (r *Repository) SaveQuotaAutoPause(ctx context.Context, rec QuotaAutoPauseR
 			reset_at_ms = excluded.reset_at_ms,
 			recover_at_ms = excluded.recover_at_ms,
 			suppressed_until_ms = excluded.suppressed_until_ms,
+			pending_verify = excluded.pending_verify,
+			manual_disable_pending_at_ms = excluded.manual_disable_pending_at_ms,
 			updated_at_ms = excluded.updated_at_ms`,
 		rec.AuthIndex,
 		rec.FileName,
@@ -240,11 +268,132 @@ func (r *Repository) SaveQuotaAutoPause(ctx context.Context, rec QuotaAutoPauseR
 		rec.ResetAtMS,
 		rec.RecoverAtMS,
 		suppressedVal,
+		pendingVerifyVal,
+		manualDisableVal,
 		rec.UpdatedAtMS,
 	); err != nil {
 		return fmt.Errorf("save quota auto pause: %w", err)
 	}
 	return nil
+}
+
+// ConfirmQuotaAutoPause clears pending_verify once CPA confirms the credential is disabled.
+func (r *Repository) ConfirmQuotaAutoPause(ctx context.Context, authIndex string, pausedAtMS, updatedAtMS int64) error {
+	if r == nil || r.SQL() == nil {
+		return errors.New("repository is not initialized")
+	}
+	authIndex = strings.TrimSpace(authIndex)
+	if authIndex == "" {
+		return nil
+	}
+	if _, err := r.SQL().ExecContext(ctx, `
+		UPDATE quota_auto_pauses
+		SET pending_verify = 0,
+		    updated_at_ms = ?
+		WHERE auth_index = ?
+		  AND paused_at_ms = ?
+		  AND suppressed_until_ms IS NULL`, updatedAtMS, authIndex, pausedAtMS); err != nil {
+		return fmt.Errorf("confirm quota auto pause: %w", err)
+	}
+	return nil
+}
+
+// ListPendingVerifyQuotaAutoPauses returns tentative pause records awaiting CPA state reconciliation.
+func (r *Repository) ListPendingVerifyQuotaAutoPauses(ctx context.Context) ([]QuotaAutoPauseRecord, error) {
+	if r == nil || r.SQL() == nil {
+		return nil, errors.New("repository is not initialized")
+	}
+	rows, err := r.SQL().QueryContext(ctx, `
+		SELECT `+quotaAutoPauseSelectColumns+`
+		FROM quota_auto_pauses
+		WHERE paused_at_ms IS NOT NULL
+		  AND suppressed_until_ms IS NULL
+		  AND pending_verify = 1
+		  AND manual_disable_pending_at_ms IS NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("list pending verify quota auto pauses: %w", err)
+	}
+	defer rows.Close()
+
+	var out []QuotaAutoPauseRecord
+	for rows.Next() {
+		rec, scanErr := scanQuotaAutoPauseRow(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan pending verify quota auto pause: %w", scanErr)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending verify quota auto pauses: %w", err)
+	}
+	return out, nil
+}
+
+// MarkQuotaAutoPauseManualDisablePending durably records manual-disable intent on an active
+// pause row before issuing the CPA disable request so a later delete failure or restart never
+// auto-resumes a manually disabled credential.
+func (r *Repository) MarkQuotaAutoPauseManualDisablePending(ctx context.Context, authIndex string, nowMS int64) (bool, error) {
+	result, err := r.SQL().ExecContext(ctx, `
+		UPDATE quota_auto_pauses
+		SET manual_disable_pending_at_ms = ?,
+		    updated_at_ms = ?
+		WHERE auth_index = ?
+		  AND paused_at_ms IS NOT NULL
+		  AND suppressed_until_ms IS NULL
+		  AND manual_disable_pending_at_ms IS NULL`, nowMS, nowMS, authIndex)
+	if err != nil {
+		return false, fmt.Errorf("mark manual disable pending quota auto pause: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	return changed != 0, err
+}
+
+// ClearQuotaAutoPauseManualDisablePending clears durable manual-disable intent when a CPA
+// manual disable is confirmed rejected or unapplied.
+func (r *Repository) ClearQuotaAutoPauseManualDisablePending(ctx context.Context, authIndex string, intentAtMS int64) error {
+	if r == nil || r.SQL() == nil {
+		return errors.New("repository is not initialized")
+	}
+	authIndex = strings.TrimSpace(authIndex)
+	if authIndex == "" {
+		return nil
+	}
+	if _, err := r.SQL().ExecContext(ctx, `
+		UPDATE quota_auto_pauses
+		SET manual_disable_pending_at_ms = NULL
+		WHERE auth_index = ?
+		  AND manual_disable_pending_at_ms = ?`, authIndex, intentAtMS); err != nil {
+		return fmt.Errorf("clear manual disable pending quota auto pause: %w", err)
+	}
+	return nil
+}
+
+// ListManualDisablePendingQuotaAutoPauses lists records with unresolved durable manual-disable intent.
+func (r *Repository) ListManualDisablePendingQuotaAutoPauses(ctx context.Context) ([]QuotaAutoPauseRecord, error) {
+	if r == nil || r.SQL() == nil {
+		return nil, errors.New("repository is not initialized")
+	}
+	rows, err := r.SQL().QueryContext(ctx, `
+		SELECT `+quotaAutoPauseSelectColumns+`
+		FROM quota_auto_pauses
+		WHERE manual_disable_pending_at_ms IS NOT NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("list manual disable pending quota auto pauses: %w", err)
+	}
+	defer rows.Close()
+
+	var out []QuotaAutoPauseRecord
+	for rows.Next() {
+		rec, scanErr := scanQuotaAutoPauseRow(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan manual disable pending quota auto pause: %w", scanErr)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate manual disable pending quota auto pauses: %w", err)
+	}
+	return out, nil
 }
 
 // SuppressActiveQuotaAutoPause marks an active pause as manually resumed early so
@@ -260,6 +409,8 @@ func (r *Repository) SuppressActiveQuotaAutoPause(ctx context.Context, authIndex
 	if _, err := r.SQL().ExecContext(ctx, `
 		UPDATE quota_auto_pauses
 		SET paused_at_ms = NULL,
+		    pending_verify = 0,
+		    manual_disable_pending_at_ms = NULL,
 		    suppressed_until_ms = reset_at_ms,
 		    updated_at_ms = ?
 		WHERE auth_index = ?
@@ -270,8 +421,8 @@ func (r *Repository) SuppressActiveQuotaAutoPause(ctx context.Context, authIndex
 	return nil
 }
 
-// ClearActiveQuotaAutoPause removes any active pause when the operator explicitly
-// disables a credential manually, ensuring OMC will not later auto-resume it.
+// ClearActiveQuotaAutoPause removes any active pause or pending manual-disable row when
+// the operator explicitly disables a credential manually, ensuring OMC will not later auto-resume it.
 func (r *Repository) ClearActiveQuotaAutoPause(ctx context.Context, authIndex string) error {
 	if r == nil || r.SQL() == nil {
 		return errors.New("repository is not initialized")
@@ -283,10 +434,18 @@ func (r *Repository) ClearActiveQuotaAutoPause(ctx context.Context, authIndex st
 	if _, err := r.SQL().ExecContext(ctx, `
 		DELETE FROM quota_auto_pauses
 		WHERE auth_index = ?
-		  AND paused_at_ms IS NOT NULL`, authIndex); err != nil {
+		  AND (paused_at_ms IS NOT NULL OR manual_disable_pending_at_ms IS NOT NULL)`, authIndex); err != nil {
 		return fmt.Errorf("clear active quota auto pause: %w", err)
 	}
 	return nil
+}
+
+// DeleteQuotaAutoPauseForManualDisable retires the same intent read for reconciliation.
+func (r *Repository) DeleteQuotaAutoPauseForManualDisable(ctx context.Context, authIndex string, intentAtMS int64) error {
+	_, err := r.SQL().ExecContext(ctx, `
+		DELETE FROM quota_auto_pauses
+		WHERE auth_index = ? AND manual_disable_pending_at_ms = ?`, authIndex, intentAtMS)
+	return err
 }
 
 // DeleteQuotaAutoPause deletes the row for authIndex unconditionally.
@@ -305,7 +464,8 @@ func (r *Repository) DeleteQuotaAutoPause(ctx context.Context, authIndex string)
 }
 
 // DeleteQuotaAutoPauseIfPausedAt deletes an active pause only if it still matches
-// the exact paused_at_ms timestamp read before releasing the credential.
+// the exact paused_at_ms timestamp read before releasing the credential and has no
+// pending manual-disable intent.
 func (r *Repository) DeleteQuotaAutoPauseIfPausedAt(ctx context.Context, authIndex string, pausedAtMS int64) error {
 	if r == nil || r.SQL() == nil {
 		return errors.New("repository is not initialized")
@@ -318,7 +478,8 @@ func (r *Repository) DeleteQuotaAutoPauseIfPausedAt(ctx context.Context, authInd
 		DELETE FROM quota_auto_pauses
 		WHERE auth_index = ?
 		  AND paused_at_ms = ?
-		  AND suppressed_until_ms IS NULL`, authIndex, pausedAtMS); err != nil {
+		  AND suppressed_until_ms IS NULL
+		  AND manual_disable_pending_at_ms IS NULL`, authIndex, pausedAtMS); err != nil {
 		return fmt.Errorf("delete quota auto pause if paused_at_ms matches: %w", err)
 	}
 	return nil

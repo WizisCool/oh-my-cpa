@@ -150,7 +150,7 @@ export default {
   'quota.days_ago': '{n} ngày trước',
   'auto_pause.settings': 'Tự tạm dừng',
   'auto_pause.title': 'Lịch tự tạm dừng',
-  'auto_pause.description': 'Tự động tạm dừng thông tin xác thực khi mức sử dụng đạt ngưỡng và khôi phục sau khi cửa sổ đặt lại.',
+  'auto_pause.description': 'Tạm dừng thông tin xác thực ở ngưỡng 1–99% (100% tắt) và khôi phục sau khi đặt lại.',
   'auto_pause.global_title': 'Ngưỡng mặc định toàn cục',
   'auto_pause.five_hour_label': 'Giới hạn cửa sổ 5 giờ',
   'auto_pause.weekly_label': 'Giới hạn cửa sổ tuần',

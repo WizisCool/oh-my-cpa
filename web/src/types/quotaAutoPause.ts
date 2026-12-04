@@ -33,6 +33,13 @@ export function isValidAutoPausePercent(value: unknown): value is number | null 
     && value <= AUTO_PAUSE_MAX_PERCENT;
 }
 
+export function isActiveAutoPausePercent(value: number | null | undefined): value is number {
+  return typeof value === 'number'
+    && Number.isInteger(value)
+    && value >= AUTO_PAUSE_MIN_PERCENT
+    && value < AUTO_PAUSE_MAX_PERCENT;
+}
+
 function normalizeThreshold(value: unknown): number | null | undefined {
   if (value === undefined || value === null) return null;
   return isValidAutoPausePercent(value) ? value : undefined;

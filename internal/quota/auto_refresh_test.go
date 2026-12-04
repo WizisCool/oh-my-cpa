@@ -40,8 +40,8 @@ func TestParseAutoRefreshSettingsIsStrict(t *testing.T) {
 
 func TestResolveAutoRefreshSettingsFallsBackToDefaults(t *testing.T) {
 	defaults := DefaultAutoRefreshSettings()
-	if defaults.IntervalMinutes != 60 || !defaults.IsRefreshOnResetEnabled {
-		t.Fatalf("defaults = %+v, want an hourly schedule and reset-driven reads on", defaults)
+	if defaults.IntervalMinutes != 360 || !defaults.IsRefreshOnResetEnabled {
+		t.Fatalf("defaults = %+v, want a six-hour schedule and reset-driven reads on", defaults)
 	}
 	for _, input := range []struct {
 		raw      string
@@ -55,8 +55,8 @@ func TestResolveAutoRefreshSettingsFallsBackToDefaults(t *testing.T) {
 	// the operator's choice for the other field back into the default.
 	for raw, want := range map[string]AutoRefreshSettings{
 		`{"interval_minutes":0,"refresh_on_reset":false,"future_field":1}`: {},
-		`{"refresh_on_reset":false}`:                                       {IntervalMinutes: 60},
-		`{"interval_minutes":3,"refresh_on_reset":false}`:                  {IntervalMinutes: 60},
+		`{"refresh_on_reset":false}`:                                       {IntervalMinutes: 360},
+		`{"interval_minutes":3,"refresh_on_reset":false}`:                  {IntervalMinutes: 360},
 		`{"interval_minutes":45,"refresh_on_reset":"no"}`:                  {IntervalMinutes: 45, IsRefreshOnResetEnabled: true},
 		`{"interval_minutes":"30","refresh_on_reset":true}`:                defaults,
 		`{"interval_minutes":15,"refresh_on_reset":null}`:                  {IntervalMinutes: 15, IsRefreshOnResetEnabled: true},
@@ -190,15 +190,22 @@ func TestAutoRefreshTrigger(t *testing.T) {
 		{"a failed clear waits out the retry backoff", AutoRefreshSettings{}, func() AutoRefreshCandidate {
 			c := read(30 * minute)
 			c.ActiveCooldownExpiredAtMS = nowMS - 20*minute
-			c.LastAttemptAtMS = nowMS - 5*minute
+			c.LastClearAttemptAtMS = nowMS - 5*minute
 			return c
 		}(), AutoRefreshTriggerNone},
 		{"a failed clear is retried after the backoff", AutoRefreshSettings{}, func() AutoRefreshCandidate {
 			c := read(30 * minute)
 			c.ActiveCooldownExpiredAtMS = nowMS - 20*minute
-			c.LastAttemptAtMS = nowMS - 15*minute
+			c.LastClearAttemptAtMS = nowMS - 15*minute
 			return c
 		}(), AutoRefreshTriggerCooldownExpired},
+		{"successful cooldown clear does not back off subsequent dirty read", AutoRefreshSettings{}, func() AutoRefreshCandidate {
+			c := read(3 * minute)
+			c.LastClearAttemptAtMS = nowMS - minute
+			c.AutoPauseEnabled = true
+			c.DirtyAtMS = nowMS - 10_000
+			return c
+		}(), AutoRefreshTriggerDirty},
 		{"expired cooldown on disabled credential does not trigger", AutoRefreshSettings{}, func() AutoRefreshCandidate {
 			c := read(30 * minute)
 			c.ActiveCooldownExpiredAtMS = nowMS - 2*minute

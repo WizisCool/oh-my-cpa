@@ -48,9 +48,29 @@ type EffectiveAutoPauseThresholds struct {
 	WeeklyMaxUsedPercent   *int
 }
 
-// IsActive reports whether at least one threshold is configured for this credential.
+func isActiveAutoPauseThreshold(v *int) bool {
+	return v != nil && *v >= AutoPauseMinPercent && *v < AutoPauseMaxPercent
+}
+
+// ThresholdForWindow returns the active threshold percentage (1-99) for a standard
+// window kind. A configured threshold of 100 disables auto-pause for that window.
+func (t EffectiveAutoPauseThresholds) ThresholdForWindow(windowID string) (int, bool) {
+	var v *int
+	switch windowID {
+	case "five_hour":
+		v = t.FiveHourMaxUsedPercent
+	case "weekly":
+		v = t.WeeklyMaxUsedPercent
+	}
+	if !isActiveAutoPauseThreshold(v) {
+		return 0, false
+	}
+	return *v, true
+}
+
+// IsActive reports whether at least one active threshold (1-99) is configured for this credential.
 func (t EffectiveAutoPauseThresholds) IsActive() bool {
-	return t.FiveHourMaxUsedPercent != nil || t.WeeklyMaxUsedPercent != nil
+	return isActiveAutoPauseThreshold(t.FiveHourMaxUsedPercent) || isActiveAutoPauseThreshold(t.WeeklyMaxUsedPercent)
 }
 
 // DefaultAutoPauseSettings returns the opt-in default policy (no thresholds set).
@@ -59,13 +79,13 @@ func DefaultAutoPauseSettings() AutoPauseSettings {
 }
 
 // AnyEnabled reports whether global settings or any per-credential custom override
-// has a threshold configured.
+// has an active threshold (1-99) configured.
 func (s AutoPauseSettings) AnyEnabled() bool {
-	if s.FiveHourMaxUsedPercent != nil || s.WeeklyMaxUsedPercent != nil {
+	if isActiveAutoPauseThreshold(s.FiveHourMaxUsedPercent) || isActiveAutoPauseThreshold(s.WeeklyMaxUsedPercent) {
 		return true
 	}
 	for _, override := range s.Overrides {
-		if override.Mode == AutoPauseModeCustom && (override.FiveHourMaxUsedPercent != nil || override.WeeklyMaxUsedPercent != nil) {
+		if override.Mode == AutoPauseModeCustom && (isActiveAutoPauseThreshold(override.FiveHourMaxUsedPercent) || isActiveAutoPauseThreshold(override.WeeklyMaxUsedPercent)) {
 			return true
 		}
 	}
@@ -313,34 +333,32 @@ func EvaluateAutoPause(thresholds EffectiveAutoPauseThresholds, windows []QuotaW
 		if !isFiveHour && !isWeekly {
 			continue
 		}
-		var threshold *int
 		windowKind := ""
-		if isFiveHour && thresholds.FiveHourMaxUsedPercent != nil {
-			threshold = thresholds.FiveHourMaxUsedPercent
+		if isFiveHour {
 			windowKind = "five_hour"
-		} else if isWeekly && thresholds.WeeklyMaxUsedPercent != nil {
-			threshold = thresholds.WeeklyMaxUsedPercent
+		} else if isWeekly {
 			windowKind = "weekly"
 		}
-		if threshold == nil {
+		threshold, active := thresholds.ThresholdForWindow(windowKind)
+		if !active {
 			continue
 		}
 		used, ok := windowUsedPercent(window)
-		if !ok || used < float64(*threshold) {
+		if !ok || used < float64(threshold) {
 			continue
 		}
 		if window.ResetAtMS == nil || *window.ResetAtMS <= nowMS {
 			continue
 		}
 		resetAtMS := *window.ResetAtMS
-		overage := used - float64(*threshold)
+		overage := used - float64(threshold)
 		if best == nil ||
 			resetAtMS > best.ResetAtMS ||
 			(resetAtMS == best.ResetAtMS && overage > best.UsedPercent-float64(best.ThresholdPercent)) {
 			best = &AutoPauseBreach{
 				WindowID:         windowKind,
 				UsedPercent:      used,
-				ThresholdPercent: *threshold,
+				ThresholdPercent: threshold,
 				ResetAtMS:        resetAtMS,
 				RecoverAtMS:      resetAtMS + graceMS,
 			}
@@ -360,20 +378,19 @@ func ShouldDirtyRefreshNearThreshold(thresholds EffectiveAutoPauseThresholds, wi
 		if !isFiveHour && !isWeekly {
 			continue
 		}
-		var threshold *int
+		windowKind := "weekly"
 		if isFiveHour {
-			threshold = thresholds.FiveHourMaxUsedPercent
-		} else {
-			threshold = thresholds.WeeklyMaxUsedPercent
+			windowKind = "five_hour"
 		}
-		if threshold == nil {
+		threshold, active := thresholds.ThresholdForWindow(windowKind)
+		if !active {
 			continue
 		}
 		used, ok := windowUsedPercent(window)
 		if !ok {
 			continue
 		}
-		if used >= float64(*threshold-AutoPauseNearThresholdMarginPercent) {
+		if used >= float64(threshold-AutoPauseNearThresholdMarginPercent) {
 			return true
 		}
 	}

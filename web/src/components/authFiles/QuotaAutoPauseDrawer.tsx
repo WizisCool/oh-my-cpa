@@ -8,6 +8,7 @@ import {
   DEFAULT_QUOTA_AUTO_PAUSE,
   QUOTA_AUTO_PAUSE_PREFERENCE,
   describeAutoPause,
+  isActiveAutoPausePercent,
   isValidAutoPausePercent,
   parseQuotaAutoPause,
   withAutoPauseOverride,
@@ -25,7 +26,7 @@ import { StatusLabel } from '../common/StatusLabel';
 import { ToolButton } from '../common/ToolButton';
 import { DeleteOutlined, PlayCircleOutlined, SaveOutlined } from '../icons';
 import { CredentialMark } from '../LobeIcon';
-import { useToast } from '../feedback';
+import { LoadFailure, useToast } from '../feedback';
 import styles from './QuotaAutoPauseDrawer.module.css';
 
 interface QuotaAutoPauseDrawerProps {
@@ -172,7 +173,16 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
         <p className={styles['intro']}>{t('auto_pause.description')}</p>
 
         {!pref.loaded ? (
-          <ListPlaceholder rows={2} isFramed />
+          pref.ready ? (
+            <LoadFailure
+              title={t('common.load_failed_title')}
+              error={pref.error}
+              onRetry={pref.retry}
+              data-testid="quota-auto-pause-load-failure"
+            />
+          ) : (
+            <ListPlaceholder rows={2} isFramed />
+          )
         ) : (
           <>
             <section className={styles['block']}>
@@ -263,8 +273,8 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
                       : (
                         <MetaLine className="terminal-mono">
                           {t('auto_pause.override_summary_custom', {
-                            fiveHour: ov.five_hour_max_used_percent != null ? `${ov.five_hour_max_used_percent}%` : t('auto_pause.off_placeholder'),
-                            weekly: ov.weekly_max_used_percent != null ? `${ov.weekly_max_used_percent}%` : t('auto_pause.off_placeholder'),
+                            fiveHour: isActiveAutoPausePercent(ov.five_hour_max_used_percent) ? `${ov.five_hour_max_used_percent}%` : t('auto_pause.off_placeholder'),
+                            weekly: isActiveAutoPausePercent(ov.weekly_max_used_percent) ? `${ov.weekly_max_used_percent}%` : t('auto_pause.off_placeholder'),
                           })}
                         </MetaLine>
                       );

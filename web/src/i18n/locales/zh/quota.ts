@@ -147,7 +147,7 @@ export default {
   'quota.days_ago': '{n}天前',
   'auto_pause.settings': '自动暂停',
   'auto_pause.title': '自动暂停调度',
-  'auto_pause.description': '在凭据达到设定用量阈值时自动停用调度，待配额窗口重置后自动恢复。',
+  'auto_pause.description': '在配额达到 1–99% 阈值时自动暂停调度（100% 不限制），窗口重置后自动恢复。',
   'auto_pause.global_title': '全局默认阈值',
   'auto_pause.five_hour_label': '5 小时窗口上限',
   'auto_pause.weekly_label': '周窗口上限',
