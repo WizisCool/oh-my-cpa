@@ -296,19 +296,22 @@ export const ApiConnectionsPage: React.FC = () => {
   };
 
   const [refreshingBalanceIds, setRefreshingBalanceIds] = React.useState<Set<string>>(() => new Set());
-  const refreshingBalanceIdsRef = React.useRef<Set<string>>(new Set());
+  // Counts, not a set: every switch operation owns one refresh, and rapid switches may overlap.
+  const refreshingBalanceCountsRef = React.useRef<Map<string, number>>(new Map());
 
   const effectiveRefreshingBalanceIds = React.useMemo(() => {
     if (!refreshBalancesMutation.isPending) return refreshingBalanceIds;
     return new Set([...refreshingBalanceIds, ...balancesByConnectionId.keys()]);
   }, [refreshBalancesMutation.isPending, refreshingBalanceIds, balancesByConnectionId]);
 
-  const handleRefreshConnectionBalance = React.useCallback(async (apiConnection: ProviderItem) => {
-    if (apiConnection.disabled || refreshBalancesMutation.isPending || refreshingBalanceIdsRef.current.has(apiConnection.id)) return;
-    refreshingBalanceIdsRef.current.add(apiConnection.id);
-    setRefreshingBalanceIds(new Set(refreshingBalanceIdsRef.current));
+  const runConnectionBalanceRefresh = React.useCallback(async (apiConnection: ProviderItem, announce: boolean) => {
+    const counts = refreshingBalanceCountsRef.current;
+    counts.set(apiConnection.id, (counts.get(apiConnection.id) ?? 0) + 1);
+    setRefreshingBalanceIds(new Set(counts.keys()));
     try {
-      const response = await api.refreshProviderBalances({ provider_id: apiConnection.id });
+      // A switch write settles before this runs, so the targeted read must also accept the row
+      // when the operator has just disabled it.
+      const response = await api.refreshProviderBalances({ provider_id: apiConnection.id, include_disabled: true });
       await updateApiConnectionBalancesCache(queryClient, response, { provider_id: apiConnection.id });
       const refreshed = response.providers[0];
       const failedKey = refreshed?.keys.find((key) => key.status === 'error');
@@ -316,16 +319,29 @@ export const ApiConnectionsPage: React.FC = () => {
         toast.error(formatKeyBalanceError(failedKey) || t('pro.balance_error_short'));
       } else if (response.persist_error) {
         toast.warning(t('pro.balance_persist_warning'));
-      } else {
+      } else if (announce) {
         toast.success(t(balanceCopyKeys(refreshed?.official_provider ?? '').refreshedOneToast, { name: apiConnection.name }));
       }
     } catch (err) {
       toast.error(describeError(err));
     } finally {
-      refreshingBalanceIdsRef.current.delete(apiConnection.id);
-      setRefreshingBalanceIds(new Set(refreshingBalanceIdsRef.current));
+      const remaining = (counts.get(apiConnection.id) ?? 1) - 1;
+      if (remaining > 0) counts.set(apiConnection.id, remaining);
+      else counts.delete(apiConnection.id);
+      setRefreshingBalanceIds(new Set(counts.keys()));
     }
-  }, [queryClient, refreshBalancesMutation.isPending, t, toast]);
+  }, [queryClient, t, toast]);
+
+  const handleRefreshConnectionBalance = React.useCallback(async (apiConnection: ProviderItem) => {
+    if (apiConnection.disabled || refreshBalancesMutation.isPending || refreshingBalanceCountsRef.current.has(apiConnection.id)) return;
+    await runConnectionBalanceRefresh(apiConnection, true);
+  }, [refreshBalancesMutation.isPending, runConnectionBalanceRefresh]);
+
+  // A switch refreshes once per applied toggle. It stays quiet on success because the switch and
+  // the refreshed tag already say what happened; a failure still reports itself.
+  const handleToggleBalance = React.useCallback((apiConnection: ProviderItem) => {
+    void runConnectionBalanceRefresh(apiConnection, false);
+  }, [runConnectionBalanceRefresh]);
 
   const handleStoredBalanceUpdated = React.useCallback((item: ProviderBalanceItem) => (
     updateApiConnectionBalancesCache(queryClient, { providers: [item] }, { provider_id: item.provider_id })
@@ -549,6 +565,7 @@ export const ApiConnectionsPage: React.FC = () => {
         deepSeekHolidays={balancesQuery.data?.deepseek_holidays}
         refreshingBalanceIds={effectiveRefreshingBalanceIds}
         onRefreshBalance={(apiConnection) => void handleRefreshConnectionBalance(apiConnection)}
+        onToggleBalance={handleToggleBalance}
         providerIcons={providerIcons}
         pluginLogos={pluginLogos}
         toggleApiConnectionStatus={toggleApiConnectionStatus}

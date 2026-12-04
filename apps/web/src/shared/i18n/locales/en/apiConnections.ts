@@ -205,6 +205,8 @@ export default {
   'pro.deepseek_price_period': 'Current price (Beijing time)',
   'pro.deepseek_price_peak': 'Peak price',
   'pro.deepseek_price_off_peak': 'Off-peak price',
+  'pro.deepseek_price_peak_tip': 'This period is a DeepSeek peak-price period.',
+  'pro.deepseek_price_off_peak_tip': 'This period is a DeepSeek off-peak-price period.',
   'pro.deepseek_price_unknown': 'Holiday calendar unavailable',
   'pro.balance_with_price': '{balance} ({price})',
   'pro.balance_badge_label': 'Account balance: {summary}',

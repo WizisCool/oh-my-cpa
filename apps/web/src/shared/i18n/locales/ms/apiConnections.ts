@@ -205,6 +205,8 @@ export default {
   "pro.deepseek_price_period": "Harga semasa (waktu Beijing)",
   "pro.deepseek_price_peak": "Harga puncak",
   "pro.deepseek_price_off_peak": "Harga luar puncak",
+  "pro.deepseek_price_peak_tip": "Tempoh ini ialah waktu harga puncak DeepSeek.",
+  "pro.deepseek_price_off_peak_tip": "Tempoh ini ialah waktu harga luar puncak DeepSeek.",
   "pro.deepseek_price_unknown": "Kalendar cuti tidak tersedia",
   "pro.balance_with_price": "{balance} ({price})",
   "pro.balance_badge_label": "Baki akaun: {summary}",

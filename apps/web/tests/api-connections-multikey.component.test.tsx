@@ -4,10 +4,12 @@ import { readConnectionPoolDraft } from '../src/features/apiConnections/componen
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { useT } from '../src/shared/i18n';
-import { ApiConnectionBalanceBadge } from '../src/features/apiConnections/components/ApiConnectionBalanceBadge';
+import { ApiConnectionBalanceBadge, DeepSeekPriceMarker } from '../src/features/apiConnections/components/ApiConnectionBalanceBadge';
 import { ApiConnectionBalanceSection } from '../src/features/apiConnections/components/ApiConnectionBalanceSection';
 import { ApiConnectionEditorDrawer } from '../src/features/apiConnections/components/ApiConnectionEditorDrawer';
 import { ApiConnectionTable } from '../src/features/apiConnections/components/ApiConnectionTable';
+import { ApiConnectionTagPresence } from '../src/features/apiConnections/components/ApiConnectionTagPresence';
+import { MotionScope } from '../src/shared/motion';
 import { OFFICIAL_PROVIDERS } from '../src/shared/types/knownProviders';
 import { useApiConnectionManagement } from '../src/features/apiConnections/components/useApiConnectionManagement';
 import { useApiConnectionIconOverrides } from '../src/features/apiConnections/components/useApiConnectionIconOverrides';
@@ -254,13 +256,18 @@ it('updates the focused DeepSeek balance tooltip when Beijing enters the lunch w
     base_url: 'https://api.deepseek.com/v1',
     keys: [{ key_index: 0, key_mask: 'sk-ds••••1234', status: 'unfetched' }],
   };
-  const view = renderWithOmc(<ApiConnectionBalanceBadge
-    item={item}
-    summary={{ status: 'unfetched', text: '—', staticText: '—', label: 'Balance not checked' }}
-    calendars={[{ year: 2027, off_days: ['2027-01-01'] }]}
-    isRefreshing={false}
-    onRefresh={vi.fn()}
-  />);
+  const view = renderWithOmc(
+    <MotionScope>
+      <ApiConnectionBalanceBadge
+        item={item}
+        summary={{ status: 'unfetched', text: '—', staticText: '—', label: 'Balance not checked' }}
+        calendars={[{ year: 2027, off_days: ['2027-01-01'] }]}
+        isRefreshing={false}
+        onRefresh={vi.fn()}
+      />
+      <DeepSeekPriceMarker calendars={[{ year: 2027, off_days: ['2027-01-01'] }]} isVisible revision={0} />
+    </MotionScope>,
+  );
   try {
     const badge = screen.getByRole('button', { name: /\(Peak price\)$/ });
     fireEvent.keyDown(document, { key: 'Tab' });
@@ -268,13 +275,20 @@ it('updates the focused DeepSeek balance tooltip when Beijing enters the lunch w
     const tooltip = await screen.findByRole('tooltip');
     expect(tooltip.textContent).toContain('Current price (Beijing time)Peak price');
     expect(tooltip.querySelector('svg.lucide-flame')).not.toBeNull();
-    expect(badge.nextElementSibling?.matches('svg.lucide-flame')).toBe(true);
+    const peakMarker = screen.getByTestId('deepseek-price-marker');
+    expect(peakMarker.querySelector('svg.lucide-flame')).not.toBeNull();
+    act(() => peakMarker.focus());
+    expect((await screen.findByRole('tooltip')).textContent).toBe('This period is a DeepSeek peak-price period.');
     now.mockReturnValue(Date.parse('2027-01-04T04:00:00Z'));
     act(() => vi.advanceTimersByTime(15_000));
     expect(screen.getByRole('button', { name: /\(Off-peak price\)$/ })).toBe(badge);
+    const offPeakMarker = screen.getByTestId('deepseek-price-marker');
+    expect(offPeakMarker.querySelector('svg.lucide-leaf')).not.toBeNull();
+    act(() => offPeakMarker.focus());
+    expect((await screen.findByRole('tooltip')).textContent).toBe('This period is a DeepSeek off-peak-price period.');
+    act(() => badge.focus());
     await waitFor(() => expect(screen.getByRole('tooltip').textContent).toContain('Current price (Beijing time)Off-peak price'));
     expect(screen.getByRole('tooltip').querySelector('svg.lucide-leaf')).not.toBeNull();
-    expect(badge.nextElementSibling?.matches('svg.lucide-leaf')).toBe(true);
   } finally {
     view.unmount();
     now.mockRestore();
@@ -282,34 +296,33 @@ it('updates the focused DeepSeek balance tooltip when Beijing enters the lunch w
   }
 });
 
-it('names the DeepSeek price window on a static phone badge', () => {
+it('keeps a price marker inside a phone action out of the focus order and reads its hint on tap', async () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T03:59:59Z'));
-  const item: ProviderBalanceItem = {
-    provider_id: 'openai-compat-0',
-    official_provider: 'deepseek',
-    display_name: 'DeepSeek',
-    base_url: 'https://api.deepseek.com/v1',
-    keys: [{ key_index: 0, key_mask: 'sk-ds••••1234', status: 'unfetched' }],
-  };
-  const summary = { status: 'unfetched' as const, text: '—', staticText: '—', label: 'Balance not checked' };
-  const peak = renderWithOmc(<ApiConnectionBalanceBadge
-    isStatic
-    item={item}
-    summary={summary}
-    calendars={[{ year: 2027, off_days: ['2027-01-01'] }]}
-    isRefreshing={false}
-  />);
-  now.mockReturnValue(Date.parse('2028-01-03T01:30:00Z'));
-  const unknown = renderWithOmc(<ApiConnectionBalanceBadge isStatic item={item} summary={summary} isRefreshing={false} />);
+  const onOpen = vi.fn();
+  const view = renderWithOmc(
+    <MotionScope>
+      <button type="button" onClick={onOpen} aria-describedby="deepseek-price-test">
+        <DeepSeekPriceMarker
+          calendars={[{ year: 2027, off_days: ['2027-01-01'] }]}
+          isVisible
+          revision={0}
+          isInsideAction
+          descriptionId="deepseek-price-test"
+        />
+      </button>
+    </MotionScope>,
+  );
   try {
-    // The tooltip is gone in static mode, so the window has to be readable without it.
-    expect(peak.container.textContent).toContain('Peak price');
-    expect(peak.container.querySelector('svg.lucide-flame')).not.toBeNull();
-    expect(within(peak.container).getByRole('img').getAttribute('aria-label')).toBe('Balance not checked');
-    expect(unknown.container.textContent).toContain('Holiday calendar unavailable');
+    const marker = screen.getByTestId('deepseek-price-marker');
+    expect(marker.hasAttribute('tabindex')).toBe(false);
+    expect(marker.hasAttribute('aria-hidden')).toBe(true);
+    expect(document.getElementById('deepseek-price-test')?.textContent).toBe('This period is a DeepSeek peak-price period.');
+    fireEvent.pointerDown(marker, { pointerType: 'touch' });
+    fireEvent.click(marker);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect((await screen.findByRole('tooltip')).textContent).toBe('This period is a DeepSeek peak-price period.');
   } finally {
-    peak.unmount();
-    unknown.unmount();
+    view.unmount();
     now.mockRestore();
   }
 });
@@ -325,6 +338,7 @@ it('renders balance badges in ApiConnectionTable only for recognized official pr
       protocol: 'OpenAI Chat Completions',
       base_url: 'https://api.deepseek.com/v1',
       disabled: false,
+      priority: 1,
       key_configured: true,
     },
     {
@@ -417,6 +431,8 @@ it('renders balance badges in ApiConnectionTable only for recognized official pr
   ]);
 
   const onRefreshBalance = vi.fn();
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T03:59:59Z'));
+  const deepSeekHolidays = [{ year: 2027, off_days: [] }];
   const client = createTestQueryClient();
   const view = renderWithOmc(
     <ApiConnectionTable
@@ -425,6 +441,7 @@ it('renders balance badges in ApiConnectionTable only for recognized official pr
       emptyText="Empty"
       traffic={undefined}
       balancesByConnectionId={balances}
+      deepSeekHolidays={deepSeekHolidays}
       refreshingBalanceIds={new Set(['openai-compat-1'])}
       onRefreshBalance={onRefreshBalance}
       providerIcons={{}}
@@ -443,6 +460,9 @@ it('renders balance badges in ApiConnectionTable only for recognized official pr
     expect(badges).toHaveLength(3);
     expect(badges[0].tagName).toBe('BUTTON');
     expect(badges[0].textContent).toBe('¥110.00');
+    const deepSeekFacts = screen.getAllByTestId('api-connection-facts')[0];
+    expect(within(deepSeekFacts).getByTestId('api-connection-balance-badge')).toBe(badges[0]);
+    expect(within(deepSeekFacts).getByText('1')).toBeTruthy();
     expect(badges[1].textContent).toBe('$60.00');
     // OpenCode Go: the 5-hour and monthly shares left, as two figures in one badge.
     expect(badges[2].textContent).toBe('5h70%Mo50%');
@@ -455,11 +475,12 @@ it('renders balance badges in ApiConnectionTable only for recognized official pr
     // A disabled connection hides its balance badge even if a reading is present in cache.
     view.rerender(
       <ApiConnectionTable
-        apiConnections={[rows[0], { ...rows[1], disabled: true }, rows[2]]}
+        apiConnections={[{ ...rows[0], disabled: true }, rows[1], rows[2]]}
         isApiConnectionsLoading={false}
         emptyText="Empty"
         traffic={undefined}
         balancesByConnectionId={balances}
+        deepSeekHolidays={deepSeekHolidays}
         refreshingBalanceIds={new Set()}
         onRefreshBalance={onRefreshBalance}
         providerIcons={{}}
@@ -474,7 +495,188 @@ it('renders balance badges in ApiConnectionTable only for recognized official pr
     );
     const enabledOnlyBadges = await screen.findAllByTestId('api-connection-balance-badge');
     expect(enabledOnlyBadges).toHaveLength(1);
-    expect(enabledOnlyBadges[0].textContent).toBe('¥110.00');
+    expect(enabledOnlyBadges[0].textContent).toBe('$60.00');
+    // The price period describes DeepSeek's billing clock, not the connection's switch.
+    expect(screen.getAllByTestId('deepseek-price-marker')).toHaveLength(1);
+  } finally {
+    view.unmount();
+    now.mockRestore();
+  }
+});
+
+it('animates a connection tag only when a switch revision changes', async () => {
+  const view = renderWithOmc(
+    <MotionScope>
+      <ApiConnectionTagPresence isVisible={false} revision={0}>
+        <span>Balance</span>
+      </ApiConnectionTagPresence>
+    </MotionScope>,
+  );
+  try {
+    // A refresh or poll may add the tag without advancing the switch revision: it lands as it is.
+    view.rerender(
+      <MotionScope>
+        <ApiConnectionTagPresence isVisible revision={0}>
+          <span>Balance</span>
+        </ApiConnectionTagPresence>
+      </MotionScope>,
+    );
+    expect(screen.getByText('Balance').parentElement?.style.opacity).not.toBe('0');
+
+    view.rerender(
+      <MotionScope>
+        <ApiConnectionTagPresence isVisible={false} revision={0}>
+          <span>Balance</span>
+        </ApiConnectionTagPresence>
+      </MotionScope>,
+    );
+    await waitFor(() => expect(screen.queryByText('Balance')).toBeNull());
+
+    // The same arrival under a switch operation starts hidden and unfolds.
+    view.rerender(
+      <MotionScope>
+        <ApiConnectionTagPresence isVisible revision={1}>
+          <span>Balance</span>
+        </ApiConnectionTagPresence>
+      </MotionScope>,
+    );
+    expect(screen.getByText('Balance').parentElement?.style.opacity).toBe('0');
+
+    // The refresh starts at once, but its spinner and new figure wait for the entrance to settle
+    // instead of retargeting the width animation while it is still running.
+    view.rerender(
+      <MotionScope>
+        <ApiConnectionTagPresence isVisible revision={1}>
+          <span>Refreshed</span>
+        </ApiConnectionTagPresence>
+      </MotionScope>,
+    );
+    expect(screen.getByText('Balance')).toBeTruthy();
+    expect(screen.queryByText('Refreshed')).toBeNull();
+    await waitFor(() => expect(screen.getByText('Refreshed')).toBeTruthy());
+
+    // A refresh that withholds the reading cannot remove the tag mid-entrance either.
+    view.rerender(
+      <MotionScope>
+        <ApiConnectionTagPresence isVisible={false} revision={1}>
+          <span>Refreshed</span>
+        </ApiConnectionTagPresence>
+      </MotionScope>,
+    );
+    await waitFor(() => expect(screen.queryByText('Refreshed')).toBeNull());
+    view.rerender(
+      <MotionScope>
+        <ApiConnectionTagPresence isVisible revision={2}>
+          <span>Arriving</span>
+        </ApiConnectionTagPresence>
+      </MotionScope>,
+    );
+    expect(screen.getByText('Arriving').parentElement?.style.opacity).toBe('0');
+    view.rerender(
+      <MotionScope>
+        <ApiConnectionTagPresence isVisible={false} revision={2}>
+          <span>Withheld</span>
+        </ApiConnectionTagPresence>
+      </MotionScope>,
+    );
+    expect(screen.getByText('Arriving')).toBeTruthy();
+    expect(screen.queryByText('Withheld')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Arriving')).toBeNull());
+
+    // A switch removal receives the leave variant through AnimatePresence's custom value.
+    view.rerender(
+      <MotionScope>
+        <ApiConnectionTagPresence isVisible revision={3}>
+          <span>Leaving</span>
+        </ApiConnectionTagPresence>
+      </MotionScope>,
+    );
+    await waitFor(() => expect(screen.getByText('Leaving').parentElement?.style.opacity).toBe('1'));
+    view.rerender(
+      <MotionScope>
+        <ApiConnectionTagPresence isVisible={false} revision={4}>
+          <span>Leaving</span>
+        </ApiConnectionTagPresence>
+      </MotionScope>,
+    );
+    expect(screen.getByText('Leaving')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Leaving')).toBeNull());
+  } finally { view.unmount(); }
+});
+
+it('refreshes a balance-capable connection once after every applied switch', async () => {
+  const rows: ProviderItem[] = [
+    {
+      id: 'openai-compat-0',
+      family: 'openai-compatibility',
+      name: 'DeepSeek Main',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://api.deepseek.com/v1',
+      disabled: false,
+      key_configured: true,
+    },
+    {
+      id: 'openai-compat-1',
+      family: 'openai-compatibility',
+      name: 'Custom Relay',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://relay.example.test/v1',
+      disabled: false,
+      key_configured: true,
+    },
+    {
+      id: 'openai-compat-2',
+      family: 'openai-compatibility',
+      name: 'OpenRouter Missing Key',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://openrouter.ai/api/v1',
+      disabled: false,
+      key_configured: true,
+      balance_key_configured: false,
+    },
+    {
+      id: 'openai-compat-3',
+      family: 'openai-compatibility',
+      name: 'OpenRouter Configured',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://openrouter.ai/api/v1',
+      disabled: false,
+      key_configured: true,
+      balance_key_configured: true,
+    },
+  ];
+  const toggleApiConnectionStatus = vi.fn().mockResolvedValue(true);
+  const onToggleBalance = vi.fn();
+  const view = renderWithOmc(
+    <ApiConnectionTable
+      apiConnections={rows}
+      isApiConnectionsLoading={false}
+      emptyText="Empty"
+      traffic={undefined}
+      onToggleBalance={onToggleBalance}
+      providerIcons={{}}
+      toggleApiConnectionStatus={toggleApiConnectionStatus}
+      busyApiConnectionIds={new Set()}
+      deleteApiConnectionMutation={{ mutate: vi.fn(), isPending: false } as never}
+      handleOpenEdit={vi.fn()}
+      setIconPickerOpen={vi.fn()}
+      setTargetApiConnectionForIcon={vi.fn()}
+      onRename={async () => true}
+    />,
+  );
+  try {
+    const deepSeekSwitch = screen.getByRole('switch', { name: 'Switch: DeepSeek Main' });
+    fireEvent.click(deepSeekSwitch);
+    fireEvent.click(deepSeekSwitch);
+    fireEvent.click(screen.getByRole('switch', { name: 'Switch: Custom Relay' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Switch: OpenRouter Missing Key' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Switch: OpenRouter Configured' }));
+
+    await waitFor(() => expect(onToggleBalance).toHaveBeenCalledTimes(3));
+    expect(onToggleBalance).toHaveBeenNthCalledWith(1, rows[0]);
+    expect(onToggleBalance).toHaveBeenNthCalledWith(2, rows[0]);
+    expect(onToggleBalance).toHaveBeenNthCalledWith(3, rows[3]);
+    expect(toggleApiConnectionStatus).toHaveBeenCalledTimes(5);
   } finally { view.unmount(); }
 });
 

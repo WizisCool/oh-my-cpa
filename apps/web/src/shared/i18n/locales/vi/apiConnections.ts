@@ -205,6 +205,8 @@ export default {
   'pro.deepseek_price_period': 'Giá hiện tại (giờ Bắc Kinh)',
   'pro.deepseek_price_peak': 'Giá cao điểm',
   'pro.deepseek_price_off_peak': 'Giá thấp điểm',
+  'pro.deepseek_price_peak_tip': 'Khung giờ này thuộc giờ cao điểm của DeepSeek.',
+  'pro.deepseek_price_off_peak_tip': 'Khung giờ này thuộc giờ thấp điểm của DeepSeek.',
   'pro.deepseek_price_unknown': 'Không có lịch ngày lễ',
   'pro.balance_with_price': '{balance} ({price})',
   'pro.balance_badge_label': 'Số dư tài khoản: {summary}',

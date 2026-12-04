@@ -538,7 +538,7 @@ export function useApiConnectionManagement({
 
   const [busyApiConnectionIds, setBusyApiConnectionIds] = useState<Set<string>>(new Set());
   const inFlightCountRef = useRef<Map<string, number>>(new Map());
-  const apiConnectionToggleChainRef = useRef<Map<string, Promise<void>>>(new Map());
+  const apiConnectionToggleChainRef = useRef<Map<string, Promise<boolean>>>(new Map());
 
   const statusMutation = useOptimisticProviderStatusMutation({
     formatError: (err) => t('pro.status_update_failed', { msg: apiConnectionWriteMessage(err) }),
@@ -572,7 +572,7 @@ export function useApiConnectionManagement({
     inFlightCountRef.current.set(id, nextInFlight);
     setBusyApiConnectionIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
 
-    const previous = apiConnectionToggleChainRef.current.get(id) ?? Promise.resolve();
+    const previous = apiConnectionToggleChainRef.current.get(id) ?? Promise.resolve(false);
     const run = previous
       .catch(() => undefined)
       .then(async () => {
@@ -583,8 +583,10 @@ export function useApiConnectionManagement({
             expectedAuthIndex,
             expectedName,
           });
+          return true;
         } catch {
           // Snapshot rollback and localized toast are handled by useOptimisticProviderStatusMutation.
+          return false;
         }
       })
       .finally(() => {
@@ -605,6 +607,7 @@ export function useApiConnectionManagement({
         }
       });
     apiConnectionToggleChainRef.current.set(id, run);
+    return run;
   };
 
 
