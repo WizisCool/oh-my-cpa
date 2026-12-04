@@ -69,7 +69,9 @@ export interface QuotaPoolEvaluation {
   exhaustedPools: string[];
   exhaustedPoolKeys: Set<string>;
   availablePools: string[];
+  availablePoolKeys: Set<string>;
   hasReadable: boolean;
+  hasCapacity: boolean;
   isAllExhausted: boolean;
   isPartiallyExhausted: boolean;
   availableMinRemaining: number;
@@ -102,7 +104,9 @@ export function evaluateQuotaWindows(
       exhaustedPools: [],
       exhaustedPoolKeys: new Set(),
       availablePools: [],
+      availablePoolKeys: new Set(),
       hasReadable: false,
+      hasCapacity: false,
       isAllExhausted: false,
       isPartiallyExhausted: false,
       availableMinRemaining: 100,
@@ -113,9 +117,13 @@ export function evaluateQuotaWindows(
   if (policy.mode !== 'independent_pools') {
     let minRemaining = 100;
     let hasReadable = false;
+    let hasUnstated = false;
     for (const window of windows) {
       const rem = windowRemainingShare(window);
-      if (rem == null) continue;
+      if (rem == null) {
+        hasUnstated = true;
+        continue;
+      }
       if (!hasReadable || rem < minRemaining) minRemaining = rem;
       hasReadable = true;
     }
@@ -124,7 +132,9 @@ export function evaluateQuotaWindows(
       exhaustedPools: [],
       exhaustedPoolKeys: new Set(),
       availablePools: [],
+      availablePoolKeys: new Set(),
       hasReadable,
+      hasCapacity: hasReadable && !hasUnstated && minRemaining > 0,
       isAllExhausted: hasReadable && minRemaining <= 0,
       isPartiallyExhausted: false,
       availableMinRemaining: minRemaining,
@@ -133,7 +143,7 @@ export function evaluateQuotaWindows(
   }
 
   const resolver = policy.poolOf ?? groupScopeQuotaPool;
-  const pools: Array<{ key: string; label: string; minRemaining: number; hasReadable: boolean }> = [];
+  const pools: Array<{ key: string; label: string; minRemaining: number; hasReadable: boolean; hasUnstated: boolean }> = [];
   const byKey = new Map<string, number>();
 
   for (const window of windows) {
@@ -143,11 +153,14 @@ export function evaluateQuotaWindows(
     if (idx == null) {
       idx = pools.length;
       byKey.set(key, idx);
-      pools.push({ key, label: label || key, minRemaining: 100, hasReadable: false });
+      pools.push({ key, label: label || key, minRemaining: 100, hasReadable: false, hasUnstated: false });
     }
     const rem = windowRemainingShare(window);
-    if (rem == null) continue;
     const pool = pools[idx]!;
+    if (rem == null) {
+      pool.hasUnstated = true;
+      continue;
+    }
     if (!pool.hasReadable || rem < pool.minRemaining) pool.minRemaining = rem;
     pool.hasReadable = true;
   }
@@ -155,7 +168,9 @@ export function evaluateQuotaWindows(
   const exhaustedPools: string[] = [];
   const exhaustedPoolKeys = new Set<string>();
   const availablePools: string[] = [];
+  const availablePoolKeys = new Set<string>();
   let hasReadable = false;
+  let hasCapacity = false;
   let availableMinRemaining = 100;
   let hasAvailableMin = false;
   let overallMinRemaining = 100;
@@ -173,9 +188,13 @@ export function evaluateQuotaWindows(
       exhaustedPoolKeys.add(pool.key);
     } else {
       availablePools.push(pool.label);
+      availablePoolKeys.add(pool.key);
       if (!hasAvailableMin || pool.minRemaining < availableMinRemaining) {
         availableMinRemaining = pool.minRemaining;
         hasAvailableMin = true;
+      }
+      if (!pool.hasUnstated) {
+        hasCapacity = true;
       }
     }
   }
@@ -187,7 +206,9 @@ export function evaluateQuotaWindows(
     exhaustedPools,
     exhaustedPoolKeys,
     availablePools,
+    availablePoolKeys,
     hasReadable,
+    hasCapacity,
     isAllExhausted,
     isPartiallyExhausted,
     availableMinRemaining: isAllExhausted ? 0 : availableMinRemaining,
@@ -195,14 +216,32 @@ export function evaluateQuotaWindows(
   };
 }
 
+export interface QuotaPartialExhaustion {
+  exhaustedPools: string[];
+  hasKnownAvailable: boolean;
+}
+
+export function quotaPartialExhaustionOf(
+  item: QuotaEvaluationInput | undefined,
+  policies: readonly QuotaEvaluationPolicy[] = QUOTA_EVALUATION_POLICIES,
+): QuotaPartialExhaustion {
+  if (!item) return { exhaustedPools: [], hasKnownAvailable: false };
+  const evaluation = evaluateQuotaWindows(item, policies);
+  if (evaluation.hasReadable) {
+    return {
+      exhaustedPools: evaluation.isPartiallyExhausted ? evaluation.exhaustedPools : [],
+      hasKnownAvailable: evaluation.hasCapacity,
+    };
+  }
+  return {
+    exhaustedPools: item.exhausted_pools && item.exhausted_pools.length > 0 ? item.exhausted_pools : [],
+    hasKnownAvailable: false,
+  };
+}
+
 export function quotaExhaustedPoolsOf(
   item: QuotaEvaluationInput | undefined,
   policies: readonly QuotaEvaluationPolicy[] = QUOTA_EVALUATION_POLICIES,
 ): string[] {
-  if (!item) return [];
-  const evaluation = evaluateQuotaWindows(item, policies);
-  if (evaluation.hasReadable) {
-    return evaluation.isPartiallyExhausted ? evaluation.exhaustedPools : [];
-  }
-  return item.exhausted_pools && item.exhausted_pools.length > 0 ? item.exhausted_pools : [];
+  return quotaPartialExhaustionOf(item, policies).exhaustedPools;
 }

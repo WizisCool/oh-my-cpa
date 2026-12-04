@@ -21,6 +21,7 @@ import {
   groupScopeQuotaPool,
   QUOTA_EVALUATION_POLICIES,
   quotaExhaustedPoolsOf,
+  quotaPartialExhaustionOf,
 } from '../../src/types/quotaPolicy.ts';
 import {
   buildOAuthWorkspaceProjection,
@@ -1498,4 +1499,74 @@ test('independent pool policy prevents Antigravity partial exhaustion from block
   assert.equal(unreadablePeerEval.isAllExhausted, false);
   assert.equal(unreadablePeerEval.isPartiallyExhausted, true);
   assert.deepEqual(unreadablePeerEval.exhaustedPools, ['Gemini Models']);
+  assert.equal(unreadablePeerEval.hasCapacity, false);
+
+  // Dashboard board skips both exhausted and unreadable pools in favor of a readable available pool.
+  const mixedThreePoolsQuota = quota({
+    auth_index: 'ag-three-pools',
+    name: 'three-pools.json',
+    type: 'antigravity',
+    provider: 'antigravity',
+    status: 'warning',
+    windows: [
+      { id: 'ag_a_5h', label: 'Pool A · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 0 },
+      { id: 'ag_b_5h', label: 'Pool B · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5 },
+      { id: 'ag_c_5h', label: 'Pool C · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 80 },
+    ],
+  });
+  const threePoolBoard = buildCredentialQuotaBoard(
+    [file({ name: 'three-pools.json', auth_index: 'ag-three-pools', type: 'antigravity', provider: 'antigravity' })],
+    [mixedThreePoolsQuota],
+  );
+  assert.equal(threePoolBoard.rows[0]!.slots[0]?.id, 'ag_c_5h');
+  assert.equal(threePoolBoard.rows[0]!.remainingPercent, 80);
+  assert.equal(threePoolBoard.rows[0]!.state, 'healthy');
+
+  // Exhausted independent-pool recovery takes the earliest pool recovery across groups
+  // (while taking the latest exhausted-window reset within each pool).
+  const nowMS = 1_750_000_000_000;
+  const oneHourLater = nowMS + 3_600_000;
+  const fiveHoursLater = nowMS + 5 * 3_600_000;
+  const sevenDaysLater = nowMS + 7 * 24 * 3_600_000;
+  const allExhaustedRecoveryBoard = buildCredentialQuotaBoard(
+    [file({ name: 'all-spent-recovery.json', auth_index: 'ag-all-rec', type: 'antigravity', provider: 'antigravity' })],
+    [quota({
+      auth_index: 'ag-all-rec',
+      name: 'all-spent-recovery.json',
+      type: 'antigravity',
+      provider: 'antigravity',
+      status: 'exhausted',
+      quota_exceeded: true,
+      windows: [
+        { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 0, reset_at_ms: fiveHoursLater },
+        { id: 'ag_claude_7d', label: 'Claude and GPT models · 每周限制 (Weekly)', scope: 'group', period_hours: 168, remaining_percent: 0, reset_at_ms: sevenDaysLater },
+        { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 0, reset_at_ms: oneHourLater },
+        { id: 'ag_gem_7d', label: 'Gemini Models · 每周限制 (Weekly)', scope: 'group', period_hours: 168, remaining_percent: 40, reset_at_ms: sevenDaysLater },
+      ],
+    })],
+  );
+  assert.equal(allExhaustedRecoveryBoard.rows[0]!.state, 'exhausted');
+  assert.equal(allExhaustedRecoveryBoard.rows[0]!.recoverAtMS, oneHourLater);
+
+  const partialUnknownPeer = quota({
+    auth_index: 'ag-unknown-peer',
+    name: 'unknown-peer.json',
+    type: 'antigravity',
+    provider: 'antigravity',
+    status: 'warning',
+    windows: [
+      { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group', remaining_percent: 0 },
+      { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', remaining_percent: 100 },
+      { id: 'ag_gem_7d', label: 'Gemini Models · 每周限制 (Weekly)', scope: 'group' },
+    ],
+  });
+  assert.deepEqual(quotaPartialExhaustionOf(partialUnknownPeer), {
+    exhaustedPools: ['Claude and GPT models'],
+    hasKnownAvailable: false,
+  });
+  const unknownPeerBoard = buildCredentialQuotaBoard(
+    [file({ name: 'unknown-peer.json', auth_index: 'ag-unknown-peer', type: 'antigravity', provider: 'antigravity' })],
+    [partialUnknownPeer],
+  );
+  assert.match(resolveCredentialQuotaStatusDetail(unknownPeerBoard.rows[0]!, en) ?? '', /unknown/i);
 });

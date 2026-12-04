@@ -3,7 +3,7 @@ import { credentialBrandIdentity, credentialProviderFamily, type CredentialBrand
 import { quotaWindowParts } from '../../pages/quota/quotaWindowSelection';
 import type { ManagementAuthFile } from '../../types/managementAuthFile';
 import type { QuotaItem, QuotaWindow } from '../../types/quota';
-import { evaluateQuotaWindows, groupScopeQuotaPool, quotaExhaustedPoolsOf, resolveQuotaEvaluationPolicy } from '../../types/quotaPolicy';
+import { evaluateQuotaWindows, groupScopeQuotaPool, quotaPartialExhaustionOf, resolveQuotaEvaluationPolicy } from '../../types/quotaPolicy';
 import { credentialTitle } from '../../types/usageEventIdentity';
 
 /*
@@ -89,7 +89,8 @@ function pickRowWindows(
       const evaluation = evaluateQuotaWindows({ ...item, windows }, [policy]);
       if (!evaluation.isAllExhausted && evaluation.exhaustedPoolKeys.size > 0) {
         const resolver = policy.poolOf ?? groupScopeQuotaPool;
-        first = windows.find((window) => !evaluation.exhaustedPoolKeys.has(resolver(window).key));
+        first = windows.find((window) => evaluation.availablePoolKeys.has(resolver(window).key))
+          ?? windows.find((window) => !evaluation.exhaustedPoolKeys.has(resolver(window).key));
       }
     }
     first ??= windows[0];
@@ -161,6 +162,7 @@ export interface CredentialQuotaRow {
   recommendationReason?: string;
   itemStatus?: string;
   exhaustedPools?: string[];
+  hasKnownAvailablePool?: boolean;
 }
 
 export interface CredentialQuotaBoard {
@@ -186,7 +188,8 @@ export function resolveCredentialQuotaStatusDetail(row: CredentialQuotaRow, t: T
     && row.itemStatus !== 'stale'
     && row.itemStatus !== 'error'
   ) {
-    return t('quota.partial_exhausted_desc', { pools: row.exhaustedPools.join(', ') });
+    const descKey = row.hasKnownAvailablePool ? 'quota.partial_exhausted_desc' : 'quota.partial_exhausted_unknown_desc';
+    return t(descKey, { pools: row.exhaustedPools.join(', ') });
   }
   if (row.recommendationReason && !/[^\x00-\x7f]/.test(row.recommendationReason)) {
     return row.recommendationReason;
@@ -210,7 +213,8 @@ export function resolveCredentialQuotaStatusDetail(row: CredentialQuotaRow, t: T
       if (row.itemStatus === 'stale') return t('quota.reading_outlived_reset');
       if (row.itemStatus === 'error' || row.state === 'problem') return t('quota.reading_failed');
       if (row.exhaustedPools && row.exhaustedPools.length > 0) {
-        return t('quota.partial_exhausted_desc', { pools: row.exhaustedPools.join(', ') });
+        const descKey = row.hasKnownAvailablePool ? 'quota.partial_exhausted_desc' : 'quota.partial_exhausted_unknown_desc';
+        return t(descKey, { pools: row.exhaustedPools.join(', ') });
       }
       return t('quota.low_quota_hint');
     default:
@@ -234,12 +238,39 @@ function resolveState(
 }
 
 /**
- * An exhausted credential serves again once every spent window has reset, so its recovery is the
- * latest of those resets rather than the soonest.
+ * An exhausted credential serves again once every spent window in a required group has reset;
+ * for independent-pool providers it resumes as soon as the earliest exhausted pool finishes resetting.
  */
 function resolveRecovery(state: CredentialQuotaState, item: QuotaItem | undefined, windows: QuotaWindow[]): number | undefined {
   if (state === 'cooldown') return item?.active_cooldown?.recover_at_ms ?? item?.next_recover_at_ms;
   if (state !== 'exhausted') return undefined;
+  const policy = item ? resolveQuotaEvaluationPolicy(item) : undefined;
+  if (policy?.mode === 'independent_pools' && (item?.windows.length ?? 0) > 0) {
+    const resolver = policy.poolOf ?? groupScopeQuotaPool;
+    const byPool = new Map<string, { resets: number[]; hasMissingReset: boolean }>();
+    for (const window of item!.windows) {
+      if (quotaWindowRemaining(window) !== 0) continue;
+      const poolKey = resolver(window).key;
+      if (!poolKey) continue;
+      let entry = byPool.get(poolKey);
+      if (!entry) {
+        entry = { resets: [], hasMissingReset: false };
+        byPool.set(poolKey, entry);
+      }
+      if (window.reset_at_ms) entry.resets.push(window.reset_at_ms);
+      else entry.hasMissingReset = true;
+    }
+    const poolRecoveries: number[] = [];
+    for (const entry of byPool.values()) {
+      if (entry.hasMissingReset || entry.resets.length === 0) continue;
+      poolRecoveries.push(Math.max(...entry.resets));
+    }
+    if (poolRecoveries.length > 0) return Math.min(...poolRecoveries);
+    const fallbackRecoveries = [...byPool.values()]
+      .filter((entry) => entry.resets.length > 0)
+      .map((entry) => Math.max(...entry.resets));
+    return fallbackRecoveries.length > 0 ? Math.min(...fallbackRecoveries) : undefined;
+  }
   const resets = windows
     .filter((window) => quotaWindowRemaining(window) === 0 && window.reset_at_ms)
     .map((window) => window.reset_at_ms!);
@@ -288,7 +319,7 @@ export function buildCredentialQuotaBoard(
     }
     const isAllPoolsExhausted = evaluation?.hasReadable ? evaluation.isAllExhausted : true;
     const state = resolveState(file, item, remainingPercent, isAllPoolsExhausted);
-    const exhaustedPools = item ? quotaExhaustedPoolsOf(item) : undefined;
+    const partial = item ? quotaPartialExhaustionOf(item) : undefined;
     rows.push({
       key: file.auth_index || file.name,
       fileName: file.name,
@@ -303,7 +334,8 @@ export function buildCredentialQuotaBoard(
       recommendationStatus: item?.recommendation?.status,
       recommendationReason: item?.recommendation?.reason?.trim() || undefined,
       itemStatus: item?.status,
-      exhaustedPools: exhaustedPools && exhaustedPools.length > 0 ? exhaustedPools : undefined,
+      exhaustedPools: partial && partial.exhaustedPools.length > 0 ? partial.exhaustedPools : undefined,
+      hasKnownAvailablePool: partial?.hasKnownAvailable,
     });
   }
 

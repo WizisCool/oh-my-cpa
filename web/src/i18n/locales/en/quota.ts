@@ -18,6 +18,7 @@ export default {
   'quota.status_warning': 'Warning',
   'quota.status_partial_exhausted': 'Partially exhausted',
   'quota.partial_exhausted_desc': 'Exhausted: {pools}; other model groups remain available',
+  'quota.partial_exhausted_unknown_desc': 'Exhausted: {pools}; remaining capacity for other model groups is unknown',
   'quota.status_exceeded': 'Exceeded',
   'quota.status_cooldown': 'CPA Cooldown',
   'quota.status_error': 'Error',

@@ -5,9 +5,12 @@
 Quota observations are initiated server-side against fixed provider
 endpoints (`internal/quota/service.go`) or CPA's plugin quota endpoint. **OMC Settings →
 Quota** (`omc_quota_auto_refresh`) controls automatic post-reset reads and scheduled
-sweeps, and automatically clears CPA cooldowns when all windows have room or recovery
-times have passed. That release is credential-wide, so it is withheld while any model on
-the credential is still resting. Claude quota reads serialize and respect `Retry-After`
+sweeps, and automatically clears CPA cooldowns when recovery times have passed or a
+fresh reading confirms restored capacity: all-required providers require room across
+every window, while independent-pool providers such as Antigravity require at least one
+independent model pool to state complete positive capacity. That release is
+credential-wide, so it is withheld while any model on the credential is still resting.
+Claude quota reads serialize and respect `Retry-After`
 backoff; Meta Muse credentials refresh only on manual request.
 
 Each Claude credential reuses the subscription plan from its last successful profile

@@ -18,6 +18,7 @@ export default {
   "quota.status_warning": "餘量偏低",
   "quota.status_partial_exhausted": "部分配額已耗盡",
   "quota.partial_exhausted_desc": "已耗盡分組：{pools}；其餘模型組仍可用",
+  "quota.partial_exhausted_unknown_desc": "已耗盡分組：{pools}；其餘模型組餘量未知",
   "quota.status_exceeded": "配額已耗盡",
   "quota.status_cooldown": "CPA 冷卻中",
   "quota.status_error": "異常",

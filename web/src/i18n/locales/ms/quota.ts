@@ -18,6 +18,7 @@ export default {
   "quota.status_warning": "Amaran",
   "quota.status_partial_exhausted": "Sebahagian habis",
   "quota.partial_exhausted_desc": "Habis: {pools}; kumpulan model lain masih tersedia",
+  "quota.partial_exhausted_unknown_desc": "Habis: {pools}; baki kapasiti kumpulan model lain tidak diketahui",
   "quota.status_exceeded": "Melebihi",
   "quota.status_cooldown": "Cooldown CPA",
   "quota.status_error": "Ralat",

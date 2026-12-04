@@ -2189,7 +2189,7 @@ describe('dashboard model panels and heatmap alignment states', () => {
     }
   });
 
-  it('renders partially exhausted status instead of exceeded in Antigravity drawer and list views', () => {
+  it('renders partially exhausted status instead of exceeded in Antigravity drawer and list views', async () => {
     const partialItem = quota('ag-student', [
       { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', kind: 'five_hour', scope: 'group', remaining_percent: 26, reset_at_ms: NOW_MS + 2 * HOUR_MS, reset_accuracy: 'exact' },
       { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', kind: 'five_hour', scope: 'group', remaining_percent: 0, reset_at_ms: NOW_MS + 4 * HOUR_MS, reset_accuracy: 'exact' },
@@ -2254,7 +2254,7 @@ describe('dashboard model panels and heatmap alignment states', () => {
       onOpenSIWC: () => {},
       onOpenModelRules: () => {},
     };
-    renderWithOmc(
+    const listView = renderWithOmc(
       <MemoryRouter>
         <CredentialList
           groups={sections.map((section) => ({ ...section, title: 'Antigravity' }))}
@@ -2268,5 +2268,46 @@ describe('dashboard model panels and heatmap alignment states', () => {
     const rows = screen.getAllByTestId('oauth-credential-record');
     expect(within(rows[0]!).getByText('Partially exhausted')).toBeTruthy();
     expect(within(rows[1]!).getByText('Exceeded')).toBeTruthy();
+
+    const partialStatusTrigger = rows[0]!.querySelector<HTMLElement>('[data-status-explained="true"]')!;
+    fireEvent.keyDown(document, { key: 'Tab' });
+    partialStatusTrigger.focus();
+    const availableTip = await screen.findByRole('tooltip');
+    expect(availableTip.textContent).toContain('other model groups remain available');
+    listView.unmount();
+
+    // When the surviving peer pool has incomplete/unknown capacity, the list explanation says unknown rather than available.
+    const unknownPeerItem = quota('ag-unknown-peer', [
+      { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', kind: 'five_hour', scope: 'group', remaining_percent: 100, reset_at_ms: NOW_MS + 2 * HOUR_MS, reset_accuracy: 'exact' },
+      { id: 'ag_gem_7d', label: 'Gemini Models · 每周限制 (Weekly)', kind: 'weekly', scope: 'group' },
+      { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', kind: 'five_hour', scope: 'group', remaining_percent: 0, reset_at_ms: NOW_MS + 4 * HOUR_MS, reset_accuracy: 'exact' },
+    ], {
+      type: 'antigravity',
+      provider: 'antigravity',
+      status: 'warning',
+      exhausted_pools: ['Claude and GPT models'],
+    });
+    const unknownProjection = buildOAuthWorkspaceProjection(
+      [file('unknown-peer.json', { auth_index: 'ag-unknown-peer', type: 'antigravity', provider: 'antigravity' })],
+      [unknownPeerItem],
+      [],
+    );
+    const unknownSections = buildCredentialSections(unknownProjection.records, unknownProjection.records);
+    renderWithOmc(
+      <MemoryRouter>
+        <CredentialList
+          groups={unknownSections.map((section) => ({ ...section, title: 'Antigravity' }))}
+          selectedKeys={new Set()}
+          isSelecting={false}
+          nowMS={NOW_MS}
+          actions={noopActions}
+        />
+      </MemoryRouter>,
+    );
+    const unknownTrigger = screen.getByTestId('oauth-credential-record').querySelector<HTMLElement>('[data-status-explained="true"]')!;
+    fireEvent.keyDown(document, { key: 'Tab' });
+    unknownTrigger.focus();
+    const unknownTip = await screen.findByRole('tooltip');
+    expect(unknownTip.textContent).toContain('remaining capacity for other model groups is unknown');
   });
 });

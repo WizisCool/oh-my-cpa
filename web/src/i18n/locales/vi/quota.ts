@@ -18,6 +18,7 @@ export default {
   'quota.status_warning': 'Cảnh báo',
   'quota.status_partial_exhausted': 'Hết hạn mức một phần',
   'quota.partial_exhausted_desc': 'Đã hết: {pools}; các nhóm model khác vẫn khả dụng',
+  'quota.partial_exhausted_unknown_desc': 'Đã hết: {pools}; chưa rõ dung lượng còn lại của các nhóm model khác',
   'quota.status_exceeded': 'Vượt hạn mức',
   'quota.status_cooldown': 'Thời gian chờ CPA',
   'quota.status_error': 'Lỗi',

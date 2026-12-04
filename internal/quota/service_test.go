@@ -1868,6 +1868,24 @@ func TestIndependentPoolQuotaEvaluationPolicy(t *testing.T) {
 		if len(q.ExhaustedPools) != 1 || q.ExhaustedPools[0] != "Gemini Models" {
 			t.Fatalf("exhausted_pools = %v, want [Gemini Models]", q.ExhaustedPools)
 		}
+
+		// A surviving pool that still has an unstated window (100% + nil) must also stay
+		// in the unknown-capacity recommendation branch rather than claiming normal use.
+		incompleteSurviving := &NormalizedQuota{
+			Provider: "antigravity",
+			Windows: []QuotaWindow{
+				agWindow("Claude and GPT models", "5小时限制 (5-Hour)", 0),
+				agWindow("Gemini Models", "5小时限制 (5-Hour)", 100),
+				{ID: "ag_gem_7d", Label: "Gemini Models · 每周限制 (Weekly)", Scope: "group", RemainingPercent: nil},
+			},
+		}
+		EvaluateStatusAndRecommendation(incompleteSurviving, nowMS)
+		if incompleteSurviving.Status != "warning" {
+			t.Fatalf("status = %q, want warning", incompleteSurviving.Status)
+		}
+		if !strings.Contains(incompleteSurviving.Recommendation.Reason, "余量未知") {
+			t.Fatalf("reason = %q, want unknown-capacity wording when surviving pool has nil window", incompleteSurviving.Recommendation.Reason)
+		}
 	})
 
 	t.Run("default all-required providers still exhaust on any 0% window", func(t *testing.T) {

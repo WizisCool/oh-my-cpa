@@ -103,19 +103,19 @@ func EvaluateStatusAndRecommendation(q *NormalizedQuota, nowMS int64) {
 						Action:   "redeem_credit",
 						Reason:   fmt.Sprintf("部分模型组配额已耗尽（%s），检测到有可用重置积分储备", exhaustedText),
 					}
-				} else if len(eval.AvailablePools) == 0 {
-					q.Recommendation = QuotaRecommendation{
-						Status:   "warning",
-						Priority: "low",
-						Action:   "none",
-						Reason:   fmt.Sprintf("部分模型组配额已耗尽（%s），其余模型组余量未知", exhaustedText),
-					}
-				} else if eval.AvailableMinRemaining < 20 {
+				} else if len(eval.AvailablePools) > 0 && eval.AvailableMinRemaining < 20 {
 					q.Recommendation = QuotaRecommendation{
 						Status:   "warning",
 						Priority: "medium",
 						Action:   "none",
 						Reason:   fmt.Sprintf("部分模型组配额已耗尽（%s），其余可用模型组余量不足 20%%", exhaustedText),
+					}
+				} else if !eval.HasCapacity {
+					q.Recommendation = QuotaRecommendation{
+						Status:   "warning",
+						Priority: "low",
+						Action:   "none",
+						Reason:   fmt.Sprintf("部分模型组配额已耗尽（%s），其余模型组余量未知", exhaustedText),
 					}
 				} else {
 					q.Recommendation = QuotaRecommendation{
