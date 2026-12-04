@@ -42,7 +42,7 @@ gh secret set DOCKERHUB_TOKEN --repo WizisCool/oh-my-cpa
 Generate the release signing key once on a trusted machine:
 
 ```bash
-node scripts/sign-release-manifest.mjs --generate-key release-signing-key.txt
+node scripts/release/sign-release-manifest.mjs --generate-key release-signing-key.txt
 gh secret set RELEASE_SIGNING_KEY --repo WizisCool/oh-my-cpa < release-signing-key.txt
 ```
 
@@ -96,7 +96,7 @@ signed automatic OMC updates.
 ## Native packages
 
 The platform matrix and filenames are declared in
-[`native-release.mjs`](../../scripts/native-release.mjs). It currently covers Darwin,
+[`native-release.mjs`](../../scripts/release/native-release.mjs). It currently covers Darwin,
 Windows, Linux and FreeBSD on amd64/arm64, with zip for Windows and tar.gz elsewhere.
 Each archive includes the executable, license, READMEs, installation/operations/SQLite
 guides and a native environment example. It contains no secrets or runtime data.
@@ -114,8 +114,8 @@ To reproduce packaging on Linux with the pinned toolchains, GNU tar, zip and unz
 
 ```bash
 pnpm install --frozen-lockfile
-RELEASE_TAG=v$(node -p 'require("./package.json").version') node scripts/native-release.mjs
-RELEASE_TAG=v$(node -p 'require("./package.json").version') node scripts/native-release-smoke.mjs
+RELEASE_TAG=v$(node -p 'require("./package.json").version') node scripts/release/native-release.mjs
+RELEASE_TAG=v$(node -p 'require("./package.json").version') node scripts/release/native-release-smoke.mjs
 ```
 
 The builder produces the SPA once, verifies Go metadata, normalizes archive metadata

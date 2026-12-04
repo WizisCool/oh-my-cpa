@@ -1,4 +1,4 @@
-import { FAKE_CPA_MANAGEMENT_KEY } from '../fake-cpa.mjs';
+import { FAKE_CPA_MANAGEMENT_KEY } from '../dev/fake-cpa.mjs';
 
 /**
  * The trusted plugin host end to end on the built binary: a registered plugin

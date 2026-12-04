@@ -617,7 +617,7 @@ func TestVerifyManifest(t *testing.T) {
 }
 
 // The release workflow signs with Node and the updater verifies with Go; this vector
-// was produced by scripts/sign-release-manifest.mjs.
+// was produced by scripts/release/sign-release-manifest.mjs.
 func TestVerifyManifestAcceptsTheReleaseScriptsSignature(t *testing.T) {
 	publicKey := "tnEjBVLjIWZZqc5M7Au8EHXqH2pRDHM/r6dTl2zArvE="
 	manifest := "{\n  \"schema\": 1,\n  \"version\": \"v1.2.3\",\n  \"image\": {\n    \"repository\": \"wiziscool/oh-my-cpa\",\n    \"digest\": \"sha256:abababababababababababababababababababababababababababababababab\"\n  }\n}\n"

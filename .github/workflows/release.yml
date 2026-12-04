@@ -28,6 +28,8 @@ jobs:
       tags: ${{ steps.plan.outputs.version_tags }}
       is_latest: ${{ steps.plan.outputs.is_latest }}
       split_native: ${{ steps.plan.outputs.split_native }}
+      release_dir: ${{ steps.plan.outputs.release_dir }}
+      verify_dir: ${{ steps.plan.outputs.verify_dir }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -50,10 +52,24 @@ jobs:
           # to download reads as "no releases", which would let an old tag claim latest.
           set -o pipefail
           test "$(git describe --tags --exact-match)" = "$RELEASE_TAG"
+          # Resolve script layout from the checked-out tag so workflow_dispatch recovery on
+          # pre-reorganization tags still finds release and verification helpers.
+          if [ -f scripts/release/release-plan.mjs ]; then
+            release_dir=scripts/release
+          else
+            release_dir=scripts
+          fi
+          if [ -f scripts/verify/tools-versions.json ]; then
+            verify_dir=scripts/verify
+          else
+            verify_dir=scripts
+          fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]' | jq -s . > "$RELEASE_INDEX"
-          node scripts/release-plan.mjs
+          node "$release_dir/release-plan.mjs"
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if grep -q -- '--web-only' scripts/native-release.mjs && grep -q -- '--finalize' scripts/native-release.mjs; then
+          echo "release_dir=$release_dir" >> "$GITHUB_OUTPUT"
+          echo "verify_dir=$verify_dir" >> "$GITHUB_OUTPUT"
+          if grep -q -- '--web-only' "$release_dir/native-release.mjs" && grep -q -- '--finalize' "$release_dir/native-release.mjs"; then
             echo "split_native=true" >> "$GITHUB_OUTPUT"
           else
             echo "split_native=false" >> "$GITHUB_OUTPUT"
@@ -127,7 +143,7 @@ jobs:
             .tools/gitleaks
             .tools/lychee
             .tools/bin/actionlint
-          key: verification-tools-${{ runner.os }}-${{ runner.arch }}-actionlint-v1.7.12-${{ hashFiles('scripts/tools-versions.json') }}
+          key: verification-tools-${{ runner.os }}-${{ runner.arch }}-actionlint-v1.7.12-${{ hashFiles('scripts/verify/tools-versions.json', 'scripts/tools-versions.json') }}
       - name: Validate Actions syntax and expressions
         env:
           ACTIONLINT_BIN: .tools/bin/actionlint
@@ -185,13 +201,15 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/tools-versions.json') }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/verify/tools-versions.json', 'scripts/tools-versions.json') }}
       - name: Prepare Chromium and build embedded SPA
         id: prepare
+        env:
+          VERIFY_DIR: ${{ needs.identity.outputs.verify_dir }}
         run: |
           set -o pipefail
           install_log="$(mktemp)"
-          node scripts/install-chromium.mjs >"${install_log}" 2>&1 &
+          node "$VERIFY_DIR/install-chromium.mjs" >"${install_log}" 2>&1 &
           install_pid=$!
           mkdir -p tmp
           go build -trimpath -o tmp/seed-usage-browser ./scripts/fixture/seed-usage &
@@ -291,12 +309,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.identity.outputs.tag }}
           RELEASE_REVISION: ${{ needs.identity.outputs.revision }}
-        run: node scripts/release-identity.mjs
+          RELEASE_DIR: ${{ needs.identity.outputs.release_dir }}
+        run: node "$RELEASE_DIR/release-identity.mjs"
       - run: pnpm install --frozen-lockfile
       - name: Build and validate embedded console once
         env:
           RELEASE_TAG: ${{ needs.identity.outputs.tag }}
-        run: node scripts/native-release.mjs --web-only
+          RELEASE_DIR: ${{ needs.identity.outputs.release_dir }}
+        run: node "$RELEASE_DIR/native-release.mjs" --web-only
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: native-web-dist
@@ -346,7 +366,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.identity.outputs.tag }}
           RELEASE_REVISION: ${{ needs.identity.outputs.revision }}
-        run: node scripts/release-identity.mjs
+          RELEASE_DIR: ${{ needs.identity.outputs.release_dir }}
+        run: node "$RELEASE_DIR/release-identity.mjs"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: 1.27.3
@@ -358,7 +379,8 @@ jobs:
       - name: Build and package target archive
         env:
           RELEASE_TAG: ${{ needs.identity.outputs.tag }}
-        run: node scripts/native-release.mjs --target "${{ matrix.target }}" --skip-web-build
+          RELEASE_DIR: ${{ needs.identity.outputs.release_dir }}
+        run: node "$RELEASE_DIR/native-release.mjs" --target "${{ matrix.target }}" --skip-web-build
       - name: Require clean generated state
         run: test -z "$(git status --porcelain)"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -395,7 +417,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.identity.outputs.tag }}
           RELEASE_REVISION: ${{ needs.identity.outputs.revision }}
-        run: node scripts/release-identity.mjs
+          RELEASE_DIR: ${{ needs.identity.outputs.release_dir }}
+        run: node "$RELEASE_DIR/release-identity.mjs"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         if: needs.identity.outputs.split_native == 'true'
         with:
@@ -406,7 +429,8 @@ jobs:
         if: needs.identity.outputs.split_native == 'true'
         env:
           RELEASE_TAG: ${{ needs.identity.outputs.tag }}
-        run: node scripts/native-release.mjs --finalize
+          RELEASE_DIR: ${{ needs.identity.outputs.release_dir }}
+        run: node "$RELEASE_DIR/native-release.mjs" --finalize
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         if: needs.identity.outputs.split_native != 'true'
         with:
@@ -420,13 +444,15 @@ jobs:
         if: needs.identity.outputs.split_native != 'true'
         env:
           RELEASE_TAG: ${{ needs.identity.outputs.tag }}
+          RELEASE_DIR: ${{ needs.identity.outputs.release_dir }}
         run: |
           pnpm install --frozen-lockfile
-          node scripts/native-release.mjs
+          node "$RELEASE_DIR/native-release.mjs"
       - name: Verify the extracted native package
         env:
           RELEASE_TAG: ${{ needs.identity.outputs.tag }}
-        run: node scripts/native-release-smoke.mjs
+          RELEASE_DIR: ${{ needs.identity.outputs.release_dir }}
+        run: node "$RELEASE_DIR/native-release-smoke.mjs"
       - name: Require clean generated state
         run: test -z "$(git status --porcelain)"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -453,6 +479,8 @@ jobs:
       image: ${{ needs.identity.outputs.image }}
       tags: ${{ needs.identity.outputs.tags }}
       is_latest: ${{ needs.identity.outputs.is_latest }}
+      release_dir: ${{ needs.identity.outputs.release_dir }}
+      verify_dir: ${{ needs.identity.outputs.verify_dir }}
     steps:
       - name: Require all release verification and candidate packaging
         env:
@@ -488,7 +516,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
-        run: node scripts/release-identity.mjs
+          RELEASE_DIR: ${{ needs.verify.outputs.release_dir }}
+        run: node "$RELEASE_DIR/release-identity.mjs"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - name: Stamp container build time
         id: build_time
@@ -508,7 +537,8 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           BUILT_AT: ${{ steps.build_time.outputs.built_at }}
-        run: node scripts/docker-smoke.mjs oh-my-cpa:release-test
+          VERIFY_DIR: ${{ needs.verify.outputs.verify_dir }}
+        run: node "$VERIFY_DIR/docker-smoke.mjs" oh-my-cpa:release-test
       - name: Sign in to Docker Hub
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
         with:
@@ -519,7 +549,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
-        run: node scripts/release-identity.mjs
+          RELEASE_DIR: ${{ needs.verify.outputs.release_dir }}
+        run: node "$RELEASE_DIR/release-identity.mjs"
       - name: Build and push multi-platform release
         id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
@@ -558,7 +589,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
-        run: node scripts/release-identity.mjs
+          RELEASE_DIR: ${{ needs.verify.outputs.release_dir }}
+        run: node "$RELEASE_DIR/release-identity.mjs"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: native-release
@@ -568,7 +600,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
-        run: node scripts/release-identity.mjs
+          RELEASE_DIR: ${{ needs.verify.outputs.release_dir }}
+        run: node "$RELEASE_DIR/release-identity.mjs"
       - name: Publish installation assets and release notes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -578,14 +611,15 @@ jobs:
           RELEASE_INDEX: /tmp/omc-releases.json
           RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_DIR: ${{ needs.verify.outputs.release_dir }}
         run: |
           # The default shell ignores a failed producer in a pipe, and an inventory that failed
           # to download reads as "no releases", which would let an old tag claim latest.
           set -o pipefail
-          node scripts/native-release.mjs --verify
+          node "$RELEASE_DIR/native-release.mjs" --verify
           # Signed after the asset matrix is verified and before anything is attached, so a
           # release never becomes visible without the manifest console updates depend on.
-          node scripts/sign-release-manifest.mjs tmp/native-release
+          node "$RELEASE_DIR/sign-release-manifest.mjs" tmp/native-release
           # Recompute at publication: retries can run after a newer release completed.
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]' | jq -s . > "$RELEASE_INDEX"
           printf 'Docker Hub: `%s:%s`\n\nMulti-platform digest: `%s@%s`\n\nDocker platforms: `linux/amd64`, `linux/arm64`.\n\nNative executables: Darwin, Windows, Linux and FreeBSD, each on amd64 and arm64. Archives embed the console; verify downloads with `checksums.txt`.\n\nSee [installation](https://github.com/%s/blob/%s/docs/install.md) and the [agent guide](https://github.com/%s/blob/%s/docs/install-for-agents.md).\n' \
@@ -599,8 +633,8 @@ jobs:
           fi
           # Attachments must finish before a new release becomes visible to update checks.
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]' | jq -s . > "$RELEASE_INDEX"
-          IS_LATEST=$(node scripts/release-plan.mjs | jq -r .isLatest)
-          node scripts/release-identity.mjs
+          IS_LATEST=$(node "$RELEASE_DIR/release-plan.mjs" | jq -r .isLatest)
+          node "$RELEASE_DIR/release-identity.mjs"
           gh release edit "$RELEASE_TAG" --draft=false --latest="$IS_LATEST"
 
   promote:
@@ -624,7 +658,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
-        run: node scripts/release-identity.mjs
+          RELEASE_DIR: ${{ needs.verify.outputs.release_dir }}
+        run: node "$RELEASE_DIR/release-identity.mjs"
       - name: Recheck newest stable release before moving Docker latest
         id: plan
         env:
@@ -632,12 +667,13 @@ jobs:
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           RELEASE_IMAGE: ${{ needs.verify.outputs.image }}
           RELEASE_INDEX: /tmp/omc-releases.json
+          RELEASE_DIR: ${{ needs.verify.outputs.release_dir }}
         run: |
           # The default shell ignores a failed producer in a pipe, and an inventory that failed
           # to download reads as "no releases", which would let an old tag claim latest.
           set -o pipefail
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]' | jq -s . > "$RELEASE_INDEX"
-          node scripts/release-plan.mjs
+          node "$RELEASE_DIR/release-plan.mjs"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
         if: steps.plan.outputs.is_latest == 'true'
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
@@ -650,7 +686,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
-        run: node scripts/release-identity.mjs
+          RELEASE_DIR: ${{ needs.verify.outputs.release_dir }}
+        run: node "$RELEASE_DIR/release-identity.mjs"
         if: steps.plan.outputs.is_latest == 'true'
       - name: Promote the verified immutable digest
         if: steps.plan.outputs.is_latest == 'true'

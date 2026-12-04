@@ -16,7 +16,7 @@ and shipped-artifact checks strict.
 | Complete pre-release / CI gate | `pnpm verify:full` |
 | A failing CI lane | Run that lane first; do not repeat passing, unchanged checks |
 
-`pnpm test:fast` never builds the product or launches a browser. It runs `gofmt` verification, incremental TypeScript type checking across `web/` (including `web/tests/`) and `scripts/`, the Node-based Vitest `logic` suite, and `go test -short ./...` concurrently through `scripts/run-gates.mjs`.
+`pnpm test:fast` never builds the product or launches a browser. It runs `gofmt` verification, incremental TypeScript type checking across `web/` (including `web/tests/`) and `scripts/`, the Node-based Vitest `logic` suite, and `go test -short ./...` concurrently through `scripts/verify/run-gates.mjs`.
 
 ## Test pyramid & ownership
 
@@ -26,8 +26,8 @@ and shipped-artifact checks strict.
 | **1b. Golden output contracts** | Go (`internal/testkit`) | `internal/<pkg>/testdata/golden/` | Complete parser or projection output. Update with `UPDATE_GOLDEN=1 go test ./<pkg>` and review the diff. |
 | **1c. Frontend logic & HTTP contracts** | Vitest `logic` (Node, `isolate: false`) | `web/tests/logic/*.test.ts`, `web/tests/*.contract.test.ts` | Pure frontend derivations, state machines, formatting, validation, and shared HTTP contract fixtures (`scripts/acceptance/contracts/`). Runs in ~1–2s total. |
 | **2. Interactive component tests** | Vitest `components` (jsdom, `isolate: false`) | `web/tests/*.component.test.tsx` | Stateful React + Base UI primitive workflows (draft protection, optimistic rollback, multi-step dialogs, keyboard focus) mounted through `renderWithOmc`. |
-| **3a. Built-artifact browser acceptance** | Node + Playwright | `scripts/browser-acceptance.mjs` | Exercises the real compiled Go binary, embedded SPA, SQLite, and fake CPA (`pnpm verify:browser:smoke` on PRs; `pnpm verify:browser` on `main`/release). |
-| **3b. Public demo & packaging** | Node test runner | `deploy/cloudflare/*.test.mjs`, `scripts/*.test.mjs` | Cloudflare Worker routes/filters, demo privacy/readiness (`pnpm check:demo`), release archive packaging, manifest signing, and Compose topology. |
+| **3a. Built-artifact browser acceptance** | Node + Playwright | `scripts/verify/browser-acceptance.mjs` | Exercises the real compiled Go binary, embedded SPA, SQLite, and fake CPA (`pnpm verify:browser:smoke` on PRs; `pnpm verify:browser` on `main`/release). |
+| **3b. Public demo & packaging** | Node test runner | `deploy/cloudflare/*.test.mjs`, `scripts/*/*.test.mjs` | Cloudflare Worker routes/filters, demo privacy/readiness (`pnpm check:demo`), release archive packaging, manifest signing, and Compose topology. |
 
 ### Anti-bloat rules
 
@@ -63,10 +63,10 @@ are the executable source of truth:
 
 ## Tooling
 
-`package.json`, `go.mod` and `scripts/tools-versions.json` hold tool and dependency pins:
+`package.json`, `go.mod` and `scripts/verify/tools-versions.json` hold tool and dependency pins:
 
 - **Dependencies**: `pnpm install --frozen-lockfile`
-- **Chromium**: `node scripts/install-chromium.mjs`
-- **Docs link & fragment checker**: `pnpm check-docs` (automatically fetches and caches the pinned `lychee` binary under `.tools/` and runs offline against `*.md`, `docs/**/*.md`, and `web/src/i18n/*.md`)
+- **Chromium**: `node scripts/verify/install-chromium.mjs`
+- **Docs link & fragment checker**: `pnpm check-docs` (automatically fetches and caches the pinned `lychee` binary under `.tools/` and runs offline against `*.md`, `docs/**/*.md`, `scripts/README.md`, and `web/src/i18n/*.md`)
 - **Workflow lint**: `pnpm verify:workflow:lint` (`actionlint` + supply-chain policy)
 - **Go lint**: `pnpm lint:go` (`golangci-lint`)

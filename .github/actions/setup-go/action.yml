@@ -9,7 +9,7 @@ runs:
   steps:
     - id: version
       shell: bash
-      run: echo "version=$(node -p 'JSON.parse(require("fs").readFileSync("scripts/tools-versions.json", "utf8")).go.version')" >> "$GITHUB_OUTPUT"
+      run: echo "version=$(node -p 'JSON.parse(require("fs").readFileSync("scripts/verify/tools-versions.json", "utf8")).go.version')" >> "$GITHUB_OUTPUT"
     - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
       with:
         go-version: ${{ steps.version.outputs.version }}

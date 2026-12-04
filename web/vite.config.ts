@@ -2,11 +2,11 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
-import { resolveApiTarget, resolveBasePath } from '../scripts/api-target.mjs';
-import { syncLobeIcons } from '../scripts/sync-lobe-icons.mjs';
-import { bundleGraphPlugin } from '../scripts/bundle-graph.mjs';
-import { bareBaseRedirectPlugin, devHmrResiliencePlugin, devRuntimeConfigPlugin } from '../scripts/dev-base-redirect.mjs';
-import { compactEnglishCatalogPlugin } from '../scripts/compact-locales.mjs';
+import { resolveApiTarget, resolveBasePath } from '../scripts/dev/api-target.mjs';
+import { syncLobeIcons } from '../scripts/build/sync-lobe-icons.mjs';
+import { bundleGraphPlugin } from '../scripts/build/bundle-graph.mjs';
+import { bareBaseRedirectPlugin, devHmrResiliencePlugin, devRuntimeConfigPlugin } from '../scripts/dev/dev-base-redirect.mjs';
+import { compactEnglishCatalogPlugin } from '../scripts/build/compact-locales.mjs';
 
 const repoRoot = path.resolve(__dirname, '..');
 const devBasePath = resolveBasePath(repoRoot);

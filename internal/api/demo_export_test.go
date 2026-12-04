@@ -659,7 +659,7 @@ var demoExportMeasuredKeys = map[string]bool{
 
 // demoExportHostKeys are runtime facts about the machine that ran the export. They
 // differ between a developer's laptop and CI, so the dataset states the release
-// build's values instead: the pinned Go toolchain in `scripts/tools-versions.json`
+// build's values instead: the pinned Go toolchain in `scripts/verify/tools-versions.json`
 // (which the Dockerfile's builder image also pins) and the release image's default
 // platform. `TestDemoExportHostKeysFollowThePinnedToolchain` keeps the version in step.
 var demoExportHostKeys = map[string]string{
@@ -1488,7 +1488,7 @@ func demoExportPlaygroundModelsPath(captured map[string]demoExportResponse) (str
 // The host facts are pinned rather than measured, so this is what keeps the pin
 // honest: bumping the toolchain without the dataset would publish a stale version.
 func TestDemoExportHostKeysFollowThePinnedToolchain(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", "tools-versions.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", "verify", "tools-versions.json"))
 	if err != nil {
 		t.Fatalf("read pinned tool versions: %v", err)
 	}
