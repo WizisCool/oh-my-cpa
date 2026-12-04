@@ -870,7 +870,7 @@ export const OAuthManagementPage: React.FC = () => {
               <QuotaCapacityScope isBlocked={hasActiveOverlay}>
                 {queryState.layout === 'cards'
                   ? <CredentialCards {...viewProps} pageSelection={pageSelection} />
-                  : <CredentialList {...viewProps} pageSelection={pageSelection} onReorder={credentialOrder.loaded && !quotaDirection ? reorderCredential : undefined} />}
+                  : <CredentialList {...viewProps} onReorder={credentialOrder.loaded && !quotaDirection ? reorderCredential : undefined} />}
               </QuotaCapacityScope>
               <div className={styles.pagination}>
                 <span>{t('omc.result_count', { n: visibleRecords.length, total: records.length })}</span>
