@@ -13,17 +13,19 @@ import { usePreference } from '../../hooks/usePreference';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import type { ElasticEdgeBounds } from './elasticEdge';
 
+// One scale in 120px steps. The narrow width is the floor: below it a short form's prose wraps
+// into a column and a field crowds its trailing tools, so a drag never squeezes a panel under it.
 const DRAWER_WIDTHS = {
-  narrow: 420,
-  medium: 600,
-  wide: 760,
+  narrow: 600,
+  medium: 720,
+  wide: 880,
 } as const;
 
 export type AppDrawerWidth = keyof typeof DRAWER_WIDTHS;
 
 const DRAWER_WIDTHS_PREFERENCE = 'omc_drawer_widths';
 const NO_SAVED_WIDTHS: Readonly<Record<string, number>> = Object.freeze({});
-const MIN_DRAWER_WIDTH = 360;
+const MIN_DRAWER_WIDTH = DRAWER_WIDTHS.narrow;
 const PAGE_LEFT_VISIBLE = 248;
 const PANEL_INSET = 8;
 
@@ -31,7 +33,8 @@ function parseDrawerWidths(raw: unknown): Record<string, number> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const widths: Record<string, number> = {};
   for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'number' && Number.isInteger(value) && value >= MIN_DRAWER_WIDTH && value <= 8192) widths[key] = value;
+    // A width saved under an older, lower floor is kept: drawing clamps it up to today's floor.
+    if (typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 8192) widths[key] = value;
   }
   return widths;
 }

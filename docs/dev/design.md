@@ -259,7 +259,9 @@ one more box competing with the content. A state the page already says in a valu
 (a newer version drawn in the accent beside an update button) needs no label at all. A dialog
 (`AppModal`) holds one task that ends where the reader started; on a phone it is a
 bottom sheet. A drawer shows or edits one record beside the page; on a desktop its
-leading edge drags to resize it and a click restores the opening width. The width is a
+leading edge drags to resize it and a click restores the opening width. Its opening width
+is one of three steps by role: `narrow` for a short form or filter, `medium` for a record's
+detail, `wide` for an editor, a log or long text. `narrow` is also the floor a drag can reach. The width is a
 server preference per `widthKey`, so panels that show the same kind of thing share one.
 Keep semantic HTML, labels,
 focus management and accessible names when adapting a library component. Number fields
