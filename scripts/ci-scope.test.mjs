@@ -21,6 +21,7 @@ test('public docs, landing page, and Fumadocs app changes trigger docs-site only
     'docs/install/compose.md',
     'docs/features/agent.md',
     'docs/zh/operations.md',
+    'docs/dev/domain-language.md',
     'deploy/site/landing/render.mjs',
     'deploy/site/api-reference/index.html',
     'deploy/site/og/home-en.png',

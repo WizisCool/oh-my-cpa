@@ -301,7 +301,7 @@ export const DOCS_SECTIONS = [
       },
       {
         slug: 'glossary',
-        source: { en: 'CONTEXT.md', zh: 'CONTEXT.md' },
+        source: { en: 'docs/dev/domain-language.md', zh: 'docs/dev/domain-language.md' },
         title: { en: 'Glossary', zh: '术语表' },
         description: {
           en: 'Canonical terms for identity, usage, billing and automation.',

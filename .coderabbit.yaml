@@ -236,7 +236,7 @@ knowledge_base:
     # above refer to.
     filePatterns:
       - '**/AGENTS.md'
-      - 'CONTEXT.md'
+      - 'docs/dev/domain-language.md'
       - 'docs/dev/architecture.md'
       - 'docs/dev/design.md'
 code_generation:
