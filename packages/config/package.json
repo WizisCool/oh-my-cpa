@@ -1,0 +1,5 @@
+{
+  "name": "@oh-my-cpa/config",
+  "private": true,
+  "description": "Shared tsconfig and Vitest presets for the JavaScript workspaces, consumed by path."
+}

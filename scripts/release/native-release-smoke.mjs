@@ -13,7 +13,7 @@ import { createNativePlan, RELEASE_DIRECTORY, verifyReleaseAssets } from './nati
 const tag = process.env.RELEASE_TAG;
 const plan = createNativePlan(tag,
   JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url))).version,
-  JSON.parse(fs.readFileSync(new URL('../../web/package.json', import.meta.url))).version);
+  JSON.parse(fs.readFileSync(new URL('../../apps/web/package.json', import.meta.url))).version);
 verifyReleaseAssets(RELEASE_DIRECTORY, plan);
 assert.equal(process.platform, 'linux', 'Packaged native smoke runs on the Linux release builder');
 const target = plan.find(target => target.goos === 'linux' && target.goarch === (process.arch === 'x64' ? 'amd64' : process.arch));

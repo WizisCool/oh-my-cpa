@@ -64,7 +64,7 @@ function areaOrder(indexFile) {
  * on their own and cost nothing at startup.
  */
 export function compactEnglishCatalogPlugin(repoRoot) {
-  const locales = path.join(repoRoot, 'web', 'src', 'i18n', 'locales');
+  const locales = path.join(repoRoot, 'apps', 'web', 'src', 'i18n', 'locales');
   return {
     name: 'compact-en-catalog',
     apply: 'build',

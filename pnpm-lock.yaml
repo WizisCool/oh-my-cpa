@@ -45,7 +45,7 @@ importers:
         specifier: 2.9.0
         version: 2.9.0
 
-  deploy/site/docs:
+  apps/site/docs:
     dependencies:
       '@fumadocs/language':
         specifier: 0.2.19
@@ -94,7 +94,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  web:
+  apps/web:
     dependencies:
       '@ag-ui/core':
         specifier: 1.0.0
@@ -235,6 +235,8 @@ importers:
       vitest:
         specifier: 5.0.3
         version: 5.0.3(@types/node@22.20.1)(jsdom@30.1.2)(vite@6.4.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.0))
+
+  packages/config: {}
 
 packages:
 

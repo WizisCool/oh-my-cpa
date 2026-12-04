@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const require = createRequire(path.join(root, 'web', 'package.json'));
+const require = createRequire(path.join(root, 'apps', 'web', 'package.json'));
 
 /**
  * Vite has to parse every module reachable from an import specifier. Importing
@@ -16,8 +16,8 @@ const require = createRequire(path.join(root, 'web', 'package.json'));
 export function syncLobeIcons({ quiet = false } = {}) {
   const packageRoot = path.dirname(require.resolve('@lobehub/icons-static-svg/package.json'));
   const source = path.join(packageRoot, 'icons');
-  const target = path.join(root, 'web', 'public', 'lobe-icons');
-  const catalog = JSON.parse(fs.readFileSync(path.join(root, 'web', 'src', 'generated', 'lobeIconCatalog.json'), 'utf8'));
+  const target = path.join(root, 'apps', 'web', 'public', 'lobe-icons');
+  const catalog = JSON.parse(fs.readFileSync(path.join(root, 'apps', 'web', 'src', 'generated', 'lobeIconCatalog.json'), 'utf8'));
   const slug = (iconId) => iconId.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
   if (!fs.existsSync(source)) {
@@ -49,7 +49,7 @@ export function syncLobeIcons({ quiet = false } = {}) {
     if (!icons.has(name)) fs.rmSync(path.join(target, name), { recursive: true, force: true });
   }
 
-  if (!quiet) console.log(`synced ${icons.size} Lobe icons to web/public/lobe-icons`);
+  if (!quiet) console.log(`synced ${icons.size} Lobe icons to apps/web/public/lobe-icons`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

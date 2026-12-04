@@ -9,14 +9,14 @@ and shipped-artifact checks strict.
 
 | Work | Command |
 | --- | --- |
-| Routine edit, fast feedback | `pnpm test:fast` (concurrent `gofmt`, TypeScript across `web/` + `scripts/`, Vitest `logic`, and `go test -short ./...`) |
-| Frontend behavior while editing | `pnpm test:frontend`, or `pnpm exec vitest run --config web/vitest.config.ts <file>` |
+| Routine edit, fast feedback | `pnpm test:fast` (concurrent `gofmt`, TypeScript across `apps/web/` + `scripts/`, Vitest `logic`, and `go test -short ./...`) |
+| Frontend behavior while editing | `pnpm test:frontend`, or `pnpm exec vitest run --config apps/web/vitest.config.ts <file>` |
 | Full local static + build check | `pnpm verify && pnpm verify:build` |
 | Embedded SPA + Go binary browser smoke | `pnpm verify:browser:smoke` (or `pnpm verify:browser` for the full suite) |
 | Complete pre-release / CI gate | `pnpm verify:full` |
 | A failing CI lane | Run that lane first; do not repeat passing, unchanged checks |
 
-`pnpm test:fast` never builds the product or launches a browser. It runs `gofmt` verification, incremental TypeScript type checking across `web/` (including `web/tests/`) and `scripts/`, the Node-based Vitest `logic` suite, and `go test -short ./...` concurrently through `scripts/verify/run-gates.mjs`.
+`pnpm test:fast` never builds the product or launches a browser. It runs `gofmt` verification, incremental TypeScript type checking across `apps/web/` (including `apps/web/tests/`) and `scripts/`, the Node-based Vitest `logic` suite, and `go test -short ./...` concurrently through `scripts/verify/run-gates.mjs`.
 
 ## Test pyramid & ownership
 
@@ -24,17 +24,17 @@ and shipped-artifact checks strict.
 | --- | --- | --- | --- |
 | **1a. Backend unit & integration** | Go (`go test`) | `internal/**_test.go` | Server behavior, auth, safe DTOs, SQLite migrations/persistence, CPA writes and backups. Fresh SQLite databases use the cached post-migration bootstrap snapshot in `internal/repository` so `Open()` takes ~1.5 ms. |
 | **1b. Golden output contracts** | Go (`internal/testkit`) | `internal/<pkg>/testdata/golden/` | Complete parser or projection output. Update with `UPDATE_GOLDEN=1 go test ./<pkg>` and review the diff. |
-| **1c. Frontend logic & HTTP contracts** | Vitest `logic` (Node, `isolate: false`) | `web/tests/logic/*.test.ts`, `web/tests/*.contract.test.ts` | Pure frontend derivations, state machines, formatting, validation, and shared HTTP contract fixtures (`scripts/acceptance/contracts/`). Runs in ~1–2s total. |
-| **2. Interactive component tests** | Vitest `components` (jsdom, `isolate: false`) | `web/tests/*.component.test.tsx` | Stateful React + Base UI primitive workflows (draft protection, optimistic rollback, multi-step dialogs, keyboard focus) mounted through `renderWithOmc`. |
+| **1c. Frontend logic & HTTP contracts** | Vitest `logic` (Node, `isolate: false`) | `apps/web/tests/logic/*.test.ts`, `apps/web/tests/*.contract.test.ts` | Pure frontend derivations, state machines, formatting, validation, and shared HTTP contract fixtures (`scripts/acceptance/contracts/`). Runs in ~1–2s total. |
+| **2. Interactive component tests** | Vitest `components` (jsdom, `isolate: false`) | `apps/web/tests/*.component.test.tsx` | Stateful React + Base UI primitive workflows (draft protection, optimistic rollback, multi-step dialogs, keyboard focus) mounted through `renderWithOmc`. |
 | **3a. Built-artifact browser acceptance** | Node + Playwright | `scripts/verify/browser-acceptance.mjs` | Exercises the real compiled Go binary, embedded SPA, SQLite, and fake CPA (`pnpm verify:browser:smoke` on PRs; `pnpm verify:browser` on `main`/release). |
 | **3b. Public demo & packaging** | Node test runner | `deploy/cloudflare/*.test.mjs`, `scripts/*/*.test.mjs` | Cloudflare Worker routes/filters, demo privacy/readiness (`pnpm check:demo`), release archive packaging, manifest signing, and Compose topology. |
 
 ### Anti-bloat rules
 
 1. **No mocked dev-server browser probes**: Do not create Playwright tests against a mocked Vite dev server to test component states, CSS geometry, or static UI copy. Browser runs (`verify:browser:smoke` / `verify:browser`) exist strictly to verify that the compiled Go binary, embedded production SPA, SQLite database, and CPA integration work together.
-2. **Consolidate pure logic tests**: Add cases to the existing domain test file under `web/tests/logic/*.test.ts` or `web/tests/*.contract.test.ts` instead of creating a new test file for a single helper function.
+2. **Consolidate pure logic tests**: Add cases to the existing domain test file under `apps/web/tests/logic/*.test.ts` or `apps/web/tests/*.contract.test.ts` instead of creating a new test file for a single helper function.
 3. **Keep jsdom tests focused on stateful interaction**: Do not mount full pages in jsdom just to assert static badge labels, prop forwarding, or translation strings. Test pure view-model derivations in `logic` (Node).
-4. **Shared environment discipline (`isolate: false`)**: Both Vitest projects run with `isolate: false` so modules and the jsdom window are reused across files in each worker. `web/tests/setup.ts` cleans up React trees, query clients, timers, storage, and mocked API handlers in `afterEach`. Do not mutate module-level singletons without restoring them in `afterEach`.
+4. **Shared environment discipline (`isolate: false`)**: Both Vitest projects run with `isolate: false` so modules and the jsdom window are reused across files in each worker. `apps/web/tests/setup.ts` cleans up React trees, query clients, timers, storage, and mocked API handlers in `afterEach`. Do not mutate module-level singletons without restoring them in `afterEach`.
 5. **Deterministic assertions**: For a bug fix, verify the regression test fails without the fix before restoring the fix. Never paper over timing or state leaks with retries, fixed sleeps, or longer timeouts.
 
 ## Golden data, OpenAPI spec, and demo dataset
@@ -67,6 +67,6 @@ are the executable source of truth:
 
 - **Dependencies**: `pnpm install --frozen-lockfile`
 - **Chromium**: `node scripts/verify/install-chromium.mjs`
-- **Docs link & fragment checker**: `pnpm check-docs` (automatically fetches and caches the pinned `lychee` binary under `.tools/` and runs offline against `*.md`, `docs/**/*.md`, `scripts/README.md`, and `web/src/i18n/*.md`)
+- **Docs link & fragment checker**: `pnpm check-docs` (automatically fetches and caches the pinned `lychee` binary under `.tools/` and runs offline against `*.md`, `docs/**/*.md`, `scripts/README.md`, and `apps/web/src/i18n/*.md`)
 - **Workflow lint**: `pnpm verify:workflow:lint` (`actionlint` + supply-chain policy)
 - **Go lint**: `pnpm lint:go` (`golangci-lint`)

@@ -19,7 +19,7 @@ export function runBundleVerification({ root, environment = process.env,
   try {
     revision = resolveRevision('HEAD');
     const graph = JSON.parse(fs.readFileSync(path.join(directory, 'graph.json'), 'utf8'));
-    const report = analyzeBundle(path.join(root, 'web/dist'), graph, revision);
+    const report = analyzeBundle(path.join(root, 'apps/web/dist'), graph, revision);
     let baseRevision = environment.BUNDLE_BASE_SHA;
     if (baseRevision === undefined) {
       try { baseRevision = resolveRevision('origin/main'); } catch { /* The comparison is optional; the gate is not. */ }

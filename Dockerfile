@@ -2,12 +2,14 @@
 FROM --platform=$BUILDPLATFORM node:22.23.4-alpine AS web
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY web/package.json ./web/package.json
-COPY deploy/site/docs/package.json ./deploy/site/docs/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY apps/site/docs/package.json ./apps/site/docs/package.json
+COPY packages/config/package.json ./packages/config/package.json
 RUN corepack enable && pnpm install --frozen-lockfile --filter oh-my-cpa-web
-COPY web/ ./web/
+COPY packages/config/ ./packages/config/
+COPY apps/web/ ./apps/web/
 COPY scripts/ ./scripts/
-RUN pnpm --dir web run build
+RUN pnpm --dir apps/web run build
 
 FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine AS server
 WORKDIR /src
@@ -15,7 +17,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN rm -rf internal/web/dist && mkdir -p internal/web/dist
-COPY --from=web /src/web/dist/ ./internal/web/dist/
+COPY --from=web /src/apps/web/dist/ ./internal/web/dist/
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=v0.1.0-dev

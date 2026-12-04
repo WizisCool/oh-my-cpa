@@ -95,7 +95,7 @@ export function discoverNodeSelfTestFiles(root = ROOT) {
     path.join('scripts', 'release'),
     path.join('scripts', 'dev'),
     path.join('deploy', 'cloudflare'),
-    path.join('deploy', 'site'),
+    path.join('apps', 'site'),
   ];
   const discovered = [];
   for (const relDir of directories) {
@@ -325,7 +325,7 @@ export async function runGateMode(mode, { root = ROOT } = {}) {
       const sharedCpuEnv = { ...process.env, OMC_SHARED_CPU: process.env.OMC_SHARED_CPU ?? '1' };
       return runParallelTasks([
         (signal) => runBufferedCommand('gofmt', process.execPath, [path.join('scripts', 'verify', 'run-gates.mjs'), 'gofmt'], { cwd: root, signal }),
-        (signal) => runBufferedCommand('web-type-check', PNPM_BIN, ['--dir', 'web', 'type-check'], { cwd: root, signal }),
+        (signal) => runBufferedCommand('web-type-check', PNPM_BIN, ['--dir', 'apps/web', 'type-check'], { cwd: root, signal }),
         (signal) => runBufferedCommand('tooling-type-check', PNPM_BIN, ['type-check:tooling'], { cwd: root, signal }),
         (signal) =>
           runBufferedCommand('logic-tests', PNPM_BIN, ['test:logic'], { cwd: root, env: sharedCpuEnv, signal }).then((result) => {

@@ -178,8 +178,8 @@ jobs:
       - name: Cache Fumadocs Next.js build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: deploy/site/docs/.next/cache
-          key: docs-next-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'deploy/site/docs/package.json', 'deploy/site/docs/next.config.mjs') }}
+          path: apps/site/docs/.next/cache
+          key: docs-next-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/site/docs/package.json', 'apps/site/docs/next.config.mjs') }}
           restore-keys: |
             docs-next-${{ runner.os }}-${{ runner.arch }}-
       - name: Cache exported demo dataset
@@ -200,7 +200,7 @@ jobs:
         run: |
           node scripts/build/generate-demo-data.mjs --if-missing
           node scripts/build/build-site.mjs --from-built-docs --skip-demo
-          pnpm exec wrangler deploy --config deploy/site/wrangler.jsonc --dry-run
+          pnpm exec wrangler deploy --config apps/site/wrangler.jsonc --dry-run
       - name: Verify clean generated state
         run: |
           git diff --check
@@ -331,7 +331,7 @@ jobs:
       - name: Stage public site and validate Worker config
         run: |
           node scripts/build/build-site.mjs --skip-docs
-          pnpm exec wrangler deploy --config deploy/site/wrangler.jsonc --dry-run
+          pnpm exec wrangler deploy --config apps/site/wrangler.jsonc --dry-run
       - name: Built-artifact browser acceptance
         env:
           OMCPA_BROWSER_BINARY: tmp/oh-my-cpa-browser

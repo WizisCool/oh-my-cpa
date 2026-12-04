@@ -33,7 +33,7 @@ Exports use closed, fixed windows and pinned synthetic runtime facts. Repeated e
 
 The Worker moves real instants relative to the export reference while keeping zero (`never`) unset and retaining durations. Local-day boundaries follow the dataset's reported time zone; epoch-aligned buckets retain their meaning. Simulated live traffic and the annual activity grid remain synthetic rather than evidence of a running CPA.
 
-Agent and Playground examples are local recordings under `web/src/demo`, rendered through the normal stream/reducer contracts. Only the offered example is replayable; no model call is sent. Agent snapshots exclude private model history, queued calls and raw database-query results. Browser-local sandbox mutations (`omc-demo-sandbox:v1`) persist across reloads in `localStorage` without writing to the shared Worker, and can be reset from the header badge. Keep recordings covered by the demo privacy check when changing them.
+Agent and Playground examples are local recordings under `apps/web/src/demo`, rendered through the normal stream/reducer contracts. Only the offered example is replayable; no model call is sent. Agent snapshots exclude private model history, queued calls and raw database-query results. Browser-local sandbox mutations (`omc-demo-sandbox:v1`) persist across reloads in `localStorage` without writing to the shared Worker, and can be reset from the header badge. Keep recordings covered by the demo privacy check when changing them.
 
 ## Build and verify
 
@@ -72,14 +72,14 @@ Rollback restores the Worker and static assets together using Cloudflare's retai
 versions. Revert the corresponding source change on `main` as well, otherwise the
 next push deploys it again. There is no demonstration database to restore.
 
-## Public site, `/docs`, `/api-reference`, and `/demo` (`deploy/site`)
+## Public site, `/docs`, `/api-reference`, and `/demo` (`apps/site`)
 
-[`deploy/site`](../../deploy/site) mounts the replaceable root entrypoint (`deploy/site/landing/`), `/docs/` (bilingual EN/ZH Fumadocs static export), `/api-reference/` (self-hosted Scalar UI), and `/demo/` together for `omc.junze.dev`:
+[`apps/site`](../../apps/site) mounts the replaceable root entrypoint (`apps/site/landing/`), `/docs/` (bilingual EN/ZH Fumadocs static export), `/api-reference/` (self-hosted Scalar UI), and `/demo/` together for `omc.junze.dev`:
 
 - `pnpm build:api-reference`: Stages the standalone, self-hosted Scalar UI (`index.html`, content-hashed `scalar.<hash>.js`, `swagger.json`, and `favicon.svg`) to `tmp/api-reference` (or `--out <dir>`) with zero Cloudflare or landing-page coupling, so any landing framework or static server can embed `/api-reference/`.
-- `pnpm build:docs`: Runs `scripts/build/sync-docs-site.mjs` to sync curated English and Chinese documentation plus `README.md` / `README.zh-CN.md` into `deploy/site/docs/content/docs/`, then builds the static Next.js Fumadocs export to `deploy/site/docs/out/`.
-- `pnpm build:site`: Syncs and builds `/docs/` (unless `--from-built-docs` or `--skip-docs`), ensures the demo dataset, and composes the landing page, `_headers`, `/docs/`, `/api-reference/`, `/demo/` (from the built SPA with `basePath: '/demo'`, or skip with `--skip-demo`), the `/og/` social cards, `sitemap.xml` and `robots.txt` into `tmp/site/dist`. `deploy/site/landing/render.mjs` renders `/` (English, the `x-default`) and `/zh/`; a `--landing-dir <dir>` without a renderer is copied as-is.
-- `deploy/site/worker.mjs` and [`wrangler.jsonc`](../../deploy/site/wrangler.jsonc): Mount the shared `deploy/cloudflare/worker.mjs` demo handler under `/demo` and inject the latest published stable GitHub release version onto landing HTML routes (`/`, `/zh/`) at the edge via `run_worker_first` for `omc.junze.dev` (`workers_dev: false`, `not_found_handling: "none"`). Workers Builds connects `oh-my-cpa-site` to `main` with preview builds disabled, build command `pnpm build && pnpm check:demo && pnpm build:site`, and deploy command `pnpm exec wrangler deploy --config deploy/site/wrangler.jsonc`.
+- `pnpm build:docs`: Runs `scripts/build/sync-docs-site.mjs` to sync curated English and Chinese documentation plus `README.md` / `README.zh-CN.md` into `apps/site/docs/content/docs/`, then builds the static Next.js Fumadocs export to `apps/site/docs/out/`.
+- `pnpm build:site`: Syncs and builds `/docs/` (unless `--from-built-docs` or `--skip-docs`), ensures the demo dataset, and composes the landing page, `_headers`, `/docs/`, `/api-reference/`, `/demo/` (from the built SPA with `basePath: '/demo'`, or skip with `--skip-demo`), the `/og/` social cards, `sitemap.xml` and `robots.txt` into `tmp/site/dist`. `apps/site/landing/render.mjs` renders `/` (English, the `x-default`) and `/zh/`; a `--landing-dir <dir>` without a renderer is copied as-is.
+- `apps/site/worker.mjs` and [`wrangler.jsonc`](../../apps/site/wrangler.jsonc): Mount the shared `deploy/cloudflare/worker.mjs` demo handler under `/demo` and inject the latest published stable GitHub release version onto landing HTML routes (`/`, `/zh/`) at the edge via `run_worker_first` for `omc.junze.dev` (`workers_dev: false`, `not_found_handling: "none"`). Workers Builds connects `oh-my-cpa-site` to `main` with preview builds disabled, build command `pnpm build && pnpm check:demo && pnpm build:site`, and deploy command `pnpm exec wrangler deploy --config apps/site/wrangler.jsonc`.
 
 ## Troubleshooting
 

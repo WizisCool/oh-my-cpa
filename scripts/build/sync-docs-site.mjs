@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GITHUB_URL, SITE_ORIGIN } from '../../deploy/site/site-meta.mjs';
+import { GITHUB_URL, SITE_ORIGIN } from '../../apps/site/site-meta.mjs';
 
 const GITHUB_WEB = GITHUB_URL;
 export { SITE_ORIGIN };
 export const DOCS_LANGUAGES = ['en', 'zh'];
 
 function readBranch() {
-  // Always link to `main` (matching GITHUB_SOURCE in deploy/site/docs/src/lib/site.ts)
+  // Always link to `main` (matching GITHUB_SOURCE in apps/site/docs/src/lib/site.ts)
   // unless an explicit repository branch override is provided; PR builds set GITHUB_REF_NAME to `<pr>/merge`.
   const override = process.env.OMCPA_DOCS_REF?.trim();
   return override || 'main';
@@ -16,9 +16,9 @@ function readBranch() {
 
 /** Console assets the public site reuses: `[repository source, published file name]`. */
 export const BRAND_ASSETS = [
-  ['web/src/assets/brand/omc-wordmark-light.svg', 'wordmark-light.svg'],
-  ['web/src/assets/brand/omc-wordmark-dark.svg', 'wordmark-dark.svg'],
-  ['web/public/favicon.svg', 'mark.svg'],
+  ['apps/web/src/assets/brand/omc-wordmark-light.svg', 'wordmark-light.svg'],
+  ['apps/web/src/assets/brand/omc-wordmark-dark.svg', 'wordmark-dark.svg'],
+  ['apps/web/public/favicon.svg', 'mark.svg'],
 ];
 
 const ZH_ENGLISH_ONLY = '本页当前以仓库英文原文发布。';
@@ -603,7 +603,7 @@ function llmsIndex(lang, entries) {
 }
 
 export async function syncDocsSite({ repoRoot }) {
-  const docsAppDir = path.join(repoRoot, 'deploy', 'site', 'docs');
+  const docsAppDir = path.join(repoRoot, 'apps', 'site', 'docs');
   const contentDir = path.join(docsAppDir, 'content', 'docs');
   const publicDir = path.join(docsAppDir, 'public');
   const publicImagesDir = path.join(publicDir, 'images');

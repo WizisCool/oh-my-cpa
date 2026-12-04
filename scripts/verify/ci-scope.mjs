@@ -11,19 +11,19 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const SHARED_INPUTS = /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.node-version|tsconfig\.tooling\.json|scripts\/verify\/tools-versions\.json|\.github\/workflows\/ci\.yml|\.github\/actions\/.*|scripts\/verify\/ci-scope\.(?:mjs|test\.mjs)|scripts\/verify\/run-gates\.mjs)$/;
+export const SHARED_INPUTS = /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.node-version|packages\/config\/.*|scripts\/verify\/tools-versions\.json|\.github\/workflows\/ci\.yml|\.github\/actions\/.*|scripts\/verify\/ci-scope\.(?:mjs|test\.mjs)|scripts\/verify\/run-gates\.mjs)$/;
 
 const DOCKER_INPUTS = /^(?:Dockerfile|\.dockerignore|deploy\/native\/(?:base-path|healthcheck)\.sh)$/;
 const GO_ONLY = /(?:\.go$|^go\.(?:mod|sum)$|^\.golangci\.yml$|^\.swaggo$|^(?:cmd|internal|migrations)\/|^scripts\/fixture\/)/;
 const GO_CROSS_FRONTEND = /^(?:internal\/(?:agent|api|capability|demo|domain|operations|web)\/|migrations\/|^\.swaggo$|go\.(?:mod|sum)$)/;
 const OPENAPI_SPEC = /^docs\/openapi\/swagger\.json$/;
-const GO_READS_WEB = /^(?:scripts\/acceptance\/contracts\/|web\/public\/|web\/index\.html$)/;
-const WEB = /^(?:web\/|vitest\.config\.[cm]?[jt]s$|deploy\/cloudflare\/|scripts\/acceptance\/|scripts\/dev\/(?:api-target|dev-base-redirect|fake-cpa)\.mjs$|scripts\/verify\/(?:browser-acceptance|install-chromium|check-bundle-budget|bundle-[^/]+)\.(?:mjs|json)$|scripts\/build\/(?:build-demo|compact-locales|generate-demo-data|sync-web-dist|sync-lobe-icons|bundle-graph|generate-lucide-icons|sync-lobe-icon-catalog|sync-brand)\.(?:mjs|ts)$)/;
-const SITE_WORKER_OR_BUNDLER = /^(?:deploy\/site\/(?:worker(?:\.test)?\.mjs$|wrangler\.jsonc$)|scripts\/build\/build-site\.mjs$)/;
+const GO_READS_WEB = /^(?:scripts\/acceptance\/contracts\/|apps\/web\/public\/|apps\/web\/index\.html$)/;
+const WEB = /^(?:apps\/web\/|vitest\.config\.[cm]?[jt]s$|deploy\/cloudflare\/|scripts\/acceptance\/|scripts\/dev\/(?:api-target|dev-base-redirect|fake-cpa)\.mjs$|scripts\/verify\/(?:browser-acceptance|install-chromium|check-bundle-budget|bundle-[^/]+)\.(?:mjs|json)$|scripts\/build\/(?:build-demo|compact-locales|generate-demo-data|sync-web-dist|sync-lobe-icons|bundle-graph|generate-lucide-icons|sync-lobe-icon-catalog|sync-brand)\.(?:mjs|ts)$)/;
+const SITE_WORKER_OR_BUNDLER = /^(?:apps\/site\/(?:worker(?:\.test)?\.mjs$|wrangler\.jsonc$)|scripts\/build\/build-site\.mjs$)/;
 const SITE_DOCS_SCRIPTS = /^scripts\/build\/(?:sync-docs-site\.mjs|build-site\.test\.mjs|render-social-cards\.mjs)$/;
-const SITE_STATIC_DOCS = /^deploy\/site\/(?:docs\/|landing\/|api-reference\/|og\/|site-meta\.mjs$|_headers$)/;
+const SITE_STATIC_DOCS = /^apps\/site\/(?:docs\/|landing\/|api-reference\/|og\/|site-meta\.mjs$|_headers$)/;
 // The landing page mirrors the console's font stacks and platform selection.
-const DOCS_SHARED_WEB = /^(?:web\/src\/(?:assets\/brand\/|index\.css$|types\/fonts\.ts$)|web\/public\/favicon\.svg$)/;
+const DOCS_SHARED_WEB = /^(?:apps\/web\/src\/(?:assets\/brand\/|index\.css$|types\/fonts\.ts$)|apps\/web\/public\/favicon\.svg$)/;
 const DOCS_INPUTS = /^(?:README(?:\.zh-CN)?\.md|CONTRIBUTING\.md|docs\/(?:quickstart|how-it-works|install(?:-for-agents)?|operations|pricing|agent-capabilities|cpa-v8-compat)\.md|docs\/(?:install|operate|features|reference|ops)\/.*\.md|docs\/zh\/.*\.md|docs\/dev\/(?:architecture|domain-language)\.md|docs\/images\/readme\/.*\.webp)$/;
 const DEPLOY_OR_WORKFLOW = /^(?:deploy\/compose\/[^/]+\.ya?ml$|deploy\/native\/(?:native\.env\.example|nginx\.conf)$|\.env\.example$|\.github\/workflows\/.+\.ya?ml$)/;
 const SCRIPTS_OTHER = /^scripts\/(?!README\.md$).+/;

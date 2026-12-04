@@ -24,12 +24,12 @@ Operator guides run from simple to advanced, and the docs site keeps the same or
 
 ## Single-source sync workflow
 
-The public documentation site under `deploy/site/docs/` does not store duplicate copies
+The public documentation site under `apps/site/docs/` does not store duplicate copies
 of prose in Git. Instead, `scripts/build/sync-docs-site.mjs` (invoked automatically by
 `pnpm build:docs` and `pnpm build:site`) projects canonical Markdown files into
-`deploy/site/docs/content/docs/`, plus a Markdown copy of every page and `llms.txt` for
+`apps/site/docs/content/docs/`, plus a Markdown copy of every page and `llms.txt` for
 agents:
 
 - Edit English guides in `docs/` (plus [`CONTRIBUTING.md`](../CONTRIBUTING.md)) and Chinese equivalents in `docs/zh/`. `DOCS_SECTIONS` in the sync script owns the site's navigation, titles and descriptions.
-- Do not hand-edit generated `.mdx` files inside `deploy/site/docs/content/docs/`—they are ignored by Git and regenerated deterministically from the canonical sources above.
+- Do not hand-edit generated `.mdx` files inside `apps/site/docs/content/docs/`—they are ignored by Git and regenerated deterministically from the canonical sources above.
 - Run `pnpm check-docs` to verify offline Markdown links and anchor fragments across the repository.

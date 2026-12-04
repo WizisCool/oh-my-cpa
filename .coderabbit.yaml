@@ -114,7 +114,7 @@ reviews:
         `pnpm openapi:generate` (enforced by `pnpm check:openapi` and
         `TestOpenAPIRouteCoverage`). A new user-visible
         string is an i18n key rather than hardcoded copy; a shared frontend
-        concept belongs in `web/src/types/` rather than in page-local helpers.
+        concept belongs in `apps/web/src/types/` rather than in page-local helpers.
         Flag a new route, middleware or data-flow stage whose documentation
         was not updated, and stable machine-readable codes such as capability
         denials and refused writes are part of that contract.
@@ -153,14 +153,14 @@ reviews:
         regress, or a change that touches a pinned image is a defect. A replacement
         is removed only after its successor passes its health check; a failure
         restores the old container and re-points its image tag.
-    - path: 'web/src/**/*.{ts,tsx}'
+    - path: 'apps/web/src/**/*.{ts,tsx}'
       instructions: >-
         React console. User-visible copy is never hardcoded: new strings are
         typed keys in the matching area file under every language in
-        `web/src/i18n/locales/`. Requests go through the single
-        typed client in `web/src/api/client.ts`; a page calling `fetch` directly is
+        `apps/web/src/i18n/locales/`. Requests go through the single
+        typed client in `apps/web/src/api/client.ts`; a page calling `fetch` directly is
         a defect. Colors come from the resolved palette in
-        `web/src/theme/palette.ts` and the shared CSS tokens; use
+        `apps/web/src/theme/palette.ts` and the shared CSS tokens; use
         `docs/dev/design.md` for composition and interaction intent rather than
         duplicating token values. Static structure is flat; overlays use the
         shared elevation tokens. Status colors convey actual state. CSS-module classes are kebab-case and read
@@ -171,7 +171,7 @@ reviews:
         `data-reduced-motion` attribute rather than `@media (prefers-reduced-motion)`.
         Disposable resources must survive React StrictMode's mount-unmount-mount,
         which only the dev-server path exercises.
-    - path: 'web/src/**/*.css'
+    - path: 'apps/web/src/**/*.css'
       instructions: >-
         Styles consume the palette through CSS variables; a hardcoded color, a
         page-local replacement for a shared design token, or a class name that does not match its CSS-module
@@ -247,7 +247,7 @@ code_generation:
           Go regression tests belong beside the package under test and should
           fail when the behavior regresses. Assert the wire or stored
           representation rather than an internal approximation.
-      - path: 'web/src/**/*.{ts,tsx}'
+      - path: 'apps/web/src/**/*.{ts,tsx}'
         instructions: >-
           A decision a framework-free helper can make (URL derivation, debounce,
           validation, formatting, chip mapping) is tested where the helper

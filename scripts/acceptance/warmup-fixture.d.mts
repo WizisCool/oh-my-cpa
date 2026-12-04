@@ -1,4 +1,4 @@
-import type { WarmupRun, WarmupRunResponse, WarmupStateView, WarmupTask } from '../../web/src/types/warmup';
+import type { WarmupRun, WarmupRunResponse, WarmupStateView, WarmupTask } from '../../apps/web/src/types/warmup';
 export const WARMUP_CONTRACT: {
   version: number;
   state: WarmupStateView;

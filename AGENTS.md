@@ -69,13 +69,17 @@ and operator procedures.
   - `internal/cpa/`: Gateway v8 management client, lossless YAML patching (`configyaml`), credential discovery.
   - `internal/repository/`: Single-writer SQLite WAL persistence, forward-only migrations (`internal/repository/migrations/`), encrypted fields and backups.
   - `internal/ingest/`, `internal/usage/`, `internal/pricing/`, `internal/quota/`: Usage ingestion, token accounting, versioned price book, and quota observation/warmup.
-- **Frontend structure (`web/src/`)**:
+- **JavaScript workspaces (`apps/` + `packages/`)**:
+  - `apps/web/`: The React console (Vite, Vitest) whose build syncs into `internal/web/dist`.
+  - `apps/site/`: The Cloudflare Workers Assets public site; its Fumadocs app lives in `apps/site/docs/`.
+  - `packages/config/`: Shared `tsconfig` presets and the Vitest pool preset, consumed by path rather than by package name.
+- **Frontend structure (`apps/web/src/`)**:
   - `pages/`: Route-level views loaded through `App.tsx` and `PageLoading.tsx`.
   - `components/ui/`: Headless `shadcn/ui` primitives backed by `@base-ui/react` and styled with OMC palette tokens.
   - `components/common/` & `components/feedback/`: Shared console primitives (`AppModal`, `ConfirmAction`, `NumberInput`, `SearchSelect`, `RowReorder`, `RefreshButton`, `Notice`, `useToast`, etc.). Always reuse shared primitives before building page-local controls.
   - `api/` & `hooks/`: Typed HTTP client and React Query hooks.
   - `types/`: Domain models and pure state/derivation helpers.
-  - `theme/` & `i18n/`: Tokenized palette/theme projection and multi-locale catalogs registered in `web/src/i18n/language.ts`.
+  - `theme/` & `i18n/`: Tokenized palette/theme projection and multi-locale catalogs registered in `apps/web/src/i18n/language.ts`.
 - **Security & data invariants**:
   - Never expose raw keys, OAuth tokens or auth files in ordinary DTOs, logs, preferences or browser storage. Caller keys use masks and keyed-HMAC identities, never masks as join keys. CPA's management key is the one deliberate exception: the console mirrors it into the CPAMC-compatible browser storage that plugin pages written for CPAMC read, and puts it nowhere else.
   - Sensitive operations fail closed when their required audit record cannot be written.
@@ -85,7 +89,7 @@ and operator procedures.
   - Only the updater container holds the Docker socket; the console stays socket-free, read-only and unprivileged. OMC updates verify Ed25519-signed manifests and pull by digest.
   - The production SPA is embedded into the Go binary (`internal/web`). Both root (`/`) and configured `OMCPA_BASE_PATH` must work.
 - **Public site (`omc.junze.dev`)**:
-  - `deploy/site/`: Cloudflare Workers Assets configuration (`oh-my-cpa-site`) assembling `/` and `/zh/` (`landing/render.mjs`, static bilingual HTML), `/docs/` (bilingual EN/ZH Fumadocs static export synced from canonical `docs/`, with per-page Markdown and `llms.txt`), `/api-reference/` (standalone Scalar UI + `swagger.json`), `/demo/` (`stageDemo({ basePath: '/demo' })`), `/og/` social cards (`pnpm site:social-cards`), `sitemap.xml` and `robots.txt`.
+  - `apps/site/`: Cloudflare Workers Assets configuration (`oh-my-cpa-site`) assembling `/` and `/zh/` (`landing/render.mjs`, static bilingual HTML), `/docs/` (bilingual EN/ZH Fumadocs static export synced from canonical `docs/`, with per-page Markdown and `llms.txt`), `/api-reference/` (standalone Scalar UI + `swagger.json`), `/demo/` (`stageDemo({ basePath: '/demo' })`), `/og/` social cards (`pnpm site:social-cards`), `sitemap.xml` and `robots.txt`.
   - `scripts/build/sync-docs-site.mjs` & `scripts/build/build-site.mjs`: Single-source docs sync (`DOCS_SECTIONS` owns the docs navigation, simple to advanced) and static site bundler (`pnpm build:docs`, `pnpm build:api-reference`, `pnpm build:site`).
 - **OpenAPI / Swagger contract (`docs/openapi/swagger.json`)**:
   - Every `/api` route registered in `internal/api/handler.go` MUST carry `swaggo` annotations (`@Summary`, `@Description`, `@Tags`, `@Param`, `@Success`, `@Failure`, `@Security`, `@Router` relative to `@BasePath /api`) referencing explicit, safe DTO structs (never unprojected domain/repository/secret-bearing models or inline `map[string]any` payloads for documented responses).
@@ -98,9 +102,9 @@ To keep local feedback and CI fast, follow the 3-tier testing pyramid in [Testin
 
 1. **Tier 1 — Pure Logic & Go Unit Tests (default layer)**:
    - Backend logic, SQLite persistence, and API handlers live in `*_test.go` beside the package. Fresh SQLite test databases automatically use the cached post-migration bootstrap snapshot; avoid re-seeding multi-thousand-row demo fixtures outside `internal/demo` and `demo_export_test.go`.
-   - Frontend pure derivations, reducers, and HTTP contract fixtures live in `web/tests/logic/*.test.ts` and `web/tests/*.contract.test.ts` (Vitest `logic` project, Node environment, `isolate: false`).
+   - Frontend pure derivations, reducers, and HTTP contract fixtures live in `apps/web/tests/logic/*.test.ts` and `apps/web/tests/*.contract.test.ts` (Vitest `logic` project, Node environment, `isolate: false`).
    - **Rule**: Extend existing domain test files instead of creating a new micro-test file for a single helper function. Do not write tests for speculative edge cases or trivial getters/formatters.
-2. **Tier 2 — Component Wiring Tests (`web/tests/*.component.test.tsx`)**:
+2. **Tier 2 — Component Wiring Tests (`apps/web/tests/*.component.test.tsx`)**:
    - Exercised in Vitest `components` (jsdom, `isolate: false`, via `renderWithOmc`).
    - Use only for non-trivial stateful React/UI primitive workflows (form drafts, optimistic rollback, multi-step dialogs, keyboard focus).
    - **Rule**: Never mount full pages in jsdom just to test static rendering, copy strings, CSS class names, or pure view-model derivations that belong in Tier 1.
@@ -113,14 +117,14 @@ To keep local feedback and CI fast, follow the 3-tier testing pyramid in [Testin
 - `pnpm test:fast`: Fast local verification (`pnpm type-check && pnpm test:logic && go test -short ./...`). Runs in seconds without building the binary or launching a browser.
 - `pnpm verify:docs`: Verifies repository links (`pnpm check-docs`), Fumadocs TypeScript types (`pnpm type-check:docs`), bilingual static export (`pnpm build:docs`), and docs sync/staging tests (`scripts/build/build-site.test.mjs`).
 - `pnpm openapi:generate` / `pnpm check:openapi`: Regenerates `docs/openapi/swagger.json` via the pinned `swag` Go tool (`go tool swag`) or verifies it is up to date without mutating the worktree.
-- `pnpm test:frontend`: Runs all Vitest `logic` and `components` suites (`~20s`). For targeted iteration, run `pnpm exec vitest run --config web/vitest.config.ts <file>`.
+- `pnpm test:frontend`: Runs all Vitest `logic` and `components` suites (`~20s`). For targeted iteration, run `pnpm exec vitest run --config apps/web/vitest.config.ts <file>`.
 - `pnpm verify:browser:smoke`: Builds the embedded SPA + Go binary and runs the fast end-to-end Chromium smoke check.
 - `pnpm verify`: Runs `test:fast`, `test:components`, and `verify:build` (`type-check`, `build`, `check:bundle`).
 - Agents commit or push only when explicitly asked by the user.
 
 ## Code style & documentation hygiene
 
-- Write all technical documentation (`AGENTS.md`, `CONTRIBUTING.md`, English guides under `docs/`) and code comments in English. Only `README.zh-CN.md`, `docs/zh/**`, and `web/src/i18n/locales/zh*` use Chinese.
+- Write all technical documentation (`AGENTS.md`, `CONTRIBUTING.md`, English guides under `docs/`) and code comments in English. Only `README.zh-CN.md`, `docs/zh/**`, and `apps/web/src/i18n/locales/zh*` use Chinese.
 - Corners use the five-step scale (`--radius-xs|sm|md|lg|xl`, `RADIUS` in TypeScript) by role, never a literal length, and nested shapes stay concentric (inner = outer − gap); see [Design](docs/dev/design.md#corners).
 - Text sits on the six-step type scale by role (`--text-caption|body|title|heading|figure|display`, `TEXT` in TypeScript) at weight 400, 500 or 600, and takes one of two roles: `--font-mono` for every data value (numbers, times, model ids, keys, ids, paths, URLs, code), `--font-ui` for labels, prose, controls and translated sentences; see [Design](docs/dev/design.md#typography).
 - Edges are shadows, not borders: a surface takes `--shadow-edge|raised|float|overlay`, a control `--shadow-control`, a field or track `--shadow-well`, and a state recolours the ring. Ring strength is solved per palette (`EDGE_STEPS`), so never hand-tune one surface's shadow; see [Design](docs/dev/design.md#edges-and-elevation).
@@ -132,6 +136,6 @@ To keep local feedback and CI fast, follow the 3-tier testing pyramid in [Testin
 - A tooltip is a last resort: it names an icon-only control, explains a disabled one, completes truncated text, or reads an exact value or a data mark. It never repeats visible text or explains how to click. More than one fact is a `TipCard` (heading, label/value rows, notes) rendered by `TooltipReadout`, never a joined string; see [Design](docs/dev/design.md#tooltips).
 - Read only declared tokens (no `var(--x, fallback)` for a token that does not exist), keep `--meta` for quiet prose rather than anything pressable, key motion on `data-reduced-motion` rather than `prefers-reduced-motion`, and use 900px for shell-shaped rules and 640px only for phone content; see [Design](docs/dev/design.md#small-screens-keyboard-and-touch).
 - Keep external contract spellings (`JSON`, `SQL`, CPA YAML fields) exact. Use `is`/`has`/`can`/`should` prefixes for booleans and kebab-case CSS module classes via `styles['class-name']`.
-- User-visible copy belongs in every registered locale catalog under `web/src/i18n/locales/` (see `web/src/i18n/language.ts`).
+- User-visible copy belongs in every registered locale catalog under `apps/web/src/i18n/locales/` (see `apps/web/src/i18n/language.ts`).
 - **No defensive copy or condition enumeration**: When authoring UI subtitles, descriptions, and hints, never write defensive disclaimers (e.g. "不是xxx", "并非xxx"), fallback/empty-state condition enumeration (e.g. "为空时xxx，为xx时xxx", "0 表示xxx", "留空则xxx"), or operational commands (e.g. "修改后需重启"). State capabilities directly in a single calm sentence; let placeholders, units, and control defaults communicate fallback behavior. If a control is self-explanatory (ports, paths, URLs with placeholders, standard switches), omit the subtitle entirely.
 - Prefer self-documenting code, types, tests, and adjacent comments over standalone prose. Update `docs/` only when an architectural boundary, operator procedure, or public contract actually changes. Never append migration numbers, internal function names, or historical change logs to operational docs.

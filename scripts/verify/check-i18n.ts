@@ -18,11 +18,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { messagePlaceholders, pluralBranches } from '../../web/src/i18n/format.ts';
-import { LANGUAGES } from '../../web/src/i18n/language.ts';
+import { messagePlaceholders, pluralBranches } from '../../apps/web/src/i18n/format.ts';
+import { LANGUAGES } from '../../apps/web/src/i18n/language.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const I18N = path.join(ROOT, 'web', 'src', 'i18n');
+const I18N = path.join(ROOT, 'apps', 'web', 'src', 'i18n');
 const LOCALES = path.join(I18N, 'locales');
 const SOURCE_LANG = 'zh';
 
@@ -120,10 +120,10 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name);
   for (const id of registered) {
-    if (!directories.includes(id)) fail('registry', `language "${id}" is registered but web/src/i18n/locales/${id} is not a directory`);
+    if (!directories.includes(id)) fail('registry', `language "${id}" is registered but apps/web/src/i18n/locales/${id} is not a directory`);
   }
   for (const id of directories) {
-    if (!registered.includes(id)) fail('registry', `web/src/i18n/locales/${id} is not registered in web/src/i18n/language.ts`);
+    if (!registered.includes(id)) fail('registry', `apps/web/src/i18n/locales/${id} is not registered in apps/web/src/i18n/language.ts`);
   }
 
   // The source catalog: ids are unique across its files.
@@ -203,7 +203,7 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
   }
 
   // Every id is referenced, by its literal or by a computed prefix such as `insights.metric.${...}`.
-  const code = sourceFiles(path.join(ROOT, 'web', 'src')).map((file) => withoutComments(fs.readFileSync(file, 'utf8'))).join('\n');
+  const code = sourceFiles(path.join(ROOT, 'apps', 'web', 'src')).map((file) => withoutComments(fs.readFileSync(file, 'utf8'))).join('\n');
   const literals = new Set(code.match(/['"`][A-Za-z0-9_.-]+['"`]/g)?.map((literal) => literal.slice(1, -1)) ?? []);
   const prefixes = [
     ...[...code.matchAll(/`([a-z_]+\.[A-Za-z0-9_.-]*)\$\{/g)].map((match) => match[1]),
@@ -275,8 +275,8 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
     'src/pages/quota/quotaWindowNaming.ts',
     'src/demo/recordingTemplate.ts',
   ]);
-  for (const file of sourceFiles(path.join(ROOT, 'web', 'src'))) {
-    const relative = path.relative(path.join(ROOT, 'web'), file).split(path.sep).join('/');
+  for (const file of sourceFiles(path.join(ROOT, 'apps', 'web', 'src'))) {
+    const relative = path.relative(path.join(ROOT, 'apps', 'web'), file).split(path.sep).join('/');
     if (ALLOWED_COPY.has(relative)) continue;
     const lines = withoutComments(fs.readFileSync(file, 'utf8')).split('\n');
     for (const [index, line] of lines.entries()) {

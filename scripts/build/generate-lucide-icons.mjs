@@ -4,8 +4,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const require = createRequire(path.join(root, 'web', 'package.json'));
-export const LUCIDE_ICONS_PATH = path.join(root, 'web', 'src', 'generated', 'lucideIcons.json');
+const require = createRequire(path.join(root, 'apps', 'web', 'package.json'));
+export const LUCIDE_ICONS_PATH = path.join(root, 'apps', 'web', 'src', 'generated', 'lucideIcons.json');
 
 /**
  * The Agent's panels name icons freely, so the console needs the whole Lucide set at
@@ -36,7 +36,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const next = await buildLucideIcons();
   if (process.argv.includes('--check')) {
     if (!fs.existsSync(LUCIDE_ICONS_PATH) || fs.readFileSync(LUCIDE_ICONS_PATH, 'utf8') !== next) {
-      console.error('web/src/generated/lucideIcons.json is stale: run `pnpm icons:generate`');
+      console.error('apps/web/src/generated/lucideIcons.json is stale: run `pnpm icons:generate`');
       process.exit(1);
     }
   } else {

@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const source = resolve(root, 'web', 'dist');
+const source = resolve(root, 'apps', 'web', 'dist');
 const target = resolve(root, 'internal', 'web', 'dist');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

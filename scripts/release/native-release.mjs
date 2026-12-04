@@ -93,7 +93,7 @@ export function verifyReleaseAssets(directory, plan) {
 function readValidatedPlan(tag, root = ROOT, buildMetadata = {}) {
   return createNativePlan(tag,
     JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version,
-    JSON.parse(fs.readFileSync(path.join(root, 'web/package.json'), 'utf8')).version,
+    JSON.parse(fs.readFileSync(path.join(root, 'apps/web/package.json'), 'utf8')).version,
     buildMetadata);
 }
 
