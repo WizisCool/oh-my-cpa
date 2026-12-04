@@ -3,7 +3,7 @@
 OMC is the identity and management layer above CPA, not a second model gateway.
 CPA owns protocol translation, credential execution and request routing. OMC owns
 names, organization, management projections, usage history and operator workflows.
-See [the domain vocabulary](../../CONTEXT.md) for terms.
+See [the domain vocabulary](domain-language.md) for terms.
 
 ## Runtime and code ownership
 

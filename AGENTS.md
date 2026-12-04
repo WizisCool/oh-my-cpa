@@ -12,7 +12,7 @@ Start with this file and the task's source files. Read only the guide relevant t
 
 | Task | Read |
 | --- | --- |
-| Domain terminology | [CONTEXT.md](CONTEXT.md) |
+| Domain terminology | [Domain language](docs/dev/domain-language.md) |
 | Architecture or security boundaries | [Architecture](docs/dev/architecture.md) |
 | Local setup and contribution | [Contributing](CONTRIBUTING.md) |
 | Testing pyramid, commands or CI | [Testing](docs/dev/testing.md) |
@@ -120,7 +120,7 @@ To keep local feedback and CI fast, follow the 3-tier testing pyramid in [Testin
 
 ## Code style & documentation hygiene
 
-- Write all technical documentation (`AGENTS.md`, `CONTEXT.md`, `CONTRIBUTING.md`, English guides under `docs/`) and code comments in English. Only `README.zh-CN.md`, `docs/zh/**`, and `web/src/i18n/locales/zh*` use Chinese.
+- Write all technical documentation (`AGENTS.md`, `CONTRIBUTING.md`, English guides under `docs/`) and code comments in English. Only `README.zh-CN.md`, `docs/zh/**`, and `web/src/i18n/locales/zh*` use Chinese.
 - Corners use the five-step scale (`--radius-xs|sm|md|lg|xl`, `RADIUS` in TypeScript) by role, never a literal length, and nested shapes stay concentric (inner = outer − gap); see [Design](docs/dev/design.md#corners).
 - Text sits on the six-step type scale by role (`--text-caption|body|title|heading|figure|display`, `TEXT` in TypeScript) at weight 400, 500 or 600, and takes one of two roles: `--font-mono` for every data value (numbers, times, model ids, keys, ids, paths, URLs, code), `--font-ui` for labels, prose, controls and translated sentences; see [Design](docs/dev/design.md#typography).
 - Edges are shadows, not borders: a surface takes `--shadow-edge|raised|float|overlay`, a control `--shadow-control`, a field or track `--shadow-well`, and a state recolours the ring. Ring strength is solved per palette (`EDGE_STEPS`), so never hand-tune one surface's shadow; see [Design](docs/dev/design.md#edges-and-elevation).

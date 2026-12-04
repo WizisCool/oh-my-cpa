@@ -27,7 +27,7 @@ The default development console is `http://127.0.0.1:5173/`.
 ## Find the relevant context
 
 - [AGENTS.md](AGENTS.md): boundaries and a task-oriented guide map for all contributors.
-- [CONTEXT.md](CONTEXT.md): project vocabulary.
+- [Domain language](docs/dev/domain-language.md): project vocabulary.
 - [Architecture](docs/dev/architecture.md): ownership and trust boundaries.
 - [Design](docs/dev/design.md): UI composition and interaction principles.
 - [Testing](docs/dev/testing.md): test ownership, local checks and CI expectations.
