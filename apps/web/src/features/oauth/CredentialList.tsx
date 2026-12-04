@@ -47,8 +47,6 @@ export interface CredentialViewProps {
   actions: CredentialActions;
   /** Puts a dragged credential beside another; absent while the order is not the operator's own. */
   onReorder?: (record: OAuthWorkspaceRecord, target: OAuthWorkspaceRecord, side: DropSide) => unknown;
-  /** The selection of every credential on the page, drawn in the header's checkbox column. */
-  pageSelection?: React.ReactNode;
 }
 
 const recordKey = (record: OAuthWorkspaceRecord) => record.key;
@@ -66,24 +64,13 @@ const recordKey = (record: OAuthWorkspaceRecord) => record.key;
  * switch, refresh and menu close the row. A row opens the credential's details, and rows of one
  * provider can be dragged into the operator's own order.
  *
- * Each provider is a surface of its own under the shared column names, so where one provider ends
- * and the next begins reads at a glance, while every surface keeps the one grid and the columns
- * still run straight down the page.
+ * Each provider is a surface of its own, so where one provider ends and the next begins reads at
+ * a glance, while every surface keeps the one grid and the columns still run straight down the
+ * page. No row above them names those columns: each row's own words say what it holds.
  */
-export function CredentialList({ groups, pluginLogos, selectedKeys, isSelecting, nowMS, actions, onReorder, pageSelection }: CredentialViewProps) {
-  const t = useT();
+export function CredentialList({ groups, pluginLogos, selectedKeys, isSelecting, nowMS, actions, onReorder }: CredentialViewProps) {
   return (
     <div className={styles.list} data-selecting={isSelecting || undefined}>
-      {/* One header for every provider: the columns are named once, above the first surface, and
-          the page's selection sits in the checkbox column it selects. */}
-      <div className={cn(styles.line, styles['table-head'])}>
-        <span className={cn(styles.lead, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>{pageSelection}</span>
-        <span className={styles['head-who']}>{t('omc.fleet_col_account')}</span>
-        <span className={styles['head-state']}>{t('omc.fleet_col_state')}</span>
-        <span className={styles['head-quota']}>{t('omc.fleet_col_quota')}</span>
-        <span className={styles['head-toggle']}>{t('omc.fleet_col_switch')}</span>
-        <span className={styles['head-controls']}><span className="sr-only">{t('omc.fleet_col_actions')}</span></span>
-      </div>
       <FilterTransition itemKeys={groups.map((group) => group.provider)}>
         {groups.map((group) => (
           <ListGroup

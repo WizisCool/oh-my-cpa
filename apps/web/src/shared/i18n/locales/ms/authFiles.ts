@@ -92,6 +92,7 @@ export default {
   "af.batch_enable_success": "Mendayakan kredensial {n}.",
   "af.batch_disable_success": "Melumpuhkan kredensial {n}.",
   "af.select_page": "Pilih halaman",
+  "af.deselect_page": "Nyahpilih halaman",
   "af.select_filtered": "Pilih semua {n}",
   "af.clear_selection": "Kosongkan Pilihan",
   "af.runtime_only_badge": "Masa Jalan Sahaja",

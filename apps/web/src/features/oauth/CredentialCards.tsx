@@ -48,7 +48,10 @@ import styles from './CredentialCards.module.css';
  * the list's two tracks; and a foot with the state on the left and the tools on the right. A card
  * opens the credential's details.
  */
-export function CredentialCards({ groups, pluginLogos, selectedKeys, isSelecting, nowMS, actions, pageSelection }: CredentialViewProps) {
+export function CredentialCards({ groups, pluginLogos, selectedKeys, isSelecting, nowMS, actions, pageSelection }: CredentialViewProps & {
+  /** The selection of every credential on the page, held above the grid. */
+  pageSelection?: React.ReactNode;
+}) {
   const t = useT();
   // Each card carries its provider's name: with the sections gone, the mark is the only sign of it.
   const entries = React.useMemo(

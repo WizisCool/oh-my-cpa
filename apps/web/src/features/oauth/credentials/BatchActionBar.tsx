@@ -19,12 +19,14 @@ import styles from './BatchActionBar.module.css';
 interface BatchActionBarProps {
   selectedCount: number;
   selectablePageCount: number;
+  /** How many of the page's selectable records are already chosen, so the page scope can let go. */
+  selectedPageCount: number;
   selectableFilteredCount: number;
   canSelectFiltered: boolean;
   isSelectionReady: boolean;
   onSelectFiltered: () => void;
   isMutating: boolean;
-  onSelectPage: () => void;
+  onSelectPage: (isSelected: boolean) => void;
   onClearSelection: () => void;
   /** Each batch handler settles when its work does, so the bar knows which action is still running. */
   onEnable: () => Promise<unknown> | void;
@@ -46,6 +48,7 @@ type BatchAction = 'enable' | 'disable' | 'refresh' | 'delete';
 export const BatchActionBar: React.FC<BatchActionBarProps> = ({
   selectedCount,
   selectablePageCount,
+  selectedPageCount,
   selectableFilteredCount,
   canSelectFiltered,
   isSelectionReady,
@@ -80,6 +83,11 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
     });
   };
   const isScopeDisabled = isMutating || !isSelectionReady;
+  // The page scope lets go of exactly what it took: once the whole page is chosen it offers to
+  // release it, so a choice spread over several pages can still drop the one on screen.
+  const isPageSelected = selectablePageCount > 0 && selectedPageCount >= selectablePageCount;
+  const pageScopeLabel = isPageSelected ? t('af.deselect_page') : t('af.select_page');
+  const togglePage = () => onSelectPage(!isPageSelected);
 
   const actions: Array<{ key: BatchAction; icon: React.ReactNode; label: string; onClick: () => void; isDisabled?: boolean }> = [
     { key: 'enable', icon: <CheckCircleOutlined />, label: t('af.batch_enable'), onClick: run('enable', onEnable) },
@@ -123,15 +131,15 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
           />
           <DropdownMenuContent placement="topLeft">
             <DropdownMenuGroup>
-              <DropdownMenuItem disabled={selectablePageCount === 0} onClick={onSelectPage}>{t('af.select_page')}</DropdownMenuItem>
+              <DropdownMenuItem disabled={selectablePageCount === 0} onClick={togglePage}>{pageScopeLabel}</DropdownMenuItem>
               <DropdownMenuItem disabled={!canSelectFiltered} onClick={onSelectFiltered}>{t('af.select_filtered', { n: selectableFilteredCount })}</DropdownMenuItem>
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
         <>
-          <Button size="sm" variant="link" disabled={isScopeDisabled || selectablePageCount === 0} onClick={onSelectPage}>
-            {t('af.select_page')}
+          <Button size="sm" variant="link" disabled={isScopeDisabled || selectablePageCount === 0} onClick={togglePage}>
+            {pageScopeLabel}
           </Button>
           <Button size="sm" variant="link" disabled={isScopeDisabled || !canSelectFiltered} onClick={onSelectFiltered}>
             {t('af.select_filtered', { n: selectableFilteredCount })}

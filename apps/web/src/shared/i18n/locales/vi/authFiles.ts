@@ -92,6 +92,7 @@ export default {
   'af.batch_enable_success': 'Đã bật {n} thông tin xác thực',
   'af.batch_disable_success': 'Đã tắt {n} thông tin xác thực',
   'af.select_page': 'Chọn trang',
+  'af.deselect_page': 'Bỏ chọn trang',
   'af.select_filtered': 'Chọn tất cả {n}',
   'af.clear_selection': 'Bỏ chọn',
   'af.runtime_only_badge': 'Chỉ lúc chạy',
