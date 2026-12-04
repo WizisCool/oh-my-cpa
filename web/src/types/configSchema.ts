@@ -63,6 +63,14 @@ const CLAUDE_CLOAK_ENTRYPOINT_LABELS: Record<ClaudeCloakEntrypoint, MessageKey> 
   'sdk-cli': 'cfg.claude_cloak_entrypoint_sdk_cli',
 };
 
+export const CLAUDE_CLOAK_CACHE_TTLS = ['5m', '1h'] as const;
+export type ClaudeCloakCacheTTL = (typeof CLAUDE_CLOAK_CACHE_TTLS)[number];
+
+const CLAUDE_CLOAK_CACHE_TTL_LABELS: Record<ClaudeCloakCacheTTL, MessageKey> = {
+  '5m': 'cfg.claude_cloak_cache_ttl_5m',
+  '1h': 'cfg.claude_cloak_cache_ttl_1h',
+};
+
 export interface ConfigFieldOption {
   /** The picker's key. */
   value: string;
@@ -299,6 +307,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
       'claudeSessionDatePinDays',
       'claudeDisableCloakMode',
       'claudeCloakEntrypoint',
+      'claudeCloakCacheTTL',
       'claudeCloakSystemPromptPrefix',
       'claudeCloakSystemPromptPrefixFile',
       'claudeDisableCloakingModelList',
@@ -1489,6 +1498,23 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
       labelKey: CLAUDE_CLOAK_ENTRYPOINT_LABELS[value],
     })),
     keywords: ['claude', 'cloak', 'entrypoint', 'cli', 'sdk-cli', 'cc_entrypoint', 'agent sdk'],
+  },
+  {
+    id: 'claudeCloakCacheTTL',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_claude_cloak_cache_ttl',
+    descKey: 'cfg.f_claude_cloak_cache_ttl_desc',
+    yamlPath: ['upstream', 'claude', 'cloak', 'cache-ttl'],
+    type: 'select',
+    defaultValue: '',
+    options: [
+      { value: '', labelKey: 'cfg.claude_cloak_cache_ttl_default' },
+      ...CLAUDE_CLOAK_CACHE_TTLS.map((value) => ({
+        value,
+        labelKey: CLAUDE_CLOAK_CACHE_TTL_LABELS[value],
+      })),
+    ],
+    keywords: ['claude', 'cloak', 'cache-ttl', 'cache', 'ttl', 'prompt cache', '5m', '1h'],
   },
   {
     id: 'claudeCloakSystemPromptPrefix',

@@ -8,6 +8,7 @@ import {
 import {
   ALL_CONFIG_FIELDS,
   ANTIGRAVITY_AICODE_ENDPOINT_MODES,
+  CLAUDE_CLOAK_CACHE_TTLS,
   CLAUDE_CLOAK_ENTRYPOINTS,
   CONFIG_GROUPS,
   type ConfigFieldDefinition,
@@ -92,7 +93,7 @@ test('Antigravity behavior exposes AICode endpoint modes from the shared tuple a
   assert.ok(group?.fieldIds.includes('antigravitySkipRefreshOnTOSViolation'));
 });
 
-test('Claude behavior exposes cloak entrypoint from the shared tuple and system-prompt prefix fields', () => {
+test('Claude behavior exposes cloak settings from shared tuples and system-prompt prefix fields', () => {
   const entrypointField = schemaField('claudeCloakEntrypoint');
   assert.equal(entrypointField.type, 'select');
   assert.deepEqual(
@@ -101,6 +102,16 @@ test('Claude behavior exposes cloak entrypoint from the shared tuple and system-
   );
   assert.deepEqual(entrypointField.yamlPath, ['upstream', 'claude', 'cloak', 'entrypoint']);
   assert.equal(entrypointField.defaultValue, 'cli');
+
+  const cacheTTLField = schemaField('claudeCloakCacheTTL');
+  assert.equal(cacheTTLField.sectionId, 'providers');
+  assert.equal(cacheTTLField.type, 'select');
+  assert.deepEqual(
+    cacheTTLField.options?.map((option) => option.value),
+    ['', ...CLAUDE_CLOAK_CACHE_TTLS],
+  );
+  assert.deepEqual(cacheTTLField.yamlPath, ['upstream', 'claude', 'cloak', 'cache-ttl']);
+  assert.equal(cacheTTLField.defaultValue, '');
 
   const prefixField = schemaField('claudeCloakSystemPromptPrefix');
   assert.equal(prefixField.type, 'textarea');
@@ -112,6 +123,7 @@ test('Claude behavior exposes cloak entrypoint from the shared tuple and system-
 
   const group = CONFIG_GROUPS.find((item) => item.id === 'grp_claude_behavior');
   assert.ok(group?.fieldIds.includes('claudeCloakEntrypoint'));
+  assert.ok(group?.fieldIds.includes('claudeCloakCacheTTL'));
   assert.ok(group?.fieldIds.includes('claudeCloakSystemPromptPrefix'));
   assert.ok(group?.fieldIds.includes('claudeCloakSystemPromptPrefixFile'));
 });

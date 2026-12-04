@@ -388,3 +388,53 @@ test('Claude cloak system-prompt prefix and prefix file round-trip and prune emp
   assert.equal(currentDoc.has('upstream'), false);
   assert.equal(currentDoc.toString(), serverDoc.toString());
 });
+
+test('Claude cloak cache TTL normalizes padded/mixed-case/blank server values, clears, and prunes cleanly', () => {
+  const field = schemaField('claudeCloakCacheTTL');
+  for (const [raw, expected] of [['" 5M "', '5m'], ['" 1H "', '1h']] as const) {
+    const paddedYaml = `upstream:\n  claude:\n    cloak:\n      cache-ttl: ${raw}\n`;
+    const serverDoc = parseDocument(paddedYaml);
+    const currentDoc = parseDocument(paddedYaml);
+
+    assert.equal(getFieldSemanticValue(serverDoc, field), expected);
+    assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), true);
+
+    const nextValue = expected === '5m' ? '1h' : '5m';
+    updateFieldWithBaseline(currentDoc, serverDoc, field, nextValue);
+    assert.equal(getFieldSemanticValue(currentDoc, field), nextValue);
+    assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), false);
+
+    // Reverting to the normalized baseline value restores the original server node cleanly.
+    updateFieldWithBaseline(currentDoc, serverDoc, field, expected);
+    assert.equal(currentDoc.toString(), serverDoc.toString());
+    assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), true);
+
+    // Resetting a configured TTL to default ('') removes the key and marks dirty.
+    updateFieldWithBaseline(currentDoc, serverDoc, field, '');
+    assert.equal(currentDoc.hasIn(field.yamlPath), false);
+    assert.equal(getFieldSemanticValue(currentDoc, field), '');
+    assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, [field]), false);
+  }
+
+  // Blank or empty strings normalize to '' without marking the draft dirty.
+  for (const blank of ['""', '"   "']) {
+    const blankYaml = `upstream:\n  claude:\n    cloak:\n      cache-ttl: ${blank}\n`;
+    const blankDoc = parseDocument(blankYaml);
+    assert.equal(getFieldSemanticValue(blankDoc, field), '');
+    assert.equal(isConfigSemanticallyEqual(blankDoc.clone(), blankDoc, [field]), true);
+  }
+
+  // An omitted setting defaults to '' and prunes empty ancestors when reset.
+  const emptyYaml = 'server:\n  port: 8317\n';
+  const emptyServer = parseDocument(emptyYaml);
+  const emptyDraft = parseDocument(emptyYaml);
+  assert.equal(getFieldSemanticValue(emptyServer, field), '');
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, '5m');
+  assert.equal(emptyDraft.getIn(field.yamlPath), '5m');
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), false);
+
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, '');
+  assert.equal(emptyDraft.has('upstream'), false);
+  assert.equal(emptyDraft.toString(), emptyServer.toString());
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), true);
+});
