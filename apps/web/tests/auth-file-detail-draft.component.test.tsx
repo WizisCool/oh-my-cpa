@@ -261,7 +261,7 @@ it('saves per-credential auto-pause override from AuthFileDetailDrawer without t
   api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
   const onSaved = vi.fn();
   const view = renderWithOmc(
-    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
+    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" autoPauseSupported onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
   );
   try {
     await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
@@ -310,11 +310,11 @@ it('hides the auto-pause rule editor on a credential without whole-schedule wind
   }
 });
 
-it('never stores a rule drafted before the credential reported no auto-pause support', async () => {
+it('holds the auto-pause rule inert until the credential confirms support', async () => {
   const api = installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
   serveProviderCatalog(api);
   api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
-  // The capability arrives with the quota reading, so it can turn false after the operator acts.
+  // The capability arrives with the quota reading, so it can change after the drawer opens.
   const control: { setSupported?: (value: boolean | undefined) => void } = {};
   const Harness = () => {
     const [supported, setSupported] = useState<boolean | undefined>(undefined);
@@ -326,14 +326,19 @@ it('never stores a rule drafted before the credential reported no auto-pause sup
   const view = renderWithOmc(<Harness />);
   try {
     await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
-    // Before the reading arrives the editor is offered, and the operator drafts a rule.
+
+    // Unknown: the section is visible so the layout does not jump, and it accepts no input.
     await screen.findByTestId('credential-auto-pause-section');
+    fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));
+    expect(screen.queryByRole('switch', { name: '5-hour window' })).toBeNull();
+
+    // Confirmed: the operator drafts a rule.
+    act(() => control.setSupported?.(true));
     fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));
     fireEvent.click(await screen.findByRole('switch', { name: '5-hour window' }));
 
-    // The reading then reports that this credential cannot be auto-paused at all.
+    // Withdrawn: the draft neither enables Save nor reaches the preference.
     act(() => control.setSupported?.(false));
-
     await waitFor(() => expect(screen.queryByTestId('credential-auto-pause-section')).toBeNull());
     const saveButton = screen.getByRole('button', { name: 'Save Fields' }) as HTMLButtonElement;
     expect(saveButton.disabled).toBe(true);
@@ -561,7 +566,7 @@ it('initializes safe fields when auto-pause is edited first and preserves partia
 
   const onSaved = vi.fn();
   const view = renderWithOmc(
-    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
+    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" autoPauseSupported onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
   );
   try {
     await heldSafeFields.arrived;

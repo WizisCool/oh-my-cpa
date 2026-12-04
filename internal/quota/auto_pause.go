@@ -277,10 +277,11 @@ type AutoPauseBreach struct {
 // classifyAutoPauseWindow decides whether a window is the account-wide 5-hour or
 // weekly limit that gates a credential's whole schedule.
 //
-// A window is named by its kind when the provider states one, and by its length when
-// it states only a duration: xAI's credit window and Meta's usage window report how
-// long they are rather than a fixed kind, so a 5-hour window there is still a 5-hour
-// window. Everything else stays out -- a model-scoped quota, a daily bucket, a
+// A window is named by the kind its provider declares, or by its ID for the providers
+// that name the slot instead, and only a window with no declared kind falls back to its
+// stated length: xAI's credit window and Meta's usage window report how long they are
+// rather than a fixed kind, so a 5-hour window there is still a 5-hour window. Everything
+// else stays out -- a declared custom kind, a model-scoped quota, a daily bucket, a
 // monthly allowance -- because reaching a threshold in those says nothing about the
 // credential's whole schedule.
 func classifyAutoPauseWindow(window QuotaWindow) (isFiveHour, isWeekly bool) {
@@ -300,6 +301,12 @@ func classifyAutoPauseWindow(window QuotaWindow) (isFiveHour, isWeekly bool) {
 		return true, false
 	case "weekly":
 		return false, true
+	}
+	// A kind the provider declares is authoritative: Codex reports a primary window of
+	// 16200 seconds as `custom_4.5h`, and reading that as the five-hour limit would pause a
+	// credential on a window the provider says is not that limit.
+	if window.Kind != "" {
+		return false, false
 	}
 	if window.PeriodHours == nil {
 		return false, false

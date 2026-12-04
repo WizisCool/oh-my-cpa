@@ -77,8 +77,10 @@ faithful expression of either window's threshold, and `capabilities.auto_pause_s
 reports the same rule to the console, which hides the per-credential editor on credentials
 it does not cover. A window is identified by the kind the provider declares, or by its
 length when it declares only a duration — Meta reports `window_duration_mins`, so its
-300-minute window is the 5-hour window. A provider's other windows stay out of it: a
-model-scoped quota, a daily bucket, or a monthly allowance never gates.
+300-minute window is the 5-hour window. A declared kind wins over a similar length: a
+window a provider calls custom keeps that verdict even when it is close to five hours. A
+provider's other windows stay out of it: a model-scoped quota, a daily bucket, or a
+monthly allowance never gates.
 
 Antigravity and plugin credentials publish one quota pool per model group instead. A pool
 exhausting says nothing about the models another pool still serves, and OMC's only
