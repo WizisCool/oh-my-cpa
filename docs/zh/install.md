@@ -17,7 +17,7 @@ Oh My CPA（OMC）需配合 [CLIProxyAPI](https://github.com/router-for-me/CLIPr
 
 ## 发布的 Compose 模板
 
-Docker 路径需要安装了 Compose 插件的 Docker Engine，命令以包含 `curl` 与 `openssl` 的 Linux / macOS Shell 为准。每次发布都会在 `deploy/` 目录与 Release 附件中提供两份模板：
+Docker 路径需要安装了 Compose 插件的 Docker Engine，命令以包含 `curl` 与 `openssl` 的 Linux / macOS Shell 为准。每次发布都会在 `deploy/compose/` 目录与 Release 附件中提供两份模板：
 
 - **`compose.full.yml`**：CPA、OMC 与更新器（[快速开始](quickstart.md)）。
 - **`compose.omc.yml`**：在现有 CPA 旁运行 OMC 与更新器（[独立部署](install/standalone.md)）。

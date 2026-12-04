@@ -22,7 +22,7 @@ A coding agent can follow the same paths: give it [the agent guide](install-for-
 
 The Docker paths need Docker Engine with the Compose plugin; the commands assume a Linux
 or macOS shell with `curl` and `openssl`. Each release publishes two Compose files in
-`deploy/` and as release assets:
+`deploy/compose/` and as release assets:
 
 - **`compose.full.yml`**: CPA, OMC and the updater ([Quickstart](quickstart.md)).
 - **`compose.omc.yml`**: OMC and the updater beside an existing CPA ([Standalone](install/standalone.md)).

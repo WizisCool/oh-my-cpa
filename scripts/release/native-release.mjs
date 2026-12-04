@@ -130,7 +130,7 @@ function buildTargetArchive(target, epoch, output, { root = ROOT, execute = exec
       fs.mkdirSync(path.dirname(path.join(staging, name)), { recursive: true });
       fs.copyFileSync(path.join(root, name), path.join(staging, name));
     }
-    fs.copyFileSync(path.join(root, 'deploy/native.env.example'), path.join(staging, '.env.example'));
+    fs.copyFileSync(path.join(root, 'deploy/native/native.env.example'), path.join(staging, '.env.example'));
     packageNativeArchive(target, staging, output, epoch, execute);
     console.log(`PACKAGED ${target.goos}/${target.goarch}: ${target.archive} (${summarizeBuildSettings(metadata)})`);
   } finally {
@@ -160,7 +160,7 @@ export function finalizeNativeRelease(tag, { root = ROOT } = {}) {
     assert.ok(fs.existsSync(file) && fs.lstatSync(file).isFile(), `Missing native archive: ${target.archive}`);
     assert.ok(fs.statSync(file).size > 0, `Native archive must not be empty: ${target.archive}`);
   }
-  for (const name of INSTALLATION_FILES) fs.copyFileSync(path.join(root, 'deploy', name), path.join(output, name));
+  for (const name of INSTALLATION_FILES) fs.copyFileSync(path.join(root, 'deploy', 'compose', name), path.join(output, name));
   writeReleaseChecksums(output, plan);
   verifyReleaseAssets(output, plan);
 }
@@ -178,7 +178,7 @@ export function buildNativeRelease(tag, { root = ROOT, execute = execFileSync } 
   for (const target of plan) {
     buildTargetArchive(target, epoch, output, { root, execute });
   }
-  for (const name of INSTALLATION_FILES) fs.copyFileSync(path.join(root, 'deploy', name), path.join(output, name));
+  for (const name of INSTALLATION_FILES) fs.copyFileSync(path.join(root, 'deploy', 'compose', name), path.join(output, name));
   writeReleaseChecksums(output, plan);
   verifyReleaseAssets(output, plan);
 }

@@ -7,7 +7,7 @@ const CPA_UPGRADE_IMAGE = 'eceasy/cli-proxy-api:v8.0.2';
 
 export const CpaUpgradeRequired: React.FC = () => {
   const t = useT();
-  const command = `CPA_IMAGE=${CPA_UPGRADE_IMAGE} docker compose -f deploy/compose.full.yml up -d cpa`;
+  const command = `CPA_IMAGE=${CPA_UPGRADE_IMAGE} docker compose -f deploy/compose/compose.full.yml up -d cpa`;
   return (
     <div className="cpa-blocked" data-cpa-upgrade-required>
       <div className="flex flex-col items-center gap-3 py-8 text-center">

@@ -45,7 +45,7 @@ must keep. Every setting is listed in [Environment variables](reference/environm
   `OMCPA_BASE_PATH` is served with a trailing slash; OMC answers the bare prefix with
   a 308 redirect to it. An operator-owned proxy must preserve a configured prefix and
   route both the bare prefix and everything beneath it. At the root, the proxy forwards
-  the site unchanged (`deploy/nginx.conf` and [Remote access](install/remote-access.md#reverse-proxy) show examples); CPA
+  the site unchanged (`deploy/native/nginx.conf` and [Remote access](install/remote-access.md#reverse-proxy) show examples); CPA
   keeps its separate port regardless of OMC's base path. A deployment copied from an
   older minimal example that relied on the former implicit `/omc` default without
   setting the variable must add `OMCPA_BASE_PATH=/omc` before replacing the image if

@@ -17,8 +17,9 @@
 !migrations/
 !migrations/**
 !deploy/
-!deploy/base-path.sh
-!deploy/healthcheck.sh
+!deploy/native/
+!deploy/native/base-path.sh
+!deploy/native/healthcheck.sh
 !deploy/site/
 !deploy/site/docs/
 !deploy/site/docs/package.json

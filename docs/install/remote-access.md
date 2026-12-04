@@ -30,7 +30,7 @@ omc.example.com {
 }
 ```
 
-nginx (terminate TLS in this `server` block and redirect HTTP to HTTPS; see `deploy/nginx.conf` for an upstream Docker-network template):
+nginx (terminate TLS in this `server` block and redirect HTTP to HTTPS; see `deploy/native/nginx.conf` for an upstream Docker-network template):
 
 ```nginx
 server {
