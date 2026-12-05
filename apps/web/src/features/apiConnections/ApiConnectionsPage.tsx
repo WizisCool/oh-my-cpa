@@ -310,7 +310,7 @@ export const ApiConnectionsPage: React.FC = () => {
     setRefreshingBalanceIds(new Set(counts.keys()));
     try {
       // A switch write settles before this runs, so the targeted read must also accept the row
-      // when the operator has just disabled it.
+      // when a later switch in the same burst has already turned it off.
       const response = await api.refreshProviderBalances({ provider_id: apiConnection.id, include_disabled: true });
       await updateApiConnectionBalancesCache(queryClient, response, { provider_id: apiConnection.id });
       const refreshed = response.providers[0];

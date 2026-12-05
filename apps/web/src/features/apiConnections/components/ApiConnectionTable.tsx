@@ -185,8 +185,10 @@ export function ApiConnectionTable({
   if (nextSwitchMotion) setSwitchMotion(nextSwitchMotion);
   const tagMotionRevision = (id: string) => switchMotion.get(id)?.revision ?? 0;
   const handleToggle = React.useCallback((record: ProviderItem, checked: boolean) => {
-    const refreshBalance = canRefreshConnectionBalance(record) ? onToggleBalance : undefined;
-    const pending = { isEnabled: checked, isWaitingForBalance: checked && Boolean(refreshBalance) };
+    // Switching a connection on is what creates a reading; switching it off leaves the cached
+    // balance in place instead of spending an upstream call on a row that no longer serves.
+    const refreshBalance = checked && canRefreshConnectionBalance(record) ? onToggleBalance : undefined;
+    const pending = { isEnabled: checked, isWaitingForBalance: Boolean(refreshBalance) };
     setSwitchMotion((current) => new Map(current).set(record.id, {
       revision: current.get(record.id)?.revision ?? 0,
       pending,
