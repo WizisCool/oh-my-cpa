@@ -13,6 +13,278 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
+func TestAPIConnectionKeepsKeysInOneGroup(t *testing.T) {
+	for _, spec := range providerConfigFamilies {
+		t.Run(string(spec.Family), func(t *testing.T) {
+			fixture := newProviderTestFixture(t)
+			fixture.state.mu.Lock()
+			fixture.state.storedGroups = make(map[string][]map[string]any)
+			fixture.state.mu.Unlock()
+			endpoint := fixture.baseURL + providersEndpoint
+			const keyOne = "fixture-group-one"
+			const keyTwo = "fixture-group-two"
+			path := "?connection=true"
+			body := fmt.Sprintf(`{"family":%q,"name":"Grouped Relay","base_url":"https://group.test","keys":[{"api_key":%q,"weight":3},{"api_key":%q,"weight":7}]}`, spec.Family, keyOne, keyTwo)
+			response, raw := doJSON(t, fixture.client, http.MethodPost, endpoint+path, body)
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("create: %d %s", response.StatusCode, raw)
+			}
+			var result ProviderMutationResponseDTO
+			if err := json.Unmarshal(raw, &result); err != nil {
+				t.Fatal(err)
+			}
+			if len(result.IDs) != 2 || strings.Contains(string(raw), keyOne) || strings.Contains(string(raw), keyTwo) {
+				t.Fatalf("create did not return only positional credential IDs: %s", raw)
+			}
+			_, raw = getJSON(t, fixture.client, endpoint+path+"&include_keys=true")
+			var list ManagementProviderListResponseDTO
+			if err := json.Unmarshal(raw, &list); err != nil {
+				t.Fatal(err)
+			}
+			var connection ProviderItemDTO
+			for _, row := range list.Providers {
+				if row.ID == result.IDs[1] {
+					t.Fatal("second key became an independent API connection")
+				}
+				if row.ID == result.ID {
+					connection = row
+				}
+			}
+			if len(connection.KeyEntries) != 2 || connection.KeyEntries[1].APIKey != keyTwo || connection.KeyEntries[1].Index != 1 {
+				t.Fatal("the API connection did not carry both keys")
+			}
+			_, raw = getJSON(t, fixture.client, endpoint+path)
+			if strings.Contains(string(raw), keyOne) || strings.Contains(string(raw), keyTwo) {
+				t.Fatal("the ordinary grouped response exposed raw keys")
+			}
+		})
+	}
+}
+
+func TestResponsesConnectionMoveEditToggleAndDelete(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = make(map[string][]map[string]any)
+	fixture.state.oaiProviders[0]["api-keys"] = []string{"fixture-one", "fixture-two"}
+	fixture.state.mu.Unlock()
+	if err := fixture.handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fixture.handler.CloseStateCoordinator(context.Background()) })
+	endpoint := fixture.baseURL + providersEndpoint
+	group := "?connection=true"
+	call := func(method, path, body string) []byte {
+		t.Helper()
+		response, raw := doJSON(t, fixture.client, method, endpoint+path, body)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", method, path, response.StatusCode, raw)
+		}
+		return raw
+	}
+	read := func(id string) ProviderItemDTO {
+		t.Helper()
+		var list ManagementProviderListResponseDTO
+		if err := json.Unmarshal(call(http.MethodGet, group+"&include_keys=true", ""), &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, provider := range list.Providers {
+			if provider.ID == id {
+				return provider
+			}
+		}
+		t.Fatalf("connection %s missing", id)
+		return ProviderItemDTO{}
+	}
+	call(http.MethodPut, "/openai-compat-0"+group, `{"family":"codex","name":"Moved relay","base_url":"https://relay.test","keys":[{"source_index":0,"proxy_url":"http://proxy.test","weight":3},{"source_index":1,"weight":7}]}`)
+	first := read("codex-1")
+	if len(first.KeyEntries) != 2 || first.KeyEntries[0].ProxyURL != "http://proxy.test" || first.KeyEntries[1].APIKey != "fixture-two" || len(first.AuthIndexes) != 2 {
+		t.Fatal("protocol migration split the connection or lost key settings")
+	}
+	call(http.MethodPost, "", `{"family":"codex","name":"Separate relay","base_url":"https://relay.test","keys":[{"api_key":"independent"}]}`)
+	call(http.MethodPut, "/codex-3"+group, `{"family":"codex","name":"Separate relay","base_url":"https://relay.test","keys":[{"source_index":0},{"api_key":"independent-second"}]}`)
+	if single := read("codex-3"); len(single.KeyEntries) != 2 || single.KeyEntries[1].APIKey != "independent-second" {
+		t.Fatal("adding a second Responses key did not retain one connection")
+	}
+	call(http.MethodPut, "/codex-1"+group, `{"family":"codex","name":"Moved relay","base_url":"https://relay.test","keys":[{"source_index":0,"proxy_url":"http://proxy.test","weight":3},{"source_index":1,"weight":7},{"api_key":"fixture-three","weight":4}]}`)
+	second := read("codex-1")
+	if len(second.KeyEntries) != 3 || second.KeyEntries[2].APIKey != "fixture-three" || !reflect.DeepEqual(second.AuthIndexes[:2], first.AuthIndexes) {
+		t.Fatal("adding a key did not preserve the group or its credential identities")
+	}
+	if next := read("codex-4"); next.Name != "Separate relay" || next.APIKey != "independent" {
+		t.Fatal("adding a key mixed neighbouring groups or shifted their metadata")
+	}
+	call(http.MethodPatch, "/status"+group, `{"family":"codex","index":1,"disabled":true}`)
+	if !read("codex-1").Disabled || read("codex-4").Disabled {
+		t.Fatal("group status did not apply to all and only the selected connection's keys")
+	}
+	call(http.MethodPut, "/codex-1"+group, `{"family":"claude","name":"Moved relay","base_url":"https://relay.test","disabled":true,"keys":[{"source_index":0,"proxy_url":"http://proxy.test","weight":3},{"source_index":1,"weight":7},{"source_index":2,"weight":4}]}`)
+	if moved := read("claude-1"); len(moved.KeyEntries) != 3 || moved.KeyEntries[2].APIKey != "fixture-three" || !moved.Disabled {
+		t.Fatal("switching between native families did not move the full group")
+	}
+	if next := read("codex-1"); next.Name != "Separate relay" || next.APIKey != "independent" {
+		t.Fatal("moving a whole connection lost its neighbour")
+	}
+	call(http.MethodDelete, "/claude-1"+group, "")
+	fixture.state.mu.Lock()
+	defer fixture.state.mu.Unlock()
+	if len(fixture.state.claudeProviders) != 1 || len(fixture.state.codexProviders) != 3 {
+		t.Fatal("group removal left behind keys or removed another connection")
+	}
+}
+
+func TestConnectionEditPreservesGroupAndKeyOverrideOwnership(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	state := fixture.state
+	state.mu.Lock()
+	groups := []map[string]any{{
+		"name": "team", "base-url": "https://team.test", "prefix": "team", "priority": float64(3), "allow-vertex-signatures": false,
+		"keys": []any{map[string]any{"api-key": "fixture-owner", "prefix": "key", "priority": float64(5), "allow-vertex-signatures": true, "excluded-models": []any{"blocked"}}},
+	}}
+	state.storedGroups = map[string][]map[string]any{"gemini": groups}
+	state.geminiProviders = flattenGroups("gemini", groups, nil)
+	state.mu.Unlock()
+	endpoint := fixture.baseURL + providersEndpoint
+	_, raw := getJSON(t, fixture.client, endpoint+"?connection=true")
+	var listed ManagementProviderListResponseDTO
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	var connection *ProviderItemDTO
+	for _, row := range listed.Providers {
+		if row.ID == "gemini-0" {
+			row := row
+			connection = &row
+		}
+	}
+	if connection == nil {
+		t.Fatal("the grouped list omitted the Gemini connection")
+	}
+	if connection.Prefix != "team" || connection.Behavior == nil || connection.Behavior.AllowVertexSignatures == nil || *connection.Behavior.AllowVertexSignatures {
+		t.Fatal("the connection form received a key override instead of the group defaults")
+	}
+	response, raw := doJSON(t, fixture.client, http.MethodPut, endpoint+"/gemini-0?connection=true", `{"family":"gemini","name":"Team","base_url":"https://team.test","prefix":"team","priority":5,"disabled":true,"keys":[{"source_index":0},{"api_key":"fixture-inherits"}]}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("group edit: %d %s", response.StatusCode, raw)
+	}
+	state.mu.Lock()
+	group := state.storedGroups["gemini"][0]
+	firstRuntime := state.geminiProviders[0]
+	writes := state.putCount
+	state.mu.Unlock()
+	keys := anyList(group["keys"])
+	first, second := keys[0].(map[string]any), keys[1].(map[string]any)
+	if group["priority"] != float64(5) || group["prefix"] != "team" || group["allow-vertex-signatures"] != false || first["priority"] != float64(5) || first["prefix"] != "key" || first["allow-vertex-signatures"] != true || second["prefix"] != nil || second["allow-vertex-signatures"] != nil {
+		t.Fatal("group edit rewrote override ownership or copied an override to the new key")
+	}
+	if !reflect.DeepEqual(firstRuntime["excluded-models"], []any{"blocked", "*"}) && !reflect.DeepEqual(firstRuntime["excluded-models"], []any{"*", "blocked"}) {
+		t.Fatal("group disable lost an existing exclusion or its disabled marker")
+	}
+	response, raw = doJSON(t, fixture.client, http.MethodPut, endpoint+"/gemini-0?connection=true", `{"family":"openai-compatibility","name":"Team","base_url":"https://team.test","disabled":true}`)
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), providerModelExclusionsCode) {
+		t.Fatalf("migration cannot preserve key exclusions: %d %s", response.StatusCode, raw)
+	}
+	state.mu.Lock()
+	if state.putCount != writes {
+		state.mu.Unlock()
+		t.Fatal("rejected protocol change reached CPA")
+	}
+	// Both keys now explicitly override the default. Moving the connection must
+	// keep the default for credentials that are added after the move.
+	second["prefix"] = "key"
+	state.geminiProviders = flattenGroups("gemini", state.storedGroups["gemini"], state.geminiProviders)
+	state.mu.Unlock()
+	response, raw = doJSON(t, fixture.client, http.MethodPut, endpoint+"/gemini-0?connection=true", `{"family":"interactions","name":"Team","base_url":"https://team.test","prefix":"team","disabled":true}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("native protocol change: %d %s", response.StatusCode, raw)
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	destination := state.storedGroups["interactions"][0]
+	if destination["prefix"] != "team" {
+		t.Fatal("protocol change replaced the group default with a key override")
+	}
+	for _, key := range anyList(destination["keys"]) {
+		if key.(map[string]any)["prefix"] != "key" {
+			t.Fatal("protocol change lost a key override")
+		}
+	}
+}
+
+func TestConnectionMetadataSaveKeepsGroupProxyInheritance(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	state := fixture.state
+	state.mu.Lock()
+	groups := []map[string]any{{
+		"name": "team", "base-url": "https://team.test", "proxy-url": "http://group-proxy.test",
+		"keys": []any{map[string]any{"api-key": "fixture-inherits"}},
+	}}
+	state.storedGroups = map[string][]map[string]any{"codex": groups}
+	state.codexProviders = flattenGroups("codex", groups, nil)
+	state.mu.Unlock()
+	endpoint := fixture.baseURL + providersEndpoint + "/codex-0?connection=true"
+	response, raw := doJSON(t, fixture.client, http.MethodPut, endpoint, `{"family":"codex","name":"Renamed","base_url":"https://team.test"}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("metadata save: %d %s", response.StatusCode, raw)
+	}
+	state.mu.Lock()
+	key := anyList(state.storedGroups["codex"][0]["keys"])[0].(map[string]any)
+	state.mu.Unlock()
+	if _, has := key["proxy-url"]; has {
+		t.Fatal("a metadata save turned the group proxy into a key override")
+	}
+}
+
+func TestConnectionMoveRefusesDistinctRetryPolicies(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	state := fixture.state
+	state.mu.Lock()
+	groups := []map[string]any{{
+		"name": "team", "base-url": "https://team.test", "request-retry": float64(2),
+		"keys": []any{map[string]any{"api-key": "fixture-fast", "request-retry": float64(5)}, map[string]any{"api-key": "fixture-inherits"}},
+	}}
+	state.storedGroups = map[string][]map[string]any{"gemini": groups}
+	state.geminiProviders = flattenGroups("gemini", groups, nil)
+	state.mu.Unlock()
+	response, raw := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-0?connection=true", `{"family":"openai-compatibility","name":"Team","base_url":"https://team.test"}`)
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), providerDistinctPolicyCode) {
+		t.Fatalf("a move that would flatten different retry policies was not refused: %d %s", response.StatusCode, raw)
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.putCount != 0 {
+		t.Fatal("refused protocol change reached CPA")
+	}
+}
+
+func TestConnectionEditRefusesToActivateHiddenDuplicate(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	groups := []map[string]any{
+		{"name": "main", "base-url": "https://relay.test", "keys": []any{map[string]any{"api-key": "fixture-active"}}},
+		{"name": "neighbour", "base-url": "https://relay.test", "keys": []any{map[string]any{"api-key": "fixture-active"}, map[string]any{"api-key": "fixture-neighbour"}}},
+	}
+	fixture.state.storedGroups = map[string][]map[string]any{"codex": groups}
+	runtime := flattenGroups("codex", groups, nil)
+	fixture.state.codexProviders = []map[string]any{runtime[0], runtime[2]}
+	fixture.state.mu.Unlock()
+	endpoint := fixture.baseURL + providersEndpoint + "/codex-0?connection=true"
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		body := ""
+		if method == http.MethodPut {
+			body = `{"family":"codex","name":"Rotated","base_url":"https://relay.test","keys":[{"source_index":0,"api_key":"fixture-replacement"}]}`
+		}
+		response, raw := doJSON(t, fixture.client, method, endpoint, body)
+		if response.StatusCode != http.StatusConflict || !strings.Contains(string(raw), providerStaleIdentityCode) {
+			t.Fatalf("%s allowed a change that could activate a hidden key: %d %s", method, response.StatusCode, raw)
+		}
+	}
+	fixture.state.mu.Lock()
+	defer fixture.state.mu.Unlock()
+	if fixture.state.putCount != 0 {
+		t.Fatal("an ambiguous connection write reached CPA")
+	}
+}
+
 func TestConfigProviderSavesEveryKey(t *testing.T) {
 	for _, spec := range providerConfigFamilies {
 		for _, isCreate := range []bool{true, false} {
@@ -254,4 +526,25 @@ func TestConfigProviderMultiKeySaveSafety(t *testing.T) {
 			t.Error("CPA did not commit the complete credential batch")
 		}
 	})
+}
+
+func TestConnectionDeleteRequiresConfirmedCredentials(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	groups := []map[string]any{{
+		"name": "team", "base-url": "https://team.test",
+		"keys": []any{map[string]any{"api-key": "fixture-one"}, map[string]any{"api-key": "fixture-two"}},
+	}}
+	fixture.state.storedGroups = map[string][]map[string]any{"codex": groups}
+	fixture.state.codexProviders = flattenGroups("codex", groups, nil)
+	fixture.state.mu.Unlock()
+	response, raw := doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/codex-0?connection=true&expected_auth_indexes=stale-index", "")
+	if response.StatusCode != http.StatusConflict || !strings.Contains(string(raw), providerStaleIdentityCode) {
+		t.Fatalf("delete accepted an unconfirmed credential list: %d %s", response.StatusCode, raw)
+	}
+	fixture.state.mu.Lock()
+	defer fixture.state.mu.Unlock()
+	if fixture.state.putCount != 0 {
+		t.Fatal("refused connection delete reached CPA")
+	}
 }

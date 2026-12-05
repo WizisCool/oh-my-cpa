@@ -47,4 +47,46 @@ export async function runApiConnectionsAcceptance({ appURL, page, checkEventuall
       await drawer.waitFor({ state: 'hidden' });
     }
   }
+
+  // The browser edits one connection while CPA's runtime still has three keys.
+  await list.getByRole('button', { name: /^(编辑|Edit): Acceptance Relay$/ }).click();
+  await connectionName.waitFor();
+  const addKey = drawer.getByRole('button', { name: /添加密钥条目|Add Key Entry/ });
+  const keyInputs = drawer.getByPlaceholder(/api key|API 密钥/i);
+  await addKey.click();
+  await keyInputs.last().fill('acceptance-relay-key-0002');
+  await drawer.getByRole('combobox', { name: /驱动类型 \/ 协议|Driver \/ Protocol/ }).click();
+  await page.getByRole('option', { name: /^Codex \(Response\)/ }).click();
+  const saveConnection = async (id, expectedKeys) => {
+    const result = page.waitForResponse((response) => response.request().method() === 'PUT'
+      && new URL(response.url()).pathname.endsWith(`/management/providers/${id}`));
+    await drawer.getByRole('button', { name: /^(保存|Save)$/ }).click();
+    const response = await result;
+    const { family, keys } = response.request().postDataJSON();
+    const count = keys.filter(({ api_key }) => api_key?.trim()).length;
+    if (family !== 'codex' || count !== expectedKeys) {
+      throw new Error(`Expected ${expectedKeys} Responses keys from the editor, got ${count} for ${family}`);
+    }
+    const { code, id: savedId } = await response.json();
+    if (!response.ok()) throw new Error(`Saving the Responses connection returned ${response.status()} (${code ?? 'no code'})`);
+    return savedId;
+  };
+  const migratedID = await saveConnection(keyedConnectionId, 2);
+  const readGrouped = async (count) => {
+    const response = await page.request.get(`${appURL}/api/v1/management/providers?connection=true&include_keys=true`);
+    if (!response.ok()) return undefined;
+    const { providers } = await response.json();
+    const matching = providers?.filter((entry) => entry.name === connections[0].name);
+    if (matching?.length !== 1 || matching[0].id !== migratedID || matching[0].family !== 'codex' || matching[0].key_entries?.length !== count) return undefined;
+    return matching[0];
+  };
+  let migrated;
+  await checkEventually('the two keys move to one Responses connection', async () => Boolean(migrated = await readGrouped(2)));
+  if (!migrated) return;
+  await page.goto(`${connectionsPath}?provider=${encodeURIComponent(migrated.id)}`, { waitUntil: 'domcontentloaded' });
+  await connectionName.waitFor();
+  await addKey.click();
+  await keyInputs.last().fill('acceptance-relay-key-0003');
+  await saveConnection(migrated.id, 3);
+  await checkEventually('adding a key retains one Responses connection after readback', async () => Boolean(await readGrouped(3)));
 }

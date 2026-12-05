@@ -903,17 +903,20 @@ export const api = {
 
   async getManagementProviders(
     includeKeys = false,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; connection?: boolean },
   ): Promise<{ providers: ProviderItem[]; total: number }> {
+    const params = new URLSearchParams();
+    if (includeKeys) params.set('include_keys', 'true');
+    if (options?.connection) params.set('connection', 'true');
     return request<{ providers: ProviderItem[]; total: number }>(
-      `/management/providers${includeKeys ? '?include_keys=true' : ''}`,
+      `/management/providers${params.size ? `?${params}` : ''}`,
       { method: 'GET', signal: options?.signal },
     );
   },
 
   async getProviderBalances(options?: { providerId?: string; signal?: AbortSignal }): Promise<import('../types/providers').ProviderBalancesResponse> {
-    const query = options?.providerId ? `?provider_id=${encodeURIComponent(options.providerId)}` : '';
-    return request<import('../types/providers').ProviderBalancesResponse>(`/management/providers/balances${query}`, {
+    const query = options?.providerId ? `&provider_id=${encodeURIComponent(options.providerId)}` : '';
+    return request<import('../types/providers').ProviderBalancesResponse>(`/management/providers/balances?connection=true${query}`, {
       method: 'GET',
       signal: options?.signal,
     });
@@ -922,7 +925,7 @@ export const api = {
   async refreshProviderBalances(
     payload: import('../types/providers').RefreshProviderBalancesPayload = {},
   ): Promise<import('../types/providers').ProviderBalancesResponse> {
-    return request<import('../types/providers').ProviderBalancesResponse>('/management/providers/balances/refresh', {
+    return request<import('../types/providers').ProviderBalancesResponse>('/management/providers/balances/refresh?connection=true', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -947,7 +950,7 @@ export const api = {
   },
 
   async updateManagementProvider(id: string, payload: SaveProviderPayload): Promise<{ status: string; id: string; ids?: string[] }> {
-    return request<{ status: string; id: string; ids?: string[] }>(`/management/providers/${encodeURIComponent(id)}`, {
+    return request<{ status: string; id: string; ids?: string[] }>(`/management/providers/${encodeURIComponent(id)}?connection=true`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
@@ -963,7 +966,7 @@ export const api = {
     name: string,
     options: { expectedAuthIndex?: string; expectedName?: string },
   ): Promise<{ status: string; id: string; name: string }> {
-    return request<{ status: string; id: string; name: string }>(`/management/providers/${encodeURIComponent(id)}/name`, {
+    return request<{ status: string; id: string; name: string }>(`/management/providers/${encodeURIComponent(id)}/name?connection=true`, {
       method: 'PUT',
       body: JSON.stringify({
         name,
@@ -973,8 +976,11 @@ export const api = {
     });
   },
 
-  async deleteManagementProvider(id: string): Promise<{ status: string }> {
-    return request<{ status: string }>(`/management/providers/${encodeURIComponent(id)}`, {
+  async deleteManagementProvider(id: string, expectedAuthIndex?: string, expectedAuthIndexes?: string[]): Promise<{ status: string; ids?: string[] }> {
+    const params = new URLSearchParams({ connection: 'true' });
+    if (expectedAuthIndex) params.set('expected_auth_index', expectedAuthIndex);
+    if (expectedAuthIndexes?.length) params.set('expected_auth_indexes', expectedAuthIndexes.join(','));
+    return request<{ status: string; ids?: string[] }>(`/management/providers/${encodeURIComponent(id)}?${params}`, {
       method: 'DELETE',
     });
   },
@@ -1012,7 +1018,7 @@ export const api = {
     disabled: boolean,
     options: { signal?: AbortSignal; expectedAuthIndex?: string; expectedName?: string } = {},
   ): Promise<{ status: string; disabled: boolean }> {
-    return request<{ status: string; disabled: boolean }>('/management/providers/status', {
+    return request<{ status: string; disabled: boolean }>('/management/providers/status?connection=true', {
       method: 'PATCH',
       body: JSON.stringify({
         family,

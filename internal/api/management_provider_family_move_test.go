@@ -516,3 +516,26 @@ func TestProviderProtocolChangeCarriesOrStripsAllowVertexSignatures(t *testing.T
 		}
 	})
 }
+
+func TestProviderProtocolChangeStripsKeyLevelVertexSignatureOverride(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	groups := []map[string]any{{
+		"name": "team", "base-url": "https://relay.test/v1", "allow-vertex-signatures": false,
+		"keys": []any{map[string]any{"api-key": "sk-gem-raw", "allow-vertex-signatures": true}},
+	}}
+	fixture.state.storedGroups = map[string][]map[string]any{"gemini": groups}
+	fixture.state.geminiProviders = flattenGroups("gemini", groups, nil)
+	fixture.state.mu.Unlock()
+	resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-0?connection=true",
+		`{"family":"claude","name":"Moved","base_url":"https://relay.test/v1"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("gemini -> claude failed: %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	defer fixture.state.mu.Unlock()
+	keys := anyList(fixture.state.storedGroups["claude"][0]["keys"])
+	if _, has := keys[0].(map[string]any)["allow-vertex-signatures"]; has {
+		t.Fatalf("moved claude key kept a key-level allow-vertex-signatures override: %#v", keys[0])
+	}
+}

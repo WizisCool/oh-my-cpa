@@ -220,12 +220,18 @@ func (h *Handler) shiftProviderMetadataAfterDelete(ctx context.Context, idPrefix
 
 // moveProviderMetadata shifts the source family's positional overlays and copies
 // the moved row's identity to every destination row in the same local transaction.
-func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, newIDs []string, edit providerMetadataEdit) error {
+func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, sourceCount int, newIDs []string, edit providerMetadataEdit) error {
 	family, index, err := parseProviderID(oldID)
 	if err != nil {
 		return err
 	}
 	prefix := idPrefixForFamily(family)
+	remap := func(position int) (int, bool) {
+		if position >= index+sourceCount {
+			return position - sourceCount, true
+		}
+		return position, position < index
+	}
 	encoded := make(map[string]string, len(positionalProviderOverlays))
 	for _, preference := range positionalProviderOverlays {
 		values, err := h.loadStringPreference(ctx, preference)
@@ -234,7 +240,7 @@ func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, newIDs
 		}
 		keyPrefix := overlayKeyPrefix[preference]
 		value := edit.value(preference, values[keyPrefix+oldID])
-		values = shiftPositionalProviderIDs(values, keyPrefix+prefix, index)
+		values = remapProviderPositions(values, keyPrefix+prefix, remap)
 		for _, id := range newIDs {
 			delete(values, keyPrefix+id)
 			if value != "" {
@@ -247,7 +253,7 @@ func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, newIDs
 		}
 		encoded[preference] = string(document)
 	}
-	return h.repo.PutProviderPreferencesAfterDelete(ctx, encoded, prefix, index)
+	return h.repo.PutProviderPreferencesAfterRemap(ctx, encoded, prefix, remap)
 }
 
 // idPrefixForFamily is the positional id prefix a family's rows carry.

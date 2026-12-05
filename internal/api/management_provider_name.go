@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -45,6 +46,7 @@ type PutProviderNameResponseDTO struct {
 // @Security CookieAuth
 // @Param id path string true "Provider ID"
 // @Param body body PutProviderNameRequestDTO true "Provider display name and stale-index guard"
+// @Param connection query boolean false "Name the whole CPA configuration group"
 // @Success 200 {object} PutProviderNameResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
@@ -89,7 +91,7 @@ func (h *Handler) putManagementProviderName(writer http.ResponseWriter, request 
 		writeAuditFailure(writer, "audit log failure; rename aborted")
 		return
 	}
-	precondition := patchProviderStatusRequest{ExpectedAuthIndex: payload.ExpectedAuthIndex, ExpectedName: payload.ExpectedName}
+	precondition := patchProviderStatusRequest{ExpectedAuthIndex: payload.ExpectedAuthIndex, ExpectedName: payload.ExpectedName, isConnection: isConnectionRequest(request)}
 	if err := h.writeProviderName(request.Context(), client, id, family, index, name, precondition); err != nil {
 		_ = h.recordAudit(request, action, "provider", id, "failure", map[string]any{"error": err.Error()})
 		writeProviderWriteError(writer, err)
@@ -110,8 +112,15 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 		return err
 	}
 
+	ids := []string{id}
 	if spec, ok := lookupProviderConfigFamily(family); ok {
-		entries, err := client.ConfigAPIKeys(ctx, spec.Family)
+		var entries []management.ConfigAPIKey
+		var err error
+		if precondition.isConnection {
+			entries, err = client.EditableConfigAPIKeys(ctx, spec.Family)
+		} else {
+			entries, err = client.ConfigAPIKeys(ctx, spec.Family)
+		}
 		if err != nil {
 			return err
 		}
@@ -120,6 +129,15 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 		}
 		if err := precondition.verifyAuthIndex(entries[index].AuthIndex); err != nil {
 			return err
+		}
+		if precondition.isConnection {
+			start, end, complete := management.ConfigKeyGroupSpan(entries, index)
+			if start != index || !complete {
+				return providerConnectionError(management.ErrProviderSourceConflict)
+			}
+			for position := start + 1; position < end; position++ {
+				ids = append(ids, fmt.Sprintf("%s%d", spec.IDPrefix, position))
+			}
 		}
 	} else {
 		response, err := client.OpenAICompatibility(ctx)
@@ -139,13 +157,20 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 	if err != nil {
 		return newProviderWriteError(http.StatusInternalServerError, "failed to read provider names")
 	}
-	if names[id] == name {
-		return nil
+	changed := false
+	for _, id := range ids {
+		if names[id] == name {
+			continue
+		}
+		changed = true
+		if name == "" {
+			delete(names, id)
+		} else {
+			names[id] = name
+		}
 	}
-	if name == "" {
-		delete(names, id)
-	} else {
-		names[id] = name
+	if !changed {
+		return nil
 	}
 	if err := h.saveStringPreferences(ctx, map[string]map[string]string{repository.PreferenceProviderNames: names}); err != nil {
 		return newProviderWriteError(http.StatusInternalServerError, "failed to store the name")

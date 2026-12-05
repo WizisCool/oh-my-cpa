@@ -177,13 +177,12 @@ it('saves a changed protocol with the original identity and refreshes migrated i
     expect((protocol as HTMLInputElement).disabled).toBe(false);
     fireEvent.mouseDown(protocol);
     fireEvent.click(await screen.findByText('Codex (Response) (codex)'));
-    expect(await screen.findByText(/Saving creates a separate connection for each key/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes()).toHaveLength(3));
     expect(writes()[0].path).toMatch(/\/management\/providers\/openai-compat-0$/);
     expect(writes()[0].body).toMatchObject({
       family: 'codex', expected_name: 'relay', name: 'Relay', base_url: PROVIDER.base_url, website: PROVIDER.website,
-      keys: [{ api_key: 'fixture-key-one', weight: 3 }, { api_key: 'fixture-key-two', weight: 4 }],
+      keys: [{ api_key: 'fixture-key-one', source_index: 0, weight: 3 }, { api_key: 'fixture-key-two', source_index: 1, weight: 4 }],
       model_entries: [{ name: 'model-one', alias: 'one', image: false, options: { max_context_length: 32000 } }],
     });
     expect(writes()[2].body).toEqual({ 'openai-compat-0': 'Anthropic', 'codex-1': 'DeepSeek', 'codex-2': 'DeepSeek' });

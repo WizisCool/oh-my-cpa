@@ -191,6 +191,7 @@ type balanceProviderTarget struct {
 // @Produce json
 // @Security CookieAuth
 // @Param provider_id query string false "Optional provider ID to read cached balance for a single provider, including disabled connections"
+// @Param connection query boolean false "Return balance observations by CPA configuration group"
 // @Success 200 {object} ProviderBalancesResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
@@ -208,6 +209,9 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 		return
 	}
 
+	if isConnectionRequest(request) {
+		items = groupProviderConnections(items)
+	}
 	targets, _ := h.balanceTargetsFromProviders(request.Context(), items)
 	// The price marker is independent of whether a connection may be read, so its calendar comes
 	// from every recognized DeepSeek target before the list drops disabled balance rows.
@@ -256,6 +260,7 @@ func (h *Handler) RefreshChineseHolidays(ctx context.Context) {
 // @Produce json
 // @Security CookieAuth
 // @Param body body RefreshProviderBalancesRequestDTO false "Optional stored provider ID(s) or unsaved draft credentials"
+// @Param connection query boolean false "Refresh stored balance observations by CPA configuration group"
 // @Success 200 {object} ProviderBalancesResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
@@ -293,6 +298,9 @@ func (h *Handler) refreshProviderBalances(writer http.ResponseWriter, request *h
 		return
 	}
 
+	if isConnectionRequest(request) {
+		items = groupProviderConnections(items)
+	}
 	allTargets, _ := h.balanceTargetsFromProviders(request.Context(), items)
 	selectedTargets, err := filterBalanceTargets(allTargets, req)
 	if err != nil {

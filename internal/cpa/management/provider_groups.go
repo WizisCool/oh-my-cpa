@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -21,7 +22,96 @@ import (
 
 // keyGroupOrigin ties an editable entry to the stored group it was read from.
 type keyGroupOrigin struct {
-	group map[string]any
+	group      map[string]any
+	index      int
+	hasIndex   bool
+	isExplicit bool
+}
+
+func (e ConfigAPIKey) HasConfigGroup() bool { return e.origin != nil }
+
+// SharesConfigGroup compares storage ownership, not the group's display name.
+func (e ConfigAPIKey) SharesConfigGroup(other ConfigAPIKey) bool {
+	return e.origin != nil && e.origin == other.origin
+}
+
+// ConfigKeyGroupSpan identifies a configuration group in the flattened runtime list.
+func ConfigKeyGroupSpan(entries []ConfigAPIKey, index int) (start, end int, complete bool) {
+	start, end = index, index+1
+	origin := entries[index].origin
+	if origin == nil || !origin.hasIndex {
+		return start, end, false
+	}
+	for start > 0 && entries[start-1].origin == origin {
+		start--
+	}
+	for end < len(entries) && entries[end].origin == origin {
+		end++
+	}
+	keys, _ := origin.group["keys"].([]any)
+	return start, end, end-start == len(keys)
+}
+
+// GroupConfigAPIKeys gives new credentials one stored group. Differences in
+// effective settings remain key overrides; the common endpoint belongs to the group.
+func GroupConfigAPIKeys(entries []ConfigAPIKey, name string) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	fields := make([]map[string]any, len(entries))
+	for i, entry := range entries {
+		var err error
+		fields[i], err = wireObject(entry)
+		if err != nil {
+			return err
+		}
+	}
+	baseline := map[string]any{"name": name}
+	for _, field := range groupSharedFields {
+		baseline[field] = nil
+	}
+	group := settleGroupFields(baseline, fields)
+	for field, value := range group {
+		if value == nil {
+			delete(group, field)
+		}
+	}
+	group["name"] = name
+	if first := entries[0].pool; first != nil && first.hasGroup {
+		group["connection-pool"] = first.rawGroup
+	}
+	origin := &keyGroupOrigin{group: group}
+	for i := range entries {
+		entries[i].origin = origin
+	}
+	return nil
+}
+
+// NewGroupKey inherits a group's defaults without inheriting the first
+// credential's explicit overrides or runtime identity.
+func (e ConfigAPIKey) NewGroupKey() (ConfigAPIKey, error) {
+	if e.origin == nil {
+		return ConfigAPIKey{}, nil
+	}
+	fields := make(map[string]any, len(e.origin.group))
+	for field, value := range e.origin.group {
+		if field != "name" && field != "keys" {
+			fields[field] = value
+		}
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return ConfigAPIKey{}, err
+	}
+	var result ConfigAPIKey
+	if err := json.Unmarshal(data, &result); err != nil {
+		return ConfigAPIKey{}, err
+	}
+	result.origin = e.origin
+	result.groupKeyIndex = -1
+	result.runtimeBaseURL = e.runtimeBaseURL
+	result.pool, err = storedConfigKeyPool(e.origin.group, nil)
+	return result, err
 }
 
 // groupSharedFields use whole-value inheritance. Nested connection-pool blocks
@@ -101,7 +191,7 @@ type storedKey struct {
 func flattenKeyGroups(groups []map[string]any) []storedKey {
 	var out []storedKey
 	for groupIndex, group := range groups {
-		origin := &keyGroupOrigin{group: group}
+		origin := &keyGroupOrigin{group: group, index: groupIndex, hasIndex: true}
 		keys, _ := group["keys"].([]any)
 		for keyIndex, rawKey := range keys {
 			key, ok := rawKey.(map[string]any)
@@ -147,6 +237,10 @@ func (c *Client) EditableConfigAPIKeys(ctx context.Context, family ConfigKeyFami
 	if err != nil {
 		return nil, err
 	}
+	return editableConfigAPIKeys(family, runtime, groups)
+}
+
+func editableConfigAPIKeys(family ConfigKeyFamily, runtime []ConfigAPIKey, groups []map[string]any) ([]ConfigAPIKey, error) {
 	stored := flattenKeyGroups(groups)
 	entries := make([]ConfigAPIKey, len(runtime))
 	// Matching moves forward only, so of two stored keys with the same API key
@@ -169,6 +263,7 @@ func (c *Client) EditableConfigAPIKeys(ctx context.Context, family ConfigKeyFami
 			}
 			entry.AuthIndex = live.AuthIndex
 			entry.origin = stored[j].origin
+			entry.groupKeyIndex = stored[j].keyIndex
 			keys := entry.origin.group["keys"].([]any)
 			rawKey := keys[stored[j].keyIndex].(map[string]any)
 			if rawVal, has := rawKey["allow-vertex-signatures"]; has {
@@ -261,7 +356,13 @@ func regroupConfigKeys(family string, entries []ConfigAPIKey) ([]map[string]any,
 	}
 	settled := map[*keyGroupOrigin]map[string]any{}
 	for origin, groupMembers := range members {
-		settled[origin] = settleGroupFields(origin.group, groupMembers)
+		if origin.isExplicit {
+			settled[origin] = maps.Clone(origin.group)
+			delete(settled[origin], "name")
+			delete(settled[origin], "keys")
+		} else {
+			settled[origin] = settleGroupFields(origin.group, groupMembers)
+		}
 	}
 
 	for _, entry := range entries {
@@ -288,9 +389,33 @@ func regroupConfigKeys(family string, entries []ConfigAPIKey) ([]map[string]any,
 	var openOrigin *keyGroupOrigin
 	var openGroup map[string]any
 	for i, entryFields := range fields {
+		for field := range entries[i].stripGroupFields {
+			delete(entryFields, field)
+		}
 		origin := entries[i].origin
 		if origin != nil {
 			if key, fits := keyWithinGroup(entryFields, settled[origin]); fits {
+				if origin.isExplicit {
+					// Equal effective values do not erase an explicit key override.
+					if _, isExistingGroup := origin.group["keys"]; isExistingGroup {
+						for field, raw := range entries[i].groupKeyOverrides {
+							if !entries[i].stripGroupFields[field] {
+								key[field] = raw
+							}
+						}
+					} else {
+						for field, raw := range entries[i].groupKeyOverrides {
+							if entries[i].stripGroupFields[field] {
+								continue
+							}
+							if value, has := entryFields[field]; has {
+								key[field] = value
+							} else if field == "allow-vertex-signatures" && raw == false && familySupportsVertexSignatures(family) {
+								key[field] = false
+							}
+						}
+					}
+				}
 				if !entries[i].AllowVertexSignatures && entries[i].explicitAllowVertexSignaturesFalse {
 					key["allow-vertex-signatures"] = false
 				}
@@ -452,6 +577,10 @@ func keyWithinGroup(entryFields map[string]any, shared map[string]any) (map[stri
 		}
 	}
 	return key, true
+}
+
+func familySupportsVertexSignatures(family string) bool {
+	return family == string(ConfigFamilyGemini) || family == string(ConfigFamilyInteractions)
 }
 
 func isGroupSharedField(field string) bool {

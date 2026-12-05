@@ -7394,6 +7394,12 @@
             "description": "Include raw API keys (audited fail-closed; refused in demo)",
             "name": "include_keys",
             "in": "query"
+          },
+          {
+            "type": "boolean",
+            "description": "List one API connection per CPA configuration group",
+            "name": "connection",
+            "in": "query"
           }
         ],
         "responses": {
@@ -7429,7 +7435,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Add a new upstream AI provider entry to CPA configuration and save local display metadata.",
+        "description": "Add a new upstream AI provider entry to CPA configuration and save local display metadata. A config API-key family's submitted keys are stored as one CPA configuration group, and the response names every credential position in `ids`.",
         "consumes": [
           "application/json"
         ],
@@ -7524,6 +7530,12 @@
             "description": "Optional provider ID to read cached balance for a single provider, including disabled connections",
             "name": "provider_id",
             "in": "query"
+          },
+          {
+            "type": "boolean",
+            "description": "Return balance observations by CPA configuration group",
+            "name": "connection",
+            "in": "query"
           }
         ],
         "responses": {
@@ -7580,6 +7592,12 @@
             "schema": {
               "$ref": "#/definitions/api.RefreshProviderBalancesRequestDTO"
             }
+          },
+          {
+            "type": "boolean",
+            "description": "Refresh stored balance observations by CPA configuration group",
+            "name": "connection",
+            "in": "query"
           }
         ],
         "responses": {
@@ -7799,6 +7817,12 @@
             "schema": {
               "$ref": "#/definitions/api.patchProviderStatusRequest"
             }
+          },
+          {
+            "type": "boolean",
+            "description": "Enable or disable all keys in the CPA configuration group",
+            "name": "connection",
+            "in": "query"
           }
         ],
         "responses": {
@@ -7866,7 +7890,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Update an existing upstream AI provider entry by positional ID.",
+        "description": "Update an existing upstream AI provider entry by positional ID. With `connection=true`, the request edits or moves the whole CPA configuration group: `keys` carry the group's credentials, and `ids` reports their new positions.",
         "consumes": [
           "application/json"
         ],
@@ -7893,6 +7917,12 @@
             "schema": {
               "$ref": "#/definitions/api.SaveProviderRequest"
             }
+          },
+          {
+            "type": "boolean",
+            "description": "Edit or move the whole CPA configuration group",
+            "name": "connection",
+            "in": "query"
           }
         ],
         "responses": {
@@ -7958,7 +7988,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Archive provider identity metadata and delete the configured provider entry by positional ID.",
+        "description": "Archive provider identity metadata and delete the configured provider entry by positional ID. With `connection=true`, the whole CPA configuration group is deleted and `ids` names the credential positions it held.",
         "produces": [
           "application/json"
         ],
@@ -7973,6 +8003,24 @@
             "name": "id",
             "in": "path",
             "required": true
+          },
+          {
+            "type": "boolean",
+            "description": "Delete the whole CPA configuration group",
+            "name": "connection",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "Require this runtime credential at the given position",
+            "name": "expected_auth_index",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "Comma-separated runtime credentials the connection must still hold",
+            "name": "expected_auth_indexes",
+            "in": "query"
           }
         ],
         "responses": {
@@ -8061,6 +8109,12 @@
             "schema": {
               "$ref": "#/definitions/api.PutProviderNameRequestDTO"
             }
+          },
+          {
+            "type": "boolean",
+            "description": "Name the whole CPA configuration group",
+            "name": "connection",
+            "in": "query"
           }
         ],
         "responses": {
@@ -18208,6 +18262,13 @@
             }
           ]
         },
+        "connection_member_ids": {
+          "description": "ConnectionMemberIDs keep links to individual runtime credentials addressable\nfrom the configuration group view.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "connection_pool": {
           "$ref": "#/definitions/api.ProviderConnectionPoolGroupDTO"
         },
@@ -19388,6 +19449,13 @@
         },
         "expected_auth_index": {
           "type": "string"
+        },
+        "expected_auth_indexes": {
+          "description": "ExpectedAuthIndexes guards positional key references in a group edit.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "expected_name": {
           "type": "string"

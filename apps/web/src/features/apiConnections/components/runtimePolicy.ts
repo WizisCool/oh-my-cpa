@@ -89,13 +89,12 @@ export function buildRuntimePolicy(draft: RuntimePolicyDraft, supportsErrorRules
 }
 
 /** Only the switches the family has: CPA refuses a configuration naming any other. */
-export function buildBehavior(draft: BehaviorDraft, switches: ProviderBehaviorSwitch[] | undefined): ProviderBehavior | undefined {
-  if (!switches || switches.length === 0) return undefined;
+export function buildBehavior(draft: BehaviorDraft, switches: ProviderBehaviorSwitch[] | undefined, previous?: BehaviorDraft): ProviderBehavior | undefined {
   const behavior: ProviderBehavior = {};
-  for (const name of switches) {
-    Object.assign(behavior, { [name]: draft[name] });
+  for (const name of switches ?? []) {
+    if (previous?.[name] !== draft[name]) Object.assign(behavior, { [name]: draft[name] });
   }
-  return behavior;
+  return Object.keys(behavior).length ? behavior : undefined;
 }
 
 /** How many settings depart from the gateway's defaults, for the section's count. */

@@ -224,6 +224,7 @@ export const ApiConnectionsPage: React.FC = () => {
     const matched = apiConnections.find(
       (p) =>
         p.id.toLowerCase() === norm ||
+        p.connection_member_ids?.includes(norm) ||
         p.name?.toLowerCase() === norm ||
         p.upstream_name?.toLowerCase() === norm ||
         p.family?.toLowerCase() === norm

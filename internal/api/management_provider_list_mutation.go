@@ -37,32 +37,29 @@ func (h *Handler) appendOpenAICompatibilityGated(
 // console's provider write window. They are family-agnostic on purpose: the
 // family is a runtime value, so a new credential list needs no new code path.
 
-// appendConfigKeyProviders saves every submitted credential in one write window.
+// appendConfigKeyProviders saves every submitted credential within one connection.
 func (h *Handler) appendConfigKeyProviders(
 	ctx context.Context,
 	client *management.Client,
 	spec providerConfigFamilySpec,
 	entries []management.ConfigAPIKey,
-	afterUpdate func(context.Context, []management.ConfigAPIKey) error,
-) ([]management.ConfigAPIKey, error) {
-	var updated []management.ConfigAPIKey
-	err := gatedProviderListWrite(h, ctx,
-		func(ctx context.Context) ([]management.ConfigAPIKey, error) {
-			return client.EditableConfigAPIKeys(ctx, spec.Family)
-		},
-		func(ctx context.Context, list []management.ConfigAPIKey) error {
-			return updateConfigKeysAndVerifyVertexPolicy(ctx, client, spec.Family, list)
-		},
-		func(list *[]management.ConfigAPIKey) error {
-			if err := verifyConfigProviderKeys(*list, entries, -1); err != nil {
-				return err
+	afterUpdate func(context.Context, int) error,
+) error {
+	start := 0
+	return gatedProviderListWrite(h, ctx,
+		func(context.Context) (struct{}, error) { return struct{}{}, nil },
+		func(ctx context.Context, _ struct{}) error {
+			var err error
+			start, err = client.AppendConfigKeyGroup(ctx, spec.Family, entries, func(existing []management.ConfigAPIKey) error {
+				return verifyConfigProviderKeys(existing, entries, -1)
+			})
+			if err != nil {
+				return providerConnectionError(err)
 			}
-			updated = append(append([]management.ConfigAPIKey{}, *list...), entries...)
-			*list = updated
-			return nil
+			return verifyVertexProviderKeySettings(ctx, client, spec.Family, start, entries)
 		},
-		afterUpdate)
-	return updated, err
+		func(*struct{}) error { return nil },
+		func(ctx context.Context, _ struct{}) error { return afterUpdate(ctx, start) })
 }
 
 // mutateConfigKeyProviders keeps the edited row's position and appends its new
@@ -136,6 +133,10 @@ func updateConfigKeysAndVerifyVertexPolicy(ctx context.Context, client *manageme
 	if err := client.UpdateConfigAPIKeys(ctx, family, requested); err != nil {
 		return err
 	}
+	return verifyVertexProviderKeySettings(ctx, client, family, 0, requested)
+}
+
+func verifyVertexProviderKeySettings(ctx context.Context, client *management.Client, family management.ConfigKeyFamily, start int, requested []management.ConfigAPIKey) error {
 	if family != management.ConfigFamilyVertex {
 		return nil
 	}
@@ -143,11 +144,11 @@ func updateConfigKeysAndVerifyVertexPolicy(ctx context.Context, client *manageme
 	failed := func() error {
 		return newProviderWriteError(http.StatusBadGateway, "Vertex OpenAPI settings could not be verified; reload before retrying")
 	}
-	if err != nil || len(current) != len(requested) {
+	if err != nil || len(current) != start+len(requested) {
 		return failed()
 	}
 	for index, expected := range requested {
-		actual := current[index]
+		actual := current[start+index]
 		if actual.APIKey != expected.APIKey || !equalOptionalBool(actual.OpenAPI, expected.OpenAPI) || strings.TrimSpace(actual.OpenAPILocation) != strings.TrimSpace(expected.OpenAPILocation) || len(actual.Models) != len(expected.Models) {
 			return failed()
 		}

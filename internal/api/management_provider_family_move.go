@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -36,16 +37,23 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 		return nil, newProviderWriteError(http.StatusInternalServerError, "audit failure; provider update aborted")
 	}
 	ids := []string{}
+	sourceCount := 1
 	err = gatedProviderListWrite(h, ctx,
 		func(context.Context) (struct{}, error) { return struct{}{}, nil },
 		func(ctx context.Context, _ struct{}) error {
-			start, count, err := client.MoveProviderFamily(ctx, sourceFamily, targetFamily, index, func(source management.ProviderFamilyEntry) (management.ProviderFamilyEntry, error) {
+			start, count, err := client.MoveProviderFamily(ctx, sourceFamily, targetFamily, index, req.isConnection, func(source management.ProviderFamilyEntry) (management.ProviderFamilyEntry, error) {
+				if len(source.Keys) > 0 {
+					sourceCount = len(source.Keys)
+				}
 				return convertProviderFamily(source, targetFamily, req, models, policy)
 			})
 			if errors.Is(err, management.ErrProviderNotFound) {
 				return newProviderWriteError(http.StatusNotFound, err.Error())
 			}
-			if errors.Is(err, management.ErrProviderDestinationConflict) || errors.Is(err, management.ErrProviderSourceConflict) {
+			if errors.Is(err, management.ErrProviderSourceConflict) {
+				return newProviderWriteErrorWithCode(http.StatusConflict, err.Error(), providerStaleIdentityCode)
+			}
+			if errors.Is(err, management.ErrProviderDestinationConflict) {
 				return newProviderWriteError(http.StatusConflict, err.Error())
 			}
 			if err != nil {
@@ -58,7 +66,7 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 		},
 		func(*struct{}) error { return nil },
 		func(ctx context.Context, _ struct{}) error {
-			return h.moveProviderMetadata(ctx, id, ids, meta)
+			return h.moveProviderMetadata(ctx, id, sourceCount, ids, meta)
 		})
 	if err != nil {
 		h.notifyPricingAfterPartialCommit(err)
@@ -70,6 +78,27 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 		h.pricing.NotifyModelsChanged()
 	}
 	return map[string]any{"status": "ok", "id": ids[0], "ids": ids, "family": targetFamily}, nil
+}
+
+func verifyCompatibilityDestinationPolicy(converted []management.ConfigAPIKey, policy providerPolicyEdit) error {
+	if len(converted) < 2 || policy.policy != nil {
+		return nil
+	}
+	for _, key := range converted[1:] {
+		if !optionalPointersEqual(converted[0].DisableCooling, key.DisableCooling) ||
+			!optionalPointersEqual(converted[0].RequestRetry, key.RequestRetry) ||
+			!reflect.DeepEqual(converted[0].RequestScopedErrors, key.RequestScopedErrors) {
+			return newProviderWriteErrorWithCode(http.StatusBadRequest, "OpenAI compatibility cannot preserve different per-key retry policies", providerDistinctPolicyCode)
+		}
+	}
+	return nil
+}
+
+func optionalPointersEqual[T comparable](left, right *T) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
 }
 
 func convertProviderFamily(source management.ProviderFamilyEntry, family string, req SaveProviderRequest, models []editedProviderModel, policy providerPolicyEdit) (management.ProviderFamilyEntry, error) {
@@ -117,7 +146,15 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 		if err := precondition.verifyAuthIndex(defaults.AuthIndex); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
+		if req.isConnection {
+			if err := verifyProviderConnectionKeys(source.Keys, req.ExpectedAuthIndexes); err != nil {
+				return management.ProviderFamilyEntry{}, err
+			}
+		}
 		original = source.Keys
+		if source.GroupDefaults != nil {
+			defaults = *source.GroupDefaults
+		}
 	}
 	keys := req.Keys
 	if len(keys) == 0 {
@@ -125,16 +162,38 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 			keys = append(keys, SaveProviderKeyEntry{APIKey: key.APIKey, ProxyURL: key.ProxyURL, Weight: key.Weight})
 		}
 		if req.APIKey != "" {
-			keys = []SaveProviderKeyEntry{{APIKey: req.APIKey}}
+			if req.isConnection && len(keys) > 0 {
+				first := 0
+				keys[0].APIKey = req.APIKey
+				keys[0].SourceIndex = &first
+			} else {
+				keys = []SaveProviderKeyEntry{{APIKey: req.APIKey}}
+			}
 		}
+	}
+	groupWasDisabled := true
+	for _, key := range original {
+		groupWasDisabled = groupWasDisabled && management.IsExcludedAll(key.ExcludedModels)
 	}
 	converted := make([]management.ConfigAPIKey, 0, len(keys))
 	seen := map[string]bool{}
 	usedOriginal := map[int]bool{}
 	for position, submitted := range keys {
 		apiKey := strings.TrimSpace(submitted.APIKey)
-		if apiKey == "" && position < len(original) {
-			apiKey = original[position].APIKey
+		if apiKey == "" {
+			if submitted.SourceIndex != nil {
+				if index := *submitted.SourceIndex; index >= 0 && index < len(original) {
+					apiKey = original[index].APIKey
+				}
+			} else if !req.isConnection && position < len(original) {
+				apiKey = original[position].APIKey
+			} else if req.isConnection {
+				// The editor can leave an unsaved row blank. Stored rows carry source indices.
+				continue
+			}
+		}
+		if submitted.SourceIndex != nil && (*submitted.SourceIndex < 0 || *submitted.SourceIndex >= len(original)) {
+			return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusConflict, "the source key no longer exists", providerStaleIdentityCode)
 		}
 		if apiKey == "" {
 			return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusBadRequest, "every credential needs an API key when changing protocol", providerKeyRequiredCode)
@@ -146,9 +205,6 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 		matchedOriginal := -1
 		if submitted.SourceIndex != nil {
 			index := *submitted.SourceIndex
-			if index < 0 || index >= len(original) {
-				return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusConflict, "the source key no longer exists", providerStaleIdentityCode)
-			}
 			matchedOriginal = index
 		} else {
 			for index, key := range original {
@@ -171,13 +227,17 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 		if err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
+		isDisabled := req.Disabled
+		if req.isConnection && source.Compatibility == nil && len(original) > 1 && isExistingCredential && req.Disabled == groupWasDisabled {
+			isDisabled = management.IsExcludedAll(old.ExcludedModels)
+		}
 		// Cross-protocol writes carry the common schema, not unknown fields of
 		// the old dialect. Replaying those fields would make CPA reject the file.
 		key := management.ConfigAPIKey{
 			APIKey: apiKey, BaseURL: strings.TrimSpace(req.BaseURL), ProxyURL: strings.TrimSpace(submitted.ProxyURL),
 			Weight: submitted.Weight, Prefix: strings.TrimSpace(req.Prefix), Priority: req.Priority,
 			Headers: req.Headers, Models: movedModels,
-			ExcludedModels: management.SetExcludedAll(old.ExcludedModels, req.Disabled),
+			ExcludedModels: management.SetExcludedAll(old.ExcludedModels, isDisabled),
 			DisableCooling: old.DisableCooling, RequestRetry: old.RequestRetry,
 			RequestScopedErrors: old.RequestScopedErrors,
 		}
@@ -189,6 +249,20 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 		}
 		if err := policy.applyToConfigKey(&key, req.DisableCooling); err != nil {
 			return management.ProviderFamilyEntry{}, err
+		}
+		if source.GroupDefaults != nil && isExistingCredential && family != openAICompatibilityFamily {
+			if err := old.KeepGroupKeyOverrides(&key); err != nil {
+				return management.ProviderFamilyEntry{}, err
+			}
+			key.Models = supportedProviderMoveModels(key.Models, family)
+			if !policy.capabilities.hasErrorRules {
+				key.RequestScopedErrors = nil
+			}
+			key.ExcludedModels = management.SetExcludedAll(key.ExcludedModels, isDisabled)
+			if !policy.capabilities.hasAllowVertexSignatures {
+				key.AllowVertexSignatures = false
+				key.StripConfigGroupFields("allow-vertex-signatures")
+			}
 		}
 		if fields := overrides[old.APIKey]; fields != nil {
 			// Apply the original key's overrides after editing the shared fields,
@@ -242,8 +316,33 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 	if len(converted) == 0 {
 		return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusBadRequest, "an API key is required when changing protocol", providerKeyRequiredCode)
 	}
+	if family == openAICompatibilityFamily {
+		if err := verifyCompatibilityDestinationPolicy(converted, policy); err != nil {
+			return management.ProviderFamilyEntry{}, err
+		}
+	}
 	if family != openAICompatibilityFamily {
-		return management.ProviderFamilyEntry{Keys: converted}, nil
+		result := management.ProviderFamilyEntry{Keys: converted}
+		if source.GroupDefaults != nil {
+			shared := commonProviderMoveKey(defaults)
+			if !policy.capabilities.hasErrorRules {
+				shared.RequestScopedErrors = nil
+			}
+			if policy.capabilities.hasAllowVertexSignatures {
+				shared.AllowVertexSignatures = defaults.AllowVertexSignatures
+			}
+			defaults.CopyConnectionPoolTo(&shared)
+			sharedModels, err := moveProviderModels(shared.Models, models, family)
+			if err != nil {
+				return management.ProviderFamilyEntry{}, err
+			}
+			shared, err = editConfigProviderKey(req, shared, SaveProviderKeyEntry{ProxyURL: defaults.ProxyURL}, "", sharedModels, policy)
+			if err != nil {
+				return management.ProviderFamilyEntry{}, err
+			}
+			result.GroupDefaults = &shared
+		}
+		return result, nil
 	}
 	first := converted[0]
 	name := strings.TrimSpace(req.Name)
@@ -257,6 +356,20 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 		RequestRetry: first.RequestRetry, RequestScopedErrors: first.RequestScopedErrors, Disabled: req.Disabled,
 	}
 	for _, key := range converted {
+		if req.isConnection {
+			if !req.Disabled && management.IsExcludedAll(key.ExcludedModels) {
+				return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusBadRequest, "OpenAI compatibility requires all keys in a connection to share one enabled state", providerMixedKeyStatusCode)
+			}
+			if len(management.SetExcludedAll(key.ExcludedModels, false)) > 0 {
+				return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusBadRequest, "OpenAI compatibility cannot preserve model exclusions on keys", providerModelExclusionsCode)
+			}
+			// A compatibility key can carry proxy, weight and pool settings only.
+			provider.APIKeyEntries = append(provider.APIKeyEntries, management.APIKeyEntry{
+				APIKey: key.APIKey, ProxyURL: key.ProxyURL, Weight: key.Weight,
+				ConnectionPool: key.ConnectionPoolContext().Override,
+			})
+			continue
+		}
 		// Shared settings belong to the provider. Repeating them on its keys
 		// would pin stale overrides that future provider edits cannot change.
 		fields := map[string]any{

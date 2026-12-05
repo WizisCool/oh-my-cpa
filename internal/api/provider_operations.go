@@ -111,8 +111,11 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 			_ = audit("provider.create", "provider", family, "failure", map[string]any{"error": err.Error()})
 			return nil, err
 		}
-		_, err = h.appendConfigKeyProviders(ctx, client, spec, newEntries, func(ctx context.Context, entries []management.ConfigAPIKey) error {
-			for position := len(entries) - len(newEntries); position < len(entries); position++ {
+		if err := management.GroupConfigAPIKeys(newEntries, name); err != nil {
+			return nil, err
+		}
+		err = h.appendConfigKeyProviders(ctx, client, spec, newEntries, func(ctx context.Context, start int) error {
+			for position := start; position < start+len(newEntries); position++ {
 				createdIDs = append(createdIDs, fmt.Sprintf("%s%d", spec.IDPrefix, position))
 			}
 			createdID = createdIDs[0]
@@ -274,6 +277,16 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 		}
 		if spec.RequiresBaseURL && baseURL == "" {
 			return nil, newProviderWriteError(http.StatusBadRequest, "base URL is required for this provider family")
+		}
+		if req.isConnection {
+			ids, editErr := h.updateConfigKeyConnection(ctx, client, spec, index, req, meta, models, policyEdit)
+			if editErr != nil {
+				h.notifyPricingAfterPartialCommit(editErr)
+				_ = audit("provider.update", "provider", id, "failure", map[string]any{"error": editErr.Error()})
+				return nil, editErr
+			}
+			updatedIDs = ids
+			break
 		}
 		if err := h.mutateConfigKeyProviders(ctx, client, spec, index, func(entry management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
 			if err := (patchProviderStatusRequest{ExpectedAuthIndex: req.ExpectedAuthIndex}).verifyAuthIndex(entry.AuthIndex); err != nil {

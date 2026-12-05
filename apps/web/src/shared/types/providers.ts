@@ -169,6 +169,7 @@ export interface ProviderItem {
   /** Runtime auth index of every key the provider holds. A request record names the index of the
    *  key that served it, so this - not the family label - is what credits traffic to the row. */
   auth_indexes?: string[];
+  connection_member_ids?: string[];
   models?: string[];
   model_entries?: ProviderModelItem[];
   disabled: boolean;
@@ -203,6 +204,7 @@ export interface SaveProviderPayload {
   connection_pool?: ProviderConnectionPoolSettings | null;
   family: string;
   expected_auth_index?: string;
+  expected_auth_indexes?: string[];
   expected_name?: string;
   name: string;
   base_url?: string;

@@ -1,5 +1,8 @@
 import React from 'react';
 import { CUSTOM_ICONS_QUERY_KEY } from '../../../shared/types/customIcons';
+import { api, describeError } from '../../../shared/api/client';
+import { QUERY_KEYS } from '../../../shared/api/queryKeys';
+import { useToast } from '../../../shared/components/feedback';
 
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -22,6 +25,8 @@ import {
  */
 export function useApiConnectionIconOverrides() {
   const queryClient = useQueryClient();
+  const toast = useToast();
+  const needsRefresh = React.useRef(false);
 
   // Stored icon preferences
   const { value: providerIcons, set: setProviderIcons } = usePreference<Record<string, string>>(
@@ -56,14 +61,24 @@ export function useApiConnectionIconOverrides() {
    * sharing one would overwrite each other's mark.
    */
   const writeApiConnectionIcon = React.useCallback(
-    (id: string, icon: string) => {
-      if (!id) return Promise.resolve({ ok: false });
-      return setProviderIcons({ ...currentApiConnectionIcons(), [id]: icon }).then((result) => {
-        if (result.ok) void queryClient.invalidateQueries({ queryKey: CUSTOM_ICONS_QUERY_KEY });
-        return result;
-      });
+    async (id: string, icon: string, refresh = false) => {
+      if (!id) return { ok: false };
+      if (refresh) needsRefresh.current = true;
+      const preference = queryClient.getQueryState(QUERY_KEYS.preferences);
+      if (needsRefresh.current || preference?.isInvalidated || preference?.status !== 'success') {
+        try {
+          await queryClient.fetchQuery({ queryKey: QUERY_KEYS.preferences, queryFn: api.getPreferences, staleTime: 0 });
+          needsRefresh.current = false;
+        } catch (err) {
+          toast.error(describeError(err));
+          return { ok: false };
+        }
+      }
+      const result = await setProviderIcons({ ...currentApiConnectionIcons(), [id]: icon });
+      if (result.ok) void queryClient.invalidateQueries({ queryKey: CUSTOM_ICONS_QUERY_KEY });
+      return result;
     },
-    [currentApiConnectionIcons, setProviderIcons, queryClient],
+    [currentApiConnectionIcons, setProviderIcons, queryClient, toast],
   );
 
   /**
@@ -78,7 +93,7 @@ export function useApiConnectionIconOverrides() {
    * overwriting an override another console stored in the meantime.
    */
   const shiftCachedApiConnectionIcons = React.useCallback(
-    (id: string) => {
+    (id: string, count: number) => {
       const idPrefix = providerIconIdPrefix(id);
       if (!idPrefix) return;
       // Evaluated only against a document that is already loaded: creating the
@@ -93,6 +108,7 @@ export function useApiConnectionIconOverrides() {
           parseProviderIcons(cached[PROVIDER_ICONS_PREFERENCE]),
           idPrefix,
           deletedIndex,
+          count,
         ),
       });
     },

@@ -12,10 +12,11 @@ import (
 )
 
 type patchProviderStatusRequest struct {
-	beforeWrite func(context.Context) error
-	Family      string `json:"family"`
-	Index       int    `json:"index"`
-	Disabled    bool   `json:"disabled"`
+	beforeWrite  func(context.Context) error
+	isConnection bool
+	Family       string `json:"family"`
+	Index        int    `json:"index"`
+	Disabled     bool   `json:"disabled"`
 	// ExpectedAuthIndex and ExpectedName are optional preconditions. Providers
 	// are addressed positionally, and the client now retries a transient failure,
 	// so between two attempts another session could delete a provider and shift
@@ -84,6 +85,7 @@ type PatchProviderStatusResponseDTO struct {
 // @Produce json
 // @Security CookieAuth
 // @Param body body patchProviderStatusRequest true "Provider status update"
+// @Param connection query boolean false "Enable or disable all keys in the CPA configuration group"
 // @Success 200 {object} PatchProviderStatusResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
@@ -120,7 +122,9 @@ func (h *Handler) patchManagementProviderStatus(writer http.ResponseWriter, requ
 		return
 	}
 
-	if h.stateCoord != nil && req.beforeWrite == nil {
+	_, isConfigFamily := lookupProviderConfigFamily(req.Family)
+	req.isConnection = isConfigFamily && isConnectionRequest(request)
+	if h.stateCoord != nil && req.beforeWrite == nil && !req.isConnection {
 		version, handled, mutErr := h.mutateProviderStatusOptimistic(request, req, targetID)
 		if handled {
 			if mutErr != nil {
@@ -164,6 +168,17 @@ func (h *Handler) patchManagementProviderStatus(writer http.ResponseWriter, requ
 // result and composes the response only after the write window is released.
 func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Client, req patchProviderStatusRequest) error {
 	if spec, ok := lookupProviderConfigFamily(req.Family); ok {
+		if req.isConnection {
+			return h.mutateConfigKeyConnection(ctx, client, spec, req.Index, func(group, _ []management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
+				if err := req.verifyAuthIndex(group[0].AuthIndex); err != nil {
+					return nil, err
+				}
+				for i := range group {
+					group[i].ExcludedModels = management.SetExcludedAll(group[i].ExcludedModels, req.Disabled)
+				}
+				return group, nil
+			}, nil)
+		}
 		return h.writeConfigKeyProviderStatus(ctx, client, spec, req)
 	}
 	switch req.Family {

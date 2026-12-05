@@ -72,6 +72,7 @@ export function shiftProviderIconsAfterDelete(
   icons: Record<string, string>,
   idPrefix: string,
   deletedIndex: number,
+  count = 1,
 ): Record<string, string> {
   const shifted: Record<string, string> = {};
   for (const [id, icon] of Object.entries(icons)) {
@@ -86,8 +87,8 @@ export function shiftProviderIconsAfterDelete(
       continue;
     }
     const index = Number(rawIndex);
-    if (index === deletedIndex) continue;
-    shifted[index > deletedIndex ? `${idPrefix}${index - 1}` : id] = icon;
+    if (index >= deletedIndex && index < deletedIndex + count) continue;
+    shifted[index >= deletedIndex + count ? `${idPrefix}${index - count}` : id] = icon;
   }
   return shifted;
 }

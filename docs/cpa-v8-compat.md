@@ -137,10 +137,16 @@ It is not an upstream atomic transaction. Pre-write backup and honest failure/re
 reporting matter precisely because an earlier call can succeed before a later one fails.
 Do not promise rollback that CPA cannot perform.
 
-Provider credentials are edited within their v8 groups. Preserve group metadata,
-unknown fields and sibling keys when changing one credential; array order is not
-identity. Provider moves, regrouping and removals must retain the intended credential
-and only its intended changes. Client access keys and upstream provider keys occupy
+API Connections manages one CPA v8 configuration group per connection, including
+multiple keys for Responses and other native protocol families. CPA exposes those
+keys individually in its runtime lists; routing and usage continue to identify
+individual credentials there. The management provider API selects the configuration
+group with `connection=true`; without it, positional IDs still address the runtime
+entries. A group is addressed through its first runtime entry. Groups already stored
+separately remain separate, even if they share a name and endpoint.
+
+Provider writes preserve group metadata, key overrides and neighbouring groups.
+Array order is not identity. Client access keys and upstream provider keys occupy
 different configuration trees.
 
 API-key connection reuse is credential-scoped, not a global or OAuth policy.

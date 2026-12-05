@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -153,7 +154,7 @@ func flattenGroups(family string, groups []map[string]any, previous []map[string
 				}
 			}
 		}
-		return fmt.Sprintf("gen-%v", apiKey)
+		return fmt.Sprintf("gen-%x", sha256.Sum256([]byte(fmt.Sprint(apiKey))))
 	}
 	out := []map[string]any{}
 	for _, group := range groups {

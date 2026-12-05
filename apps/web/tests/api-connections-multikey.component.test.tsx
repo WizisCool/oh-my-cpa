@@ -50,7 +50,7 @@ function Editor({ isCreate, withPool, hasInvalidKeyPool }: { isCreate: boolean; 
   </>;
 }
 
-it('saves every Codex key and assigns the selected icon to every returned connection', async () => {
+it('saves Codex keys together and assigns the selected icon to each runtime credential', async () => {
   const ids = ['codex-2', 'codex-3'];
   const api = installOmcApi({ preferences: { provider_icons: { 'codex-1': 'Anthropic' } } });
   api.on('*', /^\/management\/providers(\/codex-0)?$/, request => request.method === 'GET' ? undefined : { status: 'ok', family: 'codex', id: ids[0], ids });
@@ -58,7 +58,7 @@ it('saves every Codex key and assigns the selected icon to every returned connec
   const view = renderEditor(true);
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Load multi-key draft' }));
-    expect(await screen.findByText('Each API key is saved as a separate connection with the same shared settings.')).toBeTruthy();
+    expect((await screen.findByRole('button', { name: apiConnectionCopy['pro.add_key_entry'] }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes()).toHaveLength(3));
     expect(writes()[0].method).toBe('POST');
@@ -103,7 +103,9 @@ it('sends the stored row identity when a key is rotated to another family', asyn
     fireEvent.change(screen.getByDisplayValue('fixture-key-one'), { target: { value: 'fixture-key-rotated' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.writes('/providers/codex-0')).toHaveLength(1));
-    const body = api.writes('/providers/codex-0')[0].body as Record<string, unknown>;
+    const request = api.writes('/providers/codex-0')[0];
+    expect(request.query.get('connection')).toBe('true');
+    const body = request.body as Record<string, unknown>;
     expect(body.family).toBe('claude');
     expect((body.keys as Record<string, unknown>[])[0]).toMatchObject({
       api_key: 'fixture-key-rotated',

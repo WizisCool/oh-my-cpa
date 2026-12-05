@@ -35,31 +35,15 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 			return nil, newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate API keys are not allowed", providerDuplicateKeyCode)
 		}
 		seen[apiKey] = true
-		entry := original
-		keyPool := item.ConnectionPool
+		if (position > 0 || !isUpdate) && len(item.ConnectionPool) == 0 {
+			item.ConnectionPool = []byte("null")
+		}
+		entry, err := editConfigProviderKey(req, original, item, apiKey, mergedModels, policy)
+		if err != nil {
+			return nil, err
+		}
 		if position > 0 || !isUpdate {
-			if len(keyPool) == 0 {
-				keyPool = []byte("null")
-			}
-		}
-		if err := applyConfigKeyPoolEdits(&entry, req.ConnectionPool, keyPool); err != nil {
-			return nil, err
-		}
-		entry.APIKey = apiKey
-		entry.BaseURL = original.SubmittedBaseURL(strings.TrimSpace(req.BaseURL))
-		entry.ProxyURL = strings.TrimSpace(item.ProxyURL)
-		entry.Weight = item.Weight
-		entry.Prefix = strings.TrimSpace(req.Prefix)
-		entry.Priority = req.Priority
-		entry.Headers = req.Headers
-		entry.Models = withoutImageFlag(mergedModels)
-		entry.ExcludedModels = management.SetExcludedAll(original.ExcludedModels, req.Disabled)
-		// New credentials must not inherit another key's runtime identity.
-		if position > 0 || !isUpdate || apiKey != original.APIKey {
 			entry.AuthIndex = ""
-		}
-		if err := policy.applyToConfigKey(&entry, req.DisableCooling); err != nil {
-			return nil, err
 		}
 		keys = append(keys, entry)
 	}
@@ -67,6 +51,29 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 		return nil, newProviderWriteErrorWithCode(http.StatusBadRequest, "an API key is required", providerKeyRequiredCode)
 	}
 	return keys, nil
+}
+
+func editConfigProviderKey(req SaveProviderRequest, original management.ConfigAPIKey, item SaveProviderKeyEntry, apiKey string, models []management.ModelAlias, policy providerPolicyEdit) (management.ConfigAPIKey, error) {
+	entry := original
+	if err := applyConfigKeyPoolEdits(&entry, req.ConnectionPool, item.ConnectionPool); err != nil {
+		return entry, err
+	}
+	entry.APIKey = apiKey
+	if apiKey != original.APIKey {
+		entry.AuthIndex = ""
+	}
+	entry.BaseURL = original.SubmittedBaseURL(strings.TrimSpace(req.BaseURL))
+	entry.ProxyURL = strings.TrimSpace(item.ProxyURL)
+	entry.Weight = item.Weight
+	entry.Prefix = strings.TrimSpace(req.Prefix)
+	entry.Priority = req.Priority
+	entry.Headers = req.Headers
+	entry.Models = withoutImageFlag(models)
+	entry.ExcludedModels = management.SetExcludedAll(original.ExcludedModels, req.Disabled)
+	if err := policy.applyToConfigKey(&entry, req.DisableCooling); err != nil {
+		return entry, err
+	}
+	return entry, nil
 }
 
 // Refuse collisions before CPA normalizes its runtime list, otherwise a save

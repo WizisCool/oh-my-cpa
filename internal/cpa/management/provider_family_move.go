@@ -5,17 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 )
 
 // ProviderFamilyEntry is the configuration a protocol conversion reads or
-// produces. A source has one provider row; a destination may have several keys
-// because config API-key families expose one provider row per key.
+// produces. A configuration group can contain multiple keys even though the
+// config API-key runtime lists expose a separate row for each credential.
 type ProviderFamilyEntry struct {
 	Compatibility *OpenAICompatibility
 	Keys          []ConfigAPIKey
+	GroupDefaults *ConfigAPIKey
 }
 
 var ErrProviderNotFound = errors.New("provider index out of bounds")
@@ -26,7 +26,7 @@ var ErrProviderSourceConflict = errors.New("the source provider identity is dupl
 // its converted entries to the destination. The caller holds the provider write
 // gate. Both family arrays, including an emptied source, travel in one PATCH:
 // separate append/delete requests could leave duplicate or missing credentials.
-func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFamily string, index int, convert func(ProviderFamilyEntry) (ProviderFamilyEntry, error)) (int, int, error) {
+func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFamily string, index int, isConnection bool, convert func(ProviderFamilyEntry) (ProviderFamilyEntry, error)) (int, int, error) {
 	ctx = WithBackupReason(ctx, BackupReasonProviderKeys)
 	stored, err := c.keepStoredConfig(ctx)
 	if err != nil {
@@ -36,7 +36,14 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 	if err != nil {
 		return 0, 0, err
 	}
-	entry, groupIndex, keyIndex, err := c.providerMoveSource(ctx, sourceFamily, index, source)
+	var entry ProviderFamilyEntry
+	var groupIndex, keyIndex int
+	if isConnection && sourceFamily != "openai-compatibility" {
+		entry, groupIndex, err = c.providerMoveGroupSource(ctx, ConfigKeyFamily(sourceFamily), index, source)
+		keyIndex = -1
+	} else {
+		entry, groupIndex, keyIndex, err = c.providerMoveSource(ctx, sourceFamily, index, source)
+	}
 	if err != nil {
 		return 0, 0, err
 	}
@@ -71,7 +78,18 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 				}
 			}
 		}
+		if converted.GroupDefaults != nil {
+			err = setConfigKeyGroupDefaults(converted.Keys, *converted.GroupDefaults, map[string]any{"name": targetFamily})
+		} else {
+			err = GroupConfigAPIKeys(converted.Keys, targetFamily)
+		}
+		if err != nil {
+			return 0, 0, err
+		}
 		added, err = regroupConfigKeys(targetFamily, converted.Keys)
+		if err == nil && len(added) != 1 {
+			return 0, 0, ErrProviderSourceConflict
+		}
 		// Generated group names must not collide with operator-owned groups.
 		names := map[string]bool{}
 		for _, group := range target {
@@ -110,20 +128,35 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 		{Path: ConfigKeyFamily(sourceFamily).GroupsPath(), Value: source},
 		{Path: ConfigKeyFamily(targetFamily).GroupsPath(), Value: append(target, added...)},
 	}
-	merge := map[string]any{}
-	for _, change := range changes {
-		setAt(merge, change.Path, change.Value)
-	}
-	data, err := json.Marshal(merge)
+	return start, count, c.writeProviderGroups(ctx, stored, changes)
+}
+
+func (c *Client) providerMoveGroupSource(ctx context.Context, family ConfigKeyFamily, index int, groups []map[string]any) (ProviderFamilyEntry, int, error) {
+	var entry ProviderFamilyEntry
+	runtime, err := c.ConfigAPIKeys(ctx, family)
 	if err != nil {
-		return 0, 0, err
+		return entry, 0, err
 	}
-	version := storedConfigVersion(stored)
-	_, err = c.writeConfigAt(ctx, http.MethodPatch, "/config", data, "application/json", &version)
+	if index < 0 || index >= len(runtime) {
+		return entry, 0, ErrProviderNotFound
+	}
+	entries, err := editableConfigAPIKeys(family, runtime, groups)
 	if err != nil {
-		scrubWriteRejection(err, stored, changes)
+		return entry, 0, err
 	}
-	return start, count, err
+	start, end, complete := ConfigKeyGroupSpan(entries, index)
+	if start != index || !complete {
+		return entry, 0, ErrProviderSourceConflict
+	}
+	groupIndex := entries[start].origin.index
+	if hasStoredKeyTwin(groups, groupIndex, entries[start:end]) {
+		return entry, 0, ErrProviderSourceConflict
+	}
+	defaults, err := entries[start].NewGroupKey()
+	if err != nil {
+		return entry, 0, err
+	}
+	return ProviderFamilyEntry{Keys: entries[start:end], GroupDefaults: &defaults}, groupIndex, nil
 }
 
 func (c *Client) providerFamilySize(ctx context.Context, family string) (int, error) {

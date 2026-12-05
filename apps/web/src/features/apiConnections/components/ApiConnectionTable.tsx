@@ -536,7 +536,7 @@ export function ApiConnectionTable({
           </Tooltip>
           <ConfirmAction
             title={t('pro.delete_connection_confirm')}
-            onConfirm={() => deleteApiConnectionMutation.mutate(record.id)}
+            onConfirm={() => deleteApiConnectionMutation.mutate(record)}
             isDanger
             tooltip={t('common.delete')}
           >
@@ -545,7 +545,7 @@ export function ApiConnectionTable({
               danger
               variant="ghost" className="row-action-btn"
               icon={<DeleteOutlined />}
-              loading={deleteApiConnectionMutation.isPending && deleteApiConnectionMutation.variables === record.id}
+              loading={deleteApiConnectionMutation.isPending && deleteApiConnectionMutation.variables?.id === record.id}
               aria-label={`${t('common.delete')}: ${record.name}`}
             />
           </ConfirmAction>
@@ -585,7 +585,7 @@ export function ApiConnectionTable({
       okText: t('common.delete'),
       cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      onOk: () => deleteApiConnectionMutation.mutate(record.id),
+      onOk: () => deleteApiConnectionMutation.mutate(record),
     });
     const facts = (
       <>

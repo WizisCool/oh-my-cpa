@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
@@ -54,7 +55,8 @@ function groupEntries(family, entries) {
 // from the key's content.
 function flattenGroups(family, groups, previous) {
   const indexOf = (apiKey) => previous.flatMap((entry) => [entry, ...(entry['api-key-entries'] ?? [])])
-    .find((entry) => entry['api-key'] === apiKey)?.['auth-index'] ?? `${family}-${apiKey}`;
+    .find((entry) => entry['api-key'] === apiKey)?.['auth-index']
+    ?? createHash('sha256').update(`${family}:${apiKey}`).digest('hex');
   if (family === 'openai-compatibility') {
     return (groups ?? []).map(({ keys = [], ...provider }) => ({
       ...provider,
@@ -310,6 +312,9 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
     const alias = CODEX_BEHAVIOR_ALIASES.find(({ key }) => parts.join('.') === `oauth.providers.codex.${key}`);
     return alias ? [alias.root, 'codex', alias.key] : parts;
   };
+  const storedProviderGroups = new Map();
+  const readProviderGroups = (family) => storedProviderGroups.get(family)
+    ?? groupEntries(family, providerLists[family]?.get() ?? []);
   const renderConfigYaml = () => stringifyYaml(configDoc);
 
   const plugins = new Map([
@@ -672,21 +677,22 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
     const configPathMatch = /^\/v8\/management\/config\/(.+)$/.exec(url.pathname);
     const settingPath = configPathMatch ? configPathMatch[1].split('/').map(decodeURIComponent) : [];
     if (settingPath.join('/') === 'api-keys' && request.method === 'GET') {
-      json(response, 200, Object.fromEntries(Object.entries(providerLists).map(([family, list]) => [family, groupEntries(family, list.get())])));
+      json(response, 200, Object.fromEntries(Object.keys(providerLists).map((family) => [family, readProviderGroups(family)])));
       return;
     }
     if (settingPath[0] === 'api-keys' && settingPath.length === 2 && (request.method === 'GET' || request.method === 'DELETE')) {
-      const list = providerLists[settingPath[1]]?.get() ?? [];
-      if (list.length === 0) {
+      const groups = readProviderGroups(settingPath[1]);
+      if (groups.length === 0) {
         json(response, 404, { error: 'not_found' });
         return;
       }
       if (request.method === 'DELETE') {
         providerLists[settingPath[1]].set([]);
+        storedProviderGroups.delete(settingPath[1]);
         json(response, 200, { status: 'ok', 'config-version': 8 });
         return;
       }
-      json(response, 200, groupEntries(settingPath[1], list));
+      json(response, 200, groups);
       return;
     }
     if (settingPath.join('/') === 'oauth/model-alias' && request.method === 'GET') {
@@ -757,6 +763,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
           json(response, 400, { error: 'invalid_config', message: `unknown API-key provider ${family}` });
           return;
         }
+        storedProviderGroups.set(family, groups);
         providerLists[family].set(flattenGroups(family, groups, providerLists[family].get()));
       }
       for (const [channel, aliases] of Object.entries(patch.oauth?.['model-alias'] ?? {})) {

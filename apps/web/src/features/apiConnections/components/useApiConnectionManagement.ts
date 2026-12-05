@@ -67,8 +67,8 @@ export function useApiConnectionManagement({
   toast: Toast;
   t: ReturnType<typeof useT>;
   providerIcons: Record<string, string>;
-  writeApiConnectionIcon: (id: string, icon: string) => Promise<{ ok: boolean }>;
-  shiftCachedApiConnectionIcons: (id: string) => void;
+  writeApiConnectionIcon: (id: string, icon: string, refresh?: boolean) => Promise<{ ok: boolean }>;
+  shiftCachedApiConnectionIcons: (id: string, count: number) => void;
   settleApiConnectionRow?: (id: string, isEnabled: boolean) => void;
   /** The saved key list, by the stored credential each row came from, in its new order. */
   onCredentialsSaved?: (id: string, sourceIndexes: readonly (number | undefined)[]) => void;
@@ -176,6 +176,11 @@ export function useApiConnectionManagement({
     }
   };
 
+  const storedProviderID = (key: FormKeyItem | undefined) => {
+    if (editingApiConnection?.family !== formFamily || key?.storedIndex === undefined) return undefined;
+    return editingApiConnection.connection_member_ids?.[key.storedIndex] ?? editingApiConnection.id;
+  };
+
   const handlePullModels = async () => {
     const rawUrl = formBaseURL.trim();
     if (!rawUrl) {
@@ -183,8 +188,7 @@ export function useApiConnectionManagement({
       return;
     }
 
-    const firstKey = formKeys.find((k) => k.apiKey && k.apiKey.trim() !== '')?.apiKey || '';
-    const firstProxy = formKeys.find((k) => k.proxyUrl && k.proxyUrl.trim() !== '')?.proxyUrl || '';
+    const key = formKeys.find((k) => k.apiKey?.trim());
 
     const headersPayload: Record<string, string> = {};
     for (const h of formHeaders) {
@@ -199,11 +203,11 @@ export function useApiConnectionManagement({
     setIsModelPickerOpen(false);
     try {
       const res = await api.pullProviderModels({
-        provider_id: editingApiConnection?.family === formFamily ? editingApiConnection.id : undefined,
+        provider_id: storedProviderID(key),
         family: formFamily,
         base_url: rawUrl,
-        api_key: firstKey,
-        proxy_url: firstProxy,
+        api_key: key?.apiKey?.trim() || '',
+        proxy_url: key?.proxyUrl?.trim() || '',
         headers: headersPayload,
       });
 
@@ -396,7 +400,7 @@ export function useApiConnectionManagement({
     }
     try {
       const probed = await api.probeProvider({
-        provider_id: editingApiConnection?.family === formFamily ? editingApiConnection.id : undefined,
+        provider_id: storedProviderID(k),
         family: formFamily,
         base_url: formBaseURL.trim(),
         api_key: apiKey,
@@ -528,6 +532,9 @@ export function useApiConnectionManagement({
       case 'provider_key_required': return t('pro.error_key_required');
       case 'provider_connection_pool_invalid': return t('pool.invalid');
       case 'provider_duplicate_key': return t('pro.error_duplicate_key');
+      case 'provider_mixed_key_status': return t('pro.error_mixed_key_status');
+      case 'provider_model_exclusions_unsupported': return t('pro.error_model_exclusions_unsupported');
+      case 'provider_distinct_policy_unsupported': return t('pro.error_distinct_policy_unsupported');
       case 'provider_credential_exists': return t('pro.error_credential_exists');
       case 'provider_stale_identity': return t('pro.error_stale_identity');
       case 'write_busy': return t('pro.status_update_busy');
@@ -639,20 +646,18 @@ export function useApiConnectionManagement({
     mutationFn: ({ id, payload }: { id: string; payload: SaveProviderPayload; icon: string }) =>
       api.updateManagementProvider(id, payload),
     onSuccess: async (data, variables) => {
-      if (data.id !== variables.id) {
-        // Refresh the overlays moved by the server before merging an icon pick,
-        // or the cached source ids would be written back over the new positions.
+      // A native group's key count can re-key neighbours without changing its own id.
+      const didRemap = data.id !== variables.id || variables.payload.family !== 'openai-compatibility';
+      if (didRemap) {
         handleCloseApiConnectionDrawer();
         void invalidateApiConnectionCatalogs();
-        await queryClient.fetchQuery({ queryKey: ['preferences'], queryFn: api.getPreferences, staleTime: 0 });
-      } else {
-        // The credential keeps its own reading across a reordered or shortened key list: the pin
-        // that names it follows it to its new position, and goes when it is no longer saved.
-        onCredentialsSaved?.(data.id, (variables.payload.keys ?? []).map((key) => key.source_index));
       }
-      for (const id of data.ids ?? [data.id]) {
-        const result = await writeApiConnectionIcon(id, variables.icon);
-        if (!result.ok) { handleCloseApiConnectionDrawer(); void invalidateApiConnectionCatalogs(); return; }
+      // The credential keeps its own reading across a reordered or shortened key list: the pin
+      // that names it follows it to its new position, and goes when it is no longer saved.
+      onCredentialsSaved?.(data.id, (variables.payload.keys ?? []).map((key) => key.source_index));
+      for (const [index, id] of (data.ids ?? [data.id]).entries()) {
+        const result = await writeApiConnectionIcon(id, variables.icon, index === 0 && didRemap);
+        if (!result.ok) break;
       }
       toast.success(t('pro.connection_updated'));
       handleCloseApiConnectionDrawer();
@@ -668,10 +673,11 @@ export function useApiConnectionManagement({
     },
   });
 
-  const deleteApiConnectionMutation = useMutation({    mutationFn: (id: string) => api.deleteManagementProvider(id),
-    onSuccess: (_data, id) => {
+  const deleteApiConnectionMutation = useMutation({
+    mutationFn: (record: ProviderItem) => api.deleteManagementProvider(record.id, record.auth_index, record.auth_indexes),
+    onSuccess: (data, record) => {
       toast.success(t('pro.connection_deleted'));
-      shiftCachedApiConnectionIcons(id);
+      shiftCachedApiConnectionIcons(record.id, data.ids?.length ?? 1);
       void queryClient.invalidateQueries({ queryKey: ['custom-icons'] });
       // The server re-keyed the positional overlays, among them the provider and routing-card
       // orders, which the preference cache would otherwise keep under the pre-delete ids.
@@ -933,6 +939,7 @@ export function useApiConnectionManagement({
       family: formFamily,
       connection_pool: connectionPoolEdit(formConnectionPool, editingApiConnection?.connection_pool?.defaults),
       expected_auth_index: editingApiConnection?.auth_index,
+      expected_auth_indexes: editingApiConnection?.connection_member_ids ? editingApiConnection.auth_indexes : undefined,
       expected_name: editingApiConnection?.upstream_name || editingApiConnection?.name,
       name: formName.trim() || 'Custom Provider',
       base_url: formBaseURL.trim(),
@@ -947,7 +954,9 @@ export function useApiConnectionManagement({
       prefix: formPrefix.trim(),
       priority: formPriority != null ? formPriority : undefined,
       runtime_policy: buildRuntimePolicy(formPolicy, supportsErrorRules),
-      behavior: buildBehavior(formBehavior, family?.behaviorSwitches),
+      behavior: buildBehavior(formBehavior, family?.behaviorSwitches, editingApiConnection?.family === formFamily && formFamily !== 'openai-compatibility'
+        ? readBehaviorDraft(editingApiConnection)
+        : undefined),
       disabled: formDisabled,
       keys: keysPayload,
       model_entries: modelsPayload,

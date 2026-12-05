@@ -112,7 +112,10 @@ type ConfigAPIKey struct {
 	runtimeView *ConfigAPIKey
 	// origin is the v8 group this entry was read from, set only by
 	// EditableConfigAPIKeys, so a write can return it to the group it came from.
-	origin *keyGroupOrigin
+	origin            *keyGroupOrigin
+	groupKeyIndex     int
+	groupKeyOverrides map[string]any
+	stripGroupFields  map[string]bool
 	// runtimeBaseURL is the base URL the runtime list reported for this key,
 	// which is what the console's edit form shows.
 	runtimeBaseURL string

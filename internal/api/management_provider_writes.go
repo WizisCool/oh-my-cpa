@@ -62,6 +62,9 @@ const (
 	providerCredentialExistsCode = "provider_credential_exists"
 	providerStaleIdentityCode    = "provider_stale_identity"
 	providerArchiveFailedCode    = "provider_archive_failed"
+	providerMixedKeyStatusCode   = "provider_mixed_key_status"
+	providerModelExclusionsCode  = "provider_model_exclusions_unsupported"
+	providerDistinctPolicyCode   = "provider_distinct_policy_unsupported"
 	// providerPartialCommitMessage is the stable user-facing refusal for that
 	// state, shared by the response and its regression coverage.
 	providerPartialCommitMessage = "provider configuration changed, but local metadata could not be saved; reload before retrying"
