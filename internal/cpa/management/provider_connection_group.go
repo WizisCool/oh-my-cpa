@@ -7,6 +7,8 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"sort"
+	"strings"
 )
 
 // AppendConfigKeyGroup appends a connection without rebuilding existing groups
@@ -181,9 +183,42 @@ func (e ConfigAPIKey) ConfigKeyProxyURL() string {
 	return ""
 }
 
+// ConfigKeyOverrideFields names the settings this key, rather than its group, owns.
+func (e ConfigAPIKey) ConfigKeyOverrideFields() []string {
+	raw := e.configKeyOverrides()
+	if len(raw) == 0 {
+		return nil
+	}
+	fields := make([]string, 0, len(raw))
+	for field := range raw {
+		fields = append(fields, field)
+	}
+	sort.Strings(fields)
+	return fields
+}
+
+// ProxyOverrideUnchanged reports whether a submitted proxy leaves this key's
+// stored ownership alone: it names the override the file already holds, or the
+// value the key inherits from its group. An unrelated save must neither turn an
+// inherited default into an override nor drop one that equals the default.
+func (e ConfigAPIKey) ProxyOverrideUnchanged(submitted string) bool {
+	value := strings.TrimSpace(submitted)
+	if owned := strings.TrimSpace(e.ConfigKeyProxyURL()); owned != "" {
+		// A key that owns a proxy is unchanged only when the form repeats it: naming
+		// the group's proxy instead is the operator asking to inherit again.
+		return value == owned
+	}
+	// The key owns none, so the form shows the group's and repeating it is not an edit.
+	if e.origin == nil {
+		return false
+	}
+	group, _ := e.origin.group["proxy-url"].(string)
+	return value == strings.TrimSpace(group)
+}
+
 // KeepGroupKeyOverrides retains the raw fields owned by this key when the
 // editor changes group defaults. Proxy and enabled state have explicit edits.
-func (e ConfigAPIKey) KeepGroupKeyOverrides(edited *ConfigAPIKey) error {
+func (e ConfigAPIKey) KeepGroupKeyOverrides(edited *ConfigAPIKey, keepProxy bool) error {
 	raw := e.configKeyOverrides()
 	if len(raw) == 0 {
 		return nil
@@ -194,7 +229,10 @@ func (e ConfigAPIKey) KeepGroupKeyOverrides(edited *ConfigAPIKey) error {
 	}
 	overrides := map[string]any{}
 	for _, field := range groupSharedFields {
-		if field != "proxy-url" && field != "excluded-models" && raw[field] != nil {
+		if field == "excluded-models" || (field == "proxy-url" && !keepProxy) {
+			continue
+		}
+		if raw[field] != nil {
 			fields[field] = raw[field]
 			overrides[field] = raw[field]
 		}

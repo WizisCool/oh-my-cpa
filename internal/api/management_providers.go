@@ -355,6 +355,11 @@ func groupProviderConnections(items []ProviderItemDTO) []ProviderItemDTO {
 	connections := make([]ProviderItemDTO, 0, len(items))
 	for _, item := range items {
 		if !item.isGroupContinuation {
+			if item.Family != openAICompatibilityFamily && len(item.KeyEntries) > 0 && len(item.ConnectionMemberIDs) == 0 {
+				// Every config-key connection names its credentials, so a save can
+				// prove it edits the membership the operator saw.
+				item.ConnectionMemberIDs = []string{item.ID}
+			}
 			if shared := item.connectionDefaults; shared != nil {
 				item.Prefix, item.Priority, item.Headers = shared.Prefix, shared.Priority, shared.Headers
 				item.Models, item.ModelEntries = shared.Models, shared.ModelEntries

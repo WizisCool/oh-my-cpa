@@ -38,6 +38,12 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 	}
 	ids := []string{}
 	sourceCount := 1
+	// Nil means the pin document is not the connection's own; an empty map means
+	// the move retained no stored credential, so its pin has nothing to name.
+	var keyMoves map[int]int
+	if req.isConnection {
+		keyMoves = map[int]int{}
+	}
 	err = gatedProviderListWrite(h, ctx,
 		func(context.Context) (struct{}, error) { return struct{}{}, nil },
 		func(ctx context.Context, _ struct{}) error {
@@ -45,7 +51,7 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 				if len(source.Keys) > 0 {
 					sourceCount = len(source.Keys)
 				}
-				return convertProviderFamily(source, targetFamily, req, models, policy)
+				return convertProviderFamily(source, targetFamily, req, models, policy, keyMoves)
 			})
 			if errors.Is(err, management.ErrProviderNotFound) {
 				return newProviderWriteError(http.StatusNotFound, err.Error())
@@ -66,7 +72,7 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 		},
 		func(*struct{}) error { return nil },
 		func(ctx context.Context, _ struct{}) error {
-			return h.moveProviderMetadata(ctx, id, sourceCount, ids, meta)
+			return h.moveProviderMetadata(ctx, id, sourceCount, ids, keyMoves, meta)
 		})
 	if err != nil {
 		h.notifyPricingAfterPartialCommit(err)
@@ -78,6 +84,36 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 		h.pricing.NotifyModelsChanged()
 	}
 	return map[string]any{"status": "ok", "id": ids[0], "ids": ids, "family": targetFamily}, nil
+}
+
+// verifyCompatibilityKeyOverrides refuses a move whose source credential owns a
+// setting the compatibility entry cannot carry. The converted key is built fresh,
+// so the check has to read the stored key it came from.
+func verifyCompatibilityKeyOverrides(stored management.ConfigAPIKey) error {
+	for _, field := range stored.ConfigKeyOverrideFields() {
+		switch field {
+		case "api-key", "proxy-url", "weight", "connection-pool", "excluded-models", "auth-index":
+			continue
+		}
+		return newProviderWriteErrorWithCode(http.StatusBadRequest, "OpenAI compatibility cannot preserve the key setting "+field, providerKeyOverrideCode)
+	}
+	return nil
+}
+
+// verifyDistinctKeyPolicy refuses a move whose source credentials disagree on
+// settings the destination can only hold once.
+func verifyDistinctKeyPolicy(keys []management.ConfigAPIKey) error {
+	if len(keys) < 2 {
+		return nil
+	}
+	for _, key := range keys[1:] {
+		if !optionalPointersEqual(keys[0].DisableCooling, key.DisableCooling) ||
+			!optionalPointersEqual(keys[0].RequestRetry, key.RequestRetry) ||
+			!reflect.DeepEqual(keys[0].RequestScopedErrors, key.RequestScopedErrors) {
+			return newProviderWriteErrorWithCode(http.StatusBadRequest, "OpenAI compatibility cannot preserve different per-key retry policies", providerDistinctPolicyCode)
+		}
+	}
+	return nil
 }
 
 func verifyCompatibilityDestinationPolicy(converted []management.ConfigAPIKey, policy providerPolicyEdit) error {
@@ -101,7 +137,10 @@ func optionalPointersEqual[T comparable](left, right *T) bool {
 	return *left == *right
 }
 
-func convertProviderFamily(source management.ProviderFamilyEntry, family string, req SaveProviderRequest, models []editedProviderModel, policy providerPolicyEdit) (management.ProviderFamilyEntry, error) {
+// convertProviderFamily translates one connection into the target family. When
+// keyMoves is not nil it records where each stored credential position landed, so
+// the console's pinned credential can follow it.
+func convertProviderFamily(source management.ProviderFamilyEntry, family string, req SaveProviderRequest, models []editedProviderModel, policy providerPolicyEdit, keyMoves map[int]int) (management.ProviderFamilyEntry, error) {
 	precondition := patchProviderStatusRequest{ExpectedName: req.ExpectedName, ExpectedAuthIndex: req.ExpectedAuthIndex}
 	var defaults management.ConfigAPIKey
 	var original []management.ConfigAPIKey
@@ -176,6 +215,7 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 		groupWasDisabled = groupWasDisabled && management.IsExcludedAll(key.ExcludedModels)
 	}
 	converted := make([]management.ConfigAPIKey, 0, len(keys))
+	retainedSources := make([]management.ConfigAPIKey, 0, len(original))
 	seen := map[string]bool{}
 	usedOriginal := map[int]bool{}
 	for position, submitted := range keys {
@@ -222,6 +262,7 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 			}
 			usedOriginal[matchedOriginal] = true
 			old = original[matchedOriginal]
+			retainedSources = append(retainedSources, old)
 		}
 		movedModels, err := moveProviderModels(old.Models, models, family)
 		if err != nil {
@@ -251,7 +292,7 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 			return management.ProviderFamilyEntry{}, err
 		}
 		if source.GroupDefaults != nil && isExistingCredential && family != openAICompatibilityFamily {
-			if err := old.KeepGroupKeyOverrides(&key); err != nil {
+			if err := old.KeepGroupKeyOverrides(&key, old.ProxyOverrideUnchanged(submitted.ProxyURL)); err != nil {
 				return management.ProviderFamilyEntry{}, err
 			}
 			key.Models = supportedProviderMoveModels(key.Models, family)
@@ -262,6 +303,11 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 			if !policy.capabilities.hasAllowVertexSignatures {
 				key.AllowVertexSignatures = false
 				key.StripConfigGroupFields("allow-vertex-signatures")
+			}
+		}
+		if family == openAICompatibilityFamily && req.isConnection && isExistingCredential {
+			if err := verifyCompatibilityKeyOverrides(old); err != nil {
+				return management.ProviderFamilyEntry{}, err
 			}
 		}
 		if fields := overrides[old.APIKey]; fields != nil {
@@ -311,12 +357,27 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 		if err := applyConfigKeyPoolEdits(&key, req.ConnectionPool, keyPool); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
+		if keyMoves != nil && isExistingCredential {
+			keyMoves[matchedOriginal] = len(converted)
+		}
 		converted = append(converted, key)
 	}
 	if len(converted) == 0 {
 		return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusBadRequest, "an API key is required when changing protocol", providerKeyRequiredCode)
 	}
+	if req.isConnection && source.Compatibility == nil && len(usedOriginal) < len(original) && len(req.ExpectedAuthIndexes) == 0 {
+		// Dropping a stored credential needs the list the operator saw, or the move
+		// removes whichever key now holds that position.
+		return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusConflict, "the provider's credentials changed; reload the provider", providerStaleIdentityCode)
+	}
 	if family == openAICompatibilityFamily {
+		// The compatibility provider carries one retry policy for all of its keys,
+		// so a move cannot keep credentials that answer with different ones. Only
+		// the credentials this submission retains are compared: dropping the odd
+		// one out is a way to make the move expressible, not a conflict.
+		if err := verifyDistinctKeyPolicy(retainedSources); err != nil {
+			return management.ProviderFamilyEntry{}, err
+		}
 		if err := verifyCompatibilityDestinationPolicy(converted, policy); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
@@ -336,7 +397,14 @@ func convertProviderFamily(source management.ProviderFamilyEntry, family string,
 			if err != nil {
 				return management.ProviderFamilyEntry{}, err
 			}
-			shared, err = editConfigProviderKey(req, shared, SaveProviderKeyEntry{ProxyURL: defaults.ProxyURL}, "", sharedModels, policy)
+			sharedReq := req
+			if req.isConnection && req.Disabled == groupWasDisabled {
+				// The connection's aggregate status is unchanged, so the shared row
+				// keeps the status it already had instead of gaining the marker and
+				// disabling credentials that inherit its defaults.
+				sharedReq.Disabled = management.IsExcludedAll(defaults.ExcludedModels)
+			}
+			shared, err = editConfigProviderKey(sharedReq, shared, SaveProviderKeyEntry{ProxyURL: defaults.ProxyURL}, "", sharedModels, policy)
 			if err != nil {
 				return management.ProviderFamilyEntry{}, err
 			}

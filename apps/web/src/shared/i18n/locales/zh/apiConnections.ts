@@ -56,6 +56,7 @@ export default {
   'pro.field_disabled': '停用接入',
   'pro.connection_created': '已添加 API 接入',
   'pro.connection_updated': '已更新 API 接入',
+  'pro.connection_saved_icon_failed': '接入已保存，但图标未能保存。',
   'pro.connection_deleted': '已删除 API 接入',
   'pro.delete_connection_confirm': '确定删除该接入？删除后 CPA 将停止向该端点转发请求。',
   'pro.field_base_url_desc': '上游服务地址。要求 HTTPS，本机或内网地址（含容器主机名）可使用 HTTP。',

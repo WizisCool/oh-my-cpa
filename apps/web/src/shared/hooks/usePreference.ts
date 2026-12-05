@@ -53,7 +53,7 @@ function isPreferencesCacheUnloaded(queryClient: QueryClient): boolean {
   return !state?.data || state.dataUpdatedAt === UNLOADED_PREFERENCES_TIMESTAMP;
 }
 
-function readPreferencesLoaded(queryClient: QueryClient): boolean {
+export function readPreferencesLoaded(queryClient: QueryClient): boolean {
   const state = queryClient.getQueryState(QUERY_KEYS.preferences);
   return state?.status === 'success' && state.dataUpdatedAt !== UNLOADED_PREFERENCES_TIMESTAMP;
 }

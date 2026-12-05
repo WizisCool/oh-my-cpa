@@ -173,10 +173,25 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 				if err := req.verifyAuthIndex(group[0].AuthIndex); err != nil {
 					return nil, err
 				}
-				for i := range group {
-					group[i].ExcludedModels = management.SetExcludedAll(group[i].ExcludedModels, req.Disabled)
+				defaults, err := group[0].NewGroupKey()
+				if err != nil {
+					return nil, err
 				}
-				return group, nil
+				// The toggle owns the disabled marker everywhere it is stored, or a
+				// group-level marker would keep every inheriting key disabled.
+				defaults.ExcludedModels = management.SetExcludedAll(defaults.ExcludedModels, req.Disabled)
+				for i := range group {
+					// The toggle changes only the disabled marker, so each key keeps
+					// the settings it owned and the group keeps its own defaults.
+					key := group[i]
+					key.ExcludedModels = management.SetExcludedAll(key.ExcludedModels, req.Disabled)
+					if err := group[i].KeepGroupKeyOverrides(&key, true); err != nil {
+						return nil, err
+					}
+					key.ExcludedModels = management.SetExcludedAll(key.ExcludedModels, req.Disabled)
+					group[i] = key
+				}
+				return group, management.SetConfigKeyGroupDefaults(group, defaults)
 			}, nil)
 		}
 		return h.writeConfigKeyProviderStatus(ctx, client, spec, req)

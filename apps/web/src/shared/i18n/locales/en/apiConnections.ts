@@ -59,6 +59,7 @@ export default {
   'pro.field_disabled': 'Disable connection',
   'pro.connection_created': 'API connection added',
   'pro.connection_updated': 'API connection updated',
+  'pro.connection_saved_icon_failed': 'Connection saved, but its icon could not be stored.',
   'pro.connection_deleted': 'API connection deleted',
   'pro.delete_connection_confirm': 'Delete this connection? CPA will stop forwarding requests to this endpoint.',
   'pro.field_base_url_desc': 'Upstream service URL. HTTPS is required, except for local or private-network addresses, including container hostnames.',

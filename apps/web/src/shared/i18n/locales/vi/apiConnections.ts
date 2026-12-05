@@ -59,6 +59,7 @@ export default {
   'pro.field_disabled': 'Tắt kết nối',
   'pro.connection_created': 'Đã thêm kết nối API',
   'pro.connection_updated': 'Đã cập nhật kết nối API',
+  'pro.connection_saved_icon_failed': 'Đã lưu kết nối, nhưng không lưu được biểu tượng.',
   'pro.connection_deleted': 'Đã xóa kết nối API',
   'pro.delete_connection_confirm': 'Xóa kết nối này? CPA sẽ ngừng chuyển tiếp yêu cầu đến endpoint này.',
   'pro.field_base_url_desc': 'URL dịch vụ upstream. Bắt buộc dùng HTTPS, trừ địa chỉ cục bộ hoặc mạng riêng, kể cả tên host của container.',

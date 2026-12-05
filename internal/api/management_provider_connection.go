@@ -60,8 +60,10 @@ func verifyProviderConnectionKeys(group []management.ConfigAPIKey, expected []st
 func (h *Handler) updateConfigKeyConnection(ctx context.Context, client *management.Client, spec providerConfigFamilySpec, index int,
 	req SaveProviderRequest, meta providerMetadataEdit, models []editedProviderModel, policy providerPolicyEdit) ([]string, error) {
 	var ids []string
+	var entries []management.ConfigAPIKey
 	var oldSize int
 	var sources map[int]int
+	var positions map[int]int
 	err := h.mutateConfigKeyConnection(ctx, client, spec, index, func(group, others []management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
 		if err := (patchProviderStatusRequest{ExpectedAuthIndex: req.ExpectedAuthIndex}).verifyAuthIndex(group[0].AuthIndex); err != nil {
 			return nil, err
@@ -69,12 +71,19 @@ func (h *Handler) updateConfigKeyConnection(ctx context.Context, client *managem
 		if err := verifyProviderConnectionKeys(group, req.ExpectedAuthIndexes); err != nil {
 			return nil, err
 		}
-		entries, positions, err := editedConfigKeyConnection(req, group, models, policy)
+		var err error
+		entries, positions, err = editedConfigKeyConnection(req, group, models, policy)
 		if err != nil {
 			return nil, err
 		}
 		if err := verifyConfigProviderKeys(others, entries, -1); err != nil {
 			return nil, err
+		}
+		if len(positions) < len(group) && len(req.ExpectedAuthIndexes) == 0 {
+			// A stored credential this save does not keep is either replaced or
+			// removed, and both would overwrite whichever key now holds its position
+			// - including one another session added after the drawer opened.
+			return nil, newProviderWriteErrorWithCode(http.StatusConflict, "the provider's credentials changed; reload the provider", providerStaleIdentityCode)
 		}
 		oldSize, sources = len(group), positions
 		for position := range entries {
@@ -82,20 +91,89 @@ func (h *Handler) updateConfigKeyConnection(ctx context.Context, client *managem
 		}
 		return entries, nil
 	}, func(ctx context.Context) error {
-		applied := len(ids)
-		// CPA can drop a key from its runtime list. Shift the positional overlays
-		// by what it actually applied, not by what was submitted.
-		if entries, err := client.EditableConfigAPIKeys(ctx, spec.Family); err == nil {
-			if start, end, complete := management.ConfigKeyGroupSpan(entries, index); complete && start == index {
-				applied = end - start
-			}
+		if err := verifyVertexConnectionSettings(ctx, client, spec.Family, index, entries); err != nil {
+			return err
 		}
-		if applied < len(ids) {
-			ids = ids[:applied]
+		// Positions are re-derived from the credentials CPA reports, never from
+		// what was submitted: another writer can remove a key between the PATCH
+		// and this read, and a guessed position would move metadata onto a row
+		// this save never touched. One retry keeps a transient read failure from
+		// stranding an overlay the write already re-keyed.
+		applied, ok := connectionSourcesFromReadback(ctx, client, spec, index, entries)
+		if !ok {
+			applied, ok = connectionSourcesFromReadback(ctx, client, spec, index, entries)
 		}
+		if !ok {
+			return newProviderWriteErrorWithCode(http.StatusBadGateway, "the saved connection could not be matched to the credentials CPA reports; reload before retrying", providerMetadataUnverifiedCode)
+		}
+		ids = ids[:0]
+		for position := 0; position < len(applied); position++ {
+			ids = append(ids, fmt.Sprintf("%s%d", spec.IDPrefix, index+position))
+		}
+		sources = composeSourceMoves(positions, remapSources(applied))
 		return h.rekeyProviderConnectionMetadata(ctx, spec.IDPrefix, index, oldSize, ids, sources, meta)
 	})
 	return ids, err
+}
+
+// connectionSourcesFromReadback maps each applied credential position back to
+// the submitted entry that produced it, matched by API key.
+//
+// The mapping covers this connection only. Another writer that removes a
+// neighbouring connection inside this window is not detectable here, because a
+// positional overlay carries no identity beyond its index; the OMC write gate
+// serializes console writes, and a direct CPA edit is reconciled on reload.
+func connectionSourcesFromReadback(ctx context.Context, client *management.Client, spec providerConfigFamilySpec, index int, entries []management.ConfigAPIKey) (map[int]int, bool) {
+	stored, err := client.EditableConfigAPIKeys(ctx, spec.Family)
+	if err != nil {
+		return nil, false
+	}
+	start, end, complete := management.ConfigKeyGroupSpan(stored, index)
+	// A readback that reports fewer credentials than were submitted is not a
+	// complete view of the write, and re-keying from it would drop or misplace an
+	// overlay for a credential that is in fact stored.
+	if !complete || start != index || end-start != len(entries) {
+		return nil, false
+	}
+	positions := make(map[int]int, end-start)
+	for position := start; position < end; position++ {
+		apiKey := strings.TrimSpace(stored[position].APIKey)
+		matched := -1
+		for candidate := range entries {
+			if strings.TrimSpace(entries[candidate].APIKey) == apiKey {
+				matched = candidate
+				break
+			}
+		}
+		if matched < 0 {
+			return nil, false
+		}
+		positions[position-start] = matched
+	}
+	return positions, true
+}
+
+// composeSourceMoves joins what the editor moved with what CPA applied, so a
+// credential's stored position maps to the row that now holds it. A credential
+// CPA dropped keeps no mapping and therefore no overlay.
+func composeSourceMoves(oldToSubmitted, submittedToApplied map[int]int) map[int]int {
+	moves := make(map[int]int, len(oldToSubmitted))
+	for old, submitted := range oldToSubmitted {
+		if applied, kept := submittedToApplied[submitted]; kept {
+			moves[old] = applied
+		}
+	}
+	return moves
+}
+
+// remapSources inverts the readback positions into the submitted-index keyed
+// form the overlay remap expects, so a dropped credential keeps nothing.
+func remapSources(positions map[int]int) map[int]int {
+	sources := make(map[int]int, len(positions))
+	for position, submitted := range positions {
+		sources[submitted] = position
+	}
+	return sources
 }
 
 func editedConfigKeyConnection(req SaveProviderRequest, group []management.ConfigAPIKey, models []editedProviderModel, policy providerPolicyEdit) ([]management.ConfigAPIKey, map[int]int, error) {
@@ -107,7 +185,16 @@ func editedConfigKeyConnection(req SaveProviderRequest, group []management.Confi
 	if err != nil {
 		return nil, nil, err
 	}
-	defaults, err := editConfigProviderKey(req, base, SaveProviderKeyEntry{ProxyURL: base.ProxyURL}, "", mergedModels, policy)
+	// The form shows the first credential's effective URL, and a key-level base URL
+	// cannot be expressed: the URL lives on the group. Adopting the key's URL as the
+	// new default would move every credential that inherits it, so the group keeps
+	// the URL it stores and the save is refused as unrepresentable.
+	groupReq := req
+	if groupURL := strings.TrimSpace(base.BaseURL); groupURL != "" && groupURL != strings.TrimSpace(req.BaseURL) &&
+		strings.TrimSpace(req.BaseURL) == strings.TrimSpace(group[0].BaseURL) {
+		groupReq.BaseURL = groupURL
+	}
+	defaults, err := editConfigProviderKey(groupReq, base, SaveProviderKeyEntry{ProxyURL: base.ProxyURL}, "", mergedModels, policy)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -116,6 +203,8 @@ func editedConfigKeyConnection(req SaveProviderRequest, group []management.Confi
 	if len(submitted) == 0 {
 		// A metadata or settings-only save leaves the full credential list alone.
 		for index, key := range group {
+			// A metadata-only save states the proxy ownership the file already
+			// holds, so the row is not treated as an edit of that setting.
 			submitted = append(submitted, SaveProviderKeyEntry{SourceIndex: &index, ProxyURL: key.ProxyURL, Weight: key.Weight})
 		}
 		submitted[0].APIKey = req.APIKey
@@ -136,7 +225,8 @@ func editedConfigKeyConnection(req SaveProviderRequest, group []management.Confi
 			if source < 0 || source >= len(group) {
 				return nil, nil, newProviderWriteErrorWithCode(http.StatusConflict, "the source key changed; reload the provider", providerStaleIdentityCode)
 			}
-		} else if len(group) == 1 && position == 0 {
+		} else if key == "" && len(group) == 1 && position == 0 {
+			// A blank first row keeps the stored secret; a typed one is a new credential.
 			source = 0
 		} else if key != "" {
 			for index, stored := range group {
@@ -171,7 +261,7 @@ func editedConfigKeyConnection(req SaveProviderRequest, group []management.Confi
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := original.KeepGroupKeyOverrides(&entry); err != nil {
+		if err := original.KeepGroupKeyOverrides(&entry, original.ProxyOverrideUnchanged(item.ProxyURL)); err != nil {
 			return nil, nil, err
 		}
 		entries = append(entries, entry)
@@ -194,7 +284,9 @@ func (h *Handler) deleteConfigKeyConnection(ctx context.Context, client *managem
 		if err := (patchProviderStatusRequest{ExpectedAuthIndex: expectedAuthIndex}).verifyAuthIndex(group[0].AuthIndex); err != nil {
 			return nil, err
 		}
-		if len(expectedAuthIndexes) > 0 && !reflect.DeepEqual(connectionAuthIndexes(group), expectedAuthIndexes) {
+		// The operator confirmed a credential list; without it this request cannot
+		// prove it deletes only the keys that were on screen.
+		if len(expectedAuthIndexes) == 0 || !reflect.DeepEqual(connectionAuthIndexes(group), expectedAuthIndexes) {
 			return nil, newProviderWriteErrorWithCode(http.StatusConflict, "the connection's credentials changed; reload the provider", providerStaleIdentityCode)
 		}
 		if err := h.snapshotProvidersBeforeDelete(ctx, client); err != nil {
@@ -231,6 +323,10 @@ func connectionAuthIndexes(group []management.ConfigAPIKey) []string {
 	return indexes
 }
 
+// rekeyProviderConnectionMetadata follows one connection's credentials into
+// their new positions. Operator documents keyed per credential move with the
+// credential that owns them; a document the connection owns as a whole (its
+// name, mark, card and order) stays on the connection's anchor position.
 func (h *Handler) rekeyProviderConnectionMetadata(ctx context.Context, prefix string, start, oldSize int, ids []string, sources map[int]int, edit providerMetadataEdit) error {
 	anchor := fmt.Sprintf("%s%d", prefix, start)
 	remap := func(index int) (int, bool) {
@@ -244,6 +340,16 @@ func (h *Handler) rekeyProviderConnectionMetadata(ctx context.Context, prefix st
 			return start + position, keep
 		}
 	}
+	onAnchor := func(index int) (int, bool) {
+		switch {
+		case index < start:
+			return index, true
+		case index >= start+oldSize:
+			return index + len(ids) - oldSize, true
+		default:
+			return index, index == start && len(ids) > 0
+		}
+	}
 	documents := make(map[string]string, len(positionalProviderOverlays))
 	for _, preference := range positionalProviderOverlays {
 		values, err := h.loadStringPreference(ctx, preference)
@@ -251,15 +357,22 @@ func (h *Handler) rekeyProviderConnectionMetadata(ctx context.Context, prefix st
 			return err
 		}
 		keyPrefix := overlayKeyPrefix[preference]
-		shifted := remapProviderPositions(values, keyPrefix+prefix, overlayRemap(preference, start, oldSize, len(ids), remap))
-		if len(ids) != 0 && preference != repository.PreferenceRoutingCardOrder && preference != repository.PreferenceDashboardProviderOrder {
-			value := edit.value(preference, values[keyPrefix+anchor])
-			for _, id := range ids {
-				if value == "" {
-					delete(shifted, keyPrefix+id)
-				} else {
-					shifted[keyPrefix+id] = value
-				}
+		if isConnectionAnchorOverlay(preference) {
+			shifted := remapProviderPositions(values, keyPrefix+prefix, onAnchor)
+			data, err := json.Marshal(shifted)
+			if err != nil {
+				return err
+			}
+			documents[preference] = string(data)
+			continue
+		}
+		shifted := remapProviderPositions(values, keyPrefix+prefix, remap)
+		if len(ids) != 0 {
+			value := edit.value(preference, shifted[keyPrefix+anchor])
+			if value == "" {
+				delete(shifted, keyPrefix+anchor)
+			} else {
+				shifted[keyPrefix+anchor] = value
 			}
 		}
 		data, err := json.Marshal(shifted)
@@ -271,22 +384,21 @@ func (h *Handler) rekeyProviderConnectionMetadata(ctx context.Context, prefix st
 	return h.repo.PutProviderPreferencesAfterRemap(ctx, documents, prefix, remap)
 }
 
-func overlayRemap(preference string, start, oldSize, newSize int, remap func(int) (int, bool)) func(int) (int, bool) {
-	if preference != repository.PreferenceRoutingCardOrder && preference != repository.PreferenceDashboardProviderOrder {
-		return remap
+// isConnectionAnchorOverlay reports whether one connection owns the document as
+// a whole rather than its credentials owning an entry each.
+//
+// A balance pin names a credential by its index within the connection's own key
+// list, so the entry stays on the connection while the console follows the
+// pinned credential after a save (movedPin). Rewriting the index here would race
+// that write with a second reading of the same list.
+func isConnectionAnchorOverlay(preference string) bool {
+	switch preference {
+	case repository.PreferenceProviderIcons, repository.PreferenceProviderOrder,
+		repository.PreferenceProviderBalancePins,
+		repository.PreferenceRoutingCardOrder, repository.PreferenceDashboardProviderOrder:
+		return true
 	}
-	// These documents carry the connection's card, not its credentials: the card
-	// stays on the anchor position while the keys inside it reorder.
-	return func(index int) (int, bool) {
-		switch {
-		case index < start:
-			return index, true
-		case index >= start+oldSize:
-			return index + newSize - oldSize, true
-		default:
-			return index, index == start
-		}
-	}
+	return false
 }
 
 func remapProviderPositions(values map[string]string, prefix string, remap func(int) (int, bool)) map[string]string {

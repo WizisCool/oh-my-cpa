@@ -72,10 +72,12 @@ export function applyAuthoritativeSafeSnapshot(
           if (!current) return current;
           let changed = false;
           const providers = current.providers.map((provider) => {
-            const authoritativeDisabled = statusById.get(provider.id);
-            if (authoritativeDisabled === undefined || provider.disabled === authoritativeDisabled) {
-              return provider;
-            }
+            // A grouped connection reads as switched off only when every one of
+            // its credentials is, matching how the server groups the same rows.
+            const memberStates = (provider.connection_member_ids ?? [provider.id]).map((id) => statusById.get(id));
+            if (memberStates.some((state) => state === undefined)) return provider;
+            const authoritativeDisabled = memberStates.every((state) => state === true);
+            if (provider.disabled === authoritativeDisabled) return provider;
             changed = true;
             return { ...provider, disabled: authoritativeDisabled };
           });

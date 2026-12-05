@@ -126,7 +126,9 @@ func TestProviderProtocolChangePreservesEveryKeyAndMovesMetadata(t *testing.T) {
 		if key == repository.PreferenceProviderWebsites {
 			want = "https://site.example.test"
 		}
-		if values["codex-1"] != want || values["codex-2"] != want || values["openai-compat-0"] != "neighbour" || values["codex-0"] != "untouched" || len(values) != 4 {
+		// The moved keys are one connection, anchored at codex-1: its own name and
+		// mark live there alone, and the neighbour keeps its entry.
+		if _, has := values["codex-2"]; has || values["codex-1"] != want || values["openai-compat-0"] != "neighbour" || values["codex-0"] != "untouched" || len(values) != 3 {
 			t.Fatalf("wrong metadata after move: %s", raw)
 		}
 	}
@@ -225,7 +227,7 @@ func TestProviderProtocolChangePreservesKeyOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := convertProviderFamily(management.ProviderFamilyEntry{Compatibility: &source}, "codex", request, nil, policy)
+	result, err := convertProviderFamily(management.ProviderFamilyEntry{Compatibility: &source}, "codex", request, nil, policy, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

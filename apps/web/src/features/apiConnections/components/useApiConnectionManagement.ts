@@ -71,7 +71,7 @@ export function useApiConnectionManagement({
   shiftCachedApiConnectionIcons: (id: string, count: number) => void;
   settleApiConnectionRow?: (id: string, isEnabled: boolean) => void;
   /** The saved key list, by the stored credential each row came from, in its new order. */
-  onCredentialsSaved?: (id: string, sourceIndexes: readonly (number | undefined)[]) => void;
+  onCredentialsSaved?: (id: string, sourceIndexes: readonly (number | undefined)[], isConnectionRemapped: boolean, isIdentityMoved: boolean) => void;
 }) {
   const queryClient = useQueryClient();
 
@@ -629,15 +629,23 @@ export function useApiConnectionManagement({
     // key before a name key, so an override stored under the display name alone
     // could be shadowed by whatever id the new row landed on.
     onSuccess: async (data, variables) => {
+      let isIconSaved = true;
       for (const id of data.ids ?? [data.id]) {
         const result = await writeApiConnectionIcon(id, variables.icon);
-        if (!result.ok) { handleCloseApiConnectionDrawer(); void invalidateApiConnectionCatalogs(); return; }
+        if (!result.ok) { isIconSaved = false; break; }
       }
-      toast.success(t('pro.connection_created'));
+      // The connection exists either way; only its chosen mark may be missing.
+      if (isIconSaved) toast.success(t('pro.connection_created'));
+      else toast.warning(t('pro.connection_saved_icon_failed'));
       handleCloseApiConnectionDrawer();
       void invalidateApiConnectionCatalogs();
     },
     onError: (err: unknown) => {
+      if (apiErrorCode(err) === 'provider_commit_partial') {
+        // The connection was created; only its local metadata failed, so the table
+        // must show the row that exists instead of the form pretending it did not.
+        void invalidateApiConnectionCatalogs();
+      }
       toast.error(apiConnectionWriteMessage(err));
     },
   });
@@ -648,18 +656,29 @@ export function useApiConnectionManagement({
     onSuccess: async (data, variables) => {
       // A native group's key count can re-key neighbours without changing its own id.
       const didRemap = data.id !== variables.id || variables.payload.family !== 'openai-compatibility';
-      if (didRemap) {
-        handleCloseApiConnectionDrawer();
-        void invalidateApiConnectionCatalogs();
-      }
+      const previousKeyCount = editingApiConnection?.auth_indexes?.length ?? 1;
+      const didChangeKeyCount = (variables.payload.keys ?? []).length !== previousKeyCount;
+      if (didRemap) handleCloseApiConnectionDrawer();
+      // Either way the server re-keyed every later connection's positional overlays, so this
+      // console's copies of them are stale.
+      if (didRemap || didChangeKeyCount) void invalidateApiConnectionCatalogs();
       // The credential keeps its own reading across a reordered or shortened key list: the pin
-      // that names it follows it to its new position, and goes when it is no longer saved.
-      onCredentialsSaved?.(data.id, (variables.payload.keys ?? []).map((key) => key.source_index));
+      // that names it follows it to its new position, and goes when it is no longer saved. When
+      // the connection itself changed identity the server moved the pin with it, so only the
+      // neighbour documents need reconciling.
+      onCredentialsSaved?.(
+        data.id,
+        (variables.payload.keys ?? []).map((key) => key.source_index),
+        didRemap || didChangeKeyCount,
+        data.id !== variables.id,
+      );
+      let isIconSaved = true;
       for (const [index, id] of (data.ids ?? [data.id]).entries()) {
         const result = await writeApiConnectionIcon(id, variables.icon, index === 0 && didRemap);
-        if (!result.ok) break;
+        if (!result.ok) { isIconSaved = false; break; }
       }
-      toast.success(t('pro.connection_updated'));
+      if (isIconSaved) toast.success(t('pro.connection_updated'));
+      else toast.warning(t('pro.connection_saved_icon_failed'));
       handleCloseApiConnectionDrawer();
       void invalidateApiConnectionCatalogs();
     },
@@ -685,6 +704,11 @@ export function useApiConnectionManagement({
       void invalidateApiConnectionCatalogs();
     },
     onError: (err: unknown) => {
+      if (apiErrorCode(err) === 'provider_commit_partial') {
+        // The row is gone upstream; the next read must not show it again.
+        void queryClient.invalidateQueries({ queryKey: ['preferences'] });
+        void invalidateApiConnectionCatalogs();
+      }
       toast.error(apiConnectionWriteMessage(err));
     },
   });
@@ -939,7 +963,12 @@ export function useApiConnectionManagement({
       family: formFamily,
       connection_pool: connectionPoolEdit(formConnectionPool, editingApiConnection?.connection_pool?.defaults),
       expected_auth_index: editingApiConnection?.auth_index,
-      expected_auth_indexes: editingApiConnection?.connection_member_ids ? editingApiConnection.auth_indexes : undefined,
+      // Every existing connection names the credentials the drawer was opened on, so a
+      // save cannot act on a key another session added meanwhile. A row read before
+      // the grouped list carried the whole set still names its own credential.
+      expected_auth_indexes:
+        editingApiConnection?.auth_indexes ??
+        (editingApiConnection?.auth_index ? [editingApiConnection.auth_index] : undefined),
       expected_name: editingApiConnection?.upstream_name || editingApiConnection?.name,
       name: formName.trim() || 'Custom Provider',
       base_url: formBaseURL.trim(),

@@ -126,7 +126,7 @@ func (h *Handler) updateManagementProvider(writer http.ResponseWriter, request *
 // @Param id path string true "Provider ID"
 // @Param connection query boolean false "Delete the whole CPA configuration group"
 // @Param expected_auth_index query string false "Require this runtime credential at the given position"
-// @Param expected_auth_indexes query string false "Comma-separated runtime credentials the connection must still hold"
+// @Param expected_auth_indexes query string true "Comma-separated runtime credentials the connection was opened on; connection-mode deletes require it"
 // @Success 200 {object} ProviderMutationResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO

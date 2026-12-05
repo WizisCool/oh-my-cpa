@@ -40,6 +40,9 @@ type providerFakeServerState struct {
 	// groupsReadErrors makes the stored v8 group read fail for a family while
 	// its v0 runtime endpoint stays available.
 	groupsReadErrors map[string]int
+	// afterGroupWrite runs once a group write has been stored, so a test can fail
+	// the verification read that follows it. It runs under the state lock.
+	afterGroupWrite func()
 	// hooksMu guards the hooks below, which a test installs before issuing any
 	// request and the serving goroutines read per request.
 	hooksMu sync.Mutex
@@ -210,7 +213,15 @@ func newProviderTestFixture(t *testing.T) providerTestFixture {
 				return
 			}
 		}
-		if serveProviderGroups(writer, request, state.providerList, func(string) { state.putCount++ }, state.storedGroups) {
+		written := func(string) {
+			state.putCount++
+			if state.afterGroupWrite != nil {
+				hook := state.afterGroupWrite
+				state.afterGroupWrite = nil
+				hook()
+			}
+		}
+		if serveProviderGroups(writer, request, state.providerList, written, state.storedGroups) {
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")

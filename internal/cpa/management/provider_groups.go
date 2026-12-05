@@ -38,6 +38,9 @@ func (e ConfigAPIKey) SharesConfigGroup(other ConfigAPIKey) bool {
 // ConfigKeyGroupSpan identifies a configuration group in the flattened runtime list.
 func ConfigKeyGroupSpan(entries []ConfigAPIKey, index int) (start, end int, complete bool) {
 	start, end = index, index+1
+	if index < 0 || index >= len(entries) {
+		return start, end, false
+	}
 	origin := entries[index].origin
 	if origin == nil || !origin.hasIndex {
 		return start, end, false
@@ -398,6 +401,9 @@ func regroupConfigKeys(family string, entries []ConfigAPIKey) ([]map[string]any,
 				if origin.isExplicit {
 					// Equal effective values do not erase an explicit key override.
 					if _, isExistingGroup := origin.group["keys"]; isExistingGroup {
+						// A key row can state only its secret, proxy, weight and pool, so
+						// every other field here comes from the group form: the stored
+						// override is what the key owns, not an edit to discard.
 						for field, raw := range entries[i].groupKeyOverrides {
 							if !entries[i].stripGroupFields[field] {
 								key[field] = raw
@@ -416,7 +422,7 @@ func regroupConfigKeys(family string, entries []ConfigAPIKey) ([]map[string]any,
 						}
 					}
 				}
-				if !entries[i].AllowVertexSignatures && entries[i].explicitAllowVertexSignaturesFalse {
+				if !entries[i].AllowVertexSignatures && entries[i].explicitAllowVertexSignaturesFalse && familySupportsVertexSignatures(family) {
 					key["allow-vertex-signatures"] = false
 				}
 				if err := entries[i].writeKeyPool(key); err != nil {

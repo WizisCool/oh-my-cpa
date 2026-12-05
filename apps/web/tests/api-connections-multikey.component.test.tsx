@@ -14,6 +14,10 @@ import { MotionScope } from '../src/shared/motion';
 import { OFFICIAL_PROVIDERS } from '../src/shared/types/knownProviders';
 import { useApiConnectionManagement } from '../src/features/apiConnections/components/useApiConnectionManagement';
 import { useApiConnectionIconOverrides } from '../src/features/apiConnections/components/useApiConnectionIconOverrides';
+import {
+  API_CONNECTION_BALANCE_PINS_PREFERENCE,
+  useApiConnectionBalancePins,
+} from '../src/features/apiConnections/components/useApiConnectionBalancePins';
 import type { ProviderBalanceItem, ProviderItem } from '../src/shared/types/providers';
 import type { Toast } from '../src/shared/components/feedback';
 import { installOmcApi } from './support/omcApi';
@@ -111,6 +115,9 @@ it('sends the stored row identity when a key is rotated to another family', asyn
       api_key: 'fixture-key-rotated',
       source_index: 0,
     });
+    // The save names the credentials the drawer was opened on, so a key another
+    // session added meanwhile cannot be removed by this draft.
+    expect(body.expected_auth_indexes).toEqual(['fixture-index']);
   } finally { view.unmount(); }
 });
 
@@ -1593,5 +1600,25 @@ it('routes manual drawer balance updates via live saved status even when editing
     fireEvent.click(screen.getByTestId('remote-enable'));
     fireEvent.click(screen.getByRole('button', { name: 'Check balance' }));
     expect(await screen.findByText('¥110.00')).toBeTruthy();
+  } finally { view.unmount(); }
+});
+
+it('writes the re-keyed pin document, not the pre-save one, after a grouped save', async () => {
+  const api = installOmcApi();
+  api.state.preferences[API_CONNECTION_BALANCE_PINS_PREFERENCE] = { 'codex-0': '2', 'claude-0': '0' };
+  let pins!: ReturnType<typeof useApiConnectionBalancePins>;
+  function PinsHarness() {
+    pins = useApiConnectionBalancePins();
+    return <span>{String(pins.isReady)}</span>;
+  }
+  const view = renderWithOmc(<PinsHarness />);
+  try {
+    await waitFor(() => expect(pins.isReady).toBe(true));
+    // The save re-keys the neighbour's pin and reorders this connection's keys.
+    api.state.preferences[API_CONNECTION_BALANCE_PINS_PREFERENCE] = { 'codex-0': '2', 'claude-1': '0' };
+    await act(async () => { await pins.reconcile('codex-0', [2, 0], true); });
+    await waitFor(() => expect(api.preferenceWrites().length).toBe(1));
+    // The pinned credential is now first, and the neighbour keeps the id the server gave it.
+    expect(api.preferenceWrites()[0].value).toEqual({ 'codex-0': '0', 'claude-1': '0' });
   } finally { view.unmount(); }
 });

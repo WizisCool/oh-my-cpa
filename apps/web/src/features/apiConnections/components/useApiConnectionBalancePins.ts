@@ -1,5 +1,7 @@
 import React from 'react';
-import { usePreference } from '../../../shared/hooks/usePreference';
+import { useQueryClient } from '@tanstack/react-query';
+import { QUERY_KEYS } from '../../../shared/api/queryKeys';
+import { reconcilePreferenceKeys, usePreference } from '../../../shared/hooks/usePreference';
 
 /**
  * Which credential each API connection's balance tag reports, as its positional id mapped to a key
@@ -62,6 +64,7 @@ export function readBalanceKeyPins(document: Readonly<Record<string, string>>): 
  * says when a write carries the document it means to; the controls that write exist only then.
  */
 export function useApiConnectionBalancePins() {
+  const queryClient = useQueryClient();
   const { value: document, set, loaded } = usePreference<Record<string, string>>(
     API_CONNECTION_BALANCE_PINS_PREFERENCE,
     NO_PINS,
@@ -87,11 +90,32 @@ export function useApiConnectionBalancePins() {
    * Keeps a pin on the credential it names after the key list is saved in a new order. The saved
    * keys say which stored credential each row came from, so the pin follows its own credential to
    * its new position, and goes when that credential is no longer in the list.
+   *
+   * A grouped save that changes the connection's key count re-keys every later connection on the
+   * server, so this console's cached document still holds their old ids. Writing from that cache
+   * would undo the server's re-keying, so such a save first reconciles the document it was given.
    */
-  const reconcile = React.useCallback((connectionId: string, sourceIndexes: readonly (number | undefined)[]) => {
+  const reconcile = React.useCallback(async (
+    connectionId: string,
+    sourceIndexes: readonly (number | undefined)[],
+    isConnectionRemapped = false,
+    isIdentityMoved = false,
+  ) => {
+    if (isConnectionRemapped) {
+      await reconcilePreferenceKeys(queryClient, [API_CONNECTION_BALANCE_PINS_PREFERENCE]);
+      // The reconcile writes the re-keyed document into the query cache, and only the next render
+      // would copy it into this ref, which the write below reaches first. Read it here so the save
+      // carries the neighbours' new pins instead of the ones this console held before the remap.
+      const fresh = queryClient.getQueryData<Record<string, unknown>>(QUERY_KEYS.preferences);
+      latest.current = parsePinDocument(fresh?.[API_CONNECTION_BALANCE_PINS_PREFERENCE]);
+    }
+    // A move to another family re-keys the pin together with the connection, so the
+    // stored value already names the credential; moving it again would name the row
+    // next to it.
+    if (isIdentityMoved) return;
     const move = movedPin(latest.current[connectionId], sourceIndexes);
     if (move === 'gone') unpin(connectionId);
     else if (move) pin(connectionId, move.index);
-  }, [pin, unpin]);
+  }, [pin, unpin, queryClient]);
   return { pins, pin, unpin, reconcile, isReady: loaded };
 }

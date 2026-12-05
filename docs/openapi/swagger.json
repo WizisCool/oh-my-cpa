@@ -8018,9 +8018,10 @@
           },
           {
             "type": "string",
-            "description": "Comma-separated runtime credentials the connection must still hold",
+            "description": "Comma-separated runtime credentials the connection was opened on; connection-mode deletes require it",
             "name": "expected_auth_indexes",
-            "in": "query"
+            "in": "query",
+            "required": true
           }
         ],
         "responses": {

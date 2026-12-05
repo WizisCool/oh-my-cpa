@@ -206,7 +206,8 @@ export const ApiConnectionsPage: React.FC = () => {
     writeApiConnectionIcon,
     shiftCachedApiConnectionIcons,
     settleApiConnectionRow,
-    onCredentialsSaved: (id, sourceIndexes) => balanceKeyPins.reconcile(id, sourceIndexes),
+    onCredentialsSaved: (id, sourceIndexes, isConnectionRemapped, isIdentityMoved) =>
+      void balanceKeyPins.reconcile(id, sourceIndexes, isConnectionRemapped, isIdentityMoved),
   });
 
   // A drill-down link names the connection it wants opened. The effect resolves it

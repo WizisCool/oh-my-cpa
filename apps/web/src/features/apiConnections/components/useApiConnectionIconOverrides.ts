@@ -1,7 +1,8 @@
 import React from 'react';
 import { CUSTOM_ICONS_QUERY_KEY } from '../../../shared/types/customIcons';
-import { api, describeError } from '../../../shared/api/client';
+import { describeError } from '../../../shared/api/client';
 import { QUERY_KEYS } from '../../../shared/api/queryKeys';
+import { reconcilePreferenceKeys, readPreferencesLoaded } from '../../../shared/hooks/usePreference';
 import { useToast } from '../../../shared/components/feedback';
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -67,7 +68,11 @@ export function useApiConnectionIconOverrides() {
       const preference = queryClient.getQueryState(QUERY_KEYS.preferences);
       if (needsRefresh.current || preference?.isInvalidated || preference?.status !== 'success') {
         try {
-          await queryClient.fetchQuery({ queryKey: QUERY_KEYS.preferences, queryFn: api.getPreferences, staleTime: 0 });
+          // Reconcile the re-keyed documents rather than refetching the whole
+          // preference entry: a refetch would overwrite another control's
+          // in-flight optimistic write with the server's older value.
+          await reconcilePreferenceKeys(queryClient, [PROVIDER_ICONS_PREFERENCE]);
+          if (!readPreferencesLoaded(queryClient)) throw new Error('preferences unavailable');
           needsRefresh.current = false;
         } catch (err) {
           toast.error(describeError(err));

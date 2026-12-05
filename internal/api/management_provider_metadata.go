@@ -220,7 +220,7 @@ func (h *Handler) shiftProviderMetadataAfterDelete(ctx context.Context, idPrefix
 
 // moveProviderMetadata shifts the source family's positional overlays and copies
 // the moved row's identity to every destination row in the same local transaction.
-func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, sourceCount int, newIDs []string, edit providerMetadataEdit) error {
+func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, sourceCount int, newIDs []string, keyMoves map[int]int, edit providerMetadataEdit) error {
 	family, index, err := parseProviderID(oldID)
 	if err != nil {
 		return err
@@ -240,12 +240,28 @@ func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, source
 		}
 		keyPrefix := overlayKeyPrefix[preference]
 		value := edit.value(preference, values[keyPrefix+oldID])
+		valueAt := newIDs[0]
+		if preference == repository.PreferenceProviderBalancePins {
+			// The pinned credential keeps its pin only through the position it landed
+			// on; a protocol change reorders the key list, so the old index is not
+			// the same credential.
+			value = movedPinnedKey(values[keyPrefix+oldID], keyMoves)
+		} else if moved, kept := keyMoves[0]; len(keyMoves) > 0 {
+			// These documents describe the connection's first credential, which the
+			// move may have placed on another row.
+			valueAt = ""
+			if kept && moved < len(newIDs) {
+				valueAt = newIDs[moved]
+			}
+		}
 		values = remapProviderPositions(values, keyPrefix+prefix, remap)
 		for _, id := range newIDs {
 			delete(values, keyPrefix+id)
-			if value != "" {
-				values[keyPrefix+id] = value
-			}
+		}
+		// A moved connection is one connection at its first destination id, so its
+		// own name, mark, card, order and pinned credential live only there.
+		if valueAt != "" && value != "" {
+			values[keyPrefix+valueAt] = value
 		}
 		document, err := json.Marshal(values)
 		if err != nil {
@@ -254,6 +270,24 @@ func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, source
 		encoded[preference] = string(document)
 	}
 	return h.repo.PutProviderPreferencesAfterRemap(ctx, encoded, prefix, remap)
+}
+
+// movedPinnedKey follows one connection's pinned credential to the row it landed
+// on. A pin whose credential the move did not retain is dropped rather than
+// left naming whichever credential inherited the index.
+func movedPinnedKey(stored string, keyMoves map[int]int) string {
+	if len(keyMoves) == 0 {
+		return stored
+	}
+	index, err := strconv.Atoi(strings.TrimSpace(stored))
+	if err != nil {
+		return ""
+	}
+	moved, kept := keyMoves[index]
+	if !kept {
+		return ""
+	}
+	return strconv.Itoa(moved)
 }
 
 // idPrefixForFamily is the positional id prefix a family's rows carry.

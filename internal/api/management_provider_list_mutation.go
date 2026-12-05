@@ -56,7 +56,12 @@ func (h *Handler) appendConfigKeyProviders(
 			if err != nil {
 				return providerConnectionError(err)
 			}
-			return verifyVertexProviderKeySettings(ctx, client, spec.Family, start, entries)
+			// The append already committed, so a failed verification read is a
+			// partial commit: the console must reload rather than replay it.
+			if err := verifyVertexProviderKeySettings(ctx, client, spec.Family, start, entries); err != nil {
+				return &providerPartialCommitError{err: err}
+			}
+			return nil
 		},
 		func(*struct{}) error { return nil },
 		func(ctx context.Context, _ struct{}) error { return afterUpdate(ctx, start) })
@@ -134,6 +139,36 @@ func updateConfigKeysAndVerifyVertexPolicy(ctx context.Context, client *manageme
 		return err
 	}
 	return verifyVertexProviderKeySettings(ctx, client, family, 0, requested)
+}
+
+// verifyVertexConnectionSettings compares a saved Vertex connection's stored
+// routing settings with what the connection was asked to hold. CPA can normalize
+// a value away, and a save must not report success for a setting it dropped.
+func verifyVertexConnectionSettings(ctx context.Context, client *management.Client, family management.ConfigKeyFamily, start int, requested []management.ConfigAPIKey) error {
+	if family != management.ConfigFamilyVertex {
+		return nil
+	}
+	current, err := client.EditableConfigAPIKeys(ctx, family)
+	if err != nil {
+		return newProviderWriteError(http.StatusBadGateway, "Vertex OpenAPI settings could not be verified; reload before retrying")
+	}
+	groupStart, groupEnd, complete := management.ConfigKeyGroupSpan(current, start)
+	if !complete || groupStart != start || groupEnd-start != len(requested) {
+		return newProviderWriteError(http.StatusBadGateway, "Vertex OpenAPI settings could not be verified; reload before retrying")
+	}
+	for index, expected := range requested {
+		actual := current[start+index]
+		if actual.APIKey != expected.APIKey || !equalOptionalBool(actual.OpenAPI, expected.OpenAPI) || strings.TrimSpace(actual.OpenAPILocation) != strings.TrimSpace(expected.OpenAPILocation) || len(actual.Models) != len(expected.Models) {
+			return newProviderWriteError(http.StatusBadGateway, "Vertex OpenAPI settings could not be verified; reload before retrying")
+		}
+		for position, model := range expected.Models {
+			observed := actual.Models[position]
+			if observed.Name != model.Name || observed.Alias != model.Alias || !equalOptionalBool(observed.OpenAPI, model.OpenAPI) {
+				return newProviderWriteError(http.StatusBadGateway, "Vertex OpenAPI settings could not be verified; reload before retrying")
+			}
+		}
+	}
+	return nil
 }
 
 func verifyVertexProviderKeySettings(ctx context.Context, client *management.Client, family management.ConfigKeyFamily, start int, requested []management.ConfigAPIKey) error {

@@ -57,14 +57,16 @@ const (
 	// written. They exist so the editor can name the problem in the operator's
 	// language; the English message stays for logs, agent clients and older
 	// consoles. Each code names one thing the operator has to change.
-	providerKeyRequiredCode      = "provider_key_required"
-	providerDuplicateKeyCode     = "provider_duplicate_key"
-	providerCredentialExistsCode = "provider_credential_exists"
-	providerStaleIdentityCode    = "provider_stale_identity"
-	providerArchiveFailedCode    = "provider_archive_failed"
-	providerMixedKeyStatusCode   = "provider_mixed_key_status"
-	providerModelExclusionsCode  = "provider_model_exclusions_unsupported"
-	providerDistinctPolicyCode   = "provider_distinct_policy_unsupported"
+	providerKeyRequiredCode        = "provider_key_required"
+	providerDuplicateKeyCode       = "provider_duplicate_key"
+	providerCredentialExistsCode   = "provider_credential_exists"
+	providerStaleIdentityCode      = "provider_stale_identity"
+	providerArchiveFailedCode      = "provider_archive_failed"
+	providerMixedKeyStatusCode     = "provider_mixed_key_status"
+	providerModelExclusionsCode    = "provider_model_exclusions_unsupported"
+	providerDistinctPolicyCode     = "provider_distinct_policy_unsupported"
+	providerKeyOverrideCode        = "provider_key_override_unsupported"
+	providerMetadataUnverifiedCode = "provider_metadata_unverified"
 	// providerPartialCommitMessage is the stable user-facing refusal for that
 	// state, shared by the response and its regression coverage.
 	providerPartialCommitMessage = "provider configuration changed, but local metadata could not be saved; reload before retrying"

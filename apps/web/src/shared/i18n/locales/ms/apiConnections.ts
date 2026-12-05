@@ -59,6 +59,7 @@ export default {
   "pro.field_disabled": "Lumpuhkan sambungan",
   "pro.connection_created": "Sambungan API ditambahkan",
   "pro.connection_updated": "Sambungan API dikemas kini",
+  "pro.connection_saved_icon_failed": "Sambungan disimpan, tetapi ikonnya tidak dapat disimpan.",
   "pro.connection_deleted": "Sambungan API dipadamkan",
   "pro.delete_connection_confirm": "Padamkan sambungan ini? CPA akan berhenti memajukan permintaan ke titik akhir ini.",
   "pro.field_base_url_desc": "URL perkhidmatan huluan. HTTPS diperlukan, kecuali untuk alamat setempat atau rangkaian peribadi, termasuk nama hos kontena.",
