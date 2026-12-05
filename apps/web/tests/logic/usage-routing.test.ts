@@ -173,14 +173,17 @@ test('columns are ordered so links do not cross, whatever the volume', () => {
   assert.deepEqual(ids(busier, 'models'), ids(topology, 'models'), 'traffic overtaking another node does not reorder the map');
 });
 
-test('volume decides only which nodes are drawn, and a resting credential always is', () => {
+test('volume decides which nodes are drawn, and a resting credential keeps its card and countdown', () => {
   const records: UsageEvent[] = [];
   let id = 0;
-  for (let index = 0; index <= MAX_DRAWN_PER_STAGE; index++) {
+  for (let index = 0; index < MAX_DRAWN_PER_STAGE; index++) {
     // model-0 is called once and higher-indexed models more often: the least called one is folded away.
     for (let call = 0; call <= index; call++) records.push(event(++id, { model: `model-${index}`, auth_index: `busy-${index}` }));
   }
-  records.push(event(++id, { model: `model-${MAX_DRAWN_PER_STAGE}`, auth_index: 'resting', failed: true, fail_status_code: 429 }));
+  // The busiest model's only credential is the one resting past a refusal.
+  for (let call = 0; call <= MAX_DRAWN_PER_STAGE; call++) {
+    records.push(event(++id, { model: `model-${MAX_DRAWN_PER_STAGE}`, auth_index: 'resting', failed: true, fail_status_code: 429 }));
+  }
   const cooldown = { auth_index: 'resting', provider: 'codex', status_code: 429, quota_exceeded: false, until_at_ms: NOW + 5_000 };
   const topology = buildRoutingTopology(records, [cooldown], NOW);
   assert.equal(topology.models.length, MAX_DRAWN_PER_STAGE);
@@ -191,6 +194,190 @@ test('volume decides only which nodes are drawn, and a resting credential always
   assert.ok(topology.edges.every((edge) => edge.from !== 'model:model-0'), 'a link to a folded node is not drawn');
   const later = buildRoutingTopology(records, [cooldown], NOW + 6_000);
   assert.equal(routingNodeOf(later, 'auth:resting')?.cooldown, undefined);
+});
+
+/**
+ * Every drawn model stands on a whole recorded chain: a lane in from a client and a lane out to a
+ * credential that one of its own requests really took. A card whose lane stops at the model, or an
+ * outer card with no lane at all, is the broken wire this pins shut - so lanes are checked as actual
+ * edges, and as one request's own pair, never as any edge that happens to exist.
+ */
+function assertDrawnModelsStandWhole(topology: RoutingTopology, records: readonly UsageEvent[]) {
+  const lanes = new Set(topology.edges.map((edge) => edge.id));
+  const routes = groupRoutes(records);
+  for (const stage of ['clients', 'models', 'targets'] as const) {
+    assert.ok(topology[stage].length <= MAX_DRAWN_PER_STAGE, `the ${stage} column holds the four the plane fits`);
+  }
+  for (const model of topology.models) {
+    assert.ok(
+      routes.some((route) => route.modelId === model.id
+        && lanes.has(edgeIdOf(route.clientId, model.id))
+        && route.attempts.some((attempt) => lanes.has(edgeIdOf(model.id, attempt.targetId)))),
+      `${model.id} keeps a client and a credential one recorded request reached`,
+    );
+  }
+  for (const client of topology.clients) assert.ok(topology.edges.some((edge) => edge.from === client.id), `${client.id} has a lane to a drawn model`);
+  for (const target of topology.targets) assert.ok(topology.edges.some((edge) => edge.to === target.id), `${target.id} has a lane from a drawn model`);
+}
+
+/**
+ * A synthetic minute shaped like the reported screenshot, rebuilt from the report's shapes rather than
+ * read from any record store: an alias model reached one credential twice while four models and their
+ * credentials competed for four slots, and the map folded the alias's only credential away, leaving
+ * its card with a lane in from the client and nothing going out.
+ */
+function screenshotMinute(): UsageEvent[] {
+  const calls: Array<[number, Partial<UsageEvent>]> = [
+    [7, { client_agent: 'hindsight', model_alias: 'retain', model: 'codex-auto-review', provider: 'codex', auth_index: 'codex-a' }],
+    [5, { client_agent: 'hindsight', model_alias: 'retain', model: 'codex-auto-review', provider: 'codex', auth_index: 'codex-b' }],
+    [1, { client_agent: 'pi', model: 'gpt-6-luna', provider: 'codex', auth_index: 'codex-b' }],
+    [4, { client_agent: 'pi', model: 'minimax-m4', provider: 'workbuddy', auth_index: 'workbuddy-a' }],
+    [4, { client_agent: 'pi', model: 'minimax-m4', provider: 'workbuddy', auth_index: 'workbuddy-b' }],
+    [2, { client_agent: 'pi', model_alias: 'deepseek-v4.1-flash', model: 'deepseek-flash', provider: 'deepseek', auth_index: 'deepseek-a' }],
+  ];
+  const records: UsageEvent[] = [];
+  let id = 0;
+  for (const [count, fields] of calls) for (let call = 0; call < count; call++) records.push(event(++id, fields));
+  return records;
+}
+
+test('a drawn model keeps the far end of its request when the credentials column overflows', () => {
+  const records = screenshotMinute();
+  const topology = buildRoutingTopology(records, [], NOW);
+  assert.deepEqual(ids(topology, 'clients').sort(), ['client:hindsight', 'client:pi']);
+  assert.deepEqual(ids(topology, 'models').sort(), [
+    'model:deepseek-v4.1-flash', 'model:gpt-6-luna', 'model:minimax-m4', 'model:retain',
+  ]);
+  assert.deepEqual(ids(topology, 'targets').sort(), ['auth:codex-a', 'auth:codex-b', 'auth:deepseek-a', 'auth:workbuddy-b']);
+  const edges = new Map(topology.edges.map((edge) => [edge.id, edge.count]));
+  assert.equal(edges.get(edgeIdOf('client:pi', 'model:deepseek-v4.1-flash')), 2);
+  assert.equal(edges.get(edgeIdOf('model:deepseek-v4.1-flash', 'auth:deepseek-a')), 2, 'the alias keeps the credential its requests reached');
+  assert.equal(edges.get(edgeIdOf('model:retain', 'auth:codex-a')), 7);
+  assert.equal(edges.get(edgeIdOf('model:retain', 'auth:codex-b')), 5);
+  assert.equal(edges.get(edgeIdOf('model:minimax-m4', 'auth:workbuddy-b')), 4);
+  assertDrawnModelsStandWhole(topology, records);
+  assert.deepEqual(topology.hidden, { client: 0, model: 0, target: 1 });
+  assert.equal(topology.requests, 23);
+  assert.equal(topology.attempts, 23);
+});
+
+test('a drawn model keeps the client that called it when the clients column overflows', () => {
+  const records: UsageEvent[] = [];
+  let id = 0;
+  const calls = (client: string, model: string, auth: string, count: number) => {
+    for (let call = 0; call < count; call++) records.push(event(++id, { client_agent: client, model, auth_index: auth }));
+  };
+  // The loudest model is called by two clients and every other drawn model by one, so one client
+  // falls outside the four busiest while its model is still drawn: that model's only lane must stay.
+  calls('hindsight', 'loud', 'auth-loud', 10);
+  calls('codex-cli', 'loud', 'auth-loud', 10);
+  calls('claude-code', 'busy', 'auth-busy', 15);
+  calls('cursor', 'steady', 'auth-steady', 12);
+  calls('zed', 'quiet', 'auth-quiet', 2);
+  const topology = buildRoutingTopology(records, [], NOW);
+  assert.deepEqual(ids(topology, 'models').sort(), ['model:busy', 'model:loud', 'model:quiet', 'model:steady']);
+  assert.ok(ids(topology, 'clients').includes('client:zed'), 'the quiet client stays because its model is drawn');
+  assert.equal(topology.clients.length, MAX_DRAWN_PER_STAGE);
+  assert.equal(topology.hidden.client, 1);
+  assert.equal(new Map(topology.edges.map((edge) => [edge.id, edge.count])).get(edgeIdOf('client:zed', 'model:quiet')), 2);
+  assertDrawnModelsStandWhole(topology, records);
+  assert.equal(topology.requests, 49);
+  assert.equal(topology.attempts, 49);
+});
+
+test('a resting credential fills a free slot, and never the one a drawn model\'s only credential needs', () => {
+  const cooldown = { auth_index: 'resting', provider: 'codex', status_code: 429, quota_exceeded: false, until_at_ms: NOW + 5_000 };
+  const records: UsageEvent[] = [];
+  let id = 0;
+  const calls = (model: string, auth: string, count: number) => {
+    for (let call = 0; call < count; call++) records.push(event(++id, { client_agent: 'pi', model, auth_index: auth }));
+  };
+  calls('model-a', 'auth-busy', 5);
+  calls('model-a', 'resting', 1);
+  const room = buildRoutingTopology(records, [cooldown], NOW);
+  assert.equal(routingNodeOf(room, 'auth:resting')?.cooldown?.until_at_ms, NOW + 5_000, 'a resting credential is drawn ahead of quieter traffic');
+  assert.deepEqual(ids(room, 'targets').sort(), ['auth:auth-busy', 'auth:resting']);
+
+  // Four models whose own credentials fill the column: the resting one no longer fits, and folding
+  // it keeps every drawn model's own path.
+  calls('model-b', 'auth-b', 3);
+  calls('model-c', 'auth-c', 1);
+  calls('model-d', 'auth-d', 1);
+  calls('model-b', 'resting', 1);
+  const saturated = buildRoutingTopology(records, [cooldown], NOW);
+  assert.equal(saturated.models.length, MAX_DRAWN_PER_STAGE);
+  assert.deepEqual(ids(saturated, 'targets').sort(), ['auth:auth-b', 'auth:auth-busy', 'auth:auth-c', 'auth:auth-d']);
+  assert.equal(routingNodeOf(saturated, 'auth:resting'), undefined, 'a cooldown never crowds out a model\'s only credential');
+  assert.equal(saturated.hidden.target, 1);
+  assertDrawnModelsStandWhole(saturated, records);
+
+  // A credential whose only traffic this minute came from a model the map folded has no lane to
+  // stand on, so it folds with that model however much room the column has left.
+  const alone: UsageEvent[] = [];
+  let aloneId = 0;
+  for (let model = 0; model < MAX_DRAWN_PER_STAGE; model++) {
+    for (let call = 0; call < 5 - model; call++) alone.push(event(++aloneId, { client_agent: 'pi', model: `shared-${model}`, auth_index: 'shared' }));
+  }
+  alone.push(event(++aloneId, { client_agent: 'pi', model: 'folded', auth_index: 'cold', failed: true, fail_status_code: 429 }));
+  const folded = buildRoutingTopology(alone, [{ ...cooldown, auth_index: 'cold' }], NOW);
+  assert.equal(routingNodeOf(folded, 'auth:cold'), undefined);
+  assert.equal(folded.hidden.model, 1);
+  assert.equal(folded.hidden.target, 1);
+  assertDrawnModelsStandWhole(folded, alone);
+});
+
+test('a model already standing whole leaves the last slot to a resting credential', () => {
+  const cooldown = { auth_index: 'resting', provider: 'codex', status_code: 429, quota_exceeded: false, until_at_ms: NOW + 5_000 };
+  const records: UsageEvent[] = [];
+  let id = 0;
+  const calls = (client: string, model: string, auth: string, count: number) => {
+    for (let call = 0; call < count; call++) records.push(event(++id, { client_agent: client, model, auth_index: auth }));
+  };
+  // Four models all reached through one shared credential, each with a quieter one of its own, and the
+  // busiest also resting on a credential past a refusal. The first model keeps the shared pair, so the
+  // other three stand whole on it and must not each reserve a target of their own.
+  calls('pi', 'm0', 'shared', 5);
+  calls('pi', 'm1', 'shared', 4);
+  calls('pi', 'm2', 'shared', 3);
+  calls('pi', 'm3', 'shared', 2);
+  calls('hindsight', 'm0', 'resting', 1);
+  calls('pi', 'm1', 'unique-1', 1);
+  calls('pi', 'm2', 'unique-2', 1);
+  calls('pi', 'm3', 'unique-3', 1);
+  const topology = buildRoutingTopology(records, [cooldown], NOW);
+  assert.equal(topology.models.length, MAX_DRAWN_PER_STAGE);
+  assert.equal(routingNodeOf(topology, 'auth:shared')?.count, 14);
+  assert.equal(
+    routingNodeOf(topology, 'auth:resting')?.cooldown?.until_at_ms,
+    NOW + 5_000,
+    'the resting credential keeps the slot the shared pair leaves free',
+  );
+  assert.equal(topology.targets.length, MAX_DRAWN_PER_STAGE);
+  assert.equal(topology.hidden.target, 1);
+  assertDrawnModelsStandWhole(topology, records);
+});
+
+test('a rerouted request keeps every attempt and one chain it really took', () => {
+  const records: UsageEvent[] = [
+    event(1, { request_id: 'reroute', client_agent: 'pi', model: 'model-retry', auth_index: 'auth-refused', failed: true, fail_status_code: 429 }),
+    event(2, { request_id: 'reroute', client_agent: 'pi', model: 'model-retry', auth_index: 'auth-shared' }),
+  ];
+  let id = 2;
+  for (let call = 0; call < 5; call++) records.push(event(++id, { client_agent: 'hindsight', model: 'model-busy', auth_index: 'auth-hot' }));
+  for (let call = 0; call < 2; call++) records.push(event(++id, { client_agent: 'hindsight', model: 'model-busy', auth_index: 'auth-shared' }));
+  records.push(event(++id, { client_agent: 'hindsight', model: 'model-other', auth_index: 'auth-other' }));
+  records.push(event(++id, { client_agent: 'hindsight', model: 'model-last', auth_index: 'auth-last' }));
+  const topology = buildRoutingTopology(records, [], NOW);
+  const edges = new Map(topology.edges.map((edge) => [edge.id, edge.count]));
+  assert.deepEqual(ids(topology, 'targets').sort(), ['auth:auth-hot', 'auth:auth-last', 'auth:auth-other', 'auth:auth-shared']);
+  assert.equal(edges.get(edgeIdOf('model:model-retry', 'auth:auth-shared')), 1, 'the reroute keeps the credential that answered it');
+  assert.equal(edges.get(edgeIdOf('model:model-busy', 'auth:auth-shared')), 2, 'a shared credential keeps both models\' links');
+  assert.equal(edges.get(edgeIdOf('model:model-retry', 'auth:auth-refused')), undefined, 'the folded first attempt leaves no lane');
+  assertDrawnModelsStandWhole(topology, records);
+  assert.equal(topology.hidden.target, 1);
+  assert.equal(topology.requests, 10, 'the rerouted request counts once on the left');
+  assert.equal(topology.attempts, 11, 'and every attempt it made on the right');
+  assert.equal(routingNodeOf(topology, 'model:model-retry')?.failures, 0, 'a request CPA recovered is not a failure');
 });
 
 test('the plane keeps one height whatever the traffic, so the board under it never moves', () => {
