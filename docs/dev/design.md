@@ -449,9 +449,9 @@ SC 1.4.13 requires: it takes pointer events, so the reader can rest on it and se
 it says; it closes one `TOOLTIP_HOVER_GRACE_MS` after the pointer has left both the trigger and the
 hint, which is also what lets the pointer reach a card at all; Escape closes it without the pointer
 moving; and a press outside both closes it. A press on the hint selects its text rather than
-dismissing it, and does not count as the trigger losing focus. Only a readout that follows the
-pointer opts out of pointer events, so it never blocks the marks beneath it; those answer Escape,
-and a finger pins the reading it wants to keep (`StackedColumns`).
+dismissing it, and does not count as the trigger losing focus. A readout that follows the pointer
+opts out of pointer events, so it never blocks the marks beneath it; it answers Escape from
+wherever focus is, and a finger pins the reading it wants to keep (`StackedColumns`).
 
 In a card the labels sit in the secondary ink and the values right-aligned and tabular; a value may
 take a tone (`up`/`down` for a change, `warn`/`danger` for a degraded or failing reading) and how a

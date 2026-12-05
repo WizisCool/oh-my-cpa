@@ -516,6 +516,10 @@ function DelegatedTooltipLayer() {
     let hovered: HTMLElement | null = null;
     let focused: HTMLElement | null = null;
     let isShowing = false;
+    // Whether the pointer is resting on the open card. Its own flag, because a pointer that
+    // crossed the gap to reach the card has already left its trigger (`hovered` is null), and the
+    // move that leaves the card again must still start the exit grace.
+    let isOnPopup = false;
 
     const cancel = () => {
       if (pending !== undefined) clearTimeout(pending);
@@ -549,6 +553,7 @@ function DelegatedTooltipLayer() {
       const wasShowing = isShowing;
       cancel();
       isShowing = false;
+      isOnPopup = false;
       if (wasShowing) {
         groupRef.current?.noteClose(popupId);
         noteHintClosed();
@@ -573,11 +578,17 @@ function DelegatedTooltipLayer() {
       if (event.pointerType === 'touch') return;
       // The pointer is reading the open card: keep it up while it is there.
       if (isInsidePopup(event.target)) {
+        isOnPopup = true;
+        hovered = null;
         cancel();
         return;
       }
       const element = findTipElement(event.target);
-      if (element === hovered) return;
+      // Leaving the card is a move even when it lands on nothing: the pointer is no longer on a
+      // trigger, so `hovered` alone cannot tell that the reading has to end.
+      const wasOnPopup = isOnPopup;
+      isOnPopup = false;
+      if (element === hovered && !wasOnPopup) return;
       hovered = element;
       cancel();
       if (!element) {

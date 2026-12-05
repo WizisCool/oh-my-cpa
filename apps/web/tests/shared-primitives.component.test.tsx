@@ -907,6 +907,33 @@ describe('Delegated tooltip cards', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(document.querySelector('[data-slot="tooltip"]')).toBeNull());
   });
+
+  it('closes the card once the pointer leaves it, even after crossing the gap from the trigger', async () => {
+    const { DelegatedTooltipLayer } = await import('../src/shared/components/ui/tooltip');
+    resetHintWarmup();
+    render(
+      <div>
+        <DelegatedTooltipLayer />
+        <span data-testid="card" data-tip="Exact: 1,234,567 tokens">1.2M</span>
+        <div data-testid="background">Background</div>
+      </div>,
+    );
+    const trigger = screen.getByTestId('card');
+    fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip"]')).not.toBeNull(), { timeout: 1000 });
+    const popup = document.querySelector('[data-slot="tooltip"]')!;
+
+    // Trigger -> gap -> card: crossing the gap leaves no trigger under the pointer, so the card's
+    // own exit grace cannot be inferred from what the pointer is on. Then card -> background must
+    // still end the reading, which is where the pointer-only bookkeeping used to go quiet.
+    fireEvent.pointerMove(document.body, { pointerType: 'mouse' });
+    fireEvent.pointerMove(popup, { pointerType: 'mouse' });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)); });
+    expect(document.querySelector('[data-slot="tooltip"]')).toBe(popup);
+
+    fireEvent.pointerMove(screen.getByTestId('background'), { pointerType: 'mouse' });
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip"]')).toBeNull(), { timeout: 1000 });
+  });
 });
 
 describe('DeferredMount', () => {
@@ -3219,6 +3246,36 @@ describe('DashboardTrendChart native SVG sparkline', () => {
     fireEvent.keyDown(chart, { key: 'Home' });
     expect(screen.getByText('12 reqs')).toBeTruthy();
     fireEvent.keyDown(chart, { key: 'Escape' });
+    expect(screen.queryByText('12 reqs')).toBeNull();
+  });
+
+  it('dismisses a hover readout with Escape while focus is elsewhere', () => {
+    renderWithOmc(
+      <ThemeProvider>
+        <button type="button">Elsewhere</button>
+        <DashboardTrendChart
+          ariaLabel="Total requests"
+          height={64}
+          points={[
+            { t: 1_700_000_000_000, v: 12, f: 0, tokens: 120 },
+            { t: 1_700_000_060_000, v: 48, f: 0, tokens: 480 },
+          ]}
+          pick={(p) => p.v ?? 0}
+          label={(t) => `bucket-${t}`}
+          format={(v) => `${v} reqs`}
+        />
+      </ThemeProvider>,
+    );
+    const chart = screen.getByRole('img', { name: 'Total requests' });
+    chart.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 480, bottom: 64, width: 480, height: 64, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+    // A pointer reader stops on the line without ever focusing the chart.
+    fireEvent.pointerMove(chart, { clientX: 12, clientY: 24, pointerType: 'mouse' });
+    expect(screen.getByText('12 reqs')).toBeTruthy();
+    expect(document.activeElement).not.toBe(chart);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByText('12 reqs')).toBeNull();
   });
 
