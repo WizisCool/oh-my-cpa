@@ -2006,14 +2006,19 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
 }
 /* A group's name is a quiet caption over its entries, in the reading case: it orients, it does
    not compete with the entries for the eye. Pressing it folds the group; the chevron right after
-   the name is the only sign it can, and it turns rather than swaps. */
+   the name is the only sign it can, and it turns rather than swaps.
+   The pressable box is only the name and chevron: the space between groups is margin, and a thin
+   gap separates it from the first entry. A full-width heading took every click that landed
+   between sections or just above a section's first page and folded the group instead. The
+   margin and padding sum to the caption's old 16/4 and 10px offsets, so nothing on the rail moves. */
 .app-menu-group-title {
   display: flex;
   align-items: center;
   gap: 4px;
-  width: 100%;
+  width: fit-content;
+  max-width: calc(100% - 8px);
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -2021,14 +2026,25 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   font-weight: 500;
   line-height: var(--leading-normal);
   text-align: start;
-  padding: 16px 10px 4px;
+  margin: 14px 4px 2px;
+  padding: 2px 6px;
   /* One line while the rail's width animates, so the list below never reflows mid-transition. */
   white-space: nowrap;
   user-select: none;
-  transition: color var(--motion-base) var(--ease-standard);
+  transition: color var(--motion-base) var(--ease-standard), background-color var(--motion-base) var(--ease-standard);
 }
-.app-menu-group:first-child .app-menu-group-title { padding-top: 4px; }
-button.app-menu-group-title { cursor: pointer; }
+.app-menu-group:first-child .app-menu-group-title { margin-top: 2px; }
+button.app-menu-group-title { position: relative; cursor: pointer; }
+/* Under a finger the caption keeps its size and its target grows into the space between sections
+   and beside the name, but never down over the first entry. */
+@media (pointer: coarse) {
+  button.app-menu-group-title::before {
+    content: '';
+    position: absolute;
+    inset: -12px -24px -2px -4px;
+  }
+  .app-menu-group:first-child button.app-menu-group-title::before { top: -2px; }
+}
 .app-menu-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* An open group's chevron surfaces only as the hand nears it, so a resting rail shows just
    captions: a faint mark while the pointer is over the group's rows, full ink on the heading
@@ -2060,7 +2076,10 @@ button.app-menu-group-title { cursor: pointer; }
       translate var(--motion-base) var(--ease-out);
   }
   button.app-menu-group-title:is(:hover, :focus-visible) .app-menu-group-chevron { opacity: 1; }
-  button.app-menu-group-title:hover { color: var(--fg-2); }
+  button.app-menu-group-title:hover {
+    color: var(--fg-2);
+    background: color-mix(in srgb, var(--fg) 5%, transparent);
+  }
 }
 /* The heading over the current page reads one step stronger, so the rail says which section the
    reader is in as well as which page; folded, it carries the page's own ink, since the row is away. */
