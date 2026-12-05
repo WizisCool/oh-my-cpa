@@ -2034,7 +2034,17 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   transition: color var(--motion-base) var(--ease-standard), background-color var(--motion-base) var(--ease-standard);
 }
 .app-menu-group:first-child .app-menu-group-title { margin-top: 2px; }
-button.app-menu-group-title { cursor: pointer; }
+button.app-menu-group-title { position: relative; cursor: pointer; }
+/* Under a finger the caption keeps its size and its target grows into the space between sections
+   and beside the name, but never down over the first entry. */
+@media (pointer: coarse) {
+  button.app-menu-group-title::before {
+    content: '';
+    position: absolute;
+    inset: -12px -24px -2px -4px;
+  }
+  .app-menu-group:first-child button.app-menu-group-title::before { top: -2px; }
+}
 .app-menu-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* An open group's chevron surfaces only as the hand nears it, so a resting rail shows just
    captions: a faint mark while the pointer is over the group's rows, full ink on the heading
