@@ -5,7 +5,7 @@ import { CheckboxGroup } from '@/shared/components/ui/checkbox';
 import { Segmented } from '@/shared/components/ui/segmented';
 
 import { useCustomIcons } from '../../../shared/hooks/useCustomIcons';
-import { useT } from '../../../shared/i18n';
+import { useI18n } from '../../../shared/i18n';
 import { SearchSelect } from '../../../shared/components/common/SearchSelect';
 import { useTheme } from '../../../shared/theme/ThemeContext';
 import type { PluginOAuthLogos } from '../../../shared/types/pluginOAuthProviders';
@@ -88,7 +88,7 @@ export const RequestExportDialog: React.FC<RequestExportDialogProps> = ({
   onRetryProviders,
   archive,
 }) => {
-  const t = useT();
+  const { lang, t } = useI18n();
   const toast = useToast();
   const { theme } = useTheme();
   const { currency } = useDisplayCurrency();
@@ -113,6 +113,7 @@ export const RequestExportDialog: React.FC<RequestExportDialogProps> = ({
       open && isImage
         ? buildRequestSheet({
             currency,
+            lang,
             rows,
             masks,
             colWidths,
@@ -133,7 +134,7 @@ export const RequestExportDialog: React.FC<RequestExportDialogProps> = ({
           })
         : null,
     [
-      open, isImage, rows, masks, colWidths, t, tokenStyle, currency, tpsMode, modelView, showModelIcons,
+      open, isImage, rows, masks, colWidths, t, lang, tokenStyle, currency, tpsMode, modelView, showModelIcons,
       credentials, providerIcons, configuredProviders, pluginLogos, multiPortalKeys, pluginTitles, isProviderUnproven, archive,
     ],
   );

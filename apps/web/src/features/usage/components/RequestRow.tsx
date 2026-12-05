@@ -485,11 +485,11 @@ export const RequestRow = React.memo<RequestRowProps>(
           <span className="req-mobile-label">{t(cost.kind === 'metered' ? 'events.metered_usage' : 'events.col_cost')}</span>
           {cost.kind === 'metered' ? (
             <strong
-              className={cost.value === null ? 'req-cost-val req-cost-meter req-cost-none' : 'req-cost-val req-cost-meter'}
+              className="req-cost-val req-cost-meter"
               tabIndex={0}
               {...requestTipCard(cost.estimate)}
             >
-              {cost.value ?? <><span aria-hidden="true">—</span><span className="sr-only">{t('events.metered_usage_not_reported')}</span></>}
+              {cost.value}
             </strong>
           ) : cost.kind === 'estimated' ? (
             <strong className="req-cost-val">{cost.value}</strong>

@@ -459,12 +459,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
                 <dt>{t(cost?.kind === 'metered' ? 'events.metered_usage' : 'events.col_cost')}</dt>
                 {cost?.kind === 'metered' ? (
                   <Tooltip card={cost.estimate}>
-                    <dd
-                      tabIndex={0}
-                      className={cost.value === null ? 'terminal-muted' : undefined}
-                    >
-                      {cost.value ?? <><span aria-hidden="true">—</span><span className="sr-only">{t('events.metered_usage_not_reported')}</span></>}
-                    </dd>
+                    <dd tabIndex={0}>{cost.value}</dd>
                   </Tooltip>
                 ) : cost?.kind === 'estimated' ? (
                   <dd>{cost.value}</dd>
