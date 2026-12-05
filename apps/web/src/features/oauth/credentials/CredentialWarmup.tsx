@@ -52,6 +52,7 @@ import { useOAuthSectionOrder } from '../useOAuthSectionOrder';
 import type { PluginOAuthLogos } from '../../../shared/types/pluginOAuthProviders';
 import { ClearOutlined, DeleteOutlined, EditOutlined, PlayCircleOutlined, PlusOutlined } from '../../../shared/components/icons';
 import { CredentialMark } from '../../../shared/components/LobeIcon';
+import { BrandTile } from '../../../shared/components/common/BrandTile';
 import { LoadFailure, useToast } from '../../../shared/components/feedback';
 import styles from './CredentialWarmup.module.css';
 
@@ -566,7 +567,9 @@ function WarmupProviderGroup({
   return (
     <section className={styles['group']} data-testid={`warmup-provider-${group.provider}`}>
       <div className={styles['group-head']}>
-        <CredentialMark credential={{ provider: group.provider }} pluginLogos={pluginLogos} size={18} />
+        <BrandTile size={26} aria-hidden="true">
+          <CredentialMark credential={{ provider: group.provider }} pluginLogos={pluginLogos} size={16} />
+        </BrandTile>
         <h5 className={styles['group-title']}>{group.label}</h5>
         <span className={styles['group-count']}>{sortable.ordered.length}</span>
       </div>

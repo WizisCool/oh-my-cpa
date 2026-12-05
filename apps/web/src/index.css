@@ -401,6 +401,11 @@
   --hover-inset: var(--bg);
   /* The hover fill for a row or a quiet control that sits on the page or a card. */
   --hover: #272728;
+  /* The ground a brand mark stands on (`BrandTile`): the palette's own ink washed over whatever is
+     behind it, so one material reads on the page, on a card and on a provider's band in both
+     modes. A fixed surface step cannot do that - `--surface` is above the page in the dark
+     palette and below it in the light one, so a mark tile drawn on it vanished on light pages. */
+  --brand-tile: color-mix(in srgb, var(--fg) 5%, transparent);
   /* The top bar's height. A page that fills the content pane (the request list) subtracts it,
      so the two cannot disagree when a phone takes the shorter bar. */
   --app-header-height: 52px;

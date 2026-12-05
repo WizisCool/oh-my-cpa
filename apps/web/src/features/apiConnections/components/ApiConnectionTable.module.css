@@ -16,7 +16,8 @@
 }
 
 /* The brand mark doubles as the icon picker's trigger, so it is drawn as a tile a pointer can
-   aim at and a keyboard can reach. */
+   aim at and a keyboard can reach. Its ground is the same brand-tile material the OAuth
+   workspace's marks stand on, so one logo reads the same on either page. */
 .api-connection-mark {
   display: flex;
   flex-shrink: 0;
@@ -26,7 +27,7 @@
   height: 36px;
   border: 0;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  background: var(--brand-tile);
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-standard);
 }

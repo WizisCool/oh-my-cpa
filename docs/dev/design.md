@@ -196,6 +196,13 @@ settled earlier in the session appears without one, while still falling back if 
 load fails.
 Operations/status glyphs remain in the static icon module, separate from brand identity.
 
+A mark that needs a tile stands on [`BrandTile`](../../apps/web/src/shared/components/common/BrandTile.tsx), whose ground is
+`--brand-tile`: the palette's ink washed over whatever is behind the tile. One material covers the
+page, a card, a provider's band and a drawer head in both modes — a fixed surface step cannot, since
+`--surface` sits above the page in the dark palette and below it in the light one, which left the
+tile invisible on light pages. The tile carries no ring: it is a picture, and a second edge inside a
+card's own edge reads as clutter. A mark that is also a button is an `IconTileButton`.
+
 A protocol family is not a provider identity. Only an OAuth channel's family names the
 provider a connection belongs to, so only that family may resolve a plugin's artwork or
 prove plugin ownership; an API-key family such as `codex` is a dialect several unrelated
