@@ -19,8 +19,12 @@ export const LINE_SLOT_CLASS =
  * Wraps bare text among a slot's children so it can truncate, in the class the caller's layout
  * needs; elements pass through as flex items, and a fragment is unwrapped one level so its own
  * text is wrapped too - a caller that spreads a mark and a count through `<>` gets both handled.
+ * The default wrap carries the descender room (`is-clipped`): a slot clips to an ellipsis, and
+ * the trimmed `glyph-label` box ends at the baseline, so without it the tail of a `g` - and the
+ * parts of a CJK glyph outside the cap-to-baseline band - are cut off. Only a caller whose text
+ * never clips passes plain `glyph-label`.
  */
-export function lineSlotChildren(children: React.ReactNode, wrapClassName = 'glyph-label'): React.ReactNode {
+export function lineSlotChildren(children: React.ReactNode, wrapClassName = 'glyph-label is-clipped'): React.ReactNode {
   return React.Children.map(children, (child) => {
     if (typeof child === 'string' || typeof child === 'number') {
       return <span className={wrapClassName}>{child}</span>;
