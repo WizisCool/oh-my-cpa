@@ -446,12 +446,13 @@ export async function updateApiConnectionBalancesCache(
 
 export function filterEnabledConnectionBalances(
   items: readonly ProviderBalanceItem[] | undefined,
-  disabledConnectionIds: ReadonlySet<string>,
+  enabledConnectionIds: ReadonlySet<string>,
 ): Map<string, ProviderBalanceItem> {
   const map = new Map<string, ProviderBalanceItem>();
   for (const item of items ?? []) {
-    if (item.disabled || disabledConnectionIds.has(item.provider_id)) continue;
-    map.set(item.provider_id, item);
+    // A reading can have been fetched while the connection was disabled. Only the live list
+    // decides visibility, so optimistic switch flips don't have to wait for a second status.
+    if (enabledConnectionIds.has(item.provider_id)) map.set(item.provider_id, item);
   }
   return map;
 }
