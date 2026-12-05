@@ -11,6 +11,7 @@
     "provider_websites",
     "provider_order",
     "provider_list_view",
+    "provider_balance_pins",
     "usage_events_view",
     "usage_events_columns",
     "oauth_management_view_v1",

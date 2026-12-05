@@ -1,6 +1,6 @@
 import React from 'react';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
-import { TipCardView, TooltipPrimitive, useTooltipGroup } from '@/shared/components/ui/tooltip';
+import { NestedTooltipScope, TipCardView, TooltipPrimitive, useTooltipGroup } from '@/shared/components/ui/tooltip';
 import { cn } from '@/shared/lib/utils';
 import type { TipCard } from './tipCard';
 import { hasOpenPopup, hoverIntentDelay, isControl, noteHintClosed, repeatsVisibleText } from './tooltipIntent';
@@ -80,6 +80,28 @@ export interface TooltipProps extends TriggerEvents, Omit<React.AriaAttributes, 
    * own: the pointer reads those, and a hover on the gaps between them must not open this one too.
    */
   isFocusOnly?: boolean;
+  /**
+   * The popup is a control surface rather than a picture: the pointer may move onto it and press
+   * what it holds, so the gap between trigger and popup is bridged by a short close delay instead
+   * of closing the moment the trigger is left.
+   */
+  isInteractive?: boolean;
+}
+
+/** How long the pointer has to cross from an interactive trigger onto its popup. */
+const INTERACTIVE_CLOSE_DELAY_MS = 160;
+
+/** The controls a keyboard may reach inside an interactive popup, in reading order. */
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * The tab stops of a subtree, in reading order. A disabled control is matched by the selector
+ * above only when it is not one of the four it excludes, and an inert subtree holds none at all,
+ * so the candidates are filtered before focus is moved to one.
+ */
+function tabStops(container: ParentNode): HTMLElement[] {
+  return [...container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)]
+    .filter((element) => !(element as HTMLButtonElement).disabled && !element.closest('[inert]'));
 }
 
 type TriggerHandle = HTMLElement | { nativeElement?: HTMLElement };
@@ -129,6 +151,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       closeDelay,
       isTapReadable = false,
       isFocusOnly = false,
+      isInteractive = false,
       title,
       overlay,
       card,
@@ -165,6 +188,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
     const popupId = React.useId();
     const resolvedId = id ?? popupId;
     const triggerRef = React.useRef<HTMLElement | null>(null);
+    const popupRef = React.useRef<HTMLDivElement | null>(null);
     const group = useTooltipGroup();
 
     const openTimerRef = React.useRef<number | undefined>(undefined);
@@ -174,7 +198,8 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
     const isRegisteredInGroupRef = React.useRef(false);
     const lastPointerRef = React.useRef<string>('mouse');
     const explicitOpenDelay = delay ?? mouseEnterDelay;
-    const resolvedCloseDelay = closeDelay ?? group?.closeDelay ?? 0;
+    const resolvedCloseDelay = closeDelay
+      ?? (isInteractive ? Math.max(group?.closeDelay ?? 0, INTERACTIVE_CLOSE_DELAY_MS) : group?.closeDelay ?? 0);
     const hasCard = Boolean(card && (card.heading || card.rows?.length || card.notes?.some(Boolean)));
     const hasContent =
       hasCard ||
@@ -214,12 +239,20 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       group?.noteOpen(popupId, closeImmediately);
       setIsOpen(true);
     }, [cancelTimers, closeImmediately, group, popupId]);
+    // A pointer leaving a card the keyboard is working in does not end the reading: the card
+    // closes when focus itself leaves, through the trigger's and the popup's own blur.
+    const hasFocusInside = React.useCallback(() => {
+      const active = document.activeElement;
+      if (!(active instanceof Node)) return false;
+      return Boolean(triggerRef.current?.contains(active) || popupRef.current?.contains(active));
+    }, []);
     const scheduleClose = React.useCallback(() => {
       if (openTimerRef.current !== undefined) {
         window.clearTimeout(openTimerRef.current);
         openTimerRef.current = undefined;
       }
       if (!isOpenRef.current) return;
+      if (isInteractive && hasFocusInside()) return;
       if (resolvedCloseDelay <= 0) {
         closeImmediately();
         return;
@@ -229,13 +262,15 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         closeTimerRef.current = undefined;
         closeImmediately();
       }, resolvedCloseDelay);
-    }, [closeImmediately, resolvedCloseDelay]);
+    }, [closeImmediately, hasFocusInside, isInteractive, resolvedCloseDelay]);
 
     React.useEffect(() => {
       if (!isOpen) return;
       const handleOutsidePress = (event: Event) => {
         const trigger = triggerRef.current;
-        if (!trigger || !(event.target instanceof Node) || !trigger.contains(event.target)) closeImmediately();
+        if (!trigger || !(event.target instanceof Node)) return;
+        if (trigger.contains(event.target) || popupRef.current?.contains(event.target)) return;
+        closeImmediately();
       };
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') closeImmediately();
@@ -369,7 +404,16 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         .filter(Boolean)
         .join(' ') || undefined,
       style: style ? { ...childProps.style, ...style } : childProps.style,
-      onKeyDown: compose(childProps.onKeyDown, onKeyDown),
+      onKeyDown: compose(compose(childProps.onKeyDown, onKeyDown), (event: React.KeyboardEvent<HTMLElement>) => {
+        // A control the pointer may rest on is one a keyboard must also reach: Tab steps off the
+        // trigger into the popup's own controls, which sit at the end of the document.
+        if (!isInteractive || event.key !== 'Tab' || event.shiftKey || !isOpenRef.current) return;
+        const first = popupRef.current ? tabStops(popupRef.current)[0] : undefined;
+        if (!first) return;
+        first.focus();
+        // A transfer that did not take leaves the browser's own Tab alone.
+        if (document.activeElement === first) event.preventDefault();
+      }),
       onKeyUp: compose(childProps.onKeyUp, onKeyUp),
       onMouseDown: compose(childProps.onMouseDown, onMouseDown),
       onMouseUp: compose(childProps.onMouseUp, onMouseUp),
@@ -416,9 +460,19 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         triggerRef.current = element;
         openImmediately();
       }),
-      onBlur: compose(compose(childProps.onBlur, onBlur), () => closeImmediately()),
+      // A press inside an interactive popup moves focus there; that is the reader using the hint,
+      // not leaving it.
+      onBlur: compose(compose(childProps.onBlur, onBlur), (event: React.FocusEvent<HTMLElement>) => {
+        const next = event.relatedTarget;
+        if (isInteractive && next instanceof Node && popupRef.current?.contains(next)) return;
+        closeImmediately();
+      }),
     });
 
+    // The dialog takes its name from the trigger it belongs to: the caller's own label wins over
+    // the child's, and a trigger named by an element is named by that element.
+    const triggerLabel = (forwardedProps['aria-label'] ?? childProps['aria-label']) as string | undefined;
+    const triggerLabelledBy = (forwardedProps['aria-labelledby'] ?? childProps['aria-labelledby']) as string | undefined;
     const { side, align } = resolvePlacement(placement);
     const renderedContent = !isShown ? null : hasCard && card ? <TipCardView card={card} /> : evaluateContent(title ?? overlay);
 
@@ -435,20 +489,71 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
                 sideOffset={6}
                 collisionPadding={12}
                 style={{ zIndex: OVERLAY_Z.tooltip, ...styles?.root }}
-                className={cn('pointer-events-none', classNames?.root)}
+                className={cn(!isInteractive && 'pointer-events-none', classNames?.root)}
               >
                 <TooltipPrimitive.Popup
+                  ref={popupRef}
                   id={resolvedId}
-                  role="tooltip"
+                  // A hint the pointer may rest on holds focusable controls, which the tooltip
+                  // pattern forbids: that branch is a named non-modal dialog instead, named by
+                  // the trigger it belongs to when the trigger carries a label.
+                  role={isInteractive ? 'dialog' : 'tooltip'}
+                  aria-modal={isInteractive ? false : undefined}
+                  aria-label={isInteractive && !triggerLabelledBy && triggerLabel ? triggerLabel : undefined}
+                  aria-labelledby={isInteractive ? triggerLabelledBy : undefined}
                   data-slot="tooltip"
+                  data-interactive={isInteractive || undefined}
                   style={styles?.container}
+                  onPointerEnter={isInteractive ? () => cancelTimers() : undefined}
+                  onPointerLeave={isInteractive ? () => scheduleClose() : undefined}
+                  // A keyboard arriving in the card holds it open for as long as it stays there.
+                  onFocus={isInteractive ? () => cancelTimers() : undefined}
+                  onBlur={isInteractive ? (event: React.FocusEvent<HTMLDivElement>) => {
+                    const next = event.relatedTarget;
+                    if (!(next instanceof Node)) return;
+                    if (event.currentTarget.contains(next) || triggerRef.current?.contains(next)) return;
+                    closeImmediately();
+                  } : undefined}
+                  // The portal sits at the end of the document, so its ends do not join the
+                  // trigger's place in the tab order on their own: Shift+Tab on the first control
+                  // returns to the trigger, and Tab on the last resumes after it. Leaving either
+                  // way closes the card through the blur above and the trigger's own blur.
+                  onKeyDown={isInteractive ? (event: React.KeyboardEvent<HTMLDivElement>) => {
+                    if (event.key !== 'Tab') return;
+                    const controls = tabStops(event.currentTarget);
+                    const trigger = triggerRef.current;
+                    const active = document.activeElement;
+                    if (event.shiftKey) {
+                      if (active !== controls[0] || !(trigger instanceof HTMLElement)) return;
+                      trigger.focus();
+                      if (document.activeElement === trigger) event.preventDefault();
+                      return;
+                    }
+                    if (controls.length === 0 || active !== controls[controls.length - 1]) return;
+                    if (!(trigger instanceof HTMLElement)) return;
+                    // The card is the trigger's continuation: Tab resumes at the control after it,
+                    // skipping the card's own controls, which the document order puts there. Past
+                    // the last of those the visit ends and the card closes.
+                    const order = tabStops(document);
+                    const next = order
+                      .slice(order.indexOf(trigger) + 1)
+                      .find((element) => !event.currentTarget.contains(element));
+                    if (!next) {
+                      event.preventDefault();
+                      closeImmediately();
+                      if (active instanceof HTMLElement) active.blur();
+                      return;
+                    }
+                    next.focus();
+                    if (document.activeElement === next) event.preventDefault();
+                  } : undefined}
                   className={cn(
                     'omc-float-surface max-w-[min(320px,calc(100vw-24px))] rounded-md bg-popover text-caption leading-tight text-popover-foreground shadow-float break-words',
                     hasCard ? 'px-3 py-2' : 'px-2.5 py-1.5',
                     classNames?.container,
                   )}
                 >
-                  {renderedContent}
+                  {isInteractive ? <NestedTooltipScope>{renderedContent}</NestedTooltipScope> : renderedContent}
                 </TooltipPrimitive.Popup>
               </TooltipPrimitive.Positioner>
             </TooltipPrimitive.Portal>

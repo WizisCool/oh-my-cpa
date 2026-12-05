@@ -1430,6 +1430,16 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
     .map(([relative]) => relative);
   assert.deepEqual(missing, []);
 
+  // A badge pairs its glyph with a figure rather than a word, and its figures are laid out as a
+  // row of parts, so the trim belongs to the parts and the badge itself: either rule alone leaves
+  // the money reading or the multi-figure reading low of the mark.
+  const glyphBadgeCss = readStrippedSource('shared/components/common/GlyphBadge.module.css');
+  assert.match(glyphBadgeCss, /\.badge\s*>\s*\*\s*\{\s*(?:display:\s*block;\s*)?text-box:\s*trim-both\s+cap\s+alphabetic;/);
+  assert.match(
+    readStrippedSource('features/apiConnections/components/BalanceFigure.module.css'),
+    /\.segment\s*\{\s*display:\s*inline-block;\s*text-box:\s*trim-both\s+cap\s+alphabetic;/,
+  );
+
   // A sidebar row and its group heading both clip to an ellipsis, so both carry the descender room.
   const layoutTsx = readStrippedSource('shared/components/common/AppLayout.tsx');
   assert.equal((layoutTsx.match(/app-menu-item-label glyph-label is-clipped/g) ?? []).length, 2);

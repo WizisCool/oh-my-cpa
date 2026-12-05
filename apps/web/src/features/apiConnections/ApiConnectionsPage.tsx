@@ -29,6 +29,7 @@ import { useApiConnectionManagement } from './components/useApiConnectionManagem
 
 import { ApiConnectionTable } from './components/ApiConnectionTable';
 import { useApiConnectionOrder } from './components/useApiConnectionOrder';
+import { useApiConnectionBalancePins } from './components/useApiConnectionBalancePins';
 import styles from './ApiConnectionsPage.module.css';
 import {
   DEFAULT_API_CONNECTION_FILTERS,
@@ -376,6 +377,7 @@ export const ApiConnectionsPage: React.FC = () => {
   // The same reading of "is this connection on?" the row's switch and label use, so a tile never
   // counts a row as enabled while the row itself shows the operator's newer intent.
   const apiConnectionOrder = useApiConnectionOrder(apiConnections);
+  const balanceKeyPins = useApiConnectionBalancePins();
   const overview = summarizeApiConnections(
     apiConnectionOrder.ordered,
     filters,
@@ -566,6 +568,9 @@ export const ApiConnectionsPage: React.FC = () => {
         balancesByConnectionId={balancesByConnectionId}
         deepSeekHolidays={balancesQuery.data?.deepseek_holidays}
         refreshingBalanceIds={effectiveRefreshingBalanceIds}
+        balanceKeyPins={balanceKeyPins.pins}
+        onPinBalanceKey={balanceKeyPins.pin}
+        onUnpinBalanceKey={balanceKeyPins.unpin}
         onRefreshBalance={(apiConnection) => void handleRefreshConnectionBalance(apiConnection)}
         onToggleBalance={handleToggleBalance}
         providerIcons={providerIcons}
@@ -593,6 +598,9 @@ export const ApiConnectionsPage: React.FC = () => {
         <ApiConnectionEditorDrawer
           familyDisplayNames={familyDisplayNames}
           storedBalance={editingApiConnection ? balancesByConnectionId.get(editingApiConnection.id) : undefined}
+          balanceKeyPin={editingApiConnection ? balanceKeyPins.pins[editingApiConnection.id] : undefined}
+          onPinBalanceKey={editingApiConnection ? (keyIndex) => balanceKeyPins.pin(editingApiConnection.id, keyIndex) : undefined}
+          onUnpinBalanceKey={editingApiConnection ? () => balanceKeyPins.unpin(editingApiConnection.id) : undefined}
           isStoredConnectionDisabled={isStoredConnectionDisabled(editingApiConnection, apiConnections)}
           onStoredBalanceUpdated={handleStoredBalanceUpdated}
           createApiConnectionMutation={createApiConnectionMutation}

@@ -42,6 +42,11 @@ const (
 	// the custom order above or CPA's routing priority. It only reads priority; it never writes it.
 	PreferenceProviderListView = "provider_list_view"
 
+	// PreferenceProviderBalancePins is which credential each API connection's balance tag reports,
+	// as its positional id mapped to a key index. A connection it does not name shows the tag's
+	// automatic choice, so a replaced or removed key needs no rewrite.
+	PreferenceProviderBalancePins = "provider_balance_pins"
+
 	// PreferenceCredentialOrder is the OAuth list's display order: each provider section mapped
 	// to its credential file names in the order the operator arranged them. A credential the
 	// document does not name follows the named ones, so an added credential needs no rewrite.

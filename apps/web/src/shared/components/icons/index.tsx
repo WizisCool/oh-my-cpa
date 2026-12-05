@@ -88,6 +88,7 @@ import {
   Paperclip,
   PauseCircle,
   Pencil,
+  Pin,
   PlayCircle,
   Plug,
   Plus,
@@ -265,6 +266,8 @@ export const WebsocketOutlined = /*#__PURE__*/ createIcon(Cable, 'omc-icon-webso
 export const MoreOutlined = /*#__PURE__*/ createIcon(MoreHorizontal, 'omc-icon-more');
 export const NodeIndexOutlined = /*#__PURE__*/ createIcon(Network, 'omc-icon-node-index');
 export const PauseCircleOutlined = /*#__PURE__*/ createIcon(PauseCircle, 'omc-icon-pause-circle');
+// Fixing one credential to a tag: a pin, the mark a reader already knows for "keep this one".
+export const PinOutlined = /*#__PURE__*/ createIcon(Pin, 'omc-icon-pin');
 export const PaperClipOutlined = /*#__PURE__*/ createIcon(Paperclip, 'omc-icon-paper-clip');
 export const PictureOutlined = /*#__PURE__*/ createIcon(Image, 'omc-icon-picture');
 export const NoteOutlined = /*#__PURE__*/ createIcon(StickyNote, 'omc-icon-note');

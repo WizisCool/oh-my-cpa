@@ -159,6 +159,7 @@ var positionalProviderOverlays = []string{
 	repository.PreferenceProviderWebsites,
 	repository.PreferenceProviderTestModels,
 	repository.PreferenceProviderBalanceKeys,
+	repository.PreferenceProviderBalancePins,
 	repository.PreferenceProviderIcons,
 	repository.PreferenceProviderOrder,
 	repository.PreferenceRoutingCardOrder,
@@ -177,8 +178,8 @@ var overlayKeyPrefix = map[string]string{
 // rather than a provider save writing it with the row.
 func isConsoleOverlay(preference string) bool {
 	switch preference {
-	case repository.PreferenceProviderIcons, repository.PreferenceProviderOrder, repository.PreferenceRoutingCardOrder,
-		repository.PreferenceDashboardProviderOrder:
+	case repository.PreferenceProviderIcons, repository.PreferenceProviderOrder, repository.PreferenceProviderBalancePins,
+		repository.PreferenceRoutingCardOrder, repository.PreferenceDashboardProviderOrder:
 		return true
 	}
 	return false

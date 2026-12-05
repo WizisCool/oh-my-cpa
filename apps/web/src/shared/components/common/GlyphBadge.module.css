@@ -66,9 +66,14 @@
   }
 }
 
-/* Block boxes, so the glyph and the figures centre by their boxes rather than by a baseline. */
+/* A flex container blockifies its children, so a mark and a figure are block boxes; the rule only
+   trims the text each child holds to the cap-to-baseline band, the band the eye reads as the
+   word's middle (`index.css`, `.glyph-label`). Without it a line box centred by its own metrics
+   sits visibly low of the glyph beside it: the room a face reserves under the baseline is larger
+   than the cap height it reserves above, and a CJK fallback reserves more of both. A child that
+   lays its own parts out (a figure that trims itself) says its own trim, and the row centres it. */
 .badge > * {
-  display: block;
+  text-box: trim-both cap alphabetic;
 }
 
 .glyph {

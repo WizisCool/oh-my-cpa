@@ -1,12 +1,18 @@
-/* The figure spaces its own parts with margins on inline blocks, so it reads the same whether the
-   badge makes it a block (`.badge > *`) or it sits as plain inline text in the editor's closed head. */
+/* The parts of a figure sit side by side in a row, so each is centred by its own box: aligning
+   them on the baseline (or `vertical-align: middle`) would put every part at the distance the
+   font's descent puts the baseline below the box centre, which reads as text sitting low of the
+   mark beside it. */
 .figure {
+  display: inline-flex;
+  align-items: center;
   white-space: nowrap;
 }
 
+/* A window's short name and its figure, trimmed to the cap-to-baseline band the eye reads as the
+   word's middle, so the trimmed box is what the row centres. */
 .segment {
   display: inline-block;
-  vertical-align: middle;
+  text-box: trim-both cap alphabetic;
 }
 
 /* The window's short name sits in quiet ink, the figure in its own. */
@@ -23,12 +29,12 @@
   color: var(--danger);
 }
 
+/* A rule between two figures is a box like they are: the row centres it with them. */
 .rule {
-  display: inline-block;
+  flex: none;
   width: var(--hairline);
   height: 10px;
   margin-inline: 5px;
-  vertical-align: middle;
   background: currentColor;
   opacity: 0.3;
 }

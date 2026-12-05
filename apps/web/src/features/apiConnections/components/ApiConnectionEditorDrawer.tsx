@@ -154,12 +154,19 @@ const THINKING_LEVEL_OPTIONS: readonly { value: string; labelKey: MessageKey }[]
 export function ApiConnectionEditorDrawer({
   familyDisplayNames,
   storedBalance,
+  balanceKeyPin,
+  onPinBalanceKey,
+  onUnpinBalanceKey,
   isStoredConnectionDisabled: storedConnectionDisabled,
   onStoredBalanceUpdated,
   ...editor
 }: ApiConnectionEditorDrawerProps & {
   familyDisplayNames: Record<string, string>;
   storedBalance?: ProviderBalanceItem;
+  /** The credential the row's balance tag is pinned to, as the tag reports it here too. */
+  balanceKeyPin?: number;
+  onPinBalanceKey?: (keyIndex: number) => void;
+  onUnpinBalanceKey?: () => void;
   isStoredConnectionDisabled?: boolean;
   onStoredBalanceUpdated?: (item: ProviderBalanceItem) => void | Promise<void>;
 }) {
@@ -504,6 +511,9 @@ export function ApiConnectionEditorDrawer({
                     onRemovedChange: setIsBalanceKeyRemoved,
                   }}
                   storedBalance={storedBalance}
+                  pinnedKeyIndex={balanceKeyPin}
+                  onPinKey={onPinBalanceKey}
+                  onUnpinKey={onUnpinBalanceKey}
                   isStoredDirty={isStoredBalanceDirty}
                   onStoredBalanceUpdated={onStoredBalanceUpdated}
                   isOpen={balanceSectionOpen}

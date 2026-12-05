@@ -23,7 +23,7 @@ import type {
 } from '../../../shared/types/providers';
 import { formatErrorCode, formatTimeAgo } from '../../../shared/utils/format';
 import zonedDate from '../../../shared/utils/time';
-import type { TipCard, TipRow } from '../../../shared/components/common/tipCard';
+import type { TipRow } from '../../../shared/components/common/tipCard';
 
 /** One figure of a reading that has more than one, such as OpenCode Go's 5-hour and weekly limits. */
 export interface ProviderBalanceSegment {
@@ -42,6 +42,8 @@ export interface ProviderBalanceBadgeSummary {
   label: string;
   status: 'ok' | 'error' | 'unfetched';
   tone?: 'warn' | 'danger';
+  /** The credential this reading belongs to, so a tag pinned to one key can say which. */
+  keyIndex: number;
 }
 
 export function formatProviderCurrencyAmount(currency: string, raw: string | number): string {
@@ -150,6 +152,21 @@ export function pickPrimaryKeyBalance(item: ProviderBalanceItem): ProviderKeyBal
 }
 
 /**
+ * The credential a reading is shown for: a chosen one while its key is still in the reading, and
+ * the primary one otherwise (a refresh can reorder or drop keys).
+ */
+export function pickProviderBalanceKey(
+  item: ProviderBalanceItem,
+  keyIndex?: number | null,
+): ProviderKeyBalance | undefined {
+  if (keyIndex !== undefined && keyIndex !== null) {
+    const chosen = item.keys.find((key) => key.key_index === keyIndex);
+    if (chosen) return chosen;
+  }
+  return pickPrimaryKeyBalance(item);
+}
+
+/**
  * What a provider save writes for the write-only balance key: a typed key replaces the stored
  * one, a removal clears it, and an endpoint that reads no balance key clears one left behind
  * from an earlier endpoint. Anything else leaves the stored key alone.
@@ -224,9 +241,10 @@ function singleKeySummaryText(
 export function summarizeApiConnectionBalanceBadge(
   item: ProviderBalanceItem | undefined,
   t: TFunc,
+  keyIndex?: number | null,
 ): ProviderBalanceBadgeSummary | undefined {
   if (!item || item.keys.length === 0) return undefined;
-  const primary = pickPrimaryKeyBalance(item);
+  const primary = pickProviderBalanceKey(item, keyIndex);
   if (!primary) return undefined;
   if (primary.status === 'unfetched') {
     return {
@@ -234,6 +252,7 @@ export function summarizeApiConnectionBalanceBadge(
       staticText: '—',
       status: 'unfetched',
       label: t('pro.balance_not_queried'),
+      keyIndex: primary.key_index,
     };
   }
   const summary = singleKeySummaryText(item.official_provider, primary, t);
@@ -245,78 +264,75 @@ export function summarizeApiConnectionBalanceBadge(
     tone: summary.tone,
     status: primary.status,
     label: t(balanceCopyKeys(item.official_provider).badgeLabel, { summary: staticText }),
+    keyIndex: primary.key_index,
   };
 }
 
-export function buildApiConnectionBalanceTipCard(
-  item: ProviderBalanceItem,
+/** When a reading was taken, as the hint's quiet last line: how long ago, and the instant itself. */
+export function formatBalanceObservedTime(observedAtMS: number, nowMS: number, t: TFunc): string {
+  return t('pro.balance_updated_at', {
+    time: `${formatTimeAgo(observedAtMS, nowMS, t)} (${formatObservedBalanceTime(observedAtMS)})`,
+  });
+}
+
+/** One credential's reading, as the tooltip that shows a single key at a time draws it. */
+export interface ProviderBalanceKeyReadout {
+  /** The key's figures; empty when it has no reading. */
+  rows: TipRow[];
+  /** Why there is no reading, or what a failed check said. */
+  notes: string[];
+}
+
+/**
+ * One credential's figures as tooltip rows. A key that failed or was never read has no rows: the
+ * note says what happened, and a row of dashes beside it would say nothing more.
+ */
+export function buildApiConnectionKeyReadout(
+  officialProvider: string,
+  key: ProviderKeyBalance,
   t: TFunc,
   nowMS = Date.now(),
-): TipCard {
-  const heading = t(balanceCopyKeys(item.official_provider).tipHeading);
-  const rows: TipRow[] = [];
-  const notes: string[] = [];
-
-  if (item.keys.length > 1) {
-    for (const key of item.keys) {
-      // A usage reading has no one figure to stand for it, so each key names itself on a line of
-      // its own and lists all three limits under it, the way a single key does.
-      if (item.official_provider === 'opencode' && key.status === 'ok' && key.opencode_go) {
-        rows.push({
-          label: key.key_mask || t('pro.key_label', { n: key.key_index + 1 }),
-          value: t('pro.key_label', { n: key.key_index + 1 }),
-          tone: 'muted',
-        });
-        rows.push(...openCodeGoTipRows(key.opencode_go, t, nowMS));
-        continue;
-      }
-      const summary = singleKeySummaryText(item.official_provider, key, t);
-      rows.push({
-        label: key.key_mask || t('pro.key_label', { n: key.key_index + 1 }),
-        value: summary.unavailableText ?? summary.text,
-        tone: summary.tone === 'danger' ? 'danger' : summary.tone === 'warn' ? 'warn' : undefined,
-        isFigure: true,
-      });
-      if (key.status === 'error') {
-        const errText = formatKeyBalanceError(key);
-        if (errText) notes.push(`${key.key_mask}: ${errText}`);
-      }
-    }
-  } else if (item.keys.length === 1) {
-    const key = item.keys[0];
-    if (key.status === 'error') {
-      const errText = formatKeyBalanceError(key);
-      if (errText) notes.push(errText);
-    } else if (key.status === 'unfetched') {
-      notes.push(t('pro.balance_not_queried'));
-    } else if (item.official_provider === 'deepseek' && key.deepseek) {
-      rows.push({
-        label: t('pro.col_status'),
-        value: t(key.deepseek.is_available ? 'pro.balance_available' : 'pro.balance_unavailable'),
-        tone: key.deepseek.is_available ? undefined : 'danger',
-      });
-      const multiCurrency = key.deepseek.balances.length > 1;
-      for (const bal of key.deepseek.balances) {
-        rows.push({
+): ProviderBalanceKeyReadout {
+  if (key.status === 'error') {
+    const error = formatKeyBalanceError(key);
+    return { rows: [], notes: error ? [error] : [] };
+  }
+  if (key.status === 'unfetched') {
+    return { rows: [], notes: [t('pro.balance_not_queried')] };
+  }
+  if (officialProvider === 'deepseek' && key.deepseek) {
+    const rows: TipRow[] = [{
+      label: t('pro.col_status'),
+      value: t(key.deepseek.is_available ? 'pro.balance_available' : 'pro.balance_unavailable'),
+      tone: key.deepseek.is_available ? undefined : 'danger',
+    }];
+    const multiCurrency = key.deepseek.balances.length > 1;
+    for (const bal of key.deepseek.balances) {
+      rows.push(
+        {
           label: multiCurrency ? t('pro.balance_total_currency', { currency: bal.currency }) : t('pro.balance_total'),
           value: formatProviderCurrencyAmount(bal.currency, bal.total_balance),
           tone: Number(bal.total_balance) <= 0 ? 'warn' : undefined,
           isFigure: true,
-        });
-        rows.push({
+        },
+        {
           label: t('pro.balance_topped_up'),
           value: formatProviderCurrencyAmount(bal.currency, bal.topped_up_balance),
           isFigure: true,
-        });
-        rows.push({
+        },
+        {
           label: t('pro.balance_granted'),
           value: formatProviderCurrencyAmount(bal.currency, bal.granted_balance),
           isFigure: true,
-        });
-      }
-    } else if (item.official_provider === 'openrouter' && key.openrouter) {
-      const credits = key.openrouter;
-      rows.push(
+        },
+      );
+    }
+    return { rows, notes: [] };
+  }
+  if (officialProvider === 'openrouter' && key.openrouter) {
+    const credits = key.openrouter;
+    return {
+      rows: [
         {
           label: t('pro.balance_remaining_credits'),
           value: formatCurrency(credits.remaining_credits, USD_CURRENCY),
@@ -333,20 +349,14 @@ export function buildApiConnectionBalanceTipCard(
           value: formatCurrency(credits.total_usage, USD_CURRENCY),
           isFigure: true,
         },
-      );
-    } else if (item.official_provider === 'opencode' && key.opencode_go) {
-      rows.push(...openCodeGoTipRows(key.opencode_go, t, nowMS));
-    }
+      ],
+      notes: [],
+    };
   }
-
-  const latestObserved = item.keys.reduce((max, key) => Math.max(max, key.observed_at_ms ?? 0), 0);
-  if (latestObserved > 0) {
-    notes.push(t('pro.balance_updated_at', {
-      time: `${formatTimeAgo(latestObserved, nowMS, t)} (${formatObservedBalanceTime(latestObserved)})`,
-    }));
+  if (officialProvider === 'opencode' && key.opencode_go) {
+    return { rows: openCodeGoTipRows(key.opencode_go, t, nowMS), notes: [] };
   }
-
-  return { heading, rows, notes };
+  return { rows: [], notes: [] };
 }
 
 /** One OpenCode Go key's three limits as tooltip rows: the share left, its bar and its reset. */

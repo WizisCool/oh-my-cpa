@@ -11,7 +11,8 @@ import type { OpenCodeGoUsage, ProviderBalanceItem, ProviderKeyBalance, RefreshP
 import type { QuotaWindow } from '../../../shared/types/quota';
 import { QuotaWindowCards } from '../../quota/QuotaWindowCards';
 import { useVisibleNow } from '../../../shared/hooks/useVisibleNow';
-import { ExternalLinkOutlined, SyncOutlined } from '../../../shared/components/icons';
+import { ExternalLinkOutlined, PinOutlined, SyncOutlined } from '../../../shared/components/icons';
+import { ToolButton } from '../../../shared/components/common/ToolButton';
 import { FactList, type Fact } from '../../../shared/components/common/FactList';
 import { SecretInput } from '../../../shared/components/common/SecretInput';
 import { StatusLabel } from '../../../shared/components/common/StatusLabel';
@@ -76,6 +77,11 @@ interface ApiConnectionBalanceSectionProps {
   keys: readonly FormKeyItem[];
   balanceKey: BalanceKeyDraft;
   storedBalance?: ProviderBalanceItem;
+  /** The credential the connection's balance tag is pinned to. */
+  pinnedKeyIndex?: number;
+  /** Fix a credential to the tag, or let the tag go back to the primary one. */
+  onPinKey?: (keyIndex: number) => void;
+  onUnpinKey?: () => void;
   /** The API keys on screen differ from the stored ones. */
   isStoredDirty: boolean;
   onStoredBalanceUpdated?: (item: ProviderBalanceItem) => void | Promise<void>;
@@ -101,6 +107,9 @@ export function ApiConnectionBalanceSection({
   keys,
   balanceKey,
   storedBalance,
+  pinnedKeyIndex,
+  onPinKey,
+  onUnpinKey,
   isStoredDirty,
   onStoredBalanceUpdated,
   isOpen,
@@ -238,7 +247,7 @@ export function ApiConnectionBalanceSection({
     (max, key) => Math.max(max, key.observed_at_ms ?? 0),
     0,
   ) ?? 0;
-  const badge = summarizeApiConnectionBalanceBadge(reading, t);
+  const badge = summarizeApiConnectionBalanceBadge(reading, t, pinnedKeyIndex);
   const isMultiKey = (reading?.keys.length ?? 0) > 1;
 
   const note = !canCheck
@@ -325,7 +334,19 @@ export function ApiConnectionBalanceSection({
               )}
               {key.key_mask && <span className={styles['key-mask']}>{key.key_mask}</span>}
             </span>
-            {state}
+            <span className={styles['key-head-end']}>
+              {state}
+              {isMultiKey && (onPinKey || onUnpinKey) && (
+                <ToolButton
+                  variant={pinnedKeyIndex === key.key_index ? 'active' : 'ghost'}
+                  size="icon-sm"
+                  icon={<PinOutlined />}
+                  label={t(pinnedKeyIndex === key.key_index ? 'pro.balance_key_unpin' : 'pro.balance_key_pin')}
+                  aria-pressed={pinnedKeyIndex === key.key_index}
+                  onClick={() => (pinnedKeyIndex === key.key_index ? onUnpinKey?.() : onPinKey?.(key.key_index))}
+                />
+              )}
+            </span>
           </div>
         )}
         {key.status === 'error' ? (

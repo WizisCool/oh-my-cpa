@@ -37,7 +37,8 @@ import {
 } from '../../src/shared/types/knownProviders.ts';
 import {
   balanceKeyEdit,
-  buildApiConnectionBalanceTipCard,
+  buildApiConnectionKeyReadout,
+  formatBalanceObservedTime,
   filterEnabledConnectionBalances,
   isStoredConnectionDisabled,
   mergeApiConnectionBalancesResponse,
@@ -603,6 +604,7 @@ test('API Connections helpers', () => {
     tone: undefined,
     status: 'ok',
     label: 'Account balance: ¥110.00',
+    keyIndex: 0,
   });
   const unavailableDeepSeek: ProviderBalanceItem = {
     ...deepSeekItem,
@@ -620,12 +622,14 @@ test('API Connections helpers', () => {
     tone: 'danger',
     status: 'ok',
     label: 'Account balance: ¥110.00 (Unavailable)',
+    keyIndex: 0,
   });
-  const dsTip = buildApiConnectionBalanceTipCard(deepSeekItem, tEn, 1_700_000_010_000);
-  assert.equal(dsTip.heading, 'DeepSeek Balance');
-  assert.equal(dsTip.rows?.some((r) => r.label === 'Total balance' && r.value === '¥110.00'), true);
-  assert.equal(dsTip.rows?.some((r) => r.label === 'Topped-up' && r.value === '¥100.00'), true);
-  assert.equal(dsTip.rows?.some((r) => r.label === 'Granted' && r.value === '¥10.00'), true);
+  // One credential's reading as the card draws it: the key's own figures, then when it was read.
+  const dsTip = buildApiConnectionKeyReadout('deepseek', deepSeekItem.keys[0], tEn, 1_700_000_010_000);
+  assert.equal(dsTip.rows.some((r) => r.label === 'Total balance' && r.value === '¥110.00'), true);
+  assert.equal(dsTip.rows.some((r) => r.label === 'Topped-up' && r.value === '¥100.00'), true);
+  assert.equal(dsTip.rows.some((r) => r.label === 'Granted' && r.value === '¥10.00'), true);
+  assert.equal(formatBalanceObservedTime(1_700_000_000_000, 1_700_000_010_000, tEn), 'Updated just now (2023-11-14 22:13)');
 
   const multiUnavailableDeepSeek: ProviderBalanceItem = {
     ...deepSeekItem,
@@ -634,8 +638,30 @@ test('API Connections helpers', () => {
       { ...deepSeekItem.keys[0], key_index: 1, key_mask: 'sk-ds••••••••2222' },
     ],
   };
-  const multiDsTip = buildApiConnectionBalanceTipCard(multiUnavailableDeepSeek, tEn, 1_700_000_010_000);
-  assert.equal(multiDsTip.rows?.some((r) => r.label === 'sk-ds••••••••1111' && r.value === '¥110.00 (Unavailable)'), true);
+  // A reading of several credentials is browsed one at a time: the tag reports the pinned key, and
+  // the card draws only that key's figures.
+  const pinnedToSecond = summarizeApiConnectionBalanceBadge(multiUnavailableDeepSeek, tEn, 1);
+  assert.equal(pinnedToSecond?.keyIndex, 1);
+  assert.equal(pinnedToSecond?.staticText, '¥110.00');
+  assert.equal(pinnedToSecond?.tone, undefined);
+  const pinnedToFirst = summarizeApiConnectionBalanceBadge(multiUnavailableDeepSeek, tEn, 0);
+  assert.equal(pinnedToFirst?.keyIndex, 0);
+  assert.equal(pinnedToFirst?.staticText, '¥110.00 (Unavailable)');
+  assert.equal(pinnedToFirst?.tone, 'danger');
+  // A pin naming a key the reading no longer holds falls back to the automatic choice.
+  assert.equal(summarizeApiConnectionBalanceBadge(multiUnavailableDeepSeek, tEn, 7)?.keyIndex, 0);
+  const firstKeyReadout = buildApiConnectionKeyReadout('deepseek', multiUnavailableDeepSeek.keys[0], tEn, 1_700_000_010_000);
+  assert.equal(firstKeyReadout.rows.some((r) => r.label === 'Total balance' && r.value === '¥110.00'), true);
+  // A key that failed has no figures: the note carries the error, and no row of dashes stands in
+  // for a reading the card does not have.
+  const failedKeyReadout = buildApiConnectionKeyReadout(
+    'deepseek',
+    { key_index: 2, key_mask: 'sk-ds••••••••3333', status: 'error', http_status: 401, error: 'HTTP 401: unauthorized' },
+    tEn,
+    1_700_000_010_000,
+  );
+  assert.deepEqual(failedKeyReadout.rows, []);
+  assert.deepEqual(failedKeyReadout.notes, ['HTTP 401: unauthorized']);
 
   const openRouterItem: ProviderBalanceItem = {
     provider_id: 'openai-compat-1',
@@ -653,10 +679,9 @@ test('API Connections helpers', () => {
     ],
   };
   assert.equal(summarizeApiConnectionBalanceBadge(openRouterItem, tEn)?.text, '$74.75');
-  const orTip = buildApiConnectionBalanceTipCard(openRouterItem, tEn, 1_700_000_010_000);
-  assert.equal(orTip.heading, 'OpenRouter Credits');
-  assert.equal(orTip.rows?.some((r) => r.label === 'Credits purchased' && r.value === '$100.50'), true);
-  assert.equal(orTip.rows?.some((r) => r.label === 'Credits used' && r.value === '$25.75'), true);
+  const orTip = buildApiConnectionKeyReadout('openrouter', openRouterItem.keys[0], tEn, 1_700_000_010_000);
+  assert.equal(orTip.rows.some((r) => r.label === 'Credits purchased' && r.value === '$100.50'), true);
+  assert.equal(orTip.rows.some((r) => r.label === 'Credits used' && r.value === '$25.75'), true);
   const spentOpenRouter: ProviderBalanceItem = {
     ...openRouterItem,
     keys: [{ ...openRouterItem.keys[0], openrouter: { total_credits: 10, total_usage: 10, remaining_credits: 0 } }],
@@ -701,6 +726,7 @@ test('API Connections helpers', () => {
     tone: undefined,
     status: 'ok',
     label: 'Usage left: 5h 70%, Wk 10%, Mo 50%',
+    keyIndex: 0,
   });
   const quietWeekly: ProviderBalanceItem = {
     ...openCodeItem,
@@ -708,14 +734,13 @@ test('API Connections helpers', () => {
   };
   assert.equal(summarizeApiConnectionBalanceBadge(quietWeekly, tEn)?.text, '5h 70%, Mo 50%');
   // The tooltip has room for all three limits, each with its bar and reset.
-  const ocTip = buildApiConnectionBalanceTipCard(openCodeItem, tEn, nowMS);
-  assert.equal(ocTip.heading, 'OpenCode Go usage left');
-  assert.deepEqual(ocTip.rows?.map((row) => [row.label, row.value, row.meter?.value]), [
+  const ocTip = buildApiConnectionKeyReadout('opencode', openCodeItem.keys[0], tEn, nowMS);
+  assert.deepEqual(ocTip.rows.map((row) => [row.label, row.value, row.meter?.value]), [
     ['quota.window_five_hour', '70%', 70],
     ['quota.window_weekly', '10%', 10],
     ['quota.window_monthly', '50%', 50],
   ]);
-  assert.equal(ocTip.rows?.every((row) => Boolean(row.share)), true);
+  assert.equal(ocTip.rows.every((row) => Boolean(row.share)), true);
   // A used-up limit is danger on its own figure; the healthy ones beside it stay quiet.
   const limitedOpenCode: ProviderBalanceItem = {
     ...openCodeItem,
@@ -734,8 +759,8 @@ test('API Connections helpers', () => {
     ['weekly', '10%', 'warn'],
     ['monthly', '0%', 'danger'],
   ]);
-  // With several keys, each healthy key still lists all three limits with bars and resets under a
-  // line naming it; a failed key keeps its one-line state and its note.
+  // With several keys, the card shows one key's three limits with their bars and resets; a key that
+  // failed says why instead, and the tag can be pinned to either.
   const multiKeyOpenCode: ProviderBalanceItem = {
     ...openCodeItem,
     keys: [
@@ -743,15 +768,20 @@ test('API Connections helpers', () => {
       { key_index: 1, key_mask: 'sk-oc-2222', status: 'error', http_status: 403, error: 'HTTP 403: forbidden' },
     ],
   };
-  const multiOcTip = buildApiConnectionBalanceTipCard(multiKeyOpenCode, tEn, nowMS);
-  assert.deepEqual(multiOcTip.rows?.map((row) => [row.label, row.value, row.meter?.value, Boolean(row.share)]), [
-    ['sk-oc-1111', 'Key #1', undefined, false],
-    ['quota.window_five_hour', '70%', 70, true],
-    ['quota.window_weekly', '10%', 10, true],
-    ['quota.window_monthly', '50%', 50, true],
-    ['sk-oc-2222', 'Check failed', undefined, false],
-  ]);
-  assert.equal(multiOcTip.notes?.includes('sk-oc-2222: HTTP 403: forbidden'), true);
+  assert.deepEqual(
+    buildApiConnectionKeyReadout('opencode', multiKeyOpenCode.keys[0], tEn, nowMS).rows
+      .map((row) => [row.label, row.value, row.meter?.value]),
+    [
+      ['quota.window_five_hour', '70%', 70],
+      ['quota.window_weekly', '10%', 10],
+      ['quota.window_monthly', '50%', 50],
+    ],
+  );
+  const failedOcReadout = buildApiConnectionKeyReadout('opencode', multiKeyOpenCode.keys[1], tEn, nowMS);
+  assert.deepEqual(failedOcReadout.rows, []);
+  assert.deepEqual(failedOcReadout.notes, ['HTTP 403: forbidden']);
+  assert.equal(summarizeApiConnectionBalanceBadge(multiKeyOpenCode, tEn)?.keyIndex, 0);
+  assert.equal(summarizeApiConnectionBalanceBadge(multiKeyOpenCode, tEn, 1)?.text, 'Check failed');
 
   const deepseek_holidays = [{ year: 2027, off_days: ['2027-01-01'] }];
   const merged = mergeApiConnectionBalancesResponse(
