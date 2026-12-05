@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { makeT, useI18n, type Lang } from '../src/shared/i18n';
 import { PluginStorePanel } from '../src/features/plugins/components/PluginStorePanel';
 import { InstalledPluginsPanel } from '../src/features/plugins/components/InstalledPluginsPanel';
@@ -79,8 +79,11 @@ it('updates catalog display, search and an open confirmation without changing in
   const installedSearch = within(installedPanel).getByRole('textbox', { hidden: true });
   fireEvent.change(installedSearch, { target: { value: '简体描述 & 保护' } });
   expect(installedPanel.querySelector('[data-plugin-id="stable-plugin"]')).not.toBeNull();
-  fireEvent.change(language, { target: { value: 'zh-Hant' } });
-  await waitFor(() => expect(dialog.textContent).toContain('繁體標題'));
+  await act(async () => {
+    fireEvent.change(language, { target: { value: 'zh-Hant' } });
+    await vi.dynamicImportSettled();
+  });
+  expect(dialog.textContent).toContain('繁體標題');
   expect(storePanel.querySelector('[data-plugin-id="stable-plugin"]')).toBeNull();
   expect(installedPanel.querySelector('[data-plugin-id="stable-plugin"]')).toBeNull();
   fireEvent.change(installedSearch, { target: { value: '' } });
@@ -98,9 +101,12 @@ it('updates catalog display, search and an open confirmation without changing in
   await waitFor(() => expect(server.writes('/install')).toHaveLength(1));
   expect(server.writes('/install')[0]).toMatchObject({ path: `/management/plugin-store/${entry.id}/install`, body: { source_id: entry.source_id } });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  fireEvent.change(language, { target: { value: 'ms' } });
-  fireEvent.change(search, { target: { value: '' } });
-  await waitFor(() => expect(within(storePanel).getByText('Keterangan penerbit')).toBeTruthy());
+  await act(async () => {
+    fireEvent.change(language, { target: { value: 'ms' } });
+    fireEvent.change(search, { target: { value: '' } });
+    await vi.dynamicImportSettled();
+  });
+  expect(within(storePanel).getByText('Keterangan penerbit')).toBeTruthy();
   expect(within(storePanel).getByText('Base name')).toBeTruthy();
   expect(within(installedPanel).getByText('Runtime name')).toBeTruthy();
   expect(storePanel.querySelector('a[href="https://publisher.example"]')).not.toBeNull();

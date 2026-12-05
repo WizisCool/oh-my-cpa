@@ -2,6 +2,8 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, type RenderResult } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { onTestFinished } from 'vitest';
+import { DEFAULT_REDUCED_MOTION, setReducedMotionPreference } from '../../src/shared/utils/motionPreference';
 import { I18nProvider } from '../../src/shared/i18n';
 import {
   clearActiveConfirmModal,
@@ -18,6 +20,12 @@ export interface RenderOptions {
   isStrict?: boolean;
   /** A client to share between mounts, so a remount can read what the first one cached. */
   client?: QueryClient;
+}
+
+/** Keep real readouts in the DOM without animating them or caching a mock in shared modules. */
+export function preferReducedMotionForTest() {
+  setReducedMotionPreference('on');
+  onTestFinished(() => setReducedMotionPreference(DEFAULT_REDUCED_MOTION));
 }
 
 const clients: QueryClient[] = [];
