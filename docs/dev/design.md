@@ -428,7 +428,8 @@ become a browsing card: a provider with several credentials reads one at a time,
 wheel, the arrow buttons or the keyboard, and one control fixes the credential the tag beside it
 reports. A browsing card is a control surface (`Tooltip isInteractive`), so the pointer may rest on
 it: the gap between trigger and card keeps the hint open long enough to cross, and it closes when
-the pointer leaves the card. Because it holds controls, it is a named non-modal dialog rather than
+the pointer leaves the card unless the keyboard is working in it. Because it holds controls, it is a
+named non-modal dialog rather than
 a tooltip, and its ends join the trigger's place in the tab order: Shift+Tab on its first control
 returns to the trigger, Tab on its last continues after it.
 The delegated layers and `Tooltip` refuse to open a plain hint whose text equals the trigger's own

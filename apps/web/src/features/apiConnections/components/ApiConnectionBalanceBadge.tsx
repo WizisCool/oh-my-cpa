@@ -222,6 +222,9 @@ function BalanceCard({ item, startIndex, pinnedKeyIndex, period, priceLabel, now
                   icon={<LeftOutlined />}
                   aria-label={t('pro.balance_key_prev')}
                   disabled={position <= 0}
+                  // At either end the arrow stays focusable, so the card keeps the keyboard and
+                  // the arrow keys keep turning the credential the other way.
+                  focusableWhenDisabled
                   onClick={() => step(-1)}
                 />
                 <span className={styles['key-browser-count']} aria-live="polite">{t('pro.balance_key_counter', { current: position + 1, total })}</span>
@@ -231,6 +234,7 @@ function BalanceCard({ item, startIndex, pinnedKeyIndex, period, priceLabel, now
                   icon={<RightOutlined />}
                   aria-label={t('pro.balance_key_next')}
                   disabled={position >= total - 1}
+                  focusableWhenDisabled
                   onClick={() => step(1)}
                 />
               </span>

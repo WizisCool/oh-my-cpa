@@ -336,7 +336,8 @@ export function ApiConnectionBalanceSection({
             </span>
             <span className={styles['key-head-end']}>
               {state}
-              {isMultiKey && (onPinKey || onUnpinKey) && (
+              {/* A pin names a saved credential by its position; a draft list has none to name. */}
+              {isMultiKey && isStoredCurrent && (onPinKey || onUnpinKey) && (
                 <ToolButton
                   variant={pinnedKeyIndex === key.key_index ? 'active' : 'ghost'}
                   size="icon-sm"

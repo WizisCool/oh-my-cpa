@@ -49,6 +49,7 @@ import {
 import enProviders from '../../src/shared/i18n/locales/en/apiConnections.ts';
 import type { FormHeaderItem } from '../../src/features/apiConnections/components/apiConnectionModels.ts';
 import type { ProviderBalanceItem, ProviderBalancesResponse, ProviderItem } from '../../src/shared/types/providers.ts';
+import { movedPin } from '../../src/features/apiConnections/components/useApiConnectionBalancePins.ts';
 import { test } from 'vitest';
 import { deepSeekPricingPeriod } from '../../src/features/apiConnections/components/deepSeekPricingPeriod.ts';
 
@@ -926,4 +927,19 @@ test('DeepSeek price periods use Beijing windows, weekends, and the matching hol
   ]) {
     assert.equal(deepSeekPricingPeriod(Date.parse(instant), calendars), expected, instant);
   }
+});
+
+test('a saved pin follows its credential, and goes when that credential is removed', () => {
+  // A key list saved in its own order keeps the pin where it was.
+  assert.deepEqual(movedPin('1', [0, 1, 2]), null);
+  // A credential above the pinned one was removed, so it moved up one place.
+  assert.deepEqual(movedPin('1', [1, 2]), { index: 0 });
+  // Rows were reordered around it.
+  assert.deepEqual(movedPin('0', [2, 0, 1]), { index: 1 });
+  // The pinned credential itself is gone: the pin goes with it rather than naming its inheritor.
+  assert.equal(movedPin('1', [0, 2]), 'gone');
+  assert.equal(movedPin('3', [0, 1]), 'gone');
+  // A connection with no pin is left alone, and a draft row names no stored credential.
+  assert.equal(movedPin(undefined, [0, 1]), null);
+  assert.deepEqual(movedPin('0', [undefined, 0]), { index: 1 });
 });

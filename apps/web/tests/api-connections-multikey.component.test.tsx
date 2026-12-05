@@ -530,7 +530,10 @@ it('browses a provider\'s several credentials in the balance tooltip and fixes o
     expect(card.textContent).toContain('sk-ds••••2222');
     expect(card.textContent).toContain('¥8.00');
     expect(card.textContent).toContain('Key 2 of 2');
-    expect((within(card).getByRole('button', { name: 'Next key' }) as HTMLButtonElement).disabled).toBe(true);
+    // The end arrow reports itself as disabled yet keeps the keyboard inside the card.
+    const next = within(card).getByRole('button', { name: 'Next key' });
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    expect((next as HTMLButtonElement).disabled).toBe(false);
 
     // The wheel browses the same way, and a scroll over the card never reaches the page.
     fireEvent.wheel(card, { deltaY: -100 });
@@ -633,6 +636,32 @@ it('fixes and unfixes a credential to the tag from the editor reading', async ()
   );
   let view = renderWithOmc(section());
   try {
+    view.unmount();
+
+    // A draft key list names no saved credential, so it offers no pin to write.
+    const draftView = renderWithOmc(
+      <ApiConnectionBalanceSection
+        official={deepseek}
+        isOpen
+        onToggle={() => {}}
+        balanceKey={{ draft: '', onDraftChange: () => {}, isStored: false, isRemoved: false, onRemovedChange: () => {} }}
+        baseURL="https://api.deepseek.com/v1"
+        apiConnectionId="openai-compat-0"
+        keys={[{ id: 'k1', apiKey: 'sk-ds-1', proxyUrl: '' }, { id: 'k2', apiKey: 'sk-ds-2', proxyUrl: '' }]}
+        storedBalance={stored}
+        isStoredDirty
+        onPinKey={onPinKey}
+        onUnpinKey={onUnpinKey}
+      />,
+    );
+    try {
+      expect(screen.queryAllByRole('button', { name: 'Pin this key to the tag' })).toHaveLength(0);
+    } finally {
+      draftView.unmount();
+    }
+
+    const savedView = renderWithOmc(section());
+    view = savedView;
     const pins = screen.getAllByRole('button', { name: 'Pin this key to the tag' });
     expect(pins).toHaveLength(2);
     expect(pins[0]!.getAttribute('aria-pressed')).toBe('false');
@@ -646,6 +675,62 @@ it('fixes and unfixes a credential to the tag from the editor reading', async ()
     expect(pinned.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(pinned);
     expect(onUnpinKey).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    now.mockRestore();
+  }
+});
+
+it('keeps the card and its keyboard at either end, and hands the tag back on Escape', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T03:59:59Z'));
+  const key = (key_index: number, key_mask: string) => ({
+    key_index,
+    key_mask,
+    status: 'ok' as const,
+    observed_at_ms: Date.now(),
+    deepseek: { is_available: true, balances: [{ currency: 'CNY', total_balance: '10.00', granted_balance: '0.00', topped_up_balance: '10.00' }] },
+  });
+  const item: ProviderBalanceItem = {
+    provider_id: 'openai-compat-0',
+    official_provider: 'deepseek',
+    display_name: 'DeepSeek',
+    base_url: 'https://api.deepseek.com/v1',
+    keys: [key(0, 'sk-ds••••1111'), key(1, 'sk-ds••••2222')],
+  };
+  const summary = summarizeApiConnectionBalanceBadge(item, (name, params) => {
+    const table = apiConnectionCopy as Record<string, string>;
+    let text = table[name] ?? name;
+    for (const [param, value] of Object.entries(params ?? {})) text = text.split(`{${param}}`).join(String(value));
+    return text;
+  });
+  if (!summary) throw new Error('the reading must summarize');
+  const view = renderWithOmc(
+    <MotionScope>
+      <ApiConnectionBalanceBadge item={item} summary={summary} calendars={[{ year: 2027, off_days: [] }]} isRefreshing={false} onPinKey={vi.fn()} onUnpinKey={vi.fn()} />
+    </MotionScope>,
+  );
+  try {
+    const badge = screen.getByTestId('api-connection-balance-badge');
+    fireEvent.keyDown(document, { key: 'Tab' });
+    act(() => badge.focus());
+    const card = await screen.findByTestId('balance-key-card');
+
+    // At the first credential the arrow back is disabled but keeps the keyboard, so the card's
+    // own arrow keys still turn the reading the other way.
+    const previous = within(card).getByRole('button', { name: 'Previous key' }) as HTMLButtonElement;
+    expect(previous.getAttribute('aria-disabled')).toBe('true');
+    expect(previous.disabled).toBe(false);
+    act(() => previous.focus());
+    expect(document.activeElement).toBe(previous);
+    fireEvent.keyDown(previous, { key: 'ArrowRight' });
+    expect(card.textContent).toContain('Key 2 of 2');
+    expect(card.textContent).toContain('sk-ds••••2222');
+    expect(within(card).getByRole('button', { name: 'Next key' }).getAttribute('aria-disabled')).toBe('true');
+
+    // Escape hands the tag back rather than dropping the focus at the top of the page.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await vi.waitFor(() => expect(screen.queryByTestId('balance-key-card')).toBeNull());
+    expect(document.activeElement).toBe(badge);
   } finally {
     view.unmount();
     now.mockRestore();

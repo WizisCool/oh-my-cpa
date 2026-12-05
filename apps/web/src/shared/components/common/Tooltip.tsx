@@ -273,7 +273,12 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         closeImmediately();
       };
       const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') closeImmediately();
+        if (event.key !== 'Escape') return;
+        // A card the keyboard is in gives the focus back to its trigger before it goes, so the
+        // reader is where they started rather than at the top of the page.
+        const trigger = triggerRef.current;
+        if (trigger && popupRef.current?.contains(document.activeElement)) trigger.focus();
+        closeImmediately();
       };
       document.addEventListener('pointerdown', handleOutsidePress, true);
       document.addEventListener('touchstart', handleOutsidePress, { capture: true, passive: true });

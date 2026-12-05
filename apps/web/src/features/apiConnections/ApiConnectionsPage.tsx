@@ -105,6 +105,10 @@ export const ApiConnectionsPage: React.FC = () => {
     refetchApiConnections,
     settleApiConnectionRow,
   } = useApiConnectionList();
+  // Which credential each row's balance tag reports. Declared before the editor, whose save
+  // carries the key list that moves a pin to the credential it names.
+  const balanceKeyPins = useApiConnectionBalancePins();
+
   const {
     createApiConnectionMutation,
     deleteApiConnectionMutation,
@@ -202,6 +206,7 @@ export const ApiConnectionsPage: React.FC = () => {
     writeApiConnectionIcon,
     shiftCachedApiConnectionIcons,
     settleApiConnectionRow,
+    onCredentialsSaved: (id, sourceIndexes) => balanceKeyPins.reconcile(id, sourceIndexes),
   });
 
   // A drill-down link names the connection it wants opened. The effect resolves it
@@ -377,7 +382,6 @@ export const ApiConnectionsPage: React.FC = () => {
   // The same reading of "is this connection on?" the row's switch and label use, so a tile never
   // counts a row as enabled while the row itself shows the operator's newer intent.
   const apiConnectionOrder = useApiConnectionOrder(apiConnections);
-  const balanceKeyPins = useApiConnectionBalancePins();
   const overview = summarizeApiConnections(
     apiConnectionOrder.ordered,
     filters,
@@ -569,8 +573,8 @@ export const ApiConnectionsPage: React.FC = () => {
         deepSeekHolidays={balancesQuery.data?.deepseek_holidays}
         refreshingBalanceIds={effectiveRefreshingBalanceIds}
         balanceKeyPins={balanceKeyPins.pins}
-        onPinBalanceKey={balanceKeyPins.pin}
-        onUnpinBalanceKey={balanceKeyPins.unpin}
+        onPinBalanceKey={balanceKeyPins.isReady ? balanceKeyPins.pin : undefined}
+        onUnpinBalanceKey={balanceKeyPins.isReady ? balanceKeyPins.unpin : undefined}
         onRefreshBalance={(apiConnection) => void handleRefreshConnectionBalance(apiConnection)}
         onToggleBalance={handleToggleBalance}
         providerIcons={providerIcons}
@@ -599,8 +603,12 @@ export const ApiConnectionsPage: React.FC = () => {
           familyDisplayNames={familyDisplayNames}
           storedBalance={editingApiConnection ? balancesByConnectionId.get(editingApiConnection.id) : undefined}
           balanceKeyPin={editingApiConnection ? balanceKeyPins.pins[editingApiConnection.id] : undefined}
-          onPinBalanceKey={editingApiConnection ? (keyIndex) => balanceKeyPins.pin(editingApiConnection.id, keyIndex) : undefined}
-          onUnpinBalanceKey={editingApiConnection ? () => balanceKeyPins.unpin(editingApiConnection.id) : undefined}
+          onPinBalanceKey={editingApiConnection && balanceKeyPins.isReady
+            ? (keyIndex) => balanceKeyPins.pin(editingApiConnection.id, keyIndex)
+            : undefined}
+          onUnpinBalanceKey={editingApiConnection && balanceKeyPins.isReady
+            ? () => balanceKeyPins.unpin(editingApiConnection.id)
+            : undefined}
           isStoredConnectionDisabled={isStoredConnectionDisabled(editingApiConnection, apiConnections)}
           onStoredBalanceUpdated={handleStoredBalanceUpdated}
           createApiConnectionMutation={createApiConnectionMutation}
