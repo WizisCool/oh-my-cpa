@@ -1440,6 +1440,16 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
   assert.match(readStrippedSource('shared/components/ui/line-slot.tsx'), /lineSlotChildren\(children, 'glyph-label is-clipped'\)/);
   assert.match(readStrippedSource('shared/components/common/HeaderAction.tsx'), /isLabelFolded \? 'glyph-label is-clipped' : 'glyph-label'/);
   assert.match(readStrippedSource('shared/components/common/timeRange/TimeRangePicker.tsx'), /time-range-trigger-text glyph-label is-clipped/);
+  // The select slot truncates its wrapped text too (LINE_SLOT_CLASS), so both the trigger value
+  // and the popup items carry the descender room; the helper's default wrap is clipped-safe, so
+  // a caller that forgets to say so still cannot slice a CJK glyph at the baseline.
+  const selectTsx = readStrippedSource('shared/components/ui/select.tsx');
+  assert.match(selectTsx, /lineSlotChildren\(renderValue\(current\), 'glyph-label is-clipped'\)/);
+  assert.match(selectTsx, /lineSlotChildren\(children, 'glyph-label is-clipped'\)/);
+  assert.match(
+    readStrippedSource('shared/components/ui/line-slot.tsx'),
+    /wrapClassName = 'glyph-label is-clipped'/,
+  );
 });
 
 test('components/ui exports pure shadcn primitives separated from AntD config-driven common wrappers', () => {

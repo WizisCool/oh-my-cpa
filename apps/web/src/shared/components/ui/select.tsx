@@ -196,7 +196,7 @@ function SelectItem({ className, children, onClickCapture, ...props }: SelectPri
       {...props}
     >
       <SelectPrimitive.ItemText data-slot="select-item-text" className={cn(LINE_SLOT_CLASS, 'flex-1')}>
-        {lineSlotChildren(children)}
+        {lineSlotChildren(children, 'glyph-label is-clipped')}
       </SelectPrimitive.ItemText>
       <SelectPrimitive.ItemIndicator data-slot="select-item-indicator" className="inline-flex shrink-0 items-center text-brand">
         <Check className="size-3.5" />
@@ -418,7 +418,7 @@ function Select<V extends SelectPrimitiveValue = string>(rawProps: SimpleSelectP
         data-testid={testId}
       >
         <SelectValue placeholder={placeholder}>
-          {(current: V | null) => lineSlotChildren(renderValue(current))}
+          {(current: V | null) => lineSlotChildren(renderValue(current), 'glyph-label is-clipped')}
         </SelectValue>
       </SelectTrigger>
       <SelectContent matchTriggerWidth={popupMatchSelectWidth} className={popupClassName}>

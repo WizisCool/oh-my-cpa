@@ -1422,9 +1422,12 @@ test('lineSlotChildren recursively wraps fragment text children in spans while p
   assert.equal(normalized[0]?.key, '.$frag-1');
   assert.equal(normalized[1]?.type, 'strong');
   assert.equal(normalized[1]?.key, '.$el-2');
-  const inner = React.Children.toArray(normalized[0]?.props.children) as React.ReactElement<{ children?: React.ReactNode }>[];
+  const inner = React.Children.toArray(normalized[0]?.props.children) as React.ReactElement<{ children?: React.ReactNode; className?: string }>[];
   assert.equal(inner.length, 2);
   assert.equal(inner[0]?.type, 'span');
+  // The default wrap is clipped-safe: a slot ellipsizes the text, and the trimmed glyph box
+  // would otherwise slice descenders and the parts of a CJK glyph outside the cap band.
+  assert.equal(inner[0]?.props.className, 'glyph-label is-clipped');
   assert.equal(inner[0]?.props.children, 'a-long-credential-name');
   assert.equal(inner[1]?.type, 'span');
   assert.equal(inner[1]?.props.children, 42);
