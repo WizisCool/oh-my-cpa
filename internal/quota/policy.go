@@ -7,7 +7,7 @@ import "strings"
 type QuotaPoolMode string
 
 const (
-	// QuotaPoolModeAllRequired treats every quota window as gating the whole
+	// QuotaPoolModeAllRequired treats every non-display-only window as gating the whole
 	// credential: exhausting any readable window marks the credential exhausted.
 	QuotaPoolModeAllRequired QuotaPoolMode = "all_required"
 
@@ -160,6 +160,9 @@ func EvaluateWindowPoolsWithPolicy(q *NormalizedQuota, policy QuotaEvaluationPol
 		hasReadable := false
 		hasUnstated := false
 		for _, w := range q.Windows {
+			if w.IsDisplayOnly {
+				continue
+			}
 			if w.RemainingPercent == nil {
 				hasUnstated = true
 				continue
@@ -189,6 +192,9 @@ func EvaluateWindowPoolsWithPolicy(q *NormalizedQuota, policy QuotaEvaluationPol
 	pools := make([]QuotaPoolState, 0, len(q.Windows))
 	poolIndex := make(map[string]int, len(q.Windows))
 	for _, w := range q.Windows {
+		if w.IsDisplayOnly {
+			continue
+		}
 		key, label := resolver(w)
 		if key == "" {
 			continue

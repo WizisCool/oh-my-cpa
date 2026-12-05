@@ -27,7 +27,11 @@ credential's `oauth_provider` files it under the entry that issued it, with that
 name and artwork; a gateway that does not report it groups those credentials by type.
 A plugin quota's bucket `description` and its `summary` are the only amounts the plugin
 ABI carries, so OMC keeps both, bounded to one line of display text, in the stored
-reading.
+reading. OMC identifies the WorkBuddy quota contract by the plugin ID CPA selects,
+independently of the sign-in portal. Its total credit balance governs availability;
+base and extra buckets within that total remain visible as `is_display_only` windows.
+A separate prepaid balance may keep the credential available when the cycle balance
+runs out.
 OMC does not infer undeclared credential families from naming similarities. Plugin logos
 may be inline images or absolute HTTP(S) URLs loaded by the browser, independently of
 OMC's egress network. A store entry CPA has not installed carries the same artwork as an

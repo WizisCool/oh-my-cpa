@@ -97,7 +97,7 @@ export function evaluateQuotaWindows(
   policies: readonly QuotaEvaluationPolicy[] = QUOTA_EVALUATION_POLICIES,
 ): QuotaPoolEvaluation {
   const policy = resolveQuotaEvaluationPolicy(item, policies);
-  const windows = item.windows ?? [];
+  const windows = item.windows?.filter((window) => !window.is_display_only) ?? [];
   if (windows.length === 0) {
     return {
       policy,

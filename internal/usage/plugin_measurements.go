@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/pluginregistry"
 )
 
 // PluginMeasurement is upstream metering, independent of token accounting and pricing.
@@ -27,7 +29,7 @@ type pluginMeter struct {
 // Compatibility here covers the CPA execution ID and the plugin's metering contract,
 // not the publisher or installation source. Each entry names the primary per-request meter.
 var pluginMeters = map[string]pluginMeter{
-	"omc-workbuddy-oauth": {name: "credits", unit: "credits"},
+	pluginregistry.WorkBuddyOAuthID: {name: "credits", unit: "credits"},
 }
 
 const maxPluginMeasurements = 32 // CPA's per-execution measurement limit.

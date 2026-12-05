@@ -21,6 +21,8 @@ type QuotaWindow struct {
 	// "183 / 2,000 credits left". A plugin bucket publishes its amounts only here,
 	// so it is the one figure a plugin window has beside its percentage.
 	Description string `json:"description,omitempty"`
+	// IsDisplayOnly marks a breakdown or other bucket that does not decide credential availability.
+	IsDisplayOnly bool `json:"is_display_only,omitempty"`
 
 	ModelFamilies []string `json:"model_families,omitempty"`
 

@@ -306,7 +306,7 @@ export function buildCredentialQuotaBoard(
     }
     const item = file.auth_index ? quotaByAuthIndex.get(file.auth_index) : undefined;
     const evaluation = item ? evaluateQuotaWindows(item) : undefined;
-    const slots = pickRowWindows(item?.windows ?? [], item);
+    const slots = pickRowWindows(item?.windows.filter((window) => !window.is_display_only) ?? [], item);
     const windows = slots.filter((window): window is QuotaWindow => window !== undefined);
     let bindingWindow: QuotaWindow | undefined;
     let remainingPercent: number | undefined;

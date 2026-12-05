@@ -747,7 +747,7 @@ func TestRedeemQuotaCreditDistinguishesPreflightRefusalsFromUnknownConsumeOutcom
 	}
 }
 
-func TestQuotaOverviewAndDetailRecomputeAntigravityPartialExhaustion(t *testing.T) {
+func TestQuotaOverviewAndDetailRecomputeProviderAvailability(t *testing.T) {
 	const managementKey = "management-secret"
 	now := time.Now().UTC().Truncate(time.Second)
 
@@ -760,8 +760,14 @@ func TestQuotaOverviewAndDetailRecomputeAntigravityPartialExhaustion(t *testing.
 		if request.URL.Path == "/v8/management/credentials" {
 			_, _ = writer.Write([]byte(`{"files":[
 				{"id":"ag-1","name":"student-pro.json","auth_index":"ag-partial","type":"antigravity","provider":"antigravity","disabled":false},
-				{"id":"ag-2","name":"all-spent.json","auth_index":"ag-spent","type":"antigravity","provider":"antigravity","disabled":false}
+				{"id":"ag-2","name":"all-spent.json","auth_index":"ag-spent","type":"antigravity","provider":"antigravity","disabled":false},
+				{"id":"wb-1","name":"workbuddy-ai.json","auth_index":"wb-extra","type":"workbuddy","provider":"workbuddy","oauth_provider":"workbuddy-ai","quota_plugin_id":"omc-workbuddy-oauth","quota_provider":"workbuddy","supports_quota":true},
+				{"id":"wb-2","name":"workbuddy.json","auth_index":"wb-legacy","type":"workbuddy","provider":"workbuddy","quota_provider":"workbuddy","supports_quota":true}
 			]}`))
+			return
+		}
+		if request.URL.Path == "/v8/management/plugins" {
+			_, _ = writer.Write([]byte(`{"plugins":[{"id":"omc-workbuddy-oauth","registered":true,"supports_quota":true,"quota_provider":"workbuddy"}]}`))
 			return
 		}
 		_, _ = writer.Write([]byte(`{}`))
@@ -809,9 +815,16 @@ func TestQuotaOverviewAndDetailRecomputeAntigravityPartialExhaustion(t *testing.
 		{ID: "ag_gem_5h", Label: "Gemini Models · 5小时限制 (5-Hour)", Scope: "group", RemainingPercent: rem(0), ResetAtMS: &resetMS},
 		{ID: "ag_claude_5h", Label: "Claude and GPT models · 5小时限制 (5-Hour)", Scope: "group", RemainingPercent: rem(0), ResetAtMS: &resetMS},
 	})
+	workBuddyWinJSON, _ := json.Marshal([]quota.QuotaWindow{
+		{ID: "ag_WorkBuddy_bucket_0_0", Label: "WorkBuddy · Total credits", Scope: "group", RemainingPercent: rem(100.0 / 773 * 100), ResetAtMS: &resetMS},
+		{ID: "ag_WorkBuddy_bucket_0_1", Label: "WorkBuddy · Credits", Scope: "group", RemainingPercent: rem(0), ResetAtMS: &resetMS},
+		{ID: "ag_WorkBuddy_bucket_0_2", Label: "WorkBuddy · Extra credits", Scope: "group", RemainingPercent: rem(100.0 / 273 * 100)},
+	})
 	for _, snap := range []repository.QuotaSnapshotRecord{
 		{AuthIndex: "ag-partial", Provider: "antigravity", Status: "exhausted", WindowsJSON: string(partialWinJSON), ObservedAtMS: obsMS},
 		{AuthIndex: "ag-spent", Provider: "antigravity", Status: "exhausted", WindowsJSON: string(spentWinJSON), ObservedAtMS: obsMS},
+		{AuthIndex: "wb-extra", Provider: "workbuddy", Status: "exhausted", WindowsJSON: string(workBuddyWinJSON), ObservedAtMS: obsMS},
+		{AuthIndex: "wb-legacy", Provider: "workbuddy", Status: "exhausted", WindowsJSON: string(workBuddyWinJSON), ObservedAtMS: obsMS},
 	} {
 		if err := handler.repo.SaveQuotaSnapshot(ctx, snap); err != nil {
 			t.Fatal(err)
@@ -834,8 +847,8 @@ func TestQuotaOverviewAndDetailRecomputeAntigravityPartialExhaustion(t *testing.
 	if err := json.NewDecoder(resp.Body).Decode(&overview); err != nil {
 		t.Fatal(err)
 	}
-	if overview.Summary.ExhaustedCount != 1 || overview.Summary.WarningCount != 1 {
-		t.Fatalf("summary = %+v, want exhausted_count=1 warning_count=1", overview.Summary)
+	if overview.Summary.ExhaustedCount != 1 || overview.Summary.WarningCount != 3 {
+		t.Fatalf("summary = %+v, want exhausted_count=1 warning_count=3", overview.Summary)
 	}
 	byIndex := make(map[string]QuotaItemDTO, len(overview.Quotas))
 	for _, q := range overview.Quotas {
@@ -867,4 +880,33 @@ func TestQuotaOverviewAndDetailRecomputeAntigravityPartialExhaustion(t *testing.
 	if detail.Quota.Status != "warning" || len(detail.Quota.ExhaustedPools) != 1 || detail.Quota.ExhaustedPools[0] != "Claude and GPT models" {
 		t.Fatalf("detail quota = status:%q exhausted_pools:%v", detail.Quota.Status, detail.Quota.ExhaustedPools)
 	}
+
+	assertWorkBuddyWindows := func(windows []quota.QuotaWindow) {
+		t.Helper()
+		if len(windows) != 3 || windows[0].IsDisplayOnly || !windows[1].IsDisplayOnly || !windows[2].IsDisplayOnly {
+			t.Fatalf("WorkBuddy windows = %+v; want the full breakdown with only Total credits gating", windows)
+		}
+	}
+	for _, index := range []string{"wb-extra", "wb-legacy"} {
+		workBuddy := byIndex[index]
+		if workBuddy.Status != "warning" || workBuddy.QuotaExceeded {
+			t.Fatalf("WorkBuddy overview = %+v", workBuddy)
+		}
+		assertWorkBuddyWindows(workBuddy.Windows)
+	}
+	wbResp, err := client.Get(appServer.URL + "/api/v1/management/quota/wb-extra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wbResp.Body.Close()
+	var wbDetail struct {
+		Quota quota.NormalizedQuota `json:"quota"`
+	}
+	if err := json.NewDecoder(wbResp.Body).Decode(&wbDetail); err != nil {
+		t.Fatal(err)
+	}
+	if wbResp.StatusCode != http.StatusOK || wbDetail.Quota.Status != "warning" {
+		t.Fatalf("WorkBuddy detail: HTTP %d, quota = %+v", wbResp.StatusCode, wbDetail.Quota)
+	}
+	assertWorkBuddyWindows(wbDetail.Quota.Windows)
 }

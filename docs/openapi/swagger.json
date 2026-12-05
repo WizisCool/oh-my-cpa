@@ -26311,6 +26311,10 @@
         "id": {
           "type": "string"
         },
+        "is_display_only": {
+          "description": "IsDisplayOnly marks a breakdown or other bucket that does not decide credential availability.",
+          "type": "boolean"
+        },
         "kind": {
           "description": "\"five_hour\", \"weekly\", \"daily\", \"monthly\", \"model_scoped\", \"credit_usage\", \"custom\"",
           "type": "string"

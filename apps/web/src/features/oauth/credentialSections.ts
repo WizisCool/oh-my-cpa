@@ -211,6 +211,7 @@ export function sortByQuotaColumn(records: OAuthWorkspaceRecord[], direction: 'a
   // Each record's line model is built once, not twice per comparison.
   const values = new Map(records.map((record) => {
     const shares = quotaLinesOf(record).flatMap((line) => line.cells)
+      .filter(({ window }) => !window.is_display_only)
       .map(({ window }) => window.remaining_percent ?? (window.used_percent != null ? 100 - window.used_percent : undefined))
       .filter((share): share is number => share != null);
     return [record, shares.length > 0 ? Math.min(...shares) : undefined] as const;

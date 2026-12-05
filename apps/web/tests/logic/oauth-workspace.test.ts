@@ -1274,6 +1274,32 @@ test('detail window helpers and unknown-plan sentinel localize consistently in E
   assert.equal(resolveCredentialQuotaStatusDetail(errorReading, en), 'The reading could not be fetched');
 });
 
+test('WorkBuddy displays the breakdown but uses the binding balance for status, Dashboard, and sorting', () => {
+  const wb = file({ type: 'workbuddy', provider: 'workbuddy' });
+  const other = file({ name: 'other.json', auth_index: 'other', type: 'workbuddy', provider: 'workbuddy' });
+  const total: QuotaWindow = { id: 'total', scope: 'group', label: 'WorkBuddy \u00b7 Total credits', remaining_percent: 100 / 773 * 100 };
+  const base: QuotaWindow = { id: 'base', scope: 'group', label: 'WorkBuddy \u00b7 Credits', remaining_percent: 0, is_display_only: true };
+  const extra: QuotaWindow = { id: 'extra', scope: 'group', label: 'WorkBuddy \u00b7 Extra credits', remaining_percent: 100 / 273 * 100, is_display_only: true };
+  const reading = quota({ type: 'workbuddy', provider: 'workbuddy', status: 'warning', windows: [base, total, extra] });
+  const otherReading = quota({ ...reading, auth_index: 'other', windows: [{ ...total, remaining_percent: 8 }] });
+  const board = buildCredentialQuotaBoard([wb], [reading]);
+  assert.equal(board.blockedCount, 0);
+  assert.equal(board.rows[0].state, 'low');
+  assert.equal(board.rows[0].bindingWindow?.id, total.id);
+  assert.equal(board.rows[0].remainingPercent, 13);
+  assert.equal(evaluateQuotaWindows(reading).isAllExhausted, false);
+
+  const { records } = buildOAuthWorkspaceProjection([wb, other], [reading, otherReading], []);
+  assert.equal(records[0].quotaCondition, 'warning');
+  assert.equal(credentialStatusOf(records[0], false, false).labelKey, 'quota.status_normal');
+  assert.deepEqual(quotaLinesOf(records[0]).flatMap((line) => line.cells).map(({ window }) => window.id).sort(), ['base', 'extra', 'total']);
+  assert.equal(sortByQuotaColumn(records, 'asc')[0].authIndex, 'other');
+  const spent: QuotaItem = { ...reading, status: 'exhausted', windows: [base, { ...total, remaining_percent: 0 }, { ...extra, remaining_percent: 0 }] };
+  assert.equal(buildCredentialQuotaBoard([wb], [spent]).blockedCount, 1);
+  const [unread] = buildOAuthWorkspaceProjection([wb], [{ ...reading, status: 'idle', windows: [base, extra] }], []).records;
+  assert.equal(unread.quotaCondition, 'unobserved');
+});
+
 test('workspaceProviderOptions uses PRIMARY_CREDENTIAL_PROVIDERS including copilot and projects Copilot credentials cleanly', () => {
   assert.deepEqual(workspaceProviderOptions([], []), [...PRIMARY_CREDENTIAL_PROVIDERS]);
   assert.ok(PRIMARY_CREDENTIAL_PROVIDERS.includes('copilot'));

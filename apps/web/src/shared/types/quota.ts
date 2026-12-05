@@ -22,6 +22,8 @@ export interface QuotaWindow {
   reset_accuracy?: 'exact' | 'derived' | 'approximate';
   /** The provider's own words for the window's standing ("183 / 2,000 credits left"); a plugin's only amounts. */
   description?: string;
+  /** A breakdown or other bucket that does not decide credential availability. */
+  is_display_only?: boolean;
   /** What this deployment recorded for the credential in the window's current cycle, up to the observation. */
   usage?: QuotaWindowUsage;
   /** Estimated 100% full-window capacity scaled from recorded usage and used share. */
