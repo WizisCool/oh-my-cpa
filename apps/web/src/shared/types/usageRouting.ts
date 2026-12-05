@@ -307,12 +307,30 @@ function orderColumns(columns: RoutingNode[][], edges: readonly RoutingEdge[]): 
   return ordered;
 }
 
+/** One recorded request's client, model and a credential it reached: a path the map can draw whole. */
+interface RoutingChain {
+  clientId: string;
+  targetId: string;
+  /** Attempts that took this exact path in the window. */
+  count: number;
+  lastId: number;
+}
+
 /**
  * Builds the map from the window's attempts: who called (client), what they named (model), and
  * which credential or provider CPA sent each attempt to.
  *
- * Volume decides only which nodes are drawn when a column holds more than fit; a resting credential
- * always is. A link is drawn between drawn nodes only; its count is what it carried this minute.
+ * The models are chosen first, by volume and recency. Every drawn model then keeps one whole chain it
+ * really took - a client and a credential from the same recorded request - because a card with a lane
+ * in and none out, or the reverse, reads as a wire that broke. One endpoint per model and side always
+ * fits in the four a column holds, so those chains are picked first: a model whose endpoint pair is
+ * already kept adds nothing, then the chain that needs the fewest new endpoints wins, preferring the
+ * one whose endpoints the columns would draw on volume anyway, so the map does not reshuffle for a
+ * quiet model's sake. The rest of each column is filled in the existing order - a resting credential
+ * first, then volume - among the clients and credentials that reach a drawn model, so no card stands
+ * without a lane. A credential past a refusal is therefore drawn when it fits, but it never takes the
+ * slot a drawn model's only credential needs. A link is drawn between drawn nodes only; its count is
+ * what it carried this minute.
  */
 export function buildRoutingTopology(
   records: readonly UsageEvent[],
@@ -348,13 +366,68 @@ export function buildRoutingTopology(
   }
 
   const busiest = (left: RoutingNode, right: RoutingNode) => right.count - left.count || right.lastAtMs - left.lastAtMs;
-  const drawn = (nodes: Map<string, Tally>, isPinned: (node: RoutingNode) => boolean = () => false) => {
+  /** A column in the order it is drawn: what is pinned first, then volume and recency. */
+  const priority = (nodes: Map<string, Tally>, isPinned: (node: RoutingNode) => boolean = () => false) => {
     const all = [...nodes.values()].map((entry) => entry.node).sort(busiest);
-    return [...all.filter(isPinned), ...all.filter((node) => !isPinned(node))].slice(0, MAX_DRAWN_PER_STAGE);
+    return [...all.filter(isPinned), ...all.filter((node) => !isPinned(node))];
   };
-  const drawnClients = drawn(clients);
-  const drawnModels = drawn(models);
-  const drawnTargets = drawn(targets, (node) => resting.has(node.id)).map((node) => ({ ...node, cooldown: resting.get(node.id) }));
+  const drawnModels = priority(models).slice(0, MAX_DRAWN_PER_STAGE);
+  const drawnModelIds = new Set(drawnModels.map((node) => node.id));
+
+  // The chains the drawn models stand on, one entry per client and credential a single request took.
+  const modelChains = new Map<string, Map<string, RoutingChain>>();
+  for (const route of routes) {
+    if (!drawnModelIds.has(route.modelId)) continue;
+    let chains = modelChains.get(route.modelId);
+    if (!chains) modelChains.set(route.modelId, (chains = new Map()));
+    for (const attempt of route.attempts) {
+      const key = edgeIdOf(route.clientId, attempt.targetId);
+      const chain = chains.get(key);
+      if (chain) {
+        chain.count += 1;
+        chain.lastId = Math.max(chain.lastId, attempt.event.id);
+      } else {
+        chains.set(key, { clientId: route.clientId, targetId: attempt.targetId, count: 1, lastId: attempt.event.id });
+      }
+    }
+  }
+  const chains = [...modelChains.values()].flatMap((perModel) => [...perModel.values()]);
+  const reachedClients = new Set(chains.map((chain) => chain.clientId));
+  const reachedTargets = new Set(chains.map((chain) => chain.targetId));
+
+  const clientOrder = priority(clients);
+  const targetOrder = priority(targets);
+  const clientsInOrder = clientOrder.filter((node) => reachedClients.has(node.id));
+  const targetsInOrder = priority(targets, (node) => resting.has(node.id)).filter((node) => reachedTargets.has(node.id));
+
+  // The columns' own order, so the chain a drawn model keeps is the one they would draw anyway.
+  const positions = (nodes: RoutingNode[]) => new Map(nodes.map((node, index) => [node.id, index]));
+  const clientPosition = positions(clientOrder);
+  const targetPosition = positions(targetOrder);
+  const keptClients = new Set<string>();
+  const keptTargets = new Set<string>();
+  const missing = (chain: RoutingChain) => (keptClients.has(chain.clientId) ? 0 : 1) + (keptTargets.has(chain.targetId) ? 0 : 1);
+  const columnPosition = (chain: RoutingChain) => clientPosition.get(chain.clientId)! + targetPosition.get(chain.targetId)!;
+  for (const model of drawnModels) {
+    // A model whose chain already stands whole needs nothing more: reserving another endpoint for it
+    // would spend a slot the column can fill with its own order, and crowd out a resting credential.
+    const candidates = [...(modelChains.get(model.id)?.values() ?? [])];
+    if (candidates.length === 0 || candidates.some((chain) => missing(chain) === 0)) continue;
+    const [chain] = candidates.sort((left, right) => missing(left) - missing(right)
+      || columnPosition(left) - columnPosition(right)
+      || right.count - left.count
+      || right.lastId - left.lastId);
+    keptClients.add(chain.clientId);
+    keptTargets.add(chain.targetId);
+  }
+
+  /** What a drawn model needs comes first, then the column fills in its own order. */
+  const draw = (ordered: RoutingNode[], kept: Set<string>) => [
+    ...ordered.filter((node) => kept.has(node.id)),
+    ...ordered.filter((node) => !kept.has(node.id)),
+  ].slice(0, MAX_DRAWN_PER_STAGE);
+  const drawnClients = draw(clientsInOrder, keptClients);
+  const drawnTargets = draw(targetsInOrder, keptTargets).map((node) => ({ ...node, cooldown: resting.get(node.id) }));
 
   const isDrawn = new Set([...drawnClients, ...drawnModels, ...drawnTargets].map((node) => node.id));
   const edges: RoutingEdge[] = [];
