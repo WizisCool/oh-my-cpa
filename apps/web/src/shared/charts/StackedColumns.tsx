@@ -347,7 +347,18 @@ export function StackedColumns({
   };
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && sweepRef.current?.isActive) endSweep(false);
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (sweepRef.current?.isActive) {
+        endSweep(false);
+        return;
+      }
+      // A pointer reading is dismissed from wherever focus is, since a reader who stopped on the
+      // columns is not holding the plot's focus (WCAG 2.1 SC 1.4.13, Dismissible). The plot's own
+      // handler owns the key while it holds focus: it hands focus back before the readout goes.
+      const plot = plotRef.current;
+      if (at === null) return;
+      if (plot && plot.contains(document.activeElement)) return;
+      clearReading();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);

@@ -1,6 +1,6 @@
 import React from 'react';
 import { ChartContainer, type ChartConfig } from '@/shared/components/ui/chart';
-import { TooltipContent, TooltipReadout, TooltipRoot } from '@/shared/components/ui/tooltip';
+import { TooltipContent, TooltipReadout, TooltipRoot, TOOLTIP_HOVER_GRACE_MS } from '@/shared/components/ui/tooltip';
 import { RADIUS } from '../../../shared/theme/radius';
 import { useTheme } from '../../../shared/theme/ThemeContext';
 import { TEXT } from '../../../shared/theme/typography';
@@ -169,6 +169,8 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
   const { style } = useTokenDisplayStyle();
   const { formatMetric, formatMetricExact } = useInsightsFormat();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
+  const closeTimerRef = React.useRef<number | undefined>(undefined);
   const [width, setWidth] = React.useState(680);
   const [hoverTip, setHoverTip] = React.useState<{
     anchor: SVGElement;
@@ -176,6 +178,35 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
     color?: string;
     value: number;
   } | null>(null);
+
+  const cancelClose = React.useCallback(() => {
+    if (closeTimerRef.current !== undefined) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = undefined;
+    }
+  }, []);
+
+  // Leaving a mark keeps its hint up long enough for the pointer to reach the popup, which then
+  // holds it open while the reader selects or copies the reading (WCAG 2.1 SC 1.4.13).
+  const closeAfterGrace = React.useCallback(() => {
+    cancelClose();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = undefined;
+      setHoverTip(null);
+    }, TOOLTIP_HOVER_GRACE_MS);
+  }, [cancelClose]);
+
+  const showTip = React.useCallback((tip: {
+    anchor: SVGElement;
+    name: string;
+    color?: string;
+    value: number;
+  }) => {
+    cancelClose();
+    setHoverTip(tip);
+  }, [cancelClose]);
+
+  React.useEffect(() => cancelClose, [cancelClose]);
 
   React.useLayoutEffect(() => {
     const el = containerRef.current;
@@ -193,12 +224,15 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
 
   React.useEffect(() => {
     if (!hoverTip) return;
-    const dismiss = () => setHoverTip(null);
+    const dismiss = () => {
+      cancelClose();
+      setHoverTip(null);
+    };
     const onPointerDown = (event: Event) => {
       const el = containerRef.current;
-      if (!el || !(event.target instanceof Node) || !el.contains(event.target)) {
-        dismiss();
-      }
+      if (!el || !(event.target instanceof Node)) return;
+      if (el.contains(event.target) || popupRef.current?.contains(event.target)) return;
+      dismiss();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') dismiss();
@@ -215,7 +249,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
       document.removeEventListener('visibilitychange', dismiss);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [hoverTip]);
+  }, [cancelClose, hoverTip]);
 
   const config = React.useMemo<ChartConfig>(() => ({}), []);
   const { layoutNodes, ribbons } = React.useMemo(
@@ -240,7 +274,10 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
         viewBox={`0 0 ${width} ${height}`}
         className="block overflow-visible"
         onClick={(e) => {
-          if (e.target === e.currentTarget) setHoverTip(null);
+          if (e.target === e.currentTarget) {
+            cancelClose();
+            setHoverTip(null);
+          }
         }}
       >
         <g>
@@ -259,7 +296,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                 className="transition-opacity duration-150 hover:fill-opacity-40"
                 onPointerEnter={(e) => {
                   if (e.pointerType === 'touch') return;
-                  setHoverTip({
+                  showTip({
                     anchor: e.currentTarget,
                     name: `${ribbon.source.label} → ${ribbon.target.label}`,
                     color: ribbon.source.color,
@@ -267,11 +304,12 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                   });
                 }}
                 onPointerLeave={(e) => {
-                  if (e.pointerType !== 'touch') setHoverTip(null);
+                  if (e.pointerType !== 'touch') closeAfterGrace();
                 }}
                 onClick={(e) => {
                   e.stopPropagation();
                   const el = e.currentTarget;
+                  cancelClose();
                   setHoverTip((prev) =>
                     prev?.anchor === el
                       ? null
@@ -301,7 +339,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                 }}
                 onPointerEnter={(e) => {
                   if (e.pointerType === 'touch') return;
-                  setHoverTip({
+                  showTip({
                     anchor: e.currentTarget,
                     name: item.label,
                     color: item.color,
@@ -309,7 +347,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                   });
                 }}
                 onPointerLeave={(e) => {
-                  if (e.pointerType !== 'touch') setHoverTip(null);
+                  if (e.pointerType !== 'touch') closeAfterGrace();
                 }}
               >
                 <rect
@@ -338,7 +376,15 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
       </svg>
       {hoverTip && (
         <TooltipRoot open>
-          <TooltipContent anchor={hoverTip.anchor} side="top" sideOffset={6} className="rounded-lg px-3 py-2">
+          <TooltipContent
+            ref={popupRef}
+            anchor={hoverTip.anchor}
+            side="top"
+            sideOffset={6}
+            className="rounded-lg px-3 py-2"
+            onPointerEnter={cancelClose}
+            onPointerLeave={closeAfterGrace}
+          >
             <TooltipReadout
               rows={[
                 {

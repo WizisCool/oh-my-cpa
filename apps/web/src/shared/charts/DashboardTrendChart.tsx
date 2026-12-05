@@ -82,6 +82,22 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
 
   React.useEffect(() => () => releaseTouchChartDismiss(dismissTouchTooltip), [dismissTouchTooltip]);
 
+  // Escape dismisses a hover readout from wherever focus is: a reader who stopped on the line to
+  // read the figure is not holding the chart's focus, and moving the pointer off is the only other
+  // way to make it go (WCAG 2.1 SC 1.4.13, Dismissible). A pointer that is still on the line brings
+  // the readout back on its next move, so this only answers the key.
+  const hasReading = hoverState !== null;
+  React.useEffect(() => {
+    if (!hasReading) return undefined;
+    const onEscape = (event: KeyboardEvent) => {
+      // Another layer (a dialog, a menu) owns this Escape when it consumed it first.
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      setHoverState(null);
+    };
+    document.addEventListener('keydown', onEscape);
+    return () => document.removeEventListener('keydown', onEscape);
+  }, [hasReading]);
+
   React.useEffect(() => {
     if (!isTouchEngaged) return undefined;
 

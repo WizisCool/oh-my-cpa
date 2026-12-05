@@ -112,7 +112,7 @@ const LegacyApiConnectionsRedirect: React.FC = () => {
 
 const ThemedShell: React.FC = () => (
   <MotionProvider>
-    <TooltipProvider delay={350} closeDelay={0}>
+    <TooltipProvider delay={350}>
       <ScrollSmoothingSync />
       <DemoNotice />
       <Toaster />

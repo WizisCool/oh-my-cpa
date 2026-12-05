@@ -17,7 +17,7 @@ import {
   writeAuthShellHint,
 } from '../src/shared/utils/reloadRecovery';
 import { Tooltip } from '../src/shared/components/common/Tooltip';
-import { TooltipContent, TooltipRoot, TooltipTrigger } from '../src/shared/components/ui/tooltip';
+import { TooltipContent, TooltipRoot, TooltipTrigger, TOOLTIP_HOVER_GRACE_MS } from '../src/shared/components/ui/tooltip';
 import { resetHintWarmup } from '../src/shared/components/common/tooltipIntent';
 import { progressTasks } from '../src/shared/utils/progressTasks';
 import { AppDrawer } from '../src/shared/components/common/AppDrawer';
@@ -548,6 +548,41 @@ describe('Tooltip', () => {
     expect(trigger.getAttribute('aria-describedby')).toBe('field-hint');
   });
 
+  it('lets the pointer enter the open hint, select its text, and dismiss it with Escape', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      resetHintWarmup();
+      renderWithOmc(
+        <Tooltip title="Exact: 1,234,567 tokens">
+          <button type="button" aria-label="Token count">1.2M</button>
+        </Tooltip>,
+      );
+      const trigger = screen.getByRole('button', { name: 'Token count' });
+      fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+      await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+      const popup = screen.getByRole('tooltip');
+      expect(popup.className).not.toContain('pointer-events-none');
+
+      // The pointer leaves the trigger and reaches the popup inside the exit grace.
+      fireEvent.pointerLeave(trigger, { pointerType: 'mouse' });
+      fireEvent.pointerEnter(popup, { pointerType: 'mouse' });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(screen.getByRole('tooltip')).toBe(popup);
+
+      // A press inside selects the hint's text instead of dismissing it.
+      fireEvent.pointerDown(popup, { pointerType: 'mouse' });
+      expect(screen.getByRole('tooltip')).toBe(popup);
+
+      // Escape dismisses it without moving the pointer.
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    } finally {
+      resetHintWarmup();
+      vi.useRealTimers();
+    }
+  });
+
   it('opens a tap-readable or delegated data-tip on mobile touch and reliably closes on outside tap, repeat tap, or scroll', async () => {
     const { ChartContainer, ChartTooltipContent } = await import('../src/shared/components/ui/chart');
     const { DelegatedTooltipLayer } = await import('../src/shared/components/ui/tooltip');
@@ -592,6 +627,20 @@ describe('Tooltip', () => {
 
     fireEvent.scroll(document);
     expect(chart.querySelector('[data-slot="chart-tooltip"]')).toBeNull();
+  });
+
+  it('dismisses a chart readout with Escape without moving the pointer', async () => {
+    const { ChartContainer, ChartTooltipContent } = await import('../src/shared/components/ui/chart');
+    render(
+      <ChartContainer config={{ val: { label: 'Tokens', color: '#00a2fb' } }} responsive={false} data-testid="escape-chart">
+        <ChartTooltipContent active label="12:00" payload={[{ name: 'val', dataKey: 'val', value: 4200, payload: { t: 1 } }]} />
+      </ChartContainer>,
+    );
+    const chart = screen.getByTestId('escape-chart');
+    expect(chart.querySelector('[data-slot="chart-tooltip"]')).not.toBeNull();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(chart.querySelector('[data-slot="chart-tooltip"]')).toBeNull());
   });
 
   it('shares the root TooltipProvider warmup group across adjacent controls and honors overrides and intent guards', async () => {
@@ -656,6 +705,7 @@ describe('Tooltip', () => {
 
         // Stationary pointerenter while warm must NOT open; moving onto an adjacent control opens in 0ms.
         fireEvent.pointerLeave(editBtn, { pointerType: 'mouse' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_HOVER_GRACE_MS); });
         fireEvent.pointerEnter(deleteBtn, { pointerType: 'mouse' });
         expect(screen.queryByRole('tooltip')).toBeNull();
         fireEvent.pointerMove(deleteBtn, { pointerType: 'mouse' });
@@ -663,6 +713,7 @@ describe('Tooltip', () => {
 
         // Leaving and waiting past the 400ms warmup timeout cools the group back to 350ms.
         fireEvent.pointerLeave(deleteBtn, { pointerType: 'mouse' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_HOVER_GRACE_MS); });
         expect(screen.queryByRole('tooltip')).toBeNull();
         await act(async () => { await vi.advanceTimersByTimeAsync(400); });
 
@@ -682,6 +733,7 @@ describe('Tooltip', () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(1); });
         expect(screen.getByRole('tooltip').textContent).toBe('Copy key');
         fireEvent.pointerLeave(copyBtn, { pointerType: 'mouse' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_HOVER_GRACE_MS); });
 
         // Explicit mouseEnterDelay override still applies even while the group is warm.
         fireEvent.pointerMove(customBtn, { pointerType: 'mouse' });
@@ -690,6 +742,7 @@ describe('Tooltip', () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(1); });
         expect(screen.getByRole('tooltip').textContent).toBe('Custom delayed');
         fireEvent.pointerLeave(customBtn, { pointerType: 'mouse' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_HOVER_GRACE_MS); });
 
         // Echo and open-popup guards keep redundant hints quiet even while warm.
         fireEvent.pointerMove(echoBtn, { pointerType: 'mouse' });
@@ -827,6 +880,59 @@ describe('Delegated tooltip cards', () => {
     fireEvent.pointerUp(echo, { pointerType: 'touch', clientX: 40, clientY: 10 });
     await waitFor(() => expect(screen.queryByText('Scaled from the robust average')).toBeNull());
     expect(screen.queryByText('1,234', { selector: '[data-slot="tooltip"] *, [data-slot="tooltip"]' })).toBeNull();
+  });
+
+  it('keeps a hovered card open while the pointer reads it and dismisses it with Escape', async () => {
+    const { DelegatedTooltipLayer } = await import('../src/shared/components/ui/tooltip');
+    resetHintWarmup();
+    render(
+      <div>
+        <DelegatedTooltipLayer />
+        <span data-testid="card" data-tip="Exact: 1,234,567 tokens">1.2M</span>
+      </div>,
+    );
+    const trigger = screen.getByTestId('card');
+    fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip"]')).not.toBeNull(), { timeout: 1000 });
+    const popup = document.querySelector('[data-slot="tooltip"]')!;
+    expect(popup.className).not.toContain('pointer-events-none');
+
+    // The pointer crosses the gap into the card; its movement there keeps the hint open.
+    fireEvent.pointerLeave(trigger, { pointerType: 'mouse' });
+    fireEvent.pointerEnter(popup, { pointerType: 'mouse' });
+    fireEvent.pointerMove(popup, { pointerType: 'mouse' });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(document.querySelector('[data-slot="tooltip"]')).toBe(popup);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip"]')).toBeNull());
+  });
+
+  it('closes the card once the pointer leaves it, even after crossing the gap from the trigger', async () => {
+    const { DelegatedTooltipLayer } = await import('../src/shared/components/ui/tooltip');
+    resetHintWarmup();
+    render(
+      <div>
+        <DelegatedTooltipLayer />
+        <span data-testid="card" data-tip="Exact: 1,234,567 tokens">1.2M</span>
+        <div data-testid="background">Background</div>
+      </div>,
+    );
+    const trigger = screen.getByTestId('card');
+    fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip"]')).not.toBeNull(), { timeout: 1000 });
+    const popup = document.querySelector('[data-slot="tooltip"]')!;
+
+    // Trigger -> gap -> card: crossing the gap leaves no trigger under the pointer, so the card's
+    // own exit grace cannot be inferred from what the pointer is on. Then card -> background must
+    // still end the reading, which is where the pointer-only bookkeeping used to go quiet.
+    fireEvent.pointerMove(document.body, { pointerType: 'mouse' });
+    fireEvent.pointerMove(popup, { pointerType: 'mouse' });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)); });
+    expect(document.querySelector('[data-slot="tooltip"]')).toBe(popup);
+
+    fireEvent.pointerMove(screen.getByTestId('background'), { pointerType: 'mouse' });
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip"]')).toBeNull(), { timeout: 1000 });
   });
 });
 
@@ -3140,6 +3246,36 @@ describe('DashboardTrendChart native SVG sparkline', () => {
     fireEvent.keyDown(chart, { key: 'Home' });
     expect(screen.getByText('12 reqs')).toBeTruthy();
     fireEvent.keyDown(chart, { key: 'Escape' });
+    expect(screen.queryByText('12 reqs')).toBeNull();
+  });
+
+  it('dismisses a hover readout with Escape while focus is elsewhere', () => {
+    renderWithOmc(
+      <ThemeProvider>
+        <button type="button">Elsewhere</button>
+        <DashboardTrendChart
+          ariaLabel="Total requests"
+          height={64}
+          points={[
+            { t: 1_700_000_000_000, v: 12, f: 0, tokens: 120 },
+            { t: 1_700_000_060_000, v: 48, f: 0, tokens: 480 },
+          ]}
+          pick={(p) => p.v ?? 0}
+          label={(t) => `bucket-${t}`}
+          format={(v) => `${v} reqs`}
+        />
+      </ThemeProvider>,
+    );
+    const chart = screen.getByRole('img', { name: 'Total requests' });
+    chart.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 480, bottom: 64, width: 480, height: 64, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+    // A pointer reader stops on the line without ever focusing the chart.
+    fireEvent.pointerMove(chart, { clientX: 12, clientY: 24, pointerType: 'mouse' });
+    expect(screen.getByText('12 reqs')).toBeTruthy();
+    expect(document.activeElement).not.toBe(chart);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByText('12 reqs')).toBeNull();
   });
 

@@ -29,6 +29,7 @@ import { createChecker, measureStable } from '../acceptance/harness.mjs';
 import { runRequestListAcceptance } from '../acceptance/request-list.mjs';
 import { runApiConnectionsAcceptance } from '../acceptance/api-connections.mjs';
 import { runMcpAcceptance } from '../acceptance/mcp.mjs';
+import { runTooltipHoverAcceptance } from '../acceptance/tooltip-hover.mjs';
 import { auditNativePluginHostResponse, isNativePluginHostResponse, settleNativeResponseAudits, runPluginHostedPageAcceptance } from '../acceptance/plugin-host.mjs';
 import { createFakeRankingServer, runRankingAcceptance } from '../acceptance/ranking.mjs';
 
@@ -465,6 +466,7 @@ try {
   check('console document retains enforced frame-src CSP meta policy', frameCsp === "frame-src 'self' blob:", frameCsp ?? '');
 
   await runRequestListAcceptance({ appURL, page, check });
+  await runTooltipHoverAcceptance({ appURL, page, check });
   await runMcpAcceptance({ appURL, page, check });
 
   // Controlled optional-chunk fault injection: a 503 on the lazy 3D heatmap chunk during focus

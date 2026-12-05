@@ -1640,7 +1640,7 @@ test('App and renderWithOmc mount a single root TooltipProvider wrapping routed 
   assert.match(appSrc, /import\s*\{[^}]*\bTooltipProvider\b[^}]*\}\s*from\s*['"]\.\/shared\/components\/ui\/tooltip['"]/);
   assert.match(
     appSrc,
-    /<TooltipProvider\s+delay=\{350\}\s+closeDelay=\{0\}>[\s\S]*?<AppRoutes\s*\/>[\s\S]*?<\/TooltipProvider>/,
+    /<TooltipProvider\s+delay=\{350\}>[\s\S]*?<AppRoutes\s*\/>[\s\S]*?<\/TooltipProvider>/,
   );
   assert.equal((appSrc.match(/<TooltipProvider\b/g) ?? []).length, 1, 'App.tsx must mount exactly one TooltipProvider');
 
@@ -1650,7 +1650,7 @@ test('App and renderWithOmc mount a single root TooltipProvider wrapping routed 
   assert.match(renderHelperSrc, /import\s*\{[^}]*\bTooltipProvider\b[^}]*\}\s*from\s*['"]\.\.\/\.\.\/src\/shared\/components\/ui\/tooltip['"]/);
   assert.match(
     renderHelperSrc,
-    /<TooltipProvider\s+delay=\{350\}\s+closeDelay=\{0\}>[\s\S]*?\{routed\}[\s\S]*?<\/TooltipProvider>/,
+    /<TooltipProvider\s+delay=\{350\}>[\s\S]*?\{routed\}[\s\S]*?<\/TooltipProvider>/,
   );
   assert.equal((renderHelperSrc.match(/<TooltipProvider\b/g) ?? []).length, 1, 'render.tsx must mount exactly one TooltipProvider');
 
