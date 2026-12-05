@@ -9,6 +9,33 @@
 
 export type DropSide = 'before' | 'after';
 
+export interface ItemSpan {
+  key: string;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Where a held block goes in a vertical list of very different heights, held by its head: the item
+ * it would displace for the place whose resulting top edge is nearest the block's top now. Centres
+ * mislead there - a tall section's centre sits far below the pointer holding its title bar, so it
+ * would trade places with a short neighbour only after travelling most of its own height. Placed at
+ * or before its old index, the block starts where the displaced item started; placed after, it ends
+ * where that item ended.
+ */
+export function nearestSlot(held: string, spans: readonly ItemSpan[], heldTop: number): string | undefined {
+  const sorted = [...spans].sort((left, right) => left.top - right.top);
+  const from = sorted.findIndex((span) => span.key === held);
+  if (from < 0) return undefined;
+  const height = sorted[from].bottom - sorted[from].top;
+  let best: { key: string; distance: number } | undefined;
+  sorted.forEach((span, index) => {
+    const distance = Math.abs((index <= from ? span.top : span.bottom - height) - heldTop);
+    if (!best || distance < best.distance) best = { key: span.key, distance };
+  });
+  return best?.key;
+}
+
 /** `key` placed beside `target`; the same array when the drop changes nothing. */
 export function moveKey(order: readonly string[], key: string, target: string, side: DropSide): readonly string[] {
   if (key === target || !order.includes(key) || !order.includes(target)) return order;

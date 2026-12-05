@@ -6,6 +6,7 @@ import {
   closestCenter,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
   type Modifier,
 } from '@dnd-kit/core';
@@ -14,7 +15,7 @@ import { useSortableMotion } from '../../hooks/useSortableMotion';
 import { HolderOutlined } from '../icons';
 import { Tooltip } from './Tooltip';
 import { useT } from '../../i18n';
-import { applyKeyOrder, moveKey, type DropSide } from '../../types/displayOrder';
+import { applyKeyOrder, moveKey, nearestSlot, type DropSide } from '../../types/displayOrder';
 
 /** A list runs one way; a grid of cards wraps, so a card travels both ways inside it. */
 export type ReorderLayout = 'list' | 'grid';
@@ -49,6 +50,18 @@ const withinTheGrid: Modifier = ({ transform, draggingNodeRect, containerNodeRec
 const MODIFIERS: Record<ReorderLayout, Modifier[]> = { list: [alongTheList], grid: [withinTheGrid] };
 const STRATEGIES = { list: verticalListSortingStrategy, grid: rectSortingStrategy } as const;
 
+/** Blocks of mixed heights held by their head go by top edges (see `nearestSlot`). */
+const slotCollision: CollisionDetection = ({ active, collisionRect, droppableRects, droppableContainers }) => {
+  const spans = droppableContainers.flatMap((container) => {
+    const rect = droppableRects.get(container.id);
+    return rect ? [{ key: String(container.id), top: rect.top, bottom: rect.bottom }] : [];
+  });
+  const key = nearestSlot(String(active.id), spans, collisionRect.top);
+  const container = droppableContainers.find((entry) => String(entry.id) === key);
+  return container ? [{ id: container.id, data: { droppableContainer: container } }] : [];
+};
+const COLLISIONS = { center: closestCenter, slot: slotCollision } as const;
+
 export interface RowReorderProps {
   /** The rows' keys in the order they are drawn. */
   items: readonly string[];
@@ -60,6 +73,8 @@ export interface RowReorderProps {
   onStep: (key: string, direction: -1 | 1) => void;
   /** `grid` for wrapped cards: they move both ways, and every arrow key steps a card. */
   layout?: ReorderLayout;
+  /** `slot` for blocks of mixed heights held by their head, such as whole sections. */
+  collision?: keyof typeof COLLISIONS;
   children: React.ReactNode;
 }
 
@@ -69,7 +84,7 @@ export interface RowReorderProps {
  * a drag, so pointing at, clicking or selecting text in a row never rearranges anything. A focused
  * handle moves its row a place with the arrow keys.
  */
-export function RowReorder({ items, isEnabled, onMove, onStep, layout = 'list', children }: RowReorderProps) {
+export function RowReorder({ items, isEnabled, onMove, onStep, layout = 'list', collision = 'center', children }: RowReorderProps) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const ids = React.useMemo(() => [...items], [items]);
   // Held rows are moved by the pointer's own transforms; the list's animation has to keep out of
@@ -101,7 +116,7 @@ export function RowReorder({ items, isEnabled, onMove, onStep, layout = 'list', 
   }, [ids, onStep]);
   const value = React.useMemo(() => ({ isEnabled, layout, isHeld, onStep: step }), [isEnabled, layout, isHeld, step]);
   return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={MODIFIERS[layout]} onDragStart={handleStart} onDragEnd={handleEnd} onDragCancel={finish}>
+    <DndContext sensors={sensors} collisionDetection={COLLISIONS[collision]} modifiers={MODIFIERS[layout]} onDragStart={handleStart} onDragEnd={handleEnd} onDragCancel={finish}>
       <SortableContext items={ids} strategy={STRATEGIES[layout]} disabled={!isEnabled}>
         <ReorderContext.Provider value={value}>{children}</ReorderContext.Provider>
       </SortableContext>
