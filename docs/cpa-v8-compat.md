@@ -236,7 +236,8 @@ Request lists and detail also project a supported plugin's primary meter as
 measurements registered for that ID. WorkBuddy reports `omc-workbuddy-oauth:credits`
 with unit `credits`. The execution label identifies the metering contract, not the
 publisher. A missing measurement leaves its value absent; an observed zero is
-preserved. Plugin measurements do not contribute to aggregate usage or cost.
+preserved, and the console prints the request's model-pricing estimate whenever the
+meter reported nothing. Plugin measurements do not contribute to aggregate usage or cost.
 
 These observations are independent of the canonical disjoint token partition. Iteration,
 modality and cache-TTL counters must not be added to existing totals. Upstream-reported

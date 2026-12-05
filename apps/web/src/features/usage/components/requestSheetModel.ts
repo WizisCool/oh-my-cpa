@@ -1,4 +1,5 @@
-import { formatCurrency, type DisplayCurrency } from '../../../shared/types/currencyDisplay';
+import { USD_CURRENCY, type DisplayCurrency } from '../../../shared/types/currencyDisplay';
+import type { Lang } from '../../../shared/i18n/language';
 import type { MessageKey, TFunc } from '../../../shared/i18n/catalog';
 import { formatCacheRate } from '../../../shared/theme/cacheScale';
 import { effortBadgeName, effortStep } from '../../../shared/theme/effortScale';
@@ -39,6 +40,7 @@ import {
 } from './requestColumns';
 import type { RequestMaskId } from './requestSelection';
 import { formatRequestTimestamp } from './requestTimestamp';
+import { requestCostReading } from './requestCostReading';
 
 /**
  * The exported sheet as data: every string and mark the image will carry, laid
@@ -171,6 +173,8 @@ export function resolveSheetColumns(
 
 export interface RequestSheetInput {
   currency?: DisplayCurrency;
+  /** The console language, which the plugin meter's reading is formatted in. */
+  lang: Lang;
   rows: readonly UsageEvent[];
   masks: ReadonlySet<RequestMaskId>;
   colWidths: RequestColumnWidths;
@@ -248,6 +252,7 @@ export function buildRequestSheet(input: RequestSheetInput): RequestSheet {
     const tokenParts = tokenComposition(sheetTokens);
     const durationScale = durationScaleMix(event.latency_ms);
     const tps = eventTokensPerSecond(event, input.tpsMode);
+    const cost = requestCostReading(event, input.currency ?? USD_CURRENCY, input.lang, t);
     const isCallView = input.modelView === 'call';
     const displayModel = isCallView ? event.model_alias || event.model : event.model;
     const transport = requestTransport(event);
@@ -352,14 +357,19 @@ export function buildRequestSheet(input: RequestSheetInput): RequestSheet {
           ...(tokenParts.isReconciled ? [[{ kind: 'token_bar', parts: tokenParts.segments } as const]] : []),
         ],
       },
+      // The sheet prints the same reading as the list: a reported plugin meter,
+      // otherwise the price-book estimate, and a dash only when neither exists. A
+      // meter stacks its unit under the amount, so a narrow cost column keeps the
+      // whole reading instead of shortening it. Every number takes the data font,
+      // as the list's own cost cell does; the translated unit is interface text.
       cost: {
-        lines: [
-          [
-            event.cost_usd != null
-              ? text(formatCurrency(event.cost_usd, input.currency), 'fg', 13, 500)
-              : text('—', 'muted', 13),
-          ],
-        ],
+        lines: cost.kind === 'metered'
+          ? [[text(cost.amount, 'fg', 13, 500, true)], [text(cost.unit, 'muted', TEXT.caption)]]
+          : [[
+              cost.kind === 'unpriced'
+                ? text('—', 'muted', 13)
+                : text(cost.value, 'fg', 13, 500, true),
+            ]],
       },
       cache: {
         lines: [

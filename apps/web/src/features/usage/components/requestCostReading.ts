@@ -12,7 +12,8 @@ const measurementFormatters = new Map(LANGUAGES.map(({ id, locale }) => [
 type RequestCostReading =
   | { kind: 'estimated'; value: string }
   | { kind: 'unpriced'; reason: string }
-  | { kind: 'metered'; value: string | null; estimate: TipCard };
+  /** `amount` and `unit` are the reading's two halves, which a narrow column stacks. */
+  | { kind: 'metered'; value: string; amount: string; unit: string; estimate: TipCard };
 
 export function requestCostReading(
   event: Pick<UsageEvent, 'plugin_usage' | 'cost_usd' | 'token_accounting'>,
@@ -21,28 +22,29 @@ export function requestCostReading(
   t: TFunc,
 ): RequestCostReading {
   const priced = event.cost_usd != null;
-  const amount = priced ? formatCurrency(event.cost_usd, currency) : null;
+  const estimate = priced ? formatCurrency(event.cost_usd, currency) : null;
   const unpricedReason = () => event.token_accounting && event.token_accounting.status !== 'complete'
     ? tokenAccountingMessage(t, event.token_accounting)
     : t('events.cost_unpriced');
 
   const meter = event.plugin_usage;
-  if (!meter) {
-    return amount === null ? { kind: 'unpriced', reason: unpricedReason() } : { kind: 'estimated', value: amount };
+  // A meter that reported no reading is not evidence of zero usage, so the
+  // request falls back to the price-book estimate every request already has.
+  if (!meter || meter.value == null) {
+    return estimate === null ? { kind: 'unpriced', reason: unpricedReason() } : { kind: 'estimated', value: estimate };
   }
 
-  let value: string | null = null;
-  if (meter.value != null) {
-    const reading = measurementFormatters.get(lang)?.format(meter.value) ?? String(meter.value);
-    value = meter.unit === 'credits'
-      ? t(meter.value === 1 ? 'events.credit_amount_one' : 'events.credit_amount', { value: reading })
-      : `${reading} ${meter.unit}`;
-  }
+  const amount = measurementFormatters.get(lang)?.format(meter.value) ?? String(meter.value);
+  const unit = meter.unit === 'credits'
+    ? t(meter.value === 1 ? 'events.credit_unit_one' : 'events.credit_unit')
+    : meter.unit;
   return {
     kind: 'metered',
-    value,
+    value: `${amount} ${unit}`,
+    amount,
+    unit,
     estimate: {
-      rows: [{ label: t('events.model_cost_estimate'), value: amount ?? t('events.cost_unpriced_short'), isFigure: priced }],
+      rows: [{ label: t('events.model_cost_estimate'), value: estimate ?? t('events.cost_unpriced_short'), isFigure: priced }],
       notes: priced ? undefined : [unpricedReason()],
     },
   };

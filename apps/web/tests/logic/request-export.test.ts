@@ -45,13 +45,46 @@ test('request image export uses the same issuing portal name and artwork as the 
     model: 'example-model', tokens: { input: 1, output: 1, total: 2 },
   } as UsageEvent;
   const sheet = buildRequestSheet({
-    rows: [event], masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key,
+    rows: [event], masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key, lang: 'en',
     tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
     pluginLogos: pluginOAuthProviderLogos(plugins), multiPortalKeys: pluginMultiPortalKeys(plugins),
     pluginTitles: pluginOAuthProviderTitles(plugins),
   });
   assert.equal(sheet.rows[0].cells.provider.mark?.logo, cnLogo);
   assert.ok(sheetStrings(sheet).includes('Qoder CN'));
+});
+
+test('request image export prints the plugin meter and falls back to the model estimate', () => {
+  const makeT = (catalog: Catalog): TFunc => (key: MessageKey, vars?: MessageVars) =>
+    Object.entries(vars ?? {}).reduce(
+      (text, [name, value]) => text.split(`{${name}}`).join(String(value)),
+      catalog[key],
+    );
+  const event = {
+    id: 1, timestamp_ms: 1_700_000_000_000, provider: 'workbuddy', model: 'metered-model',
+    executor_type: 'plugin:omc-workbuddy-oauth', cost_usd: 2,
+    tokens: { total: 2, input: 1, output: 1 },
+    plugin_usage: { plugin_id: 'omc-workbuddy-oauth', name: 'omc-workbuddy-oauth:credits', unit: 'credits', value: 0.01 },
+  } as UsageEvent;
+  const costCell = (row: UsageEvent) => buildRequestSheet({
+    rows: [row], masks: effectiveMasks([], []), colWidths: {}, caption: '', t: makeT(enCatalog),
+    lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials: indexCredentialFiles([]),
+  }).rows[0].cells.cost.lines;
+
+  // The amount is a data value and takes the data font, as the list's cost cell does;
+  // the unit is translated interface text, so it keeps the interface font.
+  assert.deepEqual(costCell(event), [
+    [{ kind: 'text', text: '0.01', tone: 'fg', size: 13, weight: 500, isMono: true }],
+    [{ kind: 'text', text: 'credits', tone: 'muted', size: TEXT.caption, weight: 400, isMono: false }],
+  ], 'a reported meter is what the image prints, its unit stacked so a narrow column keeps it whole');
+  const unreported = { ...event, plugin_usage: { ...event.plugin_usage!, value: null } };
+  assert.deepEqual(costCell(unreported), [[
+    { kind: 'text', text: '$2.00', tone: 'fg', size: 13, weight: 500, isMono: true },
+  ]], 'an unreported meter falls back to the model estimate, read in the data font');
+  const unpriced = { ...unreported, cost_usd: null };
+  assert.deepEqual(costCell(unpriced), [[
+    { kind: 'text', text: '—', tone: 'muted', size: 13, weight: 400, isMono: false },
+  ]], 'neither reading leaves the dash');
 });
 
 test('request export', () => {
@@ -133,7 +166,7 @@ test('request export', () => {
         masks,
         colWidths: {},
         caption: 'caption',
-        t: (key) => key,
+        t: (key) => key, lang: 'en',
         tokenStyle: 'en-compact',
         tpsMode: 'exclude_ttft',
         credentials,
@@ -145,7 +178,7 @@ test('request export', () => {
     masks: effectiveMasks([], []),
     colWidths: {},
     caption: 'caption',
-    t: (key) => key,
+    t: (key) => key, lang: 'en',
     tokenStyle: 'en-compact',
     tpsMode: 'exclude_ttft',
     credentials,
@@ -158,7 +191,7 @@ test('request export', () => {
     masks: effectiveMasks([], []),
     colWidths: {},
     caption: 'caption',
-    t: (key) => key,
+    t: (key) => key, lang: 'en',
     tokenStyle: 'en-compact',
     tpsMode: 'exclude_ttft',
     credentials,
@@ -189,7 +222,7 @@ test('request export', () => {
   // Both credential types draw the same two lines: the provider, then the
   // credential that answered. Redaction covers the second line and never the first.
   const providerLines = (masks: ReturnType<typeof effectiveMasks>) =>
-    buildRequestSheet({ rows: events, masks, colWidths: {}, caption: '', t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials })
+    buildRequestSheet({ rows: events, masks, colWidths: {}, caption: '', t: (key) => key, lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials })
       .rows.map((row) => row.cells.provider.lines);
   const [oauthLines, keyLines] = providerLines(effectiveMasks([], []));
   assert.deepEqual(oauthLines, [
@@ -213,7 +246,7 @@ test('request export', () => {
   // the model keeps the effort, and hiding the mode keeps the model.
   const moded = [{ ...events[1], reasoning_effort: 'xhigh', stream: false, ttft_ms: undefined }] as UsageEvent[];
   const modeSheet = (masks: ReturnType<typeof effectiveMasks>) =>
-    buildRequestSheet({ rows: moded, masks, colWidths: {}, caption: 'caption', t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials });
+    buildRequestSheet({ rows: moded, masks, colWidths: {}, caption: 'caption', t: (key) => key, lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials });
   const modeCell = modeSheet(effectiveMasks([], [])).rows[0].cells.mode.lines;
   assert.deepEqual(modeCell, [[
     { kind: 'tag', text: 'xHigh', tone: 'fg2', effortStep: 5 },
@@ -223,7 +256,7 @@ test('request export', () => {
 
   // The picture carries the model's mark when the list does, resolved the way the list resolves it.
   const markedModel = (event: UsageEvent, showModelIcons: boolean) =>
-    buildRequestSheet({ rows: [event], masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials, showModelIcons })
+    buildRequestSheet({ rows: [event], masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key, lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials, showModelIcons })
       .rows[0].cells.model.lines[0][0];
   assert.deepEqual(markedModel(events[0], true), { kind: 'mark', mark: { iconId: modelMarkIconId('claude-opus') } }, 'a known model is drawn with its maker\'s mark');
   assert.ok(modelMarkIconId('claude-opus'), 'the fixture model resolves to a maker');
@@ -231,14 +264,14 @@ test('request export', () => {
     'a model with no maker is drawn with the neutral mark, as the list draws it');
   assert.equal(markedModel(events[0], false).kind, 'text', 'with model marks turned off the line starts with the name');
   assert.deepEqual(
-    buildRequestSheet({ rows: [events[1]], masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials }).rows[0].cells.mode.lines,
+    buildRequestSheet({ rows: [events[1]], masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key, lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials }).rows[0].cells.mode.lines,
     [[{ kind: 'text', text: '—', tone: 'muted', size: 12, weight: 400, isMono: false }]],
     'a request with nothing to mark draws a dash, not an empty cell',
   );
 
   // Duration is one reading on one ramp; TTFT stays secondary and is never painted.
   const latencySheet = (event: UsageEvent) =>
-    buildRequestSheet({ rows: [event], masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials })
+    buildRequestSheet({ rows: [event], masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key, lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials })
       .rows[0].cells.latency.lines;
   const durationOf = (event: UsageEvent) => {
     const segment = latencySheet(event)[0][0];
@@ -267,7 +300,7 @@ test('request export', () => {
   assert.ok(missingDuration.kind === 'text' && missingDuration.tone === 'fg', 'a missing duration is not a fast one');
   const fastSheet = buildRequestSheet({
     rows: [{ ...events[1], provider: 'codex', service_tier: 'priority', response_service_tier: 'default', resolved_service_tier: 'priority', resolved_service_tier_source: 'request' }] as UsageEvent[],
-    masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
+    masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key, lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
   });
   assert.deepEqual(fastSheet.rows[0].cells.mode.lines, [[{ kind: 'glyph', glyph: 'fast', tone: 'accent', isBoxed: true, isFilled: true }]],
     'a Codex request resolved as priority draws the lightning mark despite its default response');
@@ -365,7 +398,7 @@ test('request export', () => {
   };
   const unmaskedTokenCell = buildRequestSheet({
     rows: [cachedEvent], caption: 'unmasked', masks: effectiveMasks([], []), colWidths: {},
-    t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
+    t: (key) => key, lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
   }).rows[0].cells.tokens;
   assert.deepEqual(unmaskedTokenCell.lines[0], [
     { kind: 'text', text: '1.1K', tone: 'fg', size: TEXT.body, weight: 400, isMono: true },
@@ -377,7 +410,7 @@ test('request export', () => {
 
   const cacheMaskedTokenCell = buildRequestSheet({
     rows: [cachedEvent], caption: 'cache-masked', masks: effectiveMasks([], ['cache']), colWidths: {},
-    t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
+    t: (key) => key, lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
   }).rows[0].cells.tokens;
   assert.deepEqual(cacheMaskedTokenCell.lines[1], [
     { kind: 'token_bar', parts: [{ key: 'input', value: 1000 }, { key: 'output', value: 100 }] },
@@ -390,7 +423,7 @@ test('request export', () => {
   };
   const anthropicMaskedCell = buildRequestSheet({
     rows: [anthropicCached], caption: 'anthropic-cache-masked', masks: effectiveMasks([], ['cache']), colWidths: {},
-    t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
+    t: (key) => key, lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
   }).rows[0].cells.tokens;
   assert.deepEqual(anthropicMaskedCell.lines[1], [
     { kind: 'token_bar', parts: [{ key: 'input', value: 1000 }, { key: 'output', value: 100 }] },
@@ -403,7 +436,7 @@ test('request export', () => {
   };
   const unreconciledCell = buildRequestSheet({
     rows: [unreconciledEvent], caption: 'unreconciled', masks: effectiveMasks([], []), colWidths: {},
-    t: (key) => key, tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
+    t: (key) => key, lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials,
   }).rows[0].cells.tokens;
   assert.equal(unreconciledCell.lines.length, 1);
 

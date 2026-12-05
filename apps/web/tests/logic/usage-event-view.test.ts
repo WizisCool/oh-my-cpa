@@ -113,15 +113,26 @@ test('a plugin meter is the main reading and the model estimate stays separate',
   const meter = { plugin_id: 'test-plugin', name: 'test-plugin:credits', unit: 'credits' };
   const priced = { cost_usd: 2 };
   const estimate = { rows: [{ label: '模型定价估算', value: '$2.00', isFigure: true }], notes: undefined };
-  for (const [value, formatted] of [[0.01, '0.01 积分'], [0, '0 积分'], [undefined, null], [0.00001, '0.00001 积分']] as const) {
+  for (const [value, formatted, digits] of [[0.01, '0.01 积分', '0.01'], [0, '0 积分', '0'], [0.00001, '0.00001 积分', '0.00001']] as const) {
     assert.deepEqual(requestCostReading({ ...priced, plugin_usage: { ...meter, value } }, USD_CURRENCY, 'zh', t), {
-      kind: 'metered', value: formatted, estimate,
+      kind: 'metered', value: formatted, amount: digits, unit: '积分', estimate,
     });
   }
+  // A meter that reported nothing leaves the request to the price-book estimate.
+  assert.deepEqual(
+    requestCostReading({ ...priced, plugin_usage: { ...meter, value: null } }, USD_CURRENCY, 'zh', t),
+    { kind: 'estimated', value: '$2.00' },
+  );
+  assert.deepEqual(
+    requestCostReading({ plugin_usage: { ...meter, value: undefined } }, USD_CURRENCY, 'zh', t),
+    { kind: 'unpriced', reason: t('events.cost_unpriced') },
+  );
   const unpriced = requestCostReading({ plugin_usage: { ...meter, value: 1 } }, USD_CURRENCY, 'zh', t);
   assert.equal(unpriced.kind, 'metered');
   if (unpriced.kind === 'metered') {
     assert.equal(unpriced.value, '1 积分');
+    assert.equal(unpriced.amount, '1');
+    assert.equal(unpriced.unit, '积分');
     assert.equal(unpriced.estimate.rows?.[0]?.value, t('events.cost_unpriced_short'));
     assert.deepEqual(unpriced.estimate.notes, [t('events.cost_unpriced')]);
   }
