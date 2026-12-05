@@ -2430,18 +2430,20 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
    stays on compositor-only properties (opacity, transform), never animates
    layout, and never covers more area than it has to: the terminal look should
    feel immediate and hand-following, not decorated. */
-/* A page settles in on `base` and `ease-out`, and so does whatever replaces its placeholders: the
-   lazy route's frame hands over to the page, and a page's own first-load blocks hand over to its
-   rows, each as one short settle rather than a swap. The page frame (`.terminal-page`) rises the
-   few pixels; a list or table that arrives inside a page that is already standing only fades, so
-   the two never compound into a visible drift. A workspace route has no page frame, so its route
-   wrapper carries the settle instead.
+/* Every page change is one settle: the route's view (`.route-transition`, AppLayout's `RouteView`
+   and cached `HotRouteSlot`) fades in over a short rise, whatever the page is. The view owns it
+   rather than the page frame inside, so the lazy route's skeleton handing over to the page is not
+   a second entrance, and a cached view replays it each time it is shown again: `.is-inactive`
+   clears the animation, and setting it back starts a fresh one. A list or table that arrives
+   inside a page that is already standing only fades, so the two never compound into a drift.
    `backwards`, not `both`: the end state is the element's own style, and a transform animation
-   still filling after it ends makes the page the containing block of every fixed descendant,
+   still filling after it ends makes the view the containing block of every fixed descendant,
    which drew the routing board's drag overlay offset by the sidebar and header. */
-.route-transition.workspace-route,
-.terminal-page {
-  animation: route-enter var(--motion-base) var(--ease-out) backwards;
+.route-transition {
+  animation: route-enter var(--motion-slow) var(--ease-out) backwards;
+}
+.route-cached-view.is-inactive {
+  animation: none;
 }
 .data-table,
 .responsive-list {
@@ -2483,7 +2485,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   from { opacity: 0; transform: scale(0.985); }
 }
 @keyframes route-enter {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
 @keyframes content-arrive {
@@ -3148,7 +3150,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
   }
-  .route-transition, .terminal-page, .data-table, .responsive-list, .loading-region, .selection-bar { animation: none; }
+  .route-transition, .data-table, .responsive-list, .loading-region, .selection-bar { animation: none; }
   &::view-transition-old(root),
   &::view-transition-new(root) { animation: none; }
   /* Rough progress updates on task events only; waiting activity and the completion fade are removed. */
