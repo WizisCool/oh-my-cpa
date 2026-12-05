@@ -165,10 +165,19 @@ export function Button({
       </span>
     ) : null;
 
+  // A plain label is a word beside the button's glyph, so it centres by its cap band; a node the
+  // caller laid out itself keeps its own box and its own centring.
+  const labelNode =
+    hasTextChildren && (typeof effectiveChildren === 'string' || typeof effectiveChildren === 'number') ? (
+      <span className="glyph-label">{effectiveChildren}</span>
+    ) : (
+      effectiveChildren
+    );
+
   const content = (
     <>
       {iconPlacement === 'start' && glyphNode}
-      {effectiveChildren}
+      {labelNode}
       {iconPlacement === 'end' && glyphNode}
     </>
   );

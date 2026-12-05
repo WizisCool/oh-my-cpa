@@ -3125,6 +3125,24 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 @media (forced-colors: active) {
   .shell-loading-nav-item.is-selected { border: 1px solid Highlight; }
 }
+/* ── A word beside a glyph ──────────────────────────────────────────────────
+   A label sharing a control's line with a glyph is centred by its cap band, not by its font's
+   ascent and descent: the room a face reserves under the baseline is larger than the cap height
+   it reserves above - and a CJK fallback reserves more of both - so a line box centred by its own
+   metrics leaves the words visibly high of the glyph beside them. `text-box` trims the
+   half-leading to the cap and baseline edges, which is the band the eye reads as the word's
+   centre, in every face and every script. */
+.glyph-label {
+  text-box: trim-both cap alphabetic;
+}
+/* Trimmed, the box ends at the baseline and begins at the cap line, so the tails of g, j, p and y
+   and a stacked accent over a capital both hang outside it: a label that clips its own overflow
+   (an ellipsis) would cut them off. The room comes back as block padding, which is symmetric and
+   so moves nothing, and wide enough to hold the deepest of either. */
+.glyph-label.is-clipped {
+  padding-block: 0.35em;
+}
+
 /* Console icon wrappers (`apps/web/src/shared/components/icons`). */
 .omc-icon {
   display: inline-flex;

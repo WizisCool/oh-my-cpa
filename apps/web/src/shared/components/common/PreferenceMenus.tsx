@@ -47,7 +47,7 @@ export const PreferenceMenus: React.FC = () => {
               tooltip={t('common.action_on', { action: t('header.language'), target: activeLanguage ? activeLanguage.name : lang })}
               icon={<GlobalOutlined />}
             >
-              <span className="language-trigger-code">{activeLanguage?.code ?? lang}</span>
+              <span className="language-trigger-code glyph-label">{activeLanguage?.code ?? lang}</span>
             </HeaderAction>
           }
         />

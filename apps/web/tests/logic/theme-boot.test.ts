@@ -1398,6 +1398,50 @@ test('chip primitives keep unified breathing room, centered icons, and unclipped
   assert.match(indexCss, /code,\s*kbd,\s*samp,\s*pre\s*\{\s*font-family:\s*var\(--font-mono\);\s*\}/);
 });
 
+/*
+ * A word beside a glyph centres by its cap band, not by its font's ascent and descent: the room a
+ * face reserves under the baseline is larger than the cap height it reserves above, and a CJK
+ * fallback reserves more of both, so a label centred by its line box sat visibly high of the mark
+ * beside it in the header, the sidebar, buttons and menus. `text-box` trims that half-leading; the
+ * primitives that pair a glyph with a word apply it to plain text themselves.
+ */
+test('a label beside a glyph trims its half-leading so the word centres on the control', () => {
+  const indexCss = readStrippedSource('index.css');
+  assert.match(indexCss, /\.glyph-label\s*\{\s*text-box:\s*trim-both\s+cap\s+alphabetic;/);
+  // Trimming ends the box at the baseline, so a label that clips its overflow needs the descender
+  // room back; the padding is symmetric and therefore moves nothing.
+  assert.match(indexCss, /\.glyph-label\.is-clipped\s*\{\s*padding-block:\s*[\d.]+em;/);
+  // Symmetric, so the room for a descender or an accent never moves the word off the middle.
+  const clippedRule = /\.glyph-label\.is-clipped\s*\{([^}]*)\}/.exec(indexCss)?.[1] ?? '';
+  assert.doesNotMatch(clippedRule, /padding-(?:top|bottom|block-start|block-end)/);
+
+  const appliesTheLabel = {
+    'shared/components/ui/button.tsx': /className="glyph-label">\{effectiveChildren\}<\/span>/,
+    'shared/components/ui/line-slot.tsx': /return <span className=\{wrapClassName\}>\{child\}<\/span>;/,
+    'shared/components/ui/segmented.tsx': /glyph-label/,
+    'shared/components/ui/dropdown-menu.tsx': /glyph-label/,
+    'shared/components/common/HeaderAction.tsx': /lineSlotChildren\(children,/,
+    'shared/components/common/Tag.tsx': /className="glyph-label">\{children\}<\/span>/,
+    'shared/components/common/PanelTitle.tsx': /glyph-label/,
+    'shared/components/feedback/Notice.tsx': /className="glyph-label">\{TONE_CODES\[tone\]\}<\/span>/,
+  };
+  const missing = Object.entries(appliesTheLabel)
+    .filter(([relative, pattern]) => !pattern.test(readStrippedSource(relative)))
+    .map(([relative]) => relative);
+  assert.deepEqual(missing, []);
+
+  // A sidebar row and its group heading both clip to an ellipsis, so both carry the descender room.
+  const layoutTsx = readStrippedSource('shared/components/common/AppLayout.tsx');
+  assert.equal((layoutTsx.match(/app-menu-item-label glyph-label is-clipped/g) ?? []).length, 2);
+  assert.match(layoutTsx, /app-menu-group-name glyph-label is-clipped/);
+  assert.match(readStrippedSource('shared/components/common/LanguageSelect.tsx'), /glyph-label is-clipped/);
+  // A slot and a folded header label both clip, and a header label's text may arrive inside a
+  // fragment (a mark and a count spread through `<>`), so the wrapper has to unwrap it.
+  assert.match(readStrippedSource('shared/components/ui/line-slot.tsx'), /lineSlotChildren\(children, 'glyph-label is-clipped'\)/);
+  assert.match(readStrippedSource('shared/components/common/HeaderAction.tsx'), /isLabelFolded \? 'glyph-label is-clipped' : 'glyph-label'/);
+  assert.match(readStrippedSource('shared/components/common/timeRange/TimeRangePicker.tsx'), /time-range-trigger-text glyph-label is-clipped/);
+});
+
 test('components/ui exports pure shadcn primitives separated from AntD config-driven common wrappers', () => {
   const accordionTsx = readStrippedSource('shared/components/ui/accordion.tsx');
   const collapseTsx = readStrippedSource('shared/components/common/Collapse.tsx');

@@ -95,6 +95,17 @@ step, never a length: the only literal sizes are icon glyphs drawn from a font, 
 `/* glyph */`. A logic test holds every stylesheet and Tailwind class to the scale and the two
 roles.
 
+A word that shares a control's line with a glyph centres by its cap band, not by its font's
+ascent and descent: the room a face reserves below the baseline is larger than the cap height it
+reserves above, and a CJK fallback reserves more of both, so a label centred by its line box sits
+visibly high of the mark beside it. `.glyph-label` trims that half-leading (`text-box`), which
+lands the word's ink on the control's middle in every face and script; the shared primitives that
+pair a glyph with a word (`Button`, `Tag`, `HeaderAction`, menu and segmented rows, the sidebar
+rows, `LineSlot`) apply it to plain text themselves. A label that clips its own overflow adds
+`.is-clipped`, which returns the descender room as symmetric block padding so an ellipsis never
+cuts the tail off a `g`. A browser without `text-box` keeps the untrimmed line box it had before
+this rule - the old offset, not a broken layout - so nothing depends on it for correctness.
+
 ## Corners
 
 Every corner in the console takes one of five steps, chosen by the shape's role rather than its
