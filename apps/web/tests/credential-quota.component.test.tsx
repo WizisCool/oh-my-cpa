@@ -37,17 +37,11 @@ import type { CredentialActions } from '../src/features/oauth/CredentialParts';
 import { OAuthManagementPage } from '../src/features/oauth/OAuthManagementPage';
 import { BatchActionBar } from '../src/features/oauth/credentials/BatchActionBar';
 import { installOmcApi } from './support/omcApi';
-import { renderWithOmc } from './support/render';
+import { renderWithOmc, preferReducedMotionForTest } from './support/render';
 import { buildCredentialSections } from '../src/features/oauth/credentialSections';
 import { buildOAuthWorkspaceProjection } from '../src/features/oauth/oauthWorkspaceLogic';
 import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
 import type { CodexResetCreditsInfo, QuotaItem, QuotaWindow, QuotaWindowCapacity } from '../src/shared/types/quota';
-
-vi.mock('../src/shared/components/common/RollingNumber', () => ({
-  RollingNumberGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  RollingNumber: ({ readout }: { readout?: { number: number; prefix?: string; suffix: string; format: Intl.NumberFormatOptions } }) =>
-    <>{readout ? `${readout.prefix ?? ''}${new Intl.NumberFormat('en', readout.format).format(readout.number)}${readout.suffix}` : '—'}</>,
-}));
 
 const NOW_MS = Date.parse('2026-10-10T08:00:00Z');
 const HOUR_MS = 3_600_000;
@@ -103,6 +97,7 @@ function QuotaSurface(props: Partial<CredentialQuotaPanelProps>) {
 const panelState = () => screen.getByTestId('dashboard-credential-quota').getAttribute('data-quota-panel-state');
 
 beforeEach(() => {
+  preferReducedMotionForTest();
   window.localStorage.setItem('omc-lang', 'en');
 });
 

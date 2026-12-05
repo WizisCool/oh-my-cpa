@@ -16,11 +16,11 @@ const clearTestQueryClients = isBrowserEnvironment
 // outlive the last test of a file; fired after the jsdom environment is gone, React looks for a
 // window and the run reports an uncaught error that no test caused. Nothing a test asserts can
 // depend on a timer that outlives its file.
-const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
 if (isBrowserEnvironment) {
-  const nativeGetComputedStyle = window.getComputedStyle.bind(window);
+  const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+  const nativeGetComputedStyle = window.getComputedStyle;
   window.getComputedStyle = ((elt: Element, _pseudoElt?: string | null) =>
-    nativeGetComputedStyle(elt)) as typeof window.getComputedStyle;
+    nativeGetComputedStyle.call(window, elt)) as typeof window.getComputedStyle;
 
   if (typeof window.PointerEvent === 'undefined') {
     class MockPointerEvent extends MouseEvent {
@@ -41,6 +41,7 @@ if (isBrowserEnvironment) {
   Element.prototype.scrollIntoView ??= () => {};
 
   const schedule = globalThis.setTimeout;
+  const cancel = globalThis.clearTimeout;
   globalThis.setTimeout = ((handler: (...args: unknown[]) => void, timeout?: number, ...args: unknown[]) => {
     const handle = schedule(() => {
       pendingTimers.delete(handle);
@@ -49,11 +50,21 @@ if (isBrowserEnvironment) {
     pendingTimers.add(handle);
     return handle;
   }) as typeof setTimeout;
+  globalThis.clearTimeout = ((handle: ReturnType<typeof setTimeout>) => {
+    pendingTimers.delete(handle);
+    cancel(handle);
+  }) as typeof clearTimeout;
+
+  // The setup file runs again in the same jsdom worker. Restore the originals so the
+  // next file does not wrap this file's functions and keep its timer set alive.
+  afterAll(() => {
+    for (const handle of pendingTimers) cancel(handle);
+    pendingTimers.clear();
+    globalThis.setTimeout = schedule;
+    globalThis.clearTimeout = cancel;
+    window.getComputedStyle = nativeGetComputedStyle;
+  });
 }
-afterAll(() => {
-  for (const handle of pendingTimers) clearTimeout(handle);
-  pendingTimers.clear();
-});
 
 // jsdom has no layout observers or media queries; UI primitives and the console's responsive
 // hooks need both to exist, and nothing here measures through them.

@@ -1,14 +1,16 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
-import { createTestQueryClient, renderWithOmc } from './support/render';
+import { createTestQueryClient, renderWithOmc, preferReducedMotionForTest } from './support/render';
 import { TrendsPage } from '../src/features/trends/TrendsPage';
 import { QuotaBurnChart } from '../src/features/trends/charts/QuotaBurnChart';
 import { buildQuotaBurnSeries } from '../src/features/trends/trendsLogic';
 import { ChartContainer, ChartTooltipContent } from '../src/shared/components/ui/chart';
 import { sharedResizeObserverHub } from '../src/shared/performance/resizeObserverHub';
+import { preloadTrendsCharts } from '../src/shared/charts/lazyCharts';
+import { sharedFrameScheduler } from '../src/shared/performance/frameScheduler';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import type {
   TrendsQuotaResponse,
@@ -17,12 +19,6 @@ import type {
   TrendsTelemetryResponse,
   TrendsUsageResponse,
 } from '../src/shared/types/trends';
-
-vi.mock('../src/shared/components/common/RollingNumber', () => ({
-  RollingNumberGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  RollingNumber: ({ readout }: { readout?: { number: number; prefix?: string; suffix: string; format: Intl.NumberFormatOptions } }) =>
-    <>{readout ? `${readout.prefix ?? ''}${new Intl.NumberFormat('en', readout.format).format(readout.number)}${readout.suffix}` : '—'}</>,
-}));
 
 const HOUR = 3_600_000;
 const NOW = 2 * HOUR;
@@ -129,7 +125,15 @@ function mount(route = '/trends') {
   return { ...result, client };
 }
 
+beforeAll(async () => { await preloadTrendsCharts(); });
+
 beforeEach(() => {
+  preferReducedMotionForTest();
+  // Assert panel behavior, not how many real animation frames it takes to mount.
+  vi.spyOn(sharedFrameScheduler, 'schedule').mockImplementation((_priority, mountPanel) => {
+    mountPanel();
+    return () => {};
+  });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   api = installOmcApi();
   api.on('GET', '/management/trends/quota', () => QUOTA);

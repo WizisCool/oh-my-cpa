@@ -1,20 +1,15 @@
-import type React from 'react';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
-import { createTestQueryClient, renderWithOmc } from './support/render';
+import { createTestQueryClient, renderWithOmc, preferReducedMotionForTest } from './support/render';
 import type { QueryClient } from '@tanstack/react-query';
 import { InsightsPage } from '../src/features/insights/InsightsPage';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import type { InsightsClientsResponse, InsightsCubeResponse, InsightsRhythmCell, InsightsRhythmResponse } from '../src/shared/types/insights';
 import { RhythmGrid } from '../src/features/insights/components/RhythmGrid';
-vi.mock('../src/features/insights/charts/InsightsFlowChart', () => ({ default: () => null }));
-vi.mock('../src/shared/components/common/RollingNumber', () => ({
-  RollingNumberGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  RollingNumber: ({ readout }: { readout?: { number: number; prefix?: string; suffix: string; format: Intl.NumberFormatOptions } }) =>
-    <>{readout ? `${readout.prefix ?? ''}${new Intl.NumberFormat('en', readout.format).format(readout.number)}${readout.suffix}` : '—'}</>,
-}));
+import { preloadInsightsCharts } from '../src/shared/charts/lazyCharts';
+import { sharedFrameScheduler } from '../src/shared/performance/frameScheduler';
 
 const COLUMNS = [
   'bucket', 'key', 'call_point', 'model', 'provider', 'credential',
@@ -95,7 +90,15 @@ function clientOrder(): string[] {
 
 const tile = (metric: string) => screen.getByTestId(`insights-tile-${metric}`);
 
+beforeAll(async () => { await preloadInsightsCharts(); });
+
 beforeEach(() => {
+  preferReducedMotionForTest();
+  // Assert panel behavior, not how many real animation frames it takes to mount.
+  vi.spyOn(sharedFrameScheduler, 'schedule').mockImplementation((_priority, mountPanel) => {
+    mountPanel();
+    return () => {};
+  });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   api = installOmcApi();
   api.on('GET', '/management/insights/cube', () => CUBE);

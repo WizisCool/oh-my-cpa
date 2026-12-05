@@ -2,7 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDocument } from 'yaml';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useConfigDraft } from '../src/features/config/components/useConfigDraft';
 import { renderGroupPanel } from '../src/features/config/components/configSectionRenderers';
 import { ConfigDirtyBar } from '../src/features/config/components/ConfigDirtyBar';
@@ -50,6 +50,14 @@ function PayloadSurface(props: PayloadRulesEditorProps) {
 beforeEach(() => {
   window.localStorage.setItem('omc-lang', 'en');
 });
+
+async function refreshConfig(client: QueryClient, revision: string, safeYaml: string) {
+  await act(async () => {
+    client.setQueryData(['management-config'], { scalars: {}, revision, safe_yaml: safeYaml });
+    // The cache write is synchronous, but its observers are notified on a later tick.
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+}
 
 describe('payload rule disclosures', () => {
   it('opens populated rules collapsed, preserves disclosure across external updates, and opens invalid categories on validation', () => {
@@ -1615,14 +1623,9 @@ requests:
       fireEvent.change(within(modal).getByPlaceholderText('Value / Pattern'), { target: { value: 'from-b' } });
 
       // Background refresh reorders [A, B] -> [B, A] while modal is open.
-      act(() => {
-        client.setQueryData(['management-config'], { scalars: {}, revision: 'fixture-r2', safe_yaml: reorderedBA });
-      });
-
-      await waitFor(() => {
-        const card0Input = screen.getByTestId('payload-replace-rule-card-0').querySelector('input.payload-model-input') as HTMLInputElement;
-        expect(card0Input.value).toBe('model-b');
-      });
+      await refreshConfig(client, 'fixture-r2', reorderedBA);
+      const card0Input = screen.getByTestId('payload-replace-rule-card-0').querySelector('input.payload-model-input') as HTMLInputElement;
+      expect(card0Input.value).toBe('model-b');
 
       // Confirm modal: must update model-b (now index 0), NOT model-a.
       const confirmBtn = Array.from(modal.querySelectorAll('button')).pop()!;
@@ -1722,11 +1725,8 @@ requests:
       fireEvent.change(within(defaultModal).getByPlaceholderText('Key / Path'), { target: { value: 'X-Keep' } });
       fireEvent.change(within(defaultModal).getByPlaceholderText('Value / Pattern'), { target: { value: 'yes' } });
 
-      act(() => {
-        client2.setQueryData(['management-config'], { scalars: {}, revision: 'fixture-r2', safe_yaml: refreshedUnrelated });
-      });
-
-      await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toContain('port: 8318'));
+      await refreshConfig(client2, 'fixture-r2', refreshedUnrelated);
+      expect(screen.getByTestId('payload-draft').textContent).toContain('port: 8318');
       expect(screen.getByRole('dialog')).toBeTruthy();
       expect((within(screen.getByRole('dialog')).getByPlaceholderText('Key / Path') as HTMLInputElement).value).toBe('X-Keep');
       expect((within(screen.getByRole('dialog')).getByPlaceholderText('Value / Pattern') as HTMLInputElement).value).toBe('yes');
@@ -1745,11 +1745,8 @@ requests:
       fireEvent.click(within(cardB2).getByRole('button', { name: 'Advanced' }));
       expect(await screen.findByRole('dialog')).toBeTruthy();
 
-      act(() => {
-        client2.setQueryData(['management-config'], { scalars: {}, revision: 'fixture-r3', safe_yaml: onlyA });
-      });
-
-      const staleNotice = await screen.findByTestId('payload-adv-stale-notice');
+      await refreshConfig(client2, 'fixture-r3', onlyA);
+      const staleNotice = screen.getByTestId('payload-adv-stale-notice');
       expect(staleNotice).toBeTruthy();
       const staleDialog = screen.getByRole('dialog');
       const okBtn = within(staleDialog).getByRole('button', { name: 'Confirm' }) as HTMLButtonElement;
