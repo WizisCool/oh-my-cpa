@@ -1057,6 +1057,7 @@ func (h *Handler) getCredentialQuotaDetail(writer http.ResponseWriter, request *
 	if !normalized.Disabled && normalized.Provider == "claude" {
 		normalized.ResetGrantsError = h.quotaReadGates.claudeResetGrantsErrorForFile(*targetFile)
 	}
+	quota.RestorePluginQuotaAvailability(*targetFile, normalized.Windows, quotaSnapshotPlugins(ctx, client))
 	quota.EvaluateStatusAndRecommendation(&normalized, nowMS)
 	lastAttempts := h.lastQuotaAttempts(ctx, []string{authIndex})
 	attempt := quotaAttemptOf(lastAttempts[authIndex])
@@ -1088,6 +1089,13 @@ type quotaOverviewData struct {
 	Summary quota.QuotaOverviewSummary `json:"summary"`
 	Quotas  []QuotaItemDTO             `json:"quotas"`
 	Total   int                        `json:"total"`
+}
+
+func quotaSnapshotPlugins(ctx context.Context, client *management.Client) func() []management.PluginItem {
+	return sync.OnceValue(func() []management.PluginItem {
+		plugins, _ := client.Plugins(ctx)
+		return plugins
+	})
 }
 
 func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Client) (quotaOverviewData, error) {
@@ -1139,6 +1147,7 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 	var soonestRecoveryMS *int64
 
 	var healthyCount, warningCount, exhaustedCount, cooldownCount, attentionCount int
+	plugins := quotaSnapshotPlugins(ctx, client)
 
 	for _, authIndex := range authIndexes {
 		file := fileMap[authIndex]
@@ -1235,6 +1244,7 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 		if !normalized.Disabled && normalized.Provider == "claude" {
 			normalized.ResetGrantsError = h.quotaReadGates.claudeResetGrantsErrorForFile(file)
 		}
+		quota.RestorePluginQuotaAvailability(file, normalized.Windows, plugins)
 		quota.EvaluateStatusAndRecommendation(&normalized, nowMS)
 		attempt := quotaAttemptOf(lastAttempts[authIndex])
 		_, hasStoredReading := latestSnapshots[authIndex]

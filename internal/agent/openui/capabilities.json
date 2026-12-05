@@ -4574,6 +4574,9 @@
                     "description": {
                       "type": "string"
                     },
+                    "is_display_only": {
+                      "type": "boolean"
+                    },
                     "model_families": {
                       "type": [
                         "null",
@@ -4900,6 +4903,9 @@
               },
               "description": {
                 "type": "string"
+              },
+              "is_display_only": {
+                "type": "boolean"
               },
               "model_families": {
                 "type": [

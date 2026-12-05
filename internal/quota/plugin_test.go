@@ -163,6 +163,58 @@ func TestRefreshCredentialQuotaPluginBranch(t *testing.T) {
 	}
 }
 
+func TestWorkBuddyQuotaAvailability(t *testing.T) {
+	const total = `{"window":"Total credits","remainingFraction":0.129366106080207,"description":"100 / 773 credits left"}`
+	const spentTotal = `{"window":"Total credits","remainingFraction":0}`
+	const base = `{"window":"Credits","remainingFraction":0,"description":"0 / 500 credits left"}`
+	const extra = `{"window":"Extra credits","remainingFraction":0.3663003663003663,"description":"100 / 273 credits left"}`
+	const spentExtra = `{"window":"Extra credits","remainingFraction":0}`
+	const prepaid = `{"window":"Prepaid credits","remainingFraction":1,"description":"25 / 1 credits left"}`
+	for _, tt := range []struct {
+		name, plugin, buckets, status string
+		count                         int
+		available                     bool
+	}{
+		{"extra remaining", "omc-workbuddy-oauth", base + "," + extra + "," + total, "warning", 3, true},
+		{"fully spent", "omc-workbuddy-oauth", spentTotal + "," + base + "," + spentExtra, "exhausted", 3, false},
+		{"single bucket", "omc-workbuddy-oauth", base, "exhausted", 1, false},
+		{"prepaid fallback", "omc-workbuddy-oauth", spentTotal + "," + base + "," + spentExtra + "," + prepaid, "healthy", 4, true},
+		{"unreadable prepaid cannot hide a spent total", "omc-workbuddy-oauth", spentTotal + "," + base + "," + spentExtra + `,{"window":"Prepaid credits"}`, "exhausted", 4, false},
+		{"prepaid only", "omc-workbuddy-oauth", prepaid, "healthy", 1, true},
+		{"unreadable total", "omc-workbuddy-oauth", base + "," + extra + `,{"window":"Total credits"}`, "idle", 3, false},
+		{"missing total with breakdown", "omc-workbuddy-oauth", base + "," + extra, "idle", 2, false},
+		{"different plugin with the same provider", "another-workbuddy", total + "," + base + "," + extra, "exhausted", 3, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &mockCPAClient{pluginQuotaFn: func(_ context.Context, pluginID, _ string) (json.RawMessage, error) {
+				if pluginID != tt.plugin {
+					t.Fatalf("plugin = %q, want %q", pluginID, tt.plugin)
+				}
+				return json.RawMessage(`{"groups":[{"displayName":"WorkBuddy","buckets":[` + tt.buckets + `]}]}`), nil
+			}}
+			reading, err := NewService(client).RefreshCredentialQuota(context.Background(), management.AuthFile{
+				AuthIndex: "workbuddy-index", Type: "workbuddy", QuotaPluginID: tt.plugin, SupportsQuota: true,
+			}, nil)
+			if err != nil || reading == nil {
+				t.Fatalf("refresh = %+v, %v", reading, err)
+			}
+			if capacity := HasRestoredCapacity(reading, reading.ObservedAtMS); reading.Status != tt.status || capacity != tt.available || len(reading.Windows) != tt.count {
+				t.Fatalf("status = %q, capacity = %t, windows = %d; want %q, %t, %d", reading.Status, capacity, len(reading.Windows), tt.status, tt.available, tt.count)
+			}
+			if len(reading.ExhaustedPools) != 0 || reading.Capabilities.AutoPauseSupported {
+				t.Fatalf("WorkBuddy quota changed model-pool or auto-pause state: %+v", reading)
+			}
+			if tt.available {
+				reading.ActiveCooldown = &ActiveCooldown{IsActive: true}
+				EvaluateStatusAndRecommendation(reading, reading.ObservedAtMS)
+				if reading.Status != "cooldown" {
+					t.Fatalf("quota overrode the active cooldown: %s", reading.Status)
+				}
+			}
+		})
+	}
+}
+
 // An unresolvable plugin reads as an error, never as an empty success.
 func TestRefreshCredentialQuotaPluginUnresolvable(t *testing.T) {
 	client := &mockCPAClient{

@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/pluginregistry"
 )
 
 // builtInQuotaProviders are the credentials with a dedicated quota reader in
@@ -22,8 +24,8 @@ var builtInQuotaProviders = map[string]bool{
 
 // pluginQuotaCapabilities is what a plugin-provided credential supports: live
 // refresh and cooldown clearing, but no reset credit and no probe of its own. A
-// plugin quota is a display payload of model-group pools, not a whole-schedule
-// window set, so it never supports auto-pause.
+// plugin quota payload does not declare account-wide scheduling windows, so it
+// never supports auto-pause.
 func pluginQuotaCapabilities() QuotaCapabilities {
 	return QuotaCapabilities{
 		RefreshSupported:       true,
@@ -126,7 +128,68 @@ func (s *Service) fetchPluginQuota(ctx context.Context, pluginID, authIndex stri
 	if err != nil {
 		return nil, nil, err
 	}
+	applyPluginQuotaAvailability(windows, pluginID)
 	return windows, parsePluginQuotaPlan(raw), nil
+}
+
+// RestorePluginQuotaAvailability projects legacy snapshot windows using the
+// same quota owner selection as a live read. Older CPA versions report only
+// quota_provider; consult the plugin catalog only for the known WorkBuddy family.
+func RestorePluginQuotaAvailability(file management.AuthFile, windows []QuotaWindow, plugins func() []management.PluginItem) {
+	if len(windows) == 0 || !isPluginQuotaFile(file) || slices.ContainsFunc(windows, func(w QuotaWindow) bool { return w.IsDisplayOnly }) {
+		return // New snapshots already carry the roles observed on their live read.
+	}
+	id := strings.TrimSpace(file.QuotaPluginID)
+	if id == "" && len(windows) > 1 && strings.EqualFold(strings.TrimSpace(file.QuotaProvider), "workbuddy") {
+		id, _ = resolvePluginQuotaID(plugins(), file.QuotaProvider)
+	}
+	applyPluginQuotaAvailability(windows, id)
+}
+
+func applyPluginQuotaAvailability(windows []QuotaWindow, pluginID string) {
+	if pluginID != pluginregistry.WorkBuddyOAuthID {
+		return
+	}
+
+	var total, credits, prepaid *QuotaWindow
+	hasBreakdown := false
+	for i := range windows {
+		w := &windows[i]
+		w.IsDisplayOnly = true
+		// WorkBuddy's SDK bucket has a `window` name and no separate bucket
+		// `displayName`, so the normalized label preserves that name.
+		group, bucket, _ := strings.Cut(w.Label, quotaGroupLabelSeparator)
+		if group != "WorkBuddy" || w.Scope != "group" {
+			continue
+		}
+		switch bucket {
+		case "Total credits":
+			total = w
+		case "Credits":
+			credits = w
+		case "Extra credits":
+			hasBreakdown = true
+		case "Prepaid credits":
+			prepaid = w
+		}
+	}
+
+	binding := total
+	if binding == nil && !hasBreakdown {
+		binding = credits // Single-pool and enterprise responses have no total bucket.
+		if binding == nil {
+			binding = prepaid
+		}
+	}
+	// Prepaid credit is a separate balance, not part of Total credits. It can
+	// keep the credential available after the cycle allowance is used up.
+	if prepaid != nil && prepaid.RemainingPercent != nil && *prepaid.RemainingPercent > 0 &&
+		(binding == nil || binding.RemainingPercent == nil || *binding.RemainingPercent <= 0) {
+		binding = prepaid
+	}
+	if binding != nil {
+		binding.IsDisplayOnly = false
+	}
 }
 
 // Bounds on what a plugin's quota payload can put in front of an operator: the
