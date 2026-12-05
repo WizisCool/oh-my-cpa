@@ -179,6 +179,7 @@ func TestWorkBuddyQuotaAvailability(t *testing.T) {
 		{"fully spent", "omc-workbuddy-oauth", spentTotal + "," + base + "," + spentExtra, "exhausted", 3, false},
 		{"single bucket", "omc-workbuddy-oauth", base, "exhausted", 1, false},
 		{"prepaid fallback", "omc-workbuddy-oauth", spentTotal + "," + base + "," + spentExtra + "," + prepaid, "healthy", 4, true},
+		{"unreadable prepaid cannot hide a spent total", "omc-workbuddy-oauth", spentTotal + "," + base + "," + spentExtra + `,{"window":"Prepaid credits"}`, "exhausted", 4, false},
 		{"prepaid only", "omc-workbuddy-oauth", prepaid, "healthy", 1, true},
 		{"unreadable total", "omc-workbuddy-oauth", base + "," + extra + `,{"window":"Total credits"}`, "idle", 3, false},
 		{"missing total with breakdown", "omc-workbuddy-oauth", base + "," + extra, "idle", 2, false},

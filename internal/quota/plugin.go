@@ -156,8 +156,8 @@ func applyPluginQuotaAvailability(windows []QuotaWindow, pluginID string) {
 	for i := range windows {
 		w := &windows[i]
 		w.IsDisplayOnly = true
-		// The current WorkBuddy quota ABI sends the bucket name as `window`.
-		// Its unchanged spelling is retained in the normalized group label.
+		// WorkBuddy's SDK bucket has a `window` name and no separate bucket
+		// `displayName`, so the normalized label preserves that name.
 		group, bucket, _ := strings.Cut(w.Label, quotaGroupLabelSeparator)
 		if group != "WorkBuddy" || w.Scope != "group" {
 			continue
@@ -183,8 +183,8 @@ func applyPluginQuotaAvailability(windows []QuotaWindow, pluginID string) {
 	}
 	// Prepaid credit is a separate balance, not part of Total credits. It can
 	// keep the credential available after the cycle allowance is used up.
-	if prepaid != nil && (binding == nil || binding.RemainingPercent == nil || *binding.RemainingPercent <= 0) &&
-		(prepaid.RemainingPercent == nil || *prepaid.RemainingPercent > 0) {
+	if prepaid != nil && prepaid.RemainingPercent != nil && *prepaid.RemainingPercent > 0 &&
+		(binding == nil || binding.RemainingPercent == nil || *binding.RemainingPercent <= 0) {
 		binding = prepaid
 	}
 	if binding != nil {
