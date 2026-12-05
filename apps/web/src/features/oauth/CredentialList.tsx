@@ -3,7 +3,7 @@ import { cn } from '@/shared/lib/utils';
 import { Checkbox } from '@/shared/components/ui/checkbox';
 import { CredentialMark } from '../../shared/components/LobeIcon';
 import { BrandTile } from '../../shared/components/common/BrandTile';
-import { ReorderHandle, RowReorder, useReorderList, useReorderRow } from '../../shared/components/common/RowReorder';
+import { ReorderHandle, RowReorder, useReorderList, useReorderRow, type ReorderHandleProps } from '../../shared/components/common/RowReorder';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { useT } from '../../shared/i18n';
 import { FilterTransition, useFilterItemMotion } from '../../shared/motion/filter';
@@ -48,6 +48,8 @@ export interface CredentialViewProps {
   actions: CredentialActions;
   /** Puts a dragged credential beside another; absent while the order is not the operator's own. */
   onReorder?: (record: OAuthWorkspaceRecord, target: OAuthWorkspaceRecord, side: DropSide) => unknown;
+  /** Puts a dragged provider group beside another, in the workspace-wide provider order. */
+  onReorderGroup?: { isEnabled: boolean; onMove: (provider: string, target: string, side: DropSide) => void };
 }
 
 const recordKey = (record: OAuthWorkspaceRecord) => record.key;
@@ -63,35 +65,66 @@ const recordKey = (record: OAuthWorkspaceRecord) => record.key;
  * limit in the first and the weekly one in the second, so those two are found without a header,
  * and further limits two to a line under them, or alone as one long bar across both. The
  * switch, refresh and menu close the row. A row opens the credential's details, and rows of one
- * provider can be dragged into the operator's own order.
+ * provider can be dragged into the operator's own order; so can the providers' groups, by their
+ * bands, which rearranges the same provider order the provider list keeps.
  *
  * Each provider is a surface of its own, so where one provider ends and the next begins reads at
  * a glance, while every surface keeps the one grid and the columns still run straight down the
  * page. No row above them names those columns: each row's own words say what it holds.
  */
-export function CredentialList({ groups, pluginLogos, selectedKeys, isSelecting, nowMS, actions, onReorder }: CredentialViewProps) {
+export function CredentialList({ groups, pluginLogos, selectedKeys, isSelecting, nowMS, actions, onReorder, onReorderGroup }: CredentialViewProps) {
+  const providers = React.useMemo(() => groups.map((group) => group.provider), [groups]);
+  const canReorderGroups = Boolean(onReorderGroup?.isEnabled) && providers.length > 1;
+  const moveGroup = (provider: string, target: string, side: DropSide) => onReorderGroup?.onMove(provider, target, side);
+  // The stored order also names providers off this page or filtered out; a keyboard step passes the
+  // group drawn beside this one, not one the operator cannot see.
+  const stepGroup = (provider: string, direction: -1 | 1) => {
+    const neighbour = providers[providers.indexOf(provider) + direction];
+    if (neighbour) moveGroup(provider, neighbour, direction < 0 ? 'before' : 'after');
+  };
   return (
     <div className={styles.list} data-selecting={isSelecting || undefined}>
-      <FilterTransition itemKeys={groups.map((group) => group.provider)}>
-        {groups.map((group) => (
-          <ListGroup
-            key={group.provider}
-            group={group}
-            pluginLogos={pluginLogos}
-            selectedKeys={selectedKeys}
-            isSelecting={isSelecting}
-            nowMS={nowMS}
-            actions={actions}
-            onReorder={onReorder}
-          />
-        ))}
-      </FilterTransition>
+      <RowReorder items={providers} isEnabled={canReorderGroups} onMove={moveGroup} onStep={stepGroup} collision="slot">
+        <FilterTransition itemKeys={providers}>
+          {groups.map((group) => (
+            <ListGroup
+              key={group.provider}
+              group={group}
+              pluginLogos={pluginLogos}
+              selectedKeys={selectedKeys}
+              isSelecting={isSelecting}
+              nowMS={nowMS}
+              actions={actions}
+              onReorder={onReorder}
+            />
+          ))}
+        </FilterTransition>
+      </RowReorder>
     </div>
   );
 }
 
-function ListGroup({ group, pluginLogos, selectedKeys, isSelecting, nowMS, actions, onReorder }: Omit<CredentialViewProps, 'groups'> & { group: CredentialGroup }) {
-  const filterMotion = useFilterItemMotion();
+type GroupProps = Omit<CredentialViewProps, 'groups' | 'onReorderGroup'> & { group: CredentialGroup };
+
+/**
+ * A provider's surface as a group of the list's own reorder. A group drag re-renders every group on
+ * each pointer move, so the surface holds only the band and the sortable part; its rows sit behind
+ * a memo whose props do not change while a group is in hand.
+ */
+function ListGroup(props: GroupProps) {
+  const { group, pluginLogos, selectedKeys, isSelecting, actions } = props;
+  const groupReorder = useReorderRow(group.provider);
+  const filterMotion = useFilterItemMotion({ isHeld: groupReorder.isHeld });
+  return (
+    <m.section {...filterMotion} {...groupReorder.row} className={styles.group} data-testid="oauth-credential-section" data-provider={group.provider}>
+      <GroupHead group={group} pluginLogos={pluginLogos} selectedKeys={selectedKeys} isSelecting={isSelecting} actions={actions} handle={groupReorder.handle} isBand />
+      <GroupRows {...props} />
+    </m.section>
+  );
+}
+
+/** A provider's credentials, reordered among themselves by their own grips. */
+const GroupRows = React.memo(function GroupRows({ group, pluginLogos, selectedKeys, isSelecting, nowMS, actions, onReorder }: GroupProps) {
   const byKey = React.useMemo(() => new Map(group.visibleRecords.map((record) => [record.key, record])), [group.visibleRecords]);
   const write = (key: string, targetKey: string, side: DropSide) => {
     const record = byKey.get(key);
@@ -111,49 +144,56 @@ function ListGroup({ group, pluginLogos, selectedKeys, isSelecting, nowMS, actio
     else void write(key, neighbour.key, side);
   };
   return (
-    <m.section {...filterMotion} className={styles.group} data-testid="oauth-credential-section" data-provider={group.provider}>
-      <RowReorder items={rowKeys} isEnabled={Boolean(onReorder)} onMove={reorder.move} onStep={step}>
-        <div className={styles.rows}>
-          <GroupHead group={group} pluginLogos={pluginLogos} selectedKeys={selectedKeys} isSelecting={isSelecting} actions={actions} isBand />
-          <FilterTransition itemKeys={rowKeys}>
-            {reorder.ordered.map((record) => (
-              <CredentialRow
-                key={record.key}
-                record={record}
-                isSelected={selectedKeys.has(record.key)}
-                isSelecting={isSelecting}
-                hasHandle={Boolean(onReorder)}
-                nowMS={nowMS}
-                actions={actions}
-                pluginLogos={pluginLogos}
-              />
-            ))}
-          </FilterTransition>
-        </div>
-      </RowReorder>
-    </m.section>
+    <RowReorder items={rowKeys} isEnabled={Boolean(onReorder)} onMove={reorder.move} onStep={step}>
+      <div className={styles.rows}>
+        <FilterTransition itemKeys={rowKeys}>
+          {reorder.ordered.map((record) => (
+            <CredentialRow
+              key={record.key}
+              record={record}
+              isSelected={selectedKeys.has(record.key)}
+              isSelecting={isSelecting}
+              hasHandle={Boolean(onReorder)}
+              nowMS={nowMS}
+              actions={actions}
+              pluginLogos={pluginLogos}
+            />
+          ))}
+        </FilterTransition>
+      </div>
+    </RowReorder>
   );
-}
+});
 
 /**
  * A provider's title over its credentials: the selection of all of them, its mark on a tile, name and
  * count. It heads the provider's own surface, so the mark is drawn once per provider, not per row.
  */
-export function GroupHead({ group, pluginLogos, selectedKeys, isSelecting, actions, isBand = false, className }: {
+export function GroupHead({ group, pluginLogos, selectedKeys, isSelecting, actions, handle, isBand = false, className }: {
   group: CredentialGroup;
   pluginLogos?: PluginOAuthLogos;
   selectedKeys: ReadonlySet<string>;
   isSelecting: boolean;
   actions: CredentialActions;
+  /** The grip the group is dragged by among the other providers' groups. */
+  handle?: ReorderHandleProps;
   /** Whether the head is a band inside the list's table, on the rows' checkbox column. */
   isBand?: boolean;
   className?: string;
 }) {
   const t = useT();
+  const isPhone = useIsPhoneViewport();
   const selectable = group.records.filter((record) => record.canSelectForFileBatch);
   const selectedCount = selectable.filter((record) => selectedKeys.has(record.key)).length;
+  const canDrag = Boolean(handle?.isEnabled);
   return (
-    <header className={cn(styles['group-head'], isBand && styles.band, className)}>
+    <header
+      className={cn(styles['group-head'], isBand && styles.band, className)}
+      data-draggable={canDrag || undefined}
+      onPointerDown={canDrag ? (event) => {
+        if (startsGroupDrag(event)) handle?.onPointerDown?.(event);
+      } : undefined}
+    >
       <span className={cn(styles.lead, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>
         <Checkbox
           checked={selectable.length > 0 && selectedCount === selectable.length}
@@ -170,8 +210,31 @@ export function GroupHead({ group, pluginLogos, selectedKeys, isSelecting, actio
         <h2 className={styles['group-title']}>{group.title}</h2>
         <span className={styles['group-count']}>{group.visibleRecords.length}</span>
       </span>
+      {/* The band is what a pointer grabs, so the grip has no pointer handler of its own: it is the
+          group's keyboard handle, and a finger's way in on a touch screen. */}
+      {handle && (
+        <ReorderHandle
+          {...handle}
+          onPointerDown={undefined}
+          name={group.title}
+          variant={isPhone ? 'inline' : 'edge'}
+          className={cn(styles.handle, styles['group-grip'])}
+        />
+      )}
     </header>
   );
+}
+
+/**
+ * Whether a pointer picks the group up here: anywhere on its band, as a window is moved by its title
+ * bar, but never on a control the band holds. A touch on the band is the page's to scroll, so a
+ * finger starts a drag on the grip alone, which the browser has been told not to scroll.
+ */
+function startsGroupDrag(event: React.PointerEvent<HTMLElement>): boolean {
+  const target = event.target instanceof Element ? event.target : undefined;
+  const isGrip = Boolean(target?.closest('[data-reorder-handle]'));
+  if (event.pointerType === 'touch') return isGrip;
+  return isGrip || !target?.closest('button, a, input, label, [role="button"], [role="checkbox"]');
 }
 
 function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, actions, pluginLogos }: {

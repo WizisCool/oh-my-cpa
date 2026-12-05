@@ -43,7 +43,7 @@ import { pluginOAuthProviderChoices, type OAuthProviderChoice } from '../../src/
 import { pluginMultiPortalKeys, pluginOAuthProviderTitles } from '../../src/shared/types/pluginOAuthProviders.ts';
 import { providerDisplayName } from '../../src/shared/types/providerMetadata.ts';
 import { orderQuotaWindows, quotaWindowFullName, quotaWindowGroupKey, quotaWindowKindOf, quotaWindowParts } from '../../src/features/quota/quotaWindowSelection.ts';
-import { applyKeyOrder, moveKey, parseGroupedOrder, parseRankOrder, rankedKeys, ranksOf } from '../../src/shared/types/displayOrder.ts';
+import { applyKeyOrder, moveKey, nearestSlot, parseGroupedOrder, parseRankOrder, rankedKeys, ranksOf } from '../../src/shared/types/displayOrder.ts';
 import { credentialStatusOf, compareSections, quotaCellsOf, quotaDetailWindowFullName, quotaDetailWindowName, quotaLinesOf, quotaReadingLabels, quotaReadingName, packQuotaLines, sortByQuotaColumn, isListQuotaFamilyExcluded, buildCredentialSections, orderBySection, providersInSectionOrder } from '../../src/features/oauth/credentialSections.ts';
 import {
   DEFAULT_QUOTA_AUTO_PAUSE,
@@ -1048,6 +1048,18 @@ test('provider sections follow the operator\'s arrangement, and the pages are cu
     buildCredentialSections(records, records, arranged).map((section) => section.provider),
     ['codex', 'acme', 'claude', 'antigravity'],
   );
+});
+
+test('a tall section held by its title bar trades places by its top edge, not its centre', () => {
+  // A 1000px section above a 200px one, 12px apart.
+  const spans = [{ key: 'tall', top: 0, bottom: 1000 }, { key: 'short', top: 1012, bottom: 1212 }];
+  // Moved after the short one it would start at 212, so half that way down it already goes there.
+  assert.equal(nearestSlot('tall', spans, 100), 'tall');
+  assert.equal(nearestSlot('tall', spans, 120), 'short');
+  // The short one goes above the tall one once its top is nearer 0 than its own start.
+  assert.equal(nearestSlot('short', spans, 520), 'short');
+  assert.equal(nearestSlot('short', spans, 490), 'tall');
+  assert.equal(nearestSlot('missing', spans, 0), undefined);
 });
 
 test('a dragged row lands beside its target, and an arrangement keeps what it does not name', () => {

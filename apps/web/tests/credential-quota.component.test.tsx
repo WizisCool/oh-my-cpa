@@ -1112,9 +1112,19 @@ describe('provider sections across pages', () => {
       await waitFor(() => expect(drawnProviders()).toEqual(['claude', 'codex']));
       // The provider list behind the tabs is the arrangement: its grip steps a provider by keyboard.
       fireEvent.click(screen.getByTestId('oauth-provider-switcher'));
-      fireEvent.keyDown(await screen.findByRole('button', { name: 'Drag to reorder: Codex' }), { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 });
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Drag to reorder: Codex' }), { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 });
       await waitFor(() => expect(sectionWrites()).toEqual([{ key: 'omc_oauth_section_order', value: { sections: ['codex', 'claude'] } }]));
       expect(drawnProviders()).toEqual(['codex', 'claude']);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // The list's own groups carry the same arrangement: a group's band grip steps it past the next group.
+      const codexSection = screen.getAllByTestId('oauth-credential-section')[0];
+      // A pointer picks the group up by its band; the grip is its keyboard handle.
+      expect(codexSection.querySelector('header')?.hasAttribute('data-draggable')).toBe(true);
+      fireEvent.keyDown(within(codexSection).getByRole('button', { name: 'Drag to reorder: Codex' }), { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 });
+      await waitFor(() => expect(sectionWrites().at(-1)).toEqual({ key: 'omc_oauth_section_order', value: { sections: ['claude', 'codex'] } }));
+      expect(drawnProviders()).toEqual(['claude', 'codex']);
     } finally {
       view.unmount();
     }
