@@ -135,6 +135,7 @@ Every script under `scripts/` lives in a purpose-scoped subdirectory. No loose s
 - `request-list.mjs`: Acceptance checks for Usage Events request list filtering and secret masking.
 - `system-updater-fixture.d.mts`: TypeScript types for `system-updater-fixture.mjs`.
 - `system-updater-fixture.mjs`: Frontend fixture builder backed by `contracts/system-updater.json`.
+- `tooltip-hover.mjs`: Acceptance checks that a hint stays readable while a real pointer rests on it and that Escape dismisses it.
 - `warmup-fixture.d.mts`: TypeScript types for `warmup-fixture.mjs`.
 - `warmup-fixture.mjs`: Frontend fixture builder backed by `contracts/warmup.json`.
 

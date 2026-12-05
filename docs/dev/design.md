@@ -427,8 +427,8 @@ has no room above, so it never covers the columns. And a reading that is longer 
 become a browsing card: a provider with several credentials reads one at a time, turned with the
 wheel, the arrow buttons or the keyboard, and one control fixes the credential the tag beside it
 reports. A browsing card is a control surface (`Tooltip isInteractive`), so the pointer may rest on
-it: the gap between trigger and card keeps the hint open long enough to cross, and it closes when
-the pointer leaves the card unless the keyboard is working in it. Because it holds controls, it is
+it: the gap between trigger and card keeps the hint open long enough to cross, and it closes once
+the pointer has left the card unless the keyboard is working in it. Because it holds controls, it is
 a named non-modal dialog rather than a tooltip, and its ends join the trigger's place in the tab
 order: Shift+Tab on its first control returns to the trigger, Tab on its last continues after it.
 The delegated layers and `Tooltip` refuse to open a plain hint whose text equals the trigger's own
@@ -443,6 +443,15 @@ card shape (`TipCard` in [`tipCard.ts`](../../apps/web/src/shared/components/com
 - `{...tipCard(...)}` on any element for the document-level `data-tip` layer;
 - `{...requestTipCard(...)}` inside the virtualised request list;
 - `ChartTooltipContent` / `TooltipReadout` directly for charts and heatmaps.
+
+Every hint, a single phrase or a card, is hoverable, dismissible and persistent, as WCAG 2.1
+SC 1.4.13 requires: it takes pointer events, so the reader can rest on it and select or copy what
+it says; it closes one `TOOLTIP_HOVER_GRACE_MS` after the pointer has left both the trigger and the
+hint, which is also what lets the pointer reach a card at all; Escape closes it without the pointer
+moving; and a press outside both closes it. A press on the hint selects its text rather than
+dismissing it, and does not count as the trigger losing focus. Only a readout that follows the
+pointer opts out of pointer events, so it never blocks the marks beneath it; those answer Escape,
+and a finger pins the reading it wants to keep (`StackedColumns`).
 
 In a card the labels sit in the secondary ink and the values right-aligned and tabular; a value may
 take a tone (`up`/`down` for a change, `warn`/`danger` for a degraded or failing reading) and how a

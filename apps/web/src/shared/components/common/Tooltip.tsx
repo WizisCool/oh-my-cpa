@@ -1,6 +1,6 @@
 import React from 'react';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
-import { NestedTooltipScope, TipCardView, TooltipPrimitive, useTooltipGroup } from '@/shared/components/ui/tooltip';
+import { DEFAULT_TOOLTIP_CLOSE_DELAY_MS, NestedTooltipScope, TipCardView, TooltipPrimitive, TOOLTIP_HOVER_GRACE_MS, useTooltipGroup } from '@/shared/components/ui/tooltip';
 import { cn } from '@/shared/lib/utils';
 import type { TipCard } from './tipCard';
 import { hasOpenPopup, hoverIntentDelay, isControl, noteHintClosed, repeatsVisibleText } from './tooltipIntent';
@@ -61,7 +61,7 @@ export interface TooltipProps extends TriggerEvents, Omit<React.AriaAttributes, 
   delay?: number;
   /** Alias for `delay` (milliseconds) when callers override hover open delay. */
   mouseEnterDelay?: number;
-  /** Close delay override in milliseconds; defaults to the root `TooltipProvider` closeDelay. */
+  /** Close delay override in milliseconds; every hint keeps at least `TOOLTIP_HOVER_GRACE_MS`. */
   closeDelay?: number;
   id?: string;
   className?: string;
@@ -81,15 +81,13 @@ export interface TooltipProps extends TriggerEvents, Omit<React.AriaAttributes, 
    */
   isFocusOnly?: boolean;
   /**
-   * The popup is a control surface rather than a picture: the pointer may move onto it and press
-   * what it holds, so the gap between trigger and popup is bridged by a short close delay instead
-   * of closing the moment the trigger is left.
+   * The popup is a control surface rather than a picture: it holds focusable controls, so a
+   * keyboard steps off the trigger into them and the card stays open while the keyboard is
+   * working in it. It is a named non-modal dialog rather than a tooltip for that reason.
+   * Every hint may be rested on by the pointer; this flag is about the controls inside.
    */
   isInteractive?: boolean;
 }
-
-/** How long the pointer has to cross from an interactive trigger onto its popup. */
-const INTERACTIVE_CLOSE_DELAY_MS = 160;
 
 /** The controls a keyboard may reach inside an interactive popup, in reading order. */
 const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -189,6 +187,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
     const resolvedId = id ?? popupId;
     const triggerRef = React.useRef<HTMLElement | null>(null);
     const popupRef = React.useRef<HTMLDivElement | null>(null);
+    const isPointerInPopupRef = React.useRef(false);
     const group = useTooltipGroup();
 
     const openTimerRef = React.useRef<number | undefined>(undefined);
@@ -198,8 +197,11 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
     const isRegisteredInGroupRef = React.useRef(false);
     const lastPointerRef = React.useRef<string>('mouse');
     const explicitOpenDelay = delay ?? mouseEnterDelay;
-    const resolvedCloseDelay = closeDelay
-      ?? (isInteractive ? Math.max(group?.closeDelay ?? 0, INTERACTIVE_CLOSE_DELAY_MS) : group?.closeDelay ?? 0);
+    const resolvedCloseDelay = closeDelay ?? group?.closeDelay ?? DEFAULT_TOOLTIP_CLOSE_DELAY_MS;
+    // Every hint keeps the same exit grace, whatever a caller or the provider asks for: it is what
+    // lets the pointer cross the gap into the popup, and a zero here would close the hint on the
+    // way (WCAG 2.1 SC 1.4.13, Hoverable).
+    const closeGraceMs = Math.max(resolvedCloseDelay, TOOLTIP_HOVER_GRACE_MS);
     const hasCard = Boolean(card && (card.heading || card.rows?.length || card.notes?.some(Boolean)));
     const hasContent =
       hasCard ||
@@ -253,22 +255,19 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       }
       if (!isOpenRef.current) return;
       if (isInteractive && hasFocusInside()) return;
-      if (resolvedCloseDelay <= 0) {
-        closeImmediately();
-        return;
-      }
       if (closeTimerRef.current !== undefined) window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = window.setTimeout(() => {
         closeTimerRef.current = undefined;
         closeImmediately();
-      }, resolvedCloseDelay);
-    }, [closeImmediately, hasFocusInside, isInteractive, resolvedCloseDelay]);
+      }, closeGraceMs);
+    }, [closeImmediately, closeGraceMs, hasFocusInside, isInteractive]);
 
     React.useEffect(() => {
       if (!isOpen) return;
       const handleOutsidePress = (event: Event) => {
         const trigger = triggerRef.current;
         if (!trigger || !(event.target instanceof Node)) return;
+        // A press on the hint is a reader selecting its text, not a press outside it.
         if (trigger.contains(event.target) || popupRef.current?.contains(event.target)) return;
         closeImmediately();
       };
@@ -346,6 +345,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         setIsOpen(false);
       }
       if (wasShownRef.current && !isShown) {
+        isPointerInPopupRef.current = false;
         if (isRegisteredInGroupRef.current) {
           isRegisteredInGroupRef.current = false;
           group?.noteClose(popupId);
@@ -465,11 +465,13 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         triggerRef.current = element;
         openImmediately();
       }),
-      // A press inside an interactive popup moves focus there; that is the reader using the hint,
-      // not leaving it.
+      // Focus moving into the hint is the reader using it, not leaving it: a press on the card
+      // takes focus there so its text can be selected, and only a card with controls can hold it,
+      // so the pointer guard covers the plain ones.
       onBlur: compose(compose(childProps.onBlur, onBlur), (event: React.FocusEvent<HTMLElement>) => {
         const next = event.relatedTarget;
-        if (isInteractive && next instanceof Node && popupRef.current?.contains(next)) return;
+        if (next instanceof Node && popupRef.current?.contains(next)) return;
+        if (isPointerInPopupRef.current) return;
         closeImmediately();
       }),
     });
@@ -494,7 +496,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
                 sideOffset={6}
                 collisionPadding={12}
                 style={{ zIndex: OVERLAY_Z.tooltip, ...styles?.root }}
-                className={cn(!isInteractive && 'pointer-events-none', classNames?.root)}
+                className={cn(classNames?.root)}
               >
                 <TooltipPrimitive.Popup
                   ref={popupRef}
@@ -509,8 +511,19 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
                   data-slot="tooltip"
                   data-interactive={isInteractive || undefined}
                   style={styles?.container}
-                  onPointerEnter={isInteractive ? () => cancelTimers() : undefined}
-                  onPointerLeave={isInteractive ? () => scheduleClose() : undefined}
+                  // The pointer may rest on the hint and read, select or copy it (WCAG 2.1 SC 1.4.13):
+                  // entering cancels the exit grace, and leaving it starts the grace again, so
+                  // travelling between the trigger and the card never loses the reading.
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === 'touch') return;
+                    isPointerInPopupRef.current = true;
+                    cancelTimers();
+                  }}
+                  onPointerLeave={(event) => {
+                    if (event.pointerType === 'touch') return;
+                    isPointerInPopupRef.current = false;
+                    scheduleClose();
+                  }}
                   // A keyboard arriving in the card holds it open for as long as it stays there.
                   onFocus={isInteractive ? () => cancelTimers() : undefined}
                   onBlur={isInteractive ? (event: React.FocusEvent<HTMLDivElement>) => {

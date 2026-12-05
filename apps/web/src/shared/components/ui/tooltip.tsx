@@ -6,7 +6,14 @@ import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
 import { cn } from '@/shared/lib/utils';
 
 export const DEFAULT_TOOLTIP_DELAY_MS = 350;
-export const DEFAULT_TOOLTIP_CLOSE_DELAY_MS = 0;
+/**
+ * The exit grace every hint keeps after the pointer leaves its trigger, and the one a browsing card
+ * has always kept. It is what lets a slow pointer cross the gap into the popup instead of losing
+ * the hint on the way (WCAG 2.1 SC 1.4.13, Hoverable); the hint then stays while the pointer is on
+ * it and closes this long after leaving both.
+ */
+export const TOOLTIP_HOVER_GRACE_MS = 160;
+export const DEFAULT_TOOLTIP_CLOSE_DELAY_MS = TOOLTIP_HOVER_GRACE_MS;
 export const DEFAULT_TOOLTIP_TIMEOUT_MS = 400;
 
 export interface TooltipGroupContextValue {
@@ -203,6 +210,11 @@ export interface TooltipContentProps extends Omit<TooltipPrimitive.Popup.Props, 
   align?: TooltipPrimitive.Positioner.Props['align'];
   sideOffset?: number;
   anchor?: TooltipPrimitive.Positioner.Props['anchor'];
+  /**
+   * The popup takes pointer events, so the pointer can move from the trigger into it to read,
+   * select and copy the hint (WCAG 2.1 SC 1.4.13, Hoverable). Only a readout that follows the
+   * pointer and must not block the marks beneath it opts out.
+   */
   interactive?: boolean;
   className?: string;
 }
@@ -212,7 +224,7 @@ function TooltipContent({
   align = 'center',
   sideOffset = 6,
   anchor,
-  interactive = false,
+  interactive = true,
   className,
   children,
   ...props
@@ -477,6 +489,8 @@ interface DelegatedTipState {
 }
 
 const DELEGATED_SWITCH_DELAY_MS = 80;
+/** The exit grace that lets the pointer cross from the trigger into the open card. */
+const DELEGATED_EXIT_GRACE_MS = 150;
 
 function isOverflowing(element: HTMLElement): boolean {
   return element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1;
@@ -490,6 +504,7 @@ function isOverflowing(element: HTMLElement): boolean {
 function DelegatedTooltipLayer() {
   const [target, setTarget] = React.useState<DelegatedTipState | null>(null);
   const popupId = React.useId();
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
   const group = useTooltipGroup();
   const groupRef = React.useRef(group);
   React.useLayoutEffect(() => {
@@ -511,6 +526,9 @@ function DelegatedTooltipLayer() {
       if (!(node instanceof Element)) return null;
       return node.closest<HTMLElement>('[data-tip]');
     };
+
+    const isInsidePopup = (node: EventTarget | null): boolean =>
+      node instanceof Node && popupRef.current?.contains(node) === true;
 
     const canShow = (element: HTMLElement): string | null => {
       const text = element.dataset.tip?.trim();
@@ -553,13 +571,18 @@ function DelegatedTooltipLayer() {
 
     const onPointerMove = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
+      // The pointer is reading the open card: keep it up while it is there.
+      if (isInsidePopup(event.target)) {
+        cancel();
+        return;
+      }
       const element = findTipElement(event.target);
       if (element === hovered) return;
       hovered = element;
       cancel();
       if (!element) {
         if (isShowing && !focused) {
-          pending = setTimeout(hide, DELEGATED_SWITCH_DELAY_MS);
+          pending = setTimeout(hide, DELEGATED_EXIT_GRACE_MS);
         }
         return;
       }
@@ -578,13 +601,20 @@ function DelegatedTooltipLayer() {
     };
 
     const onFocusIn = (event: FocusEvent) => {
+      if (isInsidePopup(event.target)) {
+        cancel();
+        return;
+      }
       const element = findTipElement(event.target);
       focused = element && element.matches(':focus-visible') ? element : null;
       if (focused) show(focused);
     };
 
-    const onFocusOut = () => {
+    const onFocusOut = (event: FocusEvent) => {
+      // A press inside the card focuses it so its text can be selected; that is not the trigger
+      // losing its reading.
       focused = null;
+      if (isInsidePopup(event.relatedTarget)) return;
       if (!hovered) hide();
     };
 
@@ -597,6 +627,7 @@ function DelegatedTooltipLayer() {
       ) !== null;
 
     const onPointerDown = (event: PointerEvent) => {
+      if (isInsidePopup(event.target)) return;
       hovered = null;
       if (event.pointerType === 'touch') {
         const element = findTipElement(event.target);
@@ -626,7 +657,7 @@ function DelegatedTooltipLayer() {
     };
 
     const onTouchStartOutside = (event: TouchEvent) => {
-      if (!isShowing) return;
+      if (!isShowing || isInsidePopup(event.target)) return;
       const element = findTipElement(event.target);
       if (!element || element !== activeTouchElement) {
         activeTouchElement = null;
@@ -706,6 +737,7 @@ function DelegatedTooltipLayer() {
       }}
     >
       <TooltipContent
+        ref={popupRef}
         id={popupId}
         anchor={target.element}
         side={target.side}

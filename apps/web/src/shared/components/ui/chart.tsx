@@ -157,29 +157,32 @@ export function ChartContainer({
       }
     };
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') dismissTouchTooltip();
-    };
-
     document.addEventListener('pointerdown', onOutsideTouchOrPointer, true);
     document.addEventListener('touchstart', onOutsideTouchOrPointer, { capture: true, passive: true });
     document.addEventListener('scroll', dismissTouchTooltip, { capture: true, passive: true });
     document.addEventListener('visibilitychange', dismissTouchTooltip);
     window.addEventListener('blur', dismissTouchTooltip);
-    document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', onOutsideTouchOrPointer, true);
       document.removeEventListener('touchstart', onOutsideTouchOrPointer, true);
       document.removeEventListener('scroll', dismissTouchTooltip, true);
       document.removeEventListener('visibilitychange', dismissTouchTooltip);
       window.removeEventListener('blur', dismissTouchTooltip);
-      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [dismissTouchTooltip, isTouchEngaged]);
 
   const noteActiveTooltipKey = React.useCallback((key: string) => {
     lastActiveKeyRef.current = key;
   }, []);
+
+  // Escape dismisses a chart readout without moving the pointer off the mark (WCAG 2.1 SC 1.4.13).
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && lastActiveKeyRef.current !== '') dismissTouchTooltip();
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [dismissTouchTooltip]);
 
   const contextValue = React.useMemo<ChartContextValue>(
     () => ({

@@ -1,12 +1,14 @@
 import React from 'react';
 import { Popover, PopoverContent } from '@/shared/components/ui/popover';
-import { TipCardView, TooltipContent, TooltipRoot } from '@/shared/components/ui/tooltip';
+import { TipCardView, TooltipContent, TooltipRoot, TOOLTIP_HOVER_GRACE_MS } from '@/shared/components/ui/tooltip';
 import { readTipCard, tipCardText, type TipCard } from '../../../shared/components/common/tipCard';
 import { RequestFailureDetail } from './RequestFailureDetail';
 import { hoverIntentDelay, noteHintClosed, repeatsVisibleText } from '../../../shared/components/common/tooltipIntent';
 import './requestMarks.css';
 
 const TOOLTIP_SWITCH_DELAY_MS = 100;
+/** The exit grace that lets the pointer cross from a cell into the open reading. */
+const TOOLTIP_EXIT_GRACE_MS = TOOLTIP_HOVER_GRACE_MS;
 const POPUP_CLASS = 'request-cell-tooltip';
 
 /** Plain cells keep the virtualized mount cheap; one list-owned popup reads their current labels. */
@@ -113,15 +115,17 @@ export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObj
       pending = setTimeout(() => {
         if (focused) activate(focused);
         else dismiss();
-      }, TOOLTIP_SWITCH_DELAY_MS);
+      }, TOOLTIP_EXIT_GRACE_MS);
     };
     const handleFocusIn = (event: FocusEvent) => {
       const element = findTarget(event.target);
       focused = element && element.matches(':focus-visible') ? element : null;
       if (focused) activate(focused);
     };
-    const handleFocusOut = () => {
+    const handleFocusOut = (event: FocusEvent) => {
+      // A press inside the popup focuses it so its text can be selected; the hint stays.
       focused = null;
+      if (isInsidePopup(event.relatedTarget)) return;
       if (!hovered || hovered === pressed) dismiss();
     };
     const handlePointerDown = (event: PointerEvent) => {

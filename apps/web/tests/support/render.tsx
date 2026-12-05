@@ -54,7 +54,7 @@ export function renderWithOmc(ui: React.ReactNode, options: RenderOptions = {}):
   const tree = (
     <QueryClientProvider client={client}>
       <I18nProvider>
-        <TooltipProvider delay={350} closeDelay={0}>
+        <TooltipProvider delay={350}>
           <Toaster />
           <ConfirmDialogHost />
           {routed}
