@@ -817,13 +817,14 @@ test('API Connections helpers', () => {
   assert.equal(mixed.failed, 1);
   assert.equal(mixed.okKeys > 0 && mixed.failedKeys > 0, true);
 
-  // Hide balance display for disabled connections, including optimistic toggles.
-  const disabledSet = new Set(['openai-compat-2']);
+  // An optimistic enable can reuse a reading fetched while the row was disabled. Only the live
+  // list decides which rows are enabled, so the reverse switch still hides a cached reading.
+  const liveEnabledIds = new Set([deepSeekItem.provider_id, openRouterItem.provider_id]);
   const enabledMap = filterEnabledConnectionBalances(
     [deepSeekItem, { ...openRouterItem, disabled: true }, { ...openRouterItem, provider_id: 'openai-compat-2' }],
-    disabledSet,
+    liveEnabledIds,
   );
-  assert.deepEqual([...enabledMap.keys()], ['openai-compat-0']);
+  assert.deepEqual([...enabledMap.keys()], [deepSeekItem.provider_id, openRouterItem.provider_id]);
 
   // Drawer balance-cache routing follows the current saved status rather than the snapshot
   // captured when the drawer opened.

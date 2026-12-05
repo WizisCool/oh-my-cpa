@@ -72,8 +72,8 @@ interface ApiConnectionTableProps {
   refreshingBalanceIds?: ReadonlySet<string>;
   /** Refreshes a single connection's balance and limit readings. */
   onRefreshBalance?: (apiConnection: ProviderItem) => void;
-  /** Refreshes a balance-capable connection once its switch write has succeeded. */
-  onToggleBalance?: (apiConnection: ProviderItem) => void;
+  /** Refreshes after a successful switch write and reports whether it supplied a reading. */
+  onToggleBalance?: (apiConnection: ProviderItem) => Promise<boolean>;
   providerIcons: Record<string, string>;
   /** Logos published by installed plugins, keyed by the OAuth provider they register. */
   pluginLogos?: PluginOAuthLogos;
@@ -171,28 +171,39 @@ export function ApiConnectionTable({
   // field is a full save that also rewrites CPA's entry; the glyph is the only overlay-only rename,
   // so it stays painted on touch screens and phones.
   const [renamingID, setRenamingID] = React.useState<string | null>(null);
-  // Only a switch operation advances a row's revision. Tags and the facts line read it to tell a
-  // toggle from a refresh, poll or list update, so those never replay an entrance.
-  const [tagMotionRevisions, setTagMotionRevisions] = React.useState<Map<string, number>>(() => new Map());
-  const advanceTagMotion = React.useCallback((id: string) => {
-    setTagMotionRevisions((current) => {
-      const next = new Map(current);
-      next.set(id, (current.get(id) ?? 0) + 1);
-      return next;
-    });
-  }, []);
-  const tagMotionRevision = React.useCallback((id: string) => tagMotionRevisions.get(id) ?? 0, [tagMotionRevisions]);
+  const [switchMotion, setSwitchMotion] = React.useState<Map<string, ConnectionSwitchMotion>>(() => new Map());
+  // The optimistic status and its balance reading can arrive in separate renders. Consume an
+  // enable's intent with the first drawable badge so the name and badge move in the same commit.
+  let nextSwitchMotion: typeof switchMotion | undefined;
+  for (const record of apiConnections) {
+    const motion = switchMotion.get(record.id);
+    if (!motion?.pending || motion.pending.isEnabled !== !record.disabled) continue;
+    if (motion.pending.isWaitingForBalance && !balancesByConnectionId?.get(record.id)?.keys.length) continue;
+    nextSwitchMotion ??= new Map(switchMotion);
+    nextSwitchMotion.set(record.id, { revision: motion.revision + 1 });
+  }
+  if (nextSwitchMotion) setSwitchMotion(nextSwitchMotion);
+  const tagMotionRevision = (id: string) => switchMotion.get(id)?.revision ?? 0;
   const handleToggle = React.useCallback((record: ProviderItem, checked: boolean) => {
-    advanceTagMotion(record.id);
-    void toggleApiConnectionStatus(record.id, checked).then((isApplied) => {
-      if (!isApplied) {
-        // The optimistic rollback is the same switch operation, so it gets its own settled move.
-        advanceTagMotion(record.id);
-        return;
+    const refreshBalance = canRefreshConnectionBalance(record) ? onToggleBalance : undefined;
+    const pending = { isEnabled: checked, isWaitingForBalance: checked && Boolean(refreshBalance) };
+    setSwitchMotion((current) => new Map(current).set(record.id, {
+      revision: current.get(record.id)?.revision ?? 0,
+      pending,
+    }));
+    void toggleApiConnectionStatus(record.id, checked).then(async (isApplied) => {
+      if (isApplied) {
+        const hasReading = await refreshBalance?.(record);
+        if (!pending.isWaitingForBalance || hasReading) return;
       }
-      if (canRefreshConnectionBalance(record)) onToggleBalance?.(record);
+      // A failed write or empty refresh ends the intent; a later poll must not play its animation.
+      setSwitchMotion((current) => {
+        const motion = current.get(record.id);
+        if (motion?.pending !== pending) return current;
+        return new Map(current).set(record.id, { revision: motion.revision });
+      });
     });
-  }, [advanceTagMotion, onToggleBalance, toggleApiConnectionStatus]);
+  }, [onToggleBalance, toggleApiConnectionStatus]);
 
   // ── Shared helpers ────────────────────────────────────────────────────────
   /**
@@ -318,12 +329,12 @@ export function ApiConnectionTable({
                   isVisible={Boolean(balanceItem && balanceSummary)}
                   revision={tagMotionRevision(record.id)}
                 >
-                  {balanceItem && balanceSummary && (
+                  {(isEntering) => balanceItem && balanceSummary && (
                     <ApiConnectionBalanceBadge
                       item={balanceItem}
                       summary={balanceSummary}
                       calendars={deepSeekHolidays}
-                      isRefreshing={isRefreshingBalance}
+                      isRefreshing={isRefreshingBalance && !isEntering}
                       onRefresh={onRefreshBalance ? () => onRefreshBalance(record) : undefined}
                     />
                   )}
@@ -592,13 +603,13 @@ export function ApiConnectionTable({
             isVisible={Boolean(balanceItem && balanceSummary)}
             revision={tagMotionRevision(record.id)}
           >
-            {balanceItem && balanceSummary && (
+            {(isEntering) => balanceItem && balanceSummary && (
               <ApiConnectionBalanceBadge
                 isStatic
                 item={balanceItem}
                 summary={balanceSummary}
                 calendars={deepSeekHolidays}
-                isRefreshing={isRefreshingBalance}
+                isRefreshing={isRefreshingBalance && !isEntering}
               />
             )}
           </ApiConnectionTagPresence>
@@ -725,6 +736,11 @@ export function ApiConnectionTable({
   );
 }
 
+interface ConnectionSwitchMotion {
+  revision: number;
+  pending?: { isEnabled: boolean; isWaitingForBalance: boolean };
+}
+
 const apiConnectionKey = (apiConnection: ProviderItem) => apiConnection.id;
 
 /** A stored provider can be read when its endpoint supports it and any separate account key exists. */
@@ -752,7 +768,7 @@ function ApiConnectionIdentityText({ className, hasFacts, revision, children }: 
   const drawnRevision = React.useRef(revision);
   const isSwitchChange = drawnRevision.current !== revision;
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     drawnRevision.current = revision;
   }, [revision]);
 

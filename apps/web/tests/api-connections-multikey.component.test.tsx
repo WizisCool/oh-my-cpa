@@ -604,6 +604,92 @@ it('animates a connection tag only when a switch revision changes', async () => 
   } finally { view.unmount(); }
 });
 
+it.each([
+  'same commit', 'separate commits', 'late reading', 'refresh without a reading',
+])('coordinates the balance reveal with switching and refreshing (%s)', async (timing) => {
+  const row = {
+    id: 'openai-compat-0', family: 'openai-compatibility', name: 'OpenRouter',
+    protocol: 'OpenAI Chat Completions', base_url: 'https://openrouter.ai/api/v1',
+    disabled: true, key_configured: true, balance_key_configured: true,
+  } satisfies ProviderItem;
+  const item: ProviderBalanceItem = {
+    provider_id: row.id, official_provider: 'openrouter', display_name: row.name, base_url: row.base_url,
+    keys: [{ key_index: 0, key_mask: 'masked', status: 'ok', openrouter: { total_credits: 100, total_usage: 40, remaining_credits: 60 } }],
+  };
+  const balances = new Map([[row.id, item]]);
+  const toggleApiConnectionStatus = vi.fn().mockResolvedValue(true);
+  const onToggleBalance = vi.fn().mockResolvedValue(timing !== 'refresh without a reading');
+  const props = {
+    isApiConnectionsLoading: false, emptyText: 'Empty', traffic: undefined, providerIcons: {},
+    toggleApiConnectionStatus, onToggleBalance, onRefreshBalance: vi.fn(), busyApiConnectionIds: new Set<string>(),
+    deleteApiConnectionMutation: { mutate: vi.fn(), isPending: false } as never,
+    handleOpenEdit: vi.fn(), setIconPickerOpen: vi.fn(), setTargetApiConnectionForIcon: vi.fn(), onRename: async () => true,
+  };
+  const initial = { disabled: true, isRefreshing: false, hasReading: true };
+  const state = React.createRef<(next: typeof initial) => void>();
+  function TableHarness() {
+    const [{ disabled, isRefreshing, hasReading }, setState] = React.useState(initial);
+    React.useImperativeHandle(state, () => setState, []);
+    return (
+      <MotionScope>
+        <ApiConnectionTable {...props} apiConnections={[{ ...row, disabled }]}
+          balancesByConnectionId={hasReading ? balances : undefined}
+          refreshingBalanceIds={new Set(isRefreshing ? [row.id] : [])} />
+      </MotionScope>
+    );
+  }
+  const view = renderWithOmc(<TableHarness />);
+  const enable = () => state.current!({ disabled: false, isRefreshing: true, hasReading: true });
+  try {
+    const clickSwitch = () => fireEvent.click(screen.getByRole('switch', { name: 'Switch: OpenRouter' }));
+    const identity = screen.getByTestId('api-connection-facts').parentElement!;
+    if (timing === 'same commit') {
+      toggleApiConnectionStatus.mockImplementationOnce(async () => {
+        enable();
+        return true;
+      });
+      clickSwitch();
+    } else {
+      const hasLateReading = timing !== 'separate commits';
+      await act(async () => {
+        clickSwitch();
+        if (hasLateReading) {
+          state.current!({ disabled: false, isRefreshing: true, hasReading: false });
+        }
+      });
+      expect(onToggleBalance).toHaveBeenCalledOnce();
+      if (hasLateReading) {
+        expect(screen.queryByTestId('api-connection-balance-badge')).toBeNull();
+        expect(identity.style.transform).toBe('translateY(11px)');
+      }
+      act(() => state.current!({ disabled: false, isRefreshing: timing === 'separate commits', hasReading: true }));
+    }
+    const badge = screen.getByTestId('api-connection-balance-badge');
+    if (timing === 'refresh without a reading') {
+      // A later poll is unrelated to the completed switch refresh.
+      expect(badge.parentElement?.style.opacity).not.toBe('0');
+      return;
+    }
+    expect(identity.style.transform).toBe('translateY(11px)');
+    expect(badge.parentElement?.style.opacity).toBe('0');
+    expect(badge.getAttribute('aria-busy')).toBeNull();
+    await waitFor(() => expect(badge.parentElement?.style.opacity).toBe('1'));
+    if (timing === 'late reading') {
+      expect(badge.getAttribute('aria-busy')).toBeNull();
+    } else {
+      await waitFor(() => expect(badge.getAttribute('aria-busy')).toBe('true'));
+    }
+    await waitFor(() => expect(identity.style.transform).toBe('none'));
+    expect(onToggleBalance).toHaveBeenCalledOnce();
+
+    act(() => state.current!({ disabled: false, isRefreshing: false, hasReading: false }));
+    await waitFor(() => expect(screen.queryByTestId('api-connection-balance-badge')).toBeNull());
+    // The reappearing cached reading is not a second switch arrival.
+    act(() => state.current!({ disabled: false, isRefreshing: false, hasReading: true }));
+    expect(screen.getByTestId('api-connection-balance-badge').parentElement?.style.opacity).not.toBe('0');
+  } finally { view.unmount(); }
+});
+
 it('refreshes a balance-capable connection once after every applied switch', async () => {
   const rows: ProviderItem[] = [
     {
@@ -646,7 +732,7 @@ it('refreshes a balance-capable connection once after every applied switch', asy
     },
   ];
   const toggleApiConnectionStatus = vi.fn().mockResolvedValue(true);
-  const onToggleBalance = vi.fn();
+  const onToggleBalance = vi.fn().mockResolvedValue(true);
   const view = renderWithOmc(
     <ApiConnectionTable
       apiConnections={rows}

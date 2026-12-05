@@ -262,14 +262,14 @@ export const ApiConnectionsPage: React.FC = () => {
     onSuccess: (data) => updateApiConnectionBalancesCache(queryClient, data),
   });
 
-  const disabledConnectionIds = React.useMemo(
-    () => new Set(apiConnections.filter((conn) => conn.disabled).map((conn) => conn.id)),
+  const enabledConnectionIds = React.useMemo(
+    () => new Set(apiConnections.filter((conn) => !conn.disabled).map((conn) => conn.id)),
     [apiConnections],
   );
 
   const balancesByConnectionId = React.useMemo(
-    () => filterEnabledConnectionBalances(balancesQuery.data?.providers, disabledConnectionIds),
-    [balancesQuery.data, disabledConnectionIds],
+    () => filterEnabledConnectionBalances(balancesQuery.data?.providers, enabledConnectionIds),
+    [balancesQuery.data, enabledConnectionIds],
   );
 
   // An API connection has a balance to refresh once it is enabled and the server can read it:
@@ -322,8 +322,10 @@ export const ApiConnectionsPage: React.FC = () => {
       } else if (announce) {
         toast.success(t(balanceCopyKeys(refreshed?.official_provider ?? '').refreshedOneToast, { name: apiConnection.name }));
       }
+      return Boolean(refreshed?.keys.length);
     } catch (err) {
       toast.error(describeError(err));
+      return false;
     } finally {
       const remaining = (counts.get(apiConnection.id) ?? 1) - 1;
       if (remaining > 0) counts.set(apiConnection.id, remaining);
@@ -339,9 +341,9 @@ export const ApiConnectionsPage: React.FC = () => {
 
   // A switch refreshes once per applied toggle. It stays quiet on success because the switch and
   // the refreshed tag already say what happened; a failure still reports itself.
-  const handleToggleBalance = React.useCallback((apiConnection: ProviderItem) => {
-    void runConnectionBalanceRefresh(apiConnection, false);
-  }, [runConnectionBalanceRefresh]);
+  const handleToggleBalance = React.useCallback((apiConnection: ProviderItem) => (
+    runConnectionBalanceRefresh(apiConnection, false)
+  ), [runConnectionBalanceRefresh]);
 
   const handleStoredBalanceUpdated = React.useCallback((item: ProviderBalanceItem) => (
     updateApiConnectionBalancesCache(queryClient, { providers: [item] }, { provider_id: item.provider_id })
