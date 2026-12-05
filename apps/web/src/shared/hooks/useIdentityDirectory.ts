@@ -171,23 +171,14 @@ function computeIdentityProjection(data: IdentityDirectoryResponse): IdentityDir
 
   const archivedProvidersByKey = new Map<string, ArchivedProviderItem>();
   const archivedProviderIcons = new Map<string, string>();
-  const ambiguousKeys = new Set<string>();
+  // A credential's provider_key can be a shared protocol label (e.g. codex).
+  // Its artwork stays indexed by auth_index; only provider snapshots can brand a provider key.
   for (const item of data.archived_providers ?? []) {
     const key = item.provider_key?.trim().toLowerCase();
     if (!key) continue;
     archivedProvidersByKey.set(key, item);
-    if (item.is_ambiguous) {
-      ambiguousKeys.add(key);
-    } else if (item.icon_id?.trim()) {
+    if (!item.is_ambiguous && item.icon_id?.trim()) {
       archivedProviderIcons.set(key, item.icon_id.trim());
-    }
-  }
-  for (const item of data.archived_credentials ?? []) {
-    if (item.kind === 'apikey' && !item.is_ambiguous && item.icon_id?.trim() && item.provider_key?.trim()) {
-      const key = item.provider_key.trim().toLowerCase();
-      if (!ambiguousKeys.has(key) && !archivedProviderIcons.has(key)) {
-        archivedProviderIcons.set(key, item.icon_id.trim());
-      }
     }
   }
 

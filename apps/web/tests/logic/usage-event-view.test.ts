@@ -15,6 +15,7 @@ import {
   hasExplicitEventQuery,
 } from '../../src/shared/types/usageEventQuery.ts';
 import { targetIdentity } from '../../src/features/dashboard/components/routing/routingIdentity.ts';
+import { getIdentityDirectoryProjection } from '../../src/shared/hooks/useIdentityDirectory.ts';
 import { EVENT_AUTO_REFRESH_MS } from '../../src/shared/types/usageEventCadence.ts';
 import { pluginMultiPortalKeys, pluginOAuthProviderLogos, pluginOAuthProviderTitles } from '../../src/shared/types/pluginOAuthProviders.ts';
 import {
@@ -1881,6 +1882,32 @@ test('usage event view', () => {
   assert.deepEqual(twoStopMix('a', 'b', -1), twoStopMix('a', 'b', 0), 'a position below the scale clamps to its low end');
   assert.deepEqual(twoStopMix('a', 'b', 2), twoStopMix('a', 'b', 1), 'a position above the scale clamps to its high end');
   assert.deepEqual(twoStopMix('a', 'b', Number.NaN), twoStopMix('a', 'b', 0), 'a broken reading sits at the low end');
+});
+
+test('a recorded protocol keeps its own mark while archived API-key connections retain theirs', () => {
+  const customIcon = 'custom:0123456789abcdef0123456789abcdef';
+  const providerKey = 'openai-compatible-subq ai';
+  const { archive, credentials, configuredProviders } = getIdentityDirectoryProjection({
+    providers: [],
+    credentials: [],
+    plugins: [],
+    provider_icons: {},
+    archived_credentials: [
+      { auth_index: 'subq-key', kind: 'apikey', provider_key: 'codex', provider_family: 'codex', provider_name: 'SubQ AI', icon_id: customIcon },
+      { auth_index: 'deepseek-key', kind: 'apikey', provider_key: 'codex', provider_family: 'codex', provider_name: 'DeepSeek', icon_id: 'DeepSeek' },
+    ],
+    archived_providers: [
+      { provider_key: providerKey, kind: 'ai_provider', name: 'SubQ AI', family: 'openai-compatibility', icon_id: customIcon },
+    ],
+    catalog_status: { providers_known: true, credentials_known: true, plugins_known: true },
+  });
+  const mark = (record: Pick<UsageEvent, 'provider'> & Partial<UsageEvent>) =>
+    resolveProviderInfo(record as UsageEvent, credentials, {}, configuredProviders, {}, false, undefined, undefined, archive).iconId;
+
+  assert.equal(mark({ provider: 'codex' }), 'Codex', 'a provider facet has no credential index');
+  assert.equal(mark({ provider: 'codex', auth_index: 'subq-key', auth_type: 'apikey' }), customIcon);
+  assert.equal(mark({ provider: 'codex', auth_index: 'deepseek-key', auth_type: 'apikey' }), 'DeepSeek');
+  assert.equal(mark({ provider: providerKey }), customIcon, 'a provider snapshot names the archived connection');
 });
 
 test('archived providers and credentials preserve names, custom marks, portals, and key masks after deletion', async () => {
