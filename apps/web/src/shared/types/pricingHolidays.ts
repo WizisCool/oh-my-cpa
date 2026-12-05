@@ -137,14 +137,6 @@ export function isValidHolidayCalendar(value: string): boolean {
   return Object.prototype.hasOwnProperty.call(COMPILED_HOLIDAY_CALENDARS, normalizeHolidayCalendar(value));
 }
 
-function inCivilDateRanges(ymd: number, ranges: readonly CivilDateRange[]): boolean {
-  for (const range of ranges) {
-    if (ymd < range.start) return false;
-    if (ymd <= range.end) return true;
-  }
-  return false;
-}
-
 /**
  * Validates, sorts, and merges overlapping or adjacent civil-date exclusions.
  * Returns null if any entry is invalid or the list exceeds the server bound.
@@ -194,30 +186,4 @@ export function groupContiguousWeekdays(weekdays: readonly number[]): Array<[num
     else runs.push([day, day]);
   }
   return runs;
-}
-
-/**
- * Reports whether `ymd` is permitted by the tier's holiday calendar and custom
- * exclusions. Fails closed on unknown calendars or malformed stored specs.
- */
-export function excludeDatesAllowYMD(
-  ymd: number,
-  holidayCalendar: string | undefined,
-  excludeDates: readonly string[] | undefined,
-): boolean {
-  const calendar = normalizeHolidayCalendar(holidayCalendar);
-  if (calendar === '' && (!excludeDates || excludeDates.length === 0)) return true;
-  if (calendar !== '') {
-    if (!isValidHolidayCalendar(calendar)) return false;
-    const ranges = COMPILED_HOLIDAY_CALENDARS[calendar];
-    if (!ranges || inCivilDateRanges(ymd, ranges)) return false;
-  }
-  if (excludeDates) {
-    for (const raw of excludeDates) {
-      const range = parseExcludeDateSpec(raw);
-      if (!range) return false;
-      if (ymd >= range.start && ymd <= range.end) return false;
-    }
-  }
-  return true;
 }

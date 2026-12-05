@@ -65,6 +65,9 @@ import { EmptyState } from '../../../shared/components/common/EmptyState';
 import { Pager } from '../../../shared/components/common/Pager';
 import { Tooltip } from '../../../shared/components/common/Tooltip';
 import { Tag } from '../../../shared/components/common/Tag';
+import { Fold } from '../../../shared/components/common/Fold';
+import { SectionHeading } from '../../../shared/components/common/SectionHeading';
+import { AnimatePresence, MotionScope, m, useIsPresent, useSpringTransition } from '../../../shared/motion';
 
 function formatTierWeekdays(t: TFunc, weekdays: readonly number[] | undefined): string {
   if (!weekdays || weekdays.length === 0) return '';
@@ -371,13 +374,16 @@ export const PriceSchedule: React.FC<{
 /**
  * A tier's window, billing clock, active weekdays, and holiday/date exclusions.
  * Hours, weekdays, and dates are read on the vendor's billing clock; nothing is
- * converted on the way to the server.
+ * converted on the way to the server. "All day" switches the hours off in place rather than
+ * taking the field away, so the clock beside it never moves.
  */
 const WindowField: React.FC<{
   draft: TierDraft;
   onChange: (patch: Partial<TierDraft>) => void;
   action?: React.ReactNode;
-}> = ({ draft, onChange, action }) => {
+  /** The refused save's message when it was these hours that blocked it. */
+  hoursErrorId?: string;
+}> = ({ draft, onChange, action, hoursErrorId }) => {
   const t = useT();
   const consoleZone = useTimeZone();
   const [isAddingDates, setIsAddingDates] = React.useState(false);
@@ -403,25 +409,25 @@ const WindowField: React.FC<{
 
   return (
     <div className={styles['tier-window-block']}>
-      <div className={styles['tier-condition']}>
-        <Checkbox checked={draft.isAllDay} onCheckedChange={(checked) => onChange({ isAllDay: checked })}>
-          {t('pricing.editor.window_all_day')}
-        </Checkbox>
-        {action}
-      </div>
       <div className={styles['tier-window']}>
-        {!draft.isAllDay && (
-          <div className={styles['tier-field']}>
-            <span>{t('pricing.editor.window_range')}</span>
+        <div className={styles['tier-field']}>
+          <span>{t('pricing.editor.window_range')}</span>
+          <div className={styles['tier-range']}>
             <TimeRangeField
               startValue={draft.windowStart}
               endValue={draft.windowEnd}
+              disabled={draft.isAllDay}
               aria-label={t('pricing.editor.window_range')}
+              aria-invalid={Boolean(hoursErrorId)}
+              aria-describedby={hoursErrorId}
               onChange={({ start, end }) => onChange({ windowStart: start, windowEnd: end })}
             />
+            <Checkbox checked={draft.isAllDay} onCheckedChange={(checked) => onChange({ isAllDay: checked })}>
+              {t('pricing.editor.window_all_day')}
+            </Checkbox>
           </div>
-        )}
-        <div className={styles['tier-field']}>
+        </div>
+        <div className={cn(styles['tier-field'], styles['tier-zone'])}>
           <span>{t('pricing.editor.window_zone')}</span>
           <SearchSelect
             label={t('pricing.editor.window_zone')}
@@ -436,12 +442,13 @@ const WindowField: React.FC<{
             data-testid="pricing-tier-time-zone"
           />
         </div>
-        {hasHours && shift !== 0 && (
-          <span className={styles['tier-note']}>
-            {t('pricing.editor.window_as_local', { start: shiftClockText(draft.windowStart, shift), end: shiftClockText(draft.windowEnd, shift) })}
-          </span>
-        )}
+        {action}
       </div>
+      {hasHours && shift !== 0 && (
+        <span className={styles['tier-note']}>
+          {t('pricing.editor.window_as_local', { start: shiftClockText(draft.windowStart, shift), end: shiftClockText(draft.windowEnd, shift) })}
+        </span>
+      )}
 
       <div className={styles['tier-field']}>
         <span>{t('pricing.editor.window_weekdays')}</span>
@@ -472,12 +479,13 @@ const WindowField: React.FC<{
           >
             {t('pricing.editor.exclude_cn_holidays')}
           </Checkbox>
-          {!isAddingDates && !isExcludeLimitReached && (
+          {!isExcludeLimitReached && (
             <Button
               size="sm"
-              variant="ghost"
+              variant={isAddingDates ? 'active' : 'ghost'}
               icon={<PlusOutlined />}
-              onClick={() => setIsAddingDates(true)}
+              aria-expanded={isAddingDates}
+              onClick={() => setIsAddingDates((open) => !open)}
               data-testid="pricing-tier-add-exclude-dates"
             >
               {t('pricing.editor.exclude_dates_add')}
@@ -485,28 +493,7 @@ const WindowField: React.FC<{
           )}
         </div>
 
-        {draft.excludeDates.length > 0 && (
-          <div className={styles['tier-exclude-tags']} data-testid="pricing-tier-exclude-tags">
-            {draft.excludeDates.map((spec) => {
-              const display = formatExcludeSpec(spec);
-              return (
-                <Tag key={spec} size="small" className={styles['tier-exclude-tag']}>
-                  <span>{display}</span>
-                  <button
-                    type="button"
-                    className={styles['tier-exclude-remove']}
-                    aria-label={t('pricing.editor.exclude_date_remove', { date: display })}
-                    onClick={() => onChange({ excludeDates: draft.excludeDates.filter((item) => item !== spec) })}
-                  >
-                    <CloseOutlined />
-                  </button>
-                </Tag>
-              );
-            })}
-          </div>
-        )}
-
-        {isAddingDates && !isExcludeLimitReached && (
+        <Fold isOpen={isAddingDates && !isExcludeLimitReached}>
           <div className={styles['tier-exclude-adder']} data-testid="pricing-tier-exclude-adder">
             <Input
               type="date"
@@ -538,29 +525,49 @@ const WindowField: React.FC<{
               {t('pricing.editor.exclude_date_confirm')}
             </Button>
           </div>
-        )}
-        {isCandidateInvalid && (
-          <p className={styles['field-error']} role="alert">{t('pricing.editor.tier_error_exclude_dates')}</p>
+          {isCandidateInvalid && (
+            <p className={styles['field-error']} role="alert">{t('pricing.editor.tier_error_exclude_dates')}</p>
+          )}
+        </Fold>
+
+        {draft.excludeDates.length > 0 && (
+          <div className={styles['tier-exclude-tags']} data-testid="pricing-tier-exclude-tags">
+            {draft.excludeDates.map((spec) => {
+              const display = formatExcludeSpec(spec);
+              return (
+                <Tag key={spec} size="small" className={styles['tier-exclude-tag']}>
+                  <span>{display}</span>
+                  <button
+                    type="button"
+                    className={styles['tier-exclude-remove']}
+                    aria-label={t('pricing.editor.exclude_date_remove', { date: display })}
+                    onClick={() => onChange({ excludeDates: draft.excludeDates.filter((item) => item !== spec) })}
+                  >
+                    <CloseOutlined />
+                  </button>
+                </Tag>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>
   );
 };
 
-/** The four rates of one tier, entered as multiples of the base or as prices. */
+/** The four rates of one tier, entered as multiples of the rates it sits on or as prices. */
 const TierRateFields: React.FC<{
   draft: TierDraft;
   base: RateFields | null;
-  /** What a blank rate keeps, when it is not the standard rate. */
-  blankHint?: string;
   onChange: (patch: Partial<TierDraft>) => void;
   onUnitChange: (unit: TierRateUnit) => void;
-}> = ({ draft, base, blankHint, onChange, onUnitChange }) => {
+}> = ({ draft, base, onChange, onUnitChange }) => {
   const t = useT();
   const isMultiple = draft.rateUnit === 'multiple';
   return (
     <div className={styles['tier-rates-block']}>
-      <div className={styles['tier-unit']}>
+      <div className={styles['tier-rates-head']}>
+        <span className={styles['tier-rates-label']}>{t('pricing.editor.tier_rates')}</span>
         <Segmented<TierRateUnit>
           size="sm"
           value={draft.rateUnit}
@@ -571,7 +578,6 @@ const TierRateFields: React.FC<{
             { value: 'price', label: t('pricing.editor.rate_unit_price') },
           ]}
         />
-        <span className={styles['tier-note']}>{blankHint ?? t('pricing.editor.tier_blank_hint')}</span>
       </div>
       <div className={styles['tier-rates']}>
         {RATE_KEYS.map((key) => {
@@ -603,11 +609,93 @@ const TierRateFields: React.FC<{
   );
 };
 
+/**
+ * How a tier, or a group of them, arrives and leaves: it unfolds from the place it is added and
+ * folds shut where it stood, so the editor grows under the reader's eye instead of redrawing.
+ * The animated box has no padding or border of its own (Motion measures `auto` in the state it is
+ * heading for), and clips rather than hides while it moves: a hidden box is a scroll container,
+ * which `scrollIntoView` on a card arriving inside it would scroll. The clip is not trusted to be
+ * lifted afterwards - Motion can leave a `transitionEnd` unapplied - so the box reaches past the
+ * card far enough to hold its edge ring and drop shadow whether it clips or not. Each target keeps its identity
+ * across renders, so a re-render during an exit never reads as a new target.
+ */
+function useTierFold() {
+  const settle = useSpringTransition('settle');
+  const leave = useSpringTransition('leave');
+  return React.useMemo(() => ({
+    initial: { height: 0, opacity: 0, overflow: 'clip' },
+    animate: { height: 'auto', opacity: 1, transition: settle, transitionEnd: { overflow: 'visible' } },
+    exit: { height: 0, opacity: 0, overflow: 'clip', transition: leave },
+  }), [settle, leave]);
+}
+
+/**
+ * A tier or group inside the fold. Once it starts to leave it is inert: its handlers still hold
+ * the drafts from before the removal, and a click on the folding card would write it back.
+ */
+const FoldItem: React.FC<{ fold: ReturnType<typeof useTierFold>; children: React.ReactNode }> = ({ fold, children }) => {
+  const isPresent = useIsPresent();
+  return (
+    <m.div className={styles['tier-fold']} inert={!isPresent} initial={fold.initial} animate={fold.animate} exit={fold.exit}>
+      {children}
+    </m.div>
+  );
+};
+
+/** How long a new card is followed while its fold opens: the `settle` spring and a frame to spare. */
+const FOLLOW_MS = 400;
+
+/**
+ * One tier's card. A card the operator just added scrolls itself into view as it unfolds, so the
+ * new tier is where the eye lands rather than somewhere below the fold. Its error shows only once
+ * a save has asked for the tiers: a card still being filled in is not yet wrong.
+ */
+const TierCard: React.FC<{
+  isFresh: boolean;
+  error: React.ReactNode;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+  'data-testid'?: string;
+}> = ({ isFresh, error, action, children, 'data-testid': testId = 'pricing-tier-row' }) => {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const isFreshOnMount = React.useRef(isFresh);
+  React.useEffect(() => {
+    const card = ref.current;
+    if (!isFreshOnMount.current || !card) return undefined;
+    // The panel can only scroll as far as its content already reaches, and the fold is still
+    // opening, so the card is followed as the tiers grow rather than aimed at once: its bottom edge
+    // stays in view all the way down. Without motion the fold has already opened and one call lands.
+    const follow = () => card.scrollIntoView?.({ block: 'nearest' });
+    follow();
+    const tiers = card.closest('[data-tier-groups]');
+    if (!tiers || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(follow);
+    observer.observe(tiers);
+    const settled = window.setTimeout(() => observer.disconnect(), FOLLOW_MS);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(settled);
+    };
+  }, []);
+  return (
+    <div className={styles['tier-slot']}>
+      <div ref={ref} className={cn(styles['tier-row'], error && styles['tier-row-invalid'])} data-invalid={error ? '' : undefined} data-testid={testId}>
+        {action && <div className={styles['tier-card-action']}>{action}</div>}
+        {children}
+        {error}
+      </div>
+    </div>
+  );
+};
+
 export interface TieredPricingEditorProps {
   drafts: TierDraft[];
   /** The base rates multiples are taken from; null while the base is incomplete. */
   base: RateFields | null;
+  /** The first tier that cannot be saved, once a save has asked; null while nothing is shown. */
   invalid: { index: number; error: TierDraftError } | null;
+  /** Counts the saves the tiers refused; each one brings the refusing tier's lane forward. */
+  saveAttempt: number;
   onChange: (drafts: TierDraft[]) => void;
 }
 
@@ -616,23 +704,30 @@ const SERVICE_TIER_SUGGESTIONS = ['priority', 'fast', 'flex'];
 
 /**
  * Edits a custom price's tiers as the questions operators actually ask - "does a long prompt
- * cost more?", "is some time of day cheaper?" and "what does the priority lane cost?". Standard
- * requests keep the long-context and time-of-day sections; each service tier (priority, fast...)
- * is a lane of its own, as providers publish it: its own rates and its own long-context steps.
- * The lane switch only appears once a lane exists, so a price without one edits as before. A
- * blank rate keeps the price it sits on: the standard price, or inside a lane the lane's.
+ * cost more?", "is some time of day cheaper?" and "what does the priority lane cost?". One section
+ * holds them all behind a single row of add buttons, so a price without tiers reads as one short
+ * line rather than three empty sections; a kind of tier gets its heading and explanation once it
+ * has a tier to explain. Each service tier (priority, fast...) is a lane of its own, as providers
+ * publish it: its own rates and its own long-context steps. The lane switch only appears once a
+ * lane exists, so a price without one edits as before.
  */
-export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts, base, invalid, onChange }) => {
+export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts, base, invalid, saveAttempt, onChange }) => {
   const t = useT();
   const consoleZone = useTimeZone();
+  const fold = useTierFold();
   const lanes = serviceLanes(drafts);
   const [activeLane, setActiveLane] = React.useState('');
   const lane = lanes.includes(activeLane) ? activeLane : '';
-  // An invalid tier in another lane would otherwise block saving out of sight.
-  const invalidLane = invalid ? drafts[invalid.index]?.lane ?? '' : null;
+  // A refused save brings the refusing tier forward, even from another lane.
   React.useEffect(() => {
-    if (invalidLane !== null) setActiveLane(invalidLane);
-  }, [invalidLane, invalid?.index]);
+    if (saveAttempt > 0 && invalid) setActiveLane(drafts[invalid.index]?.lane ?? '');
+    // Only a new save attempt moves the operator; their own lane choice afterwards stands.
+  }, [saveAttempt]);
+  /** The card the last add created, which scrolls itself into view when it mounts. */
+  const freshKey = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    freshKey.current = null;
+  });
   const isFull = drafts.length >= MAX_TIERS;
   const laneBase = laneRates(drafts, lane, base);
   const laneDraft = drafts.find((draft) => draft.lane === lane && draft.kind === 'service');
@@ -642,14 +737,20 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
   const remove = (key: string) => onChange(drafts.filter((draft) => draft.key !== key));
   // A new window starts on the console's clock, the one the operator reads everything else in;
   // a vendor billing on another clock is one pick away.
-  const add = (kind: TierKind) => onChange([...drafts, newTierDraft(kind === 'context'
-    ? { kind, lane, serviceTiers: laneTiers, minPromptTokens: formatTokenCount(200_000), timeZone: consoleZone }
-    : { kind, lane, serviceTiers: laneTiers, timeZone: consoleZone })]);
+  const add = (kind: TierKind) => {
+    const draft = newTierDraft(kind === 'context'
+      ? { kind, lane, serviceTiers: laneTiers, minPromptTokens: formatTokenCount(200_000), timeZone: consoleZone }
+      : { kind, lane, serviceTiers: laneTiers, timeZone: consoleZone });
+    freshKey.current = draft.key;
+    onChange([...drafts, draft]);
+  };
   const addLane = () => {
     const used = new Set(drafts.flatMap((draft) => draft.serviceTiers));
     const suggestion = SERVICE_TIER_SUGGESTIONS.find((name) => !used.has(name));
     const id = newLaneId();
-    onChange([...drafts, newTierDraft({ kind: 'service', lane: id, serviceTiers: suggestion ? [suggestion] : [] })]);
+    const draft = newTierDraft({ kind: 'service', lane: id, serviceTiers: suggestion ? [suggestion] : [] });
+    freshKey.current = draft.key;
+    onChange([...drafts, draft]);
     setActiveLane(id);
   };
   const renameLane = (names: string[]) => {
@@ -664,164 +765,192 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
     const names = drafts.find((draft) => draft.lane === id)?.serviceTiers ?? [];
     return names.length > 0 ? names.join(' / ') : t('pricing.editor.lane_unnamed');
   };
+  const errorIdBase = React.useId();
+  const errorId = (index: number) => `${errorIdBase}-${drafts[index]?.key ?? index}`;
+  /** The id of the refused save's message on this tier, when it names `error`; else undefined. */
+  const errorIdIf = (index: number, error: TierDraftError) => (invalid?.index === index && invalid.error === error ? errorId(index) : undefined);
   const errorFor = (index: number) => (invalid?.index === index ? (
-    <p className={styles['field-error']} role="alert">{t(`pricing.editor.tier_error_${invalid.error}`)}</p>
+    <p id={errorId(index)} className={styles['field-error']} role="alert">{t(`pricing.editor.tier_error_${invalid.error}`)}</p>
   ) : null);
-  const windowField = (draft: TierDraft, action?: React.ReactNode) => (
-    <WindowField draft={draft} onChange={(patch) => update(draft.key, patch)} action={action} />
-  );
-  const removeButton = (draft: TierDraft) => (
-    <Tooltip title={t('pricing.editor.tier_remove')}>
+  const removeButton = (label: string, onClick: () => void, testId?: string) => (
+    <Tooltip title={label}>
       <Button
         variant="ghost" className="row-action-btn"
         size="sm"
         danger
         icon={<DeleteOutlined />}
-        aria-label={t('pricing.editor.tier_remove')}
-        onClick={() => remove(draft.key)}
+        aria-label={label}
+        onClick={onClick}
+        data-testid={testId}
       />
     </Tooltip>
   );
-  const rates = (draft: TierDraft, rateBase: RateFields | null, blankHint?: string) => (
+  const rates = (draft: TierDraft, rateBase: RateFields | null) => (
     <TierRateFields
       draft={draft}
       base={rateBase}
-      blankHint={blankHint}
       onChange={(patch) => update(draft.key, patch)}
       onUnitChange={(unit) => rateBase && onChange(drafts.map((item) => (item.key === draft.key ? convertTierDraftUnit(item, rateBase, unit) : item)))}
     />
   );
-  const stepBlankHint = lane ? t('pricing.editor.lane_blank_hint') : undefined;
   const sectionDrafts = (kind: TierKind) => drafts.map((draft, index) => ({ draft, index })).filter(({ draft }) => draft.lane === lane && draft.kind === kind);
   const laneIndex = laneDraft ? drafts.indexOf(laneDraft) : -1;
 
-  return (
-    <div className={styles['tier-sections']}>
-      {lanes.length > 0 && (
-        <ResponsiveSegmented<string>
-          block
-          maxInline={3}
-          value={lane}
-          onChange={setActiveLane}
-          aria-label={t('pricing.editor.lane_title')}
-          options={[
-            { value: '', label: t('pricing.editor.lane_standard') },
-            ...lanes.map((id) => ({ value: id, label: laneLabel(id) })),
-          ]}
-          data-testid="pricing-lane-switch"
-        />
-      )}
-
-      {lane && laneDraft && (
-        <section className={styles['tier-section']} data-testid="pricing-service-lane">
-          <div className={styles['tier-section-head']}>
-            <h3>{t('pricing.editor.lane_title')}</h3>
-            <Tooltip title={t('pricing.editor.lane_remove')}>
-              <Button
-                variant="ghost" className="row-action-btn"
-                size="sm"
-                danger
-                icon={<DeleteOutlined />}
-                aria-label={t('pricing.editor.lane_remove')}
-                onClick={removeLane}
-                data-testid="pricing-lane-remove"
-              />
-            </Tooltip>
+  const contextCard = (draft: TierDraft, index: number) => {
+    const threshold = parseTokenCount(draft.minPromptTokens);
+    const isPreset = threshold !== undefined && THRESHOLD_PRESETS.includes(threshold);
+    return (
+      <TierCard isFresh={draft.key === freshKey.current} error={errorFor(index)}>
+        <div className={styles['tier-condition']}>
+          <label className={styles['tier-threshold']}>
+            <span>{t('pricing.editor.context_threshold')}</span>
+            <Input
+              value={draft.minPromptTokens}
+              onChange={(event) => update(draft.key, { minPromptTokens: event.target.value })}
+              placeholder="200K"
+              suffix={t('pricing.editor.tokens_suffix')}
+              status={(threshold !== undefined && Number.isNaN(threshold)) || errorIdIf(index, 'condition') ? 'error' : undefined}
+              aria-describedby={errorIdIf(index, 'condition')}
+              data-testid="pricing-tier-threshold"
+            />
+          </label>
+          <div className={styles['tier-presets']}>
+            {THRESHOLD_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={cn(styles['tier-preset'], threshold === preset && styles['tier-preset-active'])}
+                aria-pressed={threshold === preset}
+                onClick={() => update(draft.key, { minPromptTokens: formatTokenCount(preset) })}
+              >
+                {formatTokenCount(preset)}
+              </button>
+            ))}
           </div>
-          <p className={styles['mode-hint']}>{t('pricing.editor.lane_hint')}</p>
-          <div className={cn(styles['tier-row'], invalid?.index === laneIndex && styles['tier-row-invalid'])}>
-            <label className={styles['tier-field']}>
-              <span>{t('pricing.editor.lane_tiers')}</span>
-              <SearchSelect
-                label={t('pricing.editor.lane_tiers')}
-                mode="tags"
-                value={laneTiers}
-                onChange={renameLane}
-                tokenSeparators={[',', ' ']}
-                placeholder={t('pricing.editor.lane_tiers_placeholder')}
-                options={SERVICE_TIER_SUGGESTIONS.map((name) => ({ value: name, label: name }))}
-                data-testid="pricing-lane-tiers"
-              />
-            </label>
-            {rates(laneDraft, base)}
-            {errorFor(laneIndex)}
-          </div>
-        </section>
-      )}
-
-      <section className={styles['tier-section']} data-testid="pricing-context-tiers">
-        <div className={styles['tier-section-head']}>
-          <h3>{t('pricing.editor.context_title')}</h3>
+          {removeButton(t('pricing.editor.tier_remove'), () => remove(draft.key))}
         </div>
-        <p className={styles['mode-hint']}>{t(lane ? 'pricing.editor.lane_context_hint' : 'pricing.editor.context_hint')}</p>
-        {sectionDrafts('context').map(({ draft, index }) => {
-          const threshold = parseTokenCount(draft.minPromptTokens);
-          return (
-            <div key={draft.key} className={cn(styles['tier-row'], invalid?.index === index && styles['tier-row-invalid'])} data-testid="pricing-tier-row">
-              <div className={styles['tier-condition']}>
-                <label className={styles['tier-threshold']}>
-                  <span>{t('pricing.editor.context_threshold')}</span>
-                  <Input
-                    value={draft.minPromptTokens}
-                    onChange={(event) => update(draft.key, { minPromptTokens: event.target.value })}
-                    placeholder="200K"
-                    suffix={t('pricing.editor.tokens_suffix')}
-                    status={threshold !== undefined && Number.isNaN(threshold) ? 'error' : undefined}
-                    data-testid="pricing-tier-threshold"
-                  />
-                </label>
-                {removeButton(draft)}
+        {threshold !== undefined && !Number.isNaN(threshold) && !isPreset && (
+          <span className={styles['tier-note']}>{t('pricing.editor.context_threshold_full', { n: formatTokensFull(threshold) })}</span>
+        )}
+        <div className={styles['tier-schedule']}>
+          <Checkbox checked={draft.isScheduled} onCheckedChange={(checked) => update(draft.key, { isScheduled: checked })}>
+            {t('pricing.editor.context_windowed')}
+          </Checkbox>
+          <Fold isOpen={draft.isScheduled} className={styles['tier-schedule-body']}>
+            <WindowField draft={draft} onChange={(patch) => update(draft.key, patch)} hoursErrorId={errorIdIf(index, 'window')} />
+          </Fold>
+        </div>
+        {rates(draft, laneBase)}
+      </TierCard>
+    );
+  };
+
+  const windowCard = (draft: TierDraft, index: number) => (
+    <TierCard isFresh={draft.key === freshKey.current} error={errorFor(index)}>
+      <WindowField
+        draft={draft}
+        onChange={(patch) => update(draft.key, patch)}
+        action={removeButton(t('pricing.editor.tier_remove'), () => remove(draft.key))}
+        hoursErrorId={errorIdIf(index, 'window')}
+      />
+      {rates(draft, laneBase)}
+    </TierCard>
+  );
+
+  const group = (kind: Exclude<TierKind, 'service'>) => {
+    const entries = sectionDrafts(kind);
+    const card = kind === 'context' ? contextCard : windowCard;
+    return (
+      <AnimatePresence initial={false}>
+        {entries.length > 0 && (
+          <FoldItem key={kind} fold={fold}>
+            <div className={styles['tier-group']} data-testid={kind === 'context' ? 'pricing-context-tiers' : 'pricing-window-tiers'}>
+              <div className={styles['tier-group-head']}>
+                <h4>{t(kind === 'context' ? 'pricing.editor.context_title' : 'pricing.editor.window_title')}</h4>
+                <p className={styles['mode-hint']}>{t(kind === 'context' ? (lane ? 'pricing.editor.lane_context_hint' : 'pricing.editor.context_hint') : 'pricing.editor.window_hint')}</p>
               </div>
-              <div className={styles['tier-presets']}>
-                {THRESHOLD_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    className={cn(styles['tier-preset'], threshold === preset && styles['tier-preset-active'])}
-                    aria-pressed={threshold === preset}
-                    onClick={() => update(draft.key, { minPromptTokens: formatTokenCount(preset) })}
-                  >
-                    {formatTokenCount(preset)}
-                  </button>
+              {/* The group itself unfolds with its first tier, so that tier arrives with it. */}
+              <AnimatePresence initial={false}>
+                {entries.map(({ draft, index }) => (
+                  <FoldItem key={draft.key} fold={fold}>
+                    {card(draft, index)}
+                  </FoldItem>
                 ))}
-                {threshold !== undefined && !Number.isNaN(threshold) && (
-                  <span className={styles['tier-note']}>{t('pricing.editor.context_threshold_full', { n: formatTokensFull(threshold) })}</span>
-                )}
-              </div>
-              <Checkbox checked={draft.isScheduled} onCheckedChange={(checked) => update(draft.key, { isScheduled: checked })}>
-                {t('pricing.editor.context_windowed')}
-              </Checkbox>
-              {draft.isScheduled && windowField(draft)}
-              {rates(draft, laneBase, stepBlankHint)}
-              {errorFor(index)}
+              </AnimatePresence>
             </div>
-          );
-        })}
-        <Button icon={<PlusOutlined />} disabled={isFull} onClick={() => add('context')} data-testid="pricing-add-context-tier">
-          {t('pricing.editor.context_add')}
-        </Button>
-      </section>
+          </FoldItem>
+        )}
+      </AnimatePresence>
+    );
+  };
 
-      <section className={styles['tier-section']} data-testid="pricing-window-tiers">
-        <div className={styles['tier-section-head']}>
-          <h3>{t('pricing.editor.window_title')}</h3>
+  return (
+    <MotionScope>
+      <section className={styles['tier-sections']}>
+        <SectionHeading title={t('pricing.editor.tiers_title')} description={t('pricing.editor.tiers_hint')} />
+
+        <Fold isOpen={lanes.length > 0} className={styles['tier-lanes']}>
+          <ResponsiveSegmented<string>
+            block
+            maxInline={3}
+            value={lane}
+            onChange={setActiveLane}
+            aria-label={t('pricing.editor.lane_title')}
+            options={[
+              { value: '', label: t('pricing.editor.lane_standard') },
+              ...lanes.map((id) => ({ value: id, label: laneLabel(id) })),
+            ]}
+            data-testid="pricing-lane-switch"
+          />
+        </Fold>
+
+        {/* Keyed by lane: switching lanes swaps one set of tiers for another at once, while adding
+            or removing a tier inside a lane is drawn as the fold it is. */}
+        <div key={lane} className={styles['tier-groups']} data-tier-groups="">
+          {lane && laneDraft && (
+            <TierCard
+              isFresh={laneDraft.key === freshKey.current}
+              error={errorFor(laneIndex)}
+              action={removeButton(t('pricing.editor.lane_remove'), removeLane, 'pricing-lane-remove')}
+              data-testid="pricing-service-lane"
+            >
+              <div className={styles['tier-group-head']}>
+                <h4>{t('pricing.editor.lane_title')}</h4>
+                <p className={styles['mode-hint']}>{t('pricing.editor.lane_hint')}</p>
+              </div>
+              <label className={styles['tier-field']}>
+                <span>{t('pricing.editor.lane_tiers')}</span>
+                <SearchSelect
+                  label={t('pricing.editor.lane_tiers')}
+                  mode="tags"
+                  value={laneTiers}
+                  onChange={renameLane}
+                  tokenSeparators={[',', ' ']}
+                  placeholder={t('pricing.editor.lane_tiers_placeholder')}
+                  options={SERVICE_TIER_SUGGESTIONS.map((name) => ({ value: name, label: name }))}
+                  data-testid="pricing-lane-tiers"
+                />
+              </label>
+              {rates(laneDraft, base)}
+            </TierCard>
+          )}
+          {group('context')}
+          {group('window')}
         </div>
-        <p className={styles['mode-hint']}>{t('pricing.editor.window_hint')}</p>
-        {sectionDrafts('window').map(({ draft, index }) => (
-          <div key={draft.key} className={cn(styles['tier-row'], invalid?.index === index && styles['tier-row-invalid'])} data-testid="pricing-tier-row">
-            {windowField(draft, removeButton(draft))}
-            {rates(draft, laneBase, stepBlankHint)}
-            {errorFor(index)}
-          </div>
-        ))}
-        <Button icon={<PlusOutlined />} disabled={isFull} onClick={() => add('window')} data-testid="pricing-add-window-tier">
-          {t('pricing.editor.window_add')}
-        </Button>
+
+        <div className={styles['tier-add']}>
+          <Button size="sm" icon={<PlusOutlined />} disabled={isFull} onClick={() => add('context')} data-testid="pricing-add-context-tier">
+            {t('pricing.editor.context_add')}
+          </Button>
+          <Button size="sm" icon={<PlusOutlined />} disabled={isFull} onClick={() => add('window')} data-testid="pricing-add-window-tier">
+            {t('pricing.editor.window_add')}
+          </Button>
+          <Button size="sm" icon={<PlusOutlined />} disabled={isFull} onClick={addLane} data-testid="pricing-add-service-lane">
+            {t('pricing.editor.lane_add')}
+          </Button>
+          {isFull && <span className={styles['tier-note']}>{t('pricing.editor.tier_limit', { n: MAX_TIERS })}</span>}
+        </div>
       </section>
-      <Button icon={<ThunderboltOutlined />} disabled={isFull} onClick={addLane} data-testid="pricing-add-service-lane">
-        {t('pricing.editor.lane_add')}
-      </Button>
-      {isFull && <p className={styles['mode-hint']}>{t('pricing.editor.tier_limit', { n: MAX_TIERS })}</p>}
-    </div>
+    </MotionScope>
   );
 };

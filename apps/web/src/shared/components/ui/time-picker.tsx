@@ -74,6 +74,10 @@ export interface TimeRangeFieldProps {
   endLabel?: string;
   className?: string;
   'aria-label'?: string;
+  /** Marks both times invalid, for a range a form refused. */
+  'aria-invalid'?: boolean;
+  /** The message that explains the refusal, read with either time. */
+  'aria-describedby'?: string;
 }
 
 export function TimeRangeField({
@@ -85,6 +89,8 @@ export function TimeRangeField({
   endLabel,
   className,
   'aria-label': ariaLabel,
+  'aria-invalid': isInvalid,
+  'aria-describedby': describedBy,
 }: TimeRangeFieldProps) {
   return (
     <div
@@ -94,6 +100,7 @@ export function TimeRangeField({
       className={cn(
         'inline-flex h-8 items-center gap-1.5 rounded-md border-0 bg-field px-2.5 text-body text-foreground shadow-well transition-[background-color,box-shadow] hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover focus-within:shadow-field-focus [@media(pointer:coarse)]:min-h-10',
         disabled && 'cursor-not-allowed opacity-50',
+        isInvalid && 'shadow-field-invalid focus-within:shadow-field-invalid-focus',
         className,
       )}
     >
@@ -101,6 +108,8 @@ export function TimeRangeField({
         type="time"
         step={60}
         value={startValue}
+        aria-invalid={isInvalid || undefined}
+        aria-describedby={describedBy}
         disabled={disabled}
         aria-label={startLabel ?? (ariaLabel ? `${ariaLabel} start` : 'Start time')}
         onChange={(e) => onChange({ start: e.target.value, end: endValue })}
@@ -113,6 +122,8 @@ export function TimeRangeField({
         type="time"
         step={60}
         value={endValue}
+        aria-invalid={isInvalid || undefined}
+        aria-describedby={describedBy}
         disabled={disabled}
         aria-label={endLabel ?? (ariaLabel ? `${ariaLabel} end` : 'End time')}
         onChange={(e) => onChange({ start: startValue, end: e.target.value })}

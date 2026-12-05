@@ -290,63 +290,103 @@
   color: var(--success);
 }
 
+/* Conditional pricing reads top to bottom with no gaps of its own: every part that can fold in or
+   out carries its spacing inside it, so a fold never leaves or takes a gap with a jump. */
 .tier-sections {
+  /* The room a card's edge ring and drop shadow take beyond its box; see `.tier-fold`. */
+  --tier-edge-room: 8px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
 }
 
-.tier-section {
+.tier-lanes {
+  padding-top: 12px;
+}
+
+.tier-group {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  align-items: flex-start;
+  padding: 16px var(--tier-edge-room) 0;
 }
 
-.tier-section > .mode-hint {
-  margin-top: -4px;
+.tier-group-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.tier-section-head {
+.tier-group > .tier-group-head {
+  margin-bottom: 4px;
+}
+
+.tier-group-head h4 {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+
+/* A folding box clips while it moves (and may stay clipped), so it reaches past the card on every
+   side by the room the card's edge ring and drop shadow need, and the card's slot gives that room
+   back: the card lines up with the section while its edge is never cut. The spacing between cards
+   lives inside each slot, so a card leaving takes its gap with it. */
+.tier-fold {
+  margin-inline: calc(var(--tier-edge-room) * -1);
+}
+
+.tier-slot {
+  padding: 6px var(--tier-edge-room) var(--tier-edge-room);
+}
+
+.tier-groups > .tier-slot {
+  padding: 16px 0 var(--tier-edge-room);
+}
+
+.tier-add {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  width: 100%;
-}
-
-.tier-section h3 {
-  margin: 0;
-  font-size: var(--text-body);
-  font-weight: 600;
-  color: var(--fg);
+  padding-top: 12px;
 }
 
 /* A window and its clock sit side by side, and stack when the row cannot hold both. */
 .tier-window-block {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
   min-width: 0;
 }
 
 .tier-window {
-  display: grid;
-  flex: 1;
-  grid-template-columns: minmax(0, 220px) minmax(0, 280px);
-  gap: 8px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
   min-width: 0;
 }
 
-.tier-window :global([data-slot='select-trigger']),
-.tier-window :global([data-slot='combobox-trigger']) {
+/* The hours and "All day" share one line: ticking it greys the hours where they stand. */
+.tier-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.tier-zone {
+  flex: 1 1 220px;
+  max-width: 300px;
+}
+
+.tier-zone :global([data-slot='select-trigger']),
+.tier-zone :global([data-slot='combobox-trigger']) {
   width: 100%;
 }
 
-.tier-window .tier-note {
-  grid-column: 1 / -1;
+.tier-window > :last-child:not(.tier-field) {
+  margin-left: auto;
 }
 
 .tier-weekdays {
@@ -427,48 +467,78 @@
 }
 
 .tier-row {
+  position: relative;
   border: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   width: 100%;
-  padding: 12px;
+  padding: 14px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-lg);
+  transition: box-shadow var(--motion-base) var(--ease-standard);
+  /* A card scrolled into view stops short of the drawer's edges, never flush against the footer. */
+  scroll-margin-block: 24px;
 }
 
 .tier-row-invalid {
   box-shadow: 0 0 0 1px var(--danger), var(--edge-drop);
 }
 
+/* A card whose remove action has no field row to sit on keeps it in the corner. */
+.tier-card-action {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+
+.tier-card-action + .tier-group-head {
+  padding-right: 36px;
+}
+
 .tier-condition {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
-  gap: 12px;
+  gap: 8px 12px;
+}
+
+.tier-condition > :last-child {
+  margin-left: auto;
 }
 
 .tier-threshold {
   display: flex;
-  flex: 1;
+  flex: 0 1 180px;
   flex-direction: column;
   gap: 4px;
-  min-width: 0;
+  min-width: 140px;
   color: var(--fg-2);
   font-size: var(--text-caption);
 }
 
 .tier-threshold :global([data-slot='number-input']),
-.tier-threshold :global([data-slot='input']),
-.tier-threshold :global([data-slot='time-picker']) {
+.tier-threshold :global([data-slot='input']) {
   width: 100%;
-  max-width: 280px;
 }
 
+/* The presets stand on the input's line, so choosing one reads as filling the field beside it. */
 .tier-presets {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-height: 32px;
+}
+
+/* The schedule a long-context tier can be limited to opens under its own tick box. */
+.tier-schedule {
+  display: flex;
+  flex-direction: column;
+}
+
+.tier-schedule-body {
+  padding-top: 12px;
 }
 
 .tier-preset {
@@ -509,18 +579,27 @@
   font-variant-numeric: tabular-nums;
 }
 
-.tier-unit {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
+/* What the tier charges, set apart from when it applies by a hairline. */
 .tier-rates-block {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.tier-rates-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  align-items: flex-start;
+}
+
+.tier-rates-label {
+  color: var(--fg-2);
+  font-size: var(--text-caption);
+  font-weight: 500;
 }
 
 .tier-rates {
@@ -531,6 +610,10 @@
 }
 
 /* ── The price ladder ── */
+.ladder-fold {
+  padding-top: 24px;
+}
+
 .schedule-wrap {
   width: 100%;
   overflow-x: auto;
@@ -587,16 +670,13 @@
   background: var(--hover);
 }
 
-/* ── Preview and history ── */
-.preview-table,
+/* ── History and a request's breakdown ── */
 .breakdown-table {
   width: 100%;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
 
-.preview-table th,
-.preview-table td,
 .breakdown-table th,
 .breakdown-table td {
   padding: 6px 8px;
@@ -605,53 +685,14 @@
   border-bottom: 1px solid var(--border-soft);
 }
 
-.preview-table th:first-child,
 .breakdown-table th:first-child {
   text-align: left;
   color: var(--fg-2);
 }
 
-.preview-table thead th,
 .breakdown-table thead th {
   color: var(--meta);
   font-size: var(--text-caption);
-}
-
-.preview-new {
-  color: var(--fg);
-  font-weight: 600;
-}
-
-.preview-tier {
-  display: block;
-  color: var(--meta);
-  font-size: var(--text-caption);
-}
-
-.calculator {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.calculator-label {
-  color: var(--fg-2);
-  font-size: var(--text-caption);
-}
-
-.calculator :global([data-slot='number-input']),
-.calculator :global([data-slot='input']) {
-  width: 140px;
-}
-
-.calculator-datetime {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.calculator .calculator-datetime {
-  width: 196px;
 }
 
 .history {
@@ -738,18 +779,13 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .tier-window {
-    grid-template-columns: minmax(0, 1fr);
+  .tier-zone {
+    flex-basis: 100%;
+    max-width: none;
   }
 
   .rate-inputs {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .tier-threshold :global([data-slot='number-input']),
-  .tier-threshold :global([data-slot='input']),
-  .tier-threshold :global([data-slot='time-picker']) {
-    max-width: none;
   }
 
   .tier-date-input {

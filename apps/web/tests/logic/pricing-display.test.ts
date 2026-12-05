@@ -20,17 +20,14 @@ import {
   clockShiftMinutes,
   endpointProvenance,
   formatUsd,
-  formatUsdPreview,
   minuteOfDayIn,
   modeOf,
   matchesModelSearch,
   newTierDraft,
   parseTokenCount,
-  previewCostUsd,
   priceSchedule,
   rateDelta,
   searchUpstreamModels,
-  selectTier,
   serviceLanes,
   shiftClockText,
   tierDraftsFrom,
@@ -55,8 +52,6 @@ test('pricing display', () => {
     void label;
   };
 
-  const at = (hour: number, minute: number) => Date.UTC(2026, 8, 28, hour, minute);
-
   check('rates keep their exact decimals and never round to a cent', () => {
     assert.equal(formatRatePer1M(3), '$3.00');
     assert.equal(formatRatePer1M(0.075), '$0.075');
@@ -75,49 +70,15 @@ test('pricing display', () => {
     assert.equal(formatUsd(undefined), '—');
   });
 
-  check('the price preview keeps sub-cent detail above a cent, because $0.075 and $0.076 are different prices', () => {
-    assert.equal(formatUsdPreview(3.456), '$3.46');
-    assert.equal(formatUsdPreview(0.075), '$0.075');
-    assert.equal(formatUsdPreview(0.000123), '$0.000123');
-    assert.equal(formatUsdPreview(undefined), '—');
+  check('multipliers and clock times read as written', () => {
     assert.equal(formatMultiplier(0.3), '×0.3');
     assert.equal(formatMultiplier(1), '×1');
     assert.equal(formatHHMM(0), '00:00');
     assert.equal(formatHHMM(1630), '16:30');
   });
 
-  check('a long-context threshold applies at the threshold, not one token before', () => {
-    const tiers: PriceTier[] = [{ min_prompt_tokens: 200_000, prompt_price_per_1m: 6 }, { min_prompt_tokens: 500_000, prompt_price_per_1m: 9 }];
-    assert.equal(selectTier(tiers, 199_999, 0), -1);
-    assert.equal(selectTier(tiers, 200_000, 0), 0);
-    assert.equal(selectTier(tiers, 600_000, 0), 1, 'the highest eligible threshold wins');
-  });
-
-  check('a window wraps past midnight and is half-open', () => {
-    const tiers: PriceTier[] = [{ utc_start: 1600, utc_end: 0, prompt_price_per_1m: 0.5 }];
-    assert.equal(selectTier(tiers, 1, at(15, 59)), -1);
-    assert.equal(selectTier(tiers, 1, at(16, 0)), 0);
-    assert.equal(selectTier(tiers, 1, at(23, 59)), 0);
-    assert.equal(selectTier(tiers, 1, at(0, 0)), -1);
-    assert.equal(selectTier([{ utc_start: 900, utc_end: 900 }], 1, at(9, 0)), -1, 'an empty window never applies');
-  });
-
-  check('a window is read on the tier\'s own clock, as the server reads it', () => {
+  check('a clock is read in its own zone', () => {
     const utc = (month: number, day: number, hour: number, minute: number) => Date.UTC(2026, month - 1, day, hour, minute);
-    // Off-peak 00:30-08:30 in Beijing is 16:30-00:30 UTC; the same digits read as UTC discount the wrong hours.
-    const offPeak: PriceTier[] = [{ utc_start: 30, utc_end: 830, time_zone: 'Asia/Shanghai', prompt_price_per_1m: 1 }];
-    assert.equal(selectTier(offPeak, 1, utc(10, 6, 17, 0)), 0, '01:00 in Beijing');
-    assert.equal(selectTier(offPeak, 1, utc(10, 6, 16, 30)), 0, 'the start is inclusive');
-    assert.equal(selectTier(offPeak, 1, utc(10, 7, 0, 30)), -1, 'the end is exclusive');
-    assert.equal(selectTier(offPeak, 1, utc(10, 6, 12, 0)), -1, '20:00 in Beijing');
-    assert.equal(selectTier(offPeak, 1, utc(10, 6, 1, 0)), -1, '01:00 UTC is 09:00 in Beijing');
-    assert.equal(selectTier([{ utc_start: 30, utc_end: 830 }], 1, utc(10, 6, 1, 0)), 0, 'a tier without a zone stays UTC');
-    // A named zone follows the vendor's wall clock across daylight saving.
-    const office: PriceTier[] = [{ utc_start: 900, utc_end: 1700, time_zone: 'America/New_York' }];
-    assert.equal(selectTier(office, 1, utc(1, 15, 14, 30)), 0, '09:30 EST');
-    assert.equal(selectTier(office, 1, utc(7, 15, 13, 30)), 0, '09:30 EDT');
-    assert.equal(selectTier(office, 1, utc(7, 15, 12, 30)), -1, '08:30 EDT');
-    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, time_zone: 'Mars/Phobos' }], 1, utc(1, 1, 12, 0)), -1, 'an unreadable zone never applies');
     assert.equal(minuteOfDayIn(utc(10, 6, 16, 30), 'Asia/Shanghai'), 30);
     assert.equal(clockShiftMinutes('Asia/Shanghai', 'UTC', utc(10, 6, 12, 0)), 960, 'UTC reads eight hours behind Beijing');
     assert.equal(clockShiftMinutes('Asia/Shanghai', 'Asia/Shanghai', 0), 0);
@@ -137,22 +98,6 @@ test('pricing display', () => {
     const sameHours = (timeZone: string) => newTierDraft({ kind: 'window', windowStart: '00:30', windowEnd: '08:30', timeZone, rateUnit: 'price', prompt: '1' });
     assert.ok('tiers' in tiersFromDrafts([sameHours('Asia/Shanghai'), sameHours('Asia/Tokyo')]), 'the same hours on two clocks are two conditions');
     assert.deepEqual(tiersFromDrafts([sameHours('Asia/Shanghai'), sameHours('Asia/Shanghai')]), { error: 'duplicate', index: 1 });
-  });
-
-  check('among tiers that apply, a windowed one beats an unwindowed one at the same threshold', () => {
-    const tiers: PriceTier[] = [{ min_prompt_tokens: 100 }, { utc_start: 0, utc_end: 2359 }, { min_prompt_tokens: 100, utc_start: 0, utc_end: 2359 }];
-    assert.equal(selectTier(tiers, 500, at(12, 0)), 2);
-    assert.equal(selectTier(tiers, 50, at(12, 0)), 1);
-  });
-
-  check('the preview prices uncached input, cache buckets and both multipliers like the server', () => {
-    const price = { prompt_price_per_1m: 3, completion_price_per_1m: 15, cache_read_price_per_1m: 0.3, cache_write_price_per_1m: 3.75, price_multiplier: 1.2, tiers: [] };
-    const { usd, tierIndex } = previewCostUsd(price, { input: 2_000_000, output: 1_000_000, cache_read: 1_000_000, cache_write: 0 }, { channelMultiplier: 0.5 });
-    assert.equal(tierIndex, -1);
-    assert.ok(Math.abs(usd - (1 * 3 + 1 * 15 + 1 * 0.3) * 1.2 * 0.5) < 1e-9, `preview ${usd}`);
-    const tiered = previewCostUsd({ ...price, price_multiplier: 1, tiers: [{ min_prompt_tokens: 200_000, prompt_price_per_1m: 6 }] }, { input: 210_000, output: 0, cache_read: 150_000, cache_write: 0 });
-    assert.equal(tiered.tierIndex, 0, 'cached tokens count toward the threshold');
-    assert.ok(Math.abs(tiered.usd - (60_000 * 6 + 150_000 * 0.3) / 1e6) < 1e-12, 'the tier inherits the base cache rate it does not set');
   });
 
   const BASE = { prompt_price_per_1m: 3, completion_price_per_1m: 15, cache_read_price_per_1m: 0.3, cache_write_price_per_1m: 3.75 };
@@ -212,7 +157,7 @@ test('pricing display', () => {
     assert.equal(convertTierDraftUnit(asPrice, BASE, 'multiple').prompt, '2');
   });
 
-  check('long-context tiers are written before time-of-day tiers without changing which applies', () => {
+  check('long-context tiers are written before time-of-day tiers', () => {
     const drafts = [
       newTierDraft({ kind: 'window', windowStart: '16:00', windowEnd: '00:00', rateUnit: 'price', prompt: '1' }),
       newTierDraft({ minPromptTokens: '200K', rateUnit: 'price', prompt: '6' }),
@@ -221,7 +166,6 @@ test('pricing display', () => {
     assert.ok('tiers' in result);
     assert.equal(result.tiers[0].min_prompt_tokens, 200_000);
     assert.equal(result.tiers[1].utc_start, 1600);
-    assert.equal(selectTier(result.tiers, 300_000, at(17, 0)), 0, 'the threshold still outranks the window');
   });
 
   check('token counts are read and written the way providers publish them', () => {
@@ -361,34 +305,12 @@ test('pricing display', () => {
     { service_tiers: ['priority'], prompt_price_per_1m: 4, completion_price_per_1m: 20, cache_read_price_per_1m: 0.4, cache_write_price_per_1m: 5 },
   ];
 
-  check('a priority request pays the priority lane and every other tier the standard price', () => {
-    const price = { ...PRIORITY_BASE, price_multiplier: 1, tiers: PRIORITY_TIERS };
-    const tokens = { input: 1_000, output: 100, cache_read: 0, cache_write: 0 };
-    assert.ok(Math.abs(previewCostUsd(price, tokens, { serviceTier: 'priority' }).usd - 0.006) < 1e-12);
-    assert.ok(Math.abs(previewCostUsd(price, tokens, { serviceTier: ' Priority ' }).usd - 0.006) < 1e-12);
-    for (const tier of ['', 'default', 'flex']) assert.ok(Math.abs(previewCostUsd(price, tokens, { serviceTier: tier }).usd - 0.003) < 1e-12, tier);
-  });
-
   check('the billed service tier is the response tier, else the requested one, never auto', () => {
     assert.equal(billedServiceTier('priority', 'auto'), 'priority');
     assert.equal(billedServiceTier('default', 'priority'), 'default');
     assert.equal(billedServiceTier('', 'Priority'), 'priority');
     assert.equal(billedServiceTier('auto', 'priority'), 'priority');
     assert.equal(billedServiceTier(undefined, 'auto'), '');
-  });
-
-  check('a service-tier tier outranks a threshold, and a combined tier outranks both', () => {
-    const tiers: PriceTier[] = [
-      { min_prompt_tokens: 200_000, prompt_price_per_1m: 4 },
-      { service_tiers: ['fast', 'priority'], prompt_price_per_1m: 5 },
-      { service_tiers: ['priority'], min_prompt_tokens: 200_000, prompt_price_per_1m: 9 },
-    ];
-    assert.equal(selectTier(tiers, 10, 0, 'default'), -1);
-    assert.equal(selectTier(tiers, 300_000, 0, 'default'), 0);
-    assert.equal(selectTier(tiers, 10, 0, 'priority'), 1);
-    assert.equal(selectTier(tiers, 10, 0, 'fast'), 1);
-    assert.equal(selectTier(tiers, 300_000, 0, 'priority'), 2);
-    assert.equal(selectTier(tiers, 300_000, 0, 'fast'), 1, 'one tier, never a stack');
   });
 
   check('a lane opens as multiples of the standard price and saves the same tiers back', () => {
@@ -451,99 +373,10 @@ test('pricing display', () => {
     assert.equal(rows[0].upTo, 200_000, 'a lane step sets no bound on the standard rates');
   });
 
-  check('weekday and China public holiday schedules match DeepSeek peak/off-peak rules', () => {
-    // Asia/Shanghai is UTC+8 without DST.
-    const bj = (year: number, month: number, day: number, hour: number, minute = 0) =>
-      Date.UTC(year, month - 1, day, hour - 8, minute);
-    const deepseek = {
-      prompt_price_per_1m: 0.15,
-      completion_price_per_1m: 0.6,
-      cache_read_price_per_1m: 0.003,
-      cache_write_price_per_1m: 0.15,
-      price_multiplier: 1,
-      tiers: [
-        {
-          utc_start: 900,
-          utc_end: 1200,
-          time_zone: 'Asia/Shanghai',
-          weekdays: [1, 2, 3, 4, 5],
-          holiday_calendar: 'cn',
-          prompt_price_per_1m: 0.3,
-          completion_price_per_1m: 1.2,
-          cache_read_price_per_1m: 0.006,
-          cache_write_price_per_1m: 0.3,
-        },
-        {
-          utc_start: 1400,
-          utc_end: 1800,
-          time_zone: 'Asia/Shanghai',
-          weekdays: [1, 2, 3, 4, 5],
-          holiday_calendar: 'cn',
-          prompt_price_per_1m: 0.3,
-          completion_price_per_1m: 1.2,
-          cache_read_price_per_1m: 0.006,
-          cache_write_price_per_1m: 0.3,
-        },
-      ] satisfies PriceTier[],
-    };
-    const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 };
-    const expectRate = (label: string, timestampMs: number, expectedUsd: number, expectedTier: number) => {
-      const result = previewCostUsd(deepseek, tokens, { timestampMs });
-      assert.equal(result.tierIndex, expectedTier, `${label}: tierIndex`);
-      assert.ok(Math.abs(result.usd - expectedUsd) < 1e-12, `${label}: usd=${result.usd}, want ${expectedUsd}`);
-    };
-
-    expectRate('ordinary Monday 10:00', bj(2026, 4, 13, 10), 0.3, 0);
-    expectRate('ordinary Monday 13:00', bj(2026, 4, 13, 13), 0.15, -1);
-    expectRate('ordinary Monday 15:00', bj(2026, 4, 13, 15), 0.3, 1);
-    expectRate('ordinary Saturday 10:00', bj(2026, 4, 18, 10), 0.15, -1);
-    expectRate('Saturday makeup workday 2026-02-14 10:00', bj(2026, 2, 14, 10), 0.15, -1);
-    expectRate('Saturday makeup workday 2026-05-09 15:00', bj(2026, 5, 9, 15), 0.15, -1);
-    expectRate('Sunday makeup workday 2026-09-20 10:00', bj(2026, 9, 20, 10), 0.15, -1);
-    expectRate('Qingming Monday 2026-04-06 10:00', bj(2026, 4, 6, 10), 0.15, -1);
-    expectRate('National Day Monday 2026-10-05 15:00', bj(2026, 10, 5, 15), 0.15, -1);
-    expectRate('Dragon Boat Wednesday 2027-06-09 10:00', bj(2027, 6, 9, 10), 0.15, -1);
-    expectRate('working Tuesday after Qingming 2026-04-07 10:00', bj(2026, 4, 7, 10), 0.3, 0);
-    expectRate('2030-01-04 Friday outside bundled cn years remains weekday peak', bj(2030, 1, 4, 10), 0.3, 0);
-
-    // Custom exclude dates and fail-closed guards.
-    const customEx: PriceTier[] = [{
-      utc_start: 2200,
-      utc_end: 200,
-      time_zone: 'Asia/Shanghai',
-      weekdays: [1, 2, 3, 4, 5],
-      exclude_dates: ['2026-11-11', '2026-11-16..2026-11-18'],
-    }];
-    assert.equal(selectTier(customEx, 1, bj(2026, 11, 6, 23)), 0);
-    assert.equal(selectTier(customEx, 1, bj(2026, 11, 7, 0, 30)), -1, 'Saturday 00:30 excluded');
-    assert.equal(selectTier(customEx, 1, bj(2026, 11, 11, 0, 30)), -1, 'excluded date 00:30');
-    assert.equal(selectTier(customEx, 1, bj(2026, 11, 17, 23)), -1, 'excluded range');
-    assert.equal(selectTier(customEx, 1, bj(2026, 11, 19, 1)), 0, 'day after range resumes');
-    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, weekdays: [] }], 1, bj(2026, 4, 13, 10)), -1);
-    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'unknown' }], 1, bj(2026, 4, 13, 10)), -1);
-    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'constructor' }], 1, bj(2026, 4, 13, 10)), -1);
-    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'toString' }], 1, bj(2026, 4, 13, 10)), -1);
-    assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, exclude_dates: ['2026-02-30'] }], 1, bj(2026, 4, 13, 10)), -1);
-  });
-
-  check('previews and round-trips weekday-only rates without synthesizing a time window', () => {
+  check('weekday-only rates round-trip without synthesizing a time window', () => {
     const weekend: PriceTier = { weekdays: [6, 7], prompt_price_per_1m: 0.15, completion_price_per_1m: 0.6 };
     const base = { ...BASE, prompt_price_per_1m: 0.3, completion_price_per_1m: 1.2 };
-    const price = { ...base, price_multiplier: 1, tiers: [weekend] };
-    const tokens = { input: 1_000_000, output: 1_000_000, cache_read: 0, cache_write: 0 };
-    const saturday = Date.UTC(2026, 10, 21);
-    const monday = Date.UTC(2026, 10, 23);
-    for (const [timestampMs, tierIndex, usd] of [[saturday - 1, -1, 1.5], [saturday, 0, 0.75], [monday - 1, 0, 0.75], [monday, -1, 1.5]]) {
-      const quote = previewCostUsd(price, tokens, { timestampMs });
-      assert.equal(quote.tierIndex, tierIndex);
-      assert.equal(quote.usd, usd);
-    }
-    const threshold = { min_prompt_tokens: 200_000 };
-    const scheduledStep = { ...threshold, ...weekend };
-    assert.equal(selectTier([threshold, scheduledStep], 200_000, saturday), 1);
-    assert.equal(selectTier([threshold, scheduledStep], 199_999, saturday), -1);
-    assert.equal(selectTier([threshold, scheduledStep], 200_000, monday), 0);
-    assert.equal(selectTier([weekend, { utc_start: 0, utc_end: 100 }], 1, saturday), 1);
+    const scheduledStep = { min_prompt_tokens: 200_000, ...weekend };
     assert.equal(priceSchedule(base, [scheduledStep])[0].upTo, null);
 
     const laneWeekend = { ...weekend, service_tiers: ['priority'] };

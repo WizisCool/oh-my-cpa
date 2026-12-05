@@ -117,7 +117,7 @@ func (r *Repository) queryPricingUsage(ctx context.Context, column string, fromM
 }
 
 // TokenProfile is the median request of a model's recent traffic: what a
-// typical request looks like, so the editor can preview a rate change in real
+// typical request looks like, so an agent can weigh a rate change in real
 // money instead of against invented token counts.
 type TokenProfile struct {
 	Samples    int64 `json:"samples"`

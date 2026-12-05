@@ -16,7 +16,7 @@ import (
 const (
 	// PricingUsageWindow is the traffic shown beside each price.
 	PricingUsageWindow = 30 * 24 * time.Hour
-	// PricingProfileWindow is the traffic a cost preview samples for a typical request.
+	// PricingProfileWindow is the traffic an agent pricing read samples for a typical request.
 	PricingProfileWindow = 7 * 24 * time.Hour
 	// pricingPageSize bounds every paged pricing read an agent makes.
 	pricingPageSize = 20
