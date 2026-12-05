@@ -690,7 +690,7 @@ it.each([
   } finally { view.unmount(); }
 });
 
-it('refreshes a balance-capable connection once after every applied switch', async () => {
+it('refreshes a balance-capable connection when it is switched on, never when it is switched off', async () => {
   const rows: ProviderItem[] = [
     {
       id: 'openai-compat-0',
@@ -698,7 +698,7 @@ it('refreshes a balance-capable connection once after every applied switch', asy
       name: 'DeepSeek Main',
       protocol: 'OpenAI Chat Completions',
       base_url: 'https://api.deepseek.com/v1',
-      disabled: false,
+      disabled: true,
       key_configured: true,
     },
     {
@@ -707,7 +707,7 @@ it('refreshes a balance-capable connection once after every applied switch', asy
       name: 'Custom Relay',
       protocol: 'OpenAI Chat Completions',
       base_url: 'https://relay.example.test/v1',
-      disabled: false,
+      disabled: true,
       key_configured: true,
     },
     {
@@ -716,7 +716,7 @@ it('refreshes a balance-capable connection once after every applied switch', asy
       name: 'OpenRouter Missing Key',
       protocol: 'OpenAI Chat Completions',
       base_url: 'https://openrouter.ai/api/v1',
-      disabled: false,
+      disabled: true,
       key_configured: true,
       balance_key_configured: false,
     },
@@ -724,6 +724,25 @@ it('refreshes a balance-capable connection once after every applied switch', asy
       id: 'openai-compat-3',
       family: 'openai-compatibility',
       name: 'OpenRouter Configured',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://openrouter.ai/api/v1',
+      disabled: true,
+      key_configured: true,
+      balance_key_configured: true,
+    },
+    {
+      id: 'openai-compat-4',
+      family: 'openai-compatibility',
+      name: 'DeepSeek Already On',
+      protocol: 'OpenAI Chat Completions',
+      base_url: 'https://api.deepseek.com/v1',
+      disabled: false,
+      key_configured: true,
+    },
+    {
+      id: 'openai-compat-5',
+      family: 'openai-compatibility',
+      name: 'OpenRouter Already On',
       protocol: 'OpenAI Chat Completions',
       base_url: 'https://openrouter.ai/api/v1',
       disabled: false,
@@ -751,18 +770,17 @@ it('refreshes a balance-capable connection once after every applied switch', asy
     />,
   );
   try {
-    const deepSeekSwitch = screen.getByRole('switch', { name: 'Switch: DeepSeek Main' });
-    fireEvent.click(deepSeekSwitch);
-    fireEvent.click(deepSeekSwitch);
+    fireEvent.click(screen.getByRole('switch', { name: 'Switch: DeepSeek Main' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Switch: Custom Relay' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Switch: OpenRouter Missing Key' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Switch: OpenRouter Configured' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Switch: DeepSeek Already On' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Switch: OpenRouter Already On' }));
 
-    await waitFor(() => expect(onToggleBalance).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(onToggleBalance).toHaveBeenCalledTimes(2));
     expect(onToggleBalance).toHaveBeenNthCalledWith(1, rows[0]);
-    expect(onToggleBalance).toHaveBeenNthCalledWith(2, rows[0]);
-    expect(onToggleBalance).toHaveBeenNthCalledWith(3, rows[3]);
-    expect(toggleApiConnectionStatus).toHaveBeenCalledTimes(5);
+    expect(onToggleBalance).toHaveBeenNthCalledWith(2, rows[3]);
+    expect(toggleApiConnectionStatus).toHaveBeenCalledTimes(6);
   } finally { view.unmount(); }
 });
 
