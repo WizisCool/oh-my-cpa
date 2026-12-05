@@ -227,6 +227,13 @@ retention, and is immutable after insertion. Historical rows remain NULL; no inb
 or backfill is implied. The single-request API and Agent/MCP `requests_get` expose bounded
 typed projections. Lists and permanent aggregate facts do not acquire this detail payload.
 
+Request lists and detail also project a supported plugin's primary meter as
+`plugin_usage`. OMC matches CPA's execution label (`plugin:<id>`) and accepts only
+measurements registered for that ID. WorkBuddy reports `omc-workbuddy-oauth:credits`
+with unit `credits`. The execution label identifies the metering contract, not the
+publisher. A missing measurement leaves its value absent; an observed zero is
+preserved. Plugin measurements do not contribute to aggregate usage or cost.
+
 These observations are independent of the canonical disjoint token partition. Iteration,
 modality and cache-TTL counters must not be added to existing totals. Upstream-reported
 amounts retain their published units and remain separate from OMC's locked price-book

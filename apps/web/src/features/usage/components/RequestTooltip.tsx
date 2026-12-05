@@ -234,7 +234,7 @@ export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObj
 
   return (
     <TooltipRoot open={isOpen} onOpenChangeComplete={afterOpenChange}>
-      <TooltipContent id={popupId} anchor={target.element} side="top" sideOffset={6} className={card ? `${POPUP_CLASS} px-3 py-2` : POPUP_CLASS}>
+      <TooltipContent id={popupId} role="tooltip" anchor={target.element} side="top" sideOffset={6} className={card ? `${POPUP_CLASS} px-3 py-2` : POPUP_CLASS}>
         {card ? <TipCardView card={card} /> : title}
       </TooltipContent>
     </TooltipRoot>

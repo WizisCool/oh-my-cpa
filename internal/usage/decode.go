@@ -179,8 +179,9 @@ const MaxFailBodyRunes = 4096
 
 // Event is the decoded row for usage_events.
 type Event struct {
-	StructuredUsage *StructuredUsageDetails
-	Accounting      *TokenAccounting
+	StructuredUsage    *StructuredUsageDetails
+	PluginMeasurements []PluginMeasurement
+	Accounting         *TokenAccounting
 	// QuotaSignal holds real-time account-level quota headers extracted prior to
 	// diagnostic header truncation; it is transient in memory and never persisted.
 	QuotaSignal   *QuotaSignalSnapshot `json:"-"`
@@ -338,7 +339,7 @@ func DecodeEventWithFingerprinter(raw string, instanceID string, observedAt time
 		CacheCreationTokens: nonNegative(payload.Tokens.CacheCreationTokens),
 		TotalTokens:         totalTokens(payload.Tokens),
 	}
-	event.StructuredUsage = decodeStructuredUsage([]byte(raw))
+	event.StructuredUsage, event.PluginMeasurements = decodeStructuredUsage([]byte(raw), event.ExecutorType)
 	event.Accounting = decodeTokenAccounting(payload.AccountingVersion, payload.TokenBreakdown, payload.Tokens)
 	if accounting := event.Accounting; accounting != nil && accounting.Status == "complete" {
 		breakdown := accounting.Breakdown

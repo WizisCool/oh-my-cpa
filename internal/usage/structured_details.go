@@ -130,10 +130,10 @@ type UpstreamCostDetails struct {
 	IsBYOK                           *bool    `json:"is_byok,omitempty"`
 }
 
-func decodeStructuredUsage(raw []byte) *StructuredUsageDetails {
+func decodeStructuredUsage(raw []byte, executorType string) (*StructuredUsageDetails, []PluginMeasurement) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return &StructuredUsageDetails{IsPartial: true}
+		return &StructuredUsageDetails{IsPartial: true}, nil
 	}
 	partial := false
 	text := func(key string) string {
@@ -170,8 +170,9 @@ func decodeStructuredUsage(raw []byte) *StructuredUsageDetails {
 			}
 		}
 	}
+	measurements := decodePluginMeasurements(fields["measurements"], executorType, &partial)
 	details.IsPartial = partial // Capture metadata is owned by OMC, never upstream.
-	return SanitizeStructuredUsage(&details)
+	return SanitizeStructuredUsage(&details), measurements
 }
 
 func decodeUsageField[T any](raw json.RawMessage, partial *bool) *T {
