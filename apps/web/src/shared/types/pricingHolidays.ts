@@ -167,19 +167,18 @@ export function canonicalExcludeDates(raw: readonly string[] | null | undefined)
 
 /**
  * Validates and canonicalizes an ISO weekday list (1=Mon..7=Sun).
- * Returns `{ valid: true, weekdays: undefined }` when all 7 days are selected
- * (matching omitted wire encoding), or `{ valid: false }` on empty/out-of-range input.
+ * All seven days are implicit for a time window, but explicit for a weekday-only schedule.
  */
 export function normalizeWeekdays(
-  weekdays: readonly number[] | null | undefined,
+  weekdays: readonly number[],
+  hasWindow: boolean,
 ): { valid: true; weekdays: number[] | undefined } | { valid: false } {
-  if (weekdays === null || weekdays === undefined) return { valid: true, weekdays: undefined };
   if (weekdays.length === 0 || weekdays.length > 7) return { valid: false };
   for (const day of weekdays) {
     if (!Number.isInteger(day) || day < 1 || day > 7) return { valid: false };
   }
   const unique = [...new Set(weekdays)].sort((a, b) => a - b);
-  return { valid: true, weekdays: unique.length === 7 ? undefined : unique };
+  return { valid: true, weekdays: hasWindow && unique.length === 7 ? undefined : unique };
 }
 
 /**

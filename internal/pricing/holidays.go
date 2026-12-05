@@ -178,11 +178,11 @@ func inCivilDateRanges(ymd int, ranges []civilDateRange) bool {
 	return false
 }
 
-// canonicalWeekdays sorts and deduplicates ISO weekdays 1..7, collapsing a full
-// seven-day week to nil so default all-day windows keep their exact prior
-// tiers_json spelling. Invalid inputs (explicit empty slice, out-of-range days,
-// oversized slices) are preserved untouched so ValidateTiers still rejects them.
-func canonicalWeekdays(weekdays []int) []int {
+// canonicalWeekdays sorts and deduplicates ISO weekdays 1..7. With a window,
+// all seven days remain implicit as before. Without one, the list defines the
+// schedule, so keep it even when it covers every day. Preserve invalid input
+// so ValidateTiers still rejects it.
+func canonicalWeekdays(weekdays []int, hasWindow bool) []int {
 	if weekdays == nil {
 		return nil
 	}
@@ -200,7 +200,7 @@ func canonicalWeekdays(weekdays []int) []int {
 	sorted := slices.Clone(weekdays)
 	slices.Sort(sorted)
 	sorted = slices.Compact(sorted)
-	if len(sorted) == 7 {
+	if hasWindow && len(sorted) == 7 {
 		return nil
 	}
 	return sorted

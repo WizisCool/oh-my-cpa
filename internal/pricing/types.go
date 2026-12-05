@@ -73,7 +73,8 @@ const (
 // The window fields keep the names OpenRouter publishes them under, and a tier
 // without a zone is stored exactly as before: the version trigger compares the
 // stored text, so respelling existing windows would mint a version per price.
-// TimeZone names the clock the window is read on; empty means UTC.
+// TimeZone names the billing clock; empty means UTC. Weekdays may restrict
+// a window or apply to whole days when the window is omitted.
 //
 // ServiceTiers limits a tier to requests billed on one of the named upstream
 // service tiers (see BilledServiceTier). The list is explicit on purpose: which
@@ -84,8 +85,8 @@ type PriceTier struct {
 	MinPromptTokens  int64    `json:"min_prompt_tokens,omitempty" jsonschema:"Applies when the full prompt (cached tokens included) has at least this many tokens"`
 	UTCStart         *int     `json:"utc_start,omitempty" jsonschema:"Window start as HHMM (830 is 08:30) on the time_zone clock; set with utc_end"`
 	UTCEnd           *int     `json:"utc_end,omitempty" jsonschema:"Exclusive window end as HHMM on the time_zone clock; an end not after the start wraps past midnight"`
-	TimeZone         string   `json:"time_zone,omitempty" jsonschema:"IANA zone the window is read in, such as Asia/Shanghai; omit for UTC"`
-	Weekdays         []int    `json:"weekdays,omitempty" jsonschema:"ISO weekdays 1 (Mon) through 7 (Sun) on the time_zone clock; omit for every day"`
+	TimeZone         string   `json:"time_zone,omitempty" jsonschema:"IANA billing zone for the schedule, such as Asia/Shanghai; omit for UTC"`
+	Weekdays         []int    `json:"weekdays,omitempty" jsonschema:"ISO weekdays 1 (Mon) through 7 (Sun) on the time_zone clock; applies to whole days if utc_start and utc_end are omitted"`
 	HolidayCalendar  string   `json:"holiday_calendar,omitempty" jsonschema:"Built-in offline public holiday calendar whose off-days are excluded on the time_zone clock (currently cn)"`
 	ExcludeDates     []string `json:"exclude_dates,omitempty" jsonschema:"Excluded civil dates (YYYY-MM-DD) or inclusive ranges (YYYY-MM-DD..YYYY-MM-DD) on the time_zone clock"`
 	PromptPricePer1M *float64 `json:"prompt_price_per_1m,omitempty" jsonschema:"USD per 1M tokens inside the tier; omit to inherit the base rate"`
@@ -97,20 +98,23 @@ type PriceTier struct {
 // HasWindow reports whether the tier is limited to a time-of-day window.
 func (t PriceTier) HasWindow() bool { return t.UTCStart != nil && t.UTCEnd != nil }
 
+// hasSchedule reports whether matching depends on the tier's billing clock.
+func (t PriceTier) hasSchedule() bool { return t.HasWindow() || t.Weekdays != nil }
+
 // HasServiceTiers reports whether the tier is limited to named service tiers.
 func (t PriceTier) HasServiceTiers() bool { return len(t.ServiceTiers) > 0 }
 
 // hasCondition reports whether the tier can be told apart from the base price.
 func (t PriceTier) hasCondition() bool {
-	return t.MinPromptTokens > 0 || t.HasWindow() || t.HasServiceTiers()
+	return t.MinPromptTokens > 0 || t.hasSchedule() || t.HasServiceTiers()
 }
 
 // tierLocations caches loaded zones: the request lock selects a tier for every
 // ingested request, and the embedded zone database is parsed on each load.
 var tierLocations sync.Map
 
-// windowLocation resolves the clock a tier's window is read on.
-func (t PriceTier) windowLocation() (*time.Location, error) {
+// billingLocation resolves the clock a tier's schedule is read on.
+func (t PriceTier) billingLocation() (*time.Location, error) {
 	if t.TimeZone == "" {
 		return time.UTC, nil
 	}
@@ -221,7 +225,9 @@ func ValidateTiers(tiers []PriceTier) error {
 			if *tier.UTCStart == *tier.UTCEnd {
 				return fmt.Errorf("tier %d: an empty time window never applies", i)
 			}
-			if _, err := tier.windowLocation(); err != nil {
+		}
+		if tier.hasSchedule() {
+			if _, err := tier.billingLocation(); err != nil {
 				return fmt.Errorf("tier %d: time_zone must be an IANA time zone name such as Asia/Shanghai", i)
 			}
 			if tier.Weekdays != nil {
@@ -247,16 +253,13 @@ func ValidateTiers(tiers []PriceTier) error {
 			}
 		} else {
 			if tier.TimeZone != "" {
-				return fmt.Errorf("tier %d: time_zone needs utc_start and utc_end", i)
-			}
-			if tier.Weekdays != nil {
-				return fmt.Errorf("tier %d: weekdays needs utc_start and utc_end", i)
+				return fmt.Errorf("tier %d: time_zone needs weekdays or a time window", i)
 			}
 			if tier.HolidayCalendar != "" {
-				return fmt.Errorf("tier %d: holiday_calendar needs utc_start and utc_end", i)
+				return fmt.Errorf("tier %d: holiday_calendar needs weekdays or a time window", i)
 			}
 			if len(tier.ExcludeDates) > 0 {
-				return fmt.Errorf("tier %d: exclude_dates needs utc_start and utc_end", i)
+				return fmt.Errorf("tier %d: exclude_dates needs weekdays or a time window", i)
 			}
 		}
 		if len(tier.ServiceTiers) > maxServiceTiersPerTier {
@@ -268,7 +271,7 @@ func ValidateTiers(tiers []PriceTier) error {
 			}
 		}
 		if !tier.hasCondition() {
-			return fmt.Errorf("tier %d: a tier needs service_tiers, min_prompt_tokens or a time window", i)
+			return fmt.Errorf("tier %d: a tier needs service_tiers, min_prompt_tokens, weekdays or a time window", i)
 		}
 		for _, rate := range []*float64{tier.PromptPricePer1M, tier.CompletionPer1M, tier.CacheReadPer1M, tier.CacheWritePer1M} {
 			if rate != nil && !isValidRate(*rate) {

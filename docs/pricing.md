@@ -78,16 +78,18 @@ and channel multipliers as exact fractions, then rounds once, half-up, to USD na
 The implementation is [`quote.go`](../internal/pricing/quote.go); browser previews use
 [`pricingDisplay.ts`](../apps/web/src/shared/types/pricingDisplay.ts) against the same cases.
 
-A tier can constrain prompt size, service tier and time of day. All its conditions
-must hold. Selection prefers a service-tier rule, then the highest prompt threshold,
-then a windowed rule, then stored order. Tiers do not stack; priority long-context
+A tier can constrain prompt size, service tier, weekdays and time of day. All its
+conditions must hold. Selection prefers a service-tier rule, then the highest prompt
+threshold, then a time window, then a weekday-only schedule, then stored order.
+Tiers do not stack; priority long-context
 pricing must be represented by one tier with both conditions. Omitted rates inherit
 the base policy; explicit zero remains zero.
 
-Time windows are half-open and can cross midnight. They use the request timestamp
-and the tier's IANA billing zone (UTC when absent), not the browser or deployment's
-display clock. A time window can optionally restrict active ISO weekdays (`1`–`7`,
-Monday–Sunday), exclude a built-in offline public holiday calendar (`cn`, covering
+Schedules use the request timestamp and the tier's IANA billing zone (UTC when
+absent), not the browser or deployment's display clock. A rule with ISO weekdays
+(`1`–`7`, Monday–Sunday) and no hours applies for the whole of each selected day.
+Time windows are half-open and can cross midnight. Either schedule can exclude
+dates from the built-in offline public holiday calendar (`cn`, covering
 announced statutory off-days for 2025–2027 while leaving weekends as Saturday/Sunday;
 dates outside those bundled years are treated as ordinary calendar days unless also
 listed in `exclude_dates`), and exclude custom civil dates or inclusive date ranges
@@ -102,6 +104,7 @@ Historical snapshots without a stored selection retain their original policy.
 `fast` and `priority` are not automatically synonyms: a price lists the names it covers.
 See [`service_tier.go`](../internal/pricing/service_tier.go) for the resolver.
 
+OpenRouter overrides with only `utc_days` apply for the selected weekdays in UTC.
 When OpenRouter omits a cache rate, the importer uses its prompt rate, not free cache
 usage. Missing values and zero have different meanings throughout pricing.
 

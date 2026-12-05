@@ -28,9 +28,9 @@ function detail(channel: string | null): PricingModelDetail {
   };
 }
 
-function servePricing(api: OmcApi) {
+function servePricing(api: OmcApi, price = SHARED) {
   api.on('GET', /\/pricing$/, () => BOOK);
-  api.on('GET', /\/pricing\/models\/gpt-5$/, (request) => detail(request.query.get('channel')));
+  api.on('GET', /\/pricing\/models\/gpt-5$/, (request) => ({ ...detail(request.query.get('channel')), price }));
   api.on('PUT', /\/pricing\/models\/gpt-5$/, (request) => ({ price: { ...SHARED, ...(request.body as object), channel: request.query.get('channel') ?? undefined } }));
 }
 
@@ -156,6 +156,33 @@ it('configures weekday, China holiday, and custom excluded dates on a time windo
     });
   } finally {
     configureTimeZone('UTC', 'UTC');
+    view.unmount();
+  }
+});
+
+it('previews a stored weekend tier by date and saves edits without adding hours', async () => {
+  const api = installOmcApi();
+  servePricing(api, { ...SHARED, tiers: [{ weekdays: [6, 7], prompt_price_per_1m: 1 }] });
+  const view = renderWithOmc(<PriceEditorDrawer model="gpt-5" isOpen onClose={vi.fn()} />);
+  try {
+    const row = await screen.findByTestId('pricing-tier-row');
+    const prompt = within(row).getByTestId('pricing-tier-prompt');
+    fireEvent.change(prompt.querySelector('input') ?? prompt, { target: { value: '0.25' } });
+
+    fireEvent.change(screen.getByTestId('pricing-calc-input'), { target: { value: '1M' } });
+    const trialCost = () => within(screen.getByTestId('pricing-preview-trial')).getAllByRole('cell')[1]?.textContent;
+    const previewTime = screen.getByTestId('pricing-preview-time');
+    fireEvent.change(previewTime, { target: { value: '2026-11-22T23:59' } });
+    expect(trialCost()).toBe('$0.50');
+    fireEvent.change(previewTime, { target: { value: '2026-11-23T00:00' } });
+    expect(trialCost()).toBe('$2.00');
+
+    fireEvent.click(screen.getByTestId('pricing-editor-save'));
+    await waitFor(() => expect(api.writes('/pricing/models/gpt-5')).toHaveLength(1));
+    expect(api.writes('/pricing/models/gpt-5')[0].body).toHaveProperty('tiers', [
+      { weekdays: [6, 7], prompt_price_per_1m: 0.5 },
+    ]);
+  } finally {
     view.unmount();
   }
 });

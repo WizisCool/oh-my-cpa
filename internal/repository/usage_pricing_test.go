@@ -474,11 +474,14 @@ func TestPriceUnpricedUsageAppliesWeekdayAndHolidaySchedule(t *testing.T) {
 	start, end := 900, 1200
 	price := pricing.ModelPrice{
 		Model: model, PromptPricePer1M: 0.15, CompletionPer1M: 0.60, PriceMultiplier: 1, Source: pricing.SourceManual,
-		Tiers: []pricing.PriceTier{{
-			UTCStart: &start, UTCEnd: &end, TimeZone: "Asia/Shanghai",
-			Weekdays: []int{1, 2, 3, 4, 5}, HolidayCalendar: pricing.HolidayCalendarCN,
-			PromptPricePer1M: float(0.30), CompletionPer1M: float(1.20),
-		}},
+		Tiers: []pricing.PriceTier{
+			{
+				UTCStart: &start, UTCEnd: &end, TimeZone: "Asia/Shanghai",
+				Weekdays: []int{1, 2, 3, 4, 5}, HolidayCalendar: pricing.HolidayCalendarCN,
+				PromptPricePer1M: float(0.30), CompletionPer1M: float(1.20),
+			},
+			{Weekdays: []int{6, 7}, TimeZone: "Asia/Shanghai", PromptPricePer1M: float(0.08)},
+		},
 	}
 	if err := r.ApplyModelPrice(ctx, price, ""); err != nil {
 		t.Fatal(err)
@@ -493,7 +496,7 @@ func TestPriceUnpricedUsageAppliesWeekdayAndHolidaySchedule(t *testing.T) {
 		wantTier  bool
 	}{
 		{"ordinary Monday peak", peakID, 300_000_000, true},
-		{"Saturday makeup workday off-peak", weekendID, 150_000_000, false},
+		{"Saturday makeup workday uses the stored all-day weekend rate", weekendID, 80_000_000, true},
 		{"Qingming Monday holiday off-peak", holidayID, 150_000_000, false},
 	} {
 		bd, err := r.GetUsageEventCostBreakdown(ctx, tc.id)
