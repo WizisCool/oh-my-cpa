@@ -360,14 +360,15 @@ export function buildRequestSheet(input: RequestSheetInput): RequestSheet {
       // The sheet prints the same reading as the list: a reported plugin meter,
       // otherwise the price-book estimate, and a dash only when neither exists. A
       // meter stacks its unit under the amount, so a narrow cost column keeps the
-      // whole reading instead of shortening it.
+      // whole reading instead of shortening it. Every number takes the data font,
+      // as the list's own cost cell does; the translated unit is interface text.
       cost: {
         lines: cost.kind === 'metered'
-          ? [[text(cost.amount, 'fg', 13, 500)], [text(cost.unit, 'muted', TEXT.caption)]]
+          ? [[text(cost.amount, 'fg', 13, 500, true)], [text(cost.unit, 'muted', TEXT.caption)]]
           : [[
               cost.kind === 'unpriced'
                 ? text('—', 'muted', 13)
-                : text(cost.value, 'fg', 13, 500),
+                : text(cost.value, 'fg', 13, 500, true),
             ]],
       },
       cache: {

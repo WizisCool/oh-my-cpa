@@ -71,14 +71,16 @@ test('request image export prints the plugin meter and falls back to the model e
     lang: 'en', tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials: indexCredentialFiles([]),
   }).rows[0].cells.cost.lines;
 
+  // The amount is a data value and takes the data font, as the list's cost cell does;
+  // the unit is translated interface text, so it keeps the interface font.
   assert.deepEqual(costCell(event), [
-    [{ kind: 'text', text: '0.01', tone: 'fg', size: 13, weight: 500, isMono: false }],
+    [{ kind: 'text', text: '0.01', tone: 'fg', size: 13, weight: 500, isMono: true }],
     [{ kind: 'text', text: 'credits', tone: 'muted', size: TEXT.caption, weight: 400, isMono: false }],
   ], 'a reported meter is what the image prints, its unit stacked so a narrow column keeps it whole');
   const unreported = { ...event, plugin_usage: { ...event.plugin_usage!, value: null } };
   assert.deepEqual(costCell(unreported), [[
-    { kind: 'text', text: '$2.00', tone: 'fg', size: 13, weight: 500, isMono: false },
-  ]], 'an unreported meter falls back to the model estimate');
+    { kind: 'text', text: '$2.00', tone: 'fg', size: 13, weight: 500, isMono: true },
+  ]], 'an unreported meter falls back to the model estimate, read in the data font');
   const unpriced = { ...unreported, cost_usd: null };
   assert.deepEqual(costCell(unpriced), [[
     { kind: 'text', text: '—', tone: 'muted', size: 13, weight: 400, isMono: false },
