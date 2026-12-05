@@ -522,8 +522,10 @@ A spring belongs to the hand: a dragged card landing, a check mark the reader ju
 gallery leaning under the pointer. Its overshoot is a nudge felt rather than watched. Anything
 that arrives on its own - a finished step, an outcome, a status - settles in on `--ease-out`
 without an overshoot. A card under the pointer rises in shadow and never travels.
-A route settles in rather than swapping: the page frame fades in over a 4px rise
-(`route-enter`), a list or table arriving inside a page that is already standing only fades, and
+A route settles in rather than swapping: every page change, including a return to a cached
+observability page, fades the route's view in over a 6px rise (`route-enter` on `.route-transition`,
+owned by the shell rather than by each page, so a lazy route's skeleton handing over to the page is
+not a second entrance), a list or table arriving inside a page that is already standing only fades, and
 a standalone loading placeholder waits 120ms before it shows so a fast answer never flashes a
 skeleton, whereas active loading handovers skip the delay and synchronize their breathing phase
 across phases. A card the

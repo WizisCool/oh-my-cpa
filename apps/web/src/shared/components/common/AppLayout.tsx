@@ -273,6 +273,18 @@ const HotRouteSlot = React.memo<HotRouteSlotProps>(function HotRouteSlot({
   );
 });
 
+/**
+ * One route's view, mounted under the route's key. It settles in on `route-enter` (`.route-transition`
+ * in `index.css`), the entrance every page change shares with the cached `HotRouteSlot`.
+ */
+function RouteView({ isWorkspace, children }: { readonly isWorkspace: boolean; readonly children: React.ReactNode }) {
+  return (
+    <div className={cn('route-transition', isWorkspace && 'workspace-route')}>
+      <React.Suspense fallback={<RouteLoading />}>{children}</React.Suspense>
+    </div>
+  );
+}
+
 export const AppLayout: React.FC = () => {
   const t = useT();
   const toast = useToast();
@@ -794,6 +806,7 @@ export const AppLayout: React.FC = () => {
   const isCpaManagementDisabled = health?.cpa_management_api === 'disabled';
   const isGatewayBlocked = isCpaUnsupported || isCpaManagementDisabled;
   const activeRouteKey = routeViewKey(location.pathname);
+  const isWorkspaceView = isWorkspaceRoute(location.pathname);
   const isActiveHotRoute = !isGatewayBlocked && outlet !== null && HOT_ACTIVITY_ROUTES.has(activeRouteKey);
 
   const [hotSlots, setHotSlots] = React.useState<readonly HotRouteSlotEntry<React.ReactElement, HotRouteContextSnapshot>[]>([]);
@@ -914,17 +927,13 @@ export const AppLayout: React.FC = () => {
           {/* App-wide in-flight indicator, so no page needs its own spinner swap. */}
           <DataProgress />
           {isCpaUnsupported ? (
-            <div key={activeRouteKey} className={`route-transition${isWorkspaceRoute(location.pathname) ? ' workspace-route' : ''}`}>
-              <React.Suspense fallback={<RouteLoading />}>
-                <CpaUpgradeRequired />
-              </React.Suspense>
-            </div>
+            <RouteView key={activeRouteKey} isWorkspace={isWorkspaceView}>
+              <CpaUpgradeRequired />
+            </RouteView>
           ) : isCpaManagementDisabled ? (
-            <div key={activeRouteKey} className={`route-transition${isWorkspaceRoute(location.pathname) ? ' workspace-route' : ''}`}>
-              <React.Suspense fallback={<RouteLoading />}>
-                <CpaManagementDisabled />
-              </React.Suspense>
-            </div>
+            <RouteView key={activeRouteKey} isWorkspace={isWorkspaceView}>
+              <CpaManagementDisabled />
+            </RouteView>
           ) : (
             <PricingEditorProvider routeKey={activeRouteKey}>
               {effectiveHotSlots.map((slot) => (
@@ -939,11 +948,9 @@ export const AppLayout: React.FC = () => {
               {/* Non-cached routes keep keyed mount/unmount semantics so secret-bearing views
                   and draft forms tear down immediately on navigation. */}
               {!isActiveHotRoute && (
-                <div key={activeRouteKey} className={`route-transition${isWorkspaceRoute(location.pathname) ? ' workspace-route' : ''}`}>
-                  <React.Suspense fallback={<RouteLoading />}>
-                    {outlet}
-                  </React.Suspense>
-                </div>
+                <RouteView key={activeRouteKey} isWorkspace={isWorkspaceView}>
+                  {outlet}
+                </RouteView>
               )}
             </PricingEditorProvider>
           )}
