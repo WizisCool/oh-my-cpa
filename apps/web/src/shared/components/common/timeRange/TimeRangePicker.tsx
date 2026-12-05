@@ -316,7 +316,7 @@ export const TimeRangePicker: React.FC<TimeRangePickerProps> = ({
       aria-expanded={isOpen}
       onClick={isSheet ? open : undefined}
     >
-      <span className="time-range-trigger-text">{label}</span>
+      <span className="time-range-trigger-text glyph-label is-clipped">{label}</span>
       <DropdownCaret className="time-range-trigger-caret" />
     </Button>
   );

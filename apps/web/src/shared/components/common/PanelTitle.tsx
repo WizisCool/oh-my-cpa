@@ -20,7 +20,7 @@ export function PanelTitle({ icon, children, extra }: PanelTitleProps) {
     <div className="panel-title">
       <span className="panel-title-main">
         {icon !== undefined && <span className="panel-title-icon">{icon}</span>}
-        <span className="panel-title-text">{children}</span>
+        <span className="panel-title-text glyph-label is-clipped">{children}</span>
       </span>
       {extra !== undefined && extra !== null && <span className="panel-title-extra">{extra}</span>}
     </div>

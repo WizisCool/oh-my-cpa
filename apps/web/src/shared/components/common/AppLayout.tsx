@@ -679,7 +679,7 @@ export const AppLayout: React.FC = () => {
           {isFlagged ? flagIcon(entry.icon) : entry.icon}
         </span>
         {!isCollapsedRail && (
-          <span className="app-menu-item-label" data-tip={label} data-tip-overflow="">
+          <span className="app-menu-item-label glyph-label is-clipped" data-tip={label} data-tip-overflow="">
             {label}
             {isFlagged && <span className="sr-only"> ({t('nav.update_available')})</span>}
           </span>
@@ -709,7 +709,7 @@ export const AppLayout: React.FC = () => {
         onClick={() => navigateToKey(entry.key)}
       >
         <span className="app-menu-item-icon" aria-hidden="true">{isFlagged ? flagIcon(entry.icon) : entry.icon}</span>
-        <span className="app-menu-item-label">
+        <span className="app-menu-item-label glyph-label is-clipped">
           {label}
           {isFlagged && <span className="sr-only"> ({t('nav.update_available')})</span>}
         </span>
@@ -732,7 +732,7 @@ export const AppLayout: React.FC = () => {
           data-nav-group={group.key}
           data-has-current={group.key === selectedGroupKey ? '' : undefined}
         >
-          <span id={`nav-group-${group.key}`} className="app-menu-group-name">{t(group.labelKey)}</span>
+          <span id={`nav-group-${group.key}`} className="app-menu-group-name glyph-label is-clipped">{t(group.labelKey)}</span>
           <DownOutlined className="app-menu-group-chevron" aria-hidden="true" />
           {isFlagged && (
             <span className="app-menu-group-dot" data-testid="nav-update-dot">

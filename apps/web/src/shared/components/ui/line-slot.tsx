@@ -7,8 +7,10 @@ import { cn } from '@/shared/lib/utils';
  * A block slot sets its content on a text line: an inline-flex node sits on the baseline and the
  * line box grows by the font's descent below it, so the node lands above the slot's centre, and
  * further still when a CJK fallback brings a deeper descent. As a flex row the slot centres every
- * node on its own box. Bare text is wrapped so it keeps its ellipsis, and only the last part gives
- * way when space runs out, so a mark never shrinks beside a long name.
+ * node on its own box, and wrapped text is a `glyph-label` so it is centred by the band the eye
+ * reads as the word's middle rather than by its font's ascent and descent. Bare text is wrapped so
+ * it keeps its ellipsis, and only the last part gives way when space runs out, so a mark never
+ * shrinks beside a long name.
  */
 export const LINE_SLOT_CLASS =
   'flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap [&>*]:min-w-0 [&>*]:shrink-0 [&>*]:truncate [&>*:last-child]:shrink';
@@ -17,7 +19,7 @@ export const LINE_SLOT_CLASS =
 export function lineSlotChildren(children: React.ReactNode): React.ReactNode {
   return React.Children.map(children, (child) => {
     if (typeof child === 'string' || typeof child === 'number') {
-      return <span>{child}</span>;
+      return <span className="glyph-label">{child}</span>;
     }
     if (React.isValidElement<{ children?: React.ReactNode }>(child) && child.type === React.Fragment) {
       const normalized = lineSlotChildren(child.props.children);

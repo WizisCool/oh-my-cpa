@@ -49,7 +49,7 @@ export const Notice: React.FC<NoticeProps> = ({ tone, title, description, action
       <div className="omc-notice-main">
         <span className="omc-notice-label">
           {icon && <span className="omc-notice-icon" aria-hidden="true">{icon}</span>}
-          {TONE_CODES[tone]}
+          <span className="glyph-label">{TONE_CODES[tone]}</span>
         </span>
         {/* One layout for every notice: the headline, and its detail under it when it has one, so a
             failure with a reason reads no louder than the same failure without. */}

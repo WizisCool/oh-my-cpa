@@ -109,9 +109,7 @@ export function Segmented<T extends string | number = string>({
             </span>
           )}
           {option.label !== undefined && option.label !== null && (
-            <span className={cn('inline-flex items-center min-w-0', classNames?.label)}>
-              {option.label}
-            </span>
+            <span className={cn('block min-w-0 glyph-label', classNames?.label)}>{option.label}</span>
           )}
         </RadioPrimitive.Root>
       ))}

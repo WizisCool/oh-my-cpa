@@ -20,7 +20,15 @@ export const HeaderAction = React.forwardRef<HTMLButtonElement | HTMLAnchorEleme
       tone === 'muted' ? styles['muted'] : '',
       className,
     ].filter(Boolean).join(' ');
-    const label = hasLabel ? <span className={styles['label']}>{children}</span> : null;
+    // A plain word or number is a label beside the action's glyph, so it centres by its cap band;
+    // a node the caller laid out itself keeps its own box.
+    const labelContent =
+      typeof children === 'string' || typeof children === 'number' ? (
+        <span className="glyph-label">{children}</span>
+      ) : (
+        children
+      );
+    const label = hasLabel ? <span className={styles['label']}>{labelContent}</span> : null;
     const button = (
       <Button ref={ref} variant="ghost" className={classNames} aria-label={accessibleLabel} {...buttonProps}>
         {label && isLabelFolded ? <span className={styles['fold']}>{label}</span> : label}

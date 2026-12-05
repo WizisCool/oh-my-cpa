@@ -110,7 +110,7 @@ export function DropdownMenuItem({
           {icon}
         </span>
       )}
-      <span className="flex-1 min-w-0">{children}</span>
+      <span className="flex-1 min-w-0 glyph-label">{children}</span>
     </MenuPrimitive.Item>
   );
 }
@@ -142,7 +142,7 @@ export function DropdownMenuLinkItem({
           {icon}
         </span>
       )}
-      <span className="flex-1 min-w-0">{children}</span>
+      <span className="flex-1 min-w-0 glyph-label">{children}</span>
     </MenuPrimitive.LinkItem>
   );
 }
@@ -178,7 +178,7 @@ export function DropdownMenuRadioItem({
           {icon}
         </span>
       )}
-      <span className="flex-1 min-w-0">{children}</span>
+      <span className="flex-1 min-w-0 glyph-label">{children}</span>
       <MenuPrimitive.RadioItemIndicator className="inline-flex items-center shrink-0 text-brand">
         <Check className="size-3.5" aria-hidden="true" />
       </MenuPrimitive.RadioItemIndicator>

@@ -25,6 +25,11 @@ export const Tag = React.forwardRef<HTMLSpanElement, TagProps>(function Tag(
 ) {
   const hasIcon = icon !== undefined && icon !== null;
   const hasLabel = children !== undefined && children !== null && children !== false && children !== '';
+  // A word on the chip is a label beside its glyph, so it centres by its cap band; a node the
+  // caller laid out itself keeps its own box.
+  const label = hasIcon && (typeof children === 'string' || typeof children === 'number')
+    ? <span className="glyph-label">{children}</span>
+    : children;
   return (
     <span
       {...attributes}
@@ -38,7 +43,7 @@ export const Tag = React.forwardRef<HTMLSpanElement, TagProps>(function Tag(
       )}
     >
       {hasIcon && <span className="tag-icon" aria-hidden="true">{icon}</span>}
-      {children}
+      {label}
     </span>
   );
 });
