@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button, type ButtonProps } from '@/shared/components/ui/button';
+import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 import styles from './HeaderAction.module.css';
 import { Tooltip } from './Tooltip';
 
@@ -20,14 +21,10 @@ export const HeaderAction = React.forwardRef<HTMLButtonElement | HTMLAnchorEleme
       tone === 'muted' ? styles['muted'] : '',
       className,
     ].filter(Boolean).join(' ');
-    // A plain word or number is a label beside the action's glyph, so it centres by its cap band;
-    // a node the caller laid out itself keeps its own box.
-    const labelContent =
-      typeof children === 'string' || typeof children === 'number' ? (
-        <span className="glyph-label">{children}</span>
-      ) : (
-        children
-      );
+    // A word beside the action's glyph centres by its cap band; text inside a fragment (a mark and
+    // a count spread through `<>`) is wrapped too, while a node the caller laid out keeps its box.
+    // A folded label clips at its zero-width track, so it takes the descender room as well.
+    const labelContent = lineSlotChildren(children, isLabelFolded ? 'glyph-label is-clipped' : 'glyph-label');
     const label = hasLabel ? <span className={styles['label']}>{labelContent}</span> : null;
     const button = (
       <Button ref={ref} variant="ghost" className={classNames} aria-label={accessibleLabel} {...buttonProps}>

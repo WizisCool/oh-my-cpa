@@ -1,0 +1,11 @@
+import { chromium } from 'playwright-core';
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await page.goto('http://localhost:8799/', { waitUntil: 'networkidle' });
+await page.waitForTimeout(1400);
+await page.getByRole('button', { name: /Enter demo/i }).click();
+await page.waitForTimeout(6000);
+console.log(await page.evaluate(() => [...document.querySelectorAll('button, a[data-slot="button"]')].slice(0, 12).map((b) => `${b.tagName} aria=${b.getAttribute('aria-label')} cls=${b.className.slice(0, 40)} labels=${b.querySelectorAll('.glyph-label').length}`).join('\n')));
+console.log('--- Label elements in the header:');
+console.log(await page.evaluate(() => [...document.querySelectorAll('.app-header-actions .glyph-label')].map((n) => `${n.className} "${n.textContent}" h=${n.getBoundingClientRect().height.toFixed(2)}`).join('\n')));
+await browser.close();

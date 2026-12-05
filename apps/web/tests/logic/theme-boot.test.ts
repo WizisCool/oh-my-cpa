@@ -1417,10 +1417,10 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
 
   const appliesTheLabel = {
     'shared/components/ui/button.tsx': /className="glyph-label">\{effectiveChildren\}<\/span>/,
-    'shared/components/ui/line-slot.tsx': /return <span className="glyph-label">\{child\}<\/span>;/,
+    'shared/components/ui/line-slot.tsx': /return <span className=\{wrapClassName\}>\{child\}<\/span>;/,
     'shared/components/ui/segmented.tsx': /glyph-label/,
     'shared/components/ui/dropdown-menu.tsx': /glyph-label/,
-    'shared/components/common/HeaderAction.tsx': /className="glyph-label">\{children\}<\/span>/,
+    'shared/components/common/HeaderAction.tsx': /lineSlotChildren\(children,/,
     'shared/components/common/Tag.tsx': /className="glyph-label">\{children\}<\/span>/,
     'shared/components/common/PanelTitle.tsx': /glyph-label/,
     'shared/components/feedback/Notice.tsx': /className="glyph-label">\{TONE_CODES\[tone\]\}<\/span>/,
@@ -1435,6 +1435,10 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
   assert.equal((layoutTsx.match(/app-menu-item-label glyph-label is-clipped/g) ?? []).length, 2);
   assert.match(layoutTsx, /app-menu-group-name glyph-label is-clipped/);
   assert.match(readStrippedSource('shared/components/common/LanguageSelect.tsx'), /glyph-label is-clipped/);
+  // A slot and a folded header label both clip, and a header label's text may arrive inside a
+  // fragment (a mark and a count spread through `<>`), so the wrapper has to unwrap it.
+  assert.match(readStrippedSource('shared/components/ui/line-slot.tsx'), /lineSlotChildren\(children, 'glyph-label is-clipped'\)/);
+  assert.match(readStrippedSource('shared/components/common/HeaderAction.tsx'), /isLabelFolded \? 'glyph-label is-clipped' : 'glyph-label'/);
   assert.match(readStrippedSource('shared/components/common/timeRange/TimeRangePicker.tsx'), /time-range-trigger-text glyph-label is-clipped/);
 });
 

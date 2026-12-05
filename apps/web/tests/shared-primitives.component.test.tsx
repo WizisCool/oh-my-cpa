@@ -36,6 +36,7 @@ import { SectionHeading } from '../src/shared/components/common/SectionHeading';
 import { SelectionBar } from '../src/shared/components/common/SelectionBar';
 import { Switch } from '../src/shared/components/common/Switch';
 import { EffortTag, Tag, ToggleTag } from '../src/shared/components/common/Tag';
+import { HeaderAction } from '../src/shared/components/common/HeaderAction';
 import { ToolButton } from '../src/shared/components/common/ToolButton';
 import { PageHeader } from '../src/shared/components/common/PageHeader';
 import { SummaryStrip } from '../src/shared/components/common/SummaryStrip';
@@ -269,6 +270,34 @@ describe('Tag', () => {
       unmount();
     }
     expect(render(<EffortTag effort="" />).container.innerHTML).toBe('');
+  });
+});
+
+describe('HeaderAction', () => {
+  // A header action's label can arrive as a fragment - the star count spreads a mark and a number
+  // through `<>` - and a folded label clips at its zero-width track, so each part has to be wrapped
+  // where a word sits beside a glyph and given the descender room back.
+  it('wraps the text of a fragment label and gives a folded one its descender room', () => {
+    const { container, unmount } = render(
+      <HeaderAction label="Open project on GitHub" tooltip={false} icon={<svg data-icon="mark" />}>
+        <>
+          <svg data-icon="star" />
+          {'1,234'}
+        </>
+      </HeaderAction>,
+    );
+    const [wrapped] = container.querySelectorAll<HTMLElement>('.glyph-label');
+    expect(wrapped?.textContent).toBe('1,234');
+    expect(container.querySelector('[data-icon="star"]')?.closest('.glyph-label')).toBeNull();
+    expect(wrapped?.classList.contains('is-clipped')).toBe(false);
+    unmount();
+
+    const folded = render(
+      <HeaderAction label="Open project on GitHub" tooltip={false} isLabelFolded icon={<svg data-icon="mark" />}>
+        {'1,234'}
+      </HeaderAction>,
+    );
+    expect(folded.container.querySelector<HTMLElement>('.glyph-label')?.classList.contains('is-clipped')).toBe(true);
   });
 });
 

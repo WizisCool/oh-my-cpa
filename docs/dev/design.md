@@ -103,7 +103,8 @@ lands the word's ink on the control's middle in every face and script; the share
 pair a glyph with a word (`Button`, `Tag`, `HeaderAction`, menu and segmented rows, the sidebar
 rows, `LineSlot`) apply it to plain text themselves. A label that clips its own overflow adds
 `.is-clipped`, which returns the descender room as symmetric block padding so an ellipsis never
-cuts the tail off a `g`.
+cuts the tail off a `g`. A browser without `text-box` keeps the untrimmed line box it had before
+this rule - the old offset, not a broken layout - so nothing depends on it for correctness.
 
 ## Corners
 

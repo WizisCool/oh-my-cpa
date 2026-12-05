@@ -15,14 +15,18 @@ import { cn } from '@/shared/lib/utils';
 export const LINE_SLOT_CLASS =
   'flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap [&>*]:min-w-0 [&>*]:shrink-0 [&>*]:truncate [&>*:last-child]:shrink';
 
-/** Wraps bare text among a slot's children so it can truncate; nodes pass through as flex items. */
-export function lineSlotChildren(children: React.ReactNode): React.ReactNode {
+/**
+ * Wraps bare text among a slot's children so it can truncate, in the class the caller's layout
+ * needs; elements pass through as flex items, and a fragment is unwrapped one level so its own
+ * text is wrapped too - a caller that spreads a mark and a count through `<>` gets both handled.
+ */
+export function lineSlotChildren(children: React.ReactNode, wrapClassName = 'glyph-label'): React.ReactNode {
   return React.Children.map(children, (child) => {
     if (typeof child === 'string' || typeof child === 'number') {
-      return <span className="glyph-label">{child}</span>;
+      return <span className={wrapClassName}>{child}</span>;
     }
     if (React.isValidElement<{ children?: React.ReactNode }>(child) && child.type === React.Fragment) {
-      const normalized = lineSlotChildren(child.props.children);
+      const normalized = lineSlotChildren(child.props.children, wrapClassName);
       return child.key !== null ? <React.Fragment key={child.key}>{normalized}</React.Fragment> : <React.Fragment>{normalized}</React.Fragment>;
     }
     return child;
@@ -32,7 +36,8 @@ export function lineSlotChildren(children: React.ReactNode): React.ReactNode {
 export function LineSlot({ className, children, ...props }: React.HTMLAttributes<HTMLSpanElement>) {
   return (
     <span className={cn(LINE_SLOT_CLASS, className)} {...props}>
-      {lineSlotChildren(children)}
+      {/* The slot clips to an ellipsis, so the trimmed label keeps its descender room. */}
+      {lineSlotChildren(children, 'glyph-label is-clipped')}
     </span>
   );
 }
