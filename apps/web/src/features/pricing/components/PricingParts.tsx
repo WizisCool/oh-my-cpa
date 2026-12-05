@@ -67,7 +67,7 @@ import { Tooltip } from '../../../shared/components/common/Tooltip';
 import { Tag } from '../../../shared/components/common/Tag';
 import { Fold } from '../../../shared/components/common/Fold';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
-import { AnimatePresence, MotionScope, m, useSpringTransition } from '../../../shared/motion';
+import { AnimatePresence, MotionScope, m, useIsPresent, useSpringTransition } from '../../../shared/motion';
 
 function formatTierWeekdays(t: TFunc, weekdays: readonly number[] | undefined): string {
   if (!weekdays || weekdays.length === 0) return '';
@@ -381,7 +381,9 @@ const WindowField: React.FC<{
   draft: TierDraft;
   onChange: (patch: Partial<TierDraft>) => void;
   action?: React.ReactNode;
-}> = ({ draft, onChange, action }) => {
+  /** The refused save's message when it was these hours that blocked it. */
+  hoursErrorId?: string;
+}> = ({ draft, onChange, action, hoursErrorId }) => {
   const t = useT();
   const consoleZone = useTimeZone();
   const [isAddingDates, setIsAddingDates] = React.useState(false);
@@ -416,6 +418,8 @@ const WindowField: React.FC<{
               endValue={draft.windowEnd}
               disabled={draft.isAllDay}
               aria-label={t('pricing.editor.window_range')}
+              aria-invalid={Boolean(hoursErrorId)}
+              aria-describedby={hoursErrorId}
               onChange={({ start, end }) => onChange({ windowStart: start, windowEnd: end })}
             />
             <Checkbox checked={draft.isAllDay} onCheckedChange={(checked) => onChange({ isAllDay: checked })}>
@@ -625,6 +629,19 @@ function useTierFold() {
   }), [settle, leave]);
 }
 
+/**
+ * A tier or group inside the fold. Once it starts to leave it is inert: its handlers still hold
+ * the drafts from before the removal, and a click on the folding card would write it back.
+ */
+const FoldItem: React.FC<{ fold: ReturnType<typeof useTierFold>; children: React.ReactNode }> = ({ fold, children }) => {
+  const isPresent = useIsPresent();
+  return (
+    <m.div className={styles['tier-fold']} inert={!isPresent} initial={fold.initial} animate={fold.animate} exit={fold.exit}>
+      {children}
+    </m.div>
+  );
+};
+
 /** How long a new card is followed while its fold opens: the `settle` spring and a frame to spare. */
 const FOLLOW_MS = 400;
 
@@ -731,7 +748,9 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
     const used = new Set(drafts.flatMap((draft) => draft.serviceTiers));
     const suggestion = SERVICE_TIER_SUGGESTIONS.find((name) => !used.has(name));
     const id = newLaneId();
-    onChange([...drafts, newTierDraft({ kind: 'service', lane: id, serviceTiers: suggestion ? [suggestion] : [] })]);
+    const draft = newTierDraft({ kind: 'service', lane: id, serviceTiers: suggestion ? [suggestion] : [] });
+    freshKey.current = draft.key;
+    onChange([...drafts, draft]);
     setActiveLane(id);
   };
   const renameLane = (names: string[]) => {
@@ -746,8 +765,12 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
     const names = drafts.find((draft) => draft.lane === id)?.serviceTiers ?? [];
     return names.length > 0 ? names.join(' / ') : t('pricing.editor.lane_unnamed');
   };
+  const errorIdBase = React.useId();
+  const errorId = (index: number) => `${errorIdBase}-${drafts[index]?.key ?? index}`;
+  /** The id of the refused save's message on this tier, when it names `error`; else undefined. */
+  const errorIdIf = (index: number, error: TierDraftError) => (invalid?.index === index && invalid.error === error ? errorId(index) : undefined);
   const errorFor = (index: number) => (invalid?.index === index ? (
-    <p className={styles['field-error']} role="alert">{t(`pricing.editor.tier_error_${invalid.error}`)}</p>
+    <p id={errorId(index)} className={styles['field-error']} role="alert">{t(`pricing.editor.tier_error_${invalid.error}`)}</p>
   ) : null);
   const removeButton = (label: string, onClick: () => void, testId?: string) => (
     <Tooltip title={label}>
@@ -786,7 +809,8 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
               onChange={(event) => update(draft.key, { minPromptTokens: event.target.value })}
               placeholder="200K"
               suffix={t('pricing.editor.tokens_suffix')}
-              status={threshold !== undefined && Number.isNaN(threshold) ? 'error' : undefined}
+              status={(threshold !== undefined && Number.isNaN(threshold)) || errorIdIf(index, 'condition') ? 'error' : undefined}
+              aria-describedby={errorIdIf(index, 'condition')}
               data-testid="pricing-tier-threshold"
             />
           </label>
@@ -813,7 +837,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
             {t('pricing.editor.context_windowed')}
           </Checkbox>
           <Fold isOpen={draft.isScheduled} className={styles['tier-schedule-body']}>
-            <WindowField draft={draft} onChange={(patch) => update(draft.key, patch)} />
+            <WindowField draft={draft} onChange={(patch) => update(draft.key, patch)} hoursErrorId={errorIdIf(index, 'window')} />
           </Fold>
         </div>
         {rates(draft, laneBase)}
@@ -827,6 +851,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
         draft={draft}
         onChange={(patch) => update(draft.key, patch)}
         action={removeButton(t('pricing.editor.tier_remove'), () => remove(draft.key))}
+        hoursErrorId={errorIdIf(index, 'window')}
       />
       {rates(draft, laneBase)}
     </TierCard>
@@ -838,7 +863,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
     return (
       <AnimatePresence initial={false}>
         {entries.length > 0 && (
-          <m.div key={kind} className={styles['tier-fold']} initial={fold.initial} animate={fold.animate} exit={fold.exit}>
+          <FoldItem key={kind} fold={fold}>
             <div className={styles['tier-group']} data-testid={kind === 'context' ? 'pricing-context-tiers' : 'pricing-window-tiers'}>
               <div className={styles['tier-group-head']}>
                 <h4>{t(kind === 'context' ? 'pricing.editor.context_title' : 'pricing.editor.window_title')}</h4>
@@ -847,13 +872,13 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
               {/* The group itself unfolds with its first tier, so that tier arrives with it. */}
               <AnimatePresence initial={false}>
                 {entries.map(({ draft, index }) => (
-                  <m.div key={draft.key} className={styles['tier-fold']} initial={fold.initial} animate={fold.animate} exit={fold.exit}>
+                  <FoldItem key={draft.key} fold={fold}>
                     {card(draft, index)}
-                  </m.div>
+                  </FoldItem>
                 ))}
               </AnimatePresence>
             </div>
-          </m.div>
+          </FoldItem>
         )}
       </AnimatePresence>
     );
@@ -884,7 +909,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
         <div key={lane} className={styles['tier-groups']} data-tier-groups="">
           {lane && laneDraft && (
             <TierCard
-              isFresh={false}
+              isFresh={laneDraft.key === freshKey.current}
               error={errorFor(laneIndex)}
               action={removeButton(t('pricing.editor.lane_remove'), removeLane, 'pricing-lane-remove')}
               data-testid="pricing-service-lane"

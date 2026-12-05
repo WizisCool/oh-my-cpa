@@ -87,6 +87,9 @@ const MODE_ICONS: Record<PricingMode, React.ReactNode> = {
   custom: <EditOutlined />,
 };
 
+/** Frames a refused save waits for its first mark to be drawn before it stops looking. */
+const REVEAL_FRAMES = 6;
+
 export function modeTone(mode: PricingMode | null): StatusTone {
   if (mode === null) return 'warn';
   return mode === 'custom' ? 'accent' : 'success';
@@ -254,16 +257,27 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
     if (isCustomValid && saveAttempt > 0) setSaveAttempt(0);
   }, [isCustomValid, saveAttempt]);
   // The first mark a refused save made, brought into view. It may sit in another service-tier lane,
-  // which the tier editor switches to first, so this waits for the render that draws it.
+  // which the tier editor switches to in its own render - one this component's effects never see -
+  // so the lookup is retried on the next few frames until that lane has drawn it.
   React.useEffect(() => {
-    if (!isRevealPending.current) return;
-    // Only what refused the save is marked `data-invalid`; an invalid field kept inside a closed
-    // fold is not it.
-    const target = bodyRef.current?.querySelector('[data-invalid]');
-    if (!target) return;
-    isRevealPending.current = false;
-    target.scrollIntoView?.({ block: 'center', behavior: isMotionReduced ? 'auto' : 'smooth' });
-  });
+    if (saveAttempt === 0 || !isRevealPending.current) return undefined;
+    let frame = 0;
+    let tries = 0;
+    const reveal = () => {
+      // Only what refused the save is marked `data-invalid`; an invalid field kept inside a closed
+      // fold is not it.
+      const target = bodyRef.current?.querySelector('[data-invalid]');
+      if (target) {
+        isRevealPending.current = false;
+        target.scrollIntoView?.({ block: 'center', behavior: isMotionReduced ? 'auto' : 'smooth' });
+      } else if (tries < REVEAL_FRAMES) {
+        tries += 1;
+        frame = requestAnimationFrame(reveal);
+      }
+    };
+    reveal();
+    return () => cancelAnimationFrame(frame);
+  }, [saveAttempt, isMotionReduced]);
 
   /** The price the form describes right now, as it would be saved; null until it is complete. */
   const draftPrice = React.useMemo((): (RateFields & { price_multiplier: number; tiers: PriceTier[] }) | null => {

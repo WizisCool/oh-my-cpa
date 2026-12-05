@@ -171,6 +171,8 @@ it('folds the price overview away with the last tier, even while the base is inc
     expect(fold).not.toBeNull();
     const prompt = screen.getByTestId('pricing-rate-prompt');
     fireEvent.change(prompt.querySelector('input') ?? prompt, { target: { value: '' } });
+    // An incomplete base keeps the last saveable overview while the tier is still there.
+    expect(fold?.hasAttribute('data-open')).toBe(true);
     fireEvent.click(within(row).getByRole('button', { name: 'Remove tier' }));
     await waitFor(() => expect(fold?.hasAttribute('data-open')).toBe(false));
   } finally {
@@ -193,6 +195,11 @@ it('keeps a tier being filled in quiet until a save asks for it', async () => {
     fireEvent.click(screen.getByTestId('pricing-editor-save'));
     expect((await within(windowRow).findByRole('alert')).textContent).toContain('Pick a start and a different end time');
     expect(windowRow.hasAttribute('data-invalid')).toBe(true);
+    const alert = within(windowRow).getByRole('alert');
+    for (const input of windowRow.querySelectorAll('input[type="time"]')) {
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(input.getAttribute('aria-describedby')).toBe(alert.id);
+    }
 
     const timeInputs = windowRow.querySelectorAll<HTMLInputElement>('input[type="time"]');
     fireEvent.change(timeInputs[0], { target: { value: '09:00' } });
