@@ -165,7 +165,7 @@ export function ApiConnectionBalanceSection({
   const disabledStoredBalanceQuery = useQuery({
     queryKey: QUERY_KEYS.providerBalance(apiConnectionId ?? ''),
     queryFn: async ({ signal }) => {
-      const res = await api.getProviderBalances({ providerId: apiConnectionId, signal });
+      const res = await api.getProviderBalances({ providerId: apiConnectionId, signal, connection: true });
       return res.providers.find((item) => item.provider_id === apiConnectionId) ?? null;
     },
     enabled: Boolean(apiConnectionId && isConnectionDisabled && isStoredCurrent && !storedBalance),
@@ -190,6 +190,7 @@ export function ApiConnectionBalanceSection({
     try {
       const response = await api.refreshProviderBalances(
         isStoredRead ? { provider_id: apiConnectionId, include_disabled: true } : draftRequest,
+        { connection: true },
       );
       const isDisabledNow = isConnectionDisabledRef.current;
       if (seq !== requestSeqRef.current) {

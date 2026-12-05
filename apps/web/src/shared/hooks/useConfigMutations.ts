@@ -67,7 +67,9 @@ export interface ProviderStatusMutationInput {
   readonly id: string;
   readonly isEnabled: boolean;
   readonly expectedAuthIndex?: string;
+  readonly expectedAuthIndexes?: string[];
   readonly expectedName?: string;
+  readonly connection?: boolean;
   readonly signal?: AbortSignal;
 }
 
@@ -99,14 +101,16 @@ export function useOptimisticProviderStatusMutation(options?: {
 }) {
   return useOptimisticMutation({
     mutationKey: MUTATION_KEYS.providerStatus,
-    mutationFn: async ({ id, isEnabled, expectedAuthIndex, expectedName, signal }: ProviderStatusMutationInput) => {
+    mutationFn: async ({ id, isEnabled, expectedAuthIndex, expectedAuthIndexes, expectedName, connection, signal }: ProviderStatusMutationInput) => {
       const target = parseProviderID(id);
       if (!target) {
         throw new Error(`Invalid provider identifier: ${id}`);
       }
       return api.patchManagementProviderStatus(target.family, target.index, !isEnabled, {
         expectedAuthIndex,
+        expectedAuthIndexes,
         expectedName,
+        connection,
         signal,
       });
     },

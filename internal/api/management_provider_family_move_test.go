@@ -225,7 +225,7 @@ func TestProviderProtocolChangePreservesKeyOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := convertProviderFamily(management.ProviderFamilyEntry{Compatibility: &source}, "codex", request, nil, policy)
+	result, err := convertProviderFamily(management.ProviderFamilyEntry{Compatibility: &source}, "codex", request, nil, policy, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,6 +513,199 @@ func TestProviderProtocolChangeCarriesOrStripsAllowVertexSignatures(t *testing.T
 		fixture.state.mu.Unlock()
 		if _, has := moved["allow-vertex-signatures"]; has {
 			t.Fatalf("moved claude key = %#v, want allow-vertex-signatures stripped", moved)
+		}
+	})
+}
+
+func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
+	t.Run("openai_compat_multi_key_to_codex_stays_one_group_and_checks_auth_indexes", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{}
+		fixture.state.oaiProviders = []map[string]any{{
+			"name":     "multi-relay",
+			"base-url": "https://relay.test/v1",
+			"api-key-entries": []map[string]any{
+				{"api-key": "sk-oai-1", "auth-index": "oai-ax-1", "proxy-url": "http://p1.test", "weight": float64(2)},
+				{"api-key": "sk-oai-2", "auth-index": "oai-ax-2", "weight": float64(5)},
+			},
+		}}
+		fixture.state.mu.Unlock()
+		ctx := context.Background()
+		for pref, doc := range map[string]string{
+			repository.PreferenceProviderIcons:       `{"openai-compat-0":"OpenAI"}`,
+			repository.PreferenceProviderBalancePins: `{"openai-compat-0":"1"}`,
+		} {
+			if err := fixture.handler.repo.PutPreference(ctx, pref, doc); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Stale expected_auth_indexes on compat move is refused before writing.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			`{"family":"codex","expected_name":"multi-relay","expected_auth_indexes":["oai-ax-1","wrong"],"name":"Multi Relay","base_url":"https://relay.test/v1","keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), providerStaleIdentityCode) {
+			t.Fatalf("stale compat move = %d %s, want 409 %s", resp.StatusCode, payload, providerStaleIdentityCode)
+		}
+
+		// Valid grouped move: 2 keys -> ONE codex v8 group, balance pin follows key 1 -> 0 when reversed.
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			`{"family":"codex","expected_name":"multi-relay","expected_auth_indexes":["oai-ax-1","oai-ax-2"],"name":"Multi Relay","base_url":"https://relay.test/v1","keys":[{"source_index":1,"api_key":"","weight":5},{"source_index":0,"api_key":"","proxy_url":"http://p1.test","weight":2}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("grouped compat->codex move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		codexGroups := fixture.state.storedGroups["codex"]
+		fixture.state.mu.Unlock()
+		if len(codexGroups) != 2 {
+			t.Fatalf("codex groups = %d, want 2 (existing solo + 1 moved 2-key group)", len(codexGroups))
+		}
+		movedKeys := codexGroups[1]["keys"].([]any)
+		if len(movedKeys) != 2 {
+			t.Fatalf("moved group keys = %d, want 2", len(movedKeys))
+		}
+		gotIcons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		gotPins, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderBalancePins)
+		if gotIcons["codex-1"] != "OpenAI" {
+			t.Fatalf("anchor icon did not move to codex-1: %#v", gotIcons)
+		}
+		if gotPins["codex-1"] != "0" {
+			t.Fatalf("balance pin did not remap to codex-1=0: %#v", gotPins)
+		}
+	})
+
+	t.Run("native_to_openai_compat_refuses_unsupportable_group_states_before_writing", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			group    map[string]any
+			body     string
+			wantCode string
+		}{
+			{
+				name: "mixed_enabled_status",
+				group: map[string]any{
+					"name": "mixed", "base-url": "https://relay.test/v1",
+					"keys": []any{
+						map[string]any{"api-key": "k1", "excluded-models": []any{"*"}},
+						map[string]any{"api-key": "k2"},
+					},
+				},
+				body:     `{"family":"openai-compatibility","name":"Mixed","base_url":"https://relay.test/v1","disabled":false,"expected_auth_indexes":["ax-1","ax-2"],"keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""}]}`,
+				wantCode: providerMixedKeyStatusCode,
+			},
+			{
+				name: "model_exclusions",
+				group: map[string]any{
+					"name": "excl", "base-url": "https://relay.test/v1",
+					"excluded-models": []any{"gpt-4-legacy"},
+					"keys":            []any{map[string]any{"api-key": "k1"}, map[string]any{"api-key": "k2"}},
+				},
+				body:     `{"family":"openai-compatibility","name":"Excl","base_url":"https://relay.test/v1","expected_auth_indexes":["ax-1","ax-2"],"keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""}]}`,
+				wantCode: providerModelExclusionsCode,
+			},
+			{
+				name: "distinct_per_key_retry_policy_even_when_unified_policy_submitted",
+				group: map[string]any{
+					"name": "policy", "base-url": "https://relay.test/v1",
+					"request-retry": float64(1),
+					"keys": []any{
+						map[string]any{"api-key": "k1", "request-retry": float64(5)},
+						map[string]any{"api-key": "k2"},
+					},
+				},
+				body:     `{"family":"openai-compatibility","name":"Policy","base_url":"https://relay.test/v1","runtime_policy":{"cooling":"inherit","request_retry":2},"expected_auth_indexes":["ax-1","ax-2"],"keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""}]}`,
+				wantCode: providerDistinctPolicyCode,
+			},
+			{
+				name: "per_key_header_override",
+				group: map[string]any{
+					"name": "hdr", "base-url": "https://relay.test/v1",
+					"keys": []any{
+						map[string]any{"api-key": "k1", "headers": map[string]any{"X-Key": "one"}},
+						map[string]any{"api-key": "k2"},
+					},
+				},
+				body:     `{"family":"openai-compatibility","name":"Hdr","base_url":"https://relay.test/v1","expected_auth_indexes":["ax-1","ax-2"],"keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""}]}`,
+				wantCode: providerKeyOverridesUnsupportedCode,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				fixture := newProviderTestFixture(t)
+				fixture.state.mu.Lock()
+				fixture.state.storedGroups = map[string][]map[string]any{"codex": {tc.group}}
+				fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+					{"api-key": "k1", "auth-index": "ax-1"},
+					{"api-key": "k2", "auth-index": "ax-2"},
+				})
+				fixture.state.mu.Unlock()
+
+				resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true", tc.body)
+				if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), tc.wantCode) {
+					t.Fatalf("%s: got %d %s, want 400 %s", tc.name, resp.StatusCode, payload, tc.wantCode)
+				}
+				fixture.state.mu.Lock()
+				writes := fixture.state.putCount
+				fixture.state.mu.Unlock()
+				if writes != 0 {
+					t.Fatalf("%s: refused move wrote %d times to CPA", tc.name, writes)
+				}
+			})
+		}
+	})
+
+	t.Run("native_grouped_move_preserves_later_key_websites_and_strips_vertex_signatures", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"gemini": {{
+				"name":                    "gem-team",
+				"base-url":                "https://gem.test/v1",
+				"allow-vertex-signatures": true,
+				"keys": []any{
+					map[string]any{"api-key": "gk-1", "allow-vertex-signatures": true},
+					map[string]any{"api-key": "gk-2", "allow-vertex-signatures": true},
+				},
+			}},
+		}
+		fixture.state.geminiProviders = flattenGroups("gemini", fixture.state.storedGroups["gemini"], []map[string]any{
+			{"api-key": "gk-1", "auth-index": "ga-1"},
+			{"api-key": "gk-2", "auth-index": "ga-2"},
+		})
+		fixture.state.mu.Unlock()
+		ctx := context.Background()
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderWebsites, `{"gemini-0":"https://site-0.test","gemini-1":"https://site-1.test"}`); err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, `{"gemini-0":"Gemini"}`); err != nil {
+			t.Fatal(err)
+		}
+
+		// Move gemini -> claude, dropping key 0 and keeping key 1 only:
+		// anchor icon lands on newIDs[0] (claude-1), and key 1's website survives onto claude-1.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-0?connection=true",
+			`{"family":"claude","name":"Claude Moved","base_url":"https://gem.test/v1","expected_auth_indexes":["ga-1","ga-2"],"keys":[{"source_index":1,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("gemini->claude grouped move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		claudeGroups := fixture.state.storedGroups["claude"]
+		fixture.state.mu.Unlock()
+		movedGroup := claudeGroups[len(claudeGroups)-1]
+		if _, has := movedGroup["allow-vertex-signatures"]; has {
+			t.Fatalf("claude group retained allow-vertex-signatures: %#v", movedGroup)
+		}
+		movedKey := movedGroup["keys"].([]any)[0].(map[string]any)
+		if _, has := movedKey["allow-vertex-signatures"]; has {
+			t.Fatalf("claude key retained allow-vertex-signatures: %#v", movedKey)
+		}
+		gotIcons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		gotWebsites, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderWebsites)
+		if gotIcons["claude-1"] != "Gemini" {
+			t.Fatalf("anchor icon lost when key 0 dropped: %#v", gotIcons)
+		}
+		if gotWebsites["claude-1"] != "https://site-1.test" {
+			t.Fatalf("retained key 1 website lost on move: %#v", gotWebsites)
 		}
 	})
 }

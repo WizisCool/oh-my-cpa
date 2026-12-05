@@ -903,26 +903,38 @@ export const api = {
 
   async getManagementProviders(
     includeKeys = false,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; connection?: boolean },
   ): Promise<{ providers: ProviderItem[]; total: number }> {
+    const params = new URLSearchParams();
+    if (includeKeys) params.set('include_keys', 'true');
+    if (options?.connection) params.set('connection', 'true');
+    const query = params.toString();
     return request<{ providers: ProviderItem[]; total: number }>(
-      `/management/providers${includeKeys ? '?include_keys=true' : ''}`,
+      `/management/providers${query ? `?${query}` : ''}`,
       { method: 'GET', signal: options?.signal },
     );
   },
 
-  async getProviderBalances(options?: { providerId?: string; signal?: AbortSignal }): Promise<import('../types/providers').ProviderBalancesResponse> {
-    const query = options?.providerId ? `?provider_id=${encodeURIComponent(options.providerId)}` : '';
-    return request<import('../types/providers').ProviderBalancesResponse>(`/management/providers/balances${query}`, {
-      method: 'GET',
-      signal: options?.signal,
-    });
+  async getProviderBalances(options?: { providerId?: string; signal?: AbortSignal; connection?: boolean }): Promise<import('../types/providers').ProviderBalancesResponse> {
+    const params = new URLSearchParams();
+    if (options?.providerId) params.set('provider_id', options.providerId);
+    if (options?.connection) params.set('connection', 'true');
+    const query = params.toString();
+    return request<import('../types/providers').ProviderBalancesResponse>(
+      `/management/providers/balances${query ? `?${query}` : ''}`,
+      {
+        method: 'GET',
+        signal: options?.signal,
+      },
+    );
   },
 
   async refreshProviderBalances(
     payload: import('../types/providers').RefreshProviderBalancesPayload = {},
+    options?: { connection?: boolean },
   ): Promise<import('../types/providers').ProviderBalancesResponse> {
-    return request<import('../types/providers').ProviderBalancesResponse>('/management/providers/balances/refresh', {
+    const query = options?.connection ? '?connection=true' : '';
+    return request<import('../types/providers').ProviderBalancesResponse>(`/management/providers/balances/refresh${query}`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -946,8 +958,13 @@ export const api = {
     });
   },
 
-  async updateManagementProvider(id: string, payload: SaveProviderPayload): Promise<{ status: string; id: string; ids?: string[] }> {
-    return request<{ status: string; id: string; ids?: string[] }>(`/management/providers/${encodeURIComponent(id)}`, {
+  async updateManagementProvider(
+    id: string,
+    payload: SaveProviderPayload,
+    options?: { connection?: boolean },
+  ): Promise<{ status: string; id: string; ids?: string[] }> {
+    const query = options?.connection ? '?connection=true' : '';
+    return request<{ status: string; id: string; ids?: string[] }>(`/management/providers/${encodeURIComponent(id)}${query}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
@@ -961,20 +978,32 @@ export const api = {
   async setManagementProviderName(
     id: string,
     name: string,
-    options: { expectedAuthIndex?: string; expectedName?: string },
+    options: { expectedAuthIndex?: string; expectedAuthIndexes?: string[]; expectedName?: string; connection?: boolean },
   ): Promise<{ status: string; id: string; name: string }> {
-    return request<{ status: string; id: string; name: string }>(`/management/providers/${encodeURIComponent(id)}/name`, {
+    const query = options.connection ? '?connection=true' : '';
+    return request<{ status: string; id: string; name: string }>(`/management/providers/${encodeURIComponent(id)}/name${query}`, {
       method: 'PUT',
       body: JSON.stringify({
         name,
         ...(options.expectedAuthIndex ? { expected_auth_index: options.expectedAuthIndex } : {}),
+        ...(options.expectedAuthIndexes?.length ? { expected_auth_indexes: options.expectedAuthIndexes } : {}),
         ...(options.expectedName ? { expected_name: options.expectedName } : {}),
       }),
     });
   },
 
-  async deleteManagementProvider(id: string): Promise<{ status: string }> {
-    return request<{ status: string }>(`/management/providers/${encodeURIComponent(id)}`, {
+  async deleteManagementProvider(
+    id: string,
+    options?: { connection?: boolean; expectedAuthIndex?: string; expectedAuthIndexes?: string[] },
+  ): Promise<{ status: string; deleted?: string; ids?: string[] }> {
+    const params = new URLSearchParams();
+    if (options?.connection) params.set('connection', 'true');
+    if (options?.expectedAuthIndex) params.set('expected_auth_index', options.expectedAuthIndex);
+    for (const authIndex of options?.expectedAuthIndexes ?? []) {
+      if (authIndex) params.append('expected_auth_indexes', authIndex);
+    }
+    const query = params.toString();
+    return request<{ status: string; deleted?: string; ids?: string[] }>(`/management/providers/${encodeURIComponent(id)}${query ? `?${query}` : ''}`, {
       method: 'DELETE',
     });
   },
@@ -1010,9 +1039,10 @@ export const api = {
     family: string,
     index: number,
     disabled: boolean,
-    options: { signal?: AbortSignal; expectedAuthIndex?: string; expectedName?: string } = {},
+    options: { signal?: AbortSignal; expectedAuthIndex?: string; expectedAuthIndexes?: string[]; expectedName?: string; connection?: boolean } = {},
   ): Promise<{ status: string; disabled: boolean }> {
-    return request<{ status: string; disabled: boolean }>('/management/providers/status', {
+    const query = options.connection ? '?connection=true' : '';
+    return request<{ status: string; disabled: boolean }>(`/management/providers/status${query}`, {
       method: 'PATCH',
       body: JSON.stringify({
         family,
@@ -1022,6 +1052,7 @@ export const api = {
         // shifted underneath it. Omitted when the row carries neither, which the
         // server treats as "no precondition" rather than as a mismatch.
         ...(options.expectedAuthIndex ? { expected_auth_index: options.expectedAuthIndex } : {}),
+        ...(options.expectedAuthIndexes?.length ? { expected_auth_indexes: options.expectedAuthIndexes } : {}),
         ...(options.expectedName ? { expected_name: options.expectedName } : {}),
       }),
       // The console abandons a toggle write when its deadline expires; without a

@@ -40,6 +40,22 @@ func (edit providerMetadataEdit) isEmpty() bool {
 	return edit.name == "" && !edit.isWebsiteProvided && edit.testModel == nil && edit.sealedBalanceKey == nil
 }
 
+// modifies reports whether the edit explicitly supplies a value for preference.
+func (edit providerMetadataEdit) modifies(preference string) bool {
+	switch preference {
+	case repository.PreferenceProviderNames:
+		return edit.name != ""
+	case repository.PreferenceProviderWebsites:
+		return edit.isWebsiteProvided
+	case repository.PreferenceProviderTestModels:
+		return edit.testModel != nil
+	case repository.PreferenceProviderBalanceKeys:
+		return edit.sealedBalanceKey != nil
+	default:
+		return false
+	}
+}
+
 // value returns what the edit writes into one overlay, starting from the stored value.
 func (edit providerMetadataEdit) value(preference, stored string) string {
 	switch {
@@ -218,27 +234,193 @@ func (h *Handler) shiftProviderMetadataAfterDelete(ctx context.Context, idPrefix
 	return h.repo.PutProviderPreferencesAfterDelete(ctx, encoded, idPrefix, deletedIndex)
 }
 
-// moveProviderMetadata shifts the source family's positional overlays and copies
-// the moved row's identity to every destination row in the same local transaction.
-func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, newIDs []string, edit providerMetadataEdit) error {
+// applyOpenAICompatibilityMetadata persists metadata edits and atomically
+// remaps the provider's balance pin index when keys were reordered or removed.
+func (h *Handler) applyOpenAICompatibilityMetadata(ctx context.Context, id string, edit providerMetadataEdit, keyMoves map[int]int) error {
+	if id == "" {
+		return nil
+	}
+	if keyMoves == nil {
+		return h.applyProviderMetadata(ctx, id, edit)
+	}
+	updates := make(map[string]map[string]string, len(positionalProviderOverlays))
+	for _, preference := range positionalProviderOverlays {
+		if preference == repository.PreferenceProviderBalancePins {
+			values, err := h.loadStringPreference(ctx, preference)
+			if err != nil {
+				return fmt.Errorf("read provider metadata: %w", err)
+			}
+			oldPin, hadPin := values[id]
+			if !hadPin {
+				continue
+			}
+			if nextPin, keep := remapBalancePinValue(oldPin, keyMoves); keep {
+				if nextPin != oldPin {
+					values[id] = nextPin
+					updates[preference] = values
+				}
+			} else {
+				delete(values, id)
+				updates[preference] = values
+			}
+			continue
+		}
+		if !edit.modifies(preference) {
+			continue
+		}
+		if preference == repository.PreferenceProviderNames && edit.name != "" && h.beforeProviderNamesSave != nil {
+			h.beforeProviderNamesSave()
+		}
+		values, err := h.loadStringPreference(ctx, preference)
+		if err != nil {
+			return fmt.Errorf("read provider metadata: %w", err)
+		}
+		keyPrefix := overlayKeyPrefix[preference]
+		key := keyPrefix + id
+		value := edit.value(preference, values[key])
+		previous, hasValue := values[key]
+		if value == "" {
+			if hasValue {
+				delete(values, key)
+				updates[preference] = values
+			}
+		} else if previous != value {
+			values[key] = value
+			updates[preference] = values
+		}
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	if err := h.saveStringPreferences(ctx, updates); err != nil {
+		return fmt.Errorf("persist provider metadata: %w", err)
+	}
+	return nil
+}
+
+// moveProviderMetadata shifts the source family's positional overlays and moves
+// metadata to the destination in the same local transaction.
+//
+// When keyMoves is nil (ungrouped legacy move), every destination ID receives
+// the source row's metadata, preserving existing API behavior.
+// When keyMoves is non-nil (grouped connection move):
+//   - connection-anchor overlays (icons, orders, balance pins) always land on
+//     newIDs[0] regardless of credential reordering or removal, and balance pin
+//     indexes are remapped through keyMoves (clearing the pin if its credential
+//     was removed or keyMoves is empty);
+//   - names live on newIDs[0] (and every destination member when explicitly
+//     named so flat views also resolve the label);
+//   - credential-owned overlays (websites, test models, balance keys) preserve
+//     each retained source credential's value onto newIDs[keyMoves[k]] after
+//     clearing destination slots, then apply any explicit edit on newIDs[0].
+func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, sourceCount int, newIDs []string, keyMoves map[int]int, edit providerMetadataEdit) error {
 	family, index, err := parseProviderID(oldID)
 	if err != nil {
 		return err
 	}
+	if sourceCount < 1 {
+		sourceCount = 1
+	}
 	prefix := idPrefixForFamily(family)
+	shiftSource := func(pos int) (int, bool) {
+		switch {
+		case pos < index:
+			return pos, true
+		case pos >= index+sourceCount:
+			return pos - sourceCount, true
+		default:
+			return 0, false
+		}
+	}
 	encoded := make(map[string]string, len(positionalProviderOverlays))
 	for _, preference := range positionalProviderOverlays {
+		if preference == repository.PreferenceProviderNames && edit.name != "" && h.beforeProviderNamesSave != nil {
+			h.beforeProviderNamesSave()
+		}
 		values, err := h.loadStringPreference(ctx, preference)
 		if err != nil {
 			return err
 		}
 		keyPrefix := overlayKeyPrefix[preference]
-		value := edit.value(preference, values[keyPrefix+oldID])
-		values = shiftPositionalProviderIDs(values, keyPrefix+prefix, index)
-		for _, id := range newIDs {
-			delete(values, keyPrefix+id)
-			if value != "" {
-				values[keyPrefix+id] = value
+		oldAnchorVal := values[keyPrefix+oldID]
+
+		if keyMoves == nil {
+			value := edit.value(preference, oldAnchorVal)
+			values = remapProviderPositions(values, keyPrefix+prefix, shiftSource)
+			for _, id := range newIDs {
+				delete(values, keyPrefix+id)
+				if value != "" {
+					values[keyPrefix+id] = value
+				}
+			}
+		} else {
+			// Capture per-credential values BEFORE source positions are dropped.
+			// Single-slot sources (such as openai-compatibility, where all keys live
+			// under one positional ID) have only oldAnchorVal; never index past
+			// sourceCount into a neighbouring provider's slot.
+			retainedVals := make(map[int]string, len(keyMoves))
+			if sourceCount > 1 && !isConnectionAnchorOverlay(preference) {
+				for srcOffset := range keyMoves {
+					if srcOffset < 0 || srcOffset >= sourceCount {
+						continue
+					}
+					srcID := fmt.Sprintf("%s%d", prefix, index+srcOffset)
+					if v := values[keyPrefix+srcID]; v != "" {
+						retainedVals[srcOffset] = v
+					}
+				}
+			}
+			values = remapProviderPositions(values, keyPrefix+prefix, shiftSource)
+			for _, id := range newIDs {
+				delete(values, keyPrefix+id)
+			}
+			if len(newIDs) > 0 {
+				destAnchor := newIDs[0]
+				switch {
+				case preference == repository.PreferenceProviderBalancePins:
+					if nextPin, keep := remapBalancePinValue(oldAnchorVal, keyMoves); keep {
+						values[keyPrefix+destAnchor] = nextPin
+					}
+				case isConnectionAnchorOverlay(preference):
+					if oldAnchorVal != "" {
+						values[keyPrefix+destAnchor] = oldAnchorVal
+					}
+				case preference == repository.PreferenceProviderNames:
+					if edit.name != "" {
+						for _, destID := range newIDs {
+							values[keyPrefix+destID] = edit.name
+						}
+					} else {
+						for srcOffset, destOffset := range keyMoves {
+							if destOffset >= 0 && destOffset < len(newIDs) {
+								if v := retainedVals[srcOffset]; v != "" {
+									values[keyPrefix+newIDs[destOffset]] = v
+								}
+							}
+						}
+						if values[keyPrefix+destAnchor] == "" && oldAnchorVal != "" {
+							values[keyPrefix+destAnchor] = oldAnchorVal
+						}
+					}
+				default:
+					for srcOffset, destOffset := range keyMoves {
+						if destOffset >= 0 && destOffset < len(newIDs) {
+							if v := retainedVals[srcOffset]; v != "" {
+								values[keyPrefix+newIDs[destOffset]] = v
+							}
+						}
+					}
+					if edit.modifies(preference) {
+						value := edit.value(preference, oldAnchorVal)
+						if value == "" {
+							delete(values, keyPrefix+destAnchor)
+						} else {
+							values[keyPrefix+destAnchor] = value
+						}
+					} else if values[keyPrefix+destAnchor] == "" && oldAnchorVal != "" {
+						values[keyPrefix+destAnchor] = oldAnchorVal
+					}
+				}
 			}
 		}
 		document, err := json.Marshal(values)
@@ -247,7 +429,7 @@ func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, newIDs
 		}
 		encoded[preference] = string(document)
 	}
-	return h.repo.PutProviderPreferencesAfterDelete(ctx, encoded, prefix, index)
+	return h.repo.PutProviderPreferencesAfterRemap(ctx, encoded, prefix, shiftSource)
 }
 
 // idPrefixForFamily is the positional id prefix a family's rows carry.

@@ -57,11 +57,16 @@ const (
 	// written. They exist so the editor can name the problem in the operator's
 	// language; the English message stays for logs, agent clients and older
 	// consoles. Each code names one thing the operator has to change.
-	providerKeyRequiredCode      = "provider_key_required"
-	providerDuplicateKeyCode     = "provider_duplicate_key"
-	providerCredentialExistsCode = "provider_credential_exists"
-	providerStaleIdentityCode    = "provider_stale_identity"
-	providerArchiveFailedCode    = "provider_archive_failed"
+	providerKeyRequiredCode             = "provider_key_required"
+	providerDuplicateKeyCode            = "provider_duplicate_key"
+	providerCredentialExistsCode        = "provider_credential_exists"
+	providerStaleIdentityCode           = "provider_stale_identity"
+	providerArchiveFailedCode           = "provider_archive_failed"
+	providerMixedKeyStatusCode          = "provider_mixed_key_status_unsupported"
+	providerModelExclusionsCode         = "provider_model_exclusions_unsupported"
+	providerDistinctPolicyCode          = "provider_distinct_policy_unsupported"
+	providerKeyOverridesUnsupportedCode = "provider_key_overrides_unsupported"
+	providerMetadataUnverifiedCode      = "provider_metadata_unverified"
 	// providerPartialCommitMessage is the stable user-facing refusal for that
 	// state, shared by the response and its regression coverage.
 	providerPartialCommitMessage = "provider configuration changed, but local metadata could not be saved; reload before retrying"
@@ -107,8 +112,22 @@ func (g *providerWriteGate) acquire(ctx context.Context) error {
 	}
 }
 
+// tryAcquire enters the write window immediately when idle, returning false if
+// another write already holds the permit (including a re-entrant caller).
+func (g *providerWriteGate) tryAcquire() bool {
+	if g == nil || g.permits == nil {
+		return true
+	}
+	select {
+	case g.permits <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
 // release exits the write window. It is safe to call only after a successful
-// acquire.
+// acquire or tryAcquire.
 func (g *providerWriteGate) release() {
 	if g == nil || g.permits == nil {
 		return
@@ -160,16 +179,7 @@ func (e *providerPartialCommitError) Unwrap() error { return e.err }
 // came from CPA keeps the facade's existing translation; the local refusals and
 // the busy gate answer for themselves.
 func writeProviderWriteError(writer http.ResponseWriter, err error) {
-	var partialErr *providerPartialCommitError
-	if errors.As(err, &partialErr) {
-		writeJSON(writer, http.StatusInternalServerError, map[string]string{
-			"error": providerPartialCommitMessage,
-			"code":  providerPartialCommitCode,
-		})
-		return
-	}
-	var writeErr *providerWriteError
-	if errors.As(err, &writeErr) {
+	writeExplicit := func(writeErr *providerWriteError) {
 		if writeErr.code != "" {
 			writeJSON(writer, writeErr.status, map[string]string{
 				"error": writeErr.message,
@@ -178,6 +188,23 @@ func writeProviderWriteError(writer http.ResponseWriter, err error) {
 			return
 		}
 		writeError(writer, writeErr.status, writeErr.message)
+	}
+	var partialErr *providerPartialCommitError
+	if errors.As(err, &partialErr) {
+		var innerWriteErr *providerWriteError
+		if errors.As(partialErr.err, &innerWriteErr) {
+			writeExplicit(innerWriteErr)
+			return
+		}
+		writeJSON(writer, http.StatusInternalServerError, map[string]string{
+			"error": providerPartialCommitMessage,
+			"code":  providerPartialCommitCode,
+		})
+		return
+	}
+	var writeErr *providerWriteError
+	if errors.As(err, &writeErr) {
+		writeExplicit(writeErr)
 		return
 	}
 	if errors.Is(err, errProviderWriteBusy) {
@@ -226,6 +253,7 @@ func gatedProviderListWrite[T any](
 	if err := h.flushCoordinatorUnderProviderGate(ctx); err != nil {
 		return err
 	}
+	h.reconcilePendingConnectionRemapsLocked(ctx)
 
 	if check, ok := ctx.Value(providerPreconditionKey{}).(func(context.Context) error); ok {
 		if err := check(ctx); err != nil {

@@ -139,9 +139,17 @@ Do not promise rollback that CPA cannot perform.
 
 Provider credentials are edited within their v8 groups. Preserve group metadata,
 unknown fields and sibling keys when changing one credential; array order is not
-identity. Provider moves, regrouping and removals must retain the intended credential
-and only its intended changes. Client access keys and upstream provider keys occupy
-different configuration trees.
+identity. The API Connections console manages each stored CPA v8 configuration group
+as one connection (`?connection=true`), while routing, usage attribution and
+non-connection callers keep their per-key positional runtime identities. Separate
+stored groups are never auto-merged. Group writes verify full credential membership
+(`expected_auth_indexes`) before deleting or replacing keys, mutate stored groups
+directly without flattening away group defaults or per-key overrides, refuse protocol
+moves into `openai-compatibility` that would drop mixed enabled states, model
+exclusions, distinct per-key retry/cooling policies or per-key
+header/prefix/priority/model overrides, and remap positional overlays and balance
+pins atomically in SQLite after verified readback. Client access keys and upstream
+provider keys occupy different configuration trees.
 
 API-key connection reuse is credential-scoped, not a global or OAuth policy.
 The API Connections editor keeps the group's connection-pool default separate from

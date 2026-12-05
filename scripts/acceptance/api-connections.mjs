@@ -47,4 +47,64 @@ export async function runApiConnectionsAcceptance({ appURL, page, checkEventuall
       await drawer.waitFor({ state: 'hidden' });
     }
   }
+
+  // Multi-key OpenAI Compatible -> Codex (Response) stays ONE grouped connection,
+  // and adding another key to that Codex connection keeps it as ONE connection.
+  const groupedName = 'Acceptance Multi-Key Responses';
+  const groupedBaseURL = 'https://responses-grouped.acceptance.test/v1';
+  await page.goto(connectionsPath, { waitUntil: 'domcontentloaded' });
+  await list.getByRole('button', { name: /^(添加接入|Add API Connection)$/ }).first().click();
+  await drawer.getByRole('combobox', { name: /驱动类型 \/ 协议|Driver \/ Protocol/ }).waitFor({ state: 'visible' });
+  await connectionName.fill(groupedName);
+  await drawer.getByPlaceholder(/api\.deepseek\.com\/v1/).fill(groupedBaseURL);
+  await drawer.getByPlaceholder(/api key|API 密钥/i).first().fill('acceptance-multi-key-1');
+  await drawer.getByRole('button', { name: /^(添加密钥条目|Add Key Entry)$/ }).click();
+  await drawer.getByPlaceholder(/api key|API 密钥/i).nth(1).fill('acceptance-multi-key-2');
+  await drawer.getByRole('button', { name: /^(保存|Save)$/ }).click();
+  await drawer.waitFor({ state: 'hidden' });
+
+  let groupedCompatId;
+  await checkEventually('two-key OpenAI Compatible connection is saved', async () => {
+    const response = await page.request.get(`${appURL}/api/v1/management/providers?connection=true`);
+    if (!response.ok()) return false;
+    const { providers } = await response.json();
+    const saved = providers?.find((entry) => entry.name === groupedName && entry.family === 'openai-compatibility');
+    groupedCompatId = saved?.id;
+    return Boolean(saved && (saved.auth_indexes?.length ?? 0) === 2);
+  }, { timeoutMs: 15_000 });
+
+  // Open the saved 2-key connection and switch protocol to Codex (Response).
+  await page.goto(`${connectionsPath}?provider=${encodeURIComponent(groupedCompatId)}`, { waitUntil: 'domcontentloaded' });
+  await connectionName.waitFor({ state: 'visible' });
+  const familySelect = drawer.getByRole('combobox', { name: /驱动类型 \/ 协议|Driver \/ Protocol/ });
+  await familySelect.click();
+  await page.getByRole('option', { name: /Codex \(Response\)/i }).click();
+  await drawer.getByRole('button', { name: /^(保存|Save)$/ }).click();
+  await drawer.waitFor({ state: 'hidden' });
+
+  let groupedCodexId;
+  await checkEventually('switching 2-key OpenAI Compatible to Codex keeps ONE connection with 2 keys', async () => {
+    const response = await page.request.get(`${appURL}/api/v1/management/providers?connection=true`);
+    if (!response.ok()) return false;
+    const { providers } = await response.json();
+    const matches = (providers ?? []).filter((entry) => entry.base_url === groupedBaseURL && entry.family === 'codex');
+    groupedCodexId = matches[0]?.id;
+    return matches.length === 1 && (matches[0].connection_member_ids?.length ?? 0) === 2;
+  }, { timeoutMs: 15_000 });
+
+  // Re-open the Codex connection and add a 3rd key: it must remain ONE connection with 3 keys.
+  await page.goto(`${connectionsPath}?provider=${encodeURIComponent(groupedCodexId)}`, { waitUntil: 'domcontentloaded' });
+  await connectionName.waitFor({ state: 'visible' });
+  await drawer.getByRole('button', { name: /^(添加密钥条目|Add Key Entry)$/ }).click();
+  await drawer.getByPlaceholder(/api key|API 密钥/i).last().fill('acceptance-multi-key-3');
+  await drawer.getByRole('button', { name: /^(保存|Save)$/ }).click();
+  await drawer.waitFor({ state: 'hidden' });
+
+  await checkEventually('adding a 3rd key to Codex keeps ONE connection with 3 keys', async () => {
+    const response = await page.request.get(`${appURL}/api/v1/management/providers?connection=true`);
+    if (!response.ok()) return false;
+    const { providers } = await response.json();
+    const matches = (providers ?? []).filter((entry) => entry.base_url === groupedBaseURL && entry.family === 'codex');
+    return matches.length === 1 && (matches[0].connection_member_ids?.length ?? 0) === 3;
+  }, { timeoutMs: 15_000 });
 }

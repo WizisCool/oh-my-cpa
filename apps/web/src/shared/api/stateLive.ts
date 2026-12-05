@@ -9,6 +9,7 @@ export type StateLiveEventType = 'ready' | 'state_sync' | 'sync_error';
 export interface SafeProviderStatusItem {
   id: string;
   family: string;
+  auth_index?: string;
   disabled: boolean;
 }
 
@@ -82,7 +83,14 @@ function parseSafeSnapshot(raw: unknown): SafeProjectedStateSnapshot | undefined
   if (Array.isArray(raw.provider_statuses)) {
     for (const item of raw.provider_statuses) {
       if (isRecord(item) && typeof item.id === 'string' && typeof item.family === 'string' && typeof item.disabled === 'boolean') {
-        statuses.push({ id: item.id, family: item.family, disabled: item.disabled });
+        statuses.push({
+          id: item.id,
+          family: item.family,
+          ...(typeof item.auth_index === 'string' && item.auth_index !== ''
+            ? { auth_index: item.auth_index }
+            : {}),
+          disabled: item.disabled,
+        });
       }
     }
   }

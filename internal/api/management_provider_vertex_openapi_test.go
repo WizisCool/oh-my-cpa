@@ -101,3 +101,43 @@ func TestVertexOpenAPIReadbackRefusesDroppedPolicy(t *testing.T) {
 		t.Fatalf("dropped policy was reported saved: %v", err)
 	}
 }
+
+func TestVertexGroupedUpdateVerifiesSliceWithFollowingNeighborGroup(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"vertex": {
+			{
+				"name": "vx-group-1",
+				"keys": []any{
+					map[string]any{"api-key": "vx-k1", "openapi": true, "openapi-location": "global"},
+					map[string]any{"api-key": "vx-k2", "openapi": true, "openapi-location": "global"},
+				},
+			},
+			{
+				"name": "vx-neighbor",
+				"keys": []any{
+					map[string]any{"api-key": "vx-k3", "openapi": false},
+				},
+			},
+		},
+	}
+	*fixture.state.providerList("vertex") = flattenGroups("vertex", fixture.state.storedGroups["vertex"], []map[string]any{
+		{"api-key": "vx-k1", "auth-index": "va-1"},
+		{"api-key": "vx-k2", "auth-index": "va-2"},
+		{"api-key": "vx-k3", "auth-index": "va-3"},
+	})
+	fixture.state.mu.Unlock()
+
+	body := `{"family":"vertex","name":"Vertex Team","expected_auth_index":"va-1","expected_auth_indexes":["va-1","va-2"],"behavior":{"openapi":"disabled","openapi_location":"us-central1"},"keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""}]}`
+	resp, raw := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0?connection=true", body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("vertex grouped update with neighbor = %d %s", resp.StatusCode, raw)
+	}
+	fixture.state.mu.Lock()
+	rows := *fixture.state.providerList("vertex")
+	fixture.state.mu.Unlock()
+	if len(rows) != 3 || rows[0]["openapi"] != false || rows[1]["openapi"] != false || rows[2]["api-key"] != "vx-k3" {
+		t.Fatalf("unexpected vertex rows after grouped update: %#v", rows)
+	}
+}

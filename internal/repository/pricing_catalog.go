@@ -131,6 +131,17 @@ func (r *Repository) ListPricingProviders(ctx context.Context) ([]pricing.Catalo
 // PutProviderPreferencesAfterDelete moves membership and identity overlays together;
 // otherwise an old positional group can display the next provider's new name.
 func (r *Repository) PutProviderPreferencesAfterDelete(ctx context.Context, values map[string]string, idPrefix string, deletedIndex int) error {
+	return r.PutProviderPreferencesAfterRemap(ctx, values, idPrefix, func(index int) (int, bool) {
+		if index > deletedIndex {
+			return index - 1, true
+		}
+		return index, index != deletedIndex
+	})
+}
+
+// PutProviderPreferencesAfterRemap updates positional overlays and pricing catalog
+// provider IDs in the same SQLite transaction using one authoritative index remap.
+func (r *Repository) PutProviderPreferencesAfterRemap(ctx context.Context, values map[string]string, idPrefix string, remap func(int) (int, bool)) error {
 	if err := r.requirePricingSchema(ctx); err != nil {
 		return err
 	}
@@ -148,12 +159,11 @@ func (r *Repository) PutProviderPreferencesAfterDelete(ctx context.Context, valu
 			if strings.HasPrefix(provider.ID, idPrefix) {
 				index, err := strconv.Atoi(strings.TrimPrefix(provider.ID, idPrefix))
 				if err == nil {
-					if index == deletedIndex {
+					next, keep := remap(index)
+					if !keep {
 						continue
 					}
-					if index > deletedIndex {
-						provider.ID = fmt.Sprintf("%s%d", idPrefix, index-1)
-					}
+					provider.ID = fmt.Sprintf("%s%d", idPrefix, next)
 				}
 			}
 			shifted = append(shifted, provider)

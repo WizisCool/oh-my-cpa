@@ -130,6 +130,8 @@ type Handler struct {
 	// providerWrites serialises whole-list provider configuration writes; see
 	// management_provider_writes.go for why one global permit is required.
 	providerWrites     providerWriteGate
+	pendingRemapMu     sync.Mutex
+	pendingRemaps      []pendingConnectionRemap
 	providerBalancesMu sync.Mutex
 	chineseHolidays    *pricing.ChinaHolidayReference
 	// beforeProviderNamesSave is a test seam for holding one overlay write open

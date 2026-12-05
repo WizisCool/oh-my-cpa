@@ -144,6 +144,8 @@ export type ProviderBehaviorSwitch = keyof ProviderBehavior;
 export interface ProviderItem {
   connection_pool?: ProviderConnectionPoolGroup;
   id: string;
+  /** Positional runtime IDs belonging to this grouped API connection, in stored group order. */
+  connection_member_ids?: string[];
   family: string;
   name: string;
   /** The name this provider carries in CPA's own configuration, before any local
@@ -203,6 +205,7 @@ export interface SaveProviderPayload {
   connection_pool?: ProviderConnectionPoolSettings | null;
   family: string;
   expected_auth_index?: string;
+  expected_auth_indexes?: string[];
   expected_name?: string;
   name: string;
   base_url?: string;

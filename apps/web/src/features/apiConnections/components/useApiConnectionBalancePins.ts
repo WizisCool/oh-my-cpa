@@ -1,15 +1,16 @@
 import React from 'react';
 import { usePreference } from '../../../shared/hooks/usePreference';
+import { PROVIDER_BALANCE_PINS_PREFERENCE } from '../../../shared/types/providerIcons';
 
 /**
  * Which credential each API connection's balance tag reports, as its positional id mapped to a key
- * index. It is stored beside the other positional provider overlays, so a delete or a family move
- * re-keys it with the row it describes instead of pinning the next row to a dead choice.
+ * index. It is stored beside the other positional provider overlays, so a save, delete, or family
+ * move re-keys it atomically server-side with the connection it describes.
  *
  * The document holds decimal strings, the shape the server's re-keying writes; the console reads
  * them as numbers.
  */
-export const API_CONNECTION_BALANCE_PINS_PREFERENCE = 'provider_balance_pins';
+export const API_CONNECTION_BALANCE_PINS_PREFERENCE = PROVIDER_BALANCE_PINS_PREFERENCE;
 
 const NO_PINS: Record<string, string> = {};
 
@@ -83,15 +84,5 @@ export function useApiConnectionBalancePins() {
     delete next[connectionId];
     write(next);
   }, [write]);
-  /**
-   * Keeps a pin on the credential it names after the key list is saved in a new order. The saved
-   * keys say which stored credential each row came from, so the pin follows its own credential to
-   * its new position, and goes when that credential is no longer in the list.
-   */
-  const reconcile = React.useCallback((connectionId: string, sourceIndexes: readonly (number | undefined)[]) => {
-    const move = movedPin(latest.current[connectionId], sourceIndexes);
-    if (move === 'gone') unpin(connectionId);
-    else if (move) pin(connectionId, move.index);
-  }, [pin, unpin]);
-  return { pins, pin, unpin, reconcile, isReady: loaded };
+  return { pins, pin, unpin, isReady: loaded };
 }

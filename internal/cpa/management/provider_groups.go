@@ -21,7 +21,9 @@ import (
 
 // keyGroupOrigin ties an editable entry to the stored group it was read from.
 type keyGroupOrigin struct {
-	group map[string]any
+	group    map[string]any
+	index    int
+	hasIndex bool
 }
 
 // groupSharedFields use whole-value inheritance. Nested connection-pool blocks
@@ -101,7 +103,7 @@ type storedKey struct {
 func flattenKeyGroups(groups []map[string]any) []storedKey {
 	var out []storedKey
 	for groupIndex, group := range groups {
-		origin := &keyGroupOrigin{group: group}
+		origin := &keyGroupOrigin{group: group, index: groupIndex, hasIndex: true}
 		keys, _ := group["keys"].([]any)
 		for keyIndex, rawKey := range keys {
 			key, ok := rawKey.(map[string]any)
@@ -147,6 +149,10 @@ func (c *Client) EditableConfigAPIKeys(ctx context.Context, family ConfigKeyFami
 	if err != nil {
 		return nil, err
 	}
+	return editableConfigAPIKeys(family, runtime, groups)
+}
+
+func editableConfigAPIKeys(family ConfigKeyFamily, runtime []ConfigAPIKey, groups []map[string]any) ([]ConfigAPIKey, error) {
 	stored := flattenKeyGroups(groups)
 	entries := make([]ConfigAPIKey, len(runtime))
 	// Matching moves forward only, so of two stored keys with the same API key
@@ -169,6 +175,7 @@ func (c *Client) EditableConfigAPIKeys(ctx context.Context, family ConfigKeyFami
 			}
 			entry.AuthIndex = live.AuthIndex
 			entry.origin = stored[j].origin
+			entry.groupKeyIndexPlus1 = stored[j].keyIndex + 1
 			keys := entry.origin.group["keys"].([]any)
 			rawKey := keys[stored[j].keyIndex].(map[string]any)
 			if rawVal, has := rawKey["allow-vertex-signatures"]; has {
@@ -548,9 +555,7 @@ func (c *Client) EditableOpenAICompatibility(ctx context.Context) ([]OpenAICompa
 			if err := json.Unmarshal(data, &entry); err != nil {
 				return nil, fmt.Errorf("decode %s: %w", strings.Join(OPENAI_COMPATIBILITY_GROUPS_PATH, "."), err)
 			}
-			for k := range entry.APIKeyEntries {
-				entry.APIKeyEntries[k].AuthIndex = runtimeKeyAuthIndex(live, entry.APIKeyEntries[k].APIKey)
-			}
+			attachOpenAICompatRuntimeAuthIndexes(&entry, live)
 			// Preserve CPA's live Disabled state when runtime and stored views share the entry,
 			// while retaining the runtime projection for normalized endpoints and key indexes.
 			liveCopy := live
@@ -562,13 +567,22 @@ func (c *Client) EditableOpenAICompatibility(ctx context.Context) ([]OpenAICompa
 	return entries, nil
 }
 
-func runtimeKeyAuthIndex(provider OpenAICompatibility, apiKey string) string {
-	for _, key := range provider.APIKeyEntries {
-		if strings.TrimSpace(key.APIKey) == strings.TrimSpace(apiKey) {
-			return key.AuthIndex
+// attachOpenAICompatRuntimeAuthIndexes matches stored key entries to live
+// runtime auth indexes in forward order so duplicate stored keys never borrow
+// an earlier key's runtime identity.
+func attachOpenAICompatRuntimeAuthIndexes(entry *OpenAICompatibility, live OpenAICompatibility) {
+	nextLive := 0
+	for k := range entry.APIKeyEntries {
+		target := strings.TrimSpace(entry.APIKeyEntries[k].APIKey)
+		entry.APIKeyEntries[k].AuthIndex = ""
+		for j := nextLive; j < len(live.APIKeyEntries); j++ {
+			if strings.TrimSpace(live.APIKeyEntries[j].APIKey) == target {
+				entry.APIKeyEntries[k].AuthIndex = live.APIKeyEntries[j].AuthIndex
+				nextLive = j + 1
+				break
+			}
 		}
 	}
-	return ""
 }
 
 func canonicalProviderEndpoint(raw string) string {

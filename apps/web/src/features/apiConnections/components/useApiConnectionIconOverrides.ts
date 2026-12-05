@@ -3,7 +3,7 @@ import { CUSTOM_ICONS_QUERY_KEY } from '../../../shared/types/customIcons';
 
 import { useQueryClient } from '@tanstack/react-query';
 
-import { usePreference } from '../../../shared/hooks/usePreference';
+import { reconcilePreferenceKeys, usePreference } from '../../../shared/hooks/usePreference';
 import {
   EMPTY_PROVIDER_ICONS,
   PROVIDER_ICONS_PREFERENCE,
@@ -56,12 +56,25 @@ export function useApiConnectionIconOverrides() {
    * sharing one would overwrite each other's mark.
    */
   const writeApiConnectionIcon = React.useCallback(
-    (id: string, icon: string) => {
-      if (!id) return Promise.resolve({ ok: false });
-      return setProviderIcons({ ...currentApiConnectionIcons(), [id]: icon }).then((result) => {
-        if (result.ok) void queryClient.invalidateQueries({ queryKey: CUSTOM_ICONS_QUERY_KEY });
-        return result;
-      });
+    async (
+      id: string,
+      icon: string,
+      options?: { refreshBeforeWrite?: boolean },
+    ): Promise<{ ok: boolean; reason?: 'refresh_failed' }> => {
+      if (!id) return { ok: false };
+      if (options?.refreshBeforeWrite) {
+        const refreshed = await reconcilePreferenceKeys(
+          queryClient,
+          [PROVIDER_ICONS_PREFERENCE],
+          { loadIfMissing: true },
+        );
+        if (!refreshed) {
+          return { ok: false, reason: 'refresh_failed' };
+        }
+      }
+      const result = await setProviderIcons({ ...currentApiConnectionIcons(), [id]: icon });
+      if (result.ok) void queryClient.invalidateQueries({ queryKey: CUSTOM_ICONS_QUERY_KEY });
+      return result;
     },
     [currentApiConnectionIcons, setProviderIcons, queryClient],
   );
@@ -78,7 +91,7 @@ export function useApiConnectionIconOverrides() {
    * overwriting an override another console stored in the meantime.
    */
   const shiftCachedApiConnectionIcons = React.useCallback(
-    (id: string) => {
+    (id: string, count = 1) => {
       const idPrefix = providerIconIdPrefix(id);
       if (!idPrefix) return;
       // Evaluated only against a document that is already loaded: creating the
@@ -93,6 +106,7 @@ export function useApiConnectionIconOverrides() {
           parseProviderIcons(cached[PROVIDER_ICONS_PREFERENCE]),
           idPrefix,
           deletedIndex,
+          count,
         ),
       });
     },

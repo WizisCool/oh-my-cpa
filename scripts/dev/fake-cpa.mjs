@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
@@ -25,7 +26,7 @@ function isModelExcluded(model, patterns) {
   });
 }
 
-const GROUP_SHARED_FIELDS = new Set(['base-url', 'priority', 'prefix', 'proxy-url', 'headers', 'models', 'excluded-models', 'disable-cooling', 'request-retry', 'request-scoped-errors']);
+const GROUP_SHARED_FIELDS = new Set(['base-url', 'priority', 'prefix', 'proxy-url', 'headers', 'models', 'excluded-models', 'disable-cooling', 'request-retry', 'request-scoped-errors', 'connection-pool', 'allow-vertex-signatures']);
 
 // groupEntries renders a flat credential list the way CPA renders a converted
 // pre-v8 file: one group per entry, without the runtime auth index.
@@ -53,8 +54,13 @@ function groupEntries(family, entries) {
 // keeps the auth index of the entry it replaces, since CPA derives the index
 // from the key's content.
 function flattenGroups(family, groups, previous) {
-  const indexOf = (apiKey) => previous.flatMap((entry) => [entry, ...(entry['api-key-entries'] ?? [])])
-    .find((entry) => entry['api-key'] === apiKey)?.['auth-index'] ?? `${family}-${apiKey}`;
+  const indexOf = (apiKey) => {
+    const existing = previous.flatMap((entry) => [entry, ...(entry['api-key-entries'] ?? [])])
+      .find((entry) => entry['api-key'] === apiKey)?.['auth-index'];
+    if (existing) return existing;
+    const digest = crypto.createHash('sha256').update(`${family}:${apiKey ?? ''}`).digest('hex').slice(0, 12);
+    return `${family}-${digest}`;
+  };
   if (family === 'openai-compatibility') {
     return (groups ?? []).map(({ keys = [], ...provider }) => ({
       ...provider,
@@ -237,6 +243,9 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
   // The families the fixture keeps no credentials for answer an empty list, and
   // a write to one is stored like any other.
   const otherProviders = { claude: [], gemini: [], vertex: [], interactions: [], 'openai-compatibility': [] };
+  // Persisted v8 groups stay separate from the flattened v0 runtime views so multi-key
+  // native groups survive readback intact instead of collapsing into one group per key.
+  const storedProviderGroups = new Map();
   const providerLists = {
     codex: { get: () => codexProviders, set: (list) => { codexProviders = list; } },
     meta: { get: () => metaProviders, set: (list) => { metaProviders = list; } },
@@ -672,21 +681,31 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
     const configPathMatch = /^\/v8\/management\/config\/(.+)$/.exec(url.pathname);
     const settingPath = configPathMatch ? configPathMatch[1].split('/').map(decodeURIComponent) : [];
     if (settingPath.join('/') === 'api-keys' && request.method === 'GET') {
-      json(response, 200, Object.fromEntries(Object.entries(providerLists).map(([family, list]) => [family, groupEntries(family, list.get())])));
+      json(response, 200, Object.fromEntries(Object.entries(providerLists).map(([family, list]) => [
+        family,
+        storedProviderGroups.has(family)
+          ? structuredClone(storedProviderGroups.get(family))
+          : groupEntries(family, list.get()),
+      ])));
       return;
     }
     if (settingPath[0] === 'api-keys' && settingPath.length === 2 && (request.method === 'GET' || request.method === 'DELETE')) {
-      const list = providerLists[settingPath[1]]?.get() ?? [];
+      const family = settingPath[1];
+      const list = providerLists[family]?.get() ?? [];
       if (list.length === 0) {
         json(response, 404, { error: 'not_found' });
         return;
       }
       if (request.method === 'DELETE') {
-        providerLists[settingPath[1]].set([]);
+        providerLists[family].set([]);
+        storedProviderGroups.delete(family);
         json(response, 200, { status: 'ok', 'config-version': 8 });
         return;
       }
-      json(response, 200, groupEntries(settingPath[1], list));
+      const groups = storedProviderGroups.has(family)
+        ? structuredClone(storedProviderGroups.get(family))
+        : groupEntries(family, list);
+      json(response, 200, groups);
       return;
     }
     if (settingPath.join('/') === 'oauth/model-alias' && request.method === 'GET') {
@@ -757,7 +776,13 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
           json(response, 400, { error: 'invalid_config', message: `unknown API-key provider ${family}` });
           return;
         }
-        providerLists[family].set(flattenGroups(family, groups, providerLists[family].get()));
+        const nextGroups = Array.isArray(groups) ? structuredClone(groups) : [];
+        if (nextGroups.length === 0) {
+          storedProviderGroups.delete(family);
+        } else {
+          storedProviderGroups.set(family, nextGroups);
+        }
+        providerLists[family].set(flattenGroups(family, nextGroups, providerLists[family].get()));
       }
       for (const [channel, aliases] of Object.entries(patch.oauth?.['model-alias'] ?? {})) {
         oauthModelAliases[channel] = aliases;

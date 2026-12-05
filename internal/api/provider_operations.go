@@ -106,13 +106,13 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 		if spec.RequiresBaseURL && baseURL == "" {
 			return nil, newProviderWriteError(http.StatusBadRequest, "base URL is required for this provider family")
 		}
-		newEntries, err := editedConfigProviderKeys(req, management.ConfigAPIKey{}, false, models, policyEdit)
+		group, newEntries, err := buildNewConfigKeyGroup(family, req, models, policyEdit)
 		if err != nil {
 			_ = audit("provider.create", "provider", family, "failure", map[string]any{"error": err.Error()})
 			return nil, err
 		}
-		_, err = h.appendConfigKeyProviders(ctx, client, spec, newEntries, func(ctx context.Context, entries []management.ConfigAPIKey) error {
-			for position := len(entries) - len(newEntries); position < len(entries); position++ {
+		err = h.appendConfigKeyProviders(ctx, client, spec, group, newEntries, func(ctx context.Context, start int) error {
+			for position := start; position < start+len(newEntries); position++ {
 				createdIDs = append(createdIDs, fmt.Sprintf("%s%d", spec.IDPrefix, position))
 			}
 			createdID = createdIDs[0]
@@ -179,6 +179,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 	updatedIDs := []string{id}
 	switch family {
 	case openAICompatibilityFamily:
+		var keyMoves map[int]int
 		if err := gatedProviderListWrite(h, ctx,
 			func(ctx context.Context) ([]management.OpenAICompatibility, error) {
 				return client.EditableOpenAICompatibility(ctx)
@@ -193,6 +194,11 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 				entry := &(*list)[index]
 				if err := (patchProviderStatusRequest{ExpectedName: req.ExpectedName}).verifyName(entry.Name); err != nil {
 					return err
+				}
+				if len(req.ExpectedAuthIndexes) > 0 {
+					if err := verifyConnectionMembership(openAICompatAuthIndexes(*entry), "", req.ExpectedAuthIndexes, false); err != nil {
+						return err
+					}
 				}
 				if name != "" {
 					entry.Name = name
@@ -212,36 +218,68 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 					return err
 				}
 				entry.Models = mergedModels
-				entry.Headers = req.Headers
+				if req.Headers != nil {
+					entry.Headers = req.Headers
+				}
 
 				if len(req.Keys) > 0 {
 					updatedKeys := make([]management.APIKeyEntry, 0, len(req.Keys))
+					moves := make(map[int]int, len(req.Keys))
+					usedSources := make(map[int]bool, len(req.Keys))
 					for ki, k := range req.Keys {
+						sourceIdx := -1
+						if k.SourceIndex != nil {
+							sourceIdx = *k.SourceIndex
+						}
 						kVal := strings.TrimSpace(k.APIKey)
 						if kVal == "" {
-							if ki < len(entry.APIKeyEntries) {
+							if sourceIdx >= 0 {
+								if stored, ok := openAICompatibilityKeyEntry(*entry, sourceIdx); ok {
+									kVal = stored.APIKey
+								}
+							} else if ki < len(entry.APIKeyEntries) {
 								kVal = entry.APIKeyEntries[ki].APIKey
+								sourceIdx = ki
 							} else if ki < len(entry.LegacyAPIKeys) {
 								kVal = entry.LegacyAPIKeys[ki]
+								sourceIdx = len(entry.APIKeyEntries) + ki
 							}
 						}
 						if kVal != "" {
 							// The key keeps the settings the form does not show
-							// (its own headers or models), matched by API key.
+							// (its own headers or models), matched by source index or API key.
 							updated := management.APIKeyEntry{}
-							isMatched := false
 							if k.SourceIndex != nil {
+								var isMatched bool
 								updated, isMatched = openAICompatibilityKeyEntry(*entry, *k.SourceIndex)
 								if !isMatched {
 									return newProviderWriteErrorWithCode(http.StatusConflict, "the source key no longer exists", providerStaleIdentityCode)
 								}
+								sourceIdx = *k.SourceIndex
+							} else if sourceIdx >= 0 {
+								updated, _ = openAICompatibilityKeyEntry(*entry, sourceIdx)
 							} else {
-								for _, old := range entry.APIKeyEntries {
-									if strings.TrimSpace(old.APIKey) == kVal {
+								for oi, old := range entry.APIKeyEntries {
+									if !usedSources[oi] && strings.TrimSpace(old.APIKey) == kVal {
 										updated = old
+										sourceIdx = oi
 										break
 									}
 								}
+								if sourceIdx < 0 {
+									for li, legacyKey := range entry.LegacyAPIKeys {
+										oi := len(entry.APIKeyEntries) + li
+										if !usedSources[oi] && strings.TrimSpace(legacyKey) == kVal {
+											updated = management.APIKeyEntry{APIKey: legacyKey}
+											sourceIdx = oi
+											break
+										}
+									}
+								}
+							}
+							if sourceIdx >= 0 && !usedSources[sourceIdx] {
+								usedSources[sourceIdx] = true
+								moves[sourceIdx] = len(updatedKeys)
 							}
 							updated.APIKey = kVal
 							updated.ProxyURL = strings.TrimSpace(k.ProxyURL)
@@ -254,14 +292,16 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 					}
 					entry.APIKeyEntries = updatedKeys
 					entry.LegacyAPIKeys = nil
+					keyMoves = moves
 				} else if apiKey != "" {
 					entry.APIKeyEntries = []management.APIKeyEntry{{APIKey: apiKey}}
 					entry.LegacyAPIKeys = nil
+					keyMoves = map[int]int{}
 				}
 				return nil
 			},
 			func(ctx context.Context, _ []management.OpenAICompatibility) error {
-				return h.applyProviderMetadata(ctx, id, meta)
+				return h.applyOpenAICompatibilityMetadata(ctx, id, meta, keyMoves)
 			}); err != nil {
 			h.notifyPricingAfterPartialCommit(err)
 			_ = audit("provider.update", "provider", id, "failure", map[string]any{"error": err.Error()})
@@ -274,6 +314,16 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 		}
 		if spec.RequiresBaseURL && baseURL == "" {
 			return nil, newProviderWriteError(http.StatusBadRequest, "base URL is required for this provider family")
+		}
+		if req.isConnection {
+			var err error
+			updatedIDs, err = h.updateConfigKeyConnection(ctx, client, spec, index, req, meta, models, policyEdit)
+			if err != nil {
+				h.notifyPricingAfterPartialCommit(err)
+				_ = audit("provider.update", "provider", id, "failure", map[string]any{"error": err.Error()})
+				return nil, err
+			}
+			break
 		}
 		if err := h.mutateConfigKeyProviders(ctx, client, spec, index, func(entry management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
 			if err := (patchProviderStatusRequest{ExpectedAuthIndex: req.ExpectedAuthIndex}).verifyAuthIndex(entry.AuthIndex); err != nil {

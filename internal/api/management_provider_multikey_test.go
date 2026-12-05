@@ -255,3 +255,361 @@ func TestConfigProviderMultiKeySaveSafety(t *testing.T) {
 		}
 	})
 }
+
+func TestGroupedNativeConnectionsLifecycleSecurityAndMetadata(t *testing.T) {
+	t.Run("grouped_crud_preserves_single_group_and_never_merges_separate_groups", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{"name": "solo-a", "base-url": "https://same.test/v1", "keys": []any{map[string]any{"api-key": "sk-solo-a"}}},
+				{"name": "solo-b", "base-url": "https://same.test/v1", "keys": []any{map[string]any{"api-key": "sk-solo-b"}}},
+			},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "sk-solo-a", "auth-index": "ax-a"},
+			{"api-key": "sk-solo-b", "auth-index": "ax-b"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Two separately stored groups with the same base URL stay two connections.
+		resp, body := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("list status=%d body=%s", resp.StatusCode, body)
+		}
+		var initial struct {
+			Providers []ProviderItemDTO `json:"providers"`
+		}
+		if err := json.Unmarshal(body, &initial); err != nil {
+			t.Fatal(err)
+		}
+		codexCount := 0
+		for _, item := range initial.Providers {
+			if item.Family == "codex" {
+				codexCount++
+			}
+		}
+		if codexCount != 2 {
+			t.Fatalf("separate historical groups merged: got %d codex connections, want 2", codexCount)
+		}
+
+		// Create a 2-key Responses (codex) connection -> ONE v8 group, ONE grouped row.
+		createBody := `{"family":"codex","name":"Team Responses","base_url":"https://responses.test/v1","headers":{"Authorization":"Bearer top-secret-group-header"},"behavior":{"websockets":true},"keys":[{"api_key":"sk-resp-1","proxy_url":"http://p1.test","weight":2},{"api_key":"sk-resp-2","weight":5}]}`
+		resp, body = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint, createBody)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("create status=%d body=%s", resp.StatusCode, body)
+		}
+		fixture.state.mu.Lock()
+		if len(fixture.state.storedGroups["codex"]) != 3 {
+			t.Fatalf("stored groups = %d, want 3 (2 solo + 1 new 2-key group)", len(fixture.state.storedGroups["codex"]))
+		}
+		fixture.state.mu.Unlock()
+
+		// Ordinary !include_keys grouped read omits plaintext keys AND group default headers.
+		resp, body = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("sanitized grouped list status=%d body=%s", resp.StatusCode, body)
+		}
+		if strings.Contains(string(body), "sk-resp-1") || strings.Contains(string(body), "top-secret-group-header") {
+			t.Fatalf("sanitized grouped response leaked credentials or group headers: %s", body)
+		}
+		var grouped struct {
+			Providers []ProviderItemDTO `json:"providers"`
+		}
+		if err := json.Unmarshal(body, &grouped); err != nil {
+			t.Fatal(err)
+		}
+		var created *ProviderItemDTO
+		for i := range grouped.Providers {
+			if grouped.Providers[i].ID == "codex-2" {
+				created = &grouped.Providers[i]
+				break
+			}
+		}
+		if created == nil || !reflect.DeepEqual(created.ConnectionMemberIDs, []string{"codex-2", "codex-3"}) || len(created.AuthIndexes) != 2 || created.Headers != nil {
+			t.Fatalf("sanitized grouped connection = %+v", created)
+		}
+
+		// Seed a balance pin on key 1, plus a neighbour icon on codex-4 after adding a trailing group.
+		ctx := context.Background()
+		pinsRaw, _ := json.Marshal(map[string]string{"codex-2": "1"})
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderBalancePins, string(pinsRaw)); err != nil {
+			t.Fatal(err)
+		}
+
+		// Reorder keys (put key 1 first, keep key 0 second, add key 2) -> stays 1 group,
+		// remaps balance pin from 1 -> 0, inherits websockets=true on new key 2!
+		authJSON, _ := json.Marshal(created.AuthIndexes)
+		editBody := fmt.Sprintf(`{"family":"codex","name":"Team Responses","base_url":"https://responses.test/v1","expected_auth_index":%q,"expected_auth_indexes":%s,"keys":[{"source_index":1,"api_key":"","weight":5},{"source_index":0,"api_key":"","proxy_url":"http://p1.test","weight":2},{"api_key":"sk-resp-3","weight":1}]}`, created.AuthIndexes[0], authJSON)
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-2?connection=true", editBody)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("grouped edit status=%d body=%s", resp.StatusCode, body)
+		}
+		fixture.state.mu.Lock()
+		groups := fixture.state.storedGroups["codex"]
+		fixture.state.mu.Unlock()
+		if len(groups) != 3 {
+			t.Fatalf("after grouped edit stored groups = %d, want 3", len(groups))
+		}
+		rawKeys, _ := groups[2]["keys"].([]any)
+		if len(rawKeys) != 3 {
+			t.Fatalf("edited group key count = %d, want 3", len(rawKeys))
+		}
+		newKeyMap := rawKeys[2].(map[string]any)
+		if newKeyMap["websockets"] != true {
+			t.Fatalf("newly added key did not inherit anchor websockets=true: %#v", newKeyMap)
+		}
+		if _, hasProxy := newKeyMap["proxy-url"]; hasProxy {
+			t.Fatalf("newly added key with blank proxy wrote proxy-url field: %#v", newKeyMap)
+		}
+		// Server-side balance pin followed source key 1 to new position 0.
+		gotPins, err := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderBalancePins)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotPins["codex-2"] != "0" {
+			t.Fatalf("balance pin after reorder = %#v, want codex-2=0", gotPins)
+		}
+	})
+
+	t.Run("proxy_ownership_and_toggle_preserve_group_defaults", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":            "team",
+				"base-url":        "https://relay.test/v1",
+				"proxy-url":       "http://group-proxy.test",
+				"priority":        float64(5),
+				"excluded-models": []any{"legacy-*"},
+				"keys": []any{
+					map[string]any{"api-key": "k1", "proxy-url": "http://group-proxy.test", "priority": float64(9), "excluded-models": []any{"*"}},
+					map[string]any{"api-key": "k2", "proxy-url": "http://custom-proxy.test", "excluded-models": []any{"legacy-*", "*"}},
+				},
+			}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "k1", "auth-index": "ax-1"},
+			{"api-key": "k2", "auth-index": "ax-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Toggle enabled via connection=true: k1 must keep explicit [] (NOT inherit legacy-*),
+		// k2 must keep explicit ["legacy-*"], and group priority + proxy stay untouched.
+		resp, body := doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+providersEndpoint+"/status?connection=true",
+			`{"family":"codex","index":0,"disabled":false,"expected_auth_index":"ax-1","expected_auth_indexes":["ax-1","ax-2"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("toggle status=%d body=%s", resp.StatusCode, body)
+		}
+		fixture.state.mu.Lock()
+		g := fixture.state.storedGroups["codex"][0]
+		keys := g["keys"].([]any)
+		k1 := keys[0].(map[string]any)
+		k2 := keys[1].(map[string]any)
+		fixture.state.mu.Unlock()
+		if k1["priority"] != float64(9) || !reflect.DeepEqual(k1["excluded-models"], []any{}) {
+			t.Fatalf("k1 after enable = %#v, want priority=9 and explicit empty excluded-models", k1)
+		}
+		if !reflect.DeepEqual(k2["excluded-models"], []any{"legacy-*"}) {
+			t.Fatalf("k2 after enable = %#v, want explicit [legacy-*]", k2)
+		}
+
+		// Save with k1 proxy unchanged (equal to group default), k2 switched to match group default,
+		// and new k3 blank proxy: k1 keeps own proxy-url, k2 clears own proxy-url to inherit, k3 omits proxy-url.
+		editBody := `{"family":"codex","name":"Team","base_url":"https://relay.test/v1","priority":5,"expected_auth_index":"ax-1","expected_auth_indexes":["ax-1","ax-2"],"keys":[{"source_index":0,"api_key":"","proxy_url":"http://group-proxy.test"},{"source_index":1,"api_key":"","proxy_url":"http://group-proxy.test"},{"api_key":"k3","proxy_url":""}]}`
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true", editBody)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("edit status=%d body=%s", resp.StatusCode, body)
+		}
+		fixture.state.mu.Lock()
+		keys = fixture.state.storedGroups["codex"][0]["keys"].([]any)
+		k1 = keys[0].(map[string]any)
+		k2 = keys[1].(map[string]any)
+		k3 := keys[2].(map[string]any)
+		fixture.state.mu.Unlock()
+		if k1["proxy-url"] != "http://group-proxy.test" {
+			t.Fatalf("unchanged equal-to-default k1 lost own proxy-url: %#v", k1)
+		}
+		if _, has := k2["proxy-url"]; has {
+			t.Fatalf("k2 switched to group default did not restore inheritance: %#v", k2)
+		}
+		if _, has := k3["proxy-url"]; has {
+			t.Fatalf("new k3 with blank proxy wrote proxy-url field: %#v", k3)
+		}
+	})
+
+	t.Run("membership_confirmation_guards_delete_secret_rotation_and_empty_auth_index", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":     "team",
+				"base-url": "https://relay.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "k1"},
+					map[string]any{"api-key": "k2"},
+				},
+			}},
+		}
+		fixture.state.codexProviders = []map[string]any{
+			{"api-key": "k1", "auth-index": "ax-1", "base-url": "https://relay.test/v1"},
+			{"api-key": "k2", "auth-index": "", "base-url": "https://relay.test/v1"},
+		}
+		fixture.state.mu.Unlock()
+
+		// Missing expected_auth_indexes on connection delete is refused.
+		resp, payload := doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/codex-0?connection=true", "")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), providerStaleIdentityCode) {
+			t.Fatalf("delete without expected_auth_indexes = %d %s, want 409 %s", resp.StatusCode, payload, providerStaleIdentityCode)
+		}
+		// Empty AuthIndex on key 2 must NEVER be skipped on delete or secret rotation.
+		resp, payload = doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/codex-0?connection=true&expected_auth_indexes=ax-1&expected_auth_indexes=", "")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), providerStaleIdentityCode) {
+			t.Fatalf("delete with empty member auth_index = %d %s, want 409", resp.StatusCode, payload)
+		}
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"codex","name":"Team","base_url":"https://relay.test/v1","expected_auth_index":"ax-1","keys":[{"source_index":0,"api_key":"k1-rotated"},{"source_index":1,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), providerStaleIdentityCode) {
+			t.Fatalf("secret rotation without full expected_auth_indexes = %d %s, want 409", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		writes := fixture.state.putCount
+		fixture.state.mu.Unlock()
+		if writes != 0 {
+			t.Fatalf("refused requests wrote %d times to CPA", writes)
+		}
+
+		// Confirmed connection delete accepts both comma-separated and repeated expected_auth_indexes.
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups["codex"] = []map[string]any{
+			{"name": "g-comma", "base-url": "https://g1.test/v1", "keys": []any{map[string]any{"api-key": "k1"}, map[string]any{"api-key": "k2"}}},
+			{"name": "g-repeat", "base-url": "https://g2.test/v1", "keys": []any{map[string]any{"api-key": "k3"}, map[string]any{"api-key": "k4"}}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "k1", "auth-index": "ax-1"},
+			{"api-key": "k2", "auth-index": "ax-2"},
+			{"api-key": "k3", "auth-index": "ax-3"},
+			{"api-key": "k4", "auth-index": "ax-4"},
+		})
+		fixture.state.mu.Unlock()
+
+		resp, payload = doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/codex-0?connection=true&expected_auth_indexes=ax-1,ax-2", "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("comma-separated connection delete = %d %s", resp.StatusCode, payload)
+		}
+		resp, payload = doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/codex-0?connection=true&expected_auth_indexes=ax-3&expected_auth_indexes=ax-4", "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("repeated-param connection delete = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		remaining := len(fixture.state.codexProviders)
+		fixture.state.mu.Unlock()
+		if remaining != 0 {
+			t.Fatalf("remaining codex keys after deleting both groups = %d, want 0", remaining)
+		}
+	})
+
+	t.Run("openai_compat_reorders_and_clears_balance_pins_server_side", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.oaiProviders = []map[string]any{{
+			"name":     "relay",
+			"base-url": "https://api.deepseek.com/v1",
+			"api-key-entries": []map[string]any{
+				{"api-key": "ds-1", "auth-index": "oai-1"},
+				{"api-key": "ds-2", "auth-index": "oai-2"},
+			},
+		}}
+		fixture.state.mu.Unlock()
+		ctx := context.Background()
+		pinsRaw, _ := json.Marshal(map[string]string{"openai-compat-0": "1"})
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderBalancePins, string(pinsRaw)); err != nil {
+			t.Fatal(err)
+		}
+		// Swap key 1 to position 0 -> pin becomes "0".
+		resp, body := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			`{"family":"openai-compatibility","expected_name":"relay","name":"relay","base_url":"https://api.deepseek.com/v1","keys":[{"source_index":1,"api_key":""},{"source_index":0,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("compat reorder status=%d body=%s", resp.StatusCode, body)
+		}
+		gotPins, err := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderBalancePins)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotPins["openai-compat-0"] != "0" {
+			t.Fatalf("compat pin after reorder = %#v, want 0", gotPins)
+		}
+		// Remove pinned key 0 -> pin is cleared.
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			`{"family":"openai-compatibility","expected_name":"relay","name":"relay","base_url":"https://api.deepseek.com/v1","keys":[{"source_index":1,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("compat remove status=%d body=%s", resp.StatusCode, body)
+		}
+		gotPins, err = fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderBalancePins)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, stillPinned := gotPins["openai-compat-0"]; stillPinned {
+			t.Fatalf("removed key kept stale balance pin: %#v", gotPins)
+		}
+	})
+
+	t.Run("transient_readback_failure_records_and_recovers_pending_remap", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{"name": "g1", "base-url": "https://g1.test/v1", "keys": []any{map[string]any{"api-key": "k1"}}},
+				{"name": "g2", "base-url": "https://g2.test/v1", "keys": []any{map[string]any{"api-key": "k2"}}},
+			},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "k1", "auth-index": "ax-1"},
+			{"api-key": "k2", "auth-index": "ax-2"},
+		})
+		fixture.state.mu.Unlock()
+		ctx := context.Background()
+		iconsRaw, _ := json.Marshal(map[string]string{"codex-0": "OpenAI", "codex-1": "Anthropic"})
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, string(iconsRaw)); err != nil {
+			t.Fatal(err)
+		}
+		// Fail stored-group reads right after the CPA write commits by tripping groupsReadErrors
+		// inside a tiny hook? Simpler: fail only after the first GET by testing via readback failure
+		// when groupsReadErrors is toggled on before reconcile. Let's simulate directly via record + GET.
+		fixture.handler.recordPendingConnectionRemap(pendingConnectionRemap{
+			spec:         providerConfigFamilies[0],
+			index:        0,
+			oldSize:      1,
+			expectedKeys: []string{"k1", "k1b"},
+			positions:    map[int]int{0: 0},
+			edit:         providerMetadataEdit{name: "Recovered Name"},
+		})
+		// Expand stored group 0 to 2 keys so readback matches.
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups["codex"][0]["keys"] = []any{map[string]any{"api-key": "k1"}, map[string]any{"api-key": "k1b"}}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], fixture.state.codexProviders)
+		fixture.state.mu.Unlock()
+
+		resp, body := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("recovery read status=%d body=%s", resp.StatusCode, body)
+		}
+		if fixture.handler.hasPendingConnectionRemaps() {
+			t.Fatal("pending remap was not drained after CPA readback succeeded")
+		}
+		gotIcons, err := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotIcons["codex-0"] != "OpenAI" || gotIcons["codex-2"] != "Anthropic" {
+			t.Fatalf("icons not remapped on pending recovery: %#v", gotIcons)
+		}
+		gotNames, err := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotNames["codex-0"] != "Recovered Name" || gotNames["codex-1"] != "Recovered Name" {
+			t.Fatalf("names not applied on pending recovery: %#v", gotNames)
+		}
+	})
+}

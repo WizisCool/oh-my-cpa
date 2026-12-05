@@ -88,14 +88,26 @@ export function buildRuntimePolicy(draft: RuntimePolicyDraft, supportsErrorRules
   };
 }
 
-/** Only the switches the family has: CPA refuses a configuration naming any other. */
-export function buildBehavior(draft: BehaviorDraft, switches: ProviderBehaviorSwitch[] | undefined): ProviderBehavior | undefined {
+/**
+ * Only the switches the family has: CPA refuses a configuration naming any other.
+ * When `previous` is provided (same-family edit), only switches that changed from
+ * the opened record are emitted so untouched per-key switches on sibling keys stay
+ * intact.
+ */
+export function buildBehavior(
+  draft: BehaviorDraft,
+  switches: ProviderBehaviorSwitch[] | undefined,
+  previous?: BehaviorDraft,
+): ProviderBehavior | undefined {
   if (!switches || switches.length === 0) return undefined;
   const behavior: ProviderBehavior = {};
+  let hasAny = false;
   for (const name of switches) {
+    if (previous && Object.is(draft[name], previous[name])) continue;
     Object.assign(behavior, { [name]: draft[name] });
+    hasAny = true;
   }
-  return behavior;
+  return hasAny ? behavior : undefined;
 }
 
 /** How many settings depart from the gateway's defaults, for the section's count. */

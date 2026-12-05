@@ -276,9 +276,10 @@ func encodeAuthFileSelector(name, authIndex string) string {
 
 // SafeProviderStatusDTO exposes non-secret enablement state for reconciliation payloads.
 type SafeProviderStatusDTO struct {
-	ID       string `json:"id"`
-	Family   string `json:"family"`
-	Disabled bool   `json:"disabled"`
+	ID        string `json:"id"`
+	Family    string `json:"family"`
+	Disabled  bool   `json:"disabled"`
+	AuthIndex string `json:"auth_index,omitempty"`
 }
 
 // SafeAuthFileStatusDTO exposes non-secret OAuth credential enablement state for reconciliation payloads.
@@ -404,9 +405,10 @@ func buildSafeProjectedStateDTO(state projectedConfigState) SafeProjectedStateDT
 	for _, spec := range providerConfigFamilies {
 		for index, entry := range state.ConfigFamilies[spec.Family] {
 			statuses = append(statuses, SafeProviderStatusDTO{
-				ID:       fmt.Sprintf("%s%d", spec.IDPrefix, index),
-				Family:   string(spec.Family),
-				Disabled: management.IsExcludedAll(entry.ExcludedModels),
+				ID:        fmt.Sprintf("%s%d", spec.IDPrefix, index),
+				Family:    string(spec.Family),
+				Disabled:  management.IsExcludedAll(entry.ExcludedModels),
+				AuthIndex: entry.AuthIndex,
 			})
 		}
 	}

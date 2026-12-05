@@ -37,32 +37,41 @@ func (h *Handler) appendOpenAICompatibilityGated(
 // console's provider write window. They are family-agnostic on purpose: the
 // family is a runtime value, so a new credential list needs no new code path.
 
-// appendConfigKeyProviders saves every submitted credential in one write window.
+// appendConfigKeyProviders saves every submitted credential as one CPA v8
+// configuration group in a single write window. Post-write Vertex verification
+// runs inside afterUpdate so any verification failure after CPA commits triggers
+// coordinator and key-mask invalidation and skips persisting local overlays.
 func (h *Handler) appendConfigKeyProviders(
 	ctx context.Context,
 	client *management.Client,
 	spec providerConfigFamilySpec,
-	entries []management.ConfigAPIKey,
-	afterUpdate func(context.Context, []management.ConfigAPIKey) error,
-) ([]management.ConfigAPIKey, error) {
-	var updated []management.ConfigAPIKey
-	err := gatedProviderListWrite(h, ctx,
-		func(ctx context.Context) ([]management.ConfigAPIKey, error) {
-			return client.EditableConfigAPIKeys(ctx, spec.Family)
-		},
-		func(ctx context.Context, list []management.ConfigAPIKey) error {
-			return updateConfigKeysAndVerifyVertexPolicy(ctx, client, spec.Family, list)
-		},
-		func(list *[]management.ConfigAPIKey) error {
-			if err := verifyConfigProviderKeys(*list, entries, -1); err != nil {
-				return err
+	group management.StoredConfigKeyGroup,
+	expectedEntries []management.ConfigAPIKey,
+	afterUpdate func(context.Context, int) error,
+) error {
+	start := 0
+	return gatedProviderListWrite(h, ctx,
+		func(context.Context) (struct{}, error) { return struct{}{}, nil },
+		func(ctx context.Context, _ struct{}) error {
+			var err error
+			start, err = client.AppendConfigKeyGroup(ctx, spec.Family, group, func(existing []management.ConfigAPIKey) error {
+				return verifyConfigProviderKeys(existing, expectedEntries, -1)
+			})
+			if err != nil {
+				return providerConnectionError(err)
 			}
-			updated = append(append([]management.ConfigAPIKey{}, *list...), entries...)
-			*list = updated
 			return nil
 		},
-		afterUpdate)
-	return updated, err
+		func(*struct{}) error { return nil },
+		func(ctx context.Context, _ struct{}) error {
+			if err := verifyVertexConnectionSettings(ctx, client, spec.Family, start, expectedEntries, true); err != nil {
+				return err
+			}
+			if afterUpdate != nil {
+				return afterUpdate(ctx, start)
+			}
+			return nil
+		})
 }
 
 // mutateConfigKeyProviders keeps the edited row's position and appends its new
@@ -136,18 +145,35 @@ func updateConfigKeysAndVerifyVertexPolicy(ctx context.Context, client *manageme
 	if err := client.UpdateConfigAPIKeys(ctx, family, requested); err != nil {
 		return err
 	}
+	return verifyVertexProviderKeySlice(ctx, client, family, 0, requested, true)
+}
+
+// verifyVertexConnectionSettings checks the edited Vertex group's span after a
+// committed connection create, update, or family move, even when neighboring
+// connections follow the group.
+func verifyVertexConnectionSettings(ctx context.Context, client *management.Client, family management.ConfigKeyFamily, start int, requested []management.ConfigAPIKey, isTailAppend bool) error {
+	return verifyVertexProviderKeySlice(ctx, client, family, start, requested, isTailAppend)
+}
+
+func verifyVertexProviderKeySlice(ctx context.Context, client *management.Client, family management.ConfigKeyFamily, start int, requested []management.ConfigAPIKey, isTailAppend bool) error {
 	if family != management.ConfigFamilyVertex {
 		return nil
 	}
-	current, err := client.EditableConfigAPIKeys(ctx, family)
 	failed := func() error {
 		return newProviderWriteError(http.StatusBadGateway, "Vertex OpenAPI settings could not be verified; reload before retrying")
 	}
-	if err != nil || len(current) != len(requested) {
+	current, err := client.EditableConfigAPIKeys(ctx, family)
+	if err != nil {
+		return failed()
+	}
+	if start < 0 || start+len(requested) > len(current) {
+		return failed()
+	}
+	if isTailAppend && len(current) != start+len(requested) {
 		return failed()
 	}
 	for index, expected := range requested {
-		actual := current[index]
+		actual := current[start+index]
 		if actual.APIKey != expected.APIKey || !equalOptionalBool(actual.OpenAPI, expected.OpenAPI) || strings.TrimSpace(actual.OpenAPILocation) != strings.TrimSpace(expected.OpenAPILocation) || len(actual.Models) != len(expected.Models) {
 			return failed()
 		}
