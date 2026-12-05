@@ -70,6 +70,12 @@ interface ApiConnectionTableProps {
   deepSeekHolidays?: readonly DeepSeekHolidayYear[];
   /** Connection ids currently refreshing balance/limit readings. */
   refreshingBalanceIds?: ReadonlySet<string>;
+  /** The credential each row's balance tag reports, by connection id. */
+  balanceKeyPins?: Readonly<Record<string, number>>;
+  /** Fixes a row's balance tag to one of its credentials. */
+  onPinBalanceKey?: (connectionId: string, keyIndex: number) => void;
+  /** Lets a row's balance tag go back to choosing its own credential. */
+  onUnpinBalanceKey?: (connectionId: string) => void;
   /** Refreshes a single connection's balance and limit readings. */
   onRefreshBalance?: (apiConnection: ProviderItem) => void;
   /** Refreshes after a successful switch write and reports whether it supplied a reading. */
@@ -147,6 +153,9 @@ export function ApiConnectionTable({
   balancesByConnectionId,
   deepSeekHolidays,
   refreshingBalanceIds,
+  balanceKeyPins,
+  onPinBalanceKey,
+  onUnpinBalanceKey,
   onRefreshBalance,
   onToggleBalance,
   providerIcons,
@@ -261,7 +270,8 @@ export function ApiConnectionTable({
         const balanceItem = isEnabled && officialProvider?.supportsBalance
           ? balancesByConnectionId?.get(record.id)
           : undefined;
-        const balanceSummary = summarizeApiConnectionBalanceBadge(balanceItem, t);
+        const pinnedKeyIndex = balanceKeyPins?.[record.id];
+        const balanceSummary = summarizeApiConnectionBalanceBadge(balanceItem, t, pinnedKeyIndex);
         const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
         const hasFacts = Boolean(record.priority) || Boolean(record.prefix) || Boolean(upstreamName) || Boolean(balanceItem && balanceSummary);
         return (
@@ -337,6 +347,9 @@ export function ApiConnectionTable({
                       summary={balanceSummary}
                       calendars={deepSeekHolidays}
                       isRefreshing={isRefreshingBalance && !isEntering}
+                      pinnedKeyIndex={pinnedKeyIndex}
+                      onPinKey={onPinBalanceKey ? (keyIndex) => onPinBalanceKey(record.id, keyIndex) : undefined}
+                      onUnpinKey={onUnpinBalanceKey ? () => onUnpinBalanceKey(record.id) : undefined}
                       onRefresh={onRefreshBalance ? () => onRefreshBalance(record) : undefined}
                     />
                   )}
@@ -561,7 +574,8 @@ export function ApiConnectionTable({
     const balanceItem = isEnabled && officialProvider?.supportsBalance
       ? balancesByConnectionId?.get(record.id)
       : undefined;
-    const balanceSummary = summarizeApiConnectionBalanceBadge(balanceItem, t);
+    const pinnedKeyIndex = balanceKeyPins?.[record.id];
+    const balanceSummary = summarizeApiConnectionBalanceBadge(balanceItem, t, pinnedKeyIndex);
     const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
     const isRenaming = renamingID === record.id;
     const priceDescriptionId = `deepseek-price-${encodeURIComponent(record.id)}`;

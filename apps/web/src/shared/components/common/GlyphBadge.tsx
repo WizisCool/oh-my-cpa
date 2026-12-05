@@ -16,6 +16,11 @@ export interface GlyphBadgeProps {
   items?: readonly string[];
   /** Multi-fact readout rendered through the shared `TooltipReadout` card. */
   card?: TipCard | ReactElement | null;
+  /**
+   * The card is a control surface the pointer may move onto: it draws its own browsing controls,
+   * so the gap between badge and card keeps the tooltip open while the pointer crosses it.
+   */
+  isCardInteractive?: boolean;
   tone?: 'warn' | 'danger';
   /** Optional click handler that turns the badge into a compact button. */
   onClick?: MouseEventHandler<HTMLButtonElement>;
@@ -37,7 +42,7 @@ const MAX_TIP_ITEMS = 8;
  * the fact out on hover and to assistive technology, so the glyph never has to be learnt; the
  * tooltip adds what the badge has no room for, a sentence on what it means or the names it counts.
  */
-export function GlyphBadge({ glyph, children, label, hint, items, card, tone, onClick, isBusy = false, isStatic = false, ...data }: GlyphBadgeProps) {
+export function GlyphBadge({ glyph, children, label, hint, items, card, isCardInteractive = false, tone, onClick, isBusy = false, isStatic = false, ...data }: GlyphBadgeProps) {
   const badge = onClick && !isStatic ? (
     <button
       type="button"
@@ -57,7 +62,7 @@ export function GlyphBadge({ glyph, children, label, hint, items, card, tone, on
     </span>
   );
   if (isStatic) return badge;
-  if (isValidElement(card)) return <Tooltip overlay={card}>{badge}</Tooltip>;
+  if (isValidElement(card)) return <Tooltip overlay={card} isInteractive={isCardInteractive}>{badge}</Tooltip>;
   if (card) {
     return <Tooltip card={card}>{badge}</Tooltip>;
   }

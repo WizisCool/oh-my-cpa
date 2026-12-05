@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest';
 import { useT } from '../src/shared/i18n';
 import { ApiConnectionBalanceBadge, DeepSeekPriceMarker } from '../src/features/apiConnections/components/ApiConnectionBalanceBadge';
+import { summarizeApiConnectionBalanceBadge } from '../src/features/apiConnections/components/apiConnectionBalances';
 import { ApiConnectionBalanceSection } from '../src/features/apiConnections/components/ApiConnectionBalanceSection';
 import { ApiConnectionEditorDrawer } from '../src/features/apiConnections/components/ApiConnectionEditorDrawer';
 import { ApiConnectionTable } from '../src/features/apiConnections/components/ApiConnectionTable';
@@ -260,7 +261,7 @@ it('updates the focused DeepSeek balance tooltip when Beijing enters the lunch w
     <MotionScope>
       <ApiConnectionBalanceBadge
         item={item}
-        summary={{ status: 'unfetched', text: '—', staticText: '—', label: 'Balance not checked' }}
+        summary={{ status: 'unfetched', text: '—', staticText: '—', label: 'Balance not checked', keyIndex: 0 }}
         calendars={[{ year: 2027, off_days: ['2027-01-01'] }]}
         isRefreshing={false}
         onRefresh={vi.fn()}
@@ -272,7 +273,7 @@ it('updates the focused DeepSeek balance tooltip when Beijing enters the lunch w
     const badge = screen.getByRole('button', { name: /\(Peak price\)$/ });
     fireEvent.keyDown(document, { key: 'Tab' });
     act(() => badge.focus());
-    const tooltip = await screen.findByRole('tooltip');
+    const tooltip = await screen.findByRole('dialog');
     expect(tooltip.textContent).toContain('Current price (Beijing time)Peak price');
     expect(tooltip.querySelector('svg.lucide-flame')).not.toBeNull();
     const peakMarker = screen.getByTestId('deepseek-price-marker');
@@ -287,8 +288,8 @@ it('updates the focused DeepSeek balance tooltip when Beijing enters the lunch w
     act(() => offPeakMarker.focus());
     expect((await screen.findByRole('tooltip')).textContent).toBe('This period is a DeepSeek off-peak-price period.');
     act(() => badge.focus());
-    await waitFor(() => expect(screen.getByRole('tooltip').textContent).toContain('Current price (Beijing time)Off-peak price'));
-    expect(screen.getByRole('tooltip').querySelector('svg.lucide-leaf')).not.toBeNull();
+    await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain('Current price (Beijing time)Off-peak price'));
+    expect(screen.getByRole('dialog').querySelector('svg.lucide-leaf')).not.toBeNull();
   } finally {
     view.unmount();
     now.mockRestore();
@@ -321,6 +322,415 @@ it('keeps a price marker inside a phone action out of the focus order and reads 
     fireEvent.click(marker);
     expect(onOpen).not.toHaveBeenCalled();
     expect((await screen.findByRole('tooltip')).textContent).toBe('This period is a DeepSeek peak-price period.');
+  } finally {
+    view.unmount();
+    now.mockRestore();
+  }
+});
+
+it('keeps the counter and the pin on the shown credential when a refresh drops the browsed one', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T03:59:59Z'));
+  const onPinKey = vi.fn();
+  const onUnpinKey = vi.fn();
+  const deepseekKey = (key_index: number, key_mask: string, amount: string) => ({
+    key_index,
+    key_mask,
+    status: 'ok' as const,
+    observed_at_ms: Date.now(),
+    deepseek: { is_available: true, balances: [{ currency: 'CNY', total_balance: amount, granted_balance: '0.00', topped_up_balance: amount }] },
+  });
+  const base = {
+    provider_id: 'openai-compat-0',
+    official_provider: 'deepseek' as const,
+    display_name: 'DeepSeek',
+    base_url: 'https://api.deepseek.com/v1',
+  };
+  const summarize = (value: ProviderBalanceItem) => summarizeApiConnectionBalanceBadge(value, (key, params) => {
+    const table = apiConnectionCopy as Record<string, string>;
+    let text = table[key] ?? key;
+    for (const [name, param] of Object.entries(params ?? {})) text = text.split(`{${name}}`).join(String(param));
+    return text;
+  });
+  const before: ProviderBalanceItem = {
+    ...base,
+    keys: [deepseekKey(0, 'sk-ds••••1111', '110.00'), deepseekKey(1, 'sk-ds••••2222', '8.00')],
+  };
+  const after: ProviderBalanceItem = {
+    ...base,
+    keys: [deepseekKey(0, 'sk-ds••••1111', '110.00'), deepseekKey(2, 'sk-ds••••3333', '5.00')],
+  };
+  const beforeSummary = summarize(before);
+  const afterSummary = summarize(after);
+  if (!beforeSummary || !afterSummary) throw new Error('both readings must summarize');
+  let advance: () => void = () => undefined;
+  function Harness() {
+    const [refreshed, setRefreshed] = React.useState(false);
+    advance = () => setRefreshed(true);
+    const value = refreshed ? after : before;
+    return (
+      <MotionScope>
+        <ApiConnectionBalanceBadge
+          item={value}
+          summary={refreshed ? afterSummary! : beforeSummary!}
+          calendars={[{ year: 2027, off_days: [] }]}
+          isRefreshing={false}
+          onPinKey={onPinKey}
+          onUnpinKey={onUnpinKey}
+        />
+      </MotionScope>
+    );
+  }
+  const view = renderWithOmc(<Harness />);
+  try {
+    const badge = screen.getByTestId('api-connection-balance-badge');
+    fireEvent.keyDown(document, { key: 'Tab' });
+    act(() => badge.focus());
+    const card = await screen.findByTestId('balance-key-card');
+    fireEvent.click(within(card).getByRole('button', { name: 'Next key' }));
+    expect(card.textContent).toContain('Key 2 of 2');
+
+    // The key in view disappears in the next reading: the card shows the primary credential, and
+    // its counter and pin follow what is shown rather than the gone index.
+    act(() => advance());
+    const shown = await screen.findByTestId('balance-key-card');
+    expect(shown.textContent).toContain('sk-ds••••1111');
+    expect(shown.textContent).toContain('Key 1 of 2');
+    fireEvent.click(within(shown).getByRole('button', { name: 'Pin this key to the tag' }));
+    expect(onPinKey).toHaveBeenCalledWith(0);
+    expect(onUnpinKey).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    now.mockRestore();
+  }
+});
+
+it('returns focus to the tag on Shift+Tab and leaves the card on Tab past its last control', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T03:59:59Z'));
+  const item: ProviderBalanceItem = {
+    provider_id: 'openai-compat-0',
+    official_provider: 'deepseek',
+    display_name: 'DeepSeek',
+    base_url: 'https://api.deepseek.com/v1',
+    keys: [
+      {
+        key_index: 0, key_mask: 'sk-ds••••1111', status: 'ok', observed_at_ms: Date.now(),
+        deepseek: { is_available: true, balances: [{ currency: 'CNY', total_balance: '110.00', granted_balance: '0.00', topped_up_balance: '110.00' }] },
+      },
+      {
+        key_index: 1, key_mask: 'sk-ds••••2222', status: 'ok', observed_at_ms: Date.now(),
+        deepseek: { is_available: true, balances: [{ currency: 'CNY', total_balance: '8.00', granted_balance: '0.00', topped_up_balance: '8.00' }] },
+      },
+    ],
+  };
+  const summary = summarizeApiConnectionBalanceBadge(item, (key, params) => {
+    const table = apiConnectionCopy as Record<string, string>;
+    let text = table[key] ?? key;
+    for (const [name, param] of Object.entries(params ?? {})) text = text.split(`{${name}}`).join(String(param));
+    return text;
+  });
+  if (!summary) throw new Error('the reading must summarize');
+  const view = renderWithOmc(
+    <MotionScope>
+      <ApiConnectionBalanceBadge item={item} summary={summary} calendars={[{ year: 2027, off_days: [] }]} isRefreshing={false} onPinKey={vi.fn()} onUnpinKey={vi.fn()} onRefresh={vi.fn()} />
+    </MotionScope>,
+  );
+  try {
+    const badge = screen.getByTestId('api-connection-balance-badge');
+    fireEvent.keyDown(document, { key: 'Tab' });
+    act(() => badge.focus());
+    const card = await screen.findByTestId('balance-key-card');
+    const pin = within(card).getByRole('button', { name: 'Pin this key to the tag' });
+
+    // Tab steps into the card at its pin; Shift+Tab there goes back to the tag, card still open.
+    fireEvent.keyDown(badge, { key: 'Tab' });
+    expect(document.activeElement).toBe(pin);
+    fireEvent.keyDown(pin, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(badge);
+    expect(screen.queryByTestId('balance-key-card')).not.toBeNull();
+
+    // Tab from the last control in the card leaves it and closes it.
+    const refresh = within(card).getByRole('button', { name: 'Check balance' });
+    act(() => refresh.focus());
+    fireEvent.keyDown(refresh, { key: 'Tab' });
+    expect(card.contains(document.activeElement)).toBe(false);
+    await vi.waitFor(() => expect(screen.queryByTestId('balance-key-card')).toBeNull());
+  } finally {
+    view.unmount();
+    now.mockRestore();
+  }
+});
+
+it('browses a provider\'s several credentials in the balance tooltip and fixes one to the tag', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T03:59:59Z'));
+  const onPinKey = vi.fn();
+  const onUnpinKey = vi.fn();
+  const onRefresh = vi.fn();
+  const item: ProviderBalanceItem = {
+    provider_id: 'openai-compat-0',
+    official_provider: 'deepseek',
+    display_name: 'DeepSeek',
+    base_url: 'https://api.deepseek.com/v1',
+    keys: [
+      {
+        key_index: 0,
+        key_mask: 'sk-ds••••1111',
+        status: 'ok',
+        observed_at_ms: Date.now(),
+        deepseek: {
+          is_available: true,
+          balances: [{ currency: 'CNY', total_balance: '110.00', granted_balance: '10.00', topped_up_balance: '100.00' }],
+        },
+      },
+      {
+        key_index: 1,
+        key_mask: 'sk-ds••••2222',
+        status: 'ok',
+        observed_at_ms: Date.now(),
+        deepseek: {
+          is_available: true,
+          balances: [{ currency: 'CNY', total_balance: '8.00', granted_balance: '0.00', topped_up_balance: '8.00' }],
+        },
+      },
+    ],
+  };
+  const summary = summarizeApiConnectionBalanceBadge(item, (key, params) => {
+    const table = apiConnectionCopy as Record<string, string>;
+    let text = table[key] ?? key;
+    for (const [name, value] of Object.entries(params ?? {})) text = text.split(`{${name}}`).join(String(value));
+    return text;
+  });
+  if (!summary) throw new Error('the reading must summarize');
+  const view = renderWithOmc(
+    <MotionScope>
+      <ApiConnectionBalanceBadge
+        item={item}
+        summary={summary}
+        calendars={[{ year: 2027, off_days: [] }]}
+        isRefreshing={false}
+        onRefresh={onRefresh}
+        onPinKey={onPinKey}
+        onUnpinKey={onUnpinKey}
+      />
+    </MotionScope>,
+  );
+  try {
+    const badge = screen.getByTestId('api-connection-balance-badge');
+    expect(badge.textContent).toBe('¥110.00');
+    fireEvent.keyDown(document, { key: 'Tab' });
+    act(() => badge.focus());
+    const card = await screen.findByTestId('balance-key-card');
+    // The card opens on the credential the tag reports, not on the whole provider's list.
+    expect(card.textContent).toContain('sk-ds••••1111');
+    expect(card.textContent).toContain('¥110.00');
+    expect(card.textContent).not.toContain('¥8.00');
+    expect(card.textContent).toContain('Key 1 of 2');
+
+    // The arrow turns to the next credential without closing the card.
+    fireEvent.click(within(card).getByRole('button', { name: 'Next key' }));
+    expect(card.textContent).toContain('sk-ds••••2222');
+    expect(card.textContent).toContain('¥8.00');
+    expect(card.textContent).toContain('Key 2 of 2');
+    // The end arrow reports itself as disabled yet keeps the keyboard inside the card.
+    const next = within(card).getByRole('button', { name: 'Next key' });
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    expect((next as HTMLButtonElement).disabled).toBe(false);
+
+    // The wheel browses the same way, and a scroll over the card never reaches the page.
+    fireEvent.wheel(card, { deltaY: -100 });
+    expect(card.textContent).toContain('sk-ds••••1111');
+
+    // The pin holds its place in the head for the whole browse, so it never trades places with the
+    // refresh beside it and never leaves the reader guessing where the reading can be fixed.
+    const pin = within(card).getByRole('button', { name: 'Pin this key to the tag' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Next key' }));
+    expect(within(card).getByRole('button', { name: 'Pin this key to the tag' })).toBe(pin);
+    fireEvent.click(pin);
+    expect(onPinKey).toHaveBeenCalledWith(1);
+    expect(onUnpinKey).not.toHaveBeenCalled();
+
+    // The reading's own controls: take it again from the card, rather than going back to the tag.
+    fireEvent.click(within(card).getByRole('button', { name: 'Check balance' }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    // A keyboard reaches the same controls: Tab steps off the tag into the card rather than
+    // closing it, and the arrows in the card turn the credential.
+    act(() => badge.focus());
+    fireEvent.keyDown(badge, { key: 'Tab' });
+    expect(document.activeElement).toBe(within(card).getByRole('button', { name: 'Pin this key to the tag' }));
+    expect(screen.queryByTestId('balance-key-card')).not.toBeNull();
+    fireEvent.keyDown(within(card).getByRole('button', { name: 'Pin this key to the tag' }), { key: 'ArrowLeft' });
+    expect(card.textContent).toContain('sk-ds••••1111');
+    expect(card.textContent).toContain('Key 1 of 2');
+
+    // The same control reads as pressed when the credential in view is the one the tag reports,
+    // and pressing it there lets the tag go rather than pinning it again.
+    view.unmount();
+    const pinnedView = renderWithOmc(
+      <MotionScope>
+        <ApiConnectionBalanceBadge
+          item={item}
+          summary={summary}
+          calendars={[{ year: 2027, off_days: [] }]}
+          isRefreshing={false}
+          pinnedKeyIndex={0}
+          onRefresh={onRefresh}
+          onPinKey={onPinKey}
+          onUnpinKey={onUnpinKey}
+        />
+      </MotionScope>,
+    );
+    try {
+      const pinnedBadge = screen.getByTestId('api-connection-balance-badge');
+      fireEvent.keyDown(document, { key: 'Tab' });
+      act(() => pinnedBadge.focus());
+      const pinned = within(await screen.findByTestId('balance-key-card'))
+        .getByRole('button', { name: 'Unpin this key from the tag' });
+      expect(pinned.getAttribute('aria-pressed')).toBe('true');
+      fireEvent.click(pinned);
+      expect(onUnpinKey).toHaveBeenCalledTimes(1);
+    } finally {
+      pinnedView.unmount();
+    }
+  } finally {
+    view.unmount();
+    now.mockRestore();
+  }
+});
+
+it('fixes and unfixes a credential to the tag from the editor reading', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T03:59:59Z'));
+  const onPinKey = vi.fn();
+  const onUnpinKey = vi.fn();
+  const deepseek = OFFICIAL_PROVIDERS.find((p) => p.id === 'deepseek')!;
+  const stored: ProviderBalanceItem = {
+    provider_id: 'openai-compat-0',
+    official_provider: 'deepseek',
+    display_name: 'DeepSeek',
+    base_url: 'https://api.deepseek.com/v1',
+    keys: [
+      {
+        key_index: 0, key_mask: 'sk-ds••••1111', status: 'ok', observed_at_ms: Date.now(),
+        deepseek: { is_available: true, balances: [{ currency: 'CNY', total_balance: '110.00', granted_balance: '0.00', topped_up_balance: '110.00' }] },
+      },
+      {
+        key_index: 1, key_mask: 'sk-ds••••2222', status: 'ok', observed_at_ms: Date.now(),
+        deepseek: { is_available: true, balances: [{ currency: 'CNY', total_balance: '8.00', granted_balance: '0.00', topped_up_balance: '8.00' }] },
+      },
+    ],
+  };
+  const section = (pinnedKeyIndex?: number) => (
+    <ApiConnectionBalanceSection
+      official={deepseek}
+      isOpen
+      onToggle={() => {}}
+      balanceKey={{ draft: '', onDraftChange: () => {}, isStored: false, isRemoved: false, onRemovedChange: () => {} }}
+      baseURL="https://api.deepseek.com/v1"
+      apiConnectionId="openai-compat-0"
+      keys={[{ id: 'k1', apiKey: 'sk-ds-1', proxyUrl: '' }, { id: 'k2', apiKey: 'sk-ds-2', proxyUrl: '' }]}
+      storedBalance={stored}
+      pinnedKeyIndex={pinnedKeyIndex}
+      onPinKey={onPinKey}
+      onUnpinKey={onUnpinKey}
+      isStoredDirty={false}
+    />
+  );
+  let view = renderWithOmc(section());
+  try {
+    view.unmount();
+
+    // A draft key list names no saved credential, so it offers no pin to write.
+    const draftView = renderWithOmc(
+      <ApiConnectionBalanceSection
+        official={deepseek}
+        isOpen
+        onToggle={() => {}}
+        balanceKey={{ draft: '', onDraftChange: () => {}, isStored: false, isRemoved: false, onRemovedChange: () => {} }}
+        baseURL="https://api.deepseek.com/v1"
+        apiConnectionId="openai-compat-0"
+        keys={[{ id: 'k1', apiKey: 'sk-ds-1', proxyUrl: '' }, { id: 'k2', apiKey: 'sk-ds-2', proxyUrl: '' }]}
+        storedBalance={stored}
+        isStoredDirty
+        onPinKey={onPinKey}
+        onUnpinKey={onUnpinKey}
+      />,
+    );
+    try {
+      expect(screen.queryAllByRole('button', { name: 'Pin this key to the tag' })).toHaveLength(0);
+    } finally {
+      draftView.unmount();
+    }
+
+    const savedView = renderWithOmc(section());
+    view = savedView;
+    const pins = screen.getAllByRole('button', { name: 'Pin this key to the tag' });
+    expect(pins).toHaveLength(2);
+    expect(pins[0]!.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(pins[1]!);
+    expect(onPinKey).toHaveBeenCalledWith(1);
+    expect(onUnpinKey).not.toHaveBeenCalled();
+    view.unmount();
+
+    view = renderWithOmc(section(1));
+    const pinned = screen.getByRole('button', { name: 'Unpin this key from the tag' });
+    expect(pinned.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(pinned);
+    expect(onUnpinKey).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    now.mockRestore();
+  }
+});
+
+it('keeps the card and its keyboard at either end, and hands the tag back on Escape', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T03:59:59Z'));
+  const key = (key_index: number, key_mask: string) => ({
+    key_index,
+    key_mask,
+    status: 'ok' as const,
+    observed_at_ms: Date.now(),
+    deepseek: { is_available: true, balances: [{ currency: 'CNY', total_balance: '10.00', granted_balance: '0.00', topped_up_balance: '10.00' }] },
+  });
+  const item: ProviderBalanceItem = {
+    provider_id: 'openai-compat-0',
+    official_provider: 'deepseek',
+    display_name: 'DeepSeek',
+    base_url: 'https://api.deepseek.com/v1',
+    keys: [key(0, 'sk-ds••••1111'), key(1, 'sk-ds••••2222')],
+  };
+  const summary = summarizeApiConnectionBalanceBadge(item, (name, params) => {
+    const table = apiConnectionCopy as Record<string, string>;
+    let text = table[name] ?? name;
+    for (const [param, value] of Object.entries(params ?? {})) text = text.split(`{${param}}`).join(String(value));
+    return text;
+  });
+  if (!summary) throw new Error('the reading must summarize');
+  const view = renderWithOmc(
+    <MotionScope>
+      <ApiConnectionBalanceBadge item={item} summary={summary} calendars={[{ year: 2027, off_days: [] }]} isRefreshing={false} onPinKey={vi.fn()} onUnpinKey={vi.fn()} />
+    </MotionScope>,
+  );
+  try {
+    const badge = screen.getByTestId('api-connection-balance-badge');
+    fireEvent.keyDown(document, { key: 'Tab' });
+    act(() => badge.focus());
+    const card = await screen.findByTestId('balance-key-card');
+
+    // At the first credential the arrow back is disabled but keeps the keyboard, so the card's
+    // own arrow keys still turn the reading the other way.
+    const previous = within(card).getByRole('button', { name: 'Previous key' }) as HTMLButtonElement;
+    expect(previous.getAttribute('aria-disabled')).toBe('true');
+    expect(previous.disabled).toBe(false);
+    act(() => previous.focus());
+    expect(document.activeElement).toBe(previous);
+    fireEvent.keyDown(previous, { key: 'ArrowRight' });
+    expect(card.textContent).toContain('Key 2 of 2');
+    expect(card.textContent).toContain('sk-ds••••2222');
+    expect(within(card).getByRole('button', { name: 'Next key' }).getAttribute('aria-disabled')).toBe('true');
+
+    // Escape hands the tag back rather than dropping the focus at the top of the page.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await vi.waitFor(() => expect(screen.queryByTestId('balance-key-card')).toBeNull());
+    expect(document.activeElement).toBe(badge);
   } finally {
     view.unmount();
     now.mockRestore();

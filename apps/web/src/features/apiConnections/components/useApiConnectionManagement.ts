@@ -62,6 +62,7 @@ export function useApiConnectionManagement({
   providerIcons,
   writeApiConnectionIcon,
   shiftCachedApiConnectionIcons,
+  onCredentialsSaved,
 }: {
   toast: Toast;
   t: ReturnType<typeof useT>;
@@ -69,6 +70,8 @@ export function useApiConnectionManagement({
   writeApiConnectionIcon: (id: string, icon: string) => Promise<{ ok: boolean }>;
   shiftCachedApiConnectionIcons: (id: string) => void;
   settleApiConnectionRow?: (id: string, isEnabled: boolean) => void;
+  /** The saved key list, by the stored credential each row came from, in its new order. */
+  onCredentialsSaved?: (id: string, sourceIndexes: readonly (number | undefined)[]) => void;
 }) {
   const queryClient = useQueryClient();
 
@@ -642,6 +645,10 @@ export function useApiConnectionManagement({
         handleCloseApiConnectionDrawer();
         void invalidateApiConnectionCatalogs();
         await queryClient.fetchQuery({ queryKey: ['preferences'], queryFn: api.getPreferences, staleTime: 0 });
+      } else {
+        // The credential keeps its own reading across a reordered or shortened key list: the pin
+        // that names it follows it to its new position, and goes when it is no longer saved.
+        onCredentialsSaved?.(data.id, (variables.payload.keys ?? []).map((key) => key.source_index));
       }
       for (const id of data.ids ?? [data.id]) {
         const result = await writeApiConnectionIcon(id, variables.icon);

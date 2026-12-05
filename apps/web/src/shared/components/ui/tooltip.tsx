@@ -25,6 +25,14 @@ export function useTooltipGroup(): TooltipGroupContextValue | null {
 }
 
 /**
+ * Hints named inside a control-surface popup (`Tooltip isInteractive`) belong to that popup, not
+ * to the page's group: in the group, opening one would close the card that holds it.
+ */
+export function NestedTooltipScope({ children }: { children: React.ReactNode }) {
+  return <TooltipGroupContext.Provider value={null}>{children}</TooltipGroupContext.Provider>;
+}
+
+/**
  * Root provider that coordinates Base UI's `FloatingDelayGroup` and OMC's intent-gated tooltip
  * wrappers so hovering across adjacent toolbar controls shares one warmup window without
  * redundant waits, while keeping per-mount state isolated across tests.
@@ -414,7 +422,10 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
         <div
           className={cn(
             'flex flex-col gap-0.5 text-caption leading-tight text-muted-foreground',
-            rows.length > 0 && 'pt-1.5 border-t-[length:var(--hairline)] border-t-float-rule',
+            // A note is the quiet last line of the figures it annotates, so a rule above it would
+            // separate one reading in two. The card's footer already opens with a rule, which is
+            // the one division a readout with controls needs.
+            rows.length > 0 && footer === undefined && 'pt-1.5 border-t-[length:var(--hairline)] border-t-float-rule',
           )}
         >
           {shownNotes.map((note, index) => <p key={index} className="m-0">{note}</p>)}
@@ -430,10 +441,16 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
 }
 
 /** Draws a serialised `TipCard` (see `shared/components/common/tipCard.ts`) with the shared readout. */
-function TipCardView({ card, leadingRow }: { card: TipCard; leadingRow?: TooltipReadoutRow }) {
+function TipCardView({ card, leadingRow, heading, footer }: {
+  card: TipCard;
+  leadingRow?: TooltipReadoutRow;
+  /** A laid-out heading of the caller's own, such as one carrying the controls that browse the card. */
+  heading?: React.ReactNode;
+  footer?: React.ReactNode;
+}) {
   return (
     <TooltipReadout
-      heading={card.heading}
+      heading={heading ?? card.heading}
       // A card's values are whatever a caller wrote, model names included, so they may wrap rather
       // than run past the popup; a row that says it is a figure is short enough never to.
       rows={[...(leadingRow ? [leadingRow] : []), ...(card.rows ?? []).map((row) => ({
@@ -446,6 +463,7 @@ function TipCardView({ card, leadingRow }: { card: TipCard; leadingRow?: Tooltip
         meter: row.meter,
       }))]}
       notes={(card.notes ?? []).filter((note): note is string => typeof note === 'string' && note !== '')}
+      footer={footer}
     />
   );
 }

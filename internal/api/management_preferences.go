@@ -35,6 +35,7 @@ var knownPreferences = map[string]bool{
 	repository.PreferenceOAuthManagementView:    true,
 	repository.PreferenceProviderOrder:          true,
 	repository.PreferenceProviderListView:       true,
+	repository.PreferenceProviderBalancePins:    true,
 	repository.PreferenceRoutingCardOrder:       true,
 	repository.PreferenceCredentialOrder:        true,
 	repository.PreferenceOAuthSectionOrder:      true,
