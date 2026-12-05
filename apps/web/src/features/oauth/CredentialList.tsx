@@ -2,6 +2,7 @@ import React from 'react';
 import { cn } from '@/shared/lib/utils';
 import { Checkbox } from '@/shared/components/ui/checkbox';
 import { CredentialMark } from '../../shared/components/LobeIcon';
+import { BrandTile } from '../../shared/components/common/BrandTile';
 import { ReorderHandle, RowReorder, useReorderList, useReorderRow } from '../../shared/components/common/RowReorder';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { useT } from '../../shared/i18n';
@@ -163,9 +164,9 @@ export function GroupHead({ group, pluginLogos, selectedKeys, isSelecting, actio
         />
       </span>
       <span className={styles['group-identity']}>
-        <span className={styles['group-mark']} aria-hidden="true">
+        <BrandTile size={26} aria-hidden="true">
           <CredentialMark credential={{ provider: group.provider }} pluginLogos={pluginLogos} size={16} />
-        </span>
+        </BrandTile>
         <h2 className={styles['group-title']}>{group.title}</h2>
         <span className={styles['group-count']}>{group.visibleRecords.length}</span>
       </span>

@@ -1,5 +1,6 @@
 import { CredentialRecoveryPanel } from './CredentialRecoveryPanel';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
+import { BrandTile } from '../../../shared/components/common/BrandTile';
 import { AutoPauseRules, EMPTY_AUTO_PAUSE_RULES, type AutoPauseRuleValues } from './AutoPauseRules';
 import {
   DEFAULT_QUOTA_AUTO_PAUSE,
@@ -792,9 +793,9 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
         <div className={styles['drawer-content']}>
           <header className={styles.hero}>
             <div className={styles['hero-heading']}>
-              <span className={styles['hero-mark']} aria-hidden>
+              <BrandTile size={40} aria-hidden>
                 <CredentialMark credential={{ provider: providerKey, hint: file.name }} pluginLogos={pluginLogos} size={22} />
-              </span>
+              </BrandTile>
               <div className={styles['hero-names']}>
                 <h2 className={styles['hero-title']}>{heroTitle}</h2>
                 <MetaLine className={styles['hero-subtitle']}>

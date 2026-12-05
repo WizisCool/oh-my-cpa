@@ -18,6 +18,7 @@ import {
   type CredentialActions,
 } from './CredentialParts';
 import { type CredentialViewProps } from './CredentialList';
+import { BrandTile } from '../../shared/components/common/BrandTile';
 import { isRecordBodyClick } from '../../shared/components/common/recordClick';
 import { rowClickIntent } from '../../shared/types/rowSelection';
 import { activityOf } from './fleetPresentation';
@@ -136,9 +137,9 @@ function CredentialCard({ record, providerName, isSelected, isSelecting, nowMS, 
         <span className={cn(styles.select, 'select-reveal')} data-hidden={isSelecting ? undefined : ''}>
           <SelectBox record={record} isSelected={isSelected} isBusy={facts.isBusy} actions={actions} />
         </span>
-        <span className={styles.mark} role="img" aria-label={providerName} data-tip={providerName}>
+        <BrandTile className={styles.mark} size={28} role="img" aria-label={providerName} data-tip={providerName}>
           <CredentialMark credential={{ provider: record.displayProvider, hint: file.name }} pluginLogos={pluginLogos} size={18} />
-        </span>
+        </BrandTile>
         <div className={styles.identity}>
           <CredentialName record={record} facts={facts} isRenaming={isRenaming} onRename={() => setIsRenaming(true)} onRenamed={() => setIsRenaming(false)} actions={actions} />
         </div>

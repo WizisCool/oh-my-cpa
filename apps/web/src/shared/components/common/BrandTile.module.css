@@ -1,0 +1,11 @@
+/* The one material a brand mark stands on: the palette's ink washed over the ground behind it, so
+   the tile reads on the page, on a card and on a provider's band in every palette. It carries no
+   ring - a mark is a picture, and a second edge inside a card's own edge reads as clutter. */
+.tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  background: var(--brand-tile);
+}

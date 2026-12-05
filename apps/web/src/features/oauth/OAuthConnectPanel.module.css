@@ -70,18 +70,6 @@
   outline-offset: -1px;
 }
 
-.tile-icon {
-  border: 0;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-md);
-  background: var(--hover-inset);
-}
-
 .tile-copy {
   flex: 1;
   min-width: 0;
@@ -122,18 +110,6 @@
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
   background: var(--surface);
-}
-
-.connect-icon {
-  border: 0;
-  flex: none;
-  width: 44px;
-  height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-md);
-  background: var(--hover-inset);
 }
 
 .connect-copy {

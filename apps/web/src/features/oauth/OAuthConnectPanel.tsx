@@ -27,6 +27,7 @@ import type { OAuthSessionsController } from './useOAuthSessions';
 import styles from './OAuthConnectPanel.module.css';
 import { useToast } from '../../shared/components/feedback';
 import { AppDrawer } from '../../shared/components/common/AppDrawer';
+import { BrandTile } from '../../shared/components/common/BrandTile';
 import { FactList } from '../../shared/components/common/FactList';
 import { SearchSelect } from '../../shared/components/common/SearchSelect';
 import { SectionHeading } from '../../shared/components/common/SectionHeading';
@@ -223,9 +224,9 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                           data-oauth-card={candidate.id}
                           onClick={() => onSelectProvider(candidate.id)}
                         >
-                          <div className={styles['tile-icon']}>
+                          <BrandTile size={36}>
                             <ProviderBrandIcon mark={candidate} size={22} />
-                          </div>
+                          </BrandTile>
                           <div className={styles['tile-copy']}>
                             <div className={styles['tile-title-row']}>
                               <span className={styles['tile-title']}>{candidate.title}</span>
@@ -274,9 +275,9 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
             </div>
 
             <div className={styles['connect-identity']}>
-              <div className={styles['connect-icon']}>
+              <BrandTile size={44}>
                 <ProviderBrandIcon mark={choice} size={28} />
-              </div>
+              </BrandTile>
               <div className={styles['connect-copy']}>
                 <div className={styles['connect-title-row']}>
                   <h3 className={styles['connect-title']}>{choice.title}</h3>
