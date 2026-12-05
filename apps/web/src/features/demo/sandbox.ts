@@ -2572,7 +2572,6 @@ export async function interceptDemoRequest(
           candidate: null,
           suggestions: [],
           versions: [],
-          profile: { samples: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, max_input: 0 },
         } satisfies PricingModelDetail);
       }
       return res;

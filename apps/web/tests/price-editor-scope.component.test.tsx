@@ -1,9 +1,8 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { PriceEditorDrawer } from '../src/features/pricing/components/PriceEditorDrawer';
 import { CostBreakdownView } from '../src/features/pricing/components/CostBreakdownView';
 import type { ModelPrice, PricingModelDetail, PricingResponse, UpstreamModel } from '../src/shared/types/pricing';
-import { configureTimeZone } from '../src/shared/utils/time';
 import { installOmcApi, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 
@@ -23,7 +22,6 @@ const BOOK: PricingResponse = {
 function detail(channel: string | null): PricingModelDetail {
   return {
     model: 'gpt-5', price: SHARED, automatic: null, suggestions: [], candidate: null, versions: [],
-    profile: { samples: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, max_input: 0 },
     ...(channel ? { channel, is_inherited: true } : {}),
   };
 }
@@ -79,7 +77,7 @@ it('asks before a scope change discards an edit', async () => {
   }
 });
 
-it('configures weekday, China holiday, and custom excluded dates on a time window, previews by timestamp, and saves them', async () => {
+it('configures weekday, China holiday, and custom excluded dates on a time window and saves them', async () => {
   const api = installOmcApi();
   servePricing(api);
   const view = renderWithOmc(<PriceEditorDrawer model="gpt-5" isOpen onClose={vi.fn()} />);
@@ -123,22 +121,6 @@ it('configures weekday, China holiday, and custom excluded dates on a time windo
     expect(schedule.textContent).toContain('Mon–Fri');
     expect(schedule.textContent).toContain('Excludes Chinese public holidays');
 
-    // Trial preview updates live when varying timestamp across workday peak vs Qingming holiday vs Saturday makeup workday.
-    fireEvent.change(screen.getByTestId('pricing-calc-input'), { target: { value: '1M' } });
-    const afterSavingCell = () => screen.getByTestId('pricing-preview-trial').querySelectorAll('td')[1]?.textContent;
-    const previewTime = screen.getByTestId('pricing-preview-time');
-    fireEvent.change(previewTime, { target: { value: '2026-04-13T10:00' } });
-    expect(afterSavingCell()).toBe('$4.00');
-    // Changing the console time zone reinterprets the unchanged wall time: 10:00 Asia/Shanghai is 02:00 UTC (outside 09:00–12:00 UTC).
-    act(() => { configureTimeZone('Asia/Shanghai', 'UTC'); });
-    expect(afterSavingCell()).toBe('$2.00');
-    act(() => { configureTimeZone('UTC', 'UTC'); });
-    expect(afterSavingCell()).toBe('$4.00');
-    fireEvent.change(previewTime, { target: { value: '2026-04-06T10:00' } });
-    expect(afterSavingCell()).toBe('$2.00');
-    fireEvent.change(previewTime, { target: { value: '2026-05-09T10:00' } });
-    expect(afterSavingCell()).toBe('$2.00');
-
     // Save and verify the persisted tier wire payload.
     fireEvent.click(screen.getByTestId('pricing-editor-save'));
     await waitFor(() => expect(api.writes('/pricing/models/gpt-5')).toHaveLength(1));
@@ -155,12 +137,11 @@ it('configures weekday, China holiday, and custom excluded dates on a time windo
       }],
     });
   } finally {
-    configureTimeZone('UTC', 'UTC');
     view.unmount();
   }
 });
 
-it('previews a stored weekend tier by date and saves edits without adding hours', async () => {
+it('saves edits to a stored weekend tier without adding hours', async () => {
   const api = installOmcApi();
   servePricing(api, { ...SHARED, tiers: [{ weekdays: [6, 7], prompt_price_per_1m: 1 }] });
   const view = renderWithOmc(<PriceEditorDrawer model="gpt-5" isOpen onClose={vi.fn()} />);
@@ -168,14 +149,6 @@ it('previews a stored weekend tier by date and saves edits without adding hours'
     const row = await screen.findByTestId('pricing-tier-row');
     const prompt = within(row).getByTestId('pricing-tier-prompt');
     fireEvent.change(prompt.querySelector('input') ?? prompt, { target: { value: '0.25' } });
-
-    fireEvent.change(screen.getByTestId('pricing-calc-input'), { target: { value: '1M' } });
-    const trialCost = () => within(screen.getByTestId('pricing-preview-trial')).getAllByRole('cell')[1]?.textContent;
-    const previewTime = screen.getByTestId('pricing-preview-time');
-    fireEvent.change(previewTime, { target: { value: '2026-11-22T23:59' } });
-    expect(trialCost()).toBe('$0.50');
-    fireEvent.change(previewTime, { target: { value: '2026-11-23T00:00' } });
-    expect(trialCost()).toBe('$2.00');
 
     fireEvent.click(screen.getByTestId('pricing-editor-save'));
     await waitFor(() => expect(api.writes('/pricing/models/gpt-5')).toHaveLength(1));
@@ -187,7 +160,25 @@ it('previews a stored weekend tier by date and saves edits without adding hours'
   }
 });
 
-it('blocks saving when all weekdays are deselected on a time window', async () => {
+it('folds the price overview away with the last tier, even while the base is incomplete', async () => {
+  const api = installOmcApi();
+  servePricing(api, { ...SHARED, tiers: [{ weekdays: [6, 7], prompt_price_per_1m: 1 }] });
+  const view = renderWithOmc(<PriceEditorDrawer model="gpt-5" isOpen onClose={vi.fn()} />);
+  try {
+    const row = await screen.findByTestId('pricing-tier-row');
+    // The nearest open ancestor is the overview's fold.
+    const fold = screen.getByTestId('pricing-schedule').closest('[data-open]');
+    expect(fold).not.toBeNull();
+    const prompt = screen.getByTestId('pricing-rate-prompt');
+    fireEvent.change(prompt.querySelector('input') ?? prompt, { target: { value: '' } });
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove tier' }));
+    await waitFor(() => expect(fold?.hasAttribute('data-open')).toBe(false));
+  } finally {
+    view.unmount();
+  }
+});
+
+it('keeps a tier being filled in quiet until a save asks for it', async () => {
   const api = installOmcApi();
   servePricing(api);
   const view = renderWithOmc(<PriceEditorDrawer model="gpt-5" isOpen onClose={vi.fn()} />);
@@ -195,17 +186,28 @@ it('blocks saving when all weekdays are deselected on a time window', async () =
     await screen.findByTestId('pricing-rate-prompt');
     fireEvent.click(screen.getByTestId('pricing-add-window-tier'));
     const windowRow = await screen.findByTestId('pricing-tier-row');
+    // A schedule without hours yet is unfinished, not wrong.
+    expect(within(windowRow).queryByRole('alert')).toBeNull();
+    expect(windowRow.hasAttribute('data-invalid')).toBe(false);
+
+    fireEvent.click(screen.getByTestId('pricing-editor-save'));
+    expect((await within(windowRow).findByRole('alert')).textContent).toContain('Pick a start and a different end time');
+    expect(windowRow.hasAttribute('data-invalid')).toBe(true);
+
     const timeInputs = windowRow.querySelectorAll<HTMLInputElement>('input[type="time"]');
     fireEvent.change(timeInputs[0], { target: { value: '09:00' } });
     fireEvent.change(timeInputs[1], { target: { value: '12:00' } });
+    await waitFor(() => expect(within(windowRow).queryByRole('alert')).toBeNull());
 
+    // Once the form was whole again, a new gap stays quiet until the next save.
     const weekdayGroup = within(windowRow).getByTestId('pricing-tier-weekdays');
     for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
       fireEvent.click(within(weekdayGroup).getByRole('button', { name: day }));
     }
-
+    expect(within(windowRow).queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByTestId('pricing-editor-save'));
     expect((await within(windowRow).findByRole('alert')).textContent).toContain('Select at least one active day of the week');
-    expect((screen.getByTestId('pricing-editor-save') as HTMLButtonElement).disabled).toBe(true);
+    expect(api.writes('/pricing/models/gpt-5')).toHaveLength(0);
   } finally {
     view.unmount();
   }
@@ -249,7 +251,6 @@ it('displays OpenRouter endpoint provenance in the editor summary and cost break
     suggestions: [],
     candidate: null,
     versions: [{ id: 1, available: true, effective_from_ms: 1700000000000, price: autoPrice }],
-    profile: { samples: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, max_input: 0 },
   }));
 
   const drawer = renderWithOmc(<PriceEditorDrawer model="kimi-k3.1-pro" isOpen onClose={vi.fn()} />);
@@ -313,7 +314,7 @@ it('opens a model that only resembles a listed one on its own rates, never on th
   api.on('GET', /\/pricing\/catalog$/, () => ({ source: 'openrouter', fetched_at_ms: 0, models: [LOOKALIKE], total: 1 }));
   api.on('GET', /\/pricing\/models\/deepseek-v4\.1-flash$/, () => ({
     model: 'deepseek-v4.1-flash', price: null, automatic: null, suggestions: [LOOKALIKE], candidate: null,
-    versions: [], profile: { samples: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, max_input: 0 },
+    versions: [],
   }));
   api.on('PUT', /\/pricing\/models\/deepseek-v4\.1-flash$/, (request) => ({ price: { ...SHARED, model: 'deepseek-v4.1-flash', ...(request.body as object) } }));
   const view = renderWithOmc(<PriceEditorDrawer model="deepseek-v4.1-flash" isOpen onClose={vi.fn()} />);
@@ -321,7 +322,13 @@ it('opens a model that only resembles a listed one on its own rates, never on th
     // The lookalike is offered, not chosen: the draft starts on the operator's own rates.
     expect((await screen.findByTestId('pricing-mode-custom')).closest('[role="radio"]')?.getAttribute('aria-checked')).toBe('true');
     expect(screen.getByTestId('pricing-mode-linked').closest('[role="radio"]')?.getAttribute('aria-checked')).toBe('false');
-    expect((screen.getByTestId('pricing-editor-save') as HTMLButtonElement).disabled).toBe(true);
+    // Its blank rates are asked for by a save rather than locking Save away.
+    fireEvent.click(screen.getByTestId('pricing-editor-save'));
+    const prompt = screen.getByTestId('pricing-rate-prompt');
+    await waitFor(() => expect((prompt.querySelector('input') ?? prompt).getAttribute('aria-invalid')).toBe('true'));
+    expect((prompt.querySelector('input') ?? prompt).getAttribute('aria-required')).toBe('true');
+    expect(screen.getAllByText('Enter this rate')).toHaveLength(2);
+    expect(api.writes('/pricing/models/deepseek-v4.1-flash')).toHaveLength(0);
 
     // Choosing to link now opens an unselected picker, so saving still needs a deliberate click.
     fireEvent.click(screen.getByTestId('pricing-mode-linked'));

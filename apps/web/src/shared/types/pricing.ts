@@ -191,16 +191,6 @@ export interface PriceVersion {
   price: VersionPrice;
 }
 
-/** The median of a model's recent successful requests, for the editor's cost preview. */
-export interface TokenProfile {
-  samples: number;
-  input: number;
-  output: number;
-  cache_read: number;
-  cache_write: number;
-  max_input: number;
-}
-
 export interface PricingModelDetail {
   model: string;
   channel?: string;
@@ -212,7 +202,6 @@ export interface PricingModelDetail {
   /** The candidate the book offers for this model, if any; absent for auto and unpriced models. */
   candidate?: PricingCandidate | null;
   versions: PriceVersion[];
-  profile: TokenProfile;
 }
 
 export interface PricingModelUpdate {

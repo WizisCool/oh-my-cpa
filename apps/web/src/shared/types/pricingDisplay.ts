@@ -1,7 +1,6 @@
 /**
  * Pure helpers for showing prices and request costs. They carry no React so the logic suite can
- * pin them, and every figure they print derives from what the server stored: the editor's preview
- * mirrors the server's tier rule, but a recorded request's amount is always the stored one.
+ * pin them, and every figure they print derives from what the server stored.
  */
 import type { TFunc } from '../i18n/catalog';
 import type { ModelPrice, PriceTier, PricingMode, UpstreamModel } from './pricing';
@@ -10,7 +9,6 @@ import {
   ALL_ISO_WEEKDAYS,
   canonicalExcludeDates,
   civilYMD,
-  excludeDatesAllowYMD,
   isValidHolidayCalendar,
   normalizeHolidayCalendar,
   normalizeWeekdays,
@@ -42,21 +40,6 @@ export function formatUsd(usd: number | null | undefined): string {
   return formatCurrency(usd, USD_CURRENCY);
 }
 
-/**
- * The price editor's preview amount: what a sample request costs under a price being edited. It
- * keeps sub-cent detail above a cent too, because $0.075 and $0.076 are different prices that
- * money's two decimals would print the same.
- */
-export function formatUsdPreview(usd: number | null | undefined): string {
-  if (usd === null || usd === undefined || !Number.isFinite(usd)) return '—';
-  const magnitude = Math.abs(usd);
-  if (magnitude === 0) return '$0.00';
-  if (magnitude >= 100) return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  if (magnitude >= 1) return `$${usd.toFixed(2)}`;
-  if (magnitude >= 0.01) return `$${trimDecimals(usd, 4, 2)}`;
-  return `$${trimDecimals(usd, 6, 2)}`;
-}
-
 /** USD nanos, the unit the server stores request costs in. */
 export function nanosToUsd(nanos: number | null | undefined): number | null {
   if (nanos === null || nanos === undefined || !Number.isFinite(nanos)) return null;
@@ -80,14 +63,6 @@ export function hasTimeWindow(tier: PriceTier): tier is PriceTier & { utc_start:
 
 export function hasPricingSchedule(tier: PriceTier): boolean {
   return hasTimeWindow(tier) || tier.weekdays != null;
-}
-
-function scheduleRank(tier: PriceTier): number {
-  return hasTimeWindow(tier) ? 2 : hasPricingSchedule(tier) ? 1 : 0;
-}
-
-function isValidHHMM(value: number): boolean {
-  return Number.isInteger(value) && value >= 0 && value <= 2359 && value % 100 < 60;
 }
 
 /** The zone a tier's window is read in. */
@@ -180,13 +155,6 @@ export function clockShiftMinutes(from: string, to: string, timestampMs: number)
   return (((target - source) % 1440) + 1440) % 1440;
 }
 
-function inWindow(minute: number, startHHMM: number, endHHMM: number): boolean {
-  if (!isValidHHMM(startHHMM) || !isValidHHMM(endHHMM) || startHHMM === endHHMM) return false;
-  const start = Math.floor(startHHMM / 100) * 60 + (startHHMM % 100);
-  const end = Math.floor(endHHMM / 100) * 60 + (endHHMM % 100);
-  return start < end ? minute >= start && minute < end : minute >= start || minute < end;
-}
-
 /** The one spelling service tiers are stored and compared in. */
 export function normalizeServiceTier(value: string | null | undefined): string {
   return (value ?? '').trim().toLowerCase();
@@ -208,86 +176,8 @@ function hasServiceTiers(tier: PriceTier): boolean {
   return (tier.service_tiers?.length ?? 0) > 0;
 }
 
-/**
- * The single tier that governs a request, by the server's rule: every condition a tier carries
- * must hold. A service-tier rule wins, then the highest prompt threshold, then a time
- * window over whole weekdays, then a weekday rule over no schedule, then list order.
- * Returns -1 for the base rates.
- */
-export function selectTier(
-  tiers: readonly PriceTier[] | null | undefined,
-  inputTokens: number,
-  timestampMs: number,
-  serviceTier = '',
-): number {
-  if (!tiers) return -1;
-  const billed = normalizeServiceTier(serviceTier);
-  let best = -1;
-  tiers.forEach((tier, index) => {
-    const threshold = tier.min_prompt_tokens ?? 0;
-    const schedule = scheduleRank(tier);
-    const laned = hasServiceTiers(tier);
-    if (threshold === 0 && schedule === 0 && !laned) return;
-    if (laned && (billed === '' || !tier.service_tiers!.some((name) => normalizeServiceTier(name) === billed))) return;
-    if (threshold > 0 && Math.max(inputTokens, 0) < threshold) return;
-    if ((tier.utc_start == null) !== (tier.utc_end == null)) return;
-    if (schedule > 0) {
-      const wall = wallClockIn(timestampMs, tierTimeZone(tier));
-      if (wall === null || (hasTimeWindow(tier) && !inWindow(wall.minute, tier.utc_start, tier.utc_end))) return;
-      if (tier.weekdays != null && !tier.weekdays.includes(wall.isoWeekday)) return;
-      if (!excludeDatesAllowYMD(wall.ymd, tier.holiday_calendar, tier.exclude_dates)) return;
-    }
-    if (best < 0) {
-      best = index;
-      return;
-    }
-    const current = tiers[best];
-    const currentThreshold = current.min_prompt_tokens ?? 0;
-    if (laned !== hasServiceTiers(current)) {
-      if (laned) best = index;
-      return;
-    }
-    if (threshold !== currentThreshold ? threshold > currentThreshold : schedule > scheduleRank(current)) {
-      best = index;
-    }
-  });
-  return best;
-}
-
 export type RateFields = Pick<ModelPrice,
   'prompt_price_per_1m' | 'completion_price_per_1m' | 'cache_read_price_per_1m' | 'cache_write_price_per_1m'>;
-
-export interface PreviewTokens {
-  input: number;
-  output: number;
-  cache_read: number;
-  cache_write: number;
-}
-
-/**
- * What a request would cost at a price the operator is still editing, in USD. It mirrors the
- * server's formula (uncached prompt, completion, cache read and write, tier laid over the base,
- * both multipliers) in floating point, which is fine for a preview and is never stored.
- */
-export function previewCostUsd(
-  price: RateFields & { price_multiplier: number; tiers?: PriceTier[] | null },
-  tokens: PreviewTokens,
-  options: { channelMultiplier?: number; timestampMs?: number; serviceTier?: string } = {},
-): { usd: number; tierIndex: number } {
-  const tierIndex = selectTier(price.tiers, tokens.input, options.timestampMs ?? Date.now(), options.serviceTier);
-  const tier = tierIndex >= 0 && price.tiers ? price.tiers[tierIndex] : undefined;
-  const prompt = tier?.prompt_price_per_1m ?? price.prompt_price_per_1m;
-  const completion = tier?.completion_price_per_1m ?? price.completion_price_per_1m;
-  const cacheRead = tier?.cache_read_price_per_1m ?? price.cache_read_price_per_1m;
-  const cacheWrite = tier?.cache_write_price_per_1m ?? price.cache_write_price_per_1m;
-  const read = Math.max(tokens.cache_read, 0);
-  const write = Math.max(tokens.cache_write, 0);
-  let uncached = Math.max(tokens.input, 0);
-  uncached -= Math.min(uncached, read);
-  uncached -= Math.min(uncached, write);
-  const base = (uncached * prompt + Math.max(tokens.output, 0) * completion + read * cacheRead + write * cacheWrite) / 1_000_000;
-  return { usd: base * price.price_multiplier * (options.channelMultiplier ?? 1), tierIndex };
-}
 
 /** The marker a price carries when its rate came from a maker's list, not an endpoint. */
 export const LIST_PRICE_TAG = 'list';

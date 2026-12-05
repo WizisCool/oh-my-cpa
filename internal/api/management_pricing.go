@@ -56,7 +56,6 @@ func (h *Handler) SetPricing(manager PricingManager) {
 // The price book and the agent's pricing reads describe the same traffic windows.
 const (
 	pricingUsageWindow     = operations.PricingUsageWindow
-	pricingProfileWindow   = operations.PricingProfileWindow
 	pricingSuggestionLimit = 3
 )
 
@@ -313,7 +312,6 @@ type PricingModelDetailResponseDTO struct {
 	Automatic   *PricingAutomaticMatchDTO `json:"automatic"`
 	Candidate   *pricingCandidateDTO      `json:"candidate"`
 	Versions    []pricingPriceVersionDTO  `json:"versions"`
-	Profile     repository.TokenProfile   `json:"profile"`
 	Channel     string                    `json:"channel,omitempty"`
 	IsInherited *bool                     `json:"is_inherited,omitempty"`
 }
@@ -674,7 +672,7 @@ func (h *Handler) getPricingCatalog(writer http.ResponseWriter, request *http.Re
 // what a typical recent request looks like, and adoptable candidates.
 //
 // @Summary Get pricing details for a model
-// @Description Return current price, version history, token usage profile, and automatic match for a model.
+// @Description Return current price, version history, and automatic match for a model.
 // @Tags Pricing
 // @Produce json
 // @Security CookieAuth
@@ -769,7 +767,7 @@ func (h *Handler) getPricingModel(writer http.ResponseWriter, request *http.Requ
 	response := PricingModelDetailResponseDTO{
 		Model: model, Price: price, Suggestions: projectPricingUpstreamModels(suggestions), Automatic: automatic,
 		Candidate: candidate,
-		Versions:  []pricingPriceVersionDTO{}, Profile: repository.TokenProfile{},
+		Versions:  []pricingPriceVersionDTO{},
 	}
 	if channel != "" {
 		response.Channel = channel
@@ -789,9 +787,6 @@ func (h *Handler) getPricingModel(writer http.ResponseWriter, request *http.Requ
 				}
 			}
 			response.Versions = projected
-		}
-		if profile, err := h.repo.QueryModelTokenProfile(ctx, model, h.now().Add(-pricingProfileWindow).UnixMilli()); err == nil {
-			response.Profile = profile
 		}
 	}
 	writeJSON(writer, http.StatusOK, response)

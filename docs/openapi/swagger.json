@@ -14065,7 +14065,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Return current price, version history, token usage profile, and automatic match for a model.",
+        "description": "Return current price, version history, and automatic match for a model.",
         "produces": [
           "application/json"
         ],
@@ -17930,9 +17930,6 @@
         },
         "price": {
           "$ref": "#/definitions/api.pricingModelPriceDTO"
-        },
-        "profile": {
-          "$ref": "#/definitions/repository.TokenProfile"
         },
         "suggestions": {
           "type": "array",
@@ -26908,30 +26905,6 @@
           "type": "integer"
         },
         "unresolved_requests": {
-          "type": "integer"
-        }
-      }
-    },
-    "repository.TokenProfile": {
-      "type": "object",
-      "properties": {
-        "cache_read": {
-          "type": "integer"
-        },
-        "cache_write": {
-          "type": "integer"
-        },
-        "input": {
-          "type": "integer"
-        },
-        "max_input": {
-          "description": "MaxInput is the largest prompt sampled, which tells the editor whether a\nlong-context tier is ever reached.",
-          "type": "integer"
-        },
-        "output": {
-          "type": "integer"
-        },
-        "samples": {
           "type": "integer"
         }
       }

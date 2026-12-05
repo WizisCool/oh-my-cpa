@@ -1,10 +1,10 @@
 import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import React from 'react';
 import { Collapse } from '@/shared/components/common/Collapse';
+import { Fold } from '../../../shared/components/common/Fold';
+import { usePrefersReducedMotion } from '../../../shared/hooks/usePrefersReducedMotion';
 import { Button } from '@/shared/components/ui/button';
-import { Input } from '@/shared/components/ui/input';
 import { Segmented } from '@/shared/components/ui/segmented';
-import { ResponsiveSegmented } from '../../../shared/components/common/ResponsiveSegmented';
 import { DeclarativeTabs } from '@/shared/components/common/DeclarativeTabs';
 import { NumberInput } from '../../../shared/components/common/NumberInput';
 import { ParagraphPlaceholder } from '../../../shared/components/common/ContentPlaceholder';
@@ -16,26 +16,19 @@ import { api } from '../../../shared/api/client';
 import { pricingErrorText } from './pricingErrors';
 import { useT } from '../../../shared/i18n';
 import { StatusLabel, type StatusTone } from '../../../shared/components/common/StatusLabel';
-import { formatTokens } from '../../../shared/types/tokenDisplay';
-import { useTokenDisplayStyle } from '../../../shared/types/tokenDisplayContext';
 import type { ModelPrice, PriceTier, PriceVersion, PricingMode, PricingModelUpdate, UpstreamModel } from '../../../shared/types/pricing';
 import {
-  canonicalServiceTiers,
   formatMultiplier,
   formatRatePer1M,
-  formatUsdPreview,
-  hasPricingSchedule,
   modeOf,
   parseRateText,
-  parseTokenCount,
-  previewCostUsd,
   rateDelta,
   tierDraftsFrom,
   tiersFromDrafts,
   type RateFields,
   type TierDraft,
 } from '../../../shared/types/pricingDisplay';
-import { PriceSchedule, RateGrid, TierBadges, TieredPricingEditor, UpstreamPicker, UpstreamSummary, describeTier, distinctEndpointTag } from './PricingParts';
+import { PriceSchedule, RateGrid, TierBadges, TieredPricingEditor, UpstreamPicker, UpstreamSummary, distinctEndpointTag } from './PricingParts';
 import { endpointProvenance } from '../../../shared/types/pricingDisplay';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
 import { PRICING_QUERY_KEYS, pricingBookSwr } from './pricingQueries';
@@ -102,8 +95,7 @@ export function modeTone(mode: PricingMode | null): StatusTone {
 /**
  * Decides how one model is priced: follow OpenRouter automatically, follow one chosen OpenRouter
  * model, or use the operator's own rates. Every decision prices requests from now on; the drawer
- * says so once, beside the Save button, and shows what a typical recent request would cost before
- * and after so the change is read in money rather than in per-million rates.
+ * says so once, beside the Save button.
  *
  * A model has one shared price and, for any channel that bills differently, that channel's own.
  * The scope tabs name where an edit lands: a channel without its own price shows the shared price
@@ -114,7 +106,6 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
   const t = useT();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { style: tokenStyle } = useTokenDisplayStyle();
   const branding = useProviderBranding();
   const book = useSwrQuery(pricingBookSwr, undefined, { enabled: isOpen });
 
@@ -144,6 +135,12 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
   const [tierDrafts, setTierDrafts] = React.useState<TierDraft[]>([]);
   const [multiplier, setMultiplier] = React.useState<number>(1);
   const [isSeeded, setIsSeeded] = React.useState(false);
+  /** Counts refused saves; 0 while the form has not been asked to be complete. */
+  const [saveAttempt, setSaveAttempt] = React.useState(0);
+  const isRevealPending = React.useRef(false);
+  const fieldIdBase = React.useId();
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  const isMotionReduced = usePrefersReducedMotion();
   /** A channel without its own price is read-only until the operator chooses to price it separately. */
   const [isOverriding, setIsOverriding] = React.useState(false);
   const isInherited = Boolean(channel && detail.data?.is_inherited);
@@ -195,6 +192,10 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
     setMultiplier(1);
     setIsOverriding(false);
     setIsSeeded(false);
+    setSaveAttempt(0);
+    // Another scope's tiers are not this one's last saveable state.
+    ladderRef.current = null;
+    hasLadderRef.current = false;
   };
   const changeScope = (next: string) => {
     // A save closes the editor when it lands, which would drop another scope's edits unasked.
@@ -247,8 +248,24 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
   }, [customRates]);
   const tierResult = React.useMemo(() => tiersFromDrafts(tierDrafts, baseRates), [tierDrafts, baseRates]);
   const isCustomValid = baseRates !== null && 'tiers' in tierResult;
+  const showsErrors = saveAttempt > 0;
+  // Once the form is whole again the marks are gone, and a tier added after that starts quiet.
+  React.useEffect(() => {
+    if (isCustomValid && saveAttempt > 0) setSaveAttempt(0);
+  }, [isCustomValid, saveAttempt]);
+  // The first mark a refused save made, brought into view. It may sit in another service-tier lane,
+  // which the tier editor switches to first, so this waits for the render that draws it.
+  React.useEffect(() => {
+    if (!isRevealPending.current) return;
+    // Only what refused the save is marked `data-invalid`; an invalid field kept inside a closed
+    // fold is not it.
+    const target = bodyRef.current?.querySelector('[data-invalid]');
+    if (!target) return;
+    isRevealPending.current = false;
+    target.scrollIntoView?.({ block: 'center', behavior: isMotionReduced ? 'auto' : 'smooth' });
+  });
 
-  /** The price the form describes right now, for the preview; null until it is complete. */
+  /** The price the form describes right now, as it would be saved; null until it is complete. */
   const draftPrice = React.useMemo((): (RateFields & { price_multiplier: number; tiers: PriceTier[] }) | null => {
     const withMultiplier = (fields: RateFields, tiers: PriceTier[] | null) => ({ ...fields, price_multiplier: multiplier, tiers: tiers ?? [] });
     if (mode === 'auto') return automatic ? withMultiplier(upstreamRates(automatic.model), automatic.model.tiers) : null;
@@ -256,6 +273,18 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
     if (mode === 'custom' && baseRates && 'tiers' in tierResult) return withMultiplier(baseRates, tierResult.tiers);
     return null;
   }, [mode, automatic, linked, tierResult, baseRates, multiplier]);
+
+  // The ladder reads the last tiers that could be saved, so a tier still being filled in neither
+  // empties it nor folds it away; it folds only when the price is left without tiers. Both refs
+  // are derived from the draft alone, so writing them while rendering is repeatable.
+  const ladderRef = React.useRef<typeof draftPrice>(null);
+  const hasLadderRef = React.useRef(false);
+  if (mode === 'custom' && draftPrice) {
+    hasLadderRef.current = draftPrice.tiers.length > 0;
+    if (hasLadderRef.current) ladderRef.current = draftPrice;
+  }
+  const ladder = ladderRef.current;
+  const isLadderOpen = mode === 'custom' && tierDrafts.length > 0 && hasLadderRef.current;
 
   // The model's key is a prefix of every scope's, so one invalidation rereads the shared price and
   // each channel's.
@@ -319,8 +348,17 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
     }
   };
 
-  const canSave = !isReadOnly && mode === 'auto' ? automatic !== null : mode === 'linked' ? linked !== null : mode === 'custom' && isCustomValid;
-  const profile = detail.data?.profile;
+  // A custom price is checked when it is saved rather than while it is typed: Save stays live, and a
+  // refused save marks what is missing and brings the first of it into view.
+  const canSave = !isReadOnly && (mode === 'auto' ? automatic !== null : mode === 'linked' ? linked !== null : mode === 'custom');
+  const submit = () => {
+    if (mode === 'custom' && !isCustomValid) {
+      isRevealPending.current = true;
+      setSaveAttempt((count) => count + 1);
+      return;
+    }
+    save.mutate();
+  };
 
   const title = (
     <div className={styles['drawer-title']}>
@@ -346,7 +384,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
           </ConfirmAction>
         )}
         <Button onClick={onClose}>{t('common.cancel')}</Button>
-        <Button variant="primary" disabled={!canSave} loading={save.isPending} onClick={() => save.mutate()} data-testid="pricing-editor-save">
+        <Button variant="primary" disabled={!canSave} loading={save.isPending} onClick={submit} data-testid="pricing-editor-save">
           {t('common.save')}
         </Button>
     </>
@@ -407,7 +445,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
           }}
         />
       ) : (
-        <div className={styles['drawer-body']} key={scope}>
+        <div className={styles['drawer-body']} key={scope} ref={bodyRef}>
           {candidate && !isCandidateAdopted && (
             <Notice
               tone="info"
@@ -513,9 +551,12 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
                   ['cacheWrite', 'pricing.rate.cache_write', 'cache_write_price_per_1m', false],
                 ] as const).map(([field, labelKey, referenceField, isRequired]) => {
                   const value = parseRateText(rates[field]);
+                  const isMissing = showsErrors && isRequired && value === undefined;
+                  const isInvalid = (value !== undefined && Number.isNaN(value)) || isMissing;
+                  const errorId = `${fieldIdBase}-${field}-error`;
                   const delta = reference && value !== undefined && !Number.isNaN(value) ? rateDelta(reference[referenceField], value) : null;
                   return (
-                    <label key={field} className={styles['rate-input']}>
+                    <label key={field} className={styles['rate-input']} data-invalid={showsErrors && isInvalid ? '' : undefined}>
                       <span>
                         {t(labelKey)}
                         {isRequired && <span className={styles.required} aria-hidden="true">*</span>}
@@ -525,7 +566,9 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
                         stringMode
                         controls={false}
                         value={rates[field] === '' ? null : rates[field]}
-                        status={value !== undefined && Number.isNaN(value) ? 'error' : undefined}
+                        status={isInvalid ? 'error' : undefined}
+                        aria-required={isRequired || undefined}
+                        aria-describedby={isMissing ? errorId : undefined}
                         onChange={(next) => setRates((previous) => ({ ...previous, [field]: next == null ? '' : String(next) }))}
                         placeholder={isRequired ? '0.00' : t('pricing.editor.cache_inherit')}
                         prefix="$"
@@ -541,6 +584,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
                           )}
                         </span>
                       )}
+                      {isMissing && <span id={errorId} className={styles['field-error']}>{t('pricing.editor.rate_required')}</span>}
                     </label>
                   );
                 })}
@@ -549,19 +593,24 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
           )}
 
           {mode === 'custom' && (
-            <TieredPricingEditor
-              drafts={tierDrafts}
-              base={baseRates}
-              invalid={'error' in tierResult ? tierResult : null}
-              onChange={setTierDrafts}
-            />
-          )}
-
-          {mode === 'custom' && draftPrice && draftPrice.tiers.length > 0 && (
-            <section className={styles.section}>
-              <SectionHeading title={t('pricing.editor.schedule')} />
-              <PriceSchedule price={draftPrice} tiers={draftPrice.tiers} />
-            </section>
+            <div>
+              <TieredPricingEditor
+                drafts={tierDrafts}
+                base={baseRates}
+                invalid={showsErrors && 'error' in tierResult ? tierResult : null}
+                saveAttempt={saveAttempt}
+                onChange={setTierDrafts}
+              />
+              {/* The ladder folds with the tiers it reads; its gap travels inside the fold. */}
+              <Fold isOpen={isLadderOpen} className={styles['ladder-fold']}>
+                {ladder && (
+                  <section className={styles.section}>
+                    <SectionHeading title={t('pricing.editor.schedule')} />
+                    <PriceSchedule price={ladder} tiers={ladder.tiers} />
+                  </section>
+                )}
+              </Fold>
+            </div>
           )}
 
           <section className={styles.section}>
@@ -578,21 +627,6 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
               />
               <span className={styles['tier-note']}>{t('pricing.editor.multiplier_hint')}</span>
             </label>
-          </section>
-
-          <section className={styles.section} data-testid="pricing-preview">
-            <SectionHeading title={t('pricing.editor.preview')} />
-            <PreviewRows
-              profile={profile ?? { samples: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, max_input: 0 }}
-              current={current}
-              next={draftPrice}
-              basis={profile && profile.samples > 0 ? t('pricing.editor.preview_basis', {
-                n: profile.samples,
-                input: formatTokens(profile.input, tokenStyle),
-                output: formatTokens(profile.output, tokenStyle),
-                cache: formatTokens(profile.cache_read, tokenStyle),
-              }) : null}
-            />
           </section>
 
           <Collapse
@@ -652,160 +686,6 @@ const InheritedPrice: React.FC<{
         {t('pricing.scope.override', { channel: channelLabel })}
       </Button>
     </div>
-  );
-};
-
-type PreviewPrice = RateFields & { price_multiplier: number; tiers?: PriceTier[] | null };
-
-/**
- * The editor's cost preview: the model's median recent request priced now and after the change,
- * plus the largest recent prompt when it would reach a long-context tier - the request whose
- * price moves most when tiers change. Each row names the tier the new price bills it at, and a
- * request typed by hand can be tried against both prices. When either price has service-tier
- * lanes, every row can be priced as if it had been billed on one of them.
- */
-const PreviewRows: React.FC<{
-  profile: { samples: number; input: number; output: number; cache_read: number; cache_write: number; max_input: number };
-  current: ModelPrice | null;
-  next: PreviewPrice | null;
-  basis: string | null;
-}> = ({ profile, current, next, basis }) => {
-  const consoleZone = useTimeZone();
-  const t = useT();
-  const { style: tokenStyle } = useTokenDisplayStyle();
-  const [trialInput, setTrialInput] = React.useState('');
-  const [trialOutput, setTrialOutput] = React.useState('');
-  const [trialTime, setTrialTime] = React.useState('');
-  const hasSamples = profile.samples > 0;
-  const typical = { input: profile.input, output: profile.output, cache_read: profile.cache_read, cache_write: profile.cache_write };
-  // The largest prompt is scaled from the median's mix, since only its prompt size is sampled.
-  const scale = profile.input > 0 ? profile.max_input / profile.input : 1;
-  const largest = {
-    input: profile.max_input,
-    output: profile.output,
-    cache_read: Math.round(profile.cache_read * scale),
-    cache_write: Math.round(profile.cache_write * scale),
-  };
-  const rows: Array<{ key: string; label: string; tokens: typeof typical }> = [];
-  if (hasSamples) rows.push({ key: 'typical', label: t('pricing.editor.preview_typical'), tokens: typical });
-  const reachesTier = (price: PreviewPrice | null) => Boolean(price?.tiers?.some((tier) => (tier.min_prompt_tokens ?? 0) > 0 && profile.max_input >= (tier.min_prompt_tokens ?? 0)));
-  if (hasSamples && profile.max_input > profile.input && (reachesTier(next) || reachesTier(current))) {
-    rows.push({ key: 'largest', label: t('pricing.editor.preview_largest', { tokens: formatTokens(profile.max_input, tokenStyle) }), tokens: largest });
-  }
-  const trialIn = parseTokenCount(trialInput);
-  const trialOut = parseTokenCount(trialOutput);
-  const isTrialValid = trialIn !== undefined && !Number.isNaN(trialIn) && !Number.isNaN(trialOut ?? 0);
-  if (isTrialValid) {
-    rows.push({
-      key: 'trial',
-      label: t('pricing.editor.calc_row', { input: formatTokens(trialIn, tokenStyle), output: formatTokens(trialOut ?? 0, tokenStyle) }),
-      tokens: { input: trialIn, output: trialOut ?? 0, cache_read: 0, cache_write: 0 },
-    });
-  }
-  const laneTiers = canonicalServiceTiers([...(current?.tiers ?? []), ...(next?.tiers ?? [])].flatMap((tier) => tier.service_tiers ?? []));
-  const hasScheduledTiers = [...(current?.tiers ?? []), ...(next?.tiers ?? [])].some(hasPricingSchedule);
-  const [previewServiceTier, setPreviewServiceTier] = React.useState('');
-  const serviceTier = laneTiers.includes(previewServiceTier) ? previewServiceTier : '';
-  // Re-evaluate against the active console time zone whenever either the typed
-  // wall time or the console's time zone setting changes.
-  const trialTimestampMs = React.useMemo(() => {
-    if (!trialTime) return undefined;
-    void consoleZone;
-    const parsed = dayjs(trialTime);
-    return parsed.isValid() ? parsed.valueOf() : undefined;
-  }, [trialTime, consoleZone]);
-  const quote = (price: PreviewPrice | null, tokens: typeof typical) => (
-    price ? previewCostUsd(price, tokens, { serviceTier, timestampMs: trialTimestampMs }) : null
-  );
-  const tierLabel = (price: PreviewPrice, tierIndex: number) => (
-    tierIndex >= 0 && price.tiers ? describeTier(t, price.tiers[tierIndex]) : t('pricing.schedule.base')
-  );
-  const showsTiers = Boolean(next?.tiers?.length);
-  return (
-    <>
-      {basis && <p className={styles['mode-hint']}>{basis}</p>}
-      {!hasSamples && <p className={styles['mode-hint']}>{t('pricing.editor.preview_none')}</p>}
-      {laneTiers.length > 0 && (
-        <div className={styles.calculator}>
-          <span className={styles['calculator-label']}>{t('pricing.editor.preview_service_tier')}</span>
-          <ResponsiveSegmented<string>
-            size="sm"
-            value={serviceTier}
-            onChange={setPreviewServiceTier}
-            aria-label={t('pricing.editor.preview_service_tier')}
-            options={[{ value: '', label: t('pricing.editor.lane_standard') }, ...laneTiers.map((name) => ({ value: name, label: name }))]}
-            data-testid="pricing-preview-service-tier"
-          />
-        </div>
-      )}
-      {hasScheduledTiers && (
-        <div className={styles.calculator}>
-          <span className={styles['calculator-label']}>{t('pricing.editor.preview_time')}</span>
-          <Input
-            type="datetime-local"
-            size="sm"
-            value={trialTime}
-            onChange={(event) => setTrialTime(event.target.value)}
-            aria-label={t('pricing.editor.preview_time')}
-            className={styles['calculator-datetime']}
-            data-testid="pricing-preview-time"
-          />
-          {trialTime && (
-            <Button size="sm" variant="ghost" onClick={() => setTrialTime('')} data-testid="pricing-preview-time-reset">
-              {t('pricing.editor.preview_time_reset')}
-            </Button>
-          )}
-        </div>
-      )}
-      {rows.length > 0 && (
-        <table className={styles['preview-table']}>
-          <thead>
-            <tr>
-              <th />
-              <th>{t('pricing.editor.preview_current')}</th>
-              <th>{t('pricing.editor.preview_new')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => {
-              const before = quote(current, row.tokens);
-              const after = quote(next, row.tokens);
-              return (
-                <tr key={row.key} data-testid={`pricing-preview-${row.key}`}>
-                  <th scope="row">
-                    {row.label}
-                    {showsTiers && next && after && <span className={styles['preview-tier']}>{tierLabel(next, after.tierIndex)}</span>}
-                  </th>
-                  <td>{before === null ? '—' : formatUsdPreview(before.usd)}</td>
-                  <td className={styles['preview-new']}>{after === null ? '—' : formatUsdPreview(after.usd)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-      <div className={styles.calculator}>
-        <span className={styles['calculator-label']}>{t('pricing.editor.calc')}</span>
-        <Input
-          size="sm"
-          value={trialInput}
-          onChange={(event) => setTrialInput(event.target.value)}
-          placeholder={t('pricing.editor.calc_input')}
-          aria-label={t('pricing.editor.calc_input')}
-          status={trialIn !== undefined && Number.isNaN(trialIn) ? 'error' : undefined}
-          data-testid="pricing-calc-input"
-        />
-        <Input
-          size="sm"
-          value={trialOutput}
-          onChange={(event) => setTrialOutput(event.target.value)}
-          placeholder={t('pricing.editor.calc_output')}
-          aria-label={t('pricing.editor.calc_output')}
-          status={trialOut !== undefined && Number.isNaN(trialOut) ? 'error' : undefined}
-          data-testid="pricing-calc-output"
-        />
-      </div>
-    </>
   );
 };
 
