@@ -78,6 +78,14 @@ export function hasTimeWindow(tier: PriceTier): tier is PriceTier & { utc_start:
   return typeof tier.utc_start === 'number' && typeof tier.utc_end === 'number';
 }
 
+export function hasPricingSchedule(tier: PriceTier): boolean {
+  return hasTimeWindow(tier) || tier.weekdays != null;
+}
+
+function scheduleRank(tier: PriceTier): number {
+  return hasTimeWindow(tier) ? 2 : hasPricingSchedule(tier) ? 1 : 0;
+}
+
 function isValidHHMM(value: number): boolean {
   return Number.isInteger(value) && value >= 0 && value <= 2359 && value % 100 < 60;
 }
@@ -202,9 +210,8 @@ function hasServiceTiers(tier: PriceTier): boolean {
 
 /**
  * The single tier that governs a request, by the server's rule: every condition a tier carries
- * must hold - the billed service tier among its service tiers, a window on the tier's own clock,
- * never applying in a zone that cannot be read; among those that do, a service-tier tier wins,
- * then the highest prompt threshold, then a windowed tier over an unwindowed one, then list order.
+ * must hold. A service-tier rule wins, then the highest prompt threshold, then a time
+ * window over whole weekdays, then a weekday rule over no schedule, then list order.
  * Returns -1 for the base rates.
  */
 export function selectTier(
@@ -218,17 +225,16 @@ export function selectTier(
   let best = -1;
   tiers.forEach((tier, index) => {
     const threshold = tier.min_prompt_tokens ?? 0;
-    const windowed = hasTimeWindow(tier);
+    const schedule = scheduleRank(tier);
     const laned = hasServiceTiers(tier);
-    if (threshold === 0 && !windowed && !laned) return;
+    if (threshold === 0 && schedule === 0 && !laned) return;
     if (laned && (billed === '' || !tier.service_tiers!.some((name) => normalizeServiceTier(name) === billed))) return;
     if (threshold > 0 && Math.max(inputTokens, 0) < threshold) return;
-    if (windowed) {
+    if ((tier.utc_start == null) !== (tier.utc_end == null)) return;
+    if (schedule > 0) {
       const wall = wallClockIn(timestampMs, tierTimeZone(tier));
-      if (wall === null || !inWindow(wall.minute, tier.utc_start, tier.utc_end)) return;
-      if (tier.weekdays !== undefined) {
-        if (tier.weekdays.length === 0 || !tier.weekdays.includes(wall.isoWeekday)) return;
-      }
+      if (wall === null || (hasTimeWindow(tier) && !inWindow(wall.minute, tier.utc_start, tier.utc_end))) return;
+      if (tier.weekdays != null && !tier.weekdays.includes(wall.isoWeekday)) return;
       if (!excludeDatesAllowYMD(wall.ymd, tier.holiday_calendar, tier.exclude_dates)) return;
     }
     if (best < 0) {
@@ -241,7 +247,7 @@ export function selectTier(
       if (laned) best = index;
       return;
     }
-    if (threshold !== currentThreshold ? threshold > currentThreshold : windowed && !hasTimeWindow(current)) {
+    if (threshold !== currentThreshold ? threshold > currentThreshold : schedule > scheduleRank(current)) {
       best = index;
     }
   });
@@ -401,13 +407,15 @@ export interface TierDraft {
   serviceTiers: string[];
   /** A token count as typed: "200000", "200,000", "200K" or "1M". */
   minPromptTokens: string;
-  /** Whether a long-context tier is further limited to a window; a time-of-day tier always is. */
-  isWindowed: boolean;
+  /** Whether a long-context tier has a schedule; a time-of-day tier always does. */
+  isScheduled: boolean;
+  /** Whether the schedule applies for whole weekdays rather than a window. */
+  isAllDay: boolean;
   windowStart: string;
   windowEnd: string;
-  /** IANA zone the window is read in; "UTC" is saved as a tier without a zone. */
+  /** IANA billing zone; "UTC" is saved as a tier without a zone. */
   timeZone: string;
-  /** Selected ISO weekdays 1 (Mon) .. 7 (Sun); all 7 saves as omitted. */
+  /** Selected ISO weekdays 1 (Mon) .. 7 (Sun); all 7 are implicit with a window. */
   weekdays: number[];
   /** Built-in holiday calendar to exclude (`'cn'` or `''`). */
   holidayCalendar: string;
@@ -443,7 +451,8 @@ export function newTierDraft(partial: Partial<TierDraft> = {}): TierDraft {
     lane: '',
     serviceTiers: [],
     minPromptTokens: '',
-    isWindowed: false,
+    isScheduled: false,
+    isAllDay: false,
     windowStart: '',
     windowEnd: '',
     timeZone: 'UTC',
@@ -483,7 +492,7 @@ export function isValidServiceTierName(name: string): boolean {
 }
 
 function isLaneBaseTier(tier: PriceTier): boolean {
-  return hasServiceTiers(tier) && (tier.min_prompt_tokens ?? 0) === 0 && !hasTimeWindow(tier);
+  return hasServiceTiers(tier) && (tier.min_prompt_tokens ?? 0) === 0 && !hasPricingSchedule(tier);
 }
 
 /**
@@ -515,8 +524,8 @@ export function tierDraftsFrom(tiers: readonly PriceTier[] | null | undefined, b
   const drafts = list.map((tier) => {
     const lane = laneOf(tier);
     const hasThreshold = (tier.min_prompt_tokens ?? 0) > 0;
-    const windowed = hasTimeWindow(tier);
-    const kind: TierKind = lane && !hasThreshold && !windowed ? 'service' : hasThreshold ? 'context' : 'window';
+    const scheduled = hasPricingSchedule(tier);
+    const kind: TierKind = lane && !hasThreshold && !scheduled ? 'service' : hasThreshold ? 'context' : 'window';
     const laneBase = lane && kind !== 'service' ? laneBases.get(lane) : undefined;
     const reference = laneBase && base ? tierRates(base, laneBase) : base ?? null;
     const shown = (key: RateKey): number | undefined => {
@@ -543,7 +552,8 @@ export function tierDraftsFrom(tiers: readonly PriceTier[] | null | undefined, b
       lane,
       serviceTiers: canonicalServiceTiers(tier.service_tiers),
       minPromptTokens: hasThreshold ? formatTokenCount(tier.min_prompt_tokens!) : '',
-      isWindowed: windowed,
+      isScheduled: scheduled,
+      isAllDay: scheduled && !hasTimeWindow(tier),
       windowStart: hhmmText(tier.utc_start),
       windowEnd: hhmmText(tier.utc_end),
       timeZone: tierTimeZone(tier),
@@ -725,20 +735,21 @@ export function tiersFromDrafts(
       if (threshold === undefined || Number.isNaN(threshold)) return { error: 'condition', index };
       tier.min_prompt_tokens = threshold;
     }
-    if (draft.kind === 'window' || (draft.kind === 'context' && draft.isWindowed)) {
-      const start = parseHHMMText(draft.windowStart);
-      const end = parseHHMMText(draft.windowEnd);
-      if (start === null || end === null || start === end) return { error: 'window', index };
-      const normalizedDays = normalizeWeekdays(draft.weekdays);
+    if (draft.kind === 'window' || (draft.kind === 'context' && draft.isScheduled)) {
+      if (!draft.isAllDay) {
+        const start = parseHHMMText(draft.windowStart);
+        const end = parseHHMMText(draft.windowEnd);
+        if (start === null || end === null || start === end) return { error: 'window', index };
+        tier.utc_start = start;
+        tier.utc_end = end;
+      }
+      const normalizedDays = normalizeWeekdays(draft.weekdays, !draft.isAllDay);
       if (!normalizedDays.valid) return { error: 'weekdays', index };
       const calendar = normalizeHolidayCalendar(draft.holidayCalendar);
       if (calendar !== '' && !isValidHolidayCalendar(calendar)) return { error: 'exclude_dates', index };
       const excludes = canonicalExcludeDates(draft.excludeDates);
       if (excludes === null) return { error: 'exclude_dates', index };
-      tier.utc_start = start;
-      tier.utc_end = end;
-      // A UTC window is written without a zone, the spelling every tier had before zones: an
-      // untouched tier then saves byte-identical and mints no price version.
+      // An untouched UTC tier keeps its stored spelling and mints no price version.
       if (draft.timeZone && draft.timeZone !== 'UTC') tier.time_zone = draft.timeZone;
       if (normalizedDays.weekdays) tier.weekdays = normalizedDays.weekdays;
       if (calendar) tier.holiday_calendar = calendar;
@@ -793,7 +804,7 @@ export interface PriceScheduleRow {
 export function priceSchedule(price: RateFields, tiers: readonly PriceTier[] | null | undefined): PriceScheduleRow[] {
   const list = tiers ?? [];
   const thresholds = list
-    .filter((tier) => (tier.min_prompt_tokens ?? 0) > 0 && !hasTimeWindow(tier) && !hasServiceTiers(tier))
+    .filter((tier) => (tier.min_prompt_tokens ?? 0) > 0 && !hasPricingSchedule(tier) && !hasServiceTiers(tier))
     .map((tier) => tier.min_prompt_tokens!);
   const rows: PriceScheduleRow[] = [{
     tierIndex: -1,
@@ -807,7 +818,7 @@ export function priceSchedule(price: RateFields, tiers: readonly PriceTier[] | n
   // plain time windows instead of sitting between two always-on steps. Each service-tier lane
   // follows the standard ladder as its own: its own rates, then its steps.
   const lane = (tier: PriceTier) => canonicalServiceTiers(tier.service_tiers).join(',');
-  const group = (tier: PriceTier) => (isLaneBaseTier(tier) ? -1 : (tier.min_prompt_tokens ?? 0) > 0 ? (hasTimeWindow(tier) ? 1 : 0) : 2);
+  const group = (tier: PriceTier) => (isLaneBaseTier(tier) ? -1 : (tier.min_prompt_tokens ?? 0) > 0 ? (hasPricingSchedule(tier) ? 1 : 0) : 2);
   const order = list.map((tier, index) => ({ tier, index })).sort((left, right) => (
     (lane(left.tier) === lane(right.tier) ? 0 : lane(left.tier) < lane(right.tier) ? -1 : 1)
     || group(left.tier) - group(right.tier)

@@ -403,18 +403,24 @@ func decodeOverrides(raw json.RawMessage, hasCacheRead, hasCacheWrite bool, comp
 		if value, ok := integerField(override["min_prompt_tokens"]); ok && value > 0 {
 			tier.MinPromptTokens = value
 		}
-		start, hasStart := integerField(override["utc_start"])
-		end, hasEnd := integerField(override["utc_end"])
-		if hasStart && hasEnd {
-			weekdays, daysOK := decodeUTCDays(override["utc_days"])
-			if !daysOK {
+		days, ok := decodeUTCDays(override["utc_days"])
+		if !ok {
+			continue
+		}
+		tier.Weekdays = days
+		startRaw, endRaw := override["utc_start"], override["utc_end"]
+		if (startRaw != nil && string(startRaw) != "null") || (endRaw != nil && string(endRaw) != "null") {
+			start, hasStart := integerField(startRaw)
+			end, hasEnd := integerField(endRaw)
+			// Never widen a malformed time window to a whole-day or token-only rule.
+			if !hasStart || !hasEnd || start < 0 || start > 2359 || end < 0 || end > 2359 {
 				continue
 			}
 			startHHMM, endHHMM := int(start), int(end)
-			tier.UTCStart, tier.UTCEnd = &startHHMM, &endHHMM
-			if len(weekdays) > 0 {
-				tier.Weekdays = weekdays
+			if startHHMM == endHHMM || !isValidHHMM(startHHMM) || !isValidHHMM(endHHMM) {
+				continue
 			}
+			tier.UTCStart, tier.UTCEnd = &startHHMM, &endHHMM
 		}
 		tier.PromptPricePer1M = optionalPerMillion(override["prompt"])
 		tier.CompletionPer1M = optionalPerMillion(override[completionKey])
@@ -428,7 +434,7 @@ func decodeOverrides(raw json.RawMessage, hasCacheRead, hasCacheWrite bool, comp
 				tier.CacheWritePer1M = tier.PromptPricePer1M
 			}
 		}
-		if tier.MinPromptTokens == 0 && !tier.HasWindow() {
+		if !tier.hasCondition() {
 			continue
 		}
 		tiers = append(tiers, tier)
@@ -442,7 +448,7 @@ func decodeUTCDays(raw json.RawMessage) ([]int, bool) {
 		return nil, true
 	}
 	var names []string
-	if json.Unmarshal(raw, &names) != nil || len(names) == 0 {
+	if json.Unmarshal(raw, &names) != nil || len(names) == 0 || len(names) > 7 {
 		return nil, false
 	}
 	days := make([]int, 0, len(names))
@@ -466,7 +472,7 @@ func decodeUTCDays(raw json.RawMessage) ([]int, bool) {
 			return nil, false
 		}
 	}
-	return days, len(days) > 0
+	return days, true
 }
 
 var perTokenToPerMillion = big.NewRat(1_000_000, 1)

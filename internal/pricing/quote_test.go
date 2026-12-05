@@ -509,6 +509,60 @@ func TestTierWeekdayAndExcludeDateValidationAndCanonicalEncoding(t *testing.T) {
 		t.Fatalf("all-7 weekdays encoding = %s (%v), want omitted weekdays", allDays, err)
 	}
 
+	weekend := []PriceTier{{Weekdays: []int{7, 6}, TimeZone: "Asia/Shanghai", PromptPricePer1M: ptr(0.15)}}
+	if err := ValidateTiers(weekend); err != nil {
+		t.Fatalf("weekday-only schedule: %v", err)
+	}
+	encodedWeekend, err := EncodeTiers(weekend)
+	if err != nil || encodedWeekend != `[{"time_zone":"Asia/Shanghai","weekdays":[6,7],"prompt_price_per_1m":0.15}]` {
+		t.Fatalf("weekday-only encoding = %s (%v)", encodedWeekend, err)
+	}
+	decodedWeekend, err := DecodeTiers(encodedWeekend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// On the billing clock it is already Saturday at 16:00 UTC on Friday.
+	saturday := time.Date(2026, 11, 20, 16, 0, 0, 0, time.UTC).UnixMilli()
+	if _, ok := SelectTier(decodedWeekend, 1, saturday, ""); !ok {
+		t.Error("stored weekend tier did not apply at the start of the billing Saturday")
+	}
+	if _, ok := SelectTier(decodedWeekend, 1, saturday-1, ""); ok {
+		t.Error("stored weekend tier applied on the billing Friday")
+	}
+
+	everyDay := []PriceTier{{Weekdays: []int{7, 6, 5, 4, 3, 2, 1}}}
+	if got, err := EncodeTiers(everyDay); err != nil || got != `[{"weekdays":[1,2,3,4,5,6,7]}]` {
+		t.Fatalf("all-7 weekdays without a window = %s (%v), want explicit weekday schedule", got, err)
+	}
+
+	// A weekday rule is more specific than an equal-threshold fallback, but
+	// the existing preference for a time window still holds.
+	threshold := PriceTier{MinPromptTokens: 200_000}
+	scheduled := PriceTier{MinPromptTokens: 200_000, Weekdays: []int{6, 7}}
+	window := PriceTier{MinPromptTokens: 200_000, UTCStart: ptr(0), UTCEnd: ptr(100)}
+	utcSaturday := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC).UnixMilli()
+	if got, ok := SelectTier([]PriceTier{threshold, scheduled}, 200_000, utcSaturday, ""); !ok || got != 1 {
+		t.Errorf("weekday rule should beat an unscheduled threshold, got %d (%v)", got, ok)
+	}
+	if got, ok := SelectTier([]PriceTier{scheduled, window}, 200_000, utcSaturday, ""); !ok || got != 1 {
+		t.Errorf("window should beat a weekday-only rule, got %d (%v)", got, ok)
+	}
+	offDays := []PriceTier{{Weekdays: []int{1}, HolidayCalendar: HolidayCalendarCN}}
+	if err := ValidateTiers(offDays); err != nil {
+		t.Fatalf("weekday-only schedule with holiday exclusions: %v", err)
+	}
+	for _, tc := range []struct {
+		at   time.Time
+		want bool
+	}{
+		{time.Date(2026, 4, 6, 10, 0, 0, 0, time.UTC), false}, // Qingming
+		{time.Date(2026, 4, 13, 10, 0, 0, 0, time.UTC), true},
+	} {
+		if _, ok := SelectTier(offDays, 1, tc.at.UnixMilli(), ""); ok != tc.want {
+			t.Errorf("weekday schedule with cn calendar at %v = %v, want %v", tc.at, ok, tc.want)
+		}
+	}
+
 	// Unsorted/duplicate weekdays, mixed-case calendar, and overlapping/adjacent dates canonicalize deterministically.
 	encoded, err := EncodeTiers([]PriceTier{{
 		UTCStart:        ptr(900),
@@ -581,16 +635,17 @@ func TestTierWeekdayAndExcludeDateValidationAndCanonicalEncoding(t *testing.T) {
 		"weekday below 1":                   {{UTCStart: ptr(900), UTCEnd: ptr(1200), Weekdays: []int{0}}},
 		"weekday above 7":                   {{UTCStart: ptr(900), UTCEnd: ptr(1200), Weekdays: []int{8}}},
 		"more than 7 weekdays":              {{UTCStart: ptr(900), UTCEnd: ptr(1200), Weekdays: []int{1, 1, 2, 3, 4, 5, 6, 7}}},
-		"weekdays without window":           {{MinPromptTokens: 200_000, Weekdays: []int{1, 2, 3, 4, 5}}},
-		"holiday_calendar without window":   {{MinPromptTokens: 200_000, HolidayCalendar: HolidayCalendarCN}},
-		"exclude_dates without window":      {{MinPromptTokens: 200_000, ExcludeDates: []string{"2026-01-01"}}},
+		"empty weekdays without window":     {{MinPromptTokens: 200_000, Weekdays: []int{}}},
+		"invalid weekdays without window":   {{Weekdays: []int{8}}},
+		"weekday with half a window":        {{Weekdays: []int{6, 7}, UTCStart: ptr(0)}},
+		"holiday_calendar without schedule": {{MinPromptTokens: 200_000, HolidayCalendar: HolidayCalendarCN}},
+		"exclude_dates without schedule":    {{MinPromptTokens: 200_000, ExcludeDates: []string{"2026-01-01"}}},
 		"unknown holiday_calendar":          {{UTCStart: ptr(900), UTCEnd: ptr(1200), HolidayCalendar: "us"}},
 		"nonexistent calendar date":         {{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: []string{"2026-02-30"}}},
 		"reversed date range":               {{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: []string{"2026-10-07..2026-10-01"}}},
 		"unpadded date":                     {{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: []string{"2026-1-1"}}},
 		"triple-dot range":                  {{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: []string{"2026-01-01..2026-01-02..2026-01-03"}}},
 		"too many exclude_dates":            {{UTCStart: ptr(900), UTCEnd: ptr(1200), ExcludeDates: tooManyDates}},
-		"weekdays alone is not a condition": {{Weekdays: []int{1, 2, 3, 4, 5}, PromptPricePer1M: ptr(2.0)}},
 	} {
 		if err := ValidateTiers(tiers); err == nil {
 			t.Errorf("%s: expected validation error", name)

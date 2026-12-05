@@ -38,6 +38,7 @@ import {
   formatMultiplier,
   formatRatePer1M,
   formatTokenCount,
+  hasPricingSchedule,
   hasTimeWindow,
   laneRates,
   newLaneId,
@@ -101,18 +102,33 @@ function formatTierExclusions(t: TFunc, tier: PriceTier): string[] {
   return parts;
 }
 
+function formatTierSchedule(t: TFunc, tier: PriceTier, consoleZone?: string): string[] {
+  if (!hasPricingSchedule(tier)) return [];
+  const parts: string[] = [];
+  const weekdays = formatTierWeekdays(t, tier.weekdays);
+  if (weekdays) parts.push(weekdays);
+  const zone = tierTimeZone(tier);
+  if (hasTimeWindow(tier)) {
+    const start = formatHHMM(tier.utc_start);
+    const end = formatHHMM(tier.utc_end);
+    let window = t('pricing.tier.window', { start, end, zone });
+    const shift = consoleZone ? clockShiftMinutes(zone, consoleZone, Date.now()) : 0;
+    if (shift !== 0) {
+      window += ` (${t('pricing.schedule.window_local', { start: shiftClockText(start, shift), end: shiftClockText(end, shift) })})`;
+    }
+    parts.push(window);
+  } else {
+    parts.push(t('pricing.tier.all_day', { zone }));
+  }
+  return [...parts, ...formatTierExclusions(t, tier)];
+}
+
 /** The words for one tier's condition, which every surface that names a tier shares. */
 export function describeTier(t: TFunc, tier: PriceTier): string {
   const parts: string[] = [];
   if (tier.service_tiers?.length) parts.push(t('pricing.tier.service', { tiers: tier.service_tiers.join(' / ') }));
   if (tier.min_prompt_tokens) parts.push(t('pricing.tier.long_context', { n: formatTokenCount(tier.min_prompt_tokens) }));
-  if (hasTimeWindow(tier)) {
-    const weekdays = formatTierWeekdays(t, tier.weekdays);
-    if (weekdays) parts.push(weekdays);
-    parts.push(t('pricing.tier.window', { start: formatHHMM(tier.utc_start), end: formatHHMM(tier.utc_end), zone: tierTimeZone(tier) }));
-    parts.push(...formatTierExclusions(t, tier));
-  }
-  return joinPhrases(t, parts);
+  return joinPhrases(t, [...parts, ...formatTierSchedule(t, tier)]);
 }
 
 /** Small marks naming a price's tiers; a price without tiers draws nothing. */
@@ -125,7 +141,7 @@ export const TierBadges: React.FC<{ tiers: PriceTier[] | null | undefined }> = (
       {tiers.map((tier, index) => (
         <Tag key={index} size="small">
           {tier.service_tiers?.length ? <ThunderboltOutlined aria-hidden="true" /> : null}
-          {hasTimeWindow(tier) && <ClockCircleOutlined aria-hidden="true" />}
+          {hasPricingSchedule(tier) && <ClockCircleOutlined aria-hidden="true" />}
           {describeTier(t, tier)}
         </Tag>
       ))}
@@ -293,20 +309,7 @@ function useScheduleCondition() {
     const parts: string[] = [];
     if (tier.service_tiers?.length) parts.push(t('pricing.tier.service', { tiers: tier.service_tiers.join(' / ') }));
     if (tier.min_prompt_tokens) parts.push(t('pricing.schedule.context', { n: formatTokenCount(tier.min_prompt_tokens) }));
-    if (hasTimeWindow(tier)) {
-      const weekdays = formatTierWeekdays(t, tier.weekdays);
-      if (weekdays) parts.push(weekdays);
-      const start = formatHHMM(tier.utc_start);
-      const end = formatHHMM(tier.utc_end);
-      let window = t('pricing.tier.window', { start, end, zone: tierTimeZone(tier) });
-      const shift = clockShiftMinutes(tierTimeZone(tier), consoleZone, Date.now());
-      if (shift !== 0) {
-        window += ` (${t('pricing.schedule.window_local', { start: shiftClockText(start, shift), end: shiftClockText(end, shift) })})`;
-      }
-      parts.push(window);
-      parts.push(...formatTierExclusions(t, tier));
-    }
-    return joinPhrases(t, parts);
+    return joinPhrases(t, [...parts, ...formatTierSchedule(t, tier, consoleZone)]);
   }, [t, consoleZone]);
 }
 
@@ -338,7 +341,7 @@ export const PriceSchedule: React.FC<{
             <tr key={row.tierIndex} className={cn(activeTierIndex === row.tierIndex && styles['schedule-active'])}>
               <th scope="row">
                 {row.tier?.service_tiers?.length ? <ThunderboltOutlined aria-hidden="true" /> : null}
-                {row.tier && hasTimeWindow(row.tier) && <ClockCircleOutlined aria-hidden="true" />}
+                {row.tier && hasPricingSchedule(row.tier) && <ClockCircleOutlined aria-hidden="true" />}
                 {condition(row.tier, row.upTo)}
               </th>
               {RATE_KEYS.map((key) => {
@@ -383,7 +386,7 @@ const WindowField: React.FC<{
 
   const zones = React.useMemo(() => timeZoneOptions(consoleZone, draft.timeZone, t('pricing.editor.window_zone_console')), [consoleZone, draft.timeZone, t]);
   const shift = clockShiftMinutes(draft.timeZone, consoleZone, Date.now());
-  const isComplete = draft.windowStart !== '' && draft.windowEnd !== '';
+  const hasHours = !draft.isAllDay && draft.windowStart !== '' && draft.windowEnd !== '';
   const candidateSpec = startDate ? (endDate ? `${startDate}..${endDate}` : startDate) : '';
   const isCandidateInvalid = candidateSpec !== '' && parseExcludeDateSpec(candidateSpec) === null;
   const isExcludeLimitReached = draft.excludeDates.length >= MAX_EXCLUDE_DATES_PER_TIER;
@@ -401,7 +404,13 @@ const WindowField: React.FC<{
   return (
     <div className={styles['tier-window-block']}>
       <div className={styles['tier-condition']}>
-        <div className={styles['tier-window']}>
+        <Checkbox checked={draft.isAllDay} onCheckedChange={(checked) => onChange({ isAllDay: checked })}>
+          {t('pricing.editor.window_all_day')}
+        </Checkbox>
+        {action}
+      </div>
+      <div className={styles['tier-window']}>
+        {!draft.isAllDay && (
           <div className={styles['tier-field']}>
             <span>{t('pricing.editor.window_range')}</span>
             <TimeRangeField
@@ -411,28 +420,27 @@ const WindowField: React.FC<{
               onChange={({ start, end }) => onChange({ windowStart: start, windowEnd: end })}
             />
           </div>
-          <div className={styles['tier-field']}>
-            <span>{t('pricing.editor.window_zone')}</span>
-            <SearchSelect
-              label={t('pricing.editor.window_zone')}
-              showSearch={{ filterOption: (input, option) => String(option?.searchText ?? '').includes(input.replace(/_/g, ' ').toLowerCase()) }}
-              // Virtualized explicitly so the long IANA time-zone list stays lightweight inside the
-              // 320px popup instead of mounting every zone option at once.
-              virtual
-              popupMatchSelectWidth={320}
-              value={draft.timeZone}
-              onChange={(timeZone) => onChange({ timeZone })}
-              options={zones}
-              data-testid="pricing-tier-time-zone"
-            />
-          </div>
-          {isComplete && shift !== 0 && (
-            <span className={styles['tier-note']}>
-              {t('pricing.editor.window_as_local', { start: shiftClockText(draft.windowStart, shift), end: shiftClockText(draft.windowEnd, shift) })}
-            </span>
-          )}
+        )}
+        <div className={styles['tier-field']}>
+          <span>{t('pricing.editor.window_zone')}</span>
+          <SearchSelect
+            label={t('pricing.editor.window_zone')}
+            showSearch={{ filterOption: (input, option) => String(option?.searchText ?? '').includes(input.replace(/_/g, ' ').toLowerCase()) }}
+            // Virtualized explicitly so the long IANA time-zone list stays lightweight inside the
+            // 320px popup instead of mounting every zone option at once.
+            virtual
+            popupMatchSelectWidth={320}
+            value={draft.timeZone}
+            onChange={(timeZone) => onChange({ timeZone })}
+            options={zones}
+            data-testid="pricing-tier-time-zone"
+          />
         </div>
-        {action}
+        {hasHours && shift !== 0 && (
+          <span className={styles['tier-note']}>
+            {t('pricing.editor.window_as_local', { start: shiftClockText(draft.windowStart, shift), end: shiftClockText(draft.windowEnd, shift) })}
+          </span>
+        )}
       </div>
 
       <div className={styles['tier-field']}>
@@ -636,7 +644,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
   // a vendor billing on another clock is one pick away.
   const add = (kind: TierKind) => onChange([...drafts, newTierDraft(kind === 'context'
     ? { kind, lane, serviceTiers: laneTiers, minPromptTokens: formatTokenCount(200_000), timeZone: consoleZone }
-    : { kind, lane, serviceTiers: laneTiers, isWindowed: true, timeZone: consoleZone })]);
+    : { kind, lane, serviceTiers: laneTiers, timeZone: consoleZone })]);
   const addLane = () => {
     const used = new Set(drafts.flatMap((draft) => draft.serviceTiers));
     const suggestion = SERVICE_TIER_SUGGESTIONS.find((name) => !used.has(name));
@@ -780,10 +788,10 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
                   <span className={styles['tier-note']}>{t('pricing.editor.context_threshold_full', { n: formatTokensFull(threshold) })}</span>
                 )}
               </div>
-              <Checkbox checked={draft.isWindowed} onCheckedChange={(checked) => update(draft.key, { isWindowed: checked })}>
+              <Checkbox checked={draft.isScheduled} onCheckedChange={(checked) => update(draft.key, { isScheduled: checked })}>
                 {t('pricing.editor.context_windowed')}
               </Checkbox>
-              {draft.isWindowed && windowField(draft)}
+              {draft.isScheduled && windowField(draft)}
               {rates(draft, laneBase, stepBlankHint)}
               {errorFor(index)}
             </div>

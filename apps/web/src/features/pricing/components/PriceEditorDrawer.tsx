@@ -24,7 +24,7 @@ import {
   formatMultiplier,
   formatRatePer1M,
   formatUsdPreview,
-  hasTimeWindow,
+  hasPricingSchedule,
   modeOf,
   parseRateText,
   parseTokenCount,
@@ -703,7 +703,7 @@ const PreviewRows: React.FC<{
     });
   }
   const laneTiers = canonicalServiceTiers([...(current?.tiers ?? []), ...(next?.tiers ?? [])].flatMap((tier) => tier.service_tiers ?? []));
-  const hasWindowTiers = Boolean([...(current?.tiers ?? []), ...(next?.tiers ?? [])].some(hasTimeWindow));
+  const hasScheduledTiers = [...(current?.tiers ?? []), ...(next?.tiers ?? [])].some(hasPricingSchedule);
   const [previewServiceTier, setPreviewServiceTier] = React.useState('');
   const serviceTier = laneTiers.includes(previewServiceTier) ? previewServiceTier : '';
   // Re-evaluate against the active console time zone whenever either the typed
@@ -738,7 +738,7 @@ const PreviewRows: React.FC<{
           />
         </div>
       )}
-      {hasWindowTiers && (
+      {hasScheduledTiers && (
         <div className={styles.calculator}>
           <span className={styles['calculator-label']}>{t('pricing.editor.preview_time')}</span>
           <Input

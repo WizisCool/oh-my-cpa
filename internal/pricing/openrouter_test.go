@@ -366,13 +366,50 @@ func TestDecodeOpenRouterMetadataFields(t *testing.T) {
 	}
 }
 
+func TestDecodeOpenRouterWeekdayOnlyOverride(t *testing.T) {
+	body := []byte(`{"data":[{"id":"deepseek/deepseek-v4.1-flash-1017","pricing":{
+		"prompt":"0.0000003","completion":"0.0000012",
+		"overrides":[{"utc_days":["saturday","sunday"],"prompt":"0.00000015","completion":"0.0000006"}]
+	}}]}`)
+	models, err := DecodeOpenRouter(body)
+	if err != nil || len(models) != 1 {
+		t.Fatalf("decode failed: %+v %v", models, err)
+	}
+	tiers := models[0].Tiers
+	if len(tiers) != 1 || !reflect.DeepEqual(tiers[0].Weekdays, []int{6, 7}) ||
+		tiers[0].UTCStart != nil || tiers[0].UTCEnd != nil || tiers[0].TimeZone != "" ||
+		tiers[0].PromptPricePer1M == nil || *tiers[0].PromptPricePer1M != 0.15 ||
+		tiers[0].CompletionPer1M == nil || *tiers[0].CompletionPer1M != 0.6 {
+		t.Fatalf("expected one UTC weekend override at $0.15/$0.60 per 1M, got %+v", tiers)
+	}
+	price := models[0].PriceFor("deepseek-v4.1-flash-1017", MatchExact, 1, 0)
+	saturday := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
+	monday := saturday.AddDate(0, 0, 2)
+	for _, tc := range []struct {
+		at    time.Time
+		nanos int64
+	}{
+		{saturday.Add(-time.Millisecond), 1_500_000_000},
+		{saturday, 750_000_000},
+		{monday.Add(-time.Millisecond), 750_000_000},
+		{monday, 1_500_000_000},
+	} {
+		q, err := Quote(price, 1, Tokens{Input: 1_000_000, Output: 1_000_000}, tc.at.UnixMilli(), "")
+		if err != nil || q.TotalNanos != tc.nanos {
+			t.Errorf("quote at %v = %+v (%v), want %d nanos", tc.at, q, err, tc.nanos)
+		}
+	}
+}
+
 func TestDecodeOpenRouterOverridesUTCDays(t *testing.T) {
 	body := []byte(`{"data":[{"id":"deepseek/deepseek-v4.1-flash-1017","pricing":{
 		"prompt":"0.00000015","completion":"0.0000006","input_cache_read":"0.000000003",
 		"overrides":[
-			{"utc_days":["saturday","sunday"],"prompt":"0.00000015","completion":"0.0000006"},
-			{"utc_start":100,"utc_end":400,"utc_days":[],"prompt":"0.0000009","completion":"0.000003"},
-			{"utc_start":100,"utc_end":400,"utc_days":[""],"prompt":"0.0000009","completion":"0.000003"},
+			{"min_prompt_tokens":100,"utc_days":[],"prompt":"0.0000009"},
+			{"min_prompt_tokens":100,"utc_days":[""],"prompt":"0.0000009"},
+			{"min_prompt_tokens":100,"utc_days":["sunday"],"utc_start":100,"prompt":"0.0000009"},
+			{"utc_days":["sunday"],"utc_end":"invalid","prompt":"0.0000009"},
+			{"utc_days":["sunday"],"utc_start":100,"utc_end":2460,"prompt":"0.0000009"},
 			{"utc_start":100,"utc_end":400,"utc_days":["monday","tuesday","wednesday","thursday","friday"],"prompt":"0.0000003","completion":"0.0000012","input_cache_read":"0.000000006"}
 		]
 	}}]}`)

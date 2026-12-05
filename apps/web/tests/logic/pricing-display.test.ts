@@ -176,13 +176,13 @@ test('pricing display', () => {
   });
 
   check('a long-context tier limited to a window keeps both conditions, and an unticked window is dropped', () => {
-    const windowed = tiersFromDrafts([newTierDraft({ minPromptTokens: '128K', isWindowed: true, windowStart: '16:30', windowEnd: '00:30' })], BASE);
+    const windowed = tiersFromDrafts([newTierDraft({ minPromptTokens: '128K', isScheduled: true, windowStart: '16:30', windowEnd: '00:30' })], BASE);
     assert.deepEqual(windowed, { tiers: [{ min_prompt_tokens: 128_000, utc_start: 1630, utc_end: 30 }] });
-    const unticked = tiersFromDrafts([newTierDraft({ minPromptTokens: '128K', isWindowed: false, windowStart: '16:30', windowEnd: '00:30' })], BASE);
+    const unticked = tiersFromDrafts([newTierDraft({ minPromptTokens: '128K', isScheduled: false, windowStart: '16:30', windowEnd: '00:30' })], BASE);
     assert.deepEqual(unticked, { tiers: [{ min_prompt_tokens: 128_000 }] });
     const reopened = tierDraftsFrom([{ min_prompt_tokens: 128_000, utc_start: 1630, utc_end: 30 }], BASE)[0];
     assert.equal(reopened.kind, 'context');
-    assert.equal(reopened.isWindowed, true);
+    assert.equal(reopened.isScheduled, true);
   });
 
   check('multiples are priced from the base and written as rates the server stores', () => {
@@ -524,6 +524,33 @@ test('pricing display', () => {
     assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'constructor' }], 1, bj(2026, 4, 13, 10)), -1);
     assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, holiday_calendar: 'toString' }], 1, bj(2026, 4, 13, 10)), -1);
     assert.equal(selectTier([{ utc_start: 0, utc_end: 2359, exclude_dates: ['2026-02-30'] }], 1, bj(2026, 4, 13, 10)), -1);
+  });
+
+  check('previews and round-trips weekday-only rates without synthesizing a time window', () => {
+    const weekend: PriceTier = { weekdays: [6, 7], prompt_price_per_1m: 0.15, completion_price_per_1m: 0.6 };
+    const base = { ...BASE, prompt_price_per_1m: 0.3, completion_price_per_1m: 1.2 };
+    const price = { ...base, price_multiplier: 1, tiers: [weekend] };
+    const tokens = { input: 1_000_000, output: 1_000_000, cache_read: 0, cache_write: 0 };
+    const saturday = Date.UTC(2026, 10, 21);
+    const monday = Date.UTC(2026, 10, 23);
+    for (const [timestampMs, tierIndex, usd] of [[saturday - 1, -1, 1.5], [saturday, 0, 0.75], [monday - 1, 0, 0.75], [monday, -1, 1.5]]) {
+      const quote = previewCostUsd(price, tokens, { timestampMs });
+      assert.equal(quote.tierIndex, tierIndex);
+      assert.equal(quote.usd, usd);
+    }
+    const threshold = { min_prompt_tokens: 200_000 };
+    const scheduledStep = { ...threshold, ...weekend };
+    assert.equal(selectTier([threshold, scheduledStep], 200_000, saturday), 1);
+    assert.equal(selectTier([threshold, scheduledStep], 199_999, saturday), -1);
+    assert.equal(selectTier([threshold, scheduledStep], 200_000, monday), 0);
+    assert.equal(selectTier([weekend, { utc_start: 0, utc_end: 100 }], 1, saturday), 1);
+    assert.equal(priceSchedule(base, [scheduledStep])[0].upTo, null);
+
+    const laneWeekend = { ...weekend, service_tiers: ['priority'] };
+    const daily = { ...weekend, weekdays: [1, 2, 3, 4, 5, 6, 7] };
+    for (const tier of [weekend, scheduledStep, laneWeekend, daily]) {
+      assert.deepEqual(tiersFromDrafts(tierDraftsFrom([tier], base), base), { tiers: [tier] });
+    }
   });
 
   check('weekday and exclude-date tier drafts round-trip, canonicalize, and validate', () => {

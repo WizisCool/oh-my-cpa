@@ -19,8 +19,8 @@ export type PricingMatchKind = '' | 'exact' | 'canonical' | 'normalized' | 'date
  * on one of `service_tiers`, a prompt of at least `min_prompt_tokens` (cached tokens included)
  * and/or a request stamped inside the window
  * `[utc_start, utc_end)` in HHMM, which wraps past midnight when the end is not after the start.
- * The window is read on the `time_zone` clock - the vendor's billing clock - and on UTC when the
- * tier names none; the field names are the ones OpenRouter publishes UTC windows under.
+ * Weekdays can restrict a window or apply to whole days when there are no hours. Both are
+ * read on the `time_zone` billing clock, or UTC when the tier names none.
  * A rate left out inherits the base price.
  */
 export interface PriceTier {
@@ -29,7 +29,7 @@ export interface PriceTier {
   min_prompt_tokens?: number;
   utc_start?: number;
   utc_end?: number;
-  /** IANA zone the window is read in; absent means UTC. */
+  /** IANA billing zone; absent means UTC. */
   time_zone?: string;
   /** ISO weekdays 1 (Mon) through 7 (Sun) on the `time_zone` clock; absent means every day. */
   weekdays?: number[];
