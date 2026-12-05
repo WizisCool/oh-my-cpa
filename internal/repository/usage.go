@@ -487,8 +487,12 @@ func appendUsageEventValues(dst []any, event usage.Event, locked lockedPrice, cr
 		accountingVal = encodeTokenAccounting(event.Accounting)
 	}
 	var structuredVal any
-	if event.StructuredUsage != nil {
-		structuredVal = structuredUsageValue{details: event.StructuredUsage}
+	if event.StructuredUsage != nil || len(event.PluginMeasurements) > 0 {
+		value := structuredUsageValue{details: event.StructuredUsage}
+		if len(event.PluginMeasurements) > 0 {
+			value.plugin = usage.ResolvePluginUsage(event.ExecutorType, event.PluginMeasurements)
+		}
+		structuredVal = value
 	}
 	return append(dst,
 		event.InstanceID, event.EventKey, event.APIGroupKey, event.APIGroupLabel, event.APIKeyMask,

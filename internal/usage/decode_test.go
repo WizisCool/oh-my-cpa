@@ -61,6 +61,60 @@ func TestClassifyRejectsLooseControlLookalikes(t *testing.T) {
 	}
 }
 
+func TestDecodePluginMeterKeepsOnlyMatchingExecutionEvidence(t *testing.T) {
+	const meter = `{"name":"omc-workbuddy-oauth:credits","unit":"credits","value":0.01}`
+	const otherMeter = `{"name":"another-workbuddy:credits","unit":"credits","value":1}`
+	const executor = "plugin:omc-workbuddy-oauth"
+	for _, tc := range []struct {
+		name, executor, field string
+		observed, partial     bool
+	}{
+		{"matching meter", executor, `,"measurements":[` + otherMeter + `,` + meter + `]`, true, false},
+		{"wrong unit", executor, `,"measurements":[` + strings.Replace(meter, `"unit":"credits"`, `"unit":"USD"`, 1) + `]`, false, true},
+		{"invalid negative", executor, `,"measurements":[` + strings.Replace(meter, "0.01", "-1", 1) + `]`, false, true},
+		{"invalid string", executor, `,"measurements":[` + strings.Replace(meter, "0.01", `"0.01"`, 1) + `]`, false, true},
+		{"malformed array", executor, `,"measurements":{}`, false, true},
+		{"other namespace", executor, `,"measurements":[` + otherMeter + `]`, false, false},
+		{"same provider different executor", "plugin:another-workbuddy", `,"measurements":[` + meter + `]`, false, false},
+		{"same provider no executor", "", `,"measurements":[` + meter + `]`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"request_id":"meter","provider":"workbuddy","executor_type":%q,"tokens":{"total_tokens":7},"web_search_requests":2%s}`, tc.executor, tc.field)
+			event, err := DecodeEvent(raw, "default", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail := event.StructuredUsage
+			if detail == nil || detail.IsPartial != tc.partial || detail.WebSearchRequests == nil || *detail.WebSearchRequests != 2 || event.TotalTokens != 7 {
+				t.Fatalf("unrelated accounting or observations changed: %+v, tokens=%d", detail, event.TotalTokens)
+			}
+			measurements := event.PluginMeasurements
+			if (len(measurements) != 0) != tc.observed {
+				t.Fatalf("measurements=%+v, want observed=%t", measurements, tc.observed)
+			}
+			if tc.observed && (len(measurements) != 1 || *measurements[0].Value != 0.01) {
+				t.Fatalf("wrong observation: %+v", measurements)
+			}
+		})
+	}
+}
+
+func TestPluginMeterRegistrySelectsByExecutionID(t *testing.T) {
+	meters := map[string]pluginMeter{
+		"first":  {name: "credits", unit: "credits"},
+		"second": {name: "credits", unit: "credits"},
+	}
+	first, second := 2.0, 0.0
+	measurements := []PluginMeasurement{
+		{Name: "first:credits", Unit: "credits", Value: &first},
+		{Name: "second:credits", Unit: "credits", Value: &second},
+	}
+	got := resolvePluginUsage(meters, "plugin:second", measurements)
+	if got == nil || got.PluginID != "second" || got.Measurement.Name != "second:credits" || got.Measurement.Value == nil || *got.Measurement.Value != 0 {
+		t.Fatalf("second adapter did not select its own meter: %+v", got)
+	}
+}
+
 func TestDecodeEventFailureClassification(t *testing.T) {
 	for _, test := range []struct {
 		name   string

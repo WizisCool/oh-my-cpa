@@ -17,6 +17,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/usage/ingest"
 )
 
 func TestUsageEventsSurfaceCostUSD(t *testing.T) {
@@ -146,6 +147,106 @@ func TestUsageEventsSurfaceCostUSD(t *testing.T) {
 	costFloat, ok := costVal.(float64)
 	if !ok || costFloat < 2.99 || costFloat > 3.01 {
 		t.Fatalf("expected detail cost_usd ~ 3.0, got %v (%T)", costVal, costVal)
+	}
+}
+
+func TestUsageEventPluginMeterFromInboxToListAndDetail(t *testing.T) {
+	client, baseURL, repo := startDashboardTestServer(t, nil)
+	ctx := context.Background()
+	if err := repo.UpsertModelPrices(ctx, []pricing.ModelPrice{
+		{Model: "fixture-priced-model", PromptPricePer1M: 2, PriceMultiplier: 1, Source: pricing.SourceManual},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	payload := func(id, executorType, value string, stream bool) string {
+		measurement := ""
+		if value != "" {
+			measurement = fmt.Sprintf(`,"measurements":[{"name":"omc-workbuddy-oauth:credits","unit":"credits","value":%s}]`, value)
+		}
+		return fmt.Sprintf(`{"request_id":%q,"timestamp":%q,"provider":"workbuddy","executor_type":%q,"stream":%t,"model":"fixture-priced-model","tokens":{"input_tokens":1000000,"total_tokens":1000000}%s}`,
+			id, now.Format(time.RFC3339Nano), executorType, stream, measurement)
+	}
+	const workbuddy = "plugin:omc-workbuddy-oauth"
+	raw := []string{
+		payload("fraction", workbuddy, "0.01", true),
+		payload("zero", workbuddy, "0", false),
+		payload("legacy", workbuddy, "", false),
+		payload("same-provider-other-plugin", "plugin:other-workbuddy", "0.01", false),
+		payload("same-provider-no-executor", "", "", false),
+	}
+	if _, err := repo.AppendUsageInbox(ctx, "default", "http_pull", raw, now); err != nil {
+		t.Fatal(err)
+	}
+	processor, err := ingest.NewProcessor(repo, nil, 10, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := processor.ProcessOnce(ctx); err != nil || n != len(raw) {
+		t.Fatalf("processed = %d, err = %v", n, err)
+	}
+
+	get := func(path string, dest any) {
+		t.Helper()
+		resp, err := client.Get(baseURL + "/omc/api/v1/usage/events" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, resp.StatusCode)
+		}
+		if err := json.NewDecoder(resp.Body).Decode(dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantValues := map[string]string{
+		"fraction": "0.01", "zero": "0", "legacy": "",
+		"same-provider-other-plugin": "unsupported", "same-provider-no-executor": "unsupported",
+	}
+	var page struct {
+		Items []struct {
+			usageEventResponse
+			Plugin     json.RawMessage `json:"plugin_usage"`
+			Structured json.RawMessage `json:"structured_usage"`
+		} `json:"items"`
+	}
+	get("", &page)
+	if len(page.Items) != len(wantValues) {
+		t.Fatalf("listed %d items, want %d", len(page.Items), len(wantValues))
+	}
+	for _, item := range page.Items {
+		want, ok := wantValues[item.RequestID]
+		if !ok || item.CostUSD == nil || *item.CostUSD != 2 || item.Tokens.Total != 1_000_000 || len(item.Structured) != 0 {
+			t.Fatalf("unexpected list row: %+v", item)
+		}
+		var detail struct {
+			Event struct {
+				usageEventResponse
+				Plugin json.RawMessage `json:"plugin_usage"`
+			} `json:"event"`
+		}
+		get(fmt.Sprintf("/%d", item.ID), &detail)
+		var listMeter, detailMeter map[string]json.RawMessage
+		if want == "unsupported" {
+			if len(item.Plugin) != 0 || len(detail.Event.Plugin) != 0 {
+				t.Fatalf("%s: unrelated execution got a meter", item.RequestID)
+			}
+			continue
+		}
+		if err := json.Unmarshal(item.Plugin, &listMeter); err != nil {
+			t.Fatalf("%s: decoding list meter: %v", item.RequestID, err)
+		}
+		if err := json.Unmarshal(detail.Event.Plugin, &detailMeter); err != nil {
+			t.Fatalf("%s: decoding detail meter: %v", item.RequestID, err)
+		}
+		if !reflect.DeepEqual(listMeter, detailMeter) ||
+			string(listMeter["plugin_id"]) != `"omc-workbuddy-oauth"` ||
+			string(listMeter["name"]) != `"omc-workbuddy-oauth:credits"` ||
+			string(listMeter["unit"]) != `"credits"` || string(listMeter["value"]) != want ||
+			detail.Event.CostUSD == nil || *detail.Event.CostUSD != 2 {
+			t.Fatalf("%s: list=%s detail=%s want value=%q", item.RequestID, item.Plugin, detail.Event.Plugin, want)
+		}
 	}
 }
 

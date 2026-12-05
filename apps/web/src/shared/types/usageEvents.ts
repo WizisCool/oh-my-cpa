@@ -20,6 +20,14 @@ export interface UsageEventTokens {
   total: number;
 }
 
+/** A supported plugin's primary meter for one execution. An absent value is unreported. */
+export interface RequestPluginUsage {
+  plugin_id: string;
+  name: string;
+  unit: string;
+  value?: number | null;
+}
+
 export interface UsageEvent {
   /** Present only on single-request reads; older records remain unknown. */
   structured_usage?: StructuredUsageDetails | null;
@@ -97,6 +105,7 @@ export interface UsageEvent {
   has_request_log: boolean;
   /** Request-time locked USD cost; absent means no price was known at ingestion. */
   cost_usd?: number | null;
+  plugin_usage?: RequestPluginUsage;
   pricing_status?: 'priced' | 'unpriced' | 'legacy_unpriced' | 'invalid_price';
   price_version_id?: number | null;
 }

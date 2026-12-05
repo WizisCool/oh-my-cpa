@@ -117,6 +117,33 @@ export async function runRequestListAcceptance({ appURL, page, check }) {
     `key cells on that row=${await oauthRow.locator('.req-provider-key').count()}`,
   );
 
+  // A real price and a real plugin reading coexist on the same persisted request.
+  const meteredRow = page.locator('.request-row').filter({ hasText: 'fixture-workbuddy-credits' });
+  const meterCell = meteredRow.locator('.req-cost-meter');
+  await meterCell.waitFor({ state: 'visible', timeout: 10_000 });
+  check('a metered request row displays actual WorkBuddy credits', await meterCell.textContent() === '0.01 积分');
+  const estimate = page.getByRole('tooltip').filter({ hasText: '模型定价估算' });
+  await meterCell.scrollIntoViewIfNeeded({ timeout: 5_000 });
+  await meteredRow.evaluate((row) => row.focus({ preventScroll: true }));
+  for (let tab = 0; tab < 5; tab++) {
+    await page.keyboard.press('Tab');
+    if (await meterCell.evaluate((cell) => document.activeElement === cell)) break;
+  }
+  await estimate.waitFor({ state: 'visible', timeout: 5_000 });
+  check('the request row exposes the model estimate on keyboard focus', (await estimate.innerText()).includes('$2.00'));
+  await page.keyboard.press('Escape');
+
+  await meteredRow.click();
+  const drawer = page.getByRole('dialog').filter({ has: page.locator('.request-detail-id-text').filter({ hasText: /^fixture-workbuddy-credits$/ }) });
+  const detailMeter = drawer.locator('.request-detail-metrics dd').filter({ hasText: /^0\.01 积分$/ });
+  await detailMeter.waitFor({ state: 'visible', timeout: 10_000 });
+  await detailMeter.hover({ timeout: 5_000 });
+  await estimate.waitFor({ state: 'visible', timeout: 5_000 });
+  check('request detail keeps the same actual credits and model estimate', (await estimate.innerText()).includes('$2.00'));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'hidden', timeout: 5_000 });
+
   // ---- column visibility & SQLite reload persistence ----
   // Exercise real Chromium container queries (`@container reqstream`) and SQLite
   // preference persistence across full page reload.

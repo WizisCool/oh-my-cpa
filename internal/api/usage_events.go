@@ -93,12 +93,22 @@ type usageEventResponse struct {
 		CacheCreation int64 `json:"cache_creation"`
 		Total         int64 `json:"total"`
 	} `json:"tokens"`
-	ResourceID     *string  `json:"resource_id,omitempty"`
-	ResourceName   *string  `json:"resource_name,omitempty"`
-	HasRequestLog  bool     `json:"has_request_log"`
-	CostUSD        *float64 `json:"cost_usd,omitempty"`
-	PricingStatus  string   `json:"pricing_status"`
-	PriceVersionID *int64   `json:"price_version_id,omitempty"`
+	ResourceID     *string              `json:"resource_id,omitempty"`
+	ResourceName   *string              `json:"resource_name,omitempty"`
+	HasRequestLog  bool                 `json:"has_request_log"`
+	CostUSD        *float64             `json:"cost_usd,omitempty"`
+	PluginUsage    *pluginUsageResponse `json:"plugin_usage,omitempty"`
+	PricingStatus  string               `json:"pricing_status"`
+	PriceVersionID *int64               `json:"price_version_id,omitempty"`
+}
+
+// pluginUsageResponse is the primary meter of a supported execution. A missing
+// value means CPA did not report it; it is distinct from an observed zero.
+type pluginUsageResponse struct {
+	PluginID string   `json:"plugin_id"`
+	Name     string   `json:"name"`
+	Unit     string   `json:"unit"`
+	Value    *float64 `json:"value,omitempty"`
 }
 
 func projectUsageEvent(row repository.UsageEventRow) usageEventResponse {
@@ -147,6 +157,9 @@ func projectUsageEvent(row repository.UsageEventRow) usageEventResponse {
 	item.ResourceName = row.ResourceName
 	item.HasRequestLog = row.HasRequestLog
 	item.CostUSD = row.CostUSD
+	if p := row.PluginUsage; p != nil {
+		item.PluginUsage = &pluginUsageResponse{PluginID: p.PluginID, Name: p.Measurement.Name, Unit: p.Measurement.Unit, Value: p.Measurement.Value}
+	}
 	item.PricingStatus = row.PricingStatus
 	item.PriceVersionID = row.PriceVersionID
 	item.Tokens = usageEventTokens(row)
@@ -602,7 +615,7 @@ func (h *Handler) listUsageEvents(writer http.ResponseWriter, request *http.Requ
 		filter.AuthIndexes = dimFilters[repository.UsageDimensionCredential]
 		filter.ClientAgents = resolvedAgents
 	}
-	page, err := h.repo.ListUsageEvents(request.Context(), filter)
+	page, err := h.repo.ListUsageEventsWithPluginUsage(request.Context(), filter)
 	if err != nil {
 		// A filter the repository refuses is still a malformed request. Its own
 		// message names internal columns, so the response stays generic.
@@ -816,6 +829,9 @@ func projectUsageEventDetail(row repository.UsageEventRow, item usageEventRespon
 	}
 	if item.APIKeyAlias != "" {
 		detail["api_key_alias"] = item.APIKeyAlias
+	}
+	if item.PluginUsage != nil {
+		detail["plugin_usage"] = item.PluginUsage
 	}
 	if code := usage.NormalizeFailureCode(row.FailCode); row.Failed && code != "" {
 		detail["fail_code"] = code

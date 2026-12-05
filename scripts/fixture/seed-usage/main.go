@@ -23,6 +23,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
@@ -60,6 +61,8 @@ const (
 	// at an index no credential claims, so the acceptance run can require the row to
 	// print nothing rather than a guess.
 	providerKeyRecord = 2
+	meteredRecord     = 4
+	meteredModel      = "fixture-metered-model"
 )
 
 // The credential auth indexes the fake CPA publishes for its codex list, and the
@@ -149,6 +152,13 @@ func ensureInstance(ctx context.Context, repo *repository.Repository) error {
 // catches a regression back to recording order.
 func seedList(ctx context.Context, repo *repository.Repository) error {
 	now := time.Now().UTC()
+	prices := []pricing.ModelPrice{{Model: meteredModel, PromptPricePer1M: 2000, PriceMultiplier: 1, Source: pricing.SourceManual}}
+	if err := repo.UpsertModelPrices(ctx, prices); err != nil {
+		return fmt.Errorf("seed meter fixture's model price: %w", err)
+	}
+	if err := repo.SeedModelPriceHistoryBackfill(ctx, prices, now.Add(-time.Hour).UnixMilli()); err != nil {
+		return fmt.Errorf("seed meter fixture's request-time price: %w", err)
+	}
 	fastRecords := totalRecords - 2
 	span := fastRequestOldestMinutesAgo - fastRequestNewestMinutesAgo
 	events := make([]usage.Event, 0, totalRecords)
@@ -181,6 +191,9 @@ func seedList(ctx context.Context, repo *repository.Repository) error {
 		if isUnclaimedKey {
 			eventKey = "fixture-provider-key-absent"
 		}
+		if index == meteredRecord {
+			eventKey = "fixture-workbuddy-credits"
+		}
 		event := fixtureEvent(
 			eventKey,
 			now.Add(-time.Duration(minutesAgo)*time.Minute),
@@ -197,6 +210,18 @@ func seedList(ctx context.Context, repo *repository.Repository) error {
 			event.AuthIndex = fixtureProviderIndex
 			if isUnclaimedKey {
 				event.AuthIndex = fixtureUnclaimedIndex
+			}
+		}
+		if index == meteredRecord {
+			event.Provider = "workbuddy"
+			event.ExecutorType = "plugin:omc-workbuddy-oauth"
+			event.AuthIndex = "fixture-workbuddy"
+			event.Model = meteredModel
+			event.InputTokens = 1000
+			event.OutputTokens = event.TotalTokens - event.InputTokens
+			credits := 0.01
+			event.PluginMeasurements = []usage.PluginMeasurement{
+				{Name: "omc-workbuddy-oauth:credits", Unit: "credits", Value: &credits},
 			}
 		}
 		events = append(events, event)

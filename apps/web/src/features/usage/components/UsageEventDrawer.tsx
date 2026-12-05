@@ -1,7 +1,7 @@
 import { StructuredUsageView } from './StructuredUsageView';
-import { formatCurrency } from '../../../shared/types/currencyDisplay';
+import { requestCostReading } from './requestCostReading';
 import { useDisplayCurrency } from '../../../shared/types/CurrencyDisplayContext';
-import { TokenAccountingNote, tokenAccountingMessage } from './TokenAccountingNote';
+import { TokenAccountingNote } from './TokenAccountingNote';
 import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import React from 'react';
 import { DeclarativeTabs } from '@/shared/components/common/DeclarativeTabs';
@@ -42,7 +42,7 @@ import { copyText } from '../../../shared/utils/clipboard';
 import { saveBlob } from '../../../shared/utils/download';
 import { displayEffortName } from '../../../shared/theme/effortScale';
 import { durationScaleMix } from '../../../shared/theme/durationScale';
-import { useT } from '../../../shared/i18n';
+import { useI18n } from '../../../shared/i18n';
 import { maskKeyText } from '../../../shared/utils/maskKey';
 import { useTokenDisplayStyle } from '../../../shared/types/tokenDisplayContext';
 import { ModelMark } from '../../../shared/components/ModelMark';
@@ -118,7 +118,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
 }) => {
   useTimeZone();
   const { currency } = useDisplayCurrency();
-  const t = useT();
+  const { lang, t } = useI18n();
   // The drawer's token cards follow the console's unit style; the values are
   // exact counts, so the full form is what this surface prints.
   const { style: tokenStyle, modelView, tpsMode } = useTokenDisplayStyle();
@@ -163,6 +163,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
     formatError: (error) => t('events.enable_request_log_failed', { msg: describeError(error) }),
   });
   const event = result.data?.event;
+  const cost = event ? requestCostReading(event, currency, lang, t) : null;
   const failureCause = requestFailureCause(undefined, event?.fail_code);
   const identity = event ? resolveCredential(event, credentials) : undefined;
   // The credential's readable label. It is the same projection the list prints, so an
@@ -455,12 +456,20 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
                 <dd data-tip={formatTokensFull(event.tokens.total)}>{formatTokens(event.tokens.total, tokenStyle)}</dd>
               </div>
               <div>
-                <dt>{t('events.col_cost')}</dt>
-                {event.cost_usd != null ? (
-                  <dd>{formatCurrency(event.cost_usd, currency)}</dd>
+                <dt>{t(cost?.kind === 'metered' ? 'events.metered_usage' : 'events.col_cost')}</dt>
+                {cost?.kind === 'metered' ? (
+                  <Tooltip card={cost.estimate}>
+                    <dd
+                      tabIndex={0}
+                      className={cost.value === null ? 'terminal-muted' : undefined}
+                    >
+                      {cost.value ?? <><span aria-hidden="true">—</span><span className="sr-only">{t('events.metered_usage_not_reported')}</span></>}
+                    </dd>
+                  </Tooltip>
+                ) : cost?.kind === 'estimated' ? (
+                  <dd>{cost.value}</dd>
                 ) : (
-                  // Incomplete token counts are why such a request has no cost, and pricing cannot add one.
-                  <Tooltip title={event.token_accounting && event.token_accounting.status !== 'complete' ? tokenAccountingMessage(t, event.token_accounting) : t('events.cost_unpriced')}>
+                  <Tooltip title={cost?.reason}>
                     <dd tabIndex={0} className="terminal-muted">{t('events.cost_unpriced_short')}</dd>
                   </Tooltip>
                 )}

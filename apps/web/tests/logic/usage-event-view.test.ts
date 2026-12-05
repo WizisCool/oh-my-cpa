@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { eventClientId } from '../../src/shared/types/clientAgents';
+import { makeT } from '../../src/shared/i18n';
+import { USD_CURRENCY } from '../../src/shared/types/currencyDisplay';
+import { requestCostReading } from '../../src/features/usage/components/requestCostReading';
 import {
   readEventQuery,
   readFilterParams,
@@ -104,6 +107,27 @@ import { cacheScaleMix, formatCacheRate, MAX_CACHE_RATE } from '../../src/shared
 import { DURATION_SCALE_MAX_MS, durationScaleMix, durationScalePosition } from '../../src/shared/theme/durationScale.ts';
 import { twoStopMix } from '../../src/shared/theme/twoStopMix.ts';
 import { test } from 'vitest';
+
+test('a plugin meter is the main reading and the model estimate stays separate', () => {
+  const t = makeT('zh');
+  const meter = { plugin_id: 'test-plugin', name: 'test-plugin:credits', unit: 'credits' };
+  const priced = { cost_usd: 2 };
+  const estimate = { rows: [{ label: '模型定价估算', value: '$2.00', isFigure: true }], notes: undefined };
+  for (const [value, formatted] of [[0.01, '0.01 积分'], [0, '0 积分'], [undefined, null], [0.00001, '0.00001 积分']] as const) {
+    assert.deepEqual(requestCostReading({ ...priced, plugin_usage: { ...meter, value } }, USD_CURRENCY, 'zh', t), {
+      kind: 'metered', value: formatted, estimate,
+    });
+  }
+  const unpriced = requestCostReading({ plugin_usage: { ...meter, value: 1 } }, USD_CURRENCY, 'zh', t);
+  assert.equal(unpriced.kind, 'metered');
+  if (unpriced.kind === 'metered') {
+    assert.equal(unpriced.value, '1 积分');
+    assert.equal(unpriced.estimate.rows?.[0]?.value, t('events.cost_unpriced_short'));
+    assert.deepEqual(unpriced.estimate.notes, [t('events.cost_unpriced')]);
+  }
+  assert.deepEqual(requestCostReading(priced, USD_CURRENCY, 'zh', t), { kind: 'estimated', value: '$2.00' });
+  assert.deepEqual(requestCostReading({}, USD_CURRENCY, 'zh', t), { kind: 'unpriced', reason: t('events.cost_unpriced') });
+});
 
 test('request provider artwork follows the credential issuing portal', () => {
   const globalLogo = 'https://cdn.example.test/qoder.svg';

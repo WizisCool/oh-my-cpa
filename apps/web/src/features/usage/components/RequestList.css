@@ -601,8 +601,8 @@
 .req-bar-seg.is-input, .req-swatch.is-input { background: var(--token-seg-input); }
 .req-bar-seg.is-reasoning, .req-swatch.is-reasoning { background: var(--token-seg-reasoning); }
 .req-bar-seg.is-output, .req-swatch.is-output { background: var(--token-seg-output); }
-/* Column 8: Cost — locked to the request-time price; an unpriced model stays
-   "—" because zero would fake free usage. */
+/* Cost reads the request-time estimate or the plugin meter. Either shows a
+   dash when absent, so an unknown amount does not look like an observed zero. */
 .req-col-cost {
   gap: 2px;
 }
@@ -616,6 +616,12 @@
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A meter's unit can wrap below the amount without widening the cost track. */
+.req-cost-meter {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-block-size: 2lh;
 }
 .req-cost-none {
   color: var(--muted);

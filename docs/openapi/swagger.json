@@ -21403,6 +21403,9 @@
         "model_substituted": {
           "type": "boolean"
         },
+        "plugin_usage": {
+          "$ref": "#/definitions/api.pluginUsageResponse"
+        },
         "price_version_id": {
           "type": "integer"
         },
@@ -23941,6 +23944,23 @@
         }
       }
     },
+    "api.pluginUsageResponse": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "plugin_id": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        }
+      }
+    },
     "api.pricingCandidateDTO": {
       "type": "object",
       "properties": {
@@ -25167,6 +25187,9 @@
         },
         "model_substituted": {
           "type": "boolean"
+        },
+        "plugin_usage": {
+          "$ref": "#/definitions/api.pluginUsageResponse"
         },
         "price_version_id": {
           "type": "integer"

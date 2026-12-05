@@ -1,17 +1,16 @@
-import { formatCurrency } from '../../../shared/types/currencyDisplay';
+import { requestCostReading } from './requestCostReading';
 import type { TipRow } from '../../../shared/components/common/tipCard';
 import { requestTipCard } from './RequestTooltip';
 import { tokenComposition, tokenSegmentColor, TOKEN_SEGMENT_LABELS } from '../../../shared/types/requestDetailSummary';
 import { formatModelShare } from '../../../shared/types/dashboardModels';
 import { useDisplayCurrency } from '../../../shared/types/CurrencyDisplayContext';
-import { tokenAccountingMessage } from './TokenAccountingNote';
 import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import React from 'react';
 
 import { NonStreamOutlined, WebsocketOutlined, ThunderboltFilled, CopyOutlined, DollarOutlined, RightOutlined, SwapOutlined } from '../../../shared/components/icons';
 import { formatRequestTimestamp } from './requestTimestamp';
 import { ProviderBrandIcon } from '../../../shared/components/LobeIcon';
-import { useT } from '../../../shared/i18n';
+import { useI18n } from '../../../shared/i18n';
 import { useOpenPriceEditor } from '../../pricing/components/PricingEditorContext';
 import { copyText } from '../../../shared/utils/clipboard';
 import { maskKeyText } from '../../../shared/utils/maskKey';
@@ -97,12 +96,13 @@ export const RequestRow = React.memo<RequestRowProps>(
     columnOrder = REQUEST_COLUMN_IDS,
   }) => {
     const timeZone = useTimeZone();
-    const t = useT();
+    const { lang, t } = useI18n();
     const toast = useToast();
     const openPriceEditor = useOpenPriceEditor();
     // The console-wide token unit style: the list scans compactly while every
     // accessible name keeps the exact count.
     const { currency } = useDisplayCurrency();
+    const cost = requestCostReading(event, currency, lang, t);
   const { style: tokenStyle, tpsMode, modelView, showModelIcons } = useTokenDisplayStyle();
     const isCallView = modelView === 'call';
     const callModel = event.model_alias || event.model;
@@ -482,15 +482,20 @@ export const RequestRow = React.memo<RequestRowProps>(
         // Missing prices can be configured for future requests; unresolved
         // accounting cannot be repaired by changing the model's price.
         <div key="cost" className={`req-col req-col-cost ${requestColumnAlignClass('cost')}`}>
-          <span className="req-mobile-label">{t('events.col_cost')}</span>
-          {event.cost_usd != null ? (
-            <strong className="req-cost-val">{formatCurrency(event.cost_usd, currency)}</strong>
+          <span className="req-mobile-label">{t(cost.kind === 'metered' ? 'events.metered_usage' : 'events.col_cost')}</span>
+          {cost.kind === 'metered' ? (
+            <strong
+              className={cost.value === null ? 'req-cost-val req-cost-meter req-cost-none' : 'req-cost-val req-cost-meter'}
+              tabIndex={0}
+              {...requestTipCard(cost.estimate)}
+            >
+              {cost.value ?? <><span aria-hidden="true">—</span><span className="sr-only">{t('events.metered_usage_not_reported')}</span></>}
+            </strong>
+          ) : cost.kind === 'estimated' ? (
+            <strong className="req-cost-val">{cost.value}</strong>
           ) : (
             <>
-              <span
-                className="req-cost-none"
-                data-request-tooltip={event.token_accounting && event.token_accounting.status !== 'complete' ? tokenAccountingMessage(t, event.token_accounting) : t('events.cost_unpriced')}
-              >
+              <span className="req-cost-none" data-request-tooltip={cost.reason}>
                 —
               </span>
               {openPriceEditor && event.model && event.model !== 'unknown' && event.pricing_status !== 'legacy_unpriced' && (!event.token_accounting || event.token_accounting.status === 'complete') && (

@@ -199,6 +199,7 @@ type UsageEventFilter struct {
 // UsageEventRow is one stored request record.
 type UsageEventRow struct {
 	StructuredUsage *usage.StructuredUsageDetails `json:"structured_usage,omitempty"`
+	PluginUsage     *usage.PluginUsage            `json:"-"`
 	Accounting      *usage.TokenAccounting        `json:"token_accounting,omitempty"`
 	ID              int64                         `json:"id"`
 	InstanceID      string                        `json:"instance_id"`
@@ -399,6 +400,16 @@ func (r *Repository) ListUsageEvents(ctx context.Context, filter UsageEventFilte
 	}
 	page.ArrivedCount = arrivedCount
 	return page, nil
+}
+
+// ListUsageEventsWithPluginUsage adds the console's plugin metering projection
+// to the current page without changing the shared request query.
+func (r *Repository) ListUsageEventsWithPluginUsage(ctx context.Context, filter UsageEventFilter) (UsageEventPage, error) {
+	page, err := r.ListUsageEvents(ctx, filter)
+	if err != nil {
+		return page, err
+	}
+	return page, r.attachPluginUsage(ctx, page.Items)
 }
 
 // usageEventListSelect is the list projection of a request record: every column
@@ -603,7 +614,7 @@ func (r *Repository) GetUsageEvent(ctx context.Context, id int64) (UsageEventRow
 	if err != nil {
 		return row, err
 	}
-	row.StructuredUsage, err = decodeStoredStructuredUsage(structuredUsage)
+	row.StructuredUsage, row.PluginUsage, err = decodeStoredStructuredUsage(structuredUsage, row.ExecutorType)
 	if err != nil {
 		return row, err
 	}
