@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"fmt"
-	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
 func TestVertexAPIKeyAndModelOpenAPIOptionsRoundTrip(t *testing.T) {
@@ -139,5 +141,95 @@ func TestVertexGroupedUpdateVerifiesSliceWithFollowingNeighborGroup(t *testing.T
 	fixture.state.mu.Unlock()
 	if len(rows) != 3 || rows[0]["openapi"] != false || rows[1]["openapi"] != false || rows[2]["api-key"] != "vx-k3" {
 		t.Fatalf("unexpected vertex rows after grouped update: %#v", rows)
+	}
+}
+
+func TestVertexGroupedUpdateReadFailureQueuesAndRecoversOnlyAfterBothChecksPass(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	ctx := context.Background()
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"vertex": {
+			{
+				"name": "vx-group-1",
+				"keys": []any{
+					map[string]any{"api-key": "vx-k1", "openapi": true, "openapi-location": "global"},
+				},
+			},
+			{
+				"name": "vx-neighbor",
+				"keys": []any{
+					map[string]any{"api-key": "vx-k-neighbor", "openapi": false},
+				},
+			},
+		},
+	}
+	*fixture.state.providerList("vertex") = flattenGroups("vertex", fixture.state.storedGroups["vertex"], []map[string]any{
+		{"api-key": "vx-k1", "auth-index": "va-1"},
+		{"api-key": "vx-k-neighbor", "auth-index": "va-neighbor"},
+	})
+	fixture.state.mu.Unlock()
+	if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, `{"vertex-0":"Google","vertex-1":"Anthropic"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate CPA committing resize of vertex-0 (1 -> 2 keys with openapi=false, location=us-central1)
+	// while readback transiently failed, leaving a pending Vertex remap.
+	isOpenAPI := false
+	fixture.handler.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
+		Kind:          pendingRemapUpdate,
+		TargetFamily:  "vertex",
+		ExpectedIndex: 0,
+		OldSize:       1,
+		ExpectedKeys: buildPendingRemapKeysForNative(fixture.handler.cipher, management.ConfigFamilyVertex, []management.ConfigAPIKey{
+			{APIKey: "vx-k1"},
+			{APIKey: "vx-k2"},
+		}),
+		ExpectedVertex: buildPendingVertexExpectations(fixture.handler.cipher, management.ConfigFamilyVertex, []management.ConfigAPIKey{
+			{APIKey: "vx-k1", OpenAPI: &isOpenAPI, OpenAPILocation: "us-central1"},
+			{APIKey: "vx-k2", OpenAPI: &isOpenAPI, OpenAPILocation: "us-central1"},
+		}),
+		Positions: map[int]int{0: 0},
+		Edit:      persistedMetadataEdit{Name: "Vertex Resized"},
+	})
+
+	// If membership matches [vx-k1, vx-k2] but Vertex OpenAPI settings still mismatch (openapi=true),
+	// reconciliation must NOT apply the remap yet.
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups["vertex"][0]["keys"] = []any{
+		map[string]any{"api-key": "vx-k1", "openapi": true, "openapi-location": "global"},
+		map[string]any{"api-key": "vx-k2", "openapi": true, "openapi-location": "global"},
+	}
+	*fixture.state.providerList("vertex") = flattenGroups("vertex", fixture.state.storedGroups["vertex"], *fixture.state.providerList("vertex"))
+	fixture.state.mu.Unlock()
+
+	resp, raw := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET with mismatched vertex settings = %d %s", resp.StatusCode, raw)
+	}
+	if !fixture.handler.hasPendingConnectionRemaps(ctx) {
+		t.Fatal("pending Vertex remap applied while OpenAPI settings still mismatched")
+	}
+
+	// Once BOTH Vertex settings AND group membership verify, reconciliation applies and shifts neighbor icon!
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups["vertex"][0]["keys"] = []any{
+		map[string]any{"api-key": "vx-k1", "openapi": false, "openapi-location": "us-central1"},
+		map[string]any{"api-key": "vx-k2", "openapi": false, "openapi-location": "us-central1"},
+	}
+	*fixture.state.providerList("vertex") = flattenGroups("vertex", fixture.state.storedGroups["vertex"], *fixture.state.providerList("vertex"))
+	fixture.state.mu.Unlock()
+
+	resp, raw = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET after vertex settings verified = %d %s", resp.StatusCode, raw)
+	}
+	if fixture.handler.hasPendingConnectionRemaps(ctx) {
+		t.Fatal("pending Vertex remap did not drain after both checks passed")
+	}
+	gotIcons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+	gotNames, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+	if gotIcons["vertex-0"] != "Google" || gotIcons["vertex-2"] != "Anthropic" || gotNames["vertex-0"] != "Vertex Resized" || gotNames["vertex-1"] != "Vertex Resized" {
+		t.Fatalf("Vertex remap metadata mismatch: icons=%#v names=%#v", gotIcons, gotNames)
 	}
 }

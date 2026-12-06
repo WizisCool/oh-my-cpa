@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -166,7 +167,7 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 						return nil, err
 					}
 				}
-				if err := verifyConnectionMembership(configKeysAuthIndexes(liveGroup), req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
+				if err := verifyConnectionMembership(h.configKeysMemberTokens(spec.Family, liveGroup), req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 					return nil, err
 				}
 				management.ApplyGroupDisabledState(&storedGroup, req.Disabled)
@@ -177,7 +178,7 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 	}
 	switch req.Family {
 	case openAICompatibilityFamily:
-		return gatedProviderListWrite(h, ctx,
+		return gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
 			func(ctx context.Context) ([]management.OpenAICompatibility, error) {
 				return client.EditableOpenAICompatibility(ctx)
 			},
@@ -197,7 +198,7 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 					return err
 				}
 				if len(req.ExpectedAuthIndexes) > 0 {
-					if err := verifyConnectionMembership(openAICompatAuthIndexes((*list)[req.Index]), "", req.ExpectedAuthIndexes, false); err != nil {
+					if err := verifyConnectionMembership(h.openAICompatMemberTokens((*list)[req.Index]), "", req.ExpectedAuthIndexes, false); err != nil {
 						return err
 					}
 				}
@@ -217,7 +218,7 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 // excluded-models; anything else only repaints the UI while the gateway keeps
 // routing — that is exactly the fallback leak this used to cause.
 func (h *Handler) writeConfigKeyProviderStatus(ctx context.Context, client *management.Client, spec providerConfigFamilySpec, req patchProviderStatusRequest) error {
-	return gatedProviderListWrite(h, ctx,
+	return gatedProviderListWrite(h, ctx, []string{string(spec.Family)},
 		func(ctx context.Context) ([]management.ConfigAPIKey, error) {
 			return client.EditableConfigAPIKeys(ctx, spec.Family)
 		},
@@ -246,6 +247,9 @@ func (h *Handler) writeConfigKeyProviderStatus(ctx context.Context, client *mana
 // onto the in-memory StateCoordinator projection in <1ms and schedules a 250ms
 // debounced flush, attaching the deferred outcome audit atomically under the same lock.
 func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patchProviderStatusRequest, targetID string) (uint64, bool, error) {
+	if h.hasPendingConnectionRemapsFor(request.Context(), req.Family) {
+		return 0, false, nil
+	}
 	details := map[string]any{"disabled": req.Disabled}
 	if spec, ok := lookupProviderConfigFamily(req.Family); ok {
 		domain := statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(spec.Family))
@@ -297,7 +301,7 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 				return err
 			}
 			if len(req.ExpectedAuthIndexes) > 0 {
-				if err := verifyConnectionMembership(openAICompatAuthIndexes(state.OpenAICompat[req.Index]), "", req.ExpectedAuthIndexes, false); err != nil {
+				if err := verifyConnectionMembership(h.openAICompatMemberTokens(state.OpenAICompat[req.Index]), "", req.ExpectedAuthIndexes, false); err != nil {
 					return err
 				}
 			}
@@ -320,8 +324,9 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			state.ProviderToggleSeq++
 			selector := openAIToggleSelector(req.Index, state.OpenAICompat[req.Index].Name)
 			state.PendingOpenAIToggles[selector] = pendingProviderToggle{
-				Disabled: req.Disabled,
-				Seq:      state.ProviderToggleSeq,
+				Disabled:        req.Disabled,
+				Seq:             state.ProviderToggleSeq,
+				ExpectedMembers: slices.Clone(req.ExpectedAuthIndexes),
 			}
 			return nil
 		})

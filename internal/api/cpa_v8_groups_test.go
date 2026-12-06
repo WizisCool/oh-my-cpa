@@ -44,7 +44,8 @@ func serveProviderGroups(writer http.ResponseWriter, request *http.Request, list
 			return false
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		if len(*list) == 0 {
+		groups, hasStored := storedGroups[family]
+		if len(*list) == 0 && (!hasStored || len(groups) == 0) {
 			writer.WriteHeader(http.StatusNotFound)
 			_, _ = writer.Write([]byte(`{"error":"not_found"}`))
 			return true
@@ -58,7 +59,6 @@ func serveProviderGroups(writer http.ResponseWriter, request *http.Request, list
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 			return true
 		}
-		groups, hasStored := storedGroups[family]
 		if !hasStored {
 			groups = groupFlatList(family, genericEntries(*list))
 		}

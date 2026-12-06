@@ -225,7 +225,7 @@ func TestProviderProtocolChangePreservesKeyOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := convertProviderFamily(management.ProviderFamilyEntry{Compatibility: &source}, "codex", request, nil, policy, nil)
+	result, err := (&Handler{}).convertProviderFamily(management.ProviderFamilyEntry{Compatibility: &source}, openAICompatibilityFamily, "codex", request, nil, policy, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -706,6 +706,188 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 		}
 		if gotWebsites["claude-1"] != "https://site-1.test" {
 			t.Fatalf("retained key 1 website lost on move: %#v", gotWebsites)
+		}
+	})
+
+	t.Run("mixed_status_group_drop_enabled_preserves_retained_disabled_in_compat", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":     "mixed-status",
+				"base-url": "https://mixed.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "mk-disabled", "excluded-models": []any{"*"}},
+					map[string]any{"api-key": "mk-enabled"},
+				},
+			}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "mk-disabled", "auth-index": "ma-1"},
+			{"api-key": "mk-enabled", "auth-index": "ma-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Editor opens with disabled=false (group is not all-disabled), drops enabled key 1,
+		// and moves retained disabled key 0 to openai-compatibility without toggling disabled.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"openai-compatibility","name":"Retained Disabled","base_url":"https://mixed.test/v1","disabled":false,"expected_auth_indexes":["ma-1","ma-2"],"keys":[{"source_index":0,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("move retaining disabled key = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		moved := fixture.state.oaiProviders[len(fixture.state.oaiProviders)-1]
+		fixture.state.mu.Unlock()
+		if disabled, _ := moved["disabled"].(bool); !disabled {
+			t.Fatalf("retained disabled key was silently enabled on compat move: %#v", moved)
+		}
+	})
+
+	t.Run("compat_to_native_move_with_unindexed_key_still_requires_confirmation", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.oaiProviders = []map[string]any{{
+			"name":     "unindexed-relay",
+			"base-url": "https://relay.test/v1",
+			"api-key-entries": []map[string]any{
+				{"api-key": "uk-1", "auth-index": "ua-1"},
+				{"api-key": "uk-2", "auth-index": ""},
+			},
+		}}
+		fixture.state.mu.Unlock()
+
+		// Omitting expected_auth_indexes while removing key 1 must be refused (409) even though key 1 has no live auth_index.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			`{"family":"codex","expected_name":"unindexed-relay","name":"Moved","base_url":"https://relay.test/v1","keys":[{"source_index":0,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), providerStaleIdentityCode) {
+			t.Fatalf("unconfirmed compat->native removal with unindexed key = %d %s, want 409 %s", resp.StatusCode, payload, providerStaleIdentityCode)
+		}
+
+		// Reading membership_tokens via GET ?connection=true allows confirmed removal.
+		listResp, listBody := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if listResp.StatusCode != http.StatusOK {
+			t.Fatalf("list connection = %d %s", listResp.StatusCode, listBody)
+		}
+		var list ManagementProviderListResponseDTO
+		if err := json.Unmarshal(listBody, &list); err != nil {
+			t.Fatal(err)
+		}
+		var tokens []string
+		for _, item := range list.Providers {
+			if item.ID == "openai-compat-0" {
+				tokens = item.MembershipTokens
+			}
+		}
+		tokensJSON, _ := json.Marshal(tokens)
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			fmt.Sprintf(`{"family":"codex","expected_name":"unindexed-relay","expected_auth_indexes":%s,"name":"Moved","base_url":"https://relay.test/v1","keys":[{"source_index":0,"api_key":""}]}`, tokensJSON))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("confirmed compat->native removal with membership_tokens = %d %s", resp.StatusCode, payload)
+		}
+	})
+
+	t.Run("grouped_move_verifies_destination_position_when_runtime_lagged_and_recovers_vertex_readback", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		// Stored codex already has existing group (hidden before reload while codex runtime is empty).
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{"name": "codex-existing", "base-url": "https://existing.test/v1", "keys": []any{map[string]any{"api-key": "existing-k"}}},
+			},
+			"claude": {
+				{"name": "claude-src", "base-url": "https://src.test/v1", "keys": []any{map[string]any{"api-key": "moved-k1"}, map[string]any{"api-key": "moved-k2"}}},
+			},
+		}
+		fixture.state.codexProviders = []map[string]any{} // lagging runtime: len == 0!
+		fixture.state.claudeProviders = flattenGroups("claude", fixture.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "moved-k1", "auth-index": "cl-1"},
+			{"api-key": "moved-k2", "auth-index": "cl-2"},
+		})
+		fixture.state.mu.Unlock()
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, `{"codex-0":"ExistingIcon","claude-0":"MovedIcon"}`); err != nil {
+			t.Fatal(err)
+		}
+
+		// Move claude-0 -> codex: pre-write codex runtime was 0, post-write runtime has [existing-k, moved-k1, moved-k2].
+		// Must verify codex-1..codex-2 and preserve codex-0's ExistingIcon!
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/claude-0?connection=true",
+			`{"family":"codex","name":"Moved Codex","base_url":"https://src.test/v1","expected_auth_indexes":["cl-1","cl-2"],"keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("move with lagging dest runtime = %d %s", resp.StatusCode, payload)
+		}
+		var result struct {
+			ID  string   `json:"id"`
+			IDs []string `json:"ids"`
+		}
+		if err := json.Unmarshal(payload, &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.ID != "codex-1" || !reflect.DeepEqual(result.IDs, []string{"codex-1", "codex-2"}) {
+			t.Fatalf("move returned unverified destination IDs: %+v, want codex-1 [codex-1 codex-2]", result)
+		}
+		gotIcons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		if gotIcons["codex-0"] != "ExistingIcon" || gotIcons["codex-1"] != "MovedIcon" {
+			t.Fatalf("move overwrote existing destination icon: %#v", gotIcons)
+		}
+
+		// Now test durable pending move reconciliation on Vertex readback failure!
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups["gemini"] = []map[string]any{
+			{"name": "gem-src", "base-url": "https://gem.test/v1", "keys": []any{map[string]any{"api-key": "vg-k1"}}},
+		}
+		fixture.state.geminiProviders = flattenGroups("gemini", fixture.state.storedGroups["gemini"], []map[string]any{
+			{"api-key": "vg-k1", "auth-index": "vga-1"},
+		})
+		fixture.state.storedGroups["vertex"] = []map[string]any{}
+		*fixture.state.providerList("vertex") = []map[string]any{}
+		fixture.state.mu.Unlock()
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, `{"gemini-0":"VertexMovedIcon"}`); err != nil {
+			t.Fatal(err)
+		}
+		// Record a pending move (simulating CPA committing gemini->vertex while Vertex readback failed).
+		isOpenAPI := false
+		fixture.handler.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
+			Kind:          pendingRemapMove,
+			SourceFamily:  "gemini",
+			SourceID:      "gemini-0",
+			SourceCount:   1,
+			TargetFamily:  "vertex",
+			IsGroupedMove: true,
+			Positions:     map[int]int{0: 0},
+			ExpectedKeys:  buildPendingRemapKeysForNative(fixture.handler.cipher, management.ConfigFamilyVertex, []management.ConfigAPIKey{{APIKey: "vg-k1"}}),
+			ExpectedVertex: buildPendingVertexExpectations(fixture.handler.cipher, management.ConfigFamilyVertex, []management.ConfigAPIKey{
+				{APIKey: "vg-k1", OpenAPI: &isOpenAPI, OpenAPILocation: "global"},
+			}),
+			Edit: persistedMetadataEdit{Name: "Vertex Recovered"},
+		})
+		// While Vertex readback still disagrees (empty), writes to gemini or vertex are blocked (503).
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-0/name?connection=true",
+			`{"name":"Blocked","expected_auth_indexes":["vga-1"]}`)
+		if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(payload), providerMetadataUnverifiedCode) {
+			t.Fatalf("source family write during pending Vertex move = %d %s, want 503", resp.StatusCode, payload)
+		}
+		// Once CPA reflects the committed Vertex move with matching OpenAPI settings, GET reconciles once!
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups["gemini"] = []map[string]any{}
+		fixture.state.geminiProviders = []map[string]any{}
+		fixture.state.storedGroups["vertex"] = []map[string]any{
+			{"name": "vertex-1", "keys": []any{map[string]any{"api-key": "vg-k1", "openapi": false, "openapi-location": "global"}}},
+		}
+		*fixture.state.providerList("vertex") = flattenGroups("vertex", fixture.state.storedGroups["vertex"], nil)
+		fixture.state.mu.Unlock()
+
+		resp, payload = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("recovery GET after Vertex move = %d %s", resp.StatusCode, payload)
+		}
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("pending Vertex move remap did not drain after matching readback")
+		}
+		gotIcons, _ = fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		gotNames, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+		if gotIcons["vertex-0"] != "VertexMovedIcon" || gotIcons["gemini-0"] != "" || gotNames["vertex-0"] != "Vertex Recovered" {
+			t.Fatalf("Vertex move recovery metadata mismatch: icons=%#v names=%#v", gotIcons, gotNames)
 		}
 	})
 }

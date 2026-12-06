@@ -237,6 +237,7 @@ func writeProviderWriteError(writer http.ResponseWriter, err error) {
 func gatedProviderListWrite[T any](
 	h *Handler,
 	ctx context.Context,
+	families []string,
 	read func(context.Context) (T, error),
 	update func(context.Context, T) error,
 	mutate func(*T) error,
@@ -253,7 +254,9 @@ func gatedProviderListWrite[T any](
 	if err := h.flushCoordinatorUnderProviderGate(ctx); err != nil {
 		return err
 	}
-	h.reconcilePendingConnectionRemapsLocked(ctx)
+	if err := h.reconcilePendingConnectionRemapsLocked(ctx, families...); err != nil {
+		return err
+	}
 
 	if check, ok := ctx.Value(providerPreconditionKey{}).(func(context.Context) error); ok {
 		if err := check(ctx); err != nil {

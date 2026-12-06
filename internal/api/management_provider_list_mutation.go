@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -17,7 +18,7 @@ func (h *Handler) appendOpenAICompatibilityGated(
 	afterUpdate func(context.Context, []management.OpenAICompatibility) error,
 ) ([]management.OpenAICompatibility, error) {
 	var updated []management.OpenAICompatibility
-	err := gatedProviderListWrite(h, ctx,
+	err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
 		func(ctx context.Context) ([]management.OpenAICompatibility, error) {
 			return client.EditableOpenAICompatibility(ctx)
 		},
@@ -38,23 +39,25 @@ func (h *Handler) appendOpenAICompatibilityGated(
 // family is a runtime value, so a new credential list needs no new code path.
 
 // appendConfigKeyProviders saves every submitted credential as one CPA v8
-// configuration group in a single write window. Post-write Vertex verification
-// runs inside afterUpdate so any verification failure after CPA commits triggers
-// coordinator and key-mask invalidation and skips persisting local overlays.
+// configuration group in a single write window, verifies the created runtime
+// positions (and Vertex OpenAPI policy) via post-write readback before
+// returning IDs or writing local metadata, and records a durable pending remap
+// if CPA readback fails or lags behind the committed stored configuration.
 func (h *Handler) appendConfigKeyProviders(
 	ctx context.Context,
 	client *management.Client,
 	spec providerConfigFamilySpec,
 	group management.StoredConfigKeyGroup,
 	expectedEntries []management.ConfigAPIKey,
-	afterUpdate func(context.Context, int) error,
-) error {
-	start := 0
-	return gatedProviderListWrite(h, ctx,
+	meta providerMetadataEdit,
+) ([]string, error) {
+	expectedKeys := buildPendingRemapKeysForNative(h.cipher, spec.Family, expectedEntries)
+	expectedVertex := buildPendingVertexExpectations(h.cipher, spec.Family, expectedEntries)
+	var createdIDs []string
+	err := gatedProviderListWrite(h, ctx, []string{string(spec.Family)},
 		func(context.Context) (struct{}, error) { return struct{}{}, nil },
 		func(ctx context.Context, _ struct{}) error {
-			var err error
-			start, err = client.AppendConfigKeyGroup(ctx, spec.Family, group, func(existing []management.ConfigAPIKey) error {
+			_, err := client.AppendConfigKeyGroup(ctx, spec.Family, group, func(existing []management.ConfigAPIKey) error {
 				return verifyConfigProviderKeys(existing, expectedEntries, -1)
 			})
 			if err != nil {
@@ -64,14 +67,34 @@ func (h *Handler) appendConfigKeyProviders(
 		},
 		func(*struct{}) error { return nil },
 		func(ctx context.Context, _ struct{}) error {
-			if err := verifyVertexConnectionSettings(ctx, client, spec.Family, start, expectedEntries, true); err != nil {
-				return err
+			actualStart, applied, isReadErr, matched := h.verifyNativeTailReadback(ctx, client, spec, expectedKeys, expectedVertex, true)
+			if !matched && isReadErr {
+				actualStart, applied, _, matched = h.verifyNativeTailReadback(ctx, client, spec, expectedKeys, expectedVertex, true)
 			}
-			if afterUpdate != nil {
-				return afterUpdate(ctx, start)
+			if !matched {
+				h.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
+					Kind:           pendingRemapCreate,
+					TargetFamily:   string(spec.Family),
+					ExpectedKeys:   expectedKeys,
+					ExpectedVertex: expectedVertex,
+					Edit:           persistedEditFrom(meta),
+				})
+				return newProviderWriteErrorWithCode(
+					http.StatusBadGateway,
+					"the created connection could not be matched to the credentials CPA reports; reload before retrying",
+					providerMetadataUnverifiedCode,
+				)
 			}
-			return nil
+			createdIDs = make([]string, len(applied))
+			for pos := range createdIDs {
+				createdIDs[pos] = fmt.Sprintf("%s%d", spec.IDPrefix, actualStart+pos)
+			}
+			return h.applyProviderMetadataForIDs(ctx, "", createdIDs, meta)
 		})
+	if err != nil {
+		return nil, err
+	}
+	return createdIDs, nil
 }
 
 // mutateConfigKeyProviders keeps the edited row's position and appends its new
@@ -85,7 +108,7 @@ func (h *Handler) mutateConfigKeyProviders(
 	afterUpdate func(context.Context, []management.ConfigAPIKey, int) error,
 ) error {
 	added := 0
-	return gatedProviderListWrite(h, ctx,
+	return gatedProviderListWrite(h, ctx, []string{string(spec.Family)},
 		func(ctx context.Context) ([]management.ConfigAPIKey, error) {
 			return client.EditableConfigAPIKeys(ctx, spec.Family)
 		},
@@ -119,7 +142,7 @@ func (h *Handler) deleteConfigKeyProvider(
 	index int,
 	afterUpdate func(context.Context, []management.ConfigAPIKey) error,
 ) error {
-	return gatedProviderListWrite(h, ctx,
+	return gatedProviderListWrite(h, ctx, []string{string(spec.Family)},
 		func(ctx context.Context) ([]management.ConfigAPIKey, error) {
 			if snapErr := h.snapshotProvidersBeforeDelete(ctx, client); snapErr != nil {
 				return nil, snapErr
@@ -146,13 +169,6 @@ func updateConfigKeysAndVerifyVertexPolicy(ctx context.Context, client *manageme
 		return err
 	}
 	return verifyVertexProviderKeySlice(ctx, client, family, 0, requested, true)
-}
-
-// verifyVertexConnectionSettings checks the edited Vertex group's span after a
-// committed connection create, update, or family move, even when neighboring
-// connections follow the group.
-func verifyVertexConnectionSettings(ctx context.Context, client *management.Client, family management.ConfigKeyFamily, start int, requested []management.ConfigAPIKey, isTailAppend bool) error {
-	return verifyVertexProviderKeySlice(ctx, client, family, start, requested, isTailAppend)
 }
 
 func verifyVertexProviderKeySlice(ctx context.Context, client *management.Client, family management.ConfigKeyFamily, start int, requested []management.ConfigAPIKey, isTailAppend bool) error {

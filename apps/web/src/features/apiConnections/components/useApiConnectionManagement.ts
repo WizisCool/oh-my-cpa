@@ -60,6 +60,9 @@ import type {
  */
 function connectionExpectedAuthIndexes(apiConnection: ProviderItem | null | undefined): string[] | undefined {
   if (!apiConnection) return undefined;
+  if (apiConnection.membership_tokens && apiConnection.membership_tokens.length > 0) {
+    return apiConnection.membership_tokens;
+  }
   if (apiConnection.auth_indexes && apiConnection.auth_indexes.length > 0) {
     return apiConnection.auth_indexes;
   }
@@ -727,6 +730,7 @@ export function useApiConnectionManagement({
         connection: true,
         expectedAuthIndex: apiConnection.auth_index,
         expectedAuthIndexes: connectionExpectedAuthIndexes(apiConnection),
+        expectedName: apiConnection.upstream_name,
       }),
     onSuccess: (data, apiConnection) => {
       toast.success(t('pro.connection_deleted'));

@@ -210,7 +210,7 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 	}
 
 	if isConnectionRequest(request) {
-		items = groupProviderConnections(items, false)
+		items = groupProviderConnections(items, false, h.cipher)
 	}
 	targets, _ := h.balanceTargetsFromProviders(request.Context(), items)
 	// The price marker is independent of whether a connection may be read, so its calendar comes
@@ -299,7 +299,7 @@ func (h *Handler) refreshProviderBalances(writer http.ResponseWriter, request *h
 	}
 
 	if isConnectionRequest(request) {
-		items = groupProviderConnections(items, false)
+		items = groupProviderConnections(items, false, h.cipher)
 	}
 	allTargets, _ := h.balanceTargetsFromProviders(request.Context(), items)
 	selectedTargets, err := filterBalanceTargets(allTargets, req)

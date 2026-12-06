@@ -601,6 +601,51 @@ func canonicalProviderEndpoint(raw string) string {
 	return parsed.String()
 }
 
+// defaultEndpointForFamily returns the canonical official endpoint CPA uses
+// when a stored config group omits base-url. Families without an implicit
+// upstream default return "".
+func defaultEndpointForFamily(family ConfigKeyFamily) string {
+	switch family {
+	case ConfigFamilyClaude:
+		return "https://api.anthropic.com"
+	case ConfigFamilyGemini, ConfigFamilyInteractions:
+		return "https://generativelanguage.googleapis.com"
+	default:
+		return ""
+	}
+}
+
+// CanonicalFamilyEndpoint resolves a stored or submitted base URL for family to
+// its canonical effective endpoint, substituting the family's implicit default
+// when raw is blank.
+func CanonicalFamilyEndpoint(family ConfigKeyFamily, raw string) string {
+	if canonical := canonicalProviderEndpoint(raw); canonical != "" {
+		return canonical
+	}
+	return defaultEndpointForFamily(family)
+}
+
+// isSameResolvedStoredKey compares a stored key against an explicit (apiKey,
+// baseURL) pair using resolved effective endpoints so an implicit family
+// endpoint never acts as a wildcard against a distinct explicit relay URL.
+func isSameResolvedStoredKey(family ConfigKeyFamily, fields map[string]any, apiKey, baseURL, observedDefault string) bool {
+	storedKey, _ := fields["api-key"].(string)
+	if strings.TrimSpace(storedKey) != strings.TrimSpace(apiKey) {
+		return false
+	}
+	resolve := func(raw string) string {
+		if canonical := canonicalProviderEndpoint(raw); canonical != "" {
+			return canonical
+		}
+		if observedDefault != "" {
+			return observedDefault
+		}
+		return defaultEndpointForFamily(family)
+	}
+	storedURL, _ := fields["base-url"].(string)
+	return resolve(storedURL) == resolve(baseURL)
+}
+
 func openAICompatStoredGroupMatchesLive(group map[string]any, live OpenAICompatibility) bool {
 	storedURLRaw, _ := group["base-url"].(string)
 	storedURL := canonicalProviderEndpoint(storedURLRaw)

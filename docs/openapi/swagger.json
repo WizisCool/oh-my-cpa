@@ -7988,7 +7988,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Archive provider identity metadata and delete the configured provider entry by positional ID. With `connection=true` on a config API-key family, deletes the entire CPA v8 configuration group and requires `expected_auth_indexes` to confirm every member credential.",
+        "description": "Archive provider identity metadata and delete the configured provider entry by positional ID. With `connection=true`, deletes the entire CPA v8 configuration group and requires `expected_auth_indexes` to confirm every member credential.",
         "produces": [
           "application/json"
         ],
@@ -8018,8 +8018,14 @@
           },
           {
             "type": "string",
-            "description": "Comma-separated runtime credentials the connection was opened on; required when connection=true for config-key families",
+            "description": "Comma-separated or repeated credential membership tokens the connection was opened on; required when connection=true",
             "name": "expected_auth_indexes",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "Require this upstream provider name when deleting an OpenAI-compatible connection",
+            "name": "expected_name",
             "in": "query"
           }
         ],
@@ -18297,6 +18303,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/api.ProviderKeyEntryDTO"
+          }
+        },
+        "membership_tokens": {
+          "description": "MembershipTokens carries one secret-free write-precondition identity per\nstored credential in order when queried with connection=true: the key's\nlive CPA runtime auth_index when present, or its keyed-HMAC stored-key\nfingerprint when CPA omits a live index (such as a disabled OpenAI-\ncompatible provider or an unindexed native key). Never populated with\narchived auth_indexes or plaintext secrets.",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         },
         "model_entries": {

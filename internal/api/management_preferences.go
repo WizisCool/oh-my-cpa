@@ -268,11 +268,28 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 			return
 		}
 	}
+	var releaseProviderGate func()
+	if isPositionalProviderOverlay(key) && h.hasPendingConnectionRemaps(request.Context()) {
+		if err := h.providerWrites.acquire(request.Context()); err != nil {
+			writeProviderWriteError(writer, err)
+			return
+		}
+		reconcileErr := h.reconcilePendingConnectionRemapsLocked(request.Context())
+		if reconcileErr != nil {
+			h.providerWrites.release()
+			writeProviderWriteError(writer, reconcileErr)
+			return
+		}
+		releaseProviderGate = h.providerWrites.release
+	}
 	if key == repository.PreferenceQuotaAutoPause {
 		h.quotaAutoPause.policyMu.Lock()
 		err := h.repo.PutPreference(request.Context(), key, string(body))
 		h.quotaAutoPause.policyMu.Unlock()
 		if err != nil {
+			if releaseProviderGate != nil {
+				releaseProviderGate()
+			}
 			if errors.Is(err, context.Canceled) {
 				return
 			}
@@ -280,6 +297,9 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 			return
 		}
 	} else if err := h.repo.PutPreference(request.Context(), key, string(body)); err != nil {
+		if releaseProviderGate != nil {
+			releaseProviderGate()
+		}
 		if errors.Is(err, repository.ErrCustomIconMissing) || errors.Is(err, repository.ErrCustomIconName) {
 			writeCustomIconError(writer, err)
 			return
@@ -297,6 +317,9 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 		}
 		writeInternalError(writer, fmt.Errorf("write preference: %w", err))
 		return
+	}
+	if releaseProviderGate != nil {
+		releaseProviderGate()
 	}
 	if key == repository.PreferenceProviderIcons || key == repository.PreferenceProviderNames {
 		h.identityArchive.reset()

@@ -75,7 +75,7 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 		for _, rawKey := range converted.Group.RawKeys {
 			apiKey := stringField(rawKey["api-key"])
 			for _, existing := range existingFlat {
-				if isSameStoredKey(existing.fields, apiKey, groupBaseURL) {
+				if isSameResolvedStoredKey(ConfigKeyFamily(targetFamily), existing.fields, apiKey, groupBaseURL, "") {
 					return 0, 0, ErrProviderDestinationConflict
 				}
 			}
@@ -86,7 +86,7 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 	default:
 		for _, key := range converted.Keys {
 			for _, existing := range flattenKeyGroups(target) {
-				if isSameStoredKey(existing.fields, key.APIKey, key.BaseURL) {
+				if isSameResolvedStoredKey(ConfigKeyFamily(targetFamily), existing.fields, key.APIKey, key.BaseURL, "") {
 					return 0, 0, ErrProviderDestinationConflict
 				}
 			}
@@ -223,7 +223,7 @@ func (c *Client) providerMoveSource(ctx context.Context, family string, index in
 				return entry, 0, 0, ErrProviderSourceConflict
 			}
 			groupPos := entries[start].origin.index
-			if hasStoredKeyTwin(groups, groupPos, entries[start:end]) {
+			if hasStoredKeyTwin(ConfigKeyFamily(family), entries, groups, groupPos, entries[start:end]) {
 				return entry, 0, 0, ErrProviderSourceConflict
 			}
 			storedGroup := StoredConfigKeyGroupFromMap(groups[groupPos])
@@ -243,7 +243,7 @@ func (c *Client) providerMoveSource(ctx context.Context, family string, index in
 					// Removing a visible duplicate would activate its hidden twin
 					// at the old position, invalidating every metadata shift.
 					for otherIndex, other := range stored {
-						if otherIndex != j && isSameStoredKey(other.fields, live.APIKey, live.BaseURL) {
+						if otherIndex != j && isSameResolvedStoredKey(ConfigKeyFamily(family), other.fields, live.APIKey, live.BaseURL, "") {
 							return entry, 0, 0, ErrProviderSourceConflict
 						}
 					}

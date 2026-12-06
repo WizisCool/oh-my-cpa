@@ -119,14 +119,15 @@ func (h *Handler) updateManagementProvider(writer http.ResponseWriter, request *
 }
 
 // @Summary Delete a provider entry
-// @Description Archive provider identity metadata and delete the configured provider entry by positional ID. With `connection=true` on a config API-key family, deletes the entire CPA v8 configuration group and requires `expected_auth_indexes` to confirm every member credential.
+// @Description Archive provider identity metadata and delete the configured provider entry by positional ID. With `connection=true`, deletes the entire CPA v8 configuration group and requires `expected_auth_indexes` to confirm every member credential.
 // @Tags Providers
 // @Produce json
 // @Security CookieAuth
 // @Param id path string true "Provider ID"
 // @Param connection query boolean false "Delete the whole CPA configuration group"
 // @Param expected_auth_index query string false "Require this runtime credential at the given position"
-// @Param expected_auth_indexes query string false "Comma-separated runtime credentials the connection was opened on; required when connection=true for config-key families"
+// @Param expected_auth_indexes query string false "Comma-separated or repeated credential membership tokens the connection was opened on; required when connection=true"
+// @Param expected_name query string false "Require this upstream provider name when deleting an OpenAI-compatible connection"
 // @Success 200 {object} ProviderMutationResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
@@ -152,18 +153,32 @@ func (h *Handler) deleteManagementProvider(writer http.ResponseWriter, request *
 		return h.recordAudit(request, action, targetType, targetID, result, details)
 	}
 	var result map[string]any
-	if spec, ok := lookupProviderConfigFamily(family); ok && isConnectionRequest(request) {
+	if isConnectionRequest(request) {
 		query := request.URL.Query()
-		result, err = h.deleteConfigKeyConnection(
-			request.Context(),
-			client,
-			spec,
-			index,
-			id,
-			query.Get("expected_auth_index"),
-			parseExpectedAuthIndexesQuery(query["expected_auth_indexes"]),
-			audit,
-		)
+		expectedAuthIndexes := parseExpectedAuthIndexesQuery(query["expected_auth_indexes"])
+		if spec, ok := lookupProviderConfigFamily(family); ok {
+			result, err = h.deleteConfigKeyConnection(
+				request.Context(),
+				client,
+				spec,
+				index,
+				id,
+				query.Get("expected_auth_index"),
+				expectedAuthIndexes,
+				audit,
+			)
+		} else if family == openAICompatibilityFamily {
+			result, err = h.deleteOpenAICompatibilityConnection(
+				request.Context(),
+				client,
+				id,
+				query.Get("expected_name"),
+				expectedAuthIndexes,
+				audit,
+			)
+		} else {
+			result, err = h.deleteProvider(request.Context(), client, id, audit)
+		}
 	} else {
 		result, err = h.deleteProvider(request.Context(), client, id, audit)
 	}

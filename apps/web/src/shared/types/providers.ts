@@ -171,6 +171,9 @@ export interface ProviderItem {
   /** Runtime auth index of every key the provider holds. A request record names the index of the
    *  key that served it, so this - not the family label - is what credits traffic to the row. */
   auth_indexes?: string[];
+  /** Secret-free membership tokens for write preconditions when queried with connection=true:
+   *  each key's live runtime auth_index, or a keyed-HMAC stored-key token when CPA omits one. */
+  membership_tokens?: string[];
   models?: string[];
   model_entries?: ProviderModelItem[];
   disabled: boolean;

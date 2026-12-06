@@ -380,7 +380,7 @@ func (c *Client) MutateConfigKeyGroup(
 		return ErrProviderSourceConflict
 	}
 	groupPos := entries[start].origin.index
-	if hasStoredKeyTwin(groups, groupPos, entries[start:end]) {
+	if hasStoredKeyTwin(family, entries, groups, groupPos, entries[start:end]) {
 		return ErrProviderSourceConflict
 	}
 	storedGroup := StoredConfigKeyGroupFromMap(groups[groupPos])
@@ -436,16 +436,31 @@ func stringField(value any) string {
 }
 
 // hasStoredKeyTwin reports whether any other stored group holds a key with the
-// same (api-key, base-url) identity as one of keys. Deleting or rotating a
-// visible credential when a hidden duplicate exists in another group would
-// activate that hidden twin and silently shift positional IDs.
-func hasStoredKeyTwin(groups []map[string]any, sourceGroupIndex int, keys []ConfigAPIKey) bool {
+// same (api-key, resolved endpoint) identity as one of keys. Deleting or
+// rotating a visible credential when a hidden duplicate exists in another group
+// would activate that hidden twin and silently shift positional IDs. Comparing
+// resolved effective endpoints prevents an implicit family default endpoint from
+// acting as a wildcard against a distinct explicit relay URL.
+func hasStoredKeyTwin(family ConfigKeyFamily, entries []ConfigAPIKey, groups []map[string]any, sourceGroupIndex int, keys []ConfigAPIKey) bool {
+	observedDefault := ""
+	for _, entry := range entries {
+		if strings.TrimSpace(entry.BaseURL) == "" {
+			if canonical := canonicalProviderEndpoint(entry.runtimeBaseURL); canonical != "" {
+				observedDefault = canonical
+				break
+			}
+		}
+	}
 	for _, other := range flattenKeyGroups(groups) {
 		if other.groupIndex == sourceGroupIndex {
 			continue
 		}
 		for _, key := range keys {
-			if isSameStoredKey(other.fields, key.APIKey, key.BaseURL) {
+			keyEndpoint := strings.TrimSpace(key.BaseURL)
+			if keyEndpoint == "" {
+				keyEndpoint = strings.TrimSpace(key.runtimeBaseURL)
+			}
+			if isSameResolvedStoredKey(family, other.fields, key.APIKey, keyEndpoint, observedDefault) {
 				return true
 			}
 		}

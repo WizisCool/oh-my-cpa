@@ -10,6 +10,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
@@ -61,6 +62,13 @@ type ProviderItemDTO struct {
 	// record names the index of the key that served it, which is the only sound way to credit
 	// traffic to a provider: CPA labels a family's keys by the family alone.
 	AuthIndexes []string `json:"auth_indexes,omitempty"`
+	// MembershipTokens carries one secret-free write-precondition identity per
+	// stored credential in order when queried with connection=true: the key's
+	// live CPA runtime auth_index when present, or its keyed-HMAC stored-key
+	// fingerprint when CPA omits a live index (such as a disabled OpenAI-
+	// compatible provider or an unindexed native key). Never populated with
+	// archived auth_indexes or plaintext secrets.
+	MembershipTokens []string `json:"membership_tokens,omitempty"`
 	// ConnectionMemberIDs lists every runtime positional ID that belongs to this
 	// CPA configuration group when queried with connection=true.
 	ConnectionMemberIDs []string                  `json:"connection_member_ids,omitempty"`
@@ -222,8 +230,9 @@ func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.
 				Weight:                  entry.Weight,
 			})
 			runtimeKeys = []providerRuntimeKey{{
-				authIndex: entry.AuthIndex,
-				apiKey:    entry.APIKey,
+				authIndex:     entry.AuthIndex,
+				liveAuthIndex: entry.AuthIndex,
+				apiKey:        entry.APIKey,
 			}}
 		}
 
@@ -348,7 +357,7 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 
 	items, version := h.readProviderItemsWithVersion(request.Context(), client)
 	if isConnection {
-		items = groupProviderConnections(items, includeKeys)
+		items = groupProviderConnections(items, includeKeys, h.cipher)
 	}
 	balanceKeys, _ := h.loadProviderBalanceKeys(request.Context())
 	attachProviderBalanceKeyMasks(items, balanceKeys)
@@ -392,7 +401,7 @@ func isConnectionRequest(request *http.Request) bool {
 // (includeKeys == true); ordinary responses withhold header values so group
 // default headers (which can carry Authorization tokens) are never newly
 // exposed when the anchor key overrides them.
-func groupProviderConnections(items []ProviderItemDTO, includeKeys bool) []ProviderItemDTO {
+func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher security.Fingerprinter) []ProviderItemDTO {
 	connections := make([]ProviderItemDTO, 0, len(items))
 	for _, item := range items {
 		if !item.isGroupContinuation {
@@ -439,6 +448,16 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool) []Provi
 		connection.runtimeKeys = append(connection.runtimeKeys, item.runtimeKeys...)
 		connection.Disabled = connection.Disabled && item.Disabled
 		connection.ProxyConfigured = connection.ProxyConfigured || item.ProxyConfigured
+	}
+	for i := range connections {
+		if len(connections[i].runtimeKeys) == 0 {
+			continue
+		}
+		tokens := make([]string, len(connections[i].runtimeKeys))
+		for k, rk := range connections[i].runtimeKeys {
+			tokens[k] = providerMemberToken(cipher, connections[i].Family, connections[i].UpstreamName, rk.liveAuthIndex, rk.apiKey)
+		}
+		connections[i].MembershipTokens = tokens
 	}
 	return connections
 }
@@ -661,8 +680,9 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 			for ki, k := range entry.APIKeyEntries {
 				authIndexes = append(authIndexes, nonEmptyStrings(k.AuthIndex)...)
 				runtimeKeys = append(runtimeKeys, providerRuntimeKey{
-					authIndex: k.AuthIndex,
-					apiKey:    k.APIKey,
+					authIndex:     k.AuthIndex,
+					liveAuthIndex: k.AuthIndex,
+					apiKey:        k.APIKey,
 				})
 				keyEntries = append(keyEntries, ProviderKeyEntryDTO{
 					ConnectionPool:          providerPoolSettingsDTO(k.ConnectionPool),

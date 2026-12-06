@@ -257,8 +257,21 @@ type projectedConfigState struct {
 }
 
 type pendingProviderToggle struct {
-	Disabled bool   `json:"disabled"`
-	Seq      uint64 `json:"seq"`
+	Disabled        bool     `json:"disabled"`
+	Seq             uint64   `json:"seq"`
+	ExpectedMembers []string `json:"expected_members,omitempty"`
+}
+
+func clonePendingProviderToggles(src map[string]pendingProviderToggle) map[string]pendingProviderToggle {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]pendingProviderToggle, len(src))
+	for k, v := range src {
+		v.ExpectedMembers = slices.Clone(v.ExpectedMembers)
+		dst[k] = v
+	}
+	return dst
 }
 
 type pendingAuthFileStatus struct {
@@ -362,7 +375,7 @@ func cloneProjectedConfigState(src projectedConfigState) projectedConfigState {
 	errorRules := cloneOAuthErrorRulesMap(src.OAuthErrorRules)
 	familyToggles := make(map[management.ConfigKeyFamily]map[string]pendingProviderToggle, len(src.PendingFamilyToggles))
 	for fam, m := range src.PendingFamilyToggles {
-		familyToggles[fam] = maps.Clone(m)
+		familyToggles[fam] = clonePendingProviderToggles(m)
 	}
 	return projectedConfigState{
 		Scalars:                    src.Scalars,
@@ -394,7 +407,7 @@ func cloneProjectedConfigState(src projectedConfigState) projectedConfigState {
 		AuthFilesUnavailable:       src.AuthFilesUnavailable,
 		PendingAuthStatus:          maps.Clone(src.PendingAuthStatus),
 		AuthStatusSeq:              src.AuthStatusSeq,
-		PendingOpenAIToggles:       maps.Clone(src.PendingOpenAIToggles),
+		PendingOpenAIToggles:       clonePendingProviderToggles(src.PendingOpenAIToggles),
 		PendingFamilyToggles:       familyToggles,
 		ProviderToggleSeq:          src.ProviderToggleSeq,
 	}
@@ -800,6 +813,9 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 			if err != nil {
 				return err
 			}
+			if err := h.reconcilePendingConnectionRemapsLocked(ctx, openAICompatibilityFamily); err != nil {
+				return err
+			}
 			liveEntries, err := client.EditableOpenAICompatibility(ctx)
 			if err != nil {
 				return err
@@ -816,6 +832,11 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 				}
 				if matches != 1 {
 					return management.ErrConfigChanged
+				}
+				if len(toggle.ExpectedMembers) > 0 {
+					if err := verifyConnectionMembership(h.openAICompatMemberTokens(liveEntries[matchedIdx]), "", toggle.ExpectedMembers, false); err != nil {
+						return err
+					}
 				}
 				liveEntries[matchedIdx].Disabled = toggle.Disabled
 			}
@@ -848,6 +869,9 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 			}
 			client, err := h.capabilityClient(ctx)
 			if err != nil {
+				return err
+			}
+			if err := h.reconcilePendingConnectionRemapsLocked(ctx, string(family)); err != nil {
 				return err
 			}
 			liveEntries, err := client.EditableConfigAPIKeys(ctx, family)
@@ -1077,7 +1101,7 @@ func rebaseProjectedConfigState(fresh, pending projectedConfigState, dirty []sta
 		case domain == stateDomainClientKeys:
 			fresh.ClientKeys = slices.Clone(pending.ClientKeys)
 		case domain == stateDomainOpenAICompat:
-			fresh.PendingOpenAIToggles = maps.Clone(pending.PendingOpenAIToggles)
+			fresh.PendingOpenAIToggles = clonePendingProviderToggles(pending.PendingOpenAIToggles)
 			for idx := range fresh.OpenAICompat {
 				entry := &fresh.OpenAICompat[idx]
 				if toggle, ok := fresh.PendingOpenAIToggles[openAIToggleSelector(idx, entry.Name)]; ok {
@@ -1641,8 +1665,9 @@ func projectProviderItemsFromRaw(
 		for ki, k := range entry.APIKeyEntries {
 			authIndexes = append(authIndexes, nonEmptyStrings(k.AuthIndex)...)
 			runtimeKeys = append(runtimeKeys, providerRuntimeKey{
-				authIndex: k.AuthIndex,
-				apiKey:    k.APIKey,
+				authIndex:     k.AuthIndex,
+				liveAuthIndex: k.AuthIndex,
+				apiKey:        k.APIKey,
 			})
 			keyEntries = append(keyEntries, ProviderKeyEntryDTO{
 				ConnectionPool:          providerPoolSettingsDTO(k.ConnectionPool),

@@ -746,4 +746,33 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 			t.Fatalf("duplicate key auth indexes collided: %#v", provider.APIKeyEntries)
 		}
 	})
+
+	t.Run("twin_check_compares_resolved_endpoints_not_implicit_wildcard", func(t *testing.T) {
+		// Group 0 uses implicit Gemini default endpoint; group 1 uses same key on an explicit relay URL.
+		stored := `[{"name":"official","keys":[{"api-key":"shared-gem-key"}]},{"name":"relay","base-url":"https://relay.test/v1","keys":[{"api-key":"shared-gem-key"}]}]`
+		runtime := `{"gemini-api-key":[{"api-key":"shared-gem-key","auth-index":"g-off","base-url":"https://generativelanguage.googleapis.com"},{"api-key":"shared-gem-key","auth-index":"g-rel","base-url":"https://relay.test/v1"}]}`
+		gateway := &groupsGateway{family: "gemini", stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		err := client.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey) (*StoredConfigKeyGroup, error) {
+			group.RawGroup["prefix"] = "official"
+			return &group, nil
+		})
+		if err != nil {
+			t.Fatalf("implicit default group falsely blocked by explicit relay group: %v", err)
+		}
+
+		// True same-endpoint twin (explicit default URL matching implicit default) must still be refused.
+		storedTwin := `[{"name":"official","keys":[{"api-key":"shared-gem-key"}]},{"name":"official-dup","base-url":"https://generativelanguage.googleapis.com/","keys":[{"api-key":"shared-gem-key"}]}]`
+		runtimeTwin := `{"gemini-api-key":[{"api-key":"shared-gem-key","auth-index":"g-off","base-url":"https://generativelanguage.googleapis.com"}]}`
+		twinGateway := &groupsGateway{family: "gemini", stored: storedTwin, runtime: runtimeTwin}
+		twinClient := newGroupsClient(t, twinGateway)
+
+		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey) (*StoredConfigKeyGroup, error) {
+			return &group, nil
+		})
+		if !errors.Is(err, ErrProviderSourceConflict) {
+			t.Fatalf("true same-endpoint twin err = %v, want ErrProviderSourceConflict", err)
+		}
+	})
 }

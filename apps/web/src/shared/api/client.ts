@@ -994,11 +994,12 @@ export const api = {
 
   async deleteManagementProvider(
     id: string,
-    options?: { connection?: boolean; expectedAuthIndex?: string; expectedAuthIndexes?: string[] },
+    options?: { connection?: boolean; expectedAuthIndex?: string; expectedAuthIndexes?: string[]; expectedName?: string },
   ): Promise<{ status: string; deleted?: string; ids?: string[] }> {
     const params = new URLSearchParams();
     if (options?.connection) params.set('connection', 'true');
     if (options?.expectedAuthIndex) params.set('expected_auth_index', options.expectedAuthIndex);
+    if (options?.expectedName) params.set('expected_name', options.expectedName);
     for (const authIndex of options?.expectedAuthIndexes ?? []) {
       if (authIndex) params.append('expected_auth_indexes', authIndex);
     }

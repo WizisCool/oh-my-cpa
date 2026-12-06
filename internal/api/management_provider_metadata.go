@@ -119,6 +119,10 @@ func (h *Handler) applyProviderMetadata(ctx context.Context, id string, edit pro
 // any neighbour. All overlays describe the same accepted CPA write and commit in
 // one local transaction, including inherited icons when a save expands a row.
 func (h *Handler) applyProviderMetadataForIDs(ctx context.Context, sourceID string, ids []string, edit providerMetadataEdit) error {
+	return h.applyProviderMetadataForIDsWithExtras(ctx, sourceID, ids, edit, nil)
+}
+
+func (h *Handler) applyProviderMetadataForIDsWithExtras(ctx context.Context, sourceID string, ids []string, edit providerMetadataEdit, extraDocs map[string]string) error {
 	updates := make(map[string]map[string]string, len(positionalProviderOverlays))
 	for _, preference := range positionalProviderOverlays {
 		if preference == repository.PreferenceProviderNames {
@@ -149,7 +153,12 @@ func (h *Handler) applyProviderMetadataForIDs(ctx context.Context, sourceID stri
 		}
 		keyPrefix := overlayKeyPrefix[preference]
 		value := edit.value(preference, values[keyPrefix+sourceID])
-		for _, id := range ids {
+		targetIDs := ids
+		if preference == repository.PreferenceProviderBalanceKeys && sourceID == "" && len(ids) > 1 {
+			// A new multi-key connection owns one account balance key on its anchor ID.
+			targetIDs = ids[:1]
+		}
+		for _, id := range targetIDs {
 			key := keyPrefix + id
 			previous, hasValue := values[key]
 			if value == "" {
@@ -163,7 +172,24 @@ func (h *Handler) applyProviderMetadataForIDs(ctx context.Context, sourceID stri
 			}
 		}
 	}
-	if err := h.saveStringPreferences(ctx, updates); err != nil {
+	if len(updates) == 0 && len(extraDocs) == 0 {
+		return nil
+	}
+	if h.repo == nil {
+		return errors.New("repository is not initialized")
+	}
+	encoded := make(map[string]string, len(updates)+len(extraDocs))
+	for key, value := range updates {
+		document, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("encode preference %q: %w", key, err)
+		}
+		encoded[key] = string(document)
+	}
+	for key, raw := range extraDocs {
+		encoded[key] = raw
+	}
+	if err := h.repo.PutPreferences(ctx, encoded); err != nil {
 		return fmt.Errorf("persist provider metadata: %w", err)
 	}
 	return nil
@@ -188,6 +214,15 @@ var positionalProviderOverlays = []string{
 var overlayKeyPrefix = map[string]string{
 	repository.PreferenceRoutingCardOrder:       "provider:",
 	repository.PreferenceDashboardProviderOrder: "configured:",
+}
+
+func isPositionalProviderOverlay(preference string) bool {
+	for _, overlay := range positionalProviderOverlays {
+		if overlay == preference {
+			return true
+		}
+	}
+	return false
 }
 
 // isConsoleOverlay reports whether the console writes the overlay through the preferences API
@@ -314,6 +349,10 @@ func (h *Handler) applyOpenAICompatibilityMetadata(ctx context.Context, id strin
 //     each retained source credential's value onto newIDs[keyMoves[k]] after
 //     clearing destination slots, then apply any explicit edit on newIDs[0].
 func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, sourceCount int, newIDs []string, keyMoves map[int]int, edit providerMetadataEdit) error {
+	return h.moveProviderMetadataWithExtras(ctx, oldID, sourceCount, newIDs, keyMoves, edit, nil)
+}
+
+func (h *Handler) moveProviderMetadataWithExtras(ctx context.Context, oldID string, sourceCount int, newIDs []string, keyMoves map[int]int, edit providerMetadataEdit, extraDocs map[string]string) error {
 	family, index, err := parseProviderID(oldID)
 	if err != nil {
 		return err
@@ -332,7 +371,7 @@ func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, source
 			return 0, false
 		}
 	}
-	encoded := make(map[string]string, len(positionalProviderOverlays))
+	encoded := make(map[string]string, len(positionalProviderOverlays)+len(extraDocs))
 	for _, preference := range positionalProviderOverlays {
 		if preference == repository.PreferenceProviderNames && edit.name != "" && h.beforeProviderNamesSave != nil {
 			h.beforeProviderNamesSave()
@@ -381,6 +420,10 @@ func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, source
 					if nextPin, keep := remapBalancePinValue(oldAnchorVal, keyMoves); keep {
 						values[keyPrefix+destAnchor] = nextPin
 					}
+				case preference == repository.PreferenceProviderBalanceKeys:
+					if value := edit.value(preference, oldAnchorVal); value != "" {
+						values[keyPrefix+destAnchor] = value
+					}
 				case isConnectionAnchorOverlay(preference):
 					if oldAnchorVal != "" {
 						values[keyPrefix+destAnchor] = oldAnchorVal
@@ -428,6 +471,9 @@ func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, source
 			return err
 		}
 		encoded[preference] = string(document)
+	}
+	for key, raw := range extraDocs {
+		encoded[key] = raw
 	}
 	return h.repo.PutProviderPreferencesAfterRemap(ctx, encoded, prefix, shiftSource)
 }

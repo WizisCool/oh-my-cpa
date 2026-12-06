@@ -111,17 +111,14 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 			_ = audit("provider.create", "provider", family, "failure", map[string]any{"error": err.Error()})
 			return nil, err
 		}
-		err = h.appendConfigKeyProviders(ctx, client, spec, group, newEntries, func(ctx context.Context, start int) error {
-			for position := start; position < start+len(newEntries); position++ {
-				createdIDs = append(createdIDs, fmt.Sprintf("%s%d", spec.IDPrefix, position))
-			}
-			createdID = createdIDs[0]
-			return h.applyProviderMetadataForIDs(ctx, "", createdIDs, meta)
-		})
+		createdIDs, err = h.appendConfigKeyProviders(ctx, client, spec, group, newEntries, meta)
 		if err != nil {
 			h.notifyPricingAfterPartialCommit(err)
 			_ = audit("provider.create", "provider", family, "failure", map[string]any{"error": err.Error()})
 			return nil, err
+		}
+		if len(createdIDs) > 0 {
+			createdID = createdIDs[0]
 		}
 	}
 
@@ -180,7 +177,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 	switch family {
 	case openAICompatibilityFamily:
 		var keyMoves map[int]int
-		if err := gatedProviderListWrite(h, ctx,
+		if err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
 			func(ctx context.Context) ([]management.OpenAICompatibility, error) {
 				return client.EditableOpenAICompatibility(ctx)
 			},
@@ -195,11 +192,117 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 				if err := (patchProviderStatusRequest{ExpectedName: req.ExpectedName}).verifyName(entry.Name); err != nil {
 					return err
 				}
+				actualTokens := h.openAICompatMemberTokens(*entry)
 				if len(req.ExpectedAuthIndexes) > 0 {
-					if err := verifyConnectionMembership(openAICompatAuthIndexes(*entry), "", req.ExpectedAuthIndexes, false); err != nil {
+					if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, false); err != nil {
 						return err
 					}
 				}
+				originalKeyCount := len(entry.APIKeyEntries) + len(entry.LegacyAPIKeys)
+
+				var nextKeys []management.APIKeyEntry
+				var nextMoves map[int]int
+				replaceKeys := false
+				requiresConfirmation := false
+
+				if len(req.Keys) > 0 {
+					replaceKeys = true
+					updatedKeys := make([]management.APIKeyEntry, 0, len(req.Keys))
+					moves := make(map[int]int, len(req.Keys))
+					usedSources := make(map[int]bool, len(req.Keys))
+					secretRotated := false
+					for ki, k := range req.Keys {
+						sourceIdx := -1
+						var matchedEntry management.APIKeyEntry
+						if k.SourceIndex != nil {
+							var isMatched bool
+							matchedEntry, isMatched = openAICompatibilityKeyEntry(*entry, *k.SourceIndex)
+							if !isMatched {
+								return newProviderWriteErrorWithCode(http.StatusConflict, "the source key no longer exists", providerStaleIdentityCode)
+							}
+							if usedSources[*k.SourceIndex] {
+								return newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate source keys are not allowed", providerDuplicateKeyCode)
+							}
+							sourceIdx = *k.SourceIndex
+						}
+						kVal := strings.TrimSpace(k.APIKey)
+						if kVal == "" {
+							if sourceIdx >= 0 {
+								kVal = strings.TrimSpace(matchedEntry.APIKey)
+							} else if ki < len(entry.APIKeyEntries) && !usedSources[ki] {
+								kVal = strings.TrimSpace(entry.APIKeyEntries[ki].APIKey)
+								sourceIdx = ki
+								matchedEntry = entry.APIKeyEntries[ki]
+							} else if ki < len(entry.LegacyAPIKeys) && !usedSources[len(entry.APIKeyEntries)+ki] {
+								kVal = strings.TrimSpace(entry.LegacyAPIKeys[ki])
+								sourceIdx = len(entry.APIKeyEntries) + ki
+								matchedEntry = management.APIKeyEntry{APIKey: entry.LegacyAPIKeys[ki]}
+							}
+						}
+						if kVal == "" {
+							continue
+						}
+						// The key keeps the settings the form does not show
+						// (its own headers or models), matched by source index or API key.
+						updated := matchedEntry
+						if sourceIdx < 0 {
+							for oi, old := range entry.APIKeyEntries {
+								if !usedSources[oi] && strings.TrimSpace(old.APIKey) == kVal {
+									updated = old
+									sourceIdx = oi
+									break
+								}
+							}
+							if sourceIdx < 0 {
+								for li, legacyKey := range entry.LegacyAPIKeys {
+									oi := len(entry.APIKeyEntries) + li
+									if !usedSources[oi] && strings.TrimSpace(legacyKey) == kVal {
+										updated = management.APIKeyEntry{APIKey: legacyKey}
+										sourceIdx = oi
+										break
+									}
+								}
+							}
+						}
+						if sourceIdx >= 0 {
+							if strings.TrimSpace(updated.APIKey) != kVal {
+								secretRotated = true
+							}
+							if !usedSources[sourceIdx] {
+								usedSources[sourceIdx] = true
+								moves[sourceIdx] = len(updatedKeys)
+							}
+						}
+						updated.APIKey = kVal
+						updated.ProxyURL = strings.TrimSpace(k.ProxyURL)
+						updated.Weight = k.Weight
+						if err := applyProviderPoolEdit(&updated.ConnectionPool, k.ConnectionPool); err != nil {
+							return err
+						}
+						updatedKeys = append(updatedKeys, updated)
+					}
+					nextKeys = updatedKeys
+					nextMoves = moves
+					requiresConfirmation = len(usedSources) < originalKeyCount || secretRotated
+				} else if apiKey != "" {
+					replaceKeys = true
+					nextKeys = []management.APIKeyEntry{{APIKey: apiKey}}
+					nextMoves = map[int]int{}
+					if originalKeyCount > 1 {
+						requiresConfirmation = true
+					} else if originalKeyCount == 1 {
+						firstStored, _ := openAICompatibilityKeyEntry(*entry, 0)
+						if strings.TrimSpace(firstStored.APIKey) != apiKey {
+							requiresConfirmation = true
+						}
+					}
+				}
+				if req.isConnection && requiresConfirmation {
+					if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, true); err != nil {
+						return err
+					}
+				}
+
 				if name != "" {
 					entry.Name = name
 				}
@@ -221,82 +324,10 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 				if req.Headers != nil {
 					entry.Headers = req.Headers
 				}
-
-				if len(req.Keys) > 0 {
-					updatedKeys := make([]management.APIKeyEntry, 0, len(req.Keys))
-					moves := make(map[int]int, len(req.Keys))
-					usedSources := make(map[int]bool, len(req.Keys))
-					for ki, k := range req.Keys {
-						sourceIdx := -1
-						if k.SourceIndex != nil {
-							sourceIdx = *k.SourceIndex
-						}
-						kVal := strings.TrimSpace(k.APIKey)
-						if kVal == "" {
-							if sourceIdx >= 0 {
-								if stored, ok := openAICompatibilityKeyEntry(*entry, sourceIdx); ok {
-									kVal = stored.APIKey
-								}
-							} else if ki < len(entry.APIKeyEntries) {
-								kVal = entry.APIKeyEntries[ki].APIKey
-								sourceIdx = ki
-							} else if ki < len(entry.LegacyAPIKeys) {
-								kVal = entry.LegacyAPIKeys[ki]
-								sourceIdx = len(entry.APIKeyEntries) + ki
-							}
-						}
-						if kVal != "" {
-							// The key keeps the settings the form does not show
-							// (its own headers or models), matched by source index or API key.
-							updated := management.APIKeyEntry{}
-							if k.SourceIndex != nil {
-								var isMatched bool
-								updated, isMatched = openAICompatibilityKeyEntry(*entry, *k.SourceIndex)
-								if !isMatched {
-									return newProviderWriteErrorWithCode(http.StatusConflict, "the source key no longer exists", providerStaleIdentityCode)
-								}
-								sourceIdx = *k.SourceIndex
-							} else if sourceIdx >= 0 {
-								updated, _ = openAICompatibilityKeyEntry(*entry, sourceIdx)
-							} else {
-								for oi, old := range entry.APIKeyEntries {
-									if !usedSources[oi] && strings.TrimSpace(old.APIKey) == kVal {
-										updated = old
-										sourceIdx = oi
-										break
-									}
-								}
-								if sourceIdx < 0 {
-									for li, legacyKey := range entry.LegacyAPIKeys {
-										oi := len(entry.APIKeyEntries) + li
-										if !usedSources[oi] && strings.TrimSpace(legacyKey) == kVal {
-											updated = management.APIKeyEntry{APIKey: legacyKey}
-											sourceIdx = oi
-											break
-										}
-									}
-								}
-							}
-							if sourceIdx >= 0 && !usedSources[sourceIdx] {
-								usedSources[sourceIdx] = true
-								moves[sourceIdx] = len(updatedKeys)
-							}
-							updated.APIKey = kVal
-							updated.ProxyURL = strings.TrimSpace(k.ProxyURL)
-							updated.Weight = k.Weight
-							if err := applyProviderPoolEdit(&updated.ConnectionPool, k.ConnectionPool); err != nil {
-								return err
-							}
-							updatedKeys = append(updatedKeys, updated)
-						}
-					}
-					entry.APIKeyEntries = updatedKeys
+				if replaceKeys {
+					entry.APIKeyEntries = nextKeys
 					entry.LegacyAPIKeys = nil
-					keyMoves = moves
-				} else if apiKey != "" {
-					entry.APIKeyEntries = []management.APIKeyEntry{{APIKey: apiKey}}
-					entry.LegacyAPIKeys = nil
-					keyMoves = map[int]int{}
+					keyMoves = nextMoves
 				}
 				return nil
 			},
@@ -359,6 +390,29 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 }
 
 func (h *Handler) deleteProvider(ctx context.Context, client *management.Client, id string, audit providerAudit) (map[string]any, error) {
+	return h.deleteProviderWithGuard(ctx, client, id, false, "", nil, audit)
+}
+
+func (h *Handler) deleteOpenAICompatibilityConnection(
+	ctx context.Context,
+	client *management.Client,
+	id string,
+	expectedName string,
+	expectedAuthIndexes []string,
+	audit providerAudit,
+) (map[string]any, error) {
+	return h.deleteProviderWithGuard(ctx, client, id, true, expectedName, expectedAuthIndexes, audit)
+}
+
+func (h *Handler) deleteProviderWithGuard(
+	ctx context.Context,
+	client *management.Client,
+	id string,
+	isConnection bool,
+	expectedName string,
+	expectedAuthIndexes []string,
+	audit providerAudit,
+) (map[string]any, error) {
 	family, index, err := parseProviderID(id)
 	if err != nil || index < 0 {
 		return nil, newProviderWriteError(400, "invalid provider id")
@@ -375,7 +429,7 @@ func (h *Handler) deleteProvider(ctx context.Context, client *management.Client,
 	// second delete cannot re-key the maps while this one is still shifting them.
 	switch family {
 	case openAICompatibilityFamily:
-		if err := gatedProviderListWrite(h, ctx,
+		if err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
 			func(ctx context.Context) ([]management.OpenAICompatibility, error) {
 				if snapErr := h.snapshotProvidersBeforeDelete(ctx, client); snapErr != nil {
 					return nil, snapErr
@@ -388,6 +442,15 @@ func (h *Handler) deleteProvider(ctx context.Context, client *management.Client,
 			func(list *[]management.OpenAICompatibility) error {
 				if index >= len(*list) {
 					return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
+				}
+				if isConnection {
+					entry := (*list)[index]
+					if err := (patchProviderStatusRequest{ExpectedName: expectedName}).verifyName(entry.Name); err != nil {
+						return err
+					}
+					if err := verifyConnectionMembership(h.openAICompatMemberTokens(entry), "", expectedAuthIndexes, true); err != nil {
+						return err
+					}
 				}
 				*list = append(append([]management.OpenAICompatibility{}, (*list)[:index]...), (*list)[index+1:]...)
 				return nil

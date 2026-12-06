@@ -117,7 +117,9 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 	if err := h.flushCoordinatorUnderProviderGate(ctx); err != nil {
 		return err
 	}
-	h.reconcilePendingConnectionRemapsLocked(ctx)
+	if err := h.reconcilePendingConnectionRemapsLocked(ctx, family); err != nil {
+		return err
+	}
 
 	ids := []string{id}
 	if spec, ok := lookupProviderConfigFamily(family); ok {
@@ -139,7 +141,7 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 			if start != index || !complete {
 				return providerConnectionError(management.ErrProviderSourceConflict)
 			}
-			if err := verifyConnectionMembership(configKeysAuthIndexes(entries[start:end]), precondition.ExpectedAuthIndex, precondition.ExpectedAuthIndexes, false); err != nil {
+			if err := verifyConnectionMembership(h.configKeysMemberTokens(spec.Family, entries[start:end]), precondition.ExpectedAuthIndex, precondition.ExpectedAuthIndexes, false); err != nil {
 				return err
 			}
 			for pos := start + 1; pos < end; pos++ {
@@ -160,7 +162,7 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 			return err
 		}
 		if len(precondition.ExpectedAuthIndexes) > 0 {
-			if err := verifyConnectionMembership(openAICompatAuthIndexes(response.Entries[index]), "", precondition.ExpectedAuthIndexes, false); err != nil {
+			if err := verifyConnectionMembership(h.openAICompatMemberTokens(response.Entries[index]), "", precondition.ExpectedAuthIndexes, false); err != nil {
 				return err
 			}
 		}
