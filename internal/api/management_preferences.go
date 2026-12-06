@@ -120,12 +120,13 @@ func (h *Handler) listPreferences(writer http.ResponseWriter, request *http.Requ
 		}
 		preferences[key] = json.RawMessage(raw)
 	}
+	layoutRevision := parseProviderLayoutRevision(stored[repository.PreferenceProviderLayoutRevision])
 	zone, err := h.repo.ReadTimezone(ctx)
 	if err != nil {
 		writeInternalError(writer, err)
 		return
 	}
-	setProviderLayoutRevisionHeader(writer, h.loadProviderLayoutRevision(ctx))
+	setProviderLayoutRevisionHeader(writer, layoutRevision)
 	writeJSON(writer, http.StatusOK, PreferenceListResponseDTO{Preferences: preferences, TimeZone: zone})
 }
 

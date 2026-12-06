@@ -1071,14 +1071,14 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 		}
 
 		// Simulated crashed uncommitted move whose target ALREADY existed in CPA while source is STILL present
-		// must NEVER falsely commit the move (source removal must also be verified!), and once BaseConfigVersion
-		// advances past the intent's If-Match version, it is discarded without touching SourceIcon.
+		// must NEVER falsely commit the move (source removal must also be verified!), and once past its
+		// in-flight window it is discarded without touching SourceIcon.
 		srcGroup := management.StoredConfigKeyGroupFromMap(fixture.state.storedGroups["codex"][0])
 		ghostMove := pendingConnectionRemap{
 			ID:                                "ghost-move-1",
 			Kind:                              pendingRemapMove,
 			Committed:                         false,
-			BaseConfigVersion:                 "superseded-config-version",
+			PreparedAtUnixMS:                  fixture.handler.now().UnixMilli() - pendingPreparedInFlightTTL.Milliseconds() - 1000,
 			BeforeSourceGroupFingerprint:      storedConfigKeyGroupFingerprint(fixture.handler.cipher, srcGroup),
 			SourceFamily:                      "codex",
 			SourceID:                          "codex-0",
@@ -1095,7 +1095,7 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 		}
 		_, _ = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
 		if fixture.handler.hasPendingConnectionRemaps(ctx) {
-			t.Fatal("unapplied prepared move intent with superseded version was not discarded during recovery")
+			t.Fatal("expired unapplied prepared move intent was not discarded during recovery")
 		}
 		icons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
 		if icons["codex-0"] != "SourceIcon" {
@@ -1133,11 +1133,52 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 			t.Fatalf("refused compat move wrote to CPA: putCount=%d", puts)
 		}
 
+		// Moving with a blank destination URL would drop the key's explicit override -> refuse before PATCH!
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"openai-compatibility","name":"Blank URL","base_url":"","expected_auth_index":"ca-1","expected_auth_indexes":["ca-1"]}`)
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), providerKeyOverridesUnsupportedCode) {
+			t.Fatalf("compat move with blank destination URL on explicit key override = %d %s, want 400 %s", resp.StatusCode, payload, providerKeyOverridesUnsupportedCode)
+		}
+		fixture.state.mu.Lock()
+		puts = fixture.state.putCount
+		fixture.state.mu.Unlock()
+		if puts != 0 {
+			t.Fatalf("refused blank-URL compat move wrote to CPA: putCount=%d", puts)
+		}
+
 		// Moving with matching destination URL https://old.example.test/v1 succeeds.
 		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
 			`{"family":"openai-compatibility","name":"Same URL","base_url":"https://old.example.test/v1","expected_auth_index":"ca-1","expected_auth_indexes":["ca-1"]}`)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("compat move with matching destination URL = %d %s", resp.StatusCode, payload)
+		}
+	})
+
+	t.Run("compat_to_codex_move_rejects_blank_base_url_before_patch", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			openAICompatibilityFamily: {{
+				"name":     "src-compat",
+				"base-url": "https://relay.example.test/v1",
+				"keys":     []any{map[string]any{"api-key": "sk-c1"}},
+			}},
+		}
+		fixture.state.oaiProviders = flattenGroups(openAICompatibilityFamily, fixture.state.storedGroups[openAICompatibilityFamily], []map[string]any{
+			{"name": "src-compat", "api-key-entries": []map[string]any{{"api-key": "sk-c1", "auth-index": "oa-1"}}},
+		})
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			`{"family":"codex","name":"Moved Codex","base_url":"","expected_name":"src-compat","expected_auth_indexes":["oa-1"]}`)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("compat->codex move with blank base_url = %d %s, want 400", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		puts := fixture.state.putCount
+		fixture.state.mu.Unlock()
+		if puts != 0 {
+			t.Fatalf("refused compat->codex blank-URL move wrote to CPA: putCount=%d", puts)
 		}
 	})
 }

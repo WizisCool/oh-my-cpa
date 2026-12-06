@@ -1612,4 +1612,55 @@ func TestGroupedProviderBalancesPerMemberEndpointClassificationAndLegacyOpenRout
 			t.Fatalf("cached grouped OpenRouter reading was pruned or missing: %+v", out.Providers)
 		}
 	})
+
+	t.Run("mixed_official_vendors_key_index_0_ignores_disabled_sibling_vendor", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":     "mixed-official",
+				"base-url": "https://api.deepseek.com/v1",
+				"keys": []any{
+					map[string]any{"api-key": "sk-ds-live", "base-url": "https://api.deepseek.com/v1"},
+					map[string]any{"api-key": "sk-oc-disabled", "base-url": "https://opencode.ai/zen/go/v1", "excluded-models": []any{"*"}},
+				},
+			}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], nil)
+		fixture.state.mu.Unlock()
+
+		var mu sync.Mutex
+		var calledAuths []string
+		fixture.handler.outboundTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			calledAuths = append(calledAuths, req.Header.Get("Authorization"))
+			mu.Unlock()
+			return jsonHTTPResponse(http.StatusOK, `{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"9.00","granted_balance":"0.00","topped_up_balance":"9.00"}]}`), nil
+		})
+
+		// 1. Targeted key_index=0 refreshes enabled DeepSeek key 0 without being blocked by disabled OpenCode Go key 1!
+		resp, rawBody := doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh?connection=true", `{"provider_id":"codex-0","key_index":0}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("key_index=0 refresh with disabled sibling vendor = %d %s", resp.StatusCode, rawBody)
+		}
+		mu.Lock()
+		gotAuths := slices.Clone(calledAuths)
+		calledAuths = nil
+		mu.Unlock()
+		if !slices.Equal(gotAuths, []string{"Bearer sk-ds-live"}) {
+			t.Fatalf("key_index=0 called wrong auths: %v", gotAuths)
+		}
+
+		// 2. Index-less refresh on codex-0 refreshes enabled DeepSeek key 0 and skips disabled OpenCode Go sibling!
+		resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh?connection=true", `{"provider_id":"codex-0"}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("index-less refresh on mixed enabled/disabled vendors = %d %s", resp.StatusCode, rawBody)
+		}
+		mu.Lock()
+		gotAuths = slices.Clone(calledAuths)
+		mu.Unlock()
+		if !slices.Equal(gotAuths, []string{"Bearer sk-ds-live"}) {
+			t.Fatalf("index-less refresh called wrong auths: %v", gotAuths)
+		}
+	})
 }

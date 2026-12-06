@@ -880,7 +880,8 @@ func filterBalanceTargets(all []balanceProviderTarget, ambiguousIDs map[string]b
 			return nil, fmt.Errorf("%w: %s", errProviderBalanceKeyAmbiguous, strings.Join(ambiguousMatched, ", "))
 		}
 	}
-	disabledIDs := make([]string, 0)
+	disabledOnlyIDs := make(map[string]bool)
+	enabledMatchedIDs := make(map[string]bool, len(wanted))
 	foundIDs := make(map[string]bool, len(wanted))
 	keyFoundForID := make(map[string]bool, len(wanted))
 	filtered := make([]balanceProviderTarget, 0, len(wanted))
@@ -889,17 +890,13 @@ func filterBalanceTargets(all []balanceProviderTarget, ambiguousIDs map[string]b
 			continue
 		}
 		foundIDs[target.providerID] = true
-		if target.disabled && !req.IncludeDisabled {
-			disabledIDs = append(disabledIDs, target.providerID)
-			continue
-		}
 		// An omitted key_index reads every eligible key of the provider; a named one must exist.
 		if req.KeyIndex != nil {
 			var matchedKeys []balanceKeySpec
 			var matchedDisabled bool
 			for _, k := range target.keys {
 				if k.index == *req.KeyIndex {
-					if k.disabled && !req.IncludeDisabled {
+					if (target.disabled || k.disabled) && !req.IncludeDisabled {
 						matchedDisabled = true
 						continue
 					}
@@ -908,15 +905,20 @@ func filterBalanceTargets(all []balanceProviderTarget, ambiguousIDs map[string]b
 			}
 			if matchedDisabled && len(matchedKeys) == 0 {
 				keyFoundForID[target.providerID] = true
-				disabledIDs = append(disabledIDs, target.providerID)
+				disabledOnlyIDs[target.providerID] = true
 				continue
 			}
 			if len(matchedKeys) == 0 {
 				continue
 			}
 			keyFoundForID[target.providerID] = true
+			enabledMatchedIDs[target.providerID] = true
 			target.keys = matchedKeys
 		} else if !req.IncludeDisabled {
+			if target.disabled {
+				disabledOnlyIDs[target.providerID] = true
+				continue
+			}
 			enabledKeys := make([]balanceKeySpec, 0, len(target.keys))
 			for _, k := range target.keys {
 				if !k.disabled {
@@ -924,10 +926,13 @@ func filterBalanceTargets(all []balanceProviderTarget, ambiguousIDs map[string]b
 				}
 			}
 			if len(enabledKeys) == 0 {
-				disabledIDs = append(disabledIDs, target.providerID)
+				disabledOnlyIDs[target.providerID] = true
 				continue
 			}
+			enabledMatchedIDs[target.providerID] = true
 			target.keys = enabledKeys
+		} else {
+			enabledMatchedIDs[target.providerID] = true
 		}
 		filtered = append(filtered, target)
 	}
@@ -940,6 +945,12 @@ func filterBalanceTargets(all []balanceProviderTarget, ambiguousIDs map[string]b
 	if len(missing) > 0 {
 		slices.Sort(missing)
 		return nil, fmt.Errorf("balance-capable provider not found: %s", strings.Join(missing, ", "))
+	}
+	disabledIDs := make([]string, 0, len(disabledOnlyIDs))
+	for id := range disabledOnlyIDs {
+		if !enabledMatchedIDs[id] {
+			disabledIDs = append(disabledIDs, id)
+		}
 	}
 	if len(disabledIDs) > 0 {
 		slices.Sort(disabledIDs)

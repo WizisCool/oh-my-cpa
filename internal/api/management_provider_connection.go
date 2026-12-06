@@ -102,6 +102,12 @@ func (p persistedMetadataEdit) toMetadataEdit() providerMetadataEdit {
 	return out
 }
 
+type pendingCompatExpectation struct {
+	Name                string                `json:"name"`
+	EndpointFingerprint string                `json:"endpoint_fingerprint,omitempty"`
+	Keys                []pendingRemapKeySpec `json:"keys,omitempty"`
+}
+
 type pendingConnectionRemap struct {
 	ID                                string                        `json:"id"`
 	Kind                              pendingRemapKind              `json:"kind"`
@@ -119,13 +125,14 @@ type pendingConnectionRemap struct {
 	ExpectedIndex                     int                           `json:"expected_index,omitempty"`
 	OldSize                           int                           `json:"old_size,omitempty"`
 	ExpectedNextKey                   *pendingRemapKeySpec          `json:"expected_next_key,omitempty"`
-	ExpectedNextCompatName            string                        `json:"expected_next_compat_name,omitempty"`
+	ExpectedNextCompat                *pendingCompatExpectation     `json:"expected_next_compat,omitempty"`
 	WasTailGroup                      bool                          `json:"was_tail_group,omitempty"`
 	ExpectedCompatName                string                        `json:"expected_compat_name,omitempty"`
 	ExpectedCompatEndpointFingerprint string                        `json:"expected_compat_endpoint_fingerprint,omitempty"`
 	ExpectedKeys                      []pendingRemapKeySpec         `json:"expected_keys"`
 	ExpectedVertex                    []pendingVertexKeyExpectation `json:"expected_vertex,omitempty"`
 	IsGroupedMove                     bool                          `json:"is_grouped_move,omitempty"`
+	HasKeyEdits                       bool                          `json:"has_key_edits,omitempty"`
 	Positions                         map[int]int                   `json:"positions,omitempty"`
 	Edit                              persistedMetadataEdit         `json:"edit"`
 }
@@ -397,6 +404,14 @@ func (h *Handler) instanceBootID() string {
 	return h.bootID
 }
 
+func parseProviderLayoutRevision(raw string) uint64 {
+	rev, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return rev
+}
+
 func (h *Handler) loadProviderLayoutRevision(ctx context.Context) uint64 {
 	if h == nil || h.repo == nil {
 		return 0
@@ -405,11 +420,7 @@ func (h *Handler) loadProviderLayoutRevision(ctx context.Context) uint64 {
 	if err != nil || !found {
 		return 0
 	}
-	rev, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
-	if err != nil {
-		return 0
-	}
-	return rev
+	return parseProviderLayoutRevision(raw)
 }
 
 func (h *Handler) nextProviderLayoutRevision(ctx context.Context) string {
@@ -489,6 +500,9 @@ func (h *Handler) updateConfigKeyConnection(
 			}
 		}
 		if err := verifyConfigProviderKeys(spec.Family, others, builtEntries, -1); err != nil {
+			return nil, err
+		}
+		if err := h.verifyGroupedBalanceKeyAmbiguityPreserved(ctx, spec.IDPrefix, index, len(liveGroup), len(builtEntries), builtPositions, meta); err != nil {
 			return nil, err
 		}
 		var expectedNext *pendingRemapKeySpec
@@ -889,18 +903,19 @@ func (h *Handler) verifyCompatDeleteReadback(
 	ctx context.Context,
 	client *management.Client,
 	index int,
-	expectedNextName string,
+	expectedNext *pendingCompatExpectation,
 	wasTailGroup bool,
 ) (isReadErr bool, matched bool) {
 	runtime, err := client.OpenAICompatibility(ctx)
 	if err != nil {
 		return true, false
 	}
-	if wantNext := strings.TrimSpace(expectedNextName); wantNext != "" {
+	if expectedNext != nil {
 		if index < 0 || index >= len(runtime.Entries) {
 			return false, false
 		}
-		return false, strings.TrimSpace(runtime.Entries[index].Name) == wantNext
+		_, ok := h.matchCompatRuntimeEntry(runtime.Entries[index], expectedNext.Name, expectedNext.EndpointFingerprint, expectedNext.Keys, true)
+		return false, ok
 	}
 	if wasTailGroup {
 		return false, len(runtime.Entries) == index
@@ -913,6 +928,7 @@ func (h *Handler) matchCompatRuntimeEntry(
 	expectedName string,
 	expectedEndpointFP string,
 	expectedKeys []pendingRemapKeySpec,
+	requireOrder bool,
 ) (map[int]int, bool) {
 	wantName := strings.TrimSpace(expectedName)
 	if strings.TrimSpace(entry.Name) != wantName {
@@ -928,8 +944,20 @@ func (h *Handler) matchCompatRuntimeEntry(
 	if len(gotSpecs) != len(expectedKeys) {
 		return nil, false
 	}
-	used := make([]bool, len(expectedKeys))
 	posMap := make(map[int]int, len(expectedKeys))
+	if requireOrder {
+		// In-place updates and delete readbacks require exact positional key
+		// matching so a lagged runtime order [A,B] never finalizes [B,A].
+		for pos, got := range gotSpecs {
+			want := expectedKeys[pos]
+			if got.KeyFingerprint == "" || want.KeyFingerprint == "" || got.KeyFingerprint != want.KeyFingerprint {
+				return nil, false
+			}
+			posMap[pos] = pos
+		}
+		return posMap, true
+	}
+	used := make([]bool, len(expectedKeys))
 	for pos, got := range gotSpecs {
 		if got.KeyFingerprint == "" {
 			return nil, false
@@ -968,7 +996,7 @@ func (h *Handler) verifyCompatUpdateReadback(
 	if index < 0 || index >= len(runtime.Entries) {
 		return nil, false, false
 	}
-	posMap, ok := h.matchCompatRuntimeEntry(runtime.Entries[index], expectedName, expectedEndpointFP, expectedKeys)
+	posMap, ok := h.matchCompatRuntimeEntry(runtime.Entries[index], expectedName, expectedEndpointFP, expectedKeys, true)
 	return posMap, false, ok
 }
 
@@ -1047,7 +1075,7 @@ func (h *Handler) verifyCompatTailReadback(
 		return 0, nil, true, false
 	}
 	for idx := len(runtime.Entries) - 1; idx >= 0; idx-- {
-		if posMap, ok := h.matchCompatRuntimeEntry(runtime.Entries[idx], expectedName, expectedEndpointFP, expectedKeys); ok {
+		if posMap, ok := h.matchCompatRuntimeEntry(runtime.Entries[idx], expectedName, expectedEndpointFP, expectedKeys, false); ok {
 			return idx, posMap, false, true
 		}
 	}
@@ -1553,9 +1581,8 @@ func (h *Handler) storedGroupsContainCompatEntry(groups []management.StoredConfi
 		if len(group.RawKeys) != len(expectedKeys) {
 			continue
 		}
-		used := make([]bool, len(expectedKeys))
 		allMatch := true
-		for _, rk := range group.RawKeys {
+		for pos, rk := range group.RawKeys {
 			apiKey, _ := rk["api-key"].(string)
 			proxyURL, _ := rk["proxy-url"].(string)
 			var weight *int
@@ -1568,19 +1595,7 @@ func (h *Handler) storedGroupsContainCompatEntry(groups []management.StoredConfi
 				weight = &v
 			}
 			fp := providerCompatStoredKeyFingerprint(h.cipher, wantName, apiKey, proxyURL, weight)
-			if fp == "" {
-				allMatch = false
-				break
-			}
-			found := false
-			for candidate, want := range expectedKeys {
-				if !used[candidate] && want.KeyFingerprint == fp {
-					used[candidate] = true
-					found = true
-					break
-				}
-			}
-			if !found {
+			if fp == "" || expectedKeys[pos].KeyFingerprint == "" || fp != expectedKeys[pos].KeyFingerprint {
 				allMatch = false
 				break
 			}
@@ -1593,20 +1608,9 @@ func (h *Handler) storedGroupsContainCompatEntry(groups []management.StoredConfi
 }
 
 // canDiscardUncommittedIntent determines whether an uncommitted write-ahead
-// intent whose expected post-write state is not yet visible in CPA can NEVER
-// land (so discarding it cannot miss a delayed in-flight PATCH).
-func (h *Handler) canDiscardUncommittedIntent(ctx context.Context, client *management.Client, item pendingConnectionRemap) bool {
-	if item.BaseConfigVersion != "" {
-		currentVersion, err := client.StoredConfigVersion(ctx)
-		if err != nil {
-			return false
-		}
-		if currentVersion != "" && currentVersion != item.BaseConfigVersion {
-			// CPA moved past the If-Match version this PATCH required, so the
-			// in-flight PATCH will be rejected with 412 and can never land.
-			return true
-		}
-	}
+// intent whose expected post-write state is absent in CPA is past its possible
+// in-flight window and safe to discard.
+func (h *Handler) canDiscardUncommittedIntent(item pendingConnectionRemap) bool {
 	nowMS := h.now().UnixMilli()
 	if item.BootID != "" && item.BootID != h.instanceBootID() {
 		// The process that opened the HTTP PATCH has exited (closing its TCP
@@ -1614,12 +1618,14 @@ func (h *Handler) canDiscardUncommittedIntent(ctx context.Context, client *manag
 		// not arrive.
 		return item.PreparedAtUnixMS == 0 || nowMS-item.PreparedAtUnixMS >= pendingPreparedRestartGrace.Milliseconds()
 	}
-	if item.PreparedAtUnixMS > 0 && nowMS-item.PreparedAtUnixMS >= pendingPreparedInFlightTTL.Milliseconds() {
-		return true
-	}
-	// Same live process with unchanged If-Match version inside the in-flight
-	// window: keep pending so a delayed PATCH landing shortly is still applied.
-	return false
+	// Do not treat an observed CPA config-version change as proof that an
+	// ambiguous in-flight PATCH can never land: CPA hashes raw YAML bytes, so
+	// an external edit followed by a byte-identical restore recreates the old
+	// If-Match token, and reading groups and version in two separate requests
+	// could also straddle the commit itself. Keep same-process uncommitted
+	// intents pending until the in-flight window expires; synchronous CPA
+	// refusals discard immediately on the write error path.
+	return item.PreparedAtUnixMS > 0 && nowMS-item.PreparedAtUnixMS >= pendingPreparedInFlightTTL.Milliseconds()
 }
 
 // resolvePreparedIntentStatus checks CPA's stored v8 configuration for a
@@ -1652,7 +1658,7 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 			return false, false
 		}
 		if item.BeforeGroupFingerprint != "" && item.BeforeGroupFingerprint == item.AfterGroupFingerprint {
-			return false, h.canDiscardUncommittedIntent(ctx, client, item)
+			return false, h.canDiscardUncommittedIntent(item)
 		}
 		groups, err := client.StoredKeyGroups(ctx, spec.Family)
 		if err != nil {
@@ -1668,7 +1674,7 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 
 	case pendingRemapCompatUpdate:
 		if item.BeforeGroupFingerprint != "" && item.BeforeGroupFingerprint == item.AfterGroupFingerprint {
-			return false, h.canDiscardUncommittedIntent(ctx, client, item)
+			return false, h.canDiscardUncommittedIntent(item)
 		}
 		groups, err := client.StoredKeyGroups(ctx, management.ConfigKeyFamily(openAICompatibilityFamily))
 		if err != nil {
@@ -1728,7 +1734,7 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 	if appliedInStored {
 		return true, false
 	}
-	return false, h.canDiscardUncommittedIntent(ctx, client, item)
+	return false, h.canDiscardUncommittedIntent(item)
 }
 
 func (h *Handler) tryCommitPendingRemap(
@@ -1775,16 +1781,17 @@ func (h *Handler) tryCommitPendingRemap(
 			return remapKeepPending, nil
 		}
 		var effectiveMoves map[int]int
-		if item.Positions != nil {
+		if item.HasKeyEdits || item.Positions != nil {
 			effectiveMoves = composeSourceMoves(item.Positions, invertIndexMap(applied))
 		}
+		layoutChanged := effectiveMoves != nil && (len(item.ExpectedKeys) != item.OldSize || !isIdentityKeyMoveMap(effectiveMoves, item.OldSize))
 		overlayCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerMetadataWriteTimeout)
 		defer cancel()
-		return remapApplied, h.applyOpenAICompatibilityMetadataWithExtras(overlayCtx, fmt.Sprintf("%s%d", openAICompatIDPrefix, item.ExpectedIndex), item.Edit.toMetadataEdit(), effectiveMoves, extraDocs)
+		return remapApplied, h.applyOpenAICompatibilityMetadataWithExtras(overlayCtx, fmt.Sprintf("%s%d", openAICompatIDPrefix, item.ExpectedIndex), item.Edit.toMetadataEdit(), effectiveMoves, layoutChanged, extraDocs)
 
 	case pendingRemapDelete:
 		if item.TargetFamily == openAICompatibilityFamily {
-			_, matched := h.verifyCompatDeleteReadback(readCtx, client, item.ExpectedIndex, item.ExpectedNextCompatName, item.WasTailGroup)
+			_, matched := h.verifyCompatDeleteReadback(readCtx, client, item.ExpectedIndex, item.ExpectedNextCompat, item.WasTailGroup)
 			if !matched {
 				return remapKeepPending, nil
 			}
@@ -2504,6 +2511,66 @@ func remapBalancePinValue(stored string, keyMoves map[int]int) (string, bool) {
 		return "", false
 	}
 	return strconv.Itoa(nextIdx), true
+}
+
+// verifyGroupedBalanceKeyAmbiguityPreserved checks before writing to CPA that
+// an unrelated grouped edit or family move (one that does not explicitly set or
+// clear balance_key) will not silently collapse conflicting legacy account
+// balance keys into an unambiguous single key (e.g. by swapping a conflicting
+// legacy member into the anchor slot or dropping one of two conflicting slots).
+func (h *Handler) verifyGroupedBalanceKeyAmbiguityPreserved(
+	ctx context.Context,
+	srcPrefix string,
+	srcStart, srcCount, destCount int,
+	keyMoves map[int]int,
+	edit providerMetadataEdit,
+) error {
+	if edit.modifies(repository.PreferenceProviderBalanceKeys) || srcCount <= 1 || h.repo == nil {
+		return nil
+	}
+	rawValues, err := h.loadStringPreference(ctx, repository.PreferenceProviderBalanceKeys)
+	if err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to read provider balance keys")
+	}
+	srcAnchor := fmt.Sprintf("%s%d", srcPrefix, srcStart)
+	if rawValues[srcAnchor] != "" {
+		return nil
+	}
+	opened := make(map[string]string, srcCount)
+	memberIDs := make([]string, srcCount)
+	for offset := 0; offset < srcCount; offset++ {
+		memberID := fmt.Sprintf("%s%d", srcPrefix, srcStart+offset)
+		memberIDs[offset] = memberID
+		if sealed := rawValues[memberID]; sealed != "" {
+			if plain, ok := h.openProviderBalanceKey(sealed); ok {
+				opened[memberID] = plain
+			}
+		}
+	}
+	_, ambiguous := resolveGroupedBalanceKey(memberIDs, opened)
+	if !ambiguous {
+		return nil
+	}
+	survivingDistinct := make(map[string]struct{}, srcCount)
+	if keyMoves != nil {
+		for offset := 1; offset < srcCount; offset++ {
+			plain := opened[memberIDs[offset]]
+			if plain == "" {
+				continue
+			}
+			if destOffset, kept := keyMoves[offset]; kept && destOffset > 0 && destOffset < destCount {
+				survivingDistinct[plain] = struct{}{}
+			}
+		}
+	}
+	if len(survivingDistinct) < 2 {
+		return newProviderWriteErrorWithCode(
+			http.StatusConflict,
+			"multiple legacy account balance keys exist on this connection; set or clear the balance key explicitly before changing its credentials",
+			providerBalanceKeyAmbiguousCode,
+		)
+	}
+	return nil
 }
 
 // preserveGroupedSealedBalanceKeys preserves an existing OpenRouter account key

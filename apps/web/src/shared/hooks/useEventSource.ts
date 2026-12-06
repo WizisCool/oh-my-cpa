@@ -30,6 +30,9 @@ const IDENTITY_ICON_PREFERENCE_KEYS = [
   MODEL_ICONS_PREFERENCE,
   PROVIDER_ICONS_PREFERENCE,
   PROVIDER_BALANCE_PINS_PREFERENCE,
+  'provider_order',
+  'routing_card_order',
+  'dashboard_provider_order',
 ] as const;
 
 export interface StateVersionTracker {
@@ -209,7 +212,9 @@ export async function reconcileStateSyncEvent(
     }
     const syncScopes = event.scopes ?? [];
     const shouldReconcileIcons =
-      syncScopes.length === 0 || syncScopes.includes('management-identity-directory');
+      syncScopes.length === 0 ||
+      syncScopes.includes('management-identity-directory') ||
+      syncScopes.includes('management-providers');
     const keys = resolveQueryKeysForScopes(syncScopes);
     await Promise.all([
       ...keys.map((queryKey) => invalidateQueriesSilently(queryClient, { queryKey })),
@@ -233,7 +238,9 @@ export async function reconcileStateSyncEvent(
       return;
     }
     const shouldReconcileIcons =
-      idleScopes.length === 0 || idleScopes.includes('management-identity-directory');
+      idleScopes.length === 0 ||
+      idleScopes.includes('management-identity-directory') ||
+      idleScopes.includes('management-providers');
     const keys = resolveQueryKeysForScopes(idleScopes);
     await Promise.all([
       ...keys.map((queryKey) => invalidateQueriesSilently(queryClient, { queryKey })),

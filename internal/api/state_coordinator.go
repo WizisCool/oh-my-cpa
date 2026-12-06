@@ -836,14 +836,18 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 				if matches != 1 {
 					return management.ErrConfigChanged
 				}
+				if len(toggle.ExpectedMembers) > 0 || toggle.ExpectedEndpointFingerprint != "" {
+					liveEndpointFP := providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), liveEntries[matchedIdx].BaseURL)
+					if liveEndpointFP != toggle.ExpectedEndpointFingerprint {
+						return newProviderWriteErrorWithCode(http.StatusConflict, "provider endpoint changed before toggle was applied", providerStaleIdentityCode)
+					}
+				}
 				if len(toggle.ExpectedMembers) > 0 {
 					actualTokens := h.openAICompatMemberTokens(liveEntries[matchedIdx])
 					if err := verifyConnectionMembership(actualTokens, "", toggle.ExpectedMembers, false); err != nil {
 						liveFPs := h.openAICompatStoredKeyFingerprints(liveEntries[matchedIdx])
-						liveEndpointFP := providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), liveEntries[matchedIdx].BaseURL)
 						if len(toggle.ExpectedKeyFingerprints) == 0 ||
 							!slices.Equal(liveFPs, toggle.ExpectedKeyFingerprints) ||
-							liveEndpointFP != toggle.ExpectedEndpointFingerprint ||
 							!isSelfToggleTokenTransition(actualTokens, toggle.ExpectedMembers) {
 							return err
 						}

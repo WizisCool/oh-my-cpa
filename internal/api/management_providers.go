@@ -367,12 +367,22 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 	includeKeys := h.revealKeysAllowed(request)
 	isConnection := isConnectionRequest(request)
 
-	items, version := h.readProviderItemsWithVersion(request.Context(), client)
-	if isConnection {
-		items = groupProviderConnections(items, includeKeys, h.cipher)
+	var items []ProviderItemDTO
+	var version uint64
+	var layoutRev uint64
+	for attempt := 0; attempt < 3; attempt++ {
+		revBefore := h.loadProviderLayoutRevision(request.Context())
+		items, version = h.readProviderItemsWithVersion(request.Context(), client)
+		if isConnection {
+			items = groupProviderConnections(items, includeKeys, h.cipher)
+		}
+		balanceKeys, _ := h.loadProviderBalanceKeys(request.Context())
+		attachProviderBalanceKeyMasks(items, balanceKeys)
+		layoutRev = revBefore
+		if h.loadProviderLayoutRevision(request.Context()) == revBefore {
+			break
+		}
 	}
-	balanceKeys, _ := h.loadProviderBalanceKeys(request.Context())
-	attachProviderBalanceKeyMasks(items, balanceKeys)
 
 	if !includeKeys {
 		// The sanitized projection keeps the configured/absent signal but
@@ -394,7 +404,7 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 		}
 	}
 	setStateVersionHeader(writer, version)
-	setProviderLayoutRevisionHeader(writer, h.loadProviderLayoutRevision(request.Context()))
+	setProviderLayoutRevisionHeader(writer, layoutRev)
 	writeJSON(writer, http.StatusOK, ManagementProviderListResponseDTO{
 		Providers: items,
 		Total:     len(items),

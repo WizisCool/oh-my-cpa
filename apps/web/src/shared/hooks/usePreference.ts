@@ -117,15 +117,18 @@ function arePreferenceValuesEqual(left: unknown, right: unknown): boolean {
 export interface ReconcilePreferenceOptions {
   /** Load the preference document when the cache has not been populated yet. */
   loadIfMissing?: boolean;
+  /** Subset of requested keys that must be freshly applied for the call to return true. */
+  requiredKeys?: readonly string[];
 }
 
 /**
  * Reconciles selected server-side preference keys into the preferences cache without
  * overwriting unrelated keys or any key whose local write is currently in flight.
  *
- * Returns true only when every requested key was freshly applied from a non-superseded
- * server read; returns false when the cache was absent (unless `loadIfMissing` is set),
- * the read failed, or any requested key had to be deferred behind a local write.
+ * Returns true only when every required key (defaulting to all requested keys) was
+ * freshly applied from a non-superseded server read; returns false when the cache was
+ * absent (unless `loadIfMissing` is set), the read failed, or any required key had to
+ * be deferred behind a local write.
  */
 export async function reconcilePreferenceKeys(
   queryClient: QueryClient,
@@ -135,6 +138,9 @@ export async function reconcilePreferenceKeys(
 ): Promise<boolean> {
   if (keys.length === 0) return true;
   const requestedKeys = Array.from(new Set(keys));
+  const requiredKeys = options.requiredKeys
+    ? Array.from(new Set(options.requiredKeys))
+    : requestedKeys;
   const initialCached = queryClient.getQueryData<Record<string, unknown>>(QUERY_KEYS.preferences);
   const canPopulateMissing = Boolean(options.loadIfMissing);
   if (!initialCached && !canPopulateMissing) return false;
@@ -147,12 +153,12 @@ export async function reconcilePreferenceKeys(
   for (const key of requestedKeys) activeSet.add(key);
 
   const idleKeys: string[] = [];
-  let hasDeferredRequestedKey = false;
+  let hasDeferredRequiredKey = false;
   for (const key of activeSet) {
     if (writeQueues.has(key)) {
       queueDeferredReconcile(queryClient, key);
-      if (requestedKeys.includes(key)) {
-        hasDeferredRequestedKey = true;
+      if (requiredKeys.includes(key)) {
+        hasDeferredRequiredKey = true;
       }
     } else {
       idleKeys.push(key);
@@ -160,7 +166,7 @@ export async function reconcilePreferenceKeys(
   }
   if (idleKeys.length === 0) {
     activeSet.clear();
-    return false;
+    return !hasDeferredRequiredKey && requiredKeys.length === 0;
   }
 
   const generation = (reconcileGeneration.get(queryClient) ?? 0) + 1;
@@ -192,7 +198,7 @@ export async function reconcilePreferenceKeys(
       const newer = activeReconcilePromise.get(queryClient);
       if (newer && newer !== runPromise) {
         const newerApplied = await newer;
-        return newerApplied && !hasDeferredRequestedKey;
+        return newerApplied && !hasDeferredRequiredKey;
       }
       return false;
     }
@@ -251,18 +257,26 @@ export async function reconcilePreferenceKeys(
     }
 
     let retryOk = true;
-    const requestedRetries = retryLater.filter((key) => requestedKeys.includes(key));
+    const requiredRetries = retryLater.filter((key) => requiredKeys.includes(key));
     if (retryLater.length > 0) {
       if (depth < 1) {
-        retryOk = await reconcilePreferenceKeys(queryClient, retryLater, options, depth + 1);
-      } else if (requestedRetries.length > 0) {
+        const retryResult = await reconcilePreferenceKeys(
+          queryClient,
+          retryLater,
+          { ...options, requiredKeys: requiredRetries },
+          depth + 1,
+        );
+        if (requiredRetries.length > 0) {
+          retryOk = retryResult;
+        }
+      } else if (requiredRetries.length > 0) {
         retryOk = false;
       }
     }
-    if (hasDeferredRequestedKey || !retryOk) {
+    if (hasDeferredRequiredKey || !retryOk) {
       return false;
     }
-    return requestedKeys.every((key) => appliedKeys.has(key) || requestedRetries.includes(key));
+    return requiredKeys.every((key) => appliedKeys.has(key) || requiredRetries.includes(key));
   })();
 
   activeReconcilePromise.set(queryClient, runPromise);

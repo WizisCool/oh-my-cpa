@@ -18,7 +18,7 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 	if targetFamily != openAICompatibilityFamily && !isConfigFamily {
 		return nil, newProviderWriteError(http.StatusBadRequest, "unsupported provider family")
 	}
-	if spec.RequiresBaseURL && !req.isConnection && strings.TrimSpace(req.BaseURL) == "" {
+	if spec.RequiresBaseURL && (!req.isConnection || sourceFamily == openAICompatibilityFamily) && strings.TrimSpace(req.BaseURL) == "" {
 		return nil, newProviderWriteError(http.StatusBadRequest, "base URL is required for this provider family")
 	}
 	meta, err := h.resolveProviderMetadataEdit(strings.TrimSpace(req.Name), req)
@@ -58,6 +58,15 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 				}
 				return h.convertProviderFamily(source, sourceFamily, targetFamily, req, models, policy, keyMoves)
 			}, func(baseConfigVersion string, source, converted management.ProviderFamilyEntry) error {
+				if req.isConnection && source.Group != nil {
+					destCount := 1
+					if converted.Group != nil {
+						destCount = len(converted.Group.RawKeys)
+					}
+					if err := h.verifyGroupedBalanceKeyAmbiguityPreserved(ctx, idPrefixForFamily(sourceFamily), index, len(source.Keys), destCount, keyMoves, meta); err != nil {
+						return err
+					}
+				}
 				beforeSourceFP := ""
 				if source.Group != nil {
 					beforeSourceFP = storedConfigKeyGroupFingerprint(h.cipher, *source.Group)
@@ -487,11 +496,7 @@ func hasUnsupportedCompatibilityKeyOverrides(sourceFamily management.ConfigKeyFa
 		if strings.TrimSpace(keyURL) != "" {
 			keyEndpoint := management.CanonicalFamilyEndpoint(sourceFamily, keyURL)
 			destEndpoint := management.CanonicalFamilyEndpoint(management.ConfigKeyFamily(openAICompatibilityFamily), targetBaseURL)
-			if destEndpoint == "" {
-				groupURL, _ := rawGroup["base-url"].(string)
-				destEndpoint = management.CanonicalFamilyEndpoint(sourceFamily, groupURL)
-			}
-			if keyEndpoint != destEndpoint {
+			if destEndpoint == "" || keyEndpoint != destEndpoint {
 				return true
 			}
 		}

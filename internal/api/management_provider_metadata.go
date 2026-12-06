@@ -279,11 +279,11 @@ func (h *Handler) shiftProviderMetadataAfterDeleteWithExtras(ctx context.Context
 
 // applyOpenAICompatibilityMetadata persists metadata edits and atomically
 // remaps the provider's balance pin index when keys were reordered or removed.
-func (h *Handler) applyOpenAICompatibilityMetadata(ctx context.Context, id string, edit providerMetadataEdit, keyMoves map[int]int) error {
-	return h.applyOpenAICompatibilityMetadataWithExtras(ctx, id, edit, keyMoves, nil)
+func (h *Handler) applyOpenAICompatibilityMetadata(ctx context.Context, id string, edit providerMetadataEdit, keyMoves map[int]int, layoutChanged bool) error {
+	return h.applyOpenAICompatibilityMetadataWithExtras(ctx, id, edit, keyMoves, layoutChanged, nil)
 }
 
-func (h *Handler) applyOpenAICompatibilityMetadataWithExtras(ctx context.Context, id string, edit providerMetadataEdit, keyMoves map[int]int, extraDocs map[string]string) error {
+func (h *Handler) applyOpenAICompatibilityMetadataWithExtras(ctx context.Context, id string, edit providerMetadataEdit, keyMoves map[int]int, layoutChanged bool, extraDocs map[string]string) error {
 	if id == "" {
 		return nil
 	}
@@ -336,7 +336,8 @@ func (h *Handler) applyOpenAICompatibilityMetadataWithExtras(ctx context.Context
 			updates[preference] = values
 		}
 	}
-	if len(updates) == 0 && len(extraDocs) == 0 {
+	bumpRevision := layoutChanged || updates[repository.PreferenceProviderBalancePins] != nil
+	if len(updates) == 0 && len(extraDocs) == 0 && !bumpRevision {
 		return nil
 	}
 	if h.repo == nil {
@@ -350,7 +351,7 @@ func (h *Handler) applyOpenAICompatibilityMetadataWithExtras(ctx context.Context
 		}
 		encoded[key] = string(document)
 	}
-	if updates[repository.PreferenceProviderBalancePins] != nil {
+	if bumpRevision {
 		encoded[repository.PreferenceProviderLayoutRevision] = h.nextProviderLayoutRevision(ctx)
 	}
 	for key, raw := range extraDocs {

@@ -316,16 +316,6 @@ func stringsToAnySlice(values []string) []any {
 	return out
 }
 
-// StoredConfigVersion reads CPA's current stored config YAML and returns the
-// exact ETag version used in If-Match preconditions on v8 config writes.
-func (c *Client) StoredConfigVersion(ctx context.Context) (string, error) {
-	stored, err := c.ConfigYAML(ctx)
-	if err != nil {
-		return "", err
-	}
-	return storedConfigVersion(stored), nil
-}
-
 // StoredKeyGroups returns the raw stored CPA v8 configuration groups for
 // family (including "openai-compatibility"). An absent family returns an empty
 // slice and nil error.

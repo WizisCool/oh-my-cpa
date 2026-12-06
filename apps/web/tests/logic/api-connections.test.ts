@@ -1067,3 +1067,69 @@ test('reconcilePreferenceKeys reports honest completion across unloaded, failing
     client.clear();
   }
 });
+
+test('reconcilePreferenceKeys honors requiredKeys so non-required retries do not fail icon refresh and reconciles all positional orders', async () => {
+  const client = new QueryClient();
+  const originalGet = api.getPreferences;
+  try {
+    client.setQueryData(QUERY_KEYS.preferences, {
+      provider_icons: { 'codex-1': 'Old' },
+      provider_order: ['codex-0', 'codex-1'],
+      provider_balance_pins: { 'codex-0': '0' },
+    });
+    api.getPreferences = async () => ({
+      provider_icons: { 'codex-2': 'Shifted' },
+      provider_order: ['codex-0', 'codex-2'],
+      provider_balance_pins: { 'codex-0': '1' },
+    });
+    const ok = await reconcilePreferenceKeys(
+      client,
+      ['provider_icons', 'provider_balance_pins', 'provider_order'],
+      { loadIfMissing: true, requiredKeys: ['provider_icons'] },
+    );
+    assert.equal(ok, true);
+    assert.deepEqual(client.getQueryData<Record<string, unknown>>(QUERY_KEYS.preferences), {
+      provider_icons: { 'codex-2': 'Shifted' },
+      provider_order: ['codex-0', 'codex-2'],
+      provider_balance_pins: { 'codex-0': '1' },
+    });
+  } finally {
+    api.getPreferences = originalGet;
+    client.clear();
+  }
+});
+
+test('mergeApiConnectionBalancesResponse preserves distinct official providers sharing a grouped provider_id and filterEnabledConnectionBalances keeps anchor order', () => {
+  const dsReading = {
+    provider_id: 'codex-0',
+    official_provider: 'deepseek' as const,
+    display_name: 'Mixed',
+    name: 'Mixed',
+    base_url: 'https://api.deepseek.com/v1',
+    keys: [{ key_index: 0, key_mask: 'sk-…1', status: 'ok' as const, observed_at_ms: 100 }],
+  };
+  const ocReading = {
+    provider_id: 'codex-0',
+    official_provider: 'opencode-go' as const,
+    display_name: 'Mixed',
+    name: 'Mixed',
+    base_url: 'https://opencode.ai/zen/go/v1',
+    keys: [{ key_index: 1, key_mask: 'sk-…2', status: 'ok' as const, observed_at_ms: 100 }],
+  };
+  const dsUpdated = {
+    ...dsReading,
+    keys: [{ key_index: 0, key_mask: 'sk-…1', status: 'ok' as const, observed_at_ms: 200 }],
+  };
+  const merged = mergeApiConnectionBalancesResponse(
+    { providers: [dsReading, ocReading] },
+    { providers: [dsUpdated] },
+    { provider_id: 'codex-0', key_index: 0 },
+  );
+  assert.equal(merged.providers.length, 2);
+  assert.equal(merged.providers[0].official_provider, 'deepseek');
+  assert.equal(merged.providers[0].keys[0].observed_at_ms, 200);
+  assert.equal(merged.providers[1].official_provider, 'opencode-go');
+
+  const enabledMap = filterEnabledConnectionBalances(merged.providers, new Set(['codex-0']));
+  assert.equal(enabledMap.get('codex-0')?.official_provider, 'deepseek');
+});

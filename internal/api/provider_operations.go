@@ -179,6 +179,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 	switch family {
 	case openAICompatibilityFamily:
 		var keyMoves map[int]int
+		var oldKeyCount int
 		var beforeGroupFP string
 		var afterGroupFP string
 		var updatedCompat management.OpenAICompatibility
@@ -201,9 +202,11 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 						AfterGroupFingerprint:             afterGroupFP,
 						TargetFamily:                      openAICompatibilityFamily,
 						ExpectedIndex:                     index,
+						OldSize:                           oldKeyCount,
 						ExpectedCompatName:                compatName,
 						ExpectedCompatEndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), updatedCompat.BaseURL),
 						ExpectedKeys:                      buildPendingRemapKeysForCompat(h.cipher, compatName, updatedCompat),
+						HasKeyEdits:                       keyMoves != nil,
 						Positions:                         maps.Clone(keyMoves),
 						Edit:                              persistedEditFrom(meta),
 					}
@@ -240,6 +243,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 					}
 				}
 				originalKeyCount := len(entry.APIKeyEntries) + len(entry.LegacyAPIKeys)
+				oldKeyCount = originalKeyCount
 
 				var nextKeys []management.APIKeyEntry
 				var nextMoves map[int]int
@@ -387,15 +391,17 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 					entry.LegacyAPIKeys = nil
 					keyMoves = nextMoves
 				}
+				updatedCompat = *entry
 				if req.isConnection {
 					afterGroupFP = openAICompatGroupFingerprint(h.cipher, *entry)
-					updatedCompat = *entry
 				}
 				return nil
 			},
 			func(ctx context.Context, _ []management.OpenAICompatibility) error {
 				if !req.isConnection {
-					return h.applyOpenAICompatibilityMetadata(ctx, id, meta, keyMoves)
+					newKeyCount := len(updatedCompat.APIKeyEntries) + len(updatedCompat.LegacyAPIKeys)
+					layoutChanged := keyMoves != nil && (newKeyCount != oldKeyCount || !isIdentityKeyMoveMap(keyMoves, oldKeyCount))
+					return h.applyOpenAICompatibilityMetadata(ctx, id, meta, keyMoves, layoutChanged)
 				}
 				readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
 				applied, isReadErr, matched := h.verifyCompatUpdateReadback(readCtx, client, index, intent.ExpectedCompatName, intent.ExpectedCompatEndpointFingerprint, intent.ExpectedKeys)
@@ -411,13 +417,14 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 				if keyMoves != nil {
 					effectiveMoves = composeSourceMoves(keyMoves, invertIndexMap(applied))
 				}
+				layoutChanged := effectiveMoves != nil && (len(intent.ExpectedKeys) != intent.OldSize || !isIdentityKeyMoveMap(effectiveMoves, intent.OldSize))
 				extraDocs, err := h.pendingRemapsDocExcluding(intent.ID)
 				if err != nil {
 					return err
 				}
 				sqliteCtx, sqliteCancel := context.WithTimeout(context.WithoutCancel(ctx), providerMetadataWriteTimeout)
 				defer sqliteCancel()
-				if err := h.applyOpenAICompatibilityMetadataWithExtras(sqliteCtx, id, meta, effectiveMoves, extraDocs); err != nil {
+				if err := h.applyOpenAICompatibilityMetadataWithExtras(sqliteCtx, id, meta, effectiveMoves, layoutChanged, extraDocs); err != nil {
 					h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
 					return err
 				}
@@ -524,7 +531,7 @@ func (h *Handler) deleteProviderWithGuard(
 		var intent pendingConnectionRemap
 		var deletedCompat management.OpenAICompatibility
 		var deletedBeforeFP string
-		var nextCompatName string
+		var nextCompat *pendingCompatExpectation
 		var wasTailCompat bool
 		if err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
 			func(ctx context.Context) ([]management.OpenAICompatibility, error) {
@@ -547,7 +554,7 @@ func (h *Handler) deleteProviderWithGuard(
 						TargetFamily:                      openAICompatibilityFamily,
 						ExpectedIndex:                     index,
 						OldSize:                           1,
-						ExpectedNextCompatName:            nextCompatName,
+						ExpectedNextCompat:                nextCompat,
 						WasTailGroup:                      wasTailCompat,
 						ExpectedCompatName:                compatName,
 						ExpectedCompatEndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), deletedCompat.BaseURL),
@@ -583,7 +590,13 @@ func (h *Handler) deleteProviderWithGuard(
 					deletedCompat = entry
 					deletedBeforeFP = openAICompatGroupFingerprint(h.cipher, entry)
 					if index+1 < len(*list) {
-						nextCompatName = strings.TrimSpace((*list)[index+1].Name)
+						nextEntry := (*list)[index+1]
+						nextName := strings.TrimSpace(nextEntry.Name)
+						nextCompat = &pendingCompatExpectation{
+							Name:                nextName,
+							EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), nextEntry.BaseURL),
+							Keys:                buildPendingRemapKeysForCompat(h.cipher, nextName, nextEntry),
+						}
 					} else {
 						wasTailCompat = true
 					}
@@ -596,9 +609,9 @@ func (h *Handler) deleteProviderWithGuard(
 					return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
 				}
 				readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
-				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompatName, intent.WasTailGroup)
+				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompat, intent.WasTailGroup)
 				if !matched && isReadErr {
-					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompatName, intent.WasTailGroup)
+					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompat, intent.WasTailGroup)
 				}
 				readCancel()
 				if !matched {

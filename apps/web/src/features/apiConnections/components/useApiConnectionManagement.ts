@@ -678,13 +678,20 @@ export function useApiConnectionManagement({
       drawerSession: number;
     }) => api.updateManagementProvider(id, payload, { connection: true }),
     onSuccess: async (data, variables) => {
-      // Reconcile both server-remapped positional overlays in one fetch before
-      // merging an icon pick: resizes, family moves, and in-place key reorders
-      // can remap icons/balance pins and advance the provider layout revision.
+      // Reconcile every cached positional provider overlay in one fetch so
+      // resizes, family moves, and in-place key reorders refresh their values
+      // and per-key layout revisions without letting a pending balance-pin or
+      // order write abort the icon update.
       const refreshed = await reconcilePreferenceKeys(
         queryClient,
-        [PROVIDER_ICONS_PREFERENCE, PROVIDER_BALANCE_PINS_PREFERENCE],
-        { loadIfMissing: true },
+        [
+          PROVIDER_ICONS_PREFERENCE,
+          PROVIDER_BALANCE_PINS_PREFERENCE,
+          'provider_order',
+          'routing_card_order',
+          'dashboard_provider_order',
+        ],
+        { loadIfMissing: true, requiredKeys: [PROVIDER_ICONS_PREFERENCE] },
       );
       if (!refreshed) {
         toast.warning(t('pro.connection_saved_icon_failed'));
