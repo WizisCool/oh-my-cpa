@@ -147,6 +147,13 @@ func TestRebuildStoppedDatabaseUpgradesLegacy4KLosslessly(t *testing.T) {
 	path := filepath.Join(directory, "legacy.db")
 	seedLegacy4KDatabase(t, path)
 
+	if got := sqliteFileURI("C:/data/oh-my-cpa.db"); got != "file:///C:/data/oh-my-cpa.db" {
+		t.Fatalf("sqliteFileURI(windows) = %q, want file:///C:/data/oh-my-cpa.db", got)
+	}
+	if got := sqliteFileURI("/data/oh-my-cpa.db"); got != "file:///data/oh-my-cpa.db" {
+		t.Fatalf("sqliteFileURI(unix) = %q, want file:///data/oh-my-cpa.db", got)
+	}
+
 	// Insufficient disk space must fail closed before touching the original file.
 	if _, err := rebuildStoppedDatabase(ctx, path, SQLiteTuning{}, func(string) (uint64, error) { return 0, nil }, syncDatabaseDirectory); !errors.Is(err, ErrInsufficientDiskSpace) || errors.Is(err, ErrDatabaseRebuildDirSync) {
 		t.Fatalf("low-disk rebuild error = %v, want ErrInsufficientDiskSpace (not dir-sync)", err)

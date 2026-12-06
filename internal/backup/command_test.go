@@ -241,6 +241,17 @@ func TestOfflineRebuildCommandUpgradesLegacyDatabaseAndRefusesPendingRestore(t *
 		t.Fatal(err)
 	}
 
+	// Unsupported options must be rejected even when their values match flag defaults.
+	for _, badArgs := range [][]string{
+		{"rebuild", "--confirm=false"},
+		{"rebuild", "--file="},
+	} {
+		output.Reset()
+		if err := RunCommand(ctx, path, "", "test", badArgs, &output); err == nil {
+			t.Fatalf("rebuild with %v unexpectedly succeeded", badArgs)
+		}
+	}
+
 	// Rebuild requires neither OMCPA_MASTER_KEY nor a backup passphrase.
 	output.Reset()
 	if err := RunCommand(ctx, crashPath, "", "test", []string{"rebuild"}, &output); err != nil {

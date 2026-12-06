@@ -75,7 +75,7 @@ func backupReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}).String()
+	uri := sqliteFileURI(absolute)
 	database, err := sql.Open("sqlite", uri+"?mode=ro&immutable=1&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=mmap_size(0)")
 	if err != nil {
 		return nil, err

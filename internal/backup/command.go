@@ -78,7 +78,9 @@ func RunCommand(ctx context.Context, databasePath, masterKey, version string, ar
 		return err
 	}
 	if args[0] == "rebuild" {
-		if *inputPath != "" || *outputPath != "" || *passphrasePath != "" || *rollbackID != "" || *isConfirmed || *profilePath != "" || *destinationID != "" || *objectKey != "" {
+		hasFlag := false
+		flags.Visit(func(*flag.Flag) { hasFlag = true })
+		if hasFlag {
 			return errors.New(CommandUsage)
 		}
 		var pending restoreJournal
