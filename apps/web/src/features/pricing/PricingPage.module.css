@@ -118,6 +118,7 @@
 
 .model-text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   justify-content: center;
   gap: 2px;
@@ -153,25 +154,33 @@
 }
 
 .model-sub-line {
-  display: inline-flex;
-  max-width: min(360px, 100%);
+  display: flex;
+  align-items: center;
+  max-width: 100%;
   min-width: 0;
   flex-wrap: nowrap;
   color: var(--muted);
   font-size: var(--text-caption);
 }
 
-.model-sub-line > :global(.meta-line-item:first-child) {
+.model-sub-line > :global(.meta-line-item) {
   flex: 0 1 auto;
+  min-width: 0;
+}
+
+.model-sub-line > :global(.meta-line-item:has(.status-label)) {
+  flex: none;
+}
+
+.model-sub-id,
+.model-sub-endpoint {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.model-sub-line > :global(.meta-line-item + .meta-line-item) {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
+.model-sub-endpoint {
   color: var(--meta);
 }
 
@@ -293,6 +302,10 @@ button.usage-unpriced:hover {
 
 .phone-card-head .model-cell {
   flex: 1;
+}
+
+.phone-card .model-sub-line {
+  flex-wrap: wrap;
 }
 
 .phone-card-facts {
