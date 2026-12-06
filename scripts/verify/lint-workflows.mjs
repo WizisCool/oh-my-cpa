@@ -38,8 +38,8 @@ export function pinningProblems(file, workflow) {
 }
 
 export function runWorkflowLint(execute = execFileSync) {
-  const goBin = path.join(execute('go', ['env', 'GOPATH'], { encoding: 'utf8', cwd: root }).trim(), 'bin', process.platform === 'win32' ? 'actionlint.exe' : 'actionlint');
-  const binary = process.env.ACTIONLINT_BIN ?? goBin;
+  const binary = process.env.ACTIONLINT_BIN
+    || path.join(execute('go', ['env', 'GOPATH'], { encoding: 'utf8', cwd: root }).trim(), 'bin', process.platform === 'win32' ? 'actionlint.exe' : 'actionlint');
   const reported = execute(binary, ['-version'], { encoding: 'utf8' });
   if (!reported.startsWith('v' + version + '\n')) throw new Error(`actionlint must be ${version}; install github.com/rhysd/actionlint/cmd/actionlint@v${version}`);
   const files = fs.readdirSync(workflowDirectory).filter(file => /\.ya?ml$/.test(file));

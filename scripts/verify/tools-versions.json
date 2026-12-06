@@ -85,9 +85,6 @@
       }
     }
   },
-  "gotestsum": {
-    "version": "1.13.0"
-  },
   "lychee": {
     "version": "0.24.2",
     "stripComponents": 1,

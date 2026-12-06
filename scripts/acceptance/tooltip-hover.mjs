@@ -47,7 +47,10 @@ async function iconControls(page, limit = 6) {
 }
 
 export async function runTooltipHoverAcceptance({ appURL, page, check }) {
-  await page.goto(`${appURL}/usage/events`, { waitUntil: 'domcontentloaded' });
+  const alreadyOnEvents = page.url().startsWith(`${appURL}/usage/events`);
+  if (!alreadyOnEvents) {
+    await page.goto(`${appURL}/usage/events`, { waitUntil: 'domcontentloaded' });
+  }
   await page.locator('.request-row').first().waitFor({ state: 'visible', timeout: 15_000 });
   await page.mouse.move(4, 4);
 
@@ -59,10 +62,9 @@ export async function runTooltipHoverAcceptance({ appURL, page, check }) {
   for (const control of await iconControls(page)) {
     const controlName = (await control.getAttribute('aria-label')) ?? '';
     await hoverCenter(page, control);
-    const appeared = await hint.waitFor({ state: 'visible', timeout: 1_200 }).then(() => true, () => false);
+    const appeared = await hint.waitFor({ state: 'visible', timeout: 800 }).then(() => true, () => false);
     if (!appeared) {
       await page.mouse.move(4, 4);
-      await page.waitForTimeout(250);
       continue;
     }
     opened = true;

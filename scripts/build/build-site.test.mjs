@@ -86,32 +86,37 @@ test('docs site manifest points every page to existing EN/ZH canonical repositor
 });
 
 test('syncDocsSite generates EN/ZH MDX, agent Markdown and llms.txt with rewritten links', async () => {
-  const result = await syncDocsSite({ repoRoot: ROOT });
-  assert.equal(result.pageCount, listDocsPages().length * 2);
-  for (const file of ['index.mdx', 'index.zh.mdx', 'start/quickstart.mdx', 'start/quickstart.zh.mdx', 'install/index.mdx', 'install/index.zh.mdx']) {
-    assert.ok(fs.existsSync(path.join(result.contentDir, file)), `missing ${file}`);
+  const docsAppDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omc-docs-sync-'));
+  try {
+    const result = await syncDocsSite({ repoRoot: ROOT, docsAppDir });
+    assert.equal(result.pageCount, listDocsPages().length * 2);
+    for (const file of ['index.mdx', 'index.zh.mdx', 'start/quickstart.mdx', 'start/quickstart.zh.mdx', 'install/index.mdx', 'install/index.zh.mdx']) {
+      assert.ok(fs.existsSync(path.join(result.contentDir, file)), `missing ${file}`);
+    }
+
+    const enQuickstart = fs.readFileSync(path.join(result.contentDir, 'start', 'quickstart.mdx'), 'utf8');
+    assert.ok(enQuickstart.includes('source: "docs/quickstart.md"'));
+    assert.ok(enQuickstart.includes('](/en/install/standalone/)'));
+
+    const zhQuickstart = fs.readFileSync(path.join(result.contentDir, 'start', 'quickstart.zh.mdx'), 'utf8');
+    assert.ok(zhQuickstart.includes('](/zh/install/standalone/)'), 'same-language links inside ZH docs must stay in ZH locale');
+
+    const zhQuota = fs.readFileSync(path.join(result.contentDir, 'features', 'quota.zh.mdx'), 'utf8');
+    assert.ok(zhQuota.includes('](/en/features/quota/)'), 'explicit English-original links inside ZH docs must resolve to the EN page');
+
+    const zhRemote = fs.readFileSync(path.join(result.contentDir, 'install', 'remote-access.zh.mdx'), 'utf8');
+    assert.ok(!zhRemote.includes('```caddyfile'), 'unsupported caddyfile language must be normalized for Shiki');
+
+    const publicDir = path.join(docsAppDir, 'public');
+    const agentMarkdown = fs.readFileSync(path.join(publicDir, 'en', 'start', 'quickstart.md'), 'utf8');
+    assert.ok(agentMarkdown.startsWith('# Quickstart'));
+    assert.ok(agentMarkdown.includes('](https://omc.junze.dev/docs/en/install/standalone/)'), 'agent Markdown links are absolute');
+    const llms = fs.readFileSync(path.join(publicDir, 'llms.txt'), 'utf8');
+    assert.ok(llms.includes('https://omc.junze.dev/docs/en/start/quickstart.md'));
+    assert.ok(fs.existsSync(path.join(publicDir, 'zh', 'llms.txt')));
+  } finally {
+    fs.rmSync(docsAppDir, { recursive: true, force: true });
   }
-
-  const enQuickstart = fs.readFileSync(path.join(result.contentDir, 'start', 'quickstart.mdx'), 'utf8');
-  assert.ok(enQuickstart.includes('source: "docs/quickstart.md"'));
-  assert.ok(enQuickstart.includes('](/en/install/standalone/)'));
-
-  const zhQuickstart = fs.readFileSync(path.join(result.contentDir, 'start', 'quickstart.zh.mdx'), 'utf8');
-  assert.ok(zhQuickstart.includes('](/zh/install/standalone/)'), 'same-language links inside ZH docs must stay in ZH locale');
-
-  const zhQuota = fs.readFileSync(path.join(result.contentDir, 'features', 'quota.zh.mdx'), 'utf8');
-  assert.ok(zhQuota.includes('](/en/features/quota/)'), 'explicit English-original links inside ZH docs must resolve to the EN page');
-
-  const zhRemote = fs.readFileSync(path.join(result.contentDir, 'install', 'remote-access.zh.mdx'), 'utf8');
-  assert.ok(!zhRemote.includes('```caddyfile'), 'unsupported caddyfile language must be normalized for Shiki');
-
-  const publicDir = path.join(ROOT, 'apps', 'site', 'docs', 'public');
-  const agentMarkdown = fs.readFileSync(path.join(publicDir, 'en', 'start', 'quickstart.md'), 'utf8');
-  assert.ok(agentMarkdown.startsWith('# Quickstart'));
-  assert.ok(agentMarkdown.includes('](https://omc.junze.dev/docs/en/install/standalone/)'), 'agent Markdown links are absolute');
-  const llms = fs.readFileSync(path.join(publicDir, 'llms.txt'), 'utf8');
-  assert.ok(llms.includes('https://omc.junze.dev/docs/en/start/quickstart.md'));
-  assert.ok(fs.existsSync(path.join(publicDir, 'zh', 'llms.txt')));
 });
 
 test('stageApiReference emits self-contained assets and hashed Scalar bundle', async () => {

@@ -45,6 +45,7 @@ async function collectInputFiles(dir, out) {
       if (entry.name === 'dist' || entry.name === 'node_modules' || entry.name === '.git') continue;
       await collectInputFiles(full, out);
     } else if (entry.isFile() && /\.(go|json|yaml|yml|sql)$/.test(entry.name)) {
+      if (entry.name.endsWith('_test.go') && entry.name !== 'demo_export_test.go') continue;
       out.push(full);
     }
   }

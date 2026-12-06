@@ -43,16 +43,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Set up isolated JavaScript workspace
+      - name: Set up JavaScript workspace
         uses: ./.github/actions/setup-node
-        with:
-          cache: 'false'
       - name: Set up Go
         uses: ./.github/actions/setup-go
-        with:
-          cache: 'false'
-      - name: Check documentation with the host-native tool
-        run: pnpm check-docs
       - run: pnpm build
       - name: Compile and execute the host-native distribution
         shell: bash

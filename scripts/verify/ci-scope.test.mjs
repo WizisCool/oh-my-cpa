@@ -90,9 +90,31 @@ test('Go backend changes trigger go + browser, and API/migration changes also ve
     docker: false,
     docs: true,
   });
+  // Pure Go unit tests (other than demo_export_test.go) never alter binaries or browser behavior.
+  assert.deepEqual(scopeOf(['internal/api/dashboard_test.go', 'internal/pricing/quote_test.go']), {
+    go: true,
+    frontend: false,
+    browser: false,
+    docker: false,
+    docs: false,
+  });
+  assert.deepEqual(scopeOf(['internal/api/demo_export_test.go']), {
+    go: true,
+    frontend: true,
+    browser: true,
+    docker: false,
+    docs: false,
+  });
 });
 
 test('frontend-only changes skip Go unit tests while keeping browser and frontend gates', () => {
+  assert.deepEqual(scopeOf(['apps/web/tests/logic/pricing.test.ts']), {
+    go: false,
+    frontend: true,
+    browser: false,
+    docker: false,
+    docs: false,
+  });
   assert.deepEqual(scopeOf(['apps/web/src/features/dashboard/DashboardPage.tsx']), {
     go: false,
     frontend: true,
@@ -179,6 +201,15 @@ test('container, lockfile, CI, and unrecognized changes trigger docker or full v
     assert.deepEqual(scopeOf([file]), {
       go: false,
       frontend: true,
+      browser: false,
+      docker: false,
+      docs: false,
+    }, file);
+  }
+  for (const file of ['.github/workflows/release.yml', '.github/workflows/maintenance.yml']) {
+    assert.deepEqual(scopeOf([file]), {
+      go: false,
+      frontend: false,
       browser: false,
       docker: false,
       docs: false,
