@@ -822,6 +822,35 @@ describe('Delegated tooltip cards', () => {
     act(() => { vi.advanceTimersByTime(500); });
     expect(document.querySelector('[data-slot="tooltip"]')).toBeNull();
   });
+
+  it('opens an overflow tooltip when text is clipped even though data-tip matches textContent, and suppresses it when text fits', async () => {
+    const { DelegatedTooltipLayer } = await import('../src/shared/components/ui/tooltip');
+    resetHintWarmup();
+    vi.useFakeTimers();
+    render(
+      <div>
+        <DelegatedTooltipLayer />
+        <span data-testid="clipped" data-tip="Endpoint: Google AI Studio" data-tip-overflow="">Endpoint: Google AI Studio</span>
+        <span data-testid="fits" data-tip="Endpoint: OpenAI" data-tip-overflow="">Endpoint: OpenAI</span>
+      </div>,
+    );
+    const clipped = screen.getByTestId('clipped');
+    Object.defineProperty(clipped, 'scrollWidth', { configurable: true, value: 180 });
+    Object.defineProperty(clipped, 'clientWidth', { configurable: true, value: 90 });
+
+    const fits = screen.getByTestId('fits');
+    Object.defineProperty(fits, 'scrollWidth', { configurable: true, value: 90 });
+    Object.defineProperty(fits, 'clientWidth', { configurable: true, value: 90 });
+
+    fireEvent.pointerMove(fits, { pointerType: 'mouse' });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(document.querySelector('[data-slot="tooltip"]')).toBeNull();
+
+    fireEvent.pointerMove(clipped, { pointerType: 'mouse' });
+    act(() => { vi.advanceTimersByTime(500); });
+    const popup = document.querySelector('[data-slot="tooltip"]');
+    expect(popup?.textContent).toBe('Endpoint: Google AI Studio');
+  });
 });
 
 describe('DeferredMount', () => {
