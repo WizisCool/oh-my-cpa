@@ -145,6 +145,42 @@ func TestCounterexampleTrendsAndCapacityCountZeroTotalWithComponentTokens(t *tes
 	if !trendSawCapacity || trendTokens != 1500 {
 		t.Fatalf("TRENDS-QUOTA-CAPACITY-ZERO-TOTAL-FILTER: trend stream sawCapacity=%v tokens=%d, want true/1500", trendSawCapacity, trendTokens)
 	}
+
+	// Verify cache-read aliases (cached_tokens and cache_read_tokens) are not double-counted
+	// when total/input/output are all zero, across both SQL and Go streamed capacity paths.
+	cacheOnly := usage.Event{
+		EventKey:            "ce-cache-alias-only-1",
+		InstanceID:          "inst-pbt",
+		RequestID:           "req-cache-alias-only-1",
+		TimestampMS:         cycleStart + 2*60_000,
+		AuthIndex:           "auth-zero-total-cache-only",
+		Provider:            "claude",
+		Model:               "claude-sonnet-4-5",
+		CachedTokens:        100,
+		CacheReadTokens:     100,
+		CacheCreationTokens: 25,
+		TotalTokens:         0,
+	}
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{cacheOnly}); err != nil {
+		t.Fatalf("InsertUsageEvents(cacheOnly): %v", err)
+	}
+	cacheBounded, _, reason, err := queryCapacityUsageBounded(ctx, repo.SQL(), cacheOnly.AuthIndex, window, cycleStart, cycleStart, cycleEnd, 0)
+	if err != nil || reason != "" {
+		t.Fatalf("queryCapacityUsageBounded(cacheOnly): err=%v reason=%q", err, reason)
+	}
+	if cacheBounded.Requests != 1 || cacheBounded.Tokens != 125 {
+		t.Fatalf("cache-read alias double-count in SQL path: requests=%d tokens=%d, want 1/125", cacheBounded.Requests, cacheBounded.Tokens)
+	}
+	if err := repo.SQL().QueryRowContext(ctx, `SELECT MAX(id) FROM usage_events`).Scan(&maxID); err != nil {
+		t.Fatal(err)
+	}
+	cacheLate, lateReason, err := queryLateCapacityEntries(ctx, repo.SQL(), cacheOnly.AuthIndex, window, cycleStart, cycleEnd, 0, maxID)
+	if err != nil || lateReason != "" {
+		t.Fatalf("queryLateCapacityEntries(cacheOnly): err=%v reason=%q", err, lateReason)
+	}
+	if len(cacheLate) != 1 || cacheLate[0].usage.Tokens != 125 {
+		t.Fatalf("cache-read alias double-count in streamed path: entries=%+v, want 1 entry with tokens=125", cacheLate)
+	}
 }
 
 // TestCounterexampleChannelModelPriceBumpsAnalyticsMetaRevision reproduces

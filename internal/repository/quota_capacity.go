@@ -417,7 +417,7 @@ func buildCapacityEventUsage(
 		}
 		effectiveTotal = promptPart + max(outputTokens, 0)
 		if effectiveTotal <= 0 {
-			effectiveTotal = max(cachedTokens, 0) + max(cacheReadTokens, 0) + max(cacheCreationTokens, 0)
+			effectiveTotal = max(cachedRead, 0) + max(cacheCreationTokens, 0)
 		}
 	}
 	return quota.WindowUsage{
@@ -1041,8 +1041,16 @@ func queryCapacityUsageBounded(ctx context.Context, q capacityQuerier, authIndex
 				cost_nanos,
 				CASE
 					WHEN total_tokens > 0 THEN total_tokens
+					WHEN token_accounting IS NOT NULL AND json_extract(token_accounting, '$.status') = 'complete'
+						AND COALESCE(json_extract(token_accounting, '$.token_breakdown.input.total_tokens'), 0) > 0
+						THEN MAX(COALESCE(json_extract(token_accounting, '$.token_breakdown.input.total_tokens'), 0), MAX(input_tokens, 0)) + MAX(output_tokens, 0)
 					WHEN input_tokens > 0 OR output_tokens > 0 THEN MAX(input_tokens, 0) + MAX(output_tokens, 0)
-					ELSE MAX(cached_tokens, 0) + MAX(cache_read_tokens, 0) + MAX(cache_creation_tokens, 0)
+					ELSE (CASE
+						WHEN token_accounting IS NOT NULL AND json_extract(token_accounting, '$.status') = 'complete'
+							THEN MAX(COALESCE(json_extract(token_accounting, '$.token_breakdown.input.cache_read_tokens'), 0), 0)
+						WHEN cache_read_tokens > 0 THEN cache_read_tokens
+						ELSE MAX(cached_tokens, 0)
+					END) + MAX(cache_creation_tokens, 0)
 				END AS total_tokens,
 				CASE
 					WHEN token_accounting IS NOT NULL AND json_extract(token_accounting, '$.status') = 'complete' THEN 1
