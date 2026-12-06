@@ -242,7 +242,7 @@ func startPluginTestServer(t *testing.T) (*http.Client, string, *repository.Repo
 	}))
 	t.Cleanup(cpaServer.Close)
 
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_plugin_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatalf("open memory repo: %v", err)
 	}
@@ -291,6 +291,7 @@ func startPluginTestServer(t *testing.T) (*http.Client, string, *repository.Repo
 }
 
 func TestPluginsLifecycle(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, state := startPluginTestServer(t)
 
 	// 1. List installed plugins
@@ -512,6 +513,7 @@ func TestPluginsLifecycle(t *testing.T) {
 }
 
 func TestPluginStoreRefreshOnlyForwardsExplicitRefresh(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 	for _, test := range []struct {
 		query string
@@ -544,6 +546,7 @@ func TestPluginStoreRefreshOnlyForwardsExplicitRefresh(t *testing.T) {
 }
 
 func TestPluginStoreRefreshPreservesRateLimitRetryAfter(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 	state.mu.Lock()
 	state.storeUnavailable = true
@@ -572,6 +575,7 @@ func TestPluginStoreRefreshPreservesRateLimitRetryAfter(t *testing.T) {
 }
 
 func TestPluginDeleteThatNeedsARestartIsReportedAsSuch(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 	state.mu.Lock()
 	state.deleteBlocked = true
@@ -584,6 +588,7 @@ func TestPluginDeleteThatNeedsARestartIsReportedAsSuch(t *testing.T) {
 }
 
 func TestPluginSettingsRoundTrip(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 
 	resp, body := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/plugins/settings", "")
@@ -627,6 +632,7 @@ func TestPluginSettingsRoundTrip(t *testing.T) {
 }
 
 func TestPluginSettingsRefuseWhatCPAWouldNotRead(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 	cases := []string{
 		`{"revision":"r","store_sources":[],"store_auth":[]}`,
@@ -652,6 +658,7 @@ func TestPluginSettingsRefuseWhatCPAWouldNotRead(t *testing.T) {
 }
 
 func TestPluginMutationsRequireExplicitFields(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 
 	cases := []struct {
@@ -695,6 +702,7 @@ func assertDeclaredKeys(t *testing.T, what string, object map[string]any, declar
 }
 
 func TestPluginSettingsRejectionDoesNotEchoStoredSecrets(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{rejectWrites: true, rejectMessage: `management.secret-key: "top-secret-management-key" is too short`}
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 	body := `{"revision":"` + configyaml.ComputeRevision(configFixtureYAML) + `","enabled":true}`
@@ -709,6 +717,7 @@ func TestPluginSettingsRejectionDoesNotEchoStoredSecrets(t *testing.T) {
 }
 
 func TestPluginWritesWaitForAConfigurationSave(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 	// A configuration save holds the write gate across its revision check and
 	// its write; a plugin write landing inside that window would be overwritten.
@@ -736,6 +745,7 @@ func TestPluginWritesWaitForAConfigurationSave(t *testing.T) {
 }
 
 func TestPluginWritesRefuseAnUnknownPlugin(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 	for _, write := range []struct{ method, path, body string }{
 		{http.MethodPatch, "/omc/api/v1/management/plugins/ghost/enabled", `{"enabled":true}`},
@@ -754,6 +764,7 @@ func TestPluginWritesRefuseAnUnknownPlugin(t *testing.T) {
 }
 
 func TestPluginOAuthProviderProjectionIsBounded(t *testing.T) {
+	t.Parallel()
 	providers := []string{"bad/path", strings.Repeat("p", pluginTextLimit+1), " portal-0 ", "PORTAL-0"}
 	for index := 1; index <= pluginListLimit; index++ {
 		providers = append(providers, fmt.Sprintf("portal-%d", index))
@@ -779,6 +790,7 @@ func TestPluginOAuthProviderProjectionIsBounded(t *testing.T) {
 }
 
 func TestPluginOAuthProviderEntriesKeepDisplayTextAsDeclared(t *testing.T) {
+	t.Parallel()
 	entries := []management.PluginOAuthProviderEntry{
 		{Identifier: " Bad/Path ", Name: "Dropped", Logo: "https://example.com/bad.png"},
 		{Identifier: strings.Repeat("p", pluginTextLimit+1), Name: "Dropped"},
@@ -828,6 +840,7 @@ func TestPluginOAuthProviderEntriesKeepDisplayTextAsDeclared(t *testing.T) {
 }
 
 func TestPluginConfigOfAnInstalledPluginWithoutSettingsIsEmpty(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 	state.mu.Lock()
 	state.hasBareInstall = true
@@ -845,6 +858,7 @@ func TestPluginConfigOfAnInstalledPluginWithoutSettingsIsEmpty(t *testing.T) {
 // A declared default reaches the editor only as one bounded JSON value; null or
 // an oversized document states nothing.
 func TestProjectPluginDefaultKeepsOneBoundedValue(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct{ raw, want string }{
 		{`{ "a" : [1, 2] }`, `{"a":[1,2]}`},
 		{`false`, `false`},
@@ -862,6 +876,7 @@ func TestProjectPluginDefaultKeepsOneBoundedValue(t *testing.T) {
 // vendor's account: a prefix match would accept a traversal a browser resolves to
 // another owner, and this answer is what waives the typed-id confirmation.
 func TestOfficialPluginRepositoryIsReadFromTheParsedPath(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		repository string
 		want       bool
@@ -896,6 +911,7 @@ func TestOfficialPluginRepositoryIsReadFromTheParsedPath(t *testing.T) {
 }
 
 func TestProjectStorePluginLocalesAreBounded(t *testing.T) {
+	t.Parallel()
 	oversized := strings.Repeat("&amp;", pluginTextLimit+1)
 	item := management.PluginStoreLocale{
 		Name: oversized, Description: oversized, Author: oversized, License: oversized,
@@ -937,6 +953,7 @@ func TestProjectStorePluginLocalesAreBounded(t *testing.T) {
 }
 
 func TestPluginUpdateReminderUsesTheObservedStore(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 	readReminder := func(want bool) {
 		t.Helper()
@@ -1057,6 +1074,7 @@ func TestPluginUpdateReminderUsesTheObservedStore(t *testing.T) {
 }
 
 func TestSetPluginConfigAcceptsLargeDocumentAndReturns413WhenOversized(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, _ := startPluginTestServer(t)
 
 	// A 128 KiB plugin config exceeds the old 64 KiB cap and must now succeed.

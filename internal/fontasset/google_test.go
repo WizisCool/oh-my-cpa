@@ -12,6 +12,7 @@ import (
 )
 
 func TestGoogleInstallerHostBoundary(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		base      string
@@ -68,6 +69,7 @@ func (transport fontTransport) RoundTrip(request *http.Request) (*http.Response,
 }
 
 func TestGoogleInstallRejectsCrossSiteDownloadsAndRedirects(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"font URL", "stylesheet redirect", "font redirect"} {
 		t.Run(mode, func(t *testing.T) {
 			const mirror = "https://mirror.example.co.uk"

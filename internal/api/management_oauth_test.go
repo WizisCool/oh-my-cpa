@@ -151,7 +151,7 @@ func startOAuthTestServer(t *testing.T) (*http.Client, string, *oauthCPAState, *
 	}))
 	t.Cleanup(cpaServer.Close)
 
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_oauth_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,6 +193,7 @@ func startOAuthTestServer(t *testing.T) (*http.Client, string, *oauthCPAState, *
 }
 
 func TestOAuthStatusFailureMessage(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state, _ := startOAuthTestServer(t)
 	for _, test := range []struct {
 		name     string
@@ -288,6 +289,7 @@ func TestOAuthStatusFailureMessage(t *testing.T) {
 }
 
 func TestOAuthFlowLifecycle(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state, repo := startOAuthTestServer(t)
 
 	// 1. List OAuth providers
@@ -467,6 +469,7 @@ func TestOAuthFlowLifecycle(t *testing.T) {
 }
 
 func TestQuotaOverviewAndReset(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state, repo := startOAuthTestServer(t)
 
 	// 1. GET quota overview
@@ -528,6 +531,7 @@ func TestQuotaOverviewAndReset(t *testing.T) {
 // until the moment it is used, so the wiring is asserted here rather than
 // discovered on the login page.
 func TestOAuthProviderRegistryWiring(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state, _ := startOAuthTestServer(t)
 
 	resp, payload := getJSON(t, client, baseURL+"/omc/api/v1/management/oauth/providers")
@@ -620,6 +624,7 @@ func TestOAuthProviderRegistryWiring(t *testing.T) {
 // The facade is the lowest layer that can prove request forwarding, mandatory
 // attempt auditing, and the response/audit boundary together.
 func TestOAuthStartProxyBoundary(t *testing.T) {
+	t.Parallel()
 	const proxyURL = "socks5h://route-user:route-pass@127.0.0.1:1080"
 	for _, scenario := range []string{"selected", "default", "invalid", "query", "audit", "missing", "method", "unimplemented", "rejected", "reflected"} {
 		t.Run(scenario, func(t *testing.T) {

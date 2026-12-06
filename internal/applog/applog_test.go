@@ -11,6 +11,7 @@ import (
 )
 
 func TestBufferSinceResumesAndReportsGaps(t *testing.T) {
+	t.Parallel()
 	buffer := NewBuffer(3)
 	if page := buffer.Since(0, 10); len(page.Records) != 0 || page.Gap || page.LatestSeq != 0 {
 		t.Fatalf("empty buffer page = %#v", page)
@@ -41,6 +42,7 @@ func TestBufferSinceResumesAndReportsGaps(t *testing.T) {
 }
 
 func TestHandlerTeesRedactedRecords(t *testing.T) {
+	t.Parallel()
 	var stderr bytes.Buffer
 	buffer := NewBuffer(10)
 	logger := slog.New(NewHandler(slog.NewJSONHandler(&stderr, &slog.HandlerOptions{Level: slog.LevelInfo}), buffer))

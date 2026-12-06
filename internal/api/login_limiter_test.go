@@ -7,6 +7,7 @@ import (
 )
 
 func TestResolveClientIPRequiresTrustedProxy(t *testing.T) {
+	t.Parallel()
 	request := &http.Request{
 		RemoteAddr: "10.0.0.5:1234",
 		Header:     http.Header{"X-Forwarded-For": []string{"198.51.100.1, 203.0.113.7"}},
@@ -33,6 +34,7 @@ func TestResolveClientIPRequiresTrustedProxy(t *testing.T) {
 }
 
 func TestLoginLimiterKeepsAttemptMapBounded(t *testing.T) {
+	t.Parallel()
 	limiter := newLoginLimiter()
 	for index := 0; index < maxLoginAttempts+25; index++ {
 		limiter.recordFailure(fmt.Sprintf("198.51.%d.%d", index/250, index%250))

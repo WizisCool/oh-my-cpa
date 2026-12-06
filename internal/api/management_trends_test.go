@@ -56,6 +56,7 @@ func trendsTestNumber(t *testing.T, name string, value *float64, want float64) {
 }
 
 func TestTrendsUsageComparisonGroupingAndMovers(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(handler *Handler) { handler.nowFn = func() time.Time { return now } })
 	repo.Timezone().Apply(time.UTC)
@@ -109,6 +110,7 @@ func TestTrendsUsageComparisonGroupingAndMovers(t *testing.T) {
 }
 
 func TestTrendsTelemetryModesClassificationsAndRetention(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 22, 2, 0, 0, 0, time.UTC)
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(handler *Handler) { handler.nowFn = func() time.Time { return now } })
 	repo.Timezone().Apply(time.UTC)
@@ -215,6 +217,7 @@ func TestTrendsTelemetryModesClassificationsAndRetention(t *testing.T) {
 }
 
 func TestTrendsQuotaCyclesForecastAndPhysicalUsage(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
 	now := start.Add(3*time.Hour + 30*time.Minute)
 	const index = "trends-quota-credential"
@@ -333,6 +336,7 @@ func TestTrendsQuotaCyclesForecastAndPhysicalUsage(t *testing.T) {
 }
 
 func TestTrendsQuotaAdvancesNowAndProjectionPastStaleObservation(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 10, 21, 22, 10, 0, 0, time.UTC)
 	observed := start.Add(3*time.Hour + 33*time.Minute) // 01:43
 	now := start.Add(3*time.Hour + 42*time.Minute)      // 01:52 (after naive at+2m=01:45)
@@ -445,6 +449,7 @@ func TestTrendsQuotaAdvancesNowAndProjectionPastStaleObservation(t *testing.T) {
 }
 
 func TestTrendsRedactedGroupIDsRoundTripAndConsistentWindowBoundaries(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 21, 12, 10, 0, 0, time.UTC)
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(handler *Handler) { handler.nowFn = func() time.Time { return now } })
 	repo.Timezone().Apply(time.UTC)
@@ -549,6 +554,7 @@ func TestTrendsRedactedGroupIDsRoundTripAndConsistentWindowBoundaries(t *testing
 }
 
 func TestBoundFailureGroupsPreservesActiveLanesAndFlagsTruncation(t *testing.T) {
+	t.Parallel()
 	groups := make([]TrendsFailureGroupDTO, 0, maxTelemetryFailureGroups+2)
 	for i := range maxTelemetryFailureGroups + 1 {
 		groups = append(groups, TrendsFailureGroupDTO{
@@ -584,6 +590,7 @@ func TestBoundFailureGroupsPreservesActiveLanesAndFlagsTruncation(t *testing.T) 
 }
 
 func TestTrendsTelemetryReservoirBoundsSamples(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 2))
 	var stats trendsTelemetryStats
 	const total = maxTelemetryPercentileSamples + 500
@@ -608,6 +615,7 @@ func TestTrendsTelemetryReservoirBoundsSamples(t *testing.T) {
 }
 
 func TestTrendsQuotaSnapshotCapacityAndApproximateFacts(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 10, 21, 12, 5, 0, 0, time.UTC) // unaligned to 15m
 	observed := start.Add(2 * time.Hour)
 	now := start.Add(3 * time.Hour)
@@ -688,6 +696,7 @@ func TestTrendsQuotaSnapshotCapacityAndApproximateFacts(t *testing.T) {
 }
 
 func TestTrendsRoutesRequireSessionAndAvoidBoundaryOverlap(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 21, 12, 30, 0, 0, time.UTC)
 	const quotaIndex = "trends-quota-split-fact"
 	const boundaryQuota = "trends-quota-cross-horizon"
@@ -813,6 +822,7 @@ func TestTrendsRoutesRequireSessionAndAvoidBoundaryOverlap(t *testing.T) {
 }
 
 func TestTrendsDSTGridStaleHealthAndSubstitutionDrilldown(t *testing.T) {
+	t.Parallel()
 	// 1. America/Havana spring-forward on 2026-03-08 moves 00:00 -> 01:00;
 	// bucketStarts and trendsQuotaGrid must advance strictly monotonically without looping.
 	havana, err := time.LoadLocation("America/Havana")
@@ -975,6 +985,7 @@ func TestTrendsDSTGridStaleHealthAndSubstitutionDrilldown(t *testing.T) {
 }
 
 func TestTrendsKeylessEndpointProjectionCipherlessGuardAndLiteralEventFilters(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 21, 15, 0, 0, 0, time.UTC)
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(handler *Handler) { handler.nowFn = func() time.Time { return now } })
 	repo.Timezone().Apply(time.UTC)
@@ -1056,6 +1067,7 @@ func TestTrendsKeylessEndpointProjectionCipherlessGuardAndLiteralEventFilters(t 
 }
 
 func TestTrendsCodeRabbitRegressionInvariants(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 21, 15, 0, 0, 0, time.UTC)
 	var currentNow atomic.Int64
 	currentNow.Store(now.UnixMilli())
@@ -1342,6 +1354,7 @@ func TestTrendsCodeRabbitRegressionInvariants(t *testing.T) {
 }
 
 func TestTrendsQuotaBatchLateReconcileLegacyAndCanonicalCapacity(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 10, 21, 10, 0, 0, 0, time.UTC)
 	obs := start.Add(2 * time.Hour)
 	now := start.Add(3 * time.Hour)
@@ -1503,6 +1516,7 @@ func TestTrendsQuotaBatchLateReconcileLegacyAndCanonicalCapacity(t *testing.T) {
 }
 
 func TestTrendsQuotaTieBreakOrderAndCaseInsensitiveEndpointPartition(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 10, 21, 10, 0, 0, 0, time.UTC)
 	obs := start.Add(2 * time.Hour)
 	now := start.Add(3 * time.Hour)

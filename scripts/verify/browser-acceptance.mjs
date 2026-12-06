@@ -128,38 +128,164 @@ async function waitFor(url, timeoutMs = 30000) {
  *
  * `routes` is a list of `[route, selector, options?]`.
  */
-async function auditRoutes(page, responseBodies, routes) {
-  for (const [route, selector, options] of routes) {
-    await page.goto(`${appURL}${route}`, { waitUntil: 'domcontentloaded' });
-    // Wait past ShellLoading and match a settled page selector rather than outer layout
-    // wrappers shared with route skeletons (.dashboard-page, .logs-page, .plugins-page,
-    // .config-page, .omc-settings-page, .system-page).
-    await page.locator('.app-shell:not(.shell-loading)').waitFor({ state: 'visible', timeout: 15000 });
-    await page.locator(selector).first().waitFor({ state: 'visible', timeout: 15000 });
-    const overflow = await measureStable(
-      () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-      { page, label: `the ${route} overflow measurement` },
+/**
+ * Attaches console, pageerror, requestfailed, and response-body secret-sweep listeners to a page.
+ * Each browser tab owns an isolated response audit buffer so parallel route audits never cross-talk.
+ */
+function attachPageListeners(targetPage, { auditedAssetURLs, isHeatmap503Allowed }) {
+  const responseBodies = [];
+  const pendingResponseReads = new Map();
+  let responseAuditEpoch = 0;
+  const responseAudit = {
+    bodies: responseBodies,
+    async flush(timeoutMs = 5000) {
+      const targetEpoch = responseAuditEpoch;
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const currentTasks = [];
+        for (const [task, meta] of pendingResponseReads) {
+          if (meta.epoch === targetEpoch) currentTasks.push(task);
+        }
+        if (currentTasks.length === 0) return;
+        const remaining = Math.max(1, deadline - Date.now());
+        await Promise.race([
+          Promise.allSettled(currentTasks),
+          delay(remaining),
+        ]);
+      }
+      const stuck = [...pendingResponseReads.values()]
+        .filter((meta) => meta.epoch === targetEpoch)
+        .map((meta) => `${meta.status} ${meta.type} ${meta.url}`);
+      if (stuck.length > 0) {
+        console.warn(`[responseAudit] timed out waiting for ${stuck.length} response body read(s): ${stuck.join(', ')}`);
+      }
+    },
+    reset() {
+      responseAuditEpoch += 1;
+      responseBodies.length = 0;
+      pendingResponseReads.clear();
+    },
+  };
+  targetPage.on('console', (message) => {
+    if (message.type() !== 'error') return;
+    if (/status of 401 \(Unauthorized\)/i.test(message.text())) return;
+    if (isHeatmap503Allowed()
+      && /status of 503/i.test(message.text())
+      && /\/assets\/TokenHeatmap3D-[^/?#]+\.js(?:$|\?)/.test(message.location()?.url ?? '')) return;
+    consoleErrors.push(message.text());
+  });
+  targetPage.on('pageerror', (error) => pageErrors.push(error.message));
+  targetPage.on('requestfailed', (request) => {
+    if (request.failure()?.errorText === 'net::ERR_ABORTED') return;
+    requestFailures.push(`${request.method()} ${request.url()} ${request.failure()?.errorText ?? ''}`);
+  });
+  targetPage.on('response', (response) => {
+    if (!response.url().startsWith(appURL)) return;
+    if (isNativePluginHostResponse(response.url(), appURL)) {
+      const audit = auditNativePluginHostResponse(response, [FAKE_CPA_MANAGEMENT_KEY, FAKE_ACCOUNT_SECRET], check);
+      nativeResponseAudits.push(audit);
+      return;
+    }
+    const status = response.status();
+    if (status < 200 || status === 204 || status === 304 || (status >= 300 && status < 400)) return;
+    const type = response.headers()['content-type'] ?? '';
+    if (/event-stream/i.test(type)) return;
+    if (!/(json|text|html|yaml|javascript)/i.test(type)) return;
+    const url = response.url();
+    const isImmutableAsset = url.includes('/assets/');
+    if (isImmutableAsset && auditedAssetURLs.has(url)) return;
+    const epoch = responseAuditEpoch;
+    const readTask = (async () => {
+      try {
+        const text = await response.text();
+        if (epoch === responseAuditEpoch) responseBodies.push(text);
+        if (isImmutableAsset && response.ok()) auditedAssetURLs.add(url);
+      } catch { /* navigation may dispose a response */ }
+    })();
+    pendingResponseReads.set(readTask, { epoch, status, type, url });
+    readTask.finally(() => pendingResponseReads.delete(readTask));
+  });
+  return responseAudit;
+}
+
+async function auditOneRoute(targetPage, responseAudit, [route, selector, options]) {
+  responseAudit.reset();
+  await targetPage.goto(`${appURL}${route}`, { waitUntil: 'domcontentloaded' });
+  // Wait past ShellLoading and match a settled page selector rather than outer layout
+  // wrappers shared with route skeletons (.dashboard-page, .logs-page, .plugins-page,
+  // .config-page, .omc-settings-page, .system-page).
+  await targetPage.locator('.app-shell:not(.shell-loading)').waitFor({ state: 'visible', timeout: 15000 });
+  await targetPage.locator(selector).first().waitFor({ state: 'visible', timeout: 15000 });
+  const overflow = await measureStable(
+    () => targetPage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    { page: targetPage, label: `the ${route} overflow measurement` },
+  );
+  await responseAudit.flush();
+  const { bodyText, stored } = await targetPage.evaluate(async () => {
+    const local = Object.fromEntries(Object.entries(localStorage));
+    const session = Object.fromEntries(Object.entries(sessionStorage));
+    const cacheNames = 'caches' in window ? await caches.keys() : [];
+    const indexedDBNames = 'databases' in indexedDB ? (await indexedDB.databases()).map((item) => item.name) : [];
+    return {
+      bodyText: document.body.innerText,
+      stored: JSON.stringify({ local, session, cacheNames, indexedDBNames }),
+    };
+  });
+  check(`${route} renders`, bodyText.length > 0, selector);
+  check(`${route} has no document overflow`, overflow <= 1, `overflow=${overflow}`);
+  const strictSecrets = [FAKE_CPA_MANAGEMENT_KEY, FAKE_ACCOUNT_SECRET];
+  for (const value of strictSecrets) {
+    check(`${route} excludes management and OAuth credentials`, !bodyText.includes(value) && !stored.includes(value) && !responseAudit.bodies.some((body) => body.includes(value)));
+  }
+  for (const value of options?.pageSecrets ?? []) {
+    check(`${route} excludes fixture credentials`, !bodyText.includes(value) && !stored.includes(value) && !responseAudit.bodies.some((body) => body.includes(value)));
+  }
+  responseAudit.reset();
+}
+
+async function auditRoutes(context, primaryPage, primaryResponseAudit, routes, listenerOptions, { allowedOrigins, registerLogoRoutes }) {
+  const workerCount = Math.min(4, routes.length);
+  const workers = [{ targetPage: primaryPage, responseAudit: primaryResponseAudit, ownedContext: null, workerNetwork: null }];
+  try {
+    if (workerCount > 1) {
+      const storageState = await context.storageState();
+      const extraWorkers = await Promise.all(
+        Array.from({ length: workerCount - 1 }, async () => {
+          const workerContext = await browser.newContext({
+            viewport: { width: 1440, height: 900 },
+            serviceWorkers: 'block',
+            storageState,
+          });
+          const workerNetwork = await guardBrowserContext(workerContext, allowedOrigins);
+          await registerLogoRoutes(workerContext);
+          const tab = await workerContext.newPage();
+          return {
+            targetPage: tab,
+            responseAudit: attachPageListeners(tab, listenerOptions),
+            ownedContext: workerContext,
+            workerNetwork,
+          };
+        }),
+      );
+      workers.push(...extraWorkers);
+    }
+    let nextIndex = 0;
+    await Promise.all(
+      workers.map(async ({ targetPage, responseAudit }) => {
+        while (nextIndex < routes.length) {
+          const entry = routes[nextIndex];
+          nextIndex += 1;
+          await auditOneRoute(targetPage, responseAudit, entry);
+        }
+      }),
     );
-    const { bodyText, stored } = await page.evaluate(async () => {
-      const local = Object.fromEntries(Object.entries(localStorage));
-      const session = Object.fromEntries(Object.entries(sessionStorage));
-      const cacheNames = 'caches' in window ? await caches.keys() : [];
-      const indexedDBNames = 'databases' in indexedDB ? (await indexedDB.databases()).map((item) => item.name) : [];
-      return {
-        bodyText: document.body.innerText,
-        stored: JSON.stringify({ local, session, cacheNames, indexedDBNames }),
-      };
-    });
-    check(`${route} renders`, bodyText.length > 0, selector);
-    check(`${route} has no document overflow`, overflow <= 1, `overflow=${overflow}`);
-    const strictSecrets = [FAKE_CPA_MANAGEMENT_KEY, FAKE_ACCOUNT_SECRET];
-    for (const value of strictSecrets) {
-      check(`${route} excludes management and OAuth credentials`, !bodyText.includes(value) && !stored.includes(value) && !responseBodies.some((body) => body.includes(value)));
-    }
-    for (const value of options?.pageSecrets ?? []) {
-      check(`${route} excludes fixture credentials`, !bodyText.includes(value) && !stored.includes(value) && !responseBodies.some((body) => body.includes(value)));
-    }
-    responseBodies.length = 0;
+  } finally {
+    await Promise.all(workers.filter((w) => w.ownedContext).map(async (w) => {
+      if (w.workerNetwork?.problems?.length && network?.problems) {
+        network.problems.push(...w.workerNetwork.problems);
+      }
+      await w.ownedContext.close().catch(() => {});
+    }));
   }
 }
 
@@ -309,54 +435,28 @@ try {
   check('/omc redirects to /omc/', redirect.status === 308 && redirect.headers.get('location') === '/omc/', `status=${redirect.status}`);
 
   cancellation.signal.throwIfAborted();
+  const allowedOrigins = [appURL, fakeRankingURL, FAKE_INSTALLED_PLUGIN_LOGO_URL, FAKE_UNINSTALLED_PLUGIN_LOGO_URL];
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
-  network = await guardBrowserContext(context, [appURL, fakeRankingURL, FAKE_INSTALLED_PLUGIN_LOGO_URL, FAKE_UNINSTALLED_PLUGIN_LOGO_URL]);
+  network = await guardBrowserContext(context, allowedOrigins);
   page = await context.newPage();
   const externalImageReferers = new Map();
   // These two declared images are synthetic; no publisher is contacted by acceptance.
-  for (const logoURL of [FAKE_INSTALLED_PLUGIN_LOGO_URL, FAKE_UNINSTALLED_PLUGIN_LOGO_URL]) {
-    await page.route(logoURL, (route) => {
-      externalImageReferers.set(logoURL, route.request().headers().referer ?? '');
-      return route.fulfill({
-        contentType: 'image/svg+xml',
-        body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#2a78d6"/></svg>',
+  const registerLogoRoutes = async (targetContext) => {
+    for (const logoURL of [FAKE_INSTALLED_PLUGIN_LOGO_URL, FAKE_UNINSTALLED_PLUGIN_LOGO_URL]) {
+      await targetContext.route(logoURL, (route) => {
+        externalImageReferers.set(logoURL, route.request().headers().referer ?? '');
+        return route.fulfill({
+          contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#2a78d6"/></svg>',
+        });
       });
-    });
-  }
-  const responseBodies = [];
+    }
+  };
+  await registerLogoRoutes(context);
   const auditedAssetURLs = new Set();
   let allowInjectedHeatmap503 = false;
-  page.on('console', (message) => {
-    if (message.type() !== 'error') return;
-    if (/status of 401 \(Unauthorized\)/i.test(message.text())) return;
-    if (allowInjectedHeatmap503
-      && /status of 503/i.test(message.text())
-      && /\/assets\/TokenHeatmap3D-[^/?#]+\.js(?:$|\?)/.test(message.location()?.url ?? '')) return;
-    consoleErrors.push(message.text());
-  });
-  page.on('pageerror', (error) => pageErrors.push(error.message));
-  page.on('requestfailed', (request) => {
-    if (request.failure()?.errorText === 'net::ERR_ABORTED') return;
-    requestFailures.push(`${request.method()} ${request.url()} ${request.failure()?.errorText ?? ''}`);
-  });
-  page.on('response', async (response) => {
-    if (!response.url().startsWith(appURL)) return;
-    if (isNativePluginHostResponse(response.url(), appURL)) {
-      const audit = auditNativePluginHostResponse(response, [FAKE_CPA_MANAGEMENT_KEY, FAKE_ACCOUNT_SECRET], check);
-      nativeResponseAudits.push(audit);
-      await audit;
-      return;
-    }
-    const type = response.headers()['content-type'] ?? '';
-    if (!/(json|text|html|yaml|javascript)/i.test(type)) return;
-    const url = response.url();
-    const isImmutableAsset = url.includes('/assets/');
-    if (isImmutableAsset && auditedAssetURLs.has(url)) return;
-    try {
-      responseBodies.push(await response.text());
-      if (isImmutableAsset && response.ok()) auditedAssetURLs.add(url);
-    } catch { /* navigation may dispose a response */ }
-  });
+  const listenerOptions = { auditedAssetURLs, isHeatmap503Allowed: () => allowInjectedHeatmap503 };
+  const responseAudit = attachPageListeners(page, listenerOptions);
 
   const legacyConnectionTarget = '?provider=codex-0&source=acceptance%20login#details';
   const initialDocument = await page.goto(`${appURL}/ai-providers${legacyConnectionTarget}`, { waitUntil: 'domcontentloaded' });
@@ -400,7 +500,7 @@ try {
   await page.goto(`${appURL}/omc-settings`, { waitUntil: 'domcontentloaded' });
   // The signed-in connection editor is allowed to read its own keys. Keep those
   // responses out of the subsequent per-route audit.
-  responseBodies.length = 0;
+  responseAudit.reset();
   await page.getByRole('combobox', { name: 'Language', exact: true }).click();
   await page.getByPlaceholder('Search', { exact: true }).fill('tieng');
   const languageOptions = page.getByRole('listbox', { name: 'Language' }).getByRole('option');
@@ -421,32 +521,36 @@ try {
   await page.setViewportSize(desktopViewport);
 
   const withProviderSecrets = { pageSecrets: providerSecrets };
-  await auditRoutes(page, responseBodies, [
-    ['/dashboard', '.dashboard-page .tile-head', withProviderSecrets],
-    ['/trends', '[data-testid="trends-page"]:has([data-testid="trends-quota"]:not([aria-busy])):has([data-testid="trends-mover"]) [data-testid="trends-lane-other_failures"]', withProviderSecrets],
-    ['/agent', '[data-testid="agent-page"]', withProviderSecrets],
-    ['/playground', '[data-testid="playground-empty"]', withProviderSecrets],
-    ['/model-square', '.model-square-page [data-model-identity]', withProviderSecrets],
-    // API Connections and client key management show plaintext keys by contract.
-    ['/api-connections', '.api-connections-page'],
-    ['/oauth-management', '.oauth-management-page', withProviderSecrets],
-    ['/api-keys', '[data-testid="keys-count"]'],
-    ['/routing', '[data-testid="routing-page"] [data-member]', withProviderSecrets],
-    ['/usage/events', '.usage-events-page', withProviderSecrets],
-    ['/pricing', '[data-testid="pricing-page"]', withProviderSecrets],
-    ['/logs', '.logs-page .log-line', withProviderSecrets],
-    ['/audit', '[data-testid="audit-page"]', withProviderSecrets],
-    ['/plugins', '.plugins-page [data-plugin-panel="installed"]', withProviderSecrets],
-    ['/plugins/store', '[data-plugin-panel="store"]', withProviderSecrets],
-    ['/plugins/settings', '[data-plugin-panel="settings"]', withProviderSecrets],
-    ['/config', '.config-page .config-workbench'],
-    ['/omc-settings', '.omc-settings-page .terminal-title', withProviderSecrets],
-    ['/system', '.system-page [data-testid="sys-card-versions"]', withProviderSecrets],
-    // Retired paths still land on the page that replaced them.
-    ['/ai-providers', '.api-connections-page'],
-    ['/oauth', '.oauth-management-page', withProviderSecrets],
-    ['/quota', '.oauth-management-page', withProviderSecrets],
-    ['/auth-files', '.oauth-management-page', withProviderSecrets],
+  // Run pure-HTTP MCP acceptance in parallel with the read-only route sweep.
+  await Promise.all([
+    auditRoutes(context, page, responseAudit, [
+      ['/dashboard', '.dashboard-page .tile-head', withProviderSecrets],
+      ['/trends', '[data-testid="trends-page"]:has([data-testid="trends-quota"]:not([aria-busy])):has([data-testid="trends-mover"]) [data-testid="trends-lane-other_failures"]', withProviderSecrets],
+      ['/agent', '[data-testid="agent-page"]', withProviderSecrets],
+      ['/playground', '[data-testid="playground-empty"]', withProviderSecrets],
+      ['/model-square', '.model-square-page [data-model-identity]', withProviderSecrets],
+      // API Connections and client key management show plaintext keys by contract.
+      ['/api-connections', '.api-connections-page'],
+      ['/oauth-management', '.oauth-management-page', withProviderSecrets],
+      ['/api-keys', '[data-testid="keys-count"]'],
+      ['/routing', '[data-testid="routing-page"] [data-member]', withProviderSecrets],
+      ['/usage/events', '.usage-events-page', withProviderSecrets],
+      ['/pricing', '[data-testid="pricing-page"]', withProviderSecrets],
+      ['/logs', '.logs-page .log-line', withProviderSecrets],
+      ['/audit', '[data-testid="audit-page"]', withProviderSecrets],
+      ['/plugins', '.plugins-page [data-plugin-panel="installed"]', withProviderSecrets],
+      ['/plugins/store', '[data-plugin-panel="store"]', withProviderSecrets],
+      ['/plugins/settings', '[data-plugin-panel="settings"]', withProviderSecrets],
+      ['/config', '.config-page .config-workbench'],
+      ['/omc-settings', '.omc-settings-page .terminal-title', withProviderSecrets],
+      ['/system', '.system-page [data-testid="sys-card-versions"]', withProviderSecrets],
+      // Retired paths still land on the page that replaced them.
+      ['/ai-providers', '.api-connections-page'],
+      ['/oauth', '.oauth-management-page', withProviderSecrets],
+      ['/quota', '.oauth-management-page', withProviderSecrets],
+      ['/auth-files', '.oauth-management-page', withProviderSecrets],
+    ], listenerOptions, { allowedOrigins, registerLogoRoutes }),
+    runMcpAcceptance({ appURL, page, check }),
   ]);
 
   await page.goto(`${appURL}/plugins/store`, { waitUntil: 'domcontentloaded' });
@@ -467,12 +571,10 @@ try {
 
   await runRequestListAcceptance({ appURL, page, check });
   await runTooltipHoverAcceptance({ appURL, page, check });
-  await runMcpAcceptance({ appURL, page, check });
 
-  // Controlled optional-chunk fault injection: a 503 on the lazy 3D heatmap chunk during focus
-  // prefetch must keep the 2D grid, keyboard focus, and dashboard document intact; an explicit 3D
-  // switch must surface panel-level fallback + Retry and recover in the same document once cleared.
-  {
+  // Controlled optional-chunk fault injection (Three.js / WebGL software render in headless Chromium)
+  // runs in full acceptance on main/release/full-ci; smoke verifies the route sweep and core flows.
+  if (!smokeOnly) {
     const heatmap3DRoute = /\/assets\/TokenHeatmap3D-[^/?#]+\.js(?:$|\?)/;
     let failHeatmap3D = true;
     let heatmap3DRequests = 0;

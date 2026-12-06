@@ -22,9 +22,14 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const ts = createRequire(path.join(DEFAULT_ROOT, 'apps', 'web', 'package.json'))('typescript');
+let cachedTS;
+function loadTS() {
+  cachedTS ??= createRequire(path.join(DEFAULT_ROOT, 'apps', 'web', 'package.json'))('typescript');
+  return cachedTS;
+}
 
 const RETIRED_MODULE_PATTERN = /^(?:antd(?:\/.*)?|@ant-design\/.*|@rc-component\/.*|rc-[^/]+(?:\/.*)?|dayjs(?:\/.*)?|echarts(?:\/.*)?)$/;
+const IMPORT_GUARD_HINT = /(?:antd|@ant-design|@rc-component|rc-|dayjs|echarts|@base-ui\/react|@\/shared\/components\/ui\/(?:toast|alert-dialog|sheet|dialog|tooltip))/;
 
 const UI_LAYER = 'apps/web/src/shared/components/ui/';
 const FEEDBACK_LAYER = 'apps/web/src/shared/components/feedback/';
@@ -81,7 +86,9 @@ function isAllowedOwner(relative, owners) {
 }
 
 export function findViolations(source, relative = 'apps/web/src/unknown.tsx') {
+  if (!IMPORT_GUARD_HINT.test(source)) return [];
   const violations = [];
+  const ts = loadTS();
   const file = ts.createSourceFile(relative, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
   for (const statement of file.statements) {

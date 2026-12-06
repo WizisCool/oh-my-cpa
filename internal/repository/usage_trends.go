@@ -644,7 +644,9 @@ func streamQuotaTrendBatchRetained(
 			Model:       model,
 			Measures:    measures,
 		}
-		if totalTokens > 0 && completedMS >= capFromMS && completedMS < capToMS {
+		hasTokens := totalTokens > 0 || inputTokens > 0 || outputTokens > 0 ||
+			cachedTokens > 0 || cacheReadTokens > 0 || cacheWrite > 0 || (isCanonical && canonPrompt > 0)
+		if hasTokens && completedMS >= capFromMS && completedMS < capToMS {
 			ev.HasCapacityTokens = true
 			ev.CapacityUsage = buildCapacityEventUsage(
 				isCanonical, canonPrompt, canonCacheRead,

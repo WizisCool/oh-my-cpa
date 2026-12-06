@@ -24,7 +24,7 @@ export default defineConfig({
           include: ['apps/web/tests/**/*.test.ts'],
           environment: 'node',
           isolate: false,
-          setupFiles: ['./apps/web/tests/setup.ts'],
+          setupFiles: ['./apps/web/tests/setup.node.ts'],
         },
       },
       {

@@ -6,6 +6,7 @@ import (
 )
 
 func TestEncryptDecryptAndAuthentication(t *testing.T) {
+	t.Parallel()
 	cipher, err := New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +33,7 @@ func TestEncryptDecryptAndAuthentication(t *testing.T) {
 }
 
 func TestFingerprintIsStableAndSecretIndependent(t *testing.T) {
+	t.Parallel()
 	first, err := New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +63,7 @@ func TestFingerprintIsStableAndSecretIndependent(t *testing.T) {
 }
 
 func TestNewRejectsShortMasterKey(t *testing.T) {
+	t.Parallel()
 	if _, err := New("too-short"); err == nil {
 		t.Fatal("short master key unexpectedly accepted")
 	}

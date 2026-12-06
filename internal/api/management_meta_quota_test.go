@@ -15,6 +15,7 @@ import (
 )
 
 func TestMetaQuotaFacadeAuditsBeforeDownloadAndProjectsSnapshots(t *testing.T) {
+	t.Parallel()
 	var downloads, observations atomic.Int32
 	var repo *repository.Repository
 	client, baseURL, testRepo := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {

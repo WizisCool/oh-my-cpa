@@ -16,6 +16,7 @@ import (
 )
 
 func TestPlaygroundUsesStableKeyAndProjectsModels(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	var keyMu sync.Mutex
 	keys := []string{"playground-fixture-first", "playground-fixture-second"}
@@ -72,6 +73,7 @@ func pointPlaygroundAt(t *testing.T, handler *Handler, baseURL string) {
 	}
 }
 func TestPlaygroundStreamDeadlineContextAndCancellation(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	var calls atomic.Int64
 	upstream := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -151,6 +153,7 @@ func TestPlaygroundStreamDeadlineContextAndCancellation(t *testing.T) {
 	}
 }
 func TestPlaygroundValidationAndAdmissionBeforeInference(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	for _, body := range []string{
 		`{"url":"https://example.invalid"}`, `{"model":"m","messages":[{"role":"system","content":[{"type":"text","text":"s"}]}]}`,
@@ -184,6 +187,7 @@ func TestPlaygroundValidationAndAdmissionBeforeInference(t *testing.T) {
 }
 
 func TestPlaygroundCustomUAAndCustomBodyPriority(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	// The upstream capture is written by the server's handler goroutine and read by the
 	// test, so it is behind a mutex rather than read hopefully; `-race` is what caught the
@@ -283,6 +287,7 @@ func TestPlaygroundCustomUAAndCustomBodyPriority(t *testing.T) {
 }
 
 func TestPlaygroundSendsTheChosenEndpoint(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	var captureMu sync.Mutex
 	var observedPath string

@@ -34,6 +34,7 @@ func websiteOfProvider(t *testing.T, client *http.Client, baseURL, id string) Pr
 // It must round trip through the provider document, survive a save that does not
 // mention it, and never reach CPA's own config.
 func TestProviderWebsiteRoundTrip(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state := startProviderTestServer(t)
 
 	createBody := `{"family":"openai-compatibility","name":"Relay With Site","base_url":"https://relay.example.test/v1","api_key":"sk-website-1234","website":"https://relay.example.test"}`
@@ -80,6 +81,7 @@ func TestProviderWebsiteRoundTrip(t *testing.T) {
 }
 
 func TestProviderTestModelRoundTrip(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state := startProviderTestServer(t)
 	create := `{"family":"openai-compatibility","name":"Probe model","base_url":"https://relay.example.test/v1","test_model":"model-two","model_entries":[{"name":"model-one"},{"name":"model-two"}]}`
 	resp, payload := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/providers", create)
@@ -127,6 +129,7 @@ func TestProviderTestModelRoundTrip(t *testing.T) {
 // execute script with the session's authority must be refused outright rather
 // than quietly repaired into something else.
 func TestProviderWebsiteRejectsUnsafeURLs(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startProviderTestServer(t)
 
 	for _, unsafe := range []string{
@@ -150,6 +153,7 @@ func TestProviderWebsiteRejectsUnsafeURLs(t *testing.T) {
 // A safe URL is accepted in either scheme, and trailing whitespace is trimmed
 // rather than stored into the href.
 func TestProviderWebsiteAcceptsHTTPAndHTTPS(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startProviderTestServer(t)
 
 	for _, valid := range []string{
@@ -169,6 +173,7 @@ func TestProviderWebsiteAcceptsHTTPAndHTTPS(t *testing.T) {
 // provider will reuse: positional ids shift, so a stale entry would attach one
 // provider's homepage to another.
 func TestProviderWebsiteRemovedWithProvider(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state := startProviderTestServer(t)
 
 	createBody := `{"family":"openai-compatibility","name":"Doomed","base_url":"https://doomed.example.test/v1","website":"https://doomed.example.test"}`
@@ -202,6 +207,7 @@ func TestProviderWebsiteRemovedWithProvider(t *testing.T) {
 // The provider_websites preference is part of the closed preference key set, so
 // the console can persist it through the ordinary endpoint.
 func TestProviderWebsitePreferenceKeyIsWritable(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startProviderTestServer(t)
 
 	resp, payload := doJSON(t, client, http.MethodPut, baseURL+"/omc/api/v1/preferences/provider_websites", `{"openai-compat-0":"https://relay.example.test"}`)
@@ -227,6 +233,7 @@ func TestProviderWebsitePreferenceKeyIsWritable(t *testing.T) {
 // The positional overlays are re-keyed by every provider write, so a document that is not an object
 // of strings is refused at the door: stored, it would fail each later save, move and delete.
 func TestProviderOverlayPreferencesRefuseANonStringObject(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state := startProviderTestServer(t)
 
 	for _, key := range positionalProviderOverlays {

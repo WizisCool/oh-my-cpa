@@ -15,6 +15,7 @@ import (
 )
 
 func TestQuotaAutoRefreshCapabilitiesSharePreference(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := repository.Open(ctx, filepath.Join(t.TempDir(), "auto-refresh.db"))
 	if err != nil {

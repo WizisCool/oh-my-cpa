@@ -28,6 +28,7 @@ func insertModelEvent(t *testing.T, repo *Repository, id, model string, at time.
 }
 
 func TestQueryUsageModelBucketsGroupsByModelAndBucket(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	base := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 	// Two models, two buckets, so a query that collapsed either dimension fails.
@@ -87,6 +88,7 @@ func TestQueryUsageModelBucketsGroupsByModelAndBucket(t *testing.T) {
 // folded when it arrived. This query reads one source, so folding the hour first must not
 // change what the window reports.
 func TestQueryUsageModelBucketsIgnoresTheRollup(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	base := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 	insertModelEvent(t, repo, "r-1", "alpha", base, 100)
@@ -124,6 +126,7 @@ func TestQueryUsageModelBucketsIgnoresTheRollup(t *testing.T) {
 }
 
 func TestQueryUsageModelBucketsIsScopedToTheInstanceAndWindow(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	base := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 
@@ -157,6 +160,7 @@ func TestQueryUsageModelBucketsIsScopedToTheInstanceAndWindow(t *testing.T) {
 }
 
 func TestQueryUsageModelBucketsRejectsAnInvalidGrid(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	base := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 	// A zero bucket width would divide by zero inside the query; a negative window has no
@@ -199,6 +203,7 @@ func insertPricedCallPointEvent(t *testing.T, repo *Repository, id, model string
 }
 
 func TestQueryUsageModelBucketsGroupsCallPointsAcrossUpstreamModels(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	base := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 	// The user's example: one call point ("deepseek-v4.1-flash", set as the alias) served by two
@@ -250,6 +255,7 @@ func TestQueryUsageModelBucketsGroupsCallPointsAcrossUpstreamModels(t *testing.T
 }
 
 func TestQueryUsageModelBucketsCarriesPricedCostsOnly(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	base := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 	// Two priced requests and one unpriced one: the cost sums only the priced pair, and the priced
@@ -279,6 +285,7 @@ func TestQueryUsageModelBucketsCarriesPricedCostsOnly(t *testing.T) {
 }
 
 func TestQueryUsageModelBucketsGroupsByClientProgram(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)

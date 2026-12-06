@@ -9,6 +9,7 @@ import (
 )
 
 func TestManagementProviderCreateUpdateDelete(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state := startProviderTestServer(t)
 
 	// 1. Create a new openai-compatibility provider
@@ -122,6 +123,7 @@ func TestManagementProviderCreateUpdateDelete(t *testing.T) {
 }
 
 func TestManagementProviderLargeKeyPoolAndBodyLimit(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state := startProviderTestServer(t)
 
 	// Issue #740: a provider with 700 keys (~75 KiB JSON) must create and update

@@ -21,6 +21,7 @@ func testCipher(t *testing.T) *appcrypto.Cipher {
 }
 
 func TestArtifactRoundTripAndAuthentication(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	directory := t.TempDir()
 	database := filepath.Join(directory, "source.db")
@@ -91,6 +92,7 @@ func TestArtifactRoundTripAndAuthentication(t *testing.T) {
 }
 
 func TestDatabaseLockExcludesAnotherProcessHandle(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "database.db")
 	first, err := LockDatabase(path)
 	if err != nil {

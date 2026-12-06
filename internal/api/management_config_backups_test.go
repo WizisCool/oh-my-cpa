@@ -38,6 +38,7 @@ func listConfigBackupsForTest(t *testing.T, client *http.Client, baseURL string)
 // Every configuration write keeps the stored file first, and a kept v8 file is
 // written back whole without its content ever reaching the browser.
 func TestConfigBackupIsTakenBeforeEveryWriteAndRestoresServerSide(t *testing.T) {
+	t.Parallel()
 	stored := "config-version: 8\nmanagement:\n    secret-key: stored-secret\n"
 	fixture := &configFixtureCPA{}
 	client, baseURL, _ := startDashboardTestServerStoring(t, stored, fixture.serve)
@@ -70,6 +71,7 @@ func TestConfigBackupIsTakenBeforeEveryWriteAndRestoresServerSide(t *testing.T) 
 }
 
 func TestALegacyConfigBackupIsDownloadOnly(t *testing.T) {
+	t.Parallel()
 	legacy := "port: 8317\ndebug: false\n"
 	fixture := &configFixtureCPA{}
 	client, baseURL, _ := startDashboardTestServerStoring(t, legacy, fixture.serve)
@@ -90,6 +92,7 @@ func TestALegacyConfigBackupIsDownloadOnly(t *testing.T) {
 }
 
 func TestConfigBackupManualCopySettingsAndDeletion(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	client, baseURL, repo := startDashboardTestServer(t, fixture.serve)
 	listed := listConfigBackupsForTest(t, client, baseURL)

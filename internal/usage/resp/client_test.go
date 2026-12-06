@@ -169,6 +169,7 @@ func dialTestClient(t *testing.T, addr string) *Conn {
 }
 
 func TestAuthSucceedsAndSendsPassword(t *testing.T) {
+	t.Parallel()
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, args []string) {
 		if strings.EqualFold(args[0], "AUTH") {
 			writeRaw(conn, "+OK\r\n")
@@ -187,6 +188,7 @@ func TestAuthSucceedsAndSendsPassword(t *testing.T) {
 }
 
 func TestAuthSurfacesServerError(t *testing.T) {
+	t.Parallel()
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, _ []string) {
 		writeRaw(conn, "-ERR invalid password\r\n")
 	})
@@ -199,6 +201,7 @@ func TestAuthSurfacesServerError(t *testing.T) {
 }
 
 func TestLPopReturnsBatchAndEmpty(t *testing.T) {
+	t.Parallel()
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, args []string) {
 		switch strings.Join(args, " ") {
 		case "LPOP usage 2":
@@ -231,6 +234,7 @@ func TestLPopReturnsBatchAndEmpty(t *testing.T) {
 }
 
 func TestSubscribeConsumesConfirmationsThenReadsMessages(t *testing.T) {
+	t.Parallel()
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, args []string) {
 		switch strings.ToUpper(args[0]) {
 		case "SUBSCRIBE":
@@ -266,6 +270,7 @@ func TestSubscribeConsumesConfirmationsThenReadsMessages(t *testing.T) {
 }
 
 func TestReadMessageReportsServerError(t *testing.T) {
+	t.Parallel()
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, _ []string) {
 		writeArray(conn, "subscribe", "usage", "1")
 		writeRaw(conn, "*1\r\n$3\r\nERR\r\n")
@@ -283,6 +288,7 @@ func TestReadMessageReportsServerError(t *testing.T) {
 }
 
 func TestReadRejectsOversizedBulk(t *testing.T) {
+	t.Parallel()
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, _ []string) {
 		writeRaw(conn, "$"+itoa(MaxBulkSize+1)+"\r\n")
 		writeRaw(conn, strings.Repeat("x", 1024))
@@ -294,6 +300,7 @@ func TestReadRejectsOversizedBulk(t *testing.T) {
 }
 
 func TestReadRejectsUnknownPrefix(t *testing.T) {
+	t.Parallel()
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, _ []string) {
 		writeRaw(conn, "?bogus\r\n")
 	})
@@ -304,6 +311,7 @@ func TestReadRejectsUnknownPrefix(t *testing.T) {
 }
 
 func TestReadRejectsAbsurdArrayLength(t *testing.T) {
+	t.Parallel()
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, _ []string) {
 		writeRaw(conn, "*999999999\r\n")
 	})
@@ -314,6 +322,7 @@ func TestReadRejectsAbsurdArrayLength(t *testing.T) {
 }
 
 func TestCancelledContextAbortsBlockingRead(t *testing.T) {
+	t.Parallel()
 	// halt lets this responder park without leaking a goroutine past the test.
 	halt := make(chan struct{})
 	t.Cleanup(func() { close(halt) })
@@ -342,6 +351,7 @@ func TestCancelledContextAbortsBlockingRead(t *testing.T) {
 }
 
 func TestClosedConnectionRejectsCommands(t *testing.T) {
+	t.Parallel()
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, _ []string) {
 		writeRaw(conn, "+OK\r\n")
 	})
@@ -358,6 +368,7 @@ func TestClosedConnectionRejectsCommands(t *testing.T) {
 }
 
 func TestCloseUnblocksInFlightDo(t *testing.T) {
+	t.Parallel()
 	halt := make(chan struct{})
 	t.Cleanup(func() { close(halt) })
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, _ []string) {
@@ -385,6 +396,7 @@ func TestCloseUnblocksInFlightDo(t *testing.T) {
 }
 
 func TestReadRejectsOversizedControlLine(t *testing.T) {
+	t.Parallel()
 	server := newFakeServer(t, func(conn net.Conn, _ *bufio.Reader, _ []string) {
 		writeRaw(conn, "+"+strings.Repeat("x", maxLineSize+1)+"\r\n")
 	})

@@ -163,8 +163,13 @@ jobs:
           pnpm verify:static:repository
       - name: Scan worktree and history
         run: |
-          pnpm verify:secrets:worktree
-          pnpm verify:secrets:history
+          pnpm verify:secrets:worktree &
+          worktree_pid=$!
+          history_status=0
+          pnpm verify:secrets:history || history_status=$?
+          worktree_status=0
+          wait "$worktree_pid" || worktree_status=$?
+          test "$worktree_status" -eq 0 && test "$history_status" -eq 0
       - name: Verify clean generated state
         run: |
           git diff --check
@@ -529,6 +534,8 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: oh-my-cpa:release-test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           build-args: |
             VERSION=${{ needs.verify.outputs.tag }}
             REVISION=${{ needs.verify.outputs.revision }}
@@ -559,6 +566,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ needs.verify.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           build-args: |
             VERSION=${{ needs.verify.outputs.tag }}
             REVISION=${{ needs.verify.outputs.revision }}

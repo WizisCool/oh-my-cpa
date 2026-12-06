@@ -43,6 +43,7 @@ func demoHandler(t *testing.T, basePath string) *Handler {
 // blocked feature is still a defect, and this is what turns it into a failing test
 // at the moment the route is added rather than a bug report later.
 func TestDemoPolicyClassifiesEveryRegisteredRoute(t *testing.T) {
+	t.Parallel()
 	const basePath = "/omc"
 	handler := demoHandler(t, basePath)
 	routes := handler.routes()
@@ -72,6 +73,7 @@ func TestDemoPolicyClassifiesEveryRegisteredRoute(t *testing.T) {
 // The classification itself, stated as the requirement rather than as an
 // implementation detail: what a public demonstration must never carry out.
 func TestDemoPolicyRefusesTheDangerousSurface(t *testing.T) {
+	t.Parallel()
 	refused := []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/management/oauth/start"},
 		{http.MethodPost, "/api/v1/management/oauth/callback"},
@@ -125,6 +127,7 @@ func TestDemoPolicyRefusesTheDangerousSurface(t *testing.T) {
 // Everything the console reads while browsing the demonstration has to stay
 // reachable, or the demo would be a set of broken pages.
 func TestDemoPolicyKeepsTheReadingSurface(t *testing.T) {
+	t.Parallel()
 	allowed := []struct{ method, path string }{
 		{http.MethodGet, "/api/healthz"},
 		{http.MethodGet, "/api/auth/session"},
@@ -194,6 +197,7 @@ func TestDemoPolicyKeepsTheReadingSurface(t *testing.T) {
 // the SPA matches every unlisted `GET` as well, so a read endpoint added without a
 // verdict would inherit "public" and be served by the public demo.
 func TestDemoPolicyRefusesAnUnclassifiedRoute(t *testing.T) {
+	t.Parallel()
 	for _, probe := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/management/some/future/mutation"},
 		{http.MethodGet, "/api/v1/management/some/future/read"},
@@ -263,6 +267,7 @@ func firstLine(value string) string {
 // The refusal has to be the server's answer, not the browser's. These calls go
 // straight to the router with no page in front of them.
 func TestDemoGuardRefusesOverHTTP(t *testing.T) {
+	t.Parallel()
 	handler := demoHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -329,6 +334,7 @@ func TestDemoGuardRefusesOverHTTP(t *testing.T) {
 // Every response says it is the demonstration, and a write says its result is not
 // durable. A page that renders a stored value has no other way to know.
 func TestDemoResponsesAreMarked(t *testing.T) {
+	t.Parallel()
 	handler := demoHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -365,6 +371,7 @@ func TestDemoResponsesAreMarked(t *testing.T) {
 // so the session endpoint hands one out. It grants nothing: the refusals above are
 // what protects the surface.
 func TestDemoSessionIsIssuedOnFirstSight(t *testing.T) {
+	t.Parallel()
 	handler := demoHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -406,6 +413,7 @@ func TestDemoSessionIsIssuedOnFirstSight(t *testing.T) {
 // that minted the cookie - so a 401 here would turn a working page into a sign-in
 // card. Each such request is served and handed the cookie it was missing.
 func TestDemoServesAnUnauthenticatedRead(t *testing.T) {
+	t.Parallel()
 	handler := demoHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -447,6 +455,7 @@ func TestDemoServesAnUnauthenticatedRead(t *testing.T) {
 // The sign-in form is still reachable - a visitor whose cookie was cleared lands on
 // it - and it must not be a dead end.
 func TestDemoLoginAcceptsAnyPassword(t *testing.T) {
+	t.Parallel()
 	handler := demoHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -464,6 +473,7 @@ func TestDemoLoginAcceptsAnyPassword(t *testing.T) {
 // A self-hosted deployment must be untouched by any of this. Same routes, no demo
 // header, no issued session, and the dangerous calls reach their handlers.
 func TestSelfHostedRouterIsUnchanged(t *testing.T) {
+	t.Parallel()
 	handler := testHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -497,6 +507,7 @@ func TestSelfHostedRouterIsUnchanged(t *testing.T) {
 // wire, including the two markers a caller may branch on and the base path the console
 // is mounted under.
 func TestDemoGuardWireContract(t *testing.T) {
+	t.Parallel()
 	handler := demoHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()

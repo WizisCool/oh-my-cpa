@@ -7,6 +7,7 @@ import (
 )
 
 func TestCorrelatedErrorQuotaFlag(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	instant := time.Now().UTC().UnixMilli()

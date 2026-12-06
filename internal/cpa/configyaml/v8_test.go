@@ -9,6 +9,7 @@ import (
 )
 
 func TestIsV8DocumentReadsTheMigrationMarker(t *testing.T) {
+	t.Parallel()
 	for source, want := range map[string]bool{
 		"":                                false,
 		"port: 8317\n":                    false,
@@ -28,6 +29,7 @@ func TestIsV8DocumentReadsTheMigrationMarker(t *testing.T) {
 }
 
 func TestManagementSecretKeyReadsCurrentAndLegacyPaths(t *testing.T) {
+	t.Parallel()
 	for source, want := range map[string]struct {
 		key     string
 		present bool
@@ -51,6 +53,7 @@ func TestManagementSecretKeyReadsCurrentAndLegacyPaths(t *testing.T) {
 }
 
 func TestRestoreSentinelsAtPutsBackMaskedValues(t *testing.T) {
+	t.Parallel()
 	stored := `management:
   secret-key: stored-secret
 requests:
@@ -120,6 +123,7 @@ requests:
 }
 
 func TestSanitizeSafeYAMLMasksUpstreamCredentialsInTheV8Layout(t *testing.T) {
+	t.Parallel()
 	stored := `access:
     api-keys:
         - omc-caller-key
@@ -154,6 +158,7 @@ management:
 }
 
 func TestScrubStoredSecretsRemovesHiddenValues(t *testing.T) {
+	t.Parallel()
 	stored := `management:
   secret-key: stored-secret
 requests:

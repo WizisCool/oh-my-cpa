@@ -3,6 +3,7 @@ package release
 import "testing"
 
 func TestParseVersionAcceptsReleaseVersionsOnly(t *testing.T) {
+	t.Parallel()
 	// String echoes the version as it was written, minus surrounding whitespace. It is
 	// used for display, so it must not silently rewrite the operator's own tag.
 	accepted := map[string]string{
@@ -48,6 +49,7 @@ func TestParseVersionAcceptsReleaseVersionsOnly(t *testing.T) {
 }
 
 func TestCompareVersionsCoversEveryState(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		running string
 		latest  string
@@ -84,6 +86,7 @@ func TestCompareVersionsCoversEveryState(t *testing.T) {
 }
 
 func TestSelectRangeCoversTheIntervalBetweenTwoVersions(t *testing.T) {
+	t.Parallel()
 	candidates := []rangeCandidate{
 		{Tag: "v7.3.11"},
 		{Tag: "v7.3.10"},
@@ -132,6 +135,7 @@ func TestSelectRangeCoversTheIntervalBetweenTwoVersions(t *testing.T) {
 }
 
 func TestSortTagsDescendingUsesVersionOrderNotTextOrder(t *testing.T) {
+	t.Parallel()
 	tags := []string{"v7.3.9", "v7.3.11", "v7.3.10", "v7.10.0", "named-release", "v7.3.2"}
 	sorted := SortTagsDescending(tags)
 	// A lexical sort would place v7.3.9 above v7.3.11; version order must not.
@@ -149,6 +153,7 @@ func TestSortTagsDescendingUsesVersionOrderNotTextOrder(t *testing.T) {
 }
 
 func TestValidateRepositoryRejectsAnythingButOwnerSlashName(t *testing.T) {
+	t.Parallel()
 	for _, valid := range []string{"router-for-me/CLIProxyAPI", "WizisCool/oh-my-cpa", "a/b", "user.name/repo_name", "user/repo-2"} {
 		if err := ValidateRepository(valid); err != nil {
 			t.Errorf("ValidateRepository(%q) = %v, want nil", valid, err)
@@ -164,6 +169,7 @@ func TestValidateRepositoryRejectsAnythingButOwnerSlashName(t *testing.T) {
 }
 
 func TestReleasePublishedAtIsParsedOrAbsent(t *testing.T) {
+	t.Parallel()
 	if got := (Release{PublishedAt: "2026-09-21T14:43:42Z"}).PublishedAtMS(); got == 0 {
 		t.Fatal("a valid timestamp was not parsed")
 	}

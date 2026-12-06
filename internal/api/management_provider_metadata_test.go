@@ -20,6 +20,7 @@ import (
 // half was already written on the success path; this pins that the name half is
 // too, and that a refused write moves neither.
 func TestProviderUpdateWritesBothOverlaysOnlyAfterTheWrite(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 
 	// The config API-key families and openai-compatibility have separate write
@@ -94,6 +95,7 @@ func assertNoProviderOverlay(t *testing.T, fixture providerTestFixture, family, 
 // provider's brand mark stays behind on the id and reappears on whichever
 // credential inherits that index.
 func TestProviderDeleteShiftsEveryPositionalOverlay(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	client, baseURL := fixture.client, fixture.baseURL
 	ctx := context.Background()
@@ -216,6 +218,7 @@ func TestProviderDeleteShiftsEveryPositionalOverlay(t *testing.T) {
 // That is a partial commit: the response must not claim success, and its stable
 // code must stop a client from treating the operation as a blind retry.
 func TestProviderOverlayFailureReportsPartialCommit(t *testing.T) {
+	t.Parallel()
 	assertPartialCommit := func(t *testing.T, resp *http.Response, payload []byte, pricing *fakePricing) {
 		t.Helper()
 		if resp.StatusCode != http.StatusInternalServerError {
@@ -309,6 +312,7 @@ func TestProviderOverlayFailureReportsPartialCommit(t *testing.T) {
 // provider, or a delete in another session would turn it into a relabel of the
 // neighbour.
 func TestProviderNameWritesOnlyTheOverlay(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	rename := func(id, body string) (*http.Response, []byte) {
 		return doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+"/omc/api/v1/management/providers/"+id+"/name", body)

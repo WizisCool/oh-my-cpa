@@ -30,6 +30,7 @@ func detachedBrowserRequest(id, body string) *http.Request {
 }
 
 func TestBrowserRunDisconnectReplayAdmissionAndShutdown(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{}
 	var calls atomic.Int32
 	started, released := make(chan struct{}), make(chan struct{})
@@ -79,6 +80,7 @@ func TestBrowserRunDisconnectReplayAdmissionAndShutdown(t *testing.T) {
 }
 
 func TestBrowserRunExplicitCancellationAndExpiry(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{}
 	entered, cancelled := make(chan struct{}), make(chan struct{})
 	handler.startBrowserRun("playground", func(writer http.ResponseWriter, request *http.Request) {
@@ -106,6 +108,7 @@ func TestBrowserRunExplicitCancellationAndExpiry(t *testing.T) {
 }
 
 func TestBrowserRunShutdownJoinsInference(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{}
 	entered, joined := make(chan struct{}), make(chan struct{})
 	handler.startBrowserRun("agent", func(writer http.ResponseWriter, request *http.Request) {
@@ -123,6 +126,7 @@ func TestBrowserRunShutdownJoinsInference(t *testing.T) {
 }
 
 func TestPlaygroundOutputBoundSettlesItsProtocol(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"playground"} {
 		ctx, cancel := context.WithCancel(context.Background())
 		run := &browserRun{kind: kind, header: http.Header{"Content-Type": []string{"text/event-stream"}}, changed: make(chan struct{}), finished: make(chan struct{}), cancel: cancel}
@@ -138,6 +142,7 @@ func TestPlaygroundOutputBoundSettlesItsProtocol(t *testing.T) {
 }
 
 func TestPlaygroundRecoveryUsesActualRequestAndRedactsImages(t *testing.T) {
+	t.Parallel()
 	raw := `{"model":"actual","client_key_fingerprint":"fingerprint","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + strings.Repeat("X", 20000) + `"}}]}],"recovery_turn":{"id":"invented","reply":"invented","keyLabel":"visible","replaces_id":"previous"}}`
 	turn := playgroundRecoveryTurn([]byte(raw), "authoritative", 100)
 	var decoded map[string]any
@@ -150,6 +155,7 @@ func TestPlaygroundRecoveryUsesActualRequestAndRedactsImages(t *testing.T) {
 }
 
 func TestBrowserRunAdmissionRetainsTheDedupeWindowAtCapacity(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{browserRuns: browserRuns{latest: map[string]*browserRun{}, retired: map[string]time.Time{}}}
 	for i := 0; i < 1024; i++ {
 		handler.browserRuns.retired[fmt.Sprintf("agent:old-%d", i)] = time.Now()
@@ -167,6 +173,7 @@ func TestBrowserRunAdmissionRetainsTheDedupeWindowAtCapacity(t *testing.T) {
 }
 
 func TestBrowserRunCancelAcknowledgesOnlyAnUnfinishedTask(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	entered := make(chan struct{})
 	fixture.handler.startBrowserRun("agent", func(writer http.ResponseWriter, request *http.Request) { close(entered); <-request.Context().Done() }, httptest.NewRecorder(), detachedBrowserRequest("stop-target", `{}`))
@@ -184,6 +191,7 @@ func TestBrowserRunCancelAcknowledgesOnlyAnUnfinishedTask(t *testing.T) {
 }
 
 func TestBrowserRunWorkerKeepsTheHTTPPanicBoundary(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{}
 	handler.startBrowserRun("agent", func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "text/event-stream")
@@ -218,6 +226,7 @@ func (body *browserRunTestBody) Read(buffer []byte) (int, error) {
 func (body *browserRunTestBody) Close() error { return nil }
 
 func TestBrowserRunRejectsBusyAndClosedBeforeReadingBody(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"agent", "playground"} {
 		t.Run(kind, func(t *testing.T) {
 			handler := &Handler{}
@@ -252,6 +261,7 @@ func TestBrowserRunRejectsBusyAndClosedBeforeReadingBody(t *testing.T) {
 }
 
 func TestBrowserRunBoundsConcurrentSameIDBodyReadsAndReleasesSlots(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"agent", "playground"} {
 		t.Run(kind, func(t *testing.T) {
 			handler := &Handler{}
@@ -304,6 +314,7 @@ func TestBrowserRunBoundsConcurrentSameIDBodyReadsAndReleasesSlots(t *testing.T)
 }
 
 func TestBrowserRunRechecksAdmissionAfterBodyRead(t *testing.T) {
+	t.Parallel()
 	for _, isClosed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("closed-%t", isClosed), func(t *testing.T) {
 			handler := &Handler{}
@@ -345,6 +356,7 @@ func TestBrowserRunRechecksAdmissionAfterBodyRead(t *testing.T) {
 }
 
 func TestBrowserRunBodyPermitsAreReleasedBeforeSubscriptions(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{}
 	t.Cleanup(handler.CloseBrowserRuns)
 	started := make(chan struct{})
@@ -364,6 +376,7 @@ func TestBrowserRunBodyPermitsAreReleasedBeforeSubscriptions(t *testing.T) {
 }
 
 func TestAgentJournalDoesNotTerminateGrowingTasks(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	run := &browserRun{kind: "agent", header: http.Header{"Content-Type": []string{"text/event-stream"}}, changed: make(chan struct{}), finished: make(chan struct{}), cancel: cancel}
@@ -374,6 +387,7 @@ func TestAgentJournalDoesNotTerminateGrowingTasks(t *testing.T) {
 }
 
 func TestBrowserRunAdmitsAgentImageRequests(t *testing.T) {
+	t.Parallel()
 	picture := image.NewNRGBA(image.Rect(0, 0, 192, 192))
 	random := rand.New(rand.NewPCG(1, 2))
 	for i := range picture.Pix {
@@ -409,6 +423,7 @@ func TestBrowserRunAdmitsAgentImageRequests(t *testing.T) {
 }
 
 func TestBrowserRunRejectsOversizedAgentBodies(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{}
 	defer handler.CloseBrowserRuns()
 	recorder := httptest.NewRecorder()

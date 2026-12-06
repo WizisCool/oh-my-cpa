@@ -225,7 +225,7 @@ var factTestPartitions = [][]UsageDimension{
 	{UsageDimensionKey, UsageDimensionCallPoint, UsageDimensionModel, UsageDimensionProvider, UsageDimensionCredential, UsageDimensionAuthType},
 }
 
-func factTestQueries(baseMS int64) []UsageFactQuery {
+func factTestQueries(baseMS int64, short bool) []UsageFactQuery {
 	queries := []UsageFactQuery{}
 	windows := [][2]int64{
 		{baseMS, baseMS + 4*DayBucketMS},                                       // whole days
@@ -233,8 +233,31 @@ func factTestQueries(baseMS int64) []UsageFactQuery {
 		{baseMS + DayBucketMS + 3*HourBucketMS, baseMS + DayBucketMS + 9*HourBucketMS},
 		{baseMS + 2*60_000, baseMS + 9*60_000}, // inside one fact bucket
 	}
+	buckets := []int64{0, 60_000, QuarterHourBucketMS, HourBucketMS, DayBucketMS, 2 * DayBucketMS}
+	if short {
+		// Cover every window edge, every bucket granularity, every dimension partition,
+		// and both filter shapes orthogonally without the 168-query Cartesian product.
+		for wi, window := range windows {
+			for bi, bucketMS := range buckets {
+				if (wi+bi)%2 != 0 {
+					continue
+				}
+				partition := factTestPartitions[(wi+bi)%len(factTestPartitions)]
+				queries = append(queries, UsageFactQuery{InstanceID: "default", FromMS: window[0], ToMS: window[1], BucketMS: bucketMS, Dimensions: partition})
+			}
+			queries = append(queries, UsageFactQuery{InstanceID: "default", FromMS: window[0], ToMS: window[1], BucketMS: buckets[wi%len(buckets)], Filters: ClientKeyFilter("key-1")})
+			queries = append(queries, UsageFactQuery{InstanceID: "default", FromMS: window[0], ToMS: window[1], BucketMS: buckets[(wi+2)%len(buckets)],
+				Dimensions: []UsageDimension{UsageDimensionKey},
+				Filters:    map[UsageDimension][]string{UsageDimensionCallPoint: {"fast", "gamma"}, UsageDimensionCredential: {"auth-0", "auth-2"}}})
+		}
+		for pi, dimensions := range factTestPartitions {
+			window := windows[pi%len(windows)]
+			queries = append(queries, UsageFactQuery{InstanceID: "default", FromMS: window[0], ToMS: window[1], BucketMS: buckets[pi%len(buckets)], Dimensions: dimensions})
+		}
+		return queries
+	}
 	for _, window := range windows {
-		for _, bucketMS := range []int64{0, 60_000, QuarterHourBucketMS, HourBucketMS, DayBucketMS, 2 * DayBucketMS} {
+		for _, bucketMS := range buckets {
 			for _, dimensions := range factTestPartitions {
 				queries = append(queries, UsageFactQuery{InstanceID: "default", FromMS: window[0], ToMS: window[1], BucketMS: bucketMS, Dimensions: dimensions})
 			}
@@ -251,15 +274,22 @@ func factTestQueries(baseMS int64) []UsageFactQuery {
 // from a read of the records they were folded from, at every fold depth and for
 // every grouping, grid and window edge.
 func TestUsageFactsMatchRequestRecordsAtEveryFoldDepth(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	baseMS := time.Date(2026, 8, 30, 0, 0, 0, 0, time.UTC).UnixMilli()
-	seedFactEvents(t, repo, baseMS, 4*DayBucketMS, 600, 1)
+	initialCount, firstFold, lateCount, clusterCount := 600, 250, 200, 40
+	if testing.Short() {
+		initialCount, firstFold, lateCount, clusterCount = 140, 60, 48, 12
+	}
+	expectedTotal := int64(initialCount + lateCount + 2*clusterCount)
+	seedFactEvents(t, repo, baseMS, 4*DayBucketMS, initialCount, 1)
 
+	queries := factTestQueries(baseMS, testing.Short())
 	compare := func(stage string) {
 		t.Helper()
 		oracleEvents := loadFactOracleEvents(t, repo, "default")
-		for _, query := range factTestQueries(baseMS) {
+		for _, query := range queries {
 			got, err := repo.QueryUsageFacts(ctx, query)
 			if err != nil {
 				t.Fatalf("%s %+v: %v", stage, query, err)
@@ -276,17 +306,17 @@ func TestUsageFactsMatchRequestRecordsAtEveryFoldDepth(t *testing.T) {
 	}
 
 	compare("nothing folded")
-	if folded, err := repo.AggregateUsageFacts(ctx, 250); err != nil || folded != 250 {
+	if folded, err := repo.AggregateUsageFacts(ctx, firstFold); err != nil || folded != firstFold {
 		t.Fatalf("first fold absorbed %d: %v", folded, err)
 	}
 	compare("partly folded")
 	// Records that arrive after their bucket was folded, with timestamps all over
 	// the already-folded range: the case a timestamp boundary counts twice.
-	seedFactEvents(t, repo, baseMS, 4*DayBucketMS, 200, 2)
+	seedFactEvents(t, repo, baseMS, 4*DayBucketMS, lateCount, 2)
 	// A dense cluster inside the quarter hours the unaligned windows start and
 	// end in, so the sub-bucket edges hold folded and unfolded records at once.
-	seedFactEvents(t, repo, baseMS, QuarterHourBucketMS, 40, 5)
-	seedFactEvents(t, repo, baseMS+3*DayBucketMS+11*HourBucketMS, QuarterHourBucketMS, 40, 6)
+	seedFactEvents(t, repo, baseMS, QuarterHourBucketMS, clusterCount, 5)
+	seedFactEvents(t, repo, baseMS+3*DayBucketMS+11*HourBucketMS, QuarterHourBucketMS, clusterCount, 6)
 	compare("late records behind the checkpoint")
 	for {
 		folded, err := repo.AggregateUsageFacts(ctx, 250)
@@ -305,12 +335,13 @@ func TestUsageFactsMatchRequestRecordsAtEveryFoldDepth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.DetailRequests != 0 || result.FactRequests != 880 {
-		t.Fatalf("aligned folded window read %d from facts and %d from records, want 880 and 0", result.FactRequests, result.DetailRequests)
+	if result.DetailRequests != 0 || result.FactRequests != expectedTotal {
+		t.Fatalf("aligned folded window read %d from facts and %d from records, want %d and 0", result.FactRequests, result.DetailRequests, expectedTotal)
 	}
 }
 
 func TestUsageSurvivesTheDeletionOfItsRequestRecords(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	baseMS := time.Date(2026, 8, 30, 0, 0, 0, 0, time.UTC).UnixMilli()
@@ -374,6 +405,7 @@ func TestUsageSurvivesTheDeletionOfItsRequestRecords(t *testing.T) {
 }
 
 func TestFoldIsExactUnderRepetition(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	baseMS := time.Date(2026, 8, 30, 0, 0, 0, 0, time.UTC).UnixMilli()
@@ -398,6 +430,7 @@ func TestFoldIsExactUnderRepetition(t *testing.T) {
 }
 
 func TestEncryptedInboxKeepsOnePayloadCopy(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
@@ -433,6 +466,7 @@ func TestEncryptedInboxKeepsOnePayloadCopy(t *testing.T) {
 // A restored database can carry a local-grain marker for a zone this image's
 // tzdata does not know. It is derived state, so it must not stall the primary fold.
 func TestUnknownLocalGrainZoneDoesNotBlockFactsFold(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	seedFactEvents(t, repo, time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC).UnixMilli(), HourBucketMS, 1, 91)
@@ -487,6 +521,7 @@ func TestUnknownLocalGrainZoneDoesNotBlockFactsFold(t *testing.T) {
 // moved during the window: New York's day of the autumn change is 25 hours, and
 // Kathmandu's +05:45 puts every local midnight on a quarter hour.
 func TestCalendarBucketsFollowTheWallClock(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	newYork, err := time.LoadLocation("America/New_York")
@@ -499,19 +534,28 @@ func TestCalendarBucketsFollowTheWallClock(t *testing.T) {
 	}
 	baseMS := time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC).UnixMilli()
 	spanMS := 6 * DayBucketMS
-	seedFactEvents(t, repo, baseMS, spanMS, 180, 11)
+	seedCount := 180
+	if testing.Short() {
+		seedCount = 72
+	}
+	seedFactEvents(t, repo, baseMS, spanMS, seedCount, 11)
 
 	windows := [][2]int64{
 		{baseMS, baseMS + spanMS - 1},
 		{baseMS + 7*60_000 + 3, baseMS + spanMS - 11*60_000},
 	}
+	locations := []*time.Location{time.UTC, newYork, kathmandu}
+	units := []UsageCalendarUnit{UsageCalendarHour, UsageCalendarDay, UsageCalendarWeek}
 	compare := func(stage string) {
 		t.Helper()
 		oracleEvents := loadFactOracleEvents(t, repo, "default")
-		for _, window := range windows {
-			for _, location := range []*time.Location{time.UTC, newYork, kathmandu} {
-				for _, unit := range []UsageCalendarUnit{UsageCalendarHour, UsageCalendarDay, UsageCalendarWeek} {
-					for _, dimensions := range factTestPartitions[:2] {
+		for wi, window := range windows {
+			for li, location := range locations {
+				for ui, unit := range units {
+					for di, dimensions := range factTestPartitions[:2] {
+						if testing.Short() && (wi+li+ui+di)%2 != 0 {
+							continue
+						}
 						query := UsageFactQuery{InstanceID: "default", FromMS: window[0], ToMS: window[1],
 							Calendar: &UsageCalendar{Location: location, Unit: unit}, Dimensions: dimensions}
 						got, err := repo.QueryUsageFacts(ctx, query)

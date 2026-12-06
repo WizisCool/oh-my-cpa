@@ -16,6 +16,7 @@ func mustTime(t *testing.T, iso string) time.Time {
 }
 
 func TestPickAutoModel(t *testing.T) {
+	t.Parallel()
 	models := []string{
 		"claude-opus-4-6",
 		"claude-sonnet-4-6",
@@ -76,6 +77,7 @@ func TestPickAutoModel(t *testing.T) {
 }
 
 func TestFilterWarmupModels(t *testing.T) {
+	t.Parallel()
 	models := []string{
 		"gpt-5.4",
 		"gpt-image-1",
@@ -102,6 +104,7 @@ func TestFilterWarmupModels(t *testing.T) {
 }
 
 func TestNextDailyAndDST(t *testing.T) {
+	t.Parallel()
 	after := mustTime(t, "2026-04-12T00:30:00.000Z") // 08:30 Asia/Shanghai
 	next, ok := NextDaily(after, "09:00", "Asia/Shanghai")
 	if !ok || FormatISO(next) != "2026-04-12T01:00:00.000Z" {
@@ -123,6 +126,7 @@ func TestNextDailyAndDST(t *testing.T) {
 }
 
 func TestNextEveryAndLastDue(t *testing.T) {
+	t.Parallel()
 	anchor := "2026-04-12T00:00:00.000Z"
 	next, ok := NextEvery(mustTime(t, "2026-04-12T05:00:00.000Z"), 5, anchor)
 	if !ok || FormatISO(next) != "2026-04-12T10:00:00.000Z" {
@@ -146,6 +150,7 @@ func TestNextEveryAndLastDue(t *testing.T) {
 }
 
 func TestWindowDueAndGuards(t *testing.T) {
+	t.Parallel()
 	zero := 0.0
 	used := 42.0
 	active := &QuotaWindow{ID: "five_hour", Label: "5h", UsedPercent: &used, ResetsAt: "2026-04-12T10:00:00.000Z"}
@@ -185,6 +190,7 @@ func TestWindowDueAndGuards(t *testing.T) {
 }
 
 func TestWindowRolloverWithFutureResetAndSlidingZeroUsage(t *testing.T) {
+	t.Parallel()
 	zero := 0.0
 	positive := 15.0
 
@@ -336,6 +342,7 @@ func TestWindowRolloverWithFutureResetAndSlidingZeroUsage(t *testing.T) {
 }
 
 func TestValidateTask(t *testing.T) {
+	t.Parallel()
 	valid := TaskInput{
 		Provider:  "claude",
 		AuthIndex: "auth-1",

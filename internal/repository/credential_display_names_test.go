@@ -10,6 +10,7 @@ import (
 // A name is written against the file it names, guarded by the version the
 // writer read, and clearing it leaves no row behind.
 func TestCredentialDisplayNameLifecycle(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 	const file = "codex-1a2b-ops@example.com-plus.json"

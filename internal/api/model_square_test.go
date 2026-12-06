@@ -24,6 +24,7 @@ import (
 )
 
 func TestModelSquareHTTPUsesDefaultKeyAndSafeProvenance(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	var mutex sync.Mutex
 	keys := []string{"directory-fixture-first", "directory-fixture-second"}
@@ -158,6 +159,7 @@ func TestModelSquareHTTPUsesDefaultKeyAndSafeProvenance(t *testing.T) {
 }
 
 func TestModelSquareLiveDirectorySurvivesEnrichmentFailure(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	upstream := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
@@ -242,6 +244,7 @@ func TestModelSquareLiveDirectorySurvivesEnrichmentFailure(t *testing.T) {
 // TestModelSquareCachesEveryCredentialWithoutPageEnrichment proves late credentials
 // are resolved by the background sweep and subsequent page reads do no model discovery.
 func TestModelSquareCachesEveryCredentialWithoutPageEnrichment(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	var modelReads atomic.Int64
 	upstream := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -317,6 +320,7 @@ func TestModelSquareCachesEveryCredentialWithoutPageEnrichment(t *testing.T) {
 }
 
 func TestModelSquareNativeDefaultsRespectPrefixAndExclusions(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	upstream := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
@@ -361,6 +365,7 @@ func TestModelSquareNativeDefaultsRespectPrefixAndExclusions(t *testing.T) {
 // TestModelSquareRefreshDistinguishesMissingDefinitionsFromFailedReads keeps optional
 // capability gaps from hiding other providers while preserving last-good data on outages.
 func TestModelSquareRefreshDistinguishesMissingDefinitionsFromFailedReads(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented, http.StatusServiceUnavailable, http.StatusUnauthorized} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			fixture := newProviderTestFixture(t)
@@ -422,6 +427,7 @@ func TestModelSquareRefreshDistinguishesMissingDefinitionsFromFailedReads(t *tes
 
 // TestModelSquareDoesNotReuseAnotherGatewayCache checks the HTTP projection after a gateway switch.
 func TestModelSquareDoesNotReuseAnotherGatewayCache(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	serve := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
@@ -455,6 +461,7 @@ func TestModelSquareDoesNotReuseAnotherGatewayCache(t *testing.T) {
 }
 
 func TestModelSquareDTOFieldAllowlists(t *testing.T) {
+	t.Parallel()
 	reference := operations.ModelReference{
 		ID:                  "research/example",
 		Name:                "Example",
@@ -567,6 +574,7 @@ func assertModelSquareFields(t *testing.T, data []byte, allowed ...string) {
 }
 
 func TestModelSquareMissingKeyErrorSurvivesWrapping(t *testing.T) {
+	t.Parallel()
 	writer := httptest.NewRecorder()
 	writeModelSquareError(writer, fmt.Errorf("private operation context: %w", operations.ErrClientKeyRequired))
 	if writer.Code != http.StatusConflict || !strings.Contains(writer.Body.String(), "client_key_required") || strings.Contains(writer.Body.String(), "private operation context") {

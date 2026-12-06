@@ -26,6 +26,7 @@ func encodeLegacyCursor(id int64) string {
 // its record is written when the request finishes. Against a real instance that
 // inverted roughly a quarter of adjacent rows.
 func TestListUsageEventsOrdersByRequestTime(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
@@ -68,6 +69,7 @@ func TestListUsageEventsOrdersByRequestTime(t *testing.T) {
 // coarse-grained source). Without a tiebreaker the keyset boundary is ambiguous,
 // and a page edge landing inside the run would skip or repeat rows.
 func TestListUsageEventsBreaksTimestampTiesByID(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
@@ -120,6 +122,7 @@ func TestListUsageEventsBreaksTimestampTiesByID(t *testing.T) {
 }
 
 func TestListUsageEventsReturnsEachInsertedIdentityOnce(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
@@ -171,6 +174,7 @@ func TestListUsageEventsReturnsEachInsertedIdentityOnce(t *testing.T) {
 // every record exactly once while new records are being appended, which is the
 // property the live view depends on.
 func TestListUsageEventsCursorWalksRequestOrderOnce(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
@@ -231,6 +235,7 @@ func TestListUsageEventsCursorWalksRequestOrderOnce(t *testing.T) {
 // request time" once the list is sorted by request time: the slow request below is
 // recorded last but carries the oldest timestamp, so it must still be counted.
 func TestListUsageEventsCountsArrivalsBeyondAnIngestionBoundary(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
@@ -294,6 +299,7 @@ func TestListUsageEventsCountsArrivalsBeyondAnIngestionBoundary(t *testing.T) {
 // was ordered by request time. Those carry only an id, which cannot be turned into
 // its keyset position without reading the row.
 func TestListUsageEventsResolvesLegacyCursor(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
@@ -344,6 +350,7 @@ func TestListUsageEventsResolvesLegacyCursor(t *testing.T) {
 // the row is gone the position is unrecoverable, and guessing would show the reader
 // a page from an arbitrary place in the list.
 func TestListUsageEventsRejectsUnresolvableLegacyCursor(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)

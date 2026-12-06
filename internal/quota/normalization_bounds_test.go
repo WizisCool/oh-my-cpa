@@ -14,6 +14,7 @@ import (
 // A successful dedicated zero is evidence, not a missing reading. Reuse the
 // existing CPA mock so this desired-invariant experiment never opens a socket.
 func TestCodexDedicatedZeroCreditsOverrideUsageFallback(t *testing.T) {
+	t.Parallel()
 	const authIndex = "fixture-codex-credits"
 	cases := []struct {
 		name         string
@@ -56,6 +57,7 @@ func TestCodexDedicatedZeroCreditsOverrideUsageFallback(t *testing.T) {
 }
 
 func TestDevinResetEpochOverflowRejected(t *testing.T) {
+	t.Parallel()
 	const maxSafeSeconds int64 = math.MaxInt64 / 1000
 	cases := []struct {
 		name         string

@@ -21,6 +21,7 @@ func (client *metaQuotaClient) DownloadAuthFile(ctx context.Context, name string
 }
 
 func TestMetaQuotaUsesOnlyPersistedDcaAndRedactsFailures(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"success", "missing-dca", "invalid-token", "download-error", "request-error", "http-error", "parse-error", "runtime-only", "disabled"} {
 		t.Run(scenario, func(t *testing.T) {
 			downloadCount, requestCount := 0, 0
@@ -89,6 +90,7 @@ func TestMetaQuotaUsesOnlyPersistedDcaAndRedactsFailures(t *testing.T) {
 // window is the 5-hour window an operator configures a threshold against, so it must
 // gate; a window of some other length says nothing about the credential's schedule.
 func TestMetaWindowGatesAutoPauseByItsStatedLength(t *testing.T) {
+	t.Parallel()
 	const nowMS = int64(1_700_000_000_000)
 	resetAt := (nowMS + 3*60*60*1000) / 1000
 	weeklyResetAt := (nowMS + 4*24*60*60*1000) / 1000

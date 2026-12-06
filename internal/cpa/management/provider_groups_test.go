@@ -105,6 +105,7 @@ func groupKeys(group map[string]any) []map[string]any {
 }
 
 func TestUpdateConfigAPIKeysRemovesAnEmptiedFamily(t *testing.T) {
+	t.Parallel()
 	gateway := &groupsGateway{family: "meta"}
 	if err := newGroupsClient(t, gateway).UpdateConfigAPIKeys(context.Background(), ConfigFamilyMeta, nil); err != nil {
 		t.Fatal(err)
@@ -115,6 +116,7 @@ func TestUpdateConfigAPIKeysRemovesAnEmptiedFamily(t *testing.T) {
 }
 
 func TestUpdateOpenAICompatibilityKeepsUnmodelledSettings(t *testing.T) {
+	t.Parallel()
 	gateway := &groupsGateway{
 		family: "openai-compatibility",
 		stored: `[{"name":"relay","base-url":"https://r.test","request-retry":0,"support-prompt-cache-key":true,"connection-pool":{"enabled":true,"idle-conn-timeout":"300s"},
@@ -142,6 +144,7 @@ func TestUpdateOpenAICompatibilityKeepsUnmodelledSettings(t *testing.T) {
 }
 
 func TestEditableOpenAICompatibilityVerifiesIdentityOnCaseFoldFallback(t *testing.T) {
+	t.Parallel()
 	gateway := &groupsGateway{
 		family: "openai-compatibility",
 		stored: `[
@@ -164,6 +167,7 @@ func TestEditableOpenAICompatibilityVerifiesIdentityOnCaseFoldFallback(t *testin
 }
 
 func TestOAuthModelAliasesReadAsCPAAppliesThem(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{answer: func(method, path string) (int, string) {
 		if method == http.MethodGet && path == "/v8/management/config/oauth/model-alias" {
 			return http.StatusOK, `{"Codex":[{"name":" gpt-5 ","alias":"fast"},{"name":"gpt-5.1","alias":"FAST"},{"name":"glm-5","alias":"GLM-5"},{"name":"same","alias":"same"}],"empty":[]}`
@@ -181,6 +185,7 @@ func TestOAuthModelAliasesReadAsCPAAppliesThem(t *testing.T) {
 }
 
 func TestPatchOAuthModelAliasesReplacesEverySpellingOfTheProvider(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\n", answer: func(method, path string) (int, string) {
 		if method == http.MethodGet && path == "/v8/management/config/oauth/model-alias" {
 			return http.StatusOK, `{"Codex":[{"name":"a","alias":"b"}],"claude":[{"name":"c","alias":"d"}]}`
@@ -201,6 +206,7 @@ func TestPatchOAuthModelAliasesReplacesEverySpellingOfTheProvider(t *testing.T) 
 }
 
 func TestPatchOAuthExcludedModelsReplacesEverySpellingOfTheProvider(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\n", answer: func(method, path string) (int, string) {
 		if method == http.MethodGet && path == "/v8/management/config/oauth/excluded-models" {
 			return http.StatusOK, `{"Codex":["gpt-5-mini"],"claude":["claude-3-haiku"]}`
@@ -221,6 +227,7 @@ func TestPatchOAuthExcludedModelsReplacesEverySpellingOfTheProvider(t *testing.T
 }
 
 func TestPatchOAuthExcludedModelsWritesNothingForAProviderWithoutRules(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\n", answer: func(method, path string) (int, string) {
 		if method == http.MethodGet && path == "/v8/management/config/oauth/excluded-models" {
 			return http.StatusOK, `{"claude":["claude-3-haiku"]}`
@@ -239,6 +246,7 @@ func TestPatchOAuthExcludedModelsWritesNothingForAProviderWithoutRules(t *testin
 }
 
 func TestOAuthExcludedModelsAreReadAsCPAAppliesThem(t *testing.T) {
+	t.Parallel()
 	got := sanitizeOAuthExcludedModels(map[string][]string{
 		"Codex": {" GPT-5 ", "gpt-5", "", "o3-*"},
 		"codex": {"ignored-second-spelling"},
@@ -251,6 +259,7 @@ func TestOAuthExcludedModelsAreReadAsCPAAppliesThem(t *testing.T) {
 }
 
 func TestOAuthChannelModelDefinitionsNormalizesCopilotPrefix(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{answer: func(method, path string) (int, string) {
 		switch {
 		case method == http.MethodGet && path == "/v8/management/routing/model-definitions/copilot":
@@ -281,6 +290,7 @@ func TestOAuthChannelModelDefinitionsNormalizesCopilotPrefix(t *testing.T) {
 }
 
 func TestOAuthRequestScopedErrorsAreReadAsCPAAppliesThem(t *testing.T) {
+	t.Parallel()
 	var raw map[string][]RequestScopedErrorRule
 	if err := json.Unmarshal([]byte(`{
 		"Copilot": [
@@ -308,6 +318,7 @@ func TestOAuthRequestScopedErrorsAreReadAsCPAAppliesThem(t *testing.T) {
 }
 
 func TestPatchOAuthRequestScopedErrorsReplacesEverySpellingAndPreservesExtras(t *testing.T) {
+	t.Parallel()
 	var capturedBody string
 	gateway := &configGateway{stored: "config-version: 8\n", answer: func(method, path string) (int, string) {
 		if method == http.MethodGet && path == "/v8/management/config/oauth/request-scoped-errors" {
@@ -352,6 +363,7 @@ func TestPatchOAuthRequestScopedErrorsReplacesEverySpellingAndPreservesExtras(t 
 }
 
 func TestPatchOAuthRequestScopedErrorsWritesNothingForAProviderWithoutRules(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\n", answer: func(method, path string) (int, string) {
 		if method == http.MethodGet && path == "/v8/management/config/oauth/request-scoped-errors" {
 			return http.StatusOK, `{"claude":[{"status":400,"match":["prompt is too long"],"action":"stop"}]}`
@@ -370,6 +382,7 @@ func TestPatchOAuthRequestScopedErrorsWritesNothingForAProviderWithoutRules(t *t
 }
 
 func TestPluginConfigTellsAnUnconfiguredPluginFromAnUnknownOne(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{answer: func(method, path string) (int, string) {
 		switch {
 		case strings.HasPrefix(path, "/v8/management/config/plugins/configs/"):
@@ -391,6 +404,7 @@ func TestPluginConfigTellsAnUnconfiguredPluginFromAnUnknownOne(t *testing.T) {
 }
 
 func TestUpdateConfigAPIKeysKeepsAnImplicitDefaultBaseURLImplicit(t *testing.T) {
+	t.Parallel()
 	// The file states no endpoint; the runtime reports the family default, and
 	// the edit form sends back what it showed.
 	gateway := &groupsGateway{
@@ -430,6 +444,7 @@ func TestUpdateConfigAPIKeysKeepsAnImplicitDefaultBaseURLImplicit(t *testing.T) 
 }
 
 func TestApplyConfigChangesScrubsSecretsFromARefusal(t *testing.T) {
+	t.Parallel()
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		switch {
@@ -461,6 +476,7 @@ func TestApplyConfigChangesScrubsSecretsFromARefusal(t *testing.T) {
 }
 
 func TestUpdateConfigAPIKeysPreservesConnectionPoolInheritance(t *testing.T) {
+	t.Parallel()
 	stored := `[{"name":"team","base-url":"https://relay.test","connection-pool":{"enabled":false,"idle-conn-timeout":"300s","max-idle-conns-per-host":2},"keys":[{"api-key":"one","connection-pool":{"idle-conn-timeout":"60s"}},{"api-key":"two","connection-pool":{}},{"api-key":"three","connection-pool":{"enabled":false,"max-idle-conns-per-host":0}},{"api-key":"four","connection-pool":{"enabled":null}},{"api-key":"five"}]}]`
 	gateway := &groupsGateway{family: "codex", stored: stored, runtime: `{"codex-api-key":[{"api-key":"one","base-url":"https://relay.test"},{"api-key":"two","base-url":"https://relay.test"},{"api-key":"three","base-url":"https://relay.test"},{"api-key":"four","base-url":"https://relay.test"},{"api-key":"five","base-url":"https://relay.test"}]}`}
 	client := newGroupsClient(t, gateway)
@@ -490,6 +506,7 @@ func TestUpdateConfigAPIKeysPreservesConnectionPoolInheritance(t *testing.T) {
 }
 
 func TestUpdateConfigAPIKeysEditsOnlyRequestedPoolLayer(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		isGroup bool
@@ -557,6 +574,7 @@ func TestUpdateConfigAPIKeysEditsOnlyRequestedPoolLayer(t *testing.T) {
 }
 
 func TestUpdateConfigAPIKeysAllowVertexSignaturesGroupSemantics(t *testing.T) {
+	t.Parallel()
 	for _, family := range []ConfigKeyFamily{ConfigFamilyGemini, ConfigFamilyInteractions} {
 		t.Run(string(family), func(t *testing.T) {
 			stored := `[{"name":"vertex-relay","base-url":"https://relay.test/v1","allow-vertex-signatures":true,"keys":[{"api-key":"k1"},{"api-key":"k2"},{"api-key":"k3","allow-vertex-signatures":false}]}]`
@@ -657,6 +675,7 @@ func TestUpdateConfigAPIKeysAllowVertexSignaturesGroupSemantics(t *testing.T) {
 }
 
 func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
+	t.Parallel()
 	t.Run("enable_key_with_star_only_override_preserves_explicit_empty_over_group_exclusions", func(t *testing.T) {
 		raw := map[string]any{
 			"name":            "relay",

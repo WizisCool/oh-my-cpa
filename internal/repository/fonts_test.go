@@ -10,6 +10,7 @@ import (
 )
 
 func TestFontLibraryStoresFacesAndKeepsRoleReferencesResolvable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := Open(ctx, filepath.Join(t.TempDir(), "fonts.db"))
 	if err != nil {

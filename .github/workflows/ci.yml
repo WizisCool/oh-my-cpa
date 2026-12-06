@@ -90,9 +90,22 @@ jobs:
       - name: Check documentation links
         run: pnpm check-docs
       - name: Scan worktree and history
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || '' }}
         run: |
-          pnpm verify:secrets:worktree
-          pnpm verify:secrets:history
+          set -o pipefail
+          pnpm verify:secrets:worktree &
+          worktree_pid=$!
+          history_status=0
+          if [ "$EVENT" = "pull_request" ] && [ -n "$BASE" ] && ! echo "$BASE" | grep -Eq '^0+$'; then
+            node scripts/verify/secret-scan.mjs --history "--log-opts=${BASE}..HEAD" || history_status=$?
+          else
+            pnpm verify:secrets:history || history_status=$?
+          fi
+          worktree_status=0
+          wait "$worktree_pid" || worktree_status=$?
+          test "$worktree_status" -eq 0 && test "$history_status" -eq 0
       - name: Verify clean generated state
         run: |
           git diff --check
@@ -120,7 +133,14 @@ jobs:
           restore-keys: |
             golangci-lint-${{ runner.os }}-${{ runner.arch }}-v2.15.0-
       - name: Test
-        run: go test ./...
+        env:
+          RUN_FULL: ${{ needs.changes.outputs.full }}
+        run: |
+          if [ "$RUN_FULL" = "true" ]; then
+            go test ./...
+          else
+            go test -short ./...
+          fi
       - name: Lint
         run: |
           if [ ! -x .tools/bin/golangci-lint ]; then
@@ -145,13 +165,20 @@ jobs:
         uses: ./.github/actions/setup-go
       - name: Set up JavaScript workspace
         uses: ./.github/actions/setup-node
+      - name: Cache TypeScript incremental build info
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: tmp/tsbuildinfo
+          key: tsbuildinfo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'packages/config/tsconfig*.json', 'apps/web/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsbuildinfo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'packages/config/tsconfig*.json', 'apps/web/tsconfig.json') }}-
       - name: Cache exported demo dataset
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             deploy/cloudflare/data/responses.json
             deploy/cloudflare/data/responses.stamp
-          key: demo-dataset-v1-${{ hashFiles('go.mod', 'go.sum', 'scripts/build/generate-demo-data.mjs', 'internal/**/*.go', 'internal/**/*.json', 'internal/**/*.yaml', 'internal/**/*.yml', 'internal/**/*.sql', 'migrations/**') }}
+          key: demo-dataset-v2-${{ hashFiles('go.mod', 'go.sum', 'scripts/build/generate-demo-data.mjs', 'internal/**/*.go', '!internal/**/*_test.go', 'internal/api/demo_export_test.go', 'internal/**/*.json', 'internal/**/*.yaml', 'internal/**/*.yml', 'internal/**/*.sql', 'migrations/**') }}
       - name: Type check and frontend tests
         run: pnpm verify:static:frontend
       - name: Repository contracts and demo dataset
@@ -171,8 +198,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Set up Go
-        uses: ./.github/actions/setup-go
       - name: Set up JavaScript workspace
         uses: ./.github/actions/setup-node
       - name: Cache Fumadocs Next.js build
@@ -182,13 +207,6 @@ jobs:
           key: docs-next-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/site/docs/package.json', 'apps/site/docs/next.config.mjs') }}
           restore-keys: |
             docs-next-${{ runner.os }}-${{ runner.arch }}-
-      - name: Cache exported demo dataset
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            deploy/cloudflare/data/responses.json
-            deploy/cloudflare/data/responses.stamp
-          key: demo-dataset-v1-${{ hashFiles('go.mod', 'go.sum', 'scripts/build/generate-demo-data.mjs', 'internal/**/*.go', 'internal/**/*.json', 'internal/**/*.yaml', 'internal/**/*.yml', 'internal/**/*.sql', 'migrations/**') }}
       - name: Type check, build, and test bilingual Fumadocs site
         env:
           NEXT_TELEMETRY_DISABLED: '1'
@@ -198,8 +216,12 @@ jobs:
           node --test scripts/build/build-site.test.mjs
       - name: Stage public site (docs, landing, API reference) and validate Worker config
         run: |
-          node scripts/build/generate-demo-data.mjs --if-missing
           node scripts/build/build-site.mjs --from-built-docs --skip-demo
+          # The docs-only job skips the Go demo export, while apps/site/worker.mjs
+          # imports deploy/cloudflare/routes.mjs which statically bundles responses.json.
+          mkdir -p deploy/cloudflare/data
+          trap 'rm -f deploy/cloudflare/data/responses.json' EXIT
+          printf '{"reference_ms":0}\n' > deploy/cloudflare/data/responses.json
           pnpm exec wrangler deploy --config apps/site/wrangler.jsonc --dry-run
       - name: Verify clean generated state
         run: |
@@ -278,12 +300,13 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/verify/tools-versions.json') }}
       - name: Cache exported demo dataset
+        if: needs.changes.outputs.full == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             deploy/cloudflare/data/responses.json
             deploy/cloudflare/data/responses.stamp
-          key: demo-dataset-v1-${{ hashFiles('go.mod', 'go.sum', 'scripts/build/generate-demo-data.mjs', 'internal/**/*.go', 'internal/**/*.json', 'internal/**/*.yaml', 'internal/**/*.yml', 'internal/**/*.sql', 'migrations/**') }}
+          key: demo-dataset-v2-${{ hashFiles('go.mod', 'go.sum', 'scripts/build/generate-demo-data.mjs', 'internal/**/*.go', '!internal/**/*_test.go', 'internal/api/demo_export_test.go', 'internal/**/*.json', 'internal/**/*.yaml', 'internal/**/*.yml', 'internal/**/*.sql', 'migrations/**') }}
       - name: Prepare Chromium, embedded SPA, and browser fixtures
         id: prepare
         run: |
@@ -325,10 +348,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pnpm check:bundle
       - name: Stage Cloudflare demo assets and validate Worker config
+        if: needs.changes.outputs.full == 'true'
         run: |
           pnpm build:demo
           pnpm exec wrangler deploy --config deploy/cloudflare/wrangler.jsonc --dry-run
       - name: Stage public site and validate Worker config
+        if: needs.changes.outputs.full == 'true'
         run: |
           node scripts/build/build-site.mjs --skip-docs
           pnpm exec wrangler deploy --config apps/site/wrangler.jsonc --dry-run
@@ -382,20 +407,6 @@ jobs:
           if [ "$NEED_BROWSER" = true ]; then test "$BROWSER_RESULT" = success; else test "$BROWSER_RESULT" = skipped; fi
 
   probes:
-    needs: [static, browser]
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Require all verification lanes
-        env:
-          STATIC: ${{ needs.static.result }}
-          BROWSER: ${{ needs.browser.result }}
-        run: |
-          test "$STATIC" = success
-          test "$BROWSER" = success
-
-  verify:
     needs: [static, browser]
     if: always()
     runs-on: ubuntu-24.04

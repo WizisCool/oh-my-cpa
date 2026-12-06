@@ -94,6 +94,9 @@ const CLOCK_FORMATS = new Map<string, Intl.DateTimeFormat | null>();
  * a window follow daylight saving and evaluate weekdays/holidays on the vendor's billing calendar.
  */
 export function wallClockIn(timestampMs: number, zone: string): WallClock | null {
+  if (!Number.isFinite(timestampMs) || Math.abs(timestampMs) > 8.64e15) {
+    return null;
+  }
   let format = CLOCK_FORMATS.get(zone);
   if (format === undefined) {
     try {
@@ -113,7 +116,12 @@ export function wallClockIn(timestampMs: number, zone: string): WallClock | null
     CLOCK_FORMATS.set(zone, format);
   }
   if (!format) return null;
-  const parts = format.formatToParts(timestampMs);
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = format.formatToParts(timestampMs);
+  } catch {
+    return null;
+  }
   let year = 0;
   let month = 0;
   let day = 0;

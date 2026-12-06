@@ -12,6 +12,7 @@ import (
 )
 
 func TestUsageEventsResolveCodexTierAcrossListDetailAndFacets(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	at := time.Now().Add(-time.Minute)
 	for _, provider := range []string{"codex", "openai"} {
@@ -61,6 +62,7 @@ func TestUsageEventsResolveCodexTierAcrossListDetailAndFacets(t *testing.T) {
 }
 
 func TestUsageEventsOutboundTierAcrossListDetailAndFacets(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	at := time.Now().Add(-time.Minute)
 	for _, test := range []struct{ key, requested, effective string }{

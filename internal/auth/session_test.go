@@ -9,6 +9,7 @@ import (
 )
 
 func TestManagerIssuesAndValidatesScopedSession(t *testing.T) {
+	t.Parallel()
 	manager, err := New("cpa-management-key", "/omc", "https://example.test/omc")
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +40,7 @@ func TestManagerIssuesAndValidatesScopedSession(t *testing.T) {
 }
 
 func TestManagerAcceptsShortCpaKeys(t *testing.T) {
+	t.Parallel()
 	// CPA owns the strength policy for its management key; short keys such as
 	// "admin" are legitimate local credentials and must still work.
 	manager, err := New("admin", "/omc", "")
@@ -60,6 +62,7 @@ func TestManagerAcceptsShortCpaKeys(t *testing.T) {
 }
 
 func TestManagerRejectsEmptyConfiguration(t *testing.T) {
+	t.Parallel()
 	if _, err := New("", "/omc", ""); err == nil {
 		t.Fatal("empty management key unexpectedly accepted")
 	}
@@ -69,6 +72,7 @@ func TestManagerRejectsEmptyConfiguration(t *testing.T) {
 }
 
 func TestManagerExpiry(t *testing.T) {
+	t.Parallel()
 	manager, err := New("cpa-management-key", "/omc", "")
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +117,7 @@ func TestManagerExpiry(t *testing.T) {
 }
 
 func TestManagerRotationInvalidatesSessions(t *testing.T) {
+	t.Parallel()
 	old, err := New("old-cpa-key", "/omc", "")
 	if err != nil {
 		t.Fatal(err)

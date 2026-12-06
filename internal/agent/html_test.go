@@ -23,6 +23,7 @@ func htmlCall(id, document string) gateway.ToolCall {
 // TestPresentHTMLFollowsTheConsoleAndThePresentation: a page is drawn only for a console that said
 // it can draw one, and a turn asked for as text is offered neither display tool.
 func TestPresentHTMLFollowsTheConsoleAndThePresentation(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		input  Input
 		offers bool
@@ -56,6 +57,7 @@ func TestPresentHTMLFollowsTheConsoleAndThePresentation(t *testing.T) {
 // TestPresentedHTMLDocumentEndsTheTurn: a round that only drew a page is the answer, so no further
 // round runs, and the document is kept as the call's arguments for the console to draw.
 func TestPresentedHTMLDocumentEndsTheTurn(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	rounds := 0
 	runtime.Client = func(context.Context, string) (ModelClient, error) {
@@ -82,6 +84,7 @@ func TestPresentedHTMLDocumentEndsTheTurn(t *testing.T) {
 // dense with quotes and newlines is larger on the wire than its own bytes. The bound is the
 // decoded document; a page just under the limit must not be refused for its escaping.
 func TestPresentHTMLAcceptsADocumentWhoseEscapingOutgrowsIt(t *testing.T) {
+	t.Parallel()
 	document := "<!doctype html>" + strings.Repeat("\"\n", (MAX_HTML_DOCUMENT_BYTES-len("<!doctype html>"))/2)
 	arguments, _ := json.Marshal(HTMLInput{HTML: document})
 	if len(document) > MAX_HTML_DOCUMENT_BYTES || len(arguments) <= MAX_HTML_DOCUMENT_BYTES+1024 {
@@ -95,6 +98,7 @@ func TestPresentHTMLAcceptsADocumentWhoseEscapingOutgrowsIt(t *testing.T) {
 // TestPresentHTMLNamesASizeRefusalAsOne: an oversized payload is a size violation, not a
 // malformed call, so the model is told to shorten the document rather than to change its shape.
 func TestPresentHTMLNamesASizeRefusalAsOne(t *testing.T) {
+	t.Parallel()
 	oversized := `{"html":"x"}` + strings.Repeat(" ", MAX_HTML_DOCUMENT_BYTES*6+2048)
 	if result := presentHTML(oversized); result.Status != "error" || !strings.Contains(result.Detail, "at most") {
 		t.Fatalf("oversized payload reported as %+v", result)
@@ -107,6 +111,7 @@ func TestPresentHTMLNamesASizeRefusalAsOne(t *testing.T) {
 // TestPresentHTMLRefusesAMalformedDocument: the document is the answer, so a call the console could
 // not draw comes back as a refusal the model can repair rather than an empty frame.
 func TestPresentHTMLRefusesAMalformedDocument(t *testing.T) {
+	t.Parallel()
 	for name, arguments := range map[string]string{
 		"empty":      `{"html":"  "}`,
 		"oversized":  `{"html":"` + strings.Repeat("a", MAX_HTML_DOCUMENT_BYTES+1) + `"}`,

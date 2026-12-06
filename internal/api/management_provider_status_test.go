@@ -17,6 +17,7 @@ import (
 // the "disabled" credential. The toggle must reach CPA itself, and CPA's own
 // mechanism is the excluded-all marker in excluded-models.
 func TestProviderStatusToggleReachesCPA(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state := startProviderTestServer(t)
 
 	patch := func(body string) *http.Response {
@@ -95,6 +96,7 @@ func TestProviderStatusToggleReachesCPA(t *testing.T) {
 // added last, and because a family that is only partly wired (say, create but
 // not delete) reads as a silent gap on the page rather than a loud failure.
 func TestManagementMetaProviderFamily(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state := startProviderTestServer(t)
 
 	providersByID := func(query string) map[string]ProviderItemDTO {
@@ -212,6 +214,7 @@ func TestManagementMetaProviderFamily(t *testing.T) {
 }
 
 func TestOpenAICompatRapidDisableThenEnableDoesNotSelfConflict(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	ctx := context.Background()
 	fixture.state.mu.Lock()
@@ -236,8 +239,8 @@ func TestOpenAICompatRapidDisableThenEnableDoesNotSelfConflict(t *testing.T) {
 	fixture.state.mu.Unlock()
 
 	fixture.handler.EnableStateCoordinator(ctx, StateCoordinatorOptions{
-		DebounceWindow:            10 * time.Millisecond,
-		MaxBatchWait:              25 * time.Millisecond,
+		DebounceWindow:            time.Hour,
+		MaxBatchWait:              time.Hour,
 		RefreshInterval:           time.Hour,
 		DisableConditionalRefresh: true,
 	})

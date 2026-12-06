@@ -59,6 +59,7 @@ func expireReleaseToken(handler *Handler) {
 }
 
 func TestReleaseTokenComesFromTheGatewaysConfiguration(t *testing.T) {
+	t.Parallel()
 	gateway := &releaseTokenGateway{token: "ghp_gateway_token"}
 	var handler *Handler
 	startDashboardTestServer(t, gateway.serve, func(h *Handler) { handler = h })
@@ -90,6 +91,7 @@ func TestReleaseTokenComesFromTheGatewaysConfiguration(t *testing.T) {
 }
 
 func TestReleaseTokenIsEmptyWithoutOneConfigured(t *testing.T) {
+	t.Parallel()
 	gateway := &releaseTokenGateway{}
 	var handler *Handler
 	startDashboardTestServer(t, gateway.serve, func(h *Handler) { handler = h })
@@ -99,6 +101,7 @@ func TestReleaseTokenIsEmptyWithoutOneConfigured(t *testing.T) {
 }
 
 func TestReleaseTokenFollowsSavedConfigurationWithoutWaitingForTTL(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{yamlData: configFixtureYAML}
 	serve := func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/config") {

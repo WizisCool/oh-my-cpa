@@ -7,6 +7,7 @@ import (
 )
 
 func TestMetadataIdenticalEntriesWithDifferentKeysPreserveIdentityAcrossRearrangement(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +49,7 @@ func TestMetadataIdenticalEntriesWithDifferentKeysPreserveIdentityAcrossRearrang
 }
 
 func TestKeyRotationPreservesIdentityWhenAuthIndexPresent(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)

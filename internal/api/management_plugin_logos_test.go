@@ -17,6 +17,7 @@ func (fn roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error)
 }
 
 func TestPluginLogoProjection(t *testing.T) {
+	t.Parallel()
 	for _, logo := range []string{
 		"https://cdn.example.test/logo.svg",
 		"http://cdn.example.test/logo.png",
@@ -90,6 +91,7 @@ func TestPluginLogoProjection(t *testing.T) {
 }
 
 func TestPluginLogosRemainInlineOnlyInDemo(t *testing.T) {
+	t.Parallel()
 	const remote = "https://cdn.example.test/logo.png"
 	const inline = "data:image/svg+xml,%3Csvg/%3E"
 	plugins := []management.PluginItem{{

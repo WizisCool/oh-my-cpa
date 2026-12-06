@@ -8,6 +8,7 @@ import (
 // when it would lower a rate. The catalog collapses several releases onto one
 // newer model, so a name match alone is not identity.
 func TestListPriceCorroboratesOnlyTheSameVersion(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{
 		"deepseek": {"models": {
 			"deepseek-v4-flash": {"id":"deepseek-v4-flash","canonical_model_id":"deepseek/deepseek-v4.1-flash-1017","cost":{"input":0.15,"output":0.6,"cache_read":0.003}},
@@ -73,6 +74,7 @@ func TestListPriceCorroboratesOnlyTheSameVersion(t *testing.T) {
 }
 
 func TestListPriceDecodeRejectsUnusableRates(t *testing.T) {
+	t.Parallel()
 	catalog, err := DecodeListPrices([]byte(`{"acme":{"models":{
 		"free":{"id":"free","cost":{"input":0,"output":0}},
 		"no-output":{"id":"no-output","cost":{"input":1}},
@@ -94,6 +96,7 @@ func TestListPriceDecodeRejectsUnusableRates(t *testing.T) {
 }
 
 func TestListPriceProvenanceIsReadAsAList(t *testing.T) {
+	t.Parallel()
 	model := UpstreamModel{ID: "deepseek/deepseek-v4-flash", Author: "deepseek", PromptPricePer1M: 0.09, CompletionPer1M: 0.18}
 	priced := withListPrice(model, ListPrice{Provider: "deepseek", Prompt: 0.15, Completion: 0.6, CacheRead: 0.003, CacheWrite: 0.15})
 	if priced.PromptPricePer1M != 0.15 || priced.CompletionPer1M != 0.6 || priced.CacheReadPer1M != 0.003 {
@@ -106,6 +109,7 @@ func TestListPriceProvenanceIsReadAsAList(t *testing.T) {
 
 // A token list price must never be read onto a per-image or per-audio model.
 func TestListPriceIgnoresNonTextOutput(t *testing.T) {
+	t.Parallel()
 	catalog, err := DecodeListPrices([]byte(`{"acme":{"models":{"acme-image":{"id":"acme-image","cost":{"input":1,"output":40}}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +131,7 @@ func TestListPriceIgnoresNonTextOutput(t *testing.T) {
 // A list price that agrees with the catalog changes nothing, so the sync records
 // no source: the row keeps reading as a plain catalog rate.
 func TestListPriceEqualRateRecordsNoSource(t *testing.T) {
+	t.Parallel()
 	catalog, err := DecodeListPrices([]byte(`{"google":{"models":{"gemini-4-neon":{"id":"gemini-4-neon","cost":{"input":3,"output":15}}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +151,7 @@ func TestListPriceEqualRateRecordsNoSource(t *testing.T) {
 // global one is the comparable offer, because that is the platform OpenRouter
 // routes through. The China listing is read only when nothing global exists.
 func TestListPricePrefersTheGlobalRegionListing(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{
 		"stepfun":    {"name":"StepFun (China)","models":{"step-5":{"id":"step-5","cost":{"input":1.05043,"output":3.00124}}}},
 		"stepfun-ai": {"name":"StepFun (Global)","models":{"step-7":{"id":"step-7","cost":{"input":2,"output":6}}}}
@@ -173,6 +179,7 @@ func TestListPricePrefersTheGlobalRegionListing(t *testing.T) {
 // Two global listings for one model: the nearer to the catalog rate wins, and a
 // listing that merely equals the catalog changes nothing.
 func TestListPriceGlobalTieBreakIsNearestToCatalog(t *testing.T) {
+	t.Parallel()
 	catalog, err := DecodeListPrices([]byte(`{
 		"acme":    {"name":"Acme","models":{"acme-large":{"id":"acme-large","cost":{"input":1,"output":3}}}},
 		"acme-ai": {"name":"Acme Global","models":{"acme-large":{"id":"acme-large","cost":{"input":2,"output":6}}}}
@@ -197,6 +204,7 @@ func TestListPriceGlobalTieBreakIsNearestToCatalog(t *testing.T) {
 // the floor refuses it, and that refusal must not hand the model to a higher
 // regional list: the answer is to keep the catalog rate.
 func TestListPriceGlobalFloorDoesNotFallThroughToChina(t *testing.T) {
+	t.Parallel()
 	catalog, err := DecodeListPrices([]byte(`{
 		"stepfun":    {"name":"StepFun (China)","models":{"step-5":{"id":"step-5","cost":{"input":1.05043,"output":3.00124}}}},
 		"stepfun-ai": {"name":"StepFun (Global)","models":{"step-5":{"id":"step-5","cost":{"input":1,"output":2.7}}}}
@@ -219,6 +227,7 @@ func TestListPriceGlobalFloorDoesNotFallThroughToChina(t *testing.T) {
 // A model the catalog prices at zero keeps that zero. There is no floor to raise,
 // and a paid list price is not evidence against a free rate OpenRouter publishes.
 func TestListPriceRefusesZeroCatalogRate(t *testing.T) {
+	t.Parallel()
 	catalog, err := DecodeListPrices([]byte(`{"acme":{"name":"Acme","models":{"acme-zero":{"id":"acme-zero","cost":{"input":1,"output":10}},"acme-half":{"id":"acme-half","cost":{"input":2,"output":3}}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -239,6 +248,7 @@ func TestListPriceRefusesZeroCatalogRate(t *testing.T) {
 // catalog cache rate is frequently the prompt rate OpenRouter falls back to, not a
 // published discount, so the listing is the better evidence for it.
 func TestListPriceTakesTheListingCacheRate(t *testing.T) {
+	t.Parallel()
 	catalog, err := DecodeListPrices([]byte(`{"acme":{"name":"Acme","models":{"acme-large":{"id":"acme-large","cost":{"input":2,"output":6,"cache_read":0.2,"cache_write":2.5}}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -262,6 +272,7 @@ func TestListPriceTakesTheListingCacheRate(t *testing.T) {
 // that agree keep one row and copies that disagree are dropped whole rather than
 // letting the slower-typed price stand for both.
 func TestListPriceCollapsesCopiesUnderOneProviderKey(t *testing.T) {
+	t.Parallel()
 	catalog, err := DecodeListPrices([]byte(`{"alibaba":{"models":{
 		"agreed-a":{"id":"bailian/qwen3.7-plus","cost":{"input":2,"output":6}},
 		"agreed-b":{"id":"qwen/qwen3.7-plus","cost":{"input":2,"output":6}},
@@ -289,6 +300,7 @@ func TestListPriceCollapsesCopiesUnderOneProviderKey(t *testing.T) {
 // its canonical identity names. models.dev lists `deepseek-chat` against
 // `deepseek-v4-flash`, so accepting it would price one release by another's rate.
 func TestListPriceDropsVersionlessAliasWithVersionedCanonical(t *testing.T) {
+	t.Parallel()
 	catalog, err := DecodeListPrices([]byte(`{"acme":{"models":{
 		"chat":{"id":"acme/chat","canonical_model_id":"acme/acme-4.1-large","cost":{"input":9,"output":27}},
 		"chat-b":{"id":"acme/chat-2","canonical_model_id":"acme/acme-chat","cost":{"input":2,"output":6}}
@@ -311,6 +323,7 @@ func TestListPriceDropsVersionlessAliasWithVersionedCanonical(t *testing.T) {
 // A record with no identity is not part of a usable download: counting it would let
 // an otherwise empty payload pass as a good one.
 func TestListPriceRejectsIdentitylessRecords(t *testing.T) {
+	t.Parallel()
 	catalog, err := DecodeListPrices([]byte(`{"acme":{"models":{"":{"cost":{"input":1,"output":2}}}}}`))
 	if err != nil {
 		t.Fatal(err)

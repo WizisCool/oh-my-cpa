@@ -1,6 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
 
+import { filterAuditEvents, filterServiceLogs, filterUsageEvents, summarizeAuditEvents } from './filters.mjs';
+import { WINDOW_MS, attemptsBetween, routingAt, signalInstantsBetween } from './liveRouting.mjs';
 import { DATASET, REFERENCE_MS, responseNameFor } from './routes.mjs';
 import { rebase } from './time.mjs';
 
@@ -926,5 +928,195 @@ describe('static asset and SPA shell cache policy', () => {
     const missingAsset = await worker.fetch(request('/assets/retired-chunk.js'), env);
     assert.equal(missingAsset.status, 404);
     assert.equal(missingAsset.headers.get('Cache-Control'), 'no-store');
+  });
+});
+
+const AUDIT_TRAIL = {
+  events: [
+    { action: 'plugin.disable', result: 'failure', request_id: 'r3', target_type: 'plugin', target_id: 'logger' },
+    { action: 'plugin.disable', result: 'attempt', request_id: 'r3', target_type: 'plugin', target_id: 'logger' },
+    { action: 'provider.delete', result: 'attempt', request_id: 'r2', target_type: 'provider', target_id: 'gemini' },
+    { action: 'api_key.reveal', result: 'success', request_id: 'r1', target_type: 'client_api_key', target_id: 'list' },
+  ],
+  next_cursor: '',
+};
+
+const readAudit = (query) => filterAuditEvents(structuredClone(AUDIT_TRAIL), new URL(`https://demo.test/api/v1/management/audit/events${query}`));
+const auditActions = (page) => page.events.map((event) => `${event.action}:${event.result}`);
+
+describe('the demonstration audit trail', () => {
+  it('folds an attempt into its outcome, but keeps an unfinished one', () => {
+    assert.deepEqual(auditActions(readAudit('')), ['plugin.disable:failure', 'provider.delete:attempt', 'api_key.reveal:success']);
+    assert.equal(readAudit('?fold=0').events.length, 4);
+  });
+
+  it('honours category, outcome and search like the server', () => {
+    assert.deepEqual(auditActions(readAudit('?category=api_key,provider')), ['provider.delete:attempt', 'api_key.reveal:success']);
+    assert.deepEqual(auditActions(readAudit('?outcome=failed')), ['plugin.disable:failure']);
+    assert.deepEqual(auditActions(readAudit('?q=GEMINI')), ['provider.delete:attempt']);
+  });
+
+  it('has no second page to give', () => {
+    assert.deepEqual(readAudit('?before=1_1').events, []);
+  });
+
+  it('keeps only unfinished operations when asked', () => {
+    assert.deepEqual(auditActions(readAudit('?outcome=unfinished')), ['provider.delete:attempt']);
+  });
+
+  it('moves the window onto the dataset calendar before applying it', () => {
+    const dated = structuredClone(AUDIT_TRAIL);
+    dated.events.forEach((event, index) => { event.occurred_at_ms = 1_000 * (4 - index); });
+    const url = new URL('https://demo.test/api/v1/management/audit/events?since_ms=12500');
+    assert.deepEqual(auditActions(filterAuditEvents(dated, url, { deltaMs: 10_000 })), ['plugin.disable:failure']);
+  });
+
+  it('summarizes the folded trail by prefix and outcome, ignoring category and outcome', () => {
+    const dataset = { responses: { 'audit-events': { body: JSON.stringify(AUDIT_TRAIL) } } };
+    const url = new URL('https://demo.test/api/v1/management/audit/summary?category=plugin&outcome=failed');
+    assert.deepEqual(summarizeAuditEvents({ buckets: [] }, url, { dataset }).buckets, [
+      { prefix: 'api_key', outcome: 'succeeded', count: 1 },
+      { prefix: 'plugin', outcome: 'failed', count: 1 },
+      { prefix: 'provider', outcome: 'unfinished', count: 1 },
+    ]);
+    const searched = new URL('https://demo.test/api/v1/management/audit/summary?q=gemini');
+    assert.deepEqual(summarizeAuditEvents({ buckets: [] }, searched, { dataset }).buckets, [
+      { prefix: 'provider', outcome: 'unfinished', count: 1 },
+    ]);
+  });
+});
+
+describe('the demonstration service log', () => {
+  it('returns only what follows the last sequence seen', () => {
+    const page = { records: [{ seq: 1 }, { seq: 2 }, { seq: 3 }], gap: false };
+    const url = (query) => new URL(`https://demo.test/api/v1/management/service-logs${query}`);
+    assert.equal(filterServiceLogs(page, url('')).records.length, 3);
+    assert.deepEqual(filterServiceLogs(page, url('?after=2')).records, [{ seq: 3 }]);
+    const limited = filterServiceLogs(page, url('?limit=1'));
+    assert.deepEqual(limited.records, [{ seq: 3 }]);
+    assert.equal(limited.gap, true);
+  });
+});
+
+describe('the demonstration usage events filter', () => {
+  it('filters failed requests by canonical stability failure category', () => {
+    const page = {
+      items: [
+        { id: 1, failed: false, timestamp_ms: 1000 },
+        { id: 2, failed: true, fail_status_code: 429, timestamp_ms: 2000 },
+        { id: 3, failed: true, fail_status_code: 503, timestamp_ms: 3000 },
+        { id: 4, failed: true, fail_status_code: 401, timestamp_ms: 4000 },
+      ],
+      limit: 50,
+      has_more: false,
+      next_cursor: '',
+    };
+    const run = (query) =>
+      filterUsageEvents(structuredClone(page), new URL(`https://demo.test/api/v1/usage/events${query}`)).items.map((item) => item.id);
+    assert.deepEqual(run('?failure=rate_limited_429'), [2]);
+    assert.deepEqual(run('?failure=upstream_5xx'), [3]);
+    assert.deepEqual(run('?failure=other_failures'), [4]);
+  });
+});
+
+const LIVE_NOW = Date.parse('2026-10-17T12:00:00Z');
+const liveFinished = (record) => record.timestamp_ms + record.latency_ms;
+
+describe('the simulated live traffic', () => {
+  it('is the same traffic for every reader of the same instant', () => {
+    assert.deepEqual(routingAt(LIVE_NOW, undefined, DATASET), routingAt(LIVE_NOW, undefined, DATASET));
+  });
+
+  it('answers a minute that ends now and holds nothing still in flight', () => {
+    const read = routingAt(LIVE_NOW, undefined, DATASET);
+    assert.equal(read.as_of_ms, LIVE_NOW);
+    assert.equal(read.window_ms, WINDOW_MS);
+    assert.ok(read.records.length > 20, `a quiet minute: ${read.records.length} attempts`);
+    for (const record of read.records) {
+      assert.ok(liveFinished(record) <= LIVE_NOW && liveFinished(record) >= LIVE_NOW - WINDOW_MS, `${record.id} is outside the minute`);
+    }
+  });
+
+  it('numbers attempts in the order they finish, so the console\'s cursor sees each once', () => {
+    const records = attemptsBetween(LIVE_NOW - 10 * WINDOW_MS, LIVE_NOW, DATASET);
+    const ids = records.map((record) => record.id);
+    assert.equal(new Set(ids).size, ids.length, 'two attempts share an id');
+    const byFinish = [...records].sort((left, right) => liveFinished(left) - liveFinished(right) || left.id - right.id);
+    for (let index = 1; index < byFinish.length; index++) {
+      assert.ok(byFinish[index].id > byFinish[index - 1].id, `${byFinish[index].id} finished later but sorts earlier`);
+    }
+  });
+
+  it('returns after a cursor exactly what landed since the read that set it', () => {
+    const first = routingAt(LIVE_NOW, undefined, DATASET);
+    const later = routingAt(LIVE_NOW + 5_000, first.records[0].id, DATASET);
+    const whole = routingAt(LIVE_NOW + 5_000, undefined, DATASET);
+    const expected = whole.records.filter((record) => liveFinished(record) > LIVE_NOW).map((record) => record.id);
+    assert.deepEqual(later.records.map((record) => record.id), expected);
+    assert.ok(expected.length > 0, 'five seconds passed without a request');
+  });
+
+  it('rotates short routes beside a standing one, so the map stays small and every request succeeds', () => {
+    const hour = attemptsBetween(LIVE_NOW - 3_600_000, LIVE_NOW, DATASET);
+    assert.ok(hour.every((record) => !record.failed), 'a demonstration request failed');
+    assert.deepEqual(
+      [...new Set(hour.map((record) => record.model))].sort(),
+      ['claude-opus-5.5', 'deepseek-v4.1-flash-1017', 'gemini-4-hydrogen', 'gpt-6-astra'],
+    );
+    assert.deepEqual(
+      [...new Set(hour.map((record) => record.client_agent))].sort(),
+      ['claude-code', 'codex-cli', 'opencode', 'python-httpx'],
+    );
+    const credentialsOf = (records, model) => new Set(records.filter((record) => record.model === model).map((record) => record.auth_index));
+    const modelsOn = (records, authIndex) => new Set(records.filter((record) => record.auth_index === authIndex).map((record) => record.model));
+    let isSpread = false;
+    let isShared = false;
+    let isJoined = false;
+    let isLeft = false;
+    let previous;
+    const landings = [...new Set(hour.map(liveFinished))].sort((left, right) => left - right);
+    for (const at of landings) {
+      const { records } = routingAt(at, undefined, DATASET);
+      const count = (key) => new Set(records.map((record) => record[key])).size;
+      assert.ok(count('client_agent') <= 3 && count('model') <= 3 && count('auth_index') <= 4, `a crowded minute at ${at}`);
+    }
+    for (let at = LIVE_NOW - 3_600_000; at <= LIVE_NOW; at += 5_000) {
+      const { records, cooldowns } = routingAt(at, undefined, DATASET);
+      assert.deepEqual(cooldowns, []);
+      isSpread ||= [...new Set(records.map((record) => record.model))].some((model) => model !== 'gpt-6-astra' && credentialsOf(records, model).size > 1);
+      isShared ||= [...new Set(records.map((record) => record.auth_index))].some((authIndex) => modelsOn(records, authIndex).size > 1);
+      const clients = new Set(records.map((record) => record.client_agent));
+      if (previous) {
+        isJoined ||= [...clients].some((client) => !previous.has(client));
+        isLeft ||= [...previous].some((client) => !clients.has(client));
+      }
+      previous = clients;
+    }
+    assert.ok(isSpread, 'no model spread over two credentials');
+    assert.ok(isShared, 'no credential served two models');
+    assert.ok(isJoined && isLeft, 'no client joined and left');
+  });
+
+  it('keeps concurrency small', () => {
+    const records = attemptsBetween(LIVE_NOW - 600_000, LIVE_NOW, DATASET);
+    let peak = 0;
+    for (let at = LIVE_NOW - 590_000; at < LIVE_NOW; at += 100) {
+      peak = Math.max(peak, records.filter((record) => record.timestamp_ms <= at && liveFinished(record) > at).length);
+    }
+    assert.ok(peak >= 2 && peak <= 10, `peak concurrency ${peak}`);
+  });
+
+  it('signals every recorded attempt, merging a burst into one read', () => {
+    const gapMs = 250;
+    const signals = signalInstantsBetween(LIVE_NOW, LIVE_NOW + 600_000, DATASET, gapMs);
+    const recorded = attemptsBetween(LIVE_NOW, LIVE_NOW + 600_000, DATASET).map(liveFinished).filter((at) => at > LIVE_NOW);
+    for (let index = 1; index < signals.length; index++) {
+      assert.ok(signals[index] - signals[index - 1] >= gapMs, `signals ${index - 1} and ${index} are closer than the gap`);
+    }
+    for (const at of recorded) {
+      const covering = signals.find((signal) => signal >= at);
+      assert.ok(covering !== undefined && covering - at <= gapMs, `the attempt at ${at} is never read`);
+    }
+    assert.ok(signals.length < new Set(recorded).size, 'no burst was merged');
   });
 });

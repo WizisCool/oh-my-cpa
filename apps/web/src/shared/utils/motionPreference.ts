@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { registerTestResetter } from './testReset';
 
 /** One console-wide policy for CSS, library animations and imperative gestures. */
 export type ReducedMotionPreference = 'on' | 'system' | 'off';
@@ -15,6 +16,13 @@ export function parseReducedMotion(raw: unknown): ReducedMotionPreference | unde
 let preference: ReducedMotionPreference = DEFAULT_REDUCED_MOTION;
 const LISTENERS = new Set<() => void>();
 let systemQuery: MediaQueryList | undefined;
+
+registerTestResetter(() => {
+  preference = DEFAULT_REDUCED_MOTION;
+  systemQuery?.removeEventListener('change', publishMotionPreference);
+  systemQuery = undefined;
+  LISTENERS.clear();
+});
 
 /** Imperative consumers read the same live decision as usePrefersReducedMotion. */
 export function isMotionReduced(): boolean {

@@ -27,6 +27,7 @@ type keyGroupCase struct {
 // asserted whole, so an edit that rewrote anything the operator did not change
 // shows in the diff.
 func TestKeyGroupsGolden(t *testing.T) {
+	t.Parallel()
 	testkit.Cases(t, "testdata/golden/key-groups", func(t *testing.T, input testkit.Case) any {
 		var body keyGroupCase
 		if err := json.Unmarshal(input.Body, &body); err != nil {

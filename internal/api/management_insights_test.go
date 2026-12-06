@@ -19,6 +19,7 @@ import (
 )
 
 func TestInsightsWindowsFollowTheDeploymentCalendar(t *testing.T) {
+	t.Parallel()
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +106,7 @@ func TestInsightsWindowsFollowTheDeploymentCalendar(t *testing.T) {
 // Hour buckets follow the wall clock, as the repository groups them: the hour
 // clocks repeat is one bucket, and the hour they skip is none.
 func TestInsightsHourBucketsStepTheWallClock(t *testing.T) {
+	t.Parallel()
 	newYork, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +130,7 @@ func TestInsightsHourBucketsStepTheWallClock(t *testing.T) {
 }
 
 func TestInsightsCubeCarriesEveryDimensionWithoutKeys(t *testing.T) {
+	t.Parallel()
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatal(err)
@@ -280,6 +283,7 @@ func TestInsightsCubeCarriesEveryDimensionWithoutKeys(t *testing.T) {
 }
 
 func TestInsightsCubeFoldsDailyFactsIntoCalendarMonths(t *testing.T) {
+	t.Parallel()
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatal(err)
@@ -414,6 +418,7 @@ func BenchmarkInsightsCubeHandler(b *testing.B) {
 }
 
 func TestInsightsClientsAggregatesAgentsFiltersAndRetentionCoverage(t *testing.T) {
+	t.Parallel()
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatal(err)
@@ -640,6 +645,7 @@ func TestInsightsClientsAggregatesAgentsFiltersAndRetentionCoverage(t *testing.T
 }
 
 func TestInsightsAdditiveTokenPartitionsAcrossMixedLegacyAndCanonicalDialects(t *testing.T) {
+	t.Parallel()
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatal(err)
@@ -808,6 +814,7 @@ func TestInsightsAdditiveTokenPartitionsAcrossMixedLegacyAndCanonicalDialects(t 
 }
 
 func TestInsightsClientsCubeAndRhythmPreserveAdditiveTotalAcrossBucketGrains(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 21, 14, 30, 0, 0, time.UTC)
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(handler *Handler) {
 		handler.nowFn = func() time.Time { return now }
@@ -882,6 +889,7 @@ func TestInsightsClientsCubeAndRhythmPreserveAdditiveTotalAcrossBucketGrains(t *
 }
 
 func TestUsageEventsAcceptsLargeProviderCredentialDrillDownUpToCap(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 21, 14, 30, 0, 0, time.UTC)
 	client, baseURL, _ := startDashboardTestServer(t, nil, func(handler *Handler) {
 		handler.nowFn = func() time.Time { return now }
@@ -913,6 +921,7 @@ func TestUsageEventsAcceptsLargeProviderCredentialDrillDownUpToCap(t *testing.T)
 }
 
 func TestInsightsCubePeakTPSMilliMergesWithMax(t *testing.T) {
+	t.Parallel()
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatal(err)

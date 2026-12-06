@@ -26,6 +26,7 @@ type decodeCase struct {
 // now_ms, the pop time that backfills a missing timestamp, and compares the stored
 // row with the golden file.
 func TestDecodeGolden(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)

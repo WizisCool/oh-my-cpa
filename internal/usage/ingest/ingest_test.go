@@ -256,6 +256,7 @@ func inboxCount(t *testing.T, store *repository.Repository, status string) int {
 }
 
 func TestRunnerCapturesHTTPPullAndFiltersControlFrames(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	upstream.httpBatches = [][]string{
@@ -289,6 +290,7 @@ func TestRunnerCapturesHTTPPullAndFiltersControlFrames(t *testing.T) {
 }
 
 func TestRunnerRefreshSignalInvokesHandler(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	upstream.httpBatches = [][]string{{`{"refresh":true}`}}
@@ -317,6 +319,7 @@ func TestRunnerRefreshSignalInvokesHandler(t *testing.T) {
 }
 
 func TestRunnerAutoPrefersSubscription(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	runner, err := NewRunner("default", upstream, store, nil, nil, fastConfig(ModeAuto))
@@ -354,6 +357,7 @@ func TestRunnerAutoPrefersSubscription(t *testing.T) {
 }
 
 func TestRunnerAutoDegradesToRESPullAfterSubscribeFailures(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	// RESP answers PING but refuses SUBSCRIBE: the collector must keep working
@@ -376,6 +380,7 @@ func TestRunnerAutoDegradesToRESPullAfterSubscribeFailures(t *testing.T) {
 }
 
 func TestRunnerAutoUsesHTTPWhenRESPUnavailable(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	upstream.probeErr = fmt.Errorf("dial tcp: connection refused")
@@ -399,6 +404,7 @@ func TestRunnerAutoUsesHTTPWhenRESPUnavailable(t *testing.T) {
 }
 
 func TestRunnerUnreachableCPASurfacesErrorAndRetries(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	upstream.probeErr = fmt.Errorf("dial refused")
@@ -423,6 +429,7 @@ func TestRunnerUnreachableCPASurfacesErrorAndRetries(t *testing.T) {
 }
 
 func TestRunnerCoolsDownWhenCPARejectsTheKey(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	// CPA answers 403 for a wrong key and bans the IP after five attempts.
@@ -448,6 +455,7 @@ func TestRunnerCoolsDownWhenCPARejectsTheKey(t *testing.T) {
 }
 
 func TestRunnerDisabledModeStopsCollecting(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	upstream.httpBatches = [][]string{{usagePayload("a")}}
@@ -466,6 +474,7 @@ func TestRunnerDisabledModeStopsCollecting(t *testing.T) {
 }
 
 func TestRunnerRejectsUnknownModeAndMissingDeps(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	if _, err := NewRunner("default", upstream, store, nil, nil, Config{Mode: Mode("telepathy")}); err == nil {
@@ -480,6 +489,7 @@ func TestRunnerRejectsUnknownModeAndMissingDeps(t *testing.T) {
 }
 
 func TestProcessorCommitsEventsAndMarksInbox(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	ctx := context.Background()
 	if _, err := store.AppendUsageInbox(ctx, "default", string(ModeHTTPPull),
@@ -525,6 +535,7 @@ func TestProcessorCommitsEventsAndMarksInbox(t *testing.T) {
 }
 
 func TestProcessorRetriesPoisonThenDiscardsKeepingRaw(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	ctx := context.Background()
 	poison := `{"model":"broken`
@@ -570,6 +581,7 @@ func TestProcessorRetriesPoisonThenDiscardsKeepingRaw(t *testing.T) {
 }
 
 func TestProcessorMissingRequestIDIsRetryableNotStored(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	ctx := context.Background()
 	if _, err := store.AppendUsageInbox(ctx, "default", string(ModeHTTPPull),
@@ -600,6 +612,7 @@ func TestProcessorMissingRequestIDIsRetryableNotStored(t *testing.T) {
 }
 
 func TestProcessorErrorChannelNeverEntersUsageInbox(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	config := fastConfig(ModeSubscribe)
@@ -668,6 +681,7 @@ func waitForInbox(t *testing.T, store *repository.Repository, want int) {
 }
 
 func TestSleepContextHonoursCancellation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if sleepContext(ctx, time.Hour) {
@@ -683,6 +697,7 @@ func TestSleepContextHonoursCancellation(t *testing.T) {
 }
 
 func TestMaintenanceFoldsWhenLocalGrainRebuildFails(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	store.Timezone().Apply(time.UTC)
 	if _, err := store.SQL().Exec(`
@@ -711,6 +726,7 @@ func TestMaintenanceFoldsWhenLocalGrainRebuildFails(t *testing.T) {
 // applies rather than the one the process started with: the environment keeps everything,
 // the console then asks for a week, and the next passes publish and apply that week.
 func TestRetentionFollowsTheConsoleWithoutARestart(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)

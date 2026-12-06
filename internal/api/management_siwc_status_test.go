@@ -12,6 +12,7 @@ import (
 )
 
 func TestSIWCLocalStatusClosedProjection(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"off", "valid", "invalid", "", "future-secret-value"} {
 		source := management.AuthFile{SIWCSummary: management.SIWCSummary{SIWCStatus: status, SIWCBound: true, SIWCExpiresAt: "2099-01-01T00:00:00Z"}, Provider: "codex"}
 		body, _ := json.Marshal(projectManagementAuthFile(source))
@@ -26,6 +27,7 @@ func TestSIWCLocalStatusClosedProjection(t *testing.T) {
 }
 
 func TestSIWCUseSwitchPreservesPartitionsAndVerifies(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	stored := map[string]any{"type": "codex", "access_token": "SYNTHETIC-ORDINARY", "use_siwc": true, "siwc": map[string]any{"access_token": "SYNTHETIC-BOUND", "refresh_token": "SYNTHETIC-REFRESH", "client_id": "SYNTHETIC-CLIENT"}}
 	shouldDropWrite := false
@@ -96,6 +98,7 @@ func TestSIWCUseSwitchPreservesPartitionsAndVerifies(t *testing.T) {
 }
 
 func TestSIWCUseSwitchRefusesDuplicateNameEvenWithAuthIndex(t *testing.T) {
+	t.Parallel()
 	client, base, recorder := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"files":[{"name":"codex.json","auth_index":"one","provider":"codex"},{"name":"codex.json","auth_index":"two","provider":"codex"}]}`)
 	})
@@ -111,6 +114,7 @@ func TestSIWCUseSwitchRefusesDuplicateNameEvenWithAuthIndex(t *testing.T) {
 }
 
 func TestSIWCUseSwitchRequiresBindingOnlyWhenEnabling(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	isEnabled := true
 	client, base, recorder := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {

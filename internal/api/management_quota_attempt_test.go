@@ -20,6 +20,7 @@ import (
 // refresh failed, the row still said Normal": the failed read is never stored as an observation,
 // so the overview has to say what the last attempt did on its own.
 func TestQuotaRefreshFailureStaysOnThePage(t *testing.T) {
+	t.Parallel()
 	const managementKey = "management-secret"
 
 	usageStatus := http.StatusOK
@@ -245,6 +246,7 @@ func itoa(value int) string {
 // no observation for the failure to sit beside, so the attempt is the only fact there is - and a
 // page that presented it as "idle, never read" would hide the sign-in that has to happen.
 func TestQuotaRefreshFailureWithoutAReading(t *testing.T) {
+	t.Parallel()
 	const managementKey = "management-secret"
 
 	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

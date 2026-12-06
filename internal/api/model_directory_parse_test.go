@@ -9,6 +9,7 @@ import (
 // An empty directory is a valid answer; a response that is not a directory at all
 // must be an error, or a broken upstream reads as "this provider has no models".
 func TestModelDirectoryRejectsMalformedOrUnrecognizedJSON(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		body         string
@@ -48,6 +49,7 @@ func TestModelDirectoryRejectsMalformedOrUnrecognizedJSON(t *testing.T) {
 }
 
 func TestModelDirectoryRejectsOversizedBody(t *testing.T) {
+	t.Parallel()
 	const limitBytes = 2 * 1024 * 1024
 	prefix := `{"data":[{"id":"fixture-model"}]}`
 	cases := []struct {

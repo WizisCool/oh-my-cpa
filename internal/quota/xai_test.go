@@ -9,6 +9,7 @@ import (
 // and sends a bare number in others. Both must decode, and the key must stay
 // spelled "val" — it is the provider's field name, not ours.
 func TestParseCentValAcceptsWrappedAmounts(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		value any

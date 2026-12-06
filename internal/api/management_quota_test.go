@@ -21,6 +21,7 @@ import (
 )
 
 func TestManagementQuotaEndpoints(t *testing.T) {
+	t.Parallel()
 	const managementKey = "management-secret"
 
 	// Derive credit expiries from a single test-start instant so credit-1 stays
@@ -423,6 +424,7 @@ func TestManagementQuotaEndpoints(t *testing.T) {
 }
 
 func TestQuotaSnapshotRoundTripsResetGrants(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	ctx := context.Background()
 	nowMS := time.Now().UnixMilli()
@@ -449,6 +451,7 @@ func TestQuotaSnapshotRoundTripsResetGrants(t *testing.T) {
 }
 
 func TestQuotaOverviewAdvertisesPluginRefresh(t *testing.T) {
+	t.Parallel()
 	const managementKey = "management-secret"
 	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") != "Bearer "+managementKey {
@@ -514,6 +517,7 @@ func TestQuotaOverviewAdvertisesPluginRefresh(t *testing.T) {
 }
 
 func TestQuotaSnapshotRoundTripsPlanLabelsWithoutRewritingHistory(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ provider, planType, label, tier string }{
 		{"kimi", "standard", "Kimi For Coding", "standard"},
 		{"codex", "pro_max", "Pro 500", "elite"},
@@ -545,6 +549,7 @@ func TestQuotaSnapshotRoundTripsPlanLabelsWithoutRewritingHistory(t *testing.T) 
 }
 
 func TestBatchQuotaRefreshPreservesEmptyQuotasAndTotal(t *testing.T) {
+	t.Parallel()
 	fakeCPA := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		if strings.HasPrefix(request.URL.Path, "/v8/management/credentials") {
@@ -555,7 +560,7 @@ func TestBatchQuotaRefreshPreservesEmptyQuotasAndTotal(t *testing.T) {
 	}))
 	t.Cleanup(fakeCPA.Close)
 
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_quota_empty_batch_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -611,6 +616,7 @@ func TestBatchQuotaRefreshPreservesEmptyQuotasAndTotal(t *testing.T) {
 // Preflight refusals happen before POST /consume and carry stable error codes so
 // clients can separate "no credit was touched" from an uncertain consume outcome.
 func TestRedeemQuotaCreditDistinguishesPreflightRefusalsFromUnknownConsumeOutcome(t *testing.T) {
+	t.Parallel()
 	const managementKey = "management-secret"
 	now := time.Now().UTC().Truncate(time.Second)
 	validExpiry := now.Add(24 * time.Hour).Unix()
@@ -748,6 +754,7 @@ func TestRedeemQuotaCreditDistinguishesPreflightRefusalsFromUnknownConsumeOutcom
 }
 
 func TestQuotaOverviewAndDetailRecomputeProviderAvailability(t *testing.T) {
+	t.Parallel()
 	const managementKey = "management-secret"
 	now := time.Now().UTC().Truncate(time.Second)
 

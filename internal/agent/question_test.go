@@ -7,6 +7,7 @@ import (
 )
 
 func TestAskQuestionWaitsForAValidAnswer(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	if err := RegisterAskQuestion(runtime.Executor.Registry); err != nil {
 		t.Fatal(err)

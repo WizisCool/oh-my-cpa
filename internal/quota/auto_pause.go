@@ -378,12 +378,16 @@ func EvaluateAutoPause(thresholds EffectiveAutoPauseThresholds, windows []QuotaW
 		if best == nil ||
 			resetAtMS > best.ResetAtMS ||
 			(resetAtMS == best.ResetAtMS && overage > best.UsedPercent-float64(best.ThresholdPercent)) {
+			recoverAtMS := int64(math.MaxInt64)
+			if resetAtMS <= math.MaxInt64-graceMS {
+				recoverAtMS = resetAtMS + graceMS
+			}
 			best = &AutoPauseBreach{
 				WindowID:         windowKind,
 				UsedPercent:      used,
 				ThresholdPercent: threshold,
 				ResetAtMS:        resetAtMS,
-				RecoverAtMS:      resetAtMS + graceMS,
+				RecoverAtMS:      recoverAtMS,
 			}
 		}
 	}

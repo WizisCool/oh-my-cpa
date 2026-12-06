@@ -14,6 +14,7 @@ import (
 )
 
 func TestCustomIconCapabilitiesAcrossAdapters(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := repository.Open(ctx, filepath.Join(t.TempDir(), "icons.db"))
 	if err != nil {

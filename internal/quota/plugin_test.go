@@ -20,6 +20,7 @@ func pluginTestItems() []management.PluginItem {
 // Built-ins win even when a plugin also advertises quota for the same provider:
 // a Codex credential carrying CPA's quota advertisement stays on its reader.
 func TestIsPluginQuotaFilePrefersBuiltIn(t *testing.T) {
+	t.Parallel()
 	builtIn := management.AuthFile{Type: "codex", Provider: "codex", SupportsQuota: true, QuotaProvider: "codex"}
 	if isPluginQuotaFile(builtIn) {
 		t.Fatal("isPluginQuotaFile(codex) = true, want false")
@@ -39,6 +40,7 @@ func TestIsPluginQuotaFilePrefersBuiltIn(t *testing.T) {
 }
 
 func TestResolvePluginQuotaID(t *testing.T) {
+	t.Parallel()
 	plugins := pluginTestItems()
 
 	for _, testCase := range []struct {
@@ -82,6 +84,7 @@ func TestResolvePluginQuotaID(t *testing.T) {
 // Declarative quota_probe credentials have no v8 management route: the failure
 // names the gap instead of fetching against the wrong endpoint.
 func TestPluginQuotaTargetRefusesDeclarativeProbe(t *testing.T) {
+	t.Parallel()
 	svc := NewService(&mockCPAClient{})
 	_, err := svc.pluginQuotaTarget(context.Background(), management.AuthFile{
 		AuthIndex:  "auth-probe",
@@ -97,6 +100,7 @@ func TestPluginQuotaTargetRefusesDeclarativeProbe(t *testing.T) {
 // would pick fixture-limiter here, which CPA may have fused; the target follows
 // CPA without listing plugins at all.
 func TestPluginQuotaTargetPrefersCPASelection(t *testing.T) {
+	t.Parallel()
 	svc := NewService(&mockCPAClient{pluginsFunc: func(context.Context) ([]management.PluginItem, error) {
 		t.Fatal("plugins listed although CPA named the quota plugin")
 		return nil, nil
@@ -124,6 +128,7 @@ const pluginQuotaFixture = `{
 // A full refresh through the plugin branch projects groups onto windows and the
 // subscription onto a plan, and advertises refresh support.
 func TestRefreshCredentialQuotaPluginBranch(t *testing.T) {
+	t.Parallel()
 	var calledPlugin, calledIndex string
 	client := &mockCPAClient{
 		pluginsFunc: func(ctx context.Context) ([]management.PluginItem, error) {
@@ -164,6 +169,7 @@ func TestRefreshCredentialQuotaPluginBranch(t *testing.T) {
 }
 
 func TestWorkBuddyQuotaAvailability(t *testing.T) {
+	t.Parallel()
 	const total = `{"window":"Total credits","remainingFraction":0.129366106080207,"description":"100 / 773 credits left"}`
 	const spentTotal = `{"window":"Total credits","remainingFraction":0}`
 	const base = `{"window":"Credits","remainingFraction":0,"description":"0 / 500 credits left"}`
@@ -217,6 +223,7 @@ func TestWorkBuddyQuotaAvailability(t *testing.T) {
 
 // An unresolvable plugin reads as an error, never as an empty success.
 func TestRefreshCredentialQuotaPluginUnresolvable(t *testing.T) {
+	t.Parallel()
 	client := &mockCPAClient{
 		pluginsFunc: func(ctx context.Context) ([]management.PluginItem, error) {
 			return nil, nil
@@ -237,6 +244,7 @@ func TestRefreshCredentialQuotaPluginUnresolvable(t *testing.T) {
 }
 
 func TestCapabilitiesForFileFollowsTheQuotaReader(t *testing.T) {
+	t.Parallel()
 	plugin := management.AuthFile{Type: "codebuddy", Provider: "codebuddy", SupportsQuota: true, QuotaProvider: "codebuddy"}
 	if caps := CapabilitiesForFile(plugin); !caps.RefreshSupported {
 		t.Fatalf("plugin capabilities = %+v, want refresh supported", caps)
@@ -259,6 +267,7 @@ func TestCapabilitiesForFileFollowsTheQuotaReader(t *testing.T) {
 // would disable capacity it still has, because CPA has no per-model or per-pool
 // scheduling write.
 func TestAutoPauseSupportedProviders(t *testing.T) {
+	t.Parallel()
 	cases := map[string]bool{
 		"codex":       true,
 		"claude":      true,
@@ -277,6 +286,7 @@ func TestAutoPauseSupportedProviders(t *testing.T) {
 }
 
 func TestRefreshCredentialQuotaRejectsUnrelatedPlugin(t *testing.T) {
+	t.Parallel()
 	hasCalledQuotaPlugin := false
 	client := &mockCPAClient{
 		pluginsFunc: func(ctx context.Context) ([]management.PluginItem, error) {

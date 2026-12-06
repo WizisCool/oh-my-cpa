@@ -11,6 +11,7 @@ import (
 // window: a plan that walks the (instance, id) index filters every retained
 // record whenever the minute holds fewer attempts than the limit.
 func TestUsageRoutingReadSeeksTheTimeWindow(t *testing.T) {
+	t.Parallel()
 	repo, _ := testRepository(t)
 	rows, err := repo.SQL().QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+usageRoutingRecordsQuery,
 		"default", 0, int64(1), int64(2), MAX_ROUTING_RECORDS+1)
@@ -39,6 +40,7 @@ func TestUsageRoutingReadSeeksTheTimeWindow(t *testing.T) {
 // A later aggregated row says one model is resting, not that the credential is,
 // so it must not hide the credential cooldown recorded before it.
 func TestRoutingCooldownOutlivesANewerAggregateRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := testRepository(t)
 	if _, err := repo.SQL().ExecContext(ctx, `INSERT INTO cpa_instances (id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, status, created_at, updated_at) VALUES ('default', 'Default', 'http://127.0.0.1:8317', '127.0.0.1:8317', x'00', x'00', 'unknown', 0, 0)`); err != nil {

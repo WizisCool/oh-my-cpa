@@ -226,6 +226,7 @@ func healthSyncParkPoison(t *testing.T, harness *healthSyncHarness, inboxID int6
 }
 
 func TestManualSyncAccountsForCapturedPoison(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name                 string
 		hasPriorDiscard      bool
@@ -296,6 +297,7 @@ func TestManualSyncAccountsForCapturedPoison(t *testing.T) {
 }
 
 func TestIngestHealthReflectsCollectorState(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	processor, err := NewProcessor(store, nil, 1, time.Hour)
 	if err != nil {
@@ -344,6 +346,7 @@ func TestIngestHealthReflectsCollectorState(t *testing.T) {
 }
 
 func TestWorkingEmptyCollectorCanBeHealthy(t *testing.T) {
+	t.Parallel()
 	harness := healthSyncNewHarness(t)
 	finished := harness.beginRefresh(t)
 	manualPop := harness.nextPop(t, "successful empty manual capture")
@@ -363,6 +366,7 @@ func TestWorkingEmptyCollectorCanBeHealthy(t *testing.T) {
 }
 
 func TestAuthRejectedTracksLatestFailure(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	runner := healthSyncNewRunner(t, store, &healthSyncUpstream{calls: make(chan healthSyncPopRequest)})
 	authFailure := &management.HTTPError{StatusCode: http.StatusUnauthorized, Body: "synthetic rejection"}
@@ -385,6 +389,7 @@ func TestAuthRejectedTracksLatestFailure(t *testing.T) {
 }
 
 func TestRefreshDoesNotReuseHistoricalAuthFailure(t *testing.T) {
+	t.Parallel()
 	harness := healthSyncNewHarness(t)
 	authFailure := &management.HTTPError{StatusCode: http.StatusUnauthorized, Body: "synthetic rejection"}
 	nonAuthFailure := &management.HTTPError{StatusCode: http.StatusServiceUnavailable, Body: "synthetic availability failure"}

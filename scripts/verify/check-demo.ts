@@ -111,7 +111,7 @@ export async function checkDemo(root = ROOT, {
   const DATASET = join(root, 'deploy', 'cloudflare', 'data', 'responses.json');
   const failures: string[] = [];
 
-  if (existsSync(join(root, 'go.mod'))) {
+  if (existsSync(join(root, 'go.mod')) && process.env.OMC_DEMO_DATASET_READY !== '1' && !process.argv.includes('--skip-ensure')) {
     await ensureDemoDataset(root);
   }
   if (!existsSync(DATASET)) {

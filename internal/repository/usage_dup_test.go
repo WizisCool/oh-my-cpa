@@ -10,6 +10,7 @@ import (
 )
 
 func TestAmbiguousAuthIndexDoesNotDuplicateEvents(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	now := time.Now().UTC()

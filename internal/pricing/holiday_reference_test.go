@@ -17,6 +17,7 @@ func (transport calendarTransport) RoundTrip(request *http.Request) (*http.Respo
 }
 
 func TestCalendarKeepsOffDaysFromAdjacentNoticeYears(t *testing.T) {
+	t.Parallel()
 	calendar := NewChinaHolidayReference()
 	refresh := func(year int, body string) {
 		t.Helper()
@@ -47,6 +48,7 @@ func TestCalendarKeepsOffDaysFromAdjacentNoticeYears(t *testing.T) {
 }
 
 func TestCalendarFallsBackWhenANoticeHasNoOwnYearDates(t *testing.T) {
+	t.Parallel()
 	calendar := NewChinaHolidayReference()
 	client := &http.Client{Transport: calendarTransport(func(*http.Request) (*http.Response, error) {
 		body := `{"year":2027,"days":[{"date":"2028-01-01","isOffDay":true}]}`
@@ -64,6 +66,7 @@ func TestCalendarFallsBackWhenANoticeHasNoOwnYearDates(t *testing.T) {
 }
 
 func TestCalendarDoesNotPublishAnAdjacentDateAsACompleteYear(t *testing.T) {
+	t.Parallel()
 	calendar := NewChinaHolidayReference()
 	client := &http.Client{Transport: calendarTransport(func(*http.Request) (*http.Response, error) {
 		body := `{"year":2028,"days":[{"date":"2028-01-03","isOffDay":true},{"date":"2029-01-01","isOffDay":true}]}`
@@ -82,6 +85,7 @@ func TestCalendarDoesNotPublishAnAdjacentDateAsACompleteYear(t *testing.T) {
 }
 
 func TestCalendarRefreshFollowsBeijingYear(t *testing.T) {
+	t.Parallel()
 	calendar := NewChinaHolidayReference()
 	december := time.Date(2027, time.December, 31, 15, 59, 0, 0, time.UTC)
 	january := december.Add(time.Minute)
@@ -128,6 +132,7 @@ func TestCalendarRefreshFollowsBeijingYear(t *testing.T) {
 // A notice also lists the dates of the New Year break after its own year: 2019.json announces
 // 2018-12-31, which 2018.json omits. Those dates still belong to the earlier calendar.
 func TestCalendarKeepsDatesAnnouncedByTheNextNotice(t *testing.T) {
+	t.Parallel()
 	calendar := NewChinaHolidayReference()
 	december := time.Date(2018, time.December, 31, 2, 0, 0, 0, time.UTC) // 10:00 in Beijing, inside the peak window
 	transport := calendarTransport(func(request *http.Request) (*http.Response, error) {

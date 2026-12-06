@@ -13,6 +13,7 @@ func v8Backup(gateway, document string) ConfigBackupInput {
 }
 
 func TestConfigBackupsKeepTheNewestAndStoreThemEncrypted(t *testing.T) {
+	t.Parallel()
 	repo, cipher := testRepository(t)
 	store := ConfigBackupStore{Repo: repo, Cipher: cipher}
 	ctx := context.Background()
@@ -53,6 +54,7 @@ func TestConfigBackupsKeepTheNewestAndStoreThemEncrypted(t *testing.T) {
 }
 
 func TestConfigBackupsKeepOneCopyOfARetriedDocument(t *testing.T) {
+	t.Parallel()
 	repo, cipher := testRepository(t)
 	store := ConfigBackupStore{Repo: repo, Cipher: cipher}
 	ctx := context.Background()
@@ -88,6 +90,7 @@ func TestConfigBackupsKeepOneCopyOfARetriedDocument(t *testing.T) {
 }
 
 func TestEverydayWritesDoNotPushOutTheLegacyCopy(t *testing.T) {
+	t.Parallel()
 	repo, cipher := testRepository(t)
 	store := ConfigBackupStore{Repo: repo, Cipher: cipher}
 	ctx := context.Background()
@@ -112,6 +115,7 @@ func TestEverydayWritesDoNotPushOutTheLegacyCopy(t *testing.T) {
 }
 
 func TestConfigBackupRetentionIsTheOperatorsAndAppliesAtOnce(t *testing.T) {
+	t.Parallel()
 	repo, cipher := testRepository(t)
 	store := ConfigBackupStore{Repo: repo, Cipher: cipher}
 	ctx := context.Background()
@@ -147,6 +151,7 @@ func TestConfigBackupRetentionIsTheOperatorsAndAppliesAtOnce(t *testing.T) {
 }
 
 func TestConfigBackupDeleteRemovesOneCopy(t *testing.T) {
+	t.Parallel()
 	repo, cipher := testRepository(t)
 	store := ConfigBackupStore{Repo: repo, Cipher: cipher}
 	ctx := context.Background()

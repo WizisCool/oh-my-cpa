@@ -37,6 +37,7 @@ func readSystemRepository(t *testing.T, handler *Handler) string {
 // The shell reads this route on every page, so every way of not knowing the count is a
 // successful null rather than an error the console would report.
 func TestSystemRepositoryAnswersNullWhenTheCountIsUnknown(t *testing.T) {
+	t.Parallel()
 	if body := readSystemRepository(t, &Handler{}); body != `{"stargazers_count":null}` {
 		t.Errorf("without a release service: %s", body)
 	}
@@ -47,6 +48,7 @@ func TestSystemRepositoryAnswersNullWhenTheCountIsUnknown(t *testing.T) {
 
 // A page visit may spend the read only where the operator lets page visits check.
 func TestSystemRepositoryFetchesOnlyWhenPageLoadChecksAreAllowed(t *testing.T) {
+	t.Parallel()
 	for _, autoCheck := range []bool{false, true} {
 		manager := &stargazerRelease{count: 1234, isKnown: true}
 		handler := &Handler{cfg: config.Config{Release: config.ReleaseConfig{AutoCheck: autoCheck}}, release: manager}

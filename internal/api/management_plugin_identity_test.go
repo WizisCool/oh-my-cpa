@@ -33,6 +33,7 @@ func newIdentityStoreServer(t *testing.T, reads *atomic.Int32) *management.Clien
 }
 
 func TestPluginIdentityFillsAnUnregisteredPluginFromTheStore(t *testing.T) {
+	t.Parallel()
 	var reads atomic.Int32
 	client := newIdentityStoreServer(t, &reads)
 	cache := newPluginIdentityCache()
@@ -66,6 +67,7 @@ func TestPluginIdentityFillsAnUnregisteredPluginFromTheStore(t *testing.T) {
 }
 
 func TestPluginIdentityDoesNotReadTheStoreOnEveryPollForAnUnlistedPlugin(t *testing.T) {
+	t.Parallel()
 	var reads atomic.Int32
 	client := newIdentityStoreServer(t, &reads)
 	cache := newPluginIdentityCache()
@@ -90,6 +92,7 @@ func TestPluginIdentityDoesNotReadTheStoreOnEveryPollForAnUnlistedPlugin(t *test
 }
 
 func TestPluginIdentityRemembersTheStorePageAndSkipsCompletePlugins(t *testing.T) {
+	t.Parallel()
 	cache := newPluginIdentityCache()
 	cache.remember(management.PluginStore{Plugins: []management.StorePluginItem{
 		{ID: "codebuddy", Name: "CodeBuddy (mirror)", Installed: true, InstallSourceStatus: "different"},
@@ -143,6 +146,7 @@ func TestPluginIdentityRemembersTheStorePageAndSkipsCompletePlugins(t *testing.T
 }
 
 func TestPluginIdentityRetriesWhenTheCachedEntryCannotFillTheGap(t *testing.T) {
+	t.Parallel()
 	var reads atomic.Int32
 	client := newIdentityStoreServer(t, &reads)
 	cache := newPluginIdentityCache()
@@ -163,6 +167,7 @@ func TestPluginIdentityRetriesWhenTheCachedEntryCannotFillTheGap(t *testing.T) {
 }
 
 func TestPluginIdentityFillsAMissingAuthorAndVersion(t *testing.T) {
+	t.Parallel()
 	cache := newPluginIdentityCache()
 	cache.remember(management.PluginStore{Plugins: []management.StorePluginItem{{ID: "codebuddy", Name: "CodeBuddy", Author: "tencent", InstalledVersion: "0.2.1", Installed: true, Logo: "data:image/png;base64,AAAA"}}})
 	plugins := []management.PluginItem{{ID: "codebuddy", Path: "plugins/codebuddy.so", Logo: "https://example.com/own.png", Metadata: &management.PluginMetadata{Name: "CodeBuddy"}}}
@@ -176,6 +181,7 @@ func TestPluginIdentityFillsAMissingAuthorAndVersion(t *testing.T) {
 }
 
 func TestPluginUpdateObservationsRespectInstalledSource(t *testing.T) {
+	t.Parallel()
 	for _, source := range []struct {
 		status     string
 		wantUpdate bool
@@ -202,6 +208,7 @@ func TestPluginUpdateObservationsRespectInstalledSource(t *testing.T) {
 }
 
 func TestPluginUpdateObservationsDropRemovedCopies(t *testing.T) {
+	t.Parallel()
 	for _, plugins := range [][]management.PluginItem{
 		{},
 		{{ID: "logger", Configured: true}},

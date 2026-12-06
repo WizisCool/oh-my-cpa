@@ -12,8 +12,11 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const SELF_TEST_CONCURRENCY = String(Math.max(2, Math.min(6, availableParallelism())));
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PNPM_BIN = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
@@ -316,15 +319,46 @@ export async function runGateMode(mode, { root = ROOT } = {}) {
       }
       return runStreamingStep(
         process.execPath,
-        ['--import', 'tsx', '--test', '--test-concurrency=2', ...testFiles],
+        ['--import', 'tsx', '--test', `--test-concurrency=${SELF_TEST_CONCURRENCY}`, ...testFiles],
         { cwd: root },
       );
+    }
+
+    case 'type-check': {
+      return runParallelTasks([
+        (signal) => runBufferedCommand('web-type-check', PNPM_BIN, ['--dir', 'apps/web', 'type-check'], { cwd: root, signal }),
+        (signal) => runBufferedCommand('tooling-type-check', PNPM_BIN, ['type-check:tooling'], { cwd: root, signal }),
+      ]);
     }
 
     case 'fast': {
       const sharedCpuEnv = { ...process.env, OMC_SHARED_CPU: process.env.OMC_SHARED_CPU ?? '1' };
       return runParallelTasks([
-        (signal) => runBufferedCommand('gofmt', process.execPath, [path.join('scripts', 'verify', 'run-gates.mjs'), 'gofmt'], { cwd: root, signal }),
+        async () => {
+          const startedAt = performance.now();
+          try {
+            const unformatted = checkGofmt(root);
+            const durationMs = Math.round(performance.now() - startedAt);
+            if (unformatted.length > 0) {
+              return {
+                label: 'gofmt',
+                ok: false,
+                aborted: false,
+                durationMs,
+                output: `Unformatted Go files (run gofmt -w):\n  ${unformatted.join('\n  ')}`,
+              };
+            }
+            return { label: 'gofmt', ok: true, aborted: false, durationMs, output: '' };
+          } catch (error) {
+            return {
+              label: 'gofmt',
+              ok: false,
+              aborted: false,
+              durationMs: Math.round(performance.now() - startedAt),
+              output: error instanceof Error ? error.message : String(error),
+            };
+          }
+        },
         (signal) => runBufferedCommand('web-type-check', PNPM_BIN, ['--dir', 'apps/web', 'type-check'], { cwd: root, signal }),
         (signal) => runBufferedCommand('tooling-type-check', PNPM_BIN, ['type-check:tooling'], { cwd: root, signal }),
         (signal) =>
@@ -366,13 +400,13 @@ export async function runGateMode(mode, { root = ROOT } = {}) {
           runBufferedCommand(
             'self-tests',
             process.execPath,
-            ['--import', 'tsx', '--test', '--test-concurrency=2', ...testFiles],
+            ['--import', 'tsx', '--test', `--test-concurrency=${SELF_TEST_CONCURRENCY}`, ...testFiles],
             { cwd: root, signal },
           ),
           runBufferedCommand(
             'check-demo',
             process.execPath,
-            ['--import', 'tsx', 'scripts/verify/check-demo.ts'],
+            ['--import', 'tsx', 'scripts/verify/check-demo.ts', '--skip-ensure'],
             { cwd: root, signal },
           ),
         ]);

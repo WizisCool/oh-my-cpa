@@ -8,6 +8,7 @@ import (
 )
 
 func TestIngestGapsRecordingAndRetention(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 

@@ -7,6 +7,7 @@ import (
 )
 
 func TestCatalogMatchMetadata(t *testing.T) {
+	t.Parallel()
 	catalog := NewCatalog([]UpstreamModel{
 		{ID: "openai/gpt-5", Author: "openai", ContextLength: 400_000},
 		{ID: "anthropic/claude-sonnet-4.5", CanonicalSlug: "anthropic/claude-4.5-sonnet-20250929", Author: "anthropic", ContextLength: 1_000_000},
@@ -78,6 +79,7 @@ func TestCatalogMatchMetadata(t *testing.T) {
 // model, and offering it is how a lookalike became the price source of a model
 // that OpenRouter does not list under that name at all.
 func TestSuggestKeepsIdentity(t *testing.T) {
+	t.Parallel()
 	catalog := NewCatalog([]UpstreamModel{
 		{ID: "deepseek/deepseek-v4-flash", Author: "deepseek"},
 		{ID: "deepseek/deepseek-v4-flash-0731", Author: "deepseek"},
@@ -125,6 +127,7 @@ func TestSuggestKeepsIdentity(t *testing.T) {
 }
 
 func TestModelVersion(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"deepseek-v4.1-flash":             "4.1",
 		"deepseek-v4-flash":               "4",

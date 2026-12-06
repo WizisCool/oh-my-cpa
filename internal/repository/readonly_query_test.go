@@ -13,6 +13,7 @@ import (
 )
 
 func TestReadOnlyDSNPreservesAbsolutePaths(t *testing.T) {
+	t.Parallel()
 	for _, example := range []struct {
 		name, path, want string
 	}{
@@ -44,6 +45,7 @@ func TestReadOnlyDSNPreservesAbsolutePaths(t *testing.T) {
 }
 
 func TestReadOnlyPoolOpensTheSameFileAndRefusesWrites(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := Open(ctx, filepath.Join(t.TempDir(), "query 数据 #100%.db"))
 	if err != nil {
@@ -110,6 +112,7 @@ func queryCode(err error) string {
 // Every table a migration creates is a decision: readable (with its hidden columns named) or
 // hidden with a reason. A new table fails here until someone makes that decision.
 func TestEveryTableIsClassifiedForOperatorQueries(t *testing.T) {
+	t.Parallel()
 	repo := queryTestRepository(t)
 	rows, err := repo.SQL().Query(`SELECT name FROM sqlite_schema WHERE type = 'table'`)
 	if err != nil {
@@ -147,6 +150,7 @@ func TestEveryTableIsClassifiedForOperatorQueries(t *testing.T) {
 }
 
 func TestReadOnlyQueryRefusesWhatItMustNotRead(t *testing.T) {
+	t.Parallel()
 	repo := queryTestRepository(t)
 	ctx := context.Background()
 	for _, statement := range []string{
@@ -191,6 +195,7 @@ func TestReadOnlyQueryRefusesWhatItMustNotRead(t *testing.T) {
 }
 
 func TestReadOnlyQueryReadsBoundedAndMasked(t *testing.T) {
+	t.Parallel()
 	repo := queryTestRepository(t)
 	ctx := context.Background()
 	if _, err := repo.SQL().Exec(`INSERT INTO pricing_channels (channel, multiplier, note, updated_at_ms) VALUES
@@ -231,6 +236,7 @@ func TestReadOnlyQueryReadsBoundedAndMasked(t *testing.T) {
 // ORDER BY ... LIMIT, UNION, DISTINCT and recursive CTEs fill SQLite's own scratch b-trees with
 // row writes; those must not be mistaken for writes to a table.
 func TestReadOnlyQueryAllowsScratchTableShapes(t *testing.T) {
+	t.Parallel()
 	repo := queryTestRepository(t)
 	ctx := context.Background()
 	if _, err := repo.SQL().Exec(`INSERT INTO pricing_channels (channel, multiplier, note, updated_at_ms) VALUES
@@ -254,6 +260,7 @@ func TestReadOnlyQueryAllowsScratchTableShapes(t *testing.T) {
 // An index on a redacted column would let a WHERE seek answer yes or no about the hidden value
 // without any column read, so no migration may create one, and a query may not open one.
 func TestRedactedColumnsAreNeverIndexed(t *testing.T) {
+	t.Parallel()
 	repo := queryTestRepository(t)
 	ctx := context.Background()
 	conn, err := repo.readOnlyConn(ctx)
@@ -310,6 +317,7 @@ func TestRedactedColumnsAreNeverIndexed(t *testing.T) {
 }
 
 func TestReadOnlyQueryMasksErrorsAndURLCredentials(t *testing.T) {
+	t.Parallel()
 	repo := queryTestRepository(t)
 	ctx := context.Background()
 	if _, err := repo.SQL().Exec(`INSERT INTO pricing_channels (channel, multiplier, note, updated_at_ms) VALUES
@@ -327,6 +335,7 @@ func TestReadOnlyQueryMasksErrorsAndURLCredentials(t *testing.T) {
 }
 
 func TestReadOnlyQueryStopsAtItsTimeLimit(t *testing.T) {
+	t.Parallel()
 	repo := queryTestRepository(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -337,6 +346,7 @@ func TestReadOnlyQueryStopsAtItsTimeLimit(t *testing.T) {
 }
 
 func TestSingleSelectFindsTheRealStatementBoundary(t *testing.T) {
+	t.Parallel()
 	for statement, isAccepted := range map[string]bool{
 		`SELECT ';' AS semicolon`:                              true,
 		`SELECT "a;b" FROM usage_events;`:                      true,

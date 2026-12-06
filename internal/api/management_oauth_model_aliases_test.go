@@ -12,6 +12,7 @@ import (
 )
 
 func TestManagementOAuthModelAliasesRoundTrip(t *testing.T) {
+	t.Parallel()
 	state := map[string][]management.OAuthModelAlias{
 		"codex": {
 			{Name: "gpt-5", Alias: "gpt-5-fast", Fork: true, ForceMapping: true, DisplayName: "GPT-5 Fast"},
@@ -122,6 +123,7 @@ func TestManagementOAuthModelAliasesRoundTrip(t *testing.T) {
 }
 
 func TestManagementOAuthModelAliasesRequireReadback(t *testing.T) {
+	t.Parallel()
 	handler := func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		if request.Method == http.MethodPatch {
@@ -143,6 +145,7 @@ func TestManagementOAuthModelAliasesRequireReadback(t *testing.T) {
 }
 
 func TestManagementOAuthModelAliasesGuardrails(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startAuthFilesTestServer(t, "management-secret-value", func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = writer.Write([]byte(`{"codex":[{"name":"gpt-5","alias":"fast"}]}`))
@@ -179,6 +182,7 @@ func TestManagementOAuthModelAliasesGuardrails(t *testing.T) {
 }
 
 func TestNormalizeManagementOAuthModelAliasProvider(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]string{
 		" Codex ":      "codex",
 		"anti-gravity": "antigravity",
@@ -198,6 +202,7 @@ func TestNormalizeManagementOAuthModelAliasProvider(t *testing.T) {
 }
 
 func TestManagementOAuthModelAliasesAcceptsFullEntryBudget(t *testing.T) {
+	t.Parallel()
 	state := map[string][]management.OAuthModelAlias{}
 	const aliasPath = "/v8/management/config/oauth/model-alias"
 	handler := func(writer http.ResponseWriter, request *http.Request) {

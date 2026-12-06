@@ -15,6 +15,7 @@ func iconTestData() string {
 	return base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0L24 24"/></svg>`))
 }
 func TestCustomIconsCRUDAndRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "icons.db")
 	database, err := Open(ctx, path)
@@ -107,6 +108,7 @@ func TestCustomIconsCRUDAndRestart(t *testing.T) {
 	}
 }
 func TestCustomIconValidationAndLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := Open(ctx, filepath.Join(t.TempDir(), "icons.db"))
 	if err != nil {
@@ -129,6 +131,7 @@ func TestCustomIconValidationAndLimit(t *testing.T) {
 	}
 }
 func TestCustomIconDeleteAndAssignmentCannotLeaveDanglingReference(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := Open(ctx, filepath.Join(t.TempDir(), "icons.db"))
 	if err != nil {
@@ -173,6 +176,7 @@ func TestCustomIconDeleteAndAssignmentCannotLeaveDanglingReference(t *testing.T)
 }
 
 func TestCustomIconDeletionRollsBackAssignmentsOnFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := Open(ctx, filepath.Join(t.TempDir(), "icons.db"))
 	if err != nil {
@@ -204,6 +208,7 @@ func TestCustomIconDeletionRollsBackAssignmentsOnFailure(t *testing.T) {
 }
 
 func TestCustomIconDeletionPreservesOtherAssetsAndPreferences(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := Open(ctx, filepath.Join(t.TempDir(), "icons.db"))
 	if err != nil {

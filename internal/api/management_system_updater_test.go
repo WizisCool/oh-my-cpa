@@ -54,6 +54,7 @@ func (f *fakeUpdater) Status(context.Context) (updater.StatusResponse, error) {
 
 // TestImagePullUsesOutboundSettings checks the per-update route and capability handshake.
 func TestImagePullUsesOutboundSettings(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		mode            string
@@ -169,7 +170,7 @@ type updaterFixture struct {
 
 func newUpdaterFixture(t *testing.T) updaterFixture {
 	t.Helper()
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_updater_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatalf("open memory repo: %v", err)
 	}
@@ -238,6 +239,7 @@ func readUpdater(t *testing.T, handler *Handler) SystemUpdaterDTO {
 }
 
 func TestSystemUpdaterNamesEveryWayOfNotHavingOne(t *testing.T) {
+	t.Parallel()
 	if state := readUpdater(t, &Handler{}).State; state != updaterDisabled {
 		t.Errorf("no client: %q", state)
 	}
@@ -276,6 +278,7 @@ func TestSystemUpdaterNamesEveryWayOfNotHavingOne(t *testing.T) {
 }
 
 func TestApplyRecordsAdmissionBeforeTheSidecarIsAsked(t *testing.T) {
+	t.Parallel()
 	fixture := newUpdaterFixture(t)
 	recordedFirst := 0
 	fixture.sidecar.beforeUpdate = func() { recordedFirst = len(fixture.audits(t, "system.update.apply")) }
@@ -301,6 +304,7 @@ func TestApplyRecordsAdmissionBeforeTheSidecarIsAsked(t *testing.T) {
 }
 
 func TestApplyIsRefusedWhenItCannotBeRecorded(t *testing.T) {
+	t.Parallel()
 	fixture := newUpdaterFixture(t)
 	if _, err := fixture.repo.SQL().Exec("DROP TABLE audit_events"); err != nil {
 		t.Fatalf("drop audit_events: %v", err)
@@ -315,6 +319,7 @@ func TestApplyIsRefusedWhenItCannotBeRecorded(t *testing.T) {
 }
 
 func TestApplyRefusesWithoutAskingTheSidecar(t *testing.T) {
+	t.Parallel()
 	t.Run("a product the sidecar reports unavailable", func(t *testing.T) {
 		fixture := newUpdaterFixture(t)
 		status, body := fixture.apply(t, updater.ProductCPA)
@@ -367,6 +372,7 @@ func (upToDateRelease) Status(_ context.Context, product, _ string) (release.Pro
 }
 
 func TestUpdateOutcomeIsRecordedOnceEvenAcrossARestart(t *testing.T) {
+	t.Parallel()
 	fixture := newUpdaterFixture(t)
 	if status, body := fixture.apply(t, updater.ProductOMC); status != http.StatusAccepted {
 		t.Fatalf("status = %d %v", status, body)
@@ -388,6 +394,7 @@ func TestUpdateOutcomeIsRecordedOnceEvenAcrossARestart(t *testing.T) {
 }
 
 func TestInterruptedUpdateIsRecordedByTheNextProcess(t *testing.T) {
+	t.Parallel()
 	for _, product := range []string{updater.ProductOMC, updater.ProductCPA} {
 		t.Run(product, func(t *testing.T) {
 			fixture := newUpdaterFixture(t)
@@ -427,6 +434,7 @@ func TestInterruptedUpdateIsRecordedByTheNextProcess(t *testing.T) {
 }
 
 func TestARefusalAfterAdmissionIsThatAdmissionsOutcome(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		err        error
@@ -458,6 +466,7 @@ func TestARefusalAfterAdmissionIsThatAdmissionsOutcome(t *testing.T) {
 }
 
 func TestAnOutcomeOlderThanOneAuditPageIsStillFound(t *testing.T) {
+	t.Parallel()
 	fixture := newUpdaterFixture(t)
 	job := updater.Job{ID: "omc-7", Product: updater.ProductOMC, Stage: updater.StageDone}
 	fixture.handler.auditUpdateOutcome(job)
@@ -474,6 +483,7 @@ func TestAnOutcomeOlderThanOneAuditPageIsStillFound(t *testing.T) {
 }
 
 func TestShutdownEndsTheWaitForAnUpdateOutcome(t *testing.T) {
+	t.Parallel()
 	fixture := newUpdaterFixture(t)
 	if status, body := fixture.apply(t, updater.ProductOMC); status != http.StatusAccepted {
 		t.Fatalf("status = %d %v", status, body)
@@ -491,6 +501,7 @@ func TestShutdownEndsTheWaitForAnUpdateOutcome(t *testing.T) {
 // The mock the browser probes and the typed client's contract suite answer with is
 // this corpus; certifying it here is what keeps those layers on the handler's wire.
 func TestSystemUpdaterSharedWireContract(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../scripts/acceptance/contracts/system-updater.json")
 	if err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestResourceKeyPrefersCPAAuthIndex(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
@@ -29,6 +30,7 @@ func TestResourceKeyPrefersCPAAuthIndex(t *testing.T) {
 }
 
 func TestDiscoveryRedactsCredentialBearingURLs(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +80,7 @@ func TestDiscoveryRedactsCredentialBearingURLs(t *testing.T) {
 }
 
 func TestSourceSuggestionsSeparateTechnicalDriver(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +119,7 @@ func TestSourceSuggestionsSeparateTechnicalDriver(t *testing.T) {
 }
 
 func TestAuthFileDiscoveryDoesNotPersistAccountOrCredentialMetadata(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
@@ -147,6 +151,7 @@ func TestAuthFileDiscoveryDoesNotPersistAccountOrCredentialMetadata(t *testing.T
 }
 
 func TestFallbackIdentityIgnoresArrayPosition(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
@@ -169,6 +174,7 @@ func TestFallbackIdentityIgnoresArrayPosition(t *testing.T) {
 }
 
 func TestPublicURLDropsQueryAndFragment(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)

@@ -19,6 +19,7 @@ import (
 )
 
 func TestUsageIngestStatusReportsDisabledPipeline(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	response, payload := getJSON(t, client, baseURL+"/omc/api/v1/usage/ingest-status")
 	if response.StatusCode != http.StatusOK {
@@ -48,6 +49,7 @@ func (f *fakeUsagePipeline) RefreshNow(context.Context) (ingest.RefreshNowResult
 }
 
 func TestUsageIngestRefreshReportsDisabledIngestion(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	response, payload := postJSON(t, client, baseURL+"/omc/api/v1/usage/ingest/refresh")
 	if response.StatusCode != http.StatusOK {
@@ -63,6 +65,7 @@ func TestUsageIngestRefreshReportsDisabledIngestion(t *testing.T) {
 }
 
 func TestUsageIngestRefreshServesTheSyncResult(t *testing.T) {
+	t.Parallel()
 	pipeline := &fakeUsagePipeline{refresh: ingest.RefreshNowResult{
 		Enabled: true, Synced: true, Mode: "subscribe", Captured: 3, Decoded: 3,
 	}}
@@ -90,6 +93,7 @@ func TestUsageIngestRefreshServesTheSyncResult(t *testing.T) {
 // error status: the page still re-reads stored data and needs to say why it may
 // be incomplete.
 func TestUsageIngestRefreshReportsTransportFailure(t *testing.T) {
+	t.Parallel()
 	pipeline := &fakeUsagePipeline{
 		refresh:    ingest.RefreshNowResult{Enabled: true, Error: "connection refused"},
 		refreshErr: errors.New("connection refused"),
@@ -112,6 +116,7 @@ func TestUsageIngestRefreshReportsTransportFailure(t *testing.T) {
 }
 
 func TestUsageIngestRefreshRefusesOverlapWithConflict(t *testing.T) {
+	t.Parallel()
 	pipeline := &fakeUsagePipeline{refreshErr: ingest.ErrRefreshBusy}
 	client, baseURL, _ := startDashboardTestServer(t, nil, func(handler *Handler) {
 		handler.SetUsagePipeline(pipeline)
@@ -124,6 +129,7 @@ func TestUsageIngestRefreshRefusesOverlapWithConflict(t *testing.T) {
 }
 
 func TestUsageIngestRefreshRequiresSameOrigin(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	request, err := http.NewRequest(http.MethodPost, baseURL+"/omc/api/v1/usage/ingest/refresh", nil)
 	if err != nil {
@@ -236,6 +242,7 @@ func startFakeUsageIngest(t *testing.T, store *repository.Repository) *fakeUsage
 }
 
 func TestUsageIngestRefreshStoresRecordsBeforeItReportsSuccess(t *testing.T) {
+	t.Parallel()
 	var fixture *fakeUsageIngest
 	var store *repository.Repository
 	client, baseURL, _ := startDashboardTestServer(t, nil, func(handler *Handler) {

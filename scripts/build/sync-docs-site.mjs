@@ -602,8 +602,7 @@ function llmsIndex(lang, entries) {
   return `${lines.join('\n').trim()}\n`;
 }
 
-export async function syncDocsSite({ repoRoot }) {
-  const docsAppDir = path.join(repoRoot, 'apps', 'site', 'docs');
+export async function syncDocsSite({ repoRoot, docsAppDir = path.join(repoRoot, 'apps', 'site', 'docs') }) {
   const contentDir = path.join(docsAppDir, 'content', 'docs');
   const publicDir = path.join(docsAppDir, 'public');
   const publicImagesDir = path.join(publicDir, 'images');

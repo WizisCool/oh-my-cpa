@@ -81,6 +81,12 @@ function install(args) {
  * download: returns the process exit code.
  */
 export function installChromium({ runInstall = install, probeLaunch = canLaunchChromium, log = console } = {}) {
+  const cachedProbe = probeLaunch();
+  if (cachedProbe.ok) {
+    log.log('[chromium] cached browser launches immediately; install skipped');
+    return 0;
+  }
+
   const filesOnly = runInstall([]);
   if (!filesOnly.ok) {
     log.error('[chromium] the browser download failed');

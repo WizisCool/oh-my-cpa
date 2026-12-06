@@ -32,6 +32,7 @@ func getDashboardJSON(t *testing.T, client *http.Client, url string) dashboardRe
 }
 
 func TestDashboardRejectsInvalidWindows(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	base := baseURL + "/omc/api/v1/management/dashboard"
 
@@ -50,6 +51,7 @@ func TestDashboardRejectsInvalidWindows(t *testing.T) {
 }
 
 func TestDashboardDefaultsTo24hAndReportsZeroState(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	response, payload := getJSON(t, client, baseURL+"/omc/api/v1/management/dashboard")
 	if response.StatusCode != http.StatusOK {
@@ -78,6 +80,7 @@ func TestDashboardDefaultsTo24hAndReportsZeroState(t *testing.T) {
 }
 
 func TestDashboardAggregatesStoredRequestsAndTokens(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	base := time.Now().UTC().Add(-30 * time.Minute).Truncate(time.Minute)
 	seedEvents(t, repo, base, []repository.UsageDecoded{
@@ -125,6 +128,7 @@ func TestDashboardAggregatesStoredRequestsAndTokens(t *testing.T) {
 }
 
 func TestDashboardFiltersByClientAPIKey(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	base := time.Now().UTC().Add(-20 * time.Minute).Truncate(time.Minute)
 
@@ -165,6 +169,7 @@ func TestDashboardFiltersByClientAPIKey(t *testing.T) {
 }
 
 func TestDashboardUsesRollupOnceAggregated(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
 	seedEvents(t, repo, base, []repository.UsageDecoded{
@@ -204,6 +209,7 @@ func TestDashboardUsesRollupOnceAggregated(t *testing.T) {
 // coarser than the fact grain, so slicing it is honest and the answer must not
 // fall back to scanning every request record.
 func TestDashboardUsesRollupForCoarseGrids(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	// Well inside the 30d window: a base exactly at the boundary would fall
 	// before `from` and be invisible to the query.
@@ -238,6 +244,7 @@ func TestDashboardUsesRollupForCoarseGrids(t *testing.T) {
 // first usage ever recorded and still reads it after retention has deleted the
 // request records, on every panel that draws a window.
 func TestDashboardAllTimeWindowOutlivesRequestRecords(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	ctx := context.Background()
 	old := time.Now().UTC().Add(-500 * 24 * time.Hour).Truncate(24 * time.Hour).Add(3 * time.Hour)
@@ -318,6 +325,7 @@ func TestDashboardAllTimeWindowOutlivesRequestRecords(t *testing.T) {
 }
 
 func TestDashboardCustomRangeAccepted(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	base := now.Add(-3 * time.Hour)
@@ -344,6 +352,7 @@ func TestDashboardCustomRangeAccepted(t *testing.T) {
 }
 
 func TestCacheRateNeverDoubleCountsOverlappingFields(t *testing.T) {
+	t.Parallel()
 	// CPA reports cached_tokens and cache_read_tokens for the same event; they
 	// overlap. Summing them produced a 175% "cache rate" in the field.
 	totals := repository.UsageTotals{
@@ -364,6 +373,7 @@ func TestCacheRateNeverDoubleCountsOverlappingFields(t *testing.T) {
 }
 
 func TestCacheRateEdgeCases(t *testing.T) {
+	t.Parallel()
 	// Older CPA payloads carry only cached_tokens.
 	numerator, denominator := cacheRateParts(repository.UsageTotals{
 		InputTokens: 1000, TotalTokens: 1200, CachedTokens: 250,
@@ -401,6 +411,7 @@ func TestCacheRateEdgeCases(t *testing.T) {
 }
 
 func TestDashboardCacheRateIsBounded(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	seedEvents(t, repo, now, []repository.UsageDecoded{
@@ -432,6 +443,7 @@ func TestDashboardCacheRateIsBounded(t *testing.T) {
 }
 
 func TestDashboardCacheRateNeverReachesOneHundred(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	// A payload whose cache read equals the whole prompt: physically impossible
@@ -470,6 +482,7 @@ func TestDashboardCacheRateNeverReachesOneHundred(t *testing.T) {
 // provider column, so a mixed window cannot be split by accounting convention;
 // making the number exact needs a rollup schema change (see cacheRateParts).
 func TestDashboardCacheRateStaysBoundedForMixedConventions(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	seedEvents(t, repo, now, []repository.UsageDecoded{
@@ -505,6 +518,7 @@ func TestDashboardCacheRateStaysBoundedForMixedConventions(t *testing.T) {
 }
 
 func TestDashboardSeriesIsZeroFilledAndStableAcrossRefresh(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	// Two records sitting in the same recent bucket: a GROUP BY would return a
@@ -555,6 +569,7 @@ func TestDashboardSeriesIsZeroFilledAndStableAcrossRefresh(t *testing.T) {
 // that matters is that it never disagrees with the full response about the
 // numbers the KPI tiles print.
 func TestDashboardTailMatchesFullWindowNumbers(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	seedEvents(t, repo, now, []repository.UsageDecoded{
@@ -628,6 +643,7 @@ func TestDashboardTailMatchesFullWindowNumbers(t *testing.T) {
 // A window with no traffic still answers with a grid, because the client splices
 // on bucket positions rather than on "did anything arrive".
 func TestDashboardTailKeepsAnEmptyWindowRenderable(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	response, payload := getJSON(t, client, baseURL+"/omc/api/v1/management/dashboard/tail?preset=1h")
 	if response.StatusCode != http.StatusOK {
@@ -655,6 +671,7 @@ func TestDashboardTailKeepsAnEmptyWindowRenderable(t *testing.T) {
 }
 
 func TestDashboardTailRejectsInvalidWindows(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	base := baseURL + "/omc/api/v1/management/dashboard/tail"
 	for name, url := range map[string]string{
@@ -670,6 +687,7 @@ func TestDashboardTailRejectsInvalidWindows(t *testing.T) {
 }
 
 func TestFillDashboardBucketsFoldsEdgeBuckets(t *testing.T) {
+	t.Parallel()
 	const bucket = int64(60000)
 	from := bucket*10 + 500 // unaligned start
 	to := bucket * 14
@@ -721,6 +739,7 @@ func TestFillDashboardBucketsFoldsEdgeBuckets(t *testing.T) {
 // own cache rate (computed via cacheRateParts, nil when there are no prompt
 // tokens), and its own cost.
 func TestDashboardSeriesCarriesPerBucketCacheAndCost(t *testing.T) {
+	t.Parallel()
 	const bucket = int64(60_000)
 	from := bucket * 10
 	to := bucket * 16
@@ -805,6 +824,7 @@ func TestDashboardSeriesCarriesPerBucketCacheAndCost(t *testing.T) {
 }
 
 func TestDashboardEndpointSeriesIncludesPerBucketCacheRate(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC().Truncate(time.Minute)
 	seedEvents(t, repo, now, []repository.UsageDecoded{
@@ -849,6 +869,7 @@ func TestDashboardEndpointSeriesIncludesPerBucketCacheRate(t *testing.T) {
 }
 
 func TestDashboardBucketWidthStaysReadable(t *testing.T) {
+	t.Parallel()
 	// The contract is a bounded point count on a friendly step, not one exact
 	// width per window.
 	for _, span := range []time.Duration{
@@ -875,6 +896,7 @@ func TestDashboardBucketWidthStaysReadable(t *testing.T) {
 // A range with no end is open-ended: the end tracks the current time, so the
 // newest bucket keeps appearing without the user touching anything.
 func TestDashboardOpenEndedWindowTracksNow(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	seedEvents(t, repo, now, []repository.UsageDecoded{
@@ -911,6 +933,7 @@ func TestDashboardOpenEndedWindowTracksNow(t *testing.T) {
 // minutes would be too narrow to read as a trend; an hour is too coarse to
 // feel live.
 func TestDashboardRealtimePresetIsFifteenMinutes(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	seedEvents(t, repo, now, []repository.UsageDecoded{
@@ -956,6 +979,7 @@ func TestDashboardRealtimePresetIsFifteenMinutes(t *testing.T) {
 // from the elapsed stretch so minutes after midnight do not collapse into a single
 // 30-minute point, and compare against the same elapsed stretch of the previous unit.
 func TestDashboardCalendarPresetsFollowTheCivilDay(t *testing.T) {
+	t.Parallel()
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatal(err)

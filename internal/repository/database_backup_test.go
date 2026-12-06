@@ -11,6 +11,7 @@ import (
 )
 
 func TestDatabaseSnapshotPreservesWALAndMigrationHistory(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	directory := t.TempDir()
 	cipher, _ := appcrypto.New("database-backup-test-master-key-0123456789")

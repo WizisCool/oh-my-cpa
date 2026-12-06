@@ -11,6 +11,7 @@ import (
 )
 
 func TestConcurrentAggregateUsageGrainIsAtomicAndExact(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 8, 31, 10, 0, 0, 0, time.UTC)

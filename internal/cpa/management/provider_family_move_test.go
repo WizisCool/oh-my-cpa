@@ -12,6 +12,7 @@ import (
 )
 
 func TestMoveProviderFamilyKeepsUnrelatedStoredGroupsAndUsesOneGuardedWrite(t *testing.T) {
+	t.Parallel()
 	const sourceJSON = `[
 	 {"name":"hidden","base-url":"https://hidden.test","keys":[{"api-key":"unusable-key","operator-setting":true}]},
 	 {"name":"team","base-url":"https://relay.test","priority":3,"keys":[{"api-key":"first"},{"api-key":"moved","weight":2},{"api-key":"last"}]}
@@ -88,6 +89,7 @@ func TestMoveProviderFamilyKeepsUnrelatedStoredGroupsAndUsesOneGuardedWrite(t *t
 }
 
 func TestMoveProviderFamilyRefusesAHiddenSourceDuplicate(t *testing.T) {
+	t.Parallel()
 	gateway := &groupsGateway{
 		family:  "claude",
 		stored:  `[{"name":"team","base-url":"https://relay.test","keys":[{"api-key":"duplicate"},{"api-key":"duplicate"}]}]`,
@@ -108,6 +110,7 @@ func TestMoveProviderFamilyRefusesAHiddenSourceDuplicate(t *testing.T) {
 }
 
 func TestMoveProviderFamilyBackupFailureAndRevisionConflict(t *testing.T) {
+	t.Parallel()
 	for _, failBackup := range []bool{true, false} {
 		t.Run(map[bool]string{true: "backup", false: "revision"}[failBackup], func(t *testing.T) {
 			writes := 0

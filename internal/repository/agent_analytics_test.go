@@ -9,6 +9,7 @@ import (
 )
 
 func TestAgentAggregateBoundedGroupsPreserveTotals(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	anchor := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)

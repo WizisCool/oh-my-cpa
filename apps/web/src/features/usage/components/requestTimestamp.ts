@@ -1,4 +1,5 @@
 import { getTimeZone } from '../../../shared/utils/time';
+import { registerTestResetter } from '../../../shared/utils/testReset';
 
 const PARTS: Intl.DateTimeFormatOptions = {
   year: 'numeric',
@@ -12,6 +13,11 @@ const PARTS: Intl.DateTimeFormatOptions = {
 
 let formatterZone = '';
 let formatter: Intl.DateTimeFormat | undefined;
+
+registerTestResetter(() => {
+  formatterZone = '';
+  formatter = undefined;
+});
 
 // One formatter per display zone, reused for every row. Constructing a zoned date
 // per row resolves the zone again each time, and a scrolling request list formats

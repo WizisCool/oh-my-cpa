@@ -12,6 +12,7 @@ import (
 )
 
 func TestParseAntigravitySubscription(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, payload, planType, tier string }{
 		{"free", `{"currentTier":{"id":"free-tier"}}`, "free", "free"},
 		{"paid wins", `{"currentTier":{"id":"free-tier"},"paidTier":{"id":"g1-ultra-tier"}}`, "ultra", "elite"},
@@ -40,6 +41,7 @@ func TestParseAntigravitySubscription(t *testing.T) {
 }
 
 func TestParseXaiSubscription(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, user, settings, label, tier string }{
 		{"display wins", `{"subscriptionTier":"SUPERGROK_HEAVY"}`, `{"subscription_tier_display":"SuperGrok Heavy"}`, "SuperGrok Heavy", "elite"},
 		{"snake case", `{"subscription_tier":"supergrok"}`, `{}`, "supergrok", "premium"},
@@ -64,6 +66,7 @@ func TestParseXaiSubscription(t *testing.T) {
 }
 
 func TestSubscriptionRequestsAndIndependentFailures(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []string{"antigravity", "xai"} {
 		for _, hasSubscriptionFailure := range []bool{false, true} {
 			t.Run(provider+map[bool]string{true: " failed", false: " live"}[hasSubscriptionFailure], func(t *testing.T) {
@@ -152,6 +155,7 @@ func TestSubscriptionRequestsAndIndependentFailures(t *testing.T) {
 }
 
 func TestAdditionalQuotaEndpointBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, endpoint := range []string{MetaUsageURL, XaiSubscriptionURL, XaiSettingsURL, AntigravitySubscriptionURL} {
 		if !IsAllowedQuotaURL(endpoint) {
 			t.Errorf("endpoint refused: %s", endpoint)

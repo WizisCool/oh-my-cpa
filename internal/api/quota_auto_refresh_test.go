@@ -155,6 +155,7 @@ func setAutoRefreshPolicy(t *testing.T, handler *Handler, policy string) {
 }
 
 func TestQuotaAutoRefreshDefaultsReadResetsAndASixHourSchedule(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -177,6 +178,7 @@ func TestQuotaAutoRefreshDefaultsReadResetsAndASixHourSchedule(t *testing.T) {
 }
 
 func TestQuotaAutoRefreshReadsOnceAfterAReset(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -219,6 +221,7 @@ func TestQuotaAutoRefreshReadsOnceAfterAReset(t *testing.T) {
 }
 
 func TestQuotaAutoRefreshDoesNotRepeatAFailedRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}, isUsageFailed: true}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -247,6 +250,7 @@ func TestQuotaAutoRefreshDoesNotRepeatAFailedRead(t *testing.T) {
 }
 
 func TestQuotaAutoRefreshFollowsTheStoredPolicy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -278,6 +282,7 @@ func TestQuotaAutoRefreshFollowsTheStoredPolicy(t *testing.T) {
 }
 
 func TestQuotaAutoRefreshPreferenceIsValidatedOnWrite(t *testing.T) {
+	t.Parallel()
 	handler := testHandler(t, "")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -315,6 +320,7 @@ func TestQuotaAutoRefreshPreferenceIsValidatedOnWrite(t *testing.T) {
 }
 
 func TestQuotaAutoRefreshClearsOnlyRecoveredCooldowns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -391,6 +397,7 @@ func cooldownEvidenceRows(t *testing.T, handler *Handler, authIndex string) int 
 }
 
 func TestQuotaAutoRefreshDoesNotClearExpiredCredentialWithActiveModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -410,6 +417,7 @@ func TestQuotaAutoRefreshDoesNotClearExpiredCredentialWithActiveModel(t *testing
 }
 
 func TestQuotaOverviewReportsModelCooldownWithoutBlockingCredential(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -460,6 +468,7 @@ func TestQuotaOverviewReportsModelCooldownWithoutBlockingCredential(t *testing.T
 // case after OMC had already stored events: both spellings of one model must read as one
 // resting model, with the later recovery time and the newest spelling.
 func TestQuotaOverviewMergesCooldownSpellingsOfOneModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	handler := newQuotaAutoRefreshHandler(t, &quotaAutoRefreshFixture{reads: map[string]int{}})
 	nowMS := time.Now().UnixMilli()
@@ -515,6 +524,7 @@ func TestQuotaOverviewMergesCooldownSpellingsOfOneModel(t *testing.T) {
 }
 
 func TestQuotaReadDoesNotClearActiveModelCooldown(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -537,6 +547,7 @@ func TestQuotaReadDoesNotClearActiveModelCooldown(t *testing.T) {
 }
 
 func TestQuotaReadKeepsACredentialResetWhileAnotherModelMayBeResting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -567,6 +578,7 @@ func TestQuotaReadKeepsACredentialResetWhileAnotherModelMayBeResting(t *testing.
 }
 
 func TestQuotaReadReleasesACooldownOnceCapacityIsBack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -601,6 +613,7 @@ func TestQuotaReadReleasesACooldownOnceCapacityIsBack(t *testing.T) {
 }
 
 func TestQuotaReadKeepsTheCooldownWhileAWindowIsUsedUp(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}, isUsageExhausted: true}
 	handler := newQuotaAutoRefreshHandler(t, fixture)
@@ -640,6 +653,7 @@ func automaticCooldownClears(t *testing.T, handler *Handler) map[string]string {
 }
 
 func TestQuotaRefreshPublishesManagementQuotaStateSync(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &quotaAutoRefreshFixture{reads: map[string]int{}}
 	handler := newQuotaAutoRefreshHandler(t, fixture)

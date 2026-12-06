@@ -11,6 +11,7 @@ import (
 )
 
 func TestPluginHostRefusesUnparseableScriptOverHTTP(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, _ := startPluginTestServer(t)
 
 	response, body := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/plugin-host/v0/resource/plugins/logger/broken.js", "")
@@ -27,6 +28,7 @@ func TestPluginHostRefusesUnparseableScriptOverHTTP(t *testing.T) {
 }
 
 func TestPluginHostServesThePluginPageRebasedOntoTheConsole(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 
 	resp, body := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/plugin-host/v0/resource/plugins/logger/console", "")
@@ -79,6 +81,7 @@ func TestPluginHostServesThePluginPageRebasedOntoTheConsole(t *testing.T) {
 }
 
 func TestPluginHostCallsPluginRoutesWithTheServerSideKey(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, state := startPluginTestServer(t)
 
 	request, _ := http.NewRequest(http.MethodPost, baseURL+"/omc/api/v1/plugin-host/v0/management/logger/credentials?id=7", strings.NewReader(`{"label":"a"}`))
@@ -131,6 +134,7 @@ func TestPluginHostCallsPluginRoutesWithTheServerSideKey(t *testing.T) {
 }
 
 func TestPluginHostRefusesWhatIsNotAPluginRoute(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 
 	// Trusting installed pages does not permit arbitrary URLs or outbound API-call
@@ -159,6 +163,7 @@ func TestPluginHostRefusesWhatIsNotAPluginRoute(t *testing.T) {
 }
 
 func TestPluginHostRequiresTheConsoleSession(t *testing.T) {
+	t.Parallel()
 	_, baseURL, _, state := startPluginTestServer(t)
 
 	for _, target := range []string{"/v0/resource/plugins/logger/console", "/v0/management/logger/status", "/v0/management/config", "/v8/management/config/api-keys", "/v1/models"} {
@@ -189,6 +194,7 @@ func TestPluginHostRequiresTheConsoleSession(t *testing.T) {
 // A key mistyped into a plugin page must fail there, without becoming a failed
 // CPA authentication from the console's address.
 func TestPluginHostRefusesWrongPageCredentialsBeforeCPA(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 	for _, target := range []string{"/v0/management/plugins/example/state", "/v0/management/config", "/v8/management/config/api-keys"} {
 		for _, credential := range []struct{ header, value string }{
@@ -226,6 +232,7 @@ func TestPluginHostRefusesWrongPageCredentialsBeforeCPA(t *testing.T) {
 }
 
 func TestPluginHostNativeStartupRequestChain(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, state := startPluginTestServer(t)
 	host := baseURL + "/omc/api/v1/plugin-host"
 	for _, step := range []struct{ method, target, credential, body, want string }{
@@ -285,6 +292,7 @@ func TestPluginHostNativeStartupRequestChain(t *testing.T) {
 }
 
 func TestPluginHostModelsNeverSubstituteManagementCredentials(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, _ := startPluginTestServer(t)
 	for _, credential := range []string{"", "cpa-secret-key", "wrong-client-key"} {
 		request, _ := http.NewRequest(http.MethodGet, baseURL+"/omc/api/v1/plugin-host/v1/models", nil)
@@ -303,6 +311,7 @@ func TestPluginHostModelsNeverSubstituteManagementCredentials(t *testing.T) {
 }
 
 func TestPluginHostAuditsReadsFailClosed(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"attempt", "success"} {
 		t.Run(phase, func(t *testing.T) {
 			client, baseURL, repo, state := startPluginTestServer(t)
@@ -326,6 +335,7 @@ func TestPluginHostAuditsReadsFailClosed(t *testing.T) {
 }
 
 func TestPluginHostNativeWriteGateAndCredentialRefusal(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, state := startPluginTestServer(t)
 	request, _ := http.NewRequest(http.MethodPatch, baseURL+"/omc/api/v1/plugin-host/v0/management/auth-files/status", strings.NewReader(`{"disabled":true}`))
 	request.Header.Set("Origin", baseURL)
@@ -358,6 +368,7 @@ func TestPluginHostNativeWriteGateAndCredentialRefusal(t *testing.T) {
 }
 
 func TestPluginHostRebasesOnlySupportedReferences(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"/omc/api/v1/plugin-host", "/console/custom/api/v1/plugin-host", "/api/v1/plugin-host"} {
 		input := `const config="/v0/management/config";const groups='/v8/management/config/api-keys';const models="/v1/models?kind=a";const remote="https://other.example/v8/management/config";const already="` + prefix + `/v0/management/config";const chat="/v1/chat/completions";`
 		output := string(rebasePluginReferences([]byte(input), prefix))
@@ -373,6 +384,7 @@ func TestPluginHostRebasesOnlySupportedReferences(t *testing.T) {
 }
 
 func TestPluginHostWriteAuditOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"attempt", "success"} {
 		t.Run(phase, func(t *testing.T) {
 			client, baseURL, repo, state := startPluginTestServer(t)
@@ -394,6 +406,7 @@ func TestPluginHostWriteAuditOutcomes(t *testing.T) {
 }
 
 func TestPluginHostNativeWriteFailsClosedOnBackupFailure(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, state := startPluginTestServer(t)
 	_, err := repo.SQL().Exec(`CREATE TRIGGER reject_plugin_backup BEFORE INSERT ON cpa_config_backups BEGIN SELECT RAISE(FAIL, 'backup unavailable'); END`)
 	if err != nil {
@@ -411,6 +424,7 @@ func TestPluginHostNativeWriteFailsClosedOnBackupFailure(t *testing.T) {
 }
 
 func TestPluginHostRejectsCrossOriginWrites(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, state := startPluginTestServer(t)
 	for _, target := range []string{"/v0/management/plugins/example/run", "/v8/management/config"} {
 		request, _ := http.NewRequest(http.MethodPost, baseURL+"/omc/api/v1/plugin-host"+target, strings.NewReader(`{}`))
@@ -432,6 +446,7 @@ func TestPluginHostRejectsCrossOriginWrites(t *testing.T) {
 }
 
 func TestPluginHostAuditOmitsCallerPathsAndQueries(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, _ := startPluginTestServer(t)
 	for _, suffix := range []string{
 		"/v8/management/config/api-keys/synthetic-path-secret?token=synthetic-query-secret",
@@ -463,6 +478,7 @@ func TestPluginHostAuditOmitsCallerPathsAndQueries(t *testing.T) {
 }
 
 func TestPluginHostManagementCredentialPrecedence(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, _ := startPluginTestServer(t)
 	for _, credential := range []struct {
 		authorization string
@@ -486,6 +502,7 @@ func TestPluginHostManagementCredentialPrecedence(t *testing.T) {
 }
 
 func TestPluginHostManagementHEAD(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, _ := startPluginTestServer(t)
 	response, body := doJSON(t, client, http.MethodHead, baseURL+"/omc/api/v1/plugin-host/v0/management/config", "")
 	if response.StatusCode != http.StatusOK || len(body) != 0 || response.Header.Get("Cache-Control") != "no-store" {

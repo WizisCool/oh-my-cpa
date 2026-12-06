@@ -12,6 +12,7 @@ import (
 // storage. The console can only mirror it there if it can read it, so this read
 // exists; it is a credential reveal and answers only when its audit was written.
 func TestCPACredentialRevealServesTheStoredKeyAndAuditsIt(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, _ := startPluginTestServer(t)
 
 	response, body := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/cpa-credential", "")
@@ -57,6 +58,7 @@ func TestCPACredentialRevealServesTheStoredKeyAndAuditsIt(t *testing.T) {
 
 // The reveal is a credential read: an audit store that cannot record it withholds the key.
 func TestCPACredentialRevealWithholdsTheKeyWhenTheAuditFails(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, _ := startPluginTestServer(t)
 
 	if _, err := repo.SQL().Exec("DROP TABLE audit_events"); err != nil {

@@ -14,6 +14,7 @@ import (
 )
 
 func TestVertexAPIKeyAndModelOpenAPIOptionsRoundTrip(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	*fixture.state.providerList("vertex") = []map[string]any{{
@@ -61,6 +62,7 @@ func TestVertexAPIKeyAndModelOpenAPIOptionsRoundTrip(t *testing.T) {
 }
 
 func TestProviderFamilyMoveKeepsOnlySupportedOpenAPIPolicy(t *testing.T) {
+	t.Parallel()
 	isOpenAPI := false
 	source := []management.ModelAlias{{Name: "partner/model", Alias: "one", OpenAPI: &isOpenAPI}}
 	vertex := supportedProviderMoveModels(append([]management.ModelAlias{}, source...), "vertex")
@@ -76,6 +78,7 @@ func TestProviderFamilyMoveKeepsOnlySupportedOpenAPIPolicy(t *testing.T) {
 }
 
 func TestVertexOpenAPIReadbackRefusesDroppedPolicy(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v8/management/config/config-version":
@@ -105,6 +108,7 @@ func TestVertexOpenAPIReadbackRefusesDroppedPolicy(t *testing.T) {
 }
 
 func TestVertexGroupedUpdateVerifiesSliceWithFollowingNeighborGroup(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.storedGroups = map[string][]map[string]any{
@@ -145,6 +149,7 @@ func TestVertexGroupedUpdateVerifiesSliceWithFollowingNeighborGroup(t *testing.T
 }
 
 func TestVertexGroupedUpdateReadFailureQueuesAndRecoversOnlyAfterBothChecksPass(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	ctx := context.Background()
 	fixture.state.mu.Lock()
@@ -235,6 +240,7 @@ func TestVertexGroupedUpdateReadFailureQueuesAndRecoversOnlyAfterBothChecksPass(
 }
 
 func TestVertexGroupedReadbackRequiresRuntimeOpenAPIMatch(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	ctx := context.Background()
 	fixture.state.mu.Lock()

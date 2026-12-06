@@ -30,6 +30,7 @@ func decompressBody(t *testing.T, data []byte) []byte {
 }
 
 func TestGzipNegotiation(t *testing.T) {
+	t.Parallel()
 	for _, entry := range []struct {
 		header     string
 		isAccepted bool
@@ -54,6 +55,7 @@ func TestGzipNegotiation(t *testing.T) {
 }
 
 func TestJSONCompressionPreservesResponsesAndSkipsStreamingAndDownloads(t *testing.T) {
+	t.Parallel()
 	payload := `{"data":"` + strings.Repeat("usage", 1000) + `"}`
 	for _, entry := range []struct {
 		name, method, encoding, contentType, disposition, cacheControl, contentEncoding, cookie, rangeHeader string
@@ -126,6 +128,7 @@ func TestJSONCompressionPreservesResponsesAndSkipsStreamingAndDownloads(t *testi
 }
 
 func TestCompressionForwardsImmediateSSEFlushAndResponseController(t *testing.T) {
+	t.Parallel()
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/omc/api/v1/agent/runs/test", nil)
 	request.Header.Set("Accept-Encoding", "gzip")
@@ -149,6 +152,7 @@ func TestCompressionForwardsImmediateSSEFlushAndResponseController(t *testing.T)
 }
 
 func TestStaticCompressionCacheIsBoundedAndConcurrent(t *testing.T) {
+	t.Parallel()
 	payload := []byte(strings.Repeat("const data = 'fixture';\n", 1000))
 	cache := assetGzipCache{assets: make(map[string][]byte), limit: 1024}
 	start := make(chan struct{})
@@ -189,6 +193,7 @@ func TestStaticCompressionCacheIsBoundedAndConcurrent(t *testing.T) {
 }
 
 func TestStaticCompressionRunsOutsideCacheLock(t *testing.T) {
+	t.Parallel()
 	cache := assetGzipCache{assets: make(map[string][]byte), limit: 1024}
 	payload := []byte("compressed fixture")
 	compressed := cache.getOrCompressAsset("fixture.js", func() []byte {
@@ -212,6 +217,7 @@ func TestStaticCompressionRunsOutsideCacheLock(t *testing.T) {
 }
 
 func TestStaticCompressionRechecksAnInFlightMiss(t *testing.T) {
+	t.Parallel()
 	cache := assetGzipCache{assets: make(map[string][]byte), limit: 1024}
 	published := []byte("published fixture")
 	compressed := cache.getOrCompressAsset("fixture.js", func() []byte {
@@ -233,6 +239,7 @@ func TestStaticCompressionRechecksAnInFlightMiss(t *testing.T) {
 }
 
 func TestStaticGETAndHEADHaveMatchingHeaders(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range []struct {
 		name, body, mediaType, encoding string
 	}{
@@ -278,6 +285,7 @@ func TestStaticGETAndHEADHaveMatchingHeaders(t *testing.T) {
 }
 
 func TestRouterCompressesAPIUnderConfiguredBasePath(t *testing.T) {
+	t.Parallel()
 	for _, base := range []string{"/", "/omc"} {
 		handler := testHandler(t, base)
 		request := httptest.NewRequest(http.MethodGet, strings.TrimSuffix(base, "/")+"/api/healthz", nil)
@@ -298,6 +306,7 @@ func TestRouterCompressesAPIUnderConfiguredBasePath(t *testing.T) {
 }
 
 func TestExplicitCredentialRevealIsNotCompressed(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"true", "TRUE", "TrUe"} {
 		request := httptest.NewRequest(http.MethodGet, "/omc/api/v1/management/api-keys?include_keys="+value, nil)
 		request.Header.Set("Accept-Encoding", "gzip")

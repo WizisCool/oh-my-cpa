@@ -3,6 +3,7 @@ package auth
 import "testing"
 
 func TestCapabilityIdentityUsesTheExistingAuthority(t *testing.T) {
+	t.Parallel()
 	current, _ := New("management-key-one", "/omc", "")
 	same, _ := New("management-key-one", "/different", "")
 	rotated, _ := New("management-key-two", "/omc", "")

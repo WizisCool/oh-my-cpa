@@ -13,6 +13,7 @@ import (
 // Pricing persistence round-trips and the cost query that powers the dashboard:
 // unpriced events count separately instead of quietly adding zero.
 func TestPricingRoundTripAndUsageCost(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -104,6 +105,7 @@ func TestPricingRoundTripAndUsageCost(t *testing.T) {
 // last_success_at_ms; the pricing page then failed with a 500. Repeat syncs must
 // update the success timestamp, and a failed sync must keep the last good one.
 func TestSavePricingSyncStateSurvivesRepeatedUpserts(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	first := int64(1788935416510)
@@ -150,6 +152,7 @@ func TestSavePricingSyncStateSurvivesRepeatedUpserts(t *testing.T) {
 // defective upsert hold TEXT in an INTEGER column. Reading them must degrade to
 // "no recorded success" instead of failing, and the next sync must heal the row.
 func TestGetPricingSyncStateToleratesCorruptSuccessTimestamp(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	success := int64(1788935416510)
@@ -185,6 +188,7 @@ func TestGetPricingSyncStateToleratesCorruptSuccessTimestamp(t *testing.T) {
 
 // Migration 016 normalises the stored damage so no reader has to guess.
 func TestMigrationRepairsCorruptPricingSyncState(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	if _, err := repo.SQL().ExecContext(ctx, `INSERT INTO pricing_sync_state (
@@ -227,6 +231,7 @@ func TestMigrationRepairsCorruptPricingSyncState(t *testing.T) {
 // 500, against a populated database, while every unit test passed because they run
 // on an empty event table where the aggregate is NULL.
 func TestQueryUsageCostWindowBuckets(t *testing.T) {
+	t.Parallel()
 	r := usageTestRepository(t)
 	ctx := context.Background()
 	const bucket = int64(60_000)

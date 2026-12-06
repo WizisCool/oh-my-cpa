@@ -12,6 +12,7 @@ import (
 )
 
 func TestSeedQuotaObservationsIncludeScopedAndPreviousCycles(t *testing.T) {
+	t.Parallel()
 	repo, _, _ := seededDatabase(t)
 	ctx := context.Background()
 	latest, err := repo.GetLatestQuotaSnapshots(ctx, []string{"auth-codex-01", "auth-codex-02", "auth-claude-01", "auth-antigravity-01"})
@@ -100,6 +101,7 @@ func TestSeedQuotaObservationsIncludeScopedAndPreviousCycles(t *testing.T) {
 }
 
 func TestSeedQuotaObservationsWrapCancellation(t *testing.T) {
+	t.Parallel()
 	repo, now, _ := seededDatabase(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -110,6 +112,7 @@ func TestSeedQuotaObservationsWrapCancellation(t *testing.T) {
 }
 
 func TestSaveDemoQuotaSnapshotWrapMarshalFailure(t *testing.T) {
+	t.Parallel()
 	usedPercent := math.NaN()
 	err := saveDemoQuotaSnapshot(context.Background(), nil, "auth-test", "codex", nil, []quota.QuotaWindow{{UsedPercent: &usedPercent}}, 1)
 	var marshalError *json.UnsupportedValueError

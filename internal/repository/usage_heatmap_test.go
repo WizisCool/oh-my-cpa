@@ -63,6 +63,7 @@ func insertAt(t *testing.T, repo *Repository, id string, at time.Time, tokens in
 }
 
 func TestQueryDailyTokenTotalsSplitsAFractionalOffsetMidnight(t *testing.T) {
+	t.Parallel()
 	// The defect this pins: a whole-hour rollup row cannot straddle a local midnight
 	// at a fractional offset, so an implementation that groups bucket starts by an
 	// offset-shifted key reports these two events on the same day. India is UTC+5:30,
@@ -95,6 +96,7 @@ func TestQueryDailyTokenTotalsSplitsAFractionalOffsetMidnight(t *testing.T) {
 }
 
 func TestQueryDailyTokenTotalsExcludesTrafficOutsideTheWindows(t *testing.T) {
+	t.Parallel()
 	// Two temptations are pinned here. A window's `from` may sit mid-hour, and a
 	// query that widens its range to an hour boundary would pull in traffic before the
 	// window; and a record after the last window's end must not count at all, which is
@@ -128,6 +130,7 @@ func TestQueryDailyTokenTotalsExcludesTrafficOutsideTheWindows(t *testing.T) {
 }
 
 func TestQueryDailyTokenTotalsCountsEveryRecordOnceWhenTimestampsArriveOutOfOrder(t *testing.T) {
+	t.Parallel()
 	// CPA event times can arrive slightly out of order, and the hourly rollup is not
 	// disjoint from a timestamp boundary: fold an event at 10:50, then insert an
 	// unaggregated event at 10:30, and a hybrid read would count 10:50 from the rollup
@@ -154,6 +157,7 @@ func TestQueryDailyTokenTotalsCountsEveryRecordOnceWhenTimestampsArriveOutOfOrde
 }
 
 func TestQueryDailyTokenTotalsIgnoresAnotherInstancesRecords(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	at := time.Date(2026, 9, 14, 8, 0, 0, 0, time.UTC)
@@ -180,6 +184,7 @@ func TestQueryDailyTokenTotalsIgnoresAnotherInstancesRecords(t *testing.T) {
 }
 
 func TestQueryDailyTokenTotalsHandlesDaylightSavingDays(t *testing.T) {
+	t.Parallel()
 	// A local day is not always 24 hours. The windows come from the zone's own rules,
 	// so an event placed just inside each end of the transition day must land on it
 	// rather than on its neighbour.
@@ -236,6 +241,7 @@ func TestQueryDailyTokenTotalsHandlesDaylightSavingDays(t *testing.T) {
 }
 
 func TestQueryDailyTokenTotalsRejectsInvalidWindows(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	for _, window := range []UsageDayWindow{
@@ -254,6 +260,7 @@ func TestQueryDailyTokenTotalsRejectsInvalidWindows(t *testing.T) {
 }
 
 func TestQueryDailyTokenTotalsReportsDaysThatCarriedNothing(t *testing.T) {
+	t.Parallel()
 	// The strip's shape is its span, so a day with no traffic must come back as a
 	// present, zeroed entry rather than being absent: the client would otherwise have
 	// to reconstruct the gap, and a shift in the pairing would be invisible.
@@ -284,6 +291,7 @@ func TestQueryDailyTokenTotalsReportsDaysThatCarriedNothing(t *testing.T) {
 }
 
 func TestFirstUsageEventMSIsInstanceScopedAndDistinguishesEmptyFromEpoch(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 
@@ -332,6 +340,7 @@ func TestFirstUsageEventMSIsInstanceScopedAndDistinguishesEmptyFromEpoch(t *test
 }
 
 func TestQueryDailyTokenTotalsCountsEveryRequestExactlyOnceAcrossTheSpan(t *testing.T) {
+	t.Parallel()
 	// Both edges of every window are populated, one unit each, and the windows are
 	// contiguous - so the strip's own total is the number of records written. Anything
 	// counted twice, dropped, or attributed to a day outside the span moves that sum.

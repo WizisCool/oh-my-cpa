@@ -69,6 +69,7 @@ func readManifest(t *testing.T) pwaManifest {
 // The manifest is the install contract, so its members are asserted rather than
 // assumed from the file existing.
 func TestManifestIsInstallable(t *testing.T) {
+	t.Parallel()
 	manifest := readManifest(t)
 
 	if manifest.Name == "" || manifest.ShortName == "" {
@@ -142,6 +143,7 @@ func TestManifestIsInstallable(t *testing.T) {
 // The routes have to work at every mount point, including a deep link. The manifest
 // is fetched by the browser from beside the app, not from the page's route.
 func TestInstallableAppSurfaceServesEveryMountPath(t *testing.T) {
+	t.Parallel()
 	manifestBytes := readPWAFile(t, manifestFile)
 	manifest := readManifest(t)
 	for _, basePath := range []string{"", "/", "/omc", "/nested/console"} {
@@ -245,6 +247,7 @@ var (
 // A deep link is served the shell at its own path, so the shell's relative manifest
 // link only resolves correctly because the injected base element names the mount.
 func TestDeepLinkResolvesTheManifestUnderTheMountPath(t *testing.T) {
+	t.Parallel()
 	index, err := os.ReadFile(consoleIndexFile)
 	if err != nil {
 		t.Fatal(err)
@@ -304,6 +307,7 @@ func TestDeepLinkResolvesTheManifestUnderTheMountPath(t *testing.T) {
 // The demonstration serves the same install surface, and its boundary does not move:
 // the manifest is public build output while the refused operations stay refused.
 func TestDemoServesTheInstallableAppSurface(t *testing.T) {
+	t.Parallel()
 	handler := demoHandler(t, "/omc")
 	handler.consoleRoot = os.DirFS(publicConsoleDir)
 	server := httptest.NewServer(handler.Router())

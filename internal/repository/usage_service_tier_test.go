@@ -12,6 +12,7 @@ import (
 )
 
 func TestCodexServiceTierSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"insert", "inbox"} {
 		t.Run(path, func(t *testing.T) {
 			repo := usageTestRepository(t)
@@ -80,6 +81,7 @@ func TestCodexServiceTierSnapshot(t *testing.T) {
 }
 
 func TestServiceTierMigrationPreservesHistoricalExplanation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	name := fmt.Sprintf("file:tier_upgrade_%d?mode=memory&cache=shared", usageDSNCounter.Add(1))
 	db, err := Open(ctx, name, withMigrationsUntil(44))
@@ -140,6 +142,7 @@ func TestServiceTierMigrationPreservesHistoricalExplanation(t *testing.T) {
 }
 
 func TestResolvedServiceTierFilterAndFacets(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	at := time.Now().UnixMilli()

@@ -11,6 +11,7 @@ import (
 )
 
 func TestClientsReuseConnectionsWithoutSharingCredentials(t *testing.T) {
+	t.Parallel()
 	var connections atomic.Int64
 	var request atomic.Int64
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +53,7 @@ func TestClientsReuseConnectionsWithoutSharingCredentials(t *testing.T) {
 }
 
 func TestClientTransportTLSPoliciesRemainIsolated(t *testing.T) {
+	t.Parallel()
 	secure, _ := NewClient("https://example.test", "key", time.Second, false)
 	insecure, _ := NewClient("https://example.test", "key", 2*time.Second, true)
 	if secure.httpClient.Transport == insecure.httpClient.Transport {

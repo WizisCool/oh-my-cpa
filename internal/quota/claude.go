@@ -351,7 +351,13 @@ func ParseClaudeUsage(raw []byte, nowMS int64) ([]QuotaWindow, *QuotaExtraUsage,
 	var extraUsage *QuotaExtraUsage
 	if eu := payload.ExtraUsage; eu != nil && eu.IsEnabled != nil {
 		monLim, _ := toInt64(eu.MonthlyLimit)
+		if monLim < 0 {
+			monLim = 0
+		}
 		usedCreds, _ := toInt64(eu.UsedCredits)
+		if usedCreds < 0 {
+			usedCreds = 0
+		}
 		var utilPct *float64
 		if u, ok := toFloat(eu.Utilization); ok {
 			clamped := clamp(u, 0, 100)

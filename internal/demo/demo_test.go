@@ -47,19 +47,13 @@ func TestMain(m *testing.M) {
 func seededDatabase(t *testing.T) (*repository.Repository, time.Time, SeedStats) {
 	t.Helper()
 	seededOnce.Do(func() {
-		var err error
-		seedDir, err = os.MkdirTemp("", "omc-demo-test-")
-		if err != nil {
-			seededErr = err
-			return
-		}
 		cipher, err := crypto.New(testMasterKey)
 		if err != nil {
 			seededErr = err
 			return
 		}
 		db, err := repository.Open(context.Background(),
-			filepath.Join(seedDir, "oh-my-cpa-demo.db"),
+			"file:omc_demo_seeded?mode=memory&cache=shared",
 			repository.WithCipher(cipher),
 		)
 		if err != nil {
@@ -69,7 +63,11 @@ func seededDatabase(t *testing.T) (*repository.Repository, time.Time, SeedStats)
 		seededRepo = repository.New(db)
 		// Pin the workload to the export reference clock; wall time changes its daily model mix.
 		seededAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		seededStat, seededErr = Seed(context.Background(), seededRepo, seededAt)
+		rateScale := 1.0
+		if testing.Short() {
+			rateScale = 0.25
+		}
+		seededStat, seededErr = seedWithRateScale(context.Background(), seededRepo, seededAt, rateScale)
 	})
 	if seededErr != nil {
 		t.Fatal(seededErr)
@@ -82,6 +80,7 @@ func seededDatabase(t *testing.T) (*repository.Repository, time.Time, SeedStats)
 // including the fifteen-minute one, prices that make the cost column mean something,
 // and the caller-key names the request list renders.
 func TestSeedFillsTheDatabaseTheConsoleReads(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, now, stats := seededDatabase(t)
 	if stats.Requests < 5000 {
@@ -151,6 +150,7 @@ func TestSeedFillsTheDatabaseTheConsoleReads(t *testing.T) {
 // wrong: a request is priced against the price version in force at its own request
 // time, so fabricated history needs the version it is pretending existed.
 func TestSeedPricesTheFabricatedHistory(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, now, _ := seededDatabase(t)
 
@@ -252,6 +252,7 @@ func TestSeedPricesTheFabricatedHistory(t *testing.T) {
 // the seven- and thirty-day views answering from the detail table, which works but
 // is not the path the console is supposed to take.
 func TestSeedAggregatesRollups(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _, _ := seededDatabase(t)
 	stats, err := repo.StatsUsagePipeline(ctx)
@@ -267,6 +268,7 @@ func TestSeedAggregatesRollups(t *testing.T) {
 // list shows instead of a mask. The alias has to be stored under the same fingerprint
 // the seeded records carry, or the list would show the mask.
 func TestSeedNamesTheCallerKeys(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _, _ := seededDatabase(t)
 
@@ -300,6 +302,7 @@ func TestSeedNamesTheCallerKeys(t *testing.T) {
 // The seeded rows go through the real insert path, which is what applies the
 // display-mask rules. A fixture that bypassed them would show a raw caller key.
 func TestSeedNeverStoresACallerKeyInTheClear(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _, _ := seededDatabase(t)
 
@@ -346,6 +349,7 @@ func TestSeedNeverStoresACallerKeyInTheClear(t *testing.T) {
 // list that reports no index, would leave every request row silent while the console
 // still looked correct.
 func TestSeedAttributesRequestsToConfiguredCredentials(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _, _ := seededDatabase(t)
 
@@ -435,6 +439,7 @@ func TestSeedAttributesRequestsToConfiguredCredentials(t *testing.T) {
 // so a database left behind by an earlier boot is a normal event, not an edge case -
 // and the application deletes it rather than appending to it.
 func TestResetDatabaseLeavesTheSelfHostedDatabaseAlone(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	demoPath := filepath.Join(dir, "oh-my-cpa-demo.db")
 	realPath := filepath.Join(dir, "oh-my-cpa.db")
@@ -461,6 +466,7 @@ func TestResetDatabaseLeavesTheSelfHostedDatabaseAlone(t *testing.T) {
 }
 
 func TestResetDatabaseRequiresAPath(t *testing.T) {
+	t.Parallel()
 	if err := ResetDatabase("  "); err == nil {
 		t.Fatal("an empty path was accepted")
 	}
@@ -470,6 +476,7 @@ func TestResetDatabaseRequiresAPath(t *testing.T) {
 // the console hands CPA a URL and CPA is expected to fetch it. The fixture answers
 // from its catalogue instead, and everything else is refused rather than forwarded.
 func TestUpstreamAnswersQuotaReadsWithoutFetchingAnything(t *testing.T) {
+	t.Parallel()
 	upstream := startTestUpstream(t)
 	client := upstreamClient(upstream)
 
@@ -529,6 +536,7 @@ func TestUpstreamAnswersQuotaReadsWithoutFetchingAnything(t *testing.T) {
 // credential endpoint should be refused here too, so the boundary does not rest on a
 // single classification.
 func TestUpstreamRefusesCredentialAndLogBodies(t *testing.T) {
+	t.Parallel()
 	upstream := startTestUpstream(t)
 	client := upstreamClient(upstream)
 
@@ -569,6 +577,7 @@ func TestUpstreamRefusesCredentialAndLogBodies(t *testing.T) {
 }
 
 func TestUpstreamRequiresItsOwnKey(t *testing.T) {
+	t.Parallel()
 	upstream := startTestUpstream(t)
 	response, err := http.Get(upstream.BaseURL() + managementPrefix + "/credentials")
 	if err != nil {
@@ -583,6 +592,7 @@ func TestUpstreamRequiresItsOwnKey(t *testing.T) {
 // Every endpoint the console reads has to answer, or a page would render its empty
 // state over a fixture that exists.
 func TestUpstreamServesTheConsoleSurface(t *testing.T) {
+	t.Parallel()
 	upstream := startTestUpstream(t)
 	client := upstreamClient(upstream)
 
@@ -630,6 +640,7 @@ func TestUpstreamServesTheConsoleSurface(t *testing.T) {
 // against the fixture rather than an acknowledgement. It is one of the writes the
 // demo allows, which makes it the one that has to work.
 func TestUpstreamStoresCredentialEdits(t *testing.T) {
+	t.Parallel()
 	upstream := startTestUpstream(t)
 	client := upstreamClient(upstream)
 
@@ -647,6 +658,7 @@ func TestUpstreamStoresCredentialEdits(t *testing.T) {
 // Fixtures must remain self-contained: the demo displays plugin branding without
 // asking the browser to contact a plugin or registry publisher.
 func TestFixturePublishesNoPluginLogoURL(t *testing.T) {
+	t.Parallel()
 	logos := []string{}
 	for _, plugin := range pluginCatalog() {
 		logos = append(logos, plugin.logo)
@@ -665,6 +677,7 @@ func TestFixturePublishesNoPluginLogoURL(t *testing.T) {
 }
 
 func TestRealPluginFixturesHaveInlineArtworkAndUpdates(t *testing.T) {
+	t.Parallel()
 	installed := map[string]pluginEntry{}
 	for _, plugin := range pluginCatalog() {
 		installed[plugin.id] = plugin
@@ -697,6 +710,7 @@ func TestRealPluginFixturesHaveInlineArtworkAndUpdates(t *testing.T) {
 // entries cannot be marked, pinned first, or withheld when the switch is off - the whole
 // feature would silently be a no-op in the demonstration.
 func TestFixturePluginStoreNamesEachEntrysRegistry(t *testing.T) {
+	t.Parallel()
 	upstream := startTestUpstream(t)
 	client := upstreamClient(upstream)
 
@@ -746,6 +760,7 @@ func TestFixturePluginStoreNamesEachEntrysRegistry(t *testing.T) {
 // is one the fixture would answer into the void, and the quota page would be empty
 // for no visible reason.
 func TestFixtureQuotaURLsAreTheOnesTheQuotaServiceMayCall(t *testing.T) {
+	t.Parallel()
 	for _, target := range quotaPayloadKeys() {
 		if !quota.IsAllowedQuotaURL(target) {
 			t.Errorf("fixture answers %q, which the quota service is not allowed to call", target)
@@ -787,6 +802,7 @@ func TestFixtureQuotaURLsAreTheOnesTheQuotaServiceMayCall(t *testing.T) {
 // reports the deployment its fixture describes - while the numbers stay read from the
 // database.
 func TestIngestStatusDescribesTheInstanceAndReadsItsOwnStats(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, now, _ := seededDatabase(t)
 	status, err := IngestStatus(ctx, repo, now)
@@ -806,6 +822,7 @@ func TestIngestStatusDescribesTheInstanceAndReadsItsOwnStats(t *testing.T) {
 
 // A manual sync in the demo pops nothing, because there is no gateway queue to pop.
 func TestRefreshResultReportsAnEmptyQueue(t *testing.T) {
+	t.Parallel()
 	result := RefreshResult()
 	if !result.Enabled || !result.Synced {
 		t.Fatalf("refresh result = %+v, want a completed pass", result)
@@ -821,6 +838,7 @@ func TestRefreshResultReportsAnEmptyQueue(t *testing.T) {
 // its browser coverage. The same applies to the non-renewing marker, which needs a
 // seat upstream calls live as well.
 func TestFixtureKeepsASubscriptionReadUnavailable(t *testing.T) {
+	t.Parallel()
 	if len(subscriptionUnavailable) == 0 {
 		t.Fatal("the fixture answers every credential's subscription read, so the unverified-snapshot card is never rendered")
 	}
@@ -864,6 +882,7 @@ func TestFixtureKeepsASubscriptionReadUnavailable(t *testing.T) {
 // beside a full remainder, which reads as a broken fixture rather than a quiet quarter. The
 // assertion is on days rather than on hours because a day is what a reader sees.
 func TestSeedKeepsTheOldestHistoryReadable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, now, _ := seededDatabase(t)
 
@@ -893,6 +912,7 @@ func TestSeedKeepsTheOldestHistoryReadable(t *testing.T) {
 // burst multiplier is what makes an hour carry several times its share, and a correction
 // that only touched the bursts would drift the whole rate curve upwards.
 func TestDrawRequestCountKeepsItsMean(t *testing.T) {
+	t.Parallel()
 	for _, mean := range []float64{0.3, 1.0, 2.0, 7.0, 18.0} {
 		random := newDeterministic(0xD1CE)
 		const draws = 20000
@@ -910,6 +930,7 @@ func TestDrawRequestCountKeepsItsMean(t *testing.T) {
 // An era naming a model the catalogue does not carry would quietly fall back to the
 // catalogue draw, and the history would lose the focus it exists to give.
 func TestFocusErasNameCatalogueModels(t *testing.T) {
+	t.Parallel()
 	known := make(map[string]bool)
 	for _, profile := range modelCatalog() {
 		known[profile.name] = true
@@ -927,6 +948,7 @@ func TestFocusErasNameCatalogueModels(t *testing.T) {
 // model or two rather than spread evenly across the catalogue: the per-model trend
 // should read as one busy line, not as a tangle of equal ones.
 func TestSeedConcentratesADayOnFewModels(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, now, _ := seededDatabase(t)
 	rows, err := repo.SQL().QueryContext(ctx, `
@@ -963,6 +985,7 @@ func TestSeedConcentratesADayOnFewModels(t *testing.T) {
 // The request list can only show a substitution if one is among its newest rows,
 // and the models that carry them see too little traffic for chance to put one there.
 func TestRecentSubstitutionsCoverEverySubstitutedModel(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	keys := gatewayKeyCatalog()
 	fingerprints := make([]string, len(keys))
@@ -991,6 +1014,7 @@ func TestRecentSubstitutionsCoverEverySubstitutedModel(t *testing.T) {
 // A day's volume is a normal draw around its trend with some days idle outright, which
 // is what keeps the token grid from reading as either a gradient or a wall.
 func TestDaySwingIsCentredWithIdleDays(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	const days = 365
 	idle, total, near := 0, 0.0, 0
@@ -1028,6 +1052,7 @@ func TestDaySwingIsCentredWithIdleDays(t *testing.T) {
 }
 
 func TestDaySwingUsesUTCCalendarDates(t *testing.T) {
+	t.Parallel()
 	var idleDay time.Time
 	for offset := 0; offset < 365; offset++ {
 		day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, -offset)
@@ -1060,6 +1085,7 @@ func TestDaySwingUsesUTCCalendarDates(t *testing.T) {
 }
 
 func TestUpstreamPreservesUnavailableStateAcrossDisablement(t *testing.T) {
+	t.Parallel()
 	upstream := startTestUpstream(t)
 	client := upstreamClient(upstream)
 	for _, isDisabled := range []bool{true, false} {
@@ -1099,6 +1125,7 @@ func TestUpstreamPreservesUnavailableStateAcrossDisablement(t *testing.T) {
 }
 
 func TestUpstreamServesDemoServerID(t *testing.T) {
+	t.Parallel()
 	upstream := startTestUpstream(t)
 	client, err := management.NewClient(upstream.BaseURL(), upstream.ManagementKey(), 2*time.Second, false)
 	if err != nil {

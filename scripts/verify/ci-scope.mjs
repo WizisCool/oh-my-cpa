@@ -14,10 +14,13 @@ import { fileURLToPath } from 'node:url';
 export const SHARED_INPUTS = /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.node-version|packages\/config\/.*|scripts\/verify\/tools-versions\.json|\.github\/workflows\/ci\.yml|\.github\/actions\/.*|scripts\/verify\/ci-scope\.(?:mjs|test\.mjs)|scripts\/verify\/run-gates\.mjs)$/;
 
 const DOCKER_INPUTS = /^(?:Dockerfile|\.dockerignore|deploy\/native\/(?:base-path|healthcheck)\.sh)$/;
+const GO_TEST_ONLY = /_test\.go$/;
+const GO_DEMO_EXPORT_TEST = /^internal\/api\/demo_export_test\.go$/;
 const GO_ONLY = /(?:\.go$|^go\.(?:mod|sum)$|^\.golangci\.yml$|^\.swaggo$|^(?:cmd|internal|migrations)\/|^scripts\/fixture\/)/;
 const GO_CROSS_FRONTEND = /^(?:internal\/(?:agent|api|capability|demo|domain|operations|web)\/|migrations\/|^\.swaggo$|go\.(?:mod|sum)$)/;
 const OPENAPI_SPEC = /^docs\/openapi\/swagger\.json$/;
 const GO_READS_WEB = /^(?:scripts\/acceptance\/contracts\/|apps\/web\/public\/|apps\/web\/index\.html$)/;
+const WEB_TEST_ONLY = /^apps\/web\/tests\//;
 const WEB = /^(?:apps\/web\/|vitest\.config\.[cm]?[jt]s$|deploy\/cloudflare\/|scripts\/acceptance\/|scripts\/dev\/(?:api-target|dev-base-redirect|fake-cpa)\.mjs$|scripts\/verify\/(?:browser-acceptance|install-chromium|check-bundle-budget|bundle-[^/]+)\.(?:mjs|json)$|scripts\/build\/(?:build-demo|compact-locales|generate-demo-data|sync-web-dist|sync-lobe-icons|bundle-graph|generate-lucide-icons|sync-lobe-icon-catalog|sync-brand)\.(?:mjs|ts)$)/;
 const SITE_WORKER_OR_BUNDLER = /^(?:apps\/site\/(?:worker(?:\.test)?\.mjs$|wrangler\.jsonc$)|scripts\/build\/build-site\.mjs$)/;
 const SITE_DOCS_SCRIPTS = /^scripts\/build\/(?:sync-docs-site\.mjs|build-site\.test\.mjs|render-social-cards\.mjs)$/;
@@ -25,7 +28,8 @@ const SITE_STATIC_DOCS = /^apps\/site\/(?:docs\/|landing\/|api-reference\/|og\/|
 // The landing page mirrors the console's font stacks and platform selection.
 const DOCS_SHARED_WEB = /^(?:apps\/web\/src\/(?:shared\/assets\/brand\/|index\.css$|shared\/types\/fonts\.ts$)|apps\/web\/public\/favicon\.svg$)/;
 const DOCS_INPUTS = /^(?:README(?:\.zh-CN)?\.md|CONTRIBUTING\.md|docs\/(?:quickstart|how-it-works|install(?:-for-agents)?|operations|pricing|agent-capabilities|cpa-v8-compat)\.md|docs\/(?:install|operate|features|reference|ops)\/.*\.md|docs\/zh\/.*\.md|docs\/dev\/(?:architecture|domain-language)\.md|docs\/images\/readme\/.*\.webp)$/;
-const DEPLOY_OR_WORKFLOW = /^(?:deploy\/compose\/[^/]+\.ya?ml$|deploy\/native\/(?:native\.env\.example|nginx\.conf)$|\.env\.example$|\.github\/workflows\/.+\.ya?ml$)/;
+const DEPLOY_CONFIG = /^(?:deploy\/compose\/[^/]+\.ya?ml$|deploy\/native\/(?:native\.env\.example|nginx\.conf)$|\.env\.example$)/;
+const NON_CI_WORKFLOW = /^\.github\/workflows\/(?!ci\.yml$).+\.ya?ml$/;
 const SCRIPTS_OTHER = /^scripts\/(?!README\.md$).+/;
 // Always verified by the unconditional `static-repo` lane (workflow lint, docs links, secret scan).
 const REPO_HYGIENE = /(?:^[^/]+\.md$|^docs\/|^scripts\/README\.md$|^\.coderabbit\.yaml$|^lychee\.toml$|^gitleaks\.toml$|^LICENSE$|^\.(?:editorconfig|gitignore|gitattributes)$|^\.github\/(?:CODEOWNERS|ISSUE_TEMPLATE\/.*|PULL_REQUEST_TEMPLATE(?:\.md|\/.*))$)/;
@@ -48,8 +52,11 @@ export function scopeOf(files) {
     }
     if (GO_ONLY.test(file)) {
       go = true;
-      browser = true;
-      if (GO_CROSS_FRONTEND.test(file)) frontend = true;
+      const isPureGoTest = GO_TEST_ONLY.test(file) && !GO_DEMO_EXPORT_TEST.test(file);
+      if (!isPureGoTest) {
+        browser = true;
+        if (GO_CROSS_FRONTEND.test(file)) frontend = true;
+      }
       matched = true;
     }
     if (GO_READS_WEB.test(file)) {
@@ -60,7 +67,9 @@ export function scopeOf(files) {
     }
     if (WEB.test(file)) {
       frontend = true;
-      browser = true;
+      if (!WEB_TEST_ONLY.test(file)) {
+        browser = true;
+      }
       if (DOCS_SHARED_WEB.test(file)) docs = true;
       matched = true;
     }
@@ -82,8 +91,12 @@ export function scopeOf(files) {
       docs = true;
       matched = true;
     }
-    if (DEPLOY_OR_WORKFLOW.test(file)) {
+    if (DEPLOY_CONFIG.test(file)) {
       frontend = true;
+      matched = true;
+    }
+    if (NON_CI_WORKFLOW.test(file)) {
+      // Verified unconditionally by static-repo (actionlint + commit-SHA pin checks).
       matched = true;
     }
     if (SCRIPTS_OTHER.test(file) && !SITE_WORKER_OR_BUNDLER.test(file) && !SITE_DOCS_SCRIPTS.test(file)) {

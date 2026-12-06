@@ -50,6 +50,7 @@ func testHandler(t *testing.T, basePath string) *Handler {
 }
 
 func TestRouterSeparatesSPAFromAPIAndRedirectsBasePath(t *testing.T) {
+	t.Parallel()
 	handler := testHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -247,6 +248,7 @@ func TestRouterSeparatesSPAFromAPIAndRedirectsBasePath(t *testing.T) {
 }
 
 func TestResourceResponseDoesNotExposeCredentialBearingURLs(t *testing.T) {
+	t.Parallel()
 	cipher, err := crypto.New("01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
@@ -289,6 +291,7 @@ func TestResourceResponseDoesNotExposeCredentialBearingURLs(t *testing.T) {
 }
 
 func TestHTTPSSessionCookieIsSecure(t *testing.T) {
+	t.Parallel()
 	manager, err := auth.New("test-management-key", "/omc", "https://example.test/omc")
 	if err != nil {
 		t.Fatal(err)
@@ -303,6 +306,7 @@ func TestHTTPSSessionCookieIsSecure(t *testing.T) {
 }
 
 func TestRootBasePathServesAPIAtRoot(t *testing.T) {
+	t.Parallel()
 	handler := testHandler(t, "")
 	request := httptest.NewRequest(http.MethodGet, "/api/healthz", nil)
 	response := httptest.NewRecorder()
@@ -313,6 +317,7 @@ func TestRootBasePathServesAPIAtRoot(t *testing.T) {
 }
 
 func TestProtectedMutationRequiresSameOrigin(t *testing.T) {
+	t.Parallel()
 	handler := testHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -333,6 +338,7 @@ func TestProtectedMutationRequiresSameOrigin(t *testing.T) {
 }
 
 func TestInjectRuntimeConfigReplacesTemplateScript(t *testing.T) {
+	t.Parallel()
 	input := `<html><head><script>if (!window.__OMCPA_CONFIG__) { window.__OMCPA_CONFIG__ = {basePath: "/omc"}; }</script></head></html>`
 	output, err := injectRuntimeConfig(input, config.Config{BasePath: "/nested/omc"})
 	if err != nil {
@@ -352,6 +358,7 @@ func TestInjectRuntimeConfigReplacesTemplateScript(t *testing.T) {
 // The reading language a deployment configured travels with the document, so the sign-in page a
 // visitor who has made no request of their own already reads in it.
 func TestInjectRuntimeConfigCarriesTheDeploymentLanguage(t *testing.T) {
+	t.Parallel()
 	input := `<html><head><script>if (!window.__OMCPA_CONFIG__) { window.__OMCPA_CONFIG__ = {}; }</script></head></html>`
 	output, err := injectRuntimeConfig(input, config.Config{DefaultLanguage: "en"})
 	if err != nil {
@@ -366,6 +373,7 @@ func TestInjectRuntimeConfigCarriesTheDeploymentLanguage(t *testing.T) {
 // rather than from an API call, so the marker is right in the first frame and a
 // visitor never sees a non-demo layout flash before it.
 func TestInjectRuntimeConfigMarksTheDemo(t *testing.T) {
+	t.Parallel()
 	input := `<html><head><script>if (!window.__OMCPA_CONFIG__) { window.__OMCPA_CONFIG__ = {basePath: "/omc"}; }</script></head></html>`
 	output, err := injectRuntimeConfig(input, config.Config{BasePath: "/", IsDemoMode: true})
 	if err != nil {

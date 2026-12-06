@@ -29,6 +29,7 @@ func (s *blockingSink) AppendUsageInbox(ctx context.Context, instanceID, mode st
 }
 
 func TestPipelineJoinsShutdownFlushBeforeReturn(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	sink := &blockingSink{store: store, entered: make(chan struct{}), release: make(chan struct{}), completed: make(chan error, 1)}
 	upstream := newFakeUpstream()

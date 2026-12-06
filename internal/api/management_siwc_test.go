@@ -18,6 +18,7 @@ import (
 const SIWC_TEST_FILE = `{"id":"managed-id","name":"codex.json","auth_index":"idx","provider":"codex","siwc_bind_supported":true,"use_siwc":true,"siwc_bound":true,"siwc_expires_at":"2026-10-21T00:00:00Z","metadata":{"siwc":{"access_token":"SYNTHETIC-TOKEN"}},"refresh_token":"SYNTHETIC-TOKEN"}`
 
 func TestSIWCBindingLifecyclePreservesCallbackAndConfirmsReadback(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	isCompleted, isReadFailed, isCancelAllowed := false, false, false
 	var callback string
@@ -119,6 +120,7 @@ func TestSIWCBindingLifecyclePreservesCallbackAndConfirmsReadback(t *testing.T) 
 }
 
 func TestSIWCBindingRejectsUnsafeAndUnsupportedTargets(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, files, body string
 		status            int
@@ -147,6 +149,7 @@ func TestSIWCBindingRejectsUnsafeAndUnsupportedTargets(t *testing.T) {
 }
 
 func TestSIWCCallbackScopeConflictsAndSecretExclusion(t *testing.T) {
+	t.Parallel()
 	client, base, recorder := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v8/management/credentials":
@@ -201,6 +204,7 @@ func TestSIWCCallbackScopeConflictsAndSecretExclusion(t *testing.T) {
 }
 
 func TestSIWCBindingAuditsFailClosedAtEveryMutation(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"bind", "callback", "cancel"} {
 		for _, phase := range []string{"attempt", "success"} {
 			t.Run(action+"/"+phase, func(t *testing.T) {
@@ -275,6 +279,7 @@ func TestSIWCBindingAuditsFailClosedAtEveryMutation(t *testing.T) {
 }
 
 func TestSIWCBindingExpiryAndGatewayIsolation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		age    time.Duration
@@ -306,6 +311,7 @@ func TestSIWCBindingExpiryAndGatewayIsolation(t *testing.T) {
 }
 
 func TestSIWCSummaryAllowlistAndExpiry(t *testing.T) {
+	t.Parallel()
 	var file management.AuthFile
 	if err := json.Unmarshal([]byte(SIWC_TEST_FILE), &file); err != nil {
 		t.Fatal(err)
@@ -327,6 +333,7 @@ func TestSIWCSummaryAllowlistAndExpiry(t *testing.T) {
 }
 
 func TestSIWCRejectedStartAuditsFailureAndCleansUpWithAuditGate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name             string
 		status           int

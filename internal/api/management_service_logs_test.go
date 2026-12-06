@@ -37,6 +37,7 @@ func readServiceLogs(t *testing.T, handler *Handler, query string) (int, service
 }
 
 func TestServiceLogsResumeFromTheLastSequence(t *testing.T) {
+	t.Parallel()
 	buffer := applog.NewBuffer(10)
 	logger := slog.New(timezone.Handler{
 		Handler:  applog.NewHandler(slog.NewJSONHandler(io.Discard, nil), buffer),
@@ -68,6 +69,7 @@ func TestServiceLogsResumeFromTheLastSequence(t *testing.T) {
 }
 
 func TestServiceLogsWithoutCaptureIsAStateNotAnError(t *testing.T) {
+	t.Parallel()
 	logger := slog.New(timezone.Handler{
 		Handler:  slog.NewJSONHandler(io.Discard, nil),
 		Location: timezone.New(time.UTC).Location,
@@ -80,6 +82,7 @@ func TestServiceLogsWithoutCaptureIsAStateNotAnError(t *testing.T) {
 }
 
 func TestParseAuditQueryRejectsWhatItCannotHonour(t *testing.T) {
+	t.Parallel()
 	parse := func(query string) (repository.AuditQuery, error) {
 		return parseAuditQuery(httptest.NewRequest(http.MethodGet, "/x"+query, nil), auditListPageMax, true)
 	}
@@ -102,6 +105,7 @@ func TestParseAuditQueryRejectsWhatItCannotHonour(t *testing.T) {
 }
 
 func TestAssignRequestIDGivesOneIDPerRequest(t *testing.T) {
+	t.Parallel()
 	var first, second string
 	handler := assignRequestID(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
 		first = getOrGenerateRequestID(request)

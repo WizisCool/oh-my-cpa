@@ -10,6 +10,7 @@ import (
 )
 
 func TestChangesCoalesceWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	changes := NewChanges()
 	signals, unsubscribe, err := changes.Subscribe()
 	if err != nil {
@@ -44,6 +45,7 @@ func TestChangesCoalesceWithoutBlocking(t *testing.T) {
 }
 
 func TestChangesBoundTheReaders(t *testing.T) {
+	t.Parallel()
 	changes := NewChanges()
 	detach := make([]func(), 0, MAX_CHANGE_SUBSCRIBERS)
 	for range MAX_CHANGE_SUBSCRIBERS {
@@ -72,6 +74,7 @@ func TestChangesBoundTheReaders(t *testing.T) {
 // can only pass if capture flushes on its own, capture wakes the decoder, and the
 // decoder publishes - any fixed wait left on the path would hang it.
 func TestSubscribedRecordReachesLiveReaderWithoutWaitingForIntervals(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	config := fastConfig(ModeSubscribe)
@@ -128,6 +131,7 @@ func TestSubscribedRecordReachesLiveReaderWithoutWaitingForIntervals(t *testing.
 // live reader as it arrives rather than on the collector's flush tick, which is
 // an hour away here.
 func TestErrorEventReachesLiveReaderWithoutWaitingForIntervals(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	config := fastConfig(ModeSubscribe)
@@ -183,6 +187,7 @@ func TestErrorEventReachesLiveReaderWithoutWaitingForIntervals(t *testing.T) {
 // database must not turn a record that exists nowhere else into a coverage gap -
 // and only a shutdown starts the grace that bounds it.
 func TestPersistContextOnlyBoundsTheWriteOnceShutdownStarts(t *testing.T) {
+	t.Parallel()
 	parent, stop := context.WithCancel(context.Background())
 	persist, cancel := persistContext(parent, 200*time.Millisecond)
 	defer cancel()

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +16,7 @@ import (
 )
 
 func TestHealthzLivenessAndReadinessPartitioning(t *testing.T) {
+	t.Parallel()
 	cpaOnline := true
 	isPreV8 := false
 	fakeCPA := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -37,7 +37,7 @@ func TestHealthzLivenessAndReadinessPartitioning(t *testing.T) {
 	}))
 	defer fakeCPA.Close()
 
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_health_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -100,15 +100,22 @@ func toFloat(value any) (float64, bool) {
 	}
 	switch v := value.(type) {
 	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
 		return v, true
 	case float32:
-		return float64(v), true
+		f := float64(v)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	case int:
 		return float64(v), true
 	case int64:
 		return float64(v), true
 	case json.Number:
-		if f, err := v.Float64(); err == nil {
+		if f, err := v.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 			return f, true
 		}
 	case string:
@@ -121,6 +128,21 @@ func toFloat(value any) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// maxResetAfterSeconds bounds relative reset durations to 10 years so an
+// upstream float like 1e20 cannot wrap int64(seconds*1000) into negative ms.
+const maxResetAfterSeconds = 10 * 365 * 24 * 3600.0
+
+func addResetAfterSeconds(nowMS int64, seconds float64) (int64, bool) {
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 || seconds > maxResetAfterSeconds {
+		return 0, false
+	}
+	deltaMS := int64(seconds * 1000)
+	if deltaMS <= 0 || nowMS > math.MaxInt64-deltaMS {
+		return 0, false
+	}
+	return nowMS + deltaMS, true
 }
 
 func toInt64(value any) (int64, bool) {
@@ -523,9 +545,10 @@ func ParseCodexUsage(raw []byte, nowMS int64) (*QuotaPlan, []QuotaWindow, *Codex
 			resetAtMS = &resetAtVal
 			accuracy = "exact"
 		} else if hasResetAfter && resetAfterSec > 0 {
-			calculated := nowMS + int64(resetAfterSec*1000)
-			resetAtMS = &calculated
-			accuracy = "derived"
+			if calculated, ok := addResetAfterSeconds(nowMS, resetAfterSec); ok {
+				resetAtMS = &calculated
+				accuracy = "derived"
+			}
 		}
 
 		var periodHours *float64
@@ -717,14 +740,23 @@ func parseCodexResetCreditsSummary(resetCreditsRaw *RawCodexResetCreditsSummary)
 		})
 	}
 
-	availableCount := int(availVal)
+	clampNonNegativeCount := func(v float64) int {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			return 0
+		}
+		if v >= float64(math.MaxInt32) {
+			return math.MaxInt32
+		}
+		return int(v)
+	}
+	availableCount := clampNonNegativeCount(availVal)
 	if !hasAvailableCount && len(credits) > 0 {
 		availableCount = len(credits)
 	}
 
 	return &CodexResetCreditsInfo{
 		AvailableCount:           availableCount,
-		ApplicableAvailableCount: int(appVal),
+		ApplicableAvailableCount: clampNonNegativeCount(appVal),
 		Credits:                  credits,
 		hasAvailableCount:        hasAvailableCount,
 	}

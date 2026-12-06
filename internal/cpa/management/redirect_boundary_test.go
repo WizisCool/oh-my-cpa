@@ -11,6 +11,7 @@ import (
 
 // Unique fixture URLs isolate the process-global version gate cache.
 func TestManagementRedirectOriginBoundary(t *testing.T) {
+	t.Parallel()
 	for _, tlsSource := range []bool{false, true} {
 		label := "different-port"
 		if tlsSource {

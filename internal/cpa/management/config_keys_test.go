@@ -11,6 +11,7 @@ import (
 )
 
 func TestConfigAPIKeysReadsEachFamilySection(t *testing.T) {
+	t.Parallel()
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
@@ -64,6 +65,7 @@ func TestConfigAPIKeysReadsEachFamilySection(t *testing.T) {
 }
 
 func TestConfigAPIKeysReportsAMissingFamilyAsAMissingCapability(t *testing.T) {
+	t.Parallel()
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		// A CPA release older than the family answers 404, which the console has
 		// to read as "this gateway does not have it" rather than as an empty or
@@ -100,6 +102,7 @@ func TestConfigAPIKeysReportsAMissingFamilyAsAMissingCapability(t *testing.T) {
 }
 
 func TestOAuthAuthURLSendsTheLoopbackFlagOnlyWhereItApplies(t *testing.T) {
+	t.Parallel()
 	for _, proxyURL := range []string{"", "https://proxy.example.test"} {
 		t.Run(proxyURL, func(t *testing.T) {
 			queries := map[string]bool{}
@@ -149,6 +152,7 @@ func TestOAuthAuthURLSendsTheLoopbackFlagOnlyWhereItApplies(t *testing.T) {
 }
 
 func TestOAuthProviderRegistryFlagsMatchTheConsoleFlow(t *testing.T) {
+	t.Parallel()
 	byID := map[string]OAuthProvider{}
 	for _, provider := range OAuthProviders {
 		byID[provider.ID] = provider
@@ -178,6 +182,7 @@ func TestOAuthProviderRegistryFlagsMatchTheConsoleFlow(t *testing.T) {
 }
 
 func TestConfigAPIKeyRoundTripKeepsUnmodelledFields(t *testing.T) {
+	t.Parallel()
 	raw := `{"api-key":"k","base-url":"https://api.x.ai/v1","prefix":"old","websockets":true,"request-retry":2,"cloak":{"mode":"auto"}}`
 	var entry ConfigAPIKey
 	if err := json.Unmarshal([]byte(raw), &entry); err != nil {
@@ -219,6 +224,7 @@ func TestConfigAPIKeyRoundTripKeepsUnmodelledFields(t *testing.T) {
 }
 
 func TestConfigKeyFamiliesCoverEveryCPAList(t *testing.T) {
+	t.Parallel()
 	sections := map[string]bool{}
 	for _, family := range ConfigKeyFamilies {
 		sections[family.ConfigSection()] = true
@@ -231,6 +237,7 @@ func TestConfigKeyFamiliesCoverEveryCPAList(t *testing.T) {
 }
 
 func TestOAuthProxyResponseBoundary(t *testing.T) {
+	t.Parallel()
 	const proxyURL = "http://a:https@proxy.example.test:8080"
 	for _, scenario := range []struct {
 		name, authURL string

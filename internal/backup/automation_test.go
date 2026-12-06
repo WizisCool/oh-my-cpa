@@ -47,6 +47,7 @@ func testAutomation(destination DestinationConfig) Automation {
 	return Automation{Enabled: true, DailyAtMinute: 180, KeepLocal: 1, KeepRemote: 1, Passphrase: "automatic backup test passphrase", Destinations: []DestinationConfig{destination}}
 }
 func TestAutomaticBackupVerifiesRetentionAndDisasterRecoveryWithoutDatabase(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	url, remoteDirectory := testWebDAV(t)
 	manager, database := backupTestManager(t)
@@ -216,6 +217,7 @@ func (d *failingDestination) Capabilities() Capabilities { return Capabilities{}
 func (d *failingDestination) Close() error               { return nil }
 
 func TestAutomaticBackupFailureKeepsLocalAndDoesNotPruneCloud(t *testing.T) {
+	t.Parallel()
 	manager, database := backupTestManager(t)
 	ctx := context.Background()
 	destination := &failingDestination{}
@@ -288,6 +290,7 @@ func TestAutomaticBackupFailureKeepsLocalAndDoesNotPruneCloud(t *testing.T) {
 }
 
 func TestCloudOnlyBackupKeepsLocalCopyOnlyWhileDeliveryFails(t *testing.T) {
+	t.Parallel()
 	manager, _ := backupTestManager(t)
 	ctx := context.Background()
 	destination := &failingDestination{}
@@ -319,6 +322,7 @@ func TestCloudOnlyBackupKeepsLocalCopyOnlyWhileDeliveryFails(t *testing.T) {
 }
 
 func TestAutomaticBackupCoalescesOverdueRunAfterRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	manager, _ := backupTestManager(t)
 	settings := testAutomation(DestinationConfig{ID: newID(), Name: "Cloud", Provider: "webdav", Options: map[string]string{"url": "https://example.invalid"}})
@@ -353,6 +357,7 @@ func TestAutomaticBackupCoalescesOverdueRunAfterRestart(t *testing.T) {
 }
 
 func TestRemoteBackupProxyPolicy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dav := &webdav.Handler{FileSystem: webdav.Dir(t.TempDir()), LockSystem: webdav.NewMemLS()}
 	var requests atomic.Int32
@@ -409,6 +414,7 @@ func TestRemoteBackupProxyPolicy(t *testing.T) {
 }
 
 func TestRcloneDestinationRejectsCommandsAndCancelsTransfer(t *testing.T) {
+	t.Parallel()
 	config := DestinationConfig{ID: newID(), Name: "Remote", Provider: "webdav", Options: map[string]string{"bearer_token_command": "untrusted command"}}
 	if _, err := newRcloneDestination(context.Background(), config, nil); !errors.Is(err, ErrDestinationConfig) {
 		t.Fatalf("command hook accepted: %v", err)
@@ -471,6 +477,7 @@ func TestRcloneDestinationRejectsCommandsAndCancelsTransfer(t *testing.T) {
 }
 
 func TestRcloneDestinationRejectsCorruptedReadback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	directory := t.TempDir()
 	handler := &webdav.Handler{FileSystem: webdav.Dir(directory), LockSystem: webdav.NewMemLS()}
@@ -505,6 +512,7 @@ func TestRcloneDestinationRejectsCorruptedReadback(t *testing.T) {
 }
 
 func TestRcloneSFTPTransfersWithoutShellAndChecksHostKey(t *testing.T) {
+	t.Parallel()
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

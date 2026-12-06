@@ -11,6 +11,7 @@ import (
 )
 
 func TestWriteStartupBannerRedactsSecretsAndKeepsNormalVersions(t *testing.T) {
+	t.Parallel()
 	var stderr bytes.Buffer
 	buffer := applog.NewBuffer(8)
 

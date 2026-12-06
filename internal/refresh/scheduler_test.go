@@ -18,6 +18,7 @@ func waitForSignal(t *testing.T, ch <-chan struct{}, label string) {
 }
 
 func TestSchedulerPeriodicPausesWhenDisabledAndResumesOnWake(t *testing.T) {
+	t.Parallel()
 	s := New(nil)
 	var interval atomic.Int64
 	var runs atomic.Int64
@@ -113,6 +114,7 @@ func TestSchedulerPeriodicPausesWhenDisabledAndResumesOnWake(t *testing.T) {
 }
 
 func TestSchedulerPeriodicRespectsRunOnStartFalse(t *testing.T) {
+	t.Parallel()
 	s := New(nil)
 	var runs atomic.Int64
 	var policyReads atomic.Int64

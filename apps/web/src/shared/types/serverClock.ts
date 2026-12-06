@@ -10,9 +10,15 @@
  * one. Clocks that agree within `AGREEMENT_MS` are treated as agreeing exactly: correcting a
  * synchronised pair by the header's own rounding would add an error where there was none.
  */
+import { registerTestResetter } from '../utils/testReset';
+
 const AGREEMENT_MS = 1500;
 
 let offsetMS = 0;
+
+registerTestResetter(() => {
+  offsetMS = 0;
+});
 
 /**
  * Server time minus browser time from one response, or undefined when it carries no readable date.

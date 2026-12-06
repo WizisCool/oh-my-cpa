@@ -18,6 +18,7 @@ import (
 )
 
 func TestScalarIntegersRejectTruncation(t *testing.T) {
+	t.Parallel()
 	for _, value := range []float64{1.5, -1, math.NaN(), math.Inf(1), 1e30} {
 		if _, err := ValidateScalarValue("request_retry", value); err == nil {
 			t.Fatalf("accepted %v", value)
@@ -25,6 +26,7 @@ func TestScalarIntegersRejectTruncation(t *testing.T) {
 	}
 }
 func TestRoutingStrategyAcceptsOnlyWhatCPARuns(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]string{"round-robin": "round-robin", "WRR": "weighted-round-robin", "fill-first": "fill-first", " ff ": "fill-first"} {
 		got, err := ValidateScalarValue("routing_strategy", input)
 		if err != nil || got != want {
@@ -38,6 +40,7 @@ func TestRoutingStrategyAcceptsOnlyWhatCPARuns(t *testing.T) {
 	}
 }
 func TestAnalysisUsesFixedHalfOpenWindow(t *testing.T) {
+	t.Parallel()
 	ctx := capability.WithAnchor(context.Background(), 1000000000)
 	first, err := (UsageInput{}).filter(ctx)
 	if err != nil {
@@ -59,6 +62,7 @@ func TestAnalysisUsesFixedHalfOpenWindow(t *testing.T) {
 	}
 }
 func TestUsageInputCarriesPatternAndSearchIntoTheFilter(t *testing.T) {
+	t.Parallel()
 	ctx := capability.WithAnchor(context.Background(), 1000000000)
 	filter, err := (UsageInput{Search: "codex", RegexField: "model", Regex: "^claude-", MinLatency: 5000}).filter(ctx)
 	if err != nil {
@@ -82,6 +86,7 @@ func TestUsageInputCarriesPatternAndSearchIntoTheFilter(t *testing.T) {
 	}
 }
 func TestProviderEndpointCannotCarryCredentials(t *testing.T) {
+	t.Parallel()
 	name := "test"
 	for _, address := range []string{"file:///etc/passwd", "https://user:pass@example.org", "https://example.org?api_key=secret", "//example.org"} {
 		input := ProviderMutation{Name: &name, BaseURL: &address}
@@ -92,6 +97,7 @@ func TestProviderEndpointCannotCarryCredentials(t *testing.T) {
 }
 
 func TestOAuthModelAliasCapabilityUsesSharedNormalizationAndRevision(t *testing.T) {
+	t.Parallel()
 	registry := capability.NewRegistry()
 	aliases := map[string][]OAuthModelAlias{}
 	revision := "r1"
@@ -138,6 +144,7 @@ func TestOAuthModelAliasCapabilityUsesSharedNormalizationAndRevision(t *testing.
 // The Agent's preview checks the task the console's save would store, so an input the save accepts
 // is not refused before it reaches confirmation, and the confirmation names the zone it will run in.
 func TestWarmupTaskCapabilityPreviewsWhatTheSaveStores(t *testing.T) {
+	t.Parallel()
 	cipher, err := appcrypto.New(strings.Repeat("t", 32))
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +179,7 @@ func TestWarmupTaskCapabilityPreviewsWhatTheSaveStores(t *testing.T) {
 }
 
 func TestOAuthExcludedModelsCapabilityIsConfirmedAndRevisioned(t *testing.T) {
+	t.Parallel()
 	registry := capability.NewRegistry()
 	excluded := map[string][]string{"codex": {"gpt-5-mini"}}
 	revision := "r1"
@@ -225,6 +233,7 @@ func TestOAuthExcludedModelsCapabilityIsConfirmedAndRevisioned(t *testing.T) {
 }
 
 func TestOAuthExclusionCapabilityGuidanceExplainsCredentialPrecedence(t *testing.T) {
+	t.Parallel()
 	registry := capability.NewRegistry()
 	if err := (&Service{}).registerOAuth(registry); err != nil {
 		t.Fatal(err)
@@ -254,6 +263,7 @@ func TestOAuthExclusionCapabilityGuidanceExplainsCredentialPrecedence(t *testing
 }
 
 func TestAgentCredentialFieldsRefuseSecretBearingKeys(t *testing.T) {
+	t.Parallel()
 	registry := capability.NewRegistry()
 	service := &Service{NormalizeCredentialFields: func(fields map[string]any) (map[string]any, error) { return fields, nil }}
 	if err := service.registerOAuth(registry); err != nil {
@@ -281,6 +291,7 @@ func TestAgentCredentialFieldsRefuseSecretBearingKeys(t *testing.T) {
 }
 
 func TestAgentVertexOpenAPIFieldsPreviewOnlyForVertexServiceAccounts(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/v8/management"+management.MANAGEMENT_V8_PROBE_ENDPOINT {
 			_, _ = writer.Write([]byte("8"))

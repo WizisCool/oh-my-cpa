@@ -322,8 +322,13 @@ func NormalizeBasePath(raw string) (string, error) {
 	if !strings.HasPrefix(raw, "/") {
 		raw = "/" + raw
 	}
-	if strings.ContainsAny(raw, "?#") {
-		return "", fmt.Errorf("base path must not contain query or fragment")
+	if strings.ContainsAny(raw, "?#\\") {
+		return "", fmt.Errorf("base path must not contain query, fragment, or backslash")
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("base path must not contain control characters")
+		}
 	}
 	for _, segment := range strings.Split(raw, "/") {
 		if segment == ".." {

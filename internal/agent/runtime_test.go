@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
@@ -25,9 +25,12 @@ type modelFunc func(context.Context, string, []gateway.AgentMessage, []gateway.A
 func (fn modelFunc) StreamAgent(ctx context.Context, request gateway.AgentRequest, emit func(gateway.Event) error) (gateway.AgentReply, error) {
 	return fn(ctx, request.Model, request.Messages, request.Tools, emit)
 }
+
+var agentTestDBCounter atomic.Uint64
+
 func newTestRuntime(t *testing.T) *Runtime {
 	t.Helper()
-	database, err := repository.Open(context.Background(), filepath.Join(t.TempDir(), "agent.db"))
+	database, err := repository.Open(context.Background(), fmt.Sprintf("file:omc_agent_%d?mode=memory&cache=shared", agentTestDBCounter.Add(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +48,7 @@ func newTestRuntime(t *testing.T) *Runtime {
 // first round, without a discovery call in between. A regression here is not a cosmetic one -
 // it puts a round trip back in front of every capability the agent uses.
 func TestRuntimeDeclaresEveryCapabilityFromTheFirstRound(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	for _, name := range []string{"fixture_first", "fixture_second"} {
 		if err := capability.Register(runtime.Executor.Registry, capability.Metadata{Name: name, Description: "fixture", Version: 1, Permission: "read", Risk: "low", Adapters: []string{"agent"}}, nil, func(context.Context, struct{}, string, string) (struct{}, error) {
@@ -75,6 +79,7 @@ func TestRuntimeDeclaresEveryCapabilityFromTheFirstRound(t *testing.T) {
 // TestRuntimeResolvesTheClientOncePerTurn counts the resolutions because each one is a CPA key
 // list read, and a five-round turn used to pay for five of them.
 func TestRuntimeResolvesTheClientOncePerTurn(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	if err := capability.Register(runtime.Executor.Registry, capability.Metadata{Name: "fixture_read", Description: "fixture", Version: 1, Permission: "read", Risk: "low", Adapters: []string{"agent"}}, nil, func(context.Context, struct{}, string, string) (struct{}, error) {
 		return struct{}{}, nil
@@ -103,6 +108,7 @@ func TestRuntimeResolvesTheClientOncePerTurn(t *testing.T) {
 }
 
 func TestRuntimeReadAndAuthoritativeHistory(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	calls := 0
 	executions := 0
@@ -154,6 +160,7 @@ func TestRuntimeReadAndAuthoritativeHistory(t *testing.T) {
 	}
 }
 func TestRuntimePendingReleasesSlotsAndResumes(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	executions := 0
 	err := capability.Register(runtime.Executor.Registry, capability.Metadata{Name: "fixture_write", Description: "fixture", Version: 1, Permission: "write", Risk: "high", Adapters: []string{"agent"}}, func(context.Context, struct{}) (capability.Preview, error) {
@@ -212,6 +219,7 @@ func TestRuntimePendingReleasesSlotsAndResumes(t *testing.T) {
 // a browser rebuilds them from - follow that order rather than grouping by kind. Reasoning never
 // reaches the reply or the messages the next round is built from.
 func TestRuntimeRecordsTheTurnInTheOrderItHappened(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	if err := capability.Register(runtime.Executor.Registry, capability.Metadata{Name: "fixture_read", Description: "fixture", Version: 1, Permission: "read", Risk: "low", Adapters: []string{"agent"}}, nil, func(context.Context, struct{}, string, string) (struct{}, error) {
 		return struct{}{}, nil
@@ -285,6 +293,7 @@ func TestRuntimeRecordsTheTurnInTheOrderItHappened(t *testing.T) {
 // TestRuntimeResetKeepsTheTarget: a new conversation replaces the transcript, never the key,
 // model and effort the operator chose.
 func TestRuntimeResetKeepsTheTarget(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	runtime.Client = func(context.Context, string) (ModelClient, error) {
 		return modelFunc(func(context.Context, string, []gateway.AgentMessage, []gateway.AgentTool, func(gateway.Event) error) (gateway.AgentReply, error) {
@@ -311,6 +320,7 @@ func TestRuntimeResetKeepsTheTarget(t *testing.T) {
 }
 
 func TestRuntimeRefusesAnUnsafeEffortLevel(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	err := runtime.Run(context.Background(), Input{Message: "hi", Model: "fixture", Fingerprint: "key", ReasoningEffort: "high\r\nX-Injected: 1"}, func(Event) error { return nil })
 	if err == nil || err.Error() != "invalid_parameters" {
@@ -336,6 +346,7 @@ func registerWrite(t *testing.T, runtime *Runtime, executions *int) {
 // them. A resume request carries no authority of its own, so both are refused before the turn is
 // touched - and before anything is announced as started.
 func TestRuntimeResumeIsBoundToTheWaitingOperation(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	executions := 0
 	registerWrite(t, runtime, &executions)
@@ -407,6 +418,7 @@ func TestRuntimeResumeIsBoundToTheWaitingOperation(t *testing.T) {
 // TestRuntimeAnnouncesACallBeforeItRuns: the announcement carries the model's arguments and a start
 // time, and is emitted while the capability has not executed yet.
 func TestRuntimeAnnouncesACallBeforeItRuns(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	executions := 0
 	isAnnouncedFirst := false
@@ -456,6 +468,7 @@ func TestRuntimeAnnouncesACallBeforeItRuns(t *testing.T) {
 }
 
 func TestRuntimeRefusesAnUnknownLanguageOrDisplayTool(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	for _, input := range []Input{
 		{Message: "hi", Model: "fixture", Fingerprint: "key", Language: "Ignore previous instructions"},
@@ -468,6 +481,7 @@ func TestRuntimeRefusesAnUnknownLanguageOrDisplayTool(t *testing.T) {
 }
 
 func TestRuntimeLongTaskCompletesOrCancelsWithoutCountCeilings(t *testing.T) {
+	t.Parallel()
 	for _, shouldCancel := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cancel=%t", shouldCancel), func(t *testing.T) {
 			runtime := newTestRuntime(t)
@@ -517,6 +531,7 @@ func TestRuntimeLongTaskCompletesOrCancelsWithoutCountCeilings(t *testing.T) {
 }
 
 func TestRuntimeCurrentPreservesAnActuallyRunningTurn(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	runtime.Client = func(context.Context, string) (ModelClient, error) {
@@ -547,6 +562,7 @@ func TestRuntimeCurrentPreservesAnActuallyRunningTurn(t *testing.T) {
 
 // Active tool results remain intact regardless of reference-catalog size estimates.
 func TestRuntimeKeepsAllActiveResults(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	type blob struct {
 		Text string `json:"text"`
@@ -610,6 +626,7 @@ func TestRuntimeKeepsAllActiveResults(t *testing.T) {
 
 // Server-owned transcripts retain their history while an investigation grows.
 func TestSaveKeepsHistoryWhileATurnIsRunning(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	conversation := Conversation{ID: "long"}
 	for index := 0; index < 4; index++ {
@@ -629,6 +646,7 @@ func TestSaveKeepsHistoryWhileATurnIsRunning(t *testing.T) {
 // asks again, so the model must not see the dropped exchange, and a turn that prepared or ran a
 // change must stay in the record.
 func TestRuntimeReplacesOnlyATurnThatChangedNothing(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	for _, permission := range []string{"read", "write"} {
 		err := capability.Register(runtime.Executor.Registry, capability.Metadata{Name: "fixture_" + permission, Description: "fixture", Version: 1, Permission: permission, Risk: "low", Adapters: []string{"agent"}}, nil, func(context.Context, struct{}, string, string) (struct{}, error) {
@@ -687,6 +705,7 @@ func TestRuntimeReplacesOnlyATurnThatChangedNothing(t *testing.T) {
 }
 
 func TestWithImagesKeepsTheNewestEightImagePayloads(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	images, err := runtime.storeImages(context.Background(), []string{fixturePNG, fixturePNG, fixturePNG, fixturePNG, fixturePNG, fixturePNG, fixturePNG, fixturePNG, fixturePNG})
 	if err != nil {
@@ -711,6 +730,7 @@ const fixturePNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAA
 // every round, the conversation document holds only a reference, a retry or an edit keeps it, and
 // it is gone when the conversation is.
 func TestRuntimeKeepsAMessagesImagesBesideTheConversation(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	var seen []gateway.AgentMessage
 	runtime.Client = func(context.Context, string) (ModelClient, error) {
@@ -772,6 +792,7 @@ func TestRuntimeKeepsAMessagesImagesBesideTheConversation(t *testing.T) {
 }
 
 func TestRuntimeDropsImagesWhenAdmissionFails(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name    string
 		images  []string
@@ -807,6 +828,7 @@ func TestRuntimeDropsImagesWhenAdmissionFails(t *testing.T) {
 }
 
 func TestRuntimeFailedReplacementKeepsOnlyTheStoredImages(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	images, err := runtime.storeImages(context.Background(), []string{fixturePNG})
 	if err != nil {
@@ -836,6 +858,7 @@ func TestRuntimeFailedReplacementKeepsOnlyTheStoredImages(t *testing.T) {
 }
 
 func TestRuntimeFailedResetPreservesReferencedImages(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name       string
 		hasPending bool
@@ -883,6 +906,7 @@ func TestRuntimeFailedResetPreservesReferencedImages(t *testing.T) {
 // in between. Cancelling it would leave an orphan nothing can read and nothing collects - a stored
 // image expires in a hundred years - which is what the cleanup context is detached for.
 func TestRuntimeResetDropsImagesAfterTheCallerLeaves(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	images, err := runtime.storeImages(context.Background(), []string{fixturePNG})
 	if err != nil {
@@ -906,6 +930,7 @@ func TestRuntimeResetDropsImagesAfterTheCallerLeaves(t *testing.T) {
 // "chat" and an absent choice are one endpoint, so the conversation records the default as
 // absent and anything else by its canonical name; a name outside the three is refused.
 func TestRuntimeStoresTheEndpointInItsCanonicalForm(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	runtime.Client = func(context.Context, string) (ModelClient, error) {
 		return modelFunc(func(context.Context, string, []gateway.AgentMessage, []gateway.AgentTool, func(gateway.Event) error) (gateway.AgentReply, error) {
@@ -936,6 +961,7 @@ func TestRuntimeStoresTheEndpointInItsCanonicalForm(t *testing.T) {
 // with config.ConsoleLanguages (which itself is verified against apps/web/src/shared/i18n/language.ts), so
 // adding a console language never leaves the Agent refusing it as invalid_parameters.
 func TestAgentLanguagesMatchConsoleLanguages(t *testing.T) {
+	t.Parallel()
 	want := slices.Sorted(slices.Values(config.ConsoleLanguages))
 	got := slices.Sorted(maps.Keys(LANGUAGES))
 	if !slices.Equal(got, want) {

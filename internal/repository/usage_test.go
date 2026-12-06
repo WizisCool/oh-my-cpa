@@ -48,6 +48,7 @@ func usageEventAt(instanceID string, id string, at time.Time, tokens usage.Token
 }
 
 func TestUsageInboxRoundTrip(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	popped := time.Date(2026, 8, 31, 10, 0, 0, 0, time.UTC)
@@ -95,6 +96,7 @@ func TestUsageInboxRoundTrip(t *testing.T) {
 // TestUsageInboxWatermarkScopesPendingCount pins the barrier a manual sync waits
 // on: rows above the mark were captured afterwards and must not extend the wait.
 func TestUsageInboxWatermarkScopesPendingCount(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	if _, err := repo.AppendUsageInbox(ctx, "default", "http_pull",
@@ -132,6 +134,7 @@ func TestUsageInboxWatermarkScopesPendingCount(t *testing.T) {
 }
 
 func TestProcessedUsageInboxCountUsesCaptureBounds(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	appendRow := func(key string, shouldProcess bool) int64 {
@@ -167,6 +170,7 @@ func TestProcessedUsageInboxCountUsesCaptureBounds(t *testing.T) {
 }
 
 func TestUsageInboxDiscardsPoisonAfterRetries(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	if _, err := repo.AppendUsageInbox(ctx, "default", "subscribe", []string{`{"broken":`}, time.Now()); err != nil {
@@ -213,6 +217,7 @@ func TestUsageInboxDiscardsPoisonAfterRetries(t *testing.T) {
 }
 
 func TestUsageEventKeyMaskBoundary(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 8, 31, 12, 0, 0, 0, time.UTC)
@@ -261,6 +266,7 @@ func TestUsageEventKeyMaskBoundary(t *testing.T) {
 }
 
 func TestUsageAnalyticsFromEventsWithoutRollup(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 8, 31, 10, 5, 0, 0, time.UTC)
@@ -298,6 +304,7 @@ func TestUsageAnalyticsFromEventsWithoutRollup(t *testing.T) {
 }
 
 func TestUsageRollupAggregationIsIdempotent(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 8, 31, 10, 0, 0, 0, time.UTC)
@@ -338,6 +345,7 @@ func TestUsageRollupAggregationIsIdempotent(t *testing.T) {
 }
 
 func TestUsageAnalyticsHybridCountsEachEventOnce(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 8, 31, 10, 0, 0, 0, time.UTC)
@@ -392,6 +400,7 @@ func TestUsageAnalyticsHybridCountsEachEventOnce(t *testing.T) {
 }
 
 func TestUsageAnalyticsLeftEdgePartialBucketIsNotDropped(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 8, 31, 10, 0, 0, 0, time.UTC)
@@ -423,6 +432,7 @@ func TestUsageAnalyticsLeftEdgePartialBucketIsNotDropped(t *testing.T) {
 }
 
 func TestRetentionKeepsRecordsTheFactsHaveNotAbsorbed(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 8, 31, 10, 0, 0, 0, time.UTC)
@@ -472,6 +482,7 @@ func TestRetentionKeepsRecordsTheFactsHaveNotAbsorbed(t *testing.T) {
 }
 
 func TestErrorEventsAreIdempotent(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	event := usage.ErrorEvent{
@@ -496,6 +507,7 @@ func TestErrorEventsAreIdempotent(t *testing.T) {
 }
 
 func TestUsageCheckpointNeverRewinds(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	if err := repo.SetUsageCheckpoint(ctx, CheckpointFacts, 50); err != nil {
@@ -520,6 +532,7 @@ func TestUsageCheckpointNeverRewinds(t *testing.T) {
 }
 
 func TestUsageAnalyticsValidatesWindow(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	if _, err := repo.QueryUsageAnalytics(ctx, "default", 100, 100, HourBucketMS); err == nil {
@@ -549,6 +562,7 @@ func TestUsageAnalyticsValidatesWindow(t *testing.T) {
 // so every sum-based assertion passes while the chart shows one spike per hour and
 // nothing where the traffic actually was.
 func TestUsageAnalyticsFinerBucketThanRollupKeepsDistribution(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)

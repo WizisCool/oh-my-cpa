@@ -191,6 +191,7 @@ func startPricingTestServer(t *testing.T, fake *fakePricing) (*http.Client, stri
 }
 
 func TestPricingWithoutServiceReturnsUnavailable(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	response, payload := getJSON(t, client, baseURL+"/omc/api/v1/pricing")
 	if response.StatusCode != http.StatusServiceUnavailable {
@@ -199,6 +200,7 @@ func TestPricingWithoutServiceReturnsUnavailable(t *testing.T) {
 }
 
 func TestPricingPageEndpointShape(t *testing.T) {
+	t.Parallel()
 	fake := &fakePricing{
 		listRows: []pricing.ModelPrice{{
 			Model: "openai/gpt-5", PromptPricePer1M: 2, CompletionPer1M: 10, PriceMultiplier: 1,
@@ -267,6 +269,7 @@ func TestPricingPageEndpointShape(t *testing.T) {
 }
 
 func TestPricingModelModeChangesAndRefusals(t *testing.T) {
+	t.Parallel()
 	fake := &fakePricing{acceptSync: true}
 	client, baseURL := startPricingTestServer(t, fake)
 	put := func(model, body string) (*http.Response, []byte) {
@@ -334,6 +337,7 @@ func TestPricingModelModeChangesAndRefusals(t *testing.T) {
 }
 
 func TestPricingChannelEndpoints(t *testing.T) {
+	t.Parallel()
 	fake := &fakePricing{}
 	client, baseURL := startPricingTestServer(t, fake)
 	response, payload := doJSON(t, client, http.MethodPut, baseURL+"/omc/api/v1/pricing/channels/openai-compatible-relay%2Fus", `{"multiplier":0.3,"note":"resells at 30%"}`)
@@ -361,6 +365,7 @@ func TestPricingChannelEndpoints(t *testing.T) {
 // cannot be read at all, the page must still get every price and see the reason
 // as a sync error instead of a blank 500 screen.
 func TestPricingPageDegradesWhenSyncStateUnreadable(t *testing.T) {
+	t.Parallel()
 	fake := &fakePricing{
 		listRows: []pricing.ModelPrice{{Model: "openai/gpt-5", PromptPricePer1M: 2, CompletionPer1M: 10, PriceMultiplier: 1, Source: pricing.SourceOpenRouter}},
 		unpriced: []string{"mystery-model"},
@@ -391,6 +396,7 @@ func TestPricingPageDegradesWhenSyncStateUnreadable(t *testing.T) {
 }
 
 func TestUpdatePricingSyncSchedule(t *testing.T) {
+	t.Parallel()
 	fake := &fakePricing{state: pricing.SyncState{Source: pricing.SourceOpenRouter, AutoSyncIntervalHours: 24, LastError: "raw upstream 502 secret-url"}, known: true}
 	client, baseURL := startPricingTestServer(t, fake)
 	getResp, getPayload := getJSON(t, client, baseURL+"/omc/api/v1/pricing/sync-schedule")
@@ -415,6 +421,7 @@ func TestUpdatePricingSyncSchedule(t *testing.T) {
 }
 
 func TestPricingProvidersUseCurrentIdentityOverlays(t *testing.T) {
+	t.Parallel()
 	fake := &fakePricing{}
 	client, baseURL, _ := startDashboardTestServer(t, nil, func(handler *Handler) {
 		handler.SetPricing(fake)
@@ -451,6 +458,7 @@ func TestPricingProvidersUseCurrentIdentityOverlays(t *testing.T) {
 // A custom price carries the OpenRouter model it could now follow, and the
 // operator can dismiss it without touching the price.
 func TestPricingCandidatesAndDismissal(t *testing.T) {
+	t.Parallel()
 	newModel := pricing.UpstreamModel{ID: "vendor/brand-new", PromptPricePer1M: 3, CompletionPer1M: 6}
 	fake := &fakePricing{
 		listRows: []pricing.ModelPrice{
@@ -517,6 +525,7 @@ func assertPricingJSON(t *testing.T, actual []byte, expected string) {
 }
 
 func TestPricingModelPriceWireShape(t *testing.T) {
+	t.Parallel()
 	start, end := 0, 830
 	prompt, completion, cacheRead, cacheWrite := 1.5, 2.5, 0.0, 3.5
 	for _, tc := range []struct {
@@ -588,6 +597,7 @@ func startChannelPricingTestServer(t *testing.T) (*http.Client, string, *reposit
 }
 
 func TestPricingChannelModelParameterRouting(t *testing.T) {
+	t.Parallel()
 	fake := &fakePricing{}
 	client, baseURL := startPricingTestServer(t, fake)
 	for _, channel := range []string{" \t华为云/us+west\n ", " \t "} {
@@ -616,6 +626,7 @@ func TestPricingChannelModelParameterRouting(t *testing.T) {
 }
 
 func TestPricingChannelModelEndpoints(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startChannelPricingTestServer(t)
 	endpoint := baseURL + "/omc/api/v1/pricing/models/vendor%2Fmodel"
 	scoped := endpoint + "?channel=" + url.QueryEscape(" \t华为云/us+west\n ")
@@ -710,6 +721,7 @@ func TestPricingChannelModelEndpoints(t *testing.T) {
 }
 
 func TestPricingChannelModelRefusals(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startChannelPricingTestServer(t)
 	endpoint := baseURL + "/omc/api/v1/pricing/models/vendor%2Fmodel?channel=" + url.QueryEscape(" 华为云/us+west ")
 	for _, tc := range []struct{ name, target, body, code string }{
@@ -733,6 +745,7 @@ func TestPricingChannelModelRefusals(t *testing.T) {
 }
 
 func TestPricingChannelModelReadFailureReturnsInternalError(t *testing.T) {
+	t.Parallel()
 	fake := &fakePricing{listRows: []pricing.ModelPrice{{Model: "vendor/model"}}}
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(handler *Handler) { handler.SetPricing(fake) })
 	if err := repo.SQL().Close(); err != nil {
@@ -834,6 +847,7 @@ func BenchmarkListPricingHandler(b *testing.B) {
 }
 
 func TestPriceUnpricedUsageRefusesUnauditedWrite(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, func(writer http.ResponseWriter, _ *http.Request) {
 		writer.WriteHeader(http.StatusNotFound)
 	})
@@ -867,6 +881,7 @@ func TestPriceUnpricedUsageRefusesUnauditedWrite(t *testing.T) {
 }
 
 func TestPricingUpstreamModelProjectionAllowlist(t *testing.T) {
+	t.Parallel()
 	richUpstream := pricing.UpstreamModel{
 		ID:                  "vendor/brand-new",
 		CanonicalSlug:       "vendor/brand-new-2026",
@@ -921,6 +936,7 @@ func TestPricingUpstreamModelProjectionAllowlist(t *testing.T) {
 }
 
 func TestObservedModelPricingEndToEndHTTP(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(handler *Handler) {
 		handler.SetPricing(pricing.NewService(handler.repo, nil, nil))
@@ -1025,6 +1041,7 @@ func TestObservedModelPricingEndToEndHTTP(t *testing.T) {
 }
 
 func TestPricingWeekdayAndHolidayRoundTripHTTP(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startChannelPricingTestServer(t)
 	endpoint := baseURL + "/omc/api/v1/pricing/models/vendor%2Fmodel"
 
@@ -1081,6 +1098,7 @@ func TestPricingWeekdayAndHolidayRoundTripHTTP(t *testing.T) {
 }
 
 func TestPricingEndpointProvenanceHTTPProjection(t *testing.T) {
+	t.Parallel()
 	fake := &fakePricing{
 		listRows: []pricing.ModelPrice{{
 			Model: "kimi-k3.1-pro", PromptPricePer1M: 2, CompletionPer1M: 10, PriceMultiplier: 1,

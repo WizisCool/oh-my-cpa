@@ -9,6 +9,7 @@ import (
 // the marker is "*" inside excluded-models, and operator-defined patterns must
 // survive a disable/enable round trip untouched.
 func TestSetExcludedAll(t *testing.T) {
+	t.Parallel()
 	if got := SetExcludedAll([]string{"gpt-5"}, true); !reflect.DeepEqual(got, []string{"gpt-5", ExcludedAllPattern}) {
 		t.Fatalf("disable kept patterns wrong: %#v", got)
 	}
@@ -24,6 +25,7 @@ func TestSetExcludedAll(t *testing.T) {
 }
 
 func TestIsExcludedAll(t *testing.T) {
+	t.Parallel()
 	if !IsExcludedAll([]string{"custom-*", ExcludedAllPattern}) {
 		t.Fatal("marker must count as disabled")
 	}

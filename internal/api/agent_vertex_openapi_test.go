@@ -10,6 +10,7 @@ import (
 )
 
 func TestAgentVertexProviderPolicyConfirmedEdit(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	*fixture.state.providerList("vertex") = []map[string]any{{"api-key": "SYNTHETIC-KEY", "auth-index": "vx-1", "openapi": true, "openapi-location": "global", "connection-pool": map[string]any{"enabled": false, "idle-conn-timeout": "0s", "max-idle-conns-per-host": float64(0)}, "models": []any{map[string]any{"name": "partner/model", "alias": "one", "openapi": false, "display-name": "Preserved"}}}}
@@ -55,6 +56,7 @@ func TestAgentVertexProviderPolicyConfirmedEdit(t *testing.T) {
 }
 
 func TestAgentVertexAliasNormalizationCarriesExplicitFalse(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	service := fixture.handler.operationsService()
 	isOpenAPI := false
@@ -69,6 +71,7 @@ func TestAgentVertexAliasNormalizationCarriesExplicitFalse(t *testing.T) {
 }
 
 func TestAgentVertexAliasRenamePreservesOpenAPI(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	*fixture.state.providerList("vertex") = []map[string]any{{
@@ -105,6 +108,7 @@ func TestAgentVertexAliasRenamePreservesOpenAPI(t *testing.T) {
 }
 
 func TestAgentProviderOpenAPIExecutionRejectsOtherFamilies(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	service := fixture.handler.operationsService()
 	current, err := service.FindProvider(context.Background(), "codex-0")
@@ -131,6 +135,7 @@ func TestAgentProviderOpenAPIExecutionRejectsOtherFamilies(t *testing.T) {
 }
 
 func TestAgentVertexAmbiguousAliasRenamesRefuseBeforeWriting(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	*fixture.state.providerList("vertex") = []map[string]any{{

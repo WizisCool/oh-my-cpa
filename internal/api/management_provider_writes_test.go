@@ -33,6 +33,7 @@ import (
 // really arrives while the first is inside its window, rather than relying on the
 // two goroutines happening to collide.
 func TestConcurrentProviderTogglesDoNotLoseAWrite(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	client, baseURL, state := fixture.client, fixture.baseURL, fixture.state
 
@@ -43,7 +44,15 @@ func TestConcurrentProviderTogglesDoNotLoseAWrite(t *testing.T) {
 	}
 	state.mu.Unlock()
 
-	state.setBeforeCodexRead(func() { time.Sleep(150 * time.Millisecond) })
+	firstInRead := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var firstOnce sync.Once
+	state.setBeforeCodexRead(func() {
+		firstOnce.Do(func() {
+			close(firstInRead)
+			<-releaseFirst
+		})
+	})
 
 	toggle := func(index int) (int, string) {
 		body := fmt.Sprintf(`{"family":"codex","index":%d,"disabled":true}`, index)
@@ -52,12 +61,17 @@ func TestConcurrentProviderTogglesDoNotLoseAWrite(t *testing.T) {
 	}
 
 	results := make(chan string, 2)
-	for _, index := range []int{0, 1} {
-		go func(index int) {
-			status, payload := toggle(index)
-			results <- fmt.Sprintf("index %d -> %d %s", index, status, payload)
-		}(index)
-	}
+	go func() {
+		status, payload := toggle(0)
+		results <- fmt.Sprintf("index 0 -> %d %s", status, payload)
+	}()
+	<-firstInRead
+	go func() {
+		status, payload := toggle(1)
+		results <- fmt.Sprintf("index 1 -> %d %s", status, payload)
+	}()
+	time.Sleep(5 * time.Millisecond)
+	close(releaseFirst)
 	first := <-results
 	second := <-results
 	t.Logf("toggle results: %s | %s", first, second)
@@ -92,6 +106,7 @@ func TestConcurrentProviderTogglesDoNotLoseAWrite(t *testing.T) {
 // cannot pass the gate until the first overlay is stored. The final name must be
 // the last admitted request's name, Second.
 func TestProviderUpdateHoldsOverlayInsideAdmission(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 
 	firstOverlayEntered := make(chan struct{})
@@ -202,6 +217,7 @@ func isExcludedAll(entry map[string]any) bool {
 // index passes, so without an explicit rejection a negative index would be
 // treated as a valid selection.
 func TestProviderStatusToggleRejectsNegativeIndex(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startProviderTestServer(t)
 	resp, payload := doJSON(t, client, http.MethodPatch, baseURL+"/omc/api/v1/management/providers/status",
 		`{"family":"codex","index":-1,"disabled":true}`)
@@ -211,6 +227,7 @@ func TestProviderStatusToggleRejectsNegativeIndex(t *testing.T) {
 }
 
 func TestProviderStatusToggleRefreshesPricing(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	priceSync := &fakePricing{acceptSync: true}
 	fixture.handler.SetPricing(priceSync)
@@ -235,6 +252,7 @@ func TestProviderStatusToggleRefreshesPricing(t *testing.T) {
 // admitted answers 503 with a machine-readable code, and no CPA write is
 // attempted on its behalf.
 func TestProviderWritesAreBusyRefusedWhenGateIsHeld(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 
 	fixture.handler.providerWrites.permits <- struct{}{}
@@ -278,6 +296,7 @@ func countProviderWrites(state *providerFakeServerState) int {
 // retry would toggle the wrong credential while reporting success. Sending the
 // identity the operator actually saw turns that into a refusal.
 func TestProviderStatusToggleChecksIdentityBeforeWriting(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	state := fixture.state
 

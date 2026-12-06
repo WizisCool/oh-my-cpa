@@ -13,6 +13,7 @@ import (
 // one stored document: the console's write must be refused when it could not be honoured, and
 // the sweep must keep a usable interval rather than silently replacing it with the default.
 func TestUpdateCheckSettingsAreStrictOnWriteAndLenientOnRead(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		`{}`,
 		`null`,
@@ -87,6 +88,7 @@ func TestUpdateCheckSettingsAreStrictOnWriteAndLenientOnRead(t *testing.T) {
 }
 
 func TestProbeGitHubRateLimit(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/rate_limit" {
 			writer.WriteHeader(http.StatusNotFound)

@@ -143,6 +143,7 @@ func int64Ptr(value int64) *int64 { return &value }
 // distinction is the whole point of multi-select, and getting it backwards makes
 // a filter either uselessly wide or uselessly narrow.
 func TestListUsageEventsCombinesDimensionsWithAnd(t *testing.T) {
+	t.Parallel()
 	repo := filterTestRepository(t)
 
 	filter := filterTestFilter()
@@ -187,6 +188,7 @@ func TestListUsageEventsCombinesDimensionsWithAnd(t *testing.T) {
 // Values must never be matched as SQL patterns. A caller typing "%" means a
 // percent sign, not "show me everything".
 func TestListUsageEventsSearchTreatsWildcardsLiterally(t *testing.T) {
+	t.Parallel()
 	repo := filterTestRepository(t)
 
 	filter := filterTestFilter()
@@ -242,6 +244,7 @@ func TestListUsageEventsSearchTreatsWildcardsLiterally(t *testing.T) {
 // bounds are pointers: `max_cost=0` has to mean "priced at nothing", and NaN-like
 // sentiment about zero would silently return everything instead.
 func TestListUsageEventsBoundsTreatZeroAsABound(t *testing.T) {
+	t.Parallel()
 	repo := filterTestRepository(t)
 
 	filter := filterTestFilter()
@@ -282,6 +285,7 @@ func TestListUsageEventsBoundsTreatZeroAsABound(t *testing.T) {
 // confused: an unpriced record has no cost at all, so it satisfies neither a
 // lower bound nor an upper one, and can only be reached by asking for unpriced.
 func TestListUsageEventsCostStateAndBounds(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 
@@ -367,6 +371,7 @@ func TestListUsageEventsCostStateAndBounds(t *testing.T) {
 // both are long free-form values. The endpoint is filtered on without ever being
 // returned, which is what keeps the private base URL out of the browser.
 func TestListUsageEventsEndpointAndUserAgentSubstring(t *testing.T) {
+	t.Parallel()
 	repo := filterTestRepository(t)
 
 	filter := filterTestFilter()
@@ -411,6 +416,7 @@ func TestListUsageEventsEndpointAndUserAgentSubstring(t *testing.T) {
 }
 
 func TestListUsageEventsRegexMatchesOneField(t *testing.T) {
+	t.Parallel()
 	repo := filterTestRepository(t)
 
 	filter := filterTestFilter()
@@ -462,6 +468,7 @@ func TestListUsageEventsRegexMatchesOneField(t *testing.T) {
 // an operator might guess. This is the property that keeps a raw caller key out
 // of the database while still letting the list group by it.
 func TestListUsageEventsFiltersByStoredFingerprintNotPlaintext(t *testing.T) {
+	t.Parallel()
 	repo := filterTestRepository(t)
 
 	page, err := repo.ListUsageEvents(context.Background(), filterTestFilter())
@@ -516,6 +523,7 @@ func TestListUsageEventsFiltersByStoredFingerprintNotPlaintext(t *testing.T) {
 }
 
 func TestListUsageEventsRejectsInvalidFilters(t *testing.T) {
+	t.Parallel()
 	repo := filterTestRepository(t)
 
 	for name, mutate := range map[string]func(*UsageEventFilter){
@@ -589,6 +597,7 @@ func TestListUsageEventsRejectsInvalidFilters(t *testing.T) {
 // that compiles but is never wired into the WHERE clause is invisible until an
 // operator notices the row count never changes.
 func TestListUsageEventsEveryDimensionNarrows(t *testing.T) {
+	t.Parallel()
 	repo := filterTestRepository(t)
 
 	cases := []struct {
@@ -625,6 +634,7 @@ func TestListUsageEventsEveryDimensionNarrows(t *testing.T) {
 // A cursor must compose with the filters rather than replace them: paging
 // through a filtered list has to stay inside the filter.
 func TestListUsageEventsCursorStaysInsideTheFilter(t *testing.T) {
+	t.Parallel()
 	repo := filterTestRepository(t)
 
 	filter := filterTestFilter()
@@ -657,6 +667,7 @@ func TestListUsageEventsCursorStaysInsideTheFilter(t *testing.T) {
 // This is the security-critical property of a filter feature: a value containing a
 // quote or a comment marker would otherwise terminate the predicate early.
 func TestUsageEventWhereBindsEveryValueAsAnArgument(t *testing.T) {
+	t.Parallel()
 	const hostile = `x' OR 1=1 --`
 	from, to := filterTestWindow()
 	filter := UsageEventFilter{
@@ -707,6 +718,7 @@ func TestUsageEventWhereBindsEveryValueAsAnArgument(t *testing.T) {
 // The identity projection and the search columns must stay in step: a column the
 // search box claims to cover but never queries is a silently broken search.
 func TestUsageEventSearchColumnsAreRealColumns(t *testing.T) {
+	t.Parallel()
 	repo := filterTestRepository(t)
 	for _, column := range usageEventSearchColumns {
 		name := strings.TrimPrefix(column, "e.")
@@ -735,6 +747,7 @@ func TestUsageEventSearchColumnsAreRealColumns(t *testing.T) {
 // upstream reported no model is neither substituted nor matched, and counting it
 // as matched would present "unknown" as a verified answer.
 func TestUsageEventServedModelFilter(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	at := time.Now().UTC()
 	events := []usage.Event{

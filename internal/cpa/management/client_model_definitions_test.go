@@ -9,6 +9,7 @@ import (
 )
 
 func TestStaticModelDefinitionsAllowsOnlyFixedChannels(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		calls++

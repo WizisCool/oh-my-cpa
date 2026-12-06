@@ -7,6 +7,7 @@ import (
 )
 
 func TestTpsCalculationModeDefaultsAndSurvivesReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "preferences.db")
 	database, err := Open(ctx, path)

@@ -66,6 +66,7 @@ func vertexOpenAPIUpstream(t *testing.T) (func(http.ResponseWriter, *http.Reques
 }
 
 func TestVertexOpenAPIFieldsSafeProjectionAndVerifiedWrites(t *testing.T) {
+	t.Parallel()
 	upstream, stored := vertexOpenAPIUpstream(t)
 	client, baseURL, recorder := startAuthFilesTestServer(t, "management-secret-value", upstream)
 	fieldsURL := baseURL + "/omc/api/v1/management/auth-files/fields"
@@ -145,6 +146,7 @@ func TestVertexOpenAPIFieldsSafeProjectionAndVerifiedWrites(t *testing.T) {
 }
 
 func TestVertexOpenAPIFieldsRefuseInvalidValuesAndOtherCredentials(t *testing.T) {
+	t.Parallel()
 	upstream, _ := vertexOpenAPIUpstream(t)
 	client, baseURL, recorder := startAuthFilesTestServer(t, "management-secret-value", upstream)
 	fieldsURL := baseURL + "/omc/api/v1/management/auth-files/fields"
@@ -174,6 +176,7 @@ func TestVertexOpenAPIFieldsRefuseInvalidValuesAndOtherCredentials(t *testing.T)
 }
 
 func TestVertexOpenAPIFieldsProjectOnlyForVertex(t *testing.T) {
+	t.Parallel()
 	fields, err := projectManagementAuthFileSafeFields("codex.json", []byte(`{"type":"codex","openapi":true,"models":["gpt-5"],"openapi_location":"global"}`))
 	if err != nil {
 		t.Fatal(err)

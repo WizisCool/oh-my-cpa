@@ -52,6 +52,7 @@ func assertConsoleQueryProjection(t *testing.T, raw []byte) {
 }
 
 func TestAgentSessionProjectsStoredQueryResults(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	if err := fixture.handler.ensureAgent(); err != nil {
 		t.Fatal(err)
@@ -72,6 +73,7 @@ func TestAgentSessionProjectsStoredQueryResults(t *testing.T) {
 }
 
 func TestAgentStreamProjectsQueryResultsAndSnapshot(t *testing.T) {
+	t.Parallel()
 	conversation := queryProjectionFixture()
 	original, _ := json.Marshal(conversation)
 	var events []agui.Event

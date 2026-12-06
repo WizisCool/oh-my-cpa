@@ -8,6 +8,7 @@ import (
 )
 
 func TestClassifyClientAgent(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		ua         string
@@ -445,6 +446,7 @@ func TestClassifyClientAgent(t *testing.T) {
 }
 
 func TestPersistedClientAttributionAndZeroReadFallback(t *testing.T) {
+	t.Parallel()
 	// Pre-classified persisted ID and prefix must be kept without re-running UA classification.
 	id, prefix := PersistedClientAttribution(ClientAgentCherryStudio, "", "Mozilla/5.0", "POST /v1/chat/completions")
 	if id != ClientAgentCherryStudio || prefix != "" {

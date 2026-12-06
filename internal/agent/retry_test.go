@@ -12,6 +12,7 @@ import (
 )
 
 func TestInferenceRetriesArePerRequestAndDoNotExecuteFailedCalls(t *testing.T) {
+	t.Parallel()
 	for _, failures := range []int{1, 3, 4} {
 		t.Run(string(rune('0'+failures)), func(t *testing.T) {
 			runtime := newTestRuntime(t)
@@ -75,6 +76,7 @@ func TestInferenceRetriesArePerRequestAndDoNotExecuteFailedCalls(t *testing.T) {
 // A refusal the identical request reaches again is reported on its first attempt: retrying it
 // would only spend more paid generations, and the operator waits through the backoff for nothing.
 func TestDeterministicFailuresAreTerminalWithoutRetries(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		failure   *gateway.Error
@@ -120,6 +122,7 @@ func TestDeterministicFailuresAreTerminalWithoutRetries(t *testing.T) {
 // An unclassified 5xx is an outage, not a verdict on the request: the same send can succeed once
 // the upstream recovers, so it keeps its retries.
 func TestUnclassifiedServerFailureIsRetried(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	runtime.RetryDelay = time.Nanosecond
 	calls, retries := 0, 0
@@ -156,6 +159,7 @@ func TestUnclassifiedServerFailureIsRetried(t *testing.T) {
 }
 
 func TestRetryBackoffHonoursCancellationAndEmissionFailure(t *testing.T) {
+	t.Parallel()
 	for _, isEmissionFailure := range []bool{false, true} {
 		runtime := newTestRuntime(t)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -195,6 +199,7 @@ func TestRetryBackoffHonoursCancellationAndEmissionFailure(t *testing.T) {
 }
 
 func TestFingerprintResolutionIsRetriedAndDiagnosticsAreAllowlisted(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	runtime.RetryDelay = time.Nanosecond
 	resolutions := 0

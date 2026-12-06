@@ -62,9 +62,16 @@ import { readEventQuery } from '../../src/shared/types/usageEventQuery.ts';
 import { MAX_USAGE_EVENT_FILTER_VALUES } from '../../src/shared/types/usageEvents.ts';
 import type { TrendsFailureGroup, TrendsQuotaCredential, TrendsQuotaWindow, TrendsTelemetryBucket } from '../../src/shared/types/trends.ts';
 import type { TFunc } from '../../src/shared/i18n/index.tsx';
-import { CATALOGS } from '../../src/shared/i18n/resources.ts';
 import { formatMessage } from '../../src/shared/i18n/format.ts';
 import { languageLocale } from '../../src/shared/i18n/language.ts';
+import quotaZh from '../../src/shared/i18n/locales/zh/quota.ts';
+import quotaEn from '../../src/shared/i18n/locales/en/quota.ts';
+import quotaZhHant from '../../src/shared/i18n/locales/zh-Hant/quota.ts';
+import quotaMs from '../../src/shared/i18n/locales/ms/quota.ts';
+import settingsZh from '../../src/shared/i18n/locales/zh/settings.ts';
+import settingsEn from '../../src/shared/i18n/locales/en/settings.ts';
+import settingsZhHant from '../../src/shared/i18n/locales/zh-Hant/settings.ts';
+import settingsMs from '../../src/shared/i18n/locales/ms/settings.ts';
 
 const HOUR = 3_600_000;
 
@@ -390,9 +397,14 @@ test('trends quota window names follow OAuth management localization across all 
     'zh-Hant': ['5 小時', '每週 Sonnet', '每週 第三方應用', '每週 Cowork', '5 小時 Gemini', '5 小時 Claude and GPT', '5 小時 程式碼審查', '額度用量'],
     ms: ['5 jam', 'Sonnet Mingguan', 'Aplikasi OAuth Mingguan', 'Cowork Mingguan', 'Gemini 5 jam', 'Claude and GPT 5 jam', 'Semakan kod 5 jam', 'Penggunaan kredit'],
   } as const;
+  const quotaCatalogs: Record<'zh' | 'en' | 'zh-Hant' | 'ms', Record<string, string>> = {
+    zh: { ...quotaZh, ...settingsZh },
+    en: { ...quotaEn, ...settingsEn },
+    'zh-Hant': { ...quotaZhHant, ...settingsZhHant },
+    ms: { ...quotaMs, ...settingsMs },
+  };
   for (const lang of ['zh', 'en', 'zh-Hant', 'ms'] as const) {
-    const entry = CATALOGS[lang];
-    const catalog = typeof entry === 'function' ? await entry() : entry;
+    const catalog = quotaCatalogs[lang];
     const t: TFunc = (key, vars) => formatMessage(catalog[key], vars, languageLocale(lang));
     assert.deepEqual(windows.map((win) => quotaWindowName(win, t, windows)), expected[lang], lang);
   }
@@ -403,7 +415,7 @@ test('trends quota window names follow OAuth management localization across all 
     quotaWindow({ window_id: 'spark_5h', label: 'Spark 5小时', kind: 'model_scoped', scope: 'model', model: 'spark', period_hours: 5 }),
     quotaWindow({ window_id: 'spark_7d', label: 'Spark 每周', kind: 'model_scoped', scope: 'model', model: 'spark', period_hours: 168 }),
   ];
-  const enCatalog = typeof CATALOGS.en === 'function' ? await CATALOGS.en() : CATALOGS.en;
+  const enCatalog = quotaCatalogs.en;
   const tEn: TFunc = (key, vars) => formatMessage(enCatalog[key], vars, languageLocale('en'));
   assert.deepEqual(codexCustom.map((win) => quotaWindowName(win, tEn, codexCustom)), ['8h', '5 hours Spark', 'Weekly Spark']);
   assert.equal(

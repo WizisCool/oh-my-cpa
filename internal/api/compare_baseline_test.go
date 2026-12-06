@@ -13,6 +13,7 @@ func almostEqual(a, b, tol float64) bool {
 }
 
 func TestRobustBucketSumHandlesSparseSeriesSkewAndOutliers(t *testing.T) {
+	t.Parallel()
 	if got := robustBucketSum(nil); got != 0 {
 		t.Fatalf("empty sum = %v, want 0", got)
 	}
@@ -67,6 +68,7 @@ func TestRobustBucketSumHandlesSparseSeriesSkewAndOutliers(t *testing.T) {
 }
 
 func TestComputeDashboardBaselineScalesToElapsedProgress(t *testing.T) {
+	t.Parallel()
 	var rows []repository.UsageFactRow
 	// 8 active hours at 10 reqs / 1000 tokens / $1 per hour, plus 1 runaway hour at 500 reqs / 50k tokens / $50.
 	for h := 0; h < 8; h++ {
@@ -112,6 +114,7 @@ func TestComputeDashboardBaselineScalesToElapsedProgress(t *testing.T) {
 }
 
 func TestCompareBucketSpecGranularity(t *testing.T) {
+	t.Parallel()
 	shanghai, _ := time.LoadLocation("Asia/Shanghai")
 	if ms, cal, _ := compareBucketSpec(0, int64(time.Hour/time.Millisecond)-1, shanghai); ms != 5*60_000 || cal != nil {
 		t.Fatalf("1h spec = (%d, %v), want 5m", ms, cal)

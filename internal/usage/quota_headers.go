@@ -245,6 +245,10 @@ func parseHeaderPercent(raw string, scaleUnitFraction bool) (float64, bool) {
 	return val, true
 }
 
+// maxQuotaHeaderInstantMS bounds parsed epoch milliseconds (~year 33,658) so
+// huge upstream header numbers cannot wrap float64->int64 or overflow grace adds.
+const maxQuotaHeaderInstantMS = 1_000_000_000_000_000
+
 func parseHeaderInstantMS(raw string) int64 {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.EqualFold(trimmed, "null") {
@@ -252,7 +256,11 @@ func parseHeaderInstantMS(raw string) int64 {
 	}
 	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
 		if t, err := time.Parse(layout, trimmed); err == nil {
-			return t.UnixMilli()
+			ms := t.UnixMilli()
+			if ms <= 0 || ms > maxQuotaHeaderInstantMS {
+				return 0
+			}
+			return ms
 		}
 	}
 	num, ok := parseHeaderFloat(trimmed)
@@ -260,10 +268,17 @@ func parseHeaderInstantMS(raw string) int64 {
 		return 0
 	}
 	if num >= 1_000_000_000_000 {
+		if num > maxQuotaHeaderInstantMS {
+			return 0
+		}
 		return int64(math.Round(num))
 	}
 	if num >= 1_000_000_000 {
-		return int64(math.Round(num * 1000))
+		ms := math.Round(num * 1000)
+		if ms > maxQuotaHeaderInstantMS {
+			return 0
+		}
+		return int64(ms)
 	}
 	return 0
 }

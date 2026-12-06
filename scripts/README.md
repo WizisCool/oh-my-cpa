@@ -68,11 +68,10 @@ Every script under `scripts/` lives in a purpose-scoped subdirectory. No loose s
 - `maintenance-checks.mjs`: Orchestrates scheduled `race`, `fuzz` and `advisories` checks.
 - `native-runtime-smoke.mjs`: Runs host-native binary startup and health smoke checks on macOS/Windows CI.
 - `pinned-tools.mjs`: Downloads, SHA-256 verifies and caches pinned helper tools (`lychee`, `gitleaks`).
-- `plugin-host-contract.test.mjs`: Unit tests for native plugin-host response audit exceptions.
-- `plugin-host-shim.test.mjs`: Unit tests for `internal/api/management_plugin_host_shim.js` path rewriting.
+- `plugin-host.test.mjs`: Unit tests for native plugin-host response audit exceptions and `internal/api/management_plugin_host_shim.js` path rewriting.
 - `run-gates.mjs`: Unified parallel gate runner (`gofmt`, `self-tests`, `fast`, `static-go`, `static-repository`).
 - `secret-scan.mjs`: Runs pinned `gitleaks` against `--worktree`, `--staged` or `--history`.
-- `tools-versions.json`: Single version and SHA-256 manifest for Go, Node.js, pnpm, Playwright Chromium, `gitleaks`, `gotestsum` and `lychee`.
+- `tools-versions.json`: Single version and SHA-256 manifest for Go, Node.js, pnpm, Playwright Chromium, `gitleaks` and `lychee`.
 - `verify-toolchain.mjs`: Checks local/CI runtime and Playwright versions against `tools-versions.json`.
 
 ### `scripts/build/`
@@ -102,11 +101,9 @@ Every script under `scripts/` lives in a purpose-scoped subdirectory. No loose s
 - `readme-screenshot-readiness.mjs`: Browser helper verifying Han glyph font coverage before capturing Chinese README screenshots.
 - `readme-screenshots.mjs`: Captures bilingual README screenshots (`docs/images/readme/*.webp`) from a demo-mode OMC binary.
 - `release-identity.mjs`: Verifies release tag-to-commit immutability against GitHub refs at each publication step.
-- `release-identity.test.mjs`: Unit tests for lightweight and annotated tag resolution checks.
 - `release-plan.mjs`: Validates semver release tags, package manifest versions and Docker/GitHub `latest` promotion eligibility.
-- `release-plan.test.mjs`: Unit tests for semver comparison and backport `latest` protection.
 - `sign-release-manifest.mjs`: Generates Ed25519 signing keys and signs `release-manifest.json` for console auto-updates.
-- `sign-release-manifest.test.mjs`: Unit tests for manifest creation, Ed25519 signing and signature verification.
+- `release-policy.test.mjs`: Unit tests for tag identity, semver `latest` protection, and Ed25519 manifest signing.
 
 ### `scripts/dev/`
 

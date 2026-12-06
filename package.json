@@ -41,7 +41,7 @@
     "test:frontend": "vitest run --config apps/web/vitest.config.ts",
     "test:logic": "vitest run --config apps/web/vitest.config.ts --project logic",
     "test:self": "node scripts/verify/run-gates.mjs self-tests",
-    "type-check": "pnpm --dir apps/web type-check && pnpm type-check:tooling",
+    "type-check": "node scripts/verify/run-gates.mjs type-check",
     "type-check:docs": "pnpm --dir apps/site/docs type-check",
     "type-check:tooling": "tsc --project packages/config/tsconfig.tooling.json",
     "verify": "pnpm verify:toolchain && pnpm verify:static && pnpm check-docs && pnpm verify:secrets:worktree",

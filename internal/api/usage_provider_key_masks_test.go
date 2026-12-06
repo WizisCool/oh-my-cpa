@@ -227,6 +227,7 @@ func assertNoProviderSecrets(t *testing.T, label, body string) {
 }
 
 func TestUsageEventsResolveProviderKeyMask(t *testing.T) {
+	t.Parallel()
 	reads := &atomic.Int64{}
 	client, baseURL, repo := startDashboardTestServer(t, providerKeyMaskFixture(t, reads, 0))
 	seedProviderKeyMaskEvents(t, repo)
@@ -324,6 +325,7 @@ func TestUsageEventsResolveProviderKeyMask(t *testing.T) {
 }
 
 func TestUsageEventDetailMatchesListProviderKeyMask(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, providerKeyMaskFixture(t, nil, 0))
 	seedProviderKeyMaskEvents(t, repo)
 
@@ -384,6 +386,7 @@ func TestUsageEventDetailMatchesListProviderKeyMask(t *testing.T) {
 // The interleaving is controlled by channels rather than by sleeping, so the test
 // asserts the ordering it claims instead of hoping for it.
 func TestProviderKeyMaskCacheWithholdsAnInvalidatedRead(t *testing.T) {
+	t.Parallel()
 	cache := newProviderKeyMaskCache()
 	const key = "default|http://cpa|openai-compatibility"
 
@@ -425,6 +428,7 @@ func TestProviderKeyMaskCacheWithholdsAnInvalidatedRead(t *testing.T) {
 // TestProviderKeyMaskCacheHonoursCancellation pins that a waiter gives up when its
 // own request is over, rather than parking until a read it no longer needs finishes.
 func TestProviderKeyMaskCacheHonoursCancellation(t *testing.T) {
+	t.Parallel()
 	cache := newProviderKeyMaskCache()
 	const key = "default|http://cpa|openai-compatibility"
 
@@ -459,6 +463,7 @@ func TestProviderKeyMaskCacheHonoursCancellation(t *testing.T) {
 // this feature from multiplying into credential reads: a page reads a list once,
 // and concurrent pages share one read rather than starting their own.
 func TestProviderKeyMaskCacheCoalescesAndCaches(t *testing.T) {
+	t.Parallel()
 	var reads atomic.Int64
 	client, baseURL, repo := startDashboardTestServer(t, providerKeyMaskFixture(t, &reads, 50*time.Millisecond))
 	seedProviderKeyMaskEvents(t, repo)
@@ -497,6 +502,7 @@ func TestProviderKeyMaskCacheCoalescesAndCaches(t *testing.T) {
 // cannot be read leaves the masks empty and the request list intact. A display
 // label must never be able to fail the page that shows request history.
 func TestProviderKeyMasksSurviveAnUnreadableGateway(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
 		// Every credential list answers 500, which is what a gateway that is up but
 		// broken looks like.
@@ -532,6 +538,7 @@ func TestProviderKeyMasksSurviveAnUnreadableGateway(t *testing.T) {
 // a failed read answers with nothing, is not retried per call, and never serves a
 // previous read's masks after the list went unreadable.
 func TestProviderKeyMaskCacheNegativeCachesFailures(t *testing.T) {
+	t.Parallel()
 	cache := newProviderKeyMaskCache()
 	loads := 0
 	fail := func(context.Context) (map[string]string, error) {
@@ -576,6 +583,7 @@ func TestProviderKeyMaskCacheNegativeCachesFailures(t *testing.T) {
 // TestProviderKeyMaskCacheIsPerInstance pins that re-pointing the console cannot
 // serve masks resolved from the previous gateway.
 func TestProviderKeyMaskCacheIsPerInstance(t *testing.T) {
+	t.Parallel()
 	cache := newProviderKeyMaskCache()
 	first := func(context.Context) (map[string]string, error) {
 		return map[string]string{"idx-a": "first-key••••••••aaaa"}, nil
@@ -593,6 +601,7 @@ func TestProviderKeyMaskCacheIsPerInstance(t *testing.T) {
 }
 
 func TestProviderKeyMaskIndexReadsOnlyTheListsThePageNeeds(t *testing.T) {
+	t.Parallel()
 	var reads atomic.Int64
 	client, baseURL, repo := startDashboardTestServer(t, providerKeyMaskFixture(t, &reads, 0))
 	now := time.Now().UnixMilli()

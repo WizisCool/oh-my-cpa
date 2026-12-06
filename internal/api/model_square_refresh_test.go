@@ -15,6 +15,7 @@ import (
 )
 
 func TestModelCatalogRefreshHTTP(t *testing.T) {
+	t.Parallel()
 	testkit.Cases(t, "testdata/golden/model-catalog-refresh", func(t *testing.T, input testkit.Case) any {
 		var scenario struct {
 			Status               int             `json:"status"`
@@ -109,6 +110,7 @@ func TestModelCatalogRefreshHTTP(t *testing.T) {
 // TestModelCatalogRefreshPublishesProvenanceBeforeResponse exercises the button's
 // POST-then-GET contract and the failure response, audit flag and background retry.
 func TestModelCatalogRefreshPublishesProvenanceBeforeResponse(t *testing.T) {
+	t.Parallel()
 	for _, shouldFail := range []bool{false, true} {
 		name := "cache updated"
 		if shouldFail {
@@ -211,6 +213,7 @@ func TestModelCatalogRefreshPublishesProvenanceBeforeResponse(t *testing.T) {
 }
 
 func TestModelCatalogRefreshRequiresSessionOriginAndAudit(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name       string
 		hasCookie  bool
@@ -262,6 +265,7 @@ func TestModelCatalogRefreshRequiresSessionOriginAndAudit(t *testing.T) {
 }
 
 func TestSafeModelCatalogProvidersIncludesCopilot(t *testing.T) {
+	t.Parallel()
 	got := safeModelCatalogProviders([]string{"copilot", "claude", "unknown-secret-channel"})
 	if !slices.Equal(got, []string{"claude", "copilot"}) {
 		t.Fatalf("safeModelCatalogProviders = %v, want [claude copilot]", got)

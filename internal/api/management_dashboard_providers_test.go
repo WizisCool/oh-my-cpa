@@ -17,6 +17,7 @@ import (
 const providersDashboardPath = "/omc/api/v1/management/dashboard/providers"
 
 func TestDashboardProvidersRequiresAuthentication(t *testing.T) {
+	t.Parallel()
 	_, baseURL, _ := startDashboardTestServer(t, nil)
 	response, err := http.Get(baseURL + providersDashboardPath)
 	if err != nil {
@@ -35,6 +36,7 @@ func TestDashboardProvidersRequiresAuthentication(t *testing.T) {
 // the traffic split between them and each rate computed over part of the window. Blank labels are
 // the query's own "unknown" bucket, and must fold with everything else rather than becoming a row.
 func TestFoldProviderTrafficCanonicalisesLabels(t *testing.T) {
+	t.Parallel()
 	rows := []repository.UsageProviderBucketRow{
 		// Same channel, three spellings: only one row may come out.
 		{Provider: "openai-compatible-cline", Requests: 10, Failures: 1},
@@ -92,6 +94,7 @@ func TestFoldProviderTrafficCanonicalisesLabels(t *testing.T) {
 // the console distinguishes the two - an absent rate reads neutral, a measured zero reads red. The
 // fold is where that distinction is made, so it is asserted here rather than left to the client.
 func TestFoldProviderTrafficReportsNoRateForAnEmptyRow(t *testing.T) {
+	t.Parallel()
 	traffic, _ := foldProviderTraffic([]repository.UsageProviderBucketRow{
 		{Provider: "silent", Requests: 0, Failures: 0},
 	})
@@ -112,6 +115,7 @@ func TestFoldProviderTrafficReportsNoRateForAnEmptyRow(t *testing.T) {
 // list that joined on the label credited every codex API-key provider - one just created and
 // never used included - with the OAuth channel's traffic.
 func TestFoldProviderTrafficSeparatesAPIKeyTrafficByAuthIndex(t *testing.T) {
+	t.Parallel()
 	providers, credentials := foldProviderTraffic([]repository.UsageProviderBucketRow{
 		{Provider: "codex", Requests: 7, Failures: 2},
 		{Provider: "codex", CredentialIndex: "key-a", Requests: 3, Failures: 1},
@@ -128,6 +132,7 @@ func TestFoldProviderTrafficSeparatesAPIKeyTrafficByAuthIndex(t *testing.T) {
 }
 
 func TestDashboardProvidersWindowAggregation(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 
 	baseTime := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)

@@ -888,8 +888,17 @@ func (h *Handler) updatePricingModel(writer http.ResponseWriter, request *http.R
 		writeError(writer, http.StatusBadRequest, "price_multiplier must be a positive number")
 		return
 	}
+	if err := h.recordAudit(request, "pricing.model.update", "pricing", model, "attempt", map[string]any{
+		"mode": change.Mode, "channel": change.Channel,
+	}); err != nil {
+		writeInternalError(writer, err)
+		return
+	}
 	row, err := h.pricing.SetModelMode(request.Context(), change)
 	if err != nil {
+		_ = h.recordAudit(request, "pricing.model.update", "pricing", model, "failure", map[string]any{
+			"mode": change.Mode, "channel": change.Channel,
+		})
 		pricingErrorResponse(writer, err)
 		return
 	}
@@ -1037,6 +1046,12 @@ func (h *Handler) deletePricingModel(writer http.ResponseWriter, request *http.R
 		return
 	}
 	channel := strings.TrimSpace(request.URL.Query().Get("channel"))
+	if err := h.recordAudit(request, "pricing.model.delete", "pricing", model, "attempt", map[string]any{
+		"channel": channel,
+	}); err != nil {
+		writeInternalError(writer, err)
+		return
+	}
 	var deleted bool
 	var err error
 	if channel == "" {
@@ -1045,6 +1060,9 @@ func (h *Handler) deletePricingModel(writer http.ResponseWriter, request *http.R
 		deleted, err = h.pricing.DeleteChannelPrice(request.Context(), channel, model)
 	}
 	if err != nil {
+		_ = h.recordAudit(request, "pricing.model.delete", "pricing", model, "failure", map[string]any{
+			"channel": channel,
+		})
 		writeInternalError(writer, err)
 		return
 	}
@@ -1092,8 +1110,17 @@ func (h *Handler) updatePricingChannel(writer http.ResponseWriter, request *http
 	if err := decodeManagementJSON(writer, request, 4*1024, &body); err != nil {
 		return
 	}
+	if err := h.recordAudit(request, "pricing.channel.update", "pricing", channel, "attempt", map[string]any{
+		"multiplier": body.Multiplier,
+	}); err != nil {
+		writeInternalError(writer, err)
+		return
+	}
 	saved, err := h.pricing.SetChannel(request.Context(), pricing.ChannelMultiplier{Channel: channel, Multiplier: body.Multiplier, Note: body.Note})
 	if err != nil {
+		_ = h.recordAudit(request, "pricing.channel.update", "pricing", channel, "failure", map[string]any{
+			"multiplier": body.Multiplier,
+		})
 		writeErrorWithDetails(writer, http.StatusBadRequest, "invalid channel multiplier", []string{err.Error()})
 		return
 	}
@@ -1128,8 +1155,13 @@ func (h *Handler) deletePricingChannel(writer http.ResponseWriter, request *http
 		writeError(writer, http.StatusBadRequest, "channel path parameter is required")
 		return
 	}
+	if err := h.recordAudit(request, "pricing.channel.delete", "pricing", channel, "attempt", nil); err != nil {
+		writeInternalError(writer, err)
+		return
+	}
 	deleted, err := h.pricing.DeleteChannel(request.Context(), channel)
 	if err != nil {
+		_ = h.recordAudit(request, "pricing.channel.delete", "pricing", channel, "failure", nil)
 		writeInternalError(writer, err)
 		return
 	}

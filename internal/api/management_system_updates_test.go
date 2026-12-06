@@ -44,6 +44,7 @@ func readSystemUpdates(t *testing.T, handler *Handler) SystemUpdatesDTO {
 // The shell reads this route on every page, so a deployment without release checking
 // answers "not checked yet" rather than an error the console would report.
 func TestSystemUpdatesAnswersNotCheckedWithoutAReleaseService(t *testing.T) {
+	t.Parallel()
 	dto := readSystemUpdates(t, &Handler{})
 	for _, version := range []SystemProductVersionDTO{dto.OMCVersion, dto.CPAVersion} {
 		if version.State != release.UpdateIndeterminate || version.Reason != release.ReasonNoData {
@@ -53,6 +54,7 @@ func TestSystemUpdatesAnswersNotCheckedWithoutAReleaseService(t *testing.T) {
 }
 
 func TestSystemUpdatesReportsTheStoredAnswerForBothProducts(t *testing.T) {
+	t.Parallel()
 	manager := &storedRelease{runningVersions: map[string]string{}}
 	handler := &Handler{cfg: config.Config{Version: "v1.2.3"}, release: manager}
 	dto := readSystemUpdates(t, handler)

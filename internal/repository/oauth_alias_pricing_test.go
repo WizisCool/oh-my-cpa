@@ -42,6 +42,7 @@ func (oauthPriceFetcher) Fetch(context.Context) (pricing.Catalog, error) {
 }
 
 func TestOAuthAliasCatalogLocksUpstreamPrices(t *testing.T) {
+	t.Parallel()
 	for _, isFork := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fork=%t", isFork), func(t *testing.T) {
 			ctx := context.Background()
@@ -143,6 +144,7 @@ func TestOAuthAliasCatalogLocksUpstreamPrices(t *testing.T) {
 }
 
 func TestObservedRuntimeVariantOutsideCatalogCanBePricedAndRepriced(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := usageTestRepository(t)
 	now := time.Now().UnixMilli()
@@ -285,6 +287,7 @@ func TestObservedRuntimeVariantOutsideCatalogCanBePricedAndRepriced(t *testing.T
 }
 
 func TestObservedAutomaticPriceSurvivesDetailExpiryWhenFactsRemain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := usageTestRepository(t)
 	now := time.Now()

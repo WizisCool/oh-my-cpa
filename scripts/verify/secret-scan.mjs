@@ -22,34 +22,53 @@ function commonArgs() {
   return ['--config', path.join(root, 'gitleaks.toml'), '--redact=100', '--no-banner', '--no-color'];
 }
 
-function copyTrackedWorktree() {
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'omc-secret-scan-'));
+function stageTrackedWorktree() {
+  const stagingParent = path.join(root, 'tmp');
+  fs.mkdirSync(stagingParent, { recursive: true });
+  const temporary = fs.mkdtempSync(path.join(stagingParent, 'secret-scan-'));
   const listing = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], {
     cwd: root,
     encoding: 'utf8',
   });
+  const createdDirs = new Set([temporary]);
   for (const relative of listing.split('\0').filter(Boolean)) {
     const source = path.join(root, relative);
-    if (!fs.existsSync(source) || !fs.statSync(source).isFile()) continue;
+    let stat;
+    try {
+      stat = fs.lstatSync(source);
+    } catch {
+      continue;
+    }
+    if (!stat.isFile()) continue;
     const destination = path.join(temporary, relative);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(source, destination);
+    const parent = path.dirname(destination);
+    if (!createdDirs.has(parent)) {
+      fs.mkdirSync(parent, { recursive: true });
+      createdDirs.add(parent);
+    }
+    try {
+      fs.linkSync(source, destination);
+    } catch {
+      fs.copyFileSync(source, destination);
+    }
   }
   return temporary;
 }
 
 const mode = process.argv[2];
 if (!['--staged', '--worktree', '--history'].includes(mode)) {
-  throw new Error('usage: node scripts/verify/secret-scan.mjs --staged|--worktree|--history');
+  throw new Error('usage: node scripts/verify/secret-scan.mjs --staged|--worktree|--history [--log-opts=<range>]');
 }
+const logOptsArg = process.argv.slice(3).find((arg) => arg.startsWith('--log-opts='));
 
 const executable = await ensureTool('gitleaks', ['version']);
 if (mode === '--staged') {
   run(executable, ['git', '--staged', ...commonArgs(), '.']);
 } else if (mode === '--history') {
-  run(executable, ['git', ...commonArgs(), '.']);
+  const extra = logOptsArg ? [logOptsArg] : [];
+  run(executable, ['git', ...extra, ...commonArgs(), '.']);
 } else {
-  const temporary = copyTrackedWorktree();
+  const temporary = stageTrackedWorktree();
   try {
     run(executable, ['dir', ...commonArgs(), temporary]);
   } finally {
