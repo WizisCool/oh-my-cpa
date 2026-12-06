@@ -207,8 +207,8 @@ export function GroupHead({ group, pluginLogos, selectedKeys, isSelecting, actio
         <BrandTile size={26} aria-hidden="true">
           <CredentialMark credential={{ provider: group.provider }} pluginLogos={pluginLogos} size={16} />
         </BrandTile>
-        <h2 className={styles['group-title']}>{group.title}</h2>
-        <span className={styles['group-count']}>{group.visibleRecords.length}</span>
+        <h2 className={cn(styles['group-title'], 'glyph-label is-clipped')}>{group.title}</h2>
+        <span className={cn(styles['group-count'], 'glyph-label')}>{group.visibleRecords.length}</span>
       </span>
       {/* The band is what a pointer grabs, so the grip has no pointer handler of its own: it is the
           group's keyboard handle, and a finger's way in on a touch screen. */}

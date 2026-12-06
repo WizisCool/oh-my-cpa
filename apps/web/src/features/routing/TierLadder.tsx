@@ -251,7 +251,7 @@ export const TierLadder: React.FC<TierLadderProps> = (props) => {
       <div className={styles['flow']}>
         <div className={styles['flow-entry']}>
           <span className={styles['flow-node']} aria-hidden="true" />
-          <span className={styles['flow-node-label']}>{t('orch.entry')}</span>
+          <span className={`${styles['flow-node-label']} glyph-label`}>{t('orch.entry')}</span>
           {entry}
         </div>
         <MotionScope>
@@ -303,7 +303,7 @@ export const TierLadder: React.FC<TierLadderProps> = (props) => {
         </MotionScope>
         <div className={styles['flow-exit']}>
           <span className={styles['flow-node']} aria-hidden="true" />
-          <span className={styles['flow-node-label']}>{t('orch.exit')}</span>
+          <span className={`${styles['flow-node-label']} glyph-label`}>{t('orch.exit')}</span>
           <span className={styles['flow-node-hint']}>{exit}</span>
         </div>
       </div>

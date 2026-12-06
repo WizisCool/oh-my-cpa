@@ -21,6 +21,11 @@
   color: var(--fg-2);
 }
 
+.legend > li > :not(.swatch):not(button),
+.button > :not(.swatch) {
+  text-box: trim-both cap alphabetic;
+}
+
 .swatch {
   flex: none;
   width: 10px;

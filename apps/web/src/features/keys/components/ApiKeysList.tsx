@@ -104,7 +104,7 @@ export const ApiKeysList: React.FC<ApiKeysListProps> = ({
     const toggleLabel = isRevealed ? t('common.hide_secret') : t('common.reveal_secret');
     return (
       <span className={styles['secret-line']}>
-        <span className={className}>{isRevealed ? record.key : maskKeyText(record.key)}</span>
+        <span className={cn(className, 'glyph-label is-clipped')}>{isRevealed ? record.key : maskKeyText(record.key)}</span>
         <Tooltip title={toggleLabel}>
           <Button
             variant="ghost"

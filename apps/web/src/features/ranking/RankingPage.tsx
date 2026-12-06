@@ -489,7 +489,7 @@ export const RankingPage: React.FC = () => {
       aria-haspopup="dialog"
       data-testid="ranking-seat-btn"
     >
-      {!isPhone && <span className={styles['seat-button-name']}>{status.display_name}</span>}
+      {!isPhone && <span className={`${styles['seat-button-name']} glyph-label is-clipped`}>{status.display_name}</span>}
     </Button>
   ) : null;
   const settingsAction = status && !isReadOnly ? (

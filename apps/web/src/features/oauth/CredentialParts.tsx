@@ -225,7 +225,7 @@ export function CredentialName({ record, facts, isRenaming, onRename, onRenamed,
   const { file } = record;
   // The account stays masked in the list; a click on it opens the credential, whose details show it whole.
   const accountToggle = facts.account ? (
-    <span className={facts.displayName ? styles.account : styles.primary}>{maskAccount(facts.account)}</span>
+    <span className={facts.displayName ? styles.account : cn(styles.primary, 'glyph-label is-clipped')}>{maskAccount(facts.account)}</span>
   ) : null;
   return (
     <div className={cn(styles.name, size === 'large' && styles['name-large'], facts.canRename && inlineNameEditableClass)}>
@@ -244,8 +244,8 @@ export function CredentialName({ record, facts, isRenaming, onRename, onRenamed,
             onCancel={onRenamed}
           />
         ) : facts.displayName ? (
-          <span className={styles.primary} data-tip={facts.displayName} data-tip-overflow="" data-credential-display-name="true">{facts.displayName}</span>
-        ) : accountToggle ?? <span className={styles.primary} data-tip={file.name} data-tip-overflow="">{facts.headline}</span>}
+          <span className={cn(styles.primary, 'glyph-label is-clipped')} data-tip={facts.displayName} data-tip-overflow="" data-credential-display-name="true">{facts.displayName}</span>
+        ) : accountToggle ?? <span className={cn(styles.primary, 'glyph-label is-clipped')} data-tip={file.name} data-tip-overflow="">{facts.headline}</span>}
         {file.note && !isRenaming && (
           <Tooltip title={<span className={styles['note-tip']}>{file.note}</span>}>
             <span className={styles.note} tabIndex={0} role="img" aria-label={`${t('af.field_note')}: ${file.note}`} data-credential-note="true">
@@ -356,7 +356,7 @@ export function CredentialTraits({ record, facts, actions, nowMS, showResetError
             aria-label={`${t('omc.reset_credits_count', { n: facts.credits })}: ${record.file.name}`}
           >
             <RollbackOutlined aria-hidden="true" />
-            {t('omc.reset_credits_count', { n: facts.credits })}
+            <span className="glyph-label">{t('omc.reset_credits_count', { n: facts.credits })}</span>
           </button>
         </Tooltip>
       )}
@@ -373,7 +373,7 @@ export function CredentialTraits({ record, facts, actions, nowMS, showResetError
             aria-label={`${t('quota.reset_read_failed_short')}: ${record.file.name}`}
           >
             <WarningOutlined aria-hidden="true" />
-            {t('quota.reset_read_failed_short')}
+            <span className="glyph-label">{t('quota.reset_read_failed_short')}</span>
           </button>
         </Tooltip>
       )}

@@ -1257,6 +1257,10 @@
   font-size: var(--text-caption);
 }
 
+.picker-head > span {
+  text-box: trim-both cap alphabetic;
+}
+
 .picker-head :global([data-slot='button']) {
   flex-shrink: 0;
   width: 24px;
@@ -1759,6 +1763,10 @@
 .example :global(.omc-icon) {
   flex-shrink: 0;
   color: var(--muted);
+}
+
+.example > span:not(:global(.omc-icon)) {
+  text-box: trim-both cap alphabetic;
 }
 
 .example:hover {

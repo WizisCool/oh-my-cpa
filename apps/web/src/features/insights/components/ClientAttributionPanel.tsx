@@ -23,7 +23,7 @@ export const ClientValue: React.FC<{ id: string; category?: ClientCategory; rawP
   return (
     <span className={cn(styles['value'], className)} data-tip={rawPrefix?.trim() || undefined}>
       <span className={styles['value-mark']} aria-hidden="true"><ClientMark id={id} category={category} /></span>
-      <span className={cn(styles['value-name'], category === 'unknown' && styles['is-muted'])}>{clientDisplayName(id, t)}</span>
+      <span className={cn(styles['value-name'], 'glyph-label is-clipped', category === 'unknown' && styles['is-muted'])}>{clientDisplayName(id, t)}</span>
     </span>
   );
 };

@@ -53,7 +53,7 @@ function AccordionTrigger({ className, extra, children, ...props }: AccordionTri
             rotateOnOpen={false}
             className="-rotate-90 transition-transform duration-150 group-data-[panel-open]/trigger:rotate-0"
           />
-          <span className="min-w-0 flex-1 truncate">{children}</span>
+          <span className="min-w-0 flex-1 truncate glyph-label is-clipped">{children}</span>
         </span>
       </AccordionPrimitive.Trigger>
     </AccordionPrimitive.Header>

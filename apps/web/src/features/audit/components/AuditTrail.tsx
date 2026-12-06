@@ -120,7 +120,7 @@ const AuditPhoneEntry: React.FC<AuditPhoneEntryProps> = ({ event, isOpen, onOpen
         </span>
         <span className={styles['phone-entry-body']}>
           <span className={styles['phone-entry-line']}>
-            <span className={styles['audit-action']}>{action}</span>
+            <span className={`${styles['audit-action']} glyph-label is-clipped`}>{action}</span>
             <StatusLabel variant="chip" tone={resultTone(event.result)} className={styles['phone-entry-result']}>{auditResultLabel(event.result, t)}</StatusLabel>
           </span>
           <span className={styles['phone-entry-meta']}>
@@ -266,7 +266,7 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
             <span className={styles['audit-mark']} aria-hidden="true">
               {(eventCategory && CATEGORY_ICONS[eventCategory]) ?? <DatabaseOutlined />}
             </span>
-            <span className={styles['audit-action']}>{auditActionLabel(event.action, t)}</span>
+            <span className={`${styles['audit-action']} glyph-label is-clipped`}>{auditActionLabel(event.action, t)}</span>
           </span>
         );
       },

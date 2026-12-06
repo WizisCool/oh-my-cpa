@@ -72,7 +72,7 @@ export const MetricTiles: React.FC<MetricTilesProps> = ({ current, baseline, met
                 {comparison.change < 0 && <ArrowDownOutlined aria-hidden="true" />}
                 {/* The arrow carries the direction, so the figure drops its sign rather than saying it twice;
                     a screen reader, which hears no arrow, reads the signed figure. */}
-                <span aria-hidden="true">{changeText.replace(/^[+−]/, '')}</span>
+                <span className="glyph-label" aria-hidden="true">{changeText.replace(/^[+−]/, '')}</span>
                 <span className="sr-only">{changeText}</span>
                 {comparison.isNoise && <span className="sr-only">{t('insights.change_noise')}</span>}
               </>

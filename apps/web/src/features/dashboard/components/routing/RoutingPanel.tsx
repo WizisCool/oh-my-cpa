@@ -342,7 +342,7 @@ export const RoutingPanel = React.memo(function RoutingPanel() {
           <Tooltip title={t(isLive ? 'events.live_pushed' : 'events.live_polling')}>
             <span className={styles['live']} data-testid="routing-live">
               <span className={cn(styles['live-dot'], isLive && styles['live-dot-on'])} aria-hidden="true" />
-              {t(isLive ? 'routing.live' : 'routing.polling')}
+              <span className="glyph-label">{t(isLive ? 'routing.live' : 'routing.polling')}</span>
             </span>
           </Tooltip>
         </span>

@@ -1261,14 +1261,11 @@ h1, h2, h3, h4 { font-family: inherit; }
 .status-label {
   --status-tone: var(--fg-2);
   display: inline-flex;
-  /* The word is the label's baseline, so a heading set beside it on a baseline-aligned row
-     shares its baseline; the block padding centres the word's line in the 22px box. */
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   box-sizing: border-box;
   max-width: 100%;
   height: 22px;
-  padding-block: calc((22px - 1.25em) / 2);
   border-radius: var(--radius-sm);
   color: var(--fg-2);
   font-size: var(--text-caption);
@@ -1279,7 +1276,6 @@ h1, h2, h3, h4 { font-family: inherit; }
 }
 .status-label.is-small {
   height: 20px;
-  padding-block: calc((20px - 1.25em) / 2);
   gap: 5px;
   font-size: var(--text-caption);
 }
@@ -1303,6 +1299,7 @@ h1, h2, h3, h4 { font-family: inherit; }
   overflow: hidden;
   line-height: var(--leading-tight);
   text-overflow: ellipsis;
+  text-box: trim-both cap alphabetic;
 }
 .status-label-trailing {
   display: inline-flex;
@@ -1538,7 +1535,7 @@ h1, h2, h3, h4 { font-family: inherit; }
 .section-head-extra { flex: none; display: inline-flex; align-items: center; gap: 8px; }
 
 /* Count (components/common/Count.tsx): how many rows a label stands for. */
-.count { color: var(--meta); font-size: var(--text-caption); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.count { color: var(--meta); font-size: var(--text-caption); font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-box: trim-both cap alphabetic; }
 .count.is-small { font-size: var(--text-caption); }
 
 /* Meter (components/common/Meter.tsx): a reading as a share of a track. The fill takes its colour
@@ -1647,8 +1644,8 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   .selection-bar-start { flex-wrap: wrap; }
   .selection-bar-actions { padding-inline-start: 0; border-inline-start: 0; }
 }
-.selection-bar-count { color: var(--fg); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.selection-bar-note { color: var(--muted); }
+.selection-bar-count { color: var(--fg); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.selection-bar-note { color: var(--muted); text-box: trim-both cap alphabetic; }
 .selection-bar-start [data-slot="button"][data-variant="link"] { padding-inline: 0; white-space: nowrap; }
 /* A phone's bar is one line: the way out, the count and the reach of the selection, then the actions
    as glyphs. The note and a widening link give way before the count does. */
@@ -2207,10 +2204,10 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .app-header-left > [data-slot="button"] { flex-shrink: 0; }
 .app-breadcrumb { min-width: 0; font-size: var(--text-caption); white-space: nowrap; }
 .app-breadcrumb-list { display: flex; align-items: center; gap: 4px; margin: 0; padding: 0; list-style: none; min-width: 0; }
-.app-breadcrumb-group { color: var(--muted); flex: none; }
+.app-breadcrumb-group { color: var(--muted); flex: none; text-box: trim-both cap alphabetic; }
 .app-breadcrumb-sep { display: inline-flex; color: var(--meta); flex: none; font-size: var(--text-caption); user-select: none; }
 .app-breadcrumb-item { min-width: 0; }
-.app-breadcrumb-current { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 500; }
+.app-breadcrumb-current { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 500; text-box: trim-both cap alphabetic; }
 /* Neutral, not amber: amber is the console's warning hue, and this star is a count. */
 .header-star-icon { color: var(--fg-2); }
 .header-star-count { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; color: var(--fg-2); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
@@ -3126,21 +3123,46 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   .shell-loading-nav-item.is-selected { border: 1px solid Highlight; }
 }
 /* ── A word beside a glyph ──────────────────────────────────────────────────
-   A label sharing a control's line with a glyph is centred by its cap band, not by its font's
-   ascent and descent: the room a face reserves under the baseline is larger than the cap height
-   it reserves above - and a CJK fallback reserves more of both - so a line box centred by its own
-   metrics leaves the words visibly high of the glyph beside them. `text-box` trims the
-   half-leading to the cap and baseline edges, which is the band the eye reads as the word's
-   centre, in every face and every script. */
+   A label sharing a control's line with a glyph (or centred inside a compact chip, button or tab)
+   centres by its cap band, not by its font's ascent and descent. On Windows, Segoe UI and Segoe UI
+   Variable reserve far more room above the cap line than below the baseline (776 vs 514 of 2048
+   units), whereas macOS SF Pro is nearly symmetric (507 vs 494), so an untrimmed line box looks
+   centred on macOS yet drops visibly low on Windows. `text-box` trims the half-leading to the cap
+   and baseline edges, which is the band the eye reads as the word's centre, in every face and
+   every script.
+
+   `text-box-trim` applies only to block containers (flex/grid items are blockified; bare
+   `display: inline` spans ignore it silently), so `.glyph-label` defaults to `inline-block` inside
+   `@layer components` where Tailwind utilities (`block`, `flex`, `hidden`) still take precedence. */
+@layer components {
+  .glyph-label {
+    display: inline-block;
+  }
+}
 .glyph-label {
   text-box: trim-both cap alphabetic;
 }
-/* Trimmed, the box ends at the baseline and begins at the cap line, so the tails of g, j, p and y
-   and a stacked accent over a capital both hang outside it: a label that clips its own overflow
-   (an ellipsis) would cut them off. The room comes back as block padding, which is symmetric and
-   so moves nothing, and wide enough to hold the deepest of either. */
-.glyph-label.is-clipped {
-  padding-block: 0.35em;
+/* Shared single-line primitives trim every direct non-glyph label slot automatically, whether
+   callers pass bare text (wrapped by the primitive) or a child span beside a brand mark. */
+.tag > :not(.tag-icon, svg, img, [data-remote-image], .omc-icon),
+[data-slot="button"]:not([data-icon-only]) > :not([data-slot="button-icon"], svg, img, [data-remote-image], .omc-icon),
+[data-slot="tabs-trigger"] > :not(svg, img, [data-remote-image], .omc-icon),
+[data-slot="toggle-group-item"] > :not(svg, img, [data-remote-image], .omc-icon) {
+  text-box: trim-both cap alphabetic;
+}
+/* Trimmed, the box ends at the baseline and begins at the cap line, so the tails of g, j, p and y,
+   CJK overhangs and stacked accents over capitals hang outside it: a label that clips its own
+   overflow (an ellipsis) would cut them off. Guarded by `@supports` so browsers without `text-box`
+   never add extra block height on top of an untrimmed line box. Symmetric, so it moves nothing. */
+@supports (text-box: trim-both cap alphabetic) {
+  .glyph-label.is-clipped,
+  .glyph-label.truncate,
+  .status-label-text,
+  .selection-bar-note,
+  .app-breadcrumb-current,
+  [data-slot="button"]:not([data-icon-only]) > .truncate {
+    padding-block: 0.35em;
+  }
 }
 
 /* Console icon wrappers (`apps/web/src/shared/components/icons`). */

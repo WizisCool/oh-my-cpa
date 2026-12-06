@@ -100,7 +100,7 @@ export const ProductChangelog: React.FC<ProductChangelogProps> = ({ product }) =
           className={styles['repo-link']}
           aria-label={t('sys.open_repo_link', { repo: data.repository })}
         >
-          {data.repository} <LinkOutlined />
+          <span className="glyph-label">{data.repository}</span> <LinkOutlined />
         </a>
       </div>
 

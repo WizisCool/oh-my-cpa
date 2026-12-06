@@ -137,7 +137,7 @@ const ProductBlock: React.FC<ProductBlockProps> = ({
         <div className={styles['product-identity']}>
           <h3 className={styles['product-title']}>{productTitle}</h3>
           <a href={version.repository_url} target="_blank" rel="noopener noreferrer" className={`${styles['repo-link']} font-mono`}>
-            {version.repository} <LinkOutlined />
+            <span className="glyph-label">{version.repository}</span> <LinkOutlined />
           </a>
         </div>
         {(canDismiss || presentation.hasChangelog) && (
@@ -185,11 +185,11 @@ const ProductBlock: React.FC<ProductBlockProps> = ({
           aria-label={isTransition ? t('sys.version_transition', { from: running, to: latest }) : `${t('sys.current_version')} ${running}`}
           data-testid="sys-version-comparison"
         >
-          <span className={styles['version-figure']}>{running}</span>
+          <span className={`${styles['version-figure']} glyph-label`}>{running}</span>
           {isTransition && (
             <>
               <ArrowRightOutlined className={styles['version-arrow']} />
-              <span className={`${styles['version-figure']} ${styles['version-target']}`} data-testid="sys-latest-release">{latest}</span>
+              <span className={`${styles['version-figure']} ${styles['version-target']} glyph-label`} data-testid="sys-latest-release">{latest}</span>
             </>
           )}
         </div>

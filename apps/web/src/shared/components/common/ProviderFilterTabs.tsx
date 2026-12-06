@@ -55,9 +55,9 @@ export const ProviderFilterTabs: React.FC<ProviderFilterTabsProps> = ({
               <AppstoreOutlined style={{ fontSize: 14, color: isActive ? 'var(--fg)' : 'var(--meta)' }} />
             )}
           </span>
-          <span>{label}</span>
+          <span className="glyph-label">{label}</span>
           <span className={`${styles['tab-count']} ${isActive ? styles['tab-count-active'] : ''}`}>
-            {count}
+            <span className="glyph-label">{count}</span>
           </span>
         </span>
       ),

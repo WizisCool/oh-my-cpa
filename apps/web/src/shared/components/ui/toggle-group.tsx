@@ -2,6 +2,7 @@ import * as React from 'react';
 import { ToggleGroup as ToggleGroupPrimitive } from '@base-ui/react/toggle-group';
 import { Toggle as TogglePrimitive } from '@base-ui/react/toggle';
 import { cn } from '@/shared/lib/utils';
+import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 import { useSelectionThumb } from './selection-thumb';
 
 export type ToggleGroupSize = 'default' | 'sm';
@@ -68,7 +69,7 @@ export function ToggleGroupItem({ className, children, ...props }: ToggleGroupIt
       )}
       {...props}
     >
-      {children}
+      {lineSlotChildren(children, 'glyph-label')}
     </TogglePrimitive>
   );
 }

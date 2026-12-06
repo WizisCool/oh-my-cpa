@@ -100,7 +100,7 @@ export function StatTiles<K extends string>({
               {tone !== 'neutral' && (
                 <span className={cn(styles['stat-tile-pip'], styles[`pip-${tone}`])} aria-hidden="true" />
               )}
-              <span className={styles['stat-tile-label-text']}>{tile.label}</span>
+              <span className={cn(styles['stat-tile-label-text'], 'glyph-label is-clipped')}>{tile.label}</span>
             </span>
             <span className={cn(styles['stat-tile-value'], isToned && styles[`stat-${tone}`])}>
               {isCount || tile.value === undefined ? (

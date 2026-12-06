@@ -166,7 +166,7 @@ export const RequestToolbar = React.memo(function RequestToolbar({
         label: (
           <span className="req-result-option">
             {value !== 'all' && <ResultMarker kind={value} />}
-            {t(`events.filter_${value}`)}
+            <span className="glyph-label">{t(`events.filter_${value}`)}</span>
           </span>
         ),
       }))}

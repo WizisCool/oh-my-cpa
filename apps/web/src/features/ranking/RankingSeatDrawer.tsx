@@ -124,7 +124,7 @@ export const RankingMyStanding: React.FC<RankingMyStandingProps> = ({ board, ent
       <span className={styles['mine-value']} data-tip={reading.tip}>{reading.shown}</span>
       <span className={styles['mine-cue']}>
         <ArrowDownOutlined aria-hidden="true" />
-        {t('ranking.mine.locate')}
+        <span className="glyph-label">{t('ranking.mine.locate')}</span>
       </span>
     </button>
   );

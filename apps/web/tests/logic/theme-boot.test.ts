@@ -1399,31 +1399,62 @@ test('chip primitives keep unified breathing room, centered icons, and unclipped
 });
 
 /*
- * A word beside a glyph centres by its cap band, not by its font's ascent and descent: the room a
- * face reserves under the baseline is larger than the cap height it reserves above, and a CJK
- * fallback reserves more of both, so a label centred by its line box sat visibly high of the mark
- * beside it in the header, the sidebar, buttons and menus. `text-box` trims that half-leading; the
- * primitives that pair a glyph with a word apply it to plain text themselves.
+ * A word beside a glyph (or centred inside a compact chip, button or tab) centres by its cap band,
+ * not by its font's ascent and descent. On Windows, Segoe UI / Segoe UI Variable allocates 776/2048
+ * units above the cap line vs 514/2048 below the baseline, whereas macOS SF Pro is nearly symmetric
+ * (507 vs 494), so untrimmed labels look centred on macOS while sitting visibly low on Windows.
+ * `text-box` trims that half-leading; every shared primitive normalises and trims its label slots
+ * regardless of child shape, and clipped labels recover symmetric descender room under `@supports`.
  */
 test('a label beside a glyph trims its half-leading so the word centres on the control', () => {
   const indexCss = readStrippedSource('index.css');
+  assert.match(indexCss, /@layer\s+components\s*\{\s*\.glyph-label\s*\{\s*display:\s*inline-block;\s*\}\s*\}/);
   assert.match(indexCss, /\.glyph-label\s*\{\s*text-box:\s*trim-both\s+cap\s+alphabetic;/);
-  // Trimming ends the box at the baseline, so a label that clips its overflow needs the descender
-  // room back; the padding is symmetric and therefore moves nothing.
-  assert.match(indexCss, /\.glyph-label\.is-clipped\s*\{\s*padding-block:\s*[\d.]+em;/);
+  // Shared single-line primitives trim direct non-glyph children automatically even when callers
+  // pass child spans beside inline marks (e.g. `<Tag><LobeIcon /><span>…</span></Tag>`).
+  assert.match(indexCss, /\.tag\s*>\s*:not\([^)]*\.tag-icon[^)]*\)[\s\S]*?text-box:\s*trim-both\s+cap\s+alphabetic;/);
+  assert.match(indexCss, /\[data-slot="button"\]:not\(\[data-icon-only\]\)\s*>\s*:not\([^)]*\[data-slot="button-icon"\][^)]*\)[\s\S]*?text-box:\s*trim-both\s+cap\s+alphabetic;/);
+  assert.match(indexCss, /\[data-slot="tabs-trigger"\]\s*>\s*:not\([^)]*\)[\s\S]*?text-box:\s*trim-both\s+cap\s+alphabetic;/);
+  assert.match(indexCss, /\[data-slot="toggle-group-item"\]\s*>\s*:not\([^)]*\)[\s\S]*?text-box:\s*trim-both\s+cap\s+alphabetic;/);
+  // StatusLabel centres its pip and trimmed text on the same centre line instead of relying on
+  // baseline + calc() padding, which drops text low on Windows Segoe UI.
+  assert.match(indexCss, /\.status-label\s*\{[^}]*align-items:\s*center;/);
+  assert.match(indexCss, /\.status-label-text\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
+  assert.match(indexCss, /\.count\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
+  assert.match(indexCss, /\.app-breadcrumb-group\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
+  assert.match(indexCss, /\.app-breadcrumb-current\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
+
+  // Trimming ends the box at the baseline, so clipped labels recover symmetric descender room;
+  // guarded by `@supports` so browsers without `text-box` never bloat untrimmed line boxes.
+  const supportsClipped = /@supports\s*\(\s*text-box:\s*trim-both\s+cap\s+alphabetic\s*\)\s*\{([\s\S]*?)\n\}/.exec(indexCss)?.[1] ?? '';
+  assert.match(supportsClipped, /\.glyph-label\.is-clipped/);
+  assert.match(supportsClipped, /\.glyph-label\.truncate/);
+  assert.match(supportsClipped, /\.status-label-text/);
+  assert.match(supportsClipped, /\.selection-bar-note/);
+  assert.match(supportsClipped, /\.app-breadcrumb-current/);
+  assert.match(supportsClipped, /padding-block:\s*[\d.]+em;/);
   // Symmetric, so the room for a descender or an accent never moves the word off the middle.
-  const clippedRule = /\.glyph-label\.is-clipped\s*\{([^}]*)\}/.exec(indexCss)?.[1] ?? '';
-  assert.doesNotMatch(clippedRule, /padding-(?:top|bottom|block-start|block-end)/);
+  assert.doesNotMatch(supportsClipped, /padding-(?:top|bottom|block-start|block-end)/);
 
   const appliesTheLabel = {
-    'shared/components/ui/button.tsx': /className="glyph-label">\{effectiveChildren\}<\/span>/,
-    'shared/components/ui/line-slot.tsx': /return <span className=\{wrapClassName\}>\{child\}<\/span>;/,
+    'shared/components/ui/button.tsx': /lineSlotChildren\(effectiveChildren,\s*'glyph-label'\)/,
+    'shared/components/ui/line-slot.tsx': /className=\{wrapClassName\}>\{content\}<\/span>/,
     'shared/components/ui/segmented.tsx': /glyph-label/,
     'shared/components/ui/dropdown-menu.tsx': /glyph-label/,
+    'shared/components/ui/tabs.tsx': /lineSlotChildren\(children,\s*'glyph-label'\)/,
+    'shared/components/ui/toggle-group.tsx': /lineSlotChildren\(children,\s*'glyph-label'\)/,
+    'shared/components/ui/accordion.tsx': /glyph-label is-clipped/,
+    'shared/components/ui/combobox.tsx': /glyph-label is-clipped/,
     'shared/components/common/HeaderAction.tsx': /lineSlotChildren\(children,/,
-    'shared/components/common/Tag.tsx': /className="glyph-label">\{children\}<\/span>/,
+    'shared/components/common/Tag.tsx': /lineSlotChildren\(children,\s*'glyph-label'\)/,
+    'shared/components/common/GlyphBadge.tsx': /lineSlotChildren\(children,\s*'glyph-label'\)/,
+    'shared/components/common/SummaryStrip.tsx': /lineSlotChildren\(/,
+    'shared/components/common/StatTiles.tsx': /glyph-label is-clipped/,
+    'shared/components/common/ChartLegend.tsx': /lineSlotChildren\(item\.content,\s*'glyph-label'\)/,
+    'shared/components/common/ProviderFilterTabs.tsx': /glyph-label/,
     'shared/components/common/PanelTitle.tsx': /glyph-label/,
     'shared/components/feedback/Notice.tsx': /className="glyph-label">\{TONE_CODES\[tone\]\}<\/span>/,
+    'shared/components/workspace/ComposerPicker.tsx': /glyph-label is-clipped/,
   };
   const missing = Object.entries(appliesTheLabel)
     .filter(([relative, pattern]) => !pattern.test(readStrippedSource(relative)))

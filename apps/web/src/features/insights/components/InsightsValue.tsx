@@ -26,8 +26,8 @@ export const InsightsValue: React.FC<InsightsValueProps> = ({ dimension, id, lab
   return (
     <span className={cn(styles['value'], className)} data-tip={id}>
       <span className={cn(styles['value-mark'], dimension === 'key' && styles['value-mark-glyph'])} aria-hidden="true">{mark}</span>
-      <span className={cn(styles['value-name'], isNonKey && styles['is-muted'])}>{labels.label(dimension, id)}</span>
-      {detail && <span className={styles['value-detail']}>{detail}</span>}
+      <span className={cn(styles['value-name'], 'glyph-label is-clipped', isNonKey && styles['is-muted'])}>{labels.label(dimension, id)}</span>
+      {detail && <span className={cn(styles['value-detail'], 'glyph-label is-clipped')}>{detail}</span>}
     </span>
   );
 };

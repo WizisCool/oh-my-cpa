@@ -445,7 +445,7 @@ export const PlaygroundPage: React.FC = () => {
               {target.model && (
                 <p className={styles['empty-target']}>
                   <ModelMark callPoint={target.model} />
-                  <span className="terminal-mono">{target.model}</span>
+                  <span className="terminal-mono glyph-label">{target.model}</span>
                 </p>
               )}
               {isDemo && (

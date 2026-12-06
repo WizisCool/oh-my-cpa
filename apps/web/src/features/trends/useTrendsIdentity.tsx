@@ -204,6 +204,6 @@ export const TrendsValue: React.FC<{
 }> = ({ mark, name, className, isTipOnOverflow = true }) => (
   <span className={cn(styles.value, className)}>
     {mark !== null && mark !== undefined && <span className={styles['value-mark']} aria-hidden="true" data-value-mark="">{mark}</span>}
-    <span className={styles['value-name']} data-tip={isTipOnOverflow ? name : undefined} data-tip-overflow={isTipOnOverflow ? '' : undefined}>{name}</span>
+    <span className={cn(styles['value-name'], 'glyph-label is-clipped')} data-tip={isTipOnOverflow ? name : undefined} data-tip-overflow={isTipOnOverflow ? '' : undefined}>{name}</span>
   </span>
 );

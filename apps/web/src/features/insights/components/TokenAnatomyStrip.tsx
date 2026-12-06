@@ -100,7 +100,7 @@ export const TokenAnatomyStrip: React.FC<TokenAnatomyStripProps> = ({ anatomy, s
             <li key={part.key} data-dimmed={isDimmed(part.key)} onPointerEnter={() => setActivePart(part.key)}>
               <span className={styles['anatomy-part-name']}>
                 <i style={{ background: part.color }} aria-hidden="true" />
-                {t(part.label)}
+                <span className="glyph-label is-clipped">{t(part.label)}</span>
               </span>
               <span className={styles['anatomy-part-reading']}>
                 <span className={styles['anatomy-part-value']} data-tip={formatTokensFull(anatomy[part.key])}>

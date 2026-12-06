@@ -1032,10 +1032,10 @@ export const StabilityPanel: React.FC<StabilityPanelProps> = ({
                             <li key={`${pair.provider}\u0000${pair.requested_model}\u0000${pair.served_model}`} className={styles['pair-row']}>
                               <span className={styles['pair-models']}>
                                 <ModelMark model={pair.requested_model} size={15} />
-                                <span className={styles['pair-model']} data-tip={pair.requested_model} data-tip-overflow="">{pair.requested_model}</span>
+                                <span className={`${styles['pair-model']} glyph-label is-clipped`} data-tip={pair.requested_model} data-tip-overflow="">{pair.requested_model}</span>
                                 <ArrowRightOutlined className={styles['pair-arrow']} aria-label={t('trends.stability.served_as')} />
                                 <ModelMark model={pair.served_model} size={15} />
-                                <span className={`${styles['pair-model']} ${styles['pair-served']}`} data-tip={pair.served_model} data-tip-overflow="">{pair.served_model}</span>
+                                <span className={`${styles['pair-model']} ${styles['pair-served']} glyph-label is-clipped`} data-tip={pair.served_model} data-tip-overflow="">{pair.served_model}</span>
                               </span>
                               <span className={styles['pair-provider']}>{pair.provider && <Tag size="small" icon={identity.mark('provider', pair.provider, 12)}>{identity.label('provider', pair.provider)}</Tag>}</span>
                               <span className={styles['pair-count']}>{t('trends.stability.pair_count', { n: pair.count })}</span>

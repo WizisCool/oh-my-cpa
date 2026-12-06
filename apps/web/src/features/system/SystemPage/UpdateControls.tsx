@@ -111,7 +111,7 @@ export const UpdaterSetup: React.FC<{ updater: SystemUpdaterResponse | undefined
           <>
             {t('sys.updater_install_desc')}{' '}
             <a href={UPDATER_GUIDE_URL} target="_blank" rel="noopener noreferrer" className={styles['repo-link']}>
-              {t('sys.updater_install_guide')} <LinkOutlined />
+              <span className="glyph-label">{t('sys.updater_install_guide')}</span> <LinkOutlined />
             </a>
           </>
         )}

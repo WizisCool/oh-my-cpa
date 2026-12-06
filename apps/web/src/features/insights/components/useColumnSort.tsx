@@ -53,7 +53,7 @@ export function useColumnSort<T>(columns: readonly SortableColumn<T>[], data: re
       sortOrder: order,
       title: (
         <button type="button" className={styles['sort-head']} onClick={next}>
-          {typeof column.title === 'function' ? column.title({}) : column.title}
+          <span className="glyph-label">{typeof column.title === 'function' ? column.title({}) : column.title}</span>
           {order === 'descending' && <ArrowDownOutlined aria-hidden="true" />}
           {order === 'ascending' && <ArrowUpOutlined aria-hidden="true" />}
         </button>

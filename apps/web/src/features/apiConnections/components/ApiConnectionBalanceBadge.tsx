@@ -198,7 +198,7 @@ function BalanceCard({ item, startIndex, pinnedKeyIndex, period, priceLabel, now
         rows={[
           ...(period && priceLabel ? [{
             name: t('pro.deepseek_price_period'),
-            value: <span className={styles['price-period']}>{priceMarker(period)}{priceLabel}</span>,
+            value: <span className={styles['price-period']}>{priceMarker(period)}<span className="glyph-label">{priceLabel}</span></span>,
             isText: true,
           }] : []),
           ...readout.rows.map((row) => ({

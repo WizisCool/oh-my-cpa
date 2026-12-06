@@ -46,7 +46,7 @@ export const StorageFootprint: React.FC<{ database: SystemDatabaseInfo }> = ({ d
           <div key={part.key} className={styles['storage-legend-item']} data-testid="sys-storage-file-row">
             <dt>
               <span className={`${styles['storage-swatch']} ${styles[`part-${part.key}`]}`} aria-hidden="true" />
-              {part.label}
+              <span className="glyph-label">{part.label}</span>
             </dt>
             <dd>{part.exists ? formatBytes(part.bytes) : t('sys.file_not_exist')}</dd>
           </div>

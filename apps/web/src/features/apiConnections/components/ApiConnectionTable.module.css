@@ -111,8 +111,13 @@
 .prefix-presence .prefix-chip {
   min-width: 0;
   max-width: 100%;
+}
+
+.prefix-chip-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .protocol {

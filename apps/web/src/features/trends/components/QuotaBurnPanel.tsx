@@ -230,7 +230,7 @@ export const QuotaBurnPanel: React.FC<QuotaBurnPanelProps> = ({
                     value: item.window_id,
                     label: (
                       <span className={styles['flagged-label']}>
-                        {windowLabels.get(item.window_id) ?? quotaWindowName(item, t, windows)}
+                        <span className="glyph-label is-clipped">{windowLabels.get(item.window_id) ?? quotaWindowName(item, t, windows)}</span>
                         {attention && <AttentionDot tone={attention} label={attentionLabel(attention)} />}
                       </span>
                     ),
