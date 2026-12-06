@@ -186,8 +186,10 @@ describe('Tag', () => {
     expect(tagInlineIcon.container.querySelector('[data-icon="proto"]')?.closest('.glyph-label')).toBeNull();
     tagInlineIcon.unmount();
 
-    const toggleTag = render(<ToggleTag checked={false} onChange={() => {}}>Providers</ToggleTag>);
-    expect(toggleTag.container.querySelector('.glyph-label')?.textContent).toBe('Providers');
+    const toggleTag = render(<ToggleTag checked={false} onChange={() => {}}>Providers ({12})</ToggleTag>);
+    const toggleLabels = toggleTag.container.querySelectorAll('.glyph-label');
+    expect(toggleLabels).toHaveLength(1);
+    expect(toggleLabels[0]?.textContent).toBe('Providers (12)');
     toggleTag.unmount();
 
     const buttonArray = render(
@@ -198,6 +200,12 @@ describe('Tag', () => {
     );
     expect(buttonArray.container.querySelector('.glyph-label')?.textContent).toBe('More filters');
     buttonArray.unmount();
+
+    const buttonContiguous = render(<Button>{['v', 2, '.0']}</Button>);
+    const buttonLabels = buttonContiguous.container.querySelectorAll('.glyph-label');
+    expect(buttonLabels).toHaveLength(1);
+    expect(buttonLabels[0]?.textContent).toBe('v2.0');
+    buttonContiguous.unmount();
 
     const badge = render(<GlyphBadge glyph={<svg data-icon="tier" />} label="1 tier" isStatic>{1}</GlyphBadge>);
     expect(badge.container.querySelector('.glyph-label')?.textContent).toBe('1');

@@ -3158,6 +3158,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   .glyph-label.is-clipped,
   .glyph-label.truncate,
   .status-label-text,
+  .selection-bar-note,
   .app-breadcrumb-current,
   [data-slot="button"]:not([data-icon-only]) > .truncate {
     padding-block: 0.35em;

@@ -1430,6 +1430,7 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
   assert.match(supportsClipped, /\.glyph-label\.is-clipped/);
   assert.match(supportsClipped, /\.glyph-label\.truncate/);
   assert.match(supportsClipped, /\.status-label-text/);
+  assert.match(supportsClipped, /\.selection-bar-note/);
   assert.match(supportsClipped, /\.app-breadcrumb-current/);
   assert.match(supportsClipped, /padding-block:\s*[\d.]+em;/);
   // Symmetric, so the room for a descender or an accent never moves the word off the middle.
@@ -1437,7 +1438,7 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
 
   const appliesTheLabel = {
     'shared/components/ui/button.tsx': /lineSlotChildren\(effectiveChildren,\s*'glyph-label'\)/,
-    'shared/components/ui/line-slot.tsx': /return <span className=\{wrapClassName\}>\{child\}<\/span>;/,
+    'shared/components/ui/line-slot.tsx': /className=\{wrapClassName\}>\{content\}<\/span>/,
     'shared/components/ui/segmented.tsx': /glyph-label/,
     'shared/components/ui/dropdown-menu.tsx': /glyph-label/,
     'shared/components/ui/tabs.tsx': /lineSlotChildren\(children,\s*'glyph-label'\)/,
