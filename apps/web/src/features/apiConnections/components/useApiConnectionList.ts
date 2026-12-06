@@ -43,8 +43,9 @@ export function useApiConnectionList() {
   } = useQuery({
     queryKey: QUERY_KEYS.providers(true),
     // The API Connections editor manages upstream credentials, so it is the one consumer that
-    // opts back into plaintext key material (display is masked client-side).
-    queryFn: ({ signal }) => api.getManagementProviders(true, { signal }),
+    // opts back into plaintext key material (display is masked client-side) and groups keys by
+    // their CPA v8 configuration group.
+    queryFn: ({ signal }) => api.getManagementProviders(true, { signal, connection: true }),
     // This query deliberately opts into plaintext key material for the editor.
     // Do not retain it after the page has no observer, and always re-read on a
     // fresh mount rather than serving a cached copy of the credentials.

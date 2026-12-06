@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -12,9 +13,10 @@ import (
 
 // PutProviderNameRequestDTO sets or clears Oh My CPA's display name for a provider row.
 type PutProviderNameRequestDTO struct {
-	Name              string `json:"name"`
-	ExpectedAuthIndex string `json:"expected_auth_index,omitempty"`
-	ExpectedName      string `json:"expected_name,omitempty"`
+	Name                string   `json:"name"`
+	ExpectedAuthIndex   string   `json:"expected_auth_index,omitempty"`
+	ExpectedAuthIndexes []string `json:"expected_auth_indexes,omitempty"`
+	ExpectedName        string   `json:"expected_name,omitempty"`
 }
 
 // PutProviderNameResponseDTO returns the persisted provider ID and display name.
@@ -44,6 +46,7 @@ type PutProviderNameResponseDTO struct {
 // @Produce json
 // @Security CookieAuth
 // @Param id path string true "Provider ID"
+// @Param connection query boolean false "Rename all member credentials of the CPA configuration group"
 // @Param body body PutProviderNameRequestDTO true "Provider display name and stale-index guard"
 // @Success 200 {object} PutProviderNameResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
@@ -89,7 +92,12 @@ func (h *Handler) putManagementProviderName(writer http.ResponseWriter, request 
 		writeAuditFailure(writer, "audit log failure; rename aborted")
 		return
 	}
-	precondition := patchProviderStatusRequest{ExpectedAuthIndex: payload.ExpectedAuthIndex, ExpectedName: payload.ExpectedName}
+	precondition := patchProviderStatusRequest{
+		isConnection:        isConnectionRequest(request),
+		ExpectedAuthIndex:   payload.ExpectedAuthIndex,
+		ExpectedAuthIndexes: payload.ExpectedAuthIndexes,
+		ExpectedName:        payload.ExpectedName,
+	}
 	if err := h.writeProviderName(request.Context(), client, id, family, index, name, precondition); err != nil {
 		_ = h.recordAudit(request, action, "provider", id, "failure", map[string]any{"error": err.Error()})
 		writeProviderWriteError(writer, err)
@@ -109,16 +117,37 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 	if err := h.flushCoordinatorUnderProviderGate(ctx); err != nil {
 		return err
 	}
+	if err := h.reconcilePendingConnectionRemapsLocked(ctx, family); err != nil {
+		return err
+	}
 
+	ids := []string{id}
 	if spec, ok := lookupProviderConfigFamily(family); ok {
-		entries, err := client.ConfigAPIKeys(ctx, spec.Family)
+		var entries []management.ConfigAPIKey
+		var err error
+		if precondition.isConnection {
+			entries, err = client.EditableConfigAPIKeys(ctx, spec.Family)
+		} else {
+			entries, err = client.ConfigAPIKeys(ctx, spec.Family)
+		}
 		if err != nil {
 			return err
 		}
 		if index >= len(entries) {
 			return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 		}
-		if err := precondition.verifyAuthIndex(entries[index].AuthIndex); err != nil {
+		if precondition.isConnection {
+			start, end, complete := management.ConfigKeyGroupSpan(entries, index)
+			if start != index || !complete {
+				return providerConnectionError(management.ErrProviderSourceConflict)
+			}
+			if err := verifyConnectionMembership(h.configKeysMemberTokens(spec.Family, entries[start:end]), precondition.ExpectedAuthIndex, precondition.ExpectedAuthIndexes, false); err != nil {
+				return err
+			}
+			for pos := start + 1; pos < end; pos++ {
+				ids = append(ids, fmt.Sprintf("%s%d", spec.IDPrefix, pos))
+			}
+		} else if err := precondition.verifyAuthIndex(entries[index].AuthIndex); err != nil {
 			return err
 		}
 	} else {
@@ -132,6 +161,11 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 		if err := precondition.verifyName(response.Entries[index].Name); err != nil {
 			return err
 		}
+		if len(precondition.ExpectedAuthIndexes) > 0 {
+			if err := verifyConnectionMembership(h.openAICompatMemberTokens(response.Entries[index]), "", precondition.ExpectedAuthIndexes, false); err != nil {
+				return err
+			}
+		}
 	}
 
 	// A local failure is reported as one, not through the CPA facade's translation.
@@ -139,13 +173,20 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 	if err != nil {
 		return newProviderWriteError(http.StatusInternalServerError, "failed to read provider names")
 	}
-	if names[id] == name {
-		return nil
+	changed := false
+	for _, targetID := range ids {
+		if names[targetID] == name {
+			continue
+		}
+		changed = true
+		if name == "" {
+			delete(names, targetID)
+		} else {
+			names[targetID] = name
+		}
 	}
-	if name == "" {
-		delete(names, id)
-	} else {
-		names[id] = name
+	if !changed {
+		return nil
 	}
 	if err := h.saveStringPreferences(ctx, map[string]map[string]string{repository.PreferenceProviderNames: names}); err != nil {
 		return newProviderWriteError(http.StatusInternalServerError, "failed to store the name")

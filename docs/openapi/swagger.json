@@ -7394,6 +7394,12 @@
             "description": "Include raw API keys (audited fail-closed; refused in demo)",
             "name": "include_keys",
             "in": "query"
+          },
+          {
+            "type": "boolean",
+            "description": "List one API connection per CPA configuration group",
+            "name": "connection",
+            "in": "query"
           }
         ],
         "responses": {
@@ -7429,7 +7435,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Add a new upstream AI provider entry to CPA configuration and save local display metadata.",
+        "description": "Add a new upstream AI provider entry to CPA configuration and save local display metadata. Submitted keys for a native config API-key family are stored as one CPA v8 configuration group, and `ids` names every created runtime credential position.",
         "consumes": [
           "application/json"
         ],
@@ -7524,6 +7530,12 @@
             "description": "Optional provider ID to read cached balance for a single provider, including disabled connections",
             "name": "provider_id",
             "in": "query"
+          },
+          {
+            "type": "boolean",
+            "description": "Return balance observations by CPA configuration group",
+            "name": "connection",
+            "in": "query"
           }
         ],
         "responses": {
@@ -7535,6 +7547,12 @@
           },
           "401": {
             "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "schema": {
               "$ref": "#/definitions/api.ErrorResponseDTO"
             }
@@ -7580,6 +7598,12 @@
             "schema": {
               "$ref": "#/definitions/api.RefreshProviderBalancesRequestDTO"
             }
+          },
+          {
+            "type": "boolean",
+            "description": "Refresh stored balance observations by CPA configuration group",
+            "name": "connection",
+            "in": "query"
           }
         ],
         "responses": {
@@ -7799,6 +7823,12 @@
             "schema": {
               "$ref": "#/definitions/api.patchProviderStatusRequest"
             }
+          },
+          {
+            "type": "boolean",
+            "description": "Enable or disable all credentials in the CPA configuration group",
+            "name": "connection",
+            "in": "query"
           }
         ],
         "responses": {
@@ -7866,7 +7896,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Update an existing upstream AI provider entry by positional ID.",
+        "description": "Update an existing upstream AI provider entry by positional ID. With `connection=true`, edits or moves the entire CPA v8 configuration group anchored at `id`, preserving unedited per-key overrides and returning updated credential positions in `ids`.",
         "consumes": [
           "application/json"
         ],
@@ -7884,6 +7914,12 @@
             "name": "id",
             "in": "path",
             "required": true
+          },
+          {
+            "type": "boolean",
+            "description": "Edit or move the whole CPA configuration group",
+            "name": "connection",
+            "in": "query"
           },
           {
             "description": "Updated provider configuration",
@@ -7958,7 +7994,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Archive provider identity metadata and delete the configured provider entry by positional ID.",
+        "description": "Archive provider identity metadata and delete the configured provider entry by positional ID. With `connection=true`, deletes the entire CPA v8 configuration group and requires `expected_auth_indexes` to confirm every member credential.",
         "produces": [
           "application/json"
         ],
@@ -7973,6 +8009,30 @@
             "name": "id",
             "in": "path",
             "required": true
+          },
+          {
+            "type": "boolean",
+            "description": "Delete the whole CPA configuration group",
+            "name": "connection",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "Require this runtime credential at the given position",
+            "name": "expected_auth_index",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "Comma-separated or repeated credential membership tokens the connection was opened on; required when connection=true",
+            "name": "expected_auth_indexes",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "Require this upstream provider name when deleting an OpenAI-compatible connection",
+            "name": "expected_name",
+            "in": "query"
           }
         ],
         "responses": {
@@ -8052,6 +8112,12 @@
             "name": "id",
             "in": "path",
             "required": true
+          },
+          {
+            "type": "boolean",
+            "description": "Rename all member credentials of the CPA configuration group",
+            "name": "connection",
+            "in": "query"
           },
           {
             "description": "Provider display name and stale-index guard",
@@ -13768,6 +13834,12 @@
             "required": true
           },
           {
+            "type": "string",
+            "description": "Optional provider layout revision required when updating a positional provider overlay",
+            "name": "expected_layout_revision",
+            "in": "query"
+          },
+          {
             "description": "Valid JSON value (object, array, string, number, boolean, or null) for the preference key",
             "name": "body",
             "in": "body",
@@ -18208,6 +18280,13 @@
             }
           ]
         },
+        "connection_member_ids": {
+          "description": "ConnectionMemberIDs lists every runtime positional ID that belongs to this\nCPA configuration group when queried with connection=true.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "connection_pool": {
           "$ref": "#/definitions/api.ProviderConnectionPoolGroupDTO"
         },
@@ -18236,6 +18315,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/api.ProviderKeyEntryDTO"
+          }
+        },
+        "membership_tokens": {
+          "description": "MembershipTokens carries one secret-free write-precondition identity per\nstored credential in order when queried with connection=true: the key's\nlive CPA runtime auth_index when present, or its keyed-HMAC stored-key\nfingerprint when CPA omits a live index (such as a disabled OpenAI-\ncompatible provider or an unindexed native key). Never populated with\narchived auth_indexes or plaintext secrets.",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         },
         "model_entries": {
@@ -18498,6 +18584,12 @@
       "properties": {
         "expected_auth_index": {
           "type": "string"
+        },
+        "expected_auth_indexes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "expected_name": {
           "type": "string"
@@ -19299,6 +19391,9 @@
     "api.SafeProviderStatusDTO": {
       "type": "object",
       "properties": {
+        "auth_index": {
+          "type": "string"
+        },
         "disabled": {
           "type": "boolean"
         },
@@ -19388,6 +19483,12 @@
         },
         "expected_auth_index": {
           "type": "string"
+        },
+        "expected_auth_indexes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "expected_name": {
           "type": "string"
@@ -23886,8 +23987,13 @@
           "type": "boolean"
         },
         "expected_auth_index": {
-          "description": "ExpectedAuthIndex and ExpectedName are optional preconditions. Providers\nare addressed positionally, and the client now retries a transient failure,\nso between two attempts another session could delete a provider and shift\nevery later index. Without a precondition that retry would toggle a\ndifferent provider than the operator clicked, silently. When either is\nsupplied it must still match the entry at that index, or the write is\nrefused with a conflict instead of touching the wrong row.\n\nThey are optional rather than required so an older client keeps working;\nthe browser always sends whichever of the two its row carries.",
           "type": "string"
+        },
+        "expected_auth_indexes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "expected_name": {
           "type": "string"

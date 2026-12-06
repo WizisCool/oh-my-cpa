@@ -8,6 +8,8 @@ import { QUERY_KEYS } from '../../../shared/api/queryKeys';
 import { useT } from '../../../shared/i18n';
 import type { Toast } from '../../../shared/components/feedback';
 import { useOptimisticProviderStatusMutation } from '../../../shared/hooks/useConfigMutations';
+import { reconcilePreferenceKeys } from '../../../shared/hooks/usePreference';
+import { PROVIDER_BALANCE_PINS_PREFERENCE, PROVIDER_ICONS_PREFERENCE } from '../../../shared/types/providerIcons';
 import { resolveProviderPickerIcon } from '../../../shared/types/brandMark';
 import { isSafeExternalURL } from '../../../shared/utils/externalUrl';
 import { lookupProviderFamily } from '../../../shared/types/providerFamilies';
@@ -56,22 +58,34 @@ import type {
  * from the record it was opened on - so splitting them by "state" and "mutation"
  * would only move the same couplings across two files.
  */
+function connectionExpectedAuthIndexes(apiConnection: ProviderItem | null | undefined): string[] | undefined {
+  if (!apiConnection) return undefined;
+  if (apiConnection.membership_tokens && apiConnection.membership_tokens.length > 0) {
+    return apiConnection.membership_tokens;
+  }
+  if (apiConnection.auth_indexes && apiConnection.auth_indexes.length > 0) {
+    return apiConnection.auth_indexes;
+  }
+  return apiConnection.auth_index ? [apiConnection.auth_index] : undefined;
+}
+
 export function useApiConnectionManagement({
   toast,
   t,
   providerIcons,
   writeApiConnectionIcon,
   shiftCachedApiConnectionIcons,
-  onCredentialsSaved,
 }: {
   toast: Toast;
   t: ReturnType<typeof useT>;
   providerIcons: Record<string, string>;
-  writeApiConnectionIcon: (id: string, icon: string) => Promise<{ ok: boolean }>;
-  shiftCachedApiConnectionIcons: (id: string) => void;
+  writeApiConnectionIcon: (
+    id: string,
+    icon: string,
+    options?: { refreshBeforeWrite?: boolean },
+  ) => Promise<{ ok: boolean; reason?: 'refresh_failed' }>;
+  shiftCachedApiConnectionIcons: (id: string, count?: number) => void;
   settleApiConnectionRow?: (id: string, isEnabled: boolean) => void;
-  /** The saved key list, by the stored credential each row came from, in its new order. */
-  onCredentialsSaved?: (id: string, sourceIndexes: readonly (number | undefined)[]) => void;
 }) {
   const queryClient = useQueryClient();
 
@@ -124,7 +138,8 @@ export function useApiConnectionManagement({
   const [formIcon, setFormIcon] = useState<string>('OpenAI');
   const [iconManuallySelected, setIconManuallySelected] = useState<boolean>(false);
 
-  // Endpoint models pull state, per-key connectivity probe state & custom models expand state
+  // Endpoint models pull state, per-key connectivity probe state, drawer session guard & custom models expand state
+  const drawerSessionRef = useRef<number>(0);
   const modelFetchSeqRef = useRef<number>(0);
   const probeSessionRef = useRef<number>(0);
   const probeCountsRef = useRef<Map<string, number>>(new Map());
@@ -485,6 +500,7 @@ export function useApiConnectionManagement({
   };
 
   const handleCloseApiConnectionDrawer = () => {
+    drawerSessionRef.current += 1;
     modelFetchSeqRef.current += 1;
     probeSessionRef.current += 1;
     probeCountsRef.current.clear();
@@ -494,6 +510,12 @@ export function useApiConnectionManagement({
     setTestingKeyIds(new Set());
     setIsTestingAllKeys(false);
     setApiConnectionDrawerOpen(false);
+  };
+
+  const closeDrawerForSession = (session: number) => {
+    if (drawerSessionRef.current === session) {
+      handleCloseApiConnectionDrawer();
+    }
   };
 
   /**
@@ -532,7 +554,12 @@ export function useApiConnectionManagement({
       case 'provider_stale_identity': return t('pro.error_stale_identity');
       case 'write_busy': return t('pro.status_update_busy');
       case 'provider_commit_partial': return t('pro.error_partial_commit');
+      case 'provider_metadata_unverified': return t('pro.error_metadata_unverified');
       case 'provider_archive_failed': return t('pro.error_archive_failed');
+      case 'provider_mixed_key_status_unsupported': return t('pro.error_mixed_key_status');
+      case 'provider_model_exclusions_unsupported': return t('pro.error_model_exclusions_unsupported');
+      case 'provider_distinct_policy_unsupported': return t('pro.error_distinct_policy_unsupported');
+      case 'provider_key_overrides_unsupported': return t('pro.error_key_overrides_unsupported');
       case 'request_too_large': return t('common.request_too_large');
       case 'cpa_request_too_large': return t('cfg.save_too_large');
       default: return describeError(err);
@@ -552,6 +579,7 @@ export function useApiConnectionManagement({
       .getQueryData<ApiConnectionListData>(['management-providers', true])
       ?.providers.find((apiConnection) => apiConnection.id === id);
     const expectedAuthIndex = row?.auth_index;
+    const expectedAuthIndexes = connectionExpectedAuthIndexes(row);
     const expectedName = row?.upstream_name || row?.name;
 
     // Paint the optimistic switch flip synchronously on the click frame even when an
@@ -584,7 +612,9 @@ export function useApiConnectionManagement({
             id,
             isEnabled,
             expectedAuthIndex,
+            expectedAuthIndexes,
             expectedName,
+            connection: true,
           });
           return true;
         } catch {
@@ -615,19 +645,21 @@ export function useApiConnectionManagement({
 
 
   const createApiConnectionMutation = useMutation({
-    mutationFn: ({ payload }: { payload: SaveProviderPayload; icon: string }) =>
+    mutationFn: ({ payload }: { payload: SaveProviderPayload; icon: string; drawerSession: number }) =>
       api.createManagementProvider(payload),
-    // The icon is written only once the create has named the row it added. A
-    // create stores a positional id server-side, and the table resolves an id
-    // key before a name key, so an override stored under the display name alone
-    // could be shadowed by whatever id the new row landed on.
+    // The icon is written only once on the created connection's anchor id.
     onSuccess: async (data, variables) => {
-      for (const id of data.ids ?? [data.id]) {
-        const result = await writeApiConnectionIcon(id, variables.icon);
-        if (!result.ok) { handleCloseApiConnectionDrawer(); void invalidateApiConnectionCatalogs(); return; }
+      const result = await writeApiConnectionIcon(data.id, variables.icon);
+      if (!result.ok) {
+        if (result.reason === 'refresh_failed') {
+          toast.warning(t('pro.connection_saved_icon_failed'));
+        }
+        closeDrawerForSession(variables.drawerSession);
+        void invalidateApiConnectionCatalogs();
+        return;
       }
       toast.success(t('pro.connection_created'));
-      handleCloseApiConnectionDrawer();
+      closeDrawerForSession(variables.drawerSession);
       void invalidateApiConnectionCatalogs();
     },
     onError: (err: unknown) => {
@@ -636,31 +668,54 @@ export function useApiConnectionManagement({
   });
 
   const updateApiConnectionMutation = useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: SaveProviderPayload; icon: string }) =>
-      api.updateManagementProvider(id, payload),
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: SaveProviderPayload;
+      icon: string;
+      drawerSession: number;
+    }) => api.updateManagementProvider(id, payload, { connection: true }),
     onSuccess: async (data, variables) => {
-      if (data.id !== variables.id) {
-        // Refresh the overlays moved by the server before merging an icon pick,
-        // or the cached source ids would be written back over the new positions.
-        handleCloseApiConnectionDrawer();
+      // Reconcile every cached positional provider overlay in one fetch so
+      // resizes, family moves, and in-place key reorders refresh their values
+      // and per-key layout revisions without letting a pending balance-pin or
+      // order write abort the icon update.
+      const refreshed = await reconcilePreferenceKeys(
+        queryClient,
+        [
+          PROVIDER_ICONS_PREFERENCE,
+          PROVIDER_BALANCE_PINS_PREFERENCE,
+          'provider_order',
+          'routing_card_order',
+          'dashboard_provider_order',
+        ],
+        { loadIfMissing: true, requiredKeys: [PROVIDER_ICONS_PREFERENCE] },
+      );
+      if (!refreshed) {
+        toast.warning(t('pro.connection_saved_icon_failed'));
+        closeDrawerForSession(variables.drawerSession);
         void invalidateApiConnectionCatalogs();
-        await queryClient.fetchQuery({ queryKey: ['preferences'], queryFn: api.getPreferences, staleTime: 0 });
-      } else {
-        // The credential keeps its own reading across a reordered or shortened key list: the pin
-        // that names it follows it to its new position, and goes when it is no longer saved.
-        onCredentialsSaved?.(data.id, (variables.payload.keys ?? []).map((key) => key.source_index));
+        return;
       }
-      for (const id of data.ids ?? [data.id]) {
-        const result = await writeApiConnectionIcon(id, variables.icon);
-        if (!result.ok) { handleCloseApiConnectionDrawer(); void invalidateApiConnectionCatalogs(); return; }
+      const result = await writeApiConnectionIcon(data.id, variables.icon);
+      if (!result.ok) {
+        if (result.reason === 'refresh_failed') {
+          toast.warning(t('pro.connection_saved_icon_failed'));
+        }
+        closeDrawerForSession(variables.drawerSession);
+        void invalidateApiConnectionCatalogs();
+        return;
       }
       toast.success(t('pro.connection_updated'));
-      handleCloseApiConnectionDrawer();
+      closeDrawerForSession(variables.drawerSession);
       void invalidateApiConnectionCatalogs();
     },
-    onError: (err: unknown) => {
-      if (apiErrorCode(err) === 'provider_commit_partial') {
-        handleCloseApiConnectionDrawer();
+    onError: (err: unknown, variables) => {
+      const code = apiErrorCode(err);
+      if (code === 'provider_commit_partial' || code === 'provider_metadata_unverified') {
+        closeDrawerForSession(variables.drawerSession);
         void invalidateApiConnectionCatalogs();
         void queryClient.invalidateQueries({ queryKey: ['preferences'] });
       }
@@ -668,10 +723,18 @@ export function useApiConnectionManagement({
     },
   });
 
-  const deleteApiConnectionMutation = useMutation({    mutationFn: (id: string) => api.deleteManagementProvider(id),
-    onSuccess: (_data, id) => {
+  const deleteApiConnectionMutation = useMutation({
+    mutationFn: (apiConnection: ProviderItem) =>
+      api.deleteManagementProvider(apiConnection.id, {
+        connection: true,
+        expectedAuthIndex: apiConnection.auth_index,
+        expectedAuthIndexes: connectionExpectedAuthIndexes(apiConnection),
+        expectedName: apiConnection.upstream_name,
+      }),
+    onSuccess: (data, apiConnection) => {
       toast.success(t('pro.connection_deleted'));
-      shiftCachedApiConnectionIcons(id);
+      const removedCount = data.ids?.length ?? apiConnection.connection_member_ids?.length ?? 1;
+      shiftCachedApiConnectionIcons(apiConnection.id, removedCount);
       void queryClient.invalidateQueries({ queryKey: ['custom-icons'] });
       // The server re-keyed the positional overlays, among them the provider and routing-card
       // orders, which the preference cache would otherwise keep under the pre-delete ids.
@@ -702,7 +765,9 @@ export function useApiConnectionManagement({
     try {
       await api.setManagementProviderName(apiConnection.id, next, {
         expectedAuthIndex: apiConnection.auth_index,
+        expectedAuthIndexes: connectionExpectedAuthIndexes(apiConnection),
         expectedName: apiConnection.upstream_name,
+        connection: true,
       });
       toast.success(t(next ? 'af.renamed' : 'af.rename_cleared'));
       await invalidateApiConnectionCatalogs();
@@ -717,6 +782,7 @@ export function useApiConnectionManagement({
   };
 
   const handleOpenCreate = () => {
+    drawerSessionRef.current += 1;
     setEditingApiConnection(null);
     setFormFamily('openai-compatibility');
     setFormName('');
@@ -752,6 +818,7 @@ export function useApiConnectionManagement({
   };
 
   const handleOpenEdit = (apiConnection: ProviderItem) => {
+    drawerSessionRef.current += 1;
     setEditingApiConnection(apiConnection);
     setFormFamily(apiConnection.family);
     setFormName(apiConnection.name);
@@ -929,10 +996,15 @@ export function useApiConnectionManagement({
       }
     }
 
+    const isSameFamilyEdit = Boolean(editingApiConnection && formFamily === editingApiConnection.family);
+    const previousBehavior = isSameFamilyEdit && editingApiConnection
+      ? readBehaviorDraft(editingApiConnection)
+      : undefined;
     const payload: SaveProviderPayload = {
       family: formFamily,
       connection_pool: connectionPoolEdit(formConnectionPool, editingApiConnection?.connection_pool?.defaults),
       expected_auth_index: editingApiConnection?.auth_index,
+      expected_auth_indexes: connectionExpectedAuthIndexes(editingApiConnection),
       expected_name: editingApiConnection?.upstream_name || editingApiConnection?.name,
       name: formName.trim() || 'Custom Provider',
       base_url: formBaseURL.trim(),
@@ -947,20 +1019,26 @@ export function useApiConnectionManagement({
       prefix: formPrefix.trim(),
       priority: formPriority != null ? formPriority : undefined,
       runtime_policy: buildRuntimePolicy(formPolicy, supportsErrorRules),
-      behavior: buildBehavior(formBehavior, family?.behaviorSwitches),
+      behavior: buildBehavior(formBehavior, family?.behaviorSwitches, previousBehavior),
       disabled: formDisabled,
       keys: keysPayload,
       model_entries: modelsPayload,
       headers: headersPayload,
     };
 
+    const drawerSession = drawerSessionRef.current;
     // The icon travels with the write rather than being stored here: it is keyed
     // by the id the server answers with, and for a create that id does not exist
     // until the row does.
     if (editingApiConnection) {
-      updateApiConnectionMutation.mutate({ id: editingApiConnection.id, payload, icon: formIcon });
+      updateApiConnectionMutation.mutate({
+        id: editingApiConnection.id,
+        payload,
+        icon: formIcon,
+        drawerSession,
+      });
     } else {
-      createApiConnectionMutation.mutate({ payload, icon: formIcon });
+      createApiConnectionMutation.mutate({ payload, icon: formIcon, drawerSession });
     }
   };
 

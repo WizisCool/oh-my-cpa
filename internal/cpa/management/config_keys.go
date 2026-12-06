@@ -113,6 +113,9 @@ type ConfigAPIKey struct {
 	// origin is the v8 group this entry was read from, set only by
 	// EditableConfigAPIKeys, so a write can return it to the group it came from.
 	origin *keyGroupOrigin
+	// groupKeyIndexPlus1 is 1 + the key's position inside origin.group["keys"];
+	// 0 means unset (not matched to a stored group key).
+	groupKeyIndexPlus1 int
 	// runtimeBaseURL is the base URL the runtime list reported for this key,
 	// which is what the console's edit form shows.
 	runtimeBaseURL string

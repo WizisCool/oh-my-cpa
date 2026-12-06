@@ -8,6 +8,7 @@
  * closures at call sites.
  */
 export const PROVIDER_ICONS_PREFERENCE = 'provider_icons';
+export const PROVIDER_BALANCE_PINS_PREFERENCE = 'provider_balance_pins';
 
 export const EMPTY_PROVIDER_ICONS: Record<string, string> = {};
 
@@ -72,7 +73,9 @@ export function shiftProviderIconsAfterDelete(
   icons: Record<string, string>,
   idPrefix: string,
   deletedIndex: number,
+  count = 1,
 ): Record<string, string> {
+  const removed = Math.max(1, Math.trunc(count));
   const shifted: Record<string, string> = {};
   for (const [id, icon] of Object.entries(icons)) {
     if (!id.startsWith(idPrefix)) {
@@ -86,8 +89,8 @@ export function shiftProviderIconsAfterDelete(
       continue;
     }
     const index = Number(rawIndex);
-    if (index === deletedIndex) continue;
-    shifted[index > deletedIndex ? `${idPrefix}${index - 1}` : id] = icon;
+    if (index >= deletedIndex && index < deletedIndex + removed) continue;
+    shifted[index >= deletedIndex + removed ? `${idPrefix}${index - removed}` : id] = icon;
   }
   return shifted;
 }

@@ -400,6 +400,10 @@ export function newerProviderBalanceReading(
  * with an older one of the same keys, and a full response cannot discard a provider it omitted:
  * a switch may have enabled and refreshed that provider while the full request was in flight.
  */
+function balanceReadingKey(item: Pick<ProviderBalanceItem, 'provider_id' | 'official_provider'>): string {
+  return `${item.provider_id}\0${item.official_provider}`;
+}
+
 export function mergeApiConnectionBalancesResponse(
   previous: ProviderBalancesResponse | undefined,
   incoming: ProviderBalancesResponse,
@@ -412,31 +416,22 @@ export function mergeApiConnectionBalancesResponse(
     requestPayload?.provider_id ||
     (requestPayload?.provider_ids && requestPayload.provider_ids.length > 0),
   );
-  if (!isTargeted) {
-    const incomingById = new Map(incoming.providers.map((item) => [item.provider_id, item] as const));
-    const merged = previous.providers.map((item) => {
-      const next = incomingById.get(item.provider_id);
-      return next ? newerProviderBalanceReading(item, next) : item;
-    });
-    const existingIds = new Set(previous.providers.map((item) => item.provider_id));
-    for (const item of incoming.providers) {
-      if (!existingIds.has(item.provider_id)) merged.push(item);
-    }
-    return { ...incoming, ...calendarFields, providers: merged };
-  }
-  const byId = new Map<string, ProviderBalanceItem>();
+  const incomingByKey = new Map<string, ProviderBalanceItem>();
   for (const item of incoming.providers) {
-    byId.set(item.provider_id, item);
+    incomingByKey.set(balanceReadingKey(item), item);
   }
   const merged = previous.providers.map((item) => {
-    const next = byId.get(item.provider_id);
+    const next = incomingByKey.get(balanceReadingKey(item));
     return next ? newerProviderBalanceReading(item, next) : item;
   });
-  const existingIds = new Set(previous.providers.map((item) => item.provider_id));
+  const existingKeys = new Set(previous.providers.map((item) => balanceReadingKey(item)));
   for (const item of incoming.providers) {
-    if (!existingIds.has(item.provider_id)) {
+    if (!existingKeys.has(balanceReadingKey(item))) {
       merged.push(item);
     }
+  }
+  if (!isTargeted) {
+    return { ...incoming, ...calendarFields, providers: merged };
   }
   return { ...calendarFields, providers: merged };
 }
@@ -462,7 +457,10 @@ export function filterEnabledConnectionBalances(
   for (const item of items ?? []) {
     // A reading can have been fetched while the connection was disabled. Only the live list
     // decides visibility, so optimistic switch flips don't have to wait for a second status.
-    if (enabledConnectionIds.has(item.provider_id)) map.set(item.provider_id, item);
+    // Keep the first (anchor-ordered) official-provider reading per connection deterministically.
+    if (enabledConnectionIds.has(item.provider_id) && !map.has(item.provider_id)) {
+      map.set(item.provider_id, item);
+    }
   }
   return map;
 }

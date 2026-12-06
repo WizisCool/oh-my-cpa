@@ -57,11 +57,17 @@ const (
 	// written. They exist so the editor can name the problem in the operator's
 	// language; the English message stays for logs, agent clients and older
 	// consoles. Each code names one thing the operator has to change.
-	providerKeyRequiredCode      = "provider_key_required"
-	providerDuplicateKeyCode     = "provider_duplicate_key"
-	providerCredentialExistsCode = "provider_credential_exists"
-	providerStaleIdentityCode    = "provider_stale_identity"
-	providerArchiveFailedCode    = "provider_archive_failed"
+	providerKeyRequiredCode             = "provider_key_required"
+	providerDuplicateKeyCode            = "provider_duplicate_key"
+	providerCredentialExistsCode        = "provider_credential_exists"
+	providerStaleIdentityCode           = "provider_stale_identity"
+	providerArchiveFailedCode           = "provider_archive_failed"
+	providerMixedKeyStatusCode          = "provider_mixed_key_status_unsupported"
+	providerModelExclusionsCode         = "provider_model_exclusions_unsupported"
+	providerDistinctPolicyCode          = "provider_distinct_policy_unsupported"
+	providerKeyOverridesUnsupportedCode = "provider_key_overrides_unsupported"
+	providerMetadataUnverifiedCode      = "provider_metadata_unverified"
+	providerBalanceKeyAmbiguousCode     = "provider_balance_key_ambiguous"
 	// providerPartialCommitMessage is the stable user-facing refusal for that
 	// state, shared by the response and its regression coverage.
 	providerPartialCommitMessage = "provider configuration changed, but local metadata could not be saved; reload before retrying"
@@ -70,6 +76,10 @@ const (
 	// abandoning that write after the gateway committed is what leaves the two
 	// sides disagreeing.
 	providerMetadataWriteTimeout = 5 * time.Second
+	// providerReconcileReadTimeout bounds CPA readback calls during deferred
+	// pending-remap reconciliation so slow gateway reads cannot starve the
+	// detached SQLite commit deadline or hold providerWrites indefinitely.
+	providerReconcileReadTimeout = 5 * time.Second
 	// providerPostWriteRefreshTimeout bounds the best-effort provider catalog
 	// refresh after a committed write or rename so a slow unrelated family cannot
 	// hold providerWrites across multiple management-client timeouts.
@@ -107,8 +117,22 @@ func (g *providerWriteGate) acquire(ctx context.Context) error {
 	}
 }
 
+// tryAcquire enters the write window immediately when idle, returning false if
+// another write already holds the permit (including a re-entrant caller).
+func (g *providerWriteGate) tryAcquire() bool {
+	if g == nil || g.permits == nil {
+		return true
+	}
+	select {
+	case g.permits <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
 // release exits the write window. It is safe to call only after a successful
-// acquire.
+// acquire or tryAcquire.
 func (g *providerWriteGate) release() {
 	if g == nil || g.permits == nil {
 		return
@@ -160,16 +184,7 @@ func (e *providerPartialCommitError) Unwrap() error { return e.err }
 // came from CPA keeps the facade's existing translation; the local refusals and
 // the busy gate answer for themselves.
 func writeProviderWriteError(writer http.ResponseWriter, err error) {
-	var partialErr *providerPartialCommitError
-	if errors.As(err, &partialErr) {
-		writeJSON(writer, http.StatusInternalServerError, map[string]string{
-			"error": providerPartialCommitMessage,
-			"code":  providerPartialCommitCode,
-		})
-		return
-	}
-	var writeErr *providerWriteError
-	if errors.As(err, &writeErr) {
+	writeExplicit := func(writeErr *providerWriteError) {
 		if writeErr.code != "" {
 			writeJSON(writer, writeErr.status, map[string]string{
 				"error": writeErr.message,
@@ -178,6 +193,23 @@ func writeProviderWriteError(writer http.ResponseWriter, err error) {
 			return
 		}
 		writeError(writer, writeErr.status, writeErr.message)
+	}
+	var partialErr *providerPartialCommitError
+	if errors.As(err, &partialErr) {
+		var innerWriteErr *providerWriteError
+		if errors.As(partialErr.err, &innerWriteErr) {
+			writeExplicit(innerWriteErr)
+			return
+		}
+		writeJSON(writer, http.StatusInternalServerError, map[string]string{
+			"error": providerPartialCommitMessage,
+			"code":  providerPartialCommitCode,
+		})
+		return
+	}
+	var writeErr *providerWriteError
+	if errors.As(err, &writeErr) {
+		writeExplicit(writeErr)
 		return
 	}
 	if errors.Is(err, errProviderWriteBusy) {
@@ -210,6 +242,7 @@ func writeProviderWriteError(writer http.ResponseWriter, err error) {
 func gatedProviderListWrite[T any](
 	h *Handler,
 	ctx context.Context,
+	families []string,
 	read func(context.Context) (T, error),
 	update func(context.Context, T) error,
 	mutate func(*T) error,
@@ -224,6 +257,9 @@ func gatedProviderListWrite[T any](
 	defer h.providerWrites.release()
 
 	if err := h.flushCoordinatorUnderProviderGate(ctx); err != nil {
+		return err
+	}
+	if err := h.reconcilePendingConnectionRemapsLocked(ctx, families...); err != nil {
 		return err
 	}
 

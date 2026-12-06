@@ -166,10 +166,10 @@ it('saves a changed protocol with the original identity and refreshes migrated i
   client.setQueryData(['preferences'], { provider_icons: { 'openai-compat-0': 'DeepSeek', 'openai-compat-1': 'Anthropic' } });
   const api = installOmcApi({
     providers: [PROVIDER],
-    preferences: { provider_icons: { 'openai-compat-0': 'Anthropic', 'codex-1': 'DeepSeek', 'codex-2': 'DeepSeek' } },
+    preferences: { provider_icons: { 'openai-compat-0': 'Anthropic', 'codex-1': 'DeepSeek' } },
   });
   api.on('PUT', '/management/providers/openai-compat-0', () => ({ status: 'ok', id: 'codex-1', ids: ['codex-1', 'codex-2'] }));
-  const writes = () => api.writes() as { path: string; body: Record<string, unknown> }[];
+  const writes = () => api.writes() as { path: string; query: URLSearchParams; body: Record<string, unknown> }[];
   const view = renderWithOmc(<Editor />, { client });
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
@@ -177,16 +177,69 @@ it('saves a changed protocol with the original identity and refreshes migrated i
     expect((protocol as HTMLInputElement).disabled).toBe(false);
     fireEvent.mouseDown(protocol);
     fireEvent.click(await screen.findByText('Codex (Response) (codex)'));
-    expect(await screen.findByText(/Saving creates a separate connection for each key/)).toBeTruthy();
+    expect(screen.queryByText(/Saving creates a separate connection for each key/)).toBeNull();
+    expect(await screen.findByText(/Applies the selected protocol on save/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(writes()).toHaveLength(3));
+    await waitFor(() => expect(writes()).toHaveLength(2));
     expect(writes()[0].path).toMatch(/\/management\/providers\/openai-compat-0$/);
+    expect(writes()[0].query.get('connection')).toBe('true');
     expect(writes()[0].body).toMatchObject({
       family: 'codex', expected_name: 'relay', name: 'Relay', base_url: PROVIDER.base_url, website: PROVIDER.website,
       keys: [{ api_key: 'fixture-key-one', weight: 3 }, { api_key: 'fixture-key-two', weight: 4 }],
       model_entries: [{ name: 'model-one', alias: 'one', image: false, options: { max_context_length: 32000 } }],
     });
-    expect(writes()[2].body).toEqual({ 'openai-compat-0': 'Anthropic', 'codex-1': 'DeepSeek', 'codex-2': 'DeepSeek' });
+    expect(writes()[1].body).toEqual({ 'openai-compat-0': 'Anthropic', 'codex-1': 'DeepSeek' });
+  } finally { view.unmount(); }
+});
+
+it('warns without overwriting stale icons when preference refresh fails after a position-shifting save, and guards drawer close by session', async () => {
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  client.setQueryData(['preferences'], { provider_icons: { 'openai-compat-0': 'DeepSeek', 'openai-compat-1': 'Anthropic' } });
+  const api = installOmcApi({ providers: [PROVIDER] });
+  let releasePut!: (value: Response) => void;
+  api.on('PUT', '/management/providers/openai-compat-0', () => new Promise<Response>((resolve) => { releasePut = resolve; }));
+  api.on('GET', '/preferences', () => json({ error: 'temporary preference outage' }, 500));
+  vi.mocked(toast.warning).mockClear();
+
+  const secondProvider: ProviderItem = {
+    ...PROVIDER,
+    id: 'codex-0',
+    family: 'codex',
+    name: 'Other Connection',
+    auth_index: 'cx-other',
+    auth_indexes: ['cx-other'],
+  };
+
+  function SessionHarness() {
+    const t = useT();
+    const icons = useApiConnectionIconOverrides();
+    const editor = useApiConnectionManagement({ ...icons, t, toast, settleApiConnectionRow: () => {} });
+    return <>
+      <button onClick={() => editor.handleOpenEdit(PROVIDER)}>Open First</button>
+      <button onClick={() => editor.handleOpenEdit(secondProvider)}>Open Second</button>
+      <button onClick={() => editor.setFormFamily('codex')}>Switch Codex</button>
+      <button onClick={editor.handleSaveApiConnection}>Save Now</button>
+      <output data-testid="drawer-open">{String(editor.isApiConnectionDrawerOpen)}</output>
+    </>;
+  }
+
+  const view = renderWithOmc(<SessionHarness />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open First' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch Codex' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Now' }));
+    await waitFor(() => expect(releasePut).toBeDefined());
+
+    // Open a different connection before the first save resolves: the old save must not close it.
+    fireEvent.click(screen.getByRole('button', { name: 'Open Second' }));
+    releasePut(json({ status: 'ok', id: 'codex-1', ids: ['codex-1', 'codex-2'] }));
+
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(
+      'API connection saved, but its icon could not be updated; reload and try again',
+    ));
+    expect(api.writes('/preferences')).toHaveLength(0);
+    expect(screen.getByTestId('drawer-open').textContent).toBe('true');
   } finally { view.unmount(); }
 });
 

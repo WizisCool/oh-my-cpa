@@ -1,7 +1,15 @@
 import { useT } from '../i18n';
 import React from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api, apiErrorCode, describeError } from '../api/client';
+import {
+  api,
+  apiErrorCode,
+  describeError,
+  getPreferencesResponseLayoutRevision,
+  hasPreferencesResponseLayoutRevision,
+  PARTIAL_PREFERENCE_RECONCILE_OPT,
+  recordProviderLayoutRevision,
+} from '../api/client';
 import { QUERY_KEYS } from '../api/queryKeys';
 import { useToast } from '../components/feedback';
 
@@ -40,6 +48,7 @@ const confirmedValues = new Map<string, { value: unknown }>();
 const deferredReconcileKeys = new WeakMap<QueryClient, Set<string>>();
 const pendingReconcileKeys = new WeakMap<QueryClient, Set<string>>();
 const reconcileGeneration = new WeakMap<QueryClient, number>();
+const activeReconcilePromise = new WeakMap<QueryClient, Promise<boolean>>();
 
 /**
  * Sentinel `dataUpdatedAt` value stored on `['preferences']` when the cache entry was created
@@ -105,37 +114,59 @@ function arePreferenceValuesEqual(left: unknown, right: unknown): boolean {
   );
 }
 
+export interface ReconcilePreferenceOptions {
+  /** Load the preference document when the cache has not been populated yet. */
+  loadIfMissing?: boolean;
+  /** Subset of requested keys that must be freshly applied for the call to return true. */
+  requiredKeys?: readonly string[];
+}
+
 /**
- * Reconciles selected server-side preference keys into an already-loaded preferences cache
- * without overwriting unrelated keys or any key whose local write is currently in flight.
+ * Reconciles selected server-side preference keys into the preferences cache without
+ * overwriting unrelated keys or any key whose local write is currently in flight.
+ *
+ * Returns true only when every required key (defaulting to all requested keys) was
+ * freshly applied from a non-superseded server read; returns false when the cache was
+ * absent (unless `loadIfMissing` is set), the read failed, or any required key had to
+ * be deferred behind a local write.
  */
 export async function reconcilePreferenceKeys(
   queryClient: QueryClient,
   keys: readonly string[],
+  options: ReconcilePreferenceOptions = {},
   depth = 0,
-): Promise<void> {
-  if (keys.length === 0) return;
+): Promise<boolean> {
+  if (keys.length === 0) return true;
+  const requestedKeys = Array.from(new Set(keys));
+  const requiredKeys = options.requiredKeys
+    ? Array.from(new Set(options.requiredKeys))
+    : requestedKeys;
   const initialCached = queryClient.getQueryData<Record<string, unknown>>(QUERY_KEYS.preferences);
-  if (!initialCached) return;
+  const canPopulateMissing = Boolean(options.loadIfMissing);
+  if (!initialCached && !canPopulateMissing) return false;
 
   let activeSet = pendingReconcileKeys.get(queryClient);
   if (!activeSet) {
     activeSet = new Set<string>();
     pendingReconcileKeys.set(queryClient, activeSet);
   }
-  for (const key of keys) activeSet.add(key);
+  for (const key of requestedKeys) activeSet.add(key);
 
   const idleKeys: string[] = [];
+  let hasDeferredRequiredKey = false;
   for (const key of activeSet) {
     if (writeQueues.has(key)) {
       queueDeferredReconcile(queryClient, key);
+      if (requiredKeys.includes(key)) {
+        hasDeferredRequiredKey = true;
+      }
     } else {
       idleKeys.push(key);
     }
   }
   if (idleKeys.length === 0) {
     activeSet.clear();
-    return;
+    return !hasDeferredRequiredKey && requiredKeys.length === 0;
   }
 
   const generation = (reconcileGeneration.get(queryClient) ?? 0) + 1;
@@ -145,61 +176,116 @@ export async function reconcilePreferenceKeys(
   const snapshotBefore = new Map<string, unknown>();
   for (const key of idleKeys) {
     seqBefore.set(key, writeSeq.get(key) ?? 0);
-    snapshotBefore.set(key, initialCached[key]);
+    snapshotBefore.set(key, initialCached?.[key]);
   }
 
-  let fresh: Record<string, unknown>;
-  try {
-    fresh = await api.getPreferences();
-  } catch {
-    if (reconcileGeneration.get(queryClient) === generation) {
-      activeSet.clear();
-    }
-    return;
-  }
-
-  if (reconcileGeneration.get(queryClient) !== generation) {
-    return;
-  }
-  activeSet.clear();
-
-  const retryLater: string[] = [];
-  const preserveUnloaded = isPreferencesCacheUnloaded(queryClient);
-  queryClient.setQueryData<Record<string, unknown>>(
-    QUERY_KEYS.preferences,
-    (cached) => {
-      if (!cached) return cached;
-      let next: Record<string, unknown> | undefined;
-      for (const key of idleKeys) {
-        const localWriteStarted =
-          writeQueues.has(key) ||
-          (writeSeq.get(key) ?? 0) !== seqBefore.get(key) ||
-          !arePreferenceValuesEqual(cached[key], snapshotBefore.get(key));
-        if (localWriteStarted) {
-          if (writeQueues.has(key)) {
-            queueDeferredReconcile(queryClient, key);
-          } else {
-            retryLater.push(key);
-          }
-          continue;
-        }
-        const freshValue = fresh[key];
-        if (!arePreferenceValuesEqual(cached[key], freshValue)) {
-          next ??= { ...cached };
-          if (freshValue === undefined) {
-            delete next[key];
-          } else {
-            next[key] = freshValue;
-          }
-        }
+  let runPromise!: Promise<boolean>;
+  runPromise = (async (): Promise<boolean> => {
+    let fresh: Record<string, unknown>;
+    try {
+      fresh = await api.getPreferences(PARTIAL_PREFERENCE_RECONCILE_OPT);
+    } catch {
+      if (reconcileGeneration.get(queryClient) === generation) {
+        activeSet.clear();
       }
-      return next ?? cached;
-    },
-    preserveUnloaded ? { updatedAt: UNLOADED_PREFERENCES_TIMESTAMP } : undefined,
-  );
+      return false;
+    }
 
-  if (retryLater.length > 0 && depth < 1) {
-    await reconcilePreferenceKeys(queryClient, retryLater, depth + 1);
+    if (reconcileGeneration.get(queryClient) !== generation) {
+      // A newer reconcile superseded this fetch and inherited our pending keys in
+      // activeSet. Wait for that newer reconcile so callers never read stale cache
+      // before the newer response lands.
+      const newer = activeReconcilePromise.get(queryClient);
+      if (newer && newer !== runPromise) {
+        const newerApplied = await newer;
+        return newerApplied && !hasDeferredRequiredKey;
+      }
+      return false;
+    }
+    activeSet.clear();
+
+    const retryLater: string[] = [];
+    const appliedKeys = new Set<string>();
+    const wasUnloaded = isPreferencesCacheUnloaded(queryClient);
+    const shouldHydrateAll = canPopulateMissing && wasUnloaded;
+    let hydratedAll = shouldHydrateAll;
+    queryClient.setQueryData<Record<string, unknown>>(
+      QUERY_KEYS.preferences,
+      (cached) => {
+        if (!cached) {
+          if (!canPopulateMissing) return cached;
+          hydratedAll = true;
+          for (const key of idleKeys) appliedKeys.add(key);
+          return { ...fresh };
+        }
+        let next: Record<string, unknown> | undefined = shouldHydrateAll ? { ...fresh, ...cached } : undefined;
+        for (const key of idleKeys) {
+          const localWriteStarted =
+            writeQueues.has(key) ||
+            (writeSeq.get(key) ?? 0) !== seqBefore.get(key) ||
+            !arePreferenceValuesEqual(cached[key], snapshotBefore.get(key));
+          if (localWriteStarted) {
+            if (writeQueues.has(key)) {
+              queueDeferredReconcile(queryClient, key);
+            } else {
+              retryLater.push(key);
+            }
+            continue;
+          }
+          appliedKeys.add(key);
+          const freshValue = fresh[key];
+          if (!arePreferenceValuesEqual(cached[key], freshValue)) {
+            next ??= { ...cached };
+            if (freshValue === undefined) {
+              delete next[key];
+            } else {
+              next[key] = freshValue;
+            }
+          }
+        }
+        return next ?? cached;
+      },
+      wasUnloaded && !shouldHydrateAll ? { updatedAt: UNLOADED_PREFERENCES_TIMESTAMP } : undefined,
+    );
+    if (hasPreferencesResponseLayoutRevision(fresh)) {
+      const layoutRevision = getPreferencesResponseLayoutRevision(fresh);
+      if (hydratedAll) {
+        recordProviderLayoutRevision('all', layoutRevision);
+      } else if (appliedKeys.size > 0) {
+        recordProviderLayoutRevision(appliedKeys, layoutRevision);
+      }
+    }
+
+    let retryOk = true;
+    const requiredRetries = retryLater.filter((key) => requiredKeys.includes(key));
+    if (retryLater.length > 0) {
+      if (depth < 1) {
+        const retryResult = await reconcilePreferenceKeys(
+          queryClient,
+          retryLater,
+          { ...options, requiredKeys: requiredRetries },
+          depth + 1,
+        );
+        if (requiredRetries.length > 0) {
+          retryOk = retryResult;
+        }
+      } else if (requiredRetries.length > 0) {
+        retryOk = false;
+      }
+    }
+    if (hasDeferredRequiredKey || !retryOk) {
+      return false;
+    }
+    return requiredKeys.every((key) => appliedKeys.has(key) || requiredRetries.includes(key));
+  })();
+
+  activeReconcilePromise.set(queryClient, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    if (activeReconcilePromise.get(queryClient) === runPromise) {
+      activeReconcilePromise.delete(queryClient);
+    }
   }
 }
 
@@ -289,6 +375,14 @@ export function usePreference<T>(
                   ? 'omc.exchange_rate_refresh_invalid'
                   : iconErrorKey ?? fontErrorKey;
         toast.error(settingErrorKey ? t(settingErrorKey) : describeError(err));
+        if (code === 'provider_stale_identity') {
+          let deferred = deferredReconcileKeys.get(queryClient);
+          if (!deferred) {
+            deferred = new Set();
+            deferredReconcileKeys.set(queryClient, deferred);
+          }
+          deferred.add(key);
+        }
         // Put the control back to the last saved value. Without this the optimistic value
         // stays in the cache while the server still holds the old one, and
         // because these preferences never auto-refetch (`staleTime: Infinity`)

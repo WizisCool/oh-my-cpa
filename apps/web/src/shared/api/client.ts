@@ -350,6 +350,44 @@ async function downloadBlob(url: string): Promise<Blob> {
 /** The largest preference body sent with `keepalive`; see `api.putPreference`. */
 const KEEPALIVE_PREFERENCE_BYTES = 8 * 1024;
 
+const PROVIDER_LAYOUT_REVISION_HEADER = 'X-OMC-Provider-Layout-Revision';
+const PARTIAL_PREFERENCE_RECONCILE = Symbol('partial-preference-reconcile');
+export const PARTIAL_PREFERENCE_RECONCILE_OPT = { [PARTIAL_PREFERENCE_RECONCILE]: true } as const;
+const POSITIONAL_PROVIDER_OVERLAY_KEYS = new Set([
+  'provider_names',
+  'provider_websites',
+  'provider_test_models',
+  'provider_balance_keys',
+  'provider_balance_pins',
+  'provider_icons',
+  'provider_order',
+  'routing_card_order',
+  'dashboard_provider_order',
+]);
+const knownProviderLayoutRevisions = new Map<string, string>();
+const responseProviderLayoutRevisions = new WeakMap<object, string | undefined>();
+
+export function hasPreferencesResponseLayoutRevision(preferences: Record<string, unknown>): boolean {
+  return responseProviderLayoutRevisions.has(preferences);
+}
+
+export function getPreferencesResponseLayoutRevision(preferences: Record<string, unknown>): string | undefined {
+  return responseProviderLayoutRevisions.get(preferences);
+}
+
+export function recordProviderLayoutRevision(keys: Iterable<string> | 'all', revision: string | undefined): void {
+  const normalized = revision?.trim() || undefined;
+  const targets = keys === 'all' ? POSITIONAL_PROVIDER_OVERLAY_KEYS : keys;
+  for (const key of targets) {
+    if (!POSITIONAL_PROVIDER_OVERLAY_KEYS.has(key)) continue;
+    if (normalized) {
+      knownProviderLayoutRevisions.set(key, normalized);
+    } else {
+      knownProviderLayoutRevisions.delete(key);
+    }
+  }
+}
+
 export async function requestResponse(path: string, options: RequestInit = {}): Promise<Response> {
   const { apiBaseUrl } = getAppConfig();
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
@@ -653,9 +691,22 @@ export const api = {
    * reload, a service restart and a container rebuild all wipe browser state,
    * and the operator's working window should survive all three.
    */
-  async getPreferences(): Promise<Record<string, unknown>> {
-    const data = await request<{ preferences?: Record<string, unknown>; time_zone?: { server_timezone: string } }>('/preferences', { method: 'GET' });
-    return { ...data.preferences, omc_server_timezone: data.time_zone?.server_timezone ?? 'UTC' };
+  async getPreferences(context?: unknown): Promise<Record<string, unknown>> {
+    const isPartialReconcile = Boolean(
+      context && typeof context === 'object' && PARTIAL_PREFERENCE_RECONCILE in context,
+    );
+    const response = await requestResponse('/preferences', { method: 'GET' });
+    const rev = response.headers.get(PROVIDER_LAYOUT_REVISION_HEADER)?.trim() || undefined;
+    const data = await response.json() as { preferences?: Record<string, unknown>; time_zone?: { server_timezone: string } };
+    const result: Record<string, unknown> = {
+      ...data.preferences,
+      omc_server_timezone: data.time_zone?.server_timezone ?? 'UTC',
+    };
+    responseProviderLayoutRevisions.set(result, rev);
+    if (!isPartialReconcile) {
+      recordProviderLayoutRevision('all', rev);
+    }
+    return result;
   },
 
   /**
@@ -665,10 +716,20 @@ export const api = {
    * because all of a page's keepalive requests share one 64 KiB quota and a request past it is
    * refused outright; a larger document keeps the ordinary request.
    */
-  async putPreference(key: string, value: unknown): Promise<void> {
+  async putPreference(key: string, value: unknown, expectedLayoutRevision?: string): Promise<void> {
     const body = JSON.stringify(value);
     const keepalive = new TextEncoder().encode(body).byteLength <= KEEPALIVE_PREFERENCE_BYTES;
-    await request<unknown>(`/preferences/${key}`, { method: 'PUT', body, keepalive });
+    const layoutRev = expectedLayoutRevision?.trim() || (POSITIONAL_PROVIDER_OVERLAY_KEYS.has(key) ? knownProviderLayoutRevisions.get(key) : undefined);
+    const response = await requestResponse(`/preferences/${key}`, {
+      method: 'PUT',
+      body,
+      keepalive,
+      ...(layoutRev ? { headers: { [PROVIDER_LAYOUT_REVISION_HEADER]: layoutRev } } : {}),
+    });
+    const nextRev = response.headers.get(PROVIDER_LAYOUT_REVISION_HEADER)?.trim();
+    if (nextRev && POSITIONAL_PROVIDER_OVERLAY_KEYS.has(key)) {
+      knownProviderLayoutRevisions.set(key, nextRev);
+    }
   },
 
   /**
@@ -903,26 +964,38 @@ export const api = {
 
   async getManagementProviders(
     includeKeys = false,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; connection?: boolean },
   ): Promise<{ providers: ProviderItem[]; total: number }> {
+    const params = new URLSearchParams();
+    if (includeKeys) params.set('include_keys', 'true');
+    if (options?.connection) params.set('connection', 'true');
+    const query = params.toString();
     return request<{ providers: ProviderItem[]; total: number }>(
-      `/management/providers${includeKeys ? '?include_keys=true' : ''}`,
+      `/management/providers${query ? `?${query}` : ''}`,
       { method: 'GET', signal: options?.signal },
     );
   },
 
-  async getProviderBalances(options?: { providerId?: string; signal?: AbortSignal }): Promise<import('../types/providers').ProviderBalancesResponse> {
-    const query = options?.providerId ? `?provider_id=${encodeURIComponent(options.providerId)}` : '';
-    return request<import('../types/providers').ProviderBalancesResponse>(`/management/providers/balances${query}`, {
-      method: 'GET',
-      signal: options?.signal,
-    });
+  async getProviderBalances(options?: { providerId?: string; signal?: AbortSignal; connection?: boolean }): Promise<import('../types/providers').ProviderBalancesResponse> {
+    const params = new URLSearchParams();
+    if (options?.providerId) params.set('provider_id', options.providerId);
+    if (options?.connection) params.set('connection', 'true');
+    const query = params.toString();
+    return request<import('../types/providers').ProviderBalancesResponse>(
+      `/management/providers/balances${query ? `?${query}` : ''}`,
+      {
+        method: 'GET',
+        signal: options?.signal,
+      },
+    );
   },
 
   async refreshProviderBalances(
     payload: import('../types/providers').RefreshProviderBalancesPayload = {},
+    options?: { connection?: boolean },
   ): Promise<import('../types/providers').ProviderBalancesResponse> {
-    return request<import('../types/providers').ProviderBalancesResponse>('/management/providers/balances/refresh', {
+    const query = options?.connection ? '?connection=true' : '';
+    return request<import('../types/providers').ProviderBalancesResponse>(`/management/providers/balances/refresh${query}`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -946,8 +1019,13 @@ export const api = {
     });
   },
 
-  async updateManagementProvider(id: string, payload: SaveProviderPayload): Promise<{ status: string; id: string; ids?: string[] }> {
-    return request<{ status: string; id: string; ids?: string[] }>(`/management/providers/${encodeURIComponent(id)}`, {
+  async updateManagementProvider(
+    id: string,
+    payload: SaveProviderPayload,
+    options?: { connection?: boolean },
+  ): Promise<{ status: string; id: string; ids?: string[] }> {
+    const query = options?.connection ? '?connection=true' : '';
+    return request<{ status: string; id: string; ids?: string[] }>(`/management/providers/${encodeURIComponent(id)}${query}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
@@ -961,20 +1039,33 @@ export const api = {
   async setManagementProviderName(
     id: string,
     name: string,
-    options: { expectedAuthIndex?: string; expectedName?: string },
+    options: { expectedAuthIndex?: string; expectedAuthIndexes?: string[]; expectedName?: string; connection?: boolean },
   ): Promise<{ status: string; id: string; name: string }> {
-    return request<{ status: string; id: string; name: string }>(`/management/providers/${encodeURIComponent(id)}/name`, {
+    const query = options.connection ? '?connection=true' : '';
+    return request<{ status: string; id: string; name: string }>(`/management/providers/${encodeURIComponent(id)}/name${query}`, {
       method: 'PUT',
       body: JSON.stringify({
         name,
         ...(options.expectedAuthIndex ? { expected_auth_index: options.expectedAuthIndex } : {}),
+        ...(options.expectedAuthIndexes?.length ? { expected_auth_indexes: options.expectedAuthIndexes } : {}),
         ...(options.expectedName ? { expected_name: options.expectedName } : {}),
       }),
     });
   },
 
-  async deleteManagementProvider(id: string): Promise<{ status: string }> {
-    return request<{ status: string }>(`/management/providers/${encodeURIComponent(id)}`, {
+  async deleteManagementProvider(
+    id: string,
+    options?: { connection?: boolean; expectedAuthIndex?: string; expectedAuthIndexes?: string[]; expectedName?: string },
+  ): Promise<{ status: string; deleted?: string; ids?: string[] }> {
+    const params = new URLSearchParams();
+    if (options?.connection) params.set('connection', 'true');
+    if (options?.expectedAuthIndex) params.set('expected_auth_index', options.expectedAuthIndex);
+    if (options?.expectedName) params.set('expected_name', options.expectedName);
+    for (const authIndex of options?.expectedAuthIndexes ?? []) {
+      if (authIndex) params.append('expected_auth_indexes', authIndex);
+    }
+    const query = params.toString();
+    return request<{ status: string; deleted?: string; ids?: string[] }>(`/management/providers/${encodeURIComponent(id)}${query ? `?${query}` : ''}`, {
       method: 'DELETE',
     });
   },
@@ -1010,9 +1101,10 @@ export const api = {
     family: string,
     index: number,
     disabled: boolean,
-    options: { signal?: AbortSignal; expectedAuthIndex?: string; expectedName?: string } = {},
+    options: { signal?: AbortSignal; expectedAuthIndex?: string; expectedAuthIndexes?: string[]; expectedName?: string; connection?: boolean } = {},
   ): Promise<{ status: string; disabled: boolean }> {
-    return request<{ status: string; disabled: boolean }>('/management/providers/status', {
+    const query = options.connection ? '?connection=true' : '';
+    return request<{ status: string; disabled: boolean }>(`/management/providers/status${query}`, {
       method: 'PATCH',
       body: JSON.stringify({
         family,
@@ -1022,6 +1114,7 @@ export const api = {
         // shifted underneath it. Omitted when the row carries neither, which the
         // server treats as "no precondition" rather than as a mismatch.
         ...(options.expectedAuthIndex ? { expected_auth_index: options.expectedAuthIndex } : {}),
+        ...(options.expectedAuthIndexes?.length ? { expected_auth_indexes: options.expectedAuthIndexes } : {}),
         ...(options.expectedName ? { expected_name: options.expectedName } : {}),
       }),
       // The console abandons a toggle write when its deadline expires; without a

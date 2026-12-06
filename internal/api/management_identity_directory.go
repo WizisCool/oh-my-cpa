@@ -19,9 +19,16 @@ const stateScopeIdentityDirectory = "management-identity-directory"
 
 // providerRuntimeKey pairs one configured key with its CPA runtime auth_index
 // inside the Go process only; it is never serialized to JSON responses.
+// liveAuthIndex retains CPA's live runtime auth_index verbatim (empty when
+// omitted or disabled) so archived-index recovery never masquerades as live
+// credential membership on writes.
 type providerRuntimeKey struct {
-	authIndex string
-	apiKey    string
+	authIndex     string
+	liveAuthIndex string
+	apiKey        string
+	baseURL       string
+	proxyURL      string
+	weight        *int
 }
 
 type identityArchiveTracker struct {

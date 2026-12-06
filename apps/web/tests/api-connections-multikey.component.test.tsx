@@ -50,7 +50,7 @@ function Editor({ isCreate, withPool, hasInvalidKeyPool }: { isCreate: boolean; 
   </>;
 }
 
-it('saves every Codex key and assigns the selected icon to every returned connection', async () => {
+it('saves every Codex key as one grouped connection and assigns the selected icon to its anchor id', async () => {
   const ids = ['codex-2', 'codex-3'];
   const api = installOmcApi({ preferences: { provider_icons: { 'codex-1': 'Anthropic' } } });
   api.on('*', /^\/management\/providers(\/codex-0)?$/, request => request.method === 'GET' ? undefined : { status: 'ok', family: 'codex', id: ids[0], ids });
@@ -58,15 +58,15 @@ it('saves every Codex key and assigns the selected icon to every returned connec
   const view = renderEditor(true);
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Load multi-key draft' }));
-    expect(await screen.findByText('Each API key is saved as a separate connection with the same shared settings.')).toBeTruthy();
+    expect(screen.queryByText(/separate connection/i)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(writes()).toHaveLength(3));
+    await waitFor(() => expect(writes()).toHaveLength(2));
     expect(writes()[0].method).toBe('POST');
     expect(writes()[0].body).toMatchObject({ family: 'codex', keys: [
       { api_key: 'fixture-key-one', proxy_url: 'http://proxy-one.test', weight: 3 },
       { api_key: 'fixture-key-two', proxy_url: 'http://proxy-two.test', weight: 7 },
     ] });
-    expect(writes()[2].body).toEqual({ 'codex-1': 'Anthropic', [ids[0]]: 'DeepSeek', [ids[1]]: 'DeepSeek' });
+    expect(writes()[1].body).toEqual({ 'codex-1': 'Anthropic', [ids[0]]: 'DeepSeek' });
   } finally { view.unmount(); }
 });
 
@@ -103,8 +103,11 @@ it('sends the stored row identity when a key is rotated to another family', asyn
     fireEvent.change(screen.getByDisplayValue('fixture-key-one'), { target: { value: 'fixture-key-rotated' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.writes('/providers/codex-0')).toHaveLength(1));
-    const body = api.writes('/providers/codex-0')[0].body as Record<string, unknown>;
+    const write = api.writes('/providers/codex-0')[0];
+    expect(write.query.get('connection')).toBe('true');
+    const body = write.body as Record<string, unknown>;
     expect(body.family).toBe('claude');
+    expect(body.expected_auth_indexes).toEqual(['fixture-index']);
     expect((body.keys as Record<string, unknown>[])[0]).toMatchObject({
       api_key: 'fixture-key-rotated',
       source_index: 0,

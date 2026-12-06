@@ -383,6 +383,48 @@ func TestIdentityDirectoryLifecycleAcrossToggleDisableAndDeletion(t *testing.T) 
 		}
 	}
 
+	// Step 3c: Browser connection list exposes recovered auth_indexes for traffic attribution
+	// AND secret-free keyed-HMAC membership_tokens for writes. Re-enabling with archived
+	// auth_indexes is refused (409), while re-enabling with membership_tokens succeeds!
+	connListResp, connListBody := getJSON(t, client, server.URL+"/omc/api/v1/management/providers?connection=true")
+	if connListResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET disabled connection list = %d: %s", connListResp.StatusCode, connListBody)
+	}
+	if strings.Contains(string(connListBody), rawProviderKey) {
+		t.Fatalf("sanitized connection list leaked raw provider key: %s", connListBody)
+	}
+	var connList ManagementProviderListResponseDTO
+	if err := json.Unmarshal(connListBody, &connList); err != nil {
+		t.Fatal(err)
+	}
+	if len(connList.Providers) != 1 || len(connList.Providers[0].MembershipTokens) != 1 || !strings.HasPrefix(connList.Providers[0].MembershipTokens[0], "hmac:") {
+		t.Fatalf("disabled compat connection membership_tokens = %+v, want 1 keyed hmac token", connList.Providers)
+	}
+	// Archived auth_index must NOT be accepted as live membership.
+	staleReenableResp, staleReenableBody := doJSON(t, client, http.MethodPatch,
+		server.URL+"/omc/api/v1/management/providers/status?connection=true",
+		`{"family":"openai-compatibility","index":0,"disabled":false,"expected_name":"inception","expected_auth_indexes":["idx-inception-a2"]}`,
+	)
+	if staleReenableResp.StatusCode != http.StatusConflict || !strings.Contains(string(staleReenableBody), providerStaleIdentityCode) {
+		t.Fatalf("archived auth_index accepted on re-enable: %d %s", staleReenableResp.StatusCode, staleReenableBody)
+	}
+	// Browser membership_tokens re-enables cleanly through the coordinator flush.
+	memberTokensJSON, _ := json.Marshal(connList.Providers[0].MembershipTokens)
+	browserReenableResp, browserReenableBody := doJSON(t, client, http.MethodPatch,
+		server.URL+"/omc/api/v1/management/providers/status?connection=true",
+		`{"family":"openai-compatibility","index":0,"disabled":false,"expected_name":"inception","expected_auth_indexes":`+string(memberTokensJSON)+`}`,
+	)
+	if browserReenableResp.StatusCode != http.StatusOK {
+		t.Fatalf("browser re-enable with membership_tokens = %d: %s", browserReenableResp.StatusCode, browserReenableBody)
+	}
+	if err := handler.stateCoord.FlushNow(context.Background()); err != nil {
+		t.Fatalf("FlushNow browser re-enable failed: %v", err)
+	}
+	_ = awaitStateSync()
+	if dirAfterBrowserEnable := readDirectory(); dirAfterBrowserEnable.Providers[0].Disabled {
+		t.Fatal("expected provider to be re-enabled via browser membership_tokens")
+	}
+
 	// Step 4: Delete Inception provider, OAuth credential file, and Qoder plugin.
 	delProvResp, delProvBody := doJSON(t, client, http.MethodDelete, server.URL+"/omc/api/v1/management/providers/openai-compat-0", "")
 	if delProvResp.StatusCode != http.StatusOK {
@@ -814,5 +856,119 @@ func TestProviderDeletionPartialSnapshotRefusal(t *testing.T) {
 func TestIdentityDirectoryReservesCopilotBuiltinKey(t *testing.T) {
 	if !builtinAndReservedPluginKeys["copilot"] {
 		t.Fatal("expected copilot to be reserved in builtinAndReservedPluginKeys")
+	}
+}
+
+func TestDeferredOpenAICompatToggleRechecksMembershipOnFlush(t *testing.T) {
+	var mu sync.Mutex
+	oaiDisabled := false
+	secondKey := "sk-key-b"
+	secondAuth := "oa-b"
+	patchCount := 0
+
+	fakeCPA := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		writer.Header().Set("Content-Type", "application/json")
+		path := request.URL.Path
+		switch {
+		case request.Method == http.MethodGet && path == "/v0/management/openai-compatibility":
+			disabledStr := "false"
+			if oaiDisabled {
+				disabledStr = "true"
+			}
+			_, _ = writer.Write([]byte(`{"openai-compatibility":[{"name":"relay","base-url":"https://relay.test/v1","disabled":` + disabledStr + `,"api-key-entries":[{"api-key":"sk-key-a","auth-index":"oa-a"},{"api-key":"` + secondKey + `","auth-index":"` + secondAuth + `"}]}]}`))
+		case request.Method == http.MethodGet && path == "/v8/management/config/api-keys/openai-compatibility":
+			disabledStr := "false"
+			if oaiDisabled {
+				disabledStr = "true"
+			}
+			_, _ = writer.Write([]byte(`[{"name":"relay","base-url":"https://relay.test/v1","disabled":` + disabledStr + `,"keys":[{"api-key":"sk-key-a"},{"api-key":"` + secondKey + `"}]}]`))
+		case request.Method == http.MethodPatch && path == "/v8/management/config":
+			patchCount++
+			oaiDisabled = true
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		case request.Method == http.MethodGet && (path == "/v8/management/config.yaml" || path == "/v0/management/config.yaml"):
+			_, _ = writer.Write([]byte("config-version: 8\n"))
+		case request.Method == http.MethodGet && path == "/v8/management/config":
+			_, _ = writer.Write([]byte(`{"config-version":8}`))
+		case request.Method == http.MethodGet && strings.HasSuffix(path, "-api-key"):
+			family := strings.TrimSuffix(strings.TrimPrefix(path, "/v0/management/"), "-api-key")
+			_, _ = writer.Write([]byte(`{"` + family + `-api-key":[]}`))
+		case request.Method == http.MethodGet && strings.HasPrefix(path, "/v8/management/config/api-keys/"):
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`{"error":"not_found"}`))
+		default:
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(fakeCPA.Close)
+
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := repository.Open(context.Background(), "file:mem_deferred_oai_toggle?mode=memory&cache=shared", repository.WithCipher(cipher))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	repo := repository.New(db)
+	ciphertext, nonce, err := cipher.Encrypt([]byte("cpa-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertInstance(context.Background(), domain.CPAInstance{
+		ID: "default", Name: "Default", BaseURL: fakeCPA.URL,
+		ManagementKeyCiphertext: ciphertext, ManagementKeyNonce: nonce,
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	authManager, err := auth.New("app-admin-secret", "/omc", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(config.Config{BasePath: "/omc", Version: "test"}, repo, cipher, nil, authManager)
+	handler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
+		DebounceWindow:  5 * time.Second,
+		MaxBatchWait:    10 * time.Second,
+		RefreshInterval: time.Hour,
+	})
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+	server := httptest.NewServer(handler.Router())
+	t.Cleanup(server.Close)
+	client := signedInClient(t, server.URL+"/omc/api/auth/login", "app-admin-secret")
+
+	// Prime baseline on [a, b].
+	resp, body := getJSON(t, client, server.URL+"/omc/api/v1/management/providers?connection=true")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("prime GET = %d %s", resp.StatusCode, body)
+	}
+
+	// Optimistically accept toggle for [oa-a, oa-b].
+	resp, body = doJSON(t, client, http.MethodPatch, server.URL+"/omc/api/v1/management/providers/status?connection=true",
+		`{"family":"openai-compatibility","index":0,"disabled":true,"expected_name":"relay","expected_auth_indexes":["oa-a","oa-b"]}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("optimistic toggle = %d %s", resp.StatusCode, body)
+	}
+
+	// Before flush reads live entries, CPA's group membership changes to [oa-a, oa-c]
+	// while config.yaml revision stays unchanged (simulating runtime swap after revision check).
+	mu.Lock()
+	secondKey = "sk-key-c"
+	secondAuth = "oa-c"
+	mu.Unlock()
+
+	if err := handler.stateCoord.FlushNow(context.Background()); err == nil {
+		t.Fatal("expected deferred flush to reject toggle after membership changed to [oa-a, oa-c]")
+	}
+	mu.Lock()
+	gotPatches := patchCount
+	gotDisabled := oaiDisabled
+	mu.Unlock()
+	if gotPatches != 0 || gotDisabled {
+		t.Fatalf("deferred flush toggled changed group: patches=%d disabled=%t", gotPatches, gotDisabled)
 	}
 }

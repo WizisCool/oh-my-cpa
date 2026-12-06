@@ -23,10 +23,17 @@ import { useToast } from '../components/feedback';
 import { invalidateQueriesSilently } from '../utils/progressSources';
 import { useT } from '../i18n';
 import { MODEL_ICONS_PREFERENCE } from '../types/modelIcons';
-import { PROVIDER_ICONS_PREFERENCE } from '../types/providerIcons';
+import { PROVIDER_BALANCE_PINS_PREFERENCE, PROVIDER_ICONS_PREFERENCE } from '../types/providerIcons';
 import { reconcilePreferenceKeys } from './usePreference';
 
-const IDENTITY_ICON_PREFERENCE_KEYS = [MODEL_ICONS_PREFERENCE, PROVIDER_ICONS_PREFERENCE] as const;
+const IDENTITY_ICON_PREFERENCE_KEYS = [
+  MODEL_ICONS_PREFERENCE,
+  PROVIDER_ICONS_PREFERENCE,
+  PROVIDER_BALANCE_PINS_PREFERENCE,
+  'provider_order',
+  'routing_card_order',
+  'dashboard_provider_order',
+] as const;
 
 export interface StateVersionTracker {
   lastVersion: number;
@@ -63,7 +70,7 @@ export function applyAuthoritativeSafeSnapshot(
     };
   });
 
-  const statusById = new Map(snapshot.provider_statuses.map((item) => [item.id, item.disabled]));
+  const statusById = new Map(snapshot.provider_statuses.map((item) => [item.id, item]));
   if (statusById.size > 0) {
     for (const includeKeys of [false, true] as const) {
       queryClient.setQueryData<ProvidersCacheShape>(
@@ -72,8 +79,34 @@ export function applyAuthoritativeSafeSnapshot(
           if (!current) return current;
           let changed = false;
           const providers = current.providers.map((provider) => {
-            const authoritativeDisabled = statusById.get(provider.id);
-            if (authoritativeDisabled === undefined || provider.disabled === authoritativeDisabled) {
+            const memberIds =
+              provider.connection_member_ids && provider.connection_member_ids.length > 0
+                ? provider.connection_member_ids
+                : [provider.id];
+            const isGrouped = Boolean(provider.connection_member_ids && provider.connection_member_ids.length > 0);
+            if (isGrouped && provider.auth_indexes && provider.auth_indexes.length !== memberIds.length) {
+              return provider;
+            }
+            const memberStatuses = [];
+            for (let i = 0; i < memberIds.length; i++) {
+              const memberStatus = statusById.get(memberIds[i]);
+              if (!memberStatus || memberStatus.family !== provider.family) {
+                return provider;
+              }
+              const expectedAuthIndex = isGrouped
+                ? provider.auth_indexes?.[i]
+                : provider.auth_index;
+              if (
+                expectedAuthIndex &&
+                memberStatus.auth_index &&
+                memberStatus.auth_index !== expectedAuthIndex
+              ) {
+                return provider;
+              }
+              memberStatuses.push(memberStatus);
+            }
+            const authoritativeDisabled = memberStatuses.every((status) => status.disabled);
+            if (provider.disabled === authoritativeDisabled) {
               return provider;
             }
             changed = true;
@@ -179,7 +212,9 @@ export async function reconcileStateSyncEvent(
     }
     const syncScopes = event.scopes ?? [];
     const shouldReconcileIcons =
-      syncScopes.length === 0 || syncScopes.includes('management-identity-directory');
+      syncScopes.length === 0 ||
+      syncScopes.includes('management-identity-directory') ||
+      syncScopes.includes('management-providers');
     const keys = resolveQueryKeysForScopes(syncScopes);
     await Promise.all([
       ...keys.map((queryKey) => invalidateQueriesSilently(queryClient, { queryKey })),
@@ -203,7 +238,9 @@ export async function reconcileStateSyncEvent(
       return;
     }
     const shouldReconcileIcons =
-      idleScopes.length === 0 || idleScopes.includes('management-identity-directory');
+      idleScopes.length === 0 ||
+      idleScopes.includes('management-identity-directory') ||
+      idleScopes.includes('management-providers');
     const keys = resolveQueryKeysForScopes(idleScopes);
     await Promise.all([
       ...keys.map((queryKey) => invalidateQueriesSilently(queryClient, { queryKey })),

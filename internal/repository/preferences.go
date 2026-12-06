@@ -28,9 +28,18 @@ const (
 	// provider's balance is read with (OpenRouter's management key). Values are sealed with
 	// the instance cipher; the key is never on the preferences API's allowlist.
 	PreferenceProviderBalanceKeys = "provider_balance_keys"
-	PreferenceUsageEventsView     = "usage_events_view"
-	PreferenceUsageEventsColumns  = "usage_events_columns"
-	PreferenceOAuthManagementView = "oauth_management_view_v1"
+	// PreferencePendingProviderRemaps stores uncommitted local metadata remap intents after
+	// CPA accepts a provider write whose post-write readback was unavailable or lagged.
+	// Credentials are matched only by keyed-HMAC fingerprints, never plaintext keys; this key
+	// is never on the preferences API's allowlist.
+	PreferencePendingProviderRemaps = "omc_pending_provider_remaps"
+	// PreferenceProviderLayoutRevision holds a monotonic decimal counter bumped atomically in
+	// SQLite whenever a provider create, resize, move, or delete changes positional provider
+	// IDs, so stale positional preference PUTs can be rejected under the provider write gate.
+	PreferenceProviderLayoutRevision = "omc_provider_layout_revision"
+	PreferenceUsageEventsView        = "usage_events_view"
+	PreferenceUsageEventsColumns     = "usage_events_columns"
+	PreferenceOAuthManagementView    = "oauth_management_view_v1"
 
 	// PreferenceProviderOrder is the API Connections list's display order: each provider's positional
 	// id mapped to a rank, as a decimal string so it shares the names', websites' and icons' shape

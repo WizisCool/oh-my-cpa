@@ -10,6 +10,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
@@ -60,16 +61,26 @@ type ProviderItemDTO struct {
 	// AuthIndexes are the runtime auth indexes of every key the provider holds. A request
 	// record names the index of the key that served it, which is the only sound way to credit
 	// traffic to a provider: CPA labels a family's keys by the family alone.
-	AuthIndexes     []string                  `json:"auth_indexes,omitempty"`
-	Models          []string                  `json:"models,omitempty"`
-	ModelEntries    []ProviderModelDTO        `json:"model_entries,omitempty"`
-	Disabled        bool                      `json:"disabled"`
-	KeyConfigured   bool                      `json:"key_configured"`
-	APIKey          string                    `json:"api_key,omitempty"`
-	KeyEntries      []ProviderKeyEntryDTO     `json:"key_entries,omitempty"`
-	Headers         map[string]string         `json:"headers,omitempty"`
-	ProxyConfigured bool                      `json:"proxy_configured"`
-	RuntimePolicy   *ProviderRuntimePolicyDTO `json:"runtime_policy,omitempty"`
+	AuthIndexes []string `json:"auth_indexes,omitempty"`
+	// MembershipTokens carries one secret-free write-precondition identity per
+	// stored credential in order when queried with connection=true: the key's
+	// live CPA runtime auth_index when present, or its keyed-HMAC stored-key
+	// fingerprint when CPA omits a live index (such as a disabled OpenAI-
+	// compatible provider or an unindexed native key). Never populated with
+	// archived auth_indexes or plaintext secrets.
+	MembershipTokens []string `json:"membership_tokens,omitempty"`
+	// ConnectionMemberIDs lists every runtime positional ID that belongs to this
+	// CPA configuration group when queried with connection=true.
+	ConnectionMemberIDs []string                  `json:"connection_member_ids,omitempty"`
+	Models              []string                  `json:"models,omitempty"`
+	ModelEntries        []ProviderModelDTO        `json:"model_entries,omitempty"`
+	Disabled            bool                      `json:"disabled"`
+	KeyConfigured       bool                      `json:"key_configured"`
+	APIKey              string                    `json:"api_key,omitempty"`
+	KeyEntries          []ProviderKeyEntryDTO     `json:"key_entries,omitempty"`
+	Headers             map[string]string         `json:"headers,omitempty"`
+	ProxyConfigured     bool                      `json:"proxy_configured"`
+	RuntimePolicy       *ProviderRuntimePolicyDTO `json:"runtime_policy,omitempty"`
 	// Behavior is nil for a family with no request-behaviour switches.
 	Behavior *ProviderBehaviorDTO `json:"behavior,omitempty"`
 
@@ -91,6 +102,26 @@ type ProviderItemDTO struct {
 	// auth_indexes and record key masks without exposing plaintext keys in JSON.
 	runtimeKeys          []providerRuntimeKey
 	recoveredAuthIndexes map[string]bool
+	// isGroupContinuation marks runtime keys after the first key of the same
+	// stored CPA v8 configuration group so connection=true folds them into one
+	// connection without affecting flat runtime projections.
+	isGroupContinuation bool
+	// connectionDefaults holds the stored group's own defaults for the anchor
+	// row of a stored CPA v8 group so connection=true never promotes key 0's
+	// overrides into group-level form fields.
+	connectionDefaults *providerConnectionDefaults
+}
+
+type providerConnectionDefaults struct {
+	BaseURL        string
+	Prefix         string
+	Priority       *int
+	Headers        map[string]string
+	Models         []string
+	ModelEntries   []ProviderModelDTO
+	DisableCooling bool
+	RuntimePolicy  *ProviderRuntimePolicyDTO
+	Behavior       *ProviderBehaviorDTO
 }
 
 // providerConfigFamilySpec describes one of CPA's config API-key credential
@@ -147,34 +178,55 @@ func lookupProviderConfigFamily(family string) (providerConfigFamilySpec, bool) 
 func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.ConfigAPIKey, customNames map[string]string) []ProviderItemDTO {
 	items := make([]ProviderItemDTO, 0, len(entries))
 	capabilities := providerPolicyCapabilitiesFor(string(spec.Family))
+	anchorCustomName := ""
 	for i, entry := range entries {
+		isGroupContinuation := i > 0 && management.SameConfigKeyGroup(entries[i-1], entry)
+		rawAnchorKey := entry.StoredKeyRaw()
+		var defaults *providerConnectionDefaults
+		if !isGroupContinuation {
+			if groupDefaults, ok, err := entry.StoredGroupDefaults(); err == nil && ok {
+				groupBaseURL := strings.TrimSpace(groupDefaults.BaseURL)
+				if groupBaseURL == "" {
+					if !rawKeyHasBaseURLOverride(rawAnchorKey) {
+						groupBaseURL = strings.TrimSpace(entry.ProviderRuntimeView().BaseURL)
+					} else {
+						groupBaseURL = management.CanonicalFamilyEndpoint(spec.Family, "")
+					}
+				}
+				groupModels, groupModelEntries := configProviderModels(groupDefaults.Models)
+				defaults = &providerConnectionDefaults{
+					BaseURL:        groupBaseURL,
+					Prefix:         groupDefaults.Prefix,
+					Priority:       groupDefaults.Priority,
+					Headers:        maps.Clone(groupDefaults.Headers),
+					Models:         groupModels,
+					ModelEntries:   groupModelEntries,
+					DisableCooling: groupDefaults.DisableCooling != nil && *groupDefaults.DisableCooling,
+					RuntimePolicy:  providerRuntimePolicyDTO(groupDefaults.DisableCooling, groupDefaults.RequestRetry, groupDefaults.RequestScopedErrors, capabilities),
+					Behavior:       configKeyBehaviorDTO(groupDefaults, capabilities),
+				}
+			}
+		}
+
 		entry = entry.ProviderRuntimeView()
 		id := fmt.Sprintf("%s%d", spec.IDPrefix, i)
+		ownCustomName := ""
+		if customNames != nil {
+			ownCustomName = customNames[id]
+		}
+		if !isGroupContinuation {
+			anchorCustomName = ownCustomName
+		}
 		name := spec.DefaultName
-		if customNames != nil && customNames[id] != "" {
-			name = customNames[id]
+		if ownCustomName != "" {
+			name = ownCustomName
+		} else if isGroupContinuation && anchorCustomName != "" {
+			name = anchorCustomName
 		} else if entry.Prefix != "" {
 			name = fmt.Sprintf("%s (%s)", spec.PrefixLabel, entry.Prefix)
 		}
 
-		models := make([]string, 0, len(entry.Models))
-		modelEntries := make([]ProviderModelDTO, 0, len(entry.Models))
-		for _, m := range entry.Models {
-			if m.Name != "" {
-				models = append(models, m.Name)
-			}
-			var thinking *ThinkingDTO
-			if m.Thinking != nil && len(m.Thinking.Levels) > 0 {
-				thinking = &ThinkingDTO{Levels: m.Thinking.Levels}
-			}
-			modelEntries = append(modelEntries, ProviderModelDTO{
-				Name:     m.Name,
-				Alias:    m.Alias,
-				Image:    m.Image,
-				Thinking: thinking,
-				Options:  providerModelOptionsDTO(m),
-			})
-		}
+		models, modelEntries := configProviderModels(entry.Models)
 
 		keyEntries := make([]ProviderKeyEntryDTO, 0)
 		var runtimeKeys []providerRuntimeKey
@@ -189,8 +241,10 @@ func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.
 				Weight:                  entry.Weight,
 			})
 			runtimeKeys = []providerRuntimeKey{{
-				authIndex: entry.AuthIndex,
-				apiKey:    entry.APIKey,
+				authIndex:     entry.AuthIndex,
+				liveAuthIndex: entry.AuthIndex,
+				apiKey:        entry.APIKey,
+				baseURL:       entry.BaseURL,
 			}}
 		}
 
@@ -203,31 +257,55 @@ func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.
 		// in excluded-models; the UI state must follow that truth.
 		pool := entry.ConnectionPoolContext()
 		items = append(items, ProviderItemDTO{
-			ConnectionPool:  providerPoolGroupDTO(pool.GroupName, pool.GroupSize, pool.Group),
-			ID:              id,
-			Family:          string(spec.Family),
-			Name:            name,
-			Protocol:        spec.Protocol,
-			BaseURL:         entry.BaseURL,
-			Prefix:          entry.Prefix,
-			Priority:        entry.Priority,
-			DisableCooling:  disableCoolingVal,
-			AuthIndex:       entry.AuthIndex,
-			AuthIndexes:     nonEmptyStrings(entry.AuthIndex),
-			Models:          models,
-			ModelEntries:    modelEntries,
-			Disabled:        management.IsExcludedAll(entry.ExcludedModels),
-			KeyConfigured:   strings.TrimSpace(entry.APIKey) != "",
-			APIKey:          entry.APIKey,
-			KeyEntries:      keyEntries,
-			Headers:         entry.Headers,
-			ProxyConfigured: strings.TrimSpace(entry.ProxyURL) != "",
-			RuntimePolicy:   providerRuntimePolicyDTO(entry.DisableCooling, entry.RequestRetry, entry.RequestScopedErrors, capabilities),
-			Behavior:        configKeyBehaviorDTO(entry, capabilities),
-			runtimeKeys:     runtimeKeys,
+			ConnectionPool:      providerPoolGroupDTO(pool.GroupName, pool.GroupSize, pool.Group),
+			ID:                  id,
+			Family:              string(spec.Family),
+			Name:                name,
+			Protocol:            spec.Protocol,
+			BaseURL:             entry.BaseURL,
+			Prefix:              entry.Prefix,
+			Priority:            entry.Priority,
+			DisableCooling:      disableCoolingVal,
+			AuthIndex:           entry.AuthIndex,
+			AuthIndexes:         nonEmptyStrings(entry.AuthIndex),
+			Models:              models,
+			ModelEntries:        modelEntries,
+			Disabled:            management.IsExcludedAll(entry.ExcludedModels),
+			KeyConfigured:       strings.TrimSpace(entry.APIKey) != "",
+			APIKey:              entry.APIKey,
+			KeyEntries:          keyEntries,
+			Headers:             entry.Headers,
+			ProxyConfigured:     strings.TrimSpace(entry.ProxyURL) != "",
+			RuntimePolicy:       providerRuntimePolicyDTO(entry.DisableCooling, entry.RequestRetry, entry.RequestScopedErrors, capabilities),
+			Behavior:            configKeyBehaviorDTO(entry, capabilities),
+			runtimeKeys:         runtimeKeys,
+			isGroupContinuation: isGroupContinuation,
+			connectionDefaults:  defaults,
 		})
 	}
 	return items
+}
+
+func configProviderModels(aliases []management.ModelAlias) ([]string, []ProviderModelDTO) {
+	models := make([]string, 0, len(aliases))
+	modelEntries := make([]ProviderModelDTO, 0, len(aliases))
+	for _, m := range aliases {
+		if m.Name != "" {
+			models = append(models, m.Name)
+		}
+		var thinking *ThinkingDTO
+		if m.Thinking != nil && len(m.Thinking.Levels) > 0 {
+			thinking = &ThinkingDTO{Levels: m.Thinking.Levels}
+		}
+		modelEntries = append(modelEntries, ProviderModelDTO{
+			Name:     m.Name,
+			Alias:    m.Alias,
+			Image:    m.Image,
+			Thinking: thinking,
+			Options:  providerModelOptionsDTO(m),
+		})
+	}
+	return models, modelEntries
 }
 
 // nonEmptyStrings keeps the values that carry text, trimmed.
@@ -270,6 +348,7 @@ type ManagementProviderListResponseDTO struct {
 // @Produce json
 // @Security CookieAuth
 // @Param include_keys query boolean false "Include raw API keys (audited fail-closed; refused in demo)"
+// @Param connection query boolean false "List one API connection per CPA configuration group"
 // @Success 200 {object} ManagementProviderListResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
@@ -286,10 +365,24 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 	// pages) must request the sanitized projection; the secret never reaches
 	// responses those pages receive.
 	includeKeys := h.revealKeysAllowed(request)
+	isConnection := isConnectionRequest(request)
 
-	items, version := h.readProviderItemsWithVersion(request.Context(), client)
-	balanceKeys, _ := h.loadProviderBalanceKeys(request.Context())
-	attachProviderBalanceKeyMasks(items, balanceKeys)
+	var items []ProviderItemDTO
+	var version uint64
+	var layoutRev uint64
+	for attempt := 0; attempt < 3; attempt++ {
+		revBefore := h.loadProviderLayoutRevision(request.Context())
+		items, version = h.readProviderItemsWithVersion(request.Context(), client)
+		if isConnection {
+			items = groupProviderConnections(items, includeKeys, h.cipher)
+		}
+		balanceKeys, _ := h.loadProviderBalanceKeys(request.Context())
+		attachProviderBalanceKeyMasks(items, balanceKeys)
+		layoutRev = revBefore
+		if h.loadProviderLayoutRevision(request.Context()) == revBefore {
+			break
+		}
+	}
 
 	if !includeKeys {
 		// The sanitized projection keeps the configured/absent signal but
@@ -311,11 +404,97 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 		}
 	}
 	setStateVersionHeader(writer, version)
+	setProviderLayoutRevisionHeader(writer, layoutRev)
 	writeJSON(writer, http.StatusOK, ManagementProviderListResponseDTO{
 		Providers: items,
 		Total:     len(items),
 		Version:   version,
 	})
+}
+
+func isConnectionRequest(request *http.Request) bool {
+	return request != nil && strings.EqualFold(request.URL.Query().Get("connection"), "true")
+}
+
+// groupProviderConnections folds contiguous runtime rows belonging to the same
+// stored CPA v8 configuration group into one API connection anchored at its
+// first runtime credential ID.
+//
+// Group-level headers are exposed only on the audited reveal path
+// (includeKeys == true); ordinary responses withhold header values so group
+// default headers (which can carry Authorization tokens) are never newly
+// exposed when the anchor key overrides them.
+func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher security.Fingerprinter) []ProviderItemDTO {
+	connections := make([]ProviderItemDTO, 0, len(items))
+	for _, item := range items {
+		if !item.isGroupContinuation {
+			if item.Family != openAICompatibilityFamily && len(item.KeyEntries) > 0 && len(item.ConnectionMemberIDs) == 0 {
+				item.ConnectionMemberIDs = []string{item.ID}
+			}
+			if shared := item.connectionDefaults; shared != nil {
+				if includeKeys {
+					item.BaseURL = shared.BaseURL
+				} else {
+					item.BaseURL = security.PublicURL(shared.BaseURL)
+				}
+				item.Prefix = shared.Prefix
+				item.Priority = shared.Priority
+				item.Models = shared.Models
+				item.ModelEntries = shared.ModelEntries
+				item.DisableCooling = shared.DisableCooling
+				item.RuntimePolicy = shared.RuntimePolicy
+				if includeKeys {
+					item.Headers = maps.Clone(shared.Headers)
+				} else {
+					item.Headers = nil
+				}
+				if shared.Behavior != nil && item.Behavior != nil && shared.Behavior.AllowVertexSignatures != nil {
+					behavior := *item.Behavior
+					behavior.AllowVertexSignatures = shared.Behavior.AllowVertexSignatures
+					item.Behavior = &behavior
+				}
+			} else if !includeKeys && item.Family != openAICompatibilityFamily {
+				item.BaseURL = security.PublicURL(item.BaseURL)
+				item.Headers = nil
+			} else if !includeKeys {
+				item.BaseURL = security.PublicURL(item.BaseURL)
+			}
+			connections = append(connections, item)
+			continue
+		}
+		if len(connections) == 0 {
+			connections = append(connections, item)
+			continue
+		}
+		connection := &connections[len(connections)-1]
+		if len(connection.ConnectionMemberIDs) == 0 {
+			connection.ConnectionMemberIDs = []string{connection.ID}
+		}
+		connection.ConnectionMemberIDs = append(connection.ConnectionMemberIDs, item.ID)
+		for _, key := range item.KeyEntries {
+			key.Index = len(connection.KeyEntries)
+			connection.KeyEntries = append(connection.KeyEntries, key)
+		}
+		connection.AuthIndexes = append(connection.AuthIndexes, item.AuthIndexes...)
+		connection.runtimeKeys = append(connection.runtimeKeys, item.runtimeKeys...)
+		connection.Disabled = connection.Disabled && item.Disabled
+		connection.ProxyConfigured = connection.ProxyConfigured || item.ProxyConfigured
+	}
+	for i := range connections {
+		if len(connections[i].runtimeKeys) == 0 {
+			continue
+		}
+		tokens := make([]string, len(connections[i].runtimeKeys))
+		for k, rk := range connections[i].runtimeKeys {
+			if connections[i].Family == openAICompatibilityFamily {
+				tokens[k] = providerCompatMemberToken(cipher, connections[i].UpstreamName, rk.liveAuthIndex, rk.apiKey, rk.proxyURL, rk.weight)
+			} else {
+				tokens[k] = providerNativeMemberToken(cipher, management.ConfigKeyFamily(connections[i].Family), rk.liveAuthIndex, rk.apiKey, rk.baseURL)
+			}
+		}
+		connections[i].MembershipTokens = tokens
+	}
+	return connections
 }
 
 func (h *Handler) readProviderItems(ctx context.Context, client *management.Client) []ProviderItemDTO {
@@ -334,6 +513,7 @@ func (h *Handler) readProviderItemsWithVersion(ctx context.Context, client *mana
 }
 
 func (h *Handler) readProviderItemsCore(ctx context.Context, client *management.Client) ([]ProviderItemDTO, uint64, bool) {
+	h.tryReconcilePendingConnectionRemaps(ctx, client)
 	if h.stateCoord != nil {
 		// Load local SQLite metadata overlays BEFORE acquiring stateCoord.RLock so
 		// the coordinator lock stays strictly I/O-free.
@@ -535,8 +715,11 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 			for ki, k := range entry.APIKeyEntries {
 				authIndexes = append(authIndexes, nonEmptyStrings(k.AuthIndex)...)
 				runtimeKeys = append(runtimeKeys, providerRuntimeKey{
-					authIndex: k.AuthIndex,
-					apiKey:    k.APIKey,
+					authIndex:     k.AuthIndex,
+					liveAuthIndex: k.AuthIndex,
+					apiKey:        k.APIKey,
+					proxyURL:      k.ProxyURL,
+					weight:        k.Weight,
 				})
 				keyEntries = append(keyEntries, ProviderKeyEntryDTO{
 					ConnectionPool:          providerPoolSettingsDTO(k.ConnectionPool),

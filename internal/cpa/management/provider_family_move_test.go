@@ -62,7 +62,7 @@ func TestMoveProviderFamilyKeepsUnrelatedStoredGroupsAndUsesOneGuardedWrite(t *t
 		t.Fatal(err)
 	}
 	client.WithConfigBackup(backup)
-	start, count, err := client.MoveProviderFamily(context.Background(), "claude", "codex", 1, func(source ProviderFamilyEntry) (ProviderFamilyEntry, error) {
+	start, count, err := client.MoveProviderFamily(context.Background(), "claude", "codex", 1, false, func(source ProviderFamilyEntry) (ProviderFamilyEntry, error) {
 		if source.Keys[0].APIKey != "moved" || source.Keys[0].AuthIndex != "move-index" || *source.Keys[0].Priority != 3 {
 			t.Error("wrong stored/runtime source identity")
 		}
@@ -94,7 +94,7 @@ func TestMoveProviderFamilyRefusesAHiddenSourceDuplicate(t *testing.T) {
 		runtime: `{"claude-api-key":[{"api-key":"duplicate","base-url":"https://relay.test"}]}`,
 	}
 	client := newGroupsClient(t, gateway)
-	_, _, err := client.MoveProviderFamily(context.Background(), "claude", "codex", 0,
+	_, _, err := client.MoveProviderFamily(context.Background(), "claude", "codex", 0, false,
 		func(source ProviderFamilyEntry) (ProviderFamilyEntry, error) {
 			t.Fatal("ambiguous source reached conversion")
 			return source, nil
@@ -140,7 +140,7 @@ func TestMoveProviderFamilyBackupFailureAndRevisionConflict(t *testing.T) {
 				t.Fatal(err)
 			}
 			client.WithConfigBackup(backup)
-			_, _, err = client.MoveProviderFamily(context.Background(), "claude", "codex", 0, func(source ProviderFamilyEntry) (ProviderFamilyEntry, error) {
+			_, _, err = client.MoveProviderFamily(context.Background(), "claude", "codex", 0, false, func(source ProviderFamilyEntry) (ProviderFamilyEntry, error) {
 				return ProviderFamilyEntry{Keys: []ConfigAPIKey{{APIKey: "new-key", BaseURL: "https://relay.test"}}}, nil
 			})
 			if failBackup {

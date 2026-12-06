@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -12,22 +13,14 @@ import (
 )
 
 type patchProviderStatusRequest struct {
-	beforeWrite func(context.Context) error
-	Family      string `json:"family"`
-	Index       int    `json:"index"`
-	Disabled    bool   `json:"disabled"`
-	// ExpectedAuthIndex and ExpectedName are optional preconditions. Providers
-	// are addressed positionally, and the client now retries a transient failure,
-	// so between two attempts another session could delete a provider and shift
-	// every later index. Without a precondition that retry would toggle a
-	// different provider than the operator clicked, silently. When either is
-	// supplied it must still match the entry at that index, or the write is
-	// refused with a conflict instead of touching the wrong row.
-	//
-	// They are optional rather than required so an older client keeps working;
-	// the browser always sends whichever of the two its row carries.
-	ExpectedAuthIndex string `json:"expected_auth_index,omitempty"`
-	ExpectedName      string `json:"expected_name,omitempty"`
+	beforeWrite         func(context.Context) error
+	isConnection        bool
+	Family              string   `json:"family"`
+	Index               int      `json:"index"`
+	Disabled            bool     `json:"disabled"`
+	ExpectedAuthIndex   string   `json:"expected_auth_index,omitempty"`
+	ExpectedAuthIndexes []string `json:"expected_auth_indexes,omitempty"`
+	ExpectedName        string   `json:"expected_name,omitempty"`
 }
 
 // verifyAuthIndex refuses the write when the caller named the provider it meant
@@ -84,6 +77,7 @@ type PatchProviderStatusResponseDTO struct {
 // @Produce json
 // @Security CookieAuth
 // @Param body body patchProviderStatusRequest true "Provider status update"
+// @Param connection query boolean false "Enable or disable all credentials in the CPA configuration group"
 // @Success 200 {object} PatchProviderStatusResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
@@ -120,7 +114,9 @@ func (h *Handler) patchManagementProviderStatus(writer http.ResponseWriter, requ
 		return
 	}
 
-	if h.stateCoord != nil && req.beforeWrite == nil {
+	_, isConfigFamily := lookupProviderConfigFamily(req.Family)
+	req.isConnection = isConfigFamily && isConnectionRequest(request)
+	if h.stateCoord != nil && req.beforeWrite == nil && !req.isConnection {
 		version, handled, mutErr := h.mutateProviderStatusOptimistic(request, req, targetID)
 		if handled {
 			if mutErr != nil {
@@ -164,11 +160,25 @@ func (h *Handler) patchManagementProviderStatus(writer http.ResponseWriter, requ
 // result and composes the response only after the write window is released.
 func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Client, req patchProviderStatusRequest) error {
 	if spec, ok := lookupProviderConfigFamily(req.Family); ok {
+		if req.isConnection {
+			return h.mutateConfigKeyConnection(ctx, client, spec, req.Index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, _ []management.ConfigAPIKey, _ *management.ConfigAPIKey, _ string) (*management.StoredConfigKeyGroup, error) {
+				if req.beforeWrite != nil {
+					if err := req.beforeWrite(ctx); err != nil {
+						return nil, err
+					}
+				}
+				if err := verifyConnectionMembership(h.configKeysMemberTokens(spec.Family, liveGroup), req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
+					return nil, err
+				}
+				management.ApplyGroupDisabledState(&storedGroup, req.Disabled)
+				return &storedGroup, nil
+			}, nil, nil)
+		}
 		return h.writeConfigKeyProviderStatus(ctx, client, spec, req)
 	}
 	switch req.Family {
 	case openAICompatibilityFamily:
-		return gatedProviderListWrite(h, ctx,
+		return gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
 			func(ctx context.Context) ([]management.OpenAICompatibility, error) {
 				return client.EditableOpenAICompatibility(ctx)
 			},
@@ -187,6 +197,11 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 				if err := req.verifyName((*list)[req.Index].Name); err != nil {
 					return err
 				}
+				if len(req.ExpectedAuthIndexes) > 0 {
+					if err := verifyConnectionMembership(h.openAICompatMemberTokens((*list)[req.Index]), "", req.ExpectedAuthIndexes, false); err != nil {
+						return err
+					}
+				}
 				(*list)[req.Index].Disabled = req.Disabled
 				return nil
 			},
@@ -203,7 +218,7 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 // excluded-models; anything else only repaints the UI while the gateway keeps
 // routing — that is exactly the fallback leak this used to cause.
 func (h *Handler) writeConfigKeyProviderStatus(ctx context.Context, client *management.Client, spec providerConfigFamilySpec, req patchProviderStatusRequest) error {
-	return gatedProviderListWrite(h, ctx,
+	return gatedProviderListWrite(h, ctx, []string{string(spec.Family)},
 		func(ctx context.Context) ([]management.ConfigAPIKey, error) {
 			return client.EditableConfigAPIKeys(ctx, spec.Family)
 		},
@@ -232,6 +247,9 @@ func (h *Handler) writeConfigKeyProviderStatus(ctx context.Context, client *mana
 // onto the in-memory StateCoordinator projection in <1ms and schedules a 250ms
 // debounced flush, attaching the deferred outcome audit atomically under the same lock.
 func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patchProviderStatusRequest, targetID string) (uint64, bool, error) {
+	if h.hasPendingConnectionRemapsFor(request.Context(), req.Family) {
+		return 0, false, nil
+	}
 	details := map[string]any{"disabled": req.Disabled}
 	if spec, ok := lookupProviderConfigFamily(req.Family); ok {
 		domain := statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(spec.Family))
@@ -282,6 +300,11 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			if err := req.verifyName(state.OpenAICompat[req.Index].Name); err != nil {
 				return err
 			}
+			if len(req.ExpectedAuthIndexes) > 0 {
+				if err := verifyConnectionMembership(h.openAICompatMemberTokens(state.OpenAICompat[req.Index]), "", req.ExpectedAuthIndexes, false); err != nil {
+					return err
+				}
+			}
 			targetName := strings.TrimSpace(state.OpenAICompat[req.Index].Name)
 			if targetName != "" {
 				sameNameCount := 0
@@ -300,9 +323,18 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			}
 			state.ProviderToggleSeq++
 			selector := openAIToggleSelector(req.Index, state.OpenAICompat[req.Index].Name)
+			var expectedKeyFPs []string
+			var expectedEndpointFP string
+			if len(req.ExpectedAuthIndexes) > 0 {
+				expectedKeyFPs = h.openAICompatStoredKeyFingerprints(state.OpenAICompat[req.Index])
+				expectedEndpointFP = providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), state.OpenAICompat[req.Index].BaseURL)
+			}
 			state.PendingOpenAIToggles[selector] = pendingProviderToggle{
-				Disabled: req.Disabled,
-				Seq:      state.ProviderToggleSeq,
+				Disabled:                    req.Disabled,
+				Seq:                         state.ProviderToggleSeq,
+				ExpectedMembers:             slices.Clone(req.ExpectedAuthIndexes),
+				ExpectedKeyFingerprints:     expectedKeyFPs,
+				ExpectedEndpointFingerprint: expectedEndpointFP,
 			}
 			return nil
 		})

@@ -1,11 +1,15 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
 // Disabling a claude/codex/gemini API-key provider used to write a local
@@ -204,5 +208,173 @@ func TestManagementMetaProviderFamily(t *testing.T) {
 	}
 	if _, present := remaining["meta-1"]; present {
 		t.Fatalf("delete left the list untouched: %#v", remaining)
+	}
+}
+
+func TestOpenAICompatRapidDisableThenEnableDoesNotSelfConflict(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	ctx := context.Background()
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		openAICompatibilityFamily: {{
+			"name":     "relay-station",
+			"base-url": "https://relay.example.test/v1",
+			"disabled": false,
+			"keys": []any{
+				map[string]any{"api-key": "sk-toggle-1", "proxy-url": "http://p1.test:8080"},
+			},
+		}},
+	}
+	fixture.state.oaiProviders = []map[string]any{{
+		"name":     "relay-station",
+		"base-url": "https://relay.example.test/v1",
+		"disabled": false,
+		"api-key-entries": []map[string]any{
+			{"api-key": "sk-toggle-1", "proxy-url": "http://p1.test:8080", "auth-index": "oa-live-1"},
+		},
+	}}
+	fixture.state.mu.Unlock()
+
+	fixture.handler.EnableStateCoordinator(ctx, StateCoordinatorOptions{
+		DebounceWindow:            10 * time.Millisecond,
+		MaxBatchWait:              25 * time.Millisecond,
+		RefreshInterval:           time.Hour,
+		DisableConditionalRefresh: true,
+	})
+
+	// 1. Simulate Flush #1 having disabled the provider upstream so CPA now omits live auth-index,
+	// while a rapid follow-up enable toggle was admitted with ExpectedMembers=["oa-live-1"]
+	// and ExpectedKeyFingerprints matching the stored credential.
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups[openAICompatibilityFamily][0]["disabled"] = true
+	fixture.state.oaiProviders[0]["disabled"] = true
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-toggle-1", "proxy-url": "http://p1.test:8080"},
+	}
+	fixture.state.mu.Unlock()
+
+	expectedFPs := fixture.handler.openAICompatStoredKeyFingerprints(management.OpenAICompatibility{
+		Name: "relay-station",
+		APIKeyEntries: []management.APIKeyEntry{
+			{APIKey: "sk-toggle-1", ProxyURL: "http://p1.test:8080"},
+		},
+	})
+	expectedEndpointFP := providerEndpointFingerprint(fixture.handler.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), "https://relay.example.test/v1")
+	if _, err := fixture.handler.stateCoord.Mutate(ctx, stateDomainOpenAICompat, func(state *projectedConfigState) error {
+		if state.PendingOpenAIToggles == nil {
+			state.PendingOpenAIToggles = make(map[string]pendingProviderToggle)
+		}
+		state.ProviderToggleSeq++
+		state.PendingOpenAIToggles["name:relay-station"] = pendingProviderToggle{
+			Disabled:                    false,
+			Seq:                         state.ProviderToggleSeq,
+			ExpectedMembers:             []string{"oa-live-1"},
+			ExpectedKeyFingerprints:     expectedFPs,
+			ExpectedEndpointFingerprint: expectedEndpointFP,
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("mutate enable toggle: %v", err)
+	}
+	if err := fixture.handler.stateCoord.FlushNow(ctx); err != nil {
+		t.Fatalf("rapid disable->enable flush failed: %v", err)
+	}
+	fixture.state.mu.Lock()
+	gotDisabled, _ := fixture.state.oaiProviders[0]["disabled"].(bool)
+	fixture.state.mu.Unlock()
+	if gotDisabled {
+		t.Fatalf("provider remained disabled after follow-up enable flush: %v", gotDisabled)
+	}
+
+	// 2. If another client disables the provider AND edits its base-url, the self-toggle fallback must fail closed!
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups[openAICompatibilityFamily][0]["disabled"] = true
+	fixture.state.storedGroups[openAICompatibilityFamily][0]["base-url"] = "https://other-endpoint.example.test/v1"
+	fixture.state.oaiProviders[0]["disabled"] = true
+	fixture.state.oaiProviders[0]["base-url"] = "https://other-endpoint.example.test/v1"
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-toggle-1", "proxy-url": "http://p1.test:8080"},
+	}
+	fixture.state.mu.Unlock()
+	if _, err := fixture.handler.stateCoord.Mutate(ctx, stateDomainOpenAICompat, func(state *projectedConfigState) error {
+		if state.PendingOpenAIToggles == nil {
+			state.PendingOpenAIToggles = make(map[string]pendingProviderToggle)
+		}
+		state.ProviderToggleSeq++
+		state.PendingOpenAIToggles["name:relay-station"] = pendingProviderToggle{
+			Disabled:                    false,
+			Seq:                         state.ProviderToggleSeq,
+			ExpectedMembers:             []string{"oa-live-1"},
+			ExpectedKeyFingerprints:     expectedFPs,
+			ExpectedEndpointFingerprint: expectedEndpointFP,
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("mutate endpoint-changed toggle: %v", err)
+	}
+	if err := fixture.handler.stateCoord.FlushNow(ctx); err == nil {
+		t.Fatal("flush unexpectedly re-enabled provider whose base-url was changed by another client")
+	}
+
+	// 2b. Even when live auth-index STILL matches ExpectedMembers, a changed base-url must fail closed!
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups[openAICompatibilityFamily][0]["disabled"] = false
+	fixture.state.storedGroups[openAICompatibilityFamily][0]["base-url"] = "https://other-endpoint.example.test/v1"
+	fixture.state.oaiProviders[0]["disabled"] = false
+	fixture.state.oaiProviders[0]["base-url"] = "https://other-endpoint.example.test/v1"
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-toggle-1", "proxy-url": "http://p1.test:8080", "auth-index": "oa-live-1"},
+	}
+	fixture.state.mu.Unlock()
+	if _, err := fixture.handler.stateCoord.Mutate(ctx, stateDomainOpenAICompat, func(state *projectedConfigState) error {
+		if state.PendingOpenAIToggles == nil {
+			state.PendingOpenAIToggles = make(map[string]pendingProviderToggle)
+		}
+		state.ProviderToggleSeq++
+		state.PendingOpenAIToggles["name:relay-station"] = pendingProviderToggle{
+			Disabled:                    true,
+			Seq:                         state.ProviderToggleSeq,
+			ExpectedMembers:             []string{"oa-live-1"},
+			ExpectedKeyFingerprints:     expectedFPs,
+			ExpectedEndpointFingerprint: expectedEndpointFP,
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("mutate endpoint-changed matching-token toggle: %v", err)
+	}
+	if err := fixture.handler.stateCoord.FlushNow(ctx); err == nil {
+		t.Fatal("flush unexpectedly toggled provider whose base-url changed while membership tokens still matched")
+	}
+
+	// 3. A foreign credential change (different API key/proxy) must still fail closed!
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups[openAICompatibilityFamily][0]["base-url"] = "https://relay.example.test/v1"
+	fixture.state.storedGroups[openAICompatibilityFamily][0]["keys"] = []any{
+		map[string]any{"api-key": "sk-foreign-swapped", "proxy-url": "http://p1.test:8080"},
+	}
+	fixture.state.oaiProviders[0]["base-url"] = "https://relay.example.test/v1"
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-foreign-swapped", "proxy-url": "http://p1.test:8080"},
+	}
+	fixture.state.mu.Unlock()
+
+	if _, err := fixture.handler.stateCoord.Mutate(ctx, stateDomainOpenAICompat, func(state *projectedConfigState) error {
+		if state.PendingOpenAIToggles == nil {
+			state.PendingOpenAIToggles = make(map[string]pendingProviderToggle)
+		}
+		state.ProviderToggleSeq++
+		state.PendingOpenAIToggles["name:relay-station"] = pendingProviderToggle{
+			Disabled:                    true,
+			Seq:                         state.ProviderToggleSeq,
+			ExpectedMembers:             []string{"oa-live-1"},
+			ExpectedKeyFingerprints:     expectedFPs,
+			ExpectedEndpointFingerprint: expectedEndpointFP,
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("mutate foreign-conflict toggle: %v", err)
+	}
+	if err := fixture.handler.stateCoord.FlushNow(ctx); err == nil {
+		t.Fatal("flush unexpectedly succeeded after foreign credential swap")
 	}
 }

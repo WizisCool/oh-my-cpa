@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -36,7 +37,7 @@ type ProviderMutationResponseDTO struct {
 }
 
 // @Summary Create a provider entry
-// @Description Add a new upstream AI provider entry to CPA configuration and save local display metadata.
+// @Description Add a new upstream AI provider entry to CPA configuration and save local display metadata. Submitted keys for a native config API-key family are stored as one CPA v8 configuration group, and `ids` names every created runtime credential position.
 // @Tags Providers
 // @Accept json
 // @Produce json
@@ -72,12 +73,13 @@ func (h *Handler) createManagementProvider(writer http.ResponseWriter, request *
 }
 
 // @Summary Update a provider entry
-// @Description Update an existing upstream AI provider entry by positional ID.
+// @Description Update an existing upstream AI provider entry by positional ID. With `connection=true`, edits or moves the entire CPA v8 configuration group anchored at `id`, preserving unedited per-key overrides and returning updated credential positions in `ids`.
 // @Tags Providers
 // @Accept json
 // @Produce json
 // @Security CookieAuth
 // @Param id path string true "Provider ID (e.g. openai-compatibility-0 or claude-0)"
+// @Param connection query boolean false "Edit or move the whole CPA configuration group"
 // @Param body body SaveProviderRequest true "Updated provider configuration"
 // @Success 200 {object} ProviderMutationResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
@@ -105,6 +107,7 @@ func (h *Handler) updateManagementProvider(writer http.ResponseWriter, request *
 	if !ok {
 		return
 	}
+	req.isConnection = isConnectionRequest(request)
 	result, err := h.updateProvider(request.Context(), client, id, req, func(action, targetType, targetID, result string, details map[string]any) error {
 		return h.recordAudit(request, action, targetType, targetID, result, details)
 	})
@@ -116,11 +119,15 @@ func (h *Handler) updateManagementProvider(writer http.ResponseWriter, request *
 }
 
 // @Summary Delete a provider entry
-// @Description Archive provider identity metadata and delete the configured provider entry by positional ID.
+// @Description Archive provider identity metadata and delete the configured provider entry by positional ID. With `connection=true`, deletes the entire CPA v8 configuration group and requires `expected_auth_indexes` to confirm every member credential.
 // @Tags Providers
 // @Produce json
 // @Security CookieAuth
 // @Param id path string true "Provider ID"
+// @Param connection query boolean false "Delete the whole CPA configuration group"
+// @Param expected_auth_index query string false "Require this runtime credential at the given position"
+// @Param expected_auth_indexes query string false "Comma-separated or repeated credential membership tokens the connection was opened on; required when connection=true"
+// @Param expected_name query string false "Require this upstream provider name when deleting an OpenAI-compatible connection"
 // @Success 200 {object} ProviderMutationResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
@@ -133,7 +140,7 @@ func (h *Handler) updateManagementProvider(writer http.ResponseWriter, request *
 func (h *Handler) deleteManagementProvider(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	id := chi.URLParam(request, "id")
-	_, index, err := parseProviderID(id)
+	family, index, err := parseProviderID(id)
 	if err != nil || index < 0 {
 		writeError(writer, 400, "invalid provider id")
 		return
@@ -142,12 +149,59 @@ func (h *Handler) deleteManagementProvider(writer http.ResponseWriter, request *
 	if !ok {
 		return
 	}
-	result, err := h.deleteProvider(request.Context(), client, id, func(action, targetType, targetID, result string, details map[string]any) error {
+	audit := func(action, targetType, targetID, result string, details map[string]any) error {
 		return h.recordAudit(request, action, targetType, targetID, result, details)
-	})
+	}
+	var result map[string]any
+	if isConnectionRequest(request) {
+		query := request.URL.Query()
+		expectedAuthIndexes := parseExpectedAuthIndexesQuery(query["expected_auth_indexes"])
+		if spec, ok := lookupProviderConfigFamily(family); ok {
+			result, err = h.deleteConfigKeyConnection(
+				request.Context(),
+				client,
+				spec,
+				index,
+				id,
+				query.Get("expected_auth_index"),
+				expectedAuthIndexes,
+				audit,
+			)
+		} else if family == openAICompatibilityFamily {
+			result, err = h.deleteOpenAICompatibilityConnection(
+				request.Context(),
+				client,
+				id,
+				query.Get("expected_name"),
+				query.Get("expected_auth_index"),
+				expectedAuthIndexes,
+				audit,
+			)
+		} else {
+			result, err = h.deleteProvider(request.Context(), client, id, audit)
+		}
+	} else {
+		result, err = h.deleteProvider(request.Context(), client, id, audit)
+	}
 	if err != nil {
 		writeProviderWriteError(writer, err)
 		return
 	}
 	writeJSON(writer, 200, result)
+}
+
+func parseExpectedAuthIndexesQuery(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	var out []string
+	for _, raw := range values {
+		if len(values) == 1 && strings.TrimSpace(raw) == "" {
+			return nil
+		}
+		for _, part := range strings.Split(raw, ",") {
+			out = append(out, strings.TrimSpace(part))
+		}
+	}
+	return out
 }

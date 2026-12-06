@@ -46,6 +46,8 @@ type providerFakeServerState struct {
 	// beforeCodexRead runs on the serving goroutine before the codex list is
 	// read, which lets a test slow a read down so a second toggle really races it.
 	beforeCodexRead func()
+	// onGroupWrite runs under state.mu after serveProviderGroups applies a v8 write.
+	onGroupWrite func(family string)
 	// openCodexSections counts how many codex read-modify-write windows are open
 	// at once, and peakCodexSections is the high-water mark. One flight at a time
 	// is the property that stops a whole-list write from discarding another; a
@@ -210,7 +212,12 @@ func newProviderTestFixture(t *testing.T) providerTestFixture {
 				return
 			}
 		}
-		if serveProviderGroups(writer, request, state.providerList, func(string) { state.putCount++ }, state.storedGroups) {
+		if serveProviderGroups(writer, request, state.providerList, func(family string) {
+			state.putCount++
+			if state.onGroupWrite != nil {
+				state.onGroupWrite(family)
+			}
+		}, state.storedGroups) {
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")

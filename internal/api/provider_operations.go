@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"fmt"
-	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"maps"
 	"net/http"
 	"strings"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
 type providerAudit func(action, targetType, targetID, result string, details map[string]any) error
@@ -106,22 +108,19 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 		if spec.RequiresBaseURL && baseURL == "" {
 			return nil, newProviderWriteError(http.StatusBadRequest, "base URL is required for this provider family")
 		}
-		newEntries, err := editedConfigProviderKeys(req, management.ConfigAPIKey{}, false, models, policyEdit)
+		group, newEntries, err := buildNewConfigKeyGroup(family, req, models, policyEdit)
 		if err != nil {
 			_ = audit("provider.create", "provider", family, "failure", map[string]any{"error": err.Error()})
 			return nil, err
 		}
-		_, err = h.appendConfigKeyProviders(ctx, client, spec, newEntries, func(ctx context.Context, entries []management.ConfigAPIKey) error {
-			for position := len(entries) - len(newEntries); position < len(entries); position++ {
-				createdIDs = append(createdIDs, fmt.Sprintf("%s%d", spec.IDPrefix, position))
-			}
-			createdID = createdIDs[0]
-			return h.applyProviderMetadataForIDs(ctx, "", createdIDs, meta)
-		})
+		createdIDs, err = h.appendConfigKeyProviders(ctx, client, spec, group, newEntries, meta)
 		if err != nil {
 			h.notifyPricingAfterPartialCommit(err)
 			_ = audit("provider.create", "provider", family, "failure", map[string]any{"error": err.Error()})
 			return nil, err
+		}
+		if len(createdIDs) > 0 {
+			createdID = createdIDs[0]
 		}
 	}
 
@@ -179,21 +178,193 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 	updatedIDs := []string{id}
 	switch family {
 	case openAICompatibilityFamily:
-		if err := gatedProviderListWrite(h, ctx,
+		var keyMoves map[int]int
+		var oldKeyCount int
+		var beforeGroupFP string
+		var afterGroupFP string
+		var updatedCompat management.OpenAICompatibility
+		var intent pendingConnectionRemap
+		if err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
 			func(ctx context.Context) ([]management.OpenAICompatibility, error) {
 				return client.EditableOpenAICompatibility(ctx)
 			},
 			func(ctx context.Context, list []management.OpenAICompatibility) error {
-				return client.UpdateOpenAICompatibility(ctx, list)
+				if !req.isConnection {
+					return client.UpdateOpenAICompatibility(ctx, list)
+				}
+				err := client.UpdateOpenAICompatibilityWithGuard(ctx, list, func(baseConfigVersion string) error {
+					compatName := strings.TrimSpace(updatedCompat.Name)
+					candidate := pendingConnectionRemap{
+						Kind:                              pendingRemapCompatUpdate,
+						Committed:                         false,
+						BaseConfigVersion:                 baseConfigVersion,
+						BeforeGroupFingerprint:            beforeGroupFP,
+						AfterGroupFingerprint:             afterGroupFP,
+						TargetFamily:                      openAICompatibilityFamily,
+						ExpectedIndex:                     index,
+						OldSize:                           oldKeyCount,
+						ExpectedCompatName:                compatName,
+						ExpectedCompatEndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), updatedCompat.BaseURL),
+						ExpectedKeys:                      buildPendingRemapKeysForCompat(h.cipher, compatName, updatedCompat),
+						HasKeyEdits:                       keyMoves != nil,
+						Positions:                         maps.Clone(keyMoves),
+						Edit:                              persistedEditFrom(meta),
+					}
+					if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
+						return err
+					}
+					intent = candidate
+					return nil
+				})
+				if err != nil {
+					if intent.ID != "" && isDefinitiveCPARefusal(err) {
+						h.discardPendingConnectionRemap(ctx, intent.ID)
+					}
+					return err
+				}
+				h.markPendingConnectionRemapCommittedInMemory(intent.ID)
+				return nil
 			},
 			func(list *[]management.OpenAICompatibility) error {
 				if index >= len(*list) {
 					return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 				}
 				entry := &(*list)[index]
+				if req.isConnection {
+					beforeGroupFP = openAICompatGroupFingerprint(h.cipher, *entry)
+				}
 				if err := (patchProviderStatusRequest{ExpectedName: req.ExpectedName}).verifyName(entry.Name); err != nil {
 					return err
 				}
+				actualTokens := h.openAICompatMemberTokens(*entry)
+				if len(req.ExpectedAuthIndexes) > 0 {
+					if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, false); err != nil {
+						return err
+					}
+				}
+				originalKeyCount := len(entry.APIKeyEntries) + len(entry.LegacyAPIKeys)
+				oldKeyCount = originalKeyCount
+
+				var nextKeys []management.APIKeyEntry
+				var nextMoves map[int]int
+				replaceKeys := false
+				requiresConfirmation := false
+
+				if len(req.Keys) > 0 {
+					replaceKeys = true
+					updatedKeys := make([]management.APIKeyEntry, 0, len(req.Keys))
+					moves := make(map[int]int, len(req.Keys))
+					usedSources := make(map[int]bool, len(req.Keys))
+					secretRotated := false
+					for ki, k := range req.Keys {
+						sourceIdx := -1
+						var matchedEntry management.APIKeyEntry
+						if k.SourceIndex != nil {
+							var isMatched bool
+							matchedEntry, isMatched = openAICompatibilityKeyEntry(*entry, *k.SourceIndex)
+							if !isMatched {
+								return newProviderWriteErrorWithCode(http.StatusConflict, "the source key no longer exists", providerStaleIdentityCode)
+							}
+							if usedSources[*k.SourceIndex] {
+								return newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate source keys are not allowed", providerDuplicateKeyCode)
+							}
+							sourceIdx = *k.SourceIndex
+						}
+						kVal := strings.TrimSpace(k.APIKey)
+						if kVal == "" {
+							if sourceIdx >= 0 {
+								kVal = strings.TrimSpace(matchedEntry.APIKey)
+							} else if ki < len(entry.APIKeyEntries) && !usedSources[ki] {
+								kVal = strings.TrimSpace(entry.APIKeyEntries[ki].APIKey)
+								sourceIdx = ki
+								matchedEntry = entry.APIKeyEntries[ki]
+							} else if ki < len(entry.LegacyAPIKeys) && !usedSources[len(entry.APIKeyEntries)+ki] {
+								kVal = strings.TrimSpace(entry.LegacyAPIKeys[ki])
+								sourceIdx = len(entry.APIKeyEntries) + ki
+								matchedEntry = management.APIKeyEntry{APIKey: entry.LegacyAPIKeys[ki]}
+							}
+						}
+						if kVal == "" {
+							continue
+						}
+						// The key keeps the settings the form does not show
+						// (its own headers or models), matched by source index or API key.
+						updated := matchedEntry
+						if sourceIdx < 0 {
+							for oi, old := range entry.APIKeyEntries {
+								if !usedSources[oi] && strings.TrimSpace(old.APIKey) == kVal {
+									updated = old
+									sourceIdx = oi
+									break
+								}
+							}
+							if sourceIdx < 0 {
+								for li, legacyKey := range entry.LegacyAPIKeys {
+									oi := len(entry.APIKeyEntries) + li
+									if !usedSources[oi] && strings.TrimSpace(legacyKey) == kVal {
+										updated = management.APIKeyEntry{APIKey: legacyKey}
+										sourceIdx = oi
+										break
+									}
+								}
+							}
+						}
+						if sourceIdx >= 0 {
+							if strings.TrimSpace(updated.APIKey) != kVal {
+								secretRotated = true
+							}
+							if !usedSources[sourceIdx] {
+								usedSources[sourceIdx] = true
+								moves[sourceIdx] = len(updatedKeys)
+							}
+						}
+						updated.APIKey = kVal
+						updated.ProxyURL = strings.TrimSpace(k.ProxyURL)
+						updated.Weight = k.Weight
+						if err := applyProviderPoolEdit(&updated.ConnectionPool, k.ConnectionPool); err != nil {
+							return err
+						}
+						updatedKeys = append(updatedKeys, updated)
+					}
+					nextKeys = updatedKeys
+					nextMoves = moves
+					requiresConfirmation = len(usedSources) < originalKeyCount || secretRotated
+				} else if apiKey != "" {
+					replaceKeys = true
+					nextKeys = []management.APIKeyEntry{{APIKey: apiKey}}
+					nextMoves = map[int]int{}
+					for oi, old := range entry.APIKeyEntries {
+						if strings.TrimSpace(old.APIKey) == apiKey {
+							nextMoves[oi] = 0
+							break
+						}
+					}
+					if len(nextMoves) == 0 {
+						for li, legacyKey := range entry.LegacyAPIKeys {
+							if strings.TrimSpace(legacyKey) == apiKey {
+								nextMoves[len(entry.APIKeyEntries)+li] = 0
+								break
+							}
+						}
+					}
+					if originalKeyCount > 1 {
+						requiresConfirmation = true
+					} else if originalKeyCount == 1 {
+						firstStored, _ := openAICompatibilityKeyEntry(*entry, 0)
+						if strings.TrimSpace(firstStored.APIKey) != apiKey {
+							requiresConfirmation = true
+						}
+					}
+				}
+				if req.isConnection && requiresConfirmation {
+					if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, true); err != nil {
+						return err
+					}
+					if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
+						return err
+					}
+				}
+
 				if name != "" {
 					entry.Name = name
 				}
@@ -212,56 +383,53 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 					return err
 				}
 				entry.Models = mergedModels
-				entry.Headers = req.Headers
-
-				if len(req.Keys) > 0 {
-					updatedKeys := make([]management.APIKeyEntry, 0, len(req.Keys))
-					for ki, k := range req.Keys {
-						kVal := strings.TrimSpace(k.APIKey)
-						if kVal == "" {
-							if ki < len(entry.APIKeyEntries) {
-								kVal = entry.APIKeyEntries[ki].APIKey
-							} else if ki < len(entry.LegacyAPIKeys) {
-								kVal = entry.LegacyAPIKeys[ki]
-							}
-						}
-						if kVal != "" {
-							// The key keeps the settings the form does not show
-							// (its own headers or models), matched by API key.
-							updated := management.APIKeyEntry{}
-							isMatched := false
-							if k.SourceIndex != nil {
-								updated, isMatched = openAICompatibilityKeyEntry(*entry, *k.SourceIndex)
-								if !isMatched {
-									return newProviderWriteErrorWithCode(http.StatusConflict, "the source key no longer exists", providerStaleIdentityCode)
-								}
-							} else {
-								for _, old := range entry.APIKeyEntries {
-									if strings.TrimSpace(old.APIKey) == kVal {
-										updated = old
-										break
-									}
-								}
-							}
-							updated.APIKey = kVal
-							updated.ProxyURL = strings.TrimSpace(k.ProxyURL)
-							updated.Weight = k.Weight
-							if err := applyProviderPoolEdit(&updated.ConnectionPool, k.ConnectionPool); err != nil {
-								return err
-							}
-							updatedKeys = append(updatedKeys, updated)
-						}
-					}
-					entry.APIKeyEntries = updatedKeys
+				if req.Headers != nil {
+					entry.Headers = req.Headers
+				}
+				if replaceKeys {
+					entry.APIKeyEntries = nextKeys
 					entry.LegacyAPIKeys = nil
-				} else if apiKey != "" {
-					entry.APIKeyEntries = []management.APIKeyEntry{{APIKey: apiKey}}
-					entry.LegacyAPIKeys = nil
+					keyMoves = nextMoves
+				}
+				updatedCompat = *entry
+				if req.isConnection {
+					afterGroupFP = openAICompatGroupFingerprint(h.cipher, *entry)
 				}
 				return nil
 			},
 			func(ctx context.Context, _ []management.OpenAICompatibility) error {
-				return h.applyProviderMetadata(ctx, id, meta)
+				if !req.isConnection {
+					newKeyCount := len(updatedCompat.APIKeyEntries) + len(updatedCompat.LegacyAPIKeys)
+					layoutChanged := keyMoves != nil && (newKeyCount != oldKeyCount || !isIdentityKeyMoveMap(keyMoves, oldKeyCount))
+					return h.applyOpenAICompatibilityMetadata(ctx, id, meta, keyMoves, layoutChanged)
+				}
+				readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
+				applied, isReadErr, matched := h.verifyCompatUpdateReadback(readCtx, client, index, intent.ExpectedCompatName, intent.ExpectedCompatEndpointFingerprint, intent.ExpectedKeys)
+				if !matched && isReadErr {
+					applied, _, matched = h.verifyCompatUpdateReadback(readCtx, client, index, intent.ExpectedCompatName, intent.ExpectedCompatEndpointFingerprint, intent.ExpectedKeys)
+				}
+				readCancel()
+				if !matched {
+					h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
+					return newProviderWriteErrorWithCode(http.StatusBadGateway, "the saved connection could not be matched to the credentials CPA reports; reload before retrying", providerMetadataUnverifiedCode)
+				}
+				effectiveMoves := keyMoves
+				if keyMoves != nil {
+					effectiveMoves = composeSourceMoves(keyMoves, invertIndexMap(applied))
+				}
+				layoutChanged := effectiveMoves != nil && (len(intent.ExpectedKeys) != intent.OldSize || !isIdentityKeyMoveMap(effectiveMoves, intent.OldSize))
+				extraDocs, err := h.pendingRemapsDocExcluding(intent.ID)
+				if err != nil {
+					return err
+				}
+				sqliteCtx, sqliteCancel := context.WithTimeout(context.WithoutCancel(ctx), providerMetadataWriteTimeout)
+				defer sqliteCancel()
+				if err := h.applyOpenAICompatibilityMetadataWithExtras(sqliteCtx, id, meta, effectiveMoves, layoutChanged, extraDocs); err != nil {
+					h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
+					return err
+				}
+				h.removePendingConnectionRemapInMemory(intent.ID)
+				return nil
 			}); err != nil {
 			h.notifyPricingAfterPartialCommit(err)
 			_ = audit("provider.update", "provider", id, "failure", map[string]any{"error": err.Error()})
@@ -272,8 +440,18 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 		if !isConfigFamily {
 			return nil, newProviderWriteError(http.StatusBadRequest, "unsupported provider family")
 		}
-		if spec.RequiresBaseURL && baseURL == "" {
+		if spec.RequiresBaseURL && !req.isConnection && baseURL == "" {
 			return nil, newProviderWriteError(http.StatusBadRequest, "base URL is required for this provider family")
+		}
+		if req.isConnection {
+			var err error
+			updatedIDs, err = h.updateConfigKeyConnection(ctx, client, spec, index, req, meta, models, policyEdit)
+			if err != nil {
+				h.notifyPricingAfterPartialCommit(err)
+				_ = audit("provider.update", "provider", id, "failure", map[string]any{"error": err.Error()})
+				return nil, err
+			}
+			break
 		}
 		if err := h.mutateConfigKeyProviders(ctx, client, spec, index, func(entry management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
 			if err := (patchProviderStatusRequest{ExpectedAuthIndex: req.ExpectedAuthIndex}).verifyAuthIndex(entry.AuthIndex); err != nil {
@@ -309,6 +487,31 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 }
 
 func (h *Handler) deleteProvider(ctx context.Context, client *management.Client, id string, audit providerAudit) (map[string]any, error) {
+	return h.deleteProviderWithGuard(ctx, client, id, false, "", "", nil, audit)
+}
+
+func (h *Handler) deleteOpenAICompatibilityConnection(
+	ctx context.Context,
+	client *management.Client,
+	id string,
+	expectedName string,
+	expectedAuthIndex string,
+	expectedAuthIndexes []string,
+	audit providerAudit,
+) (map[string]any, error) {
+	return h.deleteProviderWithGuard(ctx, client, id, true, expectedName, expectedAuthIndex, expectedAuthIndexes, audit)
+}
+
+func (h *Handler) deleteProviderWithGuard(
+	ctx context.Context,
+	client *management.Client,
+	id string,
+	isConnection bool,
+	expectedName string,
+	expectedAuthIndex string,
+	expectedAuthIndexes []string,
+	audit providerAudit,
+) (map[string]any, error) {
 	family, index, err := parseProviderID(id)
 	if err != nil || index < 0 {
 		return nil, newProviderWriteError(400, "invalid provider id")
@@ -325,7 +528,12 @@ func (h *Handler) deleteProvider(ctx context.Context, client *management.Client,
 	// second delete cannot re-key the maps while this one is still shifting them.
 	switch family {
 	case openAICompatibilityFamily:
-		if err := gatedProviderListWrite(h, ctx,
+		var intent pendingConnectionRemap
+		var deletedCompat management.OpenAICompatibility
+		var deletedBeforeFP string
+		var nextCompat *pendingCompatExpectation
+		var wasTailCompat bool
+		if err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
 			func(ctx context.Context) ([]management.OpenAICompatibility, error) {
 				if snapErr := h.snapshotProvidersBeforeDelete(ctx, client); snapErr != nil {
 					return nil, snapErr
@@ -333,17 +541,95 @@ func (h *Handler) deleteProvider(ctx context.Context, client *management.Client,
 				return client.EditableOpenAICompatibility(ctx)
 			},
 			func(ctx context.Context, list []management.OpenAICompatibility) error {
-				return client.UpdateOpenAICompatibility(ctx, list)
+				if !isConnection {
+					return client.UpdateOpenAICompatibility(ctx, list)
+				}
+				err := client.UpdateOpenAICompatibilityWithGuard(ctx, list, func(baseConfigVersion string) error {
+					compatName := strings.TrimSpace(deletedCompat.Name)
+					candidate := pendingConnectionRemap{
+						Kind:                              pendingRemapDelete,
+						Committed:                         false,
+						BaseConfigVersion:                 baseConfigVersion,
+						BeforeGroupFingerprint:            deletedBeforeFP,
+						TargetFamily:                      openAICompatibilityFamily,
+						ExpectedIndex:                     index,
+						OldSize:                           1,
+						ExpectedNextCompat:                nextCompat,
+						WasTailGroup:                      wasTailCompat,
+						ExpectedCompatName:                compatName,
+						ExpectedCompatEndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), deletedCompat.BaseURL),
+						ExpectedKeys:                      buildPendingRemapKeysForCompat(h.cipher, compatName, deletedCompat),
+					}
+					if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
+						return err
+					}
+					intent = candidate
+					return nil
+				})
+				if err != nil {
+					if intent.ID != "" && isDefinitiveCPARefusal(err) {
+						h.discardPendingConnectionRemap(ctx, intent.ID)
+					}
+					return err
+				}
+				h.markPendingConnectionRemapCommittedInMemory(intent.ID)
+				return nil
 			},
 			func(list *[]management.OpenAICompatibility) error {
 				if index >= len(*list) {
 					return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 				}
+				if isConnection {
+					entry := (*list)[index]
+					if err := (patchProviderStatusRequest{ExpectedName: expectedName}).verifyName(entry.Name); err != nil {
+						return err
+					}
+					if err := verifyConnectionMembership(h.openAICompatMemberTokens(entry), expectedAuthIndex, expectedAuthIndexes, true); err != nil {
+						return err
+					}
+					deletedCompat = entry
+					deletedBeforeFP = openAICompatGroupFingerprint(h.cipher, entry)
+					if index+1 < len(*list) {
+						nextEntry := (*list)[index+1]
+						nextName := strings.TrimSpace(nextEntry.Name)
+						nextCompat = &pendingCompatExpectation{
+							Name:                nextName,
+							EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), nextEntry.BaseURL),
+							Keys:                buildPendingRemapKeysForCompat(h.cipher, nextName, nextEntry),
+						}
+					} else {
+						wasTailCompat = true
+					}
+				}
 				*list = append(append([]management.OpenAICompatibility{}, (*list)[:index]...), (*list)[index+1:]...)
 				return nil
 			},
 			func(ctx context.Context, _ []management.OpenAICompatibility) error {
-				return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
+				if !isConnection {
+					return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
+				}
+				readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
+				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompat, intent.WasTailGroup)
+				if !matched && isReadErr {
+					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompat, intent.WasTailGroup)
+				}
+				readCancel()
+				if !matched {
+					h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
+					return newProviderWriteErrorWithCode(http.StatusBadGateway, "the deleted connection could not be verified against the credentials CPA reports; reload before retrying", providerMetadataUnverifiedCode)
+				}
+				extraDocs, err := h.pendingRemapsDocExcluding(intent.ID)
+				if err != nil {
+					return err
+				}
+				sqliteCtx, sqliteCancel := context.WithTimeout(context.WithoutCancel(ctx), providerMetadataWriteTimeout)
+				defer sqliteCancel()
+				if err := h.shiftProviderMetadataAfterDeleteWithExtras(sqliteCtx, idPrefixForFamily(family), index, extraDocs); err != nil {
+					h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
+					return err
+				}
+				h.removePendingConnectionRemapInMemory(intent.ID)
+				return nil
 			}); err != nil {
 			h.notifyPricingAfterPartialCommit(err)
 			_ = audit("provider.delete", "provider", id, "failure", map[string]any{"error": err.Error()})

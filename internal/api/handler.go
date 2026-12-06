@@ -129,9 +129,13 @@ type Handler struct {
 	warmupRuntime          warmupRuntime
 	// providerWrites serialises whole-list provider configuration writes; see
 	// management_provider_writes.go for why one global permit is required.
-	providerWrites     providerWriteGate
-	providerBalancesMu sync.Mutex
-	chineseHolidays    *pricing.ChinaHolidayReference
+	providerWrites      providerWriteGate
+	bootID              string
+	pendingRemapMu      sync.Mutex
+	pendingRemapsLoaded bool
+	pendingRemaps       []pendingConnectionRemap
+	providerBalancesMu  sync.Mutex
+	chineseHolidays     *pricing.ChinaHolidayReference
 	// beforeProviderNamesSave is a test seam for holding one overlay write open
 	// while another provider request is issued. Production leaves it nil.
 	beforeProviderNamesSave func()
@@ -183,6 +187,7 @@ func NewHandler(cfg config.Config, repo *repository.Repository, cipher *appcrypt
 		limiter:          newLoginLimiter(),
 		trustedProxies:   parseTrustedProxyNetworks(cfg.TrustedProxyCIDRs),
 		providerWrites:   newProviderWriteGate(),
+		bootID:           uuid.NewString(),
 		chineseHolidays:  pricing.NewChinaHolidayReference(),
 		providerKeyMasks: newProviderKeyMaskCache(),
 		pluginIdentities: newPluginIdentityCache(),
@@ -194,6 +199,7 @@ func NewHandler(cfg config.Config, repo *repository.Repository, cipher *appcrypt
 		// to the caller, which is a far worse outcome than a default logger.
 		handler.logger = slog.Default()
 	}
+	handler.loadPendingConnectionRemapsOnStartup()
 	return handler
 }
 

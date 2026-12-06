@@ -139,9 +139,28 @@ Do not promise rollback that CPA cannot perform.
 
 Provider credentials are edited within their v8 groups. Preserve group metadata,
 unknown fields and sibling keys when changing one credential; array order is not
-identity. Provider moves, regrouping and removals must retain the intended credential
-and only its intended changes. Client access keys and upstream provider keys occupy
-different configuration trees.
+identity. The API Connections console manages each stored CPA v8 configuration group
+as one connection (`?connection=true`), while routing, usage attribution and
+non-connection callers keep their per-key positional runtime identities. Separate
+stored groups are never auto-merged. Group writes verify full credential membership
+(`expected_auth_indexes`) before deleting or replacing keys, mutate stored groups
+directly without flattening away group defaults or per-key overrides, refuse protocol
+moves into `openai-compatibility` that would drop mixed enabled states, model
+exclusions, distinct per-key retry/cooling policies or per-key
+endpoint/header/prefix/priority/model overrides, and remap positional overlays and
+balance pins atomically in SQLite after verified readback. Before patching CPA for a
+grouped create, update, delete or protocol move, OMC durably records a secret-free
+write-ahead remap intent in SQLite (aborting before touching CPA if persistence
+fails), discards the intent if CPA refuses the patch, and clears it in the same
+SQLite transaction as the verified overlay commit. If post-write readback lags or
+fails (`502 provider_metadata_unverified`) or local overlay persistence fails after an
+accepted CPA write (`500 provider_commit_partial`), the intent remains durable across
+restarts, blocks conflicting positional writes on affected families (`503
+provider_metadata_unverified`), and reconciles automatically once CPA's stored and
+runtime views confirm the new layout; uncommitted prepared intents stay pending while
+their `If-Match` patch could still land and are discarded only once CPA's config
+revision moves on or the write can no longer land. Client access keys and upstream
+provider keys occupy different configuration trees.
 
 API-key connection reuse is credential-scoped, not a global or OAuth policy.
 The API Connections editor keeps the group's connection-pool default separate from

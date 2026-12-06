@@ -11,11 +11,13 @@ import (
 )
 
 // ProviderFamilyEntry is the configuration a protocol conversion reads or
-// produces. A source has one provider row; a destination may have several keys
-// because config API-key families expose one provider row per key.
+// produces. A source has one provider row (or one whole stored v8 group in
+// connection mode); a destination carries either a Compatibility provider, a
+// single native Group, or a flat list of Keys for legacy ungrouped callers.
 type ProviderFamilyEntry struct {
 	Compatibility *OpenAICompatibility
 	Keys          []ConfigAPIKey
+	Group         *StoredConfigKeyGroup
 }
 
 var ErrProviderNotFound = errors.New("provider index out of bounds")
@@ -23,10 +25,12 @@ var ErrProviderDestinationConflict = errors.New("the destination already contain
 var ErrProviderSourceConflict = errors.New("the source provider identity is duplicated in the stored configuration")
 
 // MoveProviderFamily replaces only the selected stored group or key and appends
-// its converted entries to the destination. The caller holds the provider write
-// gate. Both family arrays, including an emptied source, travel in one PATCH:
-// separate append/delete requests could leave duplicate or missing credentials.
-func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFamily string, index int, convert func(ProviderFamilyEntry) (ProviderFamilyEntry, error)) (int, int, error) {
+// its converted entries to the destination. When isConnection is true, a native
+// source moves its entire CPA v8 configuration group as one unit. The caller
+// holds the provider write gate. Both family arrays, including an emptied
+// source, travel in one PATCH: separate append/delete requests could leave
+// duplicate or missing credentials.
+func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFamily string, index int, isConnection bool, convert func(ProviderFamilyEntry) (ProviderFamilyEntry, error), beforePatch ...func(baseConfigVersion string, source, converted ProviderFamilyEntry) error) (int, int, error) {
 	ctx = WithBackupReason(ctx, BackupReasonProviderKeys)
 	stored, err := c.keepStoredConfig(ctx)
 	if err != nil {
@@ -36,7 +40,7 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 	if err != nil {
 		return 0, 0, err
 	}
-	entry, groupIndex, keyIndex, err := c.providerMoveSource(ctx, sourceFamily, index, source)
+	entry, groupIndex, keyIndex, err := c.providerMoveSource(ctx, sourceFamily, index, isConnection, source)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -54,7 +58,8 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 	}
 	var added []map[string]any
 	count := len(converted.Keys)
-	if converted.Compatibility != nil {
+	switch {
+	case converted.Compatibility != nil:
 		count = 1
 		for _, group := range target {
 			name, _ := group["name"].(string)
@@ -63,10 +68,29 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 			}
 		}
 		added, err = openAICompatibilityGroups([]OpenAICompatibility{*converted.Compatibility})
-	} else {
+	case converted.Group != nil:
+		count = len(converted.Group.RawKeys)
+		groupBaseURL := stringField(converted.Group.RawGroup["base-url"])
+		existingFlat := flattenKeyGroups(target)
+		for _, rawKey := range converted.Group.RawKeys {
+			apiKey := stringField(rawKey["api-key"])
+			effectiveBaseURL := strings.TrimSpace(stringField(rawKey["base-url"]))
+			if effectiveBaseURL == "" {
+				effectiveBaseURL = groupBaseURL
+			}
+			for _, existing := range existingFlat {
+				if isSameResolvedStoredKey(ConfigKeyFamily(targetFamily), existing.fields, apiKey, effectiveBaseURL, "") {
+					return 0, 0, ErrProviderDestinationConflict
+				}
+			}
+		}
+		destGroup := converted.Group.ToMap()
+		destGroup["name"] = uniqueGroupName(target, targetFamily, stringField(destGroup["name"]))
+		added = []map[string]any{destGroup}
+	default:
 		for _, key := range converted.Keys {
 			for _, existing := range flattenKeyGroups(target) {
-				if isSameStoredKey(existing.fields, key.APIKey, key.BaseURL) {
+				if isSameResolvedStoredKey(ConfigKeyFamily(targetFamily), existing.fields, key.APIKey, key.BaseURL, "") {
 					return 0, 0, ErrProviderDestinationConflict
 				}
 			}
@@ -119,6 +143,13 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 		return 0, 0, err
 	}
 	version := storedConfigVersion(stored)
+	for _, fn := range beforePatch {
+		if fn != nil {
+			if err := fn(version, entry, converted); err != nil {
+				return 0, 0, err
+			}
+		}
+	}
 	_, err = c.writeConfigAt(ctx, http.MethodPatch, "/config", data, "application/json", &version)
 	if err != nil {
 		scrubWriteRejection(err, stored, changes)
@@ -138,7 +169,7 @@ func (c *Client) providerFamilySize(ctx context.Context, family string) (int, er
 // Runtime positions are matched forward to stored identities, not to stored
 // positions: CPA may hide an unusable or duplicate key. Those hidden entries
 // remain untouched when a visible neighbour moves to another family.
-func (c *Client) providerMoveSource(ctx context.Context, family string, index int, groups []map[string]any) (ProviderFamilyEntry, int, int, error) {
+func (c *Client) providerMoveSource(ctx context.Context, family string, index int, isConnection bool, groups []map[string]any) (ProviderFamilyEntry, int, int, error) {
 	var entry ProviderFamilyEntry
 	if family == "openai-compatibility" {
 		runtime, err := c.OpenAICompatibility(ctx)
@@ -178,6 +209,7 @@ func (c *Client) providerMoveSource(ctx context.Context, family string, index in
 					if err := json.Unmarshal(data, &provider); err != nil {
 						return entry, 0, 0, err
 					}
+					attachOpenAICompatRuntimeAuthIndexes(&provider, live)
 					entry.Compatibility = &provider
 					return entry, j, -1, nil
 				}
@@ -192,6 +224,24 @@ func (c *Client) providerMoveSource(ctx context.Context, family string, index in
 		if index < 0 || index >= len(runtime) {
 			return entry, 0, 0, ErrProviderNotFound
 		}
+		if isConnection {
+			entries, err := editableConfigAPIKeys(ConfigKeyFamily(family), runtime, groups)
+			if err != nil {
+				return entry, 0, 0, err
+			}
+			start, end, complete := ConfigKeyGroupSpan(entries, index)
+			if start != index || !complete {
+				return entry, 0, 0, ErrProviderSourceConflict
+			}
+			groupPos := entries[start].origin.index
+			if hasStoredKeyTwin(ConfigKeyFamily(family), entries, groups, groupPos, entries[start:end]) {
+				return entry, 0, 0, ErrProviderSourceConflict
+			}
+			storedGroup := StoredConfigKeyGroupFromMap(groups[groupPos])
+			entry.Keys = entries[start:end]
+			entry.Group = &storedGroup
+			return entry, groupPos, -1, nil
+		}
 		stored := flattenKeyGroups(groups)
 		next := 0
 		for i, live := range runtime[:index+1] {
@@ -204,7 +254,7 @@ func (c *Client) providerMoveSource(ctx context.Context, family string, index in
 					// Removing a visible duplicate would activate its hidden twin
 					// at the old position, invalidating every metadata shift.
 					for otherIndex, other := range stored {
-						if otherIndex != j && isSameStoredKey(other.fields, live.APIKey, live.BaseURL) {
+						if otherIndex != j && isSameResolvedStoredKey(ConfigKeyFamily(family), other.fields, live.APIKey, live.BaseURL, "") {
 							return entry, 0, 0, ErrProviderSourceConflict
 						}
 					}

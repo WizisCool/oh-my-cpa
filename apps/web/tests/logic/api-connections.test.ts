@@ -50,6 +50,10 @@ import enProviders from '../../src/shared/i18n/locales/en/apiConnections.ts';
 import type { FormHeaderItem } from '../../src/features/apiConnections/components/apiConnectionModels.ts';
 import type { ProviderBalanceItem, ProviderBalancesResponse, ProviderItem } from '../../src/shared/types/providers.ts';
 import { movedPin } from '../../src/features/apiConnections/components/useApiConnectionBalancePins.ts';
+import { buildBehavior, EMPTY_BEHAVIOR_DRAFT } from '../../src/features/apiConnections/components/runtimePolicy.ts';
+import { applyAuthoritativeSafeSnapshot } from '../../src/shared/hooks/useEventSource.ts';
+import { reconcilePreferenceKeys } from '../../src/shared/hooks/usePreference.ts';
+import { api } from '../../src/shared/api/client.ts';
 import { test } from 'vitest';
 import { deepSeekPricingPeriod } from '../../src/features/apiConnections/components/deepSeekPricingPeriod.ts';
 
@@ -942,4 +946,190 @@ test('a saved pin follows its credential, and goes when that credential is remov
   // A connection with no pin is left alone, and a draft row names no stored credential.
   assert.equal(movedPin(undefined, [0, 1]), null);
   assert.deepEqual(movedPin('0', [undefined, 0]), { index: 1 });
+});
+
+test('multi-key icon shifts, behavior diffing, and grouped SSE snapshot auth-index verification', () => {
+  // Deleting a 2-key group at codex-1 drops codex-1 & codex-2 and shifts codex-3 -> codex-1.
+  assert.deepEqual(
+    shiftProviderIconsAfterDelete(
+      { 'codex-0': 'OpenAI', 'codex-1': 'DeepSeek', 'codex-2': 'DeepSeek', 'codex-3': 'Anthropic', 'claude-0': 'Claude' },
+      'codex-',
+      1,
+      2,
+    ),
+    { 'codex-0': 'OpenAI', 'codex-1': 'Anthropic', 'claude-0': 'Claude' },
+  );
+
+  // buildBehavior with previous omits unchanged switches and returns undefined when identical.
+  const prev = { ...EMPTY_BEHAVIOR_DRAFT, websockets: true };
+  assert.equal(buildBehavior(prev, ['websockets', 'alpha_search'], prev), undefined);
+  assert.deepEqual(
+    buildBehavior({ ...prev, alpha_search: true }, ['websockets', 'alpha_search'], prev),
+    { alpha_search: true },
+  );
+
+  // applyAuthoritativeSafeSnapshot derives grouped connection disabled state from every member
+  // and refuses to apply status when a member is missing or its auth_index changed.
+  const client = new QueryClient();
+  const baseGrouped: ProviderItem = {
+    id: 'codex-0',
+    connection_member_ids: ['codex-0', 'codex-1'],
+    auth_index: 'ax-0',
+    auth_indexes: ['ax-0', 'ax-1'],
+    family: 'codex',
+    name: 'Team',
+    protocol: 'OpenAI Responses',
+    disabled: false,
+    key_configured: true,
+  };
+  const makeSnapshot = (statuses: Array<{ id: string; family: string; auth_index?: string; disabled: boolean }>) => ({
+    revision: 'rev-1',
+    stored_layout: 'v8',
+    scalars: {} as never,
+    supported_keys: [],
+    client_keys_total: 0,
+    provider_statuses: statuses,
+    auth_file_statuses: [],
+    oauth_model_aliases: {},
+    oauth_excluded_models: {},
+  });
+
+  client.setQueryData(QUERY_KEYS.providers(true), { providers: [baseGrouped], total: 1 });
+  // 1. All members disabled -> grouped connection becomes disabled.
+  applyAuthoritativeSafeSnapshot(client, makeSnapshot([
+    { id: 'codex-0', family: 'codex', auth_index: 'ax-0', disabled: true },
+    { id: 'codex-1', family: 'codex', auth_index: 'ax-1', disabled: true },
+  ]), 2);
+  assert.equal(client.getQueryData<{ providers: ProviderItem[] }>(QUERY_KEYS.providers(true))?.providers[0].disabled, true);
+
+  // 2. Mixed state (one enabled, one disabled) -> grouped connection becomes enabled (false).
+  applyAuthoritativeSafeSnapshot(client, makeSnapshot([
+    { id: 'codex-0', family: 'codex', auth_index: 'ax-0', disabled: true },
+    { id: 'codex-1', family: 'codex', auth_index: 'ax-1', disabled: false },
+  ]), 3);
+  assert.equal(client.getQueryData<{ providers: ProviderItem[] }>(QUERY_KEYS.providers(true))?.providers[0].disabled, false);
+
+  // 3. Reassigned auth_index on member 1 -> leaves cached status untouched for refetch.
+  applyAuthoritativeSafeSnapshot(client, makeSnapshot([
+    { id: 'codex-0', family: 'codex', auth_index: 'ax-0', disabled: true },
+    { id: 'codex-1', family: 'codex', auth_index: 'ax-other', disabled: true },
+  ]), 4);
+  assert.equal(client.getQueryData<{ providers: ProviderItem[] }>(QUERY_KEYS.providers(true))?.providers[0].disabled, false);
+
+  // 4. Missing member -> leaves cached status untouched.
+  applyAuthoritativeSafeSnapshot(client, makeSnapshot([
+    { id: 'codex-0', family: 'codex', auth_index: 'ax-0', disabled: true },
+  ]), 5);
+  assert.equal(client.getQueryData<{ providers: ProviderItem[] }>(QUERY_KEYS.providers(true))?.providers[0].disabled, false);
+  client.clear();
+});
+
+test('reconcilePreferenceKeys reports honest completion across unloaded, failing, and overlapping reads', async () => {
+  const originalGet = api.getPreferences;
+  const client = new QueryClient();
+  try {
+    // Unloaded cache without loadIfMissing returns false without fetching.
+    let fetchCount = 0;
+    api.getPreferences = async () => {
+      fetchCount++;
+      return { provider_icons: { 'codex-0': 'OpenAI' } };
+    };
+    assert.equal(await reconcilePreferenceKeys(client, ['provider_icons']), false);
+    assert.equal(fetchCount, 0);
+
+    // With loadIfMissing: true, hydrates cache and returns true.
+    assert.equal(await reconcilePreferenceKeys(client, ['provider_icons'], { loadIfMissing: true }), true);
+    assert.equal(fetchCount, 1);
+    assert.deepEqual(
+      client.getQueryData<Record<string, unknown>>(QUERY_KEYS.preferences)?.provider_icons,
+      { 'codex-0': 'OpenAI' },
+    );
+
+    // Fetch failure returns false.
+    api.getPreferences = async () => { throw new Error('network down'); };
+    assert.equal(await reconcilePreferenceKeys(client, ['provider_icons']), false);
+
+    // Overlapping calls: first call waits for superseding call and returns true only after
+    // the newer response updates both keys.
+    const resolvers: Array<(v: Record<string, unknown>) => void> = [];
+    api.getPreferences = () => new Promise<Record<string, unknown>>((resolve) => { resolvers.push(resolve); });
+    const first = reconcilePreferenceKeys(client, ['provider_icons']);
+    const second = reconcilePreferenceKeys(client, ['provider_balance_pins']);
+    resolvers[0]({ provider_icons: { 'codex-0': 'Stale' }, provider_balance_pins: { 'codex-0': '9' } });
+    resolvers[1]({ provider_icons: { 'codex-0': 'Fresh' }, provider_balance_pins: { 'codex-0': '1' } });
+    assert.deepEqual(await Promise.all([first, second]), [true, true]);
+    assert.deepEqual(client.getQueryData<Record<string, unknown>>(QUERY_KEYS.preferences), {
+      provider_icons: { 'codex-0': 'Fresh' },
+      provider_balance_pins: { 'codex-0': '1' },
+    });
+  } finally {
+    api.getPreferences = originalGet;
+    client.clear();
+  }
+});
+
+test('reconcilePreferenceKeys honors requiredKeys so non-required retries do not fail icon refresh and reconciles all positional orders', async () => {
+  const client = new QueryClient();
+  const originalGet = api.getPreferences;
+  try {
+    client.setQueryData(QUERY_KEYS.preferences, {
+      provider_icons: { 'codex-1': 'Old' },
+      provider_order: ['codex-0', 'codex-1'],
+      provider_balance_pins: { 'codex-0': '0' },
+    });
+    api.getPreferences = async () => ({
+      provider_icons: { 'codex-2': 'Shifted' },
+      provider_order: ['codex-0', 'codex-2'],
+      provider_balance_pins: { 'codex-0': '1' },
+    });
+    const ok = await reconcilePreferenceKeys(
+      client,
+      ['provider_icons', 'provider_balance_pins', 'provider_order'],
+      { loadIfMissing: true, requiredKeys: ['provider_icons'] },
+    );
+    assert.equal(ok, true);
+    assert.deepEqual(client.getQueryData<Record<string, unknown>>(QUERY_KEYS.preferences), {
+      provider_icons: { 'codex-2': 'Shifted' },
+      provider_order: ['codex-0', 'codex-2'],
+      provider_balance_pins: { 'codex-0': '1' },
+    });
+  } finally {
+    api.getPreferences = originalGet;
+    client.clear();
+  }
+});
+
+test('mergeApiConnectionBalancesResponse preserves distinct official providers sharing a grouped provider_id and filterEnabledConnectionBalances keeps anchor order', () => {
+  const dsReading = {
+    provider_id: 'codex-0',
+    official_provider: 'deepseek' as const,
+    display_name: 'Mixed',
+    name: 'Mixed',
+    base_url: 'https://api.deepseek.com/v1',
+    keys: [{ key_index: 0, key_mask: 'sk-…1', status: 'ok' as const, observed_at_ms: 100 }],
+  };
+  const ocReading = {
+    provider_id: 'codex-0',
+    official_provider: 'opencode-go' as const,
+    display_name: 'Mixed',
+    name: 'Mixed',
+    base_url: 'https://opencode.ai/zen/go/v1',
+    keys: [{ key_index: 1, key_mask: 'sk-…2', status: 'ok' as const, observed_at_ms: 100 }],
+  };
+  const dsUpdated = {
+    ...dsReading,
+    keys: [{ key_index: 0, key_mask: 'sk-…1', status: 'ok' as const, observed_at_ms: 200 }],
+  };
+  const merged = mergeApiConnectionBalancesResponse(
+    { providers: [dsReading, ocReading] },
+    { providers: [dsUpdated] },
+    { provider_id: 'codex-0', key_index: 0 },
+  );
+  assert.equal(merged.providers.length, 2);
+  assert.equal(merged.providers[0].official_provider, 'deepseek');
+  assert.equal(merged.providers[0].keys[0].observed_at_ms, 200);
+  assert.equal(merged.providers[1].official_provider, 'opencode-go');
+
+  const enabledMap = filterEnabledConnectionBalances(merged.providers, new Set(['codex-0']));
+  assert.equal(enabledMap.get('codex-0')?.official_provider, 'deepseek');
 });

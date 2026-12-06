@@ -206,7 +206,6 @@ export const ApiConnectionsPage: React.FC = () => {
     writeApiConnectionIcon,
     shiftCachedApiConnectionIcons,
     settleApiConnectionRow,
-    onCredentialsSaved: (id, sourceIndexes) => balanceKeyPins.reconcile(id, sourceIndexes),
   });
 
   // A drill-down link names the connection it wants opened. The effect resolves it
@@ -224,6 +223,7 @@ export const ApiConnectionsPage: React.FC = () => {
     const matched = apiConnections.find(
       (p) =>
         p.id.toLowerCase() === norm ||
+        p.connection_member_ids?.some((memberId) => memberId.toLowerCase() === norm) ||
         p.name?.toLowerCase() === norm ||
         p.upstream_name?.toLowerCase() === norm ||
         p.family?.toLowerCase() === norm
@@ -253,7 +253,7 @@ export const ApiConnectionsPage: React.FC = () => {
   const isRoutePollingActive = useIsRoutePollingActive();
   const balancesQuery = useQuery({
     queryKey: QUERY_KEYS.providerBalances,
-    queryFn: ({ signal }) => api.getProviderBalances({ signal }),
+    queryFn: ({ signal }) => api.getProviderBalances({ signal, connection: true }),
     staleTime: DEFAULT_SWR_STALE_TIME_MS,
     placeholderData: keepPreviousData,
     meta: { silent: true },
@@ -264,7 +264,7 @@ export const ApiConnectionsPage: React.FC = () => {
   });
 
   const refreshBalancesMutation = useMutation({
-    mutationFn: () => api.refreshProviderBalances(),
+    mutationFn: () => api.refreshProviderBalances({}, { connection: true }),
     onSuccess: (data) => updateApiConnectionBalancesCache(queryClient, data),
   });
 
@@ -317,7 +317,10 @@ export const ApiConnectionsPage: React.FC = () => {
     try {
       // A switch write settles before this runs, so the targeted read must also accept the row
       // when a later switch in the same burst has already turned it off.
-      const response = await api.refreshProviderBalances({ provider_id: apiConnection.id, include_disabled: true });
+      const response = await api.refreshProviderBalances(
+        { provider_id: apiConnection.id, include_disabled: true },
+        { connection: true },
+      );
       await updateApiConnectionBalancesCache(queryClient, response, { provider_id: apiConnection.id });
       const refreshed = response.providers[0];
       const failedKey = refreshed?.keys.find((key) => key.status === 'error');

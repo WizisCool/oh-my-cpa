@@ -655,3 +655,124 @@ func TestUpdateConfigAPIKeysAllowVertexSignaturesGroupSemantics(t *testing.T) {
 		}
 	})
 }
+
+func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
+	t.Run("enable_key_with_star_only_override_preserves_explicit_empty_over_group_exclusions", func(t *testing.T) {
+		raw := map[string]any{
+			"name":            "relay",
+			"base-url":        "https://relay.test/v1",
+			"excluded-models": []any{"legacy-*"},
+			"priority":        float64(5),
+			"keys": []any{
+				map[string]any{"api-key": "k1", "excluded-models": []any{"*"}, "priority": float64(9)},
+				map[string]any{"api-key": "k2", "excluded-models": []any{"legacy-*", "*"}},
+				map[string]any{"api-key": "k3"},
+			},
+		}
+		group := StoredConfigKeyGroupFromMap(raw)
+		ApplyGroupDisabledState(&group, false)
+		// Group defaults stay intact (legacy-* kept, priority kept).
+		if !reflect.DeepEqual(group.RawGroup["excluded-models"], []any{"legacy-*"}) || group.RawGroup["priority"] != float64(5) {
+			t.Fatalf("group defaults altered: %#v", group.RawGroup)
+		}
+		// k1 had explicit ["*"], so removing "*" MUST keep explicit [] rather than deleting the field
+		// and accidentally inheriting the group's ["legacy-*"].
+		if got, ok := group.RawKeys[0]["excluded-models"].([]any); !ok || len(got) != 0 {
+			t.Fatalf("k1 excluded-models = %#v, want explicit empty []", group.RawKeys[0]["excluded-models"])
+		}
+		if group.RawKeys[0]["priority"] != float64(9) {
+			t.Fatalf("k1 priority lost: %#v", group.RawKeys[0])
+		}
+		// k2 keeps its explicit ["legacy-*"] override even though it equals the group default.
+		if !reflect.DeepEqual(group.RawKeys[1]["excluded-models"], []any{"legacy-*"}) {
+			t.Fatalf("k2 excluded-models = %#v, want [legacy-*]", group.RawKeys[1]["excluded-models"])
+		}
+		// k3 had no override and stays inheriting.
+		if _, has := group.RawKeys[2]["excluded-models"]; has {
+			t.Fatalf("k3 gained unexpected override: %#v", group.RawKeys[2])
+		}
+	})
+
+	t.Run("span_bounds_and_runtime_view_preserve_group_membership", func(t *testing.T) {
+		stored := `[{"name":"team","base-url":"https://relay.test/v1","keys":[{"api-key":"k1"},{"api-key":"k2"}]},{"name":"solo","base-url":"https://solo.test/v1","keys":[{"api-key":"k3"}]}]`
+		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://relay.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://relay.test/v1"},{"api-key":"k3","auth-index":"a3","base-url":"https://solo.test/v1"}]}`
+		gateway := &groupsGateway{family: "codex", stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Bounds safety on ConfigKeyGroupSpan.
+		if _, _, ok := ConfigKeyGroupSpan(entries, -1); ok {
+			t.Fatal("negative index matched a group span")
+		}
+		if _, _, ok := ConfigKeyGroupSpan(entries, len(entries)); ok {
+			t.Fatal("out-of-bounds index matched a group span")
+		}
+		start, end, ok := ConfigKeyGroupSpan(entries, 1)
+		if !ok || start != 0 || end != 2 {
+			t.Fatalf("span for index 1 = [%d,%d) ok=%t, want [0,2) true", start, end, ok)
+		}
+		// Cloning via ProviderRuntimeView + CopyRuntimeMetadataFrom (used by StateCoordinator)
+		// must preserve SameConfigKeyGroup membership.
+		cloned := make([]ConfigAPIKey, len(entries))
+		for i, entry := range entries {
+			cloned[i] = entry.ProviderRuntimeView()
+			cloned[i].CopyRuntimeMetadataFrom(entry)
+		}
+		if !SameConfigKeyGroup(cloned[0], cloned[1]) || SameConfigKeyGroup(cloned[1], cloned[2]) {
+			t.Fatal("runtime clone lost v8 group membership")
+		}
+	})
+
+	t.Run("openai_compat_duplicate_keys_keep_distinct_runtime_auth_indexes_in_order", func(t *testing.T) {
+		provider := OpenAICompatibility{
+			Name: "dup",
+			APIKeyEntries: []APIKeyEntry{
+				{APIKey: "same-key"},
+				{APIKey: "same-key"},
+			},
+		}
+		runtime := OpenAICompatibility{
+			Name: "dup",
+			APIKeyEntries: []APIKeyEntry{
+				{APIKey: "same-key", AuthIndex: "auth-first"},
+				{APIKey: "same-key", AuthIndex: "auth-second"},
+			},
+		}
+		attachOpenAICompatRuntimeAuthIndexes(&provider, runtime)
+		if provider.APIKeyEntries[0].AuthIndex != "auth-first" || provider.APIKeyEntries[1].AuthIndex != "auth-second" {
+			t.Fatalf("duplicate key auth indexes collided: %#v", provider.APIKeyEntries)
+		}
+	})
+
+	t.Run("twin_check_compares_resolved_endpoints_not_implicit_wildcard", func(t *testing.T) {
+		// Group 0 uses implicit Gemini default endpoint; group 1 uses same key on an explicit relay URL.
+		stored := `[{"name":"official","keys":[{"api-key":"shared-gem-key"}]},{"name":"relay","base-url":"https://relay.test/v1","keys":[{"api-key":"shared-gem-key"}]}]`
+		runtime := `{"gemini-api-key":[{"api-key":"shared-gem-key","auth-index":"g-off","base-url":"https://generativelanguage.googleapis.com"},{"api-key":"shared-gem-key","auth-index":"g-rel","base-url":"https://relay.test/v1"}]}`
+		gateway := &groupsGateway{family: "gemini", stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		err := client.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			group.RawGroup["prefix"] = "official"
+			return &group, nil
+		})
+		if err != nil {
+			t.Fatalf("implicit default group falsely blocked by explicit relay group: %v", err)
+		}
+
+		// True same-endpoint twin (explicit default URL matching implicit default) must still be refused.
+		storedTwin := `[{"name":"official","keys":[{"api-key":"shared-gem-key"}]},{"name":"official-dup","base-url":"https://generativelanguage.googleapis.com/","keys":[{"api-key":"shared-gem-key"}]}]`
+		runtimeTwin := `{"gemini-api-key":[{"api-key":"shared-gem-key","auth-index":"g-off","base-url":"https://generativelanguage.googleapis.com"}]}`
+		twinGateway := &groupsGateway{family: "gemini", stored: storedTwin, runtime: runtimeTwin}
+		twinClient := newGroupsClient(t, twinGateway)
+
+		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			return &group, nil
+		})
+		if !errors.Is(err, ErrProviderSourceConflict) {
+			t.Fatalf("true same-endpoint twin err = %v, want ErrProviderSourceConflict", err)
+		}
+	})
+}

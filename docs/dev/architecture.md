@@ -166,12 +166,16 @@ HTTPS endpoints with same-origin redirect guards and fixed local diagnostics: De
 `https://api.deepseek.com/user/balance` and OpenCode Go's
 `https://opencode.ai/inference/go/v1/usage` (Go lanes only, not Zen) with each provider
 API key, and OpenRouter's
-`https://openrouter.ai/api/v1/credits` with an OpenRouter management key. The management
-key is account-level and never serves requests, so it is not a CPA field: OMC stores it
-per provider row, sealed with the instance cipher in a positional overlay that moves with
-the row's other metadata, and accepts it write-only (a read reports only that it is set
-and, in the key-management projection, its mask). OpenRouter's balance stays off until
-that key is stored. Authenticated console administrators can run checks manually, and
+`https://openrouter.ai/api/v1/credits` with an OpenRouter management key. The management key is account-level and never serves requests, so it is not a CPA field:
+OMC historically stored it per flat provider row, sealed with the instance cipher in a
+positional overlay that moves with the row's other metadata, and accepts it write-only
+(a read reports only that it is set and, in the key-management projection, its mask). On
+grouped connection reads and refreshes (`?connection=true`), the connection's anchor row
+key is authoritative; when the anchor has no key, a single unambiguous legacy key stored
+on continuation member rows is reused, whereas distinct legacy keys across members refuse
+targeted reads and refreshes (`409 provider_balance_key_ambiguous`) until the operator
+saves one account key on the connection. OpenRouter's balance stays off until that key is
+stored. Authenticated console administrators can run checks manually, and
 OMC can refresh eligible stored connections on the scheduled quota interval. The public
 demo does not run live refreshes. Stored refreshes follow the stored route
 (`direct`/`none`, an explicit `proxy_url`, or OMC's inherited outbound proxy policy; the

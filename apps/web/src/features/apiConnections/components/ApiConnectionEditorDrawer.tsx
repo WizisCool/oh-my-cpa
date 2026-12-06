@@ -389,9 +389,7 @@ export function ApiConnectionEditorDrawer({
                 required
                 disabled={createApiConnectionMutation.isPending || updateApiConnectionMutation.isPending}
                 extra={editingApiConnection && formFamily !== editingApiConnection.family
-                  ? t(formFamily !== 'openai-compatibility' && formKeys.length > 1
-                    ? 'pro.family_change_keys_hint'
-                    : 'pro.family_change_hint')
+                  ? t('pro.family_change_hint')
                   : undefined}
               >
                 <Select
@@ -632,10 +630,6 @@ export function ApiConnectionEditorDrawer({
                     {t('pro.test_all')}
                   </Button>
                 </div>
-
-                {formFamily !== 'openai-compatibility' && formKeys.length > 1 && (
-                  <div className={styles['section-note']}>{t('pro.keys_split_hint')}</div>
-                )}
 
                 {/* Key Cards List */}
                 <div className={styles['item-list']}>
