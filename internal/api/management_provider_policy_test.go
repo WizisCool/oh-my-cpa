@@ -30,6 +30,7 @@ func listedProvider(t *testing.T, fixture providerTestFixture, id string) Provid
 }
 
 func TestProviderRuntimePolicyRoundTrip(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.codexProviders = []map[string]any{{
@@ -107,6 +108,7 @@ func TestProviderRuntimePolicyRoundTrip(t *testing.T) {
 
 // A client that never carried the policy must not erase one.
 func TestProviderUpdateWithoutPolicyKeepsStoredPolicy(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.oaiProviders = []map[string]any{{
@@ -138,6 +140,7 @@ func TestProviderUpdateWithoutPolicyKeepsStoredPolicy(t *testing.T) {
 }
 
 func TestProviderPolicyRefusesWhatCPAWouldSkipOrReject(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.codexProviders = []map[string]any{{"api-key": "sk-codex-1", "auth-index": "cx-1", "base-url": "https://codex.test/v1"}}
@@ -189,6 +192,7 @@ func TestProviderPolicyRefusesWhatCPAWouldSkipOrReject(t *testing.T) {
 }
 
 func TestProviderVertexErrorRulesRoundTripAndGroupSemantics(t *testing.T) {
+	t.Parallel()
 	t.Run("standalone", func(t *testing.T) {
 		fixture := newProviderTestFixture(t)
 		fixture.state.mu.Lock()
@@ -340,6 +344,7 @@ func TestProviderVertexErrorRulesRoundTripAndGroupSemantics(t *testing.T) {
 }
 
 func TestProviderVertexInteractionsRoundTrip(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	vertexList := []map[string]any{{
 		"api-key": "sk-vertex-1", "auth-index": "vx-1", "base-url": "https://vertex.test/v1",
@@ -379,6 +384,7 @@ func TestProviderVertexInteractionsRoundTrip(t *testing.T) {
 // native-tool-search is a Claude key's own setting: the console lists it as a
 // Claude switch and stores it under CPA's wire name on that key.
 func TestClaudeKeyStoresNativeToolSearch(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	*fixture.state.providerList("claude") = []map[string]any{{"api-key": "sk-claude-1", "auth-index": "cl-1", "base-url": "https://claude.test"}}
@@ -403,6 +409,7 @@ func TestClaudeKeyStoresNativeToolSearch(t *testing.T) {
 }
 
 func TestProviderAllowVertexSignaturesGeminiAndInteractions(t *testing.T) {
+	t.Parallel()
 	for _, family := range []string{"gemini", "interactions"} {
 		t.Run(family, func(t *testing.T) {
 			fixture := newProviderTestFixture(t)
@@ -485,6 +492,7 @@ func TestProviderAllowVertexSignaturesGeminiAndInteractions(t *testing.T) {
 }
 
 func TestProviderConnectionPoolGroupAndKeyEdits(t *testing.T) {
+	t.Parallel()
 	for _, family := range []string{"codex", openAICompatibilityFamily} {
 		t.Run(family, func(t *testing.T) {
 			id := idPrefixForFamily(family) + "0"
@@ -563,6 +571,7 @@ func TestProviderConnectionPoolGroupAndKeyEdits(t *testing.T) {
 }
 
 func TestProviderConnectionPoolTrimsIdleTimeout(t *testing.T) {
+	t.Parallel()
 	pool, isSet, err := parseProviderPoolEdit(json.RawMessage(`{"idle_conn_timeout":" 60s "}`))
 	if err != nil || !isSet || pool == nil || pool.IdleConnTimeout == nil {
 		t.Fatalf("parse trimmed timeout = %#v, set=%v, err=%v", pool, isSet, err)
@@ -573,6 +582,7 @@ func TestProviderConnectionPoolTrimsIdleTimeout(t *testing.T) {
 }
 
 func TestProviderConnectionPoolRejectsInvalidEditsBeforeWriting(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{`false`, `[]`, `{"unknown":true}`, `{"idle_conn_timeout":"forever"}`, `{"max_idle_conns_per_host":1.5}`} {
 		t.Run(raw, func(t *testing.T) {
 			fixture := newProviderTestFixture(t)
@@ -590,6 +600,7 @@ func TestProviderConnectionPoolRejectsInvalidEditsBeforeWriting(t *testing.T) {
 }
 
 func TestOpenAICompatibleKeyRotationPreservesStoredPool(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	var groups []map[string]any
 	if err := json.Unmarshal([]byte(`[{"name":"team","base-url":"https://relay.test","connection-pool":{"enabled":true},"keys":[{"api-key":"pool-one","connection-pool":{"enabled":false}},{"api-key":"pool-two"}]}]`), &groups); err != nil {

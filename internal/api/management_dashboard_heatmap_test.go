@@ -49,6 +49,7 @@ func dayFor(zone *time.Location, at time.Time) string {
 }
 
 func TestTokenHeatmapRequiresAKnownTimezone(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 
 	// Explicit over-long and unknown zones are refused rather than defaulted to UTC. A
@@ -64,6 +65,7 @@ func TestTokenHeatmapRequiresAKnownTimezone(t *testing.T) {
 }
 
 func TestTokenHeatmapDescribesARollingYearOfWeeks(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	body := getHeatmapJSON(t, client, heatmapURL(baseURL, "?tz=UTC"))
 
@@ -140,6 +142,7 @@ func TestTokenHeatmapDescribesARollingYearOfWeeks(t *testing.T) {
 }
 
 func TestTokenHeatmapFoldsDaysOnTheViewersCalendar(t *testing.T) {
+	t.Parallel()
 	// Kolkata is UTC+5:30, so local midnight is at 18:30 UTC. An implementation that
 	// grouped by an offset-shifted hour would put both of these records on one day.
 	kolkata, err := time.LoadLocation("Asia/Kolkata")
@@ -179,6 +182,7 @@ func TestTokenHeatmapFoldsDaysOnTheViewersCalendar(t *testing.T) {
 }
 
 func TestTokenHeatmapReportsMissingStoredUsageAsNull(t *testing.T) {
+	t.Parallel()
 	// Nothing captured: the marker must be an explicit null. Zero would claim the
 	// whole strip had been recorded since the epoch, which is the difference the
 	// client paints between "no stored usage" and "a quiet day".
@@ -211,6 +215,7 @@ func TestTokenHeatmapReportsMissingStoredUsageAsNull(t *testing.T) {
 }
 
 func TestTokenHeatmapCountsEachRecordOnceAcrossRollupAndTail(t *testing.T) {
+	t.Parallel()
 	// The panel folds the detail table only, and the case it must survive is a record
 	// that arrives after its own hour has already been rolled up: a hybrid read would
 	// take that hour from the rollup and the record again from the tail.
@@ -243,6 +248,7 @@ func TestTokenHeatmapCountsEachRecordOnceAcrossRollupAndTail(t *testing.T) {
 }
 
 func TestTokenHeatmapWindowsMatchTheRequestListWindowForTheSameDay(t *testing.T) {
+	t.Parallel()
 	// A cell's total and the request list it opens must describe the same interval.
 	// The check is end-to-end: the strip's own bounds are used as the request list's
 	// query, and the list must answer with exactly the requests the strip counted -
@@ -301,6 +307,7 @@ func TestTokenHeatmapWindowsMatchTheRequestListWindowForTheSameDay(t *testing.T)
 }
 
 func TestTokenHeatmapKeepsFutureTrafficOutOfToday(t *testing.T) {
+	t.Parallel()
 	// An upstream clock running ahead, or a request logged early, must not inflate
 	// today's total: the final window stops at the read instant.
 	client, baseURL, repo := startDashboardTestServer(t, nil)
@@ -323,6 +330,7 @@ func TestTokenHeatmapKeepsFutureTrafficOutOfToday(t *testing.T) {
 }
 
 func TestHeatmapDayWindowsSurviveAMidnightDaylightSavingStart(t *testing.T) {
+	t.Parallel()
 	// Chile springs forward at local midnight: 2020-09-06 has no 00:00, and Go resolves that civil
 	// date to 2020-09-05 23:00. An implementation that walked the span with AddDate therefore emitted
 	// 2020-09-05 a second time and never emitted 2020-09-06 - a grid that reports 371 days while

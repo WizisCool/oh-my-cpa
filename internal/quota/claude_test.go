@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseClaudeResetGrantsRejectsMalformedBlock(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name string
 		raw  string
@@ -30,6 +31,7 @@ func TestParseClaudeResetGrantsRejectsMalformedBlock(t *testing.T) {
 }
 
 func TestParseClaudeResetGrantsAcceptsEmptyEndsAtString(t *testing.T) {
+	t.Parallel()
 	raw := `{"cedar_ember":{"eligible":true,"grants":[
 		{"id":"grant-empty","label":"Launch","resets_total":2,"resets_left":1,"ends_at":""},
 		{"id":"grant-space","label":"Bonus","resets_total":1,"resets_left":1,"ends_at":"   "}
@@ -44,6 +46,7 @@ func TestParseClaudeResetGrantsAcceptsEmptyEndsAtString(t *testing.T) {
 }
 
 func TestClaudeSnapshotPlanRecognizesOnlyKnownPlanHints(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ org, tier, wantType string }{
 		{"claude_pro", "", "pro"},
 		{"claude_team", "default_claude_max_5x", "team_premium"},
@@ -67,6 +70,7 @@ func TestClaudeSnapshotPlanRecognizesOnlyKnownPlanHints(t *testing.T) {
 }
 
 func TestParseClaudeProfilePlans(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name      string
 		raw       string

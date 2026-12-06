@@ -12,6 +12,7 @@ import (
 )
 
 func TestVertexOAuthAliasOverridesRoundTripAndReadback(t *testing.T) {
+	t.Parallel()
 	for _, initial := range []bool{false, true} {
 		t.Run(fmt.Sprint(initial), func(t *testing.T) {
 			var mu sync.Mutex
@@ -88,6 +89,7 @@ func TestVertexOAuthAliasOverridesRoundTripAndReadback(t *testing.T) {
 }
 
 func TestVertexCredentialAliasOverridesPreserveAndClear(t *testing.T) {
+	t.Parallel()
 	for _, value := range []bool{false, true} {
 		t.Run(fmt.Sprint(value), func(t *testing.T) {
 			upstream, stored := vertexOpenAPIUpstream(t)

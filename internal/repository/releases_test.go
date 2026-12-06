@@ -26,6 +26,7 @@ func releaseTestRepository(t *testing.T) *Repository {
 }
 
 func TestReleaseIndexReplacesAsAUnit(t *testing.T) {
+	t.Parallel()
 	repository := releaseTestRepository(t)
 	ctx := context.Background()
 
@@ -63,6 +64,7 @@ func TestReleaseIndexReplacesAsAUnit(t *testing.T) {
 }
 
 func TestReplacingTheSourceDoesNotMixTwoFeeds(t *testing.T) {
+	t.Parallel()
 	repository := releaseTestRepository(t)
 	ctx := context.Background()
 
@@ -106,6 +108,7 @@ func TestReplacingTheSourceDoesNotMixTwoFeeds(t *testing.T) {
 }
 
 func TestReleaseFailureKeepsTheLastSuccessfulIndex(t *testing.T) {
+	t.Parallel()
 	repository := releaseTestRepository(t)
 	ctx := context.Background()
 
@@ -170,6 +173,7 @@ func TestReleaseFailureKeepsTheLastSuccessfulIndex(t *testing.T) {
 }
 
 func TestClearReleaseCheckValidatorsDropsStoredEtags(t *testing.T) {
+	t.Parallel()
 	repository := releaseTestRepository(t)
 	ctx := context.Background()
 
@@ -196,6 +200,7 @@ func TestClearReleaseCheckValidatorsDropsStoredEtags(t *testing.T) {
 }
 
 func TestReleaseUnknownProductIsRefused(t *testing.T) {
+	t.Parallel()
 	repository := releaseTestRepository(t)
 	ctx := context.Background()
 
@@ -211,6 +216,7 @@ func TestReleaseUnknownProductIsRefused(t *testing.T) {
 }
 
 func TestReleaseCheckStateWithoutARowIsNotAnError(t *testing.T) {
+	t.Parallel()
 	repository := releaseTestRepository(t)
 	state, err := repository.GetReleaseCheckState(context.Background(), ReleaseProductOMC)
 	if err != nil {
@@ -225,6 +231,7 @@ func TestReleaseCheckStateWithoutARowIsNotAnError(t *testing.T) {
 }
 
 func TestReleasePrereleaseFlagRoundTrips(t *testing.T) {
+	t.Parallel()
 	repository := releaseTestRepository(t)
 	ctx := context.Background()
 
@@ -251,6 +258,7 @@ func TestReleasePrereleaseFlagRoundTrips(t *testing.T) {
 }
 
 func TestDatabaseFactsAreObservedNotAssumed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// The page used to print "WAL driver" as a constant, which was a claim about the
@@ -301,6 +309,7 @@ func TestDatabaseFactsAreObservedNotAssumed(t *testing.T) {
 }
 
 func TestDataVolumesCountWhatIsStored(t *testing.T) {
+	t.Parallel()
 	repository := releaseTestRepository(t)
 	ctx := context.Background()
 
@@ -335,6 +344,7 @@ func TestDataVolumesCountWhatIsStored(t *testing.T) {
 // file opened a fresh database and asserted the columns existed, which the initial creation
 // satisfies without exercising either upgrade at all.
 func TestReleaseColumnsConvergeFromBothMigrationHistories(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name string
 		// preparing mutates the schema after 024 has been applied, reproducing one history.
@@ -405,6 +415,7 @@ func TestReleaseColumnsConvergeFromBothMigrationHistories(t *testing.T) {
 // that the truncation flag lives in its own migration - because the general rule cannot be
 // checked from inside the code that embeds the files.
 func TestMigrationsAreNotEditedAfterRelease(t *testing.T) {
+	t.Parallel()
 	initial, err := migrations.Files.ReadFile("024_release_index.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -479,6 +490,7 @@ func openDatabaseAtMigration(t *testing.T, through int) *DB {
 // assertion is on the observable outcome of a failed publish: the previous coherent snapshot stands
 // rather than a mixture of the two.
 func TestPublishReleaseSnapshotIsAtomic(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repository := releaseTestRepository(t)
 

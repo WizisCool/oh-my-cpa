@@ -20,6 +20,7 @@ func sourceFixtureTrace() Trace {
 }
 
 func TestDataReferencesDescribeStableSelectableRows(t *testing.T) {
+	t.Parallel()
 	trace := sourceFixtureTrace()
 	sources := findTraceDataSources(trace)
 	if len(sources) != 1 || sources[0].CallID != trace.ID || sources[0].Path != "data.groups" || sources[0].Rows != 1 || !reflect.DeepEqual(sources[0].Fields, []string{"key", "requests"}) {
@@ -48,6 +49,7 @@ func TestDataReferencesDescribeStableSelectableRows(t *testing.T) {
 }
 
 func TestDataReferencesHandleSQLAndBoundMetadata(t *testing.T) {
+	t.Parallel()
 	for _, data := range []string{
 		`{"columns":["model","requests"],"rows":[["m",1]]}`,
 		`{"columns":["model","requests"],"rows":[]}`,
@@ -93,6 +95,7 @@ func TestDataReferencesHandleSQLAndBoundMetadata(t *testing.T) {
 // TestDataRowsReadPositionalSQLRowsByTheirColumns: a SQL result's rows are arrays beside a column
 // list, and an interface reads them by column name like any other rows.
 func TestDataRowsReadPositionalSQLRowsByTheirColumns(t *testing.T) {
+	t.Parallel()
 	trace := Trace{ID: "sql", Name: "database_query", Result: capability.Result{Status: "success", Data: json.RawMessage(`{"columns":["model","requests"],"rows":[["m",1],["n",2]]}`)}}
 	runtime := newTestRuntime(t)
 	if err := runtime.save(context.Background(), &Conversation{ID: "conversation", Turns: []Turn{{Traces: []Trace{trace}}}}); err != nil {
@@ -106,6 +109,7 @@ func TestDataRowsReadPositionalSQLRowsByTheirColumns(t *testing.T) {
 }
 
 func TestRuntimeKeepsReferencesPrivateAndUsesThemAfterCompaction(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	executions := 0
 	type fixtureData struct {
@@ -172,6 +176,7 @@ func TestRuntimeKeepsReferencesPrivateAndUsesThemAfterCompaction(t *testing.T) {
 }
 
 func TestCompletedHistoryPreservesOperationRefusalsAndImages(t *testing.T) {
+	t.Parallel()
 	turn := Turn{User: "change it", Reply: "The operation was declined.", Images: []gateway.AgentImage{{ID: "image"}}, Traces: []Trace{
 		{Name: "fixture_write", Result: capability.Result{Status: "rejected", OperationID: "operation_declined"}},
 		{Name: "fixture_write", Result: capability.Result{Status: "uncertain", OperationID: "operation_unknown"}},
@@ -187,6 +192,7 @@ func TestCompletedHistoryPreservesOperationRefusalsAndImages(t *testing.T) {
 // upstream failed, before a Stop, or before the run was found stale must not vanish from the
 // history, or the model can propose the same change again and never answer "did it apply?".
 func TestCompletedHistoryCarriesTheWritesOfAnUnsuccessfulTurn(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"error", "interrupted"} {
 		t.Run(status, func(t *testing.T) {
 			runtime := newTestRuntime(t)
@@ -225,6 +231,7 @@ func TestCompletedHistoryCarriesTheWritesOfAnUnsuccessfulTurn(t *testing.T) {
 // replayed as the call it was, with its result, and the reference it reads is kept ahead of the
 // others when the list is cut.
 func TestCompletedHistoryReplaysPresentedInterfacesAndBoundsOutcomes(t *testing.T) {
+	t.Parallel()
 	trace := sourceFixtureTrace()
 	reference := createDataReferenceID(trace.ID, "data.groups")
 	turn := Turn{User: "count", Traces: []Trace{}}

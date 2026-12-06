@@ -8,6 +8,7 @@ import (
 )
 
 func TestLiveExecutionIsNotCrashUncertainty(t *testing.T) {
+	t.Parallel()
 	executor := newTestExecutor(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})

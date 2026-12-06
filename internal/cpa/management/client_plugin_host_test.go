@@ -12,6 +12,7 @@ import (
 )
 
 func TestPluginResourcePathAcceptsOnlyAPluginsOwnTree(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw      string
 		pluginID string
@@ -37,6 +38,7 @@ func TestPluginResourcePathAcceptsOnlyAPluginsOwnTree(t *testing.T) {
 }
 
 func TestPluginRoutePathPermitsNativeTreesButRefusesArbitraryTargets(t *testing.T) {
+	t.Parallel()
 	allowed := []string{
 		"/v0/management/config",
 		"/v0/management/auth-files/models",
@@ -74,6 +76,7 @@ func TestPluginRoutePathPermitsNativeTreesButRefusesArbitraryTargets(t *testing.
 }
 
 func TestPluginHostNativeWriteClassification(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"/v0/management/config.yaml", "/v0/management/api-keys", "/v0/management/auth-files/status", "/v0/management/plugins/example", "/v0/management/plugins/example/config", "/v0/management/plugins/example/enabled", "/v0/management/plugins/store/example/install", "/v8/management/config/api-keys", "/v8/management/credentials/status"} {
 		if !IsPluginHostNativeWrite("PATCH", route) {
 			t.Errorf("native write not classified: %s", route)
@@ -90,6 +93,7 @@ func TestPluginHostNativeWriteClassification(t *testing.T) {
 }
 
 func TestPluginHostTransportKeepsCredentialsOnTheirSurface(t *testing.T) {
+	t.Parallel()
 	var calls []struct{ path, authorization, managementKey, cookie, query string }
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/v8/management/config/config-version" {
@@ -141,6 +145,7 @@ func TestPluginHostTransportKeepsCredentialsOnTheirSurface(t *testing.T) {
 // CPA bans a client address after repeated failed management authentications,
 // and every hosted page reaches CPA from this process's address.
 func TestPluginHostJudgesPageCredentialsWithoutSpendingCPAAttempts(t *testing.T) {
+	t.Parallel()
 	var managementCalls, rejectedByCPA int
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") != "Bearer synthetic-server-key" || request.Header.Get("X-Management-Key") != "" {
@@ -203,6 +208,7 @@ func TestPluginHostJudgesPageCredentialsWithoutSpendingCPAAttempts(t *testing.T)
 }
 
 func TestPluginHostTransportNeverFollowsRedirects(t *testing.T) {
+	t.Parallel()
 	var hasFollowed bool
 	target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) { hasFollowed = true }))
 	defer target.Close()
@@ -226,6 +232,7 @@ func TestPluginHostTransportNeverFollowsRedirects(t *testing.T) {
 }
 
 func TestPluginHostNativeWriteRefusesWithoutLegacyBackup(t *testing.T) {
+	t.Parallel()
 	writes := 0
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch {
@@ -250,6 +257,7 @@ func TestPluginHostNativeWriteRefusesWithoutLegacyBackup(t *testing.T) {
 }
 
 func TestPluginHostTransportBoundsResponseBodies(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/v8/management/config/config-version" {
 			writer.Write([]byte("8"))

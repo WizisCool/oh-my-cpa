@@ -21,6 +21,7 @@ import (
 )
 
 func TestMigrationBackupRecoversInterruptedAttempt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	directory := t.TempDir()
 	backupDir := filepath.Join(directory, "backups")
@@ -125,6 +126,7 @@ func TestMigrationBackupRecoversInterruptedAttempt(t *testing.T) {
 }
 
 func TestMigrationBackupReadsLegacyEnvelope(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	directory := t.TempDir()
 	sourcePath := filepath.Join(directory, "source.db")
@@ -173,6 +175,7 @@ func TestMigrationBackupReadsLegacyEnvelope(t *testing.T) {
 }
 
 func TestMigrationBackupStreamAuthentication(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	directory := t.TempDir()
 	cipher, err := appcrypto.New("01234567890123456789012345678901")

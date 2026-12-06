@@ -1,4 +1,5 @@
 import type { BackupAuthorization, BackupArchive, BackupAutomation, BackupAutomationInput, DatabaseBackupJob, DatabaseBackupsResponse } from '../types/databaseBackup';
+import { registerTestResetter } from '../utils/testReset';
 import type {
   RoutingBoard,
   RoutingModels,
@@ -475,6 +476,14 @@ export interface AuthSession {
 const DEMO_AUTH_STORAGE_KEY = 'omc:demo-authenticated:v1';
 let hasDemoSessionFallback = false;
 let hasDemoStorageWriteFailure = false;
+
+registerTestResetter(() => {
+  unauthorizedHandler = undefined;
+  demoNoticeHandler = undefined;
+  demoRefusalLabel = undefined;
+  hasDemoSessionFallback = false;
+  hasDemoStorageWriteFailure = false;
+});
 
 function readDemoSession(): boolean {
   if (hasDemoStorageWriteFailure) return hasDemoSessionFallback;

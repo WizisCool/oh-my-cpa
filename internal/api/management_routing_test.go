@@ -178,6 +178,7 @@ func readRoutingBoardReply(t *testing.T, client *http.Client, baseURL string) ro
 }
 
 func TestRoutingBoardPreservesCredentialOAuthPortalIdentity(t *testing.T) {
+	t.Parallel()
 	fixture := newRoutingFixtureCPA()
 	fixture.files = []map[string]any{
 		{"name": "qoder-global.json", "provider": "qoder", "oauth_provider": "Qoder"},
@@ -234,6 +235,7 @@ func effectiveKeyPriority(group, key map[string]any) float64 {
 // A plan moves provider keys and changes settings in one backed-up config write
 // that keeps every field it did not name, then patches each credential in turn.
 func TestRoutingPlanAppliesAsOneConfigWriteAndVerifiedCredentialPatches(t *testing.T) {
+	t.Parallel()
 	fixture := newRoutingFixtureCPA()
 	client, baseURL, repo := startDashboardTestServer(t, fixture.serve)
 
@@ -320,6 +322,7 @@ func TestRoutingPlanAppliesAsOneConfigWriteAndVerifiedCredentialPatches(t *testi
 // A plan quoting a board that has since changed, or one whose audit cannot be
 // recorded, writes nothing at all.
 func TestRoutingPlanRefusesStaleRevisionAndUnauditedWrite(t *testing.T) {
+	t.Parallel()
 	fixture := newRoutingFixtureCPA()
 	client, baseURL, repo := startDashboardTestServer(t, fixture.serve)
 	board := readRoutingBoardReply(t, client, baseURL)
@@ -358,6 +361,7 @@ func TestRoutingPlanRefusesStaleRevisionAndUnauditedWrite(t *testing.T) {
 // A credential write the gateway accepts but does not persist is reported as
 // uncertain, and the credentials after it are not attempted.
 func TestRoutingPlanReportsUnverifiedCredentialAndStops(t *testing.T) {
+	t.Parallel()
 	fixture := newRoutingFixtureCPA()
 	fixture.isDroppingFields = true
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
@@ -391,6 +395,7 @@ func TestRoutingPlanReportsUnverifiedCredentialAndStops(t *testing.T) {
 // its family's built-in list, minus exclusions, under its prefix; a credential's
 // registered models; and a credential that cannot be read is unknown, not empty.
 func TestRoutingModelsNamesEachMembersCallableModels(t *testing.T) {
+	t.Parallel()
 	fixture := newRoutingFixtureCPA()
 	for index := 0; index < 2000; index++ {
 		fixture.files = append(fixture.files, map[string]any{
@@ -434,6 +439,7 @@ func TestRoutingModelsNamesEachMembersCallableModels(t *testing.T) {
 }
 
 func TestRoutingModelsRefusesUnreadableSources(t *testing.T) {
+	t.Parallel()
 	for _, endpoint := range []string{
 		"/v0/management/claude-api-key",
 		"/v0/management/openai-compatibility",
@@ -457,6 +463,7 @@ func TestRoutingModelsRefusesUnreadableSources(t *testing.T) {
 }
 
 func TestPatchRoutingBodyLimitAcceptsBetween1MiBAnd2MiBAndRejectsAbove2MiB(t *testing.T) {
+	t.Parallel()
 	fixture := newRoutingFixtureCPA()
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 
@@ -497,6 +504,7 @@ func TestPatchRoutingBodyLimitAcceptsBetween1MiBAnd2MiBAndRejectsAbove2MiB(t *te
 }
 
 func TestDeleteRoutingSessionAffinity(t *testing.T) {
+	t.Parallel()
 	t.Run("success_and_validation_and_error_mapping", func(t *testing.T) {
 		var mode string
 		var seenQuery string

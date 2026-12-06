@@ -16,6 +16,7 @@ import (
 )
 
 func TestAgentCredentialReadProjectsSafeLifecycleSummariesOnly(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ code, wantCode string }{
 		{"invalid_grant", "invalid_grant"},
 		{"refresh_outcome_unknown", "refresh_outcome_unknown"},
@@ -136,6 +137,7 @@ func TestAgentCredentialReadProjectsSafeLifecycleSummariesOnly(t *testing.T) {
 }
 
 func TestAgentSIWCUseSwitchPreviewRejectsOtherFamilies(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v8/management/config/config-version" {
 			fmt.Fprint(w, "8")
@@ -178,6 +180,7 @@ func TestAgentSIWCUseSwitchPreviewRejectsOtherFamilies(t *testing.T) {
 }
 
 func TestSIWCPolicyTargetRequiresBindingForActivation(t *testing.T) {
+	t.Parallel()
 	file := management.AuthFile{Provider: "codex"}
 	if management.CredentialPolicyFieldsApplicable(file, map[string]any{"use_siwc": true}) {
 		t.Fatal("unbound activation is applicable")
@@ -188,6 +191,7 @@ func TestSIWCPolicyTargetRequiresBindingForActivation(t *testing.T) {
 }
 
 func TestOAuthCapabilitiesExposeCopilot(t *testing.T) {
+	t.Parallel()
 	service := &Service{}
 	registry := capability.NewRegistry()
 	if err := service.registerOAuth(registry); err != nil {

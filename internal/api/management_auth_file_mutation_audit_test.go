@@ -8,6 +8,7 @@ import (
 )
 
 func TestCredentialMutationsRespectAuditPhases(t *testing.T) {
+	t.Parallel()
 	for _, mutation := range []struct {
 		name   string
 		action string

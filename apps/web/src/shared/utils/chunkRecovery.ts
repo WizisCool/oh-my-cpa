@@ -1,3 +1,5 @@
+import { registerTestResetter } from './testReset';
+
 const CHUNK_RELOAD_STORAGE_KEY = 'omc:chunk-reload:v1';
 const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
 const RESUME_PRELOAD_GRACE_MS = 5_000;
@@ -27,6 +29,12 @@ let reloadPending: PendingReloadState | null = null;
 let lastResumeGrace: ResumeGraceState | null = null;
 const suppressedPreloadErrors = new WeakSet<object>();
 const activeOptionalPreloads = new Set<Promise<void>>();
+
+registerTestResetter(() => {
+  reloadPending = null;
+  lastResumeGrace = null;
+  activeOptionalPreloads.clear();
+});
 
 function drainMicrotasks(ticks: number): Promise<void> {
   let chain = Promise.resolve();

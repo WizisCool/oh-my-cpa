@@ -3,6 +3,7 @@ package quota
 import "testing"
 
 func TestSelectWindowUsageMatchesMeteredFamilies(t *testing.T) {
+	t.Parallel()
 	groups := []ModelWindowUsage{
 		{Model: "anthropic/claude-sonnet-4-5-20250929", Usage: WindowUsage{Requests: 2, PricedRequests: 1, Tokens: 100, CostNanos: 1000}},
 		{Model: "claude-3-5-sonnet-20241022", Usage: WindowUsage{Requests: 1, PricedRequests: 1, Tokens: 50, CostNanos: 500}},
@@ -34,6 +35,7 @@ func TestSelectWindowUsageMatchesMeteredFamilies(t *testing.T) {
 }
 
 func TestSelectWindowUsageKeepsMatchedTrafficAndNamesUnknownScope(t *testing.T) {
+	t.Parallel()
 	window := QuotaWindow{Scope: "group", ModelFamilies: []string{"gemini"}}
 	groups := []ModelWindowUsage{{Model: "gemini-3-pro", Usage: WindowUsage{Requests: 1, Tokens: 100}}, {Model: "fast-alias", Usage: WindowUsage{Requests: 1, Tokens: 100}}}
 	if actual, reason := SelectWindowUsage(window, groups); reason != "" || actual.Requests != 1 || actual.UnmatchedRequests != 1 || actual.Tokens != 100 {
@@ -53,6 +55,7 @@ func TestSelectWindowUsageKeepsMatchedTrafficAndNamesUnknownScope(t *testing.T) 
 }
 
 func TestSelectWindowUsageRecognizesFableAndReasoningFamilies(t *testing.T) {
+	t.Parallel()
 	fable := QuotaWindow{ID: "seven_day_fable", Scope: "model", Model: "fable"}
 	groups := []ModelWindowUsage{
 		{Model: "anthropic/claude-fable-5-1", Usage: WindowUsage{Requests: 4, Tokens: 400}},

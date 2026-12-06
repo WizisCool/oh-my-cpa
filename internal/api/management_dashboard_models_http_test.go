@@ -42,6 +42,7 @@ func describeGroups(groups []dashboardModelUsage) string {
 // the request and them - the window parsing, the repository, the DTO, the status codes.
 
 func TestDashboardModelsRequiresAuthentication(t *testing.T) {
+	t.Parallel()
 	_, baseURL, _ := startDashboardTestServer(t, nil)
 	// A bare client with no session cookie. The endpoint is a window over stored request history, so an
 	// unauthenticated read must not be answered.
@@ -56,6 +57,7 @@ func TestDashboardModelsRequiresAuthentication(t *testing.T) {
 }
 
 func TestDashboardModelsRejectsInvalidWindows(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	cases := map[string]string{
 		"unknown preset":   modelsPath + "?preset=5minutes",
@@ -73,6 +75,7 @@ func TestDashboardModelsRejectsInvalidWindows(t *testing.T) {
 }
 
 func TestDashboardModelsReportsNoStoreAndAnEmptyWindow(t *testing.T) {
+	t.Parallel()
 	var captured *Handler
 	client, baseURL, _ := startDashboardTestServer(t, nil, func(h *Handler) {
 		captured = h
@@ -127,6 +130,7 @@ func TestDashboardModelsReportsNoStoreAndAnEmptyWindow(t *testing.T) {
 // TestDashboardModelsRankFoldsAndConserves is the endpoint's central contract: the ranking, the fold,
 // the boundary of the window, and that the numbers add up.
 func TestDashboardModelsRankFoldsAndConserves(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 
@@ -223,6 +227,7 @@ func TestDashboardModelsRankFoldsAndConserves(t *testing.T) {
 // TestDashboardModelsExcludesTrafficOutsideACustomRange pins the window bounds exactly, which a preset
 // cannot: a preset is computed from `now`, so its edges are never adjacent to a stored record.
 func TestDashboardModelsExcludesTrafficOutsideACustomRange(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	// A range aligned to a minute so the bucket grid and the window share a boundary.
 	to := time.Now().UTC().Truncate(time.Minute)
@@ -261,6 +266,7 @@ func TestDashboardModelsExcludesTrafficOutsideACustomRange(t *testing.T) {
 // discriminator rather than a reserved name: the label is the client's to translate, so a real model
 // whose name equals it must stay a model of its own.
 func TestDashboardModelsKeepsTheNameFromCollidingWithTheRemainder(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	events := []usage.Event{
@@ -296,6 +302,7 @@ func TestDashboardModelsKeepsTheNameFromCollidingWithTheRemainder(t *testing.T) 
 // hybrid rollup/detail split double counts an event whose own hour was already folded when it arrived,
 // and for a *ranking* that artefact also reorders models.
 func TestDashboardModelsIgnoresAggregatedRollups(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	if _, err := repo.InsertUsageEvents(context.Background(), []usage.Event{
@@ -346,6 +353,7 @@ func TestDashboardModelsIgnoresAggregatedRollups(t *testing.T) {
 // call view merges one call point's traffic across the upstream models the gateway routed it to, the
 // model view keeps them distinct, and the two views each answer for their own ranking.
 func TestDashboardModelsCallViewMergesCallPointsAcrossUpstreamModels(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 
@@ -409,6 +417,7 @@ func TestDashboardModelsCallViewMergesCallPointsAcrossUpstreamModels(t *testing.
 // client program and carry its kind, and a window reaching behind the request-record horizon starts
 // its series there and says so, rather than drawing the unattributed past as zeros.
 func TestDashboardModelsClientViewRanksClientPrograms(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	claudeUA, codexUA := "claude-cli/2.0.14 (external, cli)", "codex_cli_rs/0.47.1"
@@ -484,6 +493,7 @@ func TestDashboardModelsClientViewRanksClientPrograms(t *testing.T) {
 // bad request rather than a silent fall-back, because a typo that changed what the numbers mean would
 // be invisible in the panels.
 func TestDashboardModelsGroupByIsClosed(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	for _, value := range []string{"calls", "models", "Call", "provider"} {
 		response, payload := getJSON(t, client, baseURL+modelsPath+"?group_by="+value)
@@ -497,6 +507,7 @@ func TestDashboardModelsGroupByIsClosed(t *testing.T) {
 // priced_requests counts only those rows, and a group with no priced request reports null rather than
 // a zero that would claim the calls were free.
 func TestDashboardModelsCarriesCost(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 

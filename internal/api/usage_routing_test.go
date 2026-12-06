@@ -57,6 +57,7 @@ func readRouting(t *testing.T, client *http.Client, url string) routingResponse 
 // ago is not. With `after` the answer is only what was recorded since, which is
 // how the panel follows the live stream.
 func TestUsageRoutingReadsTheRollingMinuteOfAttempts(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -115,6 +116,7 @@ func TestUsageRoutingReadsTheRollingMinuteOfAttempts(t *testing.T) {
 }
 
 func TestUsageLiveAnswersNoContentWithoutACollector(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	response, _ := getJSON(t, client, baseURL+"/omc/api/v1/usage/live")
 	if response.StatusCode != http.StatusNoContent {
@@ -135,6 +137,7 @@ func (p liveTestPipeline) SubscribeChanges() (<-chan struct{}, func(), error) {
 // is what tells the browser to keep polling and retry later rather than hold a
 // connection the server will not serve.
 func TestUsageLiveRefusesReadersPastTheLimit(t *testing.T) {
+	t.Parallel()
 	changes := ingest.NewChanges()
 	for range ingest.MAX_CHANGE_SUBSCRIBERS {
 		_, unsubscribe, err := changes.Subscribe()
@@ -159,6 +162,7 @@ func TestUsageLiveRefusesReadersPastTheLimit(t *testing.T) {
 }
 
 func TestUsageLiveSignalsAStoredChange(t *testing.T) {
+	t.Parallel()
 	changes := ingest.NewChanges()
 	client, baseURL, _ := startDashboardTestServer(t, nil, func(handler *Handler) {
 		handler.SetUsagePipeline(liveTestPipeline{changes: changes})

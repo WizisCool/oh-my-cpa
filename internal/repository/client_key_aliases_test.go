@@ -32,6 +32,7 @@ func seedKeyEvent(t *testing.T, repo *Repository, rawKey, eventKey string, at ti
 // The point of the feature: a name written against a key's usage identity is
 // found again from the stored request records that key produced.
 func TestClientKeyAliasResolvesFromStoredRecords(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
@@ -68,6 +69,7 @@ func TestClientKeyAliasResolvesFromStoredRecords(t *testing.T) {
 // the alias must be keyed by the fingerprint. A mask-keyed store would put one
 // key's name on the other's requests, which is the failure this asserts against.
 func TestClientKeyAliasesStaySeparateForKeysSharingAMask(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
@@ -115,6 +117,7 @@ func TestClientKeyAliasesStaySeparateForKeysSharingAMask(t *testing.T) {
 // A name belongs to the identity, not to a position, so CPA reordering its
 // `api-keys` array must not move a name onto another key.
 func TestClientKeyAliasSurvivesReordering(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 
@@ -141,6 +144,7 @@ func TestClientKeyAliasSurvivesReordering(t *testing.T) {
 // Deleting a key from CPA must not erase the name its historical requests are
 // read through: those rows keep their fingerprint forever.
 func TestClientKeyAliasSurvivesKeyRemoval(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 
@@ -170,6 +174,7 @@ func TestClientKeyAliasSurvivesKeyRemoval(t *testing.T) {
 // A stale write must be refused rather than silently overwriting another
 // session's change, the same way the configuration editor protects its writes.
 func TestClientKeyAliasRejectsStaleVersion(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 	fingerprint := seedKeyEvent(t, repo, "sk-version-key", "version-evt-1", time.Now().UTC())
@@ -203,6 +208,7 @@ func TestClientKeyAliasRejectsStaleVersion(t *testing.T) {
 // Clearing must remove the row rather than store an empty name, so "unnamed" has
 // exactly one representation.
 func TestClientKeyAliasClearRemovesTheRow(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 	fingerprint := seedKeyEvent(t, repo, "sk-clear-key", "clear-evt-1", time.Now().UTC())
@@ -231,6 +237,7 @@ func TestClientKeyAliasClearRemovesTheRow(t *testing.T) {
 // Names are labels, not identities, so two keys may share one. Resolving them
 // must still return the right name for each identity.
 func TestClientKeyAliasAllowsDuplicateNames(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 
@@ -251,6 +258,7 @@ func TestClientKeyAliasAllowsDuplicateNames(t *testing.T) {
 // Replacing a key's secret creates a different identity: the old key's name must
 // not silently attach to the new value, because the history is not the same.
 func TestClientKeyAliasDoesNotFollowASecretChange(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 
@@ -275,6 +283,7 @@ func TestClientKeyAliasDoesNotFollowASecretChange(t *testing.T) {
 // Aliases belong to one instance, so a name from one CPA installation cannot
 // label another's traffic.
 func TestClientKeyAliasIsInstanceScoped(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 	if _, err := repo.SQL().ExecContext(ctx, `
@@ -304,6 +313,7 @@ func TestClientKeyAliasIsInstanceScoped(t *testing.T) {
 // under the shared redaction marker, which every failed fingerprint shares and
 // which would therefore show one key's name on another key's records.
 func TestClientKeyAliasRefusesUnavailableFingerprint(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 
@@ -322,6 +332,7 @@ func TestClientKeyAliasRefusesUnavailableFingerprint(t *testing.T) {
 // An alias is rendered in a table cell, a chip and a log line, so control
 // characters and over-long values are refused rather than silently rewritten.
 func TestClientKeyAliasValidation(t *testing.T) {
+	t.Parallel()
 	for _, invalid := range []string{
 		"line\nbreak",
 		"carriage\rreturn",
@@ -356,6 +367,7 @@ func TestClientKeyAliasValidation(t *testing.T) {
 // The batch lookup is what keeps a 500-row page to one query. It must answer
 // every distinct identity in the page and ignore anything unnamed.
 func TestClientKeyAliasesForResolvesWholePage(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 
@@ -395,6 +407,7 @@ func TestClientKeyAliasesForResolvesWholePage(t *testing.T) {
 // The per-key usage figure is the number the management table prints, so it has
 // to describe only records that key actually served.
 func TestClientKeyUsageAttributesOnlyKeyCallers(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
@@ -453,6 +466,7 @@ func TestClientKeyUsageAttributesOnlyKeyCallers(t *testing.T) {
 // The purpose string is the contract with the ingestion path. If it ever drifts,
 // every alias silently stops resolving, so it is pinned here.
 func TestUsageClientKeyFingerprintMatchesIngestionPurpose(t *testing.T) {
+	t.Parallel()
 	if UsageClientKeyPurpose != "usage-api-key" {
 		t.Fatalf("purpose = %q; the ingestion path fingerprints under usage-api-key, so a change here orphans every alias",
 			UsageClientKeyPurpose)
@@ -483,6 +497,7 @@ func TestUsageClientKeyFingerprintMatchesIngestionPurpose(t *testing.T) {
 }
 
 func TestClientKeyMasksForPicksNewestNonEmptyMaskPerKey(t *testing.T) {
+	t.Parallel()
 	repo := fingerprintTestRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 12, 10, 0, 0, 0, time.UTC)

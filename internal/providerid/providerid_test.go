@@ -3,6 +3,7 @@ package providerid
 import "testing"
 
 func TestRecognizeEndpoint(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name            string
 		baseURL         string

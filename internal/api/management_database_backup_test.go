@@ -22,6 +22,7 @@ import (
 )
 
 func TestDatabaseBackupHTTPPreviewConfirmationAndPrivacy(t *testing.T) {
+	t.Parallel()
 	for _, base := range []string{"", "/omc"} {
 		t.Run("base="+base, func(t *testing.T) {
 			ctx := context.Background()

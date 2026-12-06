@@ -132,6 +132,7 @@ func (s *probeServer) snapshot() string {
 }
 
 func TestUsageProbeOnlyAuthenticates(t *testing.T) {
+	t.Parallel()
 	server := newProbeServer(t, false)
 	client, err := management.NewClient("http://"+server.listener.Addr().String(), "fixture-key", time.Second, false)
 	if err != nil {
@@ -146,6 +147,7 @@ func TestUsageProbeOnlyAuthenticates(t *testing.T) {
 }
 
 func TestUsageHandshakeHonorsTimeoutAndCancellation(t *testing.T) {
+	t.Parallel()
 	for _, cancelled := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelled), func(t *testing.T) {
 			server := newProbeServer(t, true)
@@ -194,6 +196,7 @@ func (s captureSink) AppendUsageInbox(_ context.Context, _, _ string, payloads [
 }
 
 func TestAutoModeSubscribesWhenCPADoesNotSupportPing(t *testing.T) {
+	t.Parallel()
 	server := newProbeServer(t, false)
 	client, _ := management.NewClient("http://"+server.listener.Addr().String(), "fixture-key", time.Second, false)
 	captured := make(chan []string, 10)

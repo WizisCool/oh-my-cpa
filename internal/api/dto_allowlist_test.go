@@ -22,6 +22,7 @@ import (
 )
 
 func TestBrowserDTOAllowlistAndSecretExclusion(t *testing.T) {
+	t.Parallel()
 	fixtureSecrets := []string{
 		"sk-super-secret-key-12345678",
 		"sk-auth-file-account-secret",
@@ -76,7 +77,7 @@ func TestBrowserDTOAllowlistAndSecretExclusion(t *testing.T) {
 	}))
 	t.Cleanup(fakeCPA.Close)
 
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_dto_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatal(err)
 	}

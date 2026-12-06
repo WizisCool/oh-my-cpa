@@ -44,6 +44,7 @@ func legacyCostNanos(p ModelPrice, input, output, cacheRead, cacheWrite int64) (
 }
 
 func TestCostNanosExactRoundingAndOverflow(t *testing.T) {
+	t.Parallel()
 	p := ModelPrice{Model: "m", PromptPricePer1M: 0.0005, PriceMultiplier: 1}
 	n, err := p.CostNanos(1, 0, 0, 0)
 	if err != nil || n != 1 {
@@ -91,6 +92,7 @@ func FuzzQuoteLegacyParity(f *testing.F) {
 // Both multipliers are exact fractions applied before one rounding: rounding
 // after each would be one nano off here.
 func TestQuoteRoundsOnceAcrossMultipliers(t *testing.T) {
+	t.Parallel()
 	price := ModelPrice{Model: "m", PromptPricePer1M: 0.001, PriceMultiplier: 1.5}
 	// One token at $0.001/1M is exactly 1 nano. Rounding after each multiplier
 	// gives 1.5 → 2, then 2 × 0.3 = 0.6 → 1; one rounding of 1 × 1.5 × 0.3 = 0.45
@@ -122,6 +124,7 @@ func longContextPrice() ModelPrice {
 }
 
 func TestQuoteLongContextBoundary(t *testing.T) {
+	t.Parallel()
 	price := longContextPrice()
 	below, err := Quote(price, 1, Tokens{Input: 199_999, Output: 1_000_000}, 0, "")
 	if err != nil || below.TierIndex != nil || below.TotalNanos != (199_999*3+15_000_000)*1000 {
@@ -159,6 +162,7 @@ func at(hour, minute int) int64 {
 }
 
 func TestQuoteWrappingWindow(t *testing.T) {
+	t.Parallel()
 	price := ModelPrice{Model: "m", PromptPricePer1M: 1, PriceMultiplier: 1,
 		Tiers: []PriceTier{{UTCStart: ptr(1600), UTCEnd: ptr(0), PromptPricePer1M: ptr(0.5)}}}
 	cases := []struct {
@@ -190,6 +194,7 @@ func TestQuoteWrappingWindow(t *testing.T) {
 // Among tiers that all apply, the highest threshold wins, then a windowed tier
 // over an unwindowed one.
 func TestSelectTierPicksExactlyOne(t *testing.T) {
+	t.Parallel()
 	tiers := []PriceTier{
 		{MinPromptTokens: 100},
 		{UTCStart: ptr(0), UTCEnd: ptr(2359)},
@@ -207,6 +212,7 @@ func TestSelectTierPicksExactlyOne(t *testing.T) {
 
 // A version written under the retired models.dev source stays priceable.
 func TestQuoteAcceptsLegacyModelsDevVersion(t *testing.T) {
+	t.Parallel()
 	legacy := ModelPrice{Model: "m", PromptPricePer1M: 1, PriceMultiplier: 1, Source: SourceModelsDev}
 	if _, err := Quote(legacy, 1, Tokens{Input: 10}, 0, ""); err != nil {
 		t.Fatalf("legacy version refused: %v", err)
@@ -217,6 +223,7 @@ func TestQuoteAcceptsLegacyModelsDevVersion(t *testing.T) {
 }
 
 func TestTiersJSONCanonical(t *testing.T) {
+	t.Parallel()
 	first := []PriceTier{
 		{UTCStart: ptr(1600), UTCEnd: ptr(0), PromptPricePer1M: ptr(0.0825)},
 		{MinPromptTokens: 200_000, PromptPricePer1M: ptr(6.0)},
@@ -245,6 +252,7 @@ func TestTiersJSONCanonical(t *testing.T) {
 }
 
 func TestModelPriceValidation(t *testing.T) {
+	t.Parallel()
 	valid := func() ModelPrice { return ModelPrice{Model: "gpt-x", PriceMultiplier: 1, Source: SourceManual} }
 	row := valid()
 	if err := row.ValidateWrite(); err != nil {
@@ -276,6 +284,7 @@ func utcMS(year int, month time.Month, day, hour, minute int) int64 {
 // 16:30–00:30 UTC, and reading the same digits as UTC would discount the wrong
 // half of the day.
 func TestQuoteWindowIsReadInTheTiersOwnZone(t *testing.T) {
+	t.Parallel()
 	offPeak := PriceTier{UTCStart: ptr(30), UTCEnd: ptr(830), TimeZone: "Asia/Shanghai", PromptPricePer1M: ptr(1.0)}
 	price := ModelPrice{Model: "m", PromptPricePer1M: 2, PriceMultiplier: 1, Tiers: []PriceTier{offPeak}}
 	for _, test := range []struct {
@@ -304,6 +313,7 @@ func TestQuoteWindowIsReadInTheTiersOwnZone(t *testing.T) {
 // A named zone follows the vendor's wall clock across daylight saving, which a
 // window converted to UTC once cannot.
 func TestQuoteZonedWindowFollowsDaylightSaving(t *testing.T) {
+	t.Parallel()
 	price := ModelPrice{Model: "m", PromptPricePer1M: 2, PriceMultiplier: 1, Tiers: []PriceTier{
 		{UTCStart: ptr(900), UTCEnd: ptr(1700), TimeZone: "America/New_York", PromptPricePer1M: ptr(4.0)},
 	}}
@@ -324,6 +334,7 @@ func TestQuoteZonedWindowFollowsDaylightSaving(t *testing.T) {
 }
 
 func TestTierTimeZoneValidationAndEncoding(t *testing.T) {
+	t.Parallel()
 	window := func(zone string) []PriceTier {
 		return []PriceTier{{UTCStart: ptr(30), UTCEnd: ptr(830), TimeZone: zone}}
 	}
@@ -369,6 +380,7 @@ func shanghaiMS(year int, month time.Month, day, hour, minute int) int64 {
 // base rate; all weekend hours (including State Council makeup workdays) and
 // public holidays in full stay at 1x.
 func TestQuoteWeekdayAndChinaHolidaySchedule(t *testing.T) {
+	t.Parallel()
 	price := ModelPrice{
 		Model:            "deepseek-flash",
 		PromptPricePer1M: 0.15,
@@ -460,6 +472,7 @@ func TestQuoteWeekdayAndChinaHolidaySchedule(t *testing.T) {
 }
 
 func TestQuoteCustomExcludeDatesAndCrossMidnight(t *testing.T) {
+	t.Parallel()
 	// Cross-midnight window 22:00-02:00 in Asia/Shanghai, Mon-Fri, excluding 2026-11-11 and 2026-11-16..2026-11-18.
 	// Weekday and excluded-date checks read the instant's own civil date in Asia/Shanghai so
 	// weekends and excluded dates stay excluded in full (00:00-24:00).
@@ -503,6 +516,7 @@ func TestQuoteCustomExcludeDatesAndCrossMidnight(t *testing.T) {
 }
 
 func TestTierWeekdayAndExcludeDateValidationAndCanonicalEncoding(t *testing.T) {
+	t.Parallel()
 	// All 7 weekdays normalize to omitted so default all-day windows keep byte-identical tiers_json.
 	allDays, err := EncodeTiers([]PriceTier{{UTCStart: ptr(900), UTCEnd: ptr(1200), Weekdays: []int{7, 6, 5, 4, 3, 2, 1}}})
 	if err != nil || allDays != `[{"utc_start":900,"utc_end":1200}]` {

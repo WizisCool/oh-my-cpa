@@ -37,6 +37,7 @@ func filterEventFor(id string, at time.Time, overrides func(*usage.Event)) usage
 }
 
 func TestUsageEventsRejectMalformedFilters(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	for suffix, want := range map[string]string{
 		"latency_min=abc":                   "must be an integer",
@@ -70,6 +71,7 @@ func TestUsageEventsRejectMalformedFilters(t *testing.T) {
 // An over-long multi-select is refused rather than truncated: silently dropping
 // values would widen the result set the caller asked for.
 func TestUsageEventsRejectOversizedMultiSelect(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	query := "preset=24h"
 	for index := 0; index <= repository.MaxUsageEventFilterValues; index++ {
@@ -85,6 +87,7 @@ func TestUsageEventsRejectOversizedMultiSelect(t *testing.T) {
 // reason the wire format is repeated keys instead of a comma list: model names,
 // source labels and caller masks all legally contain commas.
 func TestUsageEventsMultiSelectUsesRepeatedParameters(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	seedEvents(t, repo, now, []repository.UsageDecoded{
@@ -138,6 +141,7 @@ func TestUsageEventsMultiSelectUsesRepeatedParameters(t *testing.T) {
 // The global search must be a literal substring across the identity columns and
 // must not be widened onto the private network fields or the endpoint URL.
 func TestUsageEventsGlobalSearchIsLiteralAndScoped(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 
@@ -194,6 +198,7 @@ func TestUsageEventsGlobalSearchIsLiteralAndScoped(t *testing.T) {
 // "unset". Cost bounds ride on a decimal wire format, so the conversion has to
 // be exact rather than float-rounded.
 func TestUsageEventsRangeFiltersAndCostConversion(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	isStreamed, isBuffered := true, false
@@ -277,6 +282,7 @@ func TestUsageEventsRangeFiltersAndCostConversion(t *testing.T) {
 // transposed two numbers and the console has to say so instead of rendering a
 // convincing empty list.
 func TestUsageEventsReversedRangeIsRejected(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	for _, suffix := range []string{
 		"latency_min=10&latency_max=5",
@@ -294,6 +300,7 @@ func TestUsageEventsReversedRangeIsRejected(t *testing.T) {
 // the list without the record ever being returned to the browser, which is what
 // keeps the operator's internal base URL out of the console.
 func TestParseUSDAmountNanosGrammar(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]int64{
 		"0":           0,
 		"0.1":         100_000_000,
@@ -338,6 +345,7 @@ func TestParseUSDAmountNanosGrammar(t *testing.T) {
 // actually emits: the console holds `0.000000001` as text precisely because a
 // double would turn it into 1e-9, which this parser refuses.
 func TestUsageEventsNanoDollarCostBoundRoundTrip(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	seedEvents(t, repo, now, []repository.UsageDecoded{
@@ -396,6 +404,7 @@ func TestUsageEventsNanoDollarCostBoundRoundTrip(t *testing.T) {
 }
 
 func TestUsageEventsEndpointFilterNarrowsWithoutLeaking(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	seedEvents(t, repo, now, []repository.UsageDecoded{
@@ -426,6 +435,7 @@ func TestUsageEventsEndpointFilterNarrowsWithoutLeaking(t *testing.T) {
 // Facets must keep reporting the window's real values for every dimension the
 // panel offers a dropdown for.
 func TestUsageFacetsCoverEveryDropdownDimension(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	seedEvents(t, repo, now, []repository.UsageDecoded{
@@ -470,6 +480,7 @@ func TestUsageFacetsCoverEveryDropdownDimension(t *testing.T) {
 // looks identical and silently filters nothing, so the facet has to exist and the
 // filter has to match on it.
 func TestUsageEventsModelAliasFacetAndFilter(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	alias := "coding-fast"
@@ -506,6 +517,7 @@ func TestUsageEventsModelAliasFacetAndFilter(t *testing.T) {
 }
 
 func TestUsageEventsFailureCategoryFilter(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo := startDashboardTestServer(t, nil)
 	now := time.Now().UTC()
 	seedEvents(t, repo, now, []repository.UsageDecoded{

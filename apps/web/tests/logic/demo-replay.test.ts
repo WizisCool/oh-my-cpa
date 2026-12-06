@@ -107,6 +107,7 @@ test('the question is accepted as the page offers it in a third reading language
 });
 
 test('a second replay continues the conversation and a reset empties it', async () => {
+  await fold(runRequest(QUESTION.zh));
   const current = readDemoConversation();
   assert.ok(current);
   const { frame } = await fold(runRequest(QUESTION.zh));

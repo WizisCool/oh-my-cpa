@@ -14,6 +14,7 @@ import (
 )
 
 func TestSystemLiveAnswersNoContentWithoutAReleaseService(t *testing.T) {
+	t.Parallel()
 	handlers := map[string]*Handler{
 		"no service": {},
 		"demo": {
@@ -33,6 +34,7 @@ func TestSystemLiveAnswersNoContentWithoutAReleaseService(t *testing.T) {
 // TestSystemLiveStreamsAnUpdateSignal pins the contract the shell relies on: a stream that
 // says "re-read" when a check records a result, carrying no data of its own.
 func TestSystemLiveStreamsAnUpdateSignal(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{release: &storedRelease{runningVersions: map[string]string{}}}
 	server := httptest.NewServer(http.HandlerFunc(handler.systemLive))
 	defer server.Close()
@@ -81,6 +83,7 @@ func TestSystemLiveStreamsAnUpdateSignal(t *testing.T) {
 // TestUpdateSignalsMergeABurst pins the delivery rule: a reader that has not consumed its
 // previous signal keeps one, so a sweep publishing per product cannot queue up reads.
 func TestUpdateSignalsMergeABurst(t *testing.T) {
+	t.Parallel()
 	var signals updateSignals
 	channel, unsubscribe, err := signals.Subscribe()
 	if err != nil {
@@ -108,6 +111,7 @@ func TestUpdateSignalsMergeABurst(t *testing.T) {
 // stream answers 503, which is what tells the console to keep polling and retry later rather
 // than hold a connection the server will not serve.
 func TestSystemLiveRefusesReadersPastTheLimit(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{release: &storedRelease{runningVersions: map[string]string{}}}
 	for range MAX_UPDATE_SUBSCRIBERS {
 		_, unsubscribe, err := handler.updateSignals.Subscribe()
@@ -130,6 +134,7 @@ func TestSystemLiveRefusesReadersPastTheLimit(t *testing.T) {
 // connections to go idle, and an event stream never does on its own, so one open console tab
 // would otherwise hold the process until the shutdown deadline.
 func TestSystemLiveEndsWhenTheStreamsClose(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{release: &storedRelease{runningVersions: map[string]string{}}}
 	server := httptest.NewServer(http.HandlerFunc(handler.systemLive))
 	defer server.Close()
@@ -164,6 +169,7 @@ func TestSystemLiveEndsWhenTheStreamsClose(t *testing.T) {
 }
 
 func TestSystemLiveRefusesReadersAfterClose(t *testing.T) {
+	t.Parallel()
 	handler := &Handler{release: &storedRelease{runningVersions: map[string]string{}}}
 	handler.CloseUpdateStreams()
 	recorder := httptest.NewRecorder()

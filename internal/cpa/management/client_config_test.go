@@ -79,6 +79,7 @@ func newConfigClient(t *testing.T, gateway *configGateway) *Client {
 }
 
 func TestApplyConfigChangesSendsOnlyTheChangedSettings(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\n"}
 	client := newConfigClient(t, gateway)
 	err := client.ApplyConfigChanges(context.Background(), []ConfigChange{
@@ -117,6 +118,7 @@ func TestApplyConfigChangesSendsOnlyTheChangedSettings(t *testing.T) {
 }
 
 func TestConfigWritesCannotRotateTheManagementKey(t *testing.T) {
+	t.Parallel()
 	stored := "config-version: 8\nmanagement:\n  secret-key: deployment-secret\n"
 	tests := map[string][]ConfigChange{
 		"scalar replacement": {{Path: []string{"management", "secret-key"}, Value: "new-secret"}},
@@ -170,6 +172,7 @@ func TestConfigWritesCannotRotateTheManagementKey(t *testing.T) {
 }
 
 func TestConfigWritesAllowAnUnchangedManagementKey(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\nmanagement:\n  secret-key: deployment-secret\n"}
 	client := newConfigClient(t, gateway)
 	if err := client.ApplyConfigChanges(context.Background(), []ConfigChange{{
@@ -184,6 +187,7 @@ func TestConfigWritesAllowAnUnchangedManagementKey(t *testing.T) {
 }
 
 func TestApplyConfigChangesToleratesRemovingAnAbsentKey(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\n", answer: func(method, _ string) (int, string) {
 		if method == http.MethodDelete {
 			return http.StatusNotFound, `{"error":"not_found"}`
@@ -197,6 +201,7 @@ func TestApplyConfigChangesToleratesRemovingAnAbsentKey(t *testing.T) {
 }
 
 func TestApplyConfigChangesRefusesAmbiguousPaths(t *testing.T) {
+	t.Parallel()
 	client := newConfigClient(t, &configGateway{stored: "config-version: 8\n"})
 	for _, changes := range [][]ConfigChange{
 		{{Path: nil, Value: 1}},
@@ -214,6 +219,7 @@ func TestApplyConfigChangesRefusesAmbiguousPaths(t *testing.T) {
 }
 
 func TestApplyConfigChangesComparesPathsKeyByKey(t *testing.T) {
+	t.Parallel()
 	client := newConfigClient(t, &configGateway{stored: "config-version: 8\n"})
 	// A mapping key may contain a dot; joined with dots these two would collide.
 	err := client.ApplyConfigChanges(context.Background(), []ConfigChange{
@@ -226,6 +232,7 @@ func TestApplyConfigChangesComparesPathsKeyByKey(t *testing.T) {
 }
 
 func TestApplyConfigChangesReportsAPartialWrite(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\n", answer: func(method, _ string) (int, string) {
 		if method == http.MethodPut {
 			return http.StatusUnprocessableEntity, `{"error":"invalid_config","message":"bad value"}`
@@ -258,6 +265,7 @@ func TestApplyConfigChangesReportsAPartialWrite(t *testing.T) {
 }
 
 func TestEveryWriteKeepsTheStoredFileFirst(t *testing.T) {
+	t.Parallel()
 	stored := "config-version: 8\n"
 	gateway := &configGateway{stored: stored}
 	client := newConfigClient(t, gateway)
@@ -286,6 +294,7 @@ func TestEveryWriteKeepsTheStoredFileFirst(t *testing.T) {
 }
 
 func TestSnapshotsNameTheOperationTheyPrecede(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\n"}
 	client := newConfigClient(t, gateway)
 	backup := &recordingBackup{}
@@ -311,6 +320,7 @@ func TestSnapshotsNameTheOperationTheyPrecede(t *testing.T) {
 }
 
 func TestFirstV8WriteKeepsTheLegacyFileFirst(t *testing.T) {
+	t.Parallel()
 	legacy := "port: 8317\ndebug: false\n"
 	gateway := &configGateway{stored: legacy}
 	client := newConfigClient(t, gateway)
@@ -328,6 +338,7 @@ func TestFirstV8WriteKeepsTheLegacyFileFirst(t *testing.T) {
 }
 
 func TestAV8FileIsWrittenOnlyAfterItsCopyIsKept(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\n"}
 	client := newConfigClient(t, gateway).WithConfigBackup(&recordingBackup{err: errors.New("disk full")})
 	if err := client.UpdateConfigYAML(context.Background(), "config-version: 8\n"); !errors.Is(err, ErrConfigBackupUnavailable) {
@@ -347,6 +358,7 @@ func TestAV8FileIsWrittenOnlyAfterItsCopyIsKept(t *testing.T) {
 }
 
 func TestLegacyFileIsNotConvertedWithoutABackup(t *testing.T) {
+	t.Parallel()
 	for name, backup := range map[string]ConfigBackup{
 		"no store":      nil,
 		"store failure": &recordingBackup{err: errors.New("disk full")},
@@ -368,6 +380,7 @@ func TestLegacyFileIsNotConvertedWithoutABackup(t *testing.T) {
 }
 
 func TestConfigScalarsApplyCPARuntimeDefaults(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{answer: func(method, path string) (int, string) {
 		if method == http.MethodGet && path == "/v8/management/config" {
 			return http.StatusOK, `{"routing":{"retry":{"request-retry":2}},"access":{"api-keys":["a","b"]}}`
@@ -391,6 +404,7 @@ func TestConfigScalarsApplyCPARuntimeDefaults(t *testing.T) {
 }
 
 func TestIsConfigRejectedReadsCPAsExplanation(t *testing.T) {
+	t.Parallel()
 	rejected := &HTTPError{StatusCode: http.StatusBadRequest, Body: `{"error":"invalid_config","message":"legacy field debug is not accepted by v8; use observability.logs.debug"}`}
 	if reason, ok := IsConfigRejected(rejected); !ok || !strings.Contains(reason, "observability.logs.debug") {
 		t.Fatalf("reason = %q, %v", reason, ok)
@@ -462,6 +476,7 @@ func newTaggedClient(t *testing.T, gateway *taggedGateway) *Client {
 // file that was read for its backup, each later one the file CPA reported
 // saving, so a writer slipping in between any two is refused.
 func TestConfigWritesNameTheVersionTheyReplace(t *testing.T) {
+	t.Parallel()
 	gateway := &taggedGateway{stored: "config-version: 8\n"}
 	client := newTaggedClient(t, gateway)
 	err := client.ApplyConfigChanges(context.Background(), []ConfigChange{
@@ -495,6 +510,7 @@ func TestConfigWritesNameTheVersionTheyReplace(t *testing.T) {
 // the first request: nothing landed, so it is a conflict, not a partial write,
 // and the other writer's file is left as it saved it.
 func TestConfigWriteAfterAnotherWriterIsRefused(t *testing.T) {
+	t.Parallel()
 	gateway := &taggedGateway{stored: "config-version: 8\n"}
 	gateway.onStored = func(g *taggedGateway) { g.stored += "# another writer\n" }
 	client := newTaggedClient(t, gateway)
@@ -516,6 +532,7 @@ func TestConfigWriteAfterAnotherWriterIsRefused(t *testing.T) {
 // A gateway that reports no tag (older than v8.0.31) leaves later requests
 // unconditional; the first still carries the tag, which such a gateway ignores.
 func TestConfigWritesWithoutReportedTagsStayUnconditional(t *testing.T) {
+	t.Parallel()
 	var tags []string
 	gateway := &configGateway{stored: "config-version: 8\n"}
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -542,6 +559,7 @@ func TestConfigWritesWithoutReportedTagsStayUnconditional(t *testing.T) {
 }
 
 func TestRuntimeConfigRevisionCanonicalizesWithoutReturningSecrets(t *testing.T) {
+	t.Parallel()
 	gateway := &configGateway{}
 	body := `{"debug":false,"headers":{"x-key":"runtime-secret","x-number":9007199254740993}}`
 	gateway.answer = func(_, path string) (int, string) {
@@ -572,6 +590,7 @@ func TestRuntimeConfigRevisionCanonicalizesWithoutReturningSecrets(t *testing.T)
 }
 
 func TestApplyConfigChangesValidatesServerID(t *testing.T) {
+	t.Parallel()
 	invalidCases := map[string][]ConfigChange{
 		"empty string":           {{Path: []string{"server", "server-id"}, Value: ""}},
 		"nil uuid":               {{Path: []string{"server", "server-id"}, Value: "00000000-0000-0000-0000-000000000000"}},
@@ -702,6 +721,7 @@ func TestApplyConfigChangesValidatesServerID(t *testing.T) {
 }
 
 func TestConfigETagCheck(t *testing.T) {
+	t.Parallel()
 	t.Run("strong ETag validation", func(t *testing.T) {
 		for _, valid := range []string{`"abc123"`, `"deadbeef"`} {
 			if !IsStrongETag(valid) {

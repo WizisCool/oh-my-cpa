@@ -200,6 +200,7 @@ func (f *configFixtureCPA) recordedWrites() ([]string, []string) {
 }
 
 func TestOutboundProxySettingsSyncCPA(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	client, baseURL, repo := startDashboardTestServer(t, fixture.serve)
 	endpoint := baseURL + "/omc/api/v1/management/outbound-proxy"
@@ -262,6 +263,7 @@ func TestOutboundProxySettingsSyncCPA(t *testing.T) {
 // The deployment default leaves CPA's own proxy alone: saving it withdraws only a
 // value OMC wrote earlier, so a route the operator set in CPA survives.
 func TestOutboundProxyDefaultRouteKeepsCPAProxy(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{configData: map[string]any{
 		"requests": map[string]any{"proxy-url": "http://cpa-own-proxy:8080"},
 	}}
@@ -289,6 +291,7 @@ func TestOutboundProxyDefaultRouteKeepsCPAProxy(t *testing.T) {
 }
 
 func TestOutboundProxyRefusesUnauditedWrite(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	client, baseURL, repo := startDashboardTestServer(t, fixture.serve)
 	endpoint := baseURL + "/omc/api/v1/management/outbound-proxy"
@@ -316,6 +319,7 @@ func TestOutboundProxyRefusesUnauditedWrite(t *testing.T) {
 }
 
 func TestOutboundProxyRefusesUnconfirmedWithdrawal(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{keepProxyOnRemove: true}
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 	endpoint := baseURL + "/omc/api/v1/management/outbound-proxy"
@@ -349,6 +353,7 @@ func TestOutboundProxyRefusesUnconfirmedWithdrawal(t *testing.T) {
 }
 
 func TestOutboundProxyRefusesUnconfirmedCPAWrite(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{ignoreProxyWrites: true}
 	client, baseURL, repo := startDashboardTestServer(t, fixture.serve)
 	endpoint := baseURL + "/omc/api/v1/management/outbound-proxy"
@@ -369,6 +374,7 @@ func TestOutboundProxyRefusesUnconfirmedCPAWrite(t *testing.T) {
 }
 
 func TestManagementConfigGetRedactsSecrets(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 
@@ -407,6 +413,7 @@ func TestManagementConfigGetRedactsSecrets(t *testing.T) {
 }
 
 func TestManagementConfigPutScalarValidation(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 
@@ -454,6 +461,7 @@ func TestManagementConfigPutScalarValidation(t *testing.T) {
 }
 
 func TestManagementConfigPutScalarHonoursProviderWriteGate(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	var handler *Handler
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve, func(h *Handler) {
@@ -486,6 +494,7 @@ func TestManagementConfigPutScalarHonoursProviderWriteGate(t *testing.T) {
 }
 
 func TestManagementConfigSourceGetAndPut(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 
@@ -601,6 +610,7 @@ observability:
 // CPA refuses a document it would partly ignore (a legacy field name, a wrong
 // type); the console reports CPA's reason instead of a generic failure.
 func TestManagementConfigSourcePutReportsCPARejection(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{rejectWrites: true}
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 	_, payload := getJSON(t, client, baseURL+"/omc/api/v1/management/config/source")
@@ -618,6 +628,7 @@ func TestManagementConfigSourcePutReportsCPARejection(t *testing.T) {
 }
 
 func TestManagementConfigPatchSendsOnlyTheChangedSettings(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	client, baseURL, _ := startDashboardTestServerStoring(t, configFixtureYAML, fixture.serve)
 	_, payload := getJSON(t, client, baseURL+"/omc/api/v1/management/config")
@@ -678,6 +689,7 @@ func TestManagementConfigPatchSendsOnlyTheChangedSettings(t *testing.T) {
 }
 
 func TestManagementConfigCannotRotateTheDeploymentOwnedKey(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	client, baseURL, _ := startDashboardTestServerStoring(t, configFixtureYAML, fixture.serve)
 
@@ -721,6 +733,7 @@ func TestManagementConfigCannotRotateTheDeploymentOwnedKey(t *testing.T) {
 }
 
 func TestManagementConfigPatchReportsCPARejection(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{rejectWrites: true}
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 	_, payload := getJSON(t, client, baseURL+"/omc/api/v1/management/config")
@@ -738,6 +751,7 @@ func TestManagementConfigPatchReportsCPARejection(t *testing.T) {
 // CPA's reason can quote the value it refused, and a save puts the stored
 // secrets back into what it sends; the reason reaches the console without them.
 func TestManagementConfigPatchRejectionDoesNotEchoRestoredSecrets(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{rejectWrites: true, rejectMessage: `management.secret-key: "top-secret-management-key" is too short`}
 	client, baseURL, _ := startDashboardTestServerStoring(t, configFixtureYAML, fixture.serve)
 	_, payload := getJSON(t, client, baseURL+"/omc/api/v1/management/config")
@@ -757,6 +771,7 @@ func TestManagementConfigPatchRejectionDoesNotEchoRestoredSecrets(t *testing.T) 
 // The first v8 write converts a legacy file irreversibly, so the file as it was
 // is kept, encrypted, before anything is sent, and can be read back.
 func TestManagementConfigFirstSaveKeepsTheLegacyFile(t *testing.T) {
+	t.Parallel()
 	legacy := "# operator notes\nport: 8317\ndebug: false\nremote-management:\n  secret-key: legacy-secret\n"
 	fixture := &configFixtureCPA{}
 	client, baseURL, repo := startDashboardTestServerStoring(t, legacy, fixture.serve)
@@ -814,6 +829,7 @@ func TestManagementConfigFirstSaveKeepsTheLegacyFile(t *testing.T) {
 }
 
 func TestManagementConfigSourcePutRejectsOversizedBody(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 	for _, tc := range []struct {
@@ -846,6 +862,7 @@ func TestManagementConfigSourcePutRejectsOversizedBody(t *testing.T) {
 // be refused before anything is written upstream, so a reordered list can never
 // publish one entry's secret onto another entry.
 func TestManagementConfigSourcePutRefusesUnprovableSequenceRestore(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	fixture.yamlData = `servers:
   - name: alpha
@@ -897,6 +914,7 @@ config-version: 8
 }
 
 func TestManagementConfigSaveAuditFailure(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"changes", "source"} {
 		for _, outcome := range []string{"attempt", "success"} {
 			t.Run(mode+"/"+outcome, func(t *testing.T) {
@@ -957,6 +975,7 @@ func TestManagementConfigSaveAuditFailure(t *testing.T) {
 }
 
 func TestManagementConfigPatchModelsCatalogRefreshesProvenance(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{
 		yamlData: configFixtureYAML,
 	}
@@ -1033,6 +1052,7 @@ func TestManagementConfigPatchModelsCatalogRefreshesProvenance(t *testing.T) {
 }
 
 func TestGitHubTokenManageAndAudit(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{}
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, fixture.serve, func(h *Handler) { handler = h })
@@ -1124,6 +1144,7 @@ func TestGitHubTokenManageAndAudit(t *testing.T) {
 }
 
 func TestGitHubTokenTestProbe(t *testing.T) {
+	t.Parallel()
 	githubStub := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/rate_limit" {
 			writer.WriteHeader(http.StatusNotFound)
@@ -1212,6 +1233,7 @@ func TestGitHubTokenTestProbe(t *testing.T) {
 }
 
 func TestGitHubTokenReadbackFailureReportsUnconfirmedAndWakesExchangeRateRefresh(t *testing.T) {
+	t.Parallel()
 	fixture := &configFixtureCPA{failYAMLAfterWrite: true}
 	var woken []string
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve, func(h *Handler) {
@@ -1243,6 +1265,7 @@ func TestGitHubTokenReadbackFailureReportsUnconfirmedAndWakesExchangeRateRefresh
 }
 
 func TestManagementConfigPatchValidatesServerIDAndReturnsCPAReadback(t *testing.T) {
+	t.Parallel()
 	var currentYAML = "config-version: 8\nserver:\n  server-id: 11111111-1111-4111-8111-111111111111\n  port: 8317\n"
 	var writeCount int
 
@@ -1331,6 +1354,7 @@ func TestManagementConfigPatchValidatesServerIDAndReturnsCPAReadback(t *testing.
 }
 
 func TestManagementConfigSourceJSONEscapingHeadroomAndYAMLSizeLimit(t *testing.T) {
+	t.Parallel()
 	initialYAML := "config-version: 8\nserver:\n  port: 8317\n" + configFixtureManagedPlugins
 	var currentYAML = initialYAML
 

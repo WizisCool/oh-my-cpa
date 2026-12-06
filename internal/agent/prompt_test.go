@@ -29,6 +29,7 @@ var openUIConsole = []string{PRESENT_OPENUI}
 // TestPromptSectionsAreOrderedAndComplete pins the prompt's structure: each concern in its own
 // section, in a fixed order, so a presentation change cannot land in the safety rules.
 func TestPromptSectionsAreOrderedAndComplete(t *testing.T) {
+	t.Parallel()
 	context := PromptContext{AnchorMS: 1, TimeZone: "Asia/Shanghai", Language: "zh", DisplayTools: openUIConsole}
 	sections := promptSections(context)
 	if got := sectionNames(sections); got != "identity,approach,data,safety,wording,presentation,context" {
@@ -50,6 +51,7 @@ func TestPromptSectionsAreOrderedAndComplete(t *testing.T) {
 // TestPromptNamesBothWaysToAsk: the console's own panel is the default way to ask the operator and
 // a drawn form is the exception, so the prompt has to name both and say what each is for.
 func TestPromptNamesBothWaysToAsk(t *testing.T) {
+	t.Parallel()
 	openui := SystemPrompt(PromptContext{AnchorMS: 1, DisplayTools: openUIConsole})
 	if !strings.Contains(openui, "ask_question") || !strings.Contains(openui, "prompt_openui for a question only when") {
 		t.Fatalf("the OpenUI prompt does not distinguish the two asking tools: %s", askRule(openUIConsole))
@@ -64,6 +66,7 @@ func TestPromptNamesBothWaysToAsk(t *testing.T) {
 // instructions; a console that declared nothing, or a turn asked for as text, gets Markdown and is
 // never told about a tool it does not have.
 func TestPromptTeachesOpenUIOnlyToAConsoleThatRendersIt(t *testing.T) {
+	t.Parallel()
 	openui := SystemPrompt(PromptContext{AnchorMS: 1, DisplayTools: openUIConsole})
 	if !strings.Contains(openui, openUI.Instructions) || !strings.Contains(openui, "root = Card(") || !strings.Contains(openui, `Query("data_rows"`) || strings.Contains(openui, "Markdown tables") {
 		t.Fatal("the default prompt does not carry the generated OpenUI instructions")
@@ -85,6 +88,7 @@ func TestPromptTeachesOpenUIOnlyToAConsoleThatRendersIt(t *testing.T) {
 // TestPromptAsksForAReadableAnswer: figures and names are written for the operator - in the
 // console's own token style - rather than as the fields and identifiers a result carries.
 func TestPromptAsksForAReadableAnswer(t *testing.T) {
+	t.Parallel()
 	prompt := SystemPrompt(PromptContext{AnchorMS: 1})
 	for _, phrase := range []string{"display name", "alias", "auth indexes", "failed requests", "K, M and B", "$0.0042", "2.4 s", "percentages", "never epoch numbers"} {
 		if !strings.Contains(prompt, phrase) {
@@ -102,6 +106,7 @@ func TestPromptAsksForAReadableAnswer(t *testing.T) {
 // TestPromptTeachesHTMLOnlyToAConsoleThatDrawsPages: a console that declared the page tool is
 // told how to use it, and one that did not is never told to call it.
 func TestPromptTeachesHTMLOnlyToAConsoleThatDrawsPages(t *testing.T) {
+	t.Parallel()
 	drawn := SystemPrompt(PromptContext{AnchorMS: 1, DisplayTools: htmlConsole})
 	if !strings.Contains(drawn, PRESENT_HTML) || !strings.Contains(drawn, "loads no remote assets") {
 		t.Fatalf("the page prompt does not teach present_html: %s", presentationRules(htmlConsole))
@@ -120,6 +125,7 @@ func TestPromptTeachesHTMLOnlyToAConsoleThatDrawsPages(t *testing.T) {
 // console can ask for, and the generated OpenUI instructions stay near the size they were adopted at.
 // Growth past either is a change to look at, not a limit a running turn meets.
 func TestPromptFitsItsBudget(t *testing.T) {
+	t.Parallel()
 	for style := range TOKEN_STYLES {
 		context := PromptContext{AnchorMS: 1, Model: strings.Repeat("m", 512), ReasoningEffort: "xhigh", TimeZone: "America/Argentina/ComodRivadavia", Language: "zh-Hant", TokenStyle: style, DisplayTools: htmlConsole}
 		if size := ownPromptBytes(context); size > MAX_PROMPT_BYTES {
@@ -132,6 +138,7 @@ func TestPromptFitsItsBudget(t *testing.T) {
 }
 
 func TestPromptStatesDomainWindowAndConfiguredModel(t *testing.T) {
+	t.Parallel()
 	prompt := SystemPrompt(PromptContext{AnchorMS: 1, Model: "codex-auto-review", ReasoningEffort: "high", DisplayTools: openUIConsole})
 	for _, phrase := range []string{"client-requested model name", "[from_ms,to_ms)", "timestamp_ms < to_ms", "pricing and token-bucket evidence", `"model":"codex-auto-review"`, `"reasoning_effort":"high"`, "actual upstream identity is unverified"} {
 		if !strings.Contains(prompt, phrase) {
@@ -141,6 +148,7 @@ func TestPromptStatesDomainWindowAndConfiguredModel(t *testing.T) {
 }
 
 func TestPromptBoundsEscapedIdentityMetadata(t *testing.T) {
+	t.Parallel()
 	context := PromptContext{AnchorMS: 1, Model: strings.Repeat("\x01", 512), ReasoningEffort: "high", TimeZone: "America/Argentina/ComodRivadavia", Language: "zh-Hant", TokenStyle: "zh", DisplayTools: openUIConsole}
 	if size := ownPromptBytes(context); size > MAX_PROMPT_BYTES || !strings.Contains(SystemPrompt(context), "identity metadata was omitted") {
 		t.Fatalf("escaped identity is unbounded: %d bytes", size)
@@ -149,6 +157,7 @@ func TestPromptBoundsEscapedIdentityMetadata(t *testing.T) {
 
 // The model learns the tools it can call, not the UI transport's implementation history.
 func TestModelInstructionsDescribeAvailableCapabilities(t *testing.T) {
+	t.Parallel()
 	declarations, _ := json.Marshal(DisplayToolDeclarations(openUIConsole))
 	own := SystemPrompt(PromptContext{AnchorMS: 1})
 	for _, phrase := range []string{"older clients", "old client", "new client", "legacy", "compatibility", "旧客户端", "新客户端", "render_ui", "canvas"} {

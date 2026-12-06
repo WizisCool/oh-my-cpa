@@ -42,6 +42,7 @@ func emptyFeed(_ context.Context, repository, _ string) (Feed, error) {
 }
 
 func TestFetchStargazersReadsTheRepositoryDocument(t *testing.T) {
+	t.Parallel()
 	var path string
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		path = request.URL.Path
@@ -63,6 +64,7 @@ func TestFetchStargazersReadsTheRepositoryDocument(t *testing.T) {
 // A document without the field is not a repository with no stars, and a refused or
 // malformed read must not become a zero the header would show.
 func TestFetchStargazersRefusesAnAnswerWithoutACount(t *testing.T) {
+	t.Parallel()
 	cases := map[string]http.HandlerFunc{
 		"missing field": func(writer http.ResponseWriter, _ *http.Request) { _, _ = writer.Write([]byte(`{}`)) },
 		"negative": func(writer http.ResponseWriter, _ *http.Request) {
@@ -95,6 +97,7 @@ func TestFetchStargazersRefusesAnAnswerWithoutACount(t *testing.T) {
 // The header is mounted on every page, so the floor is what keeps a console that is
 // being browsed from spending the shared budget one request per page view.
 func TestStargazersSpendsOneReadPerFloor(t *testing.T) {
+	t.Parallel()
 	source := &stargazerFeed{feedSourceFunc: emptyFeed}
 	source.count.Store(1234)
 	service := newStargazerService(t, source)
@@ -125,6 +128,7 @@ func TestStargazersSpendsOneReadPerFloor(t *testing.T) {
 
 // A failure is an attempt: it keeps the last count and is not retried inside the floor.
 func TestStargazersKeepsTheLastCountWhenARefreshFails(t *testing.T) {
+	t.Parallel()
 	source := &stargazerFeed{feedSourceFunc: emptyFeed}
 	source.count.Store(42)
 	service := newStargazerService(t, source)
@@ -144,6 +148,7 @@ func TestStargazersKeepsTheLastCountWhenARefreshFails(t *testing.T) {
 }
 
 func TestStargazersIsUnknownForASourceThatCannotCount(t *testing.T) {
+	t.Parallel()
 	service := newStargazerService(t, feedSourceFunc(emptyFeed))
 	if _, isKnown := service.Stargazers(context.Background(), true); isKnown {
 		t.Fatal("a source without star counts produced one")
@@ -151,6 +156,7 @@ func TestStargazersIsUnknownForASourceThatCannotCount(t *testing.T) {
 }
 
 func TestTheSweepRefreshesTheStarCount(t *testing.T) {
+	t.Parallel()
 	source := &stargazerFeed{feedSourceFunc: emptyFeed}
 	source.count.Store(7)
 	service := newStargazerService(t, source)

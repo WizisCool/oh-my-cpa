@@ -11,6 +11,7 @@ import (
 )
 
 func TestPluginHostScriptPathname(t *testing.T) {
+	t.Parallel()
 	for _, pair := range []struct{ input, expected string }{
 		{`const provider = location.pathname.split('/')[4];`, `const provider = location._omcPath.split('/')[4];`},
 		{`const provider = window.location.pathname.split('/')[4];`, `const provider = window.location._omcPath.split('/')[4];`},
@@ -35,6 +36,7 @@ func TestPluginHostScriptPathname(t *testing.T) {
 }
 
 func TestPluginHostScriptPreservesSourceMaps(t *testing.T) {
+	t.Parallel()
 	for _, sourceMap := range []string{
 		"//# sourceMappingURL=panel.js.map",
 		"/*# sourceMappingURL=panel.js.map */",
@@ -50,6 +52,7 @@ func TestPluginHostScriptPreservesSourceMaps(t *testing.T) {
 }
 
 func TestPluginHostScriptPreservesUnrelatedCode(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{
 		`const example = 'window.location.pathname';`,
 		`const example = /location.pathname/;`,
@@ -74,6 +77,7 @@ func TestPluginHostScriptPreservesUnrelatedCode(t *testing.T) {
 }
 
 func TestPluginHostDocumentAdaptsOnlyExecutableScripts(t *testing.T) {
+	t.Parallel()
 	input := `<html><head><script type="application/json">{"code":"location.pathname"}</script><script>const inline = window.location.pathname;</script><script type="module">export const modulePath = location.pathname;</script><script src="/v0/resource/plugins/example/app.js"></script></head></html>`
 	output, err := hostPluginDocument([]byte(input), "/omc/api/v1/plugin-host")
 	if err != nil {
@@ -91,12 +95,14 @@ func TestPluginHostDocumentAdaptsOnlyExecutableScripts(t *testing.T) {
 }
 
 func TestPluginHostRefusesUnparseablePathnameScripts(t *testing.T) {
+	t.Parallel()
 	if _, err := hostPluginScript([]byte(`const path = location.pathname; function {`)); !errors.Is(err, errPluginHostAdaptation) {
 		t.Fatalf("parse refusal must exclude source snippets: %v", err)
 	}
 }
 
 func TestPluginHostScriptPreservesSharedInputBuffer(t *testing.T) {
+	t.Parallel()
 	for _, script := range []string{`const path = window.location.pathname;`, `const text = "location.pathname";`, `const path = location.pathname; function {`} {
 		document := []byte(script + "</script><p>unchanged</p>")
 		_, _ = hostPluginScript(document[:len(script)])
@@ -107,6 +113,7 @@ func TestPluginHostScriptPreservesSharedInputBuffer(t *testing.T) {
 }
 
 func TestPluginHostInlineScriptPreservesMarkup(t *testing.T) {
+	t.Parallel()
 	input := []byte(`<html data-label='a &amp; b'><head><script type="application/ld+json">{"text":"window.location.pathname"}</script></head><body><p>&lt;location.pathname&gt;</p></body></html>`)
 	output, err := hostPluginInlineScripts(input)
 	if err != nil || string(output) != string(input) {
@@ -115,6 +122,7 @@ func TestPluginHostInlineScriptPreservesMarkup(t *testing.T) {
 }
 
 func TestPluginHostScriptTypes(t *testing.T) {
+	t.Parallel()
 	for _, scriptType := range []string{"text/ecmascript", "application/ecmascript", "text/jscript", "text/javascript1.5", " TEXT/JAVASCRIPT "} {
 		input := []byte(`<script type="` + scriptType + `">const path = location.pathname;</script>`)
 		output, err := hostPluginInlineScripts(input)
@@ -135,6 +143,7 @@ func TestPluginHostScriptTypes(t *testing.T) {
 }
 
 func TestPluginHostAdaptationRefusal(t *testing.T) {
+	t.Parallel()
 	writer := httptest.NewRecorder()
 	writePluginHostError(writer, fmt.Errorf("synthetic private source excerpt: %w", errPluginHostAdaptation))
 	var body map[string]any
@@ -147,6 +156,7 @@ func TestPluginHostAdaptationRefusal(t *testing.T) {
 }
 
 func TestPluginHostLegacyScriptLanguage(t *testing.T) {
+	t.Parallel()
 	for _, attribute := range []string{`language="JavaScript"`, `language="ecmascript"`, `type="module"`, `type=""`} {
 		output, err := hostPluginInlineScripts([]byte(`<script ` + attribute + `>const path = location.pathname;</script>`))
 		if err != nil || !strings.Contains(string(output), "location._omcPath") {

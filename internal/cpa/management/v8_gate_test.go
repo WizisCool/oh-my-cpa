@@ -79,6 +79,7 @@ func newGenerationClient(t *testing.T, gateway *generationGateway) *Client {
 }
 
 func TestV8GatewayIsProbedOnceAndServedOnV8Routes(t *testing.T) {
+	t.Parallel()
 	gateway := &generationGateway{hasV8: true}
 	client := newGenerationClient(t, gateway)
 
@@ -106,6 +107,7 @@ func TestV8GatewayIsProbedOnceAndServedOnV8Routes(t *testing.T) {
 // A gateway older than v8 is refused before any operation reaches it, v0 reads
 // included, so the console reports one fact instead of a scatter of 404s.
 func TestPreV8GatewayIsRefusedBeforeAnyRequest(t *testing.T) {
+	t.Parallel()
 	gateway := &generationGateway{}
 	client := newGenerationClient(t, gateway)
 
@@ -127,6 +129,7 @@ func TestPreV8GatewayIsRefusedBeforeAnyRequest(t *testing.T) {
 // A gateway with no management secret answers 404 on both trees. That is not a
 // pre-v8 gateway, so it must not be reported as one needing an upgrade.
 func TestGatewayWithoutManagementIsNotReportedAsPreV8(t *testing.T) {
+	t.Parallel()
 	gateway := &generationGateway{hasV8: true, disabled: true}
 	client := newGenerationClient(t, gateway)
 
@@ -145,6 +148,7 @@ func TestGatewayWithoutManagementIsNotReportedAsPreV8(t *testing.T) {
 // While the probe gets no answer, gated requests go straight through instead of
 // each paying another probe first; the health status keeps re-asking.
 func TestUndecidedProbeIsNotRepeatedPerRequest(t *testing.T) {
+	t.Parallel()
 	gateway := &generationGateway{hasV8: true, probeErr: http.StatusServiceUnavailable}
 	client := newGenerationClient(t, gateway)
 
@@ -167,6 +171,7 @@ func TestUndecidedProbeIsNotRepeatedPerRequest(t *testing.T) {
 // A v8 route answering "missing" drops the cached answer, so a gateway rolled
 // back behind the same URL is re-probed and then refused by the gate.
 func TestMissingV8RouteForcesReprobe(t *testing.T) {
+	t.Parallel()
 	gateway := &generationGateway{hasV8: true}
 	client := newGenerationClient(t, gateway)
 
@@ -186,6 +191,7 @@ func TestMissingV8RouteForcesReprobe(t *testing.T) {
 }
 
 func TestProbeRejectsCatchAllAndDoesNotCacheFailures(t *testing.T) {
+	t.Parallel()
 	catchAll := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = writer.Write([]byte(`{}`))
 	}))
@@ -221,6 +227,7 @@ func TestProbeRejectsCatchAllAndDoesNotCacheFailures(t *testing.T) {
 // The v0 tree is addressed only through client_v0.go; every other request path
 // names /v8/management.
 func TestOnlyDeclaredReadsUseV0(t *testing.T) {
+	t.Parallel()
 	gateway := &generationGateway{hasV8: true}
 	client := newGenerationClient(t, gateway)
 	_, _ = client.AuthFiles(context.Background())

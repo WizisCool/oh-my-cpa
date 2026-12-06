@@ -40,6 +40,7 @@ func mustJSON(t *testing.T, value any) string {
 }
 
 func TestParseEndpointDefaultsToChatAndRefusesTheUnknown(t *testing.T) {
+	t.Parallel()
 	for value, want := range map[string]Endpoint{"": EndpointChat, "chat": EndpointChat, "responses": EndpointResponses, "messages": EndpointMessages} {
 		if got, ok := ParseEndpoint(value); !ok || got != want {
 			t.Errorf("ParseEndpoint(%q) = %q, %v", value, got, ok)
@@ -51,6 +52,7 @@ func TestParseEndpointDefaultsToChatAndRefusesTheUnknown(t *testing.T) {
 }
 
 func TestResponsesPayloadCarriesTheConversationInItsOwnSchema(t *testing.T) {
+	t.Parallel()
 	request := endpointRequest(EndpointResponses)
 	payload, err := BuildPayload(request)
 	if err != nil {
@@ -86,6 +88,7 @@ func TestResponsesPayloadCarriesTheConversationInItsOwnSchema(t *testing.T) {
 }
 
 func TestMessagesPayloadCarriesTheConversationInItsOwnSchema(t *testing.T) {
+	t.Parallel()
 	request := endpointRequest(EndpointMessages)
 	payload, err := BuildPayload(request)
 	if err != nil {
@@ -130,6 +133,7 @@ func TestMessagesPayloadCarriesTheConversationInItsOwnSchema(t *testing.T) {
 }
 
 func TestOtherEndpointsRefuseAnOverrideOfTheConversation(t *testing.T) {
+	t.Parallel()
 	for endpoint, body := range map[Endpoint]string{
 		EndpointResponses: `{"input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.invalid/x.png"}]}]}`,
 		EndpointMessages:  `{"messages":[{"role":"user","content":"replaced"}]}`,
@@ -188,6 +192,7 @@ func streamEndpoint(t *testing.T, endpoint Endpoint, wantPath, body string, insp
 }
 
 func TestResponsesStreamProjection(t *testing.T) {
+	t.Parallel()
 	body := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n" +
 		"data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"reasoning\"}}\n\n" +
 		"data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\n\n" +
@@ -223,6 +228,7 @@ func TestResponsesStreamProjection(t *testing.T) {
 }
 
 func TestStreamUsageKeepsReasoningCounts(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		endpoint      Endpoint
@@ -283,6 +289,7 @@ func TestStreamUsageKeepsReasoningCounts(t *testing.T) {
 }
 
 func TestMessagesStreamProjection(t *testing.T) {
+	t.Parallel()
 	body := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":4,\"cache_read_input_tokens\":10,\"output_tokens\":1}}}\n\n" +
 		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\"}}\n\n" +
 		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"thinking\"}}\n\n" +

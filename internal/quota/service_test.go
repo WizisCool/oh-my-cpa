@@ -57,6 +57,7 @@ func (m *mockCPAClient) FetchPluginQuota(ctx context.Context, pluginID, authInde
 }
 
 func TestSSRFProtection(t *testing.T) {
+	t.Parallel()
 	svc := NewService(&mockCPAClient{})
 
 	// Malicious / internal / external arbitrary URLs should all be rejected
@@ -80,6 +81,7 @@ func TestSSRFProtection(t *testing.T) {
 }
 
 func TestServiceRefreshPreservesPreviousStateOnTransientError(t *testing.T) {
+	t.Parallel()
 	client := &mockCPAClient{
 		apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
 			return management.ApiCallResponse{}, errors.New("upstream gateway timeout 504")
@@ -133,6 +135,7 @@ func TestServiceRefreshPreservesPreviousStateOnTransientError(t *testing.T) {
 }
 
 func TestRecommendationEngine(t *testing.T) {
+	t.Parallel()
 	nowMS := time.Now().UnixMilli()
 
 	// 1. Cooldown active
@@ -202,6 +205,7 @@ const availableCodexResetCreditsJSON = `{"available_count":3,"credits":[
 ]}`
 
 func TestRedeemCodexCreditCallsConsumeEndpoint(t *testing.T) {
+	t.Parallel()
 	var calledURL string
 	var calledMethod string
 	var calledAuthIndex string
@@ -287,6 +291,7 @@ func TestRedeemCodexCreditCallsConsumeEndpoint(t *testing.T) {
 // A credential whose account id cannot be resolved still redeems: the account header
 // keeps the redemption aligned with the quota reads, it is not a precondition.
 func TestRedeemCodexCreditOmitsAccountHeaderWhenUnresolved(t *testing.T) {
+	t.Parallel()
 	var calledHeaders map[string]string
 
 	client := &mockCPAClient{
@@ -317,6 +322,7 @@ func TestRedeemCodexCreditOmitsAccountHeaderWhenUnresolved(t *testing.T) {
 // reset/already_redeemed code is an unknown outcome, and the operator refreshes
 // and decides instead of blindly spending another credit on retry.
 func TestRedeemCodexCreditRequiresUpstreamConfirmation(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name    string
 		body    string
@@ -354,6 +360,7 @@ func TestRedeemCodexCreditRequiresUpstreamConfirmation(t *testing.T) {
 }
 
 func TestRedeemCodexCreditRejectsUnreadableOrUnusableBankWithoutConsuming(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name    string
 		status  int
@@ -384,6 +391,7 @@ func TestRedeemCodexCreditRejectsUnreadableOrUnusableBankWithoutConsuming(t *tes
 }
 
 func TestRedeemCodexCreditSkipsUnusableCardsAndOrdersByExpiryThenGrant(t *testing.T) {
+	t.Parallel()
 	// Padded whitespace on the winning credit verifies selection normalizes
 	// status/ID the same way parseCodexResetCreditsSummary does.
 	const bank = `{"available_count":5,"credits":[
@@ -427,6 +435,7 @@ func TestRedeemCodexCreditSkipsUnusableCardsAndOrdersByExpiryThenGrant(t *testin
 }
 
 func TestRedeemCodexCreditHonorsExplicitCreditIDAndFailsClosedWhenUnavailable(t *testing.T) {
+	t.Parallel()
 	t.Run("redeems explicitly requested non-earliest credit", func(t *testing.T) {
 		var sentCreditID string
 		client := &mockCPAClient{apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
@@ -482,6 +491,7 @@ func TestRedeemCodexCreditHonorsExplicitCreditIDAndFailsClosedWhenUnavailable(t 
 }
 
 func TestRefreshCredentialQuotaAttachesClaudeResetGrants(t *testing.T) {
+	t.Parallel()
 	// The grants read is supplementary: it must use the grant program's query
 	// on the same usage endpoint, and its failure must not fail the refresh.
 	// No test here spends anything; the claim path does not exist.
@@ -529,6 +539,7 @@ func TestRefreshCredentialQuotaAttachesClaudeResetGrants(t *testing.T) {
 }
 
 func TestServiceAllProvidersContract(t *testing.T) {
+	t.Parallel()
 	calledURLs := make(map[string]bool)
 	calledHeaders := make(map[string]map[string]string)
 
@@ -707,6 +718,7 @@ func codexAuthFileWithStaleSnapshot() management.AuthFile {
 }
 
 func TestCodexRenewalPrefersLiveSubscriptionOverStaleSnapshot(t *testing.T) {
+	t.Parallel()
 	var subscriptionURL string
 	client := &mockCPAClient{
 		apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
@@ -759,6 +771,7 @@ func TestCodexRenewalPrefersLiveSubscriptionOverStaleSnapshot(t *testing.T) {
 }
 
 func TestCodexRenewalFallsBackToTaggedSnapshotWhenProbeFails(t *testing.T) {
+	t.Parallel()
 	client := &mockCPAClient{
 		apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
 			switch {
@@ -800,6 +813,7 @@ func TestCodexRenewalFallsBackToTaggedSnapshotWhenProbeFails(t *testing.T) {
 // The subscription endpoint answers 400 without account_id, so an unresolvable
 // account must skip the probe rather than issue a call that cannot succeed.
 func TestCodexRenewalSkipsProbeWithoutAccountID(t *testing.T) {
+	t.Parallel()
 	var probed bool
 	client := &mockCPAClient{
 		apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
@@ -831,6 +845,7 @@ func TestCodexRenewalSkipsProbeWithoutAccountID(t *testing.T) {
 // The subscription endpoint joins the allowlist, so the guarantee that matters is
 // that the entry cannot be used to reach another host or another endpoint.
 func TestCodexSubscriptionAllowlistEntryIsHostBound(t *testing.T) {
+	t.Parallel()
 	if !IsAllowedQuotaURL(CodexSubscriptionURL) {
 		t.Fatalf("%q is not allowed", CodexSubscriptionURL)
 	}
@@ -856,6 +871,7 @@ func TestCodexSubscriptionAllowlistEntryIsHostBound(t *testing.T) {
 // (wham/, api/oauth/, coding/v1/) are families and deliberately admit sub-paths, so
 // they are not listed here.
 func TestAllowlistEntriesEndAtAPathBoundary(t *testing.T) {
+	t.Parallel()
 	for _, badURL := range []string{
 		CodexSubscriptionURL + "-extra",
 		CodexSubscriptionURL + "/extra",
@@ -909,6 +925,7 @@ const codexUsageWithSubscription = `{
 // authoritative endpoint must still be probed: it reports the current billing
 // window, while the usage value has no verified provenance.
 func TestCodexRenewalProbesEvenWhenUsageSuppliesAnExpiry(t *testing.T) {
+	t.Parallel()
 	var probed bool
 	client := &mockCPAClient{
 		apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
@@ -953,6 +970,7 @@ func TestCodexRenewalProbesEvenWhenUsageSuppliesAnExpiry(t *testing.T) {
 // live subscription read, and must not be relabelled as the id_token snapshot it
 // did not come from.
 func TestCodexRenewalKeepsUsageExpiryUnlabeledWhenProbeFails(t *testing.T) {
+	t.Parallel()
 	client := &mockCPAClient{
 		apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
 			switch {
@@ -984,6 +1002,7 @@ func TestCodexRenewalKeepsUsageExpiryUnlabeledWhenProbeFails(t *testing.T) {
 // marker travels on the observation so the console can say what happened instead of asking for the
 // read that just came back empty.
 func TestUnpublishedReadingIsNotAnUnreadCredential(t *testing.T) {
+	t.Parallel()
 	nowMS := time.Now().UnixMilli()
 
 	marked := &NormalizedQuota{Status: QuotaStatusUnpublished}
@@ -1013,6 +1032,7 @@ func TestUnpublishedReadingIsNotAnUnreadCredential(t *testing.T) {
 }
 
 func TestRefreshMarksAReadThatPublishedNoWindow(t *testing.T) {
+	t.Parallel()
 	client := &mockCPAClient{apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
 		// A provider that answers, and publishes no window in the document it answers with.
 		return management.ApiCallResponse{StatusCode: 200, Body: json.RawMessage(`{"config":{}}`)}, nil
@@ -1038,6 +1058,7 @@ func TestRefreshMarksAReadThatPublishedNoWindow(t *testing.T) {
 // Balances and extra usage come from the usage read: a failed profile read must
 // not drop them along with the plan label it would have supplied.
 func TestRefreshClaudeKeepsBalancesWithoutAProfile(t *testing.T) {
+	t.Parallel()
 	client := &mockCPAClient{apiCallFunc: func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
 		if strings.Contains(req.URL, "oauth/usage") && !strings.Contains(req.URL, "cedar_ember") {
 			return management.ApiCallResponse{StatusCode: 200, Body: json.RawMessage(`{"five_hour":{"utilization":30},"iguana_necktie":{"utilization":10,"limit_dollars":50,"used_dollars":5,"remaining_dollars":45,"resets_at":null},"extra_usage":{"is_enabled":false}}`)}, nil
@@ -1054,6 +1075,7 @@ func TestRefreshClaudeKeepsBalancesWithoutAProfile(t *testing.T) {
 }
 
 func TestCodexResetCreditsErrorSurfacingAndAccountIDGuards(t *testing.T) {
+	t.Parallel()
 	if got := resolveCodexAccountID(management.AuthFile{Account: "owner@example.com"}); got != "" {
 		t.Fatalf("resolveCodexAccountID(email) = %q, want empty", got)
 	}
@@ -1093,6 +1115,7 @@ func TestCodexResetCreditsErrorSurfacingAndAccountIDGuards(t *testing.T) {
 }
 
 func TestRefreshClaudeResetGrantsPreservesPriorOnFailureAndSpacesRequest(t *testing.T) {
+	t.Parallel()
 	priorGrants := []ClaudeResetGrant{{ID: "grant-keep", Label: "Weekly", ResetsTotal: 2, ResetsLeft: 1}}
 	rem := 70.0
 	prior := &NormalizedQuota{
@@ -1157,6 +1180,7 @@ func TestRefreshClaudeResetGrantsPreservesPriorOnFailureAndSpacesRequest(t *test
 }
 
 func TestRefreshClaudeResetGrantsWithGateState(t *testing.T) {
+	t.Parallel()
 	file := management.AuthFile{AuthIndex: "cl-gate", Name: "claude.json", Type: "claude", Provider: "claude"}
 	rem := 70.0
 	stalePrior := &NormalizedQuota{
@@ -1325,6 +1349,7 @@ func TestRefreshClaudeResetGrantsWithGateState(t *testing.T) {
 }
 
 func TestRefreshClaudeQuotaUsesCPASnapshotOnlyWithoutLiveProfile(t *testing.T) {
+	t.Parallel()
 	var file, legacyFile management.AuthFile
 	for target, raw := range map[*management.AuthFile]string{
 		&file:       `{"auth_index":"claude","type":"claude","organization_type":"claude_team","rate_limit_tier":"default_claude_max_5x"}`,
@@ -1421,6 +1446,7 @@ func TestRefreshClaudeQuotaUsesCPASnapshotOnlyWithoutLiveProfile(t *testing.T) {
 }
 
 func TestRefreshClaudeProfilePlanWithGateState(t *testing.T) {
+	t.Parallel()
 	file := management.AuthFile{AuthIndex: "cl-profile-gate", Name: "claude.json", Type: "claude", Provider: "claude"}
 
 	// CloneClaudeProfilePlan rejects untyped plans, deep-copies pointer metadata, and omits usage-only fields.
@@ -1741,6 +1767,7 @@ func TestRefreshClaudeProfilePlanWithGateState(t *testing.T) {
 }
 
 func TestIndependentPoolQuotaEvaluationPolicy(t *testing.T) {
+	t.Parallel()
 	nowMS := time.Now().UnixMilli()
 	pct := func(v float64) *float64 { return &v }
 	agWindow := func(group, bucket string, remaining float64) QuotaWindow {

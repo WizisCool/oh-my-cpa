@@ -10,6 +10,7 @@ import (
 // declaration is forced at the moment the table is added, when its author still
 // knows the answer.
 func TestEveryTableDeclaresItsLifecycle(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	rows, err := repo.SQL().Query(`SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
@@ -57,6 +58,7 @@ func TestEveryTableDeclaresItsLifecycle(t *testing.T) {
 }
 
 func TestLifecyclePassIsBoundedAndResumes(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	const total = 2*lifecycleBatchRows + 500
@@ -115,6 +117,7 @@ func TestLifecyclePassIsBoundedAndResumes(t *testing.T) {
 }
 
 func TestLifecycleHonoursLengthenedOrDisabledRetention(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	if _, err := repo.SQL().Exec(`INSERT INTO error_events (instance_id, event_key, timestamp_ms, created_at_ms) VALUES ('default', 'old', 100, 0), ('default', 'newer', 500, 0)`); err != nil {
@@ -139,6 +142,7 @@ func TestLifecycleHonoursLengthenedOrDisabledRetention(t *testing.T) {
 }
 
 func TestDecodedPayloadsRollOnTheirOwnPolicy(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	insert := func(status string, poppedAt, processedAt any) {
@@ -169,6 +173,7 @@ func TestDecodedPayloadsRollOnTheirOwnPolicy(t *testing.T) {
 }
 
 func TestRunLifecycleBumpsAnalyticsMetaRevisionOnPartialError(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	if _, err := repo.SQL().Exec(`

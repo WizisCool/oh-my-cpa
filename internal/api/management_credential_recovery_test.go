@@ -28,6 +28,7 @@ const (
 )
 
 func TestCredentialRecoveryProjectionAndVerification(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ code, wantCode string }{
 		{"invalid_grant", "invalid_grant"},
 		{"refresh_outcome_unknown", "refresh_outcome_unknown"},
@@ -89,6 +90,7 @@ func TestCredentialRecoveryProjectionAndVerification(t *testing.T) {
 }
 
 func TestTargetedOAuthRecoveryNeverDowngrades(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"targeted", "opt_in", "stale", "provider_mismatch", "old_cpa", "missing_endpoint", "missing_state", "missing_target", "different_target", "wrong_account", "plugin_entry", "plugin_family", "plugin_sibling_entry", "plugin_entry_unreported", "copilot_device", "copilot_provider_mismatch"} {
 		t.Run(scenario, func(t *testing.T) {
 			isPlugin := strings.HasPrefix(scenario, "plugin_")
@@ -218,6 +220,7 @@ func TestTargetedOAuthRecoveryNeverDowngrades(t *testing.T) {
 }
 
 func TestDisabledRenewalStateProjectionAndTargetedRecovery(t *testing.T) {
+	t.Parallel()
 	client, base, recorder := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -293,6 +296,7 @@ func TestDisabledRenewalStateProjectionAndTargetedRecovery(t *testing.T) {
 }
 
 func TestCredentialRecoveryAuditAdmissionAndLandedOutcome(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"start", "verify"} {
 		for _, phase := range []string{"attempt", "success"} {
 			t.Run(operation+"_"+phase, func(t *testing.T) {
@@ -341,6 +345,7 @@ func TestCredentialRecoveryAuditAdmissionAndLandedOutcome(t *testing.T) {
 }
 
 func TestOAuthRecoveryPrivateFailureBoundary(t *testing.T) {
+	t.Parallel()
 	client, base, repo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v8/management/oauth/status":
@@ -386,6 +391,7 @@ func TestOAuthRecoveryPrivateFailureBoundary(t *testing.T) {
 }
 
 func TestCredentialVerificationHonoursProviderWriteGate(t *testing.T) {
+	t.Parallel()
 	var verifications atomic.Int32
 	var handler *Handler
 	client, base, _ := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -417,6 +423,7 @@ func TestCredentialVerificationHonoursProviderWriteGate(t *testing.T) {
 }
 
 func TestVerifyCredentialReleasesCredentialCooldownAndRefreshesQuota(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	recoverAt := now.Add(2 * time.Hour)
 	modelRecoverAt := now.Add(3 * time.Hour)
@@ -564,6 +571,7 @@ func TestVerifyCredentialReleasesCredentialCooldownAndRefreshesQuota(t *testing.
 }
 
 func TestVerifyCredentialDistinguishes409VerificationNotApplied(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	recoverAt := now.Add(2 * time.Hour)
 
@@ -643,6 +651,7 @@ func TestVerifyCredentialDistinguishes409VerificationNotApplied(t *testing.T) {
 }
 
 func TestCPAAuthoritativeProjectionReleasesStaleLocalCredentialCooldown(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	recoverAt := now.Add(2 * time.Hour)
 	modelRecoverAt := now.Add(3 * time.Hour)
@@ -797,6 +806,7 @@ func TestCPAAuthoritativeProjectionReleasesStaleLocalCredentialCooldown(t *testi
 }
 
 func TestVerifyCredentialPreservesCooldownOnLegacyCPAAndNewerIngest(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	recoverAt := now.Add(2 * time.Hour)
 	var repoRef *repository.Repository
@@ -923,6 +933,7 @@ func TestVerifyCredentialPreservesCooldownOnLegacyCPAAndNewerIngest(t *testing.T
 }
 
 func TestRestoredQuotaVetoedByMixedForceCooldownAndAutoRefreshReconcilesWithActiveModel(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	futureAt := now.Add(2 * time.Hour)
 	pastAt := now.Add(-10 * time.Minute)
@@ -1001,6 +1012,7 @@ func TestRestoredQuotaVetoedByMixedForceCooldownAndAutoRefreshReconcilesWithActi
 }
 
 func TestCPAAuthoritativeProjectionDoesNotClearCooldownIngestedAfterSnapshotStarted(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	recoverAt := now.Add(2 * time.Hour)
 	var repoRef *repository.Repository

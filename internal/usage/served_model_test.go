@@ -6,6 +6,7 @@ import (
 )
 
 func TestIsModelSubstituted(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		requested string
@@ -38,6 +39,7 @@ func TestIsModelSubstituted(t *testing.T) {
 }
 
 func TestDecodeEventRecordsServedModel(t *testing.T) {
+	t.Parallel()
 	observedAt := time.UnixMilli(1_700_000_000_000)
 	cases := []struct {
 		name            string

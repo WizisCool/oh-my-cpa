@@ -19,6 +19,7 @@ import (
 // this asserts about the real comparison, the real stored index and the real
 // merged-log selection, not about a mock of them.
 func TestDemoReleaseFixtureShowsTheWholeCapabilityOffline(t *testing.T) {
+	t.Parallel()
 	db, err := repository.Open(context.Background(), filepath.Join(t.TempDir(), "demo-release.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +104,7 @@ func TestDemoReleaseFixtureShowsTheWholeCapabilityOffline(t *testing.T) {
 // with - which is why the assertion can be about the construction rather than about a
 // server that happened not to be called.
 func TestDemoReleaseFixturePerformsNoOutboundRequest(t *testing.T) {
+	t.Parallel()
 	db, err := repository.Open(context.Background(), filepath.Join(t.TempDir(), "demo-offline.db"))
 	if err != nil {
 		t.Fatal(err)

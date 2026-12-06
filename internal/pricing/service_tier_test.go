@@ -12,6 +12,7 @@ func priorityPrice() ModelPrice {
 }
 
 func TestQuotePriorityLane(t *testing.T) {
+	t.Parallel()
 	tokens := Tokens{Input: 1_000, Output: 100}
 	for _, test := range []struct {
 		name, tier string
@@ -36,6 +37,7 @@ func TestQuotePriorityLane(t *testing.T) {
 }
 
 func TestQuoteServiceTierInheritsAndZeroes(t *testing.T) {
+	t.Parallel()
 	price := priorityPrice()
 	price.Tiers = []PriceTier{{ServiceTiers: []string{"priority"}, CompletionPer1M: ptr(0.0)}}
 	breakdown, err := Quote(price, 1, Tokens{Input: 1_000, Output: 100}, 0, "priority")
@@ -46,6 +48,7 @@ func TestQuoteServiceTierInheritsAndZeroes(t *testing.T) {
 }
 
 func TestSelectTierServiceTierRanking(t *testing.T) {
+	t.Parallel()
 	tiers := []PriceTier{
 		{MinPromptTokens: 200_000, PromptPricePer1M: ptr(4.0)},
 		{ServiceTiers: []string{"priority", "fast"}, PromptPricePer1M: ptr(5.0)},
@@ -76,6 +79,7 @@ func TestSelectTierServiceTierRanking(t *testing.T) {
 }
 
 func TestBilledServiceTier(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ response, requested, tier, source string }{
 		{"priority", "auto", "priority", ServiceTierFromResponse},
 		{"default", "priority", "default", ServiceTierFromResponse},
@@ -92,6 +96,7 @@ func TestBilledServiceTier(t *testing.T) {
 }
 
 func TestResolveServiceTier(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, provider, executor, requested, response, tier, source string
 	}{
@@ -119,6 +124,7 @@ func TestResolveServiceTier(t *testing.T) {
 }
 
 func TestServiceTierValidationAndEncoding(t *testing.T) {
+	t.Parallel()
 	for name, tiers := range map[string][]PriceTier{
 		"auto":       {{ServiceTiers: []string{"auto"}}},
 		"empty name": {{ServiceTiers: []string{" "}}},
@@ -148,6 +154,7 @@ func TestServiceTierValidationAndEncoding(t *testing.T) {
 }
 
 func TestResolveOutboundServiceTier(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, provider, executor, requested, response, effective, tier, source string }{
 		{"server upgrade", "codex", "", "auto", "default", "priority", "priority", "outbound"},
 		{"server downgrade", "codex", "", "priority", "default", "default", "default", "outbound"},

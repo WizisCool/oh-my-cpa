@@ -8,6 +8,7 @@ import (
 )
 
 func TestOutboundTierMigrationPreservesRecordsAndSequence(t *testing.T) {
+	t.Parallel()
 	for _, isEmpty := range []bool{false, true} {
 		t.Run(fmt.Sprintf("empty=%t", isEmpty), func(t *testing.T) {
 			ctx := context.Background()

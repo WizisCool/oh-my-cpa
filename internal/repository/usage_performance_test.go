@@ -69,6 +69,7 @@ func BenchmarkUsageSpan(b *testing.B) {
 }
 
 func TestUsageStatusAndSpan(t *testing.T) {
+	t.Parallel()
 	repo := performanceRepository(t, 9)
 	ctx := context.Background()
 	stats, err := repo.StatsUsagePipeline(ctx)
@@ -594,6 +595,7 @@ func BenchmarkUsageClientAgentsCachedClaude(b *testing.B) {
 }
 
 func TestCachedClientsFitDefaultQueryTimeout(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping 100k cached legacy scan timeout check in -short mode")
 	}

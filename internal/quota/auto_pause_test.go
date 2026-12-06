@@ -9,6 +9,7 @@ import (
 func intPtr(v int) *int { return &v }
 
 func TestParseAutoPauseSettingsIsStrict(t *testing.T) {
+	t.Parallel()
 	valid := []string{
 		`{}`,
 		`{"five_hour_max_used_percent":null,"weekly_max_used_percent":null}`,
@@ -56,6 +57,7 @@ func TestParseAutoPauseSettingsIsStrict(t *testing.T) {
 }
 
 func TestAutoPauseSettingsEffectiveFor(t *testing.T) {
+	t.Parallel()
 	settings := AutoPauseSettings{
 		FiveHourMaxUsedPercent: intPtr(90),
 		WeeklyMaxUsedPercent:   intPtr(95),
@@ -82,6 +84,7 @@ func TestAutoPauseSettingsEffectiveFor(t *testing.T) {
 }
 
 func TestEvaluateAutoPause(t *testing.T) {
+	t.Parallel()
 	const nowMS = int64(1_700_000_000_000)
 	hour := time.Hour.Milliseconds()
 	future5h := nowMS + 2*hour

@@ -17,6 +17,7 @@ import (
 // The Agent arranges routing through a preview of the exact changes, bound to the
 // board revision it was prepared on; approval applies that plan and nothing else.
 func TestRoutingApplyPreviewsAndAppliesThePreparedPlan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := repository.Open(ctx, filepath.Join(t.TempDir(), "routing.db"))
 	if err != nil {
@@ -125,6 +126,7 @@ func TestRoutingApplyPreviewsAndAppliesThePreparedPlan(t *testing.T) {
 }
 
 func TestRoutingReleaseSessionAffinityCapability(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := repository.Open(ctx, filepath.Join(t.TempDir(), "routing-affinity.db"))
 	if err != nil {

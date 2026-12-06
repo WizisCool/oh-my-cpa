@@ -49,6 +49,7 @@ func makeClient(t *testing.T, handle http.HandlerFunc) *Client {
 	return client
 }
 func TestListModelsProjectionAndClientAuthentication(t *testing.T) {
+	t.Parallel()
 	client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/v1/models" || request.Header.Get("Authorization") != "Bearer fixture-client-value" {
 			t.Error("wrong operation or authentication")
@@ -65,6 +66,7 @@ func TestListModelsProjectionAndClientAuthentication(t *testing.T) {
 	}
 }
 func TestStreamProjectionAndFragmentedUTF8(t *testing.T) {
+	t.Parallel()
 	client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/v1/chat/completions" || request.Header.Get("Authorization") != "Bearer fixture-client-value" {
 			t.Error("wrong inference request")
@@ -93,6 +95,7 @@ func TestStreamProjectionAndFragmentedUTF8(t *testing.T) {
 	}
 }
 func TestStreamAcceptsEmptyToolCallArray(t *testing.T) {
+	t.Parallel()
 	client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(writer, `data: {"choices":[{"delta":{"content":"hello","tool_calls":[]},"finish_reason":"stop"}]}`+"\n\n"+`data: [DONE]`+"\n\n")
@@ -107,6 +110,7 @@ func TestStreamAcceptsEmptyToolCallArray(t *testing.T) {
 }
 
 func TestStreamFailureModes(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, body, code string }{
 		{"incomplete", `data: {"choices":[{"delta":{"content":"partial"}}]}` + "\n\n", "stream_incomplete"},
 		{"invalid", "data: {\n\n", "invalid_gateway_response"},
@@ -129,6 +133,7 @@ func TestStreamFailureModes(t *testing.T) {
 	}
 }
 func TestUpstreamErrorNeverIncludesBody(t *testing.T) {
+	t.Parallel()
 	client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(401)
 		io.WriteString(writer, `{"error":{"message":"fixture-client-value upstream-secret","code":"fixture-client-value","param":"upstream-secret"}}`)
@@ -142,6 +147,7 @@ func TestUpstreamErrorNeverIncludesBody(t *testing.T) {
 }
 
 func TestRequestTooLargeKeepsItsCause(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{413, 400} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
@@ -160,6 +166,7 @@ func TestRequestTooLargeKeepsItsCause(t *testing.T) {
 }
 
 func TestRedirectIsNeverFollowed(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int64
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
 	defer target.Close()
@@ -171,6 +178,7 @@ func TestRedirectIsNeverFollowed(t *testing.T) {
 	}
 }
 func TestCancellationAndIdleTimeoutCloseUpstream(t *testing.T) {
+	t.Parallel()
 	for _, shouldCancel := range []bool{false, true} {
 		t.Run(map[bool]string{false: "timeout", true: "cancel"}[shouldCancel], func(t *testing.T) {
 			observed := make(chan struct{})
@@ -204,6 +212,7 @@ func TestCancellationAndIdleTimeoutCloseUpstream(t *testing.T) {
 	}
 }
 func TestRequestValidation(t *testing.T) {
+	t.Parallel()
 	var encoded bytes.Buffer
 	png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 2, 2)))
 	validImage := "data:image/png;base64," + base64.StdEncoding.EncodeToString(encoded.Bytes())
@@ -257,6 +266,7 @@ func TestRequestValidation(t *testing.T) {
 // accepts an inline data URL. The check is the reason that field is trusted at all, so it
 // has to survive the override that outranks it.
 func TestCustomBodyOverridesCannotSkipValidation(t *testing.T) {
+	t.Parallel()
 	var encoded bytes.Buffer
 	png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 2, 2)))
 	validImage := "data:image/png;base64," + base64.StdEncoding.EncodeToString(encoded.Bytes())
@@ -294,6 +304,7 @@ func TestCustomBodyOverridesCannotSkipValidation(t *testing.T) {
 // TestBuildPayloadOverridePriority states the precedence the panel promises: an override
 // wins every collision, and parameters the console does not model survive untouched.
 func TestBuildPayloadOverridePriority(t *testing.T) {
+	t.Parallel()
 	request := testRequest()
 	request.Model = "selected-model"
 	temperature := 0.9
@@ -322,6 +333,7 @@ func TestBuildPayloadOverridePriority(t *testing.T) {
 // when it is not a header value. A CR or LF is a request-splitting attempt; refusing it
 // here reports `invalid_parameters` instead of letting the send fail as an outage.
 func TestUserAgentResolutionAndValidation(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ version, want string }{
 		{"v1.2.3", "Oh-My-CPA/1.2.3"},
 		{"1.2.3", "Oh-My-CPA/1.2.3"},
@@ -369,6 +381,7 @@ func TestUserAgentResolutionAndValidation(t *testing.T) {
 // become the header, or an override would be controlling transport while looking like it
 // only set a body field.
 func TestUserAgentHeaderIsTheDedicatedFieldOnly(t *testing.T) {
+	t.Parallel()
 	var header, bodyValue string
 	var inBody bool
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -412,6 +425,7 @@ func TestUserAgentHeaderIsTheDedicatedFieldOnly(t *testing.T) {
 }
 
 func TestRequestIDFromTrace(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ header, want string }{
 		{"20260928183000-1a2b3c-0000002a", "0000002a"},
 		// An auth index may carry hyphens of its own; the id is always the last segment.
@@ -430,6 +444,7 @@ func TestRequestIDFromTrace(t *testing.T) {
 }
 
 func TestStreamReportsCPARequestIDFirst(t *testing.T) {
+	t.Parallel()
 	client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set(TraceIDHeader, "20260928183000-1a2b3c-0000002a")
 		writer.Header().Set("Content-Type", "text/event-stream")
@@ -445,6 +460,7 @@ func TestStreamReportsCPARequestIDFirst(t *testing.T) {
 }
 
 func TestStreamWithoutTraceHeaderReportsNoRequestID(t *testing.T) {
+	t.Parallel()
 	client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(writer, `data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}`+"\n\n"+`data: [DONE]`+"\n\n")
@@ -461,6 +477,7 @@ func TestStreamWithoutTraceHeaderReportsNoRequestID(t *testing.T) {
 }
 
 func TestRejectedRequestCarriesItsRequestID(t *testing.T) {
+	t.Parallel()
 	client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set(TraceIDHeader, "20260928183000-1a2b3c-0000002b")
 		writer.WriteHeader(429)

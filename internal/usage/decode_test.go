@@ -16,6 +16,7 @@ import (
 // traffic and the bounds on generated, oversized input.
 
 func TestClassifyPassesRealUsageRecords(t *testing.T) {
+	t.Parallel()
 	raw := `{"request_id":"abc","model":"gemini-2.5-pro","tokens":{"total_tokens":7}}`
 	if got := Classify(raw); got.IsControl {
 		t.Fatalf("real record classified as control: %+v", got)
@@ -27,6 +28,7 @@ func TestClassifyPassesRealUsageRecords(t *testing.T) {
 }
 
 func TestClassifyRecognisesControlMessages(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw            string
 		supportRefresh bool
@@ -46,6 +48,7 @@ func TestClassifyRecognisesControlMessages(t *testing.T) {
 }
 
 func TestClassifyRejectsLooseControlLookalikes(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		`{"refresh":false}`,
 		`{"refresh":"true"}`,
@@ -62,6 +65,7 @@ func TestClassifyRejectsLooseControlLookalikes(t *testing.T) {
 }
 
 func TestDecodePluginMeterKeepsOnlyMatchingExecutionEvidence(t *testing.T) {
+	t.Parallel()
 	const meter = `{"name":"omc-workbuddy-oauth:credits","unit":"credits","value":0.01}`
 	const otherMeter = `{"name":"another-workbuddy:credits","unit":"credits","value":1}`
 	const executor = "plugin:omc-workbuddy-oauth"
@@ -100,6 +104,7 @@ func TestDecodePluginMeterKeepsOnlyMatchingExecutionEvidence(t *testing.T) {
 }
 
 func TestPluginMeterRegistrySelectsByExecutionID(t *testing.T) {
+	t.Parallel()
 	meters := map[string]pluginMeter{
 		"first":  {name: "credits", unit: "credits"},
 		"second": {name: "credits", unit: "credits"},
@@ -116,6 +121,7 @@ func TestPluginMeterRegistrySelectsByExecutionID(t *testing.T) {
 }
 
 func TestDecodeEventFailureClassification(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		failed bool
@@ -152,6 +158,7 @@ func TestDecodeEventFailureClassification(t *testing.T) {
 }
 
 func TestDecodeEventBoundsFailureBody(t *testing.T) {
+	t.Parallel()
 	body := strings.Repeat("x", MaxFailBodyRunes+500)
 	event, err := DecodeEvent(`{"request_id":"req-big","failed":true,"fail":{"status_code":999,"body":"`+body+`"}}`, "default", time.Now())
 	if err != nil {
@@ -166,6 +173,7 @@ func TestDecodeEventBoundsFailureBody(t *testing.T) {
 }
 
 func TestFilterResponseHeadersBoundsTheSnapshot(t *testing.T) {
+	t.Parallel()
 	crowded := map[string][]string{}
 	for index := 0; index < MaxResponseHeaders+20; index++ {
 		crowded[fmt.Sprintf("x-diagnostic-%03d", index)] = []string{strings.Repeat("v", MaxResponseHeaderValueRunes+50)}
@@ -177,6 +185,7 @@ func TestFilterResponseHeadersBoundsTheSnapshot(t *testing.T) {
 }
 
 func TestStructuredUsageBoundsAndInvalidCounters(t *testing.T) {
+	t.Parallel()
 	counters := map[string]int64{"negative": -1, "image_search_calls": 0, "tool_use_prompt_tokens": 2, "google_maps_chunks": 1}
 	for index := 0; index < 25; index++ {
 		counters[fmt.Sprintf("tool-%02d", index)] = int64(index)
@@ -240,6 +249,7 @@ func TestStructuredUsageBoundsAndInvalidCounters(t *testing.T) {
 // forwarded headers. The resolved address names who called; the peer only names the
 // connector, so it must not be what a record keeps when both are published.
 func TestDecodeEventKeepsTheCallerNotTheConnector(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		raw  string
@@ -274,6 +284,7 @@ func TestDecodeEventKeepsTheCallerNotTheConnector(t *testing.T) {
 // to its left. A chain at security.MaxForwardedForHops may have lost trailing hops at
 // ingestion, so it falls back to the stored loopback peer.
 func TestClientAddressReadsTheCallerFromTheForwardedChain(t *testing.T) {
+	t.Parallel()
 	belowCap := make([]string, security.MaxForwardedForHops-1)
 	for index := range belowCap {
 		belowCap[index] = "198.51.100.9"

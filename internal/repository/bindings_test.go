@@ -13,6 +13,7 @@ import (
 // follows the current metadata: usage rows bind to the resource, not to the
 // string that happened to be its name when the request happened.
 func TestCPARenameKeepsBindingAndFollowsCurrentName(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -89,6 +90,7 @@ func TestCPARenameKeepsBindingAndFollowsCurrentName(t *testing.T) {
 }
 
 func TestCPABindingsSyncAndHistoricalUsagePreservation(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	now := time.Now().UTC()

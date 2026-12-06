@@ -14,6 +14,7 @@ import (
 )
 
 func TestTpsCalculationCapabilitiesSharePreference(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := repository.Open(ctx, filepath.Join(t.TempDir(), "tps.db"))
 	if err != nil {

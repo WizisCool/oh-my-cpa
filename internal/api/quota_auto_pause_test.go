@@ -228,7 +228,7 @@ func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (
 	}))
 	t.Cleanup(cpaServer.Close)
 
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_autopause_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +267,7 @@ func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (
 }
 
 func TestQuotaAutoPausePreferenceValidation(t *testing.T) {
+	t.Parallel()
 	fixture := &autoPauseFixture{}
 	handler, appServer, client := newAutoPauseTestEnv(t, fixture, false)
 
@@ -313,6 +314,7 @@ func TestQuotaAutoPausePreferenceValidation(t *testing.T) {
 }
 
 func TestQuotaAutoPauseHeadersLifecycleSuppressionAndAutoResume(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 	nowMu := sync.Mutex{}
@@ -509,6 +511,7 @@ func TestQuotaAutoPauseHeadersLifecycleSuppressionAndAutoResume(t *testing.T) {
 }
 
 func TestQuotaAutoPauseDirtyOnTrafficAndIdentityGuardAndCreditRedeem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 10, 23, 14, 0, 0, 0, time.UTC)
 	nowMu := sync.Mutex{}
@@ -632,6 +635,7 @@ func TestQuotaAutoPauseDirtyOnTrafficAndIdentityGuardAndCreditRedeem(t *testing.
 }
 
 func TestQuotaAutoPauseDemoModeAndFailClosedAudit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Now().UTC()
 	futureReset := now.Add(time.Hour)
@@ -717,6 +721,7 @@ func TestQuotaAutoPauseDemoModeAndFailClosedAudit(t *testing.T) {
 }
 
 func TestQuotaAutoPauseReviewHardeningScenarios(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 10, 23, 15, 0, 0, 0, time.UTC)
 	futureReset := now.Add(2 * time.Hour)
@@ -1523,6 +1528,7 @@ func TestQuotaAutoPauseReviewHardeningScenarios(t *testing.T) {
 }
 
 func TestQuotaAutoPauseNewEvidenceWhilePreparingStatusWrite(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1583,6 +1589,7 @@ func TestQuotaAutoPauseNewEvidenceWhilePreparingStatusWrite(t *testing.T) {
 }
 
 func TestQuotaAutoPauseCoordinatorPersistsManualDisableBeforeAck(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	now := time.Now()
@@ -1670,6 +1677,7 @@ func TestQuotaAutoPauseCoordinatorPersistsManualDisableBeforeAck(t *testing.T) {
 }
 
 func TestQuotaAutoPauseCreditRedemptionRetriesFailedExtension(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
 			ctx := context.Background()
@@ -1762,6 +1770,7 @@ func managementAuthFileForTest(id, name, authIndex, provider string) management.
 // credential. Header evidence relayed for them is real but must not pause, or one
 // exhausted pool would stop every model the credential still serves.
 func TestQuotaAutoPauseSkipsProvidersWithoutWholeScheduleWindows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 

@@ -39,6 +39,7 @@ func streamAgentRound(t *testing.T, endpoint Endpoint, wantPath, body string) (A
 }
 
 func TestAgentChatRoundNeverCarriesAnotherEndpointsReasoning(t *testing.T) {
+	t.Parallel()
 	_, _, sent, err := streamAgentRound(t, EndpointChat, "/v1/chat/completions",
 		"data: {\"choices\":[{\"delta\":{\"content\":\"two\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	if err != nil {
@@ -50,6 +51,7 @@ func TestAgentChatRoundNeverCarriesAnotherEndpointsReasoning(t *testing.T) {
 }
 
 func TestAgentResponsesRound(t *testing.T) {
+	t.Parallel()
 	body := "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"reasoning\"}}\n\n" +
 		"data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\n\n" +
 		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"checking\"}\n\n" +
@@ -95,6 +97,7 @@ func TestAgentResponsesRound(t *testing.T) {
 }
 
 func TestAgentMessagesRound(t *testing.T) {
+	t.Parallel()
 	body := "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":9}}}\n\n" +
 		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\"}}\n\n" +
 		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"plan\"}}\n\n" +

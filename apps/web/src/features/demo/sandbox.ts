@@ -7,6 +7,7 @@ import type {
   ConfigSourceResponse,
 } from '../../shared/types/configManagement';
 import { clearCustomIconAssignments, type CustomIcon } from '../../shared/types/customIcons';
+import { registerTestResetter } from '../../shared/utils/testReset';
 import type {
   ArchivedCredentialItem,
   ArchivedProviderItem,
@@ -269,6 +270,26 @@ const siwcSessions = new Map<string, DemoSiwcSessionState>();
 const listeners = new Set<() => void>();
 let storageListenerAttached = false;
 
+const onSandboxStorageEvent = (event: StorageEvent) => {
+  if (event.key === DEMO_SANDBOX_STORAGE_KEY) {
+    memoryState = null;
+    notifyListeners();
+  }
+};
+
+registerTestResetter(() => {
+  memoryState = null;
+  baselineCache.clear();
+  baselineCacheGeneration = 0;
+  oauthSessions.clear();
+  siwcSessions.clear();
+  listeners.clear();
+  if (storageListenerAttached && typeof window !== 'undefined') {
+    window.removeEventListener('storage', onSandboxStorageEvent);
+  }
+  storageListenerAttached = false;
+});
+
 function hasLocalStorage(): boolean {
   try {
     return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
@@ -282,12 +303,7 @@ function loadState(): DemoSandboxState {
   if (hasLocalStorage()) {
     if (!storageListenerAttached) {
       storageListenerAttached = true;
-      window.addEventListener('storage', (event) => {
-        if (event.key === DEMO_SANDBOX_STORAGE_KEY) {
-          memoryState = null;
-          notifyListeners();
-        }
-      });
+      window.addEventListener('storage', onSandboxStorageEvent);
     }
     try {
       const raw = window.localStorage.getItem(DEMO_SANDBOX_STORAGE_KEY);

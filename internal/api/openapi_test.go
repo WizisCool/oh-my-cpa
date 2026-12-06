@@ -48,6 +48,7 @@ func normalizeAPIRouteForSwagger(basePath, route string) (string, bool) {
 }
 
 func TestOpenAPIRouteCoverage(t *testing.T) {
+	t.Parallel()
 	specPath := filepath.Join("..", "..", "docs", "openapi", "swagger.json")
 	raw, err := os.ReadFile(specPath)
 	if err != nil {
@@ -143,6 +144,7 @@ func TestOpenAPIRouteCoverage(t *testing.T) {
 }
 
 func TestVerifyOpenAPIRefsCoversPaths(t *testing.T) {
+	t.Parallel()
 	paths := map[string]map[string]json.RawMessage{
 		"/broken": {
 			"get": json.RawMessage(`{"responses":{"200":{"schema":{"$ref":"#/definitions/api.MissingDTO"}}}}`),
@@ -186,6 +188,7 @@ func verifyOpenAPIRefs(node any, definitions map[string]json.RawMessage, missing
 }
 
 func TestOpenAPISpecFreshness(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping swag regeneration check in -short mode; covered by pnpm check:openapi")
 	}

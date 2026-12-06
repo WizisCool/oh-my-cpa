@@ -74,6 +74,7 @@ func (f *logsFixtureCPA) seen() []string {
 }
 
 func TestManagementLogsForwardsPagingContract(t *testing.T) {
+	t.Parallel()
 	fixture := &logsFixtureCPA{}
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 	base := baseURL + "/omc/api/v1/management/logs"
@@ -118,6 +119,7 @@ func TestManagementLogsForwardsPagingContract(t *testing.T) {
 }
 
 func TestManagementLogsReportsCapabilityMissing(t *testing.T) {
+	t.Parallel()
 	// A CPA build with no /logs answers 404. That is a missing capability, not
 	// an empty log, and the UI must be able to tell the two apart.
 	fixture := &logsFixtureCPA{logsBody: `NOT JSON`}
@@ -136,6 +138,7 @@ func TestManagementLogsReportsCapabilityMissing(t *testing.T) {
 }
 
 func TestManagementLogsMutationsAndDownloads(t *testing.T) {
+	t.Parallel()
 	fixture := &logsFixtureCPA{}
 	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
 	api := baseURL + "/omc/api/v1/management"
@@ -190,6 +193,7 @@ func TestManagementLogsMutationsAndDownloads(t *testing.T) {
 }
 
 func TestManagementLogsStatusReadsCPASwitches(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, (&logsFixtureCPA{}).serve)
 	response, payload := getJSON(t, client, baseURL+"/omc/api/v1/management/logs/status")
 	if response.StatusCode != http.StatusOK {
@@ -208,6 +212,7 @@ func TestManagementLogsStatusReadsCPASwitches(t *testing.T) {
 // CPA answers 400 when file logging is off. The page must be able to tell that
 // apart from a malformed request, because the fix is a switch, not a retry.
 func TestManagementLogsReportsFileLoggingDisabled(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusBadRequest)
 		_, _ = writer.Write([]byte(`{"error":"logging to file disabled"}`))
@@ -224,6 +229,7 @@ func TestManagementLogsReportsFileLoggingDisabled(t *testing.T) {
 // A request refused before a credential was chosen has no usage record, so its
 // log is asked for by the id on its gateway log line.
 func TestRequestLogByIDServesAuditsAndExplainsAbsence(t *testing.T) {
+	t.Parallel()
 	fixture := &logsFixtureCPA{}
 	client, baseURL, repo := startDashboardTestServer(t, fixture.serve)
 	api := baseURL + "/omc/api/v1/management/request-logs/"

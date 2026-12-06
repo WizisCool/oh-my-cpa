@@ -11,6 +11,7 @@ import (
 )
 
 func TestDatabaseQueryCapabilityReportsWhyItRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := repository.Open(ctx, filepath.Join(t.TempDir(), "operations.db"))
 	if err != nil {

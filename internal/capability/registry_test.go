@@ -22,6 +22,7 @@ func testMetadata() Metadata {
 	return Metadata{Name: "test_action", Description: "Test action", Version: 1, Permission: "destructive", Risk: "high", Adapters: []string{"agent", "mcp"}}
 }
 func TestRegistrySchemaAndDiscovery(t *testing.T) {
+	t.Parallel()
 	registry := NewRegistry()
 	metadata := testMetadata()
 	prepare := func(context.Context, testInput) (Preview, error) {
@@ -63,6 +64,7 @@ func TestRegistrySchemaAndDiscovery(t *testing.T) {
 	}
 }
 func TestExecutorConfirmationReplayAndRevocation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := repository.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

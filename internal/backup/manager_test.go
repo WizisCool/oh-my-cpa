@@ -62,6 +62,7 @@ func checkBackupTestMigrationHistory(t *testing.T, database *repository.DB) {
 }
 
 func TestBackupExportImportAppliesOnlyAtStartupAndKeepsRollback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	manager, database := backupTestManager(t)
 	setBackupTestValue(t, database, "at-snapshot")
@@ -139,6 +140,7 @@ func TestBackupExportImportAppliesOnlyAtStartupAndKeepsRollback(t *testing.T) {
 }
 
 func TestBackupExportReportsSnapshotValidationFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	manager, database := backupTestManager(t)
 	if _, err := database.SQL.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version=1`); err != nil {
@@ -163,6 +165,7 @@ func TestBackupExportReportsSnapshotValidationFailure(t *testing.T) {
 }
 
 func TestBackupAuditFailureRefusesExportDownloadAndRestore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	manager, database := backupTestManager(t)
 	exported, err := manager.CreateExport(ctx, "test recovery passphrase")
@@ -247,6 +250,7 @@ func TestBackupAuditFailureRefusesExportDownloadAndRestore(t *testing.T) {
 }
 
 func TestInterruptedRestoreRollsBackTheEntireFileSet(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	path := filepath.Join(directory, "omc.db")
 	id := newID()
@@ -282,6 +286,7 @@ func TestInterruptedRestoreRollsBackTheEntireFileSet(t *testing.T) {
 }
 
 func TestPendingRestoreCanBeCancelledWithoutChangingData(t *testing.T) {
+	t.Parallel()
 	manager, database := backupTestManager(t)
 	setBackupTestValue(t, database, "current")
 	job, err := manager.CreateExport(context.Background(), "test recovery passphrase")

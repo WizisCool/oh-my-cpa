@@ -8,6 +8,7 @@ import (
 )
 
 func TestSubscriptionClosurePreservesReceivedBatch(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	stream := &fakeStream{channel: management.UsageChannel, messages: make(chan string, 1)}
@@ -31,6 +32,7 @@ func TestSubscriptionClosurePreservesReceivedBatch(t *testing.T) {
 }
 
 func TestManualSubscriptionClosurePreservesBatch(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	runner, buildErr := NewRunner("default", newFakeUpstream(), store, nil, nil, Config{Mode: ModeSubscribe, BatchSize: 100, IdleInterval: time.Hour, BackfillInterval: time.Hour})
 	if buildErr != nil {

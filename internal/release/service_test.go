@@ -118,6 +118,7 @@ func writeJSON(t *testing.T, writer http.ResponseWriter, releases []Release) {
 }
 
 func TestCheckStoresIndexAndComparesVersions(t *testing.T) {
+	t.Parallel()
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(t, writer, []Release{
 			{Tag: "v7.3.11", Name: "v7.3.11", Body: "## Changelog\n- fix(translator): hoist cache_control", PublishedAt: "2026-09-21T14:43:42Z"},
@@ -160,6 +161,7 @@ func TestCheckStoresIndexAndComparesVersions(t *testing.T) {
 }
 
 func TestMergedLogGroupsTheWholeInterval(t *testing.T) {
+	t.Parallel()
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(t, writer, []Release{
 			{Tag: "v7.3.11", Body: "notes 11", PublishedAt: "2026-09-21T14:43:42Z"},
@@ -198,6 +200,7 @@ func TestMergedLogGroupsTheWholeInterval(t *testing.T) {
 }
 
 func TestUncomparableRunningVersionShowsNewestWithoutClaimingARange(t *testing.T) {
+	t.Parallel()
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(t, writer, []Release{
 			{Tag: "v7.3.11", Body: "notes 11", PublishedAt: "2026-09-21T14:43:42Z"},
@@ -238,6 +241,7 @@ func TestUncomparableRunningVersionShowsNewestWithoutClaimingARange(t *testing.T
 }
 
 func TestUpToDateAndAheadBuildsOfferNoChangeLog(t *testing.T) {
+	t.Parallel()
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(t, writer, []Release{
 			{Tag: "v7.3.11", Body: "notes 11", PublishedAt: "2026-09-21T14:43:42Z"},
@@ -274,6 +278,7 @@ func TestUpToDateAndAheadBuildsOfferNoChangeLog(t *testing.T) {
 }
 
 func TestPrereleasesAreExcludedFromTheRange(t *testing.T) {
+	t.Parallel()
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(t, writer, []Release{
 			{Tag: "v8.0.0", Body: "stable 8", PublishedAt: "2026-09-22T00:00:00Z"},
@@ -306,6 +311,7 @@ func TestPrereleasesAreExcludedFromTheRange(t *testing.T) {
 }
 
 func TestFailedCheckKeepsThePreviousIndexAndReportsWhy(t *testing.T) {
+	t.Parallel()
 	failing := false
 	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		if failing {
@@ -362,6 +368,7 @@ func TestFailedCheckKeepsThePreviousIndexAndReportsWhy(t *testing.T) {
 // finds. A limit that disabled later checks would turn an hour of shared-address traffic
 // into a deployment that never notices a release again.
 func TestASweepResumesAfterARateLimit(t *testing.T) {
+	t.Parallel()
 	var rateLimited atomic.Bool
 	rateLimited.Store(true)
 	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
@@ -405,6 +412,7 @@ func TestASweepResumesAfterARateLimit(t *testing.T) {
 }
 
 func TestCheckFailureDoesNotEraseTheOtherProduct(t *testing.T) {
+	t.Parallel()
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		// The gateway's feed fails; Oh My CPA's succeeds. They have separate sources
 		// and must fail independently.
@@ -435,6 +443,7 @@ func TestCheckFailureDoesNotEraseTheOtherProduct(t *testing.T) {
 }
 
 func TestConditionalRequestAvoidsSpendingQuotaButOnlyWhileBodiesAreHeld(t *testing.T) {
+	t.Parallel()
 	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("If-None-Match") == `W/"test-etag"` {
 			writer.Header().Set("X-RateLimit-Limit", "60")
@@ -487,6 +496,7 @@ func TestConditionalRequestAvoidsSpendingQuotaButOnlyWhileBodiesAreHeld(t *testi
 }
 
 func TestPaginationAndTruncationAreReported(t *testing.T) {
+	t.Parallel()
 	// A full first page plus a full second page means the walk stopped at its limit
 	// with more available, which must be reported rather than hidden.
 	page := make([]Release, feedPageSize)
@@ -556,6 +566,7 @@ func TestPaginationAndTruncationAreReported(t *testing.T) {
 }
 
 func TestInvalidRepositoryIsRefusedAtStartup(t *testing.T) {
+	t.Parallel()
 	db, err := repository.Open(context.Background(), fmt.Sprintf("file:memdb_repo_guard_%d?mode=memory&cache=shared", releaseServiceCounter.Add(1)))
 	if err != nil {
 		t.Fatal(err)
@@ -573,6 +584,7 @@ func TestInvalidRepositoryIsRefusedAtStartup(t *testing.T) {
 }
 
 func TestZeroOutboundRequestsInDemoMode(t *testing.T) {
+	t.Parallel()
 	// The demonstration must not reach the internet. This asserts the property at
 	// the only place that could break it for this feature: a demo process is never
 	// constructed with a real client, and the loop that would use one is not started.
@@ -616,6 +628,7 @@ func TestZeroOutboundRequestsInDemoMode(t *testing.T) {
 // after a newer release, which would have rendered a patch release above the release
 // that supersedes it.
 func TestMergedLogIsOrderedByVersionNotPublication(t *testing.T) {
+	t.Parallel()
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		// v7.3.9 is published LAST but is not the newest version.
 		writeJSON(t, writer, []Release{
@@ -649,6 +662,7 @@ func TestMergedLogIsOrderedByVersionNotPublication(t *testing.T) {
 // one configured source, so metadata recorded against a different one must not be
 // presented beside the new source's name.
 func TestChangingTheSourceDoesNotPresentTwoFeeds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	name := fmt.Sprintf("file:memdb_source_switch_%d?mode=memory&cache=shared", releaseServiceCounter.Add(1))
 	db, err := repository.Open(ctx, name)
@@ -703,16 +717,20 @@ func TestChangingTheSourceDoesNotPresentTwoFeeds(t *testing.T) {
 // Checks are deliberately unthrottled, so two can be in flight at once, and without
 // the lock the slower one would overwrite the faster one's newer snapshot.
 func TestConcurrentChecksDoNotPublishOutOfOrder(t *testing.T) {
+	t.Parallel()
 	// An atomic, because httptest runs each request on its own goroutine: a plain bool here is
 	// written concurrently by two handlers and read under the race detector.
 	var slowFirst atomic.Bool
 	slowFirst.Store(true)
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
 	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		// The first reader is held open long enough for a later, faster check to finish
 		// first if the service allowed them to overlap. CompareAndSwap makes the one-time
 		// transition atomic rather than a read-then-write race.
 		if slowFirst.CompareAndSwap(true, false) {
-			time.Sleep(300 * time.Millisecond)
+			close(firstEntered)
+			<-releaseFirst
 			writeJSON(t, writer, []Release{{Tag: "v7.3.11", Body: "older snapshot", PublishedAt: "2026-09-21T00:00:00Z"}})
 			return
 		}
@@ -722,8 +740,12 @@ func TestConcurrentChecksDoNotPublishOutOfOrder(t *testing.T) {
 
 	firstDone := make(chan error, 1)
 	go func() { _, err := service.CheckNow(ctx, ProductCPA); firstDone <- err }()
-	time.Sleep(50 * time.Millisecond)
-	if _, err := service.CheckNow(ctx, ProductCPA); err != nil {
+	<-firstEntered
+	secondDone := make(chan error, 1)
+	go func() { _, err := service.CheckNow(ctx, ProductCPA); secondDone <- err }()
+	time.Sleep(10 * time.Millisecond)
+	close(releaseFirst)
+	if err := <-secondDone; err != nil {
 		t.Fatal(err)
 	}
 	if err := <-firstDone; err != nil {
@@ -744,6 +766,7 @@ func TestConcurrentChecksDoNotPublishOutOfOrder(t *testing.T) {
 // TestMultiPageReadIsNotConditionallyValidated pins the validator scope: a page-one
 // ETag says nothing about page two, so a multi-page snapshot must be re-read in full.
 func TestMultiPageReadIsNotConditionallyValidated(t *testing.T) {
+	t.Parallel()
 	fullPage := make([]Release, feedPageSize)
 	for index := range fullPage {
 		fullPage[index] = Release{Tag: fmt.Sprintf("v7.3.%d", 60-index), Body: "notes"}
@@ -783,6 +806,7 @@ func TestMultiPageReadIsNotConditionallyValidated(t *testing.T) {
 // TestSinglePageReadIsConditionallyValidated is the counterpart: when the snapshot did
 // come from one page, the validator is meaningful and saves quota.
 func TestSinglePageReadIsConditionallyValidated(t *testing.T) {
+	t.Parallel()
 	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("If-None-Match") == `W/"test-etag"` {
 			// Headers must be set before the status is written, so this answer cannot go
@@ -821,6 +845,7 @@ func TestSinglePageReadIsConditionallyValidated(t *testing.T) {
 // body is not trusted input, and httptest's default client follows redirects wherever
 // they point, so the client must refuse to.
 func TestRedirectOffTheConfiguredOriginIsRefused(t *testing.T) {
+	t.Parallel()
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(t, writer, []Release{{Tag: "v9.9.9", Body: "from another origin"}})
 	}))
@@ -851,6 +876,7 @@ func (f feedSourceFunc) FetchReleases(ctx context.Context, repository, etag stri
 // budget for every client behind that address; the operator hit it in practice, which is how
 // this was found. So the assertion is on the request count, not on a duration.
 func TestTheFloorStopsRepeatedChecksFromSpendingTheBudget(t *testing.T) {
+	t.Parallel()
 	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(t, writer, []Release{{Tag: "v7.3.11", Body: "notes", PublishedAt: "2026-09-21T00:00:00Z"}})
 	})
@@ -915,6 +941,7 @@ func TestTheFloorStopsRepeatedChecksFromSpendingTheBudget(t *testing.T) {
 // view, spending the budget to re-learn the same error - which is the situation the operator
 // is most likely to be in when they reload repeatedly.
 func TestAFailedAttemptAlsoArmsTheFloor(t *testing.T) {
+	t.Parallel()
 	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusInternalServerError)
 	})
@@ -977,6 +1004,7 @@ func TestAFailedAttemptAlsoArmsTheFloor(t *testing.T) {
 // when it in fact tried the feed and was refused - the opposite of what happened, and exactly
 // the kind of claim this feature exists to avoid.
 func TestAFailedAttemptIsNotReportedAsCached(t *testing.T) {
+	t.Parallel()
 	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusInternalServerError)
 	})
@@ -1012,6 +1040,7 @@ func TestAFailedAttemptIsNotReportedAsCached(t *testing.T) {
 // running - indefinitely, until something else happened to clear it. The detached bookkeeping
 // context is what fixes it, and the assertion is on the stored state rather than on the call.
 func TestACancelledCheckStillClearsItsRunningFlag(t *testing.T) {
+	t.Parallel()
 	released := make(chan struct{})
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		// Hold the feed open until the test has cancelled the caller's context, so the read
@@ -1080,6 +1109,7 @@ func TestACancelledCheckStillClearsItsRunningFlag(t *testing.T) {
 // carrying the old feed's `latest_tag` - and the guard, which compares that very column, would
 // accept it. The page would then name a version that exists only in the feed it stopped reading.
 func TestASourceSwitchFollowedByAFailureDoesNotPresentTheOldFeed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := repository.Open(ctx, fmt.Sprintf("file:memdb_switch_fail_%d?mode=memory&cache=shared", releaseServiceCounter.Add(1)))
 	if err != nil {
@@ -1160,6 +1190,7 @@ func TestASourceSwitchFollowedByAFailureDoesNotPresentTheOldFeed(t *testing.T) {
 // rather than a contrived one. The caller still receives the raw error, so the detail is not lost
 // where it is useful; what is dropped is the copy that outlives the request.
 func TestAFeedFailureIsRedactedBeforeItIsStored(t *testing.T) {
+	t.Parallel()
 	// Assembled rather than written as one literal. A credential-shaped string in the source is
 	// indistinguishable from a real one to a secret scanner, and this repository's own scan is a
 	// required gate - so the value is composed here and the scanner has nothing to find. The test
@@ -1213,6 +1244,7 @@ func TestAFeedFailureIsRedactedBeforeItIsStored(t *testing.T) {
 
 // TestASweepLogsNoCredential drives the sweep's own path, which logs the error it receives.
 func TestASweepLogsNoCredential(t *testing.T) {
+	t.Parallel()
 	credential := "ghp_" + strings.Repeat("B", 20)
 	var logged strings.Builder
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
@@ -1244,6 +1276,7 @@ func TestASweepLogsNoCredential(t *testing.T) {
 // The budget is injectable so this does not wait ten real seconds, and the delay is real rather
 // than simulated: the point is that a slow read must not consume the write's deadline.
 func TestASlowFetchStillRecordsItsOutcome(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := repository.Open(ctx, fmt.Sprintf("file:memdb_slow_fetch_%d?mode=memory&cache=shared", releaseServiceCounter.Add(1)))
 	if err != nil {
@@ -1292,6 +1325,7 @@ func TestASlowFetchStillRecordsItsOutcome(t *testing.T) {
 }
 
 func TestFirstFailedCheckDoesNotClaimNoReleases(t *testing.T) {
+	t.Parallel()
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusBadGateway)
 	})
@@ -1312,6 +1346,7 @@ func TestFirstFailedCheckDoesNotClaimNoReleases(t *testing.T) {
 }
 
 func TestSuccessfulEmptyFeedEstablishesNoReleases(t *testing.T) {
+	t.Parallel()
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(t, writer, []Release{})
 	})
@@ -1329,6 +1364,7 @@ func TestSuccessfulEmptyFeedEstablishesNoReleases(t *testing.T) {
 }
 
 func TestSweepRunsCompanionObservationAfterReleaseFailures(t *testing.T) {
+	t.Parallel()
 	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusBadGateway)
 	})
@@ -1363,6 +1399,7 @@ func TestSweepRunsCompanionObservationAfterReleaseFailures(t *testing.T) {
 // tick: an operator who changes it in OMC Settings must not have to restart the process, and an
 // hour-long policy must keep the loop quiet until the hour has passed.
 func TestTheSweepFollowsTheIntervalPolicyWithoutARestart(t *testing.T) {
+	t.Parallel()
 	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(t, writer, []Release{{Tag: "v7.3.11", Body: "notes", PublishedAt: "2026-09-21T14:43:42Z"}})
 	})
@@ -1396,6 +1433,7 @@ func TestTheSweepFollowsTheIntervalPolicyWithoutARestart(t *testing.T) {
 // TestTheReleaseReadsCarryTheConfiguredToken pins where the token goes, and that an
 // unconfigured deployment sends nothing: the header is the only place the token may appear.
 func TestTheReleaseReadsCarryTheConfiguredToken(t *testing.T) {
+	t.Parallel()
 	const token = "ghp_example_token"
 	headers := make(chan string, 8)
 	handler := func(writer http.ResponseWriter, request *http.Request) {
@@ -1443,6 +1481,7 @@ func waitUntil(t *testing.T, condition func() bool) {
 // fires after the stored answer changed, success or failure, so a reader that re-reads on it
 // finds the new answer rather than the one it replaced.
 func TestACheckedOutcomeNotifiesTheConsole(t *testing.T) {
+	t.Parallel()
 	failing := atomic.Bool{}
 	service, _ := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
 		if failing.Load() {
@@ -1476,6 +1515,7 @@ func TestACheckedOutcomeNotifiesTheConsole(t *testing.T) {
 // upstream error. An anonymous 401 keeps the generic reason, because there is no field to point
 // the operator at.
 func TestARejectedTokenIsReportedAsSuch(t *testing.T) {
+	t.Parallel()
 	unauthorized := func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusUnauthorized)
 	}

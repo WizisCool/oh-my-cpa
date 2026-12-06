@@ -46,6 +46,7 @@ func postProbe(t *testing.T, fixture providerTestFixture, body string) (int, map
 }
 
 func TestProbeProviderSendsEachFamilyDialect(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	for _, testCase := range []struct {
 		family      string
@@ -196,6 +197,7 @@ func TestProbeProviderRefusesBadRequests(t *testing.T) {
 }
 
 func TestProbeProviderRedactsTheKeyFromFailures(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	// A relay that echoes the request back must not hand the stored key to a
 	// caller who triggered the probe: the failure names the status, never the secret.
@@ -210,6 +212,7 @@ func TestProbeProviderRedactsTheKeyFromFailures(t *testing.T) {
 }
 
 func TestProbeProviderReportsLongRedactedErrors(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	message := strings.Repeat("details ", 80) + " end-of-message sk-probe-secret-9"
 	body, err := json.Marshal(map[string]any{"error": map[string]string{"message": message}})
@@ -225,6 +228,7 @@ func TestProbeProviderReportsLongRedactedErrors(t *testing.T) {
 }
 
 func TestProbeProviderRedactsEscapedJSONSecrets(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	body := `{"error":{"message":"` + strings.Repeat("details ", 50) + `sk\u002dprobe\u002dsecret\u002d9"}}`
 	upstream, _ := startProbeUpstream(t, http.StatusBadRequest, body)
@@ -236,6 +240,7 @@ func TestProbeProviderRedactsEscapedJSONSecrets(t *testing.T) {
 }
 
 func TestProbeProviderReturnsBeforeReadingSuccessfulBody(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	release := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -270,6 +275,7 @@ func TestProbeProviderReturnsBeforeReadingSuccessfulBody(t *testing.T) {
 }
 
 func TestProbeProviderDoesNotExposePartialOversizedErrors(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	body := strings.Repeat("x", probeMaxErrorSnippet-4) + "sk-probe-secret-9"
 	upstream, _ := startProbeUpstream(t, http.StatusBadRequest, body)
@@ -281,6 +287,7 @@ func TestProbeProviderDoesNotExposePartialOversizedErrors(t *testing.T) {
 }
 
 func TestProbeProviderKeepsStoredKeysAtTheirEndpoint(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.codexProviders = []map[string]any{{
@@ -318,6 +325,7 @@ func TestProbeProviderKeepsStoredKeysAtTheirEndpoint(t *testing.T) {
 }
 
 func TestProbeProviderAuditsAttemptsAndOutcomes(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	upstream, _ := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
 	if status, decoded := postProbe(t, fixture, `{"family":"codex","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"m"}`); status != http.StatusOK || decoded["ok"] != true {
@@ -356,6 +364,7 @@ func TestProbeProviderAuditsAttemptsAndOutcomes(t *testing.T) {
 }
 
 func TestProbeProviderDropsStoredHeadersForForeignURLs(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.codexProviders = []map[string]any{{
@@ -380,6 +389,7 @@ func TestProbeProviderDropsStoredHeadersForForeignURLs(t *testing.T) {
 }
 
 func TestProbeProviderRefusesAnInvalidProxy(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	upstream, captured := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
 	status, _ := postProbe(t, fixture, `{"family":"codex","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"m","proxy_url":"://bad-proxy"}`)
@@ -392,6 +402,7 @@ func TestProbeProviderRefusesAnInvalidProxy(t *testing.T) {
 }
 
 func TestProbeProviderBorrowedSecretsStayOffACallerProxy(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.codexProviders = []map[string]any{{
@@ -422,6 +433,7 @@ func TestProbeProviderBorrowedSecretsStayOffACallerProxy(t *testing.T) {
 }
 
 func TestProbeProviderHidesRedirectDestinations(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	upstream, _ := startProbeUpstream(t, http.StatusFound, ``)
 	_ = upstream
@@ -440,6 +452,7 @@ func TestProbeProviderHidesRedirectDestinations(t *testing.T) {
 }
 
 func TestProbeProviderRedactsBareTokensFromStoredHeaders(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	upstream, upstreamCaptured := startProbeUpstream(t, http.StatusUnauthorized, `{"error":"opaqueStoredToken42"}`)
 	fixture.state.mu.Lock()
@@ -461,6 +474,7 @@ func TestProbeProviderRedactsBareTokensFromStoredHeaders(t *testing.T) {
 }
 
 func TestProbeEndpointMatchesCPAPrefixSemantics(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct{ family, base, want string }{
 		{"codex", "https://codex.example.test/backend-api/codex", "https://codex.example.test/backend-api/codex/responses"},
 		{"codex", "https://codex.example.test/v1", "https://codex.example.test/v1/responses"},
@@ -485,6 +499,7 @@ func TestProbeEndpointMatchesCPAPrefixSemantics(t *testing.T) {
 }
 
 func TestProbeProviderUsesInteractionsDialectForVertex(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	upstream, captured := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
 	vertexList := []map[string]any{{

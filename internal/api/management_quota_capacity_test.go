@@ -89,6 +89,7 @@ func observeCapacity(t *testing.T, handler *Handler, reading *quota.NormalizedQu
 }
 
 func TestWindowCapacityScopedUsagePrefersServedModel(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	ctx := context.Background()
 	nowMS := time.Now().UnixMilli()
@@ -135,6 +136,7 @@ func getCapacityHistory(t *testing.T, handler *Handler, query string) (int, map[
 }
 
 func TestQuotaCapacityHistoryRoute(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	const hour = int64(3600 * 1000)
 	nowMS := time.Now().UnixMilli()
@@ -193,6 +195,7 @@ func TestQuotaCapacityHistoryRoute(t *testing.T) {
 }
 
 func TestWindowCapacityUnreadableEvidence(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	nowMS := time.Now().UnixMilli()
 	if _, err := handler.repo.SQL().ExecContext(context.Background(), "DROP TABLE quota_capacity_cycles"); err != nil {
@@ -206,6 +209,7 @@ func TestWindowCapacityUnreadableEvidence(t *testing.T) {
 }
 
 func TestWindowCapacityDoesNotPersistFailedCooldownObservation(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	ctx := context.Background()
 	nowMS := time.Now().UnixMilli()
@@ -226,6 +230,7 @@ func TestWindowCapacityDoesNotPersistFailedCooldownObservation(t *testing.T) {
 }
 
 func TestQuotaCapacityHistorySkipsOverlappingSupersededCycle(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	const day = int64(24 * 3600 * 1000)
 	nowMS := time.Now().UnixMilli()
@@ -266,6 +271,7 @@ func insertTraffic(t *testing.T, handler *Handler, model string, count int, from
 }
 
 func TestWindowCapacityHandlesMixedModelsRetentionAndHealthGates(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	now := time.Now().UnixMilli()
 	reset := now + 2*3600*1000
@@ -382,6 +388,7 @@ func TestWindowCapacityHandlesMixedModelsRetentionAndHealthGates(t *testing.T) {
 }
 
 func TestAttachQuotaCapacityReconcilesPreResetLateUsageAndLongRunningTail(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	ctx := context.Background()
 	const hour = int64(3600 * 1000)
@@ -439,6 +446,7 @@ func getSubscriptionCycle(t *testing.T, handler *Handler, authIndex string) (int
 }
 
 func TestQuotaSubscriptionCycleSurvivesUsageDetailPruning(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	ctx := context.Background()
 	start := time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC)
@@ -534,6 +542,7 @@ func TestQuotaSubscriptionCycleSurvivesUsageDetailPruning(t *testing.T) {
 }
 
 func TestQuotaSubscriptionCycleRequiresVerifiedPeriodAndHandlesEarlyCycle(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	ctx := context.Background()
 	start := time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC)
@@ -592,6 +601,7 @@ func TestQuotaSubscriptionCycleRequiresVerifiedPeriodAndHandlesEarlyCycle(t *tes
 }
 
 func TestQuotaSubscriptionCyclePreservesEffectiveBoundsAfterPruning(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	ctx := context.Background()
 	start := time.Date(2026, time.November, 1, 0, 7, 0, 0, time.UTC) // non-15m-aligned start
@@ -690,6 +700,7 @@ func TestQuotaSubscriptionCyclePreservesEffectiveBoundsAfterPruning(t *testing.T
 }
 
 func TestQuotaSubscriptionCycleSlicesRenewedMonthlyTenure(t *testing.T) {
+	t.Parallel()
 	handler := capacityTestHandler(t)
 	ctx := context.Background()
 

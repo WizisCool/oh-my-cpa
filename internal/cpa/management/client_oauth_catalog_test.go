@@ -40,6 +40,7 @@ func newOAuthCatalogClient(t *testing.T, files, aliases string, aliasStatus int)
 }
 
 func TestOAuthCatalogAppliesCredentialModelAliases(t *testing.T) {
+	t.Parallel()
 	// A credential's own aliases live only in its file, which the management list
 	// does not project. Without them the hidden upstream is never billable, and a
 	// price for the model CPA actually reports cannot be saved.
@@ -157,6 +158,7 @@ func TestOAuthCatalogAppliesCredentialModelAliases(t *testing.T) {
 }
 
 func TestOAuthCatalogKeepsReportedModelsWhenTheReadBudgetIsSpent(t *testing.T) {
+	t.Parallel()
 	// A reported model list is membership the gateway already answered for, so an
 	// exhausted enrichment budget may drop the optional alias read but never the
 	// models themselves.
@@ -180,6 +182,7 @@ func TestOAuthCatalogKeepsReportedModelsWhenTheReadBudgetIsSpent(t *testing.T) {
 }
 
 func TestOAuthCatalogRetainsBillableUpstreamModels(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		files   string
@@ -229,6 +232,7 @@ func TestOAuthCatalogRetainsBillableUpstreamModels(t *testing.T) {
 }
 
 func TestOAuthCatalogRefusesUnreadableAliasRules(t *testing.T) {
+	t.Parallel()
 	client, _ := newOAuthCatalogClient(t, `[{"provider":"antigravity","models":[{"id":"gemini-3.8-flash"}]}]`, `{"error":"fixture failure"}`, http.StatusServiceUnavailable)
 	snapshot, err := client.ListConfiguredModelSnapshot(context.Background())
 	if err == nil || snapshot.Models != nil {
@@ -249,6 +253,7 @@ func (transport catalogTransportFunc) RoundTrip(request *http.Request) (*http.Re
 }
 
 func TestOAuthCatalogCancellationStopsCredentialDiscovery(t *testing.T) {
+	t.Parallel()
 	for _, isProvenance := range []bool{false, true} {
 		t.Run(fmt.Sprintf("provenance=%t", isProvenance), func(t *testing.T) {
 			files := []AuthFile{}
@@ -297,6 +302,7 @@ func TestOAuthCatalogCancellationStopsCredentialDiscovery(t *testing.T) {
 }
 
 func TestOAuthCatalogStripsCredentialPrefixAndReadsHyphenatedAliases(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name           string
 		files          string

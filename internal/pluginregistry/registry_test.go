@@ -145,6 +145,7 @@ func validateRepository(repository string) error {
 // The gate below has to fail for the right reason, or a drifting check accepts
 // everything silently.
 func TestValidateRegistryRefusesWhatTheGatewayRefuses(t *testing.T) {
+	t.Parallel()
 	const validPlugin = `{"id":"sample","name":"Sample","description":"Sample plugin.","author":"author","version":"1.2.0","repository":"https://github.com/owner/repo","install":{"type":"github-release"}}`
 	document := func(schemaVersion int, plugins string) []byte {
 		return []byte(fmt.Sprintf(`{"schema_version":%d,"plugins":[%s]}`, schemaVersion, plugins))
@@ -222,6 +223,7 @@ func TestValidateRegistryRefusesWhatTheGatewayRefuses(t *testing.T) {
 // which registry CPA thinks a saved install came from. Pinning it makes that a
 // deliberate edit to this value rather than an accident in a constant.
 func TestSourceIDPinsThePublishedRegistry(t *testing.T) {
+	t.Parallel()
 	if got := SourceID(OMCSourceURL); got != "source-9550a8d33eb3" {
 		t.Fatalf("SourceID(%q) = %q; a new registry address means a new source id, so update this value with the URL", OMCSourceURL, got)
 	}

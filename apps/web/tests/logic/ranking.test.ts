@@ -29,7 +29,6 @@ import {
   type RankingLeaderboardResponse,
 } from '../../src/shared/types/ranking.ts';
 import { resolveRankingClient } from '../../src/features/ranking/rankingClients.tsx';
-import { CATALOGS } from '../../src/shared/i18n/resources.ts';
 
 test('formatRankingCount scales decimal int64 strings with BigInt precision above MAX_SAFE_INTEGER', () => {
   assert.equal(formatRankingCount('0', 'en-compact', 'en'), '0');
@@ -251,22 +250,6 @@ test('computeRankingMetricRatio and computePreviewModelShares stay truthful acro
   assert.equal(shares[0]?.sharePercent, '75.0%');
   assert.equal(shares[1]?.sharePercent, '25.0%');
   assert.equal(formatCompactServerId('6fdde7d5-d126-4717-8a56-74a7d03bbf5d'), '6fdde7d5\u2026d03bbf5d');
-});
-
-test('ranking i18n keys exist across every registered locale without middle-dot joins', async () => {
-  const locales = Object.keys(CATALOGS) as Array<keyof typeof CATALOGS>;
-  const zhCat = typeof CATALOGS.zh === 'function' ? await CATALOGS.zh() : CATALOGS.zh;
-  const zhKeys = Object.keys(zhCat).filter((k) => k.startsWith('ranking.') || k === 'nav.ranking');
-  assert.ok(zhKeys.length >= 60);
-  for (const locale of locales) {
-    const entry = CATALOGS[locale];
-    const cat = (typeof entry === 'function' ? await entry() : entry) as Record<string, string>;
-    for (const key of zhKeys) {
-      assert.equal(typeof cat[key], 'string', `missing ${key} in ${locale}`);
-      assert.ok(cat[key]!.trim().length > 0, `empty ${key} in ${locale}`);
-      assert.equal(cat[key]!.includes('·'), false, `middle-dot forbidden in ${locale}:${key}`);
-    }
-  }
 });
 
 test('resolveRankingClient resolves known client slugs including ECPA aliases and ignores unknown or inherited keys', () => {

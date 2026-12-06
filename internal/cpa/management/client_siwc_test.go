@@ -11,6 +11,7 @@ import (
 )
 
 func TestSIWCClientProjectsSummariesAndPreservesCallbackConflict(t *testing.T) {
+	t.Parallel()
 	const callback = "http://127.0.0.1:1455/auth/callback?state=fixture&code=SYNTHETIC-CODE&client_id=issued&extra=a%2Bb"
 	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

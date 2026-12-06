@@ -15,6 +15,7 @@ import { tipCard } from '../../shared/components/common/tipCard';
 import { PageHeader } from '../../shared/components/common/PageHeader';
 import { useQueryClient } from '@tanstack/react-query';
 import dayjs from '../../shared/utils/time';
+import { registerTestResetter } from '../../shared/utils/testReset';
 import { api, ApiError } from '../../shared/api/client';
 import { DEFAULT_SWR_STALE_TIME_MS } from '../../shared/api/queryKeys';
 import { useT } from '../../shared/i18n';
@@ -182,6 +183,10 @@ const KpiDelta: React.FC<{
 };
 
 let rememberedDashboardApiKey: string | undefined;
+
+registerTestResetter(() => {
+  rememberedDashboardApiKey = undefined;
+});
 
 const dashboardPricingAttentionSwr = defineSwrQuery({
   scope: 'pricing-attention',

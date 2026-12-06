@@ -13,6 +13,7 @@ import (
 )
 
 func TestValidateImageInputs(t *testing.T) {
+	t.Parallel()
 	var content bytes.Buffer
 	if err := png.Encode(&content, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
 		t.Fatal(err)
@@ -50,6 +51,7 @@ func TestValidateImageInputs(t *testing.T) {
 	}
 }
 func TestValidateSVGAllowlist(t *testing.T) {
+	t.Parallel()
 	valid := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="ink"><stop offset="0" stop-color="red"/></linearGradient></defs><path fill="url(#ink)" d="M0 0L24 24"/><use href="#ink"/></svg>`
 	artwork, err := ValidateImage("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(valid)))
 	if err != nil || !strings.Contains(string(artwork.Content), "xmlns=") {
@@ -63,6 +65,7 @@ func TestValidateSVGAllowlist(t *testing.T) {
 	}
 }
 func TestAnimatedImageRefusal(t *testing.T) {
+	t.Parallel()
 	content := make([]byte, 24)
 	copy(content, []byte("RIFF"))
 	binary.LittleEndian.PutUint32(content[4:], 16)

@@ -55,7 +55,7 @@ func startAuditTestEnvironment(t *testing.T) (*http.Client, string, *repository.
 	}))
 	t.Cleanup(fakeCPA.Close)
 
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_audit_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,6 +112,7 @@ func startAuditTestEnvironment(t *testing.T) (*http.Client, string, *repository.
 }
 
 func TestAuditOperationsAreRecorded(t *testing.T) {
+	t.Parallel()
 	client, serverURL, repo, _ := startAuditTestEnvironment(t)
 	ctx := context.Background()
 
@@ -257,6 +258,7 @@ func TestAuditOperationsAreRecorded(t *testing.T) {
 }
 
 func TestAuditFailureFailsClosedWithoutExposingSecrets(t *testing.T) {
+	t.Parallel()
 	client, serverURL, _, db := startAuditTestEnvironment(t)
 
 	// Drop audit_events table to force audit writes to fail while instance lookup succeeds

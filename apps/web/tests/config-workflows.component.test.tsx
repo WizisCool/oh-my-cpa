@@ -1,0 +1,1098 @@
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useConfigDraft } from '../src/features/config/components/useConfigDraft';
+import { renderGroupPanel } from '../src/features/config/components/configSectionRenderers';
+import { ConfigDirtyBar } from '../src/features/config/components/ConfigDirtyBar';
+import { ConfigOutline } from '../src/features/config/components/ConfigOutline';
+import { CONFIG_GROUPS } from '../src/shared/types/configSchema';
+import { I18nProvider, useT } from '../src/shared/i18n';
+import { ApiError, api } from '../src/shared/api/client';
+import type { ConfigScalarsResponse } from '../src/shared/types/configManagement';
+import { createTestQueryClient, renderWithOmc } from './support/render';
+
+const TEST_SCALARS_STUB: Pick<ConfigScalarsResponse, 'scalars' | 'supported_keys'> = {
+  scalars: {
+    proxy_url: '',
+    ws_auth: false,
+    force_model_prefix: false,
+    debug: false,
+    request_log: false,
+    logging_to_file: false,
+    logs_max_total_size_mb: 0,
+    error_logs_max_files: 0,
+    routing_strategy: 'round-robin',
+    request_retry: 0,
+    max_retry_interval: 0,
+    max_retry_credentials: 0,
+    usage_statistics_enabled: false,
+  },
+  supported_keys: [],
+};
+
+beforeEach(() => {
+  window.localStorage.setItem('omc-lang', 'en');
+});
+
+function ConfigPayloadDraft() {
+  const draft = useConfigDraft();
+  const t = useT();
+  const group = CONFIG_GROUPS.find(group => group.variant === 'payload-builder')!;
+  return <>
+    {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+    <output data-testid="payload-draft">{draft.rawYaml}</output>
+    <ConfigDirtyBar
+      isDirty={draft.isDirty}
+      isSaving={draft.saveMutation.isPending}
+      payloadIssuesCount={draft.blockingPayloadIssuesCount}
+      confirmDescription={draft.saveConfirmDescription}
+      onSave={draft.saveConfig}
+      onDiscard={draft.handleDiscardChanges}
+    />
+  </>;
+}
+
+it('adding a raw rule updates the actual configuration draft and exposes its save action', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['management-config'], { scalars: {}, revision: 'fixture-r1', safe_yaml: 'requests: {}\n' });
+  try {
+    const { container } = render(<React.StrictMode><I18nProvider><QueryClientProvider client={client}><ConfigPayloadDraft /></QueryClientProvider></I18nProvider></React.StrictMode>);
+    await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe('requests: {}\n'));
+    const header = screen.getByRole('button', { name: /^Override Raw Rules/ });
+    fireEvent.click(header);
+    const panel = header.closest('[data-slot="accordion-item"]')!;
+    fireEvent.click(panel.querySelector('[data-slot="accordion-panel"] button')!);
+    await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toContain('override-raw'));
+    expect(container.querySelectorAll('.payload-rule-card')).toHaveLength(1);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save changes' }).disabled).toBe(false);
+  } finally { client.clear(); }
+});
+
+function typeComposing(input: HTMLInputElement | HTMLTextAreaElement, value: string, isComposingText: boolean) {
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(input, value);
+  const event = new Event('input', { bubbles: true });
+  Object.defineProperty(event, 'isComposing', { value: isComposingText });
+  fireEvent(input, event);
+}
+
+function ConfigProviderMapDraft({ saveRef }: { saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> }) {
+  const draft = useConfigDraft();
+  const t = useT();
+  const group = CONFIG_GROUPS.find((item) => item.id === 'grp_antigravity_behavior')!;
+  saveRef.current = draft.saveConfig;
+  return <>
+    {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+    <output data-testid="provider-map-draft">{draft.rawYaml}</output>
+    <output data-testid="provider-map-errors">{String(draft.hasConfigErrors)}</output>
+    <button type="button" data-testid="provider-map-discard" onClick={draft.handleDiscardChanges}>discard</button>
+  </>;
+}
+
+it('edits sensitive-word replacement rows with interior spaces, IME composition, invalid-save blocking, and discard resync', async () => {
+  const patchSpy = vi.spyOn(api, 'patchConfig');
+  const saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> = { current: null };
+  const client = createTestQueryClient();
+  client.setQueryData(['management-config'], { scalars: {}, revision: 'fixture-r1', safe_yaml: 'server:\n  port: 8317\n' });
+  const { container } = renderWithOmc(<ConfigProviderMapDraft saveRef={saveRef} />, { client, isStrict: true });
+  try {
+    await waitFor(() => expect(screen.getByTestId('provider-map-draft').textContent).toBe('server:\n  port: 8317\n'));
+
+    fireEvent.click(screen.getByTestId('string-map-add-antigravitySensitiveWordsReplace'));
+    expect(screen.getByTestId('provider-map-draft').textContent).toBe('server:\n  port: 8317\n');
+
+    // Provisional IME composition text stays local across background refreshes until compositionEnd commits it.
+    const valInput0 = screen.getByTestId('string-map-value-antigravitySensitiveWordsReplace-0') as HTMLInputElement;
+    fireEvent.compositionStart(valInput0);
+    typeComposing(valInput0, 'zhong', true);
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('false');
+    act(() => {
+      client.setQueryData(['management-config'], { scalars: {}, revision: 'fixture-r1b', safe_yaml: 'server:\n  port: 8317\n' });
+    });
+    expect(valInput0.value).toBe('zhong');
+    typeComposing(valInput0, 'First', true);
+    fireEvent.compositionEnd(valInput0);
+
+    // Entering a replacement without a target key marks config errors without writing a partial map.
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('true');
+    expect(screen.getByTestId('provider-map-draft').textContent).toBe('server:\n  port: 8317\n');
+    await act(async () => {
+      await saveRef.current?.();
+    });
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    const keyInput0 = screen.getByTestId('string-map-key-antigravitySensitiveWordsReplace-0') as HTMLInputElement;
+    fireEvent.change(keyInput0, { target: { value: 'Claude ' } });
+    expect(keyInput0.value).toBe('Claude ');
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('false');
+    fireEvent.change(keyInput0, { target: { value: 'Claude Code' } });
+    expect(screen.getByTestId('provider-map-draft').textContent).toContain('Claude Code: First');
+
+    // A duplicate target key blocks saving and leaves the previously valid replacement intact in the draft.
+    fireEvent.click(screen.getByTestId('string-map-add-antigravitySensitiveWordsReplace'));
+    fireEvent.change(screen.getByTestId('string-map-value-antigravitySensitiveWordsReplace-1'), { target: { value: 'Second' } });
+    fireEvent.change(screen.getByTestId('string-map-key-antigravitySensitiveWordsReplace-1'), { target: { value: 'Claude Code' } });
+    expect(container.querySelector('.string-map-error')?.textContent).toContain('Claude Code');
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('true');
+    expect(screen.getByTestId('provider-map-draft').textContent).toContain('Claude Code: First');
+    expect(screen.getByTestId('provider-map-draft').textContent).not.toContain('Second');
+    await act(async () => {
+      await saveRef.current?.();
+    });
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    // If a refreshed baseline adds a concurrent phrase while an incomplete row is retained,
+    // completing the row preserves both the draft entry and the concurrent baseline entry.
+    fireEvent.click(screen.getByTestId('provider-map-discard'));
+    await waitFor(() => expect(screen.queryByTestId('string-map-key-antigravitySensitiveWordsReplace-0')).toBeNull());
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('false');
+    expect(screen.getByTestId('provider-map-draft').textContent).toBe('server:\n  port: 8317\n');
+
+    act(() => {
+      client.setQueryData(['management-config'], {
+        scalars: {},
+        revision: 'fixture-r2',
+        safe_yaml: 'server:\n  port: 8317\noauth:\n  providers:\n    antigravity:\n      sensitive-words-replace:\n        a: one\n',
+      });
+    });
+    await waitFor(() => expect((screen.getByTestId('string-map-key-antigravitySensitiveWordsReplace-0') as HTMLInputElement).value).toBe('a'));
+
+    fireEvent.click(screen.getByTestId('string-map-add-antigravitySensitiveWordsReplace'));
+    fireEvent.change(screen.getByTestId('string-map-value-antigravitySensitiveWordsReplace-1'), { target: { value: 'two' } });
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('true');
+
+    act(() => {
+      client.setQueryData(['management-config'], {
+        scalars: {},
+        revision: 'fixture-r3',
+        safe_yaml: 'server:\n  port: 8317\noauth:\n  providers:\n    antigravity:\n      sensitive-words-replace:\n        a: one\n        concurrent: kept\n',
+      });
+    });
+    await waitFor(() => expect((screen.getByTestId('string-map-key-antigravitySensitiveWordsReplace-2') as HTMLInputElement).value).toBe('concurrent'));
+
+    fireEvent.change(screen.getByTestId('string-map-key-antigravitySensitiveWordsReplace-1'), { target: { value: 'b' } });
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('false');
+    expect(screen.getByTestId('provider-map-draft').textContent).toContain('a: one');
+    expect(screen.getByTestId('provider-map-draft').textContent).toContain('b: two');
+    expect(screen.getByTestId('provider-map-draft').textContent).toContain('concurrent: kept');
+
+    // Also verify an active IME composition on an existing row survives a background value change on that row.
+    const existingValInput0 = screen.getByTestId('string-map-value-antigravitySensitiveWordsReplace-0') as HTMLInputElement;
+    fireEvent.compositionStart(existingValInput0);
+    typeComposing(existingValInput0, 'xin', true);
+    act(() => {
+      client.setQueryData(['management-config'], {
+        scalars: {},
+        revision: 'fixture-r4',
+        safe_yaml: 'server:\n  port: 8317\noauth:\n  providers:\n    antigravity:\n      sensitive-words-replace:\n        a: updated\n        b: two\n        concurrent: kept\n',
+      });
+    });
+    expect(existingValInput0.value).toBe('xin');
+    typeComposing(existingValInput0, 'final', true);
+    fireEvent.compositionEnd(existingValInput0);
+    expect(screen.getByTestId('provider-map-draft').textContent).toContain('a: final');
+  } finally {
+    patchSpy.mockRestore();
+  }
+});
+
+it('edits, reorders, validates, and rebases sensitive-patterns-replace rules', async () => {
+  const patchSpy = vi.spyOn(api, 'patchConfig');
+  const saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> = { current: null };
+  const client = createTestQueryClient();
+  client.setQueryData(['management-config'], { scalars: {}, revision: 'fixture-r1', safe_yaml: 'server:\n  port: 8317\n' });
+  const { container } = renderWithOmc(<ConfigProviderMapDraft saveRef={saveRef} />, { client, isStrict: true });
+  try {
+    await waitFor(() => expect(screen.getByTestId('provider-map-draft').textContent).toBe('server:\n  port: 8317\n'));
+
+    fireEvent.click(screen.getByTestId('pattern-rules-add-antigravitySensitivePatternsReplace'));
+    expect(screen.getByTestId('provider-map-draft').textContent).toBe('server:\n  port: 8317\n');
+
+    // Entering a replacement without a pattern marks errors and blocks saving without writing partial YAML.
+    const rep0 = screen.getByTestId('pattern-rule-replacement-antigravitySensitivePatternsReplace-0') as HTMLInputElement;
+    fireEvent.compositionStart(rep0);
+    typeComposing(rep0, 'First', true);
+    fireEvent.compositionEnd(rep0);
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('true');
+    expect(screen.getByTestId('provider-map-draft').textContent).toBe('server:\n  port: 8317\n');
+    await act(async () => {
+      await saveRef.current?.();
+    });
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    // Unsupported Go RE2 lookaround also blocks saving.
+    const pat0 = screen.getByTestId('pattern-rule-pattern-antigravitySensitivePatternsReplace-0') as HTMLInputElement;
+    fireEvent.change(pat0, { target: { value: 'foo(?=bar)' } });
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('true');
+    expect(container.querySelector('.pattern-rules-error')?.textContent).toContain('foo(?=bar)');
+    await act(async () => {
+      await saveRef.current?.();
+    });
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    // Valid Go RE2 with trailing space and empty deletion replacement commits cleanly.
+    fireEvent.change(pat0, { target: { value: '(?i)claude ' } });
+    fireEvent.change(rep0, { target: { value: '' } });
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('false');
+    expect(screen.getByTestId('provider-map-draft').textContent).toContain('pattern: "(?i)claude "');
+    expect(screen.getByTestId('provider-map-draft').textContent).toContain('replacement: ""');
+
+    // Adding a second rule and moving it up swaps the YAML sequence order.
+    fireEvent.click(screen.getByTestId('pattern-rules-add-antigravitySensitivePatternsReplace'));
+    fireEvent.change(screen.getByTestId('pattern-rule-pattern-antigravitySensitivePatternsReplace-1'), { target: { value: 'second' } });
+    fireEvent.change(screen.getByTestId('pattern-rule-replacement-antigravitySensitivePatternsReplace-1'), { target: { value: 'two' } });
+    fireEvent.click(screen.getByTestId('pattern-rule-up-antigravitySensitivePatternsReplace-1'));
+    const reorderedYaml = screen.getByTestId('provider-map-draft').textContent ?? '';
+    expect(reorderedYaml.indexOf('pattern: second')).toBeLessThan(reorderedYaml.indexOf('pattern: "(?i)claude "'));
+
+    // Discard clears draft state, then a concurrent baseline refresh preserves incomplete rows.
+    fireEvent.click(screen.getByTestId('provider-map-discard'));
+    await waitFor(() => expect(screen.queryByTestId('pattern-rule-pattern-antigravitySensitivePatternsReplace-0')).toBeNull());
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('false');
+
+    act(() => {
+      client.setQueryData(['management-config'], {
+        scalars: {},
+        revision: 'fixture-r2',
+        safe_yaml: 'server:\n  port: 8317\noauth:\n  providers:\n    antigravity:\n      sensitive-patterns-replace:\n        - pattern: a\n          replacement: one\n',
+      });
+    });
+    await waitFor(() => expect((screen.getByTestId('pattern-rule-pattern-antigravitySensitivePatternsReplace-0') as HTMLInputElement).value).toBe('a'));
+
+    fireEvent.click(screen.getByTestId('pattern-rules-add-antigravitySensitivePatternsReplace'));
+    fireEvent.change(screen.getByTestId('pattern-rule-replacement-antigravitySensitivePatternsReplace-1'), { target: { value: 'two' } });
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('true');
+
+    act(() => {
+      client.setQueryData(['management-config'], {
+        scalars: {},
+        revision: 'fixture-r3',
+        safe_yaml: 'server:\n  port: 8317\noauth:\n  providers:\n    antigravity:\n      sensitive-patterns-replace:\n        - pattern: a\n          replacement: one\n        - pattern: concurrent\n          replacement: kept\n',
+      });
+    });
+    await waitFor(() => expect((screen.getByTestId('pattern-rule-pattern-antigravitySensitivePatternsReplace-2') as HTMLInputElement).value).toBe(''));
+    expect((screen.getByTestId('pattern-rule-pattern-antigravitySensitivePatternsReplace-1') as HTMLInputElement).value).toBe('concurrent');
+
+    fireEvent.change(screen.getByTestId('pattern-rule-pattern-antigravitySensitivePatternsReplace-2'), { target: { value: 'b' } });
+    expect(screen.getByTestId('provider-map-errors').textContent).toBe('false');
+    const finalYaml = screen.getByTestId('provider-map-draft').textContent ?? '';
+    expect(finalYaml).toContain('pattern: a');
+    expect(finalYaml).toContain('pattern: concurrent');
+    expect(finalYaml).toContain('pattern: b');
+
+    // Starting IME composition on rule B keeps its target row even if a baseline refresh prepends rule C.
+    fireEvent.click(screen.getByTestId('provider-map-discard'));
+    await waitFor(() => expect(screen.queryByTestId('pattern-rule-pattern-antigravitySensitivePatternsReplace-2')).toBeNull());
+    act(() => {
+      client.setQueryData(['management-config'], {
+        scalars: {},
+        revision: 'fixture-r4',
+        safe_yaml: 'server:\n  port: 8317\noauth:\n  providers:\n    antigravity:\n      sensitive-patterns-replace:\n        - pattern: A\n          replacement: repA\n        - pattern: B\n          replacement: repB\n',
+      });
+    });
+    await waitFor(() => expect((screen.getByTestId('pattern-rule-replacement-antigravitySensitivePatternsReplace-1') as HTMLInputElement).value).toBe('repB'));
+
+    const repBInput = screen.getByTestId('pattern-rule-replacement-antigravitySensitivePatternsReplace-1') as HTMLInputElement;
+    fireEvent.compositionStart(repBInput);
+    typeComposing(repBInput, 'b-comp', true);
+
+    act(() => {
+      client.setQueryData(['management-config'], {
+        scalars: {},
+        revision: 'fixture-r5',
+        safe_yaml: 'server:\n  port: 8317\noauth:\n  providers:\n    antigravity:\n      sensitive-patterns-replace:\n        - pattern: C\n          replacement: repC\n        - pattern: A\n          replacement: repA\n        - pattern: B\n          replacement: repB\n',
+      });
+    });
+    await waitFor(() => expect((screen.getByTestId('pattern-rule-pattern-antigravitySensitivePatternsReplace-0') as HTMLInputElement).value).toBe('C'));
+    // repBInput moved to index 2 and stayed attached to rule B.
+    expect(repBInput.value).toBe('b-comp');
+    typeComposing(repBInput, 'repB-final', true);
+    fireEvent.compositionEnd(repBInput);
+
+    const afterCompositionYaml = screen.getByTestId('provider-map-draft').textContent ?? '';
+    expect(afterCompositionYaml).toContain('pattern: A\n          replacement: repA');
+    expect(afterCompositionYaml).toContain('pattern: B\n          replacement: repB-final');
+  } finally {
+    patchSpy.mockRestore();
+  }
+});
+
+describe('ConfigOutline', () => {
+  it('stays mounted for single-group sections so switching sections preserves the rail, and hides when empty', () => {
+    const { container, rerender } = renderWithOmc(
+      <ConfigOutline entries={[{ id: 'grp_streaming_transport', label: 'Streaming Transport', count: 4, isDirty: false }]} />,
+    );
+    expect(container.querySelector('.config-outline')).not.toBeNull();
+    expect(screen.getByRole('button', { name: /Streaming Transport/ })).toBeTruthy();
+
+    rerender(
+      <ConfigOutline entries={[]} />,
+    );
+    expect(container.querySelector('.config-outline')).toBeNull();
+  });
+});
+
+function ConfigServiceDraft() {
+  const draft = useConfigDraft();
+  const t = useT();
+  const serviceGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_service')!;
+  return (
+    <div>
+      <output data-testid="service-draft">{draft.rawYaml}</output>
+      <output data-testid="service-dirty">{String(draft.isDirty)}</output>
+      <output data-testid="service-errors">{String(draft.hasConfigErrors)}</output>
+      {renderGroupPanel(
+        {
+          ...draft,
+          doc: draft.docRef.current,
+          configuredKeyCount: 0,
+          navigate: () => undefined,
+          searchQuery: '',
+          searchMatchedGroups: [],
+          t,
+        },
+        serviceGroup,
+      )}
+      <ConfigDirtyBar
+        isDirty={draft.isDirty}
+        isSaving={draft.saveMutation.isPending}
+        yamlError={draft.hasYamlErrors}
+        payloadIssuesCount={draft.blockingPayloadIssuesCount}
+        validationError={draft.firstFieldErrorMessage}
+        showErrorFeedback={draft.showErrorFeedback}
+        onSave={() => void draft.saveConfig()}
+        onDiscard={draft.handleDiscardChanges}
+      />
+    </div>
+  );
+}
+
+describe('ServerIdField configuration workflow', () => {
+  it('validates nonzero hyphenated UUIDs before sending, supports regenerate and cancel, and renders CPA readback after save', async () => {
+    const initialUUID = '11111111-1111-4111-8111-111111111111';
+    const submittedUpper = '20FB88E4-73AB-44DB-B5B5-4E7120BA3368';
+    const savedLower = '20fb88e4-73ab-44db-b5b5-4e7120ba3368';
+    const initialYaml = `server:\n  server-id: ${initialUUID}\n  port: 8317\n`;
+
+    const patchSpy = vi.spyOn(api, 'patchConfig').mockResolvedValue({
+      status: 'ok',
+      revision: 'rev-2',
+      safe_yaml: `server:\n  server-id: ${savedLower}\n  port: 8317\n`,
+    });
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      await waitFor(() => expect(screen.getByTestId('cfg-server-id-value').textContent).toBe(initialUUID));
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+
+      // Enter edit mode; invalid UUID and nil UUID show inline errors and block save.
+      fireEvent.click(screen.getByTestId('cfg-server-id-edit'));
+      const input = screen.getByTestId('cfg-server-id-input') as HTMLInputElement;
+      expect(input.value).toBe(initialUUID);
+
+      fireEvent.change(input, { target: { value: '00000000-0000-0000-0000-000000000000' } });
+      expect(screen.getByRole('alert').textContent).toContain('36-character nonzero hyphenated UUID');
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Clearing an existing server-id is also rejected so an empty/deleted write cannot reach CPA.
+      fireEvent.change(input, { target: { value: '' } });
+      expect(screen.getByRole('alert').textContent).toContain('Enter a nonzero hyphenated UUID');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Cancel via Escape restores the baseline, clears dirty/error state, and returns focus to the Edit button.
+      fireEvent.keyDown(input, { key: 'Escape' });
+      await waitFor(() => expect(screen.getByTestId('cfg-server-id-value').textContent).toBe(initialUUID));
+      expect(document.activeElement).toBe(screen.getByTestId('cfg-server-id-edit'));
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      // Regenerate stages a new valid UUIDv4 without sending until saved, and Discard reverts cleanly.
+      fireEvent.click(screen.getByTestId('cfg-server-id-regenerate'));
+      const regenerated = screen.getByTestId('cfg-server-id-value').textContent ?? '';
+      expect(regenerated).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(regenerated).not.toBe(initialUUID);
+      expect(patchSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+      await waitFor(() => expect(screen.getByTestId('cfg-server-id-value').textContent).toBe(initialUUID));
+
+      // Saving an uppercase UUID displays CPA's lowercased readback rather than echoing the submitted input.
+      fireEvent.click(screen.getByTestId('cfg-server-id-edit'));
+      fireEvent.change(screen.getByTestId('cfg-server-id-input'), { target: { value: submittedUpper } });
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+      expect(patchSpy).toHaveBeenCalledWith(
+        [{ path: ['server', 'server-id'], value: submittedUpper }],
+        'rev-1',
+      );
+      await waitFor(() => expect(screen.getByTestId('cfg-server-id-value').textContent).toBe(savedLower));
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+    } finally {
+      patchSpy.mockRestore();
+    }
+  });
+
+  it('reconciles Cancel rollback when baseline changes during invalid input while preserving pre-edit unsaved changes', async () => {
+    const idA = '11111111-1111-4111-8111-111111111111';
+    const idB = '22222222-2222-4222-8222-222222222222';
+    const idD = '44444444-4444-4444-8444-444444444444';
+
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: `server:\n  server-id: ${idA}\n  port: 8317\n`,
+      stored_layout: 'v8',
+    });
+
+    renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+    await waitFor(() => expect(screen.getByTestId('cfg-server-id-value').textContent).toBe(idA));
+
+    // Scenario 1: invalid input -> baseline advances A -> B -> Cancel must retain B and clear dirty state.
+    fireEvent.click(screen.getByTestId('cfg-server-id-edit'));
+    fireEvent.change(screen.getByTestId('cfg-server-id-input'), { target: { value: 'not-a-uuid' } });
+    expect(screen.getByTestId('service-errors').textContent).toBe('true');
+
+    act(() => {
+      client.setQueryData(['management-config'], {
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-2',
+        safe_yaml: `server:\n  server-id: ${idB}\n  port: 8317\n`,
+        stored_layout: 'v8',
+      });
+    });
+
+    fireEvent.click(screen.getByTestId('cfg-server-id-cancel'));
+    await waitFor(() => expect(screen.getByTestId('cfg-server-id-value').textContent).toBe(idB));
+    expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+    expect(screen.getByTestId('service-errors').textContent).toBe('false');
+    expect(screen.getByTestId('service-draft').textContent).toContain(`server-id: ${idB}`);
+
+    // Scenario 2: pre-edit unsaved local edit (via Regenerate) -> enter edit & type invalid -> baseline advances B -> D -> Cancel preserves staged local value.
+    fireEvent.click(screen.getByTestId('cfg-server-id-regenerate'));
+    const stagedLocal = screen.getByTestId('cfg-server-id-value').textContent ?? '';
+    expect(stagedLocal).not.toBe(idB);
+    expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+
+    fireEvent.click(screen.getByTestId('cfg-server-id-edit'));
+    fireEvent.change(screen.getByTestId('cfg-server-id-input'), { target: { value: 'still-bad' } });
+
+    act(() => {
+      client.setQueryData(['management-config'], {
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-3',
+        safe_yaml: `server:\n  server-id: ${idD}\n  port: 8317\n`,
+        stored_layout: 'v8',
+      });
+    });
+
+    fireEvent.click(screen.getByTestId('cfg-server-id-cancel'));
+    await waitFor(() => expect(screen.getByTestId('cfg-server-id-value').textContent).toBe(stagedLocal));
+    expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+    expect(screen.getByTestId('service-errors').textContent).toBe('false');
+  });
+
+  it('reconciles Cancel rollback to the newly committed ID when the user keeps editing during an in-flight save', async () => {
+    const idA = '11111111-1111-4111-8111-111111111111';
+    const idB = '22222222-2222-4222-8222-222222222222';
+    const idC = '33333333-3333-4333-8333-333333333333';
+
+    let resolveSave!: (value: { status: string; revision: string; safe_yaml: string }) => void;
+    const patchSpy = vi.spyOn(api, 'patchConfig').mockImplementation(
+      () => new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: `server:\n  server-id: ${idA}\n  port: 8317\n`,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      await waitFor(() => expect(screen.getByTestId('cfg-server-id-value').textContent).toBe(idA));
+
+      // Edit A -> B and start saving while keeping edit mode open.
+      fireEvent.click(screen.getByTestId('cfg-server-id-edit'));
+      fireEvent.change(screen.getByTestId('cfg-server-id-input'), { target: { value: idB } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+
+      // While the save of B is in flight, continue editing to C.
+      fireEvent.change(screen.getByTestId('cfg-server-id-input'), { target: { value: idC } });
+
+      // Save of B completes; draft keeps C, while rollback advances from pre-save A to committed B.
+      await act(async () => {
+        resolveSave({
+          status: 'ok',
+          revision: 'rev-2',
+          safe_yaml: `server:\n  server-id: ${idB}\n  port: 8317\n`,
+        });
+      });
+
+      // Cancelling must revert to committed B (clean) rather than stale pre-save A.
+      fireEvent.click(screen.getByTestId('cfg-server-id-cancel'));
+      await waitFor(() => expect(screen.getByTestId('cfg-server-id-value').textContent).toBe(idB));
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+      expect(screen.getByTestId('service-draft').textContent).toContain(`server-id: ${idB}`);
+    } finally {
+      patchSpy.mockRestore();
+    }
+  });
+});
+
+describe('thoughtSignatureTTL configuration workflow', () => {
+  it('validates whole-second Go durations before saving, trims on blur, saves cleanly, and clears back to default', async () => {
+    const initialYaml = 'server:\n  port: 8317\n';
+    const savedWithTtlYaml = 'server:\n  port: 8317\n  kv-store:\n    thought-signature-ttl: 48h\n';
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars')
+      .mockResolvedValueOnce({
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-2',
+        safe_yaml: savedWithTtlYaml,
+        stored_layout: 'v8',
+      })
+      .mockResolvedValue({
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-3',
+        safe_yaml: initialYaml,
+        stored_layout: 'v8',
+      });
+    const patchSpy = vi.spyOn(api, 'patchConfig')
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-2',
+        safe_yaml: savedWithTtlYaml,
+      })
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-3',
+        safe_yaml: initialYaml,
+      });
+
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      const ttlInput = await screen.findByLabelText('Thought signature TTL') as HTMLInputElement;
+      expect(ttlInput.placeholder).toBe('168h');
+      expect(ttlInput.value).toBe('');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      // Sub-1s, zero, and sub-second durations show inline alerts and block save without hitting CPA.
+      fireEvent.change(ttlInput, { target: { value: '0s' } });
+      expect(screen.getByRole('alert').textContent).toBe('Thought signature TTL must be at least 1s');
+      expect(ttlInput.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      fireEvent.change(ttlInput, { target: { value: '1500ms' } });
+      expect(screen.getByRole('alert').textContent).toBe('Thought signature TTL must use whole-second precision');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      fireEvent.change(ttlInput, { target: { value: '7d' } });
+      expect(screen.getByRole('alert').textContent).toContain('valid Go duration');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Discarding reverts to clean baseline and clears error feedback.
+      fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+      await waitFor(() => expect(ttlInput.value).toBe(''));
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      // Valid duration with surrounding whitespace trims on blur and saves cleanly.
+      fireEvent.change(ttlInput, { target: { value: ' 48h ' } });
+      fireEvent.blur(ttlInput);
+      expect(ttlInput.value).toBe('48h');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        1,
+        [{ path: ['server', 'kv-store'], value: { 'thought-signature-ttl': '48h' } }],
+        'rev-1',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(ttlInput.value).toBe('48h');
+
+      // Clearing a configured TTL emits a removal patch so CPA falls back to its 168h default.
+      fireEvent.change(ttlInput, { target: { value: '' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        2,
+        [{ path: ['server', 'kv-store', 'thought-signature-ttl'], remove: true }],
+        'rev-2',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(ttlInput.value).toBe('');
+    } finally {
+      getScalarsSpy.mockRestore();
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+});
+
+describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows', () => {
+  it('validates CPA rules, flags periodic crash risk, saves explicit zero/fractional values, and removes cleared keys cleanly', async () => {
+    const initialYaml = 'server:\n  port: 8317\n  kv-store:\n    thought-signature-ttl: 48h\n';
+    const savedPeriodicYaml =
+      'server:\n  port: 8317\n  kv-store:\n    thought-signature-ttl: 48h\n    sync-mode: periodic\n    sync-interval: 100ms\n    ttl-refresh-threshold: 0.5\n';
+    const savedZeroThresholdYaml =
+      'server:\n  port: 8317\n  kv-store:\n    thought-signature-ttl: 48h\n    sync-mode: batch\n    sync-interval: 100ms\n    ttl-refresh-threshold: 0\n';
+
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars')
+      .mockResolvedValueOnce({
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-2',
+        safe_yaml: savedPeriodicYaml,
+        stored_layout: 'v8',
+      })
+      .mockResolvedValueOnce({
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-3',
+        safe_yaml: savedZeroThresholdYaml,
+        stored_layout: 'v8',
+      })
+      .mockResolvedValue({
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-4',
+        safe_yaml: initialYaml,
+        stored_layout: 'v8',
+      });
+    const patchSpy = vi.spyOn(api, 'patchConfig')
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-2',
+        safe_yaml: savedPeriodicYaml,
+      })
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-3',
+        safe_yaml: savedZeroThresholdYaml,
+      })
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-4',
+        safe_yaml: initialYaml,
+      });
+
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      const syncModeTrigger = await screen.findByRole('combobox', { name: 'Local KV sync mode' });
+      const syncIntervalInput = screen.getByLabelText('Local KV sync interval') as HTMLInputElement;
+      const thresholdInput = screen.getByLabelText('TTL refresh threshold') as HTMLInputElement;
+
+      // Unset options reflect CPA defaults cleanly without marking the form dirty or injecting defaults.
+      expect(syncModeTrigger.textContent).toContain('CPA default (sync)');
+      expect(syncIntervalInput.placeholder).toBe('5s');
+      expect(syncIntervalInput.value).toBe('');
+      expect(thresholdInput.placeholder).toBe('0');
+      expect(thresholdInput.value).toBe('');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+
+      const syncModeDesc = document.getElementById('desc-kvStoreSyncMode');
+      expect(syncModeDesc?.textContent).toContain('unused in Home mode');
+      expect(syncModeDesc?.textContent).toContain('losing unsynced writes or corrupting KV files');
+      expect(syncModeDesc?.classList.contains('is-warn')).toBe(false);
+
+      // Selecting periodic highlights the crash/corruption risk warning without shifting layout.
+      fireEvent.click(syncModeTrigger);
+      fireEvent.click(await screen.findByRole('option', { name: 'periodic (timed background fsync)' }));
+      expect(syncModeDesc?.classList.contains('is-warn')).toBe(true);
+
+      // Intervals below 100ms and thresholds outside [0, 1) show alerts and block saving.
+      fireEvent.change(syncIntervalInput, { target: { value: '99ms' } });
+      expect(screen.getByRole('alert').textContent).toBe('Sync interval must be at least 100ms');
+      expect(syncIntervalInput.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Sub-second intervals >= 100ms are valid and trim whitespace on blur.
+      fireEvent.change(syncIntervalInput, { target: { value: ' 100ms ' } });
+      fireEvent.blur(syncIntervalInput);
+      expect(syncIntervalInput.value).toBe('100ms');
+      expect(syncIntervalInput.hasAttribute('aria-invalid')).toBe(false);
+
+      fireEvent.change(thresholdInput, { target: { value: '1' } });
+      expect(screen.getByRole('alert').textContent).toBe('TTL refresh threshold must be a number in [0, 1)');
+      expect(thresholdInput.getAttribute('aria-invalid')).toBe('true');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      fireEvent.change(thresholdInput, { target: { value: '0.5' } });
+      expect(thresholdInput.hasAttribute('aria-invalid')).toBe(false);
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      // Save writes only the modified kv-store leaves while preserving thought-signature-ttl.
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        1,
+        [
+          { path: ['server', 'kv-store', 'sync-mode'], value: 'periodic' },
+          { path: ['server', 'kv-store', 'sync-interval'], value: '100ms' },
+          { path: ['server', 'kv-store', 'ttl-refresh-threshold'], value: 0.5 },
+        ],
+        'rev-1',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(syncModeDesc?.classList.contains('is-warn')).toBe(true);
+
+      // Switching away from periodic clears the warning emphasis; explicit 0 is written as numeric 0.
+      fireEvent.click(syncModeTrigger);
+      fireEvent.click(await screen.findByRole('option', { name: 'batch (coalesce concurrent fsyncs)' }));
+      expect(syncModeDesc?.classList.contains('is-warn')).toBe(false);
+      fireEvent.change(thresholdInput, { target: { value: '0' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        2,
+        [
+          { path: ['server', 'kv-store', 'sync-mode'], value: 'batch' },
+          { path: ['server', 'kv-store', 'ttl-refresh-threshold'], value: 0 },
+        ],
+        'rev-2',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(thresholdInput.value).toBe('0');
+
+      // Clearing all three restores CPA defaults via removal patches while preserving sibling thought-signature-ttl.
+      fireEvent.click(syncModeTrigger);
+      fireEvent.click(await screen.findByRole('option', { name: 'CPA default (sync)' }));
+      fireEvent.change(syncIntervalInput, { target: { value: '' } });
+      fireEvent.change(thresholdInput, { target: { value: '' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(3));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        3,
+        [
+          { path: ['server', 'kv-store', 'sync-mode'], remove: true },
+          { path: ['server', 'kv-store', 'sync-interval'], remove: true },
+          { path: ['server', 'kv-store', 'ttl-refresh-threshold'], remove: true },
+        ],
+        'rev-3',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(thresholdInput.value).toBe('');
+      expect(syncIntervalInput.value).toBe('');
+      expect(syncModeTrigger.textContent).toContain('CPA default (sync)');
+    } finally {
+      getScalarsSpy.mockRestore();
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+
+  it('rejects unrecognized sync-mode values loaded from YAML without allowing save until corrected', async () => {
+    const patchSpy = vi.spyOn(api, 'patchConfig');
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: 'server:\n  port: 8317\n  kv-store:\n    sync-mode: invalid-mode\n',
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      const syncModeTrigger = await screen.findByRole('combobox', { name: 'Local KV sync mode' });
+      expect(syncModeTrigger.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByRole('alert').textContent).toBe('Local KV sync mode must be sync, batch, or periodic');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+
+      // Making another edit keeps save blocked until the invalid sync-mode is corrected.
+      fireEvent.change(screen.getByLabelText('Local KV sync interval'), { target: { value: '5s' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(syncModeTrigger);
+      fireEvent.click(await screen.findByRole('option', { name: 'sync (fsync per write)' }));
+      expect(syncModeTrigger.hasAttribute('aria-invalid')).toBe(false);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+    } finally {
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+
+  it('keeps older CPA configs free of default KV fields on unrelated edits and surfaces unsupported-field rejections cleanly', async () => {
+    const initialYaml = 'server:\n  port: 8317\n';
+    const updatedPortYaml = 'server:\n  port: 8318\n';
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars').mockResolvedValue({
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-2',
+      safe_yaml: updatedPortYaml,
+      stored_layout: 'v8',
+    });
+    const patchSpy = vi.spyOn(api, 'patchConfig')
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-2',
+        safe_yaml: updatedPortYaml,
+      })
+      .mockRejectedValueOnce(new ApiError('CPA rejected the configuration', 422, {
+        code: 'config_rejected',
+        reason: 'yaml: unmarshal errors:\n  line 4: field sync-mode not found in type config.KVStoreConfig',
+      }));
+
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      const portInput = await screen.findByLabelText('Port') as HTMLInputElement;
+      expect(portInput.value).toBe('8317');
+
+      fireEvent.change(portInput, { target: { value: '8318' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        1,
+        [{ path: ['server', 'port'], value: 8318 }],
+        'rev-1',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+
+      // Attempting to write a newer KV field against an older CPA keeps the draft editable and names the reason.
+      fireEvent.click(screen.getByRole('combobox', { name: 'Local KV sync mode' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'batch (coalesce concurrent fsyncs)' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
+      expect(await screen.findByText(/check whether CPA is updated to the latest version/)).toBeTruthy();
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+    } finally {
+      getScalarsSpy.mockRestore();
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+
+  it('rejects partial or non-numeric threshold drafts on Ctrl+S and blur instead of saving a prior deletion', async () => {
+    const initialYaml = 'server:\n  port: 8317\n  kv-store:\n    thought-signature-ttl: 48h\n    ttl-refresh-threshold: 0.5\n';
+    const savedScientificYaml = initialYaml.replace('ttl-refresh-threshold: 0.5', 'ttl-refresh-threshold: 0.1');
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars').mockResolvedValue({
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-2',
+      safe_yaml: savedScientificYaml,
+      stored_layout: 'v8',
+    });
+    const patchSpy = vi.spyOn(api, 'patchConfig').mockResolvedValue({
+      status: 'ok',
+      revision: 'rev-2',
+      safe_yaml: savedScientificYaml,
+    });
+
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      const thresholdInput = await screen.findByLabelText('TTL refresh threshold') as HTMLInputElement;
+      expect(thresholdInput.value).toBe('0.5');
+
+      // Clearing 0.5 then typing an incomplete "." must surface an error, keep "." on blur, and block Ctrl+S.
+      fireEvent.focus(thresholdInput);
+      fireEvent.change(thresholdInput, { target: { value: '' } });
+      fireEvent.change(thresholdInput, { target: { value: '.' } });
+      expect(thresholdInput.value).toBe('.');
+      expect(thresholdInput.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByRole('alert').textContent).toBe('TTL refresh threshold must be a number in [0, 1)');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      fireEvent.blur(thresholdInput);
+      expect(thresholdInput.value).toBe('.');
+      expect(thresholdInput.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByRole('alert').textContent).toBe('TTL refresh threshold must be a number in [0, 1)');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Completing the empty clear removes the invalid draft and allows Ctrl+S confirmation to proceed.
+      fireEvent.focus(thresholdInput);
+      fireEvent.change(thresholdInput, { target: { value: '' } });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      const confirmDelete = await screen.findByRole('alertdialog');
+      fireEvent.click(within(confirmDelete).getByRole('button', { name: 'Cancel' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Discarding restores 0.5; replacing 0.5 directly with "." marks dirty+invalid and blocks Ctrl+S.
+      fireEvent.blur(thresholdInput);
+      fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+      await waitFor(() => expect(thresholdInput.value).toBe('0.5'));
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+
+      fireEvent.focus(thresholdInput);
+      fireEvent.change(thresholdInput, { target: { value: '.' } });
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+
+      // Typing a valid decimal/scientific literal clears the draft error and saves as a YAML number.
+      fireEvent.change(thresholdInput, { target: { value: '.5' } });
+      fireEvent.blur(thresholdInput);
+      expect(thresholdInput.value).toBe('0.5');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      fireEvent.focus(thresholdInput);
+      fireEvent.change(thresholdInput, { target: { value: '1e-1' } });
+      fireEvent.blur(thresholdInput);
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      const confirmScientific = await screen.findByRole('alertdialog');
+      fireEvent.click(within(confirmScientific).getByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+      expect(patchSpy).toHaveBeenCalledWith(
+        [{ path: ['server', 'kv-store', 'ttl-refresh-threshold'], value: 0.1 }],
+        'rev-1',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(thresholdInput.value).toBe('0.1');
+    } finally {
+      getScalarsSpy.mockRestore();
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+});
+
+it('blocks an invalid Antigravity refresh lead and saves only the accepted lead and gzip threshold', async () => {
+  const initialYaml = 'oauth:\n  providers:\n    antigravity:\n      refresh-mode: lazy\n';
+  const savedYaml = `${initialYaml}      refresh-lead: 500ms\n      gzip-request-min-bytes: 0\n`;
+  const getScalarsSpy = vi.spyOn(api, 'getConfigScalars').mockResolvedValue({
+    ...TEST_SCALARS_STUB,
+    revision: 'fixture-r2',
+    safe_yaml: savedYaml,
+    stored_layout: 'v8',
+  });
+  const patchSpy = vi.spyOn(api, 'patchConfig').mockResolvedValue({
+    status: 'ok',
+    revision: 'fixture-r2',
+    safe_yaml: savedYaml,
+  });
+  const saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> = { current: null };
+  const client = createTestQueryClient();
+  client.setQueryData(['management-config'], {
+    ...TEST_SCALARS_STUB,
+    revision: 'fixture-r1',
+    safe_yaml: initialYaml,
+    stored_layout: 'v8',
+  });
+
+  try {
+    renderWithOmc(<ConfigProviderMapDraft saveRef={saveRef} />, { client, isStrict: true });
+    await waitFor(() => expect(screen.getByTestId('provider-map-draft').textContent).toBe(initialYaml));
+    const lead = screen.getByLabelText('Token Refresh Lead Time');
+    const gzip = screen.getByLabelText<HTMLInputElement>('Request Compression Threshold');
+    expect(gzip.value).toBe('-1');
+
+    fireEvent.change(lead, { target: { value: ' 500ms ' } });
+    fireEvent.blur(lead);
+    expect(lead.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toContain('positive Go duration');
+    await act(async () => { await saveRef.current?.(); });
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    fireEvent.change(lead, { target: { value: '500ms' } });
+    expect(lead.hasAttribute('aria-invalid')).toBe(false);
+    fireEvent.change(gzip, { target: { value: '-2' } });
+    fireEvent.blur(gzip);
+    expect(gzip.value).toBe('-1');
+    fireEvent.change(gzip, { target: { value: '0' } });
+    fireEvent.blur(gzip);
+    await act(async () => { await saveRef.current?.(); });
+    expect(patchSpy).toHaveBeenCalledExactlyOnceWith([
+      { path: ['oauth', 'providers', 'antigravity', 'refresh-lead'], value: '500ms' },
+      { path: ['oauth', 'providers', 'antigravity', 'gzip-request-min-bytes'], value: 0 },
+    ], 'fixture-r1');
+    expect(screen.getByTestId('provider-map-draft').textContent).toBe(savedYaml);
+  } finally {
+    getScalarsSpy.mockRestore();
+    patchSpy.mockRestore();
+    client.clear();
+  }
+});

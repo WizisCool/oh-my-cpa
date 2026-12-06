@@ -18,6 +18,7 @@ import (
 )
 
 func TestManagementAuthFilesPatchFieldsSuccess(t *testing.T) {
+	t.Parallel()
 	recorder := &cpaRecorder{}
 	runtimePriority := 0
 	runtimeWeight := int64(0)
@@ -119,6 +120,7 @@ func TestManagementAuthFilesPatchFieldsSuccess(t *testing.T) {
 }
 
 func TestNormalizeManagementAuthFileRoutingFields(t *testing.T) {
+	t.Parallel()
 	for _, input := range []int64{-3, 0, 1} {
 		value, err := normalizeManagementAuthFileField("weight", json.Number(strconv.FormatInt(input, 10)))
 		if err != nil {

@@ -22,6 +22,7 @@ import (
 // can finish after a newer successful one, and completion order would let it report the credential as
 // broken on every page that reads the attempt.
 func TestQuotaAttemptKeepsTheReadThatStartedLast(t *testing.T) {
+	t.Parallel()
 	const managementKey = "management-secret"
 
 	// The gate holds the first usage read inside the gateway until the second has been recorded, so

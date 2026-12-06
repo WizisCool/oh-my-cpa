@@ -18,6 +18,7 @@ type exchangeFetcher struct {
 func (f *exchangeFetcher) Fetch(context.Context) ([]exchangerate.Rate, error) { return f.rates, f.err }
 
 func TestExchangeRateCacheSurvivesRefreshFailureAndRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "rates.db")
 	db, err := Open(ctx, path)

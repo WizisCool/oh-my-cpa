@@ -15,6 +15,7 @@ import (
 )
 
 func TestProviderProtocolChange(t *testing.T) {
+	t.Parallel()
 	families := []string{openAICompatibilityFamily}
 	for _, spec := range providerConfigFamilies {
 		families = append(families, string(spec.Family))
@@ -94,6 +95,7 @@ func TestProviderProtocolChange(t *testing.T) {
 }
 
 func TestProviderProtocolChangePreservesEveryKeyAndMovesMetadata(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	ctx := context.Background()
 	state := fixture.state
@@ -138,6 +140,7 @@ func TestProviderProtocolChangePreservesEveryKeyAndMovesMetadata(t *testing.T) {
 }
 
 func TestProviderProtocolChangeRefusesInvalidTargetsAndStaleIdentity(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		body     string
 		status   int
@@ -175,6 +178,7 @@ func TestProviderProtocolChangeRefusesInvalidTargetsAndStaleIdentity(t *testing.
 }
 
 func TestProviderProtocolChangeRequiresAuditAndReportsPartialMetadataCommit(t *testing.T) {
+	t.Parallel()
 	t.Run("audit", func(t *testing.T) {
 		h := &Handler{}
 		_, err := h.moveProviderFamily(context.Background(), nil, "claude-0", "claude", "codex", 0,
@@ -203,6 +207,7 @@ func TestProviderProtocolChangeRequiresAuditAndReportsPartialMetadataCommit(t *t
 }
 
 func TestProviderProtocolChangeRefusesDestinationCollision(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+"/omc/api/v1/management/providers/claude-0", `{"family":"codex","base_url":"https://api.openai.com","api_key":"sk-codex-secret-key-9999"}`)
 	if resp.StatusCode != http.StatusConflict {
@@ -216,6 +221,7 @@ func TestProviderProtocolChangeRefusesDestinationCollision(t *testing.T) {
 }
 
 func TestProviderProtocolChangePreservesKeyOverrides(t *testing.T) {
+	t.Parallel()
 	var source management.OpenAICompatibility
 	if err := json.Unmarshal([]byte(`{"name":"relay","base-url":"https://relay.test","api-key-entries":[{"api-key":"move-key","headers":{"x-key":"local"},"excluded-models":["*"],"models":[{"name":"key-model","image":true,"use-max-completion-tokens":true}]}]}`), &source); err != nil {
 		t.Fatal(err)
@@ -236,6 +242,7 @@ func TestProviderProtocolChangePreservesKeyOverrides(t *testing.T) {
 }
 
 func TestProviderProtocolChangePreservesKeyRuntimePolicy(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.oaiProviders = []map[string]any{{
@@ -266,6 +273,7 @@ func TestProviderProtocolChangePreservesKeyRuntimePolicy(t *testing.T) {
 }
 
 func TestProviderProtocolChangeKeepsSharedSettingsEditable(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.claudeProviders[0]["excluded-models"] = []string{"blocked-model"}
@@ -311,6 +319,7 @@ func TestProviderProtocolChangeKeepsSharedSettingsEditable(t *testing.T) {
 }
 
 func TestProviderMoveAdaptsModelOptionsToDestination(t *testing.T) {
+	t.Parallel()
 	for _, family := range []string{"codex", "claude", "vertex", openAICompatibilityFamily} {
 		models := supportedProviderMoveModels([]management.ModelAlias{{Name: "m", Image: true, MaxContextLength: 32000, IsCompat: true, SupportConfigurationUpdate: true, InputModalities: []string{"image"}, UseMaxCompletionTokens: true, DisplayName: "Model", ForceMapping: true}}, family)
 		fields := providerModelOptionFieldsFor(family)
@@ -322,6 +331,7 @@ func TestProviderMoveAdaptsModelOptionsToDestination(t *testing.T) {
 }
 
 func TestProviderProtocolChangeDoesNotCopyPoolOverrideToNewKey(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"claude", openAICompatibilityFamily} {
 		t.Run(target, func(t *testing.T) {
 			fixture := newProviderTestFixture(t)
@@ -364,6 +374,7 @@ func TestProviderProtocolChangeDoesNotCopyPoolOverrideToNewKey(t *testing.T) {
 }
 
 func TestProviderProtocolChangeKeepsStoredPoolWhenSourceKeyRotates(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"claude", openAICompatibilityFamily} {
 		t.Run(target, func(t *testing.T) {
 			fixture := newProviderTestFixture(t)
@@ -406,6 +417,7 @@ func TestProviderProtocolChangeKeepsStoredPoolWhenSourceKeyRotates(t *testing.T)
 }
 
 func TestCompatibilityMovePreservesRotatedKeyOverrides(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	var groups []map[string]any
 	if err := json.Unmarshal([]byte(`[{"name":"team","base-url":"https://relay.test","connection-pool":{"enabled":true},"keys":[{"api-key":"pool-existing","connection-pool":{"enabled":false},"headers":{"X-Key":"one"},"models":[{"name":"key-model"}]},{"api-key":"pool-sibling"}]}]`), &groups); err != nil {
@@ -457,6 +469,7 @@ func TestCompatibilityMovePreservesRotatedKeyOverrides(t *testing.T) {
 }
 
 func TestProviderProtocolChangeCarriesOrStripsAllowVertexSignatures(t *testing.T) {
+	t.Parallel()
 	t.Run("gemini_to_interactions_carries_and_honors_override", func(t *testing.T) {
 		fixture := newProviderTestFixture(t)
 		fixture.state.mu.Lock()
@@ -518,6 +531,7 @@ func TestProviderProtocolChangeCarriesOrStripsAllowVertexSignatures(t *testing.T
 }
 
 func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
+	t.Parallel()
 	t.Run("openai_compat_multi_key_to_codex_stays_one_group_and_checks_auth_indexes", func(t *testing.T) {
 		fixture := newProviderTestFixture(t)
 		fixture.state.mu.Lock()

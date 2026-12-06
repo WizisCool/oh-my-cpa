@@ -53,6 +53,7 @@ func effectiveVersionID(t *testing.T, r *Repository, model string) int64 {
 // must record the version id that produced the amount so the snapshot is
 // auditable.
 func TestManualPricePricesLaterRequestsWithoutSync(t *testing.T) {
+	t.Parallel()
 	r := usageTestRepository(t)
 	ctx := context.Background()
 	fetcher := &countingFetcher{}
@@ -94,6 +95,7 @@ func TestManualPricePricesLaterRequestsWithoutSync(t *testing.T) {
 // unpriced even when the row is written afterwards, because the insert selects
 // by request time rather than ingestion time.
 func TestManualPriceBoundaryAndDelayedIngestion(t *testing.T) {
+	t.Parallel()
 	r := usageTestRepository(t)
 	ctx := context.Background()
 	service := manualPriceService(t, r, &countingFetcher{})
@@ -150,6 +152,7 @@ func TestManualPriceBoundaryAndDelayedIngestion(t *testing.T) {
 
 // Both ingestion entry points must select the same request-time rate.
 func TestManualPriceAppliesOnBothInsertPaths(t *testing.T) {
+	t.Parallel()
 	r := usageTestRepository(t)
 	ctx := context.Background()
 	service := manualPriceService(t, r, &countingFetcher{})
@@ -209,6 +212,7 @@ func TestManualPriceAppliesOnBothInsertPaths(t *testing.T) {
 // Price bookkeeping is server-authoritative: a manual row is shown as updated at
 // the moment the server stored it, never at a time the browser supplied.
 func TestManualPriceUpdateTimeIsServerAuthoritative(t *testing.T) {
+	t.Parallel()
 	r := usageTestRepository(t)
 	ctx := context.Background()
 	service := manualPriceService(t, r, &countingFetcher{})
@@ -261,6 +265,7 @@ func TestManualPriceUpdateTimeIsServerAuthoritative(t *testing.T) {
 // A retired rate must not leak forward to later requests, and the tombstone must
 // keep later rows unpriced.
 func TestManualPriceDeletionStopsFutureRequests(t *testing.T) {
+	t.Parallel()
 	r := usageTestRepository(t)
 	ctx := context.Background()
 	service := manualPriceService(t, r, &countingFetcher{})

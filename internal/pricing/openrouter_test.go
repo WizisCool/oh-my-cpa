@@ -26,6 +26,7 @@ func loadFixtureCatalog(t *testing.T) Catalog {
 }
 
 func TestDecodeOpenRouter(t *testing.T) {
+	t.Parallel()
 	catalog := loadFixtureCatalog(t)
 	for _, skipped := range []string{"openrouter/auto", "anthropic/claude-opus-5.5:batch", "qwen/qwen3.8-27b:free"} {
 		if _, ok := catalog.Lookup(skipped); ok {
@@ -70,6 +71,7 @@ func TestDecodeOpenRouter(t *testing.T) {
 }
 
 func TestOpenRouterClientFetch(t *testing.T) {
+	t.Parallel()
 	body, err := os.ReadFile("testdata/openrouter_models.json")
 	if err != nil {
 		t.Fatal(err)
@@ -106,6 +108,7 @@ func TestOpenRouterClientFetch(t *testing.T) {
 }
 
 func TestMatchOpenRouter(t *testing.T) {
+	t.Parallel()
 	catalog := loadFixtureCatalog(t)
 	cases := []struct {
 		model, want, kind string
@@ -140,6 +143,7 @@ func TestMatchOpenRouter(t *testing.T) {
 }
 
 func TestStripDateSuffixKeepsYearMonthCodes(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"claude-sonnet-4-5-20250929": "claude-sonnet-4-5",
 		"gpt-5-2025-08-07":           "gpt-5",
@@ -155,6 +159,7 @@ func TestStripDateSuffixKeepsYearMonthCodes(t *testing.T) {
 }
 
 func TestSuggestResemblingModels(t *testing.T) {
+	t.Parallel()
 	catalog := loadFixtureCatalog(t)
 	suggestions := catalog.Suggest("gpt-5.4-mini-high", 3)
 	if len(suggestions) == 0 || suggestions[0].ID != "openai/gpt-5.4-mini" {
@@ -171,6 +176,7 @@ func TestSuggestResemblingModels(t *testing.T) {
 }
 
 func TestMatchingKeepsNumericVersionBoundaries(t *testing.T) {
+	t.Parallel()
 	catalog := NewCatalog([]UpstreamModel{{ID: "openai/gpt-5.1", Author: "openai"}}, time.Now())
 	for _, name := range []string{"GPT 5 1", "gpt-5-1", "relay:gpt-5.1"} {
 		if matched, ok := catalog.MatchModel(name); !ok || matched.Model.ID != "openai/gpt-5.1" {
@@ -185,6 +191,7 @@ func TestMatchingKeepsNumericVersionBoundaries(t *testing.T) {
 }
 
 func TestReasoningSuggestionPrefersResolvedCanonicalBase(t *testing.T) {
+	t.Parallel()
 	catalog := NewCatalog([]UpstreamModel{
 		{ID: "anthropic/claude-sonnet-4.5", CanonicalSlug: "anthropic/claude-4-5-sonnet-20250929", Author: "anthropic"},
 		{ID: "anthropic/claude-4-5-sonnet-other", Author: "anthropic"},
@@ -201,6 +208,7 @@ func TestReasoningSuggestionPrefersResolvedCanonicalBase(t *testing.T) {
 }
 
 func TestDecodeOpenRouterImageOutput(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, modalities, rates string
 		wantOutput              float64
@@ -240,6 +248,7 @@ func TestDecodeOpenRouterImageOutput(t *testing.T) {
 }
 
 func TestDecodeOpenRouterImageOutputTiers(t *testing.T) {
+	t.Parallel()
 	models, err := DecodeOpenRouter([]byte(`{"data":[{
 		"id":"openai/image-model","architecture":{"output_modalities":["image"]},
 		"pricing":{"prompt":"0.000008","completion":"0.000008","image_output":"0.00003","overrides":[
@@ -264,6 +273,7 @@ func TestDecodeOpenRouterImageOutputTiers(t *testing.T) {
 }
 
 func TestImageModelDoesNotMatchChatImageSibling(t *testing.T) {
+	t.Parallel()
 	catalog := loadFixtureCatalog(t)
 	chat, ok := catalog.Lookup("openai/gpt-5.4-image-2")
 	if !ok {
@@ -276,6 +286,7 @@ func TestImageModelDoesNotMatchChatImageSibling(t *testing.T) {
 }
 
 func TestDecodeOpenRouterMetadataFields(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"data":[
 		{
 			"id":"deepseek/deepseek-r1",
@@ -367,6 +378,7 @@ func TestDecodeOpenRouterMetadataFields(t *testing.T) {
 }
 
 func TestDecodeOpenRouterWeekdayOnlyOverride(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"data":[{"id":"deepseek/deepseek-v4.1-flash-1017","pricing":{
 		"prompt":"0.0000003","completion":"0.0000012",
 		"overrides":[{"utc_days":["saturday","sunday"],"prompt":"0.00000015","completion":"0.0000006"}]
@@ -402,6 +414,7 @@ func TestDecodeOpenRouterWeekdayOnlyOverride(t *testing.T) {
 }
 
 func TestDecodeOpenRouterOverridesUTCDays(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"data":[{"id":"deepseek/deepseek-v4.1-flash-1017","pricing":{
 		"prompt":"0.00000015","completion":"0.0000006","input_cache_read":"0.000000003",
 		"overrides":[
@@ -435,6 +448,7 @@ func TestDecodeOpenRouterOverridesUTCDays(t *testing.T) {
 }
 
 func TestSelectPreferredEndpointFirstPartyAndServiceTier(t *testing.T) {
+	t.Parallel()
 	// 1. First-party standard tier beats flex and priority tiers under the same provider.
 	_, gptEndpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"openai/gpt-5.4","endpoints":[
 		{"provider_name":"OpenAI","tag":"openai/flex","service_tier":"flex","context_length":1050000,"status":0,"pricing":{"prompt":"0.00000125","completion":"0.0000075","discount":0}},
@@ -493,6 +507,7 @@ func TestSelectPreferredEndpointFirstPartyAndServiceTier(t *testing.T) {
 }
 
 func TestSelectPreferredEndpointWithoutOfficialHostKeepsCatalogRate(t *testing.T) {
+	t.Parallel()
 	// 1. Open-weight model whose maker hosts no endpoint (deepseek-v4.1-flash): every
 	// listed provider is a reseller, so no rate replaces the model-level catalog price
 	// — not even the 0.30/1.20 rate most resellers happen to share.
@@ -539,6 +554,7 @@ func TestSelectPreferredEndpointWithoutOfficialHostKeepsCatalogRate(t *testing.T
 }
 
 func TestPreferredEndpointRequiresImageOutputRate(t *testing.T) {
+	t.Parallel()
 	model := UpstreamModel{ID: "openai/gpt-image-2", Author: "openai", OutputModalities: []string{"image"}, PromptPricePer1M: 8, CompletionPer1M: 30}
 	_, endpoints, _, err := DecodeOpenRouterEndpoints([]byte(`{"data":{"id":"openai/gpt-image-2","endpoints":[
 		{"provider_name":"OpenAI","tag":"openai","pricing":{"prompt":"0.000008","completion":"0.000008"}}
@@ -564,6 +580,7 @@ func TestPreferredEndpointRequiresImageOutputRate(t *testing.T) {
 // none of them DeepSeek, whose cheapest promoted rates made the console show a
 // third-party retailer's price as the model's price.
 func TestResellerOnlyModelKeepsCatalogRate(t *testing.T) {
+	t.Parallel()
 	body, err := os.ReadFile("testdata/deepseek_v4_flash_endpoints.json")
 	if err != nil {
 		t.Fatal(err)
@@ -596,6 +613,7 @@ func TestResellerOnlyModelKeepsCatalogRate(t *testing.T) {
 }
 
 func TestOpenRouterClientFetchModelEndpoints(t *testing.T) {
+	t.Parallel()
 	tooLongTag := strings.Repeat("t", 129)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

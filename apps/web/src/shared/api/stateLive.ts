@@ -3,6 +3,7 @@ import type { ConfigScalars } from '../types/configManagement';
 import type { ManagementOAuthModelAlias } from '../types/managementOAuthModelAlias';
 import type { ProviderErrorRule } from '../types/providers';
 import { createPageActivityMonitor, UNAVAILABLE_RETRY_MS, type LiveChannelState } from './liveChannel';
+import { registerTestResetter } from '../utils/testReset';
 
 export type StateLiveEventType = 'ready' | 'state_sync' | 'sync_error';
 
@@ -319,6 +320,10 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
 }
 
 const sharedChannels = new Map<string, ReturnType<typeof createStateLiveChannel>>();
+
+registerTestResetter(() => {
+  sharedChannels.clear();
+});
 
 /**
  * Returns the tab-wide singleton SSE channel for the given endpoint.

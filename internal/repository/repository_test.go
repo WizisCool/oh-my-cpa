@@ -37,6 +37,7 @@ func testRepository(t *testing.T) (*Repository, *crypto.Cipher) {
 }
 
 func TestFreshBootstrapMatchesStepByStepMigrations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stepped, err := Open(ctx, uniqueMemoryDSN(), withoutFastBootstrap())
 	if err != nil {
@@ -141,6 +142,7 @@ func TestFreshBootstrapMatchesStepByStepMigrations(t *testing.T) {
 }
 
 func TestMigrationsAndResourceOverride(t *testing.T) {
+	t.Parallel()
 	repo, cipher := testRepository(t)
 	ciphertext, nonce, err := cipher.Encrypt([]byte("secret"))
 	if err != nil {
@@ -211,6 +213,7 @@ func TestMigrationsAndResourceOverride(t *testing.T) {
 }
 
 func TestResourceOverridePatchSemantics(t *testing.T) {
+	t.Parallel()
 	repo, cipher := testRepository(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -285,6 +288,7 @@ func stringContains(value, fragment string) bool {
 }
 
 func TestRepositorySanitizesSensitiveResourceDetails(t *testing.T) {
+	t.Parallel()
 	repo, cipher := testRepository(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -329,6 +333,7 @@ func TestRepositorySanitizesSensitiveResourceDetails(t *testing.T) {
 }
 
 func TestOutboundProxyStore(t *testing.T) {
+	t.Parallel()
 	repo, cipher := testRepository(t)
 	store := OutboundProxyStore{Repo: repo, Cipher: cipher}
 	ctx := context.Background()
@@ -361,6 +366,7 @@ func TestOutboundProxyStore(t *testing.T) {
 }
 
 func TestAnalyticsRevisionAndWatermark(t *testing.T) {
+	t.Parallel()
 	repo, _ := testRepository(t)
 	ctx := context.Background()
 	if err := repo.UpsertInstance(ctx, domain.CPAInstance{

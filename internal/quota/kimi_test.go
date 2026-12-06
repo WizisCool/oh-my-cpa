@@ -15,6 +15,7 @@ import (
 )
 
 func TestParseKimiUsageClassifiesCountedWindows(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		duration int
 		unit     string
@@ -47,6 +48,7 @@ func TestParseKimiUsageClassifiesCountedWindows(t *testing.T) {
 }
 
 func TestParseKimiUsageNamesUntimedCountedWindows(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		window string
@@ -76,6 +78,7 @@ func TestParseKimiUsageNamesUntimedCountedWindows(t *testing.T) {
 }
 
 func TestParseKimiUsageKeepsModelScopedWindowIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		identity  string
@@ -107,6 +110,7 @@ func TestParseKimiUsageKeepsModelScopedWindowIdentity(t *testing.T) {
 
 // Synthetic counts cover the response shape without retaining account data or reset times.
 func TestParseKimiUsageReadsRemainingCount(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		detail     string
@@ -147,6 +151,7 @@ func TestParseKimiUsageReadsRemainingCount(t *testing.T) {
 // A quantity written into the key is read as the duration it states, so a longer number is not read
 // as a shorter period and a seven-day spelling is a week rather than a day.
 func TestParseKimiUsageReadsQuantitiesInRatioPoolKeys(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		key      string
 		wantKind string
@@ -177,6 +182,7 @@ func TestParseKimiUsageReadsQuantitiesInRatioPoolKeys(t *testing.T) {
 // window, so reading it as one would both invent a period and take the five-hour slot from a pool
 // that really is five hours; the spellings that do state five hours keep their kind.
 func TestParseKimiUsageLeavesABareHourKeyUnclassified(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		key      string
 		wantKind string
@@ -205,6 +211,7 @@ func TestParseKimiUsageLeavesABareHourKeyUnclassified(t *testing.T) {
 // The period a key names in words beats the vague "total" qualifier a monthly pool carries, so a
 // total described as daily stays daily while a total that names no period is the monthly pool.
 func TestParseKimiUsageReadsTotalQualifierByNamedPeriod(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		key      string
 		wantKind string
@@ -232,6 +239,7 @@ func TestParseKimiUsageReadsTotalQualifierByNamedPeriod(t *testing.T) {
 // A pool states a share, so a payload that states the percentage itself must not be scaled into
 // thousands of percent.
 func TestParseKimiRatioPercentAcceptsEitherScale(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		value    any
@@ -259,6 +267,7 @@ func TestParseKimiRatioPercentAcceptsEitherScale(t *testing.T) {
 // A kimi.ai token must be read from kimi.ai and a kimi.com token from kimi.com:
 // the two are separate account systems.
 func TestKimiUsageHostFollowsTheCredentialDomain(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		file management.AuthFile
 		want string
@@ -294,6 +303,7 @@ func TestKimiUsageHostFollowsTheCredentialDomain(t *testing.T) {
 }
 
 func TestKimiQuotaEnrichesPlanWithoutLosingUsage(t *testing.T) {
+	t.Parallel()
 	for _, host := range []struct{ provider, usageURL, profileURL string }{
 		{"kimi", KimiUsageURL, "https://api.kimi.com/coding/v1/me"},
 		{"kimi-ai", KimiInternationalUsageURL, "https://api.kimi.ai/coding/v1/me"},
@@ -369,6 +379,7 @@ func TestKimiQuotaEnrichesPlanWithoutLosingUsage(t *testing.T) {
 }
 
 func TestKimiQuotaPreservesUsageFailureAndEmptySemantics(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, body, status string
 		code               int
@@ -410,6 +421,7 @@ func TestKimiQuotaPreservesUsageFailureAndEmptySemantics(t *testing.T) {
 }
 
 func TestParseKimiPlanNameProjectsOnlyVerifiedSanitizedNames(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, payload, want string }{
 		{"display name", `{"user_id":"fixture-user","user_level_name":"  Kimi For Coding  ","access_token":"synthetic-private-token"}`, "Kimi For Coding"},
 		{"no user", `{"user_level_name":"Unverified"}`, ""},

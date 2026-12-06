@@ -1,4 +1,5 @@
 import type { Conversation } from '../agent/conversation/types';
+import { registerTestResetter } from '../../shared/utils/testReset';
 
 const CONVERSATION_STORAGE_KEY = 'omc-demo-agent-conversation:v1';
 
@@ -75,3 +76,8 @@ export function readDemoQuestion(): string {
 export function writeDemoQuestion(text: string): void {
   question = text.trim();
 }
+
+registerTestResetter(() => {
+  stored = undefined;
+  question = '';
+});

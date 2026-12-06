@@ -8,6 +8,7 @@ import (
 )
 
 func TestPluginSettingsEditNamesOnlyItsOwnKeys(t *testing.T) {
+	t.Parallel()
 	set, remove, err := PluginSettingsEdit(PluginSettings{
 		Enabled: true,
 		Dir:     "./ignored",
@@ -47,6 +48,7 @@ func TestPluginSettingsEditNamesOnlyItsOwnKeys(t *testing.T) {
 }
 
 func TestPluginSettingsRefuseAShapeCPAWouldNotRead(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"plugins: true\n", "plugins:\n  store-sources: https://single.example\n"} {
 		if _, err := ReadPluginSettings(source); !errors.Is(err, ErrPluginSettingsUnreadable) {
 			t.Errorf("read %q: err = %v, want ErrPluginSettingsUnreadable", source, err)
@@ -58,6 +60,7 @@ func TestPluginSettingsRefuseAShapeCPAWouldNotRead(t *testing.T) {
 // reordering the operator's own sources: an address already present keeps its
 // place, a new one is appended, and removing drops every copy.
 func TestStoreSourcesWithKeepsTheOperatorsOrder(t *testing.T) {
+	t.Parallel()
 	const managed = "https://raw.githubusercontent.com/omc-community/omc-plugins/main/registry.json"
 	cases := []struct {
 		name    string

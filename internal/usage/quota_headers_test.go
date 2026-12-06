@@ -8,6 +8,7 @@ import (
 )
 
 func TestExtractQuotaSignalCodexAndClaudeBeforeHeaderTruncation(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 10, 23, 14, 0, 0, 0, time.UTC)
 
 	// Add 60 alphabetically earlier diagnostic headers so FilterResponseHeaders drops x-codex-*

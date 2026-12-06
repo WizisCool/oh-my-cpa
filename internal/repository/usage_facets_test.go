@@ -106,6 +106,7 @@ func seedFacetDimensions(tb testing.TB, repo *Repository, cardinality int) {
 }
 
 func TestUsageFacetsEquivalent(t *testing.T) {
+	t.Parallel()
 	repo := performanceRepository(t, 1234)
 	seedFacetDimensions(t, repo, 257)
 	// Binary ordering, whitespace, empty values, and legacy mask fillers must retain their meanings.
@@ -168,6 +169,7 @@ func TestUsageFacetsEquivalent(t *testing.T) {
 }
 
 func TestUsageFacetsBoundaryAndMask(t *testing.T) {
+	t.Parallel()
 	repo := performanceRepository(t, 3)
 	_, err := repo.SQL().Exec(`UPDATE usage_events SET model = CASE id WHEN 1 THEN 'z' ELSE 'a' END,
  api_key_mask = CASE id WHEN 1 THEN 'sk-****1' WHEN 2 THEN '' ELSE 'sk-****9' END`)

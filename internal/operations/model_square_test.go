@@ -7,6 +7,7 @@ import (
 )
 
 func TestModelSquarePreservesAliasFanoutAndOAuthDirectory(t *testing.T) {
+	t.Parallel()
 	snapshot := management.ConfiguredModelSnapshot{Models: map[string]string{"fast": ""}, Providers: []management.ConfiguredModelProvider{
 		{ID: "openai-compat-0", Routes: []management.ConfiguredModelRoute{{UpstreamModel: "gpt-5", CallPoint: "team/fast"}, {UpstreamModel: "gpt-5", CallPoint: "team/fast"}}},
 		{ID: "openai-compat-1", Routes: []management.ConfiguredModelRoute{{UpstreamModel: "claude-sonnet", CallPoint: "team/fast"}}},
@@ -34,6 +35,7 @@ func TestModelSquarePreservesAliasFanoutAndOAuthDirectory(t *testing.T) {
 }
 
 func TestModelSquareDoesNotGuessFailedOAuthMapping(t *testing.T) {
+	t.Parallel()
 	directory := ProjectModelSquare(management.ConfiguredModelSnapshot{Providers: []management.ConfiguredModelProvider{{ID: "oauth:claude", IsOAuth: true, Models: []string{"fast"}}}}, nil, false)
 	if len(directory.Partial) != 1 || len(directory.Routes) != 1 || directory.Routes[0].UpstreamModel != "" {
 		t.Fatalf("unknown mapping = %#v", directory)
@@ -41,6 +43,7 @@ func TestModelSquareDoesNotGuessFailedOAuthMapping(t *testing.T) {
 }
 
 func TestModelSquareUsesAdvertisedModelsAsTheAuthority(t *testing.T) {
+	t.Parallel()
 	directory := ModelSquareDirectory{Providers: []ModelSquareProvider{{ID: "active"}, {ID: "hidden"}}, Routes: []ModelSquareRoute{
 		{ProviderID: "active", UpstreamModel: "gpt-5", CallPoint: "fast"},
 		{ProviderID: "active", UpstreamModel: "claude-sonnet", CallPoint: "fast"},
@@ -61,6 +64,7 @@ func TestModelSquareUsesAdvertisedModelsAsTheAuthority(t *testing.T) {
 }
 
 func TestModelSquareNativeExclusionsApplyWithoutGuessingAliases(t *testing.T) {
+	t.Parallel()
 	for _, input := range []struct {
 		model, pattern string
 		isExcluded     bool
@@ -74,6 +78,7 @@ func TestModelSquareNativeExclusionsApplyWithoutGuessingAliases(t *testing.T) {
 }
 
 func TestModelSquareUsesResolvedOAuthRoutesWhenPresent(t *testing.T) {
+	t.Parallel()
 	snapshot := management.ConfiguredModelSnapshot{
 		Providers: []management.ConfiguredModelProvider{{
 			ID:      "oauth:antigravity",

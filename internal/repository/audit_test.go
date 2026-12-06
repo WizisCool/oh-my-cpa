@@ -11,6 +11,7 @@ import (
 )
 
 func TestAuditEventAppendOnlyAndSanitization(t *testing.T) {
+	t.Parallel()
 	repo, _ := testRepository(t)
 	ctx := context.Background()
 
@@ -88,6 +89,7 @@ func TestAuditEventAppendOnlyAndSanitization(t *testing.T) {
 }
 
 func TestListAuditEventsReturnsEmptySlice(t *testing.T) {
+	t.Parallel()
 	repo, _ := testRepository(t)
 	events, err := repo.ListAuditEvents(context.Background(), 10)
 	if err != nil {
@@ -99,6 +101,7 @@ func TestListAuditEventsReturnsEmptySlice(t *testing.T) {
 }
 
 func TestQueryAuditEventsFiltersFoldsAndPages(t *testing.T) {
+	t.Parallel()
 	repo, _ := testRepository(t)
 	ctx := context.Background()
 	base := time.Date(2026, 9, 20, 9, 0, 0, 0, time.UTC).UnixMilli()

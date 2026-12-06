@@ -22,6 +22,7 @@ import (
 // already reload on, unless part of the change set had landed; a body CPA
 // caps is named as such instead of a generic upstream failure.
 func TestWriteCPAFacadeErrorNamesConfigConflictsAndBodyLimits(t *testing.T) {
+	t.Parallel()
 	precondition := &management.HTTPError{StatusCode: http.StatusPreconditionFailed, Body: `{"error":"precondition_failed"}`}
 	changed := fmt.Errorf("%w: %w", management.ErrConfigChanged, precondition)
 	for _, testCase := range []struct {
@@ -50,6 +51,7 @@ func TestWriteCPAFacadeErrorNamesConfigConflictsAndBodyLimits(t *testing.T) {
 }
 
 func TestDecodeManagementJSONDistinguishesTooLargeFromMalformed(t *testing.T) {
+	t.Parallel()
 	type sample struct {
 		Value string `json:"value"`
 	}
@@ -111,6 +113,7 @@ type failingReader struct{ err error }
 func (f failingReader) Read([]byte) (int, error) { return 0, f.err }
 
 func TestRequestBodyTooLargeAcrossAdHocHandlers(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	h := fixture.handler
 

@@ -18,6 +18,7 @@ import (
 )
 
 func TestConfigProviderSavesEveryKey(t *testing.T) {
+	t.Parallel()
 	for _, spec := range providerConfigFamilies {
 		for _, isCreate := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/create=%t", spec.Family, isCreate), func(t *testing.T) {
@@ -160,6 +161,7 @@ func TestConfigProviderSavesEveryKey(t *testing.T) {
 }
 
 func TestConfigProviderKeyValidationAndBlankRows(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, method, keys    string
 		wantStatus, wantCount int
@@ -212,6 +214,7 @@ func TestConfigProviderKeyValidationAndBlankRows(t *testing.T) {
 }
 
 func TestConfigProviderMultiKeySaveSafety(t *testing.T) {
+	t.Parallel()
 	t.Run("audit failure", func(t *testing.T) {
 		handler := &Handler{}
 		request := SaveProviderRequest{Family: "codex", BaseURL: "https://relay.test", Keys: []SaveProviderKeyEntry{{APIKey: "fixture-one"}, {APIKey: "fixture-two"}}}
@@ -265,6 +268,7 @@ func TestConfigProviderMultiKeySaveSafety(t *testing.T) {
 }
 
 func TestGroupedNativeConnectionsLifecycleSecurityAndMetadata(t *testing.T) {
+	t.Parallel()
 	t.Run("grouped_crud_preserves_single_group_and_never_merges_separate_groups", func(t *testing.T) {
 		fixture := newProviderTestFixture(t)
 		fixture.state.mu.Lock()
@@ -986,6 +990,7 @@ func TestGroupedNativeConnectionsLifecycleSecurityAndMetadata(t *testing.T) {
 }
 
 func TestGroupedConnectionsRound1SafetyRegressions(t *testing.T) {
+	t.Parallel()
 	t.Run("unindexed_native_membership_tokens_scoped_to_endpoint", func(t *testing.T) {
 		fixture := newProviderTestFixture(t)
 		fixture.state.mu.Lock()
@@ -1525,6 +1530,7 @@ func TestGroupedConnectionsRound1SafetyRegressions(t *testing.T) {
 }
 
 func TestGroupedConnectionsRound2HardeningRegressions(t *testing.T) {
+	t.Parallel()
 	t.Run("compat_grouped_key_reorder_recovers_pin_after_sqlite_failure", func(t *testing.T) {
 		fixture := newProviderTestFixture(t)
 		ctx := context.Background()
@@ -2026,6 +2032,7 @@ func TestGroupedConnectionsRound2HardeningRegressions(t *testing.T) {
 }
 
 func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
+	t.Parallel()
 	t.Run("compat_delete_readback_distinguishes_same_named_successor_by_credentials", func(t *testing.T) {
 		fixture := newProviderTestFixture(t)
 		ctx := context.Background()

@@ -46,6 +46,7 @@ func runOnce(t *testing.T, runtime *Runtime, input Input) Conversation {
 // from a turn the operator asked for as text, so the model is never handed a tool it was told
 // nothing about.
 func TestOpenUIToolsFollowTheConsoleAndThePresentation(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		input  Input
 		offers bool
@@ -86,6 +87,7 @@ func TestOpenUIToolsFollowTheConsoleAndThePresentation(t *testing.T) {
 // further round runs; a round that also read something, or whose program was refused, goes back to
 // the model with the results.
 func TestPresentedAnswerEndsTheTurn(t *testing.T) {
+	t.Parallel()
 	program := "root = Card([t])\nt = TextContent(\"Twelve requests\")"
 	for name, test := range map[string]struct {
 		first  []gateway.ToolCall
@@ -131,6 +133,7 @@ func TestPresentedAnswerEndsTheTurn(t *testing.T) {
 // TestPromptOpenUIWaitsForTheSubmittedForm: prompt_openui stops the turn on the operator like any
 // question; the form's submission is checked and becomes the call's result, and the turn goes on.
 func TestPromptOpenUIWaitsForTheSubmittedForm(t *testing.T) {
+	t.Parallel()
 	runtime := newTestRuntime(t)
 	if err := RegisterPromptOpenUI(runtime.Executor.Registry); err != nil {
 		t.Fatal(err)

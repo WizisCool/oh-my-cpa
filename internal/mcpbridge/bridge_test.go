@@ -17,6 +17,7 @@ import (
 )
 
 func TestMCPStdioHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("OMCPA_MCP_TEST_CHILD") != "1" {
 		return
 	}
@@ -26,6 +27,7 @@ func TestMCPStdioHelper(t *testing.T) {
 	os.Exit(0)
 }
 func TestMCPStdioDiscoveryAndCall(t *testing.T) {
+	t.Parallel()
 	registry := capability.NewRegistry()
 	err := capability.Register(registry, capability.Metadata{Name: "fixture_read", Description: "Read fixture", Version: 1, Permission: "read", Risk: "low", Adapters: []string{"mcp"}}, nil, func(context.Context, struct{}, string, string) (struct{}, error) { return struct{}{}, nil })
 	if err != nil {
@@ -76,6 +78,7 @@ func TestMCPStdioDiscoveryAndCall(t *testing.T) {
 	}
 }
 func TestMCPTransportSecurity(t *testing.T) {
+	t.Parallel()
 	for _, address := range []string{"http://example.org/omc", "https://user:pass@example.org/omc", "file:///etc/passwd", "https://example.org?token=secret"} {
 		if _, err := New(address, "token"); err == nil {
 			t.Errorf("accepted %s", address)
@@ -144,6 +147,7 @@ func texts(result *mcp.CallToolResult) []string {
 }
 
 func TestPendingResultCarriesTheApprovalLinkAndRefusalsKeepTheirCode(t *testing.T) {
+	t.Parallel()
 	operationID := "0123456789abcdef0123456789abcdef0123456789abcdef"
 	backend := &fixtureBackend{result: capability.Result{Status: "pending", OperationID: operationID}}
 	session := connectFixture(t, backend)
@@ -171,6 +175,7 @@ func TestPendingResultCarriesTheApprovalLinkAndRefusalsKeepTheirCode(t *testing.
 }
 
 func TestOperationStatusWaitsForTheDecision(t *testing.T) {
+	t.Parallel()
 	operationID := "0123456789abcdef0123456789abcdef0123456789abcdef"
 	backend := &fixtureBackend{operations: []capability.Operation{{ID: operationID, Status: "pending"}, {ID: operationID, Status: "success"}}}
 	previousInterval := statusPollInterval
@@ -213,6 +218,7 @@ func TestOperationStatusWaitsForTheDecision(t *testing.T) {
 }
 
 func TestBridgeRepeatsOnlyOMCRefusalCodes(t *testing.T) {
+	t.Parallel()
 	body := `{"code":"capability_unavailable"}`
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(503)

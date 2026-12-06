@@ -10,6 +10,7 @@ import (
 )
 
 func TestWriteAuditFailureContract(t *testing.T) {
+	t.Parallel()
 	recorder := httptest.NewRecorder()
 	writeAuditFailure(recorder, "audit log failure; credential reveal aborted")
 	if recorder.Code != http.StatusInternalServerError {
@@ -29,6 +30,7 @@ func TestWriteAuditFailureContract(t *testing.T) {
 // metadata read, not a credential reveal, so it must remain unaudited and usable
 // while the audit store is unhealthy.
 func TestCredentialRevealReadsAreAuditedFailClosed(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	ctx := context.Background()
 

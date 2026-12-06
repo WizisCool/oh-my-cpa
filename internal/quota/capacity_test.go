@@ -45,6 +45,7 @@ func cycle(points ...CalibrationPoint) CycleCalibration {
 }
 
 func TestSupportsWindowCapacity(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		provider string
@@ -71,6 +72,7 @@ func TestSupportsWindowCapacity(t *testing.T) {
 }
 
 func TestWindowCycleRange(t *testing.T) {
+	t.Parallel()
 	window := capacityWindow(40)
 
 	fromMS, toMS, reason := WindowCycleRange(window, 7*hourMS, 8*hourMS)
@@ -104,6 +106,7 @@ func TestWindowCycleRange(t *testing.T) {
 }
 
 func TestEstimateWindowCapacityDirectScalingAndPricingModes(t *testing.T) {
+	t.Parallel()
 	// Immediate prediction on the very first reading at 1% with 2 requests (no multi-snapshot or 5% gate).
 	usage := WindowUsage{
 		Requests:       2,
@@ -142,6 +145,7 @@ func TestEstimateWindowCapacityDirectScalingAndPricingModes(t *testing.T) {
 }
 
 func TestEstimateWindowCapacityPreviousWindowFallbackAndPlanGuard(t *testing.T) {
+	t.Parallel()
 	prior := CycleCalibration{
 		WindowKey:      "codex|five_hour|standard|",
 		CycleResetAtMS: 5 * hourMS,
@@ -165,6 +169,7 @@ func TestEstimateWindowCapacityPreviousWindowFallbackAndPlanGuard(t *testing.T) 
 }
 
 func TestEstimateWindowCapacityMidCycleResetAndExhaustionOverflow(t *testing.T) {
+	t.Parallel()
 	// Mid-cycle reset at 7h (80% -> 0%): at 0% falls back to pre-reset $20 capacity; at 10% uses post-reset delta.
 	withReset := cycle(
 		point(6, 80, 80, 800_000, 16_000_000_000),
@@ -210,6 +215,7 @@ func TestEstimateWindowCapacityMidCycleResetAndExhaustionOverflow(t *testing.T) 
 }
 
 func TestNextCalibrationCycleKeepsBaselineAndRejectsOlderPlan(t *testing.T) {
+	t.Parallel()
 	stored, ok := NextCalibrationCycle(nil, "codex", capacityWindow(0), nil, 6*hourMS)
 	if !ok || stored.CycleResetAtMS != 10*hourMS {
 		t.Fatalf("zero baseline = %+v, %v", stored, ok)
@@ -257,6 +263,7 @@ func TestNextCalibrationCycleKeepsBaselineAndRejectsOlderPlan(t *testing.T) {
 }
 
 func TestResolveSubscriptionCycleSourcesAndBoundaries(t *testing.T) {
+	t.Parallel()
 	utc := func(y int, m time.Month, d, h, min int) int64 {
 		return time.Date(y, m, d, h, min, 0, 0, time.UTC).UnixMilli()
 	}
@@ -330,6 +337,7 @@ func TestResolveSubscriptionCycleSourcesAndBoundaries(t *testing.T) {
 }
 
 func TestResolveSubscriptionCycleBillingPeriodSlicing(t *testing.T) {
+	t.Parallel()
 	utc := func(y int, m time.Month, d, h, min int) int64 {
 		return time.Date(y, m, d, h, min, 0, 0, time.UTC).UnixMilli()
 	}
@@ -516,6 +524,7 @@ func TestResolveSubscriptionCycleBillingPeriodSlicing(t *testing.T) {
 }
 
 func TestProjectSubscriptionCyclePaceAndGuards(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	end := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC).UnixMilli() // 30 days
 	usage := WindowUsage{

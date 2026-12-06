@@ -14,6 +14,7 @@ import (
 )
 
 func TestCredentialRecoverySummaryBoundsEvidence(t *testing.T) {
+	t.Parallel()
 	var source CredentialRecoverySummary
 	if err := json.Unmarshal([]byte(`{"requires_sign_in":false,"renewal_state":"SYNTHETIC-SECRET","recovery_stage":"https://provider.test/?code=PRIVATE-CODE","access_token_expires_at":"2026-11-01T10:00:00+02:00","next_refresh_after":"SYNTHETIC-SECRET","inference_verified":false,"refresh_error":{"code":"SYNTHETIC-SECRET","http_status":999,"message":"PRIVATE-CODE","profile":{"access_token":"SYNTHETIC-SECRET"}},"next_action":"SYNTHETIC-SECRET"}`), &source); err != nil {
 		t.Fatal(err)
@@ -39,6 +40,7 @@ func TestCredentialRecoverySummaryBoundsEvidence(t *testing.T) {
 }
 
 func TestCredentialRecoverySummaryDisabledRenewalState(t *testing.T) {
+	t.Parallel()
 	t.Run("account_on_hold_disabled", func(t *testing.T) {
 		var source CredentialRecoverySummary
 		if err := json.Unmarshal([]byte(`{"requires_sign_in":false,"renewal_state":"disabled","recovery_stage":"loaded","adopted":true,"inference_verified":false,"renewal_verified":false,"refresh_error":{"code":"account_on_hold","http_status":400,"message":"SYNTHETIC-SECRET","profile":{"access_token":"PRIVATE-CODE"}}}`), &source); err != nil {
@@ -100,6 +102,7 @@ func TestCredentialRecoverySummaryDisabledRenewalState(t *testing.T) {
 }
 
 func TestCredentialRecoverySummaryRefreshErrors(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, code, wantCode string
 		status, wantStatus   int
@@ -149,6 +152,7 @@ func TestCredentialRecoverySummaryRefreshErrors(t *testing.T) {
 }
 
 func TestCredentialErrorsPreserveCancellationWithoutRequestDetails(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 		wrapped := &url.Error{Op: "POST", URL: "https://cpa.example.test/?state=PRIVATE-STATE", Err: cause}
 		safe := safeCredentialError(wrapped)
@@ -162,6 +166,7 @@ func TestCredentialErrorsPreserveCancellationWithoutRequestDetails(t *testing.T)
 // dropped before the answer, or a 2xx answer that cannot be read, is uncertain. A connection never
 // made is a plain failure. Neither carries the gateway's address.
 func TestVerifyAuthFileSeparatesUnansweredRequestsFromRefusals(t *testing.T) {
+	t.Parallel()
 	gateway := func(answer func(http.ResponseWriter)) string {
 		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			if request.URL.Path == "/v8/management"+MANAGEMENT_V8_PROBE_ENDPOINT {
@@ -206,6 +211,7 @@ func TestVerifyAuthFileSeparatesUnansweredRequestsFromRefusals(t *testing.T) {
 }
 
 func TestVerifyAuthFileDistinguishesVerificationNotApplied409(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name               string
 		status             int
@@ -277,6 +283,7 @@ func TestVerifyAuthFileDistinguishesVerificationNotApplied409(t *testing.T) {
 }
 
 func TestAuthFileHasClearedCredentialCooldown(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)
 	boolPtr := func(value bool) *bool { return &value }
 

@@ -11,6 +11,7 @@ import (
 )
 
 func TestOrdinaryAuthFileDTOSecrets(t *testing.T) {
+	t.Parallel()
 	const sentinel = "opaque-token-sentinel"
 	client, baseURL, _ := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -33,6 +34,7 @@ func TestOrdinaryAuthFileDTOSecrets(t *testing.T) {
 }
 
 func TestStaleAuthFileIdentityDoesNotMutate(t *testing.T) {
+	t.Parallel()
 	var writes atomic.Int32
 	var priority atomic.Int32
 	client, baseURL, _ := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +74,7 @@ func TestStaleAuthFileIdentityDoesNotMutate(t *testing.T) {
 }
 
 func TestProviderPullErrorDoesNotRevealStoredKey(t *testing.T) {
+	t.Parallel()
 	const storedKey = "opaque-stored-provider-key"
 	var sawStoredKey atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +101,7 @@ func TestProviderPullErrorDoesNotRevealStoredKey(t *testing.T) {
 }
 
 func TestOrdinaryQuotaErrorDoesNotExposeUpstreamToken(t *testing.T) {
+	t.Parallel()
 	const sentinel = "opaque-quota-error-token"
 	var calls atomic.Int32
 	client, baseURL, _ := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +128,7 @@ func TestOrdinaryQuotaErrorDoesNotExposeUpstreamToken(t *testing.T) {
 }
 
 func TestTrendsQuotaDoesNotExposeCredentialIdentityOrSecrets(t *testing.T) {
+	t.Parallel()
 	const account = "sensitive.person@example.test"
 	const filename = "private-codex-account.json"
 	const sentinel = "opaque-trends-oauth-token"

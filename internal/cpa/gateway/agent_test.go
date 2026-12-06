@@ -13,6 +13,7 @@ import (
 )
 
 func TestAgentStreamAssemblesCallsOnlyAfterCompleteFinish(t *testing.T) {
+	t.Parallel()
 	stream := `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"first","type":"function","function":{"name":"usage_","arguments":"{\"limit\":"}},{"index":1,"id":"second","type":"function","function":{"name":"keys_list","arguments":"{"}}]}}]}` + "\n\n" +
 		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"aggregate","arguments":"20}"}},{"index":1,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}` + "\n\n" + "data: [DONE]\n\n"
 	for _, complete := range []bool{true, false} {
@@ -42,6 +43,7 @@ func TestAgentStreamAssemblesCallsOnlyAfterCompleteFinish(t *testing.T) {
 	}
 }
 func TestAgentRejectsLegacyFunctionsAndMalformedCalls(t *testing.T) {
+	t.Parallel()
 	for _, delta := range []string{`"function_call":{"name":"shell","arguments":"{}"}`, `"tool_calls":[{"index":0,"id":"x","function":{"name":"keys_list","arguments":"invalid"}}]`} {
 		client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
 			writer.Header().Set("Content-Type", "text/event-stream")
@@ -58,6 +60,7 @@ func TestAgentRejectsLegacyFunctionsAndMalformedCalls(t *testing.T) {
 // the thought arrives as its own event and never joins the reply the next round is built from,
 // and the operator's effort level reaches the upstream body.
 func TestAgentStreamSeparatesReasoningAndForwardsEffort(t *testing.T) {
+	t.Parallel()
 	var body string
 	client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		raw, _ := io.ReadAll(request.Body)
@@ -87,6 +90,7 @@ func TestAgentStreamSeparatesReasoningAndForwardsEffort(t *testing.T) {
 // A message with images is multi-part content; one without stays the plain string every provider
 // accepts, and an image no longer loaded is said to be missing rather than silently dropped.
 func TestAgentWireMessagesCarryImagesAsParts(t *testing.T) {
+	t.Parallel()
 	wire, imageBytes := agentWireMessages([]AgentMessage{
 		{Role: "system", Content: "s"},
 		{Role: "user", Content: "What is this?", Images: []AgentImage{{ID: "a", URL: "data:image/png;base64,AAAA"}, {ID: "b"}}},
@@ -102,6 +106,7 @@ func TestAgentWireMessagesCarryImagesAsParts(t *testing.T) {
 }
 
 func TestAgentContextErrorsInHTTPAndStreamAreStructured(t *testing.T) {
+	t.Parallel()
 	for _, isStream := range []bool{false, true} {
 		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			if isStream {
@@ -125,6 +130,7 @@ func TestAgentContextErrorsInHTTPAndStreamAreStructured(t *testing.T) {
 // A stream error arrives after the status line, so the frame's own words decide whether another
 // attempt can help: a named transient fault is an outage, anything else is a refusal.
 func TestAgentStreamSeparatesRefusalsFromOutages(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct{ name, frame, code string }{
 		{name: "unnamed", frame: `{"error":{"message":"sensitive prompt excerpt"}}`, code: "upstream_stream_rejected"},
 		{name: "refusal", frame: `{"error":{"type":"invalid_request_error"}}`, code: "upstream_stream_rejected"},
@@ -147,6 +153,7 @@ func TestAgentStreamSeparatesRefusalsFromOutages(t *testing.T) {
 }
 
 func TestAgentDoesNotSendTokenBudgetsOrCapToolCounts(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		var payload map[string]any
 		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {

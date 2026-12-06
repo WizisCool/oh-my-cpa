@@ -3,6 +3,7 @@ package security
 import "testing"
 
 func TestMaskAccountAndEmailAddresses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		input string
 		want  string

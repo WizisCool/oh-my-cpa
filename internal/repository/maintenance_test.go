@@ -22,6 +22,7 @@ import (
 // (`busy != 0` means incomplete) is asserted on its values in
 // `TestInterpretCheckpointResultDerivesTheOutcomeFromTheCounters` below.
 func TestCheckpointReadsItsOwnResultCounters(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -64,6 +65,7 @@ func TestCheckpointReadsItsOwnResultCounters(t *testing.T) {
 // survive from the running status into the terminal one or the reader cannot recognise the job it
 // was following.
 func TestMaintenanceJobIDIsAssignedAndSurvivesCompletion(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 	if _, err := database.SQL.ExecContext(ctx, `CREATE TABLE probe(id INTEGER PRIMARY KEY)`); err != nil {
@@ -98,6 +100,7 @@ func TestMaintenanceJobIDIsAssignedAndSurvivesCompletion(t *testing.T) {
 // TestMaintenanceRefusesASecondConcurrentJob pins the single-flight behaviour that
 // lets the page show one job at a time.
 func TestMaintenanceRefusesASecondConcurrentJob(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 	if _, err := database.SQL.ExecContext(ctx, `CREATE TABLE probe(id INTEGER PRIMARY KEY)`); err != nil {
@@ -128,6 +131,7 @@ func TestMaintenanceRefusesASecondConcurrentJob(t *testing.T) {
 // action: after deleting rows, a rebuild must free disk space and the database must
 // still contain what it should.
 func TestVacuumReclaimsSpaceAndKeepsData(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -192,6 +196,7 @@ func TestVacuumReclaimsSpaceAndKeepsData(t *testing.T) {
 // shrunk by ReleaseFreePages, becomes incremental at its next rebuild, and from then on hands
 // the pages a deletion frees back to the filesystem.
 func TestRetentionGivesFreedPagesBackToTheFilesystem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	legacy, err := sql.Open("sqlite", path)
@@ -264,6 +269,7 @@ func TestRetentionGivesFreedPagesBackToTheFilesystem(t *testing.T) {
 // the outcome would depend on timing rather than on the code. The claim this supports is therefore
 // the one it checks: a cancelled rebuild does not damage the database and releases the gate.
 func TestInterruptedVacuumLeavesTheDatabaseUsable(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -323,6 +329,7 @@ func TestInterruptedVacuumLeavesTheDatabaseUsable(t *testing.T) {
 // arithmetic is three lines. The refusal path is covered where it is reachable without a fixture
 // - `ErrInsufficientDiskSpace` is what `Admission` reports when the measurement says so.
 func TestVacuumSpacePreCheckReportsMissingFile(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	service := newTestMaintenanceService(t, database)
 
@@ -348,6 +355,7 @@ func TestVacuumSpacePreCheckReportsMissingFile(t *testing.T) {
 // measured independently: a missing WAL must be distinguishable from an empty one,
 // because the page states which files it counted.
 func TestFileFootprintReportsEachFileSeparately(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -418,7 +426,7 @@ func waitForMaintenance(t *testing.T, service *MaintenanceService) MaintenanceSt
 		if !status.Running && status.FinishedAtMS != 0 {
 			return status
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatalf("maintenance job did not finish: %+v", service.Status())
 	return MaintenanceStatus{}
@@ -437,6 +445,7 @@ func waitForMaintenance(t *testing.T, service *MaintenanceService) MaintenanceSt
 // The scenario is reproduced exactly: a writer is parked on the gate while a rebuild
 // runs, and both must complete.
 func TestMaintenanceDoesNotDeadlockAgainstAWriterHoldingAConnection(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -465,8 +474,8 @@ func TestMaintenanceDoesNotDeadlockAgainstAWriterHoldingAConnection(t *testing.T
 		_, err := database.SQL.ExecContext(writeCtx, `INSERT INTO probe(v) VALUES ('during')`)
 		writerDone <- err
 	}()
-	// Give the writer time to reach the gate while holding its connection.
-	time.Sleep(200 * time.Millisecond)
+	// Wait until the writer has reached the gate queue while holding its connection.
+	waitForQueuedWaiters(t, database.writeGate, 1, 0)
 	database.writeGate.leaveMaintenance()
 
 	service := newTestMaintenanceService(t, database)
@@ -493,6 +502,7 @@ func TestMaintenanceDoesNotDeadlockAgainstAWriterHoldingAConnection(t *testing.T
 // never arrived, so both halves are asserted here: the observer completes, and the
 // operation the caller is waiting on returns.
 func TestCompletionObserverMayWriteToTheDatabase(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -541,6 +551,7 @@ func TestCompletionObserverMayWriteToTheDatabase(t *testing.T) {
 // reaches a terminal state, including one that cannot take the gate: a job stuck at
 // "running" would show as in progress for the life of the process.
 func TestFailedGateAcquisitionStillReportsTerminalState(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 	if _, err := database.SQL.ExecContext(ctx, `CREATE TABLE probe(id INTEGER PRIMARY KEY)`); err != nil {
@@ -575,7 +586,7 @@ func TestFailedGateAcquisitionStillReportsTerminalState(t *testing.T) {
 			}
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatalf("a job that could not take the gate never reported a terminal state: %+v", service.Status())
 }
@@ -586,6 +597,7 @@ func TestFailedGateAcquisitionStillReportsTerminalState(t *testing.T) {
 // and start the same job again, and a Release followed by a Launch would start a job whose audit
 // had already been abandoned.
 func TestReservationCannotBeLaunchedTwiceOrAfterRelease(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 	if _, err := database.SQL.ExecContext(ctx, `CREATE TABLE probe(id INTEGER PRIMARY KEY)`); err != nil {
@@ -610,7 +622,7 @@ func TestReservationCannotBeLaunchedTwiceOrAfterRelease(t *testing.T) {
 			if !service.Status().Running {
 				break
 			}
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(2 * time.Millisecond)
 		}
 	})
 
@@ -630,6 +642,7 @@ func TestReservationCannotBeLaunchedTwiceOrAfterRelease(t *testing.T) {
 // TestReserveAndLaunchAreRefusedAfterClose pins the shutdown boundary: a job admitted by a start
 // that raced Close must not run against a connection Close has already released.
 func TestReserveAndLaunchAreRefusedAfterClose(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 	if _, err := database.SQL.ExecContext(ctx, `CREATE TABLE probe(id INTEGER PRIMARY KEY)`); err != nil {
@@ -675,6 +688,7 @@ func TestReserveAndLaunchAreRefusedAfterClose(t *testing.T) {
 // a reader holding a snapshot across a TRUNCATE on a single-writer database, which the maintenance
 // gate serializes by design. The three possible results are therefore supplied directly.
 func TestInterpretCheckpointResultDerivesTheOutcomeFromTheCounters(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name         string
 		busy         int64
@@ -714,6 +728,7 @@ func TestInterpretCheckpointResultDerivesTheOutcomeFromTheCounters(t *testing.T)
 // would never start, while the page showed it as running until something else reset the row. Naming
 // the reservation makes a stale release a no-op.
 func TestAStaleReleaseCannotClearANewerReservation(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 	if _, err := database.SQL.ExecContext(ctx, `CREATE TABLE probe(id INTEGER PRIMARY KEY)`); err != nil {
@@ -751,7 +766,7 @@ func TestAStaleReleaseCannotClearANewerReservation(t *testing.T) {
 		if !service.Status().Running {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatal("the launched job never finished")
 }
@@ -764,6 +779,7 @@ func TestAStaleReleaseCannotClearANewerReservation(t *testing.T) {
 // the next request was accepted and started a *second* job beside the first - two rebuilds against
 // one database, which is the state the single-flight slot exists to prevent.
 func TestAReleaseAfterLaunchCannotReportTheJobAsStopped(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 	if _, err := database.SQL.ExecContext(ctx, `CREATE TABLE probe(id INTEGER PRIMARY KEY)`); err != nil {
@@ -805,6 +821,6 @@ func TestAReleaseAfterLaunchCannotReportTheJobAsStopped(t *testing.T) {
 		if !service.Status().Running {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 }

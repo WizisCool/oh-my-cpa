@@ -21,6 +21,7 @@ import (
 )
 
 func TestManagementOverviewRequiresAuthentication(t *testing.T) {
+	t.Parallel()
 	handler := testHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -35,6 +36,7 @@ func TestManagementOverviewRequiresAuthentication(t *testing.T) {
 }
 
 func TestManagementOverviewUnconfiguredReportsNullCounts(t *testing.T) {
+	t.Parallel()
 	handler := testHandler(t, "/omc")
 	server := httptest.NewServer(handler.Router())
 	defer server.Close()
@@ -75,6 +77,7 @@ func TestManagementOverviewUnconfiguredReportsNullCounts(t *testing.T) {
 }
 
 func TestManagementOverviewAggregatesWithoutSecrets(t *testing.T) {
+	t.Parallel()
 	const managementKey = "management-secret"
 	const apiKey = "provider-secret"
 	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -224,6 +227,7 @@ func TestManagementOverviewAggregatesWithoutSecrets(t *testing.T) {
 }
 
 func TestManagementOverviewPartialFailureAndNullCounts(t *testing.T) {
+	t.Parallel()
 	for _, shouldFailCredentials := range []bool{false, true} {
 		t.Run(fmt.Sprintf("failed-credentials=%t", shouldFailCredentials), func(t *testing.T) {
 			cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -334,6 +338,7 @@ func TestManagementOverviewPartialFailureAndNullCounts(t *testing.T) {
 // them the gateway reports disabled, which is the only thing that can tell a
 // channel switched off wholesale from one whose remaining credentials still serve.
 func TestBuildCredentialHealthTallyDisabledPerType(t *testing.T) {
+	t.Parallel()
 	health := buildCredentialHealth([]management.AuthFile{
 		{ID: "a1", Type: "codex", Provider: "codex", AccountType: "oauth"},
 		{ID: "a2", Type: "codex", Provider: "codex", AccountType: "oauth", Disabled: true},
@@ -357,6 +362,7 @@ func TestBuildCredentialHealthTallyDisabledPerType(t *testing.T) {
 // type, so the tally reports that share separately: a Codex OAuth channel must not
 // count six configured Codex API keys as six of its credentials.
 func TestBuildCredentialHealthSeparatesConfiguredAPIKeys(t *testing.T) {
+	t.Parallel()
 	health := buildCredentialHealth([]management.AuthFile{
 		{ID: "o1", Type: "codex", Provider: "codex", AccountType: "oauth"},
 		{ID: "k1", Type: "codex", Provider: "codex", AccountType: "api_key", Account: "sk-a"},
@@ -379,6 +385,7 @@ func TestBuildCredentialHealthSeparatesConfiguredAPIKeys(t *testing.T) {
 }
 
 func TestBuildCredentialHealthUsesExclusiveStates(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name        string
 		files       []management.AuthFile

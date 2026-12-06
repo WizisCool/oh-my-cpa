@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseRetryAfter(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 23, 14, 30, 0, 0, time.UTC)
 	for name, test := range map[string]struct {
 		header map[string][]string

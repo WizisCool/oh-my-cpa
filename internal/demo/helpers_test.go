@@ -52,7 +52,12 @@ func (t *fixtureTransport) RoundTrip(request *http.Request) (*http.Response, err
 // `http.DefaultTransport` did exactly that, on CI, while passing on the machine it was
 // written on.
 func upstreamClient(upstream *Upstream) *http.Client {
-	inner := http.DefaultTransport.(*http.Transport).Clone()
+	var inner *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		inner = base.Clone()
+	} else {
+		inner = &http.Transport{}
+	}
 	inner.DisableKeepAlives = true
 	// The fixture is on loopback; a proxy from the environment must not be asked to
 	// reach it.

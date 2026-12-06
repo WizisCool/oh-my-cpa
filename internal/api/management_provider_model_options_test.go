@@ -19,6 +19,7 @@ func storedModel(t *testing.T, provider map[string]any, name string) map[string]
 }
 
 func TestProviderModelOptionsRoundTrip(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.oaiProviders = []map[string]any{{
@@ -74,6 +75,7 @@ func TestProviderModelOptionsRoundTrip(t *testing.T) {
 
 // The agent's provider operations and older clients send rows without options.
 func TestProviderModelRowWithoutOptionsKeepsStoredOptions(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.codexProviders = []map[string]any{{
@@ -104,6 +106,7 @@ func TestProviderModelRowWithoutOptionsKeepsStoredOptions(t *testing.T) {
 }
 
 func TestProviderModelOptionsRefuseWhatCPAWouldReject(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	fixture.state.mu.Lock()
 	fixture.state.codexProviders = []map[string]any{{"api-key": "sk-codex-1", "auth-index": "cx-1", "base-url": "https://codex.test/v1"}}

@@ -205,6 +205,7 @@ func readAll(t *testing.T, body io.Reader) string {
 }
 
 func TestQuotaAutoRefreshPacesClaudeAfterRateLimits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &claudeRateLimitFixture{claudeRequests: map[string]int{}, codexReads: map[string]int{}, isRateLimited: true, retryAfterSecond: 180}
 	handler := newClaudeRateLimitHandler(t, fixture)
@@ -301,6 +302,7 @@ func TestQuotaAutoRefreshPacesClaudeAfterRateLimits(t *testing.T) {
 }
 
 func TestQuotaBatchRefreshHonorsClaudeRateLimit(t *testing.T) {
+	t.Parallel()
 	fixture := &claudeRateLimitFixture{claudeRequests: map[string]int{}, claudeURLs: map[string]int{}, codexReads: map[string]int{}, isRateLimited: true, retryAfterSecond: 30}
 	handler := newClaudeRateLimitHandler(t, fixture)
 	nowMS := time.Now().UnixMilli()
@@ -368,6 +370,7 @@ func TestQuotaBatchRefreshHonorsClaudeRateLimit(t *testing.T) {
 }
 
 func TestQuotaRateLimitBackoffDoublesToItsCap(t *testing.T) {
+	t.Parallel()
 	for consecutive, want := range map[int]time.Duration{
 		1: 5 * time.Minute, 2: 10 * time.Minute, 3: 20 * time.Minute, 4: 30 * time.Minute, 12: 30 * time.Minute,
 	} {
@@ -378,6 +381,7 @@ func TestQuotaRateLimitBackoffDoublesToItsCap(t *testing.T) {
 }
 
 func TestClaudeQuotaRereadSendsOnlyTheUsageRequest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &claudeRateLimitFixture{claudeRequests: map[string]int{}, claudeURLs: map[string]int{}, codexReads: map[string]int{}}
 	handler := newClaudeRateLimitHandler(t, fixture)
@@ -428,6 +432,7 @@ func TestClaudeQuotaRereadSendsOnlyTheUsageRequest(t *testing.T) {
 // The grants endpoint refuses more readily than usage. A refused listing is display-only: it must
 // not pause the other credentials' reads, nor be retried on every read of its own credential.
 func TestClaudeRefusedGrantsListingNeitherPausesNorRepeats(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := &claudeRateLimitFixture{claudeRequests: map[string]int{}, claudeURLs: map[string]int{}, codexReads: map[string]int{}, isGrantsRefused: true, retryAfterSecond: 60}
 	handler := newClaudeRateLimitHandler(t, fixture)
@@ -533,6 +538,7 @@ func TestClaudeRefusedGrantsListingNeitherPausesNorRepeats(t *testing.T) {
 }
 
 func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
+	t.Parallel()
 	const authIndex = "claude-1"
 	grantsURL := quota.ClaudeUsageURL + "?cedar_ember=1&skip_spend=1"
 	file := management.AuthFile{AuthIndex: authIndex, Name: "claude-1.json", Type: "claude", Provider: "claude"}
@@ -1166,6 +1172,7 @@ func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
 }
 
 func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
+	t.Parallel()
 	const authIndex = "claude-1"
 	file := management.AuthFile{AuthIndex: authIndex, Name: "claude-1.json", Type: "claude", Provider: "claude"}
 

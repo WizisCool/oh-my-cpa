@@ -28,6 +28,7 @@ func newTestExecutor(t *testing.T) *Executor {
 }
 
 func TestWriteFailureAfterCommitIsUncertain(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"output_limit", "timeout", "cancelled"} {
 		t.Run(failure, func(t *testing.T) {
 			executor := newTestExecutor(t)
@@ -61,6 +62,7 @@ func TestWriteFailureAfterCommitIsUncertain(t *testing.T) {
 }
 
 func TestOAuthDecisionClaimsBeforeCancelAndPreservesPending(t *testing.T) {
+	t.Parallel()
 	executor := newTestExecutor(t)
 	ctx := context.Background()
 	principal := Principal{ID: "console", Adapter: "agent", IsAdmin: true}
@@ -105,6 +107,7 @@ func TestOAuthDecisionClaimsBeforeCancelAndPreservesPending(t *testing.T) {
 }
 
 func TestDecisionAuditFailureDoesNotVerifyOAuth(t *testing.T) {
+	t.Parallel()
 	executor := newTestExecutor(t)
 	ctx := context.Background()
 	principal := Principal{ID: "console", Adapter: "agent", IsAdmin: true}
@@ -128,6 +131,7 @@ func TestDecisionAuditFailureDoesNotVerifyOAuth(t *testing.T) {
 }
 
 func TestInvocationAdmissionBound(t *testing.T) {
+	t.Parallel()
 	executor := newTestExecutor(t)
 	executor.admissionOnce.Do(func() { executor.admission = make(chan struct{}, 16) })
 	for i := 0; i < 16; i++ {

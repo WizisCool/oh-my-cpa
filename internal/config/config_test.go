@@ -42,6 +42,14 @@ func TestLoadReadsAuthenticationConfiguration(t *testing.T) {
 	t.Setenv("OMCPA_MASTER_KEY", "01234567890123456789012345678901")
 	t.Setenv("OMCPA_PUBLIC_URL", "https://example.test/omc")
 	for _, name := range []string{"OMCPA_DATA_DIR", "OMCPA_LISTEN_ADDR", "OMCPA_CPA_BASE_URL", "OMCPA_CPA_USAGE_ADDR", "OMCPA_REQUEST_TIMEOUT", "OMCPA_CPA_TLS_SKIP_VERIFY", "OMCPA_CPA_MANAGEMENT_KEY", "OMCPA_VERSION"} {
+		prev, had := os.LookupEnv(name)
+		t.Cleanup(func() {
+			if had {
+				_ = os.Setenv(name, prev)
+			} else {
+				_ = os.Unsetenv(name)
+			}
+		})
 		_ = os.Unsetenv(name)
 	}
 	cfg, err := Load()

@@ -102,8 +102,15 @@ type SeedStats struct {
 // capture path obeys. The only exception is the price backfill the request lock
 // needs; see SeedModelPriceHistoryBackfill.
 func Seed(ctx context.Context, repo *repository.Repository, now time.Time) (SeedStats, error) {
+	return seedWithRateScale(ctx, repo, now, 1.0)
+}
+
+func seedWithRateScale(ctx context.Context, repo *repository.Repository, now time.Time, rateScale float64) (SeedStats, error) {
 	if repo == nil {
 		return SeedStats{}, errors.New("demo seed requires a repository")
+	}
+	if rateScale <= 0 {
+		rateScale = 1.0
 	}
 	started := time.Now()
 	stats := SeedStats{}
@@ -133,7 +140,7 @@ func Seed(ctx context.Context, repo *repository.Repository, now time.Time) (Seed
 		return SeedStats{}, err
 	}
 	stats.Prices = prices
-	requests, oldest, newest, err := seedRequests(ctx, repo, now)
+	requests, oldest, newest, err := seedRequests(ctx, repo, now, rateScale)
 	if err != nil {
 		return SeedStats{}, err
 	}
@@ -355,7 +362,7 @@ func seedCredentialDisplayNames(ctx context.Context, repo *repository.Repository
 // the diurnal shape the dashboard's charts are read for is present, with a lower
 // rate for older buckets so a year of history reads as growth rather than as a
 // flat plateau.
-func seedRequests(ctx context.Context, repo *repository.Repository, now time.Time) (int, int64, int64, error) {
+func seedRequests(ctx context.Context, repo *repository.Repository, now time.Time, rateScale float64) (int, int64, int64, error) {
 	profiles := modelCatalog()
 	keys := gatewayKeyCatalog()
 	credentials := credentialAuthIndexes()
@@ -383,7 +390,11 @@ func seedRequests(ctx context.Context, repo *repository.Repository, now time.Tim
 			fraction = float64(now.Minute()*60+now.Second()) / 3600
 		}
 		session = session.advance(random, profiles, hour, now)
-		count := drawRequestCount(random, requestsPerHour(hour, now)*trafficShape(hour)*daySwing(hour, now)*fraction)
+		scale := 1.0
+		if rateScale != 1.0 && now.Sub(hour) > 24*time.Hour {
+			scale = rateScale
+		}
+		count := drawRequestCount(random, requestsPerHour(hour, now)*scale*trafficShape(hour)*daySwing(hour, now)*fraction)
 		for index := 0; index < count; index++ {
 			profile := session.pickProfile(random, profiles)
 			keyIndex := pickWeighted(random, keyWeights(keys))

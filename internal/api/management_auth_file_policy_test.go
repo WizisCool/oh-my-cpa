@@ -63,6 +63,7 @@ func (u *credentialPolicyUpstream) serve(t *testing.T) http.HandlerFunc {
 }
 
 func TestCredentialPolicyFieldsRoundTrip(t *testing.T) {
+	t.Parallel()
 	upstream := &credentialPolicyUpstream{stored: map[string]any{
 		"type": "codex", "refresh_token": "STORED-TOKEN-SECRET", "request-retry": float64(4),
 		"request-scoped-errors": []any{map[string]any{"status": float64(500), "match": []any{" boom "}, "action": "continue"}},
@@ -127,6 +128,7 @@ func TestCredentialPolicyFieldsRoundTrip(t *testing.T) {
 }
 
 func TestCredentialPolicyFieldsRefuseWhatCPAWouldSkip(t *testing.T) {
+	t.Parallel()
 	upstream := &credentialPolicyUpstream{stored: map[string]any{"type": "codex"}}
 	client, baseURL, recorder := startAuthFilesTestServer(t, "management-secret-value", upstream.serve(t))
 	base := baseURL + "/omc/api/v1/management/auth-files"
@@ -161,6 +163,7 @@ func TestCredentialPolicyFieldsRefuseWhatCPAWouldSkip(t *testing.T) {
 }
 
 func TestCredentialRefreshReportsOnlyTheOutcome(t *testing.T) {
+	t.Parallel()
 	upstream := &credentialPolicyUpstream{stored: map[string]any{"type": "codex"}, refreshStatus: http.StatusOK}
 	client, baseURL, recorder := startAuthFilesTestServer(t, "management-secret-value", upstream.serve(t))
 	endpoint := baseURL + "/omc/api/v1/management/auth-files/refresh"
@@ -210,6 +213,7 @@ func (r *cpaRecorder) count(method, path string) int {
 }
 
 func TestCredentialModelAliasesRoundTrip(t *testing.T) {
+	t.Parallel()
 	upstream := &credentialPolicyUpstream{stored: map[string]any{
 		"type": "codex", "refresh_token": "STORED-TOKEN-SECRET",
 		"model-aliases": []any{map[string]any{"name": "gpt-5", "alias": "fast", "force-mapping": true}, map[string]any{"name": "glm-5", "alias": "GLM-5"}, map[string]any{"name": "same", "alias": "same"}},
@@ -274,6 +278,7 @@ func TestCredentialModelAliasesRoundTrip(t *testing.T) {
 // back on the auth-file list, guarded by the version the writer read, and refused
 // for a file CPA does not report.
 func TestCredentialDisplayNameRoundTrip(t *testing.T) {
+	t.Parallel()
 	upstream := &credentialPolicyUpstream{stored: map[string]any{"type": "codex"}}
 	client, baseURL, recorder := startAuthFilesTestServer(t, "management-secret-value", upstream.serve(t))
 	base := baseURL + "/omc/api/v1/management/auth-files"

@@ -9,6 +9,7 @@ import (
 )
 
 func TestSafeQuotaIncludesSubscriptionWithoutRawSignals(t *testing.T) {
+	t.Parallel()
 	isActive := false
 	for _, plan := range []*quota.QuotaPlan{
 		{PlanType: "meta", PlanLabel: "Muse Pro", Tier: "unknown", IsSubscriptionActive: &isActive},

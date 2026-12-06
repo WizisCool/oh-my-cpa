@@ -68,6 +68,7 @@ func eventsFor(t *testing.T, store *repository.Repository, keys ...string) int {
 }
 
 func TestCaptureNowPullsFromCPABeforeItReturns(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	// The first poll runs before the collector signals readiness, so the upstream
@@ -104,6 +105,7 @@ func TestCaptureNowPullsFromCPABeforeItReturns(t *testing.T) {
 }
 
 func TestCaptureNowServesRequestQueuedBeforeCollectorStarts(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	upstream.holdPops()
@@ -145,6 +147,7 @@ func TestCaptureNowServesRequestQueuedBeforeCollectorStarts(t *testing.T) {
 // A refresh against a collector that never comes up must answer, not hang until
 // the HTTP layer gives up on it.
 func TestCaptureNowReportsACollectorThatNeverStarts(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	config := syncConfig(ModeHTTPPull)
@@ -167,6 +170,7 @@ func TestCaptureNowReportsACollectorThatNeverStarts(t *testing.T) {
 }
 
 func TestCaptureNowDrainsBacklogBeyondOneBatch(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	config := syncConfig(ModeHTTPPull)
@@ -209,6 +213,7 @@ func TestCaptureNowDrainsBacklogBeyondOneBatch(t *testing.T) {
 // records end up in the queue. That backlog must be drained through full batches
 // too, or a manual refresh reports a clean sync while older records wait.
 func TestCaptureNowDrainsSubscriptionBackfillBacklog(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	config := syncConfig(ModeSubscribe)
@@ -243,6 +248,7 @@ func TestCaptureNowDrainsSubscriptionBackfillBacklog(t *testing.T) {
 }
 
 func TestCaptureNowFlushesBufferedSubscriptionMessages(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	runner, err := NewRunner("default", upstream, store, nil, nil, syncConfig(ModeSubscribe))
@@ -274,6 +280,7 @@ func TestCaptureNowFlushesBufferedSubscriptionMessages(t *testing.T) {
 }
 
 func TestCaptureNowReportsTransportFailure(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	upstream.httpErr = errors.New("connection refused")
@@ -292,6 +299,7 @@ func TestCaptureNowReportsTransportFailure(t *testing.T) {
 }
 
 func TestCaptureNowReportsUnservedReasons(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	ctx := context.Background()
@@ -318,6 +326,7 @@ func TestCaptureNowReportsUnservedReasons(t *testing.T) {
 }
 
 func TestCaptureNowHonoursCallerCancellation(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	runner, err := NewRunner("default", upstream, store, nil, nil, syncConfig(ModeHTTPPull))
@@ -338,6 +347,7 @@ func TestCaptureNowHonoursCallerCancellation(t *testing.T) {
 }
 
 func TestRefreshNowWaitsForEventsToBecomeQueryable(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	config := syncConfig(ModeHTTPPull)
@@ -383,6 +393,7 @@ func TestRefreshNowWaitsForEventsToBecomeQueryable(t *testing.T) {
 }
 
 func TestRefreshNowCountsRecordsDecodedBeforeCaptureReturns(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	upstream.holdPops()
@@ -424,6 +435,7 @@ func TestRefreshNowCountsRecordsDecodedBeforeCaptureReturns(t *testing.T) {
 }
 
 func TestRefreshNowReportsUndrainedPass(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	config := syncConfig(ModeHTTPPull)
@@ -467,6 +479,7 @@ func TestRefreshNowReportsUndrainedPass(t *testing.T) {
 }
 
 func TestRefreshNowRefusesOverlappingRequests(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	config := syncConfig(ModeHTTPPull)
@@ -500,6 +513,7 @@ func TestRefreshNowRefusesOverlappingRequests(t *testing.T) {
 }
 
 func TestRefreshNowReportsDisabledIngestion(t *testing.T) {
+	t.Parallel()
 	pipeline, err := NewPipeline(nil, mustProcessor(t), nil, newStore(t))
 	if err != nil {
 		t.Fatal(err)
@@ -517,6 +531,7 @@ func TestRefreshNowReportsDisabledIngestion(t *testing.T) {
 // loop. A key CPA already rejected may not be retried on demand, or an operator
 // clicking refresh five times would trip CPA's IP ban.
 func TestCaptureNowRespectsAuthenticationCooldown(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
 	upstream.httpErr = fmt.Errorf("CPA returned HTTP 403: IP banned due to too many failed attempts")
@@ -565,6 +580,7 @@ func TestCaptureNowRespectsAuthenticationCooldown(t *testing.T) {
 // A decoder that is busy must not make a manual refresh block past its own
 // deadline: the gate is acquired within the caller's budget, not before it.
 func TestDrainGivesUpWhenTheDecodeGateIsBusy(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	processor, err := NewProcessor(store, nil, 10, time.Hour)
 	if err != nil {
@@ -592,6 +608,7 @@ func TestDrainGivesUpWhenTheDecodeGateIsBusy(t *testing.T) {
 // A captured payload that cannot be decoded leaves no event. Reporting the sync
 // as complete would promise the operator a record the list can never show.
 func TestRefreshNowReportsUndecodableRecords(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	ctx := context.Background()
 	processor, err := NewProcessor(store, nil, 10, time.Hour)
@@ -627,6 +644,7 @@ func TestRefreshNowReportsUndecodableRecords(t *testing.T) {
 }
 
 func TestDrainLeavesRecordsCapturedAfterItsWatermark(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	ctx := context.Background()
 	processor, err := NewProcessor(store, nil, 10, time.Hour)
@@ -670,6 +688,7 @@ func TestDrainLeavesRecordsCapturedAfterItsWatermark(t *testing.T) {
 // which is the whole reason the wait is scoped by a watermark instead of by
 // "pending == 0" over the live table.
 func TestDrainIgnoreRecordsAboveItsWatermark(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	ctx := context.Background()
 	processor, err := NewProcessor(store, nil, 1, time.Hour)
@@ -702,6 +721,7 @@ func TestDrainIgnoreRecordsAboveItsWatermark(t *testing.T) {
 }
 
 func TestProcessOnceSerializesConcurrentDecoders(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	ctx := context.Background()
 	payloads := make([]string, 0, 24)

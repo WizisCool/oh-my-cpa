@@ -27,6 +27,7 @@ func (f *failingSinkWithGapRecorder) RecordIngestGap(ctx context.Context, gap re
 }
 
 func TestRunnerRecordsIngestGapOnAppendFailure(t *testing.T) {
+	t.Parallel()
 	fakeUpstream := newFakeUpstream()
 	sink := &failingSinkWithGapRecorder{}
 	cfg := fastConfig(ModeHTTPPull)
@@ -56,7 +57,7 @@ func TestRunnerRecordsIngestGapOnAppendFailure(t *testing.T) {
 		if count > 0 {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(1 * time.Millisecond)
 	}
 
 	sink.mu.Lock()
@@ -77,6 +78,7 @@ func TestRunnerRecordsIngestGapOnAppendFailure(t *testing.T) {
 }
 
 func TestRunnerShutdownFlushPreservesBufferedItems(t *testing.T) {
+	t.Parallel()
 	store := newStore(t)
 	fakeUpstream := newFakeUpstream()
 	// Long flush interval so normal tick doesn't fire before shutdown
@@ -101,12 +103,12 @@ func TestRunnerShutdownFlushPreservesBufferedItems(t *testing.T) {
 		if runner.Status().Mode == ModeSubscribe {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(1 * time.Millisecond)
 	}
 
 	// Push one payload to the subscription channel
 	fakeUpstream.push("usage", `{"request_id":"req-shutdown-flush","model":"m"}`)
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(2 * time.Millisecond)
 
 	// Cancel context to trigger shutdown flush
 	cancel()

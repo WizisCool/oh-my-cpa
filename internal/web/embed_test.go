@@ -7,6 +7,7 @@ import (
 )
 
 func TestIndexHTMLServesTheBuildWhenThereIsOne(t *testing.T) {
+	t.Parallel()
 	built := []byte("<!doctype html><html><head></head><body>built</body></html>")
 	dist := fstest.MapFS{"dist/index.html": {Data: built}, "dist/.gitkeep": {}}
 	got, err := IndexHTML(dist)
@@ -21,6 +22,7 @@ func TestIndexHTMLServesTheBuildWhenThereIsOne(t *testing.T) {
 // A checkout that has not built the console still has to compile, pass its tests
 // and answer with a page, so the missing build falls back rather than failing.
 func TestIndexHTMLFallsBackToThePlaceholderWithoutABuild(t *testing.T) {
+	t.Parallel()
 	got, err := IndexHTML(fstest.MapFS{"dist/.gitkeep": {}})
 	if err != nil {
 		t.Fatal(err)

@@ -18,6 +18,7 @@ import (
 // keys can share one) and an index moves when CPA's `api-keys` list is edited. Every
 // other reader renders the mask and has no use for the value.
 func TestManagementClientAPIKeysEndpoints(t *testing.T) {
+	t.Parallel()
 	client, baseURL, state := startProviderTestServer(t)
 
 	// 1. GET client API keys: the list reports the keys as masks by default. Asserted
@@ -107,6 +108,7 @@ func TestManagementClientAPIKeysEndpoints(t *testing.T) {
 }
 
 func TestManagementClientAPIKeyAcceptsMaxLengthAndDistinguishes413(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startProviderTestServer(t)
 
 	// An exact 8192-byte key is allowed by the length check and must not trip the

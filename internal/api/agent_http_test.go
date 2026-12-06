@@ -16,6 +16,7 @@ import (
 )
 
 func TestAgentHTTPManagementKeyAndCapabilityBoundary(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	response, body := getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/capabilities")
 	if response.StatusCode != 200 || !strings.Contains(string(body), "usage_aggregate") {
@@ -97,6 +98,7 @@ func TestAgentHTTPManagementKeyAndCapabilityBoundary(t *testing.T) {
 
 // Catalogue compactness is a regression assertion, never a limit on a running task.
 func TestAgentCatalogueFitsTheSchemaBudget(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	if err := fixture.handler.ensureAgent(); err != nil {
 		t.Fatal(err)
@@ -116,6 +118,7 @@ func TestAgentCatalogueFitsTheSchemaBudget(t *testing.T) {
 }
 
 func TestAgentApprovalRequiresBrowserOrigin(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	response, _ := doJSON(t, fixture.client, "POST", fixture.baseURL+"/omc/api/v1/agent/operations/unknown/decision", `{"approve":true}`)
 	if response.StatusCode != 403 {
@@ -153,6 +156,7 @@ func TestAgentApprovalRequiresBrowserOrigin(t *testing.T) {
 // a well-formed one the runtime refuses before persisting anything is an event stream that never
 // says RUN_STARTED, which is how the browser knows to hand the message back to the operator.
 func TestAgentRunSpeaksAGUI(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	url := fixture.baseURL + "/omc/api/v1/agent/run"
 	for _, body := range []string{
@@ -184,6 +188,7 @@ func TestAgentRunSpeaksAGUI(t *testing.T) {
 // interrupt naming the operation, the call it belongs to and its kind; a failed turn ends in
 // RUN_ERROR after its snapshot, never in a successful finish.
 func TestAgentEventsTranslateToInterrupts(t *testing.T) {
+	t.Parallel()
 	var events []agui.Event
 	translator := agui.NewTranslator("run", func(event agui.Event) error {
 		events = append(events, event)
@@ -211,6 +216,7 @@ func TestAgentEventsTranslateToInterrupts(t *testing.T) {
 // provider admits) equal to the registry a deployment builds. A change here is a change to what a
 // rendered interface may call: regenerate with UPDATE_GOLDEN=1, then `pnpm openui:prompt`.
 func TestOpenUICapabilityCatalogue(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	if err := fixture.handler.ensureAgent(); err != nil {
 		t.Fatal(err)
@@ -228,6 +234,7 @@ func TestOpenUICapabilityCatalogue(t *testing.T) {
 // conversation does not hold is a refusal the interface can display, a malformed request is a
 // plain 400, and a management-key bearer is not a console session.
 func TestAgentDataRowsWireFormat(t *testing.T) {
+	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	url := fixture.baseURL + "/omc/api/v1/agent/data-rows"
 

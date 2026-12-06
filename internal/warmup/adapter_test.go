@@ -8,6 +8,7 @@ import (
 )
 
 func TestSendDelegatesToCPAVerify(t *testing.T) {
+	t.Parallel()
 	file := management.AuthFile{Name: "claude.json", AuthIndex: "exact-credential"}
 
 	// The call point goes out whole: CPA strips the credential's own prefix and resolves an OAuth
@@ -58,6 +59,7 @@ func TestSendDelegatesToCPAVerify(t *testing.T) {
 }
 
 func TestParseObservationPreservesIdleAndActiveWindows(t *testing.T) {
+	t.Parallel()
 	obs := ParseObservation("claude", []byte(`{"five_hour":null,"seven_day":{"utilization":15,"resets_at":"2026-04-15T00:00:00Z"}}`), 1_770_000_000_000)
 	if obs.FiveHour.State != "idle" || obs.Weekly.State != "active" {
 		t.Fatalf("unexpected claude observation: %+v", obs)

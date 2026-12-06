@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 )
 
 func TestClassifyStatement(t *testing.T) {
+	t.Parallel()
 	// Every string that must pass the gate. The table is the classifier's contract: a
 	// write that appears here as a read would be a hole, and the conservative bias means
 	// several of these are reads that are gated anyway.
@@ -87,6 +89,7 @@ func TestClassifyStatement(t *testing.T) {
 // and then succeed, never fail. A failing write here is not a slow request - the
 // usage collector treats it as fatal and the process exits.
 func TestWriteGateSerialisesMaintenanceAgainstWriters(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -146,6 +149,7 @@ func TestWriteGateSerialisesMaintenanceAgainstWriters(t *testing.T) {
 // Without it one VACUUM would pin every HTTP handler that touched the database
 // until it finished, past the server's own write timeout.
 func TestQueuedWriterAbandonsItsWaitWhenCancelled(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -181,6 +185,7 @@ func TestQueuedWriterAbandonsItsWaitWhenCancelled(t *testing.T) {
 // acquisition while the grant stands - leaks the shared side permanently and
 // stalls every later writer, including maintenance.
 func TestCancelledWaiterDoesNotStealAGrant(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 	gate := database.writeGate
@@ -219,6 +224,7 @@ func TestCancelledWaiterDoesNotStealAGrant(t *testing.T) {
 // TestSecondMaintenanceJobIsRefused pins that exclusivity is real even if a caller
 // bypasses the service's own single-flight lock.
 func TestSecondMaintenanceJobIsRefused(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 	gate := database.writeGate
@@ -237,6 +243,7 @@ func TestSecondMaintenanceJobIsRefused(t *testing.T) {
 // classification: a read must keep working while maintenance holds exclusivity,
 // otherwise a long VACUUM would look like a frozen console.
 func TestReadsDoNotQueueBehindMaintenance(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -283,6 +290,7 @@ func TestReadsDoNotQueueBehindMaintenance(t *testing.T) {
 // connection whose gate it already holds. Without this exemption it would queue
 // behind the shared side it owns and deadlock.
 func TestMaintenanceContextRunsUngatedOnItsOwnConnection(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -335,6 +343,7 @@ func TestMaintenanceContextRunsUngatedOnItsOwnConnection(t *testing.T) {
 // gate released per statement would let maintenance in while the file was still
 // write-locked - the SQLITE_BUSY the gate exists to prevent.
 func TestTransactionHoldsTheGateUntilItEnds(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -385,6 +394,7 @@ func TestTransactionHoldsTheGateUntilItEnds(t *testing.T) {
 // so such a transaction can still write. A gate that trusted the flag would have a hole
 // shaped exactly like the path it is protecting.
 func TestReadOnlyTransactionStillPassesTheGate(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -420,11 +430,28 @@ func TestReadOnlyTransactionStillPassesTheGate(t *testing.T) {
 	}
 }
 
+func waitForQueuedWaiters(t *testing.T, gate *writeGate, wantWriters, wantMaintenance int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		writers, maintenance := gate.queuedCounts()
+		if writers >= wantWriters && maintenance >= wantMaintenance {
+			return
+		}
+		runtime.Gosched()
+		time.Sleep(100 * time.Microsecond)
+	}
+	writers, maintenance := gate.queuedCounts()
+	t.Fatalf("timed out waiting for gate waiters (got writers=%d maintenance=%d, want writers>=%d maintenance>=%d)",
+		writers, maintenance, wantWriters, wantMaintenance)
+}
+
 // TestCancellingTheLastMaintenanceWaiterWakesQueuedWriters covers the wake-up
 // transition a cancellation could otherwise strand: a writer queued behind a
 // maintenance holder that gives up must be admitted, or it waits for an event that
 // never comes.
 func TestCancellingTheLastMaintenanceWaiterWakesQueuedWriters(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 	gate := database.writeGate
@@ -437,14 +464,14 @@ func TestCancellingTheLastMaintenanceWaiterWakesQueuedWriters(t *testing.T) {
 	maintenanceCtx, cancelMaintenance := context.WithCancel(ctx)
 	maintenanceDone := make(chan error, 1)
 	go func() { maintenanceDone <- gate.enterMaintenance(maintenanceCtx) }()
-	// Let the maintenance holder reach the queue so new writers queue behind it.
-	time.Sleep(150 * time.Millisecond)
+	// Wait until the maintenance holder is queued so new writers queue behind it.
+	waitForQueuedWaiters(t, gate, 0, 1)
 
 	writerCtx, cancelWriter := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelWriter()
 	writerDone := make(chan error, 1)
 	go func() { writerDone <- gate.enterWrite(writerCtx) }()
-	time.Sleep(150 * time.Millisecond)
+	waitForQueuedWaiters(t, gate, 1, 1)
 
 	// The maintenance holder gives up while the writer is queued behind it.
 	cancelMaintenance()
@@ -469,6 +496,7 @@ func TestCancellingTheLastMaintenanceWaiterWakesQueuedWriters(t *testing.T) {
 // re-enters the shared side, or that maintenance cannot acquire, shows up here as
 // a hung test rather than as a production hang.
 func TestConcurrentWritersAllSucceedAndGateDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 
@@ -548,6 +576,7 @@ func openGatedTestDatabase(t *testing.T) *DB {
 // without the gate: every maintenance test in this package would otherwise pass
 // while the running application had no protection at all.
 func TestGatedDriverIsWiredIntoOpen(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	if database.writeGate == nil {
 		t.Fatal("Open returned a database without a write gate")
@@ -567,6 +596,7 @@ func TestGatedDriverIsWiredIntoOpen(t *testing.T) {
 // shared global creates: the defect only appears when two databases are live at once -
 // two tests in one run, or a second database in one process.
 func TestTheGateIsPerDatabase(t *testing.T) {
+	t.Parallel()
 	first := openGatedTestDatabase(t)
 	second := openGatedTestDatabase(t)
 	ctx := context.Background()
@@ -630,6 +660,7 @@ func TestTheGateIsPerDatabase(t *testing.T) {
 // that modernc.org/sqlite reports. Nothing in this repository's own queries would notice
 // immediately, which is exactly why the forwarding needs an assertion of its own.
 func TestColumnMetadataSurvivesTheGate(t *testing.T) {
+	t.Parallel()
 	database := openGatedTestDatabase(t)
 	ctx := context.Background()
 

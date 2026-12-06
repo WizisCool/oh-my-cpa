@@ -8,6 +8,7 @@ import (
 )
 
 func TestReplaceListPriceCatalogStoresWholeSnapshots(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 
@@ -57,6 +58,7 @@ func TestReplaceListPriceCatalogStoresWholeSnapshots(t *testing.T) {
 // A maker that sells through two regional platforms stores both lists, and a
 // restart reads the global one back as global.
 func TestReplaceListPriceCatalogKeepsBothRegions(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	records := []pricing.ListPriceRecord{
@@ -85,6 +87,7 @@ func TestReplaceListPriceCatalogKeepsBothRegions(t *testing.T) {
 // A download that produced no usable row is refused, so a good snapshot is not
 // replaced by an empty table and a fresh fetch time.
 func TestReplaceListPriceCatalogRefusesAnEmptyResult(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	good := []pricing.ListPriceRecord{{Provider: "acme", ModelID: "acme/a", Prompt: 1, Completion: 2}}

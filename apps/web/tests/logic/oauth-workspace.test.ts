@@ -72,9 +72,16 @@ import { matchesStatusFilter } from '../../src/features/oauth/credentials/authFi
 import { healthBucketOf, healthCounts, matchesHealthLens, parseHealthLens, providerSummaries } from '../../src/features/oauth/fleetPresentation.ts';
 import { siwcBadgeState } from '../../src/features/oauth/credentials/siwcBadge.ts';
 import { makeT, type TFunc } from '../../src/shared/i18n/index.tsx';
-import { CATALOGS } from '../../src/shared/i18n/resources.ts';
 import { formatMessage } from '../../src/shared/i18n/format.ts';
 import { languageLocale } from '../../src/shared/i18n/language.ts';
+import quotaZh from '../../src/shared/i18n/locales/zh/quota.ts';
+import quotaEn from '../../src/shared/i18n/locales/en/quota.ts';
+import quotaZhHant from '../../src/shared/i18n/locales/zh-Hant/quota.ts';
+import quotaMs from '../../src/shared/i18n/locales/ms/quota.ts';
+import settingsZh from '../../src/shared/i18n/locales/zh/settings.ts';
+import settingsEn from '../../src/shared/i18n/locales/en/settings.ts';
+import settingsZhHant from '../../src/shared/i18n/locales/zh-Hant/settings.ts';
+import settingsMs from '../../src/shared/i18n/locales/ms/settings.ts';
 
 /** Stands in for the dictionary: the countdown assertions only need the arguments back. */
 const echoT: TFunc = (key, vars) => (vars ? `${key}:${Object.values(vars).join('/')}` : key);
@@ -747,9 +754,14 @@ test('Factory list keeps all six group windows and names monthly extras in the c
     'zh-Hant': ['5 小時 Standard', '每週 Standard', '每月 Standard', '5 小時 Core', '每週 Core', '每月 Core'],
     ms: ['Standard 5 jam', 'Standard Mingguan', 'Standard Bulanan', 'Core 5 jam', 'Core Mingguan', 'Core Bulanan'],
   };
+  const quotaCatalogs: Record<'zh' | 'en' | 'zh-Hant' | 'ms', Record<string, string>> = {
+    zh: { ...quotaZh, ...settingsZh },
+    en: { ...quotaEn, ...settingsEn },
+    'zh-Hant': { ...quotaZhHant, ...settingsZhHant },
+    ms: { ...quotaMs, ...settingsMs },
+  };
   for (const lang of ['zh', 'en', 'zh-Hant', 'ms'] as const) {
-    const entry = CATALOGS[lang];
-    const catalog = typeof entry === 'function' ? await entry() : entry;
+    const catalog = quotaCatalogs[lang];
     const t: TFunc = (key, vars) => formatMessage(catalog[key], vars, languageLocale(lang));
     assert.deepEqual(placed.map(({ line, cell }) => quotaReadingName(line, cell, t)), expected[lang], lang);
   }

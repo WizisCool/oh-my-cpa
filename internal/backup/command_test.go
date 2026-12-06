@@ -14,6 +14,7 @@ import (
 )
 
 func TestOfflineCommandRestoresCleanDirectoryAndItsPreRestoreCopy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	directory := t.TempDir()
 	path := filepath.Join(directory, "source.db")

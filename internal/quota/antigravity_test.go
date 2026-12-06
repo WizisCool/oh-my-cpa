@@ -5,6 +5,7 @@ import (
 )
 
 func TestAntigravityPeriodsRequireCompleteFixedDuration(t *testing.T) {
+	t.Parallel()
 	for _, label := range []string{"15h", "25 hours", "biweekly", "2 weeks", "bimonthly", "quarterly", "monthly", "1m", "1mo", "1 month", "calendar_month", "month", "unknown"} {
 		if hours := parseAntigravityWindowHours(label); hours != 0 {
 			t.Errorf("unreviewed period %q guessed as %v hours", label, hours)
@@ -18,6 +19,7 @@ func TestAntigravityPeriodsRequireCompleteFixedDuration(t *testing.T) {
 }
 
 func TestAntigravityCommonWindowIdentifiers(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		identifiers []string
 		label       string
@@ -45,6 +47,7 @@ func TestAntigravityCommonWindowIdentifiers(t *testing.T) {
 // Upstream renamed buckets to "<period> Limit Remaining"; the suffix is not
 // part of the name, and a name that says nothing falls back to the window.
 func TestAntigravityBucketLabelsFollowRenamedBuckets(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct{ name, window, want string }{
 		{"Five Hour Limit Remaining", "5h", "Gemini Models · 5小时限制 (5-Hour)"},
 		{"Weekly Limit - Remaining", "weekly", "Gemini Models · 每周限制 (Weekly)"},
@@ -98,6 +101,7 @@ func TestAntigravityBucketLabelsFollowRenamedBuckets(t *testing.T) {
 }
 
 func TestResolveAntigravityPlanNamesTheTier(t *testing.T) {
+	t.Parallel()
 	if plan := ResolveAntigravityPlan("ultra"); plan.Tier != "elite" || plan.PlanLabel != "Ultra" {
 		t.Errorf("plan = %+v, want elite/Ultra", plan)
 	}

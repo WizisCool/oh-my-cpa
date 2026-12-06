@@ -47,6 +47,7 @@ func openRankingTestRepo(t *testing.T) (*Repository, *appcrypto.Cipher) {
 }
 
 func TestRankingConfigLifecycleAndEncryption(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, cipher := openRankingTestRepo(t)
 
@@ -121,6 +122,7 @@ func TestRankingConfigLifecycleAndEncryption(t *testing.T) {
 }
 
 func TestRankingDayStatePersistenceAndPruning(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := openRankingTestRepo(t)
 
@@ -176,6 +178,7 @@ func TestRankingDayStatePersistenceAndPruning(t *testing.T) {
 }
 
 func TestReadRankingDailySnapshotAccountingAndFallback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := openRankingTestRepo(t)
 
@@ -436,6 +439,7 @@ func TestReadRankingDailySnapshotAccountingAndFallback(t *testing.T) {
 }
 
 func TestReadonlyQueryHidesRankingConfigSecretTable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := openRankingTestRepo(t)
 	if _, err := repo.ReadOnlyQuery(ctx, fmt.Sprintf("SELECT * FROM %s", "usage_ranking_config"), 10); err == nil {

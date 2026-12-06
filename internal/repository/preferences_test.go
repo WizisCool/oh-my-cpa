@@ -7,6 +7,7 @@ import (
 )
 
 func TestPutPreferencesWritesAtomically(t *testing.T) {
+	t.Parallel()
 	repo, _ := testRepository(t)
 	ctx := context.Background()
 
@@ -30,6 +31,7 @@ func TestPutPreferencesWritesAtomically(t *testing.T) {
 }
 
 func TestPutPreferencesWritesEveryDocument(t *testing.T) {
+	t.Parallel()
 	repo, _ := testRepository(t)
 	ctx := context.Background()
 	values := map[string]string{
@@ -53,6 +55,7 @@ func TestPutPreferencesWritesEveryDocument(t *testing.T) {
 
 // The inverse labels must not reverse an operator's existing scrolling choice on upgrade.
 func TestReducedMotionPreferenceMigration(t *testing.T) {
+	t.Parallel()
 	for _, entry := range []struct {
 		name, oldValue, existingValue, wantValue string
 	}{

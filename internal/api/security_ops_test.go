@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/auth"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
@@ -19,7 +18,8 @@ import (
 )
 
 func TestSecurityHeadersApplied(t *testing.T) {
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_sec_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	t.Parallel()
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,8 @@ func TestSecurityHeadersApplied(t *testing.T) {
 }
 
 func TestLoginRateLimiterLockout(t *testing.T) {
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_limiter_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	t.Parallel()
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,8 @@ func TestLoginRateLimiterLockout(t *testing.T) {
 }
 
 func TestAuditEventsEndpoints(t *testing.T) {
-	db, err := repository.Open(context.Background(), fmt.Sprintf("file:mem_audit_ep_%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	t.Parallel()
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
 	if err != nil {
 		t.Fatal(err)
 	}

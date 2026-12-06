@@ -17,6 +17,7 @@ type rateFetcher struct{ err error }
 func (f *rateFetcher) Fetch(context.Context) ([]exchangerate.Rate, error) { return nil, f.err }
 
 func TestExchangeRatesAreCachedAllowlistedReads(t *testing.T) {
+	t.Parallel()
 	fetcher := &rateFetcher{err: errors.New("offline")}
 	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) { h.SetExchangeRates(exchangerate.NewService(h.repo, fetcher, nil)) })
 	base := baseURL + "/omc/api/v1/exchange-rates"

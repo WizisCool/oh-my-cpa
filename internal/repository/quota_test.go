@@ -11,6 +11,7 @@ import (
 )
 
 func TestModelCooldownCaptureAndCorrelation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := testRepository(t)
 	_, err := repo.SQL().ExecContext(ctx, `INSERT INTO cpa_instances (id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, status, created_at, updated_at) VALUES ('default', 'Default', 'http://127.0.0.1:8317', '127.0.0.1:8317', x'00', x'00', 'unknown', 0, 0)`)
@@ -93,6 +94,7 @@ func TestModelCooldownCaptureAndCorrelation(t *testing.T) {
 }
 
 func TestClearCredentialCooldownEvidencePreservesModelAndForceCooldowns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := testRepository(t)
 	if _, err := repo.SQL().ExecContext(ctx, `INSERT INTO cpa_instances (id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, status, created_at, updated_at) VALUES ('default', 'Default', 'http://127.0.0.1:8317', '127.0.0.1:8317', x'00', x'00', 'unknown', 0, 0)`); err != nil {
@@ -214,6 +216,7 @@ func TestClearCredentialCooldownEvidencePreservesModelAndForceCooldowns(t *testi
 // case-insensitively only after the events were written, and an alias recorded before the
 // mapping existed kept the name the operator typed. Each one must read as one resting model.
 func TestModelCooldownSpellingsCollapse(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := testRepository(t)
 	if _, err := repo.SQL().ExecContext(ctx, `INSERT INTO cpa_instances (id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, status, created_at, updated_at) VALUES ('default', 'Default', 'http://127.0.0.1:8317', '127.0.0.1:8317', x'00', x'00', 'unknown', 0, 0)`); err != nil {
@@ -275,6 +278,7 @@ func TestModelCooldownSpellingsCollapse(t *testing.T) {
 }
 
 func TestRepositoryQuotaSnapshots(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := testRepository(t)
 
@@ -381,6 +385,7 @@ func TestRepositoryQuotaSnapshots(t *testing.T) {
 }
 
 func TestQuotaSnapshotsUseInsertionOrderForTimestampTies(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := testRepository(t)
 	observedAt := time.Now().UnixMilli()
@@ -430,6 +435,7 @@ func TestQuotaSnapshotsUseInsertionOrderForTimestampTies(t *testing.T) {
 }
 
 func TestRepositoryBatchCorrelatedCooldowns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := testRepository(t)
 
@@ -575,6 +581,7 @@ func TestRepositoryBatchCorrelatedCooldowns(t *testing.T) {
 // stored data could report a different reason or recovery time between reads.
 // The query must add a unique tie-breaker.
 func TestBatchCorrelatedCooldownsBreaksTimestampTiesDeterministically(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := testRepository(t)
 
@@ -625,6 +632,7 @@ func TestBatchCorrelatedCooldownsBreaksTimestampTiesDeterministically(t *testing
 }
 
 func TestQueryCapacityUsage(t *testing.T) {
+	t.Parallel()
 	r := usageTestRepository(t)
 	ctx := context.Background()
 
@@ -703,6 +711,7 @@ func TestQueryCapacityUsage(t *testing.T) {
 }
 
 func TestQueryCapacityUsagePrefersServedIdentity(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	for _, row := range []struct {
@@ -726,6 +735,7 @@ func TestQueryCapacityUsagePrefersServedIdentity(t *testing.T) {
 }
 
 func TestRepositoryQuotaRefreshAttempts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := testRepository(t)
 
@@ -787,6 +797,7 @@ func TestRepositoryQuotaRefreshAttempts(t *testing.T) {
 }
 
 func TestBatchExpiredCooldownsReportsOnlyFullyRecoveredEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := testRepository(t)
 	if _, err := repo.SQL().ExecContext(ctx, `
@@ -837,6 +848,7 @@ func TestBatchExpiredCooldownsReportsOnlyFullyRecoveredEvidence(t *testing.T) {
 }
 
 func TestQuotaCapacityCycleEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := usageTestRepository(t)
 	const hour = int64(3600 * 1000)
@@ -905,6 +917,7 @@ func TestQuotaCapacityCycleEvidence(t *testing.T) {
 }
 
 func TestQuotaCapacityHealsLateUsageAndFreezesAtExhaustion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := usageTestRepository(t)
 	const hour = int64(3600 * 1000)
@@ -1001,6 +1014,7 @@ func TestQuotaCapacityHealsLateUsageAndFreezesAtExhaustion(t *testing.T) {
 }
 
 func TestQuotaCapacityCycleReplacesPlanMetadata(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := usageTestRepository(t)
 	const hour = int64(3600 * 1000)
@@ -1029,6 +1043,7 @@ func TestQuotaCapacityCycleReplacesPlanMetadata(t *testing.T) {
 }
 
 func TestParseCapacityTokenAccountingMatchesJSON(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		raw       string
@@ -1067,6 +1082,7 @@ func TestParseCapacityTokenAccountingMatchesJSON(t *testing.T) {
 }
 
 func TestQuotaSnapshotHistoryAndCyclesBatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := usageTestRepository(t)
 	const hour = int64(3600 * 1000)
@@ -1122,6 +1138,7 @@ func TestQuotaSnapshotHistoryAndCyclesBatch(t *testing.T) {
 }
 
 func TestQueryLateCapacityEntriesLargeWatermarkGap(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := usageTestRepository(t)
 	const hour = int64(3600 * 1000)

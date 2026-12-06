@@ -15,6 +15,7 @@ import (
 )
 
 func TestPullProviderModels(t *testing.T) {
+	t.Parallel()
 	// Fake upstream AI provider endpoint serving /v1/models
 	fakeUpstream := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer sk-test-upstream-key" {
@@ -188,6 +189,7 @@ func TestModelPullBaseURLPolicy(t *testing.T) {
 }
 
 func TestFetchEndpointModelsUsesGlobalRouteUnlessOverridden(t *testing.T) {
+	t.Parallel()
 	var globalCalls, overrideCalls atomic.Int32
 	server := func(calls *atomic.Int32) *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -249,6 +251,7 @@ func TestPullProviderModelsReportsInvalidURL(t *testing.T) {
 }
 
 func TestPullProviderModelsReportsRedirectRefusal(t *testing.T) {
+	t.Parallel()
 	redirectTarget := httptest.NewServer(http.NotFoundHandler())
 	defer redirectTarget.Close()
 
@@ -276,6 +279,7 @@ func TestPullProviderModelsReportsRedirectRefusal(t *testing.T) {
 }
 
 func TestFetchEndpointModelsRefusesCrossOriginRedirect(t *testing.T) {
+	t.Parallel()
 	for _, family := range []string{openAICompatibilityFamily, "claude", "gemini"} {
 		t.Run(family, func(t *testing.T) {
 			redirectedHeaders := make(chan http.Header, 1)
@@ -312,6 +316,7 @@ func TestFetchEndpointModelsRefusesCrossOriginRedirect(t *testing.T) {
 }
 
 func TestFetchEndpointModelsFollowsSameOriginRedirect(t *testing.T) {
+	t.Parallel()
 	upstream := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/models" {
 			http.Redirect(writer, request, "/v1/models", http.StatusFound)
@@ -339,6 +344,7 @@ func TestFetchEndpointModelsFollowsSameOriginRedirect(t *testing.T) {
 }
 
 func TestPullProviderModelsByProviderID(t *testing.T) {
+	t.Parallel()
 	// Upstream serves /v1/models only (like the official Anthropic API);
 	// wrong or missing auth is rejected with 401 the way relays report it.
 	var claudeAuthHeaders []string
@@ -419,6 +425,7 @@ func TestPullProviderModelsByProviderID(t *testing.T) {
 // answer with something other than 404 (the Gemini host answers 403 at
 // /v1/models), which ends the search.
 func TestModelDirectoryTargetsFollowFamilyDialect(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name   string
 		family string
@@ -491,6 +498,7 @@ func TestModelDirectoryTargetsFollowFamilyDialect(t *testing.T) {
 }
 
 func TestFetchEndpointModelsAsksTheFamilyDialectFirst(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name    string
 		family  string
@@ -575,6 +583,7 @@ func TestFetchEndpointModelsAsksTheFamilyDialectFirst(t *testing.T) {
 }
 
 func TestPullProtocolFollowsFamilyRegistry(t *testing.T) {
+	t.Parallel()
 	for family, want := range map[string]string{
 		"claude":               "anthropic",
 		"gemini":               "gemini",

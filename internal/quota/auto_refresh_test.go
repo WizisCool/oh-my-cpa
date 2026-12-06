@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseAutoRefreshSettingsIsStrict(t *testing.T) {
+	t.Parallel()
 	valid := map[string]AutoRefreshSettings{
 		`{"interval_minutes":0,"refresh_on_reset":true}`:     {IntervalMinutes: 0, IsRefreshOnResetEnabled: true},
 		`{"interval_minutes":30,"refresh_on_reset":false}`:   {IntervalMinutes: 30, IsRefreshOnResetEnabled: false},
@@ -39,6 +40,7 @@ func TestParseAutoRefreshSettingsIsStrict(t *testing.T) {
 }
 
 func TestResolveAutoRefreshSettingsFallsBackToDefaults(t *testing.T) {
+	t.Parallel()
 	defaults := DefaultAutoRefreshSettings()
 	if defaults.IntervalMinutes != 360 || !defaults.IsRefreshOnResetEnabled {
 		t.Fatalf("defaults = %+v, want a six-hour schedule and reset-driven reads on", defaults)
@@ -75,6 +77,7 @@ func TestResolveAutoRefreshSettingsFallsBackToDefaults(t *testing.T) {
 }
 
 func TestAutoRefreshTrigger(t *testing.T) {
+	t.Parallel()
 	const nowMS = int64(10_000_000_000)
 	minute := time.Minute.Milliseconds()
 	resetOnly := AutoRefreshSettings{IsRefreshOnResetEnabled: true}
@@ -260,6 +263,7 @@ func TestAutoRefreshTrigger(t *testing.T) {
 }
 
 func TestWindowResetTimesSkipsUnstatedResets(t *testing.T) {
+	t.Parallel()
 	reset := int64(42)
 	zero := int64(0)
 	got := WindowResetTimes([]QuotaWindow{{ID: "a", ResetAtMS: &reset}, {ID: "b"}, {ID: "c", ResetAtMS: &zero}})

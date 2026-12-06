@@ -17,6 +17,7 @@ import (
 )
 
 func TestCloudAuthorizationExchangesCodeAndKeepsTokensOnServer(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []string{"drive", "onedrive"} {
 		t.Run(provider, func(t *testing.T) {
 			manager, database := backupTestManager(t)
@@ -114,6 +115,7 @@ func TestCloudAuthorizationExchangesCodeAndKeepsTokensOnServer(t *testing.T) {
 	}
 }
 func TestCloudAuthorizationExpiresCancelsAndRequiresAudit(t *testing.T) {
+	t.Parallel()
 	manager, database := backupTestManager(t)
 	ctx := context.Background()
 	value, err := manager.StartOAuth(ctx, OAuthStart{Provider: "drive"})
@@ -148,6 +150,7 @@ func TestCloudAuthorizationExpiresCancelsAndRequiresAudit(t *testing.T) {
 	}
 }
 func TestProviderOAuthConfigurationUsesRegisteredIdentityAndScopedAccess(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []string{"drive", "onedrive"} {
 		config, err := providerOAuthConfig(context.Background(), OAuthStart{Provider: provider})
 		if err != nil {
@@ -173,6 +176,7 @@ func (fn oauthRoundTripFunc) RoundTrip(request *http.Request) (*http.Response, e
 }
 
 func TestOneDriveAuthorizationDiscoversDefaultDriveWithoutExposingToken(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{`{"id":"default-drive","driveType":"personal"}`, `{"id":"default-drive","driveType":"business"}`, `{"id":"default-drive","driveType":"documentLibrary"}`, `{"driveType":"personal"}`, `{"id":"default-drive","driveType":"other"}`} {
 		client := &http.Client{Transport: oauthRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 			if request.URL.String() != "https://graph.microsoft.com/v1.0/me/drive?$select=id,driveType" || request.Header.Get("Authorization") != "Bearer private-fixture-token" {
@@ -193,6 +197,7 @@ func TestOneDriveAuthorizationDiscoversDefaultDriveWithoutExposingToken(t *testi
 }
 
 func TestFailedAutomaticAuthorizationStopsWaitingAndKeepsItsError(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"audit", "exchange", "drive"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := context.Background()

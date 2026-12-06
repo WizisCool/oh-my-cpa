@@ -8,6 +8,7 @@ import (
 )
 
 func TestAgentStoreRevisionAndEnvelope(t *testing.T) {
+	t.Parallel()
 	repo, cipher := testRepository(t)
 	store := AgentStore{repo, cipher}
 	ctx := context.Background()

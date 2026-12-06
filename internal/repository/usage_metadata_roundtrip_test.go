@@ -36,6 +36,7 @@ const rawCommandCodePayload = `{"accounting_version":2,"alias":"fixture-alias",`
 // persistence exactly, while the list projection still omits it; a unit test on
 // either half alone cannot prove that round trip.
 func TestRequestMetadataSurvivesIngestAndPersistence(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	event, err := usage.DecodeEvent(rawCommandCodePayload, "default", time.Now())
 	if err != nil {
@@ -122,6 +123,7 @@ func TestRequestMetadataSurvivesIngestAndPersistence(t *testing.T) {
 // which shares the insert projection but has its own transaction and sanitizing
 // boundary.
 func TestCommitUsageDecodedKeepsRequestMetadata(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	written, err := repo.AppendUsageInbox(context.Background(), "default", "http_pull",
 		[]string{rawCommandCodePayload}, time.Now())
@@ -184,6 +186,7 @@ func TestCommitUsageDecodedKeepsRequestMetadata(t *testing.T) {
 // the optional fields must store nothing rather than a placeholder, which is
 // what lets the console say "not captured" instead of showing a fake address.
 func TestMissingRequestMetadataStaysNull(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	raw := `{"request_id":"no-metadata","provider":"openai","model":"m","tokens":{"total_tokens":1}}`
 	event, err := usage.DecodeEvent(raw, "default", time.Now())
@@ -218,6 +221,7 @@ func derefString(value *string) string {
 }
 
 func TestStreamFlagSurvivesPersistence(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	rawStreaming := `{"request_id":"req-streaming","stream":true,"provider":"openai","model":"m","tokens":{"total_tokens":1}}`
 	rawNonStreaming := `{"request_id":"req-non-streaming","stream":false,"provider":"openai","model":"m","tokens":{"total_tokens":1}}`
@@ -273,6 +277,7 @@ func TestStreamFlagSurvivesPersistence(t *testing.T) {
 }
 
 func TestFailureClassificationPersistenceAllowlist(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	ctx := context.Background()
 	for _, test := range []struct {
@@ -316,6 +321,7 @@ func TestFailureClassificationPersistenceAllowlist(t *testing.T) {
 // decode and insert: the status and the upstream body are what make a failure
 // diagnosable once CPA no longer holds a log file for it.
 func TestFailureDetailSurvivesIngestAndPersistence(t *testing.T) {
+	t.Parallel()
 	repo := usageTestRepository(t)
 	raw := `{"request_id":"fixture-failed-1","failed":true,"model":"fixture-model","timestamp":"2026-10-01T00:00:00Z",` +
 		`"fail":{"status_code":502,"code":"force_cooldown","body":"{\"error\":{\"code\":\"server_is_overloaded\"}}"},` +

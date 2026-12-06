@@ -1,5 +1,6 @@
 import { getAppConfig } from '../types/config';
 import { createLiveChannel, createPageActivityMonitor, type ChannelDeps, type LiveChannelState } from './liveChannel';
+import { registerTestResetter } from '../utils/testReset';
 
 /**
  * The live usage channel: one server-sent event stream per tab that says "stored
@@ -79,6 +80,10 @@ export function createLiveReadPolicy() {
 }
 
 let sharedChannel: ReturnType<typeof createUsageLiveChannel> | null = null;
+
+registerTestResetter(() => {
+  sharedChannel = null;
+});
 
 /** The tab's one channel, created on first use. */
 export function usageLiveChannel() {

@@ -11,6 +11,7 @@ import (
 // upper bound has to be inclusive: a value of exactly 2^63 used to pass the guard
 // and then convert to a negative int64.
 func TestToInt64RejectsTheRoundedMaxInt64Boundary(t *testing.T) {
+	t.Parallel()
 	const twoToTheSixtyThree = 9223372036854775808.0
 
 	if got, ok := toInt64(twoToTheSixtyThree); ok {
@@ -42,6 +43,7 @@ func TestToInt64RejectsTheRoundedMaxInt64Boundary(t *testing.T) {
 // which is not a period at all - and a provider that meters a short window would have it
 // described as no window.
 func TestWindowPeriodNameKeepsShortWindowsReadable(t *testing.T) {
+	t.Parallel()
 	for _, one := range []struct {
 		seconds float64
 		want    string
@@ -62,6 +64,7 @@ func TestWindowPeriodNameKeepsShortWindowsReadable(t *testing.T) {
 }
 
 func TestResolveCodexPlanTierNamesCurrentPlans(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		planType  string
 		wantTier  string
@@ -94,6 +97,7 @@ func TestResolveCodexPlanTierNamesCurrentPlans(t *testing.T) {
 }
 
 func TestParseCodexUsageReadsAccountCredits(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		credits string
@@ -122,6 +126,7 @@ func TestParseCodexUsageReadsAccountCredits(t *testing.T) {
 }
 
 func TestStandardWindowIdentityNamesCustomDurations(t *testing.T) {
+	t.Parallel()
 	id, label, kind := standardWindowIdentity(8*3600, "five_hour", "5小时用量上限 (5-Hour)")
 	if id != "custom_8h" || label != "8小时用量上限 (8h)" || kind != "custom" {
 		t.Fatalf("standardWindowIdentity(8h) = (%q, %q, %q), want (custom_8h, 8小时用量上限 (8h), custom)", id, label, kind)
@@ -133,6 +138,7 @@ func TestStandardWindowIdentityNamesCustomDurations(t *testing.T) {
 }
 
 func TestParseCodexUsagePreservesProMaxIdentity(t *testing.T) {
+	t.Parallel()
 	for _, rawType := range []string{"promax", "pro-max", "pro_max", "  ProMax  "} {
 		t.Run(rawType, func(t *testing.T) {
 			for _, field := range []string{"plan_type", "planType"} {
@@ -150,6 +156,7 @@ func TestParseCodexUsagePreservesProMaxIdentity(t *testing.T) {
 }
 
 func TestParseCodexUsagePreservesExactCustomDurationAndCycleRange(t *testing.T) {
+	t.Parallel()
 	resetAt := time.Date(2026, 10, 21, 20, 0, 0, 0, time.UTC)
 	resetSec := resetAt.Unix()
 	nowMS := resetAt.Add(-time.Hour).UnixMilli()
@@ -187,6 +194,7 @@ func TestParseCodexUsagePreservesExactCustomDurationAndCycleRange(t *testing.T) 
 }
 
 func TestParseCodexResetCreditsHandlesNumericTimestampsAndCountFallback(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`{
 		"credits": [
 			{

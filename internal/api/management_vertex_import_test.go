@@ -7,6 +7,7 @@ import (
 )
 
 func TestVertexImportForwardsTheKeyAndReportsOnlyItsIdentity(t *testing.T) {
+	t.Parallel()
 	var forwardedKey, forwardedLocation string
 	upstream := func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")

@@ -168,6 +168,7 @@ func startRankingAPITestServer(t *testing.T, serverID string) (*http.Client, str
 }
 
 func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
+	t.Parallel()
 	const cpaServerID = "550e8400-e29b-41d4-a716-446655440000"
 	client, baseURL, repo, fakeRanking, capturedSecret := startRankingAPITestServer(t, cpaServerID)
 
@@ -316,6 +317,7 @@ func TestManagementRankingFullHTTPFlowAndSecretRedaction(t *testing.T) {
 }
 
 func TestManagementRankingDemoModeIsolation(t *testing.T) {
+	t.Parallel()
 	handler := demoHandler(t, "/omc")
 	srv := httptest.NewServer(handler.Router())
 	t.Cleanup(srv.Close)
@@ -370,6 +372,7 @@ func TestManagementRankingDemoModeIsolation(t *testing.T) {
 }
 
 func TestWriteRankingErrorClassification(t *testing.T) {
+	t.Parallel()
 	var h Handler
 	cases := []struct {
 		name       string

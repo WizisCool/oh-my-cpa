@@ -14,6 +14,7 @@ import (
 )
 
 func TestClientUsesManagementAuthorizationAndDecodesResponses(t *testing.T) {
+	t.Parallel()
 	const key = "management-secret"
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/v0/management/codex-api-key" {
@@ -45,6 +46,7 @@ func TestClientUsesManagementAuthorizationAndDecodesResponses(t *testing.T) {
 }
 
 func TestClientAuthFilesDecodesV7ObservationsAndMetadata(t *testing.T) {
+	t.Parallel()
 	const key = "management-secret"
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/v8/management/credentials" {
@@ -76,6 +78,7 @@ func TestClientAuthFilesDecodesV7ObservationsAndMetadata(t *testing.T) {
 }
 
 func TestClientAuthFilesDecodesOptionalClaudePlanMetadata(t *testing.T) {
+	t.Parallel()
 	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v8/management/credentials" {
 			t.Errorf("request path = %q", r.URL.Path)
@@ -110,6 +113,7 @@ func TestClientAuthFilesDecodesOptionalClaudePlanMetadata(t *testing.T) {
 }
 
 func TestClientAuthFilesToleratesUnexpectedTimeFieldShapes(t *testing.T) {
+	t.Parallel()
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = writer.Write([]byte(`{"files":[
 			{"name":"rfc3339.json","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","last_refresh":"2026-01-03T00:00:00Z"},
@@ -145,6 +149,7 @@ func TestClientAuthFilesToleratesUnexpectedTimeFieldShapes(t *testing.T) {
 }
 
 func TestClientAuthFileMutationsUseFixedEndpoints(t *testing.T) {
+	t.Parallel()
 	type observation struct {
 		method   string
 		path     string
@@ -222,6 +227,7 @@ func TestClientAuthFileMutationsUseFixedEndpoints(t *testing.T) {
 }
 
 func TestClientDoesNotLeakKeyInHTTPError(t *testing.T) {
+	t.Parallel()
 	const key = "management-secret"
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusUnauthorized)
@@ -248,6 +254,7 @@ func TestClientDoesNotLeakKeyInHTTPError(t *testing.T) {
 }
 
 func TestClientApiCall(t *testing.T) {
+	t.Parallel()
 	const key = "management-secret"
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/v8/management/requests/api-call" {
@@ -286,6 +293,7 @@ func TestClientApiCall(t *testing.T) {
 }
 
 func TestClientApiCallNormalizedBody(t *testing.T) {
+	t.Parallel()
 	// 1. JSON object shape
 	respObj := ApiCallResponse{
 		StatusCode: 200,
@@ -308,6 +316,7 @@ func TestClientApiCallNormalizedBody(t *testing.T) {
 }
 
 func TestNewClientValidatesURLAndKey(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		base string
@@ -327,6 +336,7 @@ func TestNewClientValidatesURLAndKey(t *testing.T) {
 }
 
 func TestListAllConfiguredModels(t *testing.T) {
+	t.Parallel()
 	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -400,6 +410,7 @@ func TestListAllConfiguredModels(t *testing.T) {
 // providers that happened to answer would prune the rates of the ones that did not
 // - and the refusal has to keep the original failures reachable for `errors.As`.
 func TestConfiguredModelCatalogKeepsItsFailuresTypeable(t *testing.T) {
+	t.Parallel()
 	// Everything answers, so the aggregate carries exactly the one failure under
 	// test rather than a pile of unrelated ones.
 	newGateway := func(status int) *httptest.Server {
@@ -473,6 +484,7 @@ func TestConfiguredModelCatalogKeepsItsFailuresTypeable(t *testing.T) {
 }
 
 func TestPricingEndpointHostDoesNotCarryCredentials(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct{ input, want string }{
 		{"https://ignored:ignored@api.deepseek.example.test:8443/v1?token=ignored", "api.deepseek.example.test"},
 		{"https://api.example.test/v1", "api.example.test"},
@@ -485,6 +497,7 @@ func TestPricingEndpointHostDoesNotCarryCredentials(t *testing.T) {
 }
 
 func TestConfiguredModelRoutesRetainPrefixesAndAliases(t *testing.T) {
+	t.Parallel()
 	routes := configuredModelRoutes([]ModelAlias{{Name: " gpt-5 ", Alias: " fast "}, {Name: "claude-sonnet"}, {Alias: "invalid"}}, "team")
 	if len(routes) != 2 || routes[0].UpstreamModel != "gpt-5" || routes[0].CallPoint != "team/fast" || routes[1].CallPoint != "team/claude-sonnet" {
 		t.Fatalf("routes = %#v", routes)
@@ -492,6 +505,7 @@ func TestConfiguredModelRoutesRetainPrefixesAndAliases(t *testing.T) {
 }
 
 func TestServerIDReadsEndpointNormalizesAndFallsBackToHeader(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		raw  string
 		want string
@@ -569,6 +583,7 @@ func TestServerIDReadsEndpointNormalizesAndFallsBackToHeader(t *testing.T) {
 }
 
 func TestAuthFileIDTokenDecodesRawJWTAndNestedOpenAIClaims(t *testing.T) {
+	t.Parallel()
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{
 		"email":"owner@example.test",
@@ -600,6 +615,7 @@ func TestAuthFileIDTokenDecodesRawJWTAndNestedOpenAIClaims(t *testing.T) {
 }
 
 func TestReleaseSessionAffinityClientContract(t *testing.T) {
+	t.Parallel()
 	var seenMethod, seenPath, seenQuery string
 	var status int
 	var responseBody string

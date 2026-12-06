@@ -163,6 +163,7 @@ func indexOf(value, substring string) int {
 // page uses, including the failure case: the two products have separate feeds and one
 // failing must not blank the other.
 func TestReleaseEndpointsReportBothProductsIndependently(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, feed := startReleaseTestServer(t)
 	feed.releases = newStubFeed().releases
 	feed.fail = map[string]error{"router-for-me/CLIProxyAPI": fmt.Errorf("the release feed answered status 503")}
@@ -223,6 +224,7 @@ func TestReleaseEndpointsReportBothProductsIndependently(t *testing.T) {
 }
 
 func TestReleaseEndpointServesMergedLogForTheInterval(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, feed := startReleaseTestServer(t)
 	feed.releases = newStubFeed().releases
 
@@ -268,6 +270,7 @@ func TestReleaseEndpointServesMergedLogForTheInterval(t *testing.T) {
 }
 
 func TestReleaseEndpointRefusesAnUnknownProduct(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, _ := startReleaseTestServer(t)
 	resp, err := client.Get(baseURL + "/management/system/releases?product=windsurf")
 	if err != nil {
@@ -295,6 +298,7 @@ func TestReleaseEndpointRefusesAnUnknownProduct(t *testing.T) {
 // an operator-issued rebuild must be admitted, reported as a background job, and
 // answered with measured sizes rather than a claim that it worked.
 func TestMaintenanceEndpointRebuildsAndReportsMeasuredResult(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, _ := startReleaseTestServer(t)
 	ctx := context.Background()
 
@@ -402,6 +406,7 @@ func TestMaintenanceEndpointRebuildsAndReportsMeasuredResult(t *testing.T) {
 // owns is the handler's answer: given a service that reports a job already running, the route must
 // refuse with 409 and a body naming the reason.
 func TestMaintenanceRefusesASecondJobWhileOneRuns(t *testing.T) {
+	t.Parallel()
 	_, _, repo, _ := startReleaseTestServer(t)
 	handler := NewHandler(config.Config{BasePath: "/omc", Version: "v0.1.0-dev"}, repo, nil, nil, nil)
 	handler.SetMaintenance(stubMaintenanceManager{
@@ -429,6 +434,7 @@ func TestMaintenanceRefusesASecondJobWhileOneRuns(t *testing.T) {
 // TestMaintenanceRefusesAnUndersizedDisk is the other admission refusal, and it is the one an
 // operator acts on: the message names the measured requirement rather than only a status code.
 func TestMaintenanceRefusesAnUndersizedDisk(t *testing.T) {
+	t.Parallel()
 	_, _, repo, _ := startReleaseTestServer(t)
 	handler := NewHandler(config.Config{BasePath: "/omc", Version: "v0.1.0-dev"}, repo, nil, nil, nil)
 	handler.SetMaintenance(stubMaintenanceManager{
@@ -488,6 +494,7 @@ func (s stubMaintenanceManager) Launch(context.Context, repository.MaintenanceRe
 func (s stubMaintenanceManager) Release(context.Context, repository.MaintenanceReservation) {}
 
 func TestMaintenanceCheckpointReadsSQLiteCounters(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _, _ := startReleaseTestServer(t)
 	resp, err := client.Post(baseURL+"/management/system/maintenance/checkpoint", "application/json", nil)
 	if err != nil {
@@ -541,6 +548,7 @@ func TestMaintenanceCheckpointReadsSQLiteCounters(t *testing.T) {
 // surface, and the routes must say so with a 503 rather than answering an empty log - which a
 // reader would take as "nothing has been published".
 func TestSystemRoutesRefuseWithoutTheirService(t *testing.T) {
+	t.Parallel()
 	_, _, repo, _ := startReleaseTestServer(t)
 
 	// The same repository, no release service and no maintenance service.
@@ -595,6 +603,7 @@ func TestSystemRoutesRefuseWithoutTheirService(t *testing.T) {
 // which is why admission can be audited before launching without risking a wait on the
 // gate: at the moment it is audited, nothing holds it.
 func TestMaintenanceAdmissionAndCompletionAreBothAudited(t *testing.T) {
+	t.Parallel()
 	client, baseURL, repo, _ := startReleaseTestServer(t)
 	ctx := context.Background()
 
@@ -698,6 +707,7 @@ func auditEventsFor(t *testing.T, repo *repository.Repository, ctx context.Conte
 // JSON keys, the counters in their own fields rather than swapped, the reason as a code, and a
 // checkpoint that was never read as null rather than as zero counters.
 func TestMaintenanceStatusWireFields(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name   string
 		status repository.MaintenanceStatus

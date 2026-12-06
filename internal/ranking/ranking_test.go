@@ -16,7 +16,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,6 +36,7 @@ const testServerID2 = "660e8400-e29b-41d4-a716-446655440000"
 var minimalWebP = []byte{'R', 'I', 'F', 'F', 0x16, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P', 'V', 'P', '8', ' ', 0x0a, 0x00, 0x00, 0x00, 0x30, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x01, 0x00, 0x01, 0x00}
 
 func TestValidateAndNormalizeServiceURL(t *testing.T) {
+	t.Parallel()
 	validCases := map[string]string{
 		"":                                   DefaultServiceURL,
 		"  ":                                 DefaultServiceURL,
@@ -80,6 +80,7 @@ func TestValidateAndNormalizeServiceURL(t *testing.T) {
 }
 
 func TestBuildDailyReportModelFoldingAndWeightedAverages(t *testing.T) {
+	t.Parallel()
 	agg := []repository.RankingModelAggregate{
 		{
 			Model:           "openai/GPT-5",
@@ -170,6 +171,7 @@ func TestBuildDailyReportModelFoldingAndWeightedAverages(t *testing.T) {
 }
 
 func TestBuildDailyReportDropsOutOfRangeDurationAverages(t *testing.T) {
+	t.Parallel()
 	agg := []repository.RankingModelAggregate{
 		{
 			Model:          "sub-ms-ttft",
@@ -241,6 +243,7 @@ func TestBuildDailyReportDropsOutOfRangeDurationAverages(t *testing.T) {
 }
 
 func TestBuildDailyReportCapsAt1024Models(t *testing.T) {
+	t.Parallel()
 	agg := make([]repository.RankingModelAggregate, 0, 1100)
 	for i := 0; i < 1100; i++ {
 		agg = append(agg, repository.RankingModelAggregate{
@@ -535,10 +538,12 @@ func writeFakeErr(w http.ResponseWriter, status int, code, msg string) {
 	})
 }
 
+var rankingTestDBCounter atomic.Uint64
+
 func setupTestRankingService(t *testing.T, serverURL string, nowRef *time.Time, serverIDRef *string, ingestActive *bool) (*Service, *repository.Repository) {
 	t.Helper()
 	ctx := context.Background()
-	db, err := repository.Open(ctx, filepath.Join(t.TempDir(), "ranking-svc.db"))
+	db, err := repository.Open(ctx, fmt.Sprintf("file:omc_ranking_%d?mode=memory&cache=shared", rankingTestDBCounter.Add(1)))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -595,6 +600,7 @@ func seedUsageEvent(t *testing.T, repo *repository.Repository, id, model string,
 }
 
 func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fake := newFakeRankingServer(t)
 	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
@@ -808,6 +814,7 @@ func TestRankingFullLifecycleSyncConflictsWithdrawRejoinAndSecurity(t *testing.T
 }
 
 func TestRankingRegressionHoldAndExpiredDayAndIngestDisabled(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fake := newFakeRankingServer(t)
 	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
@@ -871,6 +878,7 @@ func TestRankingRegressionHoldAndExpiredDayAndIngestDisabled(t *testing.T) {
 }
 
 func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fake := newFakeRankingServer(t)
 	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
@@ -987,6 +995,7 @@ func TestRankingErrorCodesGzipAndResetSafety(t *testing.T) {
 }
 
 func TestRankingDeploymentEndpointDoesNotReuseOldBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	oldServer, newServer := newFakeRankingServer(t), newFakeRankingServer(t)
 	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
@@ -1060,6 +1069,7 @@ func TestRankingDeploymentEndpointDoesNotReuseOldBinding(t *testing.T) {
 }
 
 func TestRankingSyncResendsPendingOverrideAndSkipsPrunedDays(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fake := newFakeRankingServer(t)
 	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
@@ -1128,6 +1138,7 @@ func TestRankingSyncResendsPendingOverrideAndSkipsPrunedDays(t *testing.T) {
 }
 
 func TestRankingUpstreamErrorCodeSanitization(t *testing.T) {
+	t.Parallel()
 	resp := &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{}}
 	up := parseUpstreamError(resp, []byte(`{"error":{"code":"unknown_custom_leak_secret","message":"Bearer sk-secret"}}`), "sk-secret")
 	if up.Code != "ranking_upstream_error" {
@@ -1148,6 +1159,7 @@ func TestRankingUpstreamErrorCodeSanitization(t *testing.T) {
 }
 
 func TestRankingRegistrationGateSkipsPendingAndAbortsActivationOnGateFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fake := newFakeRankingServer(t)
 	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
@@ -1189,6 +1201,7 @@ func TestRankingRegistrationGateSkipsPendingAndAbortsActivationOnGateFailure(t *
 }
 
 func TestRankingLeaderboardRejectsMismatchedBoardOrPeriod(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -1213,6 +1226,7 @@ func TestRankingLeaderboardRejectsMismatchedBoardOrPeriod(t *testing.T) {
 }
 
 func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// 1. Oversized (100 KiB) HTTP 413 error page preserves HTTP 413 *UpstreamError instead of transport error.
@@ -1449,6 +1463,7 @@ func TestRankingCodeRabbitHardeningRegressions(t *testing.T) {
 }
 
 func TestRankingUnsavedConflictHoldBlocksResendUntilPersisted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fake := newFakeRankingServer(t)
 	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
@@ -1604,6 +1619,7 @@ func requireLeaderboard(t *testing.T, label string, got leaderboardResult, wantM
 }
 
 func TestRankingLeaderboardRevalidationsAnsweringOutOfOrderKeepTheNewestCopy(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) (*leaderboardGate, *Service, *time.Time) {
 		t.Helper()
 		gate, url := newLeaderboardGate(t)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestPublicURLRemovesCredentialsQueryAndFragment(t *testing.T) {
+	t.Parallel()
 	got := PublicURL("HTTPS://user:pass@example.test/v1/?api_key=fixture#secret")
 	if got != "https://example.test/v1" {
 		t.Fatalf("public URL = %q", got)
@@ -22,6 +23,7 @@ func TestPublicURLRemovesCredentialsQueryAndFragment(t *testing.T) {
 }
 
 func TestFingerprintFailsClosedWithoutFingerprinter(t *testing.T) {
+	t.Parallel()
 	if got := FingerprintOrRedacted(nil, "test", "fixture-secret"); got != RedactedValue {
 		t.Fatalf("fallback fingerprint = %q", got)
 	}
@@ -39,6 +41,7 @@ func TestFingerprintFailsClosedWithoutFingerprinter(t *testing.T) {
 }
 
 func TestRedactJSONAndText(t *testing.T) {
+	t.Parallel()
 	raw := `{"api_key":"fixture-api-key","headers":{"Authorization":"Bearer fixture-token"},"proxy_url":"https://u:p@example.test?token=fixture-token","message":"Authorization: Bearer fixture-token"}`
 	redacted, err := RedactJSON([]byte(raw))
 	if err != nil {
@@ -59,6 +62,7 @@ func TestRedactJSONAndText(t *testing.T) {
 }
 
 func TestPrivacyProjections(t *testing.T) {
+	t.Parallel()
 	if got := MaskIP("10.20.30.40"); got == nil || *got != "10.20.30.0/24" {
 		t.Fatalf("masked IPv4 = %v", got)
 	}
@@ -76,6 +80,7 @@ func TestPrivacyProjections(t *testing.T) {
 // because the second pass answered nil for its own output and the column was
 // written NULL.
 func TestMaskIPIsIdempotent(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		value string
@@ -114,6 +119,7 @@ func TestMaskIPIsIdempotent(t *testing.T) {
 // TestMaskForwardedForIsIdempotent covers the second masking pass for the
 // forwarded chain, which has its own hop-selection rule to preserve.
 func TestMaskForwardedForIsIdempotent(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		value string
@@ -140,6 +146,7 @@ func TestMaskForwardedForIsIdempotent(t *testing.T) {
 }
 
 func TestNormalizeClientAddresses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		value string
@@ -177,6 +184,7 @@ func TestNormalizeClientAddresses(t *testing.T) {
 // publishes. It is a method-prefixed request line, not a URL and not a bare
 // path, so an endpoint-only extractor dropped it and left the field blank.
 func TestPublicEndpointAcceptsRequestLines(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		value string
@@ -218,6 +226,7 @@ func TestPublicEndpointAcceptsRequestLines(t *testing.T) {
 }
 
 func TestMaskSecretKeepsOnlyRecognisableEdges(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		value string
@@ -297,6 +306,7 @@ func TestMaskSecretKeepsOnlyRecognisableEdges(t *testing.T) {
 // because the real ones do: `sk-` for OpenAI and Anthropic, `ghp_`/`gho_`/`ghs_` for GitHub,
 // `glpat-` for GitLab, `xoxb-` for Slack.
 func TestRedactTextCatchesBareVendorPrefixes(t *testing.T) {
+	t.Parallel()
 	redacted := []string{
 		"upstream refused ghp_ABCDEFGHIJKLMNOPQRST",
 		"upstream refused gho_ABCDEFGHIJKLMNOPQRST",

@@ -195,6 +195,12 @@ func (g *writeGate) enterMaintenance(ctx context.Context) error {
 	return g.acquire(ctx, true)
 }
 
+func (g *writeGate) queuedCounts() (writers, maintenance int) {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	return len(g.writerQueue), len(g.maintenanceQueue)
+}
+
 // acquire queues for the requested side and waits until it is granted or the
 // caller's context ends.
 func (g *writeGate) acquire(ctx context.Context, maintenance bool) error {

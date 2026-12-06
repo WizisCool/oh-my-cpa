@@ -14,6 +14,7 @@ import (
 var outboundTestDBCounter atomic.Uint64
 
 func TestProxyPolicy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := repository.Open(ctx, fmt.Sprintf("file:omc_outbound_%d?mode=memory&cache=shared", outboundTestDBCounter.Add(1)))
 	if err != nil {
@@ -72,6 +73,7 @@ func TestProxyPolicy(t *testing.T) {
 }
 
 func TestProxyValidation(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"", "ftp://proxy", "http://proxy/path", "http://proxy?password=secret", "http://proxy:65536", "http://user:%5Bredacted%5D@proxy:8080"} {
 		if err := Validate(repository.OutboundProxySettings{Mode: ModeProxy, URL: raw}); err == nil {
 			t.Fatalf("accepted %q", raw)

@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { registerTestResetter } from '../../src/shared/utils/testReset';
 import type { ArchivedCredentialItem, ArchivedProviderItem } from '../../src/shared/types/identityDirectory';
 import { PROVIDER_ICONS_PREFERENCE, parseProviderIcons } from '../../src/shared/types/providerIcons';
 import { MODEL_ICONS_PREFERENCE, parseModelIcons } from '../../src/shared/types/modelIcons';
@@ -275,7 +276,7 @@ export function installOmcApi(seed: Partial<OmcState> = {}): OmcApi {
   return api;
 }
 
-/** Called by `setup.ts` after each test. */
+/** Called after each test via `registerTestResetter` or `setup.ts`. */
 export function finishOmcApi() {
   const api = current;
   current = undefined;
@@ -283,3 +284,5 @@ export function finishOmcApi() {
     throw new Error(`Requests no in-memory OMC route answered:\n  ${api.unexpected.join('\n  ')}`);
   }
 }
+
+registerTestResetter(finishOmcApi);

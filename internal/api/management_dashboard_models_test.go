@@ -42,6 +42,7 @@ func seriesSum(group dashboardModelUsage) int64 {
 }
 
 func TestBuildModelUsageRanksByTokensAndFoldsTheRemainder(t *testing.T) {
+	t.Parallel()
 	rows := []repository.UsageModelBucketRow{
 		modelRow("a", 0, 100), modelRow("b", 0, 200), modelRow("c", 0, 300),
 		modelRow("d", 0, 400), modelRow("e", 0, 500), modelRow("f", 0, 600), modelRow("g", 0, 700),
@@ -89,6 +90,7 @@ func TestBuildModelUsageRanksByTokensAndFoldsTheRemainder(t *testing.T) {
 }
 
 func TestBuildModelUsageTieBreaksByModelName(t *testing.T) {
+	t.Parallel()
 	// Equal volumes are ordinary - two aliases of one model, or a window where one request
 	// hit each - and without a total order the ranking would follow map iteration, so the
 	// legend would reshuffle under the operator on every poll while describing the same data.
@@ -105,6 +107,7 @@ func TestBuildModelUsageTieBreaksByModelName(t *testing.T) {
 }
 
 func TestBuildModelUsageDoesNotFoldWhenTheTopNIsNotExceeded(t *testing.T) {
+	t.Parallel()
 	// Exactly five models is not "more than five": an empty folded group would draw a
 	// zero-angle slice and a legend row naming nothing.
 	usage := buildModelUsage(modelWindow(modelTestFrom, modelTestTo, modelTestMS), []repository.UsageModelBucketRow{
@@ -128,6 +131,7 @@ func TestBuildModelUsageDoesNotFoldWhenTheTopNIsNotExceeded(t *testing.T) {
 // would be reserved - and a deployment may legitimately serve a model whose name collides with
 // whatever that label is. A name-based test would merge real traffic into the remainder.
 func TestBuildModelUsageKeepsAFoldedNameDistinctFromARealModel(t *testing.T) {
+	t.Parallel()
 	rows := []repository.UsageModelBucketRow{modelRow("其他模型", 0, 9_000)}
 	for index := 0; index < dashboardModelTopN; index++ {
 		rows = append(rows, modelRow("model-"+string(rune('a'+index)), 0, int64(1000-index)))
@@ -159,6 +163,7 @@ func TestBuildModelUsageKeepsAFoldedNameDistinctFromARealModel(t *testing.T) {
 }
 
 func TestBuildModelUsageZeroFillsEveryGroupAcrossTheWindow(t *testing.T) {
+	t.Parallel()
 	// A model that went quiet halfway through must draw a line down to the axis, not a line
 	// that stops: a series with missing buckets reads as absent data rather than as a model
 	// that stopped being used.
@@ -182,6 +187,7 @@ func TestBuildModelUsageZeroFillsEveryGroupAcrossTheWindow(t *testing.T) {
 }
 
 func TestBuildModelUsageGridCoversTheWindowsOpeningBucket(t *testing.T) {
+	t.Parallel()
 	// A custom window's start is not bucket-aligned, so the alignment matters: the grid is
 	// floored to the bucket *containing* the window start rather than to the first boundary at
 	// or after it. Starting at the next boundary would leave the window's opening minutes with
@@ -213,6 +219,7 @@ func TestBuildModelUsageGridCoversTheWindowsOpeningBucket(t *testing.T) {
 }
 
 func TestNearestModelBucketKeepsAnOutOfGridBucketOnTheSeries(t *testing.T) {
+	t.Parallel()
 	// The fallback itself, exercised directly: floor alignment means the query's buckets and the
 	// grid normally coincide, and a resolution that *panicked* or returned a position outside the
 	// series on the rare disagreement would take the whole dashboard down rather than misplace one
@@ -230,6 +237,7 @@ func TestNearestModelBucketKeepsAnOutOfGridBucketOnTheSeries(t *testing.T) {
 }
 
 func TestBuildModelUsageHandlesAnEmptyWindow(t *testing.T) {
+	t.Parallel()
 	// No traffic at all: the response must be an empty list rather than a single zero slice,
 	// which the donut would draw as a ring with no angle and the legend as a category the
 	// window does not have.
@@ -243,6 +251,7 @@ func TestBuildModelUsageHandlesAnEmptyWindow(t *testing.T) {
 }
 
 func TestBuildModelUsageHandlesAWindowShorterThanOneBucket(t *testing.T) {
+	t.Parallel()
 	// A custom range can be arbitrarily short. The grid then holds a single bucket, and the
 	// fold and the containment checks must still hold.
 	window := modelWindow(modelTestFrom+1_000, modelTestFrom+2_000, modelTestMS)

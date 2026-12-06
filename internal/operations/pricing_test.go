@@ -39,6 +39,7 @@ func (candidateFailingPricing) Candidates(context.Context, []pricing.ModelPrice)
 // pricing_list also backs the pricing_set and pricing_delete previews, so a
 // candidate lookup that fails must leave the list readable.
 func TestPriceListSurvivesAFailedCandidateLookup(t *testing.T) {
+	t.Parallel()
 	service := &Service{Pricing: candidateFailingPricing{prices: []pricing.ModelPrice{{Model: "claude-sonnet", Source: pricing.SourceManual}}}}
 	page, err := service.ListPrices(context.Background(), PriceQuery{})
 	if err != nil {
@@ -144,6 +145,7 @@ func pricingExecutor(t *testing.T) *capability.Executor {
 // A refused price is corrected by the agent before the operator is asked, so the
 // refusal has to say which field was wrong on both adapters.
 func TestPricingSetRefusalsNameWhatToChange(t *testing.T) {
+	t.Parallel()
 	executor := pricingExecutor(t)
 	for _, adapter := range []string{"agent", "mcp"} {
 		principal := capability.Principal{ID: "administrator", Adapter: adapter, IsAdmin: true}
@@ -175,6 +177,7 @@ func TestPricingSetRefusalsNameWhatToChange(t *testing.T) {
 }
 
 func TestPricingQuoteDryRunsAProposalOnItsOwnClock(t *testing.T) {
+	t.Parallel()
 	service := &Service{Pricing: newBookPricing()}
 	start, end, rate := 30, 830, 1.0
 	proposed := &PriceInput{Model: "deepseek-chat", Mode: pricing.ModeCustom, Prompt: 2, Completion: 8,
@@ -228,6 +231,7 @@ func TestPricingQuoteDryRunsAProposalOnItsOwnClock(t *testing.T) {
 }
 
 func TestPricingCatalogSearchPutsTheExactIdFirst(t *testing.T) {
+	t.Parallel()
 	service := &Service{Pricing: newBookPricing()}
 	page, err := service.SearchPricingCatalog(context.Background(), CatalogSearchInput{Query: "deepseek chat"})
 	if err != nil || page.Total != 2 || page.HasMore || len(page.Items) != 2 || page.Items[0].ID != "deepseek/deepseek-chat" {
@@ -245,6 +249,7 @@ func TestPricingCatalogSearchPutsTheExactIdFirst(t *testing.T) {
 }
 
 func TestPricingOverviewCountsModesAndWithholdsTheSyncError(t *testing.T) {
+	t.Parallel()
 	service := &Service{Pricing: newBookPricing()}
 	overview, err := service.OverviewPricing(context.Background(), OffsetInput{})
 	if err != nil {
@@ -266,6 +271,7 @@ func TestPricingOverviewCountsModesAndWithholdsTheSyncError(t *testing.T) {
 }
 
 func TestPricingReadsAreOfferedToBothAdapters(t *testing.T) {
+	t.Parallel()
 	executor := pricingExecutor(t)
 	for _, adapter := range []string{"agent", "mcp"} {
 		principal := capability.Principal{ID: "administrator", Adapter: adapter, IsAdmin: true}
@@ -290,6 +296,7 @@ func TestPricingReadsAreOfferedToBothAdapters(t *testing.T) {
 // The breakdown is declared from repository types that were shaped for HTTP, so
 // its inferred schema has to accept what the repository actually returns.
 func TestRequestCostBreakdownResultsPassTheirOwnSchema(t *testing.T) {
+	t.Parallel()
 	definition, err := pricingExecutor(t).Registry.Lookup("requests_cost_breakdown", capability.Principal{Adapter: "mcp", IsAdmin: true})
 	if err != nil {
 		t.Fatal(err)
@@ -313,6 +320,7 @@ func TestRequestCostBreakdownResultsPassTheirOwnSchema(t *testing.T) {
 }
 
 func TestRequestProjectionPreservesCanonicalEvidence(t *testing.T) {
+	t.Parallel()
 	for _, accounting := range []*usage.TokenAccounting{nil, {Version: 2, Status: "complete", RawTokens: usage.TokenStats{InputTokens: 100, OutputTokens: 30, ReasoningTokens: 10, TotalTokens: 140}}} {
 		status := "legacy"
 		if accounting != nil {
@@ -327,6 +335,7 @@ func TestRequestProjectionPreservesCanonicalEvidence(t *testing.T) {
 }
 
 func TestRequestDetailsExposeStructuredEvidenceOnlyOnSingleReads(t *testing.T) {
+	t.Parallel()
 	executor := pricingExecutor(t)
 	store := executor.Store
 	if err := store.Repo.UpsertInstance(context.Background(), domain.CPAInstance{ID: "default", Name: "Fixture", BaseURL: "http://127.0.0.1:8317", ManagementKeyCiphertext: []byte{0}, ManagementKeyNonce: []byte{0}, Status: "unknown"}); err != nil {
@@ -386,6 +395,7 @@ func TestRequestDetailsExposeStructuredEvidenceOnlyOnSingleReads(t *testing.T) {
 }
 
 func TestPricingWriteRevisionsCoverHistoricalObservedModels(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	database, err := repository.Open(ctx, filepath.Join(t.TempDir(), "historical-pricing.db"))
 	if err != nil {
@@ -501,6 +511,7 @@ func TestPricingWriteRevisionsCoverHistoricalObservedModels(t *testing.T) {
 }
 
 func TestPricingOverviewIncludesEndpointProvenanceOnSuggestions(t *testing.T) {
+	t.Parallel()
 	service := &Service{Pricing: newBookPricing()}
 	overview, err := service.OverviewPricing(context.Background(), OffsetInput{})
 	if err != nil {

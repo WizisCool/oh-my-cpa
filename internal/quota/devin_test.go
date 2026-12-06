@@ -10,6 +10,7 @@ import (
 )
 
 func TestBuildDevinQuotaRequestBodyCarriesTheCredentialMarker(t *testing.T) {
+	t.Parallel()
 	body, err := BuildDevinQuotaRequestBody()
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +37,7 @@ func TestBuildDevinQuotaRequestBodyCarriesTheCredentialMarker(t *testing.T) {
 }
 
 func TestDevinQuotaTargetIsAllowlisted(t *testing.T) {
+	t.Parallel()
 	if !IsAllowedQuotaURL(DevinSeatStatusURL) {
 		t.Fatalf("Devin seat status URL must be in the quota allowlist: %s", DevinSeatStatusURL)
 	}
@@ -46,6 +48,7 @@ func TestDevinQuotaTargetIsAllowlisted(t *testing.T) {
 }
 
 func TestDetectProviderRecognizesDevin(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ fileType, provider string }{
 		{"devin", ""},
 		{"", "devin"},
@@ -63,6 +66,7 @@ func TestDetectProviderRecognizesDevin(t *testing.T) {
 // fetchDevinQuota is exercised through the service so the request CPA receives is
 // asserted, not just the payload builder.
 func TestFetchDevinQuotaSendsTheSeatStatusRequest(t *testing.T) {
+	t.Parallel()
 	var received management.ApiCallRequest
 	client := &mockCPAClient{
 		apiCallFunc: func(_ context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
@@ -100,6 +104,7 @@ func TestFetchDevinQuotaSendsTheSeatStatusRequest(t *testing.T) {
 }
 
 func TestFetchDevinQuotaSurfacesUpstreamFailures(t *testing.T) {
+	t.Parallel()
 	client := &mockCPAClient{
 		apiCallFunc: func(_ context.Context, _ management.ApiCallRequest) (management.ApiCallResponse, error) {
 			return management.ApiCallResponse{StatusCode: 401, Body: []byte(`{"message":"invalid credentials"}`)}, nil

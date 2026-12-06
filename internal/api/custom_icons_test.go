@@ -12,6 +12,7 @@ import (
 )
 
 func TestCustomIconHTTPCRUDAndCaching(t *testing.T) {
+	t.Parallel()
 	client, baseURL, _ := startDashboardTestServer(t, nil)
 	base := baseURL + "/omc/api/v1/custom-icons"
 	imageData := base64.StdEncoding.EncodeToString([]byte(`<svg viewBox="0 0 24 24"><circle r="10"/></svg>`))
