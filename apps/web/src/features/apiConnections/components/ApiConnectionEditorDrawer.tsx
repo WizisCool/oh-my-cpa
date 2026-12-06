@@ -3,7 +3,16 @@ import { ConnectionPoolEditor } from './ConnectionPoolEditor';
 import { EMPTY_CONNECTION_POOL_DRAFT, buildConnectionPool } from './connectionPool';
 import { AutoComplete } from '@/shared/components/ui/autocomplete';
 import { Field } from '@/shared/components/ui/field';
-import { Select } from '@/shared/components/ui/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectRoot,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@/shared/components/ui/select';
+import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Checkbox } from '@/shared/components/ui/checkbox';
@@ -15,11 +24,11 @@ import type { MessageKey } from '../../../shared/i18n/catalog';
 import { useCustomIcons } from '../../../shared/hooks/useCustomIcons';
 import { usePluginOAuthLogos } from '../../../shared/hooks/usePluginOAuthLogos';
 import { customIconID } from '../../../shared/types/customIcons';
-import { ProviderMark } from '../../../shared/components/LobeIcon';
+import { LobeIcon, ProviderMark } from '../../../shared/components/LobeIcon';
 import { getProviderDefaultIcon } from '../../../shared/types/providerIconIds';
 import { maskKeyText } from '../../../shared/utils/maskKey';
 import { modelOptionsFor } from '../../../shared/utils/modelOptions';
-import { PROVIDER_FAMILIES, lookupProviderFamily } from '../../../shared/types/providerFamilies';
+import { PROVIDER_FAMILIES, lookupProviderFamily, type ProviderFamilyMeta } from '../../../shared/types/providerFamilies';
 import type { useApiConnectionManagement } from './useApiConnectionManagement';
 import { EditorSection } from './EditorSection';
 import { Fold } from '../../../shared/components/common/Fold';
@@ -129,6 +138,9 @@ interface ApiConnectionEditorDrawerProps extends Pick<
   | 'handleCloseApiConnectionDrawer'
   | 'handleSaveApiConnection'
 > {}
+
+const PRIMARY_PROVIDER_FAMILIES = PROVIDER_FAMILIES.filter((family) => !family.isSecondary);
+const SECONDARY_PROVIDER_FAMILIES = PROVIDER_FAMILIES.filter((family) => family.isSecondary);
 
 const THINKING_LEVEL_OPTIONS: readonly { value: string; labelKey: MessageKey }[] = [
   { value: 'none', labelKey: 'pro.level_none' },
@@ -261,13 +273,14 @@ export function ApiConnectionEditorDrawer({
     ? customIcons.data?.find((icon) => icon.id === selectedCustomID)?.name ?? t('pro.field_icon')
     : formIcon;
 
-  // The picker's options come from the family registry, so a family the console
-  // manages cannot appear in one control and not the other.
-  const familyOptions = PROVIDER_FAMILIES.map((family) => ({
-    label: `${t(family.labelKey)} (${family.id})`,
-    value: family.id,
-  }));
+  const [isMoreFamiliesOpen, setIsMoreFamiliesOpen] = React.useState(false);
   const familyMeta = lookupProviderFamily(formFamily);
+  const renderFamilyLabel = (family: ProviderFamilyMeta) => (
+    <>
+      <LobeIcon iconId={family.iconId} size={15} variant="mono" />
+      {t(family.labelKey)}
+    </>
+  );
   const supportsModelImage = familyMeta?.supportsModelImage ?? false;
   const modelOptionFields = familyMeta?.modelOptionFields ?? [];
   const policyOverrideCount = countPolicyOverrides(formPolicy, formBehavior, familyMeta?.behaviorSwitches) + (formConnectionPool.isConfigured ? 1 : 0);
@@ -319,7 +332,7 @@ export function ApiConnectionEditorDrawer({
       <AppDrawer
         widthKey="provider_editor"
         title={t(editingApiConnection ? 'pro.editor_edit_title' : 'pro.editor_add_title', {
-          family: familyDisplayNames[formFamily] || formFamily,
+          family: familyDisplayNames[formFamily] || (familyMeta ? t(familyMeta.labelKey) : formFamily),
         })}
         open={isApiConnectionDrawerOpen}
         onClose={handleCloseApiConnectionDrawer}
@@ -392,10 +405,20 @@ export function ApiConnectionEditorDrawer({
                   ? t('pro.family_change_hint')
                   : undefined}
               >
-                <Select
+                <SelectRoot
                   id={`${fieldIdPrefix}-family`}
                   value={formFamily}
-                  onChange={(val) => {
+                  disabled={createApiConnectionMutation.isPending || updateApiConnectionMutation.isPending}
+                  onOpenChange={(open) => {
+                    // Sync expansion on open rather than collapsing mid-close, so
+                    // switching off a secondary protocol never unmounts the item
+                    // while Base UI's popup is still closing.
+                    if (open) {
+                      setIsMoreFamiliesOpen(Boolean(lookupProviderFamily(formFamily)?.isSecondary));
+                    }
+                  }}
+                  onValueChange={(val) => {
+                    if (!val) return;
                     setFormFamily(val);
                     modelFetchSeqRef.current += 1;
                     setEndpointModels([]);
@@ -405,9 +428,59 @@ export function ApiConnectionEditorDrawer({
                       setFormIcon(getProviderDefaultIcon(val, formName, formBaseURL));
                     }
                   }}
-                  disabled={createApiConnectionMutation.isPending || updateApiConnectionMutation.isPending}
-                  options={familyOptions}
-                />
+                >
+                  <SelectTrigger
+                    id={`${fieldIdPrefix}-family`}
+                    className={styles['protocol-select']}
+                    disabled={createApiConnectionMutation.isPending || updateApiConnectionMutation.isPending}
+                  >
+                    <SelectValue>
+                      {(current: string | null) => {
+                        const selected = lookupProviderFamily(current ?? undefined);
+                        return lineSlotChildren(
+                          selected ? renderFamilyLabel(selected) : (current ?? ''),
+                          'glyph-label is-clipped',
+                        );
+                      }}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent
+                    footer={
+                      !isMoreFamiliesOpen && SECONDARY_PROVIDER_FAMILIES.length > 0 ? (
+                        <div className={styles['protocol-more-footer']}>
+                          <button
+                            type="button"
+                            className={styles['protocol-more-btn']}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => setIsMoreFamiliesOpen(true)}
+                          >
+                            <span className="glyph-label">{t('pro.family_show_more')}</span>
+                            <DownOutlined className={styles['protocol-more-caret']} />
+                          </button>
+                        </div>
+                      ) : undefined
+                    }
+                  >
+                    {PRIMARY_PROVIDER_FAMILIES.map((family) => (
+                      <SelectItem key={family.id} value={family.id}>
+                        {renderFamilyLabel(family)}
+                      </SelectItem>
+                    ))}
+                    {isMoreFamiliesOpen && (
+                      <>
+                        <SelectSeparator />
+                        {SECONDARY_PROVIDER_FAMILIES.map((family) => (
+                          <SelectItem key={family.id} value={family.id}>
+                            {renderFamilyLabel(family)}
+                          </SelectItem>
+                        ))}
+                      </>
+                    )}
+                    {formFamily && !familyMeta && (
+                      <SelectItem value={formFamily}>{formFamily}</SelectItem>
+                    )}
+                  </SelectContent>
+                </SelectRoot>
               </Field>
             </div>
             <div>
@@ -422,7 +495,7 @@ export function ApiConnectionEditorDrawer({
                     setFormIcon(getProviderDefaultIcon(formFamily, val, formBaseURL));
                   }
                 }}
-                  placeholder={t('pro.field_name_ph')}
+                  placeholder={t(familyMeta?.namePlaceholderKey ?? 'pro.field_name_ph')}
                 />
               </Field>
             </div>
@@ -430,10 +503,16 @@ export function ApiConnectionEditorDrawer({
 
           {/* Base URL */}
           <Field
-            required={lookupProviderFamily(formFamily)?.requiresBaseURL ?? false}
+            required={familyMeta?.requiresBaseURL ?? false}
             label={t('pro.field_base_url')}
             htmlFor={`${fieldIdPrefix}-base-url`}
-            extra={t('pro.field_base_url_desc')}
+            extra={t(
+              familyMeta
+                ? familyMeta.baseURLIncludesV1
+                  ? 'pro.field_base_url_desc_with_v1'
+                  : 'pro.field_base_url_desc_no_v1'
+                : 'pro.field_base_url_desc',
+            )}
           >
             <Input
               id={`${fieldIdPrefix}-base-url`}
@@ -448,7 +527,7 @@ export function ApiConnectionEditorDrawer({
                   setFormIcon(getProviderDefaultIcon(formFamily, formName, val));
                 }
               }}
-              placeholder={t('pro.field_base_url_ph')}
+              placeholder={familyMeta?.baseURLPlaceholder ?? 'https://example.com/v1'}
             />
           </Field>
 

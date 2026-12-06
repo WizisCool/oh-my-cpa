@@ -176,7 +176,7 @@ it('saves a changed protocol with the original identity and refreshes migrated i
     const protocol = await screen.findByRole('combobox', { name: 'Driver / Protocol' });
     expect((protocol as HTMLInputElement).disabled).toBe(false);
     await openSelect(protocol);
-    fireEvent.click(await screen.findByText('Codex (Response) (codex)'));
+    fireEvent.click(await screen.findByText('OpenAI Responses'));
     expect(screen.queryByText(/Saving creates a separate connection for each key/)).toBeNull();
     expect(await screen.findByText(/Applies the selected protocol on save/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -303,7 +303,7 @@ it('associates every single-control Field label with its focusable control in Ap
     fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
 
     const family = await screen.findByRole('combobox', { name: 'Driver / Protocol' });
-    const name = screen.getByRole('textbox', { name: 'Connection Display Name' }) as HTMLInputElement;
+    const name = screen.getByRole('textbox', { name: 'Display Name' }) as HTMLInputElement;
     const baseUrl = screen.getByRole('textbox', { name: 'Endpoint Base URL' }) as HTMLInputElement;
     const website = screen.getByRole('textbox', { name: 'Website' }) as HTMLInputElement;
     const prefix = screen.getByRole('textbox', { name: 'Prefix' }) as HTMLInputElement;
@@ -312,7 +312,7 @@ it('associates every single-control Field label with its focusable control in Ap
 
     // Confirm DOM <label htmlFor> lookup matches the exact same focusable controls.
     expect(screen.getByLabelText(/Driver \/ Protocol/)).toBe(family);
-    expect(screen.getByLabelText(/Connection Display Name/)).toBe(name);
+    expect(screen.getByLabelText(/Display Name/)).toBe(name);
     expect(screen.getByLabelText(/Endpoint Base URL/)).toBe(baseUrl);
     expect(screen.getByLabelText('Website')).toBe(website);
     expect(screen.getByLabelText('Prefix')).toBe(prefix);
@@ -344,5 +344,82 @@ it('associates every single-control Field label with its focusable control in Ap
     expect(screen.getByRole('alert').textContent).toBeTruthy();
     fireEvent.change(website, { target: { value: 'https://relay.example.test' } });
     expect(websiteField.hasAttribute('data-invalid')).toBe(false);
+  } finally { view.unmount(); }
+});
+
+it('shows five primary protocols by default, reveals secondary drivers via Show more, renders mono icons, and updates name & Base URL guidance per protocol', async () => {
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  installOmcApi({ providers: [PROVIDER] });
+  const view = renderWithOmc(<Editor />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
+    const protocol = await screen.findByRole('combobox', { name: 'Driver / Protocol' });
+    const displayName = screen.getByRole('textbox', { name: 'Display Name' }) as HTMLInputElement;
+    const baseUrl = screen.getByRole('textbox', { name: 'Endpoint Base URL' }) as HTMLInputElement;
+
+    // Default openai-compatibility (OpenAI Chat Completions) requires /v1 and carries its own name placeholder.
+    expect(displayName.placeholder).toBe('e.g. DeepSeek / OpenRouter');
+    expect(baseUrl.placeholder).toBe('https://example.com/v1');
+    expect(screen.getByText(/including the \/v1 path/i)).toBeTruthy();
+
+    const listbox = await openSelect(protocol);
+    const defaultOptions = Array.from(listbox.querySelectorAll('[role="option"]')).map((node) => node.textContent?.trim());
+    expect(defaultOptions).toEqual([
+      'OpenAI Chat Completions',
+      'OpenAI Responses',
+      'Anthropic Messages',
+      'Gemini GenerateContent',
+      'Gemini Interactions',
+    ]);
+    // Every visible option renders a monochrome brand mark (CSS mask, never color <img>).
+    expect(listbox.querySelectorAll('[role="option"] [data-remote-image]').length).toBe(5);
+    expect(listbox.querySelectorAll('[role="option"] img').length).toBe(0);
+    expect(listbox.querySelector('[role="option"] [data-remote-image] span[style*="codex.svg"]')).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'Vertex AI' })).toBeNull();
+
+    // Expanding "Show more" keeps the dropdown open and reveals xAI, Meta Muse, and Vertex AI with mono icons.
+    const showMore = screen.getByRole('button', { name: 'Show more' });
+    fireEvent.click(showMore);
+    const expandedOptions = Array.from(listbox.querySelectorAll('[role="option"]')).map((node) => node.textContent?.trim());
+    expect(expandedOptions).toEqual([
+      'OpenAI Chat Completions',
+      'OpenAI Responses',
+      'Anthropic Messages',
+      'Gemini GenerateContent',
+      'Gemini Interactions',
+      'xAI (Grok)',
+      'Meta Muse',
+      'Vertex AI',
+    ]);
+    expect(listbox.querySelectorAll('[role="option"] [data-remote-image]').length).toBe(8);
+    expect(listbox.querySelectorAll('[role="option"] img').length).toBe(0);
+    expect(listbox.querySelector('[role="option"] [data-remote-image] span[style*="vertexai.svg"]')).toBeTruthy();
+    expect(listbox.querySelector('[role="option"] [data-remote-image] span[style*="meta.svg"]')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+
+    // Switching to Vertex AI switches name placeholder, Base URL placeholder, and concise no-/v1 description.
+    fireEvent.click(screen.getByRole('option', { name: 'Vertex AI' }));
+    expect(protocol.textContent?.trim()).toBe('Vertex AI');
+    expect(displayName.placeholder).toBe('e.g. Vertex AI / ZenMux');
+    expect(baseUrl.placeholder).toBe('https://example.com');
+    const baseUrlDesc = screen.getByText(/without \/v1/i).textContent ?? '';
+    expect(baseUrlDesc).not.toMatch(/appends the version path/i);
+
+    // Reopening while a secondary protocol is selected keeps secondary options visible.
+    const reopened = await openSelect(protocol);
+    expect(Array.from(reopened.querySelectorAll('[role="option"]')).map((node) => node.textContent?.trim())).toContain('Vertex AI');
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+
+    // Switching to Anthropic Messages updates name placeholder, keeps no-/v1 guidance, and collapses secondary protocols on next open.
+    fireEvent.click(screen.getByRole('option', { name: 'Anthropic Messages' }));
+    expect(protocol.textContent?.trim()).toBe('Anthropic Messages');
+    expect(displayName.placeholder).toBe('e.g. Anthropic / Kimi');
+    expect(baseUrl.placeholder).toBe('https://example.com');
+    expect(screen.getByText(/without \/v1/i)).toBeTruthy();
+
+    const reopenedPrimary = await openSelect(protocol);
+    expect(reopenedPrimary.querySelectorAll('[role="option"]').length).toBe(5);
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
   } finally { view.unmount(); }
 });

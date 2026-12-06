@@ -40,6 +40,43 @@
 
 /* ── fields ──────────────────────────────────────────────────────────────── */
 
+.protocol-select {
+  width: 100%;
+}
+
+.protocol-more-footer {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: var(--hairline) solid var(--border-soft);
+}
+
+.protocol-more-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+
+.protocol-more-btn:hover {
+  background: var(--hover-inset);
+  color: var(--fg);
+}
+
+.protocol-more-caret {
+  font-size: 11px; /* glyph */
+}
+
 .full-width {
   width: 100%;
 }
