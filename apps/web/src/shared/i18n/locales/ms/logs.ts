@@ -190,6 +190,8 @@ export default {
   'audit.action.system.database.import.inspect.completed': "Mengesahkan sandaran pangkalan data",
   'audit.action.system.database.restore': "Meminta pemulihan pangkalan data",
   'audit.action.system.database.restore.completed': "Memulihkan pangkalan data",
+  'audit.action.system.database.rebuild': "Meminta pembinaan semula pangkalan data luar talian",
+  'audit.action.system.database.rebuild.completed': "Membina semula pangkalan data secara luar talian",
   'audit.action.system.database.delete': "Mengalih keluar operasi sandaran pangkalan data",
   "audit.action.system.diagnostics": "Mengeksport diagnostik",
   "audit.action.maintenance": "Penyelenggaraan pangkalan data: {name}",

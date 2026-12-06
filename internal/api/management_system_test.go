@@ -265,14 +265,14 @@ func TestDiagnosticsBundleCarriesWhatThePageStoppedShowing(t *testing.T) {
 	// The facts the page no longer shows.
 	for _, key := range []string{
 		"schema_version", "page_size", "page_count", "freelist_count",
-		"free_page_bytes", "used_bytes", "journal_mode",
+		"free_page_bytes", "used_bytes", "journal_mode", "auto_vacuum", "cache_size",
 	} {
 		if _, present := database[key]; !present {
 			t.Errorf("the diagnostics bundle is missing %q, which the page no longer reports either", key)
 		}
 	}
 	// A setting a connection declined to answer must be absent, not fabricated as zero.
-	for _, key := range []string{"synchronous", "foreign_keys", "busy_timeout_ms"} {
+	for _, key := range []string{"synchronous", "foreign_keys", "busy_timeout_ms", "cache_size", "mmap_size"} {
 		if value, present := database[key]; present && value == nil {
 			t.Errorf("%q is present but null; an unanswered setting should be absent", key)
 		}

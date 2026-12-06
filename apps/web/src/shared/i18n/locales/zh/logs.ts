@@ -187,6 +187,8 @@ export default {
   'audit.action.system.database.import.inspect.completed': "已验证数据库备份",
   'audit.action.system.database.restore': "请求恢复数据库",
   'audit.action.system.database.restore.completed': "已恢复数据库",
+  'audit.action.system.database.rebuild': "请求离线重建数据库",
+  'audit.action.system.database.rebuild.completed': "已完成离线重建数据库",
   'audit.action.system.database.delete': "已移除数据库备份操作",
   'audit.action.system.diagnostics': '导出诊断包',
   'audit.action.maintenance': '数据库维护：{name}',

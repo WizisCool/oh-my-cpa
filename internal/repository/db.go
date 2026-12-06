@@ -40,8 +40,22 @@ type OpenOption func(*openConfig) error
 type openConfig struct {
 	cipher               *appcrypto.Cipher
 	backup               BackupConfig
+	tuning               SQLiteTuning
 	migrateUntil         int
 	disableFastBootstrap bool
+}
+
+// WithSQLiteTuning overrides per-connection SQLite memory pragmas (cache_size
+// and optional mmap_size). Zero CacheSizeMB uses DefaultSQLiteCacheSizeMB.
+func WithSQLiteTuning(tuning SQLiteTuning) OpenOption {
+	return func(config *openConfig) error {
+		normalized, err := tuning.normalize()
+		if err != nil {
+			return err
+		}
+		config.tuning = normalized
+		return nil
+	}
 }
 
 // withMigrationsUntil stops Open's migration at a version, so an upgrade test
@@ -109,6 +123,7 @@ type DB struct {
 
 	cipher    *appcrypto.Cipher
 	backup    BackupConfig
+	tuning    SQLiteTuning
 	path      string
 	driver    string
 	writeGate *writeGate
@@ -157,14 +172,15 @@ func Open(ctx context.Context, databasePath string, options ...OpenOption) (*DB,
 		}
 	}
 
-	// busy_timeout and WAL are connection settings; the URI applies them to
-	// every pooled connection opened by modernc.org/sqlite. The pool is opened
-	// through this package's gated driver, which is what makes a maintenance job
-	// and a writer unable to overlap - see writegate.go for why that boundary is
-	// at the driver rather than in the call sites. Preserve an existing SQLite URI
-	// query (notably file::memory:?cache=shared).
+	tuning, err := config.tuning.normalize()
+	if err != nil {
+		return nil, fmt.Errorf("configure SQLite tuning: %w", err)
+	}
+	// busy_timeout and ordered connection setup pragmas (page_size -> auto_vacuum ->
+	// foreign_keys -> journal_mode -> synchronous -> cache_size -> analysis_limit ->
+	// optional mmap_size) are applied inside gatedConnector below the write gate.
+	// Preserve an existing SQLite URI query (notably file::memory:?cache=shared).
 	registerGatedDriver()
-	dsn := gatedDSN(databasePath)
 	// One gate per DB. Every pool derived from this value - the application pool and the
 	// maintenance service's own connection - receives the same gate, so they exclude each
 	// other while a different database is unaffected.
@@ -174,14 +190,14 @@ func Open(ctx context.Context, databasePath string, options ...OpenOption) (*DB,
 	// deliberate and cheap to rely on, because a process runs one Open; stating it here keeps
 	// the contract honest instead of implying a per-path registry that does not exist.
 	gate := &writeGate{}
-	database := openGatedPool(dsn, gate)
+	database := openGatedPool(databasePath, tuning, gate)
 	database.SetMaxOpenConns(1)
 	database.SetMaxIdleConns(1)
 	if err := database.PingContext(ctx); err != nil {
 		database.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
-	wrapped := &DB{SQL: database, cipher: config.backup.Cipher, backup: config.backup, path: databasePath, driver: gatedDriverName, writeGate: gate, migrateUntil: config.migrateUntil, disableFastBootstrap: config.disableFastBootstrap}
+	wrapped := &DB{SQL: database, cipher: config.backup.Cipher, backup: config.backup, tuning: tuning, path: databasePath, driver: gatedDriverName, writeGate: gate, migrateUntil: config.migrateUntil, disableFastBootstrap: config.disableFastBootstrap}
 	if wrapped.cipher == nil {
 		wrapped.cipher = config.cipher
 	}
@@ -413,6 +429,36 @@ func (db *DB) Migrate(ctx context.Context) error {
 			}
 		}
 		freshBootstrapMu.Unlock()
+	} else {
+		// Existing databases that just applied migrations may have added or
+		// rebuilt indexes; refresh sqlite_stat1 under DefaultSQLiteAnalysisLimit
+		// without failing startup if optimization returns an error.
+		if err := db.OptimizeQueryPlanner(ctx, true); err != nil {
+			slog.WarnContext(ctx, "post-migration query planner optimization failed", "error", err)
+		}
+	}
+	return nil
+}
+
+// OptimizeQueryPlanner updates SQLite query-planner statistics (sqlite_stat1)
+// under DefaultSQLiteAnalysisLimit so large tables finish in milliseconds and
+// sqlite_stat4 sample histograms stay empty. When includeUnanalyzed is true,
+// PRAGMA optimize(0x10002) also analyzes tables that have no sqlite_stat1 entry
+// yet; otherwise plain PRAGMA optimize checks only tables queried on this
+// connection whose row count changed materially.
+func (db *DB) OptimizeQueryPlanner(ctx context.Context, includeUnanalyzed bool) error {
+	if db == nil || db.SQL == nil {
+		return errors.New("database is not initialized")
+	}
+	if _, err := db.SQL.ExecContext(ctx, fmt.Sprintf(`PRAGMA analysis_limit = %d`, DefaultSQLiteAnalysisLimit)); err != nil {
+		return fmt.Errorf("set SQLite analysis_limit: %w", err)
+	}
+	statement := `PRAGMA optimize`
+	if includeUnanalyzed {
+		statement = `PRAGMA optimize(0x10002)`
+	}
+	if _, err := db.SQL.ExecContext(ctx, statement); err != nil {
+		return fmt.Errorf("optimize SQLite query planner: %w", err)
 	}
 	return nil
 }

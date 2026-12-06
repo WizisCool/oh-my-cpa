@@ -27,11 +27,14 @@ type DatabaseFacts struct {
 	// AutoVacuum is SQLite's mode number: 0 none, 1 full, 2 incremental. In
 	// incremental mode the maintenance loop returns free pages after retention.
 	AutoVacuum int64
-	// Synchronous and ForeignKeys are connection-level settings observed through
-	// PRAGMA, reported as absent when the database cannot answer for them.
+	// Synchronous, ForeignKeys, BusyTimeout, CacheSize and MmapSize are
+	// connection-level settings observed through PRAGMA, reported as absent when
+	// the database cannot answer for them.
 	Synchronous   *int64
 	ForeignKeys   *int64
 	BusyTimeout   *int64
+	CacheSize     *int64
+	MmapSize      *int64
 	SchemaVersion int64
 	// Integrity is set only when an integrity check was actually requested.
 	Integrity string
@@ -97,6 +100,8 @@ func (r *Repository) ReadDatabaseFacts(ctx context.Context) (DatabaseFacts, erro
 	facts.Synchronous = readOptionalPragma(ctx, r, `PRAGMA synchronous`)
 	facts.ForeignKeys = readOptionalPragma(ctx, r, `PRAGMA foreign_keys`)
 	facts.BusyTimeout = readOptionalPragma(ctx, r, `PRAGMA busy_timeout`)
+	facts.CacheSize = readOptionalPragma(ctx, r, `PRAGMA cache_size`)
+	facts.MmapSize = readOptionalPragma(ctx, r, `PRAGMA mmap_size`)
 
 	if err := r.SQL().QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&facts.SchemaVersion); err != nil {
 		return facts, fmt.Errorf("read schema version: %w", err)

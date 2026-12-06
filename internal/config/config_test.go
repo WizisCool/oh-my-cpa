@@ -1,11 +1,13 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -81,7 +83,7 @@ func clearConfigEnv(t *testing.T) {
 		"OMCPA_PUBLIC_URL", "OMCPA_VERSION", "OMCPA_CPA_BASE_URL", "OMCPA_CPA_USAGE_ADDR",
 		"OMCPA_CPA_MANAGEMENT_KEY", "OMCPA_TRUSTED_PROXY_CIDRS", DemoModeEnv, "PORT",
 		"OMCPA_UPDATE_CHECK_ENABLED", "OMCPA_OMC_REPO", "OMCPA_CPA_REPO", DefaultLanguageEnv,
-		"OMCPA_RANKING_SERVICE_URL",
+		"OMCPA_RANKING_SERVICE_URL", "OMCPA_SQLITE_CACHE_SIZE_MB", "OMCPA_SQLITE_MMAP_SIZE_MB",
 	} {
 		t.Setenv(name, "")
 	}
@@ -116,6 +118,44 @@ func TestLoadLeavesSelfHostDefaultsAlone(t *testing.T) {
 	}
 	if len(cfg.TrustedProxyCIDRs) != 0 {
 		t.Fatalf("trusted proxies defaulted to %v, want none", cfg.TrustedProxyCIDRs)
+	}
+	if cfg.SQLite.CacheSizeMB != DefaultSQLiteCacheSizeMB || cfg.SQLite.MmapSizeMB != DefaultSQLiteMmapSizeMB {
+		t.Fatalf("sqlite defaults = %+v, want cache=%d mmap=%d", cfg.SQLite, DefaultSQLiteCacheSizeMB, DefaultSQLiteMmapSizeMB)
+	}
+}
+
+func TestLoadSQLiteConfig(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("OMCPA_SQLITE_CACHE_SIZE_MB", "64")
+	t.Setenv("OMCPA_SQLITE_MMAP_SIZE_MB", "256")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load valid sqlite config: %v", err)
+	}
+	if cfg.SQLite.CacheSizeMB != 64 || cfg.SQLite.MmapSizeMB != 256 {
+		t.Fatalf("sqlite config = %+v, want cache=64 mmap=256", cfg.SQLite)
+	}
+
+	for _, invalid := range []struct {
+		env, value string
+		wantErr    error
+	}{
+		{"OMCPA_SQLITE_CACHE_SIZE_MB", "1", nil},
+		{"OMCPA_SQLITE_CACHE_SIZE_MB", "2048", nil},
+		{"OMCPA_SQLITE_CACHE_SIZE_MB", "abc", strconv.ErrSyntax},
+		{"OMCPA_SQLITE_MMAP_SIZE_MB", "-1", nil},
+		{"OMCPA_SQLITE_MMAP_SIZE_MB", "4096", nil},
+		{"OMCPA_SQLITE_MMAP_SIZE_MB", "64m", strconv.ErrSyntax},
+	} {
+		clearConfigEnv(t)
+		t.Setenv(invalid.env, invalid.value)
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), invalid.env) {
+			t.Fatalf("%s=%q error = %v, want error naming %s", invalid.env, invalid.value, err, invalid.env)
+		}
+		if invalid.wantErr != nil && !errors.Is(err, invalid.wantErr) {
+			t.Fatalf("%s=%q error = %v, want errors.Is(_, %v)", invalid.env, invalid.value, err, invalid.wantErr)
+		}
 	}
 }
 

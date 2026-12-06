@@ -39,6 +39,8 @@ Docker 容器仅能读取其 Compose `environment:` 段显式传入的变量。�
 | `OMCPA_BASE_PATH` | `/` | 子路径前缀，默认挂在根路径 `/`；子路径会自动规范化并去掉末尾斜杠 |
 | `OMCPA_DEFAULT_LANGUAGE` | 未设置（跟随浏览器） | 为控制台设定全局默认语言：支持任意已注册的控制台语言 ID（如 `zh`、`en` 等，完整清单见 [`LANGUAGES`](../../../apps/web/src/shared/i18n/language.ts)）或 `auto`（跟随浏览器）；用户在浏览器内手动切换过语言后以用户选择为准，填写无效值会在启动时报错并列出受支持的语言 ID |
 | `OMCPA_DATA_DIR` | `/data`（镜像）/ `./data`（二进制） | 保存 `oh-my-cpa.db` 的本地磁盘目录 |
+| `OMCPA_SQLITE_CACHE_SIZE_MB` | `32` | 单连接 SQLite 页缓存上限（MiB，`2`–`1024`），按工作集按需分配 |
+| `OMCPA_SQLITE_MMAP_SIZE_MB` | `0` | 可选的 SQLite 内存映射 I/O 上限（MiB，`0`–`2047`）；默认关闭以避免底层磁盘错误触发 `SIGBUS` |
 | `OMCPA_PUBLIC_URL` | 未设置 | 浏览器访问的完整来源地址；为 `https://` 时会话 Cookie 会带上 `Secure` 标记 |
 | `OMCPA_TRUSTED_PROXY_CIDRS` | 未设置 | 逗号分隔的受信任反向代理 CIDR，用于依据转发头识别客户端真实 IP 进行登录限流 |
 | `TZ` | 系统时区 | 服务器日历时区，详见[时区设置](../operate/time-zone.md) |

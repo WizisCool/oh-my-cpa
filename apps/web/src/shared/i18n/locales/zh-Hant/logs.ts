@@ -190,6 +190,8 @@ export default {
   'audit.action.system.database.import.inspect.completed': "已驗證資料庫備份",
   'audit.action.system.database.restore': "要求還原資料庫",
   'audit.action.system.database.restore.completed': "已還原資料庫",
+  'audit.action.system.database.rebuild': "要求離線重建資料庫",
+  'audit.action.system.database.rebuild.completed': "已完成離線重建資料庫",
   'audit.action.system.database.delete': "已移除資料庫備份操作",
   "audit.action.system.diagnostics": "匯出診斷包",
   "audit.action.maintenance": "資料庫維護：{name}",

@@ -163,6 +163,7 @@ type Config struct {
 	DatabasePath   string
 	CPA            CPAConfig
 	MasterKey      string
+	SQLite         SQLiteConfig
 	Usage          UsageConfig
 	PublicURL      string
 	Version        string
@@ -275,6 +276,54 @@ func loadDefaultLanguage() (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s must be auto or one of %s: %q", DefaultLanguageEnv, strings.Join(ConsoleLanguages, ", "), raw)
+}
+
+// SQLiteConfig controls optional SQLite connection memory settings.
+//
+// CacheSizeMB sets SQLite's per-connection page cache limit (negative KiB
+// PRAGMA cache_size), which is allocated lazily up to the active working set.
+// MmapSizeMB defaults to 0 (disabled) so container deployments never risk
+// SIGBUS crashes on storage errors unless an operator explicitly opts in.
+type SQLiteConfig struct {
+	CacheSizeMB int
+	MmapSizeMB  int
+}
+
+const (
+	DefaultSQLiteCacheSizeMB = 32
+	MinSQLiteCacheSizeMB     = 2
+	MaxSQLiteCacheSizeMB     = 1024
+	DefaultSQLiteMmapSizeMB  = 0
+	MaxSQLiteMmapSizeMB      = 2047
+)
+
+func loadSQLiteConfig() (SQLiteConfig, error) {
+	cacheSizeMB := DefaultSQLiteCacheSizeMB
+	if raw := strings.TrimSpace(os.Getenv("OMCPA_SQLITE_CACHE_SIZE_MB")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return SQLiteConfig{}, fmt.Errorf("parse OMCPA_SQLITE_CACHE_SIZE_MB %q: %w", raw, err)
+		}
+		if parsed < MinSQLiteCacheSizeMB || parsed > MaxSQLiteCacheSizeMB {
+			return SQLiteConfig{}, fmt.Errorf("OMCPA_SQLITE_CACHE_SIZE_MB must be between %d and %d: %q", MinSQLiteCacheSizeMB, MaxSQLiteCacheSizeMB, raw)
+		}
+		cacheSizeMB = parsed
+	}
+	mmapSizeMB := DefaultSQLiteMmapSizeMB
+	if raw := strings.TrimSpace(os.Getenv("OMCPA_SQLITE_MMAP_SIZE_MB")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return SQLiteConfig{}, fmt.Errorf("parse OMCPA_SQLITE_MMAP_SIZE_MB %q: %w", raw, err)
+		}
+		if parsed < 0 || parsed > MaxSQLiteMmapSizeMB {
+			return SQLiteConfig{}, fmt.Errorf("OMCPA_SQLITE_MMAP_SIZE_MB must be between 0 and %d: %q", MaxSQLiteMmapSizeMB, raw)
+		}
+		mmapSizeMB = parsed
+	}
+	return SQLiteConfig{
+		CacheSizeMB: cacheSizeMB,
+		MmapSizeMB:  mmapSizeMB,
+	}, nil
 }
 
 // UsageConfig controls the request-record pipeline that backs the dashboard and
@@ -415,6 +464,10 @@ func Load() (Config, error) {
 		// wants; a deployment sets it.
 	}
 
+	sqliteConfig, err := loadSQLiteConfig()
+	if err != nil {
+		return Config{}, err
+	}
 	usage, err := loadUsageConfig()
 	if err != nil {
 		return Config{}, err
@@ -462,6 +515,7 @@ func Load() (Config, error) {
 
 	return Config{
 		ListenAddr:        listenAddr,
+		SQLite:            sqliteConfig,
 		Usage:             usage,
 		BasePath:          basePath,
 		DataDir:           dataDir,

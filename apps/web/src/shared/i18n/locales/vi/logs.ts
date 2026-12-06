@@ -190,6 +190,8 @@ export default {
   'audit.action.system.database.import.inspect.completed': 'Đã kiểm tra bản sao lưu cơ sở dữ liệu',
   'audit.action.system.database.restore': 'Yêu cầu khôi phục cơ sở dữ liệu',
   'audit.action.system.database.restore.completed': 'Đã khôi phục cơ sở dữ liệu',
+  'audit.action.system.database.rebuild': 'Yêu cầu xây dựng lại cơ sở dữ liệu ngoại tuyến',
+  'audit.action.system.database.rebuild.completed': 'Đã xây dựng lại cơ sở dữ liệu ngoại tuyến',
   'audit.action.system.database.delete': 'Gỡ một thao tác sao lưu cơ sở dữ liệu',
   'audit.action.system.diagnostics': 'Xuất dữ liệu chẩn đoán',
   'audit.action.maintenance': 'Bảo trì cơ sở dữ liệu: {name}',

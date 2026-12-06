@@ -13,7 +13,7 @@
    - 数据目录包含紧耦合的三个文件：`oh-my-cpa.db`（主库）、`oh-my-cpa.db-wal`（预写日志）与 `oh-my-cpa.db-shm`（共享内存索引）；
    - 服务运行期间切勿直接复制 `oh-my-cpa.db` 单文件，否则会丢失尚未合并进主库的最新提交事务。
 3. **单连接串行化设计**：
-   - 应用内连接池锁定为 `MaxOpenConns(1)` / `MaxIdleConns(1)`，写操作由内存写门禁串行排队。
+   - 应用内连接池锁定为 `MaxOpenConns(1)` / `MaxIdleConns(1)`，写操作由内存写门禁串行排队；新建库使用 `page_size=16384` 与 `auto_vacuum=INCREMENTAL`，默认连接缓存为 `32 MiB`（`OMCPA_SQLITE_CACHE_SIZE_MB`），`mmap_size` 默认关闭（`OMCPA_SQLITE_MMAP_SIZE_MB`）。
 4. **演示模式数据隔离**：
    - `OMCPA_DEMO_MODE=true` 使用独立的 `oh-my-cpa-demo.db` 并在每次启动时重置，不会影响真实部署的 `oh-my-cpa.db`。
 
@@ -117,6 +117,12 @@ oh-my-cpa database restore --file /backup/recovered.omcbackup --passphrase-file 
 ## 5. 数据生命周期与空间回收
 
 - **永久聚合表（`usage_facts_15m` / `usage_facts_daily` / `usage_facts_local_daily`）**：支撑仪表盘与洞察，体积随模型与凭据组合数增长而非原始请求条数，永久保留且可随时按新时区重建。
-- **滚动请求明细与收件箱载荷**：分别受 `OMCPA_USAGE_RETENTION_DAYS`（默认 `90` 天，控制台 **OMC 设置 → 数据保留** 可实时调整）和 `OMCPA_USAGE_INBOX_RETENTION_DAYS`（默认 `7` 天）控制，仅在聚合检查点完成后才会安全清理，并配合 `incremental_vacuum` 逐步归还空闲页。
+- **滚动请求明细与收件箱载荷**：分别受 `OMCPA_USAGE_RETENTION_DAYS`（默认 `90` 天，控制台 **OMC 设置 → 数据保留** 可实时调整）和 `OMCPA_USAGE_INBOX_RETENTION_DAYS`（默认 `7` 天）控制，仅在聚合检查点完成后才会安全清理，并配合 `incremental_vacuum` 逐步归还空闲页，在每轮维护结束后执行受限 `PRAGMA optimize`（`analysis_limit=1000`）以保持查询规划器统计信息（`sqlite_stat1`）最新。
 - **不可变版本表**：价格版本（`model_price_versions` / `pricing_channel_versions`）与审计日志只增不改；每次 CPA 配置修改前均会在 `cpa_config_backups` 保留加密副本（默认留存 20 份）。
-- **人工压缩**：在控制台 **系统信息** 或停服后运行 `PRAGMA wal_checkpoint(TRUNCATE);` 与 `VACUUM;` 可回收空间并清理 WAL 文件。
+- **人工压缩与 16 KiB 无损离线重建**：在控制台 **系统信息** 可在线执行 `PRAGMA wal_checkpoint(TRUNCATE);` 与 `VACUUM;` 回收空间、在检查点预留时间充足时顺带执行受限 `PRAGMA optimize` 并升级 `auto_vacuum=INCREMENTAL`；由于 SQLite 无法在 WAL 在线模式下更改既有库的 `page_size`，如需将旧版 4 KiB 数据库无损升级为 16 KiB 页与 `auto_vacuum=INCREMENTAL`，请先停止 OMC 并确保无其他进程访问该数据库，再以 OMC 服务用户身份运行内置离线重建命令（Docker Compose 默认以 `10001:10001` 运行，无需宿主机安装 `sqlite3`；命令会先记录审计日志，再通过 `VACUUM INTO` 生成副本、执行受限 `ANALYZE` 与完整性校验、保留原文件属主后原子替换原库）：
+
+```bash
+oh-my-cpa database rebuild
+# Docker Compose 部署示例：
+docker compose run --rm --no-deps oh-my-cpa database rebuild
+```

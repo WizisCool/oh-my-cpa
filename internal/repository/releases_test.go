@@ -287,8 +287,11 @@ func TestDatabaseFactsAreObservedNotAssumed(t *testing.T) {
 	if !facts.WALEnabled() {
 		t.Fatalf("observed journal mode = %q, want wal for a file database", facts.JournalMode)
 	}
-	if facts.PageSize <= 0 || facts.PageCount <= 0 {
-		t.Fatalf("page geometry was not read: %+v", facts)
+	if facts.PageSize != DefaultSQLitePageSize || facts.PageCount <= 0 {
+		t.Fatalf("page geometry = %d (%d pages), want %d-byte pages", facts.PageSize, facts.PageCount, DefaultSQLitePageSize)
+	}
+	if facts.AutoVacuum != AutoVacuumIncremental {
+		t.Fatalf("auto_vacuum = %d, want %d", facts.AutoVacuum, AutoVacuumIncremental)
 	}
 	if facts.SchemaVersion <= 0 {
 		t.Fatalf("schema version = %d, want the applied migration count", facts.SchemaVersion)
@@ -305,6 +308,18 @@ func TestDatabaseFactsAreObservedNotAssumed(t *testing.T) {
 	}
 	if facts.BusyTimeout == nil || *facts.BusyTimeout != 5000 {
 		t.Fatalf("busy timeout = %v, want the 5000ms the DSN requests", facts.BusyTimeout)
+	}
+	if facts.CacheSize == nil || *facts.CacheSize != int64(-DefaultSQLiteCacheSizeMB*1024) {
+		t.Fatalf("cache_size = %v, want %d", facts.CacheSize, int64(-DefaultSQLiteCacheSizeMB*1024))
+	}
+	if facts.PageSize != DefaultSQLitePageSize {
+		t.Fatalf("page size = %d, want %d", facts.PageSize, DefaultSQLitePageSize)
+	}
+	if facts.CacheSize == nil || *facts.CacheSize != int64(-DefaultSQLiteCacheSizeMB*1024) {
+		t.Fatalf("cache size = %v, want %d", facts.CacheSize, -DefaultSQLiteCacheSizeMB*1024)
+	}
+	if facts.MmapSize == nil || *facts.MmapSize != 0 {
+		t.Fatalf("mmap size = %v, want 0 by default", facts.MmapSize)
 	}
 }
 

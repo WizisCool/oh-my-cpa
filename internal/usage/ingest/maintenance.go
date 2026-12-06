@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -40,6 +41,9 @@ type Maintenance struct {
 	now              func() time.Time
 	// wake asks the loop for a retention pass now: the console changed retention.
 	wake chan struct{}
+	// hasOptimizedPlanner tracks whether the initial PRAGMA optimize(0x10002)
+	// pass has run to populate sqlite_stat1 on previously unanalyzed databases.
+	hasOptimizedPlanner atomic.Bool
 
 	mu     sync.RWMutex
 	status MaintenanceStatus
@@ -281,6 +285,14 @@ func (m *Maintenance) purgeOnce(ctx context.Context) bool {
 	release, err := m.store.ReleaseFreePages(ctx, m.retentionBatches)
 	if err != nil {
 		m.recordError(fmt.Errorf("release free pages: %w", err))
+	}
+	if report.IsComplete && release.IsComplete {
+		includeUnanalyzed := !m.hasOptimizedPlanner.Load()
+		if err := m.store.OptimizeQueryPlanner(ctx, includeUnanalyzed); err != nil {
+			m.recordError(fmt.Errorf("optimize query planner: %w", err))
+		} else {
+			m.hasOptimizedPlanner.Store(true)
+		}
 	}
 	finishedAt := m.now().UTC()
 	m.mu.Lock()

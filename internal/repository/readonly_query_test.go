@@ -367,3 +367,66 @@ func TestSingleSelectFindsTheRealStatementBoundary(t *testing.T) {
 		}
 	}
 }
+
+// TestReadOnlyQueryStaysSafeAfterPlannerOptimization verifies that running
+// bounded PRAGMA optimize populates sqlite_stat1 without populating sqlite_stat4,
+// keeps every sqlite_schema table classified, refuses reads of sqlite_stat*,
+// and leaves ordinary read-only SELECT queries working cleanly.
+func TestReadOnlyQueryStaysSafeAfterPlannerOptimization(t *testing.T) {
+	t.Parallel()
+	repo := queryTestRepository(t)
+	ctx := context.Background()
+	if _, err := repo.SQL().ExecContext(ctx, `INSERT INTO cpa_instances
+		(id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, status, created_at, updated_at)
+		VALUES ('default', 'Default', 'http://localhost', 'localhost', x'00', x'00', 'ok', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().ExecContext(ctx, `INSERT INTO usage_events
+		(instance_id, event_key, api_group_key, model, timestamp_ms, created_at_ms)
+		VALUES ('default', 'opt-1', 'group-1', 'gpt-5', 1700000000000, 1700000000000),
+		       ('default', 'opt-2', 'group-1', 'claude-sonnet', 1700000001000, 1700000001000)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.OptimizeQueryPlanner(ctx, true); err != nil {
+		t.Fatalf("optimize query planner: %v", err)
+	}
+
+	var stat1Count, stat4Count int
+	if err := repo.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = 'usage_events'`).Scan(&stat1Count); err != nil || stat1Count == 0 {
+		t.Fatalf("sqlite_stat1 usage_events rows = %d (err=%v), want > 0", stat1Count, err)
+	}
+	if err := repo.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_stat4`).Scan(&stat4Count); err == nil && stat4Count != 0 {
+		t.Fatalf("sqlite_stat4 rows = %d, want 0 under bounded analysis_limit", stat4Count)
+	}
+
+	rows, err := repo.SQL().QueryContext(ctx, `SELECT name FROM sqlite_schema WHERE type = 'table'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		_, isReadable := QUERY_READABLE_TABLES[name]
+		_, isHidden := QUERY_HIDDEN_TABLES[name]
+		if isReadable == isHidden {
+			t.Errorf("post-optimize table %s must be in exactly one of QUERY_READABLE_TABLES and QUERY_HIDDEN_TABLES", name)
+		}
+	}
+
+	for _, forbidden := range []string{
+		`SELECT * FROM sqlite_stat1`,
+		`SELECT * FROM sqlite_stat4`,
+	} {
+		if _, err := repo.ReadOnlyQuery(ctx, forbidden, 10); queryCode(err) != "query_forbidden" {
+			t.Errorf("%s error = %v, want query_forbidden", forbidden, err)
+		}
+	}
+
+	result, err := repo.ReadOnlyQuery(ctx, `SELECT model FROM usage_events WHERE instance_id = 'default' ORDER BY timestamp_ms DESC`, 10)
+	if err != nil || len(result.Rows) != 2 {
+		t.Fatalf("ordinary ReadOnlyQuery after optimize = %+v, err = %v", result, err)
+	}
+}
