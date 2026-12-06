@@ -234,6 +234,9 @@
   line-height: var(--leading-normal);
   margin-top: 2px;
 }
+.settings-field-desc.is-warn {
+  color: var(--warn);
+}
 .settings-field-error {
   font-size: var(--text-caption);
   color: var(--danger);

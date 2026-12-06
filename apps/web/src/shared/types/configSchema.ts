@@ -71,6 +71,15 @@ const CLAUDE_CLOAK_CACHE_TTL_LABELS: Record<ClaudeCloakCacheTTL, MessageKey> = {
   '1h': 'cfg.claude_cloak_cache_ttl_1h',
 };
 
+export const KV_STORE_SYNC_MODES = ['sync', 'batch', 'periodic'] as const;
+export type KVStoreSyncMode = (typeof KV_STORE_SYNC_MODES)[number];
+
+const KV_STORE_SYNC_MODE_LABELS: Record<KVStoreSyncMode, MessageKey> = {
+  sync: 'cfg.kv_sync_mode_sync',
+  batch: 'cfg.kv_sync_mode_batch',
+  periodic: 'cfg.kv_sync_mode_periodic',
+};
+
 export interface ConfigFieldOption {
   /** The picker's key. */
   value: string;
@@ -84,7 +93,9 @@ export interface ConfigFieldOption {
   yamlValue?: unknown;
 }
 
-export type ConfigStringValidation = 'whole_second_duration' | 'positive_duration';
+export type ConfigStringValidation = 'whole_second_duration' | 'positive_duration' | 'min_100ms_duration';
+
+export type ConfigNumberValidation = 'unit_interval';
 
 export interface ConfigFieldDefinition {
   id: string;
@@ -98,6 +109,12 @@ export interface ConfigFieldDefinition {
   type: ConfigFieldType;
   /** Optional pre-save string validator matching CPA's config validation rules. */
   stringValidation?: ConfigStringValidation;
+  /** Optional pre-save numeric validator matching CPA's config validation rules. */
+  numberValidation?: ConfigNumberValidation;
+  /** When true, any explicit non-empty select value must match one of `options`. */
+  validateOption?: boolean;
+  /** When true, clearing the number box deletes the key instead of coercing to 0. */
+  allowEmpty?: boolean;
   /** The value is shown for context but owned outside this editor. */
   isReadOnly?: boolean;
   /**
@@ -115,6 +132,7 @@ export interface ConfigFieldDefinition {
   unitKey?: MessageKey;
   min?: number;
   max?: number;
+  step?: number;
   precision?: number;
   isSearchable?: boolean;
   options?: ConfigFieldOption[];
@@ -148,7 +166,22 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     labelKey: 'cfg.grp_service',
     descKey: 'cfg.grp_service_desc',
     variant: 'form-grid',
-    fieldIds: ['host', 'port', 'serverId', 'authDir', 'kvStoreDisabled', 'kvStorePath', 'thoughtSignatureTTL', 'trustedProxies', 'maxRequestBodyBytes', 'shutdownTimeout', 'githubToken'],
+    fieldIds: [
+      'host',
+      'port',
+      'serverId',
+      'authDir',
+      'kvStoreDisabled',
+      'kvStorePath',
+      'thoughtSignatureTTL',
+      'kvStoreSyncMode',
+      'kvStoreSyncInterval',
+      'kvStoreTtlRefreshThreshold',
+      'trustedProxies',
+      'maxRequestBodyBytes',
+      'shutdownTimeout',
+      'githubToken',
+    ],
   },
   {
     id: 'grp_apikeys',
@@ -505,6 +538,50 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     placeholder: '168h',
     stringValidation: 'whole_second_duration',
     keywords: ['kv', 'kv-store', 'thought', 'signature', 'ttl', 'cache', 'antigravity', 'lease', 'retention'],
+  },
+  {
+    id: 'kvStoreSyncMode',
+    sectionId: 'connectivity',
+    labelKey: 'cfg.f_kv_store_sync_mode',
+    descKey: 'cfg.f_kv_store_sync_mode_desc',
+    yamlPath: ['server', 'kv-store', 'sync-mode'],
+    type: 'select',
+    defaultValue: '',
+    validateOption: true,
+    options: [
+      { value: '', labelKey: 'cfg.kv_sync_mode_default' },
+      ...KV_STORE_SYNC_MODES.map((value) => ({
+        value,
+        labelKey: KV_STORE_SYNC_MODE_LABELS[value],
+      })),
+    ],
+    keywords: ['kv', 'kv-store', 'sync-mode', 'sync', 'batch', 'periodic', 'fsync', 'bbolt', 'home'],
+  },
+  {
+    id: 'kvStoreSyncInterval',
+    sectionId: 'connectivity',
+    labelKey: 'cfg.f_kv_store_sync_interval',
+    descKey: 'cfg.f_kv_store_sync_interval_desc',
+    yamlPath: ['server', 'kv-store', 'sync-interval'],
+    type: 'string',
+    defaultValue: '',
+    placeholder: '5s',
+    stringValidation: 'min_100ms_duration',
+    keywords: ['kv', 'kv-store', 'sync-interval', 'interval', 'periodic', 'bbolt', 'home'],
+  },
+  {
+    id: 'kvStoreTtlRefreshThreshold',
+    sectionId: 'connectivity',
+    labelKey: 'cfg.f_kv_store_ttl_refresh_threshold',
+    descKey: 'cfg.f_kv_store_ttl_refresh_threshold_desc',
+    yamlPath: ['server', 'kv-store', 'ttl-refresh-threshold'],
+    type: 'number',
+    defaultValue: undefined,
+    allowEmpty: true,
+    placeholder: '0',
+    step: 0.1,
+    numberValidation: 'unit_interval',
+    keywords: ['kv', 'kv-store', 'ttl', 'ttl-refresh-threshold', 'refresh', 'threshold', 'lease', 'bbolt', 'home'],
   },
   {
     id: 'apiKeys',

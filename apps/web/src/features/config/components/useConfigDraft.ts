@@ -31,8 +31,8 @@ import {
 } from './ServerIdField';
 import { formatStringMapIssue, type StringMapDraftState, type StringMapValidationIssue } from './StringMapEditor';
 import {
-  formatConfigStringIssue,
-  validateConfigStringFields,
+  formatConfigScalarIssue,
+  validateConfigScalarFields,
 } from './goDuration';
 import type { YamlSourceEditorRef } from './YamlSourceEditor';
 import { useConfirmModal, useToast } from '../../../shared/components/feedback';
@@ -85,6 +85,7 @@ export function useConfigDraft() {
   const [patternRulesIssues, setPatternRulesIssues] = React.useState<Record<string, PatternRulesValidationIssue>>({});
   const [serverIdDrafts, setServerIdDrafts] = React.useState<Record<string, ServerIdDraftState>>({});
   const [serverIdIssues, setServerIdIssues] = React.useState<Record<string, ServerIdValidationIssue>>({});
+  const [numberDrafts, setNumberDrafts] = React.useState<Record<string, string>>({});
   const [hasPendingPayloadEdits, setHasPendingPayloadEdits] = React.useState(false);
   const [unresolvedReplacePending, setUnresolvedReplacePending] = React.useState<UnresolvedReplacePendingEntry[]>([]);
   const [payloadResetVersion, setPayloadResetVersion] = React.useState(0);
@@ -97,6 +98,7 @@ export function useConfigDraft() {
   const stringMapIssuesRef = React.useRef<Record<string, StringMapValidationIssue>>({});
   const patternRulesIssuesRef = React.useRef<Record<string, PatternRulesValidationIssue>>({});
   const serverIdIssuesRef = React.useRef<Record<string, ServerIdValidationIssue>>({});
+  const numberDraftsRef = React.useRef<Record<string, string>>({});
   const hasLivePendingPositionsRef = React.useRef(false);
   const unresolvedReplacePendingRef = React.useRef<UnresolvedReplacePendingEntry[]>([]);
   const hasPendingPayloadEditsRef = React.useRef(false);
@@ -147,6 +149,11 @@ export function useConfigDraft() {
     serverIdIssuesRef.current = {};
     setServerIdDrafts({});
     setServerIdIssues({});
+  }, []);
+
+  const clearNumberDraftState = React.useCallback(() => {
+    numberDraftsRef.current = {};
+    setNumberDrafts({});
   }, []);
 
   const setStringMapDraft = React.useCallback((fieldId: string, state: StringMapDraftState | null) => {
@@ -244,6 +251,22 @@ export function useConfigDraft() {
     setServerIdIssues(next);
   }, []);
 
+  const setNumberDraft = React.useCallback((fieldId: string, raw: string | null) => {
+    const prev = numberDraftsRef.current;
+    if (raw === null || raw === '') {
+      if (!Object.prototype.hasOwnProperty.call(prev, fieldId)) return;
+      const next = { ...prev };
+      delete next[fieldId];
+      numberDraftsRef.current = next;
+      setNumberDrafts(next);
+      return;
+    }
+    if (prev[fieldId] === raw) return;
+    const next = { ...prev, [fieldId]: raw };
+    numberDraftsRef.current = next;
+    setNumberDrafts(next);
+  }, []);
+
   const viewModeRef = React.useRef(viewMode);
   viewModeRef.current = viewMode;
 
@@ -297,6 +320,7 @@ export function useConfigDraft() {
         clearStringMapState();
         clearPatternRulesState();
         clearServerIdState();
+        clearNumberDraftState();
         clearPendingPayloadState();
         replaceDraft(yaml);
         return true;
@@ -343,7 +367,7 @@ export function useConfigDraft() {
       }
       return false;
     },
-    [clearPatternRulesState, clearPendingPayloadState, clearServerIdState, clearStringMapState, replaceDraft],
+    [clearNumberDraftState, clearPatternRulesState, clearPendingPayloadState, clearServerIdState, clearStringMapState, replaceDraft],
   );
 
   React.useEffect(() => {
@@ -359,6 +383,7 @@ export function useConfigDraft() {
         || Object.keys(stringMapIssuesRef.current).length > 0
         || Object.keys(patternRulesIssuesRef.current).length > 0
         || Object.keys(serverIdIssuesRef.current).length > 0
+        || Object.keys(numberDraftsRef.current).length > 0
         || hasPendingPayloadEditsRef.current,
     );
   }, [configQuery.data?.safe_yaml, configQuery.data?.revision, viewMode, adoptBaseline]);
@@ -372,15 +397,16 @@ export function useConfigDraft() {
   const hasStringMapIssues = Object.keys(stringMapIssues).length > 0;
   const hasPatternRulesIssues = Object.keys(patternRulesIssues).length > 0;
   const hasServerIdIssues = Object.keys(serverIdIssues).length > 0;
-  const stringFieldIssues = React.useMemo(() => {
+  const hasNumberDrafts = Object.keys(numberDrafts).length > 0;
+  const scalarFieldIssues = React.useMemo(() => {
     if (viewMode !== 'visual') return {};
-    return validateConfigStringFields(docRef.current);
+    return validateConfigScalarFields(docRef.current, numberDrafts);
     // rawYaml tracks every mutation to docRef.current.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawYaml, viewMode]);
-  const hasStringFieldIssues = Object.keys(stringFieldIssues).length > 0;
-  const hasUncommittedFieldIssues = hasStringMapIssues || hasPatternRulesIssues || hasServerIdIssues;
-  const hasFieldIssues = hasUncommittedFieldIssues || hasStringFieldIssues;
+  }, [numberDrafts, rawYaml, viewMode]);
+  const hasScalarFieldIssues = Object.keys(scalarFieldIssues).length > 0;
+  const hasUncommittedFieldIssues = hasStringMapIssues || hasPatternRulesIssues || hasServerIdIssues || hasNumberDrafts;
+  const hasFieldIssues = hasUncommittedFieldIssues || hasScalarFieldIssues;
   const firstStringMapErrorMessage = React.useMemo(() => {
     const first = Object.values(stringMapIssues)[0];
     return first ? formatStringMapIssue(first, t) : undefined;
@@ -393,13 +419,13 @@ export function useConfigDraft() {
     const first = Object.values(serverIdIssues)[0];
     return first ? formatServerIdIssue(first, t) : undefined;
   }, [serverIdIssues, t]);
-  const firstStringFieldErrorMessage = React.useMemo(() => {
-    const first = Object.values(stringFieldIssues)[0];
-    return first ? formatConfigStringIssue(first, t) : undefined;
-  }, [stringFieldIssues, t]);
+  const firstScalarFieldErrorMessage = React.useMemo(() => {
+    const first = Object.values(scalarFieldIssues)[0];
+    return first ? formatConfigScalarIssue(first, t) : undefined;
+  }, [scalarFieldIssues, t]);
   const firstFieldErrorMessage =
     firstServerIdErrorMessage
-    ?? firstStringFieldErrorMessage
+    ?? firstScalarFieldErrorMessage
     ?? firstStringMapErrorMessage
     ?? firstPatternRulesErrorMessage;
   firstFieldErrorMessageRef.current = firstFieldErrorMessage;
@@ -489,6 +515,7 @@ export function useConfigDraft() {
         || Object.keys(stringMapIssuesRef.current).length > 0
         || Object.keys(patternRulesIssuesRef.current).length > 0
         || Object.keys(serverIdIssuesRef.current).length > 0
+        || Object.keys(numberDraftsRef.current).length > 0
         || hasPendingPayloadEditsRef.current;
       let savedDraft: Document | null = null;
       try {
@@ -517,6 +544,7 @@ export function useConfigDraft() {
           clearStringMapState();
           clearPatternRulesState();
           clearServerIdState();
+          clearNumberDraftState();
           clearPendingPayloadState();
         }
       } else if (!payloadEditorMountedRef.current || didRebase) {
@@ -563,10 +591,11 @@ export function useConfigDraft() {
     clearStringMapState();
     clearPatternRulesState();
     clearServerIdState();
+    clearNumberDraftState();
     setPayloadResetVersion((v) => v + 1);
     setShowErrorFeedback(false);
     setValidateTrigger(0);
-  }, [clearPatternRulesState, clearPendingPayloadState, clearServerIdState, clearStringMapState]);
+  }, [clearNumberDraftState, clearPatternRulesState, clearPendingPayloadState, clearServerIdState, clearStringMapState]);
 
   const [payloadIssues, setPayloadIssues] = React.useState<PayloadValidationIssue[]>([]);
 
@@ -614,6 +643,7 @@ export function useConfigDraft() {
       || Object.keys(stringMapIssuesRef.current).length > 0
       || Object.keys(patternRulesIssuesRef.current).length > 0
       || Object.keys(serverIdIssuesRef.current).length > 0
+      || Object.keys(numberDraftsRef.current).length > 0
       || hasPendingPayloadEditsRef.current,
     [],
   );
@@ -700,9 +730,9 @@ export function useConfigDraft() {
       toast.warning(t('cfg.dirty_bar_payload_issues', { n: blockingPayloadIssues.length }));
       return Promise.resolve();
     }
-    const hasLiveStringFieldIssues = viewModeRef.current === 'visual'
-      && Object.keys(validateConfigStringFields(docRef.current)).length > 0;
-    if (firstFieldErrorMessageRef.current || hasLiveStringFieldIssues) {
+    const hasLiveScalarFieldIssues = viewModeRef.current === 'visual'
+      && Object.keys(validateConfigScalarFields(docRef.current, numberDraftsRef.current)).length > 0;
+    if (firstFieldErrorMessageRef.current || hasLiveScalarFieldIssues) {
       setShowErrorFeedback(true);
       return Promise.resolve();
     }
@@ -740,7 +770,7 @@ export function useConfigDraft() {
       Object.keys(stringMapIssuesRef.current).length > 0
       || Object.keys(patternRulesIssuesRef.current).length > 0
       || Object.keys(serverIdIssuesRef.current).length > 0
-      || (viewModeRef.current === 'visual' && Object.keys(validateConfigStringFields(docRef.current)).length > 0);
+      || (viewModeRef.current === 'visual' && Object.keys(validateConfigScalarFields(docRef.current, numberDraftsRef.current)).length > 0);
     if (
       hasYamlErrorsNow()
       || (viewModeRef.current === 'visual' && payloadIssuesRef.current.some(isBlockingPayloadIssue))
@@ -795,6 +825,7 @@ export function useConfigDraft() {
           || Object.keys(stringMapIssuesRef.current).length > 0
           || Object.keys(patternRulesIssuesRef.current).length > 0
           || Object.keys(serverIdIssuesRef.current).length > 0
+          || Object.keys(numberDraftsRef.current).length > 0
           || hasPendingPayloadEditsRef.current
         )) {
           resolve(true);
@@ -835,6 +866,7 @@ export function useConfigDraft() {
         clearStringMapState();
         clearPatternRulesState();
         clearServerIdState();
+        clearNumberDraftState();
         try {
           docRef.current = parseDocument(src.yaml);
           serverDocRef.current = parseDocument(src.yaml);
@@ -948,8 +980,10 @@ export function useConfigDraft() {
     serverIdIssues,
     setServerIdIssue,
     firstServerIdErrorMessage,
-    stringFieldIssues,
-    firstStringFieldErrorMessage,
+    numberDrafts,
+    setNumberDraft,
+    scalarFieldIssues,
+    firstScalarFieldErrorMessage,
     firstFieldErrorMessage,
     hasYamlErrors,
     hasConfigErrors,

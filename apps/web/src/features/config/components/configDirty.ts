@@ -140,11 +140,10 @@ export function updateFieldWithBaseline(
     ? getFieldSemanticValue(serverDoc, field)
     : field.defaultValue;
 
-  // A number box has no empty state, and it shows the schema default whenever the key is
-  // omitted, so a cleared box means that default. Reading it as 0 instead would turn
-  // "unset" into a stored setting — the Claude session date pin's 0 keeps the legacy
-  // continuity-scoped pin — and would write 0 into a field whose default is not 0.
-  const value = field.type === 'number' && (newValue === undefined || newValue === null || newValue === '')
+  // Ordinary integer/count boxes have no empty state and coerce cleared input to their schema
+  // default (or 0), so a cleared key with a non-zero default writes 0 instead of staying unset.
+  // Optional float/threshold fields (`allowEmpty`) keep null so clearing deletes the key.
+  const value = field.type === 'number' && !field.allowEmpty && (newValue === undefined || newValue === null || newValue === '')
     ? field.defaultValue ?? 0
     : newValue;
 

@@ -18,8 +18,12 @@ import {
 import { validateGoRe2Pattern } from '../../src/features/config/components/goRegex.ts';
 import {
   parseGoDurationNs,
+  parseStrictFiniteNumber,
   trimGoSpace,
+  validateConfigScalarFields,
   validateConfigStringFields,
+  validateMin100msDuration,
+  validateUnitInterval,
   validateWholeSecondDuration,
 } from '../../src/features/config/components/goDuration.ts';
 import { rebaseStringMapDraft, stringMapRowsToWire } from '../../src/features/config/components/StringMapEditor.tsx';
@@ -30,7 +34,13 @@ import {
   validateServerIdInput,
 } from '../../src/features/config/components/ServerIdField.tsx';
 import { writePayloadCategory } from '../../src/features/config/components/payloadRules.ts';
-import { ALL_CONFIG_FIELDS, ANTIGRAVITY_REFRESH_MODES, CONFIG_GROUPS, type ConfigFieldDefinition } from '../../src/shared/types/configSchema.ts';
+import {
+  ALL_CONFIG_FIELDS,
+  ANTIGRAVITY_REFRESH_MODES,
+  CONFIG_GROUPS,
+  KV_STORE_SYNC_MODES,
+  type ConfigFieldDefinition,
+} from '../../src/shared/types/configSchema.ts';
 
 // The top-level sections CPA v8 accepts. A name outside them is refused by CPA as
 // an unknown section or a legacy field, so an editor field placed there could
@@ -2185,4 +2195,250 @@ test('Antigravity refresh lead accepts positive Go durations without changing wh
   updateFieldWithBaseline(draft, baseline, refresh, '500ms');
   updateFieldWithBaseline(draft, baseline, field('thoughtSignatureTTL'), '500ms');
   assert.deepEqual(validateConfigStringFields(draft), { thoughtSignatureTTL: { kind: 'too_short' } });
+});
+
+test('server.kv-store sync-mode, sync-interval, and ttl-refresh-threshold preserve defaults, siblings, comments, and rebase cleanly', () => {
+  const serviceGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_service');
+  assert.ok(serviceGroup);
+  const ttlIndex = serviceGroup.fieldIds.indexOf('thoughtSignatureTTL');
+  assert.deepEqual(
+    serviceGroup.fieldIds.slice(ttlIndex + 1, ttlIndex + 4),
+    ['kvStoreSyncMode', 'kvStoreSyncInterval', 'kvStoreTtlRefreshThreshold'],
+  );
+
+  const syncModeField = field('kvStoreSyncMode');
+  assert.equal(syncModeField.sectionId, 'connectivity');
+  assert.equal(syncModeField.type, 'select');
+  assert.equal(syncModeField.defaultValue, '');
+  assert.equal(syncModeField.validateOption, true);
+  assert.deepEqual(syncModeField.yamlPath, ['server', 'kv-store', 'sync-mode']);
+  assert.deepEqual(syncModeField.options?.map(({ value }) => value), ['', ...KV_STORE_SYNC_MODES]);
+
+  const syncIntervalField = field('kvStoreSyncInterval');
+  assert.equal(syncIntervalField.sectionId, 'connectivity');
+  assert.equal(syncIntervalField.type, 'string');
+  assert.equal(syncIntervalField.defaultValue, '');
+  assert.equal(syncIntervalField.placeholder, '5s');
+  assert.equal(syncIntervalField.stringValidation, 'min_100ms_duration');
+  assert.deepEqual(syncIntervalField.yamlPath, ['server', 'kv-store', 'sync-interval']);
+
+  const thresholdField = field('kvStoreTtlRefreshThreshold');
+  assert.equal(thresholdField.sectionId, 'connectivity');
+  assert.equal(thresholdField.type, 'number');
+  assert.equal(thresholdField.defaultValue, undefined);
+  assert.equal(thresholdField.allowEmpty, true);
+  assert.equal(thresholdField.placeholder, '0');
+  assert.equal(thresholdField.step, 0.1);
+  assert.equal(thresholdField.numberValidation, 'unit_interval');
+  assert.deepEqual(thresholdField.yamlPath, ['server', 'kv-store', 'ttl-refresh-threshold']);
+
+  // Unset options stay omitted on bare/older configs even when unrelated settings are edited.
+  const bareServer = parseDocument(SERVER_YAML);
+  assert.equal(getFieldSemanticValue(bareServer, syncModeField), '');
+  assert.equal(getFieldSemanticValue(bareServer, syncIntervalField), '');
+  assert.equal(getFieldSemanticValue(bareServer, thresholdField), undefined);
+
+  const unrelatedDraft = bareServer.clone();
+  updateFieldWithBaseline(unrelatedDraft, bareServer, field('port'), 8318);
+  assert.equal(unrelatedDraft.hasIn(['server', 'kv-store']), false);
+  assert.deepEqual(computeConfigChanges(bareServer, unrelatedDraft), [
+    { path: ['server', 'port'], value: 8318 },
+  ]);
+
+  // Setting explicit values writes only the new kv-store entries; explicit 0 is preserved, and clearing prunes empty maps.
+  const addedDraft = bareServer.clone();
+  updateFieldWithBaseline(addedDraft, bareServer, syncModeField, 'periodic');
+  updateFieldWithBaseline(addedDraft, bareServer, syncIntervalField, '250ms');
+  updateFieldWithBaseline(addedDraft, bareServer, thresholdField, 0);
+  assert.deepEqual(computeConfigChanges(bareServer, addedDraft), [
+    {
+      path: ['server', 'kv-store'],
+      value: {
+        'sync-mode': 'periodic',
+        'sync-interval': '250ms',
+        'ttl-refresh-threshold': 0,
+      },
+    },
+  ]);
+
+  updateFieldWithBaseline(addedDraft, bareServer, syncModeField, '');
+  updateFieldWithBaseline(addedDraft, bareServer, syncIntervalField, '');
+  updateFieldWithBaseline(addedDraft, bareServer, thresholdField, null);
+  assert.equal(addedDraft.hasIn(['server', 'kv-store']), false);
+  assert.equal(addedDraft.toString(), bareServer.toString());
+
+  // Existing kv-store normalizes mode case/whitespace, preserves siblings/comments, deletes cleared leaves, and rebases cleanly.
+  const configuredYaml = `${SERVER_YAML.replace(
+    'port: 8317',
+    'port: 8317\n    kv-store:\n        disabled: false\n        path: /data/cpa/kv.db\n        thought-signature-ttl: 48h # retention\n        sync-mode: " Batch "\n        sync-interval: 10s # flush cadence\n        ttl-refresh-threshold: 0.5\n        operator-extra: retained',
+  )}`;
+  const configured = parseDocument(configuredYaml);
+  assert.equal(getFieldSemanticValue(configured, syncModeField), 'batch');
+  assert.equal(getFieldSemanticValue(configured, syncIntervalField), '10s');
+  assert.equal(getFieldSemanticValue(configured, thresholdField), 0.5);
+
+  // Confirming the normalized value preserves the stored node byte-identically.
+  const untouched = configured.clone();
+  updateFieldWithBaseline(untouched, configured, syncModeField, 'batch');
+  assert.equal(untouched.toString(), configured.toString());
+
+  const leafEdited = configured.clone();
+  updateFieldWithBaseline(leafEdited, configured, syncIntervalField, '100ms');
+  updateFieldWithBaseline(leafEdited, configured, thresholdField, 0.75);
+  assert.deepEqual(computeConfigChanges(configured, leafEdited), [
+    { path: ['server', 'kv-store', 'sync-interval'], value: '100ms' },
+    { path: ['server', 'kv-store', 'ttl-refresh-threshold'], value: 0.75 },
+  ]);
+  updateFieldWithBaseline(leafEdited, configured, syncIntervalField, '10s');
+  updateFieldWithBaseline(leafEdited, configured, thresholdField, 0.5);
+  assert.equal(leafEdited.toString(), configured.toString());
+
+  const cleared = configured.clone();
+  updateFieldWithBaseline(cleared, configured, syncModeField, '');
+  updateFieldWithBaseline(cleared, configured, syncIntervalField, '');
+  updateFieldWithBaseline(cleared, configured, thresholdField, null);
+  assert.deepEqual(computeConfigChanges(configured, cleared), [
+    { path: ['server', 'kv-store', 'sync-mode'], remove: true },
+    { path: ['server', 'kv-store', 'sync-interval'], remove: true },
+    { path: ['server', 'kv-store', 'ttl-refresh-threshold'], remove: true },
+  ]);
+  assert.equal(cleared.getIn(['server', 'kv-store', 'thought-signature-ttl']), '48h');
+  assert.equal(cleared.getIn(['server', 'kv-store', 'operator-extra']), 'retained');
+
+  const concurrent = configuredYaml.replace('/data/cpa/kv.db', '/srv/cpa/kv.db');
+  const localEdit = configured.clone();
+  updateFieldWithBaseline(localEdit, configured, syncModeField, 'periodic');
+  updateFieldWithBaseline(localEdit, configured, thresholdField, 0);
+  const rebased = parseDocument(rebaseDraft(configured, localEdit, concurrent) ?? '');
+  assert.equal(rebased.getIn(['server', 'kv-store', 'path']), '/srv/cpa/kv.db');
+  assert.equal(rebased.getIn(['server', 'kv-store', 'sync-mode']), 'periodic');
+  assert.equal(rebased.getIn(['server', 'kv-store', 'ttl-refresh-threshold']), 0);
+  assert.deepEqual(computeConfigChanges(parseDocument(concurrent), rebased), [
+    { path: ['server', 'kv-store', 'sync-mode'], value: 'periodic' },
+    { path: ['server', 'kv-store', 'ttl-refresh-threshold'], value: 0 },
+  ]);
+});
+
+test('KV store sync-mode, sync-interval (>=100ms), and ttl-refresh-threshold ([0, 1)) validation matches CPA rules without altering whole-second TTL checks', () => {
+  // sync-interval accepts Go durations >= 100ms including sub-second and fractional forms.
+  for (const valid of [
+    undefined,
+    null,
+    '',
+    '   ',
+    '\u00855s\u0085',
+    '100ms',
+    ' 100ms ',
+    '150ms',
+    '250ms',
+    '1.5s',
+    '5s',
+    '1m',
+    '100000us',
+    '100000\u00b5s',
+    '100000\u03bcs',
+    '100000000ns',
+  ]) {
+    assert.equal(validateMin100msDuration(valid), null, `expected valid interval: ${JSON.stringify(valid)}`);
+  }
+
+  for (const tooShort of ['0', '0s', '-1s', '-100ms', '99ms', '99.9ms', '50ms', '500us', 0]) {
+    assert.deepEqual(
+      validateMin100msDuration(tooShort),
+      { kind: 'too_short_100ms' },
+      `expected too_short_100ms: ${JSON.stringify(tooShort)}`,
+    );
+  }
+
+  for (const invalid of ['invalid', '100', '5d', '1h 30m', '\ufeff5s', '2562048h', 100, true, ['5s']]) {
+    assert.deepEqual(
+      validateMin100msDuration(invalid),
+      { kind: 'invalid_100ms_duration' },
+      `expected invalid_100ms_duration: ${JSON.stringify(invalid)}`,
+    );
+  }
+
+  // Sub-second durations >= 100ms stay valid for sync-interval while thought-signature-ttl keeps whole-second precision.
+  const mixed = parseDocument(
+    'server:\n  kv-store:\n    thought-signature-ttl: 168h\n    sync-mode: " Periodic "\n    sync-interval: 150ms\n    ttl-refresh-threshold: 0\n',
+  );
+  assert.deepEqual(validateConfigScalarFields(mixed), {});
+
+  const ttlStillStrict = parseDocument(
+    'server:\n  kv-store:\n    thought-signature-ttl: 1500ms\n    sync-interval: 150ms\n',
+  );
+  assert.deepEqual(validateConfigScalarFields(ttlStillStrict), {
+    thoughtSignatureTTL: { kind: 'sub_second' },
+  });
+
+  // ttl-refresh-threshold accepts omitted/null and numbers in [0, 1), rejecting negatives, >=1, non-finite, and strings.
+  for (const valid of [undefined, null, 0, -0, 0.01, 0.5, 0.75, 0.9999]) {
+    assert.equal(validateUnitInterval(valid), null, `expected valid threshold: ${JSON.stringify(valid)}`);
+  }
+  for (const invalid of [-0.01, -0.1, 1, 1.0, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, '0.5', '', true, ['0.5']]) {
+    assert.deepEqual(
+      validateUnitInterval(invalid),
+      { kind: 'unit_interval' },
+      `expected unit_interval error: ${JSON.stringify(invalid)}`,
+    );
+  }
+
+  assert.deepEqual(
+    validateConfigScalarFields(
+      parseDocument(
+        'server:\n  kv-store:\n    sync-mode: invalid\n    sync-interval: 50ms\n    ttl-refresh-threshold: 1\n',
+      ),
+    ),
+    {
+      kvStoreSyncMode: { kind: 'invalid_select_option' },
+      kvStoreSyncInterval: { kind: 'too_short_100ms' },
+      kvStoreTtlRefreshThreshold: { kind: 'unit_interval' },
+    },
+  );
+  assert.deepEqual(
+    validateConfigScalarFields(
+      parseDocument('server:\n  kv-store:\n    sync-mode: true\n    ttl-refresh-threshold: "0.5"\n'),
+    ),
+    {
+      kvStoreSyncMode: { kind: 'invalid_select_option' },
+      kvStoreTtlRefreshThreshold: { kind: 'unit_interval' },
+    },
+  );
+  assert.deepEqual(
+    validateConfigScalarFields(
+      parseDocument('server:\n  kv-store:\n    ttl-refresh-threshold: .nan\n'),
+    ),
+    {
+      kvStoreTtlRefreshThreshold: { kind: 'unit_interval' },
+    },
+  );
+
+  // Strict decimal parsing and raw unparsed threshold drafts (e.g. "." or "1e") override stale YAML state.
+  assert.equal(parseStrictFiniteNumber('0.5'), 0.5);
+  assert.equal(parseStrictFiniteNumber('.5'), 0.5);
+  assert.equal(parseStrictFiniteNumber('0.'), 0);
+  assert.equal(parseStrictFiniteNumber('-0'), 0);
+  assert.equal(parseStrictFiniteNumber('1e-1'), 0.1);
+  for (const unparsed of ['', '   ', '.', '-', '+', '-.', '1e', '1e-', 'abc', '0x0', 'NaN', 'Infinity', '1e309']) {
+    assert.equal(parseStrictFiniteNumber(unparsed), null, `expected unparsed null: ${JSON.stringify(unparsed)}`);
+  }
+
+  const validThresholdDoc = parseDocument('server:\n  kv-store:\n    ttl-refresh-threshold: 0.5\n');
+  const clearedThresholdDoc = parseDocument('server:\n  port: 8317\n');
+  for (const badDraft of ['.', '-', '-.', '1e', 'abc', '1', '-0.1']) {
+    assert.deepEqual(
+      validateConfigScalarFields(validThresholdDoc, { kvStoreTtlRefreshThreshold: badDraft }),
+      { kvStoreTtlRefreshThreshold: { kind: 'unit_interval' } },
+      `expected unit_interval draft error over valid YAML: ${JSON.stringify(badDraft)}`,
+    );
+    assert.deepEqual(
+      validateConfigScalarFields(clearedThresholdDoc, { kvStoreTtlRefreshThreshold: badDraft }),
+      { kvStoreTtlRefreshThreshold: { kind: 'unit_interval' } },
+      `expected unit_interval draft error over cleared YAML: ${JSON.stringify(badDraft)}`,
+    );
+  }
+  assert.deepEqual(
+    validateConfigScalarFields(clearedThresholdDoc, { kvStoreTtlRefreshThreshold: '0.5' }),
+    {},
+  );
 });

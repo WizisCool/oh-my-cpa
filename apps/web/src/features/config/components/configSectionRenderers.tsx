@@ -23,7 +23,7 @@ import { PatternRulesEditor } from './PatternRulesEditor';
 import { ServerIdField } from './ServerIdField';
 import { StringMapEditor } from './StringMapEditor';
 import { getFieldSemanticValue } from './configDirty';
-import { formatConfigStringIssue, trimGoSpace } from './goDuration';
+import { formatConfigScalarIssue, parseStrictFiniteNumber, trimGoSpace } from './goDuration';
 
 import type { useT } from '../../../shared/i18n';
 import {
@@ -106,15 +106,15 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
   }
 
   if (field.type === 'string') {
-    const stringIssue = view.stringFieldIssues[field.id];
-    const errorId = stringIssue ? `err-${field.id}` : undefined;
+    const scalarIssue = view.scalarFieldIssues[field.id];
+    const errorId = scalarIssue ? `err-${field.id}` : undefined;
     const describedBy = [ariaDescribedBy, errorId].filter(Boolean).join(' ') || undefined;
     return (
       <Input
         id={`cfg-${field.id}`}
         aria-describedby={describedBy}
-        aria-invalid={stringIssue !== undefined || undefined}
-        status={stringIssue ? 'error' : undefined}
+        aria-invalid={scalarIssue !== undefined || undefined}
+        status={scalarIssue ? 'error' : undefined}
         className="config-mono-input"
         allowClear
         disabled={disabled}
@@ -123,13 +123,18 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
         placeholder={field.placeholderKey ? t(field.placeholderKey) : field.placeholder ?? ''}
         value={String(val ?? '')}
         onChange={(e) => updateFieldInDoc(field, e.target.value)}
-        onBlur={field.stringValidation === 'whole_second_duration' ? (e) => {
-          const trimmed = trimGoSpace(e.target.value);
-          const baseline = getFieldSemanticValue(view.serverDocRef.current, field);
-          if (trimmed !== e.target.value && e.target.value !== baseline) {
-            updateFieldInDoc(field, trimmed);
-          }
-        } : undefined}
+        onBlur={
+          field.stringValidation === 'whole_second_duration'
+          || field.stringValidation === 'min_100ms_duration'
+            ? (e) => {
+                const trimmed = trimGoSpace(e.target.value);
+                const baseline = getFieldSemanticValue(view.serverDocRef.current, field);
+                if (trimmed !== e.target.value && e.target.value !== baseline) {
+                  updateFieldInDoc(field, trimmed);
+                }
+              }
+            : undefined
+        }
       />
     );
   }
@@ -152,21 +157,62 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
   }
 
   if (field.type === 'number') {
+    const scalarIssue = view.scalarFieldIssues[field.id];
+    const errorId = scalarIssue ? `err-${field.id}` : undefined;
+    const describedBy = [ariaDescribedBy, errorId].filter(Boolean).join(' ') || undefined;
+    const usesValidatedNumberDraft = Boolean(field.numberValidation);
+    const numberDraft = usesValidatedNumberDraft ? view.numberDrafts[field.id] : undefined;
+    const numberValue = numberDraft !== undefined
+      ? numberDraft
+      : field.allowEmpty
+        ? (val === undefined || val === null || val === ''
+            ? null
+            : typeof val === 'number'
+              ? (Number.isFinite(val) ? val : String(val))
+              : typeof val === 'string'
+                ? val
+                : String(val))
+        : (typeof val === 'number' ? val : Number(val) || 0);
     return (
       <div className="settings-number-control">
-        <NumberInput
+        <NumberInput<number | string>
           id={`cfg-${field.id}`}
-          aria-describedby={ariaDescribedBy}
+          aria-describedby={describedBy}
+          aria-invalid={scalarIssue !== undefined || undefined}
+          status={scalarIssue ? 'error' : undefined}
           className="config-mono-input"
-          min={field.min ?? 0}
+          min={field.allowEmpty ? field.min : (field.min ?? 0)}
           max={field.max}
+          step={field.step}
           precision={field.precision}
+          stringMode={usesValidatedNumberDraft}
+          placeholder={field.placeholderKey ? t(field.placeholderKey) : field.placeholder}
           disabled={disabled}
-          value={typeof val === 'number' ? val : Number(val) || 0}
-          // A cleared box arrives as null. The draft layer reads that as the field's
-          // default, so an omitted key stays omitted; coercing it to 0 here would store
-          // a setting wherever 0 means something.
-          onChange={(num) => updateFieldInDoc(field, num)}
+          value={numberValue}
+          // A cleared box arrives as null. With `allowEmpty` it removes an omitted/optional
+          // setting instead of coercing to 0; ordinary integer fields keep defaulting via configDirty.
+          // Unparsed decimal fragments stay in `numberDrafts` so blur and Ctrl+S validate them.
+          onChange={(num) => {
+            if (usesValidatedNumberDraft) {
+              if (num === null || num === '') {
+                view.setNumberDraft(field.id, null);
+                updateFieldInDoc(field, null);
+                return;
+              }
+              if (typeof num === 'string') {
+                const parsed = parseStrictFiniteNumber(num);
+                if (parsed !== null) {
+                  view.setNumberDraft(field.id, null);
+                  updateFieldInDoc(field, parsed);
+                } else {
+                  view.setNumberDraft(field.id, num);
+                }
+                return;
+              }
+              view.setNumberDraft(field.id, null);
+            }
+            updateFieldInDoc(field, num);
+          }}
         />
         {field.unitKey && (
           <span className="text-caption whitespace-nowrap text-muted-foreground">
@@ -200,6 +246,9 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
   }
 
   if (field.type === 'select') {
+    const scalarIssue = view.scalarFieldIssues[field.id];
+    const errorId = scalarIssue ? `err-${field.id}` : undefined;
+    const describedBy = [ariaDescribedBy, errorId].filter(Boolean).join(' ') || undefined;
     const options = field.options ?? [];
     // An option's YAML value can be a boolean while the picker's keys are strings, so the
     // current value is matched by its string form and written back as the option's own value.
@@ -207,7 +256,8 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
     const selected = options.find((opt) => String(opt.yamlValue ?? opt.value) === current);
     const props = {
       id: `cfg-${field.id}`,
-      'aria-describedby': ariaDescribedBy,
+      'aria-describedby': describedBy,
+      status: scalarIssue ? ('error' as const) : undefined,
       disabled,
       value: selected?.value ?? current,
       options: options.map((opt) => ({
@@ -221,7 +271,7 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
     };
     return field.isSearchable
       ? <SearchSelect<string> {...props} label={t(field.labelKey)} showSearch />
-      : <Select {...props} />;
+      : <Select {...props} aria-invalid={scalarIssue !== undefined || undefined} />;
   }
 
   if (field.type === 'string_map') {
@@ -353,8 +403,9 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
     );
   }
 
-  const stringIssue = view.stringFieldIssues[field.id];
-  const stringErrorText = stringIssue ? formatConfigStringIssue(stringIssue, t) : '';
+  const scalarIssue = view.scalarFieldIssues[field.id];
+  const scalarErrorText = scalarIssue ? formatConfigScalarIssue(scalarIssue, t) : '';
+  const isWarnDesc = field.id === 'kvStoreSyncMode' && view.getFieldValue(field) === 'periodic';
 
   return (
     <div key={field.id} className={`settings-field${isFull ? ' is-full' : ''}`}>
@@ -364,13 +415,13 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
       <div className={`settings-field-control is-${field.type}`}>
         {renderFieldControl(view, field, disabled)}
       </div>
-      {stringErrorText ? (
+      {scalarErrorText ? (
         <div id={`err-${field.id}`} className="settings-field-error" role="alert">
-          {stringErrorText}
+          {scalarErrorText}
         </div>
       ) : null}
       {descText ? (
-        <div id={`desc-${field.id}`} className="settings-field-desc">
+        <div id={`desc-${field.id}`} className={isWarnDesc ? 'settings-field-desc is-warn' : 'settings-field-desc'}>
           {descText}
         </div>
       ) : null}
@@ -387,8 +438,8 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
 
   const descText = field.descKey ? t(field.descKey) : '';
   const isStacked = field.type === 'textarea' || field.type === 'json_editor';
-  const stringIssue = view.stringFieldIssues[field.id];
-  const stringErrorText = stringIssue ? formatConfigStringIssue(stringIssue, t) : '';
+  const scalarIssue = view.scalarFieldIssues[field.id];
+  const scalarErrorText = scalarIssue ? formatConfigScalarIssue(scalarIssue, t) : '';
 
   return (
     <div key={field.id} className={`settings-toggle-row${isStacked ? ' is-stacked' : ''}`}>
@@ -401,9 +452,9 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
             {descText}
           </div>
         ) : null}
-        {stringErrorText ? (
+        {scalarErrorText ? (
           <div id={`err-${field.id}`} className="settings-field-error" role="alert">
-            {stringErrorText}
+            {scalarErrorText}
           </div>
         ) : null}
       </div>

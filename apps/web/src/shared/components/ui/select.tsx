@@ -270,6 +270,7 @@ export interface SimpleSelectProps<V extends SelectPrimitiveValue = string> {
   'aria-label'?: string;
   'aria-labelledby'?: string;
   'aria-describedby'?: string;
+  'aria-invalid'?: React.AriaAttributes['aria-invalid'];
   'data-testid'?: string;
 }
 
@@ -340,6 +341,7 @@ function Select<V extends SelectPrimitiveValue = string>(rawProps: SimpleSelectP
     'aria-label': ariaLabel,
     'aria-labelledby': ariaLabelledBy,
     'aria-describedby': ariaDescribedBy,
+    'aria-invalid': ariaInvalid,
     'data-testid': testId,
   } = rawProps;
 
@@ -415,6 +417,7 @@ function Select<V extends SelectPrimitiveValue = string>(rawProps: SimpleSelectP
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
+        aria-invalid={ariaInvalid}
         data-testid={testId}
       >
         <SelectValue placeholder={placeholder}>
