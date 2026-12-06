@@ -1784,8 +1784,17 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     }
 
     let phaseTwoRafFired = false;
-    window.requestAnimationFrame(() => { phaseTwoRafFired = true; });
+    let siblingCancelledInSameBatchRan = false;
+    let siblingHandle = 0;
+    window.requestAnimationFrame(() => {
+      phaseTwoRafFired = true;
+      window.cancelAnimationFrame(siblingHandle);
+    });
+    siblingHandle = window.requestAnimationFrame(() => {
+      siblingCancelledInSameBatchRan = true;
+    });
     await waitFor(() => expect(phaseTwoRafFired).toBe(true));
+    expect(siblingCancelledInSameBatchRan).toBe(false);
 
     // A multi-frame Motion animation still running when file cleanup releases the rAF timer must
     // finish its scheduled batch rather than leaving motion-dom's batcher wedged with runNextFrame=true.

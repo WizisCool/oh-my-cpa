@@ -25,29 +25,39 @@ function ensureRafController(): RafController | undefined {
   const nativeSetTimeout = globalThis.setTimeout;
   const nativeClearTimeout = globalThis.clearTimeout;
   const nativeNow = performance.now.bind(performance);
-  const origin = nativeNow();
 
   let nextHandle = 1;
   const callbacks = new Map<number, FrameRequestCallback>();
+  let pendingInBatch: Set<number> | null = null;
   let frameTimer: ReturnType<typeof setTimeout> | null = null;
 
   function dispatchBatch(): void {
     frameTimer = null;
     if (typeof window === 'undefined' || typeof document === 'undefined') {
       callbacks.clear();
+      pendingInBatch = null;
       return;
     }
     if (callbacks.size === 0) return;
-    const timestamp = nativeNow() - origin;
+    const timestamp = nativeNow();
     const batch = [...callbacks.entries()];
     callbacks.clear();
-    for (const [, callback] of batch) {
-      try {
-        callback(timestamp);
-      } catch (error) {
-        nativeSetTimeout(() => {
-          throw error;
-        }, 0);
+    const activeHandles = new Set(batch.map(([handle]) => handle));
+    pendingInBatch = activeHandles;
+    try {
+      for (const [handle, callback] of batch) {
+        if (!activeHandles.delete(handle)) continue;
+        try {
+          callback(timestamp);
+        } catch (error) {
+          nativeSetTimeout(() => {
+            throw error;
+          }, 0);
+        }
+      }
+    } finally {
+      if (pendingInBatch === activeHandles) {
+        pendingInBatch = null;
       }
     }
   }
@@ -70,6 +80,7 @@ function ensureRafController(): RafController | undefined {
     const normalized = Number(handle);
     if (!Number.isFinite(normalized)) return;
     callbacks.delete(normalized);
+    pendingInBatch?.delete(normalized);
     if (callbacks.size === 0 && frameTimer !== null) {
       nativeClearTimeout(frameTimer);
       frameTimer = null;
