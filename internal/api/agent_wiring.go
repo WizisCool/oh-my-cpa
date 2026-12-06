@@ -251,7 +251,7 @@ func (h *Handler) operationsService() *operations.Service {
 				if err != nil {
 					return operations.Quota{}, err
 				}
-				if err = h.persistNormalizedQuotaSnapshot(ctx, value); err != nil {
+				if err = h.persistNormalizedQuotaSnapshotForFile(ctx, file, value); err != nil {
 					return operations.Quota{}, err
 				}
 				h.attachQuotaCapacity(ctx, value, h.now().UnixMilli())

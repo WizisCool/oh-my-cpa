@@ -108,7 +108,8 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		}
 	}
 	hasPendingSync := len(h.quotaAutoPause.snapshotPendingManualSync()) > 0
-	if !settings.IsEnabled() && !pauseSettings.AnyEnabled() && !hasActivePauses && !hasPendingSync {
+	hasRetrySignals := !h.cfg.IsDemoMode && h.quotaAutoPause.hasRetrySignals(h.now().UnixMilli())
+	if !settings.IsEnabled() && !pauseSettings.AnyEnabled() && !hasActivePauses && !hasPendingSync && !hasRetrySignals {
 		return quotaAutoRefreshRound{}, nil
 	}
 
@@ -163,7 +164,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		return quotaAutoRefreshRound{}, err
 	}
 	retryPaused := 0
-	if !h.cfg.IsDemoMode && pauseSettings.AnyEnabled() {
+	if !h.cfg.IsDemoMode {
 		if retryBatch := h.quotaAutoPause.takeRetrySignals(nowMS); len(retryBatch) > 0 {
 			retryPaused = h.processAutoPauseSignalsWithFiles(ctx, retryBatch, pauseSettings, client, filesByIndex, claims, snapshots, true)
 		}
@@ -224,6 +225,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 			prior = normalizedQuotaFromSnapshot(authIndex, snapshot)
 			candidate.LastObservedAtMS = snapshot.ObservedAtMS
 			candidate.ResetAtMS = quota.WindowResetTimes(prior.Windows)
+			candidate.WindowResets = quota.WindowResetObservations(prior.Windows, snapshot.ObservedAtMS)
 			candidate.IsNearAutoPause = canAutoPause && quota.ShouldDirtyRefreshNearThreshold(effectivePause, prior.Windows)
 		}
 		if recoverAtMS, ok := expiredCooldowns[authIndex]; ok {
@@ -337,7 +339,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 			if isRefreshed {
 				if isUsable, _ := quota.ReadOutcome(refreshed, nil); !isUsable {
 					isRefreshed = false
-				} else if persistErr := h.persistNormalizedQuotaSnapshot(ctx, refreshed); persistErr != nil {
+				} else if persistErr := h.persistNormalizedQuotaSnapshotForFile(ctx, file, refreshed); persistErr != nil {
 					isRefreshed = false
 				} else {
 					h.quotaAutoPause.clearDirtyUpTo(authIndex, refreshed.ObservedAtMS)

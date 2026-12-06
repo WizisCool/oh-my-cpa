@@ -17,6 +17,10 @@ type QuotaWindow struct {
 	ResetLabel       string   `json:"reset_label,omitempty"`
 	PeriodHours      *float64 `json:"period_hours,omitempty"`
 	ResetAccuracy    string   `json:"reset_accuracy,omitempty"` // "exact", "derived", "approximate"
+	// ObservedAtMS records when this specific window was last observed when a
+	// snapshot merges partial live headers with carried prior windows. Nil means
+	// the window was observed at its enclosing snapshot's ObservedAtMS.
+	ObservedAtMS *int64 `json:"observed_at_ms,omitempty"`
 	// Description is the provider's own words for the window's standing, such as
 	// "183 / 2,000 credits left". A plugin bucket publishes its amounts only here,
 	// so it is the one figure a plugin window has beside its percentage.

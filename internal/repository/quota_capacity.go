@@ -75,12 +75,13 @@ func recordCapacityCycles(ctx context.Context, tx *sql.Tx, snapshot QuotaSnapsho
 		if !quota.SupportsWindowCapacity(snapshot.Provider, window) {
 			continue
 		}
+		windowObservedAtMS := quota.WindowObservedAtMS(window, snapshot.ObservedAtMS)
 		key := quota.CapacityWindowKey(snapshot.Provider, window)
 		stored, err := queryCapacityCycles(ctx, tx, snapshot.AuthIndex, key, capacityRetainedCycles)
 		if err != nil {
 			return err
 		}
-		cycle, isEvidence := quota.NextCalibrationCycle(stored, snapshot.Provider, window, plan, snapshot.ObservedAtMS)
+		cycle, isEvidence := quota.NextCalibrationCycle(stored, snapshot.Provider, window, plan, windowObservedAtMS)
 		if !isEvidence {
 			if len(cycle.Points) == 0 {
 				continue
@@ -112,7 +113,7 @@ func recordCapacityCycles(ctx context.Context, tx *sql.Tx, snapshot QuotaSnapsho
 			if len(cycle.Points) > 0 {
 				effectiveWatermark = max(watermark, cycle.Points[len(cycle.Points)-1].UsageWatermarkID)
 			}
-			point, isMeasured, err := capacityPoint(ctx, tx, snapshot.AuthIndex, window, &cycle, snapshot.ObservedAtMS, effectiveWatermark)
+			point, isMeasured, err := capacityPoint(ctx, tx, snapshot.AuthIndex, window, &cycle, windowObservedAtMS, effectiveWatermark)
 			if err != nil {
 				return err
 			}

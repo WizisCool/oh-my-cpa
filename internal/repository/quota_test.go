@@ -1187,3 +1187,117 @@ func TestQueryLateCapacityEntriesLargeWatermarkGap(t *testing.T) {
 		t.Fatalf("large-gap late reconciliation failed: %+v", reconciled)
 	}
 }
+
+func TestSaveQuotaSnapshotDoesNotRecordCarried100PercentWindowAndSupportsCAS(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := usageTestRepository(t)
+
+	const hour = int64(time.Hour / time.Millisecond)
+	start := int64(1_800_000_000_000)
+	t0 := start + 2*hour
+	t2 := start + 3*hour
+	reset5h := start + 5*hour
+	reset7d := start + 168*hour
+	p5, p168 := 5.0, 168.0
+	used100, used20 := 100.0, 20.0
+
+	// Insert usage before T0 and additional usage between T0 and T2.
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, created_at_ms, input_tokens, output_tokens, total_tokens, cost_nanos)
+		VALUES
+			('default', 'cap-ev-1', 'group', 'auth-carry', 'gpt-5', ?, ?, 80, 20, 100, 500),
+			('default', 'cap-ev-2', 'group', 'auth-carry', 'gpt-5', ?, ?, 80, 20, 100, 500)`,
+		start+hour, start+hour, t0+30*int64(time.Minute/time.Millisecond), t0+30*int64(time.Minute/time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	firstWinRaw, err := json.Marshal([]quota.QuotaWindow{
+		{ID: "five_hour", Kind: "five_hour", Scope: "standard", PeriodHours: &p5, UsedPercent: &used100, ResetAtMS: &reset5h, ResetAccuracy: "exact"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+		ID: "snap-t0", AuthIndex: "auth-carry", Provider: "codex", Status: "exhausted",
+		WindowsJSON: string(firstWinRaw), ObservedAtMS: t0, CreatedAtMS: t0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Save a partial-header merged snapshot at T2 where five_hour (100%) is carried
+	// with ObservedAtMS=t0 while weekly (20%) is newly observed at t2.
+	mergedWinRaw, err := json.Marshal([]quota.QuotaWindow{
+		{ID: "five_hour", Kind: "five_hour", Scope: "standard", PeriodHours: &p5, UsedPercent: &used100, ResetAtMS: &reset5h, ResetAccuracy: "exact", ObservedAtMS: &t0},
+		{ID: "weekly", Kind: "weekly", Scope: "standard", PeriodHours: &p168, UsedPercent: &used20, ResetAtMS: &reset7d, ResetAccuracy: "exact", ObservedAtMS: &t2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stale expectedLatestID must be rejected without writing.
+	saved, err := repo.SaveQuotaSnapshotIfLatest(ctx, QuotaSnapshotRecord{
+		ID: "snap-stale-cas", AuthIndex: "auth-carry", Provider: "codex", Status: "exhausted",
+		WindowsJSON: string(mergedWinRaw), ObservedAtMS: t2, CreatedAtMS: t2,
+	}, "wrong-id")
+	if err != nil || saved {
+		t.Fatalf("SaveQuotaSnapshotIfLatest(wrong-id) = (%v, %v), want (false, nil)", saved, err)
+	}
+
+	// Matching expectedLatestID succeeds.
+	saved, err = repo.SaveQuotaSnapshotIfLatest(ctx, QuotaSnapshotRecord{
+		ID: "snap-t2", AuthIndex: "auth-carry", Provider: "codex", Status: "exhausted",
+		WindowsJSON: string(mergedWinRaw), ObservedAtMS: t2, CreatedAtMS: t2,
+	}, "snap-t0")
+	if err != nil || !saved {
+		t.Fatalf("SaveQuotaSnapshotIfLatest(snap-t0) = (%v, %v), want (true, nil)", saved, err)
+	}
+
+	cycles, err := repo.LoadCapacityCycles(ctx, "auth-carry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c5h := cycles["codex|five_hour|standard|"]
+	if len(c5h) != 1 || len(c5h[0].Points) != 1 || c5h[0].Points[0].ObservedAtMS != t0 || c5h[0].Points[0].Requests != 1 {
+		t.Fatalf("carried 100%% five_hour fabricated a new capacity measurement: %+v", c5h)
+	}
+	c7d := cycles["codex|weekly|standard|"]
+	if len(c7d) != 1 || len(c7d[0].Points) != 1 || c7d[0].Points[0].ObservedAtMS != t2 || c7d[0].Points[0].Requests != 2 {
+		t.Fatalf("newly observed weekly window did not record capacity measurement: %+v", c7d)
+	}
+
+	// Late-arriving usage completed before t2 must reconcile into the carried weekly
+	// cycle when a subsequent five_hour-only update arrives at t3 without appending a
+	// second weekly calibration point.
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, created_at_ms, input_tokens, output_tokens, total_tokens, cost_nanos)
+		VALUES ('default', 'cap-ev-late', 'group', 'auth-carry', 'gpt-5', ?, ?, 80, 20, 100, 500)`,
+		t2-10*int64(time.Minute/time.Millisecond), t2+5*int64(time.Minute/time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	t3 := t2 + 10*int64(time.Minute/time.Millisecond)
+	reset5hNext := reset5h + 5*hour
+	used10 := 10.0
+	t3WinRaw, err := json.Marshal([]quota.QuotaWindow{
+		{ID: "five_hour", Kind: "five_hour", Scope: "standard", PeriodHours: &p5, UsedPercent: &used10, ResetAtMS: &reset5hNext, ResetAccuracy: "exact", ObservedAtMS: &t3},
+		{ID: "weekly", Kind: "weekly", Scope: "standard", PeriodHours: &p168, UsedPercent: &used20, ResetAtMS: &reset7d, ResetAccuracy: "exact", ObservedAtMS: &t2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+		ID: "snap-t3", AuthIndex: "auth-carry", Provider: "codex", Status: "healthy",
+		WindowsJSON: string(t3WinRaw), ObservedAtMS: t3, CreatedAtMS: t3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cyclesAfterLate, err := repo.LoadCapacityCycles(ctx, "auth-carry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c7dAfterLate := cyclesAfterLate["codex|weekly|standard|"]
+	if len(c7dAfterLate) != 1 || len(c7dAfterLate[0].Points) != 1 || c7dAfterLate[0].Points[0].ObservedAtMS != t2 || c7dAfterLate[0].Points[0].Requests != 3 {
+		t.Fatalf("carried weekly cycle failed to reconcile late usage without adding point: %+v", c7dAfterLate)
+	}
+}

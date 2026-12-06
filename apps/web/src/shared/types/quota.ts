@@ -20,6 +20,8 @@ export interface QuotaWindow {
   reset_label?: string;
   period_hours?: number;
   reset_accuracy?: 'exact' | 'derived' | 'approximate';
+  /** Per-window observation timestamp when partial live headers merge with carried prior windows. */
+  observed_at_ms?: number;
   /** The provider's own words for the window's standing ("183 / 2,000 credits left"); a plugin's only amounts. */
   description?: string;
   /** A breakdown or other bucket that does not decide credential availability. */

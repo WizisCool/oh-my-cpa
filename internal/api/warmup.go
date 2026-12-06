@@ -941,7 +941,7 @@ func (h *Handler) refreshWarmupQuota(ctx context.Context, client *management.Cli
 	if isUsable, _ := quota.ReadOutcome(reading, nil); !isUsable {
 		return warmupQuotaFailed
 	}
-	if h.persistNormalizedQuotaSnapshot(ctx, reading) != nil {
+	if h.persistNormalizedQuotaSnapshotForFile(ctx, file, reading) != nil {
 		return warmupQuotaFailed
 	}
 	return warmupQuotaRefreshed

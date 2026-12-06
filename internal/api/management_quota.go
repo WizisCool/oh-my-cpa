@@ -457,7 +457,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 			return
 		}
 
-		_ = h.persistNormalizedQuotaSnapshot(ctx, refreshed)
+		_ = h.persistNormalizedQuotaSnapshotForFile(ctx, file, refreshed)
 		if !h.cfg.IsDemoMode && h.evaluateAutoPauseForReading(ctx, file, refreshed, "manual_refresh") {
 			refreshed.Disabled = true
 		}
@@ -528,7 +528,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 			prior := h.loadPriorNormalizedQuota(ctx, authIdx)
 			refreshed, rErr := h.refreshQuotaReading(ctx, svc, f, prior)
 			if rErr == nil && refreshed != nil {
-				_ = h.persistNormalizedQuotaSnapshot(ctx, refreshed)
+				_ = h.persistNormalizedQuotaSnapshotForFile(ctx, f, refreshed)
 				if !h.cfg.IsDemoMode && h.evaluateAutoPauseForReading(ctx, f, refreshed, "manual_refresh") {
 					refreshed.Disabled = true
 				}
@@ -672,15 +672,7 @@ func normalizedQuotaFromSnapshot(authIndex string, snapshot repository.QuotaSnap
 	return q
 }
 
-func (h *Handler) persistNormalizedQuotaSnapshot(ctx context.Context, q *quota.NormalizedQuota) error {
-	if h.repo == nil || q == nil || q.Disabled {
-		return nil
-	}
-	// Only a usable reading becomes an observation: a failed or stale read leaves the last good
-	// one in place, and the attempt beside it carries the failure.
-	if isUsable, _ := quota.ReadOutcome(q, nil); !isUsable {
-		return nil
-	}
+func quotaSnapshotRecordOf(q *quota.NormalizedQuota) repository.QuotaSnapshotRecord {
 	windows := append([]quota.QuotaWindow(nil), q.Windows...)
 	for i := range windows {
 		window := &windows[i]
@@ -719,14 +711,13 @@ func (h *Handler) persistNormalizedQuotaSnapshot(ctx context.Context, q *quota.N
 			planJSON = string(b)
 		}
 	}
-
 	warmupJSON := ""
 	if q.WarmupEvidence != nil {
 		if raw, err := json.Marshal(q.WarmupEvidence); err == nil {
 			warmupJSON = string(raw)
 		}
 	}
-	err := h.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+	return repository.QuotaSnapshotRecord{
 		WarmupJSON:       warmupJSON,
 		AuthIndex:        q.AuthIndex,
 		Provider:         q.Provider,
@@ -738,11 +729,57 @@ func (h *Handler) persistNormalizedQuotaSnapshot(ctx context.Context, q *quota.N
 		ResetCreditsJSON: creditsJSON,
 		ResetGrantsJSON:  grantsJSON,
 		ObservedAtMS:     q.ObservedAtMS,
-	})
+	}
+}
+
+func (h *Handler) persistNormalizedQuotaSnapshot(ctx context.Context, q *quota.NormalizedQuota) error {
+	if h.repo == nil || q == nil || q.Disabled {
+		return nil
+	}
+	// Only a usable reading becomes an observation: a failed or stale read leaves the last good
+	// one in place, and the attempt beside it carries the failure.
+	if isUsable, _ := quota.ReadOutcome(q, nil); !isUsable {
+		return nil
+	}
+	err := h.repo.SaveQuotaSnapshot(ctx, quotaSnapshotRecordOf(q))
 	if err == nil {
 		h.quotaAutoPause.recordAcceptedEvidence(q.AuthIndex, q.ObservedAtMS)
 	}
 	return err
+}
+
+func (h *Handler) persistNormalizedQuotaSnapshotForFile(ctx context.Context, file management.AuthFile, q *quota.NormalizedQuota) error {
+	if h.repo == nil || q == nil || q.Disabled {
+		return nil
+	}
+	if isUsable, _ := quota.ReadOutcome(q, nil); !isUsable {
+		return nil
+	}
+	rec := quotaSnapshotRecordOf(q)
+	rec.OwnerFingerprint = headerCredentialIdentity(file)
+	err := h.repo.SaveQuotaSnapshot(ctx, rec)
+	if err == nil {
+		h.quotaAutoPause.recordAcceptedEvidence(q.AuthIndex, q.ObservedAtMS)
+		h.quotaAutoPause.recordHeaderIdentity(file)
+	}
+	return err
+}
+
+func (h *Handler) persistNormalizedQuotaSnapshotIfLatestForFile(ctx context.Context, file management.AuthFile, q *quota.NormalizedQuota, expectedLatestID string) (bool, error) {
+	if h.repo == nil || q == nil || q.Disabled {
+		return false, nil
+	}
+	if isUsable, _ := quota.ReadOutcome(q, nil); !isUsable {
+		return false, nil
+	}
+	rec := quotaSnapshotRecordOf(q)
+	rec.OwnerFingerprint = headerCredentialIdentity(file)
+	saved, err := h.repo.SaveQuotaSnapshotIfLatest(ctx, rec, expectedLatestID)
+	if err == nil && saved {
+		h.quotaAutoPause.recordAcceptedEvidence(q.AuthIndex, q.ObservedAtMS)
+		h.quotaAutoPause.recordHeaderIdentity(file)
+	}
+	return saved, err
 }
 
 // planFromSnapshot rebuilds the full normalized plan (including subscription

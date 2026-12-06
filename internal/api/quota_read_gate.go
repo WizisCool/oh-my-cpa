@@ -205,6 +205,58 @@ func (g *quotaProviderGate) scheduledReadAt(authIndex string) int64 {
 	return max(g.pausedUntilMS, g.backoffs[authIndex].untilMS)
 }
 
+// shouldSuppressPrior reports whether prior belongs to a different credential
+// replaced at authIndex in this process, without mutating gate state.
+func (g *quotaProviderGate) shouldSuppressPrior(authIndex string, file management.AuthFile, prior *quota.NormalizedQuota) bool {
+	if g == nil || prior == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	reads, ok := g.supplementary[authIndex]
+	if !ok {
+		return false
+	}
+	if !reads.identity.matches(credentialIdentityOf(file)) {
+		return true
+	}
+	return reads.priorOwnedFromMS > 0 && prior.ObservedAtMS < reads.priorOwnedFromMS
+}
+
+// noteHeaderSnapshotOwned records that file owns the committed snapshot at
+// observedAtMS after a header update. When replacing a previous credential at
+// authIndex, it resets cached profile/grants freshness to unread so the next
+// full refresh still fetches them live while letting subsequent partial headers
+// carry forward the replacement credential's own windows.
+func (g *quotaProviderGate) noteHeaderSnapshotOwned(authIndex string, file management.AuthFile, observedAtMS int64) {
+	if g == nil || authIndex == "" || observedAtMS <= 0 {
+		return
+	}
+	identity := credentialIdentityOf(file)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	reads, ok := g.supplementary[authIndex]
+	switch {
+	case !ok, !reads.identity.matches(identity):
+		g.supplementary[authIndex] = quotaSupplementaryReads{
+			identity:         identity,
+			generation:       g.nextGenLocked(),
+			priorOwnedFromMS: observedAtMS,
+		}
+	default:
+		merged := reads.identity.merge(identity)
+		changed := merged != reads.identity
+		reads.identity = merged
+		if reads.priorOwnedFromMS > observedAtMS {
+			reads.priorOwnedFromMS = observedAtMS
+			changed = true
+		}
+		if changed {
+			g.supplementary[authIndex] = reads
+		}
+	}
+}
+
 // readOptions leaves out the supplementary reads whose last answer is recent. Both profile and
 // reset-grants reuse pair the gate's freshness window with the gate's last successful
 // observation (plus any active grants failure code) so a queued refresh carrying an older prior

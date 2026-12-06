@@ -25,6 +25,7 @@ type QuotaSnapshotRecord struct {
 	WindowsJSON      string `json:"windows_json"`
 	ResetCreditsJSON string `json:"reset_credits_json,omitempty"`
 	ResetGrantsJSON  string `json:"reset_grants_json,omitempty"`
+	OwnerFingerprint string `json:"-"`
 	ObservedAtMS     int64  `json:"observed_at_ms"`
 	CreatedAtMS      int64  `json:"created_at_ms"`
 }
@@ -49,11 +50,24 @@ type ActiveCooldownRecord struct {
 // recent readings, and folds the reading into the capacity evidence that
 // outlives snapshot retention.
 func (r *Repository) SaveQuotaSnapshot(ctx context.Context, snapshot QuotaSnapshotRecord) error {
+	_, err := r.saveQuotaSnapshot(ctx, snapshot, false, "")
+	return err
+}
+
+// SaveQuotaSnapshotIfLatest inserts snapshot only when the credential's current
+// latest snapshot ID still matches expectedLatestID (empty when no snapshot
+// exists). It returns saved=false without error if a concurrent writer committed
+// another snapshot first, letting partial-header mergers reload and re-merge.
+func (r *Repository) SaveQuotaSnapshotIfLatest(ctx context.Context, snapshot QuotaSnapshotRecord, expectedLatestID string) (bool, error) {
+	return r.saveQuotaSnapshot(ctx, snapshot, true, strings.TrimSpace(expectedLatestID))
+}
+
+func (r *Repository) saveQuotaSnapshot(ctx context.Context, snapshot QuotaSnapshotRecord, checkLatest bool, expectedLatestID string) (bool, error) {
 	if r == nil || r.SQL() == nil {
-		return errors.New("repository is not initialized")
+		return false, errors.New("repository is not initialized")
 	}
 	if strings.TrimSpace(snapshot.AuthIndex) == "" {
-		return errors.New("auth_index is required")
+		return false, errors.New("auth_index is required")
 	}
 	if snapshot.ID == "" {
 		snapshot.ID = uuid.New().String()
@@ -72,14 +86,29 @@ func (r *Repository) SaveQuotaSnapshot(ctx context.Context, snapshot QuotaSnapsh
 	query := `
 		INSERT INTO quota_snapshots (
 			id, auth_index, provider, status, plan_type, plan_tier, plan_json,
-			windows_json, reset_credits_json, reset_grants_json, warmup_json, observed_at_ms, created_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			windows_json, reset_credits_json, reset_grants_json, warmup_json, owner_fingerprint, observed_at_ms, created_at_ms
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	tx, err := r.SQL().BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin quota snapshot transaction: %w", err)
+		return false, fmt.Errorf("begin quota snapshot transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if checkLatest {
+		var currentID string
+		err := tx.QueryRowContext(ctx, `
+			SELECT id FROM quota_snapshots
+			WHERE auth_index = ?
+			ORDER BY observed_at_ms DESC, created_at_ms DESC, rowid DESC
+			LIMIT 1`, snapshot.AuthIndex,
+		).Scan(&currentID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("check latest quota snapshot: %w", err)
+		}
+		if currentID != expectedLatestID {
+			return false, nil
+		}
+	}
 	if _, err := tx.ExecContext(ctx, query,
 		snapshot.ID,
 		snapshot.AuthIndex,
@@ -92,23 +121,24 @@ func (r *Repository) SaveQuotaSnapshot(ctx context.Context, snapshot QuotaSnapsh
 		snapshot.ResetCreditsJSON,
 		snapshot.ResetGrantsJSON,
 		snapshot.WarmupJSON,
+		snapshot.OwnerFingerprint,
 		snapshot.ObservedAtMS,
 		snapshot.CreatedAtMS,
 	); err != nil {
-		return fmt.Errorf("insert quota snapshot: %w", err)
+		return false, fmt.Errorf("insert quota snapshot: %w", err)
 	}
 	// Trim synchronously so a stuck writer cannot accumulate snapshots without
 	// bound.
 	if err := trimQuotaSnapshots(ctx, tx, snapshot.AuthIndex, 50); err != nil {
-		return err
+		return false, err
 	}
 	if err := recordCapacityCycles(ctx, tx, snapshot); err != nil {
-		return err
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit quota snapshot: %w", err)
+		return false, fmt.Errorf("commit quota snapshot: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // trimQuotaSnapshots keeps a credential's newest readings for the console's
@@ -152,7 +182,7 @@ func (r *Repository) GetLatestQuotaSnapshots(ctx context.Context, authIndexes []
 
 	query := fmt.Sprintf(`
 		SELECT id, auth_index, provider, status, plan_type, plan_tier,
-		       windows_json, reset_credits_json, reset_grants_json, plan_json, warmup_json, observed_at_ms, created_at_ms
+		       windows_json, reset_credits_json, reset_grants_json, plan_json, warmup_json, owner_fingerprint, observed_at_ms, created_at_ms
 		FROM (
 			SELECT *, ROW_NUMBER() OVER(PARTITION BY auth_index ORDER BY observed_at_ms DESC, created_at_ms DESC, rowid DESC) as rn
 			FROM quota_snapshots
@@ -180,7 +210,7 @@ func (r *Repository) GetLatestQuotaSnapshots(ctx context.Context, authIndexes []
 
 func scanQuotaSnapshot(rows *sql.Rows) (QuotaSnapshotRecord, error) {
 	var record QuotaSnapshotRecord
-	var resetCredits, resetGrants, planJSON, warmupJSON sql.NullString
+	var resetCredits, resetGrants, planJSON, warmupJSON, ownerFingerprint sql.NullString
 	if err := rows.Scan(
 		&record.ID,
 		&record.AuthIndex,
@@ -193,6 +223,7 @@ func scanQuotaSnapshot(rows *sql.Rows) (QuotaSnapshotRecord, error) {
 		&resetGrants,
 		&planJSON,
 		&warmupJSON,
+		&ownerFingerprint,
 		&record.ObservedAtMS,
 		&record.CreatedAtMS,
 	); err != nil {
@@ -208,6 +239,7 @@ func scanQuotaSnapshot(rows *sql.Rows) (QuotaSnapshotRecord, error) {
 		record.PlanJSON = planJSON.String
 	}
 	record.WarmupJSON = warmupJSON.String
+	record.OwnerFingerprint = ownerFingerprint.String
 	return record, nil
 }
 
@@ -223,7 +255,7 @@ func (r *Repository) GetQuotaSnapshotHistory(ctx context.Context, authIndex stri
 
 	query := `
 		SELECT id, auth_index, provider, status, plan_type, plan_tier,
-		       windows_json, reset_credits_json, reset_grants_json, plan_json, warmup_json, observed_at_ms, created_at_ms
+		       windows_json, reset_credits_json, reset_grants_json, plan_json, warmup_json, owner_fingerprint, observed_at_ms, created_at_ms
 		FROM quota_snapshots
 		WHERE auth_index = ?
 		ORDER BY observed_at_ms DESC, created_at_ms DESC, rowid DESC
@@ -284,7 +316,7 @@ func (r *Repository) GetQuotaSnapshotHistoryBatch(ctx context.Context, authIndex
 		args = append(args, limit)
 		query := fmt.Sprintf(`
 			SELECT id, auth_index, provider, status, plan_type, plan_tier,
-			       windows_json, reset_credits_json, reset_grants_json, plan_json, warmup_json, observed_at_ms, created_at_ms
+			       windows_json, reset_credits_json, reset_grants_json, plan_json, warmup_json, owner_fingerprint, observed_at_ms, created_at_ms
 			FROM (
 				SELECT *, ROW_NUMBER() OVER(PARTITION BY auth_index ORDER BY observed_at_ms DESC, created_at_ms DESC, rowid DESC) AS rn
 				FROM quota_snapshots

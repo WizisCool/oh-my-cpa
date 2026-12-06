@@ -75,12 +75,13 @@ func (h *Handler) attachQuotaCapacity(ctx context.Context, observation *quota.No
 			continue
 		}
 		windowKey := quota.CapacityWindowKey(observation.Provider, *window)
+		windowObservedAtMS := quota.WindowObservedAtMS(*window, observation.ObservedAtMS)
 		var windowCycles []quota.CycleCalibration
 		if loadCycles() {
-			windowCycles = h.repo.ReconcileLiveCycleForRead(ctx, observation.AuthIndex, *window, observation.Plan, observation.ObservedAtMS, cycles[windowKey])
+			windowCycles = h.repo.ReconcileLiveCycleForRead(ctx, observation.AuthIndex, *window, observation.Plan, windowObservedAtMS, cycles[windowKey])
 		}
-		if fromMS, toMS, reason := quota.WindowCycleRange(*window, observation.ObservedAtMS, observation.ObservedAtMS); reason == "" {
-			usage, scopeReason, err := h.resolveCurrentCycleUsage(ctx, observation.AuthIndex, *window, observation.Plan, observation.ObservedAtMS, fromMS, toMS, windowCycles)
+		if fromMS, toMS, reason := quota.WindowCycleRange(*window, windowObservedAtMS, windowObservedAtMS); reason == "" {
+			usage, scopeReason, err := h.resolveCurrentCycleUsage(ctx, observation.AuthIndex, *window, observation.Plan, windowObservedAtMS, fromMS, toMS, windowCycles)
 			if err != nil {
 				window.CapacityUnavailable = quota.CapacityReasonUsageUnavailable
 			} else if scopeReason != "" {
@@ -92,7 +93,7 @@ func (h *Handler) attachQuotaCapacity(ctx context.Context, observation *quota.No
 		if window.CapacityUnavailable != "" {
 			continue
 		}
-		if _, _, reason := quota.WindowCycleRange(*window, observation.ObservedAtMS, nowMS); reason != "" {
+		if _, _, reason := quota.WindowCycleRange(*window, windowObservedAtMS, nowMS); reason != "" {
 			window.CapacityUnavailable = reason
 			continue
 		}
@@ -105,7 +106,7 @@ func (h *Handler) attachQuotaCapacity(ctx context.Context, observation *quota.No
 			continue
 		}
 		estimateUsage := window.Usage
-		if cutoff, _, ok := quota.ExhaustionCutoffPoint(*window, observation.Plan, observation.ObservedAtMS, windowCycles); ok && estimateUsage != nil && cutoff.ObservedAtMS < observation.ObservedAtMS && cutoff.ObservedAtMS > estimateUsage.FromMS {
+		if cutoff, _, ok := quota.ExhaustionCutoffPoint(*window, observation.Plan, windowObservedAtMS, windowCycles); ok && estimateUsage != nil && cutoff.ObservedAtMS < windowObservedAtMS && cutoff.ObservedAtMS > estimateUsage.FromMS {
 			preFull := quota.WindowUsage{
 				FromMS:            estimateUsage.FromMS,
 				ToMS:              cutoff.ObservedAtMS,
@@ -126,7 +127,7 @@ func (h *Handler) attachQuotaCapacity(ctx context.Context, observation *quota.No
 		window.Capacity, window.CapacityUnavailable = quota.EstimateWindowCapacity(
 			*window,
 			observation.Plan,
-			observation.ObservedAtMS,
+			windowObservedAtMS,
 			nowMS,
 			estimateUsage,
 			windowCycles,
@@ -213,18 +214,19 @@ func (h *Handler) getQuotaCapacityHistory(writer http.ResponseWriter, request *h
 	}
 
 	windowKey := quota.CapacityWindowKey(snapshot.Provider, window)
-	windowCycles := h.repo.ReconcileLiveCycleForRead(ctx, authIndex, window, plan, snapshot.ObservedAtMS, cycles[windowKey])
-	previous := quota.PreviousCapacityCycle(window, plan, snapshot.ObservedAtMS, windowCycles)
+	windowObservedAtMS := quota.WindowObservedAtMS(window, snapshot.ObservedAtMS)
+	windowCycles := h.repo.ReconcileLiveCycleForRead(ctx, authIndex, window, plan, windowObservedAtMS, cycles[windowKey])
+	previous := quota.PreviousCapacityCycle(window, plan, windowObservedAtMS, windowCycles)
 
 	response := QuotaCapacityHistoryResponseDTO{WindowID: window.ID}
 	var currentFromMS *int64
-	if fromMS, toMS, reason := quota.WindowCycleRange(window, snapshot.ObservedAtMS, snapshot.ObservedAtMS); reason == "" {
+	if fromMS, toMS, reason := quota.WindowCycleRange(window, windowObservedAtMS, windowObservedAtMS); reason == "" {
 		currentFromMS = &fromMS
 		current := capacityCycleDTO{FromMS: fromMS, ResetAtMS: *window.ResetAtMS}
 		if used, hasReading := quota.WindowUsedPercent(window); hasReading {
 			current.UsedPercent = &used
 		}
-		if usage, scopeReason, err := h.resolveCurrentCycleUsage(ctx, authIndex, window, plan, snapshot.ObservedAtMS, fromMS, toMS, windowCycles); err == nil && scopeReason == "" {
+		if usage, scopeReason, err := h.resolveCurrentCycleUsage(ctx, authIndex, window, plan, windowObservedAtMS, fromMS, toMS, windowCycles); err == nil && scopeReason == "" {
 			current.Usage = &usage
 		}
 		response.Current = &current

@@ -4571,6 +4571,12 @@
                     "reset_accuracy": {
                       "type": "string"
                     },
+                    "observed_at_ms": {
+                      "type": [
+                        "null",
+                        "integer"
+                      ]
+                    },
                     "description": {
                       "type": "string"
                     },
@@ -4900,6 +4906,12 @@
               },
               "reset_accuracy": {
                 "type": "string"
+              },
+              "observed_at_ms": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
               },
               "description": {
                 "type": "string"
