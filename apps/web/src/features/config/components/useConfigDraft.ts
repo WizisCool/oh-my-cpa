@@ -31,8 +31,8 @@ import {
 } from './ServerIdField';
 import { formatStringMapIssue, type StringMapDraftState, type StringMapValidationIssue } from './StringMapEditor';
 import {
-  formatConfigStringIssue,
-  validateConfigStringFields,
+  formatConfigScalarIssue,
+  validateConfigScalarFields,
 } from './goDuration';
 import type { YamlSourceEditorRef } from './YamlSourceEditor';
 import { useConfirmModal, useToast } from '../../../shared/components/feedback';
@@ -372,15 +372,15 @@ export function useConfigDraft() {
   const hasStringMapIssues = Object.keys(stringMapIssues).length > 0;
   const hasPatternRulesIssues = Object.keys(patternRulesIssues).length > 0;
   const hasServerIdIssues = Object.keys(serverIdIssues).length > 0;
-  const stringFieldIssues = React.useMemo(() => {
+  const scalarFieldIssues = React.useMemo(() => {
     if (viewMode !== 'visual') return {};
-    return validateConfigStringFields(docRef.current);
+    return validateConfigScalarFields(docRef.current);
     // rawYaml tracks every mutation to docRef.current.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rawYaml, viewMode]);
-  const hasStringFieldIssues = Object.keys(stringFieldIssues).length > 0;
+  const hasScalarFieldIssues = Object.keys(scalarFieldIssues).length > 0;
   const hasUncommittedFieldIssues = hasStringMapIssues || hasPatternRulesIssues || hasServerIdIssues;
-  const hasFieldIssues = hasUncommittedFieldIssues || hasStringFieldIssues;
+  const hasFieldIssues = hasUncommittedFieldIssues || hasScalarFieldIssues;
   const firstStringMapErrorMessage = React.useMemo(() => {
     const first = Object.values(stringMapIssues)[0];
     return first ? formatStringMapIssue(first, t) : undefined;
@@ -393,13 +393,13 @@ export function useConfigDraft() {
     const first = Object.values(serverIdIssues)[0];
     return first ? formatServerIdIssue(first, t) : undefined;
   }, [serverIdIssues, t]);
-  const firstStringFieldErrorMessage = React.useMemo(() => {
-    const first = Object.values(stringFieldIssues)[0];
-    return first ? formatConfigStringIssue(first, t) : undefined;
-  }, [stringFieldIssues, t]);
+  const firstScalarFieldErrorMessage = React.useMemo(() => {
+    const first = Object.values(scalarFieldIssues)[0];
+    return first ? formatConfigScalarIssue(first, t) : undefined;
+  }, [scalarFieldIssues, t]);
   const firstFieldErrorMessage =
     firstServerIdErrorMessage
-    ?? firstStringFieldErrorMessage
+    ?? firstScalarFieldErrorMessage
     ?? firstStringMapErrorMessage
     ?? firstPatternRulesErrorMessage;
   firstFieldErrorMessageRef.current = firstFieldErrorMessage;
@@ -700,9 +700,9 @@ export function useConfigDraft() {
       toast.warning(t('cfg.dirty_bar_payload_issues', { n: blockingPayloadIssues.length }));
       return Promise.resolve();
     }
-    const hasLiveStringFieldIssues = viewModeRef.current === 'visual'
-      && Object.keys(validateConfigStringFields(docRef.current)).length > 0;
-    if (firstFieldErrorMessageRef.current || hasLiveStringFieldIssues) {
+    const hasLiveScalarFieldIssues = viewModeRef.current === 'visual'
+      && Object.keys(validateConfigScalarFields(docRef.current)).length > 0;
+    if (firstFieldErrorMessageRef.current || hasLiveScalarFieldIssues) {
       setShowErrorFeedback(true);
       return Promise.resolve();
     }
@@ -740,7 +740,7 @@ export function useConfigDraft() {
       Object.keys(stringMapIssuesRef.current).length > 0
       || Object.keys(patternRulesIssuesRef.current).length > 0
       || Object.keys(serverIdIssuesRef.current).length > 0
-      || (viewModeRef.current === 'visual' && Object.keys(validateConfigStringFields(docRef.current)).length > 0);
+      || (viewModeRef.current === 'visual' && Object.keys(validateConfigScalarFields(docRef.current)).length > 0);
     if (
       hasYamlErrorsNow()
       || (viewModeRef.current === 'visual' && payloadIssuesRef.current.some(isBlockingPayloadIssue))
@@ -948,8 +948,8 @@ export function useConfigDraft() {
     serverIdIssues,
     setServerIdIssue,
     firstServerIdErrorMessage,
-    stringFieldIssues,
-    firstStringFieldErrorMessage,
+    scalarFieldIssues,
+    firstScalarFieldErrorMessage,
     firstFieldErrorMessage,
     hasYamlErrors,
     hasConfigErrors,

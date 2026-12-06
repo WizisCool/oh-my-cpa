@@ -11,7 +11,7 @@ import { ALL_CONFIG_FIELDS, CONFIG_GROUPS } from '../src/shared/types/configSche
 import { I18nProvider, useT } from '../src/shared/i18n';
 import { PayloadRulesEditor, type PayloadRulesEditorProps } from '../src/features/config/components/PayloadRulesEditor';
 import { readPayloadCategory } from '../src/features/config/components/payloadRules';
-import { api } from '../src/shared/api/client';
+import { ApiError, api } from '../src/shared/api/client';
 import type { ConfigScalarsResponse } from '../src/shared/types/configManagement';
 import { createTestQueryClient, renderWithOmc } from './support/render';
 
@@ -2462,6 +2462,269 @@ describe('thoughtSignatureTTL configuration workflow', () => {
       );
       await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
       expect(ttlInput.value).toBe('');
+    } finally {
+      getScalarsSpy.mockRestore();
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+});
+
+describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows', () => {
+  it('validates CPA rules, flags periodic crash risk, saves explicit zero/fractional values, and removes cleared keys cleanly', async () => {
+    const initialYaml = 'server:\n  port: 8317\n  kv-store:\n    thought-signature-ttl: 48h\n';
+    const savedPeriodicYaml =
+      'server:\n  port: 8317\n  kv-store:\n    thought-signature-ttl: 48h\n    sync-mode: periodic\n    sync-interval: 100ms\n    ttl-refresh-threshold: 0.5\n';
+    const savedZeroThresholdYaml =
+      'server:\n  port: 8317\n  kv-store:\n    thought-signature-ttl: 48h\n    sync-mode: batch\n    sync-interval: 100ms\n    ttl-refresh-threshold: 0\n';
+
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars')
+      .mockResolvedValueOnce({
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-2',
+        safe_yaml: savedPeriodicYaml,
+        stored_layout: 'v8',
+      })
+      .mockResolvedValueOnce({
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-3',
+        safe_yaml: savedZeroThresholdYaml,
+        stored_layout: 'v8',
+      })
+      .mockResolvedValue({
+        ...TEST_SCALARS_STUB,
+        revision: 'rev-4',
+        safe_yaml: initialYaml,
+        stored_layout: 'v8',
+      });
+    const patchSpy = vi.spyOn(api, 'patchConfig')
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-2',
+        safe_yaml: savedPeriodicYaml,
+      })
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-3',
+        safe_yaml: savedZeroThresholdYaml,
+      })
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-4',
+        safe_yaml: initialYaml,
+      });
+
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      const syncModeTrigger = await screen.findByRole('combobox', { name: 'Local KV sync mode' });
+      const syncIntervalInput = screen.getByLabelText('Local KV sync interval') as HTMLInputElement;
+      const thresholdInput = screen.getByLabelText('TTL refresh threshold') as HTMLInputElement;
+
+      // Unset options reflect CPA defaults cleanly without marking the form dirty or injecting defaults.
+      expect(syncModeTrigger.textContent).toContain('CPA default (sync)');
+      expect(syncIntervalInput.placeholder).toBe('5s');
+      expect(syncIntervalInput.value).toBe('');
+      expect(thresholdInput.placeholder).toBe('0');
+      expect(thresholdInput.value).toBe('');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+
+      const syncModeDesc = document.getElementById('desc-kvStoreSyncMode');
+      expect(syncModeDesc?.textContent).toContain('unused in Home mode');
+      expect(syncModeDesc?.textContent).toContain('losing unsynced writes or corrupting KV files');
+      expect(syncModeDesc?.classList.contains('is-warn')).toBe(false);
+
+      // Selecting periodic highlights the crash/corruption risk warning without shifting layout.
+      fireEvent.click(syncModeTrigger);
+      fireEvent.click(await screen.findByRole('option', { name: 'periodic (timed background fsync)' }));
+      expect(syncModeDesc?.classList.contains('is-warn')).toBe(true);
+
+      // Intervals below 100ms and thresholds outside [0, 1) show alerts and block saving.
+      fireEvent.change(syncIntervalInput, { target: { value: '99ms' } });
+      expect(screen.getByRole('alert').textContent).toBe('Sync interval must be at least 100ms');
+      expect(syncIntervalInput.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Sub-second intervals >= 100ms are valid and trim whitespace on blur.
+      fireEvent.change(syncIntervalInput, { target: { value: ' 100ms ' } });
+      fireEvent.blur(syncIntervalInput);
+      expect(syncIntervalInput.value).toBe('100ms');
+      expect(syncIntervalInput.hasAttribute('aria-invalid')).toBe(false);
+
+      fireEvent.change(thresholdInput, { target: { value: '1' } });
+      expect(screen.getByRole('alert').textContent).toBe('TTL refresh threshold must be a number in [0, 1)');
+      expect(thresholdInput.getAttribute('aria-invalid')).toBe('true');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      fireEvent.change(thresholdInput, { target: { value: '0.5' } });
+      expect(thresholdInput.hasAttribute('aria-invalid')).toBe(false);
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      // Save writes only the modified kv-store leaves while preserving thought-signature-ttl.
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        1,
+        [
+          { path: ['server', 'kv-store', 'sync-mode'], value: 'periodic' },
+          { path: ['server', 'kv-store', 'sync-interval'], value: '100ms' },
+          { path: ['server', 'kv-store', 'ttl-refresh-threshold'], value: 0.5 },
+        ],
+        'rev-1',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(syncModeDesc?.classList.contains('is-warn')).toBe(true);
+
+      // Switching away from periodic clears the warning emphasis; explicit 0 is written as numeric 0.
+      fireEvent.click(syncModeTrigger);
+      fireEvent.click(await screen.findByRole('option', { name: 'batch (coalesce concurrent fsyncs)' }));
+      expect(syncModeDesc?.classList.contains('is-warn')).toBe(false);
+      fireEvent.change(thresholdInput, { target: { value: '0' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        2,
+        [
+          { path: ['server', 'kv-store', 'sync-mode'], value: 'batch' },
+          { path: ['server', 'kv-store', 'ttl-refresh-threshold'], value: 0 },
+        ],
+        'rev-2',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(thresholdInput.value).toBe('0');
+
+      // Clearing all three restores CPA defaults via removal patches while preserving sibling thought-signature-ttl.
+      fireEvent.click(syncModeTrigger);
+      fireEvent.click(await screen.findByRole('option', { name: 'CPA default (sync)' }));
+      fireEvent.change(syncIntervalInput, { target: { value: '' } });
+      fireEvent.change(thresholdInput, { target: { value: '' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(3));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        3,
+        [
+          { path: ['server', 'kv-store', 'sync-mode'], remove: true },
+          { path: ['server', 'kv-store', 'sync-interval'], remove: true },
+          { path: ['server', 'kv-store', 'ttl-refresh-threshold'], remove: true },
+        ],
+        'rev-3',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(thresholdInput.value).toBe('');
+      expect(syncIntervalInput.value).toBe('');
+      expect(syncModeTrigger.textContent).toContain('CPA default (sync)');
+    } finally {
+      getScalarsSpy.mockRestore();
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+
+  it('rejects unrecognized sync-mode values loaded from YAML without allowing save until corrected', async () => {
+    const patchSpy = vi.spyOn(api, 'patchConfig');
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: 'server:\n  port: 8317\n  kv-store:\n    sync-mode: invalid-mode\n',
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      const syncModeTrigger = await screen.findByRole('combobox', { name: 'Local KV sync mode' });
+      expect(syncModeTrigger.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByRole('alert').textContent).toBe('Local KV sync mode must be sync, batch, or periodic');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+
+      // Making another edit keeps save blocked until the invalid sync-mode is corrected.
+      fireEvent.change(screen.getByLabelText('Local KV sync interval'), { target: { value: '5s' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(syncModeTrigger);
+      fireEvent.click(await screen.findByRole('option', { name: 'sync (fsync per write)' }));
+      expect(syncModeTrigger.hasAttribute('aria-invalid')).toBe(false);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+    } finally {
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+
+  it('keeps older CPA configs free of default KV fields on unrelated edits and surfaces unsupported-field rejections cleanly', async () => {
+    const initialYaml = 'server:\n  port: 8317\n';
+    const updatedPortYaml = 'server:\n  port: 8318\n';
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars').mockResolvedValue({
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-2',
+      safe_yaml: updatedPortYaml,
+      stored_layout: 'v8',
+    });
+    const patchSpy = vi.spyOn(api, 'patchConfig')
+      .mockResolvedValueOnce({
+        status: 'ok',
+        revision: 'rev-2',
+        safe_yaml: updatedPortYaml,
+      })
+      .mockRejectedValueOnce(new ApiError('CPA rejected the configuration', 422, {
+        code: 'config_rejected',
+        reason: 'yaml: unmarshal errors:\n  line 4: field sync-mode not found in type config.KVStoreConfig',
+      }));
+
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      const portInput = await screen.findByLabelText('Port') as HTMLInputElement;
+      expect(portInput.value).toBe('8317');
+
+      fireEvent.change(portInput, { target: { value: '8318' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        1,
+        [{ path: ['server', 'port'], value: 8318 }],
+        'rev-1',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+
+      // Attempting to write a newer KV field against an older CPA keeps the draft editable and names the reason.
+      fireEvent.click(screen.getByRole('combobox', { name: 'Local KV sync mode' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'batch (coalesce concurrent fsyncs)' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
+      expect(await screen.findByText(/check whether CPA is updated to the latest version/)).toBeTruthy();
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
     } finally {
       getScalarsSpy.mockRestore();
       patchSpy.mockRestore();
