@@ -175,6 +175,13 @@ func Quote(price ModelPrice, channelMultiplier float64, tokens Tokens, timestamp
 	uncached -= min(uncached, clampTokens(tokens.CacheRead))
 	uncached -= min(uncached, clampTokens(tokens.CacheWrite))
 	total := new(big.Rat)
+	type pendingBucket struct {
+		kind   string
+		tokens int64
+		rate   float64
+		amount *big.Rat
+	}
+	pending := make([]pendingBucket, 0, 4)
 	for _, bucket := range []struct {
 		kind   string
 		tokens int64
@@ -191,11 +198,7 @@ func Quote(price ModelPrice, channelMultiplier float64, tokens Tokens, timestamp
 		}
 		amount := rate.Mul(rate, new(big.Rat).SetInt64(bucket.tokens))
 		total.Add(total, amount)
-		bucketNanos, err := roundNanos(new(big.Rat).Mul(amount, big.NewRat(1000, 1)))
-		if err != nil {
-			return Breakdown{}, err
-		}
-		breakdown.Buckets = append(breakdown.Buckets, BreakdownBucket{Kind: bucket.kind, Tokens: bucket.tokens, RatePer1M: bucket.rate, Nanos: bucketNanos})
+		pending = append(pending, pendingBucket{kind: bucket.kind, tokens: bucket.tokens, rate: bucket.rate, amount: amount})
 	}
 	modelMultiplier, err := exactDecimal(price.PriceMultiplier)
 	if err != nil {
@@ -210,6 +213,15 @@ func Quote(price ModelPrice, channelMultiplier float64, tokens Tokens, timestamp
 	breakdown.TotalNanos, err = roundNanos(total)
 	if err != nil {
 		return Breakdown{}, err
+	}
+	for _, bucket := range pending {
+		bucketNanos, bErr := roundNanos(new(big.Rat).Mul(bucket.amount, big.NewRat(1000, 1)))
+		if bErr != nil {
+			// TotalNanos already fit in int64 after applying multipliers < 1; display-only
+			// pre-multiplier bucket nanos saturate at math.MaxInt64 instead of failing the quote.
+			bucketNanos = math.MaxInt64
+		}
+		breakdown.Buckets = append(breakdown.Buckets, BreakdownBucket{Kind: bucket.kind, Tokens: bucket.tokens, RatePer1M: bucket.rate, Nanos: bucketNanos})
 	}
 	return breakdown, nil
 }

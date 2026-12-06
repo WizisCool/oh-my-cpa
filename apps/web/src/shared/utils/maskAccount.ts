@@ -51,6 +51,10 @@ const ADDRESS = /[A-Za-z0-9.!#$%&'*+/=?^_`{|}~\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}
  * credential's own identities without masking the same name twice.
  */
 export function maskEmailAddresses(text: string): string {
-  return text.replace(ADDRESS, (address, offset: number, source: string) =>
-    source[offset - 1] === ACCOUNT_MASK[0] ? address : maskAccount(address));
+  return text.replace(ADDRESS, (address, offset: number, source: string) => {
+    const isAlreadyMasked = offset >= ACCOUNT_MASK.length
+      && source.slice(offset - ACCOUNT_MASK.length, offset) === ACCOUNT_MASK
+      && address.indexOf('@') === 1;
+    return isAlreadyMasked ? address : maskAccount(address);
+  });
 }

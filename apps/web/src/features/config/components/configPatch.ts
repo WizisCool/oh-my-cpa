@@ -108,6 +108,7 @@ export function rebaseDraft(draftBase: Document | null, draft: Document, nextBas
       if (!isAbsentNode(currentNode) && !isMap(currentNode)) return null;
       const nextMap = toPlainRecord(getFieldSemanticValue(nextBase, field));
       const merged = rebaseValueMap(baseMap, draftMap, nextMap);
+      if (merged === null) return null;
       updateFieldWithBaseline(rebased, nextBase, field, merged);
     }
     for (const { field, baseRules, draftRules } of patternRuleEdits) {
@@ -213,15 +214,27 @@ function rebaseValueMap(
   baseMap: Record<string, unknown>,
   draftMap: Record<string, unknown>,
   nextMap: Record<string, unknown>,
-): Record<string, unknown> {
+): Record<string, unknown> | null {
   const merged = toPlainRecord(nextMap);
   for (const key of Object.keys(baseMap)) {
     if (!Object.prototype.hasOwnProperty.call(draftMap, key)) {
+      // Deleting a key that another edit concurrently modified is a true conflict.
+      if (Object.prototype.hasOwnProperty.call(nextMap, key) && !isDeepEqual(baseMap[key], nextMap[key])) {
+        return null;
+      }
       delete merged[key];
     }
   }
   for (const [key, entryValue] of Object.entries(draftMap)) {
-    if (!Object.prototype.hasOwnProperty.call(baseMap, key) || !isDeepEqual(baseMap[key], entryValue)) {
+    const inBase = Object.prototype.hasOwnProperty.call(baseMap, key);
+    if (!inBase || !isDeepEqual(baseMap[key], entryValue)) {
+      const inNext = Object.prototype.hasOwnProperty.call(nextMap, key);
+      if (inBase && (!inNext || (!isDeepEqual(baseMap[key], nextMap[key]) && !isDeepEqual(nextMap[key], entryValue)))) {
+        return null;
+      }
+      if (!inBase && inNext && !isDeepEqual(nextMap[key], entryValue)) {
+        return null;
+      }
       setOwnEntry(merged, key, entryValue);
     }
   }

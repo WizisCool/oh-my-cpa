@@ -217,8 +217,15 @@ function deriveThumbBg(mode: ThemeMode, core: ThemeCore): string {
   const wells = [core.bg, core.surface, core.elevated].map((ground) => mixSrgb(ground, core.fg, 0.05));
   const maxWellL = Math.max(...wells.map(oklchLightness));
   if (mode === 'light') {
+    const textFloor = CONTRAST_FLOORS.text ?? 4.5;
     const minLightL = Math.min(1, maxWellL + 0.03);
-    return oklchLightness(core.elevated) >= minLightL ? core.elevated : withLightness(core.elevated, minLightL);
+    const base = oklchLightness(core.elevated) >= minLightL ? core.elevated : withLightness(core.elevated, minLightL);
+    if (contrastRatio(core.fg, base) >= textFloor) return base;
+    for (let l = Math.min(1, oklchLightness(base) + LADDER_STEP); l <= 1; l += LADDER_STEP) {
+      const stepped = withLightness(base, l);
+      if (contrastRatio(core.fg, stepped) >= textFloor) return stepped;
+    }
+    return withLightness(base, 1);
   }
   const textFloor = CONTRAST_FLOORS.text ?? 4.5;
   const targetL = Math.min(1, maxWellL + 0.08);
@@ -237,6 +244,19 @@ function deriveThumbBg(mode: ThemeMode, core: ThemeCore): string {
     if (ratio > best.ratio) best = { color: stepped, ratio };
   }
   return best.color;
+}
+
+function deriveLightSelected(rawSelected: string, core: ThemeCore, elevatedL: number): string {
+  const textFloor = CONTRAST_FLOORS.text ?? 4.5;
+  const candidate = Math.abs(oklchLightness(rawSelected) - elevatedL) >= 0.045
+    ? rawSelected
+    : withLightness(rawSelected, Math.max(0, elevatedL - 0.055));
+  if (contrastRatio(core.fg, candidate) >= textFloor) return candidate;
+  for (let l = Math.min(1, oklchLightness(candidate) + LADDER_STEP); l <= 1; l += LADDER_STEP) {
+    const stepped = withLightness(rawSelected, l);
+    if (contrastRatio(core.fg, stepped) >= textFloor) return stepped;
+  }
+  return contrastRatio(core.fg, rawSelected) >= textFloor ? rawSelected : withLightness(rawSelected, 1);
 }
 
 function deriveDarkSelected(rawSelected: string, core: ThemeCore, maxSurfaceL: number): string {
@@ -736,9 +756,7 @@ export function derivePalette(
   const maxSurfaceL = Math.max(oklchLightness(core.bg), oklchLightness(core.surface), elevatedL);
   const selected = mode === 'dark'
     ? deriveDarkSelected(rawSelected, core, maxSurfaceL)
-    : Math.abs(oklchLightness(rawSelected) - elevatedL) >= 0.045
-      ? rawSelected
-      : withLightness(rawSelected, Math.max(0, elevatedL - 0.055));
+    : deriveLightSelected(rawSelected, core, elevatedL);
   const thumbBg = deriveThumbBg(mode, core);
   const borderSoft = standOff(core.bg, mixOklch(core.bg, core.border, blend.borderSoft), core.fg, BORDER_SOFT_FLOOR);
   const ladder = accentLadder(mode, core.accent);

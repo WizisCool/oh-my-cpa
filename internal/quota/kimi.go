@@ -195,13 +195,15 @@ func ParseKimiUsage(raw []byte, nowMS int64) ([]QuotaWindow, error) {
 				resetLabel = formatResetInstant(ms, nowMS)
 			}
 		} else if rIn, ok := toFloat(rawResetIn); ok && rIn > 0 {
-			ms := nowMS + int64(rIn*1000)
-			resetAtMS = &ms
-			resetLabel = formatResetInstant(ms, nowMS)
+			if ms, valid := addResetAfterSeconds(nowMS, rIn); valid {
+				resetAtMS = &ms
+				resetLabel = formatResetInstant(ms, nowMS)
+			}
 		} else if ttl, ok := toFloat(rawTTL); ok && ttl > 0 {
-			ms := nowMS + int64(ttl*1000)
-			resetAtMS = &ms
-			resetLabel = formatResetInstant(ms, nowMS)
+			if ms, valid := addResetAfterSeconds(nowMS, ttl); valid {
+				resetAtMS = &ms
+				resetLabel = formatResetInstant(ms, nowMS)
+			}
 		}
 
 		var periodHours *float64

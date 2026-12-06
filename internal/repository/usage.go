@@ -477,9 +477,10 @@ const usageEventColumnCount = 54
 
 var usageEventPlaceholders = "(" + strings.TrimSuffix(strings.Repeat("?, ", usageEventColumnCount), ", ") + ")"
 
-// 50 rows * 54 columns = 2,700 bind parameters (well under SQLite's 32,766 limit),
-// dividing the 200-row inbox batch evenly while cutting per-statement step overhead.
-const usageEventInsertChunkRows = 50
+// 4 rows * 54 columns = 216 bind parameters: modernc.org/sqlite's (*conn).bind
+// scans args quadratically per parameter, so smaller chunks avoid O(N^2) bind
+// overhead while still amortizing statement parsing across multi-row inserts.
+const usageEventInsertChunkRows = 4
 
 func appendUsageEventValues(dst []any, event usage.Event, locked lockedPrice, createdMS int64) []any {
 	var accountingVal any
@@ -714,7 +715,7 @@ func (r *Repository) sanitizeUsageEvent(event usage.Event) usage.Event {
 		event.FailCode = ""
 	}
 	event.FailBody = persistedText(event.FailBody, usage.MaxFailBodyRunes)
-	if event.ResponseHeaders != "" && !strings.HasPrefix(event.ResponseHeaders, `{"cf-cache-status":"DYNAMIC","cf-ray":"`) {
+	if event.ResponseHeaders != "" {
 		event.ResponseHeaders = usage.EncodeResponseHeaders(usage.DecodeResponseHeaders(event.ResponseHeaders))
 	}
 	event.ExecutorType = persistedText(event.ExecutorType, 128)

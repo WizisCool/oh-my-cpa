@@ -57,6 +57,7 @@ func (r *Repository) UpsertChannelModelPrice(ctx context.Context, row pricing.Mo
 	if err != nil {
 		return fmt.Errorf("save channel model price: %w", err)
 	}
+	r.bumpAnalyticsMetaRevision()
 	return nil
 }
 
@@ -66,5 +67,8 @@ func (r *Repository) DeleteChannelModelPrice(ctx context.Context, channel, model
 		return false, err
 	}
 	count, err := result.RowsAffected()
+	if err == nil && count > 0 {
+		r.bumpAnalyticsMetaRevision()
+	}
 	return count > 0, err
 }

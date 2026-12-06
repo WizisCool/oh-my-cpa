@@ -6,9 +6,17 @@
  * zones such as Asia/Kathmandu (+05:45).
  */
 
+import { registerTestResetter } from './testReset';
+
 let effectiveTimezone = 'UTC';
 let notifiedTimezone = 'UTC';
 const LISTENERS = new Set<() => void>();
+
+registerTestResetter(() => {
+  effectiveTimezone = 'UTC';
+  notifiedTimezone = 'UTC';
+  LISTENERS.clear();
+});
 
 const DTF_CACHE = new Map<string, Intl.DateTimeFormat>();
 
@@ -313,16 +321,29 @@ function parseZonedInput(input: ConfigType, zone: string): ZonedDate {
 
   const dtMatch = WALL_DATETIME_RE.exec(trimmed);
   if (dtMatch) {
+    const year = Number(dtMatch[1]);
+    const month = Number(dtMatch[2]);
+    const day = Number(dtMatch[3]);
+    const hour = Number(dtMatch[4] ?? 0);
+    const minute = Number(dtMatch[5] ?? 0);
+    const second = Number(dtMatch[6] ?? 0);
     const msRaw = dtMatch[7] ?? '0';
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+      return new ZonedDate(Number.NaN, zone);
+    }
+    const probe = new Date(Date.UTC(year, month - 1, day));
+    if (probe.getUTCFullYear() !== year || probe.getUTCMonth() + 1 !== month || probe.getUTCDate() !== day) {
+      return new ZonedDate(Number.NaN, zone);
+    }
     return new ZonedDate(
       wallToInstant(
         {
-          year: Number(dtMatch[1]),
-          month: Number(dtMatch[2]),
-          day: Number(dtMatch[3]),
-          hour: Number(dtMatch[4] ?? 0),
-          minute: Number(dtMatch[5] ?? 0),
-          second: Number(dtMatch[6] ?? 0),
+          year,
+          month,
+          day,
+          hour,
+          minute,
+          second,
           millisecond: Number(msRaw.padEnd(3, '0')),
         },
         zone,
@@ -333,14 +354,20 @@ function parseZonedInput(input: ConfigType, zone: string): ZonedDate {
 
   const clockMatch = WALL_CLOCK_ONLY_RE.exec(trimmed);
   if (clockMatch) {
+    const hour = Number(clockMatch[1]);
+    const minute = Number(clockMatch[2]);
+    const second = Number(clockMatch[3] ?? 0);
+    if (hour > 23 || minute > 59 || second > 59) {
+      return new ZonedDate(Number.NaN, zone);
+    }
     const today = instantToWall(Date.now(), zone);
     return new ZonedDate(
       wallToInstant(
         {
           ...today,
-          hour: Number(clockMatch[1]),
-          minute: Number(clockMatch[2]),
-          second: Number(clockMatch[3] ?? 0),
+          hour,
+          minute,
+          second,
           millisecond: 0,
         },
         zone,

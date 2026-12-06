@@ -95,12 +95,46 @@ func NormalizeModelKey(value string) string {
 	return key.String()
 }
 
+// routerVariantTags are OpenRouter/gateway routing suffixes appended to a model
+// name after ':'. Unlike CPA's "provider:model" prefix, these name a routing
+// modifier rather than a model slug.
+var routerVariantTags = map[string]struct{}{
+	"free":     {},
+	"online":   {},
+	"nitro":    {},
+	"floor":    {},
+	"exacto":   {},
+	"extended": {},
+	"beta":     {},
+	"thinking": {},
+}
+
+func looksLikeModelBeforeColon(prefix string) bool {
+	for _, r := range prefix {
+		if r == '-' || (r >= '0' && r <= '9') {
+			return true
+		}
+	}
+	return false
+}
+
 // StripProviderPrefix keeps the part after the last routing separator of a CPA
-// model name — CPA often routes "openai/gpt-5" or "openai:gpt-5". It is for CPA
-// names only: an OpenRouter id's ':' introduces a variant, not a model.
+// model name — CPA often routes "openai/gpt-5" or "openai:gpt-5". A ':' that
+// follows a '/' ("openai/gpt-5:online") or attaches a router variant suffix to
+// a model name ("gpt-5:free") is preserved as part of the model identity so
+// variant tags are never collapsed into standalone model slugs.
 func StripProviderPrefix(value string) string {
-	if idx := strings.LastIndexAny(value, "/:"); idx >= 0 {
-		return value[idx+1:]
+	slash := strings.LastIndexByte(value, '/')
+	colon := strings.LastIndexByte(value, ':')
+	if slash >= 0 {
+		return value[slash+1:]
+	}
+	if colon >= 0 {
+		suffix := strings.ToLower(value[colon+1:])
+		if _, isVariant := routerVariantTags[suffix]; isVariant && looksLikeModelBeforeColon(value[:colon]) {
+			return value
+		}
+		return value[colon+1:]
 	}
 	return value
 }

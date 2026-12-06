@@ -316,7 +316,7 @@ func queryLateCapacityEntries(ctx context.Context, q capacityQuerier, authIndex 
 		  AND timestamp_ms + MAX(latency_ms, 0) >= ?
 		  AND +timestamp_ms < ?
 		  AND timestamp_ms + MAX(latency_ms, 0) < ?
-		  AND +total_tokens > 0`
+		  AND (+total_tokens > 0 OR +input_tokens > 0 OR +output_tokens > 0 OR +cached_tokens > 0 OR +cache_read_tokens > 0 OR +cache_creation_tokens > 0)`
 	if useAuthTimeIndex {
 		whereClause = `
 		WHERE +id > ? AND +id <= ?
@@ -325,7 +325,7 @@ func queryLateCapacityEntries(ctx context.Context, q capacityQuerier, authIndex 
 		  AND timestamp_ms + MAX(latency_ms, 0) >= ?
 		  AND timestamp_ms < ?
 		  AND timestamp_ms + MAX(latency_ms, 0) < ?
-		  AND +total_tokens > 0`
+		  AND (+total_tokens > 0 OR +input_tokens > 0 OR +output_tokens > 0 OR +cached_tokens > 0 OR +cache_read_tokens > 0 OR +cache_creation_tokens > 0)`
 	}
 	rows, err := q.QueryContext(ctx, `
 		SELECT
@@ -409,10 +409,21 @@ func buildCapacityEventUsage(
 		priced = 1
 		cost = costNanos.Int64
 	}
+	effectiveTotal := totalTokens
+	if effectiveTotal <= 0 {
+		promptPart := max(inputTokens, 0)
+		if isCanonical && canonPrompt > promptPart {
+			promptPart = canonPrompt
+		}
+		effectiveTotal = promptPart + max(outputTokens, 0)
+		if effectiveTotal <= 0 {
+			effectiveTotal = max(cachedTokens, 0) + max(cacheReadTokens, 0) + max(cacheCreationTokens, 0)
+		}
+	}
 	return quota.WindowUsage{
 		Requests:       1,
 		PricedRequests: priced,
-		Tokens:         totalTokens,
+		Tokens:         effectiveTotal,
 		PromptTokens:   prompt,
 		CachedTokens:   cached,
 		CostNanos:      cost,
@@ -1028,7 +1039,11 @@ func queryCapacityUsageBounded(ctx context.Context, q capacityQuerier, authIndex
 			SELECT
 				COALESCE(NULLIF(response_model, ''), model) AS resolved_model,
 				cost_nanos,
-				total_tokens,
+				CASE
+					WHEN total_tokens > 0 THEN total_tokens
+					WHEN input_tokens > 0 OR output_tokens > 0 THEN MAX(input_tokens, 0) + MAX(output_tokens, 0)
+					ELSE MAX(cached_tokens, 0) + MAX(cache_read_tokens, 0) + MAX(cache_creation_tokens, 0)
+				END AS total_tokens,
 				CASE
 					WHEN token_accounting IS NOT NULL AND json_extract(token_accounting, '$.status') = 'complete' THEN 1
 					ELSE 0
@@ -1053,7 +1068,8 @@ func queryCapacityUsageBounded(ctx context.Context, q capacityQuerier, authIndex
 				END AS has_breakdown
 			FROM usage_events
 			WHERE auth_index = ? AND timestamp_ms >= ? AND timestamp_ms + MAX(latency_ms, 0) >= ? AND timestamp_ms < ?
-			  AND timestamp_ms + MAX(latency_ms, 0) < ? AND total_tokens > 0
+			  AND timestamp_ms + MAX(latency_ms, 0) < ?
+			  AND (total_tokens > 0 OR input_tokens > 0 OR output_tokens > 0 OR cached_tokens > 0 OR cache_read_tokens > 0 OR cache_creation_tokens > 0)
 			  AND (? <= 0 OR id <= ?)
 		)
 		SELECT
