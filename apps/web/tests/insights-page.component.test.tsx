@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
-import { createTestQueryClient, renderWithOmc, preferReducedMotionForTest } from './support/render';
+import { createTestQueryClient, openSelect, renderWithOmc, preferReducedMotionForTest } from './support/render';
 import type { QueryClient } from '@tanstack/react-query';
 import { InsightsPage } from '../src/features/insights/InsightsPage';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
@@ -375,12 +375,12 @@ describe('insights page', () => {
       expect(viewOption('Chart')).toBeNull();
 
       // Sorting by Cost puts sonnet ($25.00) ahead of gpt-5 ($15.00).
-      fireEvent.mouseDown(within(panel).getByRole('combobox', { name: 'Sort by' }));
+      await openSelect(within(panel).getByRole('combobox', { name: 'Sort by' }));
       fireEvent.click(await screen.findByRole('option', { name: 'Cost' }));
       await waitFor(() => expect(order()).toEqual(['sonnet', 'gpt-5']));
 
       // Sorting by Peak TPS puts the higher-peak model first; reversing puts the slower one first.
-      fireEvent.mouseDown(within(panel).getByRole('combobox', { name: 'Sort by' }));
+      await openSelect(within(panel).getByRole('combobox', { name: 'Sort by' }));
       fireEvent.click(await screen.findByRole('option', { name: 'Peak TPS' }));
       await waitFor(() => expect(order()).toEqual(['gpt-5', 'sonnet']));
       fireEvent.click(within(panel).getByRole('button', { name: 'Sort ascending' }));

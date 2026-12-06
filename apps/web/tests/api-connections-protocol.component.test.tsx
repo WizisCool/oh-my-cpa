@@ -8,7 +8,7 @@ import { useApiConnectionIconOverrides } from '../src/features/apiConnections/co
 import type { Toast } from '../src/shared/components/feedback';
 import type { ProviderItem } from '../src/shared/types/providers';
 import { installOmcApi, json } from './support/omcApi';
-import { createTestQueryClient, renderWithOmc } from './support/render';
+import { createTestQueryClient, openSelect, renderWithOmc } from './support/render';
 
 const PROVIDER: ProviderItem = {
   id: 'openai-compat-0', family: 'openai-compatibility', name: 'Relay', upstream_name: 'relay',
@@ -175,7 +175,7 @@ it('saves a changed protocol with the original identity and refreshes migrated i
     fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
     const protocol = await screen.findByRole('combobox', { name: 'Driver / Protocol' });
     expect((protocol as HTMLInputElement).disabled).toBe(false);
-    fireEvent.mouseDown(protocol);
+    await openSelect(protocol);
     fireEvent.click(await screen.findByText('Codex (Response) (codex)'));
     expect(screen.queryByText(/Saving creates a separate connection for each key/)).toBeNull();
     expect(await screen.findByText(/Applies the selected protocol on save/)).toBeTruthy();

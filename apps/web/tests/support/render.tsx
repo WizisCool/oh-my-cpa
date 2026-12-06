@@ -1,8 +1,8 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, type RenderResult } from '@testing-library/react';
+import { fireEvent, render, waitFor, type RenderResult } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { onTestFinished } from 'vitest';
+import { expect, onTestFinished } from 'vitest';
 import { DEFAULT_REDUCED_MOTION, setReducedMotionPreference } from '../../src/shared/utils/motionPreference';
 import { I18nProvider } from '../../src/shared/i18n';
 import {
@@ -41,6 +41,64 @@ export function clearTestQueryClients() {
   for (const client of clients.splice(0)) client.clear();
   clearAllToasts();
   clearActiveConfirmModal();
+}
+
+function findSelectListbox(trigger: HTMLElement): HTMLElement | null {
+  const controlsId = trigger.getAttribute('aria-controls');
+  if (controlsId) {
+    const controlled = document.getElementById(controlsId);
+    if (!controlled) return null;
+    return controlled.getAttribute('role') === 'listbox'
+      ? controlled
+      : controlled.querySelector<HTMLElement>('[role="listbox"]');
+  }
+  return document.querySelector<HTMLElement>('[data-slot="select-list"][role="listbox"]');
+}
+
+/**
+ * Opens a Base UI `Select` trigger using click activation and verifies that the popup expands
+ * and mounts its listbox before querying options.
+ */
+export async function openSelect(trigger: HTMLElement): Promise<HTMLElement> {
+  const label =
+    trigger.getAttribute('aria-label')
+    || trigger.getAttribute('data-testid')
+    || trigger.textContent?.trim()
+    || 'combobox';
+  const isInitiallyDisabled =
+    (trigger as HTMLButtonElement).disabled || trigger.getAttribute('aria-disabled') === 'true';
+  expect(
+    isInitiallyDisabled,
+    `Select "${label}" trigger is disabled before opening`,
+  ).toBe(false);
+  expect(
+    trigger.getAttribute('aria-expanded'),
+    `Select "${label}" trigger is already expanded before opening`,
+  ).not.toBe('true');
+
+  fireEvent.click(trigger);
+
+  if (trigger.getAttribute('aria-expanded') === 'true') {
+    const listbox = findSelectListbox(trigger);
+    if (listbox) return listbox;
+  }
+
+  return waitFor(() => {
+    const expanded = trigger.getAttribute('aria-expanded');
+    const popupOpen = trigger.hasAttribute('data-popup-open');
+    const nextControlsId = trigger.getAttribute('aria-controls');
+    const isDisabled = (trigger as HTMLButtonElement).disabled || trigger.getAttribute('aria-disabled') === 'true';
+    expect(
+      expanded,
+      `Select "${label}" failed to expand after click (aria-expanded=${String(expanded)}, data-popup-open=${popupOpen}, disabled=${isDisabled}, aria-controls=${String(nextControlsId)})`,
+    ).toBe('true');
+    const listbox = findSelectListbox(trigger);
+    expect(
+      listbox,
+      `Select "${label}" expanded (aria-expanded=true) but its listbox (aria-controls=${String(nextControlsId)}) did not mount`,
+    ).not.toBeNull();
+    return listbox!;
+  });
 }
 
 /**

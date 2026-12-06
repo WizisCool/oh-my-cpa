@@ -7,7 +7,7 @@ import { InstalledPluginsPanel } from '../src/features/plugins/components/Instal
 import { storeListingsByPluginId } from '../src/features/plugins/components/pluginStoreLogic';
 import type { PluginItem, PluginStoreResponse, StorePluginItem } from '../src/shared/types/plugin';
 import { installOmcApi, json } from './support/omcApi';
-import { renderWithOmc } from './support/render';
+import { openSelect, renderWithOmc } from './support/render';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { PluginsPage } from '../src/features/plugins/PluginsPage';
 
@@ -377,12 +377,12 @@ it('installs an OMC-Community plugin in one step, asks a curated one for its id,
   expect(server.writes('/install')[0]).toMatchObject({ body: { source_id: 'omc' } });
 
   // A chosen source that lists nothing says so rather than leaving the page blank.
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: t('plugin.facet_label') }));
+  await openSelect(screen.getByRole('combobox', { name: t('plugin.facet_label') }));
   fireEvent.click((await screen.findAllByText('empty.example')).at(-1)!);
   expect(await screen.findByText(t('plugin.source_empty'))).toBeTruthy();
 
   // A chosen source stays chosen when a search leaves none of its plugins, even one another source matches.
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: t('plugin.facet_label') }));
+  await openSelect(screen.getByRole('combobox', { name: t('plugin.facet_label') }));
   // The open list repeats the label after the card's badge; the option is the last copy.
   fireEvent.click((await screen.findAllByText(t('plugin.badge_omc_community'))).at(-1)!);
   await waitFor(() => expect(container.querySelector('[data-store-source="omc"]')).toBeNull());

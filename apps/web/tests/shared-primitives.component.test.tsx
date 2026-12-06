@@ -1,6 +1,7 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { animate, frame, motion, motionValue } from 'motion/react';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider, useRouteError } from 'react-router-dom';
 import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike } from '@assistant-ui/react';
@@ -109,7 +110,8 @@ import { LoadingRegion, Placeholder } from '../src/shared/components/common/Plac
 import { PAGE_SKELETON_REGISTRY, RouteSkeleton, type RouteLoadingBody } from '../src/shared/components/common/PageLoading';
 import { ShellLoading } from '../src/shared/components/common/ShellLoading';
 import { ThreadPlaceholder } from '../src/shared/components/workspace/ThreadPlaceholder';
-import { createTestQueryClient, renderWithOmc } from './support/render';
+import { ensureAnimationFrameShim, releaseAnimationFramesOnExit } from './support/animationFrame';
+import { createTestQueryClient, openSelect, renderWithOmc } from './support/render';
 import { installOmcApi, json } from './support/omcApi';
 
 describe('SearchInput', () => {
@@ -1755,6 +1757,83 @@ describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Custom' }));
     expect(onMixedChange).toHaveBeenCalledWith('custom', { value: 'custom', label: 'Custom' });
     expect(mixedTrigger.textContent).toContain('Custom');
+  });
+
+  it('keeps requestAnimationFrame and Select opening alive after fake-interval timers tear down mid-frame', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      window.requestAnimationFrame(() => {});
+    } finally {
+      vi.useRealTimers();
+    }
+
+    let phaseOneRafFired = false;
+    window.requestAnimationFrame(() => { phaseOneRafFired = true; });
+    await waitFor(() => expect(phaseOneRafFired).toBe(true));
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let animatedView: ReturnType<typeof renderWithOmc> | undefined;
+    try {
+      frame.update(() => {});
+      animatedView = renderWithOmc(
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>Animated</motion.div>,
+      );
+    } finally {
+      animatedView?.unmount();
+      vi.useRealTimers();
+    }
+
+    let phaseTwoRafFired = false;
+    window.requestAnimationFrame(() => { phaseTwoRafFired = true; });
+    await waitFor(() => expect(phaseTwoRafFired).toBe(true));
+
+    // A multi-frame Motion animation still running when file cleanup releases the rAF timer must
+    // finish its scheduled batch rather than leaving motion-dom's batcher wedged with runNextFrame=true.
+    const progress = motionValue(0);
+    const controls = animate(progress, 1, { duration: 0.7 });
+    releaseAnimationFramesOnExit();
+    ensureAnimationFrameShim();
+    let motionFrameFired = false;
+    frame.update(() => { motionFrameFired = true; });
+    await waitFor(() => expect(motionFrameFired).toBe(true));
+    controls.stop();
+
+    const selectView = renderWithOmc(
+      <Select
+        aria-label="Recovered select"
+        placeholder="Pick one"
+        options={[
+          { value: 'codex', label: 'Codex' },
+          { value: 'claude', label: 'Claude' },
+        ]}
+      />,
+    );
+    const trigger = screen.getByRole('combobox', { name: 'Recovered select' });
+    const listbox = await openSelect(trigger);
+    fireEvent.click(within(listbox).getByRole('option', { name: 'Codex' }));
+    await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
+
+    // Pointer mousedown still relies on requestAnimationFrame in Base UI and must recover too.
+    fireEvent.mouseDown(trigger);
+    await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('true'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Claude' }));
+    expect(trigger.textContent).toContain('Claude');
+    selectView.unmount();
+  });
+
+  it('reports trigger expanded state immediately when openSelect fails to open a Select', async () => {
+    renderWithOmc(
+      <Select
+        aria-label="Locked select"
+        placeholder="Pick one"
+        open={false}
+        options={[{ value: 'codex', label: 'Codex' }]}
+      />,
+    );
+    const trigger = screen.getByRole('combobox', { name: 'Locked select' });
+    await expect(openSelect(trigger)).rejects.toThrow(
+      /Select "Locked select" failed to expand after click \(aria-expanded=false/,
+    );
   });
 
   it('renders DropdownMenuGroup, DropdownMenuLabel, and DropdownMenuLinkItem with expected slots and semantics', async () => {

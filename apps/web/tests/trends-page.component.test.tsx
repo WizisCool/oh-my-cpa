@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
-import { createTestQueryClient, renderWithOmc, preferReducedMotionForTest } from './support/render';
+import { createTestQueryClient, openSelect, renderWithOmc, preferReducedMotionForTest } from './support/render';
 import { TrendsPage } from '../src/features/trends/TrendsPage';
 import { QuotaBurnChart } from '../src/features/trends/charts/QuotaBurnChart';
 import { buildQuotaBurnSeries } from '../src/features/trends/trendsLogic';
@@ -242,23 +242,23 @@ describe('trends page', () => {
     // The group selector stays available and a model filter narrows TTFT and total duration to one item's band.
     expect(within(perf).getByTestId('trends-perf-group')).toBeTruthy();
     const itemSelect = within(perf).getByTestId('trends-perf-item');
-    fireEvent.mouseDown(itemSelect);
+    await openSelect(itemSelect);
     fireEvent.click(await screen.findByRole('option', { name: 'sonnet' }));
     await waitFor(() => expect(new URLSearchParams(lastSearch).get('perf_item')).toBe('sonnet'));
     fireEvent.click(within(screen.getByTestId('trends-perf-mode')).getByRole('radio', { name: 'Total duration' }));
     await waitFor(() => expect(new URLSearchParams(lastSearch).get('perf')).toBe('latency'));
     expect(new URLSearchParams(lastSearch).get('perf_item')).toBe('sonnet');
-    fireEvent.mouseDown(within(perf).getByTestId('trends-perf-group'));
+    await openSelect(within(perf).getByTestId('trends-perf-group'));
     fireEvent.click(await screen.findByRole('option', { name: 'Provider' }));
     await waitFor(() => expect(new URLSearchParams(lastSearch).has('perf_item')).toBe(false));
 
     // The movers pick their own grouping in their panel's head.
     const moversPanel = await screen.findByTestId('trends-movers');
-    fireEvent.mouseDown(within(moversPanel).getByRole('combobox', { name: 'Group by' }));
+    await openSelect(within(moversPanel).getByRole('combobox', { name: 'Group by' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Client key' }));
     await waitFor(() => expect(new URLSearchParams(lastSearch).get('group')).toBe('key'));
     await waitFor(() => expect(api.requests.some((request) => request.path === '/management/trends/usage' && request.query.get('group_by') === 'key')).toBe(true));
-    fireEvent.mouseDown(within(moversPanel).getByRole('combobox', { name: 'Group by' }));
+    await openSelect(within(moversPanel).getByRole('combobox', { name: 'Group by' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Model' }));
     await waitFor(() => expect(new URLSearchParams(lastSearch).has('group')).toBe(false));
 
@@ -333,7 +333,7 @@ describe('trends page', () => {
     for (const [group, option] of [['call_point', null], ['key', 'Client key'], ['client_agent', 'Client program'], ['provider', 'Provider'], ['credential', 'OAuth credential']] as const) {
       const panel = await screen.findByTestId('trends-movers');
       if (option) {
-        fireEvent.mouseDown(within(panel).getByRole('combobox', { name: 'Group by' }));
+        await openSelect(within(panel).getByRole('combobox', { name: 'Group by' }));
         fireEvent.click(await screen.findByRole('option', { name: option }));
       }
       const name = MARKED[group]!.name;
@@ -1318,19 +1318,19 @@ describe('trends page', () => {
     expect(screen.getByTestId('trends-quota-refresh').getAttribute('aria-busy')).toBe('true');
 
     // Switching to another credential keeps its refresh control independent while c1 is still refreshing.
-    fireEvent.mouseDown(screen.getByTestId('trends-quota-credential'));
+    await openSelect(screen.getByTestId('trends-quota-credential'));
     fireEvent.click(await screen.findByRole('option', { name: 'Team Claude' }));
     await waitFor(() => expect(screen.getByTestId('trends-quota-used').textContent).toBe('20.0%'));
     expect(screen.getByTestId('trends-quota-refresh').getAttribute('aria-busy')).toBeNull();
 
     // Disabled credentials keep the toolbar button visible in place, but disabled.
-    fireEvent.mouseDown(screen.getByTestId('trends-quota-credential'));
+    await openSelect(screen.getByTestId('trends-quota-credential'));
     fireEvent.click(await screen.findByRole('option', { name: 'Paused Codex' }));
     await waitFor(() => expect(screen.getByTestId('trends-quota-used').textContent).toBe('15.0%'));
     expect((screen.getByTestId('trends-quota-refresh') as HTMLButtonElement).disabled).toBe(true);
 
     // Switching back to c1 still reflects its in-flight refresh until the recomputed forecast lands.
-    fireEvent.mouseDown(screen.getByTestId('trends-quota-credential'));
+    await openSelect(screen.getByTestId('trends-quota-credential'));
     fireEvent.click(await screen.findByRole('option', { name: /^Team Codex/ }));
     await waitFor(() => expect(screen.getByTestId('trends-quota-refresh').getAttribute('aria-busy')).toBe('true'));
 
