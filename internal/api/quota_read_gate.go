@@ -205,6 +205,24 @@ func (g *quotaProviderGate) scheduledReadAt(authIndex string) int64 {
 	return max(g.pausedUntilMS, g.backoffs[authIndex].untilMS)
 }
 
+// shouldSuppressPrior reports whether prior belongs to a different credential
+// replaced at authIndex in this process, without mutating gate state.
+func (g *quotaProviderGate) shouldSuppressPrior(authIndex string, file management.AuthFile, prior *quota.NormalizedQuota) bool {
+	if g == nil || prior == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	reads, ok := g.supplementary[authIndex]
+	if !ok {
+		return false
+	}
+	if !reads.identity.matches(credentialIdentityOf(file)) {
+		return true
+	}
+	return reads.priorOwnedFromMS > 0 && prior.ObservedAtMS < reads.priorOwnedFromMS
+}
+
 // readOptions leaves out the supplementary reads whose last answer is recent. Both profile and
 // reset-grants reuse pair the gate's freshness window with the gate's last successful
 // observation (plus any active grants failure code) so a queued refresh carrying an older prior

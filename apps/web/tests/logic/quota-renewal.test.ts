@@ -16,6 +16,8 @@ import {
   formatSnapshotRenewalBound,
   formatTimeWithCountdown,
 } from '../../src/features/quota/quotaFormat.ts';
+import { outlivedResetLine, refreshFailureLine } from '../../src/features/quota/quotaAttempt.ts';
+import type { QuotaItem } from '../../src/shared/types/quota.ts';
 
 // The formatter under test only needs the countdown keys; the stub keeps the
 // suite independent of the dictionary contents.
@@ -59,4 +61,43 @@ test('a live future target keeps its countdown', () => {
     cell.includes('quota.in_'),
     `live renewal should carry a countdown: ${cell}`,
   );
+});
+
+const baseQuota = (overrides: Partial<QuotaItem>): QuotaItem => ({
+  auth_index: 'claude-1',
+  name: 'claude-1.json',
+  type: 'claude',
+  provider: 'claude',
+  disabled: false,
+  status: 'healthy',
+  observed_at_ms: NOW_MS,
+  windows: [{ id: 'five_hour', label: '5-Hour', scope: 'standard', used_percent: 20, remaining_percent: 80 }],
+  recommendation: { status: 'healthy', priority: 'none', action: 'none', reason: '' },
+  capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false, auto_pause_supported: true },
+  quota_exceeded: false,
+  ...overrides,
+});
+
+test('a newer observation supersedes an older failed refresh attempt', () => {
+  const superseded = baseQuota({
+    status: 'healthy',
+    observed_at_ms: NOW_MS - 10_000,
+    last_refresh: { attempted_at_ms: NOW_MS - 60_000, outcome: 'failed', error: 'HTTP 429' },
+  });
+  assert.equal(refreshFailureLine(superseded, NOW_MS, t), null);
+
+  const staleAfterHeader = baseQuota({
+    status: 'stale',
+    observed_at_ms: NOW_MS - 10_000,
+    last_refresh: { attempted_at_ms: NOW_MS - 60_000, outcome: 'failed', error: 'HTTP 429' },
+  });
+  assert.equal(outlivedResetLine(staleAfterHeader, t), 'quota.reading_outlived_reset:');
+
+  const activeFailure = baseQuota({
+    status: 'stale',
+    observed_at_ms: NOW_MS - 120_000,
+    last_refresh: { attempted_at_ms: NOW_MS - 60_000, outcome: 'failed', error: 'HTTP 429' },
+  });
+  assert.ok(refreshFailureLine(activeFailure, NOW_MS, t)?.includes('quota.last_refresh_failed'));
+  assert.equal(outlivedResetLine(activeFailure, t), null);
 });

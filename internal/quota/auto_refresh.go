@@ -155,6 +155,14 @@ const (
 	dirtyRefreshTickSlack      = 10 * time.Second
 )
 
+// WindowReset pairs a window's stated reset instant with when that window was
+// actually observed, so a partial header for another window cannot advance the
+// reset-scheduling watermark of an unobserved carried window.
+type WindowReset struct {
+	ResetAtMS    int64
+	ObservedAtMS int64
+}
+
 // AutoRefreshCandidate is what the scheduler knows about one credential at a tick.
 type AutoRefreshCandidate struct {
 	Provider             string
@@ -164,6 +172,7 @@ type AutoRefreshCandidate struct {
 	LastAttemptAtMS      int64 // zero when this process has not tried a quota read
 	LastClearAttemptAtMS int64 // zero when this process has not tried clearing a cooldown
 	ResetAtMS            []int64
+	WindowResets         []WindowReset
 	// ActiveCooldownExpiredAtMS is the latest recovery time of stored cooldown evidence once
 	// every one of them has passed, or zero. CPA keeps the credential blocked until that
 	// evidence is cleared, whatever the clock says.
@@ -207,17 +216,32 @@ func AutoRefreshTrigger(settings AutoRefreshSettings, candidate AutoRefreshCandi
 	isReadable := candidate.IsSupported && IsAutoRefreshProvider(candidate.Provider) && candidate.ReadBackoffUntilMS <= nowMS
 	if isReadable && settings.IsRefreshOnResetEnabled && candidate.LastObservedAtMS > 0 {
 		graceMS := AUTO_REFRESH_RESET_GRACE.Milliseconds()
-		for _, resetAtMS := range candidate.ResetAtMS {
+		checkReset := func(resetAtMS, observedAtMS int64) bool {
 			dueAtMS := resetAtMS + graceMS
-			if resetAtMS <= 0 || dueAtMS > nowMS || candidate.LastObservedAtMS >= dueAtMS {
-				continue
+			if resetAtMS <= 0 || dueAtMS > nowMS || observedAtMS >= dueAtMS {
+				return false
 			}
 			if candidate.LastAttemptAtMS < dueAtMS {
-				return AutoRefreshTriggerReset
+				return true
 			}
 			isInRetryWindow := nowMS-dueAtMS < AUTO_REFRESH_RESET_RETRY_WINDOW.Milliseconds()
-			if isInRetryWindow && nowMS-candidate.LastAttemptAtMS >= AUTO_REFRESH_RESET_RETRY_BACKOFF.Milliseconds() {
-				return AutoRefreshTriggerReset
+			return isInRetryWindow && nowMS-candidate.LastAttemptAtMS >= AUTO_REFRESH_RESET_RETRY_BACKOFF.Milliseconds()
+		}
+		if len(candidate.WindowResets) > 0 {
+			for _, wr := range candidate.WindowResets {
+				obsMS := wr.ObservedAtMS
+				if obsMS <= 0 {
+					obsMS = candidate.LastObservedAtMS
+				}
+				if checkReset(wr.ResetAtMS, obsMS) {
+					return AutoRefreshTriggerReset
+				}
+			}
+		} else {
+			for _, resetAtMS := range candidate.ResetAtMS {
+				if checkReset(resetAtMS, candidate.LastObservedAtMS) {
+					return AutoRefreshTriggerReset
+				}
 			}
 		}
 	}
@@ -256,6 +280,21 @@ func WindowResetTimes(windows []QuotaWindow) []int64 {
 	for _, window := range windows {
 		if window.ResetAtMS != nil && *window.ResetAtMS > 0 {
 			resets = append(resets, *window.ResetAtMS)
+		}
+	}
+	return resets
+}
+
+// WindowResetObservations lists each window's reset instant paired with its own
+// observation instant (falling back to snapshotObservedAtMS for full refreshes).
+func WindowResetObservations(windows []QuotaWindow, snapshotObservedAtMS int64) []WindowReset {
+	resets := make([]WindowReset, 0, len(windows))
+	for _, window := range windows {
+		if window.ResetAtMS != nil && *window.ResetAtMS > 0 {
+			resets = append(resets, WindowReset{
+				ResetAtMS:    *window.ResetAtMS,
+				ObservedAtMS: WindowObservedAtMS(window, snapshotObservedAtMS),
+			})
 		}
 	}
 	return resets

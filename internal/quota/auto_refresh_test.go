@@ -254,6 +254,24 @@ func TestAutoRefreshTrigger(t *testing.T) {
 			c.DirtyAtMS = nowMS - 10_000
 			return c
 		}(), AutoRefreshTriggerNone},
+		{"partial weekly header after 5h reset keeps carried 5h reset due", resetOnly, AutoRefreshCandidate{
+			Provider:         "codex",
+			IsSupported:      true,
+			LastObservedAtMS: nowMS - 10_000, // weekly-only header arrived after 5h reset + grace
+			WindowResets: []WindowReset{
+				{ResetAtMS: nowMS - 2*minute, ObservedAtMS: nowMS - 10*minute}, // carried pre-reset 5h
+				{ResetAtMS: nowMS + 6*24*60*minute, ObservedAtMS: nowMS - 10_000},
+			},
+		}, AutoRefreshTriggerReset},
+		{"header observing new 5h cycle satisfies reset trigger", resetOnly, AutoRefreshCandidate{
+			Provider:         "codex",
+			IsSupported:      true,
+			LastObservedAtMS: nowMS - 10_000,
+			WindowResets: []WindowReset{
+				{ResetAtMS: nowMS + 5*60*minute, ObservedAtMS: nowMS - 10_000},
+				{ResetAtMS: nowMS + 6*24*60*minute, ObservedAtMS: nowMS - 10_000},
+			},
+		}, AutoRefreshTriggerNone},
 	}
 	for _, tc := range cases {
 		if got := AutoRefreshTrigger(tc.settings, tc.candidate, nowMS); got != tc.want {

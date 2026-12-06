@@ -26440,6 +26440,10 @@
             "type": "string"
           }
         },
+        "observed_at_ms": {
+          "description": "ObservedAtMS records when this specific window was last observed when a\nsnapshot merges partial live headers with carried prior windows. Nil means\nthe window was observed at its enclosing snapshot's ObservedAtMS.",
+          "type": "integer"
+        },
         "period_hours": {
           "type": "number"
         },

@@ -49,11 +49,24 @@ type ActiveCooldownRecord struct {
 // recent readings, and folds the reading into the capacity evidence that
 // outlives snapshot retention.
 func (r *Repository) SaveQuotaSnapshot(ctx context.Context, snapshot QuotaSnapshotRecord) error {
+	_, err := r.saveQuotaSnapshot(ctx, snapshot, false, "")
+	return err
+}
+
+// SaveQuotaSnapshotIfLatest inserts snapshot only when the credential's current
+// latest snapshot ID still matches expectedLatestID (empty when no snapshot
+// exists). It returns saved=false without error if a concurrent writer committed
+// another snapshot first, letting partial-header mergers reload and re-merge.
+func (r *Repository) SaveQuotaSnapshotIfLatest(ctx context.Context, snapshot QuotaSnapshotRecord, expectedLatestID string) (bool, error) {
+	return r.saveQuotaSnapshot(ctx, snapshot, true, strings.TrimSpace(expectedLatestID))
+}
+
+func (r *Repository) saveQuotaSnapshot(ctx context.Context, snapshot QuotaSnapshotRecord, checkLatest bool, expectedLatestID string) (bool, error) {
 	if r == nil || r.SQL() == nil {
-		return errors.New("repository is not initialized")
+		return false, errors.New("repository is not initialized")
 	}
 	if strings.TrimSpace(snapshot.AuthIndex) == "" {
-		return errors.New("auth_index is required")
+		return false, errors.New("auth_index is required")
 	}
 	if snapshot.ID == "" {
 		snapshot.ID = uuid.New().String()
@@ -77,9 +90,24 @@ func (r *Repository) SaveQuotaSnapshot(ctx context.Context, snapshot QuotaSnapsh
 	`
 	tx, err := r.SQL().BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin quota snapshot transaction: %w", err)
+		return false, fmt.Errorf("begin quota snapshot transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if checkLatest {
+		var currentID string
+		err := tx.QueryRowContext(ctx, `
+			SELECT id FROM quota_snapshots
+			WHERE auth_index = ?
+			ORDER BY observed_at_ms DESC, created_at_ms DESC, rowid DESC
+			LIMIT 1`, snapshot.AuthIndex,
+		).Scan(&currentID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("check latest quota snapshot: %w", err)
+		}
+		if currentID != expectedLatestID {
+			return false, nil
+		}
+	}
 	if _, err := tx.ExecContext(ctx, query,
 		snapshot.ID,
 		snapshot.AuthIndex,
@@ -95,20 +123,20 @@ func (r *Repository) SaveQuotaSnapshot(ctx context.Context, snapshot QuotaSnapsh
 		snapshot.ObservedAtMS,
 		snapshot.CreatedAtMS,
 	); err != nil {
-		return fmt.Errorf("insert quota snapshot: %w", err)
+		return false, fmt.Errorf("insert quota snapshot: %w", err)
 	}
 	// Trim synchronously so a stuck writer cannot accumulate snapshots without
 	// bound.
 	if err := trimQuotaSnapshots(ctx, tx, snapshot.AuthIndex, 50); err != nil {
-		return err
+		return false, err
 	}
 	if err := recordCapacityCycles(ctx, tx, snapshot); err != nil {
-		return err
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit quota snapshot: %w", err)
+		return false, fmt.Errorf("commit quota snapshot: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // trimQuotaSnapshots keeps a credential's newest readings for the console's

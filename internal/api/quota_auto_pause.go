@@ -32,21 +32,27 @@ type quotaAutoPauseSignal struct {
 }
 
 type quotaAutoPauseState struct {
-	policyMu             sync.Mutex
-	mu                   sync.Mutex
-	pendingExtensions    map[string]repository.QuotaAutoPauseRecord
-	dirtyAtMS            map[string]int64
-	pending              map[string]quotaAutoPauseSignal
-	retrySignals         map[string]quotaAutoPauseSignal
-	lastAcceptedSignalMS map[string]int64
-	fallbackReadAfterMS  map[string]int64
-	creditResetCutoffMS  map[string]int64
-	pendingManualSync    map[string]bool
-	draining             bool
-	closed               bool
-	ctx                  context.Context
-	cancel               context.CancelFunc
-	wg                   sync.WaitGroup
+	policyMu                sync.Mutex
+	mu                      sync.Mutex
+	pendingExtensions       map[string]repository.QuotaAutoPauseRecord
+	dirtyAtMS               map[string]int64
+	pending                 map[string]quotaAutoPauseSignal
+	retrySignals            map[string]quotaAutoPauseSignal
+	lastAcceptedSignalMS    map[string]int64
+	fallbackReadAfterMS     map[string]int64
+	creditResetCutoffMS     map[string]int64
+	pendingManualSync       map[string]bool
+	headerIdentities        map[string]string
+	headerIneligibleUntilMS map[string]int64
+	headerSyncLastAt        time.Time
+	headerSyncTimer         *time.Timer
+	headerSyncTimerGen      uint64
+	headerSyncPending       bool
+	draining                bool
+	closed                  bool
+	ctx                     context.Context
+	cancel                  context.CancelFunc
+	wg                      sync.WaitGroup
 }
 
 // CloseAutoPause cancels any in-flight real-time signal evaluation and waits for it to exit.
@@ -59,6 +65,12 @@ func (h *Handler) CloseAutoPause() {
 	cancel := h.quotaAutoPause.cancel
 	h.quotaAutoPause.pending = nil
 	h.quotaAutoPause.retrySignals = nil
+	h.quotaAutoPause.headerSyncPending = false
+	h.quotaAutoPause.headerSyncTimerGen++
+	if h.quotaAutoPause.headerSyncTimer != nil {
+		h.quotaAutoPause.headerSyncTimer.Stop()
+		h.quotaAutoPause.headerSyncTimer = nil
+	}
 	h.quotaAutoPause.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -104,6 +116,9 @@ func (s *quotaAutoPauseState) recordAcceptedEvidence(authIndex string, observedA
 	}
 	if observedAtMS > s.lastAcceptedSignalMS[authIndex] {
 		s.lastAcceptedSignalMS[authIndex] = observedAtMS
+	}
+	if pending, ok := s.pending[authIndex]; ok && pending.timestampMS > 0 && pending.timestampMS < observedAtMS {
+		delete(s.pending, authIndex)
 	}
 	if retry, ok := s.retrySignals[authIndex]; ok && retry.timestampMS < observedAtMS {
 		delete(s.retrySignals, authIndex)
@@ -212,15 +227,67 @@ func (s *quotaAutoPauseState) retainBatchForRetry(batch map[string]quotaAutoPaus
 			}
 		}
 		if item.signal != nil && signalHasFutureWindow(item.signal, nowMS) {
+			if acceptedMS := s.lastAcceptedSignalMS[authIndex]; item.timestampMS > 0 && acceptedMS > item.timestampMS {
+				continue
+			}
 			if s.retrySignals == nil {
 				s.retrySignals = make(map[string]quotaAutoPauseSignal)
 			}
-			existing, ok := s.retrySignals[authIndex]
-			if !ok || existing.signal == nil || item.timestampMS >= existing.timestampMS {
+			if existing, ok := s.retrySignals[authIndex]; ok {
+				s.retrySignals[authIndex] = mergePendingQuotaSignal(existing, item)
+			} else {
 				s.retrySignals[authIndex] = item
 			}
 		}
 	}
+}
+
+func (s *quotaAutoPauseState) retainHeaderSignalsForRetry(batch map[string]quotaAutoPauseSignal, nowMS int64) {
+	if len(batch) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	for authIndex, item := range batch {
+		if authIndex == "" || item.signal == nil || !signalHasFutureWindow(item.signal, nowMS) {
+			continue
+		}
+		if cutoff := s.creditResetCutoffMS[authIndex]; cutoff > 0 && item.timestampMS <= cutoff {
+			continue
+		}
+		if acceptedMS := s.lastAcceptedSignalMS[authIndex]; item.timestampMS > 0 && acceptedMS > item.timestampMS {
+			continue
+		}
+		if s.retrySignals == nil {
+			s.retrySignals = make(map[string]quotaAutoPauseSignal)
+		}
+		if existing, ok := s.retrySignals[authIndex]; ok {
+			s.retrySignals[authIndex] = mergePendingQuotaSignal(existing, item)
+		} else {
+			s.retrySignals[authIndex] = item
+		}
+	}
+}
+
+func (s *quotaAutoPauseState) hasRetrySignals(nowMS int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for authIndex, item := range s.retrySignals {
+		if cutoff := s.creditResetCutoffMS[authIndex]; cutoff > 0 && item.timestampMS <= cutoff {
+			continue
+		}
+		if acceptedMS := s.lastAcceptedSignalMS[authIndex]; item.timestampMS > 0 && acceptedMS > item.timestampMS {
+			continue
+		}
+		if item.signal != nil && !signalHasFutureWindow(item.signal, nowMS) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func (s *quotaAutoPauseState) takeRetrySignals(nowMS int64) map[string]quotaAutoPauseSignal {
@@ -341,11 +408,22 @@ func (s *quotaAutoPauseState) forgetExcept(current map[string]management.AuthFil
 			delete(s.fallbackReadAfterMS, authIndex)
 		}
 	}
+	for authIndex := range s.headerIdentities {
+		if _, ok := current[authIndex]; !ok {
+			delete(s.headerIdentities, authIndex)
+		}
+	}
+	for authIndex := range s.headerIneligibleUntilMS {
+		if _, ok := current[authIndex]; !ok {
+			delete(s.headerIneligibleUntilMS, authIndex)
+		}
+	}
 }
 
 // HandleIngestedUsageEvents accepts committed usage events from the ingest processor
-// without blocking decoding. Header-bearing events trigger immediate threshold checks;
-// headerless traffic records dirty timestamps for the 1m Dirty-on-Traffic loop.
+// without blocking decoding. Header-bearing events update real-time Codex/Claude quota
+// readings and trigger immediate auto-pause checks; headerless traffic records dirty
+// timestamps for the 1m Dirty-on-Traffic loop.
 func (h *Handler) HandleIngestedUsageEvents(events []usage.Event) {
 	if h == nil || h.repo == nil || h.cfg.IsDemoMode || len(events) == 0 {
 		return
@@ -364,15 +442,20 @@ func (h *Handler) HandleIngestedUsageEvents(events []usage.Event) {
 			continue
 		}
 		if ev.QuotaSignal != nil {
+			if ev.TimestampMS > 0 && h.quotaAutoPause.lastAcceptedSignalMS[authIndex] > ev.TimestampMS {
+				continue
+			}
 			if h.quotaAutoPause.pending == nil {
 				h.quotaAutoPause.pending = make(map[string]quotaAutoPauseSignal)
 			}
-			existing, ok := h.quotaAutoPause.pending[authIndex]
-			if !ok || existing.signal == nil || ev.TimestampMS >= existing.timestampMS {
-				h.quotaAutoPause.pending[authIndex] = quotaAutoPauseSignal{
-					signal:      ev.QuotaSignal,
-					timestampMS: ev.TimestampMS,
-				}
+			incoming := quotaAutoPauseSignal{
+				signal:      ev.QuotaSignal,
+				timestampMS: ev.TimestampMS,
+			}
+			if existing, ok := h.quotaAutoPause.pending[authIndex]; ok {
+				h.quotaAutoPause.pending[authIndex] = mergePendingQuotaSignal(existing, incoming)
+			} else {
+				h.quotaAutoPause.pending[authIndex] = incoming
 			}
 			// Keep dirtyAtMS until processAutoPauseSignals handles the header cleanly.
 			if h.quotaAutoPause.dirtyAtMS == nil {
@@ -491,33 +574,64 @@ func (h *Handler) processAutoPauseSignals(ctx context.Context, batch map[string]
 		return
 	}
 	settings := h.loadAutoPauseSettings(ctx)
-	if !settings.AnyEnabled() {
+	nowMS := h.now().UnixMilli()
+
+	hasAutoPauseCandidate := false
+	signalIndexes := make([]string, 0, len(batch))
+	for authIndex, item := range batch {
+		if settings.EffectiveFor(authIndex).IsActive() {
+			hasAutoPauseCandidate = true
+		}
+		if item.signal != nil && !h.quotaAutoPause.isBeforeCreditResetCutoff(authIndex, item.timestampMS) {
+			signalIndexes = append(signalIndexes, authIndex)
+		}
+	}
+	if len(signalIndexes) == 0 && !hasAutoPauseCandidate {
 		return
 	}
 
-	hasCandidate := false
-	for authIndex := range batch {
-		if settings.EffectiveFor(authIndex).IsActive() {
-			hasCandidate = true
-			break
+	var snapshots map[string]repository.QuotaSnapshotRecord
+	var attempts map[string]repository.QuotaRefreshAttemptRecord
+	needsHeaderPersist := false
+	if len(signalIndexes) > 0 {
+		var snapErr error
+		snapshots, snapErr = h.repo.GetLatestQuotaSnapshots(ctx, signalIndexes)
+		if snapErr == nil {
+			attempts = h.lastQuotaAttempts(ctx, signalIndexes)
+			for _, authIndex := range signalIndexes {
+				if h.headerSignalMayUpdateSnapshot(authIndex, batch[authIndex], snapshots, attempts, nowMS) {
+					needsHeaderPersist = true
+					break
+				}
+			}
+		} else {
+			needsHeaderPersist = true
 		}
 	}
-	if !hasCandidate {
+	if !needsHeaderPersist && !hasAutoPauseCandidate {
 		return
 	}
 
 	client, err := h.capabilityClient(ctx)
 	if err != nil {
-		h.quotaAutoPause.retainBatchForRetry(batch, h.now().UnixMilli())
+		if hasAutoPauseCandidate {
+			h.quotaAutoPause.retainBatchForRetry(batch, nowMS)
+		} else if needsHeaderPersist {
+			h.quotaAutoPause.retainHeaderSignalsForRetry(batch, nowMS)
+		}
 		return
 	}
 	filesResp, err := client.AuthFiles(ctx)
 	if err != nil {
-		h.quotaAutoPause.retainBatchForRetry(batch, h.now().UnixMilli())
+		if hasAutoPauseCandidate {
+			h.quotaAutoPause.retainBatchForRetry(batch, nowMS)
+		} else if needsHeaderPersist {
+			h.quotaAutoPause.retainHeaderSignalsForRetry(batch, nowMS)
+		}
 		return
 	}
 	filesByIndex, claims := indexAuthFilesByAuthIndex(filesResp.Files)
-	h.processAutoPauseSignalsWithFiles(ctx, batch, settings, client, filesByIndex, claims, nil, false)
+	h.processAutoPauseSignalsWithState(ctx, batch, settings, client, filesByIndex, claims, snapshots, attempts, false)
 }
 
 func (h *Handler) hasNewerAcceptedSnapshot(ctx context.Context, authIndex string, observationMS int64, snapshots map[string]repository.QuotaSnapshotRecord) bool {
@@ -554,13 +668,32 @@ func (h *Handler) processAutoPauseSignalsWithFiles(
 	snapshots map[string]repository.QuotaSnapshotRecord,
 	isRetry bool,
 ) int {
+	return h.processAutoPauseSignalsWithState(ctx, batch, settings, client, filesByIndex, claims, snapshots, nil, isRetry)
+}
+
+func (h *Handler) processAutoPauseSignalsWithState(
+	ctx context.Context,
+	batch map[string]quotaAutoPauseSignal,
+	settings quota.AutoPauseSettings,
+	client *management.Client,
+	filesByIndex map[string]management.AuthFile,
+	claims map[string]int,
+	snapshots map[string]repository.QuotaSnapshotRecord,
+	attempts map[string]repository.QuotaRefreshAttemptRecord,
+	isRetry bool,
+) int {
 	nowMS := h.now().UnixMilli()
 	var svc *quota.Service
 	paused := 0
+	headerUpdates := 0
 
 	for authIndex, item := range batch {
 		if ctx.Err() != nil {
-			h.quotaAutoPause.retainBatchForRetry(map[string]quotaAutoPauseSignal{authIndex: item}, nowMS)
+			if settings.EffectiveFor(authIndex).IsActive() {
+				h.quotaAutoPause.retainBatchForRetry(map[string]quotaAutoPauseSignal{authIndex: item}, nowMS)
+			} else if item.signal != nil {
+				h.quotaAutoPause.retainHeaderSignalsForRetry(map[string]quotaAutoPauseSignal{authIndex: item}, nowMS)
+			}
 			continue
 		}
 		if h.quotaAutoPause.isBeforeCreditResetCutoff(authIndex, item.timestampMS) {
@@ -568,15 +701,33 @@ func (h *Handler) processAutoPauseSignalsWithFiles(
 			continue
 		}
 		if claims[authIndex] != 1 {
+			if item.signal != nil && !isRetry {
+				h.quotaAutoPause.markHeaderIneligible(authIndex, nowMS)
+			}
 			continue
 		}
 		file, ok := filesByIndex[authIndex]
 		if !ok || file.Disabled {
+			if item.signal != nil && !isRetry {
+				h.quotaAutoPause.markHeaderIneligible(authIndex, nowMS)
+			}
 			continue
+		}
+		headerRetry := false
+		if item.signal != nil {
+			persisted, shouldRetry := h.applyHeaderQuotaSignal(ctx, file, item, snapshots, attempts, nowMS, isRetry)
+			if persisted {
+				headerUpdates++
+			} else if shouldRetry {
+				headerRetry = true
+				h.quotaAutoPause.retainHeaderSignalsForRetry(map[string]quotaAutoPauseSignal{authIndex: item}, nowMS)
+			}
 		}
 		thresholds := settings.EffectiveFor(authIndex)
 		if !thresholds.IsActive() {
-			h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+			if !headerRetry {
+				h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+			}
 			continue
 		}
 
@@ -584,23 +735,31 @@ func (h *Handler) processAutoPauseSignalsWithFiles(
 			if !quota.CapabilitiesForFile(file).AutoPauseSupported {
 				// The header evidence is real, but this provider's schedule is not
 				// whole-credential: pausing it would stop every model it still serves.
-				h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				if !headerRetry {
+					h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				}
 				continue
 			}
 			if isRetry && h.hasNewerAcceptedSnapshot(ctx, authIndex, item.timestampMS, snapshots) {
-				h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				if !headerRetry {
+					h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				}
 				continue
 			}
 			windows := windowsFromQuotaSignal(item.signal)
 			breach := quota.EvaluateAutoPause(thresholds, windows, nowMS)
 			if breach == nil {
-				h.quotaAutoPause.recordAcceptedEvidence(authIndex, item.timestampMS)
-				h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				if !headerRetry {
+					h.quotaAutoPause.recordAcceptedEvidence(authIndex, item.timestampMS)
+					h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				}
 				continue
 			}
 			applied, err := h.applyQuotaAutoPause(ctx, file, breach, "usage_headers", item.timestampMS, isRetry)
 			if err == nil {
-				h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				if !headerRetry {
+					h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				}
 				if applied {
 					file.Disabled = true
 					filesByIndex[authIndex] = file
@@ -609,7 +768,9 @@ func (h *Handler) processAutoPauseSignalsWithFiles(
 				continue
 			}
 			if errors.Is(err, errAutoPauseStateMismatch) {
-				h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				if !headerRetry {
+					h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
+				}
 				continue
 			}
 			h.quotaAutoPause.retainBatchForRetry(map[string]quotaAutoPauseSignal{authIndex: item}, nowMS)
@@ -652,6 +813,9 @@ func (h *Handler) processAutoPauseSignalsWithFiles(
 				paused++
 			}
 		}
+	}
+	if headerUpdates > 0 {
+		h.publishQuotaHeaderStateSync()
 	}
 	return paused
 }
@@ -1245,6 +1409,7 @@ func (h *Handler) reconcileAutoPausesInRound(
 		}
 
 		_ = h.repo.DeleteQuotaAutoPauseIfPausedAt(ctx, rec.AuthIndex, pausedAtMS)
+		h.quotaAutoPause.clearHeaderIneligible(rec.AuthIndex)
 		h.recordAuditWithoutRequest("quota.auto_resume", "auth_file", file.Name, "success", auditDetails)
 		file.Disabled = false
 		filesByIndex[rec.AuthIndex] = file
@@ -1273,6 +1438,9 @@ func (h *Handler) recordOperationsAutoPauseSync(authIndex string, isDisabled boo
 	}
 	h.quotaAutoPause.clearPendingManualSync(authIndex, isDisabled)
 	h.quotaAutoPause.setPendingExtension(authIndex, nil)
+	if !isDisabled {
+		h.quotaAutoPause.clearHeaderIneligible(authIndex)
+	}
 }
 
 func (h *Handler) syncQuotaAutoPauseOnManualStatusChange(ctx context.Context, authIndex string, disabled bool) {
@@ -1284,6 +1452,7 @@ func (h *Handler) syncQuotaAutoPauseOnManualStatusChange(ctx context.Context, au
 		return
 	}
 	if !disabled {
+		h.quotaAutoPause.clearHeaderIneligible(authIndex)
 		if err := h.repo.SuppressActiveQuotaAutoPause(ctx, authIndex, h.now().UnixMilli()); err != nil {
 			h.quotaAutoPause.setPendingManualSync(authIndex, false)
 			if h.logger != nil {
@@ -1407,6 +1576,7 @@ func (h *Handler) releaseQuotaAutoPauseOnCreditRedemption(
 	}
 	_ = h.repo.DeleteQuotaAutoPauseIfPausedAt(ctx, authIndex, *rec.PausedAtMS)
 	h.quotaAutoPause.setPendingExtension(authIndex, nil)
+	h.quotaAutoPause.clearHeaderIneligible(authIndex)
 	if !isAlreadyEnabled {
 		h.recordAuditWithoutRequest("quota.auto_resume", "auth_file", file.Name, "success", auditDetails)
 	}
