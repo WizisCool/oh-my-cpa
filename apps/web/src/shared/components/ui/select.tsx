@@ -126,6 +126,7 @@ interface SelectContentProps extends SelectPrimitive.Popup.Props {
   alignOffset?: SelectPrimitive.Positioner.Props['alignOffset'];
   alignItemWithTrigger?: boolean;
   matchTriggerWidth?: boolean | number;
+  footer?: React.ReactNode;
 }
 
 function SelectContent({
@@ -137,6 +138,7 @@ function SelectContent({
   alignOffset = 0,
   alignItemWithTrigger = false,
   matchTriggerWidth = true,
+  footer,
   style,
   ...props
 }: SelectContentProps) {
@@ -171,6 +173,7 @@ function SelectContent({
           <SelectPrimitive.List data-slot="select-list" className="flex flex-col gap-0.5 outline-none">
             {children}
           </SelectPrimitive.List>
+          {footer}
         </SelectPrimitive.Popup>
       </SelectPrimitive.Positioner>
     </SelectPrimitive.Portal>

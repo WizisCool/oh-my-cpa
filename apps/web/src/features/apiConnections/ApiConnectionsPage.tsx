@@ -12,6 +12,7 @@ import { StatTiles } from '../../shared/components/common/StatTiles';
 import { StatusLabel, type StatusTone } from '../../shared/components/common/StatusLabel';
 
 import { useT } from '../../shared/i18n';
+import { LobeIcon } from '../../shared/components/LobeIcon';
 import { getProviderDefaultIcon } from '../../shared/types/providerIconIds';
 import { DeferredMount } from '../../shared/components/common/DeferredMount';
 import { createRouteLoader } from '../../shared/utils/routeLoader';
@@ -516,15 +517,21 @@ export const ApiConnectionsPage: React.FC = () => {
               onChange={(family: string) => updateFilters({ family })}
               options={[
                 { value: 'all', label: t('pro.family_all') },
-                ...familyOptions.map((family) => ({
-                  value: family,
-                  label: (
-                    <span className={styles['family-option']}>
-                      <span>{familyDisplayNames[family] ?? family}</span>
-                      <Count>{overview.familyCounts[family] ?? 0}</Count>
-                    </span>
-                  ),
-                })),
+                ...familyOptions.map((family) => {
+                  const meta = lookupProviderFamily(family);
+                  return {
+                    value: family,
+                    label: (
+                      <span className={styles['family-option']}>
+                        <span className={styles['family-option-main']}>
+                          {meta && <LobeIcon iconId={meta.iconId} size={14} variant="mono" />}
+                          <span className="glyph-label is-clipped">{familyDisplayNames[family] ?? family}</span>
+                        </span>
+                        <Count>{overview.familyCounts[family] ?? 0}</Count>
+                      </span>
+                    ),
+                  };
+                }),
               ]}
             />
             {/* An order, not a filter: clearing the filters keeps it. Under the priority sort a drag

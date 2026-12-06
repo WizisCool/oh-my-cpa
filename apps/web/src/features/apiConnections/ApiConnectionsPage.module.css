@@ -29,9 +29,18 @@
 
 .family-option {
   display: flex;
+  flex: 1;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  min-width: 0;
+}
+
+.family-option-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .window-summary {

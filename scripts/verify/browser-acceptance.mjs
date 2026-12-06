@@ -493,7 +493,7 @@ try {
     () => page.url() === `${appURL}/api-connections${legacyConnectionTarget}`);
   await checkEventually('sign-in from an old bookmark opens the requested connection',
     async () => {
-      const endpoint = page.getByRole('dialog').getByPlaceholder(/api\.deepseek\.com\/v1/);
+      const endpoint = page.getByRole('dialog').getByRole('textbox', { name: /接入端点 Base URL|Endpoint Base URL/ });
       return await endpoint.isVisible() && (await endpoint.inputValue()) === 'https://provider.example.test';
     });
 

@@ -29,7 +29,7 @@ export const PROVIDER_ICON_IDS: Record<string, string> = {
   openai: 'OpenAI',
   gemini: 'Gemini',
   google: 'Gemini',
-  vertex: 'Google',
+  vertex: 'VertexAI',
   interactions: 'Gemini',
   qwen: 'Qwen',
   deepseek: 'DeepSeek',
@@ -138,7 +138,7 @@ const COMMON_ALIASES: Record<string, string> = {
   'codex': 'Codex',
   'copilot': 'GithubCopilot',
   'github-copilot': 'GithubCopilot',
-  'vertex': 'Google',
+  'vertex': 'VertexAI',
 };
 
 const COMMON_ALIAS_ENTRIES: ReadonlyArray<readonly [string, string, string]> = Object.entries(COMMON_ALIASES).map(

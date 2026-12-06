@@ -303,7 +303,7 @@ export function ApiConnectionTable({
                   <InlineNameEditor
                     initial={record.name}
                     label={`${t('pro.field_name')}: ${record.name}`}
-                    placeholder={record.upstream_name || t('pro.field_name_ph')}
+                    placeholder={record.upstream_name || t(matchProviderFamily(record.family, record.protocol)?.namePlaceholderKey ?? 'pro.field_name_ph')}
                     onCommit={async (next) => {
                       const isSaved = await onRename(record, next);
                       if (isSaved) setRenamingID(null);
@@ -377,7 +377,7 @@ export function ApiConnectionTable({
     {
       title: t('pro.col_protocol'),
       key: 'protocol',
-      // The widest family tag, "Anthropic (Messages)".
+      // The widest short family tag, "Chat Completions".
       width: columnWidth('protocol'),
       render: (_, record) => {
         const meta = matchProviderFamily(record.family, record.protocol);
@@ -409,7 +409,7 @@ export function ApiConnectionTable({
               style={{ '--family-color': meta.color } as React.CSSProperties}
             >
               <LobeIcon iconId={meta.iconId} size={13} variant="mono" style={{ color: 'var(--family-color)' }} />
-              <span>{t(meta.labelKey)}</span>
+              <span>{t(meta.shortLabelKey ?? meta.labelKey)}</span>
             </Tag>
             {websocketTag}
           </div>
@@ -605,7 +605,7 @@ export function ApiConnectionTable({
         <span className={styles['phone-card-route']}>
           <span className={styles['phone-card-family']}>
             {family && <LobeIcon iconId={family.iconId} size={12} variant="mono" />}
-            <span>{family ? t(family.labelKey) : record.protocol || record.family || t('pro.none_text')}</span>
+            <span>{family ? t(family.shortLabelKey ?? family.labelKey) : record.protocol || record.family || t('pro.none_text')}</span>
           </span>
           {host && <span className={styles['phone-card-host']}>{host}</span>}
           {record.behavior?.websockets && <span>{t('pro.websockets_tag')}</span>}
@@ -651,7 +651,7 @@ export function ApiConnectionTable({
             <InlineNameEditor
               initial={record.name}
               label={`${t('pro.field_name')}: ${record.name}`}
-              placeholder={record.upstream_name || t('pro.field_name_ph')}
+              placeholder={record.upstream_name || t(family?.namePlaceholderKey ?? 'pro.field_name_ph')}
               onCommit={async (next) => {
                 const isSaved = await onRename(record, next);
                 if (isSaved) setRenamingID(null);

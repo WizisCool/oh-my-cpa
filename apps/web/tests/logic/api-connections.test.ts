@@ -262,7 +262,34 @@ test('API Connections helpers', () => {
   // the list can render and the gateway rejects.
   assert.deepEqual(
     PROVIDER_FAMILIES.map((family) => family.id),
-    ['openai-compatibility', 'codex', 'claude', 'gemini', 'meta', 'xai', 'vertex', 'interactions'],
+    ['openai-compatibility', 'codex', 'claude', 'gemini', 'interactions', 'xai', 'meta', 'vertex'],
+  );
+
+  // Only the five standard protocol dialects appear by default in the picker;
+  // vendor-specific drivers stay tucked behind "Show more".
+  assert.deepEqual(
+    PROVIDER_FAMILIES.filter((family) => !family.isSecondary).map((family) => family.id),
+    ['openai-compatibility', 'codex', 'claude', 'gemini', 'interactions'],
+  );
+  assert.deepEqual(
+    PROVIDER_FAMILIES.filter((family) => family.isSecondary).map((family) => family.id),
+    ['xai', 'meta', 'vertex'],
+  );
+
+  // Base URL placeholders mirror CPA's exact path-joining rules: /v1 where CPA
+  // appends the endpoint directly, bare host where CPA appends /v1 or /v1beta.
+  assert.deepEqual(
+    PROVIDER_FAMILIES.map((family) => [family.id, family.baseURLIncludesV1, family.baseURLPlaceholder]),
+    [
+      ['openai-compatibility', true, 'https://example.com/v1'],
+      ['codex', true, 'https://example.com/v1'],
+      ['claude', false, 'https://example.com'],
+      ['gemini', false, 'https://example.com'],
+      ['interactions', false, 'https://example.com'],
+      ['xai', true, 'https://example.com/v1'],
+      ['meta', true, 'https://example.com/v1'],
+      ['vertex', false, 'https://example.com'],
+    ],
   );
 
   // CPA discards a Codex-style entry without a base URL while answering the write
@@ -294,18 +321,42 @@ test('API Connections helpers', () => {
   for (const family of PROVIDER_FAMILIES) {
     assert.match(family.color, /^#[0-9a-f]{6}$/i, `${family.id} colour must be 6-digit hex, got ${family.color}`);
     assert.ok(family.labelKey.startsWith('pro.family_'), `${family.id} needs an i18n label key`);
+    assert.ok(family.namePlaceholderKey.startsWith('pro.field_name_ph_'), `${family.id} needs a protocol name placeholder key`);
     assert.ok(family.iconId.length > 0, `${family.id} needs a brand mark`);
   }
+
+  // Dense list rows pair the brand mark with the concise protocol/product name without repeating the vendor.
+  assert.deepEqual(
+    PROVIDER_FAMILIES.map((family) => [family.id, family.shortLabelKey ?? null]),
+    [
+      ['openai-compatibility', 'pro.family_short_openai_compat'],
+      ['codex', 'pro.family_short_codex'],
+      ['claude', 'pro.family_short_claude'],
+      ['gemini', 'pro.family_short_gemini'],
+      ['interactions', 'pro.family_short_interactions'],
+      ['xai', 'pro.family_short_xai'],
+      ['meta', 'pro.family_short_meta'],
+      ['vertex', null],
+    ],
+  );
 
   // Resolution is exact on the family and best-effort on a bare protocol string, in
   // that order: a family tag CPA sent is authoritative, while a protocol description
   // is only a guess about which family served a row that carries no tag.
+  assert.equal(lookupProviderFamily('codex')?.iconId, 'Codex');
+  assert.equal(lookupProviderFamily('vertex')?.iconId, 'VertexAI');
   assert.equal(lookupProviderFamily('meta')?.iconId, 'Meta');
   assert.equal(lookupProviderFamily(' META ')?.id, 'meta');
   assert.equal(matchProviderFamily('gemini')?.id, 'gemini');
+  assert.equal(matchProviderFamily(undefined, 'Chat Completions')?.id, 'openai-compatibility');
   assert.equal(matchProviderFamily(undefined, 'OpenAI Chat Completions')?.id, 'openai-compatibility');
-  assert.equal(matchProviderFamily(undefined, 'Anthropic Messages')?.id, 'claude');
-  assert.equal(matchProviderFamily(undefined, 'xAI Grok')?.id, 'xai');
+  assert.equal(matchProviderFamily(undefined, 'Responses')?.id, 'codex');
+  assert.equal(matchProviderFamily(undefined, 'OpenAI Responses')?.id, 'codex');
+  assert.equal(matchProviderFamily(undefined, 'Messages')?.id, 'claude');
+  assert.equal(matchProviderFamily(undefined, 'GenerateContent')?.id, 'gemini');
+  assert.equal(matchProviderFamily(undefined, 'Interactions')?.id, 'interactions');
+  assert.equal(matchProviderFamily(undefined, 'Grok')?.id, 'xai');
+  assert.equal(matchProviderFamily(undefined, 'Muse')?.id, 'meta');
   assert.equal(matchProviderFamily(undefined, 'Vertex Generate Content')?.id, 'vertex');
   assert.equal(matchProviderFamily(undefined, 'Interactions API')?.id, 'interactions');
   assert.equal(lookupProviderFamily('xai')?.iconId, 'XAI');

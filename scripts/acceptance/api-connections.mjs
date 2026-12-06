@@ -8,7 +8,7 @@ export async function runApiConnectionsAcceptance({ appURL, page, checkEventuall
   const connectionsPath = `${appURL}/api-connections`;
   const list = page.locator('.api-connections-page');
   const drawer = page.getByRole('dialog');
-  const connectionName = drawer.getByPlaceholder(/DeepSeek 官方主线路|DeepSeek Official/);
+  const connectionName = drawer.getByRole('textbox', { name: /^(显示名称|Display Name)$/ });
 
   await page.goto(connectionsPath, { waitUntil: 'domcontentloaded' });
   let keyedConnectionId;
@@ -17,7 +17,7 @@ export async function runApiConnectionsAcceptance({ appURL, page, checkEventuall
     await list.getByRole('button', { name: /^(添加接入|Add API Connection)$/ }).first().click();
     await drawer.getByRole('combobox', { name: /驱动类型 \/ 协议|Driver \/ Protocol/ }).waitFor({ state: 'visible' });
     await connectionName.fill(name);
-    await drawer.getByPlaceholder(/api\.deepseek\.com\/v1/).fill(baseURL);
+    await drawer.getByRole('textbox', { name: /接入端点 Base URL|Endpoint Base URL/ }).fill(baseURL);
     if (key) {
       await drawer.getByPlaceholder(/api key|API 密钥/i).first().fill(key);
     }
@@ -48,15 +48,15 @@ export async function runApiConnectionsAcceptance({ appURL, page, checkEventuall
     }
   }
 
-  // Multi-key OpenAI Compatible -> Codex (Response) stays ONE grouped connection,
-  // and adding another key to that Codex connection keeps it as ONE connection.
+  // Multi-key OpenAI Chat Completions -> OpenAI Responses stays ONE grouped connection,
+  // and adding another key to that Responses connection keeps it as ONE connection.
   const groupedName = 'Acceptance Multi-Key Responses';
   const groupedBaseURL = 'https://responses-grouped.acceptance.test/v1';
   await page.goto(connectionsPath, { waitUntil: 'domcontentloaded' });
   await list.getByRole('button', { name: /^(添加接入|Add API Connection)$/ }).first().click();
   await drawer.getByRole('combobox', { name: /驱动类型 \/ 协议|Driver \/ Protocol/ }).waitFor({ state: 'visible' });
   await connectionName.fill(groupedName);
-  await drawer.getByPlaceholder(/api\.deepseek\.com\/v1/).fill(groupedBaseURL);
+  await drawer.getByRole('textbox', { name: /接入端点 Base URL|Endpoint Base URL/ }).fill(groupedBaseURL);
   await drawer.getByPlaceholder(/api key|API 密钥/i).first().fill('acceptance-multi-key-1');
   await drawer.getByRole('button', { name: /^(添加密钥条目|Add Key Entry)$/ }).click();
   await drawer.getByPlaceholder(/api key|API 密钥/i).nth(1).fill('acceptance-multi-key-2');
@@ -73,12 +73,12 @@ export async function runApiConnectionsAcceptance({ appURL, page, checkEventuall
     return Boolean(saved && (saved.auth_indexes?.length ?? 0) === 2);
   }, { timeoutMs: 15_000 });
 
-  // Open the saved 2-key connection and switch protocol to Codex (Response).
+  // Open the saved 2-key connection and switch protocol to OpenAI Responses.
   await page.goto(`${connectionsPath}?provider=${encodeURIComponent(groupedCompatId)}`, { waitUntil: 'domcontentloaded' });
   await connectionName.waitFor({ state: 'visible' });
   const familySelect = drawer.getByRole('combobox', { name: /驱动类型 \/ 协议|Driver \/ Protocol/ });
   await familySelect.click();
-  await page.getByRole('option', { name: /Codex \(Response\)/i }).click();
+  await page.getByRole('option', { name: /OpenAI Responses/i }).click();
   await drawer.getByRole('button', { name: /^(保存|Save)$/ }).click();
   await drawer.waitFor({ state: 'hidden' });
 
