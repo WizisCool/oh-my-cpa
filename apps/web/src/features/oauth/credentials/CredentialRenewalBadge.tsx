@@ -42,9 +42,8 @@ export function CredentialRenewalBadge({ file, onOpen, className }: CredentialRe
   const kind = renewalKind(file);
 
   // Management by exception (例外管理模式):
-  // When renewal is healthy (verified, awaiting), remain completely silent.
-  // When sign-in is required, the primary StatusLabel itself already states "Sign-in required"
-  // with an action button "Reauthenticate" beneath it; adding an icon beside it is redundant and crowds the cell.
+  // When renewal does not require background retry attention (verified, awaiting, disabled,
+  // reauth, or restricted — where the primary status already states the condition), stay silent.
   // The alert badge is specifically for background retry attention (retry_scheduled) where the primary status
   // is healthy/normal but CPA needs operator awareness of the scheduled retry.
   if (kind !== 'retry') {
