@@ -120,8 +120,9 @@ type providerKeyMaskEntry struct {
 // outside the console, such as an edit through CPA's own control panel or a
 // config file reload.
 type providerKeyMaskCache struct {
-	mu      sync.Mutex
-	entries map[string]providerKeyMaskEntry
+	mu         sync.Mutex
+	generation uint64
+	entries    map[string]providerKeyMaskEntry
 }
 
 func newProviderKeyMaskCache() *providerKeyMaskCache {
@@ -214,13 +215,78 @@ func (c *providerKeyMaskCache) masks(
 // cached returns a fresh entry's masks, or nothing when the entry is absent,
 // expired or a recorded failure.
 func (c *providerKeyMaskCache) cached(key string) map[string]string {
+	if c == nil {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, found := c.entries[key]
-	if !found || time.Now().After(entry.expiresAt) {
+	if !found || entry.refreshing != nil || !time.Now().Before(entry.expiresAt) {
 		return nil
 	}
 	return entry.masks
+}
+
+// lookupFresh resolves all fresh cached namespaces under one lock and returns
+// the missed namespaces together with the cache generation at snapshot time.
+func (c *providerKeyMaskCache) lookupFresh(
+	instanceID string,
+	baseURL string,
+	needed map[providerKeyMaskNamespace]bool,
+) (map[providerKeyMaskNamespace]map[string]string, []providerKeyMaskNamespace, uint64) {
+	resolved := make(map[providerKeyMaskNamespace]map[string]string, len(needed))
+	if c == nil {
+		missed := make([]providerKeyMaskNamespace, 0, len(needed))
+		for namespace := range needed {
+			missed = append(missed, namespace)
+		}
+		return resolved, missed, 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	generation := c.generation
+	var missed []providerKeyMaskNamespace
+	for namespace := range needed {
+		cacheKey := instanceID + "|" + baseURL + "|" + string(namespace)
+		entry, found := c.entries[cacheKey]
+		if found && entry.refreshing == nil && now.Before(entry.expiresAt) {
+			resolved[namespace] = entry.masks
+		} else {
+			missed = append(missed, namespace)
+		}
+	}
+	return resolved, missed, generation
+}
+
+// revalidateMixedHits verifies after loading missed namespaces that no
+// invalidation landed (returning false so the caller withholds the whole page's
+// masks) and deletes any preloaded hit whose TTL elapsed while misses were
+// being fetched.
+func (c *providerKeyMaskCache) revalidateMixedHits(
+	instanceID string,
+	baseURL string,
+	resolved map[providerKeyMaskNamespace]map[string]string,
+	preloaded []providerKeyMaskNamespace,
+	genBefore uint64,
+) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if c.generation != genBefore {
+		return false
+	}
+	for _, namespace := range preloaded {
+		cacheKey := instanceID + "|" + baseURL + "|" + string(namespace)
+		entry, found := c.entries[cacheKey]
+		if !found || entry.refreshing != nil || !now.Before(entry.expiresAt) {
+			delete(resolved, namespace)
+		}
+	}
+	return true
 }
 
 // invalidate drops every cached mask. It is called after a write this console
@@ -233,6 +299,7 @@ func (c *providerKeyMaskCache) invalidate() {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.generation++
 	c.entries = make(map[string]providerKeyMaskEntry)
 }
 
@@ -279,6 +346,19 @@ func (h *Handler) resolveProviderKeyMasks(
 	if err != nil {
 		return nil
 	}
+
+	resolved, missed, genBefore := h.providerKeyMasks.lookupFresh(instance.ID, instance.BaseURL, needed)
+	if len(missed) == 0 {
+		return resolved
+	}
+	var preloaded []providerKeyMaskNamespace
+	if len(resolved) > 0 {
+		preloaded = make([]providerKeyMaskNamespace, 0, len(resolved))
+		for namespace := range resolved {
+			preloaded = append(preloaded, namespace)
+		}
+	}
+
 	client, err := h.clientForInstance(request.Context(), instance)
 	if err != nil {
 		return nil
@@ -286,8 +366,7 @@ func (h *Handler) resolveProviderKeyMasks(
 	ctx, cancel := context.WithTimeout(request.Context(), providerKeyMaskReadTimeout)
 	defer cancel()
 
-	resolved := make(map[providerKeyMaskNamespace]map[string]string, len(needed))
-	for namespace := range needed {
+	for _, namespace := range missed {
 		// The instance is part of the cache key so that re-pointing the console at
 		// another gateway can never serve the previous gateway's masks.
 		cacheKey := instance.ID + "|" + instance.BaseURL + "|" + string(namespace)
@@ -303,6 +382,12 @@ func (h *Handler) resolveProviderKeyMasks(
 			}
 			return masks, readErr
 		})
+	}
+	// A provider or config write invalidated the cache while this request was
+	// resolving namespaces, or a preloaded hit's TTL elapsed while misses were
+	// in flight; withhold invalidated claims and drop expired preloaded hits.
+	if !h.providerKeyMasks.revalidateMixedHits(instance.ID, instance.BaseURL, resolved, preloaded, genBefore) {
+		return nil
 	}
 	return resolved
 }

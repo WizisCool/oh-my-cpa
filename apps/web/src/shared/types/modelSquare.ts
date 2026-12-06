@@ -142,6 +142,23 @@ const MODEL_FAMILY_RULES: readonly [RegExp, string][] = [
   [/^sonar(?:-|$)/, 'perplexity'], [/^nemotron(?:-|$)/, 'nvidia'], [/^step-/, 'stepfun'],
 ];
 
+const MODEL_MARK_CACHE_LIMIT = 1024;
+const modelMarkIconCache = new Map<string, string | undefined>();
+
+function resolveModelMarkIconIdUncached(primary: string, fallback: string, metadata?: ModelReference): string | undefined {
+  if (primary) {
+    const maker = resolveModelManufacturer(primary, metadata);
+    const candidate = maker.modelIconId || maker.iconId;
+    if (candidate) return candidate;
+  }
+  if (fallback && fallback !== primary) {
+    const maker = resolveModelManufacturer(fallback, undefined);
+    const candidate = maker.modelIconId || maker.iconId;
+    if (candidate) return candidate;
+  }
+  return undefined;
+}
+
 /**
  * The catalog mark a model is drawn with: its maker's model mark, else the maker's own. A name
  * that resolves to no maker - a custom alias, say - is tried again as the upstream it routes to.
@@ -149,13 +166,15 @@ const MODEL_FAMILY_RULES: readonly [RegExp, string][] = [
 export function modelMarkIconId(model: string, fallbackModel = '', metadata?: ModelReference): string | undefined {
   const primary = model.trim();
   const fallback = fallbackModel.trim();
-  for (const [identity, reference] of [[primary, metadata], [fallback !== primary ? fallback : '', undefined]] as const) {
-    if (!identity) continue;
-    const maker = resolveModelManufacturer(identity, reference);
-    const candidate = maker.modelIconId || maker.iconId;
-    if (candidate) return candidate;
+  if (!metadata) {
+    const cacheKey = fallback && fallback !== primary ? `${primary}\0${fallback}` : primary;
+    if (modelMarkIconCache.has(cacheKey)) return modelMarkIconCache.get(cacheKey);
+    const resolved = resolveModelMarkIconIdUncached(primary, fallback);
+    if (modelMarkIconCache.size >= MODEL_MARK_CACHE_LIMIT) modelMarkIconCache.clear();
+    modelMarkIconCache.set(cacheKey, resolved);
+    return resolved;
   }
-  return undefined;
+  return resolveModelMarkIconIdUncached(primary, fallback, metadata);
 }
 
 export function resolveModelManufacturer(identity: string, metadata?: ModelReference): ModelManufacturer {

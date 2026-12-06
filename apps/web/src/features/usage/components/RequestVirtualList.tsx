@@ -10,11 +10,19 @@ import {
   DEFAULT_REQUEST_ROW_HEIGHT,
   REQUEST_VIRTUAL_OVERSCAN_PX,
   buildGroupSegments,
-  computeGroupedVirtualWindow,
-  computeVirtualWindow,
+  buildGroupedOffsetsCache,
+  buildPrefixOffsets,
+  computeGroupedVirtualWindowFromCache,
+  computeVirtualWindowFromOffsets,
+  isScrollInsideBand,
+  updatePrefixOffsetsFrom,
   assignBandTones,
   planArrivalGlide,
   type BandTone,
+  type GroupedOffsetsCache,
+  type GroupedVirtualWindowWithBand,
+  type VirtualScrollBand,
+  type VirtualWindowWithBand,
 } from './requestVirtualWindow';
 import './RequestVirtualList.css';
 
@@ -83,6 +91,8 @@ function RequestVirtualListInner<T>(
   const thumbRef = React.useRef<HTMLDivElement>(null);
   const drawThumbRef = React.useRef<(() => void) | null>(null);
 
+  const getItemKeyRef = React.useRef(getItemKey);
+  getItemKeyRef.current = getItemKey;
   const scrollTopRef = React.useRef(0);
   const viewportHeightRef = React.useRef(INITIAL_VIEWPORT_HEIGHT);
   const defaultRowHeightRef = React.useRef(DEFAULT_REQUEST_ROW_HEIGHT);
@@ -100,11 +110,44 @@ function RequestVirtualListInner<T>(
   const [, setRenderTick] = React.useState(0);
   const renderedSignatureRef = React.useRef('');
   const pendingAnchorDeltaRef = React.useRef(0);
+  const scrollBandRef = React.useRef<VirtualScrollBand | null>(null);
+  const scrollBandOverscanRef = React.useRef<number>(overscanPx);
+  const layoutVersionRef = React.useRef(0);
 
   const segments = React.useMemo(
     () => (group ? buildGroupSegments(items, group.key) : []),
     [items, group],
   );
+
+  // Cached prefix-sum geometry so scroll frames run in O(1) inside a stride band and O(log N)
+  // across stride boundaries instead of allocating and summing Float64Arrays on every scroll event.
+  const ungroupedCacheRef = React.useRef<{
+    items: readonly T[];
+    getItemKey: (item: T) => React.Key;
+    defaultHeight: number;
+    version: number;
+    offsets: Float64Array;
+    keyToIndex: Map<React.Key, number>;
+  } | null>(null);
+  const groupedCacheRef = React.useRef<{
+    segments: readonly ReturnType<typeof buildGroupSegments<T>>[number][];
+    getItemKey: (item: T) => React.Key;
+    defaultHeight: number;
+    version: number;
+    cache: GroupedOffsetsCache;
+  } | null>(null);
+  const precomputedWinRef = React.useRef<{
+    scrollTop: number;
+    viewportHeight: number;
+    overscanPx: number;
+    version: number;
+    items: readonly T[];
+    getItemKey: (item: T) => React.Key;
+    segments?: readonly ReturnType<typeof buildGroupSegments<T>>[number][];
+    isGrouped: boolean;
+    ungrouped?: VirtualWindowWithBand;
+    grouped?: GroupedVirtualWindowWithBand;
+  } | null>(null);
 
   // A record's band is its own and travels with it (RequestList.css), so an arrival at the top
   // turns no tone on the page over and no row is drawn again for it.
@@ -139,39 +182,140 @@ function RequestVirtualListInner<T>(
     [],
   );
 
-  const computeSignature = React.useCallback(
-    (scrollTop: number, viewportHeight: number): string => {
-      if (items.length === 0) return 'all';
-      if (group) {
-        return computeGroupedVirtualWindow({
-          segments,
-          getItemKey,
-          getHeaderHeight,
-          getItemHeight: getRowHeightByKey,
-          scrollTop,
-          viewportHeight,
-          overscanPx,
-        }).rangeKey;
+  const ensureUngroupedOffsets = React.useCallback((): Float64Array => {
+    const existing = ungroupedCacheRef.current;
+    const defaultHeight = defaultRowHeightRef.current;
+    const version = layoutVersionRef.current;
+    if (
+      existing
+      && existing.items === items
+      && existing.getItemKey === getItemKey
+      && existing.defaultHeight === defaultHeight
+      && existing.version === version
+    ) {
+      return existing.offsets;
+    }
+    const isSameKeys = existing && existing.items === items && existing.getItemKey === getItemKey;
+    const keyToIndex = isSameKeys
+      ? existing.keyToIndex
+      : new Map<React.Key, number>();
+    if (!isSameKeys) {
+      for (let i = 0; i < items.length; i += 1) {
+        keyToIndex.set(getItemKey(items[i]), i);
       }
-      const win = computeVirtualWindow({
-        itemCount: items.length,
-        getRowHeight: getRowHeightByIndex,
+    }
+    const offsets = buildPrefixOffsets(items.length, getRowHeightByIndex);
+    ungroupedCacheRef.current = { items, getItemKey, defaultHeight, version, offsets, keyToIndex };
+    scrollBandRef.current = null;
+    precomputedWinRef.current = null;
+    return offsets;
+  }, [getItemKey, getRowHeightByIndex, items]);
+
+  const ensureGroupedCache = React.useCallback((): GroupedOffsetsCache => {
+    const existing = groupedCacheRef.current;
+    const defaultHeight = defaultRowHeightRef.current;
+    const version = layoutVersionRef.current;
+    if (
+      existing
+      && existing.segments === segments
+      && existing.getItemKey === getItemKey
+      && existing.defaultHeight === defaultHeight
+      && existing.version === version
+    ) {
+      return existing.cache;
+    }
+    const cache = buildGroupedOffsetsCache({
+      segments,
+      getItemKey,
+      getHeaderHeight,
+      getItemHeight: getRowHeightByKey,
+    });
+    groupedCacheRef.current = { segments, getItemKey, defaultHeight, version, cache };
+    scrollBandRef.current = null;
+    precomputedWinRef.current = null;
+    return cache;
+  }, [getHeaderHeight, getItemKey, getRowHeightByKey, segments]);
+
+  const syncWindowIfChanged = React.useCallback(() => {
+    if (items.length === 0) {
+      if (renderedSignatureRef.current !== 'all') {
+        renderedSignatureRef.current = 'all';
+        setRenderTick((tick) => tick + 1);
+      }
+      return;
+    }
+    const scrollTop = scrollTopRef.current;
+    const viewportHeight = viewportHeightRef.current;
+    // Fast O(1) path: while scrollTop remains inside the active stride band and geometry
+    // has not changed, the mounted row range cannot change.
+    const cacheValid = scrollBandOverscanRef.current === overscanPx && (group
+      ? (groupedCacheRef.current?.segments === segments
+        && groupedCacheRef.current?.getItemKey === getItemKey
+        && groupedCacheRef.current?.version === layoutVersionRef.current
+        && groupedCacheRef.current?.defaultHeight === defaultRowHeightRef.current)
+      : (ungroupedCacheRef.current?.items === items
+        && ungroupedCacheRef.current?.getItemKey === getItemKey
+        && ungroupedCacheRef.current?.version === layoutVersionRef.current
+        && ungroupedCacheRef.current?.defaultHeight === defaultRowHeightRef.current));
+    if (cacheValid && isScrollInsideBand(scrollBandRef.current, scrollTop, viewportHeight)) {
+      return;
+    }
+
+    if (group) {
+      const cache = ensureGroupedCache();
+      const groupedWin = computeGroupedVirtualWindowFromCache({
+        segments,
+        cache,
         scrollTop,
         viewportHeight,
         overscanPx,
       });
-      return `${win.startIndex}:${win.endIndex}`;
-    },
-    [getHeaderHeight, getItemKey, getRowHeightByIndex, getRowHeightByKey, group, items.length, overscanPx, segments],
-  );
+      scrollBandRef.current = groupedWin.band;
+      scrollBandOverscanRef.current = overscanPx;
+      if (groupedWin.rangeKey !== renderedSignatureRef.current) {
+        renderedSignatureRef.current = groupedWin.rangeKey;
+        precomputedWinRef.current = {
+          scrollTop,
+          viewportHeight,
+          overscanPx,
+          version: layoutVersionRef.current,
+          items,
+          getItemKey,
+          segments,
+          isGrouped: true,
+          grouped: groupedWin,
+        };
+        setRenderTick((tick) => tick + 1);
+      }
+      return;
+    }
 
-  const syncWindowIfChanged = React.useCallback(() => {
-    const nextSig = computeSignature(scrollTopRef.current, viewportHeightRef.current);
+    const offsets = ensureUngroupedOffsets();
+    const win = computeVirtualWindowFromOffsets({
+      offsets,
+      itemCount: items.length,
+      scrollTop,
+      viewportHeight,
+      overscanPx,
+    });
+    scrollBandRef.current = win.band;
+    scrollBandOverscanRef.current = overscanPx;
+    const nextSig = `${win.startIndex}:${win.endIndex}`;
     if (nextSig !== renderedSignatureRef.current) {
       renderedSignatureRef.current = nextSig;
+      precomputedWinRef.current = {
+        scrollTop,
+        viewportHeight,
+        overscanPx,
+        version: layoutVersionRef.current,
+        items,
+        getItemKey,
+        isGrouped: false,
+        ungrouped: win,
+      };
       setRenderTick((tick) => tick + 1);
     }
-  }, [computeSignature]);
+  }, [ensureGroupedCache, ensureUngroupedOffsets, getItemKey, group, items, overscanPx, segments]);
 
   React.useImperativeHandle(
     ref,
@@ -179,6 +323,7 @@ function RequestVirtualListInner<T>(
       scrollTo: ({ top }) => {
         const viewport = viewportRef.current;
         if (!viewport) return;
+        if (viewport.scrollTop === top && scrollTopRef.current === top) return;
         viewport.scrollTop = top;
         scrollTopRef.current = viewport.scrollTop;
         syncWindowIfChanged();
@@ -197,6 +342,9 @@ function RequestVirtualListInner<T>(
     const observer = new ResizeObserver((entries) => {
       let hasChange = false;
       let anchorDelta = 0;
+      let minChangedRowIndex = Number.POSITIVE_INFINITY;
+      let hasGroupChange = false;
+      const ungroupedCache = ungroupedCacheRef.current;
       const viewport = viewportRef.current;
       const canAnchor = Boolean(viewport && scrollTopRef.current > 0);
       let viewportTop: number | null = null;
@@ -217,6 +365,12 @@ function RequestVirtualListInner<T>(
           if (Math.abs(size - prev) >= 1) {
             rowHeightsRef.current.set(meta.key, size);
             hasChange = true;
+            if (ungroupedCache) {
+              const rowIndex = ungroupedCache.keyToIndex.get(meta.key);
+              if (rowIndex !== undefined && rowIndex < minChangedRowIndex) {
+                minChangedRowIndex = rowIndex;
+              }
+            }
             if (canAnchor && entry.target.getBoundingClientRect().bottom <= readViewportTop() + 0.5) {
               anchorDelta += size - prev;
             }
@@ -228,6 +382,7 @@ function RequestVirtualListInner<T>(
           if (Math.abs(size - prev) >= 1) {
             groupHeaderHeightsRef.current.set(meta.key, size);
             hasChange = true;
+            hasGroupChange = true;
             const sectionTop = entry.target.parentElement?.getBoundingClientRect().top
               ?? entry.target.getBoundingClientRect().top;
             if (canAnchor && sectionTop + prev <= readViewportTop() + 0.5) {
@@ -239,6 +394,33 @@ function RequestVirtualListInner<T>(
         }
       }
       if (hasChange) {
+        if (
+          ungroupedCache
+          && ungroupedCache.version === layoutVersionRef.current
+          && ungroupedCache.defaultHeight === defaultRowHeightRef.current
+          && ungroupedCache.getItemKey === getItemKeyRef.current
+          && !hasGroupChange
+          && Number.isFinite(minChangedRowIndex)
+        ) {
+          const defaultHeight = ungroupedCache.defaultHeight;
+          const cachedItems = ungroupedCache.items;
+          updatePrefixOffsetsFrom(
+            ungroupedCache.offsets,
+            minChangedRowIndex,
+            cachedItems.length,
+            (index) => {
+              const item = cachedItems[index];
+              const key = item !== undefined ? getItemKeyRef.current(item) : index;
+              return rowHeightsRef.current.get(key) ?? defaultHeight;
+            },
+          );
+          layoutVersionRef.current += 1;
+          ungroupedCache.version = layoutVersionRef.current;
+        } else {
+          layoutVersionRef.current += 1;
+        }
+        scrollBandRef.current = null;
+        precomputedWinRef.current = null;
         if (anchorDelta !== 0) {
           pendingAnchorDeltaRef.current += anchorDelta;
           scrollTopRef.current = Math.max(0, scrollTopRef.current + anchorDelta);
@@ -280,12 +462,21 @@ function RequestVirtualListInner<T>(
           rowHeightsRef.current.clear();
           defaultRowHeightRef.current = isStacked ? 96 : DEFAULT_REQUEST_ROW_HEIGHT;
           isStackedRef.current = isStacked;
+          layoutVersionRef.current += 1;
+          scrollBandRef.current = null;
+          precomputedWinRef.current = null;
           setRenderTick((tick) => tick + 1);
           drawThumbRef.current?.();
           return;
         }
         isStackedRef.current = isStacked;
-        defaultRowHeightRef.current = isStacked ? 96 : DEFAULT_REQUEST_ROW_HEIGHT;
+        const nextDefault = isStacked ? 96 : DEFAULT_REQUEST_ROW_HEIGHT;
+        if (defaultRowHeightRef.current !== nextDefault) {
+          defaultRowHeightRef.current = nextDefault;
+          layoutVersionRef.current += 1;
+          scrollBandRef.current = null;
+          precomputedWinRef.current = null;
+        }
         syncWindowIfChanged();
         drawThumbRef.current?.();
       },
@@ -303,21 +494,69 @@ function RequestVirtualListInner<T>(
 
     let frame = 0;
     let idleTimer = 0;
+    let isScrollingAttr = false;
+    let lastScrollHeight = -1;
+    let lastClientHeight = -1;
+    let lastTrackHeight = -1;
+    let lastTrackHidden: boolean | null = null;
+    let lastThumbHeight = -1;
+    let lastThumbOffset = Number.NaN;
+    let cachedScrollRange = 0;
+    let cachedTravel = 0;
 
     const draw = () => {
       frame = 0;
-      track.hidden = viewport.scrollHeight - viewport.clientHeight <= 1;
-      const geometry = readThumbGeometry(viewport, track);
-      if (!geometry) return;
-      const travel = geometry.trackHeight - geometry.thumbHeight;
-      const offset = Math.round((viewport.scrollTop / geometry.scrollRange) * travel);
-      thumb.style.height = `${geometry.thumbHeight}px`;
-      thumb.style.transform = `translateY(${offset}px)`;
+      const scrollHeight = viewport.scrollHeight;
+      const clientHeight = viewport.clientHeight;
+      const scrollRange = scrollHeight - clientHeight;
+      const shouldHide = scrollRange <= 1;
+
+      if (scrollHeight !== lastScrollHeight || clientHeight !== lastClientHeight || lastTrackHeight <= 0) {
+        lastScrollHeight = scrollHeight;
+        lastClientHeight = clientHeight;
+        if (lastTrackHidden !== shouldHide) {
+          track.hidden = shouldHide;
+          lastTrackHidden = shouldHide;
+        }
+        if (shouldHide) {
+          cachedScrollRange = 0;
+          cachedTravel = 0;
+          lastTrackHeight = 0;
+          return;
+        }
+        const trackHeight = track.clientHeight;
+        lastTrackHeight = trackHeight;
+        if (trackHeight <= 0) return;
+        const visibleHeight = Math.max(1, trackHeight);
+        const contentHeight = Math.max(visibleHeight, scrollRange + visibleHeight);
+        const thumbHeight = Math.max(
+          MIN_THUMB_PX,
+          Math.round((visibleHeight / contentHeight) * trackHeight),
+        );
+        cachedScrollRange = scrollRange;
+        cachedTravel = trackHeight - thumbHeight;
+        if (thumbHeight !== lastThumbHeight) {
+          thumb.style.height = `${thumbHeight}px`;
+          lastThumbHeight = thumbHeight;
+        }
+      } else if (shouldHide || cachedScrollRange <= 1) {
+        return;
+      }
+
+      const offset = Math.round((viewport.scrollTop / cachedScrollRange) * cachedTravel);
+      if (offset !== lastThumbOffset) {
+        thumb.style.transform = `translateY(${offset}px)`;
+        lastThumbOffset = offset;
+      }
     };
     const scheduleDraw = () => {
       if (frame === 0) frame = requestAnimationFrame(draw);
     };
-    drawThumbRef.current = scheduleDraw;
+    const invalidateTrackGeometry = () => {
+      lastTrackHeight = -1;
+      scheduleDraw();
+    };
+    drawThumbRef.current = invalidateTrackGeometry;
 
     const handleThumbPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
@@ -352,17 +591,29 @@ function RequestVirtualListInner<T>(
 
     const markScrolling = () => {
       scheduleDraw();
-      root.dataset.scrolling = '';
+      if (!isScrollingAttr) {
+        isScrollingAttr = true;
+        root.dataset.scrolling = '';
+      }
       window.clearTimeout(idleTimer);
-      idleTimer = window.setTimeout(() => delete root.dataset.scrolling, SCROLL_IDLE_MS);
+      idleTimer = window.setTimeout(() => {
+        isScrollingAttr = false;
+        delete root.dataset.scrolling;
+      }, SCROLL_IDLE_MS);
     };
 
+    const unsubTrack = sharedResizeObserverHub.observe(
+      track,
+      invalidateTrackGeometry,
+      { freezeOnTransition: false, epsilonPx: 1 },
+    );
     viewport.addEventListener('scroll', markScrolling, { passive: true });
     thumb.addEventListener('pointerdown', handleThumbPointerDown);
     track.addEventListener('pointerdown', handleTrackPointerDown);
     scheduleDraw();
 
     return () => {
+      unsubTrack();
       drawThumbRef.current = null;
       viewport.removeEventListener('scroll', markScrolling);
       thumb.removeEventListener('pointerdown', handleThumbPointerDown);
@@ -438,15 +689,30 @@ function RequestVirtualListInner<T>(
   let drawnTops: Map<React.Key, number> | null = null;
 
   if (group) {
-    const groupedWin = computeGroupedVirtualWindow({
-      segments,
-      getItemKey,
-      getHeaderHeight,
-      getItemHeight: getRowHeightByKey,
-      scrollTop: scrollTopRef.current,
-      viewportHeight: viewportHeightRef.current,
-      overscanPx,
-    });
+    const precomputed = precomputedWinRef.current;
+    const groupedWin = (
+      precomputed
+      && precomputed.isGrouped
+      && precomputed.grouped
+      && precomputed.items === items
+      && precomputed.getItemKey === getItemKey
+      && precomputed.segments === segments
+      && precomputed.overscanPx === overscanPx
+      && precomputed.version === layoutVersionRef.current
+      && precomputed.scrollTop === scrollTopRef.current
+      && precomputed.viewportHeight === viewportHeightRef.current
+    )
+      ? precomputed.grouped
+      : computeGroupedVirtualWindowFromCache({
+          segments,
+          cache: ensureGroupedCache(),
+          scrollTop: scrollTopRef.current,
+          viewportHeight: viewportHeightRef.current,
+          overscanPx,
+        });
+    precomputedWinRef.current = null;
+    scrollBandRef.current = groupedWin.band;
+    scrollBandOverscanRef.current = overscanPx;
     nextRenderedSignature = groupedWin.rangeKey;
     totalScrollHeight = groupedWin.totalHeight;
     content = segments.map((seg, segIndex) => {
@@ -480,13 +746,29 @@ function RequestVirtualListInner<T>(
       );
     });
   } else {
-    const win = computeVirtualWindow({
-      itemCount: items.length,
-      getRowHeight: getRowHeightByIndex,
-      scrollTop: scrollTopRef.current,
-      viewportHeight: viewportHeightRef.current,
-      overscanPx,
-    });
+    const precomputed = precomputedWinRef.current;
+    const win = (
+      precomputed
+      && !precomputed.isGrouped
+      && precomputed.ungrouped
+      && precomputed.items === items
+      && precomputed.getItemKey === getItemKey
+      && precomputed.overscanPx === overscanPx
+      && precomputed.version === layoutVersionRef.current
+      && precomputed.scrollTop === scrollTopRef.current
+      && precomputed.viewportHeight === viewportHeightRef.current
+    )
+      ? precomputed.ungrouped
+      : computeVirtualWindowFromOffsets({
+          offsets: ensureUngroupedOffsets(),
+          itemCount: items.length,
+          scrollTop: scrollTopRef.current,
+          viewportHeight: viewportHeightRef.current,
+          overscanPx,
+        });
+    precomputedWinRef.current = null;
+    scrollBandRef.current = win.band;
+    scrollBandOverscanRef.current = overscanPx;
     nextRenderedSignature = `${win.startIndex}:${win.endIndex}`;
     totalScrollHeight = win.totalHeight;
     const tops = new Map<React.Key, number>();
@@ -550,6 +832,9 @@ function RequestVirtualListInner<T>(
         }
       }
       if (isRemeasured) {
+        layoutVersionRef.current += 1;
+        scrollBandRef.current = null;
+        precomputedWinRef.current = null;
         setRenderTick((tick) => tick + 1);
         return;
       }

@@ -210,6 +210,17 @@ export function glidePosition(from: number, to: number, elapsedMs: number, durat
  */
 type ClaimableEvent = Event & { _virtualHandled?: boolean };
 
+function hasVirtualHolderInner(element: Element): boolean {
+  for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
+    if (child.localName !== 'div') continue;
+    for (let grand = child.firstElementChild; grand; grand = grand.nextElementSibling) {
+      const cls = typeof grand.className === 'string' ? grand.className : grand.getAttribute('class');
+      if (cls !== null && cls.includes('-holder-inner')) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * A virtualized list's holder clips its overflow (`overflow-y: hidden`) and owns its wheel; its
  * `scrollTop` is the list's offset, but it is not the list's state. The filler inside it is the
@@ -217,28 +228,61 @@ type ClaimableEvent = Event & { _virtualHandled?: boolean };
  * holders expose `auto` overflow; their scroll listener reconciles offsets in React, so the browser
  * must own their wheel rather than racing a second offset writer.
  */
+function isVirtualHolderWithStyle(element: Element, overflowY: string): boolean {
+  return overflowY === 'hidden' && (virtualScrollDrivers.has(element) || hasVirtualHolderInner(element));
+}
+
 function isVirtualHolder(element: Element): boolean {
-  return getComputedStyle(element).overflowY === 'hidden'
-    && element.querySelector(':scope > div > [class*="-holder-inner"]') !== null;
+  return isVirtualHolderWithStyle(element, getComputedStyle(element).overflowY);
 }
 
 function maxScrollTop(element: Element): number {
   return Math.max(0, element.scrollHeight - element.clientHeight);
 }
 
-function isVerticalScroller(element: Element): boolean {
-  if (maxScrollTop(element) < 1) return false;
-  const overflowY = getComputedStyle(element).overflowY;
-  if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') return true;
-  if (element === document.scrollingElement) {
-    return getComputedStyle(document.body).overflowY !== 'hidden' && overflowY !== 'hidden';
+function inspectVerticalScroller(element: Element, checkLibraryHolder: boolean): {
+  isScrollable: boolean;
+  isVirtual: boolean;
+  isNonVirtualLibraryHolder: boolean;
+  containsOverscroll: boolean;
+  maxScroll: number;
+} {
+  const maxScroll = maxScrollTop(element);
+  if (maxScroll < 1) {
+    return {
+      isScrollable: false,
+      isVirtual: false,
+      isNonVirtualLibraryHolder: false,
+      containsOverscroll: false,
+      maxScroll: 0,
+    };
   }
-  return overflowY === 'hidden' && isVirtualHolder(element);
-}
-
-function containsOverscroll(element: Element): boolean {
-  const behaviour = getComputedStyle(element).overscrollBehaviorY;
-  return behaviour === 'contain' || behaviour === 'none';
+  const style = getComputedStyle(element);
+  const overflowY = style.overflowY;
+  const isOverflowScroller = overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay';
+  const isDocScroller = !isOverflowScroller
+    && element === document.scrollingElement
+    && overflowY !== 'hidden'
+    && getComputedStyle(document.body).overflowY !== 'hidden';
+  const isVirtual = !isOverflowScroller && !isDocScroller && isVirtualHolderWithStyle(element, overflowY);
+  const isScrollable = isOverflowScroller || isDocScroller || isVirtual;
+  if (!isScrollable) {
+    return {
+      isScrollable: false,
+      isVirtual: false,
+      isNonVirtualLibraryHolder: false,
+      containsOverscroll: false,
+      maxScroll,
+    };
+  }
+  const behaviour = style.overscrollBehaviorY;
+  return {
+    isScrollable: true,
+    isVirtual,
+    isNonVirtualLibraryHolder: checkLibraryHolder && !isVirtual && hasVirtualHolderInner(element),
+    containsOverscroll: behaviour === 'contain' || behaviour === 'none',
+    maxScroll,
+  };
 }
 
 /**
@@ -399,6 +443,33 @@ export interface ScrollSmoothing {
   dispose: () => void;
 }
 
+interface ResolvedScroller {
+  scroller: Element;
+  isVirtual: boolean;
+  maxScroll: number;
+}
+
+interface PendingWheel {
+  event: WheelEvent;
+  scroller: Element;
+  isVirtual: boolean;
+  maxScroll: number;
+  distance: number;
+  isHold: boolean;
+}
+
+interface ActiveLatch extends WheelLatch<Element> {
+  isVirtual: boolean;
+}
+
+interface PlannedWrite {
+  element: Element;
+  glide: Glide;
+  position: number;
+  stepPx: number;
+  isDone: boolean;
+}
+
 /**
  * installScrollSmoothing attaches the console-wide wheel and keyboard listeners.
  *
@@ -412,12 +483,15 @@ export interface ScrollSmoothing {
  */
 export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: { durationMs?: number } = {}): ScrollSmoothing {
   let isEnabled = true;
+  let isDisposed = false;
+  let isAttached = false;
   let lastContinuousAt = Number.NEGATIVE_INFINITY;
-  let pendingWheel: { event: WheelEvent; scroller: Element; distance: number; isHold: boolean } | null = null;
-  let latch: WheelLatch<Element> | null = null;
+  let pendingWheel: PendingWheel | null = null;
+  let latch: ActiveLatch | null = null;
   let lastPointerTarget: Element | null = null;
   let frame = 0;
   const glides = new Map<Element, Glide>();
+  const plannedWrites: PlannedWrite[] = [];
   const isApple = /Mac|iPhone|iPad|iPod/.test(
     (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || '',
   );
@@ -425,66 +499,112 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
   /** The destination a scroller is heading to: a glide's target, or where it already is. */
   const destinationOf = (element: Element) => glides.get(element)?.to ?? element.scrollTop;
 
+  const canMoveInWithMax = (element: Element, direction: number, maxScroll: number) => {
+    const destination = destinationOf(element);
+    return direction > 0 ? destination < maxScroll - 0.5 : destination > 0.5;
+  };
+
   /**
    * The nearest scroller from `start` outward that can still move in `direction`. The walk reaches
    * the document's own scroller last, and stops early at a scroller that contains its overscroll,
    * as the native scroll would.
    */
-  const canMoveIn = (element: Element, direction: number) => {
-    const destination = destinationOf(element);
-    return direction > 0 ? destination < maxScrollTop(element) - 0.5 : destination > 0.5;
-  };
-
-  const findScroller = (start: Element | null, direction: number): Element | null => {
+  const findScroller = (start: Element | null, direction: number): ResolvedScroller | null => {
     for (let element = start; element; element = element.parentElement) {
-      if (!isVerticalScroller(element)) continue;
+      const info = inspectVerticalScroller(element, true);
+      if (!info.isScrollable) continue;
       // A nonvirtual library holder still mirrors scroll offsets through deferred React state.
       // Driving its offset frame by frame races that updater, which can undo the glide's last step.
-      if (!isVirtualHolder(element)
-        && element.querySelector(':scope > div > [class*="-holder-inner"]') !== null) return null;
-      if (canMoveIn(element, direction)) return element;
-      if (containsOverscroll(element)) return null;
+      if (info.isNonVirtualLibraryHolder) return null;
+      if (canMoveInWithMax(element, direction, info.maxScroll)) {
+        return { scroller: element, isVirtual: info.isVirtual, maxScroll: info.maxScroll };
+      }
+      if (info.containsOverscroll) return null;
     }
     return null;
   };
 
+  const applyGlideWrite = (element: Element, glide: Glide, position: number, stepPx: number, isDone: boolean) => {
+    if (glide.isVirtual) {
+      if (stepPx !== 0) {
+        if (glide.scrollVirtualTo) glide.scrollVirtualTo(position);
+        else handStep(element, stepPx);
+        glide.written = position;
+        extendSpan(glide, position);
+      }
+      if (isDone) glide.settleFrames = VIRTUAL_SETTLE_FRAMES;
+    } else {
+      if (isDone || Math.abs(position - glide.written) >= 0.25) {
+        element.scrollTop = position;
+        // `position` is already clamped to [0, maxScroll] from the read phase; avoiding an
+        // immediate post-write `element.scrollTop` readback eliminates per-frame layout thrashing
+        // while staying well inside FOREIGN_WRITE_PX (2px) for subpixel browser rounding.
+        glide.written = position;
+      }
+      if (isDone) glides.delete(element);
+    }
+  };
+
   const step = (now: number) => {
     frame = 0;
+    const isSingle = glides.size === 1;
+    if (!isSingle) plannedWrites.length = 0;
+
+    // Phase 1 (Read): gather scrollTop and maxScrollTop before any DOM write so no frame
+    // triggers read-after-write synchronous layout across active scrollers.
     for (const [element, glide] of glides) {
-      if (!element.isConnected || isForeignWrite(element.scrollTop, glide)) {
+      if (!element.isConnected) {
+        glides.delete(element);
+        continue;
+      }
+      const currentTop = element.scrollTop;
+      if (isForeignWrite(currentTop, glide)) {
         glides.delete(element);
         continue;
       }
       if (glide.settleFrames !== undefined) {
         // The list only moves toward the destination now, so the span it may report narrows to what
         // is left of that way; a correction moving it anywhere else ends the chain.
-        glide.span = { low: Math.min(element.scrollTop, glide.written), high: Math.max(element.scrollTop, glide.written) };
+        glide.span = { low: Math.min(currentTop, glide.written), high: Math.max(currentTop, glide.written) };
         glide.settleFrames -= 1;
-        if (Math.abs(element.scrollTop - glide.written) <= FOREIGN_WRITE_PX || glide.settleFrames <= 0) glides.delete(element);
+        if (Math.abs(currentTop - glide.written) <= FOREIGN_WRITE_PX || glide.settleFrames <= 0) glides.delete(element);
         continue;
       }
       // Content can grow or shrink under a glide (a virtualized list measures rows as they render),
       // so the destination is re-clamped every frame rather than trusted from the input.
-      glide.to = Math.min(glide.to, maxScrollTop(element));
+      const maxScroll = maxScrollTop(element);
+      glide.to = Math.min(glide.to, maxScroll);
       glide.startedAt ??= now - FIRST_FRAME_MS * (glide.framesAhead + 1);
       const elapsed = now - glide.startedAt;
-      const position = glidePosition(glide.from, glide.to, elapsed, durationMs);
+      const isDone = elapsed >= durationMs;
+      const rawPosition = glidePosition(glide.from, glide.to, elapsed, durationMs);
       if (glide.isVirtual) {
-        const rounded = elapsed >= durationMs ? Math.round(glide.to) : Math.round(position);
+        const rounded = isDone ? Math.round(glide.to) : Math.round(rawPosition);
         const stepPx = rounded - glide.written;
-        if (stepPx !== 0) {
-          if (glide.scrollVirtualTo) glide.scrollVirtualTo(rounded);
-          else handStep(element, stepPx);
-          glide.written = rounded;
-          extendSpan(glide, rounded);
+        if (isSingle) {
+          applyGlideWrite(element, glide, rounded, stepPx, isDone);
+        } else {
+          plannedWrites.push({ element, glide, position: rounded, stepPx, isDone });
         }
-        if (elapsed >= durationMs) glide.settleFrames = VIRTUAL_SETTLE_FRAMES;
       } else {
-        element.scrollTop = position;
-        glide.written = element.scrollTop;
-        if (elapsed >= durationMs) glides.delete(element);
+        const clampedPos = rawPosition <= 0 ? 0 : rawPosition >= maxScroll ? maxScroll : rawPosition;
+        if (isSingle) {
+          applyGlideWrite(element, glide, clampedPos, 0, isDone);
+        } else {
+          plannedWrites.push({ element, glide, position: clampedPos, stepPx: 0, isDone });
+        }
       }
     }
+
+    // Phase 2 (Write): commit all scroller updates after every read has completed.
+    if (!isSingle && plannedWrites.length > 0) {
+      for (let i = 0; i < plannedWrites.length; i += 1) {
+        const write = plannedWrites[i];
+        applyGlideWrite(write.element, write.glide, write.position, write.stepPx, write.isDone);
+      }
+      plannedWrites.length = 0;
+    }
+
     if (glides.size > 0) frame = requestAnimationFrame(step);
   };
 
@@ -519,10 +639,11 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
     frame = requestAnimationFrame(step);
   };
 
-  const glideTo = (element: Element, destination: number) => {
-    const to = Math.min(Math.max(destination, 0), maxScrollTop(element));
+  const glideTo = (element: Element, destination: number, knownVirtual?: boolean, knownMaxScroll?: number) => {
+    const maxScroll = knownMaxScroll ?? maxScrollTop(element);
+    const to = Math.min(Math.max(destination, 0), maxScroll);
     const current = glides.get(element);
-    const isVirtual = isVirtualHolder(element);
+    const isVirtual = knownVirtual ?? isVirtualHolder(element);
     // A virtual list's offset trails the glide, so a retarget continues from where the glide asked it
     // to be rather than from where it has got to, and keeps the span the list may still be crossing.
     const continuesChain = isVirtual && current !== undefined;
@@ -546,32 +667,58 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
     pendingWheel = null;
     // The steps this layer hands a virtual list are wheel events too; they are already smooth.
     if (!isEnabled || !event.cancelable || !event.isTrusted) return;
-    if (!isDiscreteWheel(event, { isApple, devicePixelRatio: window.devicePixelRatio || 1 })) {
+    const rawWheelDeltaY = (event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY;
+    const needsDpr = event.deltaMode === 0 && !isApple && typeof rawWheelDeltaY === 'number' && rawWheelDeltaY !== 0 && rawWheelDeltaY % WHEEL_NOTCH !== 0;
+    if (!isDiscreteWheel(event, { isApple, devicePixelRatio: needsDpr ? (window.devicePixelRatio || 1) : 1 })) {
       lastContinuousAt = event.timeStamp;
       return;
     }
     if (event.timeStamp - lastContinuousAt < CONTINUOUS_STREAM_MS) return;
     const target = event.target instanceof Element ? event.target : null;
     const direction = Math.sign(event.deltaY);
+    let resolvedMaxScroll = 0;
+    let resolvedIsVirtual = false;
     const route = routeWheel(latch, event.timeStamp, {
       isOver: (element) => element.isConnected && target !== null && element.contains(target),
-      canMove: (element) => isVerticalScroller(element) && canMoveIn(element, direction),
-      nearest: () => findScroller(target, direction),
+      canMove: (element) => {
+        const info = inspectVerticalScroller(element, false);
+        if (!info.isScrollable) return false;
+        resolvedMaxScroll = info.maxScroll;
+        resolvedIsVirtual = info.isVirtual;
+        return canMoveInWithMax(element, direction, info.maxScroll);
+      },
+      nearest: () => {
+        const found = findScroller(target, direction);
+        if (!found) return null;
+        resolvedMaxScroll = found.maxScroll;
+        resolvedIsVirtual = found.isVirtual;
+        return found.scroller;
+      },
     });
     if (route.kind === 'none') {
       latch = null;
       return;
     }
     const { scroller } = route;
-    latch = { scroller, at: event.timeStamp };
+    if (route.kind === 'hold') {
+      resolvedIsVirtual = latch?.scroller === scroller ? latch.isVirtual : isVirtualHolder(scroller);
+    }
+    latch = { scroller, at: event.timeStamp, isVirtual: resolvedIsVirtual };
     const distance = wheelDistance(event, event.deltaMode === 2 ? visibleScrollerHeight(scroller) : scroller.clientHeight);
     // A bound wheel passes over whatever lies inside its scroller, so a virtualized list it crosses
     // must not take the notch for itself.
-    if (route.kind !== 'fresh' || isVirtualHolder(scroller)) {
+    if (route.kind !== 'fresh' || resolvedIsVirtual) {
       (event as ClaimableEvent)._virtualHandled = true;
       claimedWheels.add(event);
     }
-    pendingWheel = { event, scroller, distance, isHold: route.kind === 'hold' };
+    pendingWheel = {
+      event,
+      scroller,
+      isVirtual: resolvedIsVirtual,
+      maxScroll: resolvedMaxScroll,
+      distance,
+      isHold: route.kind === 'hold',
+    };
   };
 
   const onWheelBubble = (event: WheelEvent) => {
@@ -583,7 +730,9 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
       return;
     }
     event.preventDefault();
-    if (!pending.isHold) glideTo(pending.scroller, destinationOf(pending.scroller) + pending.distance);
+    if (!pending.isHold) {
+      glideTo(pending.scroller, destinationOf(pending.scroller) + pending.distance, pending.isVirtual, pending.maxScroll);
+    }
   };
 
   const onPointerDown = (event: PointerEvent) => {
@@ -593,6 +742,8 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
   const onKeyDown = (event: KeyboardEvent) => {
     if (!isEnabled || event.defaultPrevented || event.isComposing) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const probe = keyScrollFor(event.key, event.shiftKey, 0);
+    if (!probe) return;
     const focused = event.target instanceof Element ? event.target : null;
     if (focused?.closest(KEY_OWNER_SELECTOR)) return;
     if (event.key === ' ' && focused?.closest(SPACE_OWNER_SELECTOR)) return;
@@ -603,42 +754,68 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
         ? lastPointerTarget
         : document.querySelector('[data-scroll-root]')
       : focused;
-    const probe = keyScrollFor(event.key, event.shiftKey, 0);
-    if (!probe) return;
     const direction = 'by' in probe ? Math.sign(probe.by) : probe.to === 'end' ? 1 : -1;
-    const scroller = findScroller(start, direction);
-    if (!scroller) return;
+    const found = findScroller(start, direction);
+    if (!found) return;
+    const { scroller, isVirtual, maxScroll } = found;
     const move = keyScrollFor(event.key, event.shiftKey, visibleScrollerHeight(scroller));
     if (!move) return;
     event.preventDefault();
     if ('by' in move) {
-      glideTo(scroller, destinationOf(scroller) + move.by);
+      glideTo(scroller, destinationOf(scroller) + move.by, isVirtual, maxScroll);
     } else {
-      glideTo(scroller, move.to === 'start' ? 0 : maxScrollTop(scroller));
+      glideTo(scroller, move.to === 'start' ? 0 : maxScroll, isVirtual, maxScroll);
     }
   };
 
-  window.addEventListener('wheel', onWheelCapture, { capture: true, passive: false });
-  window.addEventListener('wheel', onWheelBubble, { passive: false });
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+  const attachListeners = () => {
+    if (isAttached || isDisposed) return;
+    isAttached = true;
+    window.addEventListener('wheel', onWheelCapture, { capture: true, passive: false });
+    window.addEventListener('wheel', onWheelBubble, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+  };
+
+  const detachListeners = () => {
+    if (!isAttached) return;
+    isAttached = false;
+    window.removeEventListener('wheel', onWheelCapture, { capture: true });
+    window.removeEventListener('wheel', onWheelBubble);
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('pointerdown', onPointerDown, { capture: true });
+  };
+
+  attachListeners();
 
   return {
     setEnabled: (next) => {
+      if (isDisposed || isEnabled === next) return;
       isEnabled = next;
       if (!next) {
+        // Removing non-passive wheel listeners when smoothing is off restores native
+        // compositor-thread scrolling across the entire document.
+        detachListeners();
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        pendingWheel = null;
         glides.clear();
         latch = null;
+      } else {
+        attachListeners();
       }
     },
     dispose: () => {
-      window.removeEventListener('wheel', onWheelCapture, { capture: true });
-      window.removeEventListener('wheel', onWheelBubble);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      isDisposed = true;
+      isEnabled = false;
+      detachListeners();
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
+      pendingWheel = null;
       glides.clear();
+      latch = null;
     },
   };
 }

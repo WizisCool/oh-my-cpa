@@ -5,7 +5,6 @@ import { useViewSearchParams, type ViewChangeOptions } from '../../../shared/hoo
 import { usePreference } from '../../../shared/hooks/usePreference';
 import {
   activeFilterCount,
-  filterParamsToUrl,
   hasExplicitEventQuery,
   readEventQuery,
   readFilterParams,
@@ -25,6 +24,7 @@ import {
   DEFAULT_USAGE_EVENTS_VIEW,
   USAGE_EVENTS_VIEW_PREFERENCE,
   parseUsageEventsView,
+  urlParamsFromUsageEventsView,
   type EventGrouping,
   type UsageEventsViewPreference,
 } from '../../../shared/types/usageEventViewPreference';
@@ -117,31 +117,7 @@ export function useUsageEventViewState() {
     if (!prefReady || hydrated) return;
     setHydrated(true);
     if (!hasExplicit) {
-      const nextParams = new URLSearchParams();
-      if (viewPref.from !== undefined) {
-        nextParams.set('from', String(viewPref.from));
-        if (viewPref.to !== undefined) nextParams.set('to', String(viewPref.to));
-        if (viewPref.replay === 'calendar') nextParams.set('replay', 'calendar');
-      } else if (viewPref.preset && viewPref.preset !== '1h') {
-        nextParams.set('preset', viewPref.preset);
-      }
-      if (viewPref.result && viewPref.result !== 'all') {
-        nextParams.set('result', viewPref.result);
-      }
-      if (viewPref.limit && viewPref.limit !== 100) {
-        nextParams.set('limit', String(viewPref.limit));
-      }
-      if (viewPref.cost && viewPref.cost !== 'all') {
-        nextParams.set('cost', viewPref.cost);
-      }
-      // `cost` is a top-level query field, not a repeated filter dimension, so it
-      // travels as its own parameter. It must not also be replayed from the stored
-      // filter map, or the URL would carry it twice.
-      const storedFilters = filterParamsToUrl({
-        ...(viewPref.filterValues ?? {}),
-        cost: undefined,
-      });
-      storedFilters.forEach((value, key) => nextParams.append(key, value));
+      const nextParams = urlParamsFromUsageEventsView(viewPref);
       if (nextParams.toString()) {
         // The saved view is restored over the entry the reader arrived on, not added as a step.
         writeParams(nextParams, { replace: true });

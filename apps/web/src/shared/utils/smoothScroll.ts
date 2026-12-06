@@ -109,22 +109,33 @@ export function animateScrollToTop(
 
   let frame = 0;
   let cancelled = false;
+  let lastApplied = -1;
   const startedAt = performance.now();
 
-  const step = () => {
+  const step = (frameNow?: number) => {
     if (cancelled) return;
-    const elapsed = isMotionReduced() ? durationMs : performance.now() - startedAt;
-    applyTop(scrollTopAt(from, elapsed, durationMs));
+    const now = typeof frameNow === 'number' && Number.isFinite(frameNow) && frameNow >= startedAt
+      ? frameNow
+      : performance.now();
+    const elapsed = isMotionReduced() ? durationMs : now - startedAt;
     if (elapsed >= durationMs) {
       // The final write, so the gesture lands on row one exactly.
-      applyTop(0);
-      requestAnimationFrame(() => {
+      if (lastApplied !== 0) {
+        lastApplied = 0;
+        applyTop(0);
+      }
+      frame = requestAnimationFrame(() => {
         if (!cancelled) {
           applyTop(0);
         }
       });
       onComplete?.();
       return;
+    }
+    const nextTop = scrollTopAt(from, elapsed, durationMs);
+    if (nextTop !== lastApplied) {
+      lastApplied = nextTop;
+      applyTop(nextTop);
     }
     frame = requestAnimationFrame(step);
   };

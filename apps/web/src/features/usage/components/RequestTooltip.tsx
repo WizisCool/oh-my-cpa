@@ -28,15 +28,52 @@ export function requestTipCard(card: TipCard): { 'data-request-tooltip'?: string
   return text ? { 'data-request-tooltip': text, 'data-request-tooltip-card': JSON.stringify(card) } : {};
 }
 
+export interface ResolvedRequestTip {
+  title: string;
+  card?: TipCard | null;
+}
+
 interface TooltipTarget {
   element: HTMLElement;
   title: string;
+  card: TipCard | null;
   isOpen: boolean;
 }
 
-export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObject<HTMLDivElement | null>; replay?: 'calendar' }) {
+function isSameTipCard(a: TipCard | null, b: TipCard | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function RequestTooltipLayer({
+  hostRef,
+  replay,
+  resolveTip,
+  resolveRevision,
+}: {
+  hostRef: React.RefObject<HTMLDivElement | null>;
+  replay?: 'calendar';
+  /** Lazily resolves row cell tooltips on hover/focus so virtualized rows skip per-render formatting. */
+  resolveTip?: (element: HTMLElement) => ResolvedRequestTip | null;
+  /** Opaque revision token whose changes refresh any currently open lazy tooltip. */
+  resolveRevision?: unknown;
+}) {
   const [target, setTarget] = React.useState<TooltipTarget | null>(null);
   const popupId = React.useId();
+  const resolveTipRef = React.useRef(resolveTip);
+  resolveTipRef.current = resolveTip;
+
+  const readElementTip = React.useCallback((element: HTMLElement): { title: string; card: TipCard | null } => {
+    if (element.dataset.requestTip && resolveTipRef.current) {
+      const resolved = resolveTipRef.current(element);
+      if (resolved) return { title: resolved.title, card: resolved.card ?? null };
+      return { title: '', card: null };
+    }
+    const title = element.dataset.requestTooltip ?? '';
+    const card = element.dataset.requestTooltipCard ? readTipCard(element.dataset.requestTooltipCard) : null;
+    return { title, card };
+  }, []);
 
   React.useEffect(() => {
     const host = hostRef.current;
@@ -45,6 +82,7 @@ export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObj
     let hovered: HTMLElement | null = null;
     let focused: HTMLElement | null = null;
     let pressed: HTMLElement | null = null;
+    let lastPointerTarget: EventTarget | null = null;
     let isShowing = false;
 
     const cancelPending = () => {
@@ -60,25 +98,26 @@ export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObj
       node instanceof Element && node.closest(`.${POPUP_CLASS}`) !== null;
     const activate = (element: HTMLElement) => {
       cancelPending();
-      const title = element.dataset.requestTooltip;
+      const { title, card } = readElementTip(element);
       const isHintless = !title || !host.contains(element)
         || (
           element.hasAttribute('data-request-tooltip-overflow') &&
           element.scrollWidth <= element.clientWidth + 1 &&
           element.scrollHeight <= element.clientHeight + 1
         )
-        || (!element.dataset.requestFailure && !element.dataset.requestTooltipCard && repeatsVisibleText(element, title));
+        || (!element.dataset.requestFailure && !card && !element.dataset.requestTooltipCard && repeatsVisibleText(element, title));
       // A target with nothing to add closes whatever hint the pointer came from.
       if (isHintless) {
         dismiss();
         return;
       }
       isShowing = true;
-      setTarget({ element, title, isOpen: true });
+      setTarget({ element, title, card, isOpen: true });
     };
     const dismiss = () => {
       const wasShowing = isShowing;
       cancelPending();
+      lastPointerTarget = null;
       isShowing = false;
       if (wasShowing) {
         setTarget((current) => current?.isOpen ? { ...current, isOpen: false } : current);
@@ -86,12 +125,19 @@ export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObj
     };
     const handlePointerMove = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
+      if (event.target === lastPointerTarget) return;
       if (isInsidePopup(event.target)) {
+        lastPointerTarget = event.target;
         cancelPending();
         return;
       }
       const element = findTarget(event.target);
-      if (!element || element === hovered) return;
+      if (!element) {
+        lastPointerTarget = null;
+        return;
+      }
+      lastPointerTarget = event.target;
+      if (element === hovered) return;
       hovered = element;
       cancelPending();
       if (element === pressed) return;
@@ -105,6 +151,7 @@ export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObj
     };
     const handlePointerOut = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
+      lastPointerTarget = null;
       const next = findTarget(event.relatedTarget);
       if (next === hovered && next !== null) return;
       if (!findTarget(event.target) && !isInsidePopup(event.target)) return;
@@ -130,6 +177,7 @@ export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObj
     };
     const handlePointerDown = (event: PointerEvent) => {
       if (isInsidePopup(event.target)) return;
+      lastPointerTarget = null;
       pressed = findTarget(event.target);
       dismiss();
     };
@@ -137,6 +185,7 @@ export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObj
       if (event.key === 'Escape') {
         hovered = null;
         focused = null;
+        lastPointerTarget = null;
         dismiss();
       }
     };
@@ -145,10 +194,11 @@ export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObj
       if (isInsidePopup(event.target)) return;
       hovered = null;
       focused = null;
+      lastPointerTarget = null;
       dismiss();
     };
     document.addEventListener('pointermove', handlePointerMove, { passive: true });
-    document.addEventListener('pointerout', handlePointerOut);
+    document.addEventListener('pointerout', handlePointerOut, { passive: true });
     host.addEventListener('focusin', handleFocusIn);
     host.addEventListener('focusout', handleFocusOut);
     const handleTouchStart = (event: TouchEvent) => {
@@ -176,35 +226,46 @@ export function RequestTooltipLayer({ hostRef, replay }: { hostRef: React.RefObj
       window.removeEventListener('blur', handleGeometryChange);
       window.removeEventListener('resize', handleGeometryChange);
     };
-  }, [hostRef]);
+  }, [hostRef, readElementTip]);
 
   const element = target?.element;
   const isOpen = Boolean(target?.isOpen);
   const title = target?.title;
-  const card = target?.element.dataset.requestTooltipCard ? readTipCard(target.element.dataset.requestTooltipCard) : null;
+  const card = target?.card ?? null;
   const failureEventId = Number(element?.dataset.requestFailure) || null;
+
+  const syncOpenElement = React.useCallback((activeElement: HTMLElement) => {
+    const { title: nextTitle, card: nextCard } = readElementTip(activeElement);
+    const isHintless = !hostRef.current?.contains(activeElement)
+      || !nextTitle
+      || (!activeElement.dataset.requestFailure && !nextCard && !activeElement.dataset.requestTooltipCard && repeatsVisibleText(activeElement, nextTitle));
+    setTarget((current) => {
+      if (current?.element !== activeElement || !current.isOpen) return current;
+      if (isHintless) return { ...current, isOpen: false };
+      if (current.title === nextTitle && isSameTipCard(current.card, nextCard)) return current;
+      return { ...current, title: nextTitle, card: nextCard };
+    });
+  }, [hostRef, readElementTip]);
 
   React.useLayoutEffect(() => {
     if (!element || !isOpen) return;
     const previousDescription = element.getAttribute('aria-describedby');
     element.setAttribute('aria-describedby', [previousDescription, popupId].filter(Boolean).join(' '));
-    const observer = new MutationObserver(() => {
-      const nextTitle = element.dataset.requestTooltip;
-      setTarget((current) => {
-        if (current?.element !== element || !current.isOpen) return current;
-        if (!hostRef.current?.contains(element) || !nextTitle) return { ...current, isOpen: false };
-        return current.title === nextTitle ? current : { ...current, title: nextTitle };
-      });
-    });
+    const observer = new MutationObserver(() => syncOpenElement(element));
     if (hostRef.current) observer.observe(hostRef.current, {
-      childList: true, subtree: true, attributes: true, attributeFilter: ['data-request-tooltip'],
+      childList: true, subtree: true, attributes: true, attributeFilter: ['data-request-tooltip', 'data-request-tooltip-card', 'data-request-tip'],
     });
     return () => {
       observer.disconnect();
       if (previousDescription === null) element.removeAttribute('aria-describedby');
       else element.setAttribute('aria-describedby', previousDescription);
     };
-  }, [element, isOpen, popupId, hostRef]);
+  }, [element, isOpen, popupId, hostRef, syncOpenElement]);
+
+  React.useEffect(() => {
+    if (!element || !isOpen || !element.dataset.requestTip) return;
+    syncOpenElement(element);
+  }, [element, isOpen, resolveTip, resolveRevision, syncOpenElement]);
 
   if (!target) return null;
 

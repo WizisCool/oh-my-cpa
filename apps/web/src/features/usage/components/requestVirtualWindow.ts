@@ -95,6 +95,145 @@ function findLastOverlapping(offsets: Float64Array, start: number, count: number
   return answer;
 }
 
+export interface VirtualScrollBand {
+  /** Exclusive lower bound on clamped scrollTop where the current stride window stays identical. */
+  readonly minScrollTop: number;
+  /** Exclusive upper bound on clamped scrollTop where the current stride window stays identical. */
+  readonly maxScrollTop: number;
+  readonly totalHeight: number;
+  readonly viewportHeight: number;
+}
+
+export interface VirtualWindowWithBand extends VirtualWindow {
+  readonly band: VirtualScrollBand;
+}
+
+export interface GroupedOffsetsCache {
+  readonly segOffsets: Float64Array[];
+  readonly segBodyStarts: Float64Array;
+  readonly totalHeight: number;
+}
+
+export interface GroupedVirtualWindowWithBand extends GroupedVirtualWindow {
+  readonly band: VirtualScrollBand;
+}
+
+/** Builds cumulative row-top offsets (`offsets[i]` is row `i`'s Y top, `offsets[count]` is total height). */
+export function buildPrefixOffsets(
+  itemCount: number,
+  getRowHeight: (index: number) => number,
+): Float64Array {
+  if (itemCount <= 0) return EMPTY_OFFSETS;
+  const offsets = new Float64Array(itemCount + 1);
+  for (let i = 0; i < itemCount; i += 1) {
+    offsets[i + 1] = offsets[i] + Math.max(1, getRowHeight(i));
+  }
+  return offsets;
+}
+
+/** Incrementally updates cumulative offsets in place starting from the first modified row index. */
+export function updatePrefixOffsetsFrom(
+  offsets: Float64Array,
+  fromIndex: number,
+  itemCount: number,
+  getRowHeight: (index: number) => number,
+): void {
+  const start = Math.max(0, fromIndex);
+  for (let i = start; i < itemCount; i += 1) {
+    offsets[i + 1] = offsets[i] + Math.max(1, getRowHeight(i));
+  }
+}
+
+/** Reports whether `scrollTop` stays strictly inside a previously computed stride band (O(1)). */
+export function isScrollInsideBand(
+  band: VirtualScrollBand | null,
+  scrollTop: number,
+  viewportHeight: number,
+): boolean {
+  if (!band) return false;
+  const safeViewport = Math.max(1, viewportHeight);
+  if (safeViewport !== band.viewportHeight) return false;
+  const clamped = Math.max(0, Math.min(scrollTop, Math.max(0, band.totalHeight - safeViewport)));
+  return clamped > band.minScrollTop && clamped < band.maxScrollTop;
+}
+
+/**
+ * Computes the overscanned, stride-quantized mounted row window from precomputed prefix offsets
+ * in O(log N) with zero typed-array allocations, and returns the exact scroll band inside which
+ * the returned `(startIndex, endIndex)` cannot change.
+ */
+export function computeVirtualWindowFromOffsets({
+  offsets,
+  itemCount,
+  scrollTop,
+  viewportHeight,
+  overscanPx = REQUEST_VIRTUAL_OVERSCAN_PX,
+  strideRows = REQUEST_VIRTUAL_STRIDE_ROWS,
+}: {
+  offsets: Float64Array;
+  itemCount: number;
+  scrollTop: number;
+  viewportHeight: number;
+  overscanPx?: number;
+  strideRows?: number;
+}): VirtualWindowWithBand {
+  const safeViewport = Math.max(1, viewportHeight);
+  if (itemCount <= 0) {
+    return {
+      totalHeight: 0,
+      startIndex: 0,
+      endIndex: -1,
+      offsetTop: 0,
+      offsets: EMPTY_OFFSETS,
+      band: {
+        minScrollTop: Number.NEGATIVE_INFINITY,
+        maxScrollTop: Number.POSITIVE_INFINITY,
+        totalHeight: 0,
+        viewportHeight: safeViewport,
+      },
+    };
+  }
+
+  const stride = Math.max(1, strideRows);
+  const totalHeight = offsets[itemCount];
+  const clampedScrollTop = Math.max(0, Math.min(scrollTop, Math.max(0, totalHeight - safeViewport)));
+  const visibleStartPx = Math.max(0, clampedScrollTop - overscanPx);
+  const visibleEndPx = clampedScrollTop + safeViewport + overscanPx;
+
+  const rawStart = findFirstOverlapping(offsets, itemCount, visibleStartPx);
+  const rawEnd = findLastOverlapping(offsets, rawStart, itemCount, visibleEndPx);
+
+  const startIndex = Math.floor(rawStart / stride) * stride;
+  const endIndex = Math.min(itemCount - 1, Math.ceil((rawEnd + 1) / stride) * stride - 1);
+
+  // Derive the exact open scrollTop interval where both `startIndex` and `endIndex` stay invariant.
+  const startLowerScroll = startIndex === 0 ? Number.NEGATIVE_INFINITY : offsets[startIndex] + overscanPx;
+  const startUpperScroll = startIndex + stride >= itemCount
+    ? Number.POSITIVE_INFINITY
+    : offsets[startIndex + stride] + overscanPx;
+  const minRawEnd = Math.floor(endIndex / stride) * stride;
+  const endLowerScroll = minRawEnd <= startIndex
+    ? Number.NEGATIVE_INFINITY
+    : offsets[minRawEnd] - safeViewport - overscanPx;
+  const endUpperScroll = endIndex + 1 >= itemCount
+    ? Number.POSITIVE_INFINITY
+    : offsets[endIndex + 1] - safeViewport - overscanPx;
+
+  return {
+    totalHeight,
+    startIndex,
+    endIndex,
+    offsetTop: offsets[startIndex],
+    offsets,
+    band: {
+      minScrollTop: Math.max(startLowerScroll, endLowerScroll),
+      maxScrollTop: Math.min(startUpperScroll, endUpperScroll),
+      totalHeight,
+      viewportHeight: safeViewport,
+    },
+  };
+}
+
 /**
  * Computes the overscanned, stride-quantized mounted row window for an ungrouped stream.
  *
@@ -119,30 +258,166 @@ export function computeVirtualWindow({
   if (itemCount <= 0) {
     return { totalHeight: 0, startIndex: 0, endIndex: -1, offsetTop: 0, offsets: EMPTY_OFFSETS };
   }
+  const offsets = buildPrefixOffsets(itemCount, getRowHeight);
+  const { totalHeight, startIndex, endIndex, offsetTop } = computeVirtualWindowFromOffsets({
+    offsets,
+    itemCount,
+    scrollTop,
+    viewportHeight,
+    overscanPx,
+    strideRows,
+  });
+  return { totalHeight, startIndex, endIndex, offsetTop, offsets };
+}
+
+/** Builds cached per-segment prefix offsets for a grouped stream. */
+export function buildGroupedOffsetsCache<T>({
+  segments,
+  getItemKey,
+  getHeaderHeight,
+  getItemHeight,
+}: {
+  segments: readonly GroupSegment<T>[];
+  getItemKey: (item: T) => React.Key;
+  getHeaderHeight: (groupKey: string) => number;
+  getItemHeight: (key: React.Key) => number;
+}): GroupedOffsetsCache {
+  const segOffsets: Float64Array[] = new Array(segments.length);
+  const segBodyStarts = new Float64Array(segments.length);
+  let cursorY = 0;
+
+  for (let s = 0; s < segments.length; s += 1) {
+    const seg = segments[s];
+    cursorY += Math.max(1, getHeaderHeight(seg.groupKey));
+    segBodyStarts[s] = cursorY;
+    const count = seg.entries.length;
+    const local = new Float64Array(count + 1);
+    for (let i = 0; i < count; i += 1) {
+      local[i + 1] = local[i] + Math.max(1, getItemHeight(getItemKey(seg.entries[i].item)));
+    }
+    segOffsets[s] = local;
+    cursorY += local[count];
+  }
+
+  return { segOffsets, segBodyStarts, totalHeight: cursorY };
+}
+
+/** Computes grouped virtual slices from precomputed segment offsets and returns the invariant scroll band. */
+export function computeGroupedVirtualWindowFromCache<T>({
+  segments,
+  cache,
+  scrollTop,
+  viewportHeight,
+  overscanPx = REQUEST_VIRTUAL_OVERSCAN_PX,
+  strideRows = REQUEST_VIRTUAL_STRIDE_ROWS,
+}: {
+  segments: readonly GroupSegment<T>[];
+  cache: GroupedOffsetsCache;
+  scrollTop: number;
+  viewportHeight: number;
+  overscanPx?: number;
+  strideRows?: number;
+}): GroupedVirtualWindowWithBand {
+  const safeViewport = Math.max(1, viewportHeight);
+  if (segments.length === 0) {
+    return {
+      totalHeight: 0,
+      slices: [],
+      rangeKey: '',
+      band: {
+        minScrollTop: Number.NEGATIVE_INFINITY,
+        maxScrollTop: Number.POSITIVE_INFINITY,
+        totalHeight: 0,
+        viewportHeight: safeViewport,
+      },
+    };
+  }
 
   const stride = Math.max(1, strideRows);
-  const offsets = new Float64Array(itemCount + 1);
-  for (let i = 0; i < itemCount; i += 1) {
-    offsets[i + 1] = offsets[i] + Math.max(1, getRowHeight(i));
-  }
-  const totalHeight = offsets[itemCount];
-  const safeViewport = Math.max(1, viewportHeight);
+  const { segOffsets, segBodyStarts, totalHeight } = cache;
   const clampedScrollTop = Math.max(0, Math.min(scrollTop, Math.max(0, totalHeight - safeViewport)));
   const visibleStartPx = Math.max(0, clampedScrollTop - overscanPx);
   const visibleEndPx = clampedScrollTop + safeViewport + overscanPx;
 
-  const rawStart = findFirstOverlapping(offsets, itemCount, visibleStartPx);
-  const rawEnd = findLastOverlapping(offsets, rawStart, itemCount, visibleEndPx);
+  const slices: VirtualGroupSlice[] = new Array(segments.length);
+  const keyParts: string[] = [];
+  let minScrollTop = Number.NEGATIVE_INFINITY;
+  let maxScrollTop = Number.POSITIVE_INFINITY;
 
-  const startIndex = Math.floor(rawStart / stride) * stride;
-  const endIndex = Math.min(itemCount - 1, Math.ceil((rawEnd + 1) / stride) * stride - 1);
+  for (let s = 0; s < segments.length; s += 1) {
+    const seg = segments[s];
+    const count = seg.entries.length;
+    const local = segOffsets[s];
+    const bodyHeight = local[count];
+    const bodyStart = segBodyStarts[s];
+    const bodyEnd = bodyStart + bodyHeight;
+
+    if (count === 0) {
+      slices[s] = { bodyHeight, startIndex: 0, endIndex: -1, offsetTop: 0, offsets: local };
+      continue;
+    }
+
+    if (bodyEnd <= visibleStartPx) {
+      // Strictly above the visible window; stays unmounted while visibleStartPx >= bodyEnd.
+      minScrollTop = Math.max(minScrollTop, bodyEnd + overscanPx);
+      slices[s] = { bodyHeight, startIndex: 0, endIndex: -1, offsetTop: 0, offsets: local };
+      continue;
+    }
+
+    if (bodyStart >= visibleEndPx) {
+      // Strictly below the visible window; stays unmounted while visibleEndPx <= bodyStart.
+      maxScrollTop = Math.min(maxScrollTop, bodyStart - safeViewport - overscanPx);
+      slices[s] = { bodyHeight, startIndex: 0, endIndex: -1, offsetTop: 0, offsets: local };
+      continue;
+    }
+
+    const localStartPx = Math.max(0, visibleStartPx - bodyStart);
+    const localEndPx = Math.min(bodyHeight, visibleEndPx - bodyStart);
+    const rawStart = findFirstOverlapping(local, count, localStartPx);
+    const rawEnd = findLastOverlapping(local, rawStart, count, localEndPx);
+    const startIndex = Math.floor(rawStart / stride) * stride;
+    const endIndex = Math.min(count - 1, Math.ceil((rawEnd + 1) / stride) * stride - 1);
+
+    // Track exact entry/exit boundaries for this active segment.
+    const segStartLower = startIndex === 0
+      ? Number.NEGATIVE_INFINITY
+      : bodyStart + local[startIndex] + overscanPx;
+    const segStartUpper = startIndex + stride >= count
+      ? bodyEnd + overscanPx
+      : bodyStart + local[startIndex + stride] + overscanPx;
+    const minRawEnd = Math.floor(endIndex / stride) * stride;
+    const segEndLower = minRawEnd === 0
+      ? bodyStart - safeViewport - overscanPx
+      : minRawEnd <= startIndex
+        ? Number.NEGATIVE_INFINITY
+        : bodyStart + local[minRawEnd] - safeViewport - overscanPx;
+    const segEndUpper = endIndex + 1 >= count
+      ? Number.POSITIVE_INFINITY
+      : bodyStart + local[endIndex + 1] - safeViewport - overscanPx;
+
+    minScrollTop = Math.max(minScrollTop, segStartLower, segEndLower);
+    maxScrollTop = Math.min(maxScrollTop, segStartUpper, segEndUpper);
+
+    slices[s] = {
+      bodyHeight,
+      startIndex,
+      endIndex,
+      offsetTop: local[startIndex],
+      offsets: local,
+    };
+    keyParts.push(`${s}:${startIndex}-${endIndex}`);
+  }
 
   return {
     totalHeight,
-    startIndex,
-    endIndex,
-    offsetTop: offsets[startIndex],
-    offsets,
+    slices,
+    rangeKey: keyParts.join(','),
+    band: {
+      minScrollTop,
+      maxScrollTop,
+      totalHeight,
+      viewportHeight: safeViewport,
+    },
   };
 }
 
@@ -172,69 +447,16 @@ export function computeGroupedVirtualWindow<T>({
   if (segments.length === 0) {
     return { totalHeight: 0, slices: [], rangeKey: '' };
   }
-
-  const stride = Math.max(1, strideRows);
-  const segOffsets: Float64Array[] = new Array(segments.length);
-  const segBodyStarts = new Float64Array(segments.length);
-  let cursorY = 0;
-
-  for (let s = 0; s < segments.length; s += 1) {
-    const seg = segments[s];
-    cursorY += Math.max(1, getHeaderHeight(seg.groupKey));
-    segBodyStarts[s] = cursorY;
-    const count = seg.entries.length;
-    const local = new Float64Array(count + 1);
-    for (let i = 0; i < count; i += 1) {
-      local[i + 1] = local[i] + Math.max(1, getItemHeight(getItemKey(seg.entries[i].item)));
-    }
-    segOffsets[s] = local;
-    cursorY += local[count];
-  }
-
-  const totalHeight = cursorY;
-  const safeViewport = Math.max(1, viewportHeight);
-  const clampedScrollTop = Math.max(0, Math.min(scrollTop, Math.max(0, totalHeight - safeViewport)));
-  const visibleStartPx = Math.max(0, clampedScrollTop - overscanPx);
-  const visibleEndPx = clampedScrollTop + safeViewport + overscanPx;
-
-  const slices: VirtualGroupSlice[] = new Array(segments.length);
-  const keyParts: string[] = [];
-
-  for (let s = 0; s < segments.length; s += 1) {
-    const seg = segments[s];
-    const count = seg.entries.length;
-    const local = segOffsets[s];
-    const bodyHeight = local[count];
-    const bodyStart = segBodyStarts[s];
-    const bodyEnd = bodyStart + bodyHeight;
-
-    if (count === 0 || bodyEnd <= visibleStartPx || bodyStart >= visibleEndPx) {
-      slices[s] = { bodyHeight, startIndex: 0, endIndex: -1, offsetTop: 0, offsets: local };
-      continue;
-    }
-
-    const localStartPx = Math.max(0, visibleStartPx - bodyStart);
-    const localEndPx = Math.min(bodyHeight, visibleEndPx - bodyStart);
-    const rawStart = findFirstOverlapping(local, count, localStartPx);
-    const rawEnd = findLastOverlapping(local, rawStart, count, localEndPx);
-    const startIndex = Math.floor(rawStart / stride) * stride;
-    const endIndex = Math.min(count - 1, Math.ceil((rawEnd + 1) / stride) * stride - 1);
-
-    slices[s] = {
-      bodyHeight,
-      startIndex,
-      endIndex,
-      offsetTop: local[startIndex],
-      offsets: local,
-    };
-    keyParts.push(`${s}:${startIndex}-${endIndex}`);
-  }
-
-  return {
-    totalHeight,
-    slices,
-    rangeKey: keyParts.join(','),
-  };
+  const cache = buildGroupedOffsetsCache({ segments, getItemKey, getHeaderHeight, getItemHeight });
+  const { totalHeight, slices, rangeKey } = computeGroupedVirtualWindowFromCache({
+    segments,
+    cache,
+    scrollTop,
+    viewportHeight,
+    overscanPx,
+    strideRows,
+  });
+  return { totalHeight, slices, rangeKey };
 }
 
 /** How one drawn row enters the arrival glide. */

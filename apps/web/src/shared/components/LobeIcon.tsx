@@ -26,10 +26,10 @@ export interface ProviderBrandIconProps extends Omit<LobeIconProps, 'iconId'> {
 }
 
 /** Semantic resolvers carry identity evidence alongside the selected artwork. */
-export function ProviderBrandIcon(props: ProviderBrandIconProps) {
+export const ProviderBrandIcon = memo(function ProviderBrandIcon(props: ProviderBrandIconProps) {
   const needsOwnership = Boolean(customIconID(props.mark.iconId)) && Boolean(props.mark.providerKeys?.length);
   return needsOwnership ? <PluginAwareBrandIcon {...props} /> : <BrandArtwork {...props} />;
-}
+});
 
 /** A configured connection, distinct from the protocol or a credential-provider identity. */
 export function ProviderMark({ provider, sources, ...props }: Omit<ProviderBrandIconProps, 'mark'> & { provider: ProviderBrandIdentity; sources: ProviderBrandSources }) {

@@ -20,7 +20,7 @@ export interface TagProps extends React.HTMLAttributes<HTMLSpanElement> {
  * It carries no outer margin; spacing between a tag and its neighbour belongs to their container.
  */
 // Tooltip's trigger owns the DOM ref and pointer handlers; forwarding both keeps it on the tag.
-export const Tag = React.forwardRef<HTMLSpanElement, TagProps>(function Tag(
+export const Tag = React.memo(React.forwardRef<HTMLSpanElement, TagProps>(function Tag(
   { tone = 'neutral', icon, size = 'default', className, children, ...attributes }, ref,
 ) {
   const hasIcon = icon !== undefined && icon !== null;
@@ -46,7 +46,7 @@ export const Tag = React.forwardRef<HTMLSpanElement, TagProps>(function Tag(
       {label}
     </span>
   );
-});
+}));
 
 export interface EffortTagProps extends Omit<TagProps, 'tone' | 'children'> {
   /** A recorded or catalogued effort level, in any case. */
@@ -57,7 +57,7 @@ export interface EffortTagProps extends Omit<TagProps, 'tone' | 'children'> {
  * A reasoning effort as its parameter spelling (`xHigh`, `Max`), coloured by its step on the effort
  * scale. `none` and a level the scale does not rank keep the neutral ink; an empty effort draws nothing.
  */
-export function EffortTag({ effort, size = 'small', className, style, ...attributes }: EffortTagProps) {
+export const EffortTag = React.memo(function EffortTag({ effort, size = 'small', className, style, ...attributes }: EffortTagProps) {
   const label = effortBadgeName(effort);
   if (!label) return null;
   const hue = effortColor(effortStep(effort));
@@ -66,7 +66,7 @@ export function EffortTag({ effort, size = 'small', className, style, ...attribu
       {label}
     </Tag>
   );
-}
+});
 
 export interface ToggleTagProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onChange'> {
   checked: boolean;

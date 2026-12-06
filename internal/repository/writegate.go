@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 /**
@@ -84,21 +85,28 @@ func classifyStatement(query string) bool {
 // whitespace, line and block comments, and any parenthesised prefix. Keyword
 // matching is case-insensitive.
 func leadingKeyword(query string) (string, bool) {
+	keyword, _, ok := leadingKeywordAndRest(query)
+	return keyword, ok
+}
+
+func leadingKeywordAndRest(query string) (string, string, bool) {
 	trimmed := strings.TrimSpace(query)
 	for {
 		switch {
 		case trimmed == "":
-			return "", false
+			return "", "", false
+		case strings.HasPrefix(trimmed, "\ufeff"):
+			trimmed = strings.TrimSpace(trimmed[len("\ufeff"):])
 		case strings.HasPrefix(trimmed, "--"):
 			end := strings.IndexByte(trimmed, '\n')
 			if end < 0 {
-				return "", false
+				return "", "", false
 			}
 			trimmed = strings.TrimSpace(trimmed[end+1:])
 		case strings.HasPrefix(trimmed, "/*"):
 			end := strings.Index(trimmed[2:], "*/")
 			if end < 0 {
-				return "", false
+				return "", "", false
 			}
 			trimmed = strings.TrimSpace(trimmed[end+4:])
 		case strings.HasPrefix(trimmed, "("):
@@ -111,9 +119,72 @@ func leadingKeyword(query string) (string, bool) {
 				end = len(trimmed)
 			}
 			if end == 0 {
-				return "", false
+				return "", "", false
 			}
-			return strings.ToUpper(trimmed[:end]), true
+			return strings.ToUpper(trimmed[:end]), trimmed[end:], true
+		}
+	}
+}
+
+// nextSQLToken skips leading whitespace and SQL comments and returns the next
+// identifier (stripping SQLite quoting delimiters) together with the remainder.
+func nextSQLToken(s string) (string, string) {
+	s = strings.TrimSpace(s)
+	for {
+		switch {
+		case s == "":
+			return "", ""
+		case strings.HasPrefix(s, "\ufeff"):
+			s = strings.TrimSpace(s[len("\ufeff"):])
+		case strings.HasPrefix(s, "--"):
+			end := strings.IndexByte(s, '\n')
+			if end < 0 {
+				return "", ""
+			}
+			s = strings.TrimSpace(s[end+1:])
+		case strings.HasPrefix(s, "/*"):
+			end := strings.Index(s[2:], "*/")
+			if end < 0 {
+				return "", ""
+			}
+			s = strings.TrimSpace(s[end+4:])
+		default:
+			switch s[0] {
+			case '"', '\'', '`':
+				quote := s[0]
+				i := 1
+				var buf strings.Builder
+				for i < len(s) {
+					if s[i] == quote {
+						if i+1 < len(s) && s[i+1] == quote {
+							buf.WriteByte(quote)
+							i += 2
+							continue
+						}
+						return buf.String(), s[i+1:]
+					}
+					buf.WriteByte(s[i])
+					i++
+				}
+				return buf.String(), ""
+			case '[':
+				end := strings.IndexByte(s[1:], ']')
+				if end < 0 {
+					return s[1:], ""
+				}
+				return s[1 : 1+end], s[2+end:]
+			default:
+				end := strings.IndexFunc(s, func(r rune) bool {
+					return !isIdentifierRune(r)
+				})
+				if end < 0 {
+					return s, ""
+				}
+				if end == 0 {
+					return s[:1], s[1:]
+				}
+				return s[:end], s[end:]
+			}
 		}
 	}
 }
@@ -163,6 +234,188 @@ func isIdentifierRune(r rune) bool {
 // Fairness is FIFO. A stream of short writes behind a waiting maintenance job
 // would otherwise be able to starve it indefinitely, which on a busy collector is
 // the normal case rather than an edge case.
+// mutationDomain identifies which in-process read caches a SQL write statement
+// can invalidate. Tracking happens inside the gated driver wrapper so every
+// write — including direct SQL in maintenance jobs and tests — stays coherent.
+type mutationDomain uint8
+
+const (
+	mutUsageEventsAppend mutationDomain = 1 << iota
+	mutUsageEventsDirty
+	mutDiscoveredResources
+	mutClientKeyAliases
+	mutCPAInstances
+	mutAllDomains mutationDomain = mutUsageEventsDirty | mutDiscoveredResources | mutClientKeyAliases | mutCPAInstances
+)
+
+// mutationSnapshot is a point-in-time version vector read before and after a
+// cache-miss query to guarantee linearizable cache fills.
+type mutationSnapshot struct {
+	usageAppendSeq      uint64
+	usageDirtySeq       uint64
+	discoveredResSeq    uint64
+	clientKeyAliasesSeq uint64
+	cpaInstancesSeq     uint64
+	activeWriters       int64
+}
+
+// usageEventAppendContextKey marks pure append transactions in InsertUsageEvents
+// and CommitUsageDecoded, which strictly insert auto-incrementing usage_events
+// rows without updating or deleting existing rows.
+type usageEventAppendContextKey struct{}
+
+func withUsageEventAppendContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, usageEventAppendContextKey{}, true)
+}
+
+func isUsageEventAppendContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	marked, _ := ctx.Value(usageEventAppendContextKey{}).(bool)
+	return marked
+}
+
+// containsFoldASCII reports whether haystack contains lowerNeedle (which must be
+// lowercase ASCII) using ASCII case-insensitive matching without allocating.
+func containsFoldASCII(haystack, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if len(haystack) < n {
+		return false
+	}
+	first := lowerNeedle[0]
+	limit := len(haystack) - n
+	for i := 0; i <= limit; i++ {
+		c := haystack[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			b := haystack[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+type txControlKind uint8
+
+const (
+	txControlNone txControlKind = iota
+	txControlBegin
+	txControlCommit
+	txControlRollback
+	txControlSavepoint
+	txControlRelease
+	txControlRollbackTo
+)
+
+func classifyTxControl(keyword, rest string) txControlKind {
+	switch keyword {
+	case "BEGIN":
+		return txControlBegin
+	case "COMMIT", "END":
+		return txControlCommit
+	case "ROLLBACK":
+		tok, afterTok := nextSQLToken(rest)
+		if strings.EqualFold(tok, "TRANSACTION") {
+			tok, afterTok = nextSQLToken(afterTok)
+			// SQLite accepts an optional transaction name before TO:
+			// ROLLBACK TRANSACTION [name] TO [SAVEPOINT] savepoint_name
+			if tok != "" && !strings.EqualFold(tok, "TO") {
+				tok, _ = nextSQLToken(afterTok)
+			}
+		}
+		if strings.EqualFold(tok, "TO") {
+			return txControlRollbackTo
+		}
+		return txControlRollback
+	case "SAVEPOINT":
+		return txControlSavepoint
+	case "RELEASE":
+		return txControlRelease
+	default:
+		return txControlNone
+	}
+}
+
+// classifyStatementAndMutations classifies whether query must pass the write
+// gate, which cached table domains it may mutate, and whether it is a raw SQL
+// transaction-control statement.
+func classifyStatementAndMutations(ctx context.Context, query string) (bool, mutationDomain, txControlKind) {
+	if hasStatementSeparator(query) {
+		trimmed := strings.TrimRight(strings.TrimSpace(query), "; \t\r\n")
+		if !hasStatementSeparator(trimmed) {
+			if kw, rest, ok := leadingKeywordAndRest(trimmed); ok {
+				if ctrl := classifyTxControl(kw, rest); ctrl != txControlNone {
+					return true, 0, ctrl
+				}
+			}
+		}
+		return true, mutAllDomains, txControlNone
+	}
+	keyword, rest, ok := leadingKeywordAndRest(query)
+	if !ok {
+		return false, 0, txControlNone
+	}
+	if readKeywords[keyword] {
+		return false, 0, txControlNone
+	}
+	if ctrl := classifyTxControl(keyword, rest); ctrl != txControlNone {
+		return true, 0, ctrl
+	}
+	switch keyword {
+	case "INSERT", "UPDATE", "DELETE", "REPLACE", "WITH":
+		var domains mutationDomain
+		if containsFoldASCII(query, "usage_events") {
+			if keyword == "INSERT" && isUsageEventAppendContext(ctx) &&
+				!containsFoldASCII(query, "do update") && !containsFoldASCII(query, "replace") {
+				domains |= mutUsageEventsAppend
+			} else {
+				domains |= mutUsageEventsDirty
+			}
+		}
+		if containsFoldASCII(query, "discovered_resources") {
+			domains |= mutDiscoveredResources
+		}
+		if containsFoldASCII(query, "client_key_aliases") {
+			domains |= mutClientKeyAliases
+		}
+		if containsFoldASCII(query, "cpa_instances") {
+			// cpa_instances cascades deletions to usage_events and metadata tables.
+			// Only plain UPDATE or non-REPLACE INSERT cannot delete an existing row;
+			// DELETE, REPLACE, INSERT/UPDATE OR REPLACE, and WITH CTEs may cascade.
+			if (keyword == "UPDATE" || keyword == "INSERT") && !containsFoldASCII(query, "replace") {
+				domains |= mutCPAInstances
+			} else {
+				domains |= mutAllDomains
+			}
+		}
+		return true, domains, txControlNone
+	default:
+		return true, mutAllDomains, txControlNone
+	}
+}
+
 type writeGate struct {
 	mutex sync.Mutex
 
@@ -179,6 +432,56 @@ type writeGate struct {
 	// maintenanceQueue holds queued maintenance holders. It can hold at most one
 	// entry in practice; the slice keeps the wake-up logic uniform.
 	maintenanceQueue []*gateWaiter
+
+	usageAppendSeq      atomic.Uint64
+	usageDirtySeq       atomic.Uint64
+	discoveredResSeq    atomic.Uint64
+	clientKeyAliasesSeq atomic.Uint64
+	cpaInstancesSeq     atomic.Uint64
+	activeMutWriters    atomic.Int64
+}
+
+func (g *writeGate) beginMutation() {
+	g.activeMutWriters.Add(1)
+}
+
+func (g *writeGate) endMutation(domains mutationDomain) {
+	if domains&mutUsageEventsAppend != 0 {
+		g.usageAppendSeq.Add(1)
+	}
+	if domains&mutUsageEventsDirty != 0 {
+		g.usageDirtySeq.Add(1)
+	}
+	if domains&mutDiscoveredResources != 0 {
+		g.discoveredResSeq.Add(1)
+	}
+	if domains&mutClientKeyAliases != 0 {
+		g.clientKeyAliasesSeq.Add(1)
+	}
+	if domains&mutCPAInstances != 0 {
+		g.cpaInstancesSeq.Add(1)
+	}
+	g.activeMutWriters.Add(-1)
+}
+
+func (g *writeGate) abortMutation() {
+	g.activeMutWriters.Add(-1)
+}
+
+func (g *writeGate) snapshot() mutationSnapshot {
+	// Read activeMutWriters before sequences, and verify activeWriters == 0 and
+	// unchanged sequences across pre- and post-read snapshots. Raw SQL rollbacks
+	// also advance their mutated domain sequences via endMutation so a read that
+	// began before BEGIN and finished after ROLLBACK cannot cache uncommitted data.
+	active := g.activeMutWriters.Load()
+	return mutationSnapshot{
+		usageAppendSeq:      g.usageAppendSeq.Load(),
+		usageDirtySeq:       g.usageDirtySeq.Load(),
+		discoveredResSeq:    g.discoveredResSeq.Load(),
+		clientKeyAliasesSeq: g.clientKeyAliasesSeq.Load(),
+		cpaInstancesSeq:     g.cpaInstancesSeq.Load(),
+		activeWriters:       active,
+	}
 }
 
 // gateWaiter is one queued acquisition.
@@ -388,10 +691,165 @@ func isMaintenanceContext(ctx context.Context) bool {
 // again. Go's RWMutex does not allow a reader to acquire a second read lock while
 // a writer is waiting, so re-entering here would deadlock the transaction against
 // the maintenance job that is waiting for it.
+type txMutationState struct {
+	hasMutation  bool
+	dirtyDomains mutationDomain
+}
+
+func (s *txMutationState) record(gate *writeGate, domains mutationDomain) {
+	if domains == 0 {
+		return
+	}
+	if !s.hasMutation {
+		s.hasMutation = true
+		gate.beginMutation()
+	}
+	s.dirtyDomains |= domains
+}
+
 type gatedConn struct {
 	inner          driver.Conn
 	gate           *writeGate
 	isGateHeldInTx bool
+	activeTx       *txMutationState
+	rawTx          *txMutationState
+}
+
+// startStatementMutation records domains against an open sql.Tx or raw SQL
+// transaction when present. Otherwise it opens an autocommit mutation guard and
+// returns the domains the caller must release via gate.endMutation.
+func (c *gatedConn) startStatementMutation(domains mutationDomain) mutationDomain {
+	if domains == 0 {
+		return 0
+	}
+	if c.activeTx != nil {
+		c.activeTx.record(c.gate, domains)
+		return 0
+	}
+	if c.rawTx != nil {
+		c.rawTx.record(c.gate, domains)
+		return 0
+	}
+	c.gate.beginMutation()
+	return domains
+}
+
+// finishRawTx settles raw SQL transaction mutation tracking. It always advances
+// the mutated domain sequences (including on rollback) so a concurrent read
+// whose pre-read snapshot preceded BEGIN and whose post-read snapshot followed
+// ROLLBACK sees a changed sequence and refuses to cache rolled-back state.
+func (c *gatedConn) finishRawTx() {
+	if c.rawTx == nil {
+		return
+	}
+	mut := *c.rawTx
+	c.rawTx = nil
+	if !mut.hasMutation {
+		return
+	}
+	c.gate.endMutation(mut.dirtyDomains)
+}
+
+// isInnerInTransaction probes SQLite's autocommit state on c.inner without
+// mutating connection state, starting a transaction, or issuing a rollback.
+// SQLite checks db->autoCommit before applying `PRAGMA temp.synchronous = OFF`,
+// failing with "Safety level may not be changed inside a transaction" when
+// autocommit is off and executing as a no-op (temp schema is skipped) when on.
+func (c *gatedConn) isInnerInTransaction() bool {
+	if _, err := c.execInner(context.Background(), "PRAGMA temp.synchronous = OFF", nil); err != nil {
+		return containsFoldASCII(err.Error(), "inside a transaction")
+	}
+	return false
+}
+
+func (c *gatedConn) reconcileRawTx(
+	hasSep bool,
+	txCtrl txControlKind,
+	ownedDomains mutationDomain,
+	execErr error,
+) {
+	if c.activeTx != nil {
+		if ownedDomains != 0 {
+			c.gate.endMutation(ownedDomains)
+		}
+		return
+	}
+	if hasSep && txCtrl == txControlNone {
+		if c.isInnerInTransaction() {
+			if c.rawTx == nil {
+				c.rawTx = &txMutationState{}
+			}
+			if ownedDomains != 0 {
+				// Transfer the held autocommit mutation guard into rawTx so
+				// activeMutWriters never drops to zero while the transaction is open.
+				if !c.rawTx.hasMutation {
+					c.rawTx.hasMutation = true
+					c.rawTx.dirtyDomains |= ownedDomains
+					ownedDomains = 0
+				} else {
+					c.rawTx.dirtyDomains |= ownedDomains
+				}
+			}
+		} else if c.rawTx != nil {
+			c.finishRawTx()
+		}
+		if ownedDomains != 0 {
+			c.gate.endMutation(ownedDomains)
+		}
+		return
+	}
+	if ownedDomains != 0 {
+		c.gate.endMutation(ownedDomains)
+	}
+	if txCtrl != txControlNone {
+		c.applyRawTxControl(txCtrl, execErr)
+		return
+	}
+	if execErr != nil && c.rawTx != nil && !c.isInnerInTransaction() {
+		c.finishRawTx()
+	}
+}
+
+func (c *gatedConn) applyRawTxControl(ctrl txControlKind, execErr error) {
+	if c.activeTx != nil || ctrl == txControlNone {
+		return
+	}
+	switch ctrl {
+	case txControlBegin:
+		if execErr == nil {
+			// If SQLite accepted a fresh BEGIN while a previous rawTx was tracked,
+			// settle the stale state before tracking the new transaction.
+			c.finishRawTx()
+			c.rawTx = &txMutationState{}
+		} else if c.rawTx != nil && !c.isInnerInTransaction() {
+			c.finishRawTx()
+		}
+	case txControlCommit, txControlRollback:
+		// A failed COMMIT (for instance a deferred foreign-key violation) leaves
+		// the SQLite transaction open; only finish tracking once autocommit is on.
+		if execErr == nil || !c.isInnerInTransaction() {
+			c.finishRawTx()
+		}
+	case txControlSavepoint:
+		if execErr == nil {
+			if c.rawTx == nil {
+				c.rawTx = &txMutationState{}
+			}
+		} else if c.rawTx != nil && !c.isInnerInTransaction() {
+			c.finishRawTx()
+		}
+	case txControlRelease:
+		// RELEASE ends the transaction only when it closes the outermost savepoint
+		// outside an explicit BEGIN; verify autocommit directly so nested or
+		// script-opened savepoints never release the mutation guard early.
+		if c.rawTx != nil && !c.isInnerInTransaction() {
+			c.finishRawTx()
+		}
+	case txControlRollbackTo:
+		if execErr != nil && c.rawTx != nil && !c.isInnerInTransaction() {
+			c.finishRawTx()
+		}
+	}
 }
 
 var (
@@ -426,6 +884,15 @@ func (c *gatedConn) PrepareContext(ctx context.Context, query string) (driver.St
 }
 
 func (c *gatedConn) Close() error {
+	if c.activeTx != nil {
+		if c.activeTx.hasMutation {
+			c.gate.endMutation(c.activeTx.dirtyDomains)
+		}
+		c.activeTx = nil
+	}
+	if c.rawTx != nil {
+		c.finishRawTx()
+	}
 	// A connection closed with a transaction still open would otherwise leak the
 	// shared side of the gate for the life of the process, stalling every later
 	// writer. database/sql normally ends a transaction first, but this is the one
@@ -469,21 +936,30 @@ func (c *gatedConn) beginInner(ctx context.Context, opts driver.TxOptions, holds
 		}
 		return nil, err
 	}
+	if c.rawTx != nil {
+		c.finishRawTx()
+	}
 	if holdsGate {
 		c.isGateHeldInTx = true
 	}
-	return &gatedTx{inner: tx, conn: c, holdsGate: holdsGate}, nil
+	mut := &txMutationState{}
+	c.activeTx = mut
+	return &gatedTx{inner: tx, conn: c, holdsGate: holdsGate, mut: mut}, nil
 }
 
 func (c *gatedConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	if isMaintenanceContext(ctx) || c.isGateHeldInTx || !classifyStatement(query) {
-		return c.execInner(ctx, query, args)
+	hasSep := hasStatementSeparator(query)
+	isWrite, domains, txCtrl := classifyStatementAndMutations(ctx, query)
+	if !isMaintenanceContext(ctx) && !c.isGateHeldInTx && isWrite {
+		if err := c.gate.enterWrite(ctx); err != nil {
+			return nil, err
+		}
+		defer c.gate.leaveWrite()
 	}
-	if err := c.gate.enterWrite(ctx); err != nil {
-		return nil, err
-	}
-	defer c.gate.leaveWrite()
-	return c.execInner(ctx, query, args)
+	ownedDomains := c.startStatementMutation(domains)
+	res, err := c.execInner(ctx, query, args)
+	c.reconcileRawTx(hasSep, txCtrl, ownedDomains, err)
+	return res, err
 }
 
 func (c *gatedConn) execInner(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
@@ -507,22 +983,44 @@ func (c *gatedConn) execInner(ctx context.Context, query string, args []driver.N
 }
 
 func (c *gatedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if isMaintenanceContext(ctx) || c.isGateHeldInTx || !classifyStatement(query) {
-		return c.queryInner(ctx, query, args)
+	hasSep := hasStatementSeparator(query)
+	isWrite, domains, txCtrl := classifyStatementAndMutations(ctx, query)
+	holdsGate := false
+	if !isMaintenanceContext(ctx) && !c.isGateHeldInTx && isWrite {
+		if err := c.gate.enterWrite(ctx); err != nil {
+			return nil, err
+		}
+		holdsGate = true
 	}
-	if err := c.gate.enterWrite(ctx); err != nil {
-		return nil, err
-	}
+	rowMutDomains := c.startStatementMutation(domains)
 	rows, err := c.queryInner(ctx, query, args)
 	if err != nil {
-		c.gate.leaveWrite()
+		c.reconcileRawTx(hasSep, txCtrl, rowMutDomains, err)
+		if holdsGate {
+			c.gate.leaveWrite()
+		}
 		return nil, err
+	}
+	if txCtrl != txControlNone {
+		c.applyRawTxControl(txCtrl, nil)
+	}
+	needsCloseReconcile := c.activeTx == nil && ((hasSep && txCtrl == txControlNone) || c.rawTx != nil)
+	if !holdsGate && rowMutDomains == 0 && !needsCloseReconcile {
+		return rows, nil
 	}
 	// The gate is held until the rows are closed, not merely until this call
 	// returns: a statement that writes while streaming rows - `INSERT ... RETURNING`
 	// or a pragma that reports its own result - still holds SQLite's write lock
 	// across the read of that result.
-	return &gatedRows{Rows: rows, gate: c.gate}, nil
+	return &gatedRows{
+		Rows:           rows,
+		conn:           c,
+		gate:           c.gate,
+		holdsGate:      holdsGate,
+		mutDomains:     rowMutDomains,
+		reconcileSep:   hasSep && txCtrl == txControlNone,
+		checkRawTxExit: needsCloseReconcile,
+	}, nil
 }
 
 func (c *gatedConn) queryInner(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
@@ -566,6 +1064,16 @@ func (c *gatedConn) Ping(ctx context.Context) error {
 }
 
 func (c *gatedConn) ResetSession(ctx context.Context) error {
+	if c.activeTx != nil {
+		if c.activeTx.hasMutation {
+			c.gate.endMutation(c.activeTx.dirtyDomains)
+		}
+		c.activeTx = nil
+	}
+	// Do not clear c.rawTx here: database/sql invokes ResetSession between pooled
+	// Exec/Query calls, while a raw SQL transaction opened via `BEGIN` or
+	// `SAVEPOINT` remains active on the underlying SQLite connection until
+	// `COMMIT`/`ROLLBACK`/`RELEASE` or Close.
 	c.isGateHeldInTx = false
 	if resetter, ok := c.inner.(driver.SessionResetter); ok {
 		return resetter.ResetSession(ctx)
@@ -644,8 +1152,13 @@ func (r *closingRows) Close() error {
 // gatedRows holds the shared side of the gate for as long as the rows are open.
 type gatedRows struct {
 	driver.Rows
-	gate    *writeGate
-	isEnded bool
+	conn           *gatedConn
+	gate           *writeGate
+	holdsGate      bool
+	mutDomains     mutationDomain
+	reconcileSep   bool
+	checkRawTxExit bool
+	isEnded        bool
 }
 
 // The optional row interfaces are forwarded as in closingRows, for the same reason: a
@@ -698,7 +1211,17 @@ func (r *gatedRows) Close() error {
 	err := r.Rows.Close()
 	if !r.isEnded {
 		r.isEnded = true
-		r.gate.leaveWrite()
+		if r.checkRawTxExit && r.conn != nil {
+			r.conn.reconcileRawTx(r.reconcileSep, txControlNone, r.mutDomains, err)
+			if r.conn.activeTx == nil && r.conn.rawTx != nil && !r.conn.isInnerInTransaction() {
+				r.conn.finishRawTx()
+			}
+		} else if r.mutDomains != 0 {
+			r.gate.endMutation(r.mutDomains)
+		}
+		if r.holdsGate {
+			r.gate.leaveWrite()
+		}
 	}
 	return err
 }
@@ -708,26 +1231,41 @@ type gatedTx struct {
 	inner     driver.Tx
 	conn      *gatedConn
 	holdsGate bool
+	mut       *txMutationState
 	isDone    bool
 }
 
 func (t *gatedTx) Commit() error {
-	defer t.release()
-	return t.inner.Commit()
+	err := t.inner.Commit()
+	t.finish(true)
+	return err
 }
 
 func (t *gatedTx) Rollback() error {
-	defer t.release()
-	return t.inner.Rollback()
+	err := t.inner.Rollback()
+	t.finish(false)
+	return err
 }
 
-func (t *gatedTx) release() {
-	if !t.holdsGate || t.isDone {
+func (t *gatedTx) finish(committed bool) {
+	if t.isDone {
 		return
 	}
 	t.isDone = true
-	t.conn.isGateHeldInTx = false
-	t.conn.gate.leaveWrite()
+	if t.conn.activeTx == t.mut {
+		t.conn.activeTx = nil
+	}
+	if t.mut != nil && t.mut.hasMutation {
+		if committed {
+			t.conn.gate.endMutation(t.mut.dirtyDomains)
+		} else {
+			t.conn.gate.abortMutation()
+		}
+	}
+	if t.holdsGate {
+		t.conn.isGateHeldInTx = false
+		t.conn.gate.leaveWrite()
+	}
 }
 
 // gatedStmt applies the gate to a prepared statement used outside a transaction.
@@ -751,40 +1289,70 @@ func (s *gatedStmt) Close() error  { return s.inner.Close() }
 func (s *gatedStmt) NumInput() int { return s.inner.NumInput() }
 
 func (s *gatedStmt) Exec(args []driver.Value) (driver.Result, error) {
-	if s.conn.isGateHeldInTx || !classifyStatement(s.query) {
-		return s.inner.Exec(args)
+	hasSep := hasStatementSeparator(s.query)
+	isWrite, domains, txCtrl := classifyStatementAndMutations(context.Background(), s.query)
+	if !s.conn.isGateHeldInTx && isWrite {
+		if err := s.conn.gate.enterWrite(context.Background()); err != nil {
+			return nil, err
+		}
+		defer s.conn.gate.leaveWrite()
 	}
-	if err := s.conn.gate.enterWrite(context.Background()); err != nil {
-		return nil, err
-	}
-	defer s.conn.gate.leaveWrite()
-	return s.inner.Exec(args)
+	ownedDomains := s.conn.startStatementMutation(domains)
+	res, err := s.inner.Exec(args)
+	s.conn.reconcileRawTx(hasSep, txCtrl, ownedDomains, err)
+	return res, err
 }
 
 func (s *gatedStmt) Query(args []driver.Value) (driver.Rows, error) {
-	if s.conn.isGateHeldInTx || !classifyStatement(s.query) {
-		return s.inner.Query(args)
+	hasSep := hasStatementSeparator(s.query)
+	isWrite, domains, txCtrl := classifyStatementAndMutations(context.Background(), s.query)
+	holdsGate := false
+	if !s.conn.isGateHeldInTx && isWrite {
+		if err := s.conn.gate.enterWrite(context.Background()); err != nil {
+			return nil, err
+		}
+		holdsGate = true
 	}
-	if err := s.conn.gate.enterWrite(context.Background()); err != nil {
-		return nil, err
-	}
+	rowMutDomains := s.conn.startStatementMutation(domains)
 	rows, err := s.inner.Query(args)
 	if err != nil {
-		s.conn.gate.leaveWrite()
+		s.conn.reconcileRawTx(hasSep, txCtrl, rowMutDomains, err)
+		if holdsGate {
+			s.conn.gate.leaveWrite()
+		}
 		return nil, err
 	}
-	return &gatedRows{Rows: rows, gate: s.conn.gate}, nil
+	if txCtrl != txControlNone {
+		s.conn.applyRawTxControl(txCtrl, nil)
+	}
+	needsCloseReconcile := s.conn.activeTx == nil && ((hasSep && txCtrl == txControlNone) || s.conn.rawTx != nil)
+	if !holdsGate && rowMutDomains == 0 && !needsCloseReconcile {
+		return rows, nil
+	}
+	return &gatedRows{
+		Rows:           rows,
+		conn:           s.conn,
+		gate:           s.conn.gate,
+		holdsGate:      holdsGate,
+		mutDomains:     rowMutDomains,
+		reconcileSep:   hasSep && txCtrl == txControlNone,
+		checkRawTxExit: needsCloseReconcile,
+	}, nil
 }
 
 func (s *gatedStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	if isMaintenanceContext(ctx) || s.conn.isGateHeldInTx || !classifyStatement(s.query) {
-		return s.execInner(ctx, args)
+	hasSep := hasStatementSeparator(s.query)
+	isWrite, domains, txCtrl := classifyStatementAndMutations(ctx, s.query)
+	if !isMaintenanceContext(ctx) && !s.conn.isGateHeldInTx && isWrite {
+		if err := s.conn.gate.enterWrite(ctx); err != nil {
+			return nil, err
+		}
+		defer s.conn.gate.leaveWrite()
 	}
-	if err := s.conn.gate.enterWrite(ctx); err != nil {
-		return nil, err
-	}
-	defer s.conn.gate.leaveWrite()
-	return s.execInner(ctx, args)
+	ownedDomains := s.conn.startStatementMutation(domains)
+	res, err := s.execInner(ctx, args)
+	s.conn.reconcileRawTx(hasSep, txCtrl, ownedDomains, err)
+	return res, err
 }
 
 func (s *gatedStmt) execInner(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
@@ -795,18 +1363,40 @@ func (s *gatedStmt) execInner(ctx context.Context, args []driver.NamedValue) (dr
 }
 
 func (s *gatedStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	if isMaintenanceContext(ctx) || s.conn.isGateHeldInTx || !classifyStatement(s.query) {
-		return s.queryInner(ctx, args)
+	hasSep := hasStatementSeparator(s.query)
+	isWrite, domains, txCtrl := classifyStatementAndMutations(ctx, s.query)
+	holdsGate := false
+	if !isMaintenanceContext(ctx) && !s.conn.isGateHeldInTx && isWrite {
+		if err := s.conn.gate.enterWrite(ctx); err != nil {
+			return nil, err
+		}
+		holdsGate = true
 	}
-	if err := s.conn.gate.enterWrite(ctx); err != nil {
-		return nil, err
-	}
+	rowMutDomains := s.conn.startStatementMutation(domains)
 	rows, err := s.queryInner(ctx, args)
 	if err != nil {
-		s.conn.gate.leaveWrite()
+		s.conn.reconcileRawTx(hasSep, txCtrl, rowMutDomains, err)
+		if holdsGate {
+			s.conn.gate.leaveWrite()
+		}
 		return nil, err
 	}
-	return &gatedRows{Rows: rows, gate: s.conn.gate}, nil
+	if txCtrl != txControlNone {
+		s.conn.applyRawTxControl(txCtrl, nil)
+	}
+	needsCloseReconcile := s.conn.activeTx == nil && ((hasSep && txCtrl == txControlNone) || s.conn.rawTx != nil)
+	if !holdsGate && rowMutDomains == 0 && !needsCloseReconcile {
+		return rows, nil
+	}
+	return &gatedRows{
+		Rows:           rows,
+		conn:           s.conn,
+		gate:           s.conn.gate,
+		holdsGate:      holdsGate,
+		mutDomains:     rowMutDomains,
+		reconcileSep:   hasSep && txCtrl == txControlNone,
+		checkRawTxExit: needsCloseReconcile,
+	}, nil
 }
 
 func (s *gatedStmt) queryInner(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {

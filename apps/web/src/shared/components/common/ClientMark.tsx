@@ -51,7 +51,7 @@ function ownClientMark(id: string): React.ReactNode {
  * The mark a client is recognised by: its own artwork, the icon catalog's, or a glyph for its kind.
  * Renders the fallback, or nothing, for a client without one.
  */
-export function ClientMark({ id, category, fallback = null }: { id?: string; category?: ClientCategory; fallback?: React.ReactNode }) {
+export const ClientMark = React.memo(function ClientMark({ id, category, fallback = null }: { id?: string; category?: ClientCategory; fallback?: React.ReactNode }) {
   if (!id) return fallback;
   const own = ownClientMark(id);
   if (own) return own;
@@ -61,4 +61,4 @@ export function ClientMark({ id, category, fallback = null }: { id?: string; cat
   if (category === 'agent') return <CodeSandboxOutlined />;
   if (category === 'sdk') return <CodeOutlined />;
   return fallback;
-}
+});

@@ -132,24 +132,12 @@ func (r *Repository) ListClientKeyAliases(ctx context.Context, instanceID string
 	if instanceID == "" {
 		return result, nil
 	}
-	rows, err := r.SQL().QueryContext(ctx, `
-		SELECT key_fingerprint, alias, version, created_at_ms, updated_at_ms
-		FROM client_key_aliases
-		WHERE instance_id = ?`, instanceID)
+	snapshot, err := r.clientKeyAliasesSnapshot(ctx, instanceID)
 	if err != nil {
-		return nil, fmt.Errorf("list client key aliases: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var entry ClientKeyAlias
-		if errScan := rows.Scan(&entry.KeyFingerprint, &entry.Alias, &entry.Version, &entry.CreatedAtMS, &entry.UpdatedAtMS); errScan != nil {
-			return nil, fmt.Errorf("scan client key alias: %w", errScan)
-		}
-		result[entry.KeyFingerprint] = entry
-	}
-	if errRows := rows.Err(); errRows != nil {
-		return nil, fmt.Errorf("iterate client key aliases: %w", errRows)
+	for fingerprint, entry := range snapshot {
+		result[fingerprint] = entry
 	}
 	return result, nil
 }
@@ -167,60 +155,24 @@ func (r *Repository) ClientKeyAliasesFor(ctx context.Context, instanceID string,
 		return resolved, errors.New("repository is not initialized")
 	}
 	instanceID = strings.TrimSpace(instanceID)
-	if instanceID == "" {
+	if instanceID == "" || len(keyFingerprints) == 0 {
 		return resolved, nil
 	}
-
-	// Deduplicate before querying: one page can hold hundreds of records from the
-	// same key, and the IN list only needs the distinct identities.
-	unique := make([]string, 0, len(keyFingerprints))
-	seen := make(map[string]bool, len(keyFingerprints))
+	snapshot, err := r.clientKeyAliasesSnapshot(ctx, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	if len(snapshot) == 0 {
+		return resolved, nil
+	}
 	for _, fingerprint := range keyFingerprints {
 		trimmed := strings.TrimSpace(fingerprint)
-		if trimmed == "" || seen[trimmed] {
+		if trimmed == "" {
 			continue
 		}
-		seen[trimmed] = true
-		unique = append(unique, trimmed)
-	}
-	if len(unique) == 0 {
-		return resolved, nil
-	}
-
-	for start := 0; start < len(unique); start += maxSQLiteParameters {
-		end := start + maxSQLiteParameters
-		if end > len(unique) {
-			end = len(unique)
+		if entry, ok := snapshot[trimmed]; ok && entry.Alias != "" {
+			resolved[trimmed] = entry.Alias
 		}
-		chunk := unique[start:end]
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
-		args := make([]any, 0, len(chunk)+1)
-		args = append(args, instanceID)
-		for _, fingerprint := range chunk {
-			args = append(args, fingerprint)
-		}
-		rows, err := r.SQL().QueryContext(ctx, `
-			SELECT key_fingerprint, alias
-			FROM client_key_aliases
-			WHERE instance_id = ? AND key_fingerprint IN (`+placeholders+`)`, args...)
-		if err != nil {
-			return nil, fmt.Errorf("resolve client key aliases: %w", err)
-		}
-		for rows.Next() {
-			var fingerprint, alias string
-			if errScan := rows.Scan(&fingerprint, &alias); errScan != nil {
-				rows.Close()
-				return nil, fmt.Errorf("scan client key alias: %w", errScan)
-			}
-			if alias != "" {
-				resolved[fingerprint] = alias
-			}
-		}
-		if errRows := rows.Err(); errRows != nil {
-			rows.Close()
-			return nil, fmt.Errorf("iterate client key aliases: %w", errRows)
-		}
-		rows.Close()
 	}
 	return resolved, nil
 }
