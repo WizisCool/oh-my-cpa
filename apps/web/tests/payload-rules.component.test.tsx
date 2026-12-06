@@ -2731,6 +2731,111 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       client.clear();
     }
   });
+
+  it('rejects partial or non-numeric threshold drafts on Ctrl+S and blur instead of saving a prior deletion', async () => {
+    const initialYaml = 'server:\n  port: 8317\n  kv-store:\n    thought-signature-ttl: 48h\n    ttl-refresh-threshold: 0.5\n';
+    const savedScientificYaml = initialYaml.replace('ttl-refresh-threshold: 0.5', 'ttl-refresh-threshold: 0.1');
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars').mockResolvedValue({
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-2',
+      safe_yaml: savedScientificYaml,
+      stored_layout: 'v8',
+    });
+    const patchSpy = vi.spyOn(api, 'patchConfig').mockResolvedValue({
+      status: 'ok',
+      revision: 'rev-2',
+      safe_yaml: savedScientificYaml,
+    });
+
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft />, { client, isStrict: true });
+      const thresholdInput = await screen.findByLabelText('TTL refresh threshold') as HTMLInputElement;
+      expect(thresholdInput.value).toBe('0.5');
+
+      // Clearing 0.5 then typing an incomplete "." must surface an error, keep "." on blur, and block Ctrl+S.
+      fireEvent.focus(thresholdInput);
+      fireEvent.change(thresholdInput, { target: { value: '' } });
+      fireEvent.change(thresholdInput, { target: { value: '.' } });
+      expect(thresholdInput.value).toBe('.');
+      expect(thresholdInput.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByRole('alert').textContent).toBe('TTL refresh threshold must be a number in [0, 1)');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      fireEvent.blur(thresholdInput);
+      expect(thresholdInput.value).toBe('.');
+      expect(thresholdInput.getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByRole('alert').textContent).toBe('TTL refresh threshold must be a number in [0, 1)');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Completing the empty clear removes the invalid draft and allows Ctrl+S confirmation to proceed.
+      fireEvent.focus(thresholdInput);
+      fireEvent.change(thresholdInput, { target: { value: '' } });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      const confirmDelete = await screen.findByRole('alertdialog');
+      fireEvent.click(within(confirmDelete).getByRole('button', { name: 'Cancel' }));
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Discarding restores 0.5; replacing 0.5 directly with "." marks dirty+invalid and blocks Ctrl+S.
+      fireEvent.blur(thresholdInput);
+      fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+      await waitFor(() => expect(thresholdInput.value).toBe('0.5'));
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+
+      fireEvent.focus(thresholdInput);
+      fireEvent.change(thresholdInput, { target: { value: '.' } });
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+      expect(screen.getByTestId('service-errors').textContent).toBe('true');
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+
+      // Typing a valid decimal/scientific literal clears the draft error and saves as a YAML number.
+      fireEvent.change(thresholdInput, { target: { value: '.5' } });
+      fireEvent.blur(thresholdInput);
+      expect(thresholdInput.value).toBe('0.5');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      fireEvent.focus(thresholdInput);
+      fireEvent.change(thresholdInput, { target: { value: '1e-1' } });
+      fireEvent.blur(thresholdInput);
+      expect(screen.getByTestId('service-dirty').textContent).toBe('true');
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      const confirmScientific = await screen.findByRole('alertdialog');
+      fireEvent.click(within(confirmScientific).getByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+      expect(patchSpy).toHaveBeenCalledWith(
+        [{ path: ['server', 'kv-store', 'ttl-refresh-threshold'], value: 0.1 }],
+        'rev-1',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(thresholdInput.value).toBe('0.1');
+    } finally {
+      getScalarsSpy.mockRestore();
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
 });
 
 it('blocks an invalid Antigravity refresh lead and saves only the accepted lead and gzip threshold', async () => {

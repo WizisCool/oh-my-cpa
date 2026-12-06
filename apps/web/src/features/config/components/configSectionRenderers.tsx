@@ -23,7 +23,7 @@ import { PatternRulesEditor } from './PatternRulesEditor';
 import { ServerIdField } from './ServerIdField';
 import { StringMapEditor } from './StringMapEditor';
 import { getFieldSemanticValue } from './configDirty';
-import { formatConfigScalarIssue, trimGoSpace } from './goDuration';
+import { formatConfigScalarIssue, parseStrictFiniteNumber, trimGoSpace } from './goDuration';
 
 import type { useT } from '../../../shared/i18n';
 import {
@@ -160,15 +160,19 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
     const scalarIssue = view.scalarFieldIssues[field.id];
     const errorId = scalarIssue ? `err-${field.id}` : undefined;
     const describedBy = [ariaDescribedBy, errorId].filter(Boolean).join(' ') || undefined;
-    const numberValue = field.allowEmpty
-      ? (val === undefined || val === null || val === ''
-          ? null
-          : typeof val === 'number'
-            ? (Number.isFinite(val) ? val : String(val))
-            : typeof val === 'string'
-              ? val
-              : String(val))
-      : (typeof val === 'number' ? val : Number(val) || 0);
+    const usesValidatedNumberDraft = Boolean(field.numberValidation);
+    const numberDraft = usesValidatedNumberDraft ? view.numberDrafts[field.id] : undefined;
+    const numberValue = numberDraft !== undefined
+      ? numberDraft
+      : field.allowEmpty
+        ? (val === undefined || val === null || val === ''
+            ? null
+            : typeof val === 'number'
+              ? (Number.isFinite(val) ? val : String(val))
+              : typeof val === 'string'
+                ? val
+                : String(val))
+        : (typeof val === 'number' ? val : Number(val) || 0);
     return (
       <div className="settings-number-control">
         <NumberInput<number | string>
@@ -181,12 +185,34 @@ export function renderFieldControl(view: ConfigSectionContext, field: ConfigFiel
           max={field.max}
           step={field.step}
           precision={field.precision}
+          stringMode={usesValidatedNumberDraft}
           placeholder={field.placeholderKey ? t(field.placeholderKey) : field.placeholder}
           disabled={disabled}
           value={numberValue}
           // A cleared box arrives as null. With `allowEmpty` it removes an omitted/optional
           // setting instead of coercing to 0; ordinary integer fields keep defaulting via configDirty.
-          onChange={(num) => updateFieldInDoc(field, num)}
+          // Unparsed decimal fragments stay in `numberDrafts` so blur and Ctrl+S validate them.
+          onChange={(num) => {
+            if (usesValidatedNumberDraft) {
+              if (num === null || num === '') {
+                view.setNumberDraft(field.id, null);
+                updateFieldInDoc(field, null);
+                return;
+              }
+              if (typeof num === 'string') {
+                const parsed = parseStrictFiniteNumber(num);
+                if (parsed !== null) {
+                  view.setNumberDraft(field.id, null);
+                  updateFieldInDoc(field, parsed);
+                } else {
+                  view.setNumberDraft(field.id, num);
+                }
+                return;
+              }
+              view.setNumberDraft(field.id, null);
+            }
+            updateFieldInDoc(field, num);
+          }}
         />
         {field.unitKey && (
           <span className="text-caption whitespace-nowrap text-muted-foreground">

@@ -18,6 +18,7 @@ import {
 import { validateGoRe2Pattern } from '../../src/features/config/components/goRegex.ts';
 import {
   parseGoDurationNs,
+  parseStrictFiniteNumber,
   trimGoSpace,
   validateConfigScalarFields,
   validateConfigStringFields,
@@ -2410,5 +2411,34 @@ test('KV store sync-mode, sync-interval (>=100ms), and ttl-refresh-threshold ([0
     {
       kvStoreTtlRefreshThreshold: { kind: 'unit_interval' },
     },
+  );
+
+  // Strict decimal parsing and raw unparsed threshold drafts (e.g. "." or "1e") override stale YAML state.
+  assert.equal(parseStrictFiniteNumber('0.5'), 0.5);
+  assert.equal(parseStrictFiniteNumber('.5'), 0.5);
+  assert.equal(parseStrictFiniteNumber('0.'), 0);
+  assert.equal(parseStrictFiniteNumber('-0'), 0);
+  assert.equal(parseStrictFiniteNumber('1e-1'), 0.1);
+  for (const unparsed of ['', '   ', '.', '-', '+', '-.', '1e', '1e-', 'abc', '0x0', 'NaN', 'Infinity', '1e309']) {
+    assert.equal(parseStrictFiniteNumber(unparsed), null, `expected unparsed null: ${JSON.stringify(unparsed)}`);
+  }
+
+  const validThresholdDoc = parseDocument('server:\n  kv-store:\n    ttl-refresh-threshold: 0.5\n');
+  const clearedThresholdDoc = parseDocument('server:\n  port: 8317\n');
+  for (const badDraft of ['.', '-', '-.', '1e', 'abc', '1', '-0.1']) {
+    assert.deepEqual(
+      validateConfigScalarFields(validThresholdDoc, { kvStoreTtlRefreshThreshold: badDraft }),
+      { kvStoreTtlRefreshThreshold: { kind: 'unit_interval' } },
+      `expected unit_interval draft error over valid YAML: ${JSON.stringify(badDraft)}`,
+    );
+    assert.deepEqual(
+      validateConfigScalarFields(clearedThresholdDoc, { kvStoreTtlRefreshThreshold: badDraft }),
+      { kvStoreTtlRefreshThreshold: { kind: 'unit_interval' } },
+      `expected unit_interval draft error over cleared YAML: ${JSON.stringify(badDraft)}`,
+    );
+  }
+  assert.deepEqual(
+    validateConfigScalarFields(clearedThresholdDoc, { kvStoreTtlRefreshThreshold: '0.5' }),
+    {},
   );
 });

@@ -195,6 +195,20 @@ export function validateMin100msDuration(raw: unknown): Min100msDurationIssue | 
   return null;
 }
 
+const STRICT_DECIMAL_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * Parses a strict finite decimal/scientific literal from an unparsed numeric draft.
+ * Rejects incomplete fragments (".", "-", "-.", "1e") and non-decimal prefixes ("0x", "NaN").
+ */
+export function parseStrictFiniteNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!STRICT_DECIMAL_NUMBER_RE.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return null;
+  return Object.is(parsed, -0) ? 0 : parsed;
+}
+
 /**
  * Matches CPA's `validateKVStoreTTLRefreshThreshold`: absent or YAML null means disabled (0);
  * any explicit value must parse as a finite YAML float in [0, 1).
@@ -255,12 +269,19 @@ export function validateConfigStringFields(doc: Document | null): Record<string,
   return issues;
 }
 
-export function validateConfigScalarFields(doc: Document | null): Record<string, ConfigScalarIssue> {
+export function validateConfigScalarFields(
+  doc: Document | null,
+  numberDrafts: Record<string, string> = {},
+): Record<string, ConfigScalarIssue> {
   if (!doc) return {};
   const issues: Record<string, ConfigScalarIssue> = validateConfigStringFields(doc);
   for (const field of VALIDATED_NUMBER_FIELDS) {
     if (field.numberValidation === 'unit_interval') {
-      const issue = validateUnitInterval(getFieldSemanticValue(doc, field));
+      const hasDraft = Object.prototype.hasOwnProperty.call(numberDrafts, field.id);
+      const rawValue = hasDraft
+        ? (parseStrictFiniteNumber(numberDrafts[field.id]) ?? Number.NaN)
+        : getFieldSemanticValue(doc, field);
+      const issue = validateUnitInterval(rawValue);
       if (issue) {
         issues[field.id] = issue;
       }
