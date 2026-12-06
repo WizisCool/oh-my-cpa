@@ -108,6 +108,11 @@ func NextCalibrationCycle(cycles []CycleCalibration, provider string, window Quo
 		latest := &cycles[index]
 		last := latest.Points[len(latest.Points)-1]
 		if observedAtMS <= last.ObservedAtMS {
+			if sameCalibrationPlan(*latest, plan) {
+				cycle := *latest
+				cycle.Points = slices.Clone(latest.Points)
+				return cycle, false
+			}
 			return CycleCalibration{}, false
 		}
 		if sameCalibrationPlan(*latest, plan) {

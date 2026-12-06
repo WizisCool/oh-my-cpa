@@ -339,7 +339,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 			if isRefreshed {
 				if isUsable, _ := quota.ReadOutcome(refreshed, nil); !isUsable {
 					isRefreshed = false
-				} else if persistErr := h.persistNormalizedQuotaSnapshot(ctx, refreshed); persistErr != nil {
+				} else if persistErr := h.persistNormalizedQuotaSnapshotForFile(ctx, file, refreshed); persistErr != nil {
 					isRefreshed = false
 				} else {
 					h.quotaAutoPause.clearDirtyUpTo(authIndex, refreshed.ObservedAtMS)

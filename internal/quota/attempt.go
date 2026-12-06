@@ -137,7 +137,7 @@ func ReadingOutlivedReset(q *NormalizedQuota, nowMS int64) bool {
 		if window.ResetAtMS == nil {
 			continue
 		}
-		if q.ObservedAtMS < *window.ResetAtMS && nowMS > *window.ResetAtMS+graceMS {
+		if WindowObservedAtMS(window, q.ObservedAtMS) < *window.ResetAtMS && nowMS > *window.ResetAtMS+graceMS {
 			return true
 		}
 	}

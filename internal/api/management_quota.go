@@ -457,7 +457,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 			return
 		}
 
-		_ = h.persistNormalizedQuotaSnapshot(ctx, refreshed)
+		_ = h.persistNormalizedQuotaSnapshotForFile(ctx, file, refreshed)
 		if !h.cfg.IsDemoMode && h.evaluateAutoPauseForReading(ctx, file, refreshed, "manual_refresh") {
 			refreshed.Disabled = true
 		}
@@ -528,7 +528,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 			prior := h.loadPriorNormalizedQuota(ctx, authIdx)
 			refreshed, rErr := h.refreshQuotaReading(ctx, svc, f, prior)
 			if rErr == nil && refreshed != nil {
-				_ = h.persistNormalizedQuotaSnapshot(ctx, refreshed)
+				_ = h.persistNormalizedQuotaSnapshotForFile(ctx, f, refreshed)
 				if !h.cfg.IsDemoMode && h.evaluateAutoPauseForReading(ctx, f, refreshed, "manual_refresh") {
 					refreshed.Disabled = true
 				}
@@ -748,16 +748,36 @@ func (h *Handler) persistNormalizedQuotaSnapshot(ctx context.Context, q *quota.N
 	return err
 }
 
-func (h *Handler) persistNormalizedQuotaSnapshotIfLatest(ctx context.Context, q *quota.NormalizedQuota, expectedLatestID string) (bool, error) {
+func (h *Handler) persistNormalizedQuotaSnapshotForFile(ctx context.Context, file management.AuthFile, q *quota.NormalizedQuota) error {
+	if h.repo == nil || q == nil || q.Disabled {
+		return nil
+	}
+	if isUsable, _ := quota.ReadOutcome(q, nil); !isUsable {
+		return nil
+	}
+	rec := quotaSnapshotRecordOf(q)
+	rec.OwnerFingerprint = headerCredentialIdentity(file)
+	err := h.repo.SaveQuotaSnapshot(ctx, rec)
+	if err == nil {
+		h.quotaAutoPause.recordAcceptedEvidence(q.AuthIndex, q.ObservedAtMS)
+		h.quotaAutoPause.recordHeaderIdentity(file)
+	}
+	return err
+}
+
+func (h *Handler) persistNormalizedQuotaSnapshotIfLatestForFile(ctx context.Context, file management.AuthFile, q *quota.NormalizedQuota, expectedLatestID string) (bool, error) {
 	if h.repo == nil || q == nil || q.Disabled {
 		return false, nil
 	}
 	if isUsable, _ := quota.ReadOutcome(q, nil); !isUsable {
 		return false, nil
 	}
-	saved, err := h.repo.SaveQuotaSnapshotIfLatest(ctx, quotaSnapshotRecordOf(q), expectedLatestID)
+	rec := quotaSnapshotRecordOf(q)
+	rec.OwnerFingerprint = headerCredentialIdentity(file)
+	saved, err := h.repo.SaveQuotaSnapshotIfLatest(ctx, rec, expectedLatestID)
 	if err == nil && saved {
 		h.quotaAutoPause.recordAcceptedEvidence(q.AuthIndex, q.ObservedAtMS)
+		h.quotaAutoPause.recordHeaderIdentity(file)
 	}
 	return saved, err
 }

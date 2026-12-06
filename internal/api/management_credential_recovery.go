@@ -148,7 +148,7 @@ func (h *Handler) refreshQuotaAfterVerify(request *http.Request, file management
 	prior := h.loadPriorNormalizedQuota(refreshCtx, authIndex)
 	refreshed, err := h.refreshQuotaReadingWithoutCooldownRelease(refreshCtx, h.newQuotaService(client), file, prior)
 	if err == nil && refreshed != nil && !refreshed.IsDeferred {
-		_ = h.persistNormalizedQuotaSnapshot(refreshCtx, refreshed)
+		_ = h.persistNormalizedQuotaSnapshotForFile(refreshCtx, file, refreshed)
 	}
 	if isMeta {
 		outcome := "success"

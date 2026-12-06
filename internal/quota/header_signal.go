@@ -183,7 +183,33 @@ func ShouldPersistHeaderQuotaUpdate(
 	if headerWindowsChanged(prior.Windows, merged.Windows) {
 		return true
 	}
-	return merged.ObservedAtMS-prior.ObservedAtMS >= HeaderQuotaHeartbeatInterval.Milliseconds()
+	if merged.ObservedAtMS-prior.ObservedAtMS >= HeaderQuotaHeartbeatInterval.Milliseconds() {
+		return true
+	}
+	return headerWindowHeartbeatDue(prior, merged)
+}
+
+func headerWindowHeartbeatDue(prior, merged *NormalizedQuota) bool {
+	type windowKey struct {
+		scope string
+		id    string
+	}
+	oldObs := make(map[windowKey]int64, len(prior.Windows))
+	for _, w := range prior.Windows {
+		oldObs[windowKey{scope: w.Scope, id: w.ID}] = WindowObservedAtMS(w, prior.ObservedAtMS)
+	}
+	heartbeatMS := HeaderQuotaHeartbeatInterval.Milliseconds()
+	for _, w := range merged.Windows {
+		// Only incoming windows observed at merged.ObservedAtMS qualify; carried
+		// windows retain their earlier observation timestamps and do not fire.
+		if w.ObservedAtMS == nil || *w.ObservedAtMS != merged.ObservedAtMS {
+			continue
+		}
+		if prevObs, ok := oldObs[windowKey{scope: w.Scope, id: w.ID}]; ok && merged.ObservedAtMS-prevObs >= heartbeatMS {
+			return true
+		}
+	}
+	return false
 }
 
 func codexSnapshotPlan(file management.AuthFile) *QuotaPlan {
@@ -252,26 +278,32 @@ func buildHeaderQuotaWindows(provider string, rawWindows []usage.QuotaSignalWind
 }
 
 func mapHeaderWindowSpec(provider string, raw usage.QuotaSignalWindow) (id, label, kind string, periodHours float64, ok bool) {
+	resolvedPeriod := func(defaultHours float64) float64 {
+		if raw.PeriodHours > 0 && !math.IsNaN(raw.PeriodHours) && !math.IsInf(raw.PeriodHours, 0) {
+			return raw.PeriodHours
+		}
+		return defaultHours
+	}
 	switch provider {
 	case "codex":
 		switch raw.ID {
 		case "five_hour":
-			return "five_hour", "5小时用量上限 (5-Hour)", "five_hour", 5, true
+			return "five_hour", "5小时用量上限 (5-Hour)", "five_hour", resolvedPeriod(5), true
 		case "daily":
-			return "daily", "每日用量上限 (Daily)", "daily", 24, true
+			return "daily", "每日用量上限 (Daily)", "daily", resolvedPeriod(24), true
 		case "weekly":
-			return "weekly", "每周用量上限 (Weekly)", "weekly", 168, true
+			return "weekly", "每周用量上限 (Weekly)", "weekly", resolvedPeriod(168), true
 		case "monthly":
-			return "monthly", "月度用量上限 (Monthly)", "monthly", 720, true
+			return "monthly", "月度用量上限 (Monthly)", "monthly", resolvedPeriod(720), true
 		default:
 			return "", "", "", 0, false
 		}
 	case "claude":
 		switch raw.ID {
 		case "five_hour":
-			return "five_hour", "5小时滚动用量 (5-Hour)", "", 5, true
+			return "five_hour", "5小时滚动用量 (5-Hour)", "", resolvedPeriod(5), true
 		case "weekly", "seven_day":
-			return "seven_day", "每周总用量上限 (Weekly)", "", 168, true
+			return "seven_day", "每周总用量上限 (Weekly)", "", resolvedPeriod(168), true
 		default:
 			return "", "", "", 0, false
 		}

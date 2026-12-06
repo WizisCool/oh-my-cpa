@@ -86,8 +86,8 @@ func TestExtractQuotaSignalCodexAndClaudeBeforeHeaderTruncation(t *testing.T) {
 		t.Fatalf("Claude 7d = %+v", claudeEvent.QuotaSignal.Windows[1])
 	}
 
-	// Claude rejected status without utilization header resolves to 100% used.
-	rejectedRaw := fmt.Sprintf(`{"request_id":"req-claude-rej","provider":"claude","timestamp":%q,"response_headers":{"anthropic-ratelimit-unified-5h-status":"rejected","anthropic-ratelimit-unified-5h-reset":"%d","anthropic-ratelimit-unified-7d-status":"allowed","anthropic-ratelimit-unified-7d-reset":"%d"}}`,
+	// Claude rejected status resolves to 100% used even when utilization is present.
+	rejectedRaw := fmt.Sprintf(`{"request_id":"req-claude-rej","provider":"claude","timestamp":%q,"response_headers":{"anthropic-ratelimit-unified-5h-status":"rejected","anthropic-ratelimit-unified-5h-utilization":"0.95","anthropic-ratelimit-unified-5h-reset":"%d","anthropic-ratelimit-unified-7d-status":"allowed","anthropic-ratelimit-unified-7d-reset":"%d"}}`,
 		base.Format(time.RFC3339), base.Add(time.Hour).Unix(), base.Add(72*time.Hour).Unix())
 	rejectedEvent, err := DecodeEvent(rejectedRaw, "default", base)
 	if err != nil {
@@ -95,6 +95,17 @@ func TestExtractQuotaSignalCodexAndClaudeBeforeHeaderTruncation(t *testing.T) {
 	}
 	if rejectedEvent.QuotaSignal == nil || len(rejectedEvent.QuotaSignal.Windows) != 1 || rejectedEvent.QuotaSignal.Windows[0].ID != "five_hour" || rejectedEvent.QuotaSignal.Windows[0].UsedPercent != 100 {
 		t.Fatalf("Claude rejected QuotaSignal = %+v, want 5h=100%% only", rejectedEvent.QuotaSignal)
+	}
+
+	// Codex 31-day monthly duration (44640 minutes = 744 hours) preserves exact PeriodHours.
+	monthly31Raw := fmt.Sprintf(`{"request_id":"req-codex-month-31","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"12","x-codex-primary-window-minutes":"44640","x-codex-primary-reset-at":"%d"}}`,
+		base.Format(time.RFC3339), base.Add(31*24*time.Hour).Unix())
+	monthly31Event, err := DecodeEvent(monthly31Raw, "default", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if monthly31Event.QuotaSignal == nil || len(monthly31Event.QuotaSignal.Windows) != 1 || monthly31Event.QuotaSignal.Windows[0].ID != "monthly" || monthly31Event.QuotaSignal.Windows[0].PeriodHours != 744 {
+		t.Fatalf("Codex 31d monthly QuotaSignal = %+v, want period 744h", monthly31Event.QuotaSignal)
 	}
 
 	// Claude over-limit utilization > 1.0 (e.g. "1.05") must scale and clamp to 100%, not 1.05%.

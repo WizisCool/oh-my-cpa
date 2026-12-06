@@ -19,8 +19,8 @@ reset credits/grants, and model-scoped windows while notifying open console
 views immediately when readings change.
 
 Each Claude credential reuses the subscription plan from its last successful profile
-read for six hours, while usage windows, extra usage, and balances update whenever a
-usage read succeeds. A live profile read runs on the first refresh after startup, after
+read for six hours; standard usage windows also update from upstream response headers,
+while extra usage and balances update whenever a usage read succeeds. A live profile read runs on the first refresh after startup, after
 the six-hour window expires, or when CPA replaces the credential at the same runtime
 index. If the profile endpoint returns HTTP 429, the refresh stops before reading usage
 and enters the provider pause, during which deferred refreshes contact neither endpoint

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"time"
 
@@ -98,7 +100,12 @@ func (s *quotaAutoPauseState) clearHeaderIneligible(authIndex string) {
 
 func headerCredentialIdentity(file management.AuthFile) string {
 	provider, accountID := credentialAutoPauseIdentity(file)
-	return provider + "|" + strings.TrimSpace(file.Name) + "|" + accountID
+	name := strings.TrimSpace(file.Name)
+	if provider == "" && name == "" && accountID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(provider + "\x00" + name + "\x00" + accountID))
+	return "sha256:" + hex.EncodeToString(sum[:16])
 }
 
 // hasHeaderIdentityChanged reports whether CPA swapped a different credential into
@@ -161,6 +168,15 @@ func (h *Handler) headerSignalMayUpdateSnapshot(
 	return quota.HeaderSignalNeedsUpdate(prior, item.signal, observedAtMS, attempt, nowMS, false)
 }
 
+type headerApplyOutcome int
+
+const (
+	headerApplyNoop headerApplyOutcome = iota
+	headerApplyPersisted
+	headerApplyRetry
+	headerApplyStaleOwner
+)
+
 func (h *Handler) applyHeaderQuotaSignal(
 	ctx context.Context,
 	file management.AuthFile,
@@ -169,13 +185,13 @@ func (h *Handler) applyHeaderQuotaSignal(
 	attempts map[string]repository.QuotaRefreshAttemptRecord,
 	nowMS int64,
 	isRetry bool,
-) (persisted bool, shouldRetry bool) {
+) headerApplyOutcome {
 	if h == nil || h.repo == nil || h.cfg.IsDemoMode || item.signal == nil || file.Disabled {
-		return false, false
+		return headerApplyNoop
 	}
 	authIndex := strings.TrimSpace(file.AuthIndex)
 	if authIndex == "" {
-		return false, false
+		return headerApplyNoop
 	}
 	// Cache index-wide ineligibility only when the live credential itself cannot
 	// consume header updates; a provider mismatch from a delayed signal must not
@@ -184,7 +200,7 @@ func (h *Handler) applyHeaderQuotaSignal(
 		if !isRetry {
 			h.quotaAutoPause.markHeaderIneligible(authIndex, nowMS)
 		}
-		return false, false
+		return headerApplyNoop
 	}
 	h.quotaAutoPause.clearHeaderIneligible(authIndex)
 
@@ -200,6 +216,8 @@ func (h *Handler) applyHeaderQuotaSignal(
 		attempt = quotaAttemptOf(h.lastQuotaAttempts(ctx, []string{authIndex})[authIndex])
 	}
 
+	liveOwner := headerCredentialIdentity(file)
+
 	// Merge against the SQLite snapshot current at write time and commit
 	// conditionally so a full refresh that completed while AuthFiles was in
 	// flight is never overwritten with stale carried windows.
@@ -209,7 +227,7 @@ func (h *Handler) applyHeaderQuotaSignal(
 			if h.logger != nil {
 				h.logger.Warn("read latest quota snapshot before header merge failed", "auth_index", authIndex, "error", err.Error())
 			}
-			return false, true
+			return headerApplyRetry
 		}
 		var expectedLatestID string
 		var prior *quota.NormalizedQuota
@@ -219,44 +237,62 @@ func (h *Handler) applyHeaderQuotaSignal(
 			prior = normalizedQuotaFromSnapshot(authIndex, snap)
 		}
 
-		identityChanged := h.quotaAutoPause.hasHeaderIdentityChanged(file)
-		if identityChanged {
-			prior = nil
-		} else if gate := h.quotaReadGates.forFile(file); gate != nil && gate.shouldSuppressPrior(authIndex, file, prior) {
+		ownerMismatch := false
+		if hasSnap {
+			if snap.OwnerFingerprint != "" {
+				ownerMismatch = snap.OwnerFingerprint != liveOwner
+			} else {
+				ownerMismatch = h.quotaAutoPause.hasHeaderIdentityChanged(file)
+				if !ownerMismatch {
+					if gate := h.quotaReadGates.forFile(file); gate != nil && gate.shouldSuppressPrior(authIndex, file, prior) {
+						ownerMismatch = true
+					}
+				}
+			}
+		}
+		if ownerMismatch {
+			if isRetry {
+				// Retained retry signals predate a credential replacement at authIndex.
+				return headerApplyStaleOwner
+			}
 			prior = nil
 		}
 
 		merged, ok := quota.MergeHeaderQuotaReading(file, prior, item.signal, observedAtMS, nowMS)
 		if !ok {
-			return false, false
+			return headerApplyNoop
 		}
 
 		if !quota.ShouldPersistHeaderQuotaUpdate(prior, merged, attempt, nowMS, isRetry) {
-			if !identityChanged {
+			if !ownerMismatch {
 				h.quotaAutoPause.recordHeaderIdentity(file)
 			}
 			if snapshots != nil && hasSnap {
 				snapshots[authIndex] = snap
 			}
-			return false, false
+			return headerApplyNoop
 		}
-		saved, err := h.persistNormalizedQuotaSnapshotIfLatest(ctx, merged, expectedLatestID)
+		saved, err := h.persistNormalizedQuotaSnapshotIfLatestForFile(ctx, file, merged, expectedLatestID)
 		if err != nil {
 			if h.logger != nil {
 				h.logger.Warn("persist header quota reading failed", "auth_index", authIndex, "error", err.Error())
 			}
-			return false, true
+			return headerApplyRetry
 		}
 		if !saved {
 			continue
 		}
-		h.quotaAutoPause.recordHeaderIdentity(file)
-		if snapshots != nil {
-			snapshots[authIndex] = quotaSnapshotRecordOf(merged)
+		if gate := h.quotaReadGates.forFile(file); gate != nil {
+			gate.noteHeaderSnapshotOwned(authIndex, file, merged.ObservedAtMS)
 		}
-		return true, false
+		if snapshots != nil {
+			rec := quotaSnapshotRecordOf(merged)
+			rec.OwnerFingerprint = liveOwner
+			snapshots[authIndex] = rec
+		}
+		return headerApplyPersisted
 	}
-	return false, true
+	return headerApplyRetry
 }
 
 // publishQuotaHeaderStateSync notifies open console tabs that management-quota

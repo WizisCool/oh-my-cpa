@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
@@ -496,22 +498,25 @@ func TestQuotaHeaderSyncRejectsStaleWindowPromotionAcrossRestart(t *testing.T) {
 
 	handler.HandleIngestedUsageEvents([]usage.Event{evT0, evT2})
 
+	// Wait for the drain goroutine to finish the entire batch (including auto-pause
+	// evaluation) on a live context rather than cancelling it via CloseAutoPause.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
+		handler.quotaAutoPause.mu.Lock()
+		doneDraining := !handler.quotaAutoPause.draining && len(handler.quotaAutoPause.pending) == 0
+		handler.quotaAutoPause.mu.Unlock()
 		snaps, err := handler.repo.GetLatestQuotaSnapshots(ctx, []string{"codex-1"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if snaps["codex-1"].ObservedAtMS == t2.UnixMilli() {
+		if doneDraining && snaps["codex-1"].ObservedAtMS == t2.UnixMilli() {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for T2 snapshot; latest=%+v", snaps["codex-1"])
+			t.Fatalf("timed out waiting for T2 drain completion; drainingDone=%v latest=%+v", doneDraining, snaps["codex-1"])
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	// Ensure the drain goroutine finishes auto-pause evaluation before checking state.
-	handler.CloseAutoPause()
 
 	pauseRec, err := handler.repo.GetQuotaAutoPause(ctx, "codex-1")
 	if err != nil {
@@ -610,6 +615,9 @@ func TestQuotaHeaderSyncReviewHardening(t *testing.T) {
 		})
 		if handler.quotaAutoPause.isHeaderIneligible("shared-idx", now.UnixMilli()) {
 			t.Fatal("delayed provider mismatch erroneously marked enabled Claude index ineligible")
+		}
+		if snapsAfterMismatch, err := handler.repo.GetLatestQuotaSnapshots(ctx, []string{"shared-idx"}); err != nil || len(snapsAfterMismatch) != 0 {
+			t.Fatalf("mismatched Codex header must not write a snapshot for Claude credential; snaps=%+v err=%v", snapsAfterMismatch, err)
 		}
 
 		// Immediately following valid Claude signal must succeed.
@@ -771,6 +779,166 @@ func TestQuotaHeaderSyncReviewHardening(t *testing.T) {
 		handler.flushQuotaHeaderStateSync(1)
 		if handler.quotaAutoPause.headerSyncTimer != replacement || !handler.quotaAutoPause.headerSyncPending {
 			t.Fatal("stale timer generation cleared replacement timer slot or pending flag")
+		}
+	})
+
+	t.Run("transient snapshot write failure defers auto-pause until save succeeds on retry", func(t *testing.T) {
+		t.Parallel()
+		now := time.Date(2026, 12, 6, 17, 0, 0, 0, time.UTC)
+		reset5h := now.Add(3 * time.Hour)
+		fixture := &autoPauseFixture{
+			files: []map[string]any{
+				{"id": "f-1", "name": "codex-1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex"},
+			},
+		}
+		handler, _, _ := newAutoPauseTestEnv(t, fixture, false)
+		handler.nowFn = func() time.Time { return now }
+		t.Cleanup(func() { handler.CloseAutoPause() })
+
+		if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"five_hour_max_used_percent":90}`); err != nil {
+			t.Fatal(err)
+		}
+		// Inject a transient SQLite failure on quota_snapshots inserts.
+		if _, err := handler.repo.SQL().ExecContext(ctx, `
+			CREATE TRIGGER fail_snapshot_insert BEFORE INSERT ON quota_snapshots
+			BEGIN SELECT RAISE(ABORT, 'disk busy'); END`); err != nil {
+			t.Fatal(err)
+		}
+
+		raw := fmt.Sprintf(`{"request_id":"r-fail-snap","auth_index":"codex-1","provider":"codex","timestamp":%q,"response_headers":{"x-codex-primary-used-percent":"95","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"%d"}}`,
+			now.Format(time.RFC3339), reset5h.Unix())
+		ev, err := usage.DecodeEvent(raw, "default", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"codex-1": {signal: ev.QuotaSignal, timestampMS: ev.TimestampMS},
+		})
+		fixture.mu.Lock()
+		patchesBeforeRecovery := fixture.statusPatchAttempts
+		fixture.mu.Unlock()
+		if patchesBeforeRecovery != 0 {
+			t.Fatalf("expected auto-pause deferred while breaching snapshot save failed; got %d CPA disable patches", patchesBeforeRecovery)
+		}
+
+		// Recover SQLite and run one tick -> snapshot commits and credential pauses.
+		if _, err := handler.repo.SQL().ExecContext(ctx, `DROP TRIGGER fail_snapshot_insert`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.runQuotaAutoRefreshRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		snaps, err := handler.repo.GetLatestQuotaSnapshots(ctx, []string{"codex-1"})
+		if err != nil || snaps["codex-1"].ObservedAtMS != now.UnixMilli() {
+			t.Fatalf("expected breaching snapshot committed on retry; snaps=%+v err=%v", snaps, err)
+		}
+		pauseRec, err := handler.repo.GetQuotaAutoPause(ctx, "codex-1")
+		if err != nil || pauseRec == nil || !pauseRec.IsActivePause() {
+			t.Fatalf("expected auto-pause applied on retry after snapshot committed; pause=%+v err=%v", pauseRec, err)
+		}
+	})
+
+	t.Run("recordOperationsAutoPauseSync clears header ineligibility on enable even when local sync fails", func(t *testing.T) {
+		t.Parallel()
+		handler := &Handler{}
+		nowMS := time.Date(2026, 12, 6, 17, 15, 0, 0, time.UTC).UnixMilli()
+		handler.quotaAutoPause.markHeaderIneligible("codex-1", nowMS)
+		handler.recordOperationsAutoPauseSync("codex-1", false, errors.New("db busy"))
+		if handler.quotaAutoPause.isHeaderIneligible("codex-1", nowMS) {
+			t.Fatal("expected header ineligibility cleared on CPA enable even when local pause sync failed")
+		}
+	})
+
+	t.Run("durable snapshot owner fingerprint isolates cross-restart replacements and keeps Claude replacement windows", func(t *testing.T) {
+		t.Parallel()
+		t0 := time.Date(2026, 12, 6, 17, 30, 0, 0, time.UTC)
+		t1 := t0.Add(time.Minute)
+		t2 := t0.Add(2 * time.Minute)
+		reset5h := t2.Add(4 * time.Hour)
+		reset7d := t2.Add(6 * 24 * time.Hour)
+
+		fileA := management.AuthFile{ID: "id-a", Name: "claude-a.json", AuthIndex: "claude-slot", Type: "claude", Provider: "claude", Account: "acct-a"}
+		fileB := management.AuthFile{ID: "id-b", Name: "claude-b.json", AuthIndex: "claude-slot", Type: "claude", Provider: "claude", Account: "acct-b", OrganizationType: "claude_pro", RateLimitTier: "default_claude_pro"}
+		fixture := &autoPauseFixture{
+			files: []map[string]any{
+				{"id": fileB.ID, "name": fileB.Name, "auth_index": fileB.AuthIndex, "type": "claude", "provider": "claude", "account": fileB.Account, "organization_type": fileB.OrganizationType, "rate_limit_tier": fileB.RateLimitTier},
+			},
+		}
+		handler, _, _ := newAutoPauseTestEnv(t, fixture, false)
+		handler.nowFn = func() time.Time { return t2 }
+		t.Cleanup(func() { handler.CloseAutoPause() })
+
+		// Persist credential A's snapshot with A's durable owner fingerprint, then clear
+		// in-memory headerIdentities to simulate a restart while priming Claude's read
+		// gate with A to exercise the read-gate replacement path too.
+		priorA := &quota.NormalizedQuota{
+			AuthIndex:           "claude-slot",
+			Provider:            "claude",
+			Status:              "healthy",
+			ObservedAtMS:        t0.UnixMilli(),
+			Plan:                &quota.QuotaPlan{PlanType: "max", PlanLabel: "Claude Max", Tier: "elite"},
+			ResetGrants:         []quota.ClaudeResetGrant{{ID: "grant-a", ResetsTotal: 2, ResetsLeft: 1}},
+			ResetGrantsObserved: true,
+			Windows: []quota.QuotaWindow{
+				{ID: "five_hour", Scope: "standard", UsedPercent: ptrFloat(50), RemainingPercent: ptrFloat(50), ResetAtMS: ptrInt64(reset5h.UnixMilli()), PeriodHours: ptrFloat(5), ResetAccuracy: "exact"},
+				{ID: "seven_day_sonnet", Scope: "model", Model: "claude-sonnet", UsedPercent: ptrFloat(30), RemainingPercent: ptrFloat(70), ResetAtMS: ptrInt64(reset7d.UnixMilli()), PeriodHours: ptrFloat(168), ResetAccuracy: "exact"},
+			},
+		}
+		if err := handler.persistNormalizedQuotaSnapshotForFile(ctx, fileA, priorA); err != nil {
+			t.Fatal(err)
+		}
+		handler.quotaAutoPause.mu.Lock()
+		handler.quotaAutoPause.headerIdentities = nil
+		handler.quotaAutoPause.mu.Unlock()
+		_, _ = handler.quotaReadGates.claudeGate().readOptions("claude-slot", fileA, priorA, t0.UnixMilli())
+
+		// First header for replacement B (5h only) must drop A's grants/plan/sonnet window.
+		rawB5h := fmt.Sprintf(`{"request_id":"r-b-5h","auth_index":"claude-slot","provider":"claude","timestamp":%q,"response_headers":{"anthropic-ratelimit-unified-5h-utilization":"0.15","anthropic-ratelimit-unified-5h-reset":"%d"}}`,
+			t1.Format(time.RFC3339), reset5h.Unix())
+		evB5h, err := usage.DecodeEvent(rawB5h, "default", t1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"claude-slot": {signal: evB5h.QuotaSignal, timestampMS: evB5h.TimestampMS},
+		})
+
+		// Second header for replacement B (weekly only) must KEEP B's 5h window even though
+		// Claude's read gate originally tracked A, and must NOT mark profile/grants fresh.
+		rawB7d := fmt.Sprintf(`{"request_id":"r-b-7d","auth_index":"claude-slot","provider":"claude","timestamp":%q,"response_headers":{"anthropic-ratelimit-unified-7d-utilization":"0.25","anthropic-ratelimit-unified-7d-reset":"%d"}}`,
+			t2.Format(time.RFC3339), reset7d.Unix())
+		evB7d, err := usage.DecodeEvent(rawB7d, "default", t2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+			"claude-slot": {signal: evB7d.QuotaSignal, timestampMS: evB7d.TimestampMS},
+		})
+
+		snaps, err := handler.repo.GetLatestQuotaSnapshots(ctx, []string{"claude-slot"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		norm := normalizedQuotaFromSnapshot("claude-slot", snaps["claude-slot"])
+		if norm.Plan == nil || norm.Plan.PlanType != "pro" || len(norm.ResetGrants) != 0 {
+			t.Fatalf("replacement B inherited A's plan/grants: plan=%+v grants=%+v", norm.Plan, norm.ResetGrants)
+		}
+		byID := make(map[string]quota.QuotaWindow, len(norm.Windows))
+		for _, w := range norm.Windows {
+			byID[w.ID] = w
+		}
+		if _, leaked := byID["seven_day_sonnet"]; leaked {
+			t.Fatalf("replacement B inherited A's seven_day_sonnet window: %+v", byID)
+		}
+		if w5h, ok := byID["five_hour"]; !ok || w5h.UsedPercent == nil || *w5h.UsedPercent != 15 {
+			t.Fatalf("replacement B lost its own 5h window on second partial header: %+v", byID)
+		}
+		if w7d, ok := byID["seven_day"]; !ok || w7d.UsedPercent == nil || *w7d.UsedPercent != 25 {
+			t.Fatalf("replacement B missing weekly window: %+v", byID)
+		}
+		opts, _ := handler.quotaReadGates.claudeGate().readOptions("claude-slot", fileB, norm, t2.UnixMilli())
+		if opts.IsClaudeProfileFresh || opts.IsClaudeResetGrantsFresh {
+			t.Fatalf("header saves must not mark Claude profile or reset grants fresh: %+v", opts)
 		}
 	})
 }

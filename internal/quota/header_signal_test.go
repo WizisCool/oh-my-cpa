@@ -314,6 +314,40 @@ func TestShouldPersistHeaderQuotaUpdateDeduplicationAndTriggers(t *testing.T) {
 	if HeaderSignalNeedsUpdate(mergedPartial, weeklyOnlySig, sameWeeklyLater, nil, sameWeeklyLater, false) {
 		t.Fatal("unchanged weekly header should not persist repeatedly just because carried five_hour is outlived")
 	}
+	// ReadingOutlivedReset must still flag the carried pre-reset 5h window even
+	// after the weekly-only header moved snapshot ObservedAtMS past 5h's reset.
+	if !ReadingOutlivedReset(mergedPartial, t2) {
+		t.Fatal("expected ReadingOutlivedReset to detect expired carried five_hour window")
+	}
+
+	// Per-window heartbeat: if weekly updates keep advancing prior.ObservedAtMS,
+	// an unchanged 5h header >= 5m after 5h's own observation still triggers a write.
+	weeklyRecentAt := now.Add(6 * time.Minute).UnixMilli()
+	mergedRecentWeekly, ok := MergeHeaderQuotaReading(codexFile, mergedPartial, &usage.QuotaSignalSnapshot{
+		Provider: "codex",
+		Windows:  []usage.QuotaSignalWindow{{ID: "weekly", UsedPercent: 26, ResetAtMS: futureReset7d, PeriodHours: 168, ResetAccuracy: "exact"}},
+	}, weeklyRecentAt, weeklyRecentAt)
+	if !ok {
+		t.Fatal("expected weekly update merge to succeed")
+	}
+	fiveHourHeartbeatAt := weeklyRecentAt + 2_000
+	fiveHourUnchangedSig := &usage.QuotaSignalSnapshot{
+		Provider: "codex",
+		Windows:  []usage.QuotaSignalWindow{{ID: "five_hour", UsedPercent: 20, ResetAtMS: pastReset5h, PeriodHours: 5, ResetAccuracy: "exact"}},
+	}
+	if !HeaderSignalNeedsUpdate(mergedRecentWeekly, fiveHourUnchangedSig, fiveHourHeartbeatAt, nil, fiveHourHeartbeatAt, false) {
+		t.Fatal("expected unchanged 5h header >=5m after its own observation to trigger per-window heartbeat")
+	}
+
+	// Preserve exact header duration (e.g. 744h for a 31-day monthly window).
+	monthReset := now.Add(31 * 24 * time.Hour).UnixMilli()
+	monthMerged, ok := MergeHeaderQuotaReading(codexFile, nil, &usage.QuotaSignalSnapshot{
+		Provider: "codex",
+		Windows:  []usage.QuotaSignalWindow{{ID: "monthly", UsedPercent: 12, ResetAtMS: monthReset, PeriodHours: 744, ResetAccuracy: "exact"}},
+	}, t2, t2)
+	if !ok || len(monthMerged.Windows) != 1 || monthMerged.Windows[0].PeriodHours == nil || *monthMerged.Windows[0].PeriodHours != 744 {
+		t.Fatalf("expected 744h period preserved on monthly header window, got %+v", monthMerged)
+	}
 
 	// Heartbeat elapsed (>= 5m) -> persist to refresh observed_at_ms.
 	afterHeartbeat := now.Add(HeaderQuotaHeartbeatInterval).UnixMilli()

@@ -170,19 +170,16 @@ func parseCodexHeaderWindow(
 		switch {
 		case minutes >= 270 && minutes <= 330:
 			windowID = "five_hour"
-			periodHours = 5
 		case minutes >= 1380 && minutes <= 1500:
 			windowID = "daily"
-			periodHours = 24
 		case minutes >= 9000 && minutes <= 11000:
 			windowID = "weekly"
-			periodHours = 168
 		case minutes >= 41760 && minutes <= 44640:
 			windowID = "monthly"
-			periodHours = 720
 		default:
 			return QuotaSignalWindow{}, false
 		}
+		periodHours = minutes / 60.0
 	}
 	var resetAtMS int64
 	resetAccuracy := ""
@@ -240,7 +237,7 @@ func extractClaudeHeaderWindows(headers map[string]string, _ int64) []QuotaSigna
 
 func parseClaudeHeaderWindow(headers map[string]string, windowID string, periodHours float64, utilKey, resetKey, statusKey string) (QuotaSignalWindow, bool) {
 	used, hasUsed := parseHeaderPercent(headers[utilKey], true)
-	if !hasUsed && strings.EqualFold(strings.TrimSpace(headers[statusKey]), "rejected") {
+	if strings.EqualFold(strings.TrimSpace(headers[statusKey]), "rejected") {
 		used = 100
 		hasUsed = true
 	}

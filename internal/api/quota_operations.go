@@ -137,7 +137,7 @@ func (h *Handler) redeemQuotaCredit(ctx context.Context, client *management.Clie
 	}
 	refreshed, readErr := h.refreshQuotaReading(ctx, svc, probeFile, prior)
 	if readErr == nil && refreshed != nil {
-		_ = h.persistNormalizedQuotaSnapshot(ctx, refreshed)
+		_ = h.persistNormalizedQuotaSnapshotForFile(ctx, probeFile, refreshed)
 	}
 	isResumed := readErr == nil && h.releaseQuotaAutoPauseOnCreditRedemption(ctx, client, foundFile, refreshed, cutoffMS)
 	if refreshed != nil && foundFile.Disabled && !isResumed {
