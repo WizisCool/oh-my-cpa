@@ -12,6 +12,17 @@ export interface ManagementQuotaObservation {
   signals?: Record<string, string>;
 }
 
+export const MANAGEMENT_RENEWAL_STATES = [
+  'sign_in_required',
+  'expired_sign_in_required',
+  'retry_scheduled',
+  'awaiting_first_renewal',
+  'renewal_verified',
+  'disabled',
+] as const;
+
+export type ManagementRenewalState = (typeof MANAGEMENT_RENEWAL_STATES)[number];
+
 export interface ManagementAuthFileModel {
   id: string;
   display_name?: string;
@@ -20,7 +31,7 @@ export interface ManagementAuthFileModel {
 export interface ManagementAuthFile {
   recovery_supported?: boolean;
   requires_sign_in?: boolean;
-  renewal_state?: 'sign_in_required' | 'expired_sign_in_required' | 'retry_scheduled' | 'awaiting_first_renewal' | 'renewal_verified';
+  renewal_state?: ManagementRenewalState;
   recovery_stage?: 'sign_in_required' | 'quota_blocked' | 'loaded' | 'inference_verified' | 'renewal_verified';
   access_token_expires_at?: string;
   next_refresh_after?: string;

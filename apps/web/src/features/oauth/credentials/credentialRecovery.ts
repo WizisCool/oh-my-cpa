@@ -1,6 +1,6 @@
 import { apiErrorCode } from '../../../shared/api/client';
 import type { MessageKey } from '../../../shared/i18n/catalog';
-import type { ManagementAuthFile } from '../../../shared/types/managementAuthFile';
+import type { ManagementAuthFile, ManagementRenewalState } from '../../../shared/types/managementAuthFile';
 import { isAccountRestricted } from './authFileLogic';
 
 export const VERIFICATION_OUTCOMES = [
@@ -46,15 +46,17 @@ const RENEWAL_LABELS = {
   retry_scheduled: 'recovery.retry_scheduled',
   awaiting_first_renewal: 'recovery.awaiting_first_renewal',
   renewal_verified: 'recovery.renewal_verified',
-} as const satisfies Record<string, MessageKey>;
+  disabled: 'recovery.disabled',
+} as const satisfies Record<ManagementRenewalState, MessageKey>;
 
 const RENEWAL_DETAILS = {
   retry_scheduled: 'recovery.detail_retry',
   awaiting_first_renewal: 'recovery.detail_awaiting',
   renewal_verified: 'recovery.detail_verified',
-} as const satisfies Record<string, MessageKey>;
+  disabled: 'recovery.detail_disabled',
+} as const satisfies Partial<Record<ManagementRenewalState, MessageKey>>;
 
-export type RenewalKind = 'verified' | 'awaiting' | 'retry' | 'reauth' | 'restricted' | 'unknown';
+export type RenewalKind = 'verified' | 'awaiting' | 'retry' | 'reauth' | 'restricted' | 'disabled' | 'unknown';
 
 export function renewalKind(file: ManagementAuthFile): RenewalKind {
   if (isAccountRestricted(file)) return 'restricted';
@@ -64,6 +66,7 @@ export function renewalKind(file: ManagementAuthFile): RenewalKind {
   if (file.renewal_state === 'renewal_verified') return 'verified';
   if (file.renewal_state === 'retry_scheduled') return 'retry';
   if (file.renewal_state === 'awaiting_first_renewal') return 'awaiting';
+  if (file.renewal_state === 'disabled') return 'disabled';
   return 'unknown';
 }
 
@@ -71,7 +74,7 @@ export function renewalLabel(file: ManagementAuthFile): MessageKey {
   if (isAccountRestricted(file)) return 'recovery.account_restricted';
   if (file.requires_sign_in) return file.renewal_state === 'expired_sign_in_required'
     ? 'recovery.expired_sign_in_required' : 'recovery.sign_in_required';
-  return RENEWAL_LABELS[file.renewal_state as keyof typeof RENEWAL_LABELS] ?? 'recovery.unknown';
+  return (file.renewal_state ? RENEWAL_LABELS[file.renewal_state] : undefined) ?? 'recovery.unknown';
 }
 
 const REFRESH_ERROR_HINTS: Partial<Record<string, MessageKey>> = {
@@ -89,7 +92,9 @@ export function renewalDetail(file: ManagementAuthFile): MessageKey {
   const errorHint = file.refresh_error?.code ? REFRESH_ERROR_HINTS[file.refresh_error.code] : undefined;
   if (errorHint) return errorHint;
   if (file.requires_sign_in || file.renewal_state === 'sign_in_required' || file.renewal_state === 'expired_sign_in_required') return 'recovery.sign_in_hint';
-  return RENEWAL_DETAILS[file.renewal_state as keyof typeof RENEWAL_DETAILS] ?? 'recovery.detail_unknown';
+  return (file.renewal_state && file.renewal_state in RENEWAL_DETAILS
+    ? RENEWAL_DETAILS[file.renewal_state as keyof typeof RENEWAL_DETAILS]
+    : undefined) ?? 'recovery.detail_unknown';
 }
 
 export function renewalTone(file: ManagementAuthFile): 'warn' | 'success' | 'neutral' | 'danger' {

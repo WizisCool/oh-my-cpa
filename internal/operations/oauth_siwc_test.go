@@ -83,6 +83,56 @@ func TestAgentCredentialReadProjectsSafeLifecycleSummariesOnly(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("disabled_renewal_state", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v8/management/config/config-version" {
+				fmt.Fprint(w, "8")
+				return
+			}
+			fmt.Fprint(w, `{"files":[{"name":"claude-hold.json","auth_index":"idx-hold","provider":"claude","status":"disabled","disabled":true,"requires_sign_in":false,"renewal_state":"disabled","recovery_stage":"loaded","adopted":true,"inference_verified":false,"renewal_verified":false,"refresh_error":{"code":"account_on_hold","http_status":400,"message":"SYNTHETIC-TOKEN","receipt":"PRIVATE-RECEIPT","journal":{"access_token":"SYNTHETIC-TOKEN"}}}]}`)
+		}))
+		defer server.Close()
+		client, err := management.NewClient(server.URL, "synthetic-management", time.Second, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cipher, err := crypto.New("01234567890123456789012345678901")
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := &Service{Cipher: cipher, Client: func(context.Context) (*management.Client, error) { return client, nil }}
+		registry := capability.NewRegistry()
+		if err := service.registerOAuth(registry); err != nil {
+			t.Fatal(err)
+		}
+		for _, adapter := range []string{"agent", "mcp"} {
+			t.Run(adapter, func(t *testing.T) {
+				definition, err := registry.Lookup("oauth_credentials_list", capability.Principal{Adapter: adapter, IsAdmin: true})
+				if err != nil {
+					t.Fatal("credential read missing")
+				}
+				value, err := definition.Execute(context.Background(), json.RawMessage(`{}`), "", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, private := range []string{"SYNTHETIC-TOKEN", "PRIVATE-RECEIPT", `"message"`, `"receipt"`, `"journal"`, `"access_token"`} {
+					if strings.Contains(string(body), private) {
+						t.Fatalf("private diagnostic %s in credential read: %s", private, body)
+					}
+				}
+				for _, field := range []string{`"recovery_supported":true`, `"requires_sign_in":false`, `"renewal_state":"disabled"`, `"is_disabled":true`, `"code":"account_on_hold"`, `"http_status":400`} {
+					if !strings.Contains(string(body), field) {
+						t.Fatalf("missing disabled recovery field %s: %s", field, body)
+					}
+				}
+			})
+		}
+	})
 }
 
 func TestAgentSIWCUseSwitchPreviewRejectsOtherFamilies(t *testing.T) {

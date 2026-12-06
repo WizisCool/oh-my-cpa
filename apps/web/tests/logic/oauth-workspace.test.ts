@@ -14,7 +14,7 @@ import {
 import { buildCredentialQuotaBoard, resolveCredentialQuotaStatusDetail } from '../../src/features/dashboard/components/credentialQuotaLogic.ts';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import type { ManagementAuthFile } from '../../src/shared/types/managementAuthFile.ts';
+import { MANAGEMENT_RENEWAL_STATES, type ManagementAuthFile } from '../../src/shared/types/managementAuthFile.ts';
 import type { QuotaItem } from '../../src/shared/types/quota.ts';
 import {
   evaluateQuotaWindows,
@@ -939,6 +939,72 @@ test('explicit upstream account restrictions take precedence over disabled and s
     assert.equal(renewalTone(record.file), 'danger');
     assert.equal(renewalDetail(record.file), hint);
   }
+});
+
+test('CPA v8.1.16 disabled renewal_state preserves restriction precedence and handles non-restricted disabled credentials', () => {
+  assert.deepEqual(MANAGEMENT_RENEWAL_STATES, [
+    'sign_in_required',
+    'expired_sign_in_required',
+    'retry_scheduled',
+    'awaiting_first_renewal',
+    'renewal_verified',
+    'disabled',
+  ]);
+  const holdCredential = file({
+    provider: 'claude',
+    type: 'claude',
+    status: 'disabled',
+    disabled: true,
+    recovery_supported: true,
+    requires_sign_in: false,
+    renewal_state: 'disabled',
+    recovery_stage: 'loaded',
+    refresh_error: { code: 'account_on_hold', http_status: 400 },
+  });
+  const [holdRecord] = buildOAuthWorkspaceProjection([holdCredential], [], choices).records;
+  assert.deepEqual(credentialStatusOf(holdRecord, true, false), {
+    tone: 'danger', labelKey: 'recovery.account_restricted', canRefreshFix: false, needsReauth: false,
+  });
+  assert.equal(renewalKind(holdRecord.file), 'restricted');
+  assert.equal(renewalLabel(holdRecord.file), 'recovery.account_restricted');
+  assert.equal(renewalTone(holdRecord.file), 'danger');
+  assert.equal(renewalDetail(holdRecord.file), 'recovery.account_on_hold_hint');
+
+  const plainDisabled = file({
+    provider: 'codex',
+    type: 'codex',
+    status: 'disabled',
+    disabled: true,
+    recovery_supported: true,
+    requires_sign_in: false,
+    renewal_state: 'disabled',
+  });
+  const [plainRecord] = buildOAuthWorkspaceProjection([plainDisabled], [], choices).records;
+  assert.deepEqual(credentialStatusOf(plainRecord, true, false), {
+    tone: 'neutral', labelKey: 'af.disabled', canRefreshFix: false, needsReauth: false,
+  });
+  assert.equal(renewalKind(plainRecord.file), 'disabled');
+  assert.equal(renewalLabel(plainRecord.file), 'recovery.disabled');
+  assert.equal(renewalTone(plainRecord.file), 'neutral');
+  assert.equal(renewalDetail(plainRecord.file), 'recovery.detail_disabled');
+
+  const errorDisabled = file({
+    ...plainDisabled,
+    refresh_error: { code: 'terminal_unauthorized', http_status: 401 },
+  });
+  assert.equal(renewalKind(errorDisabled), 'disabled');
+  assert.equal(renewalLabel(errorDisabled), 'recovery.disabled');
+  assert.equal(renewalTone(errorDisabled), 'neutral');
+  assert.equal(renewalDetail(errorDisabled), 'recovery.terminal_unauthorized_hint');
+
+  const unmappedErrorDisabled = file({
+    ...plainDisabled,
+    refresh_error: { code: 'refresh_failed', http_status: 500 },
+  });
+  assert.equal(renewalKind(unmappedErrorDisabled), 'disabled');
+  assert.equal(renewalLabel(unmappedErrorDisabled), 'recovery.disabled');
+  assert.equal(renewalTone(unmappedErrorDisabled), 'neutral');
+  assert.equal(renewalDetail(unmappedErrorDisabled), 'recovery.detail_disabled');
 });
 
 test('an unresolved refresh has specific guidance without changing independent evidence', () => {

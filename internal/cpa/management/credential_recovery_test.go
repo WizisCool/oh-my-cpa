@@ -38,6 +38,67 @@ func TestCredentialRecoverySummaryBoundsEvidence(t *testing.T) {
 	}
 }
 
+func TestCredentialRecoverySummaryDisabledRenewalState(t *testing.T) {
+	t.Run("account_on_hold_disabled", func(t *testing.T) {
+		var source CredentialRecoverySummary
+		if err := json.Unmarshal([]byte(`{"requires_sign_in":false,"renewal_state":"disabled","recovery_stage":"loaded","adopted":true,"inference_verified":false,"renewal_verified":false,"refresh_error":{"code":"account_on_hold","http_status":400,"message":"SYNTHETIC-SECRET","profile":{"access_token":"PRIVATE-CODE"}}}`), &source); err != nil {
+			t.Fatal(err)
+		}
+		if !source.RecoverySupported() {
+			t.Fatalf("CPA v8.1.16 disabled renewal_state must mark recovery supported: %+v", source)
+		}
+		safe := source.SafeRecoverySummary()
+		if safe.RenewalState != "disabled" || safe.RequiresSignIn == nil || *safe.RequiresSignIn {
+			t.Fatalf("unexpected sanitized summary: %+v", safe)
+		}
+		if safe.RefreshError == nil || safe.RefreshError.Code != "account_on_hold" || safe.RefreshError.HTTPStatus != 400 {
+			t.Fatalf("unexpected refresh_error: %+v", safe.RefreshError)
+		}
+		raw, err := json.Marshal(safe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "SYNTHETIC-SECRET") || strings.Contains(string(raw), "PRIVATE-CODE") || strings.Contains(string(raw), `"message"`) || strings.Contains(string(raw), `"profile"`) {
+			t.Fatalf("unsafe material in serialized summary: %s", raw)
+		}
+	})
+
+	t.Run("non_restricted_disabled", func(t *testing.T) {
+		var source CredentialRecoverySummary
+		if err := json.Unmarshal([]byte(`{"requires_sign_in":false,"renewal_state":"disabled","adopted":true}`), &source); err != nil {
+			t.Fatal(err)
+		}
+		if !source.RecoverySupported() {
+			t.Fatalf("CPA v8.1.16 disabled credential must mark recovery supported: %+v", source)
+		}
+		safe := source.SafeRecoverySummary()
+		if safe.RenewalState != "disabled" {
+			t.Fatalf("RenewalState = %q, want %q", safe.RenewalState, "disabled")
+		}
+	})
+
+	t.Run("missing_requires_sign_in_stays_unsupported", func(t *testing.T) {
+		source := CredentialRecoverySummary{RenewalState: "disabled"}
+		if source.RecoverySupported() {
+			t.Fatalf("missing requires_sign_in must not report recovery supported: %+v", source)
+		}
+		if safe := source.SafeRecoverySummary(); safe.RenewalState != "disabled" {
+			t.Fatalf("RenewalState = %q, want %q", safe.RenewalState, "disabled")
+		}
+	})
+
+	t.Run("disabled_sanitizes_unrecognized_error_code", func(t *testing.T) {
+		source := CredentialRecoverySummary{
+			RenewalState: "disabled",
+			RefreshError: &CredentialRefreshError{Code: "account_on_hold SYNTHETIC-SECRET", HTTPStatus: 403},
+		}
+		safe := source.SafeRecoverySummary()
+		if safe.RenewalState != "disabled" || safe.RefreshError == nil || safe.RefreshError.Code != "refresh_failed" || safe.RefreshError.HTTPStatus != 403 {
+			t.Fatalf("unexpected sanitization result: %+v", safe)
+		}
+	})
+}
+
 func TestCredentialRecoverySummaryRefreshErrors(t *testing.T) {
 	for _, test := range []struct {
 		name, code, wantCode string
