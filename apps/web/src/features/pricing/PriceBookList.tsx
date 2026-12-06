@@ -186,7 +186,7 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
   const modelCell = (row: BookRow) => {
     const pending = attentionLine(t, row);
     const upstreamId = row.price?.upstream_id ?? '';
-    const endpointProvider = row.price?.endpoint_provider ?? '';
+    const endpointText = endpointProvenance(t, row.price?.endpoint_provider, row.price?.endpoint_tag);
     return (
       <div className={styles['model-cell']}>
         <ModelMark model={row.model} fallbackModel={row.price?.upstream_id} size={20} className={styles['model-mark']} />
@@ -195,10 +195,14 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
             <span className={styles['model-name']} data-tip={row.model} data-tip-overflow="">{row.model}</span>
             {badges(row)}
           </span>
-          {pending ? attentionCell(row, pending) : (upstreamId || endpointProvider || row.pinUnverified) && (
+          {pending ? attentionCell(row, pending) : (upstreamId || endpointText || row.pinUnverified) && (
             <MetaLine className={styles['model-sub-line']}>
-              {upstreamId ? <span data-tip={upstreamId} data-tip-overflow="">{upstreamId}</span> : ''}
-              {endpointProvenance(t, endpointProvider, row.price?.endpoint_tag)}
+              {upstreamId ? (
+                <span className={styles['model-sub-id']} data-tip={upstreamId} data-tip-overflow="">{upstreamId}</span>
+              ) : ''}
+              {endpointText ? (
+                <span className={styles['model-sub-endpoint']} data-tip={endpointText} data-tip-overflow="">{endpointText}</span>
+              ) : ''}
               {row.pinUnverified ? (
                 <StatusLabel tone="warn" size="small" data-testid="pricing-row-pin-unverified">
                   {t('pricing.pin_unverified')}

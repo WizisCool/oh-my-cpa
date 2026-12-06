@@ -538,8 +538,11 @@ function DelegatedTooltipLayer() {
       const text = element.dataset.tip?.trim();
       if (!text || !element.isConnected) return null;
       if (hasOpenPopup(element)) return null;
-      if (element.hasAttribute('data-tip-overflow') && !isOverflowing(element)) return null;
-      if (!element.dataset.tipCard && repeatsVisibleText(element, text)) return null;
+      if (element.hasAttribute('data-tip-overflow')) {
+        if (!isOverflowing(element)) return null;
+      } else if (!element.dataset.tipCard && repeatsVisibleText(element, text)) {
+        return null;
+      }
       return text;
     };
 
