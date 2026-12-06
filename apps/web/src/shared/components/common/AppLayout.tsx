@@ -679,7 +679,7 @@ export const AppLayout: React.FC = () => {
           {isFlagged ? flagIcon(entry.icon) : entry.icon}
         </span>
         {!isCollapsedRail && (
-          <span className="app-menu-item-label glyph-label is-clipped" data-tip={label} data-tip-overflow="">
+          <span className="app-menu-item-label glyph-label is-clipped">
             {label}
             {isFlagged && <span className="sr-only"> ({t('nav.update_available')})</span>}
           </span>
