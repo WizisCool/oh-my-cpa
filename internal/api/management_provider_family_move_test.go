@@ -890,4 +890,211 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 			t.Fatalf("Vertex move recovery metadata mismatch: icons=%#v names=%#v", gotIcons, gotNames)
 		}
 	})
+
+	t.Run("compat_move_verifies_runtime_row_and_remaps_pin_for_reordered_keys", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		fixture.state.mu.Lock()
+		// Stored already has [old-other, relay(new)], while runtime STILL has stale [relay(old)] at index 0!
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {},
+			openAICompatibilityFamily: {
+				{"name": "other", "base-url": "https://other.test/v1", "keys": []any{map[string]any{"api-key": "k-other"}}},
+				{"name": "relay", "base-url": "https://new-relay.test/v1", "keys": []any{map[string]any{"api-key": "k-1"}, map[string]any{"api-key": "k-2"}}},
+			},
+		}
+		fixture.state.oaiProviders = []map[string]any{
+			{
+				"name":     "relay",
+				"base-url": "https://old-relay.test/v1",
+				"api-key-entries": []map[string]any{
+					{"api-key": "k-stale-old", "auth-index": "oa-old"},
+				},
+			},
+		}
+		fixture.state.mu.Unlock()
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderBalancePins, `{"codex-0":"0"}`); err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, `{"codex-0":"DeepSeek"}`); err != nil {
+			t.Fatal(err)
+		}
+
+		expectedCompat := management.OpenAICompatibility{
+			Name:    "relay",
+			BaseURL: "https://new-relay.test/v1",
+			APIKeyEntries: []management.APIKeyEntry{
+				{APIKey: "k-1"},
+				{APIKey: "k-2"},
+			},
+		}
+		fixture.handler.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
+			Kind:                              pendingRemapMove,
+			SourceFamily:                      "codex",
+			SourceID:                          "codex-0",
+			SourceCount:                       2,
+			TargetFamily:                      openAICompatibilityFamily,
+			ExpectedCompatName:                "relay",
+			ExpectedCompatEndpointFingerprint: providerEndpointFingerprint(fixture.handler.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), "https://new-relay.test/v1"),
+			ExpectedKeys:                      buildPendingRemapKeysForCompat(fixture.handler.cipher, "relay", expectedCompat),
+			IsGroupedMove:                     true,
+			Positions:                         map[int]int{0: 0, 1: 1},
+		})
+
+		// Runtime still shows stale "relay" at index 0: reconciliation must NOT match openai-compat-0!
+		_, _ = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if !fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("compat move matched stale runtime row 0 instead of waiting for new runtime row 1")
+		}
+
+		// Now runtime reloads with "other" at 0 and new "relay" at 1, AND CPA reverses key order [k-2, k-1]!
+		fixture.state.mu.Lock()
+		fixture.state.oaiProviders = []map[string]any{
+			{"name": "other", "base-url": "https://other.test/v1", "api-key-entries": []map[string]any{{"api-key": "k-other", "auth-index": "oa-other"}}},
+			{
+				"name":     "relay",
+				"base-url": "https://new-relay.test/v1",
+				"api-key-entries": []map[string]any{
+					{"api-key": "k-2", "auth-index": "oa-2"},
+					{"api-key": "k-1", "auth-index": "oa-1"},
+				},
+			},
+		}
+		fixture.state.mu.Unlock()
+
+		resp, payload := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("recovery GET = %d %s", resp.StatusCode, payload)
+		}
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("compat move remap did not drain after runtime reloaded")
+		}
+		pins, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderBalancePins)
+		icons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		if pins["openai-compat-1"] != "1" || pins["openai-compat-0"] != "" || icons["openai-compat-1"] != "DeepSeek" {
+			t.Fatalf("reordered compat move metadata mismatch: pins=%#v icons=%#v", pins, icons)
+		}
+	})
+
+	t.Run("native_move_preserves_per_key_base_url_and_compat_move_refuses_distinct_per_key_base_url", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":     "codex-mixed-url",
+				"base-url": "https://group.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "ck-1", "base-url": "https://key0-custom.test/v1"},
+					map[string]any{"api-key": "ck-2"},
+				},
+			}},
+			"claude": {},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "ck-1", "auth-index": "ca-1"},
+			{"api-key": "ck-2", "auth-index": "ca-2"},
+		})
+		fixture.state.claudeProviders = []map[string]any{}
+		fixture.state.mu.Unlock()
+
+		// 1. Moving to openai-compatibility must refuse distinct per-key base-url before touching either family.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"openai-compatibility","name":"Should Refuse","base_url":"https://group.test/v1","expected_auth_index":"ca-1","expected_auth_indexes":["ca-1","ca-2"],"keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), providerKeyOverridesUnsupportedCode) {
+			t.Fatalf("native->compat move with per-key base-url = %d %s, want 400 %s", resp.StatusCode, payload, providerKeyOverridesUnsupportedCode)
+		}
+		fixture.state.mu.Lock()
+		putsAfterRefusal := fixture.state.putCount
+		fixture.state.mu.Unlock()
+		if putsAfterRefusal != 0 {
+			t.Fatalf("refused native->compat move wrote to CPA: putCount=%d", putsAfterRefusal)
+		}
+
+		// 2. Moving to another native family (claude) must preserve key 0's per-key base-url override
+		// while key 1 inherits the submitted group URL.
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"claude","name":"Moved Native","base_url":"https://moved-group.test/v1","expected_auth_index":"ca-1","expected_auth_indexes":["ca-1","ca-2"],"keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("native->native move with per-key base-url = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		claudeGroups := fixture.state.storedGroups["claude"]
+		fixture.state.mu.Unlock()
+		if len(claudeGroups) != 1 {
+			t.Fatalf("expected 1 destination claude group, got %#v", claudeGroups)
+		}
+		destKeys := claudeGroups[0]["keys"].([]any)
+		k0 := destKeys[0].(map[string]any)
+		k1 := destKeys[1].(map[string]any)
+		if claudeGroups[0]["base-url"] != "https://moved-group.test/v1" {
+			t.Fatalf("destination group base-url = %v", claudeGroups[0]["base-url"])
+		}
+		if k0["base-url"] != "https://key0-custom.test/v1" {
+			t.Fatalf("retained key 0 lost per-key base-url override: %#v", k0)
+		}
+		if _, hasK1URL := k1["base-url"]; hasK1URL {
+			t.Fatalf("inheriting key 1 unexpectedly gained explicit base-url: %#v", k1)
+		}
+	})
+
+	t.Run("refused_move_discards_write_ahead_intent_and_uncommitted_move_recovers_only_if_stored", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":     "src-grp",
+				"base-url": "https://src.test/v1",
+				"keys":     []any{map[string]any{"api-key": "sk-move"}},
+			}},
+			openAICompatibilityFamily: {{
+				"name":     "existing-relay",
+				"base-url": "https://existing.test/v1",
+				"keys":     []any{map[string]any{"api-key": "sk-existing"}},
+			}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{{"api-key": "sk-move", "auth-index": "ca-1"}})
+		fixture.state.oaiProviders = flattenGroups(openAICompatibilityFamily, fixture.state.storedGroups[openAICompatibilityFamily], nil)
+		fixture.state.mu.Unlock()
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, `{"codex-0":"SourceIcon"}`); err != nil {
+			t.Fatal(err)
+		}
+
+		// Destination name conflict refuses move and must discard prepared write-ahead intent immediately.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"openai-compatibility","name":"existing-relay","base_url":"https://src.test/v1","expected_auth_index":"ca-1","expected_auth_indexes":["ca-1"]}`)
+		if resp.StatusCode != http.StatusConflict {
+			t.Fatalf("destination conflict move = %d %s, want 409", resp.StatusCode, payload)
+		}
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("destination-conflict move leaked pending remap intent")
+		}
+
+		// Simulated crashed uncommitted move whose target does NOT exist in CPA must be discarded without moving SourceIcon.
+		ghostMove := pendingConnectionRemap{
+			ID:                                "ghost-move-1",
+			Kind:                              pendingRemapMove,
+			Committed:                         false,
+			SourceFamily:                      "codex",
+			SourceID:                          "codex-0",
+			SourceCount:                       1,
+			TargetFamily:                      openAICompatibilityFamily,
+			ExpectedCompatName:                "never-written",
+			ExpectedCompatEndpointFingerprint: providerEndpointFingerprint(fixture.handler.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), "https://src.test/v1"),
+			ExpectedKeys:                      []pendingRemapKeySpec{{KeyFingerprint: providerKeyFingerprint(fixture.handler.cipher, openAICompatibilityFamily, "never-written", "sk-move")}},
+			IsGroupedMove:                     true,
+			Positions:                         map[int]int{0: 0},
+		}
+		if err := fixture.handler.preparePendingConnectionRemap(ctx, &ghostMove); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("unapplied prepared move intent was not discarded during recovery")
+		}
+		icons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		if icons["codex-0"] != "SourceIcon" {
+			t.Fatalf("discarded move altered source overlays: %#v", icons)
+		}
+	})
 }

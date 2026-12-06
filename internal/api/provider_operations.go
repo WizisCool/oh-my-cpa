@@ -288,6 +288,20 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 					replaceKeys = true
 					nextKeys = []management.APIKeyEntry{{APIKey: apiKey}}
 					nextMoves = map[int]int{}
+					for oi, old := range entry.APIKeyEntries {
+						if strings.TrimSpace(old.APIKey) == apiKey {
+							nextMoves[oi] = 0
+							break
+						}
+					}
+					if len(nextMoves) == 0 {
+						for li, legacyKey := range entry.LegacyAPIKeys {
+							if strings.TrimSpace(legacyKey) == apiKey {
+								nextMoves[len(entry.APIKeyEntries)+li] = 0
+								break
+							}
+						}
+					}
 					if originalKeyCount > 1 {
 						requiresConfirmation = true
 					} else if originalKeyCount == 1 {
@@ -299,6 +313,9 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 				}
 				if req.isConnection && requiresConfirmation {
 					if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, true); err != nil {
+						return err
+					}
+					if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
 						return err
 					}
 				}
@@ -390,7 +407,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 }
 
 func (h *Handler) deleteProvider(ctx context.Context, client *management.Client, id string, audit providerAudit) (map[string]any, error) {
-	return h.deleteProviderWithGuard(ctx, client, id, false, "", nil, audit)
+	return h.deleteProviderWithGuard(ctx, client, id, false, "", "", nil, audit)
 }
 
 func (h *Handler) deleteOpenAICompatibilityConnection(
@@ -398,10 +415,11 @@ func (h *Handler) deleteOpenAICompatibilityConnection(
 	client *management.Client,
 	id string,
 	expectedName string,
+	expectedAuthIndex string,
 	expectedAuthIndexes []string,
 	audit providerAudit,
 ) (map[string]any, error) {
-	return h.deleteProviderWithGuard(ctx, client, id, true, expectedName, expectedAuthIndexes, audit)
+	return h.deleteProviderWithGuard(ctx, client, id, true, expectedName, expectedAuthIndex, expectedAuthIndexes, audit)
 }
 
 func (h *Handler) deleteProviderWithGuard(
@@ -410,6 +428,7 @@ func (h *Handler) deleteProviderWithGuard(
 	id string,
 	isConnection bool,
 	expectedName string,
+	expectedAuthIndex string,
 	expectedAuthIndexes []string,
 	audit providerAudit,
 ) (map[string]any, error) {
@@ -448,7 +467,7 @@ func (h *Handler) deleteProviderWithGuard(
 					if err := (patchProviderStatusRequest{ExpectedName: expectedName}).verifyName(entry.Name); err != nil {
 						return err
 					}
-					if err := verifyConnectionMembership(h.openAICompatMemberTokens(entry), "", expectedAuthIndexes, true); err != nil {
+					if err := verifyConnectionMembership(h.openAICompatMemberTokens(entry), expectedAuthIndex, expectedAuthIndexes, true); err != nil {
 						return err
 					}
 				}

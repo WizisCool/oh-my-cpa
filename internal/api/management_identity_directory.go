@@ -26,6 +26,9 @@ type providerRuntimeKey struct {
 	authIndex     string
 	liveAuthIndex string
 	apiKey        string
+	baseURL       string
+	proxyURL      string
+	weight        *int
 }
 
 type identityArchiveTracker struct {

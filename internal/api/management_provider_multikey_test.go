@@ -24,6 +24,7 @@ func TestConfigProviderSavesEveryKey(t *testing.T) {
 				fixture := newProviderTestFixture(t)
 				family := string(spec.Family)
 				fixture.state.mu.Lock()
+				fixture.state.storedGroups = map[string][]map[string]any{}
 				*fixture.state.providerList(family) = []map[string]any{
 					{"api-key": "fixture-existing", "auth-index": "fixture-index", "base-url": "https://existing.test", "websockets": true},
 					{"api-key": "fixture-neighbour", "auth-index": "neighbour-index", "base-url": "https://neighbour.test"},
@@ -245,6 +246,9 @@ func TestConfigProviderMultiKeySaveSafety(t *testing.T) {
 	})
 	t.Run("metadata failure reports partial commit", func(t *testing.T) {
 		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{}
+		fixture.state.mu.Unlock()
 		if err := fixture.handler.repo.PutPreference(context.Background(), repository.PreferenceProviderNames, "invalid JSON"); err != nil {
 			t.Fatal(err)
 		}
@@ -969,9 +973,551 @@ func TestGroupedNativeConnectionsLifecycleSecurityAndMetadata(t *testing.T) {
 		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
 			t.Fatalf("stale compat connection delete status=%d body=%s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
 		}
-		resp, body = doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true&expected_name=relay&expected_auth_indexes=oa-1&expected_auth_indexes=oa-2", "")
+		// Mismatching expected_auth_index must also be refused even when expected_name and expected_auth_indexes match.
+		resp, body = doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true&expected_name=relay&expected_auth_index=oa-wrong&expected_auth_indexes=oa-1&expected_auth_indexes=oa-2", "")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("mismatched expected_auth_index compat delete status=%d body=%s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		resp, body = doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true&expected_name=relay&expected_auth_index=oa-1&expected_auth_indexes=oa-1&expected_auth_indexes=oa-2", "")
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("confirmed compat connection delete status=%d body=%s", resp.StatusCode, body)
+		}
+	})
+}
+
+func TestGroupedConnectionsRound1SafetyRegressions(t *testing.T) {
+	t.Run("unindexed_native_membership_tokens_scoped_to_endpoint", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{"name": "ep-a", "base-url": "https://a.example.test/v1", "keys": []any{map[string]any{"api-key": "sk-shared"}}},
+				{"name": "ep-b", "base-url": "https://b.example.test/v1", "keys": []any{map[string]any{"api-key": "sk-shared"}}},
+			},
+		}
+		fixture.state.codexProviders = []map[string]any{
+			{"api-key": "sk-shared", "base-url": "https://a.example.test/v1"},
+			{"api-key": "sk-shared", "base-url": "https://b.example.test/v1"},
+		}
+		fixture.state.mu.Unlock()
+
+		resp, body := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET connections = %d %s", resp.StatusCode, body)
+		}
+		var list ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatal(err)
+		}
+		var conns []ProviderItemDTO
+		for _, item := range list.Providers {
+			if item.Family == "codex" {
+				conns = append(conns, item)
+			}
+		}
+		if len(conns) != 2 || len(conns[0].MembershipTokens) != 1 || len(conns[1].MembershipTokens) != 1 {
+			t.Fatalf("expected 2 unindexed codex connections with tokens, got %+v", conns)
+		}
+		tokA, tokB := conns[0].MembershipTokens[0], conns[1].MembershipTokens[0]
+		if !strings.HasPrefix(tokA, "hmac:") || !strings.HasPrefix(tokB, "hmac:") || tokA == tokB {
+			t.Fatalf("expected distinct endpoint-scoped hmac tokens, got %q vs %q", tokA, tokB)
+		}
+
+		// Delete connection 0 legitimately.
+		resp, body = doJSON(t, fixture.client, http.MethodDelete,
+			fmt.Sprintf("%s%s/codex-0?connection=true&expected_auth_indexes=%s", fixture.baseURL, providersEndpoint, tokA), "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("delete conn 0 = %d %s", resp.StatusCode, body)
+		}
+		// Ensure surviving conn 1 (now at codex-0) remains unindexed in runtime.
+		fixture.state.mu.Lock()
+		fixture.state.codexProviders[0]["auth-index"] = ""
+		fixture.state.mu.Unlock()
+
+		// A stale replay of conn 0's token against codex-0 (now conn 1 at ep-b) must return 409 provider_stale_identity.
+		resp, body = doJSON(t, fixture.client, http.MethodDelete,
+			fmt.Sprintf("%s%s/codex-0?connection=true&expected_auth_indexes=%s", fixture.baseURL, providersEndpoint, tokA), "")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("cross-endpoint stale token delete = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+	})
+
+	t.Run("unindexed_compat_duplicates_distinguished_by_proxy_and_refused_when_identical", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			openAICompatibilityFamily: {{
+				"name":     "disabled-relay",
+				"base-url": "https://relay.example.test/v1",
+				"disabled": true,
+				"keys": []any{
+					map[string]any{"api-key": "sk-dup", "proxy-url": "http://proxy-a.test:8080"},
+					map[string]any{"api-key": "sk-dup", "proxy-url": "http://proxy-b.test:8080"},
+				},
+			}},
+		}
+		fixture.state.oaiProviders = []map[string]any{{
+			"name":     "disabled-relay",
+			"base-url": "https://relay.example.test/v1",
+			"disabled": true,
+			"api-key-entries": []map[string]any{
+				{"api-key": "sk-dup", "proxy-url": "http://proxy-a.test:8080"},
+				{"api-key": "sk-dup", "proxy-url": "http://proxy-b.test:8080"},
+			},
+		}}
+		fixture.state.mu.Unlock()
+
+		resp, body := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET connections = %d %s", resp.StatusCode, body)
+		}
+		var list ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatal(err)
+		}
+		var conn ProviderItemDTO
+		for _, item := range list.Providers {
+			if item.ID == "openai-compat-0" {
+				conn = item
+			}
+		}
+		if len(conn.MembershipTokens) != 2 || conn.MembershipTokens[0] == conn.MembershipTokens[1] {
+			t.Fatalf("expected distinct proxy-scoped tokens, got %v", conn.MembershipTokens)
+		}
+
+		// Simulate another session swapping the two proxy entries.
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups[openAICompatibilityFamily][0]["keys"] = []any{
+			map[string]any{"api-key": "sk-dup", "proxy-url": "http://proxy-b.test:8080"},
+			map[string]any{"api-key": "sk-dup", "proxy-url": "http://proxy-a.test:8080"},
+		}
+		fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+			{"api-key": "sk-dup", "proxy-url": "http://proxy-b.test:8080"},
+			{"api-key": "sk-dup", "proxy-url": "http://proxy-a.test:8080"},
+		}
+		fixture.state.mu.Unlock()
+
+		tokensJSON, _ := json.Marshal(conn.MembershipTokens)
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			fmt.Sprintf(`{"family":"openai-compatibility","expected_name":"disabled-relay","expected_auth_indexes":%s,"name":"disabled-relay","base_url":"https://relay.example.test/v1","disabled":true,"keys":[{"source_index":0,"api_key":"","proxy_url":"http://proxy-a.test:8080"}]}`, tokensJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("swapped unindexed proxy edit = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+
+		// Indistinguishable identical unindexed duplicates must be refused for destructive edits.
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups[openAICompatibilityFamily][0]["keys"] = []any{
+			map[string]any{"api-key": "sk-dup"},
+			map[string]any{"api-key": "sk-dup"},
+		}
+		fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+			{"api-key": "sk-dup"},
+			{"api-key": "sk-dup"},
+		}
+		fixture.state.mu.Unlock()
+
+		resp, body = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET indistinguishable duplicates = %d %s", resp.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range list.Providers {
+			if item.ID == "openai-compat-0" {
+				conn = item
+			}
+		}
+		dupTokensJSON, _ := json.Marshal(conn.MembershipTokens)
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			fmt.Sprintf(`{"family":"openai-compatibility","expected_name":"disabled-relay","expected_auth_indexes":%s,"name":"disabled-relay","base_url":"https://relay.example.test/v1","disabled":true,"keys":[{"source_index":0,"api_key":""}]}`, dupTokensJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("indistinguishable duplicate destructive edit = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+	})
+
+	t.Run("implicit_gemini_group_settings_save_allows_distinct_relay_twin_and_conflicts_official", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"gemini": {
+				{"name": "gem-official", "keys": []any{map[string]any{"api-key": "sk-gem-shared"}}},
+				{"name": "gem-relay", "base-url": "https://relay.test/v1", "keys": []any{map[string]any{"api-key": "sk-gem-shared"}}},
+			},
+		}
+		fixture.state.geminiProviders = []map[string]any{
+			{"api-key": "sk-gem-shared", "auth-index": "ga-1", "base-url": "https://generativelanguage.googleapis.com"},
+			{"api-key": "sk-gem-shared", "auth-index": "ga-2", "base-url": "https://relay.test/v1"},
+		}
+		fixture.state.mu.Unlock()
+
+		// Settings-only save of implicit Gemini group must succeed despite sibling relay group using same key.
+		resp, body := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-0?connection=true",
+			`{"family":"gemini","name":"Gemini Official","base_url":"https://generativelanguage.googleapis.com","priority":5,"expected_auth_index":"ga-1","expected_auth_indexes":["ga-1"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("implicit Gemini save with distinct relay sibling = %d %s", resp.StatusCode, body)
+		}
+		// Creating a new group with explicit official URL and the same key must still conflict (409 provider_credential_exists).
+		resp, body = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint,
+			`{"family":"gemini","name":"Dup Official","base_url":"https://generativelanguage.googleapis.com/","keys":[{"api_key":"sk-gem-shared"}]}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerCredentialExistsCode) {
+			t.Fatalf("explicit official duplicate create = %d %s, want 409 %s", resp.StatusCode, body, providerCredentialExistsCode)
+		}
+	})
+
+	t.Run("shrink_update_waits_for_runtime_shift_and_commits_immediately_when_fresh", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{"name": "grp-1", "base-url": "https://a.test/v1", "keys": []any{map[string]any{"api-key": "k-a"}, map[string]any{"api-key": "k-b"}}},
+				{"name": "grp-2", "base-url": "https://c.test/v1", "keys": []any{map[string]any{"api-key": "k-c"}}},
+			},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "k-a", "auth-index": "ca-1"},
+			{"api-key": "k-b", "auth-index": "cb-2"},
+			{"api-key": "k-c", "auth-index": "cc-3"},
+		})
+		fixture.state.mu.Unlock()
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, `{"codex-0":"OpenAI","codex-2":"Anthropic"}`); err != nil {
+			t.Fatal(err)
+		}
+
+		// Simulate CPA persisting shrink [a,b]->[a] while runtime still lags [a,b,c].
+		nextSpec := pendingRemapKeySpec{
+			KeyFingerprint:      providerKeyFingerprint(fixture.handler.cipher, "codex", "", "k-c"),
+			EndpointFingerprint: providerEndpointFingerprint(fixture.handler.cipher, management.ConfigFamilyCodex, "https://c.test/v1"),
+		}
+		fixture.handler.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
+			Kind:            pendingRemapUpdate,
+			TargetFamily:    "codex",
+			ExpectedIndex:   0,
+			OldSize:         2,
+			ExpectedNextKey: &nextSpec,
+			ExpectedKeys:    buildPendingRemapKeysForNative(fixture.handler.cipher, management.ConfigFamilyCodex, []management.ConfigAPIKey{{APIKey: "k-a", BaseURL: "https://a.test/v1"}}),
+			Positions:       map[int]int{0: 0},
+			Edit:            persistedMetadataEdit{Name: "Shrunk"},
+		})
+
+		// Stored has [[a],[c]] but runtime still has [a,b,c]: must NOT shift c's icon onto b's slot!
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups["codex"][0]["keys"] = []any{map[string]any{"api-key": "k-a"}}
+		fixture.state.mu.Unlock()
+
+		resp, body := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET while runtime lags shrink = %d %s", resp.StatusCode, body)
+		}
+		if !fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("shrink remap committed prematurely while removed key b still occupied runtime slot 1")
+		}
+		gotIcons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		if gotIcons["codex-2"] != "Anthropic" || gotIcons["codex-1"] != "" {
+			t.Fatalf("neighbor icon shifted prematurely while runtime lagged: %#v", gotIcons)
+		}
+
+		// Once runtime reloads to [a,c], reconciliation shifts c's icon to codex-1 and drains remap.
+		fixture.state.mu.Lock()
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], fixture.state.codexProviders)
+		fixture.state.mu.Unlock()
+
+		resp, body = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET after runtime reload = %d %s", resp.StatusCode, body)
+		}
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("shrink remap did not drain after runtime reloaded [a,c]")
+		}
+		gotIcons, _ = fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		if gotIcons["codex-0"] != "OpenAI" || gotIcons["codex-1"] != "Anthropic" || gotIcons["codex-2"] != "" {
+			t.Fatalf("neighbor icon after verified shrink = %#v", gotIcons)
+		}
+	})
+
+	t.Run("grouped_create_rejects_adjacent_singleton_groups", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{"name": "solo-1", "base-url": "https://pair.test/v1", "keys": []any{map[string]any{"api-key": "sk-p1"}}},
+				{"name": "solo-2", "base-url": "https://pair.test/v1", "keys": []any{map[string]any{"api-key": "sk-p2"}}},
+			},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], nil)
+		fixture.state.mu.Unlock()
+
+		fixture.handler.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
+			Kind:         pendingRemapCreate,
+			TargetFamily: "codex",
+			ExpectedKeys: buildPendingRemapKeysForNative(fixture.handler.cipher, management.ConfigFamilyCodex, []management.ConfigAPIKey{
+				{APIKey: "sk-p1", BaseURL: "https://pair.test/v1"},
+				{APIKey: "sk-p2", BaseURL: "https://pair.test/v1"},
+			}),
+			Edit: persistedMetadataEdit{Name: "Single Group"},
+		})
+
+		_, _ = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if !fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("grouped create reconciliation accepted two adjacent singleton groups as one 2-key group")
+		}
+	})
+
+	t.Run("write_ahead_intent_pre_patch_failure_post_readback_sqlite_failure_and_refused_discard", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{"name": "grp-1", "base-url": "https://a.test/v1", "keys": []any{map[string]any{"api-key": "k-a"}}},
+				{"name": "grp-2", "base-url": "https://b.test/v1", "keys": []any{map[string]any{"api-key": "k-b"}}},
+			},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "k-a", "auth-index": "ca-1"},
+			{"api-key": "k-b", "auth-index": "cb-2"},
+		})
+		fixture.state.mu.Unlock()
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, `{"codex-0":"OpenAI","codex-1":"Anthropic"}`); err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Pre-PATCH SQLite write failure aborts BEFORE CPA is touched.
+		if _, err := fixture.handler.repo.SQL().Exec(`CREATE TRIGGER block_prefs_insert BEFORE INSERT ON ui_preferences BEGIN SELECT RAISE(ABORT, 'blocked'); END; CREATE TRIGGER block_prefs_update BEFORE UPDATE ON ui_preferences BEGIN SELECT RAISE(ABORT, 'blocked'); END;`); err != nil {
+			t.Fatal(err)
+		}
+		resp, body := doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint,
+			`{"family":"codex","name":"Blocked","base_url":"https://new.test/v1","keys":[{"api_key":"k-new"}]}`)
+		if resp.StatusCode != http.StatusInternalServerError {
+			t.Fatalf("pre-PATCH sqlite failure status = %d %s, want 500", resp.StatusCode, body)
+		}
+		fixture.state.mu.Lock()
+		putsBefore := fixture.state.putCount
+		fixture.state.mu.Unlock()
+		if putsBefore != 0 {
+			t.Fatalf("CPA was mutated despite pre-PATCH SQLite failure: putCount=%d", putsBefore)
+		}
+		if _, err := fixture.handler.repo.SQL().Exec(`DROP TRIGGER block_prefs_insert; DROP TRIGGER block_prefs_update;`); err != nil {
+			t.Fatal(err)
+		}
+
+		// 2. Post-readback SQLite failure during grouped resize retains durable intent in SQLite + RAM and recovers later.
+		triggered := false
+		fixture.handler.beforeProviderNamesSave = func() {
+			if triggered {
+				return
+			}
+			triggered = true
+			_, _ = fixture.handler.repo.SQL().Exec(`CREATE TRIGGER block_prefs_insert BEFORE INSERT ON ui_preferences BEGIN SELECT RAISE(ABORT, 'post-readback failure'); END; CREATE TRIGGER block_prefs_update BEFORE UPDATE ON ui_preferences BEGIN SELECT RAISE(ABORT, 'post-readback failure'); END;`)
+		}
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"codex","name":"Expanded","base_url":"https://a.test/v1","expected_auth_index":"ca-1","expected_auth_indexes":["ca-1"],"keys":[{"source_index":0,"api_key":""},{"api_key":"k-a2"}]}`)
+		fixture.handler.beforeProviderNamesSave = nil
+		if resp.StatusCode != http.StatusInternalServerError || !strings.Contains(string(body), providerPartialCommitCode) {
+			t.Fatalf("post-readback sqlite failure status = %d %s, want 500 %s", resp.StatusCode, body, providerPartialCommitCode)
+		}
+		if !fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("pending remap was lost after post-readback SQLite failure")
+		}
+		// Unblock SQLite and verify recovery on next GET commits remapped icons and clears intent.
+		if _, err := fixture.handler.repo.SQL().Exec(`DROP TRIGGER block_prefs_insert; DROP TRIGGER block_prefs_update;`); err != nil {
+			t.Fatal(err)
+		}
+		resp, body = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("recovery GET = %d %s", resp.StatusCode, body)
+		}
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("pending remap did not clear after recovery")
+		}
+		gotIcons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		gotNames, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+		if gotIcons["codex-0"] != "OpenAI" || gotIcons["codex-2"] != "Anthropic" || gotNames["codex-0"] != "Expanded" || gotNames["codex-1"] != "Expanded" {
+			t.Fatalf("recovered metadata mismatch: icons=%#v names=%#v", gotIcons, gotNames)
+		}
+
+		// 3. Interrupted uncommitted intent (Committed=false) whose PATCH CPA never persisted is discarded without shifting overlays.
+		refusedIntent := pendingConnectionRemap{
+			ID:                     "refused-prepared-1",
+			Kind:                   pendingRemapUpdate,
+			Committed:              false,
+			BeforeGroupFingerprint: "hmac:before-fake",
+			AfterGroupFingerprint:  "hmac:after-never-written",
+			TargetFamily:           "codex",
+			ExpectedIndex:          0,
+			OldSize:                2,
+			ExpectedKeys:           buildPendingRemapKeysForNative(fixture.handler.cipher, management.ConfigFamilyCodex, []management.ConfigAPIKey{{APIKey: "k-never", BaseURL: "https://a.test/v1"}}),
+			Positions:              map[int]int{},
+			Edit:                   persistedMetadataEdit{Name: "Should Not Apply"},
+		}
+		if err := fixture.handler.preparePendingConnectionRemap(ctx, &refusedIntent); err != nil {
+			t.Fatal(err)
+		}
+		resp, body = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET after refused prepared intent = %d %s", resp.StatusCode, body)
+		}
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("refused uncommitted intent was not discarded on recovery")
+		}
+		gotNames, _ = fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+		if gotNames["codex-0"] != "Expanded" {
+			t.Fatalf("refused intent mutated overlays: %#v", gotNames)
+		}
+	})
+
+	t.Run("group_base_url_projected_over_key0_override_and_preserves_implicit_default", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":     "explicit-grp",
+				"base-url": "https://group-default.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "ck-1", "base-url": "https://key0-override.test/v1"},
+					map[string]any{"api-key": "ck-2"},
+				},
+			}},
+			"gemini": {{
+				"name": "implicit-grp",
+				"keys": []any{
+					map[string]any{"api-key": "gk-1", "base-url": "https://key0-gem-relay.test/v1"},
+					map[string]any{"api-key": "gk-2"},
+				},
+			}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "ck-1", "auth-index": "ca-1"},
+			{"api-key": "ck-2", "auth-index": "ca-2"},
+		})
+		fixture.state.geminiProviders = []map[string]any{
+			{"api-key": "gk-1", "auth-index": "ga-1", "base-url": "https://key0-gem-relay.test/v1"},
+			{"api-key": "gk-2", "auth-index": "ga-2", "base-url": "https://generativelanguage.googleapis.com"},
+		}
+		fixture.state.mu.Unlock()
+
+		resp, body := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET connections = %d %s", resp.StatusCode, body)
+		}
+		var list ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatal(err)
+		}
+		byID := make(map[string]ProviderItemDTO, len(list.Providers))
+		for _, item := range list.Providers {
+			byID[item.ID] = item
+		}
+		if byID["codex-0"].BaseURL != "https://group-default.test/v1" {
+			t.Fatalf("codex-0 BaseURL = %q, want group default https://group-default.test/v1", byID["codex-0"].BaseURL)
+		}
+		if byID["gemini-0"].BaseURL != "https://generativelanguage.googleapis.com" {
+			t.Fatalf("gemini-0 BaseURL = %q, want implicit official endpoint", byID["gemini-0"].BaseURL)
+		}
+
+		// Saving an unrelated field on gemini-0 must preserve the group's implicit default and key 0's override.
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-0?connection=true",
+			`{"family":"gemini","name":"Gemini Implicit","base_url":"https://generativelanguage.googleapis.com","priority":3,"expected_auth_index":"ga-1","expected_auth_indexes":["ga-1","ga-2"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("gemini unrelated save = %d %s", resp.StatusCode, body)
+		}
+		fixture.state.mu.Lock()
+		gemGroup := fixture.state.storedGroups["gemini"][0]
+		gemKey0 := gemGroup["keys"].([]any)[0].(map[string]any)
+		fixture.state.mu.Unlock()
+		if _, hasGroupURL := gemGroup["base-url"]; hasGroupURL {
+			t.Fatalf("implicit Gemini group gained explicit base-url: %#v", gemGroup["base-url"])
+		}
+		if gemKey0["base-url"] != "https://key0-gem-relay.test/v1" {
+			t.Fatalf("key 0 base-url override lost: %#v", gemKey0["base-url"])
+		}
+	})
+
+	t.Run("compat_single_api_key_save_preserves_pin_for_unchanged_key_and_clears_for_new_key", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		fixture.state.mu.Lock()
+		fixture.state.oaiProviders = []map[string]any{{
+			"name":     "ds-single",
+			"base-url": "https://api.deepseek.com/v1",
+			"api-key-entries": []map[string]any{
+				{"api-key": "sk-unchanged", "auth-index": "oa-1"},
+			},
+		}}
+		fixture.state.mu.Unlock()
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderBalancePins, `{"openai-compat-0":"0"}`); err != nil {
+			t.Fatal(err)
+		}
+
+		// Save with single api_key unchanged -> pin "0" preserved.
+		resp, body := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			`{"family":"openai-compatibility","expected_name":"ds-single","expected_auth_indexes":["oa-1"],"name":"ds-single","base_url":"https://api.deepseek.com/v1","api_key":"sk-unchanged"}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("single api_key unchanged save = %d %s", resp.StatusCode, body)
+		}
+		pins, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderBalancePins)
+		if pins["openai-compat-0"] != "0" {
+			t.Fatalf("pin dropped on unchanged single api_key save: %#v", pins)
+		}
+
+		// Save with genuinely new single api_key -> pin cleared.
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			`{"family":"openai-compatibility","expected_name":"ds-single","expected_auth_indexes":["oa-1"],"name":"ds-single","base_url":"https://api.deepseek.com/v1","api_key":"sk-brand-new"}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("single api_key rotated save = %d %s", resp.StatusCode, body)
+		}
+		pins, _ = fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderBalancePins)
+		if pins["openai-compat-0"] != "" {
+			t.Fatalf("pin was not cleared for genuinely new api_key: %#v", pins)
+		}
+	})
+
+	t.Run("positional_overlay_put_refuses_stale_body_after_reconciliation_shifts_positions", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{"name": "grp-1", "base-url": "https://a.test/v1", "keys": []any{map[string]any{"api-key": "k-1"}, map[string]any{"api-key": "k-2"}}},
+				{"name": "grp-2", "base-url": "https://b.test/v1", "keys": []any{map[string]any{"api-key": "k-neighbor"}}},
+			},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], nil)
+		fixture.state.mu.Unlock()
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, `{"codex-0":"OpenAI","codex-1":"Anthropic"}`); err != nil {
+			t.Fatal(err)
+		}
+		fixture.handler.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
+			Kind:          pendingRemapUpdate,
+			TargetFamily:  "codex",
+			ExpectedIndex: 0,
+			OldSize:       1,
+			ExpectedKeys: buildPendingRemapKeysForNative(fixture.handler.cipher, management.ConfigFamilyCodex, []management.ConfigAPIKey{
+				{APIKey: "k-1", BaseURL: "https://a.test/v1"},
+				{APIKey: "k-2", BaseURL: "https://a.test/v1"},
+			}),
+			Positions: map[int]int{0: 0},
+		})
+
+		// Caller submits pre-reconciliation icon map with neighbor still at codex-1:
+		// reconciliation moves Anthropic -> codex-2 and MUST reject the stale PUT with 409!
+		resp, body := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+"/omc/api/v1/preferences/provider_icons",
+			`{"codex-0":"Google","codex-1":"Anthropic"}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("stale icon PUT after reconciliation = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		gotIcons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		if gotIcons["codex-0"] != "OpenAI" || gotIcons["codex-2"] != "Anthropic" || gotIcons["codex-1"] != "" {
+			t.Fatalf("stale icon PUT overwrote reconciled map: %#v", gotIcons)
+		}
+
+		// Subsequent PUT using the reloaded positions succeeds.
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+"/omc/api/v1/preferences/provider_icons",
+			`{"codex-0":"Google","codex-2":"Anthropic"}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("reloaded icon PUT = %d %s", resp.StatusCode, body)
 		}
 	})
 }

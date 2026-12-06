@@ -257,9 +257,10 @@ type projectedConfigState struct {
 }
 
 type pendingProviderToggle struct {
-	Disabled        bool     `json:"disabled"`
-	Seq             uint64   `json:"seq"`
-	ExpectedMembers []string `json:"expected_members,omitempty"`
+	Disabled                bool     `json:"disabled"`
+	Seq                     uint64   `json:"seq"`
+	ExpectedMembers         []string `json:"expected_members,omitempty"`
+	ExpectedKeyFingerprints []string `json:"expected_key_fingerprints,omitempty"`
 }
 
 func clonePendingProviderToggles(src map[string]pendingProviderToggle) map[string]pendingProviderToggle {
@@ -269,6 +270,7 @@ func clonePendingProviderToggles(src map[string]pendingProviderToggle) map[strin
 	dst := make(map[string]pendingProviderToggle, len(src))
 	for k, v := range src {
 		v.ExpectedMembers = slices.Clone(v.ExpectedMembers)
+		v.ExpectedKeyFingerprints = slices.Clone(v.ExpectedKeyFingerprints)
 		dst[k] = v
 	}
 	return dst
@@ -834,8 +836,14 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 					return management.ErrConfigChanged
 				}
 				if len(toggle.ExpectedMembers) > 0 {
-					if err := verifyConnectionMembership(h.openAICompatMemberTokens(liveEntries[matchedIdx]), "", toggle.ExpectedMembers, false); err != nil {
-						return err
+					actualTokens := h.openAICompatMemberTokens(liveEntries[matchedIdx])
+					if err := verifyConnectionMembership(actualTokens, "", toggle.ExpectedMembers, false); err != nil {
+						liveFPs := h.openAICompatStoredKeyFingerprints(liveEntries[matchedIdx])
+						if len(toggle.ExpectedKeyFingerprints) == 0 ||
+							!slices.Equal(liveFPs, toggle.ExpectedKeyFingerprints) ||
+							!isSelfToggleTokenTransition(actualTokens, toggle.ExpectedMembers) {
+							return err
+						}
 					}
 				}
 				liveEntries[matchedIdx].Disabled = toggle.Disabled
@@ -1668,6 +1676,8 @@ func projectProviderItemsFromRaw(
 				authIndex:     k.AuthIndex,
 				liveAuthIndex: k.AuthIndex,
 				apiKey:        k.APIKey,
+				proxyURL:      k.ProxyURL,
+				weight:        k.Weight,
 			})
 			keyEntries = append(keyEntries, ProviderKeyEntryDTO{
 				ConnectionPool:          providerPoolSettingsDTO(k.ConnectionPool),

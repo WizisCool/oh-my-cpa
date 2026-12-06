@@ -74,8 +74,12 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 		existingFlat := flattenKeyGroups(target)
 		for _, rawKey := range converted.Group.RawKeys {
 			apiKey := stringField(rawKey["api-key"])
+			effectiveBaseURL := strings.TrimSpace(stringField(rawKey["base-url"]))
+			if effectiveBaseURL == "" {
+				effectiveBaseURL = groupBaseURL
+			}
 			for _, existing := range existingFlat {
-				if isSameResolvedStoredKey(ConfigKeyFamily(targetFamily), existing.fields, apiKey, groupBaseURL, "") {
+				if isSameResolvedStoredKey(ConfigKeyFamily(targetFamily), existing.fields, apiKey, effectiveBaseURL, "") {
 					return 0, 0, ErrProviderDestinationConflict
 				}
 			}

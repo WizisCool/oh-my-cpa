@@ -173,6 +173,7 @@ func (h *Handler) deleteManagementProvider(writer http.ResponseWriter, request *
 				client,
 				id,
 				query.Get("expected_name"),
+				query.Get("expected_auth_index"),
 				expectedAuthIndexes,
 				audit,
 			)

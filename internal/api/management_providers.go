@@ -113,6 +113,7 @@ type ProviderItemDTO struct {
 }
 
 type providerConnectionDefaults struct {
+	BaseURL        string
 	Prefix         string
 	Priority       *int
 	Headers        map[string]string
@@ -180,11 +181,21 @@ func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.
 	anchorCustomName := ""
 	for i, entry := range entries {
 		isGroupContinuation := i > 0 && management.SameConfigKeyGroup(entries[i-1], entry)
+		rawAnchorKey := entry.StoredKeyRaw()
 		var defaults *providerConnectionDefaults
 		if !isGroupContinuation {
 			if groupDefaults, ok, err := entry.StoredGroupDefaults(); err == nil && ok {
+				groupBaseURL := strings.TrimSpace(groupDefaults.BaseURL)
+				if groupBaseURL == "" {
+					if !rawKeyHasBaseURLOverride(rawAnchorKey) {
+						groupBaseURL = strings.TrimSpace(entry.ProviderRuntimeView().BaseURL)
+					} else {
+						groupBaseURL = management.CanonicalFamilyEndpoint(spec.Family, "")
+					}
+				}
 				groupModels, groupModelEntries := configProviderModels(groupDefaults.Models)
 				defaults = &providerConnectionDefaults{
+					BaseURL:        groupBaseURL,
 					Prefix:         groupDefaults.Prefix,
 					Priority:       groupDefaults.Priority,
 					Headers:        maps.Clone(groupDefaults.Headers),
@@ -233,6 +244,7 @@ func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.
 				authIndex:     entry.AuthIndex,
 				liveAuthIndex: entry.AuthIndex,
 				apiKey:        entry.APIKey,
+				baseURL:       entry.BaseURL,
 			}}
 		}
 
@@ -409,6 +421,7 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher 
 				item.ConnectionMemberIDs = []string{item.ID}
 			}
 			if shared := item.connectionDefaults; shared != nil {
+				item.BaseURL = shared.BaseURL
 				item.Prefix = shared.Prefix
 				item.Priority = shared.Priority
 				item.Models = shared.Models
@@ -455,7 +468,11 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher 
 		}
 		tokens := make([]string, len(connections[i].runtimeKeys))
 		for k, rk := range connections[i].runtimeKeys {
-			tokens[k] = providerMemberToken(cipher, connections[i].Family, connections[i].UpstreamName, rk.liveAuthIndex, rk.apiKey)
+			if connections[i].Family == openAICompatibilityFamily {
+				tokens[k] = providerCompatMemberToken(cipher, connections[i].UpstreamName, rk.liveAuthIndex, rk.apiKey, rk.proxyURL, rk.weight)
+			} else {
+				tokens[k] = providerNativeMemberToken(cipher, management.ConfigKeyFamily(connections[i].Family), rk.liveAuthIndex, rk.apiKey, rk.baseURL)
+			}
 		}
 		connections[i].MembershipTokens = tokens
 	}
@@ -683,6 +700,8 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 					authIndex:     k.AuthIndex,
 					liveAuthIndex: k.AuthIndex,
 					apiKey:        k.APIKey,
+					proxyURL:      k.ProxyURL,
+					weight:        k.Weight,
 				})
 				keyEntries = append(keyEntries, ProviderKeyEntryDTO{
 					ConnectionPool:          providerPoolSettingsDTO(k.ConnectionPool),

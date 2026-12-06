@@ -161,7 +161,7 @@ func (h *Handler) patchManagementProviderStatus(writer http.ResponseWriter, requ
 func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Client, req patchProviderStatusRequest) error {
 	if spec, ok := lookupProviderConfigFamily(req.Family); ok {
 		if req.isConnection {
-			return h.mutateConfigKeyConnection(ctx, client, spec, req.Index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, _ []management.ConfigAPIKey) (*management.StoredConfigKeyGroup, error) {
+			return h.mutateConfigKeyConnection(ctx, client, spec, req.Index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, _ []management.ConfigAPIKey, _ *management.ConfigAPIKey) (*management.StoredConfigKeyGroup, error) {
 				if req.beforeWrite != nil {
 					if err := req.beforeWrite(ctx); err != nil {
 						return nil, err
@@ -172,7 +172,7 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 				}
 				management.ApplyGroupDisabledState(&storedGroup, req.Disabled)
 				return &storedGroup, nil
-			}, nil)
+			}, nil, nil)
 		}
 		return h.writeConfigKeyProviderStatus(ctx, client, spec, req)
 	}
@@ -323,10 +323,15 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			}
 			state.ProviderToggleSeq++
 			selector := openAIToggleSelector(req.Index, state.OpenAICompat[req.Index].Name)
+			var expectedKeyFPs []string
+			if len(req.ExpectedAuthIndexes) > 0 {
+				expectedKeyFPs = h.openAICompatStoredKeyFingerprints(state.OpenAICompat[req.Index])
+			}
 			state.PendingOpenAIToggles[selector] = pendingProviderToggle{
-				Disabled:        req.Disabled,
-				Seq:             state.ProviderToggleSeq,
-				ExpectedMembers: slices.Clone(req.ExpectedAuthIndexes),
+				Disabled:                req.Disabled,
+				Seq:                     state.ProviderToggleSeq,
+				ExpectedMembers:         slices.Clone(req.ExpectedAuthIndexes),
+				ExpectedKeyFingerprints: expectedKeyFPs,
 			}
 			return nil
 		})

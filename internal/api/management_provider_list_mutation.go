@@ -39,10 +39,10 @@ func (h *Handler) appendOpenAICompatibilityGated(
 // family is a runtime value, so a new credential list needs no new code path.
 
 // appendConfigKeyProviders saves every submitted credential as one CPA v8
-// configuration group in a single write window, verifies the created runtime
-// positions (and Vertex OpenAPI policy) via post-write readback before
-// returning IDs or writing local metadata, and records a durable pending remap
-// if CPA readback fails or lags behind the committed stored configuration.
+// configuration group in a single write window, persisting a write-ahead remap
+// intent before patching CPA, verifying the created single stored group (and
+// Vertex OpenAPI policy) via post-write readback, and committing local
+// metadata + clearing the intent in one atomic SQLite transaction.
 func (h *Handler) appendConfigKeyProviders(
 	ctx context.Context,
 	client *management.Client,
@@ -54,31 +54,49 @@ func (h *Handler) appendConfigKeyProviders(
 	expectedKeys := buildPendingRemapKeysForNative(h.cipher, spec.Family, expectedEntries)
 	expectedVertex := buildPendingVertexExpectations(h.cipher, spec.Family, expectedEntries)
 	var createdIDs []string
+	var intent pendingConnectionRemap
 	err := gatedProviderListWrite(h, ctx, []string{string(spec.Family)},
 		func(context.Context) (struct{}, error) { return struct{}{}, nil },
 		func(ctx context.Context, _ struct{}) error {
 			_, err := client.AppendConfigKeyGroup(ctx, spec.Family, group, func(existing []management.ConfigAPIKey) error {
-				return verifyConfigProviderKeys(existing, expectedEntries, -1)
+				if err := verifyConfigProviderKeys(spec.Family, existing, expectedEntries, -1); err != nil {
+					return err
+				}
+				candidate := pendingConnectionRemap{
+					Kind:                  pendingRemapCreate,
+					Committed:             false,
+					AfterGroupFingerprint: storedConfigKeyGroupFingerprint(h.cipher, group),
+					TargetFamily:          string(spec.Family),
+					ExpectedKeys:          expectedKeys,
+					ExpectedVertex:        expectedVertex,
+					Edit:                  persistedEditFrom(meta),
+				}
+				if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
+					return err
+				}
+				intent = candidate
+				return nil
 			})
 			if err != nil {
-				return providerConnectionError(err)
+				mapped := providerConnectionError(err)
+				if intent.ID != "" && isDefinitiveCPARefusal(mapped) {
+					h.discardPendingConnectionRemap(ctx, intent.ID)
+				}
+				return mapped
 			}
+			h.markPendingConnectionRemapCommittedInMemory(intent.ID)
 			return nil
 		},
 		func(*struct{}) error { return nil },
 		func(ctx context.Context, _ struct{}) error {
-			actualStart, applied, isReadErr, matched := h.verifyNativeTailReadback(ctx, client, spec, expectedKeys, expectedVertex, true)
+			readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
+			actualStart, applied, isReadErr, matched := h.verifyNativeTailReadback(readCtx, client, spec, expectedKeys, expectedVertex, false)
 			if !matched && isReadErr {
-				actualStart, applied, _, matched = h.verifyNativeTailReadback(ctx, client, spec, expectedKeys, expectedVertex, true)
+				actualStart, applied, _, matched = h.verifyNativeTailReadback(readCtx, client, spec, expectedKeys, expectedVertex, false)
 			}
+			readCancel()
 			if !matched {
-				h.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
-					Kind:           pendingRemapCreate,
-					TargetFamily:   string(spec.Family),
-					ExpectedKeys:   expectedKeys,
-					ExpectedVertex: expectedVertex,
-					Edit:           persistedEditFrom(meta),
-				})
+				h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
 				return newProviderWriteErrorWithCode(
 					http.StatusBadGateway,
 					"the created connection could not be matched to the credentials CPA reports; reload before retrying",
@@ -89,7 +107,18 @@ func (h *Handler) appendConfigKeyProviders(
 			for pos := range createdIDs {
 				createdIDs[pos] = fmt.Sprintf("%s%d", spec.IDPrefix, actualStart+pos)
 			}
-			return h.applyProviderMetadataForIDs(ctx, "", createdIDs, meta)
+			extraDocs, err := h.pendingRemapsDocExcluding(intent.ID)
+			if err != nil {
+				return err
+			}
+			sqliteCtx, sqliteCancel := context.WithTimeout(context.WithoutCancel(ctx), providerMetadataWriteTimeout)
+			defer sqliteCancel()
+			if err := h.applyProviderMetadataForIDsWithExtras(sqliteCtx, "", createdIDs, meta, extraDocs); err != nil {
+				h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
+				return err
+			}
+			h.removePendingConnectionRemapInMemory(intent.ID)
+			return nil
 		})
 	if err != nil {
 		return nil, err
@@ -123,7 +152,7 @@ func (h *Handler) mutateConfigKeyProviders(
 			if err != nil {
 				return err
 			}
-			if err := verifyConfigProviderKeys(*list, entries, index); err != nil {
+			if err := verifyConfigProviderKeys(spec.Family, *list, entries, index); err != nil {
 				return err
 			}
 			(*list)[index] = entries[0]

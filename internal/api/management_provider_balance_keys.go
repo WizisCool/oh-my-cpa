@@ -86,11 +86,43 @@ func (h *Handler) loadProviderBalanceKeys(ctx context.Context) (map[string]strin
 	return keys, nil
 }
 
+// resolveGroupedBalanceKey resolves the OpenRouter account key for a grouped
+// connection. The anchor row's stored key is authoritative; when absent, a
+// single unambiguous legacy key stored on continuation member(s) is reused.
+// Distinct keys across continuation members report ambiguous == true so callers
+// never silently pick one or expose either secret.
+func resolveGroupedBalanceKey(memberIDs []string, keys map[string]string) (key string, ambiguous bool) {
+	if len(memberIDs) == 0 || len(keys) == 0 {
+		return "", false
+	}
+	if anchorKey := keys[memberIDs[0]]; anchorKey != "" {
+		return anchorKey, false
+	}
+	found := ""
+	for _, id := range memberIDs[1:] {
+		candidate := keys[id]
+		if candidate == "" {
+			continue
+		}
+		if found == "" {
+			found = candidate
+		} else if found != candidate {
+			return "", true
+		}
+	}
+	return found, false
+}
+
 // attachProviderBalanceKeyMasks reports, for each provider, whether a balance key is stored and
-// its mask. The key itself never leaves the server.
+// its mask. The key itself never leaves the server. For grouped connections, the anchor row's
+// stored key is authoritative and a single unambiguous legacy continuation key is preserved.
 func attachProviderBalanceKeyMasks(items []ProviderItemDTO, keys map[string]string) {
 	for index := range items {
-		if key := keys[items[index].ID]; key != "" {
+		memberIDs := items[index].ConnectionMemberIDs
+		if len(memberIDs) == 0 {
+			memberIDs = []string{items[index].ID}
+		}
+		if key, ambiguous := resolveGroupedBalanceKey(memberIDs, keys); key != "" && !ambiguous {
 			items[index].BalanceKeyConfigured = true
 			items[index].BalanceKeyMask = security.MaskSecret(key)
 		}

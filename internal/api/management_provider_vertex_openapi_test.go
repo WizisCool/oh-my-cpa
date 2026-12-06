@@ -233,3 +233,64 @@ func TestVertexGroupedUpdateReadFailureQueuesAndRecoversOnlyAfterBothChecksPass(
 		t.Fatalf("Vertex remap metadata mismatch: icons=%#v names=%#v", gotIcons, gotNames)
 	}
 }
+
+func TestVertexGroupedReadbackRequiresRuntimeOpenAPIMatch(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	ctx := context.Background()
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"vertex": {{
+			"name": "vx-group",
+			"keys": []any{
+				map[string]any{"api-key": "vx-rt-1", "openapi": true, "openapi-location": "us-central1"},
+			},
+		}},
+	}
+	// Stored group already has openapi=true/us-central1, while runtime lags with openapi=false/global.
+	*fixture.state.providerList("vertex") = []map[string]any{
+		{"api-key": "vx-rt-1", "auth-index": "va-1", "openapi": false, "openapi-location": "global"},
+	}
+	fixture.state.mu.Unlock()
+
+	wantOpenAPI := true
+	fixture.handler.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
+		Kind:          pendingRemapUpdate,
+		TargetFamily:  "vertex",
+		ExpectedIndex: 0,
+		OldSize:       1,
+		ExpectedKeys:  buildPendingRemapKeysForNative(fixture.handler.cipher, management.ConfigFamilyVertex, []management.ConfigAPIKey{{APIKey: "vx-rt-1"}}),
+		ExpectedVertex: buildPendingVertexExpectations(fixture.handler.cipher, management.ConfigFamilyVertex, []management.ConfigAPIKey{
+			{APIKey: "vx-rt-1", OpenAPI: &wantOpenAPI, OpenAPILocation: "us-central1"},
+		}),
+		Positions: map[int]int{0: 0},
+		Edit:      persistedMetadataEdit{Name: "Vertex Runtime Verified"},
+	})
+
+	// While runtime disagrees with stored group, remap must remain pending.
+	resp, raw := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET while vertex runtime disagrees = %d %s", resp.StatusCode, raw)
+	}
+	if !fixture.handler.hasPendingConnectionRemaps(ctx) {
+		t.Fatal("Vertex remap cleared even though runtime OpenAPI disagreed with stored group")
+	}
+
+	// Once runtime matches openapi=true/us-central1, reconciliation drains and commits metadata.
+	fixture.state.mu.Lock()
+	*fixture.state.providerList("vertex") = []map[string]any{
+		{"api-key": "vx-rt-1", "auth-index": "va-1", "openapi": true, "openapi-location": "us-central1"},
+	}
+	fixture.state.mu.Unlock()
+
+	resp, raw = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET after vertex runtime matches = %d %s", resp.StatusCode, raw)
+	}
+	if fixture.handler.hasPendingConnectionRemaps(ctx) {
+		t.Fatal("Vertex remap stayed pending after both stored and runtime matched")
+	}
+	gotNames, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+	if gotNames["vertex-0"] != "Vertex Runtime Verified" {
+		t.Fatalf("vertex-0 name = %q, want Vertex Runtime Verified", gotNames["vertex-0"])
+	}
+}

@@ -269,15 +269,24 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 		}
 	}
 	var releaseProviderGate func()
-	if isPositionalProviderOverlay(key) && h.hasPendingConnectionRemaps(request.Context()) {
+	if isPositionalProviderOverlay(key) {
 		if err := h.providerWrites.acquire(request.Context()); err != nil {
 			writeProviderWriteError(writer, err)
 			return
 		}
-		reconcileErr := h.reconcilePendingConnectionRemapsLocked(request.Context())
+		didReconcile, reconcileErr := h.reconcilePendingConnectionRemapsWithStatusLocked(request.Context())
 		if reconcileErr != nil {
 			h.providerWrites.release()
 			writeProviderWriteError(writer, reconcileErr)
+			return
+		}
+		if didReconcile {
+			h.providerWrites.release()
+			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
+				http.StatusConflict,
+				"provider positions changed after reconciliation; reload and retry",
+				providerStaleIdentityCode,
+			))
 			return
 		}
 		releaseProviderGate = h.providerWrites.release

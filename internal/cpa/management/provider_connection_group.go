@@ -187,6 +187,16 @@ func (e ConfigAPIKey) StoredGroupDefaults() (ConfigAPIKey, bool, error) {
 	return defaults, true, nil
 }
 
+// StoredGroup returns a deep clone of the full stored v8 group object this
+// entry belongs to, or nil when unmatched.
+func (e ConfigAPIKey) StoredGroup() *StoredConfigKeyGroup {
+	if e.origin == nil {
+		return nil
+	}
+	group := StoredConfigKeyGroupFromMap(e.origin.group)
+	return &group
+}
+
 // StoredGroupRaw returns a deep clone of the stored group object (excluding
 // "keys") that this entry belongs to, or nil when unmatched.
 func (e ConfigAPIKey) StoredGroupRaw() map[string]any {
@@ -306,6 +316,21 @@ func stringsToAnySlice(values []string) []any {
 	return out
 }
 
+// StoredKeyGroups returns the raw stored CPA v8 configuration groups for
+// family (including "openai-compatibility"). An absent family returns an empty
+// slice and nil error.
+func (c *Client) StoredKeyGroups(ctx context.Context, family ConfigKeyFamily) ([]StoredConfigKeyGroup, error) {
+	raw, err := c.storedKeyGroups(ctx, family.GroupsPath())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]StoredConfigKeyGroup, len(raw))
+	for i, group := range raw {
+		out[i] = StoredConfigKeyGroupFromMap(group)
+	}
+	return out, nil
+}
+
 // AppendConfigKeyGroup appends one new v8 credential group to a native family
 // without rewriting or dropping any existing stored groups (including inactive
 // credentials). The caller holds the provider write gate.
@@ -353,7 +378,7 @@ func (c *Client) MutateConfigKeyGroup(
 	ctx context.Context,
 	family ConfigKeyFamily,
 	index int,
-	mutate func(liveGroup []ConfigAPIKey, storedGroup StoredConfigKeyGroup, others []ConfigAPIKey) (*StoredConfigKeyGroup, error),
+	mutate func(liveGroup []ConfigAPIKey, storedGroup StoredConfigKeyGroup, others []ConfigAPIKey, nextNeighbor *ConfigAPIKey) (*StoredConfigKeyGroup, error),
 ) error {
 	ctx = WithBackupReason(ctx, BackupReasonProviderKeys)
 	stored, err := c.keepStoredConfig(ctx)
@@ -388,7 +413,13 @@ func (c *Client) MutateConfigKeyGroup(
 	others := append(slices.Clone(runtime[:start]), runtime[end:]...)
 	others = append(others, storedConfigKeyIdentities(groups, groupPos)...)
 
-	replacement, err := mutate(entries[start:end], storedGroup, others)
+	var nextNeighbor *ConfigAPIKey
+	if end < len(entries) {
+		neighbor := entries[end]
+		nextNeighbor = &neighbor
+	}
+
+	replacement, err := mutate(entries[start:end], storedGroup, others, nextNeighbor)
 	if err != nil {
 		return err
 	}

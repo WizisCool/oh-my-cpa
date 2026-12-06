@@ -333,8 +333,9 @@ func (h *Handler) applyOpenAICompatibilityMetadata(ctx context.Context, id strin
 	return nil
 }
 
-// moveProviderMetadata shifts the source family's positional overlays and moves
-// metadata to the destination in the same local transaction.
+// moveProviderMetadataWithExtras shifts the source family's positional overlays
+// and moves metadata (plus any extra preference documents such as the cleared
+// pending-remap list) to the destination in one local SQLite transaction.
 //
 // When keyMoves is nil (ungrouped legacy move), every destination ID receives
 // the source row's metadata, preserving existing API behavior.
@@ -348,10 +349,6 @@ func (h *Handler) applyOpenAICompatibilityMetadata(ctx context.Context, id strin
 //   - credential-owned overlays (websites, test models, balance keys) preserve
 //     each retained source credential's value onto newIDs[keyMoves[k]] after
 //     clearing destination slots, then apply any explicit edit on newIDs[0].
-func (h *Handler) moveProviderMetadata(ctx context.Context, oldID string, sourceCount int, newIDs []string, keyMoves map[int]int, edit providerMetadataEdit) error {
-	return h.moveProviderMetadataWithExtras(ctx, oldID, sourceCount, newIDs, keyMoves, edit, nil)
-}
-
 func (h *Handler) moveProviderMetadataWithExtras(ctx context.Context, oldID string, sourceCount int, newIDs []string, keyMoves map[int]int, edit providerMetadataEdit, extraDocs map[string]string) error {
 	family, index, err := parseProviderID(oldID)
 	if err != nil {

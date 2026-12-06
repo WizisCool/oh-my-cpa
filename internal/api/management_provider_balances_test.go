@@ -1266,3 +1266,235 @@ func TestProviderBalancesSkipsDisabledExceptExplicitDrawerQuery(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+func TestGroupedProviderBalancesPerMemberEndpointClassificationAndLegacyOpenRouterKeys(t *testing.T) {
+	t.Run("mixed_endpoint_group_never_sends_relay_key_to_deepseek_and_control_sends_both", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{
+					"name":     "mixed-ds-relay",
+					"base-url": "https://api.deepseek.com/v1",
+					"keys": []any{
+						map[string]any{"api-key": "sk-ds-primary"},
+						map[string]any{"api-key": "sk-relay-sibling", "base-url": "https://relay.example.test/v1"},
+					},
+				},
+				{
+					"name":     "mixed-relay-ds",
+					"base-url": "https://relay.example.test/v1",
+					"keys": []any{
+						map[string]any{"api-key": "sk-relay-first"},
+						map[string]any{"api-key": "sk-ds-second", "base-url": "https://api.deepseek.com/v1"},
+					},
+				},
+				{
+					"name":     "both-ds",
+					"base-url": "https://api.deepseek.com/v1",
+					"keys": []any{
+						map[string]any{"api-key": "sk-ds-ctrl-0"},
+						map[string]any{"api-key": "sk-ds-ctrl-1"},
+					},
+				},
+			},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], nil)
+		fixture.state.mu.Unlock()
+
+		var (
+			mu          sync.Mutex
+			calledAuths []string
+		)
+		fixture.handler.outboundTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			calledAuths = append(calledAuths, req.Header.Get("Authorization"))
+			mu.Unlock()
+			return jsonHTTPResponse(http.StatusOK, `{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"9.50","granted_balance":"0.00","topped_up_balance":"9.50"}]}`), nil
+		})
+
+		// 1. GET /balances?connection=true classifies each key by its own member endpoint and preserves group-relative indices.
+		resp, rawBody := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"/balances?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET grouped balances = %d %s", resp.StatusCode, rawBody)
+		}
+		var listed ProviderBalancesResponseDTO
+		if err := json.Unmarshal(rawBody, &listed); err != nil {
+			t.Fatal(err)
+		}
+		byID := make(map[string]ProviderBalanceItemDTO, len(listed.Providers))
+		for _, item := range listed.Providers {
+			byID[item.ProviderID] = item
+		}
+		if len(byID["codex-0"].Keys) != 1 || byID["codex-0"].Keys[0].KeyIndex != 0 {
+			t.Fatalf("mixed-ds-relay keys = %+v, want only key_index 0", byID["codex-0"].Keys)
+		}
+		if len(byID["codex-2"].Keys) != 1 || byID["codex-2"].Keys[0].KeyIndex != 1 {
+			t.Fatalf("mixed-relay-ds keys = %+v, want only key_index 1", byID["codex-2"].Keys)
+		}
+		if len(byID["codex-4"].Keys) != 2 || byID["codex-4"].Keys[0].KeyIndex != 0 || byID["codex-4"].Keys[1].KeyIndex != 1 {
+			t.Fatalf("both-ds control keys = %+v, want key_index 0 and 1", byID["codex-4"].Keys)
+		}
+
+		// 2. Refresh all grouped connections sends ONLY official DeepSeek keys (never relay keys!).
+		resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh?connection=true", `{}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST grouped balances refresh = %d %s", resp.StatusCode, rawBody)
+		}
+		mu.Lock()
+		gotAuths := slices.Clone(calledAuths)
+		calledAuths = nil
+		mu.Unlock()
+		slices.Sort(gotAuths)
+		wantAuths := []string{
+			"Bearer sk-ds-ctrl-0",
+			"Bearer sk-ds-ctrl-1",
+			"Bearer sk-ds-primary",
+			"Bearer sk-ds-second",
+		}
+		if !slices.Equal(gotAuths, wantAuths) {
+			t.Fatalf("queried DeepSeek auths = %v, want %v (relay keys must never be sent)", gotAuths, wantAuths)
+		}
+
+		// 3. Key-specific refresh on mixed-relay-ds (codex-2): key_index 1 succeeds, key_index 0 (relay) returns 404.
+		resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh?connection=true",
+			`{"provider_id":"codex-2","key_index":0}`)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("relay key_index=0 refresh = %d %s, want 404", resp.StatusCode, rawBody)
+		}
+		resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh?connection=true",
+			`{"provider_id":"codex-2","key_index":1}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("deepseek key_index=1 refresh = %d %s, want 200", resp.StatusCode, rawBody)
+		}
+		mu.Lock()
+		singleAuths := slices.Clone(calledAuths)
+		mu.Unlock()
+		if !slices.Equal(singleAuths, []string{"Bearer sk-ds-second"}) {
+			t.Fatalf("key_index=1 refresh auths = %v, want [Bearer sk-ds-second]", singleAuths)
+		}
+	})
+
+	t.Run("openrouter_anchor_authoritative_single_legacy_reused_and_conflicting_legacy_refused", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{
+					"name":     "or-anchor-wins",
+					"base-url": "https://openrouter.ai/api/v1",
+					"keys":     []any{map[string]any{"api-key": "sk-or-a1"}, map[string]any{"api-key": "sk-or-a2"}},
+				},
+				{
+					"name":     "or-legacy-single",
+					"base-url": "https://openrouter.ai/api/v1",
+					"keys":     []any{map[string]any{"api-key": "sk-or-b1"}, map[string]any{"api-key": "sk-or-b2"}},
+				},
+				{
+					"name":     "or-legacy-conflict",
+					"base-url": "https://openrouter.ai/api/v1",
+					"keys":     []any{map[string]any{"api-key": "sk-or-c1"}, map[string]any{"api-key": "sk-or-c2"}, map[string]any{"api-key": "sk-or-c3"}},
+				},
+			},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], nil)
+		fixture.state.mu.Unlock()
+
+		seal := func(plain string) string {
+			s, err := fixture.handler.sealProviderBalanceKey(plain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}
+		balanceKeysDoc, _ := json.Marshal(map[string]string{
+			"codex-0": seal("sk-or-mgmt-anchor"),
+			"codex-1": seal("sk-or-mgmt-old-ignored"),
+			"codex-3": seal("sk-or-mgmt-legacy-single"),
+			"codex-5": seal("sk-or-mgmt-conflict-1"),
+			"codex-6": seal("sk-or-mgmt-conflict-2"),
+		})
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderBalanceKeys, string(balanceKeysDoc)); err != nil {
+			t.Fatal(err)
+		}
+
+		var (
+			mu          sync.Mutex
+			calledAuths []string
+		)
+		fixture.handler.outboundTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			calledAuths = append(calledAuths, req.Header.Get("Authorization"))
+			mu.Unlock()
+			return jsonHTTPResponse(http.StatusOK, `{"data":{"total_credits":100.0,"total_usage":25.0}}`), nil
+		})
+
+		// 1. GET /providers?connection=true shows masks for anchor-wins and legacy-single,
+		// and does not mark conflicting-legacy configured or leak either secret.
+		resp, rawBody := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true&include_keys=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET grouped providers = %d %s", resp.StatusCode, rawBody)
+		}
+		if strings.Contains(string(rawBody), "sk-or-mgmt-") {
+			t.Fatalf("raw OpenRouter management key leaked in provider list: %s", rawBody)
+		}
+		var provList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(rawBody, &provList); err != nil {
+			t.Fatal(err)
+		}
+		provByID := make(map[string]ProviderItemDTO, len(provList.Providers))
+		for _, item := range provList.Providers {
+			provByID[item.ID] = item
+		}
+		if !provByID["codex-0"].BalanceKeyConfigured || !provByID["codex-2"].BalanceKeyConfigured {
+			t.Fatalf("expected anchor and single-legacy OpenRouter connections configured: codex-0=%+v codex-2=%+v", provByID["codex-0"], provByID["codex-2"])
+		}
+		if provByID["codex-4"].BalanceKeyConfigured || provByID["codex-4"].BalanceKeyMask != "" {
+			t.Fatalf("conflicting legacy OpenRouter connection must not silently pick a key: %+v", provByID["codex-4"])
+		}
+
+		// 2. Bulk GET /balances?connection=true includes codex-0 & codex-2 and omits ambiguous codex-4.
+		resp, rawBody = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"/balances?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET grouped balances = %d %s", resp.StatusCode, rawBody)
+		}
+		var balList ProviderBalancesResponseDTO
+		if err := json.Unmarshal(rawBody, &balList); err != nil {
+			t.Fatal(err)
+		}
+		if len(balList.Providers) != 2 || balList.Providers[0].ProviderID != "codex-0" || balList.Providers[1].ProviderID != "codex-2" {
+			t.Fatalf("grouped OpenRouter GET list = %+v, want [codex-0, codex-2]", balList.Providers)
+		}
+
+		// 3. Targeted GET and POST refresh on conflicting codex-4 return 409 provider_balance_key_ambiguous without outbound calls or key leakage.
+		resp, rawBody = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"/balances?connection=true&provider_id=codex-4")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(rawBody), providerBalanceKeyAmbiguousCode) {
+			t.Fatalf("targeted GET conflicting OpenRouter = %d %s, want 409 %s", resp.StatusCode, rawBody, providerBalanceKeyAmbiguousCode)
+		}
+		resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh?connection=true", `{"provider_id":"codex-4"}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(rawBody), providerBalanceKeyAmbiguousCode) {
+			t.Fatalf("targeted POST conflicting OpenRouter = %d %s, want 409 %s", resp.StatusCode, rawBody, providerBalanceKeyAmbiguousCode)
+		}
+		if strings.Contains(string(rawBody), "sk-or-mgmt-") {
+			t.Fatalf("raw OpenRouter key leaked in 409 error: %s", rawBody)
+		}
+
+		// 4. Bulk POST refresh queries anchor key for codex-0 and single legacy key for codex-2, never querying ambiguous codex-4.
+		resp, rawBody = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint+"/balances/refresh?connection=true", `{}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("bulk POST grouped OpenRouter = %d %s", resp.StatusCode, rawBody)
+		}
+		mu.Lock()
+		gotAuths := slices.Clone(calledAuths)
+		mu.Unlock()
+		slices.Sort(gotAuths)
+		wantAuths := []string{
+			"Bearer sk-or-mgmt-anchor",
+			"Bearer sk-or-mgmt-legacy-single",
+		}
+		if !slices.Equal(gotAuths, wantAuths) {
+			t.Fatalf("OpenRouter refresh auths = %v, want %v", gotAuths, wantAuths)
+		}
+	})
+}

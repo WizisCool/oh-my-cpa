@@ -40,9 +40,7 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 
 	ids := []string{}
 	sourceCount := 1
-	var expectedCompatName string
-	var expectedKeys []pendingRemapKeySpec
-	var expectedVertex []pendingVertexKeyExpectation
+	var intent pendingConnectionRemap
 	// Nil keyMoves signals an ungrouped legacy move; a non-nil map (including an
 	// empty map when every credential was replaced) signals a grouped connection
 	// move whose balance pin and credential overlays follow retained keys.
@@ -62,50 +60,67 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 				if err != nil {
 					return management.ProviderFamilyEntry{}, err
 				}
+				candidate := pendingConnectionRemap{
+					Kind:          pendingRemapMove,
+					Committed:     false,
+					SourceFamily:  sourceFamily,
+					SourceID:      id,
+					SourceCount:   sourceCount,
+					TargetFamily:  targetFamily,
+					IsGroupedMove: req.isConnection,
+					Positions:     maps.Clone(keyMoves),
+					Edit:          persistedEditFrom(meta),
+				}
 				if converted.Compatibility != nil {
-					expectedCompatName = strings.TrimSpace(converted.Compatibility.Name)
-					expectedKeys = buildPendingRemapKeysForCompat(h.cipher, expectedCompatName, *converted.Compatibility)
+					compatName := strings.TrimSpace(converted.Compatibility.Name)
+					candidate.ExpectedCompatName = compatName
+					candidate.ExpectedCompatEndpointFingerprint = providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), converted.Compatibility.BaseURL)
+					candidate.ExpectedKeys = buildPendingRemapKeysForCompat(h.cipher, compatName, *converted.Compatibility)
 				} else {
 					expectedEntries, err := expectedEntriesFromMoveTarget(converted)
 					if err != nil {
 						return management.ProviderFamilyEntry{}, err
 					}
-					expectedKeys = buildPendingRemapKeysForNative(h.cipher, spec.Family, expectedEntries)
-					expectedVertex = buildPendingVertexExpectations(h.cipher, spec.Family, expectedEntries)
+					if converted.Group != nil {
+						candidate.AfterGroupFingerprint = storedConfigKeyGroupFingerprint(h.cipher, *converted.Group)
+					}
+					candidate.ExpectedKeys = buildPendingRemapKeysForNative(h.cipher, spec.Family, expectedEntries)
+					candidate.ExpectedVertex = buildPendingVertexExpectations(h.cipher, spec.Family, expectedEntries)
 				}
+				if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
+					return management.ProviderFamilyEntry{}, err
+				}
+				intent = candidate
 				return converted, nil
 			})
-			if errors.Is(err, management.ErrProviderNotFound) {
-				return newProviderWriteError(http.StatusNotFound, err.Error())
+			if err != nil {
+				mapped := err
+				if errors.Is(err, management.ErrProviderNotFound) {
+					mapped = newProviderWriteError(http.StatusNotFound, err.Error())
+				} else if errors.Is(err, management.ErrProviderSourceConflict) {
+					mapped = newProviderWriteErrorWithCode(http.StatusConflict, err.Error(), providerStaleIdentityCode)
+				} else if errors.Is(err, management.ErrProviderDestinationConflict) {
+					mapped = newProviderWriteError(http.StatusConflict, err.Error())
+				}
+				if intent.ID != "" && isDefinitiveCPARefusal(mapped) {
+					h.discardPendingConnectionRemap(ctx, intent.ID)
+				}
+				return mapped
 			}
-			if errors.Is(err, management.ErrProviderSourceConflict) {
-				return newProviderWriteErrorWithCode(http.StatusConflict, err.Error(), providerStaleIdentityCode)
-			}
-			if errors.Is(err, management.ErrProviderDestinationConflict) {
-				return newProviderWriteError(http.StatusConflict, err.Error())
-			}
-			return err
+			h.markPendingConnectionRemapCommittedInMemory(intent.ID)
+			return nil
 		},
 		func(*struct{}) error { return nil },
 		func(ctx context.Context, _ struct{}) error {
+			readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
 			if targetFamily == openAICompatibilityFamily {
-				actualStart, isReadErr, matched := h.verifyCompatTailReadback(ctx, client, expectedCompatName, expectedKeys)
+				actualStart, applied, isReadErr, matched := h.verifyCompatTailReadback(readCtx, client, intent.ExpectedCompatName, intent.ExpectedCompatEndpointFingerprint, intent.ExpectedKeys)
 				if !matched && isReadErr {
-					actualStart, _, matched = h.verifyCompatTailReadback(ctx, client, expectedCompatName, expectedKeys)
+					actualStart, applied, _, matched = h.verifyCompatTailReadback(readCtx, client, intent.ExpectedCompatName, intent.ExpectedCompatEndpointFingerprint, intent.ExpectedKeys)
 				}
+				readCancel()
 				if !matched {
-					h.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
-						Kind:               pendingRemapMove,
-						SourceFamily:       sourceFamily,
-						SourceID:           id,
-						SourceCount:        sourceCount,
-						TargetFamily:       targetFamily,
-						ExpectedCompatName: expectedCompatName,
-						ExpectedKeys:       expectedKeys,
-						IsGroupedMove:      req.isConnection,
-						Positions:          maps.Clone(keyMoves),
-						Edit:               persistedEditFrom(meta),
-					})
+					h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
 					return newProviderWriteErrorWithCode(
 						http.StatusBadGateway,
 						"the moved connection could not be matched to the credentials CPA reports; reload before retrying",
@@ -113,25 +128,30 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 					)
 				}
 				ids = []string{fmt.Sprintf("%s%d", openAICompatIDPrefix, actualStart)}
-				return h.moveProviderMetadata(ctx, id, sourceCount, ids, keyMoves, meta)
+				effectiveKeyMoves := keyMoves
+				if req.isConnection {
+					effectiveKeyMoves = composeSourceMoves(keyMoves, invertIndexMap(applied))
+				}
+				extraDocs, err := h.pendingRemapsDocExcluding(intent.ID)
+				if err != nil {
+					return err
+				}
+				sqliteCtx, sqliteCancel := context.WithTimeout(context.WithoutCancel(ctx), providerMetadataWriteTimeout)
+				defer sqliteCancel()
+				if err := h.moveProviderMetadataWithExtras(sqliteCtx, id, sourceCount, ids, effectiveKeyMoves, meta, extraDocs); err != nil {
+					h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
+					return err
+				}
+				h.removePendingConnectionRemapInMemory(intent.ID)
+				return nil
 			}
-			actualStart, applied, isReadErr, matched := h.verifyNativeTailReadback(ctx, client, spec, expectedKeys, expectedVertex, true)
+			actualStart, applied, isReadErr, matched := h.verifyNativeTailReadback(readCtx, client, spec, intent.ExpectedKeys, intent.ExpectedVertex, !req.isConnection)
 			if !matched && isReadErr {
-				actualStart, applied, _, matched = h.verifyNativeTailReadback(ctx, client, spec, expectedKeys, expectedVertex, true)
+				actualStart, applied, _, matched = h.verifyNativeTailReadback(readCtx, client, spec, intent.ExpectedKeys, intent.ExpectedVertex, !req.isConnection)
 			}
+			readCancel()
 			if !matched {
-				h.recordPendingConnectionRemap(ctx, pendingConnectionRemap{
-					Kind:           pendingRemapMove,
-					SourceFamily:   sourceFamily,
-					SourceID:       id,
-					SourceCount:    sourceCount,
-					TargetFamily:   targetFamily,
-					ExpectedKeys:   expectedKeys,
-					ExpectedVertex: expectedVertex,
-					IsGroupedMove:  req.isConnection,
-					Positions:      maps.Clone(keyMoves),
-					Edit:           persistedEditFrom(meta),
-				})
+				h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
 				return newProviderWriteErrorWithCode(
 					http.StatusBadGateway,
 					"the moved connection could not be matched to the credentials CPA reports; reload before retrying",
@@ -146,7 +166,18 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 			if req.isConnection {
 				effectiveKeyMoves = composeSourceMoves(keyMoves, invertIndexMap(applied))
 			}
-			return h.moveProviderMetadata(ctx, id, sourceCount, ids, effectiveKeyMoves, meta)
+			extraDocs, err := h.pendingRemapsDocExcluding(intent.ID)
+			if err != nil {
+				return err
+			}
+			sqliteCtx, sqliteCancel := context.WithTimeout(context.WithoutCancel(ctx), providerMetadataWriteTimeout)
+			defer sqliteCancel()
+			if err := h.moveProviderMetadataWithExtras(sqliteCtx, id, sourceCount, ids, effectiveKeyMoves, meta, extraDocs); err != nil {
+				h.persistPendingConnectionRemapCommittedBestEffort(ctx, intent.ID)
+				return err
+			}
+			h.removePendingConnectionRemapInMemory(intent.ID)
+			return nil
 		})
 	if err != nil {
 		h.notifyPricingAfterPartialCommit(err)
@@ -322,6 +353,9 @@ func (h *Handler) convertStoredGroupMove(
 		if err := verifyConnectionMembership(actualTokens, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, true); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
+		if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
+			return management.ProviderFamilyEntry{}, err
+		}
 	}
 
 	allDisabled := len(liveGroup) > 0
@@ -338,7 +372,7 @@ func (h *Handler) convertStoredGroupMove(
 	}
 
 	if targetFamily == openAICompatibilityFamily {
-		if err := verifyStoredGroupMovableToCompatibility(storedGroup, liveGroup, resolved, req, allDisabled); err != nil {
+		if err := verifyStoredGroupMovableToCompatibility(sourceFamily, storedGroup, liveGroup, resolved, req, allDisabled); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
 		return buildCompatibilityFromStoredGroup(storedGroup, liveGroup, resolved, req, models, policy, allDisabled)
@@ -350,6 +384,7 @@ func (h *Handler) convertStoredGroupMove(
 // and per-key raw overrides before any conversion or shared policy rewrite,
 // refusing migrations that openai-compatibility cannot represent without data loss.
 func verifyStoredGroupMovableToCompatibility(
+	sourceFamily management.ConfigKeyFamily,
 	storedGroup management.StoredConfigKeyGroup,
 	liveGroup []management.ConfigAPIKey,
 	resolved []submittedMoveKey,
@@ -403,12 +438,12 @@ func verifyStoredGroupMovableToCompatibility(
 		}
 	}
 
-	// 4. Per-key headers, prefix, priority, or models overrides cannot be
-	// represented in CPA's OpenAICompatibilityAPIKey schema.
+	// 4. Per-key base-url, headers, prefix, priority, or models overrides cannot
+	// be represented in CPA's OpenAICompatibilityAPIKey schema.
 	for _, idx := range retained {
 		rawKey := storedGroup.RawKeys[idx]
-		if hasUnsupportedCompatibilityKeyOverrides(rawKey, storedGroup.RawGroup) {
-			return newProviderWriteErrorWithCode(http.StatusBadRequest, "per-key headers, prefix, priority, or model overrides cannot be represented in OpenAI compatibility", providerKeyOverridesUnsupportedCode)
+		if hasUnsupportedCompatibilityKeyOverrides(sourceFamily, rawKey, storedGroup.RawGroup) {
+			return newProviderWriteErrorWithCode(http.StatusBadRequest, "per-key endpoint, headers, prefix, priority, or model overrides cannot be represented in OpenAI compatibility", providerKeyOverridesUnsupportedCode)
 		}
 	}
 
@@ -437,9 +472,16 @@ func hasDistinctRawKeyPolicyOverride(rawKey map[string]any, effective, groupDefa
 	return false
 }
 
-func hasUnsupportedCompatibilityKeyOverrides(rawKey, rawGroup map[string]any) bool {
+func hasUnsupportedCompatibilityKeyOverrides(sourceFamily management.ConfigKeyFamily, rawKey, rawGroup map[string]any) bool {
 	if rawKey == nil {
 		return false
+	}
+	if keyURLVal, hasURL := rawKey["base-url"]; hasURL && keyURLVal != nil {
+		keyURL, _ := keyURLVal.(string)
+		groupURL, _ := rawGroup["base-url"].(string)
+		if management.CanonicalFamilyEndpoint(sourceFamily, keyURL) != management.CanonicalFamilyEndpoint(sourceFamily, groupURL) {
+			return true
+		}
 	}
 	for _, field := range []string{"headers", "prefix", "priority", "models"} {
 		val, has := rawKey[field]
@@ -703,7 +745,7 @@ func filterCommonKeyFields(src map[string]any, targetFamily string, caps provide
 		return dst, nil
 	}
 	allowed := []string{
-		"api-key", "priority", "prefix", "proxy-url", "weight", "headers",
+		"api-key", "base-url", "priority", "prefix", "proxy-url", "weight", "headers",
 		"excluded-models", "disable-cooling", "request-retry", "connection-pool",
 	}
 	if caps.hasErrorRules {
@@ -795,6 +837,9 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 	}
 	if requiresConfirmation {
 		if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, true); err != nil {
+			return management.ProviderFamilyEntry{}, err
+		}
+		if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
 	}

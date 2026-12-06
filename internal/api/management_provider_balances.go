@@ -41,6 +41,7 @@ var (
 	errInvalidBalanceKeyIndex      = errors.New("key_index must not be negative")
 	errBalanceKeyNotFound          = errors.New("provider key not found")
 	errProviderBalanceDisabled     = errors.New("provider is disabled")
+	errProviderBalanceKeyAmbiguous = errors.New("multiple legacy balance keys exist on members of this connection; save the connection's account key to resolve")
 
 	balanceCurrencyPattern = regexp.MustCompile(`^[A-Z]{2,10}$`)
 	balanceDecimalPattern  = regexp.MustCompile(`^-?\d+(?:\.\d+)?$`)
@@ -194,6 +195,7 @@ type balanceProviderTarget struct {
 // @Param connection query boolean false "Return balance observations by CPA configuration group"
 // @Success 200 {object} ProviderBalancesResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
+// @Failure 409 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/management/providers/balances [get]
@@ -209,14 +211,23 @@ func (h *Handler) listProviderBalances(writer http.ResponseWriter, request *http
 		return
 	}
 
+	var (
+		targets      []balanceProviderTarget
+		ambiguousIDs map[string]bool
+	)
 	if isConnectionRequest(request) {
-		items = groupProviderConnections(items, false, h.cipher)
+		targets, ambiguousIDs, _ = h.balanceTargetsFromGroupedProviders(request.Context(), items)
+	} else {
+		targets, _ = h.balanceTargetsFromProviders(request.Context(), items)
 	}
-	targets, _ := h.balanceTargetsFromProviders(request.Context(), items)
 	// The price marker is independent of whether a connection may be read, so its calendar comes
 	// from every recognized DeepSeek target before the list drops disabled balance rows.
 	holidays := h.deepSeekHolidays(targets)
 	providerID := strings.TrimSpace(request.URL.Query().Get("provider_id"))
+	if providerID != "" && ambiguousIDs[providerID] {
+		writeErrorCode(writer, http.StatusConflict, providerBalanceKeyAmbiguousCode, errProviderBalanceKeyAmbiguous.Error())
+		return
+	}
 	targets = filterListedBalanceTargets(targets, providerID)
 	if h.cfg.IsDemoMode {
 		writeJSON(writer, http.StatusOK, ProviderBalancesResponseDTO{
@@ -298,11 +309,16 @@ func (h *Handler) refreshProviderBalances(writer http.ResponseWriter, request *h
 		return
 	}
 
+	var (
+		allTargets   []balanceProviderTarget
+		ambiguousIDs map[string]bool
+	)
 	if isConnectionRequest(request) {
-		items = groupProviderConnections(items, false, h.cipher)
+		allTargets, ambiguousIDs, _ = h.balanceTargetsFromGroupedProviders(request.Context(), items)
+	} else {
+		allTargets, _ = h.balanceTargetsFromProviders(request.Context(), items)
 	}
-	allTargets, _ := h.balanceTargetsFromProviders(request.Context(), items)
-	selectedTargets, err := filterBalanceTargets(allTargets, req)
+	selectedTargets, err := filterBalanceTargets(allTargets, ambiguousIDs, req)
 	if err != nil {
 		if errors.Is(err, errKeyIndexRequiresProvider) {
 			writeErrorCode(writer, http.StatusBadRequest, "provider_id_required", err.Error())
@@ -314,6 +330,10 @@ func (h *Handler) refreshProviderBalances(writer http.ResponseWriter, request *h
 		}
 		if errors.Is(err, errBalanceKeyNotFound) {
 			writeErrorCode(writer, http.StatusNotFound, "provider_key_not_found", err.Error())
+			return
+		}
+		if errors.Is(err, errProviderBalanceKeyAmbiguous) {
+			writeErrorCode(writer, http.StatusConflict, providerBalanceKeyAmbiguousCode, err.Error())
 			return
 		}
 		if errors.Is(err, errProviderBalanceDisabled) {
@@ -612,6 +632,173 @@ func (h *Handler) balanceTargetsFromProviders(ctx context.Context, items []Provi
 	return targets, balanceKeysErr == nil
 }
 
+// balanceTargetsFromGroupedProviders classifies each runtime member by its own
+// effective endpoint BEFORE folding results under the CPA configuration group's
+// anchor ID, preserving group-relative key indices so a relay sibling inside a
+// mixed-endpoint native group is never misclassified or sent to an official
+// balance endpoint. For account-key providers (OpenRouter), the anchor's stored
+// key is authoritative, a single unambiguous legacy continuation key is reused,
+// and conflicting legacy keys are reported in ambiguousIDs rather than chosen
+// silently.
+func (h *Handler) balanceTargetsFromGroupedProviders(ctx context.Context, rawItems []ProviderItemDTO) ([]balanceProviderTarget, map[string]bool, bool) {
+	targets := make([]balanceProviderTarget, 0)
+	var (
+		balanceKeys       map[string]string
+		balanceKeysLoaded bool
+		balanceKeysErr    error
+		ambiguousIDs      map[string]bool
+	)
+	loadBalanceKeys := func() map[string]string {
+		if !balanceKeysLoaded {
+			balanceKeys, balanceKeysErr = h.loadProviderBalanceKeys(ctx)
+			balanceKeysLoaded = true
+		}
+		return balanceKeys
+	}
+
+	for start := 0; start < len(rawItems); {
+		end := start + 1
+		for end < len(rawItems) && rawItems[end].isGroupContinuation {
+			end++
+		}
+		members := rawItems[start:end]
+		start = end
+		anchor := members[0]
+
+		if len(members) == 1 {
+			single, ok := h.balanceTargetsFromProviders(ctx, members)
+			if !ok {
+				balanceKeysErr = errors.New("load balance keys failed")
+			}
+			targets = append(targets, single...)
+			continue
+		}
+
+		memberIDs := make([]string, len(members))
+		for i, m := range members {
+			memberIDs[i] = m.ID
+		}
+
+		type groupedSpecAcc struct {
+			spec     providerid.Spec
+			baseURL  string
+			disabled bool
+			keys     []balanceKeySpec
+		}
+		var (
+			specOrder []providerid.ID
+			bySpec    = make(map[providerid.ID]*groupedSpecAcc)
+			acctSpecs = make(map[providerid.ID]*groupedSpecAcc)
+		)
+		keyOffset := 0
+		for _, member := range members {
+			spec, ok := providerid.RecognizeEndpoint(member.BaseURL)
+			memberKeyCount := len(member.KeyEntries)
+			if memberKeyCount == 0 && strings.TrimSpace(member.APIKey) != "" {
+				memberKeyCount = 1
+			}
+			if ok && spec.SupportsBalance {
+				if spec.RequiresBalanceKey {
+					acc := acctSpecs[spec.ID]
+					if acc == nil {
+						acc = &groupedSpecAcc{
+							spec:     spec,
+							baseURL:  security.PublicURL(member.BaseURL),
+							disabled: true,
+						}
+						acctSpecs[spec.ID] = acc
+						specOrder = append(specOrder, spec.ID)
+					}
+					acc.disabled = acc.disabled && member.Disabled
+				} else {
+					acc := bySpec[spec.ID]
+					if acc == nil {
+						acc = &groupedSpecAcc{
+							spec:     spec,
+							baseURL:  security.PublicURL(member.BaseURL),
+							disabled: true,
+						}
+						bySpec[spec.ID] = acc
+						specOrder = append(specOrder, spec.ID)
+					}
+					acc.disabled = acc.disabled && member.Disabled
+					if len(member.KeyEntries) > 0 {
+						for ki, entry := range member.KeyEntries {
+							trimmedKey := strings.TrimSpace(entry.APIKey)
+							if trimmedKey == "" {
+								continue
+							}
+							keyProxy := strings.TrimSpace(entry.ProxyURL)
+							route := h.resolveBalanceKeyRoute(ctx, spec.ID, keyProxy)
+							acc.keys = append(acc.keys, balanceKeySpec{
+								index:       keyOffset + ki,
+								apiKey:      trimmedKey,
+								proxyURL:    keyProxy,
+								route:       route,
+								fingerprint: h.providerBalanceKeyFingerprint(spec.ID, trimmedKey, route.cacheIdentity),
+								mask:        security.MaskSecret(trimmedKey),
+							})
+						}
+					} else if trimmedKey := strings.TrimSpace(member.APIKey); trimmedKey != "" {
+						route := h.resolveBalanceKeyRoute(ctx, spec.ID, "")
+						acc.keys = append(acc.keys, balanceKeySpec{
+							index:       keyOffset,
+							apiKey:      trimmedKey,
+							route:       route,
+							fingerprint: h.providerBalanceKeyFingerprint(spec.ID, trimmedKey, route.cacheIdentity),
+							mask:        security.MaskSecret(trimmedKey),
+						})
+					}
+				}
+			}
+			keyOffset += memberKeyCount
+		}
+
+		for _, specID := range specOrder {
+			if acc := acctSpecs[specID]; acc != nil {
+				storedKeys := loadBalanceKeys()
+				balanceKey, ambiguous := resolveGroupedBalanceKey(memberIDs, storedKeys)
+				if ambiguous {
+					if ambiguousIDs == nil {
+						ambiguousIDs = make(map[string]bool)
+					}
+					ambiguousIDs[anchor.ID] = true
+					continue
+				}
+				if balanceKey == "" {
+					continue
+				}
+				route := h.resolveBalanceKeyRoute(ctx, acc.spec.ID, "")
+				targets = append(targets, balanceProviderTarget{
+					providerID: anchor.ID,
+					spec:       acc.spec,
+					name:       anchor.Name,
+					baseURL:    acc.baseURL,
+					disabled:   acc.disabled,
+					keys: []balanceKeySpec{{
+						apiKey:      balanceKey,
+						route:       route,
+						fingerprint: h.providerBalanceKeyFingerprint(acc.spec.ID, balanceKey, route.cacheIdentity),
+						mask:        security.MaskSecret(balanceKey),
+					}},
+				})
+				continue
+			}
+			if acc := bySpec[specID]; acc != nil {
+				targets = append(targets, balanceProviderTarget{
+					providerID: anchor.ID,
+					spec:       acc.spec,
+					name:       anchor.Name,
+					baseURL:    acc.baseURL,
+					disabled:   acc.disabled,
+					keys:       acc.keys,
+				})
+			}
+		}
+	}
+	return targets, ambiguousIDs, balanceKeysErr == nil
+}
+
 func filterListedBalanceTargets(targets []balanceProviderTarget, providerID string) []balanceProviderTarget {
 	out := make([]balanceProviderTarget, 0, len(targets))
 	for _, target := range targets {
@@ -628,7 +815,7 @@ func filterListedBalanceTargets(targets []balanceProviderTarget, providerID stri
 	return out
 }
 
-func filterBalanceTargets(all []balanceProviderTarget, req RefreshProviderBalancesRequestDTO) ([]balanceProviderTarget, error) {
+func filterBalanceTargets(all []balanceProviderTarget, ambiguousIDs map[string]bool, req RefreshProviderBalancesRequestDTO) ([]balanceProviderTarget, error) {
 	wanted := make(map[string]bool)
 	if id := strings.TrimSpace(req.ProviderID); id != "" {
 		wanted[id] = true
@@ -656,42 +843,67 @@ func filterBalanceTargets(all []balanceProviderTarget, req RefreshProviderBalanc
 	if req.KeyIndex != nil && *req.KeyIndex < 0 {
 		return nil, errInvalidBalanceKeyIndex
 	}
-	disabledIDs := make([]string, 0)
-	filtered := make([]balanceProviderTarget, 0, len(wanted))
-	for _, target := range all {
-		if wanted[target.providerID] {
-			delete(wanted, target.providerID)
-			if target.disabled && !req.IncludeDisabled {
-				disabledIDs = append(disabledIDs, target.providerID)
-				continue
+	if len(ambiguousIDs) > 0 {
+		ambiguousMatched := make([]string, 0)
+		for id := range wanted {
+			if ambiguousIDs[id] {
+				ambiguousMatched = append(ambiguousMatched, id)
 			}
-			// An omitted key_index reads every key of the provider; a named one must exist.
-			if req.KeyIndex != nil {
-				var matchedKeys []balanceKeySpec
-				for _, k := range target.keys {
-					if k.index == *req.KeyIndex {
-						matchedKeys = append(matchedKeys, k)
-					}
-				}
-				if len(matchedKeys) == 0 {
-					return nil, fmt.Errorf("%w: %s key %d", errBalanceKeyNotFound, target.providerID, *req.KeyIndex)
-				}
-				target.keys = matchedKeys
-			}
-			filtered = append(filtered, target)
+		}
+		if len(ambiguousMatched) > 0 {
+			slices.Sort(ambiguousMatched)
+			return nil, fmt.Errorf("%w: %s", errProviderBalanceKeyAmbiguous, strings.Join(ambiguousMatched, ", "))
 		}
 	}
-	if len(wanted) > 0 {
-		missing := make([]string, 0, len(wanted))
-		for id := range wanted {
+	disabledIDs := make([]string, 0)
+	foundIDs := make(map[string]bool, len(wanted))
+	keyFoundForID := make(map[string]bool, len(wanted))
+	filtered := make([]balanceProviderTarget, 0, len(wanted))
+	for _, target := range all {
+		if !wanted[target.providerID] {
+			continue
+		}
+		foundIDs[target.providerID] = true
+		if target.disabled && !req.IncludeDisabled {
+			disabledIDs = append(disabledIDs, target.providerID)
+			continue
+		}
+		// An omitted key_index reads every key of the provider; a named one must exist.
+		if req.KeyIndex != nil {
+			var matchedKeys []balanceKeySpec
+			for _, k := range target.keys {
+				if k.index == *req.KeyIndex {
+					matchedKeys = append(matchedKeys, k)
+				}
+			}
+			if len(matchedKeys) == 0 {
+				continue
+			}
+			keyFoundForID[target.providerID] = true
+			target.keys = matchedKeys
+		}
+		filtered = append(filtered, target)
+	}
+	missing := make([]string, 0)
+	for id := range wanted {
+		if !foundIDs[id] {
 			missing = append(missing, id)
 		}
+	}
+	if len(missing) > 0 {
 		slices.Sort(missing)
 		return nil, fmt.Errorf("balance-capable provider not found: %s", strings.Join(missing, ", "))
 	}
 	if len(disabledIDs) > 0 {
 		slices.Sort(disabledIDs)
 		return nil, fmt.Errorf("%w: %s", errProviderBalanceDisabled, strings.Join(disabledIDs, ", "))
+	}
+	if req.KeyIndex != nil {
+		for id := range wanted {
+			if !keyFoundForID[id] {
+				return nil, fmt.Errorf("%w: %s key %d", errBalanceKeyNotFound, id, *req.KeyIndex)
+			}
+		}
 	}
 	return filtered, nil
 }

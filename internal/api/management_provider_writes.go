@@ -67,6 +67,7 @@ const (
 	providerDistinctPolicyCode          = "provider_distinct_policy_unsupported"
 	providerKeyOverridesUnsupportedCode = "provider_key_overrides_unsupported"
 	providerMetadataUnverifiedCode      = "provider_metadata_unverified"
+	providerBalanceKeyAmbiguousCode     = "provider_balance_key_ambiguous"
 	// providerPartialCommitMessage is the stable user-facing refusal for that
 	// state, shared by the response and its regression coverage.
 	providerPartialCommitMessage = "provider configuration changed, but local metadata could not be saved; reload before retrying"
@@ -75,6 +76,10 @@ const (
 	// abandoning that write after the gateway committed is what leaves the two
 	// sides disagreeing.
 	providerMetadataWriteTimeout = 5 * time.Second
+	// providerReconcileReadTimeout bounds CPA readback calls during deferred
+	// pending-remap reconciliation so slow gateway reads cannot starve the
+	// detached SQLite commit deadline or hold providerWrites indefinitely.
+	providerReconcileReadTimeout = 5 * time.Second
 	// providerPostWriteRefreshTimeout bounds the best-effort provider catalog
 	// refresh after a committed write or rename so a slow unrelated family cannot
 	// hold providerWrites across multiple management-client timeouts.
