@@ -63,7 +63,7 @@ export const RankingAttribution: React.FC = () => {
       data-testid="ranking-attribution"
     >
       <RankingMark size={12} className={styles['attribution-mark']} />
-      <span>
+      <span className="glyph-label">
         {before}
         <span className={styles['attribution-name']}>{RANKING_PROJECT_NAME}</span>
         {after}

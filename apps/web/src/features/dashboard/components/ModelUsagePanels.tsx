@@ -367,7 +367,7 @@ const SeriesName: React.FC<{ group: DashboardModelUsage; naming: GroupNaming }> 
       ) : (
         naming.markOf(group)
       )}
-      <span className="model-series-text">{label}</span>
+      <span className="model-series-text glyph-label is-clipped">{label}</span>
     </span>
   );
 };

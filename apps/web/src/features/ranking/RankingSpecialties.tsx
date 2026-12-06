@@ -71,7 +71,7 @@ export const RankingSpecialties: React.FC<RankingSpecialtiesProps> = ({ boards, 
                 data-testid={`ranking-specialty-${board}`}
               >
                 <span className={styles['specialty-head']}>
-                  <span className={styles['specialty-label']}>{t(BOARD_LABEL_KEYS[board])}</span>
+                  <span className={`${styles['specialty-label']} glyph-label is-clipped`}>{t(BOARD_LABEL_KEYS[board])}</span>
                   {myRank !== null && (
                     <span className={styles['specialty-mine']}>
                       <Tag tone="accent" size="small">{t('ranking.table.you_tag')}</Tag>

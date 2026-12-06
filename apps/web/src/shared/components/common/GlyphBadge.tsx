@@ -1,5 +1,6 @@
 import { isValidElement, type MouseEventHandler, type ReactElement, type ReactNode } from 'react';
 import { cn } from '@/shared/lib/utils';
+import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 import type { TipCard } from './tipCard';
 import { Tooltip } from './Tooltip';
 import styles from './GlyphBadge.module.css';
@@ -43,6 +44,8 @@ const MAX_TIP_ITEMS = 8;
  * tooltip adds what the badge has no room for, a sentence on what it means or the names it counts.
  */
 export function GlyphBadge({ glyph, children, label, hint, items, card, isCardInteractive = false, tone, onClick, isBusy = false, isStatic = false, ...data }: GlyphBadgeProps) {
+  // Wrap bare text/numbers so `.badge > *` trims them even when a caller passes `{count}` directly.
+  const content = lineSlotChildren(children, 'glyph-label');
   const badge = onClick && !isStatic ? (
     <button
       type="button"
@@ -53,12 +56,12 @@ export function GlyphBadge({ glyph, children, label, hint, items, card, isCardIn
       {...data}
     >
       <span className={styles.glyph} aria-hidden="true">{glyph}</span>
-      {children}
+      {content}
     </button>
   ) : (
     <span className={cn(styles.badge, tone && styles[`badge-${tone}`])} tabIndex={isStatic ? undefined : 0} role="img" aria-label={label} {...data}>
       <span className={styles.glyph} aria-hidden="true">{glyph}</span>
-      {children}
+      {content}
     </span>
   );
   if (isStatic) return badge;

@@ -184,7 +184,7 @@ const CredentialQuotaRowView: React.FC<QuotaRowProps> = ({ row, nowMS, pluginLog
       {status ? (
         <span className="quota-row-status" data-tip={statusDetail}>
           <status.Icon className="quota-row-status-icon" aria-hidden="true" />
-          {t(status.labelKey)}
+          <span className="glyph-label">{t(status.labelKey)}</span>
         </span>
       ) : (
         <span className="quota-row-windows">
@@ -198,7 +198,7 @@ const CredentialQuotaRowView: React.FC<QuotaRowProps> = ({ row, nowMS, pluginLog
         {when && (
           <>
             <ClockCircleOutlined className="quota-row-when-icon" aria-hidden="true" />
-            {when}
+            <span className="glyph-label">{when}</span>
           </>
         )}
         {reorder && isPhone && <ReorderHandle {...reorder.handle} name={row.primary} variant="inline" />}
@@ -267,8 +267,8 @@ const QuotaFleetSummary: React.FC<{ board: CredentialQuotaBoard }> = ({ board })
             data-quota-fleet={segment.id}
           >
             <i className="quota-fleet-swatch" aria-hidden="true" />
-            <span>{t(segment.labelKey)}</span>
-            <b>{segment.count}</b>
+            <span className="glyph-label">{t(segment.labelKey)}</span>
+            <b className="glyph-label">{segment.count}</b>
           </li>
         ))}
       </ul>

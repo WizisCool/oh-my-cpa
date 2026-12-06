@@ -66,8 +66,8 @@ function HealthFilter({ counts, isPending, lens, onLens }: Pick<FleetToolbarProp
             data-health-lens={bucket}
           >
             <span className={cn(styles.pip, styles[`pip-${bucket}`])} aria-hidden="true" />
-            <span className={styles['lens-label']}>{t(BUCKET_LABELS[bucket])}</span>
-            <span className={styles['lens-count']}>{isPending ? '—' : count}</span>
+            <span className={cn(styles['lens-label'], 'glyph-label')}>{t(BUCKET_LABELS[bucket])}</span>
+            <span className={cn(styles['lens-count'], 'glyph-label')}>{isPending ? '—' : count}</span>
           </button>
         );
       })}

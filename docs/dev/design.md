@@ -95,16 +95,26 @@ step, never a length: the only literal sizes are icon glyphs drawn from a font, 
 `/* glyph */`. A logic test holds every stylesheet and Tailwind class to the scale and the two
 roles.
 
-A word that shares a control's line with a glyph centres by its cap band, not by its font's
-ascent and descent: the room a face reserves below the baseline is larger than the cap height it
-reserves above, and a CJK fallback reserves more of both, so a label centred by its line box sits
-visibly high of the mark beside it. `.glyph-label` trims that half-leading (`text-box`), which
-lands the word's ink on the control's middle in every face and script; the shared primitives that
-pair a glyph with a word (`Button`, `Tag`, `HeaderAction`, menu and segmented rows, the sidebar
-rows, `LineSlot`) apply it to plain text themselves. A label that clips its own overflow adds
-`.is-clipped`, which returns the descender room as symmetric block padding so an ellipsis never
-cuts the tail off a `g`. A browser without `text-box` keeps the untrimmed line box it had before
-this rule - the old offset, not a broken layout - so nothing depends on it for correctness.
+A word that shares a control's line with a glyph - or sits centred inside a compact chip, button
+or tab - centres by its cap band, not by its font's ascent and descent. On Windows, Segoe UI and
+Segoe UI Variable reserve far more room above the cap line than below the baseline (776 vs 514 of
+2048 units), whereas macOS SF Pro is nearly symmetric (507 vs 494); an untrimmed line box looks
+centred on macOS yet drops visibly low on Windows. `.glyph-label` trims that half-leading
+(`text-box: trim-both cap alphabetic`), landing the word's ink on the control's middle in every
+face and script, and defaults to `display: inline-block` inside `@layer components` so it never
+silently no-ops on an inline span while utility classes still win. Every shared single-line
+primitive (`Button`, `Tag`, `ToggleTag`, `EffortTag`, `StatusLabel`, `GlyphBadge`, `HeaderAction`,
+`TabsTrigger`, `ToggleGroupItem`, `AccordionTrigger`, menu and segmented rows, the sidebar rows,
+`LineSlot`, `Select`, `Combobox`, `SummaryStrip`, `StatTiles`, `ChartLegend`, `Count`,
+`ComposerPicker`) applies this automatically to bare text, fragments and direct label spans so
+callers inherit cross-platform alignment without per-site classes; feature-local flex rows pairing
+a glyph with text outside those primitives carry `.glyph-label` directly. A label that clips its
+own overflow adds `.is-clipped` (or Tailwind `truncate`), which returns symmetric block padding
+(`0.35em`) under `@supports (text-box: trim-both cap alphabetic)` so descenders, CJK glyphs and
+stacked accents are never sliced while browsers without `text-box` keep their untrimmed line box
+without extra height. Never put `text-box` on a native `<input>`: Chromium clips the internal
+editable box at the trimmed edges. Browser acceptance (`auditGlyphAlignment`) verifies these
+invariants across every settled route.
 
 ## Corners
 

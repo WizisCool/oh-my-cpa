@@ -482,7 +482,7 @@ export const RequestFilterDrawer: React.FC<RequestFilterDrawerProps> = ({
                 {
                   value: 'all',
                   label: (
-                    <span className="req-result-option">{t('events.filter_all')}</span>
+                    <span className="req-result-option"><span className="glyph-label">{t('events.filter_all')}</span></span>
                   ),
                 },
                 {
@@ -490,7 +490,7 @@ export const RequestFilterDrawer: React.FC<RequestFilterDrawerProps> = ({
                   label: (
                     <span className="req-result-option">
                       <ResultMarker kind="success" />
-                      {t('events.filter_success')}
+                      <span className="glyph-label">{t('events.filter_success')}</span>
                     </span>
                   ),
                 },
@@ -499,7 +499,7 @@ export const RequestFilterDrawer: React.FC<RequestFilterDrawerProps> = ({
                   label: (
                     <span className="req-result-option">
                       <ResultMarker kind="failed" />
-                      {t('events.filter_failed')}
+                      <span className="glyph-label">{t('events.filter_failed')}</span>
                     </span>
                   ),
                 },

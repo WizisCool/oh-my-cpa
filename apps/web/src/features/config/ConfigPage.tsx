@@ -486,7 +486,7 @@ export const ConfigPage: React.FC = () => {
                 >
                   <span className="config-nav-btn-left">
                     {sectionIcon(sectionContext, sec.id)}
-                    <span>{t(sec.labelKey)}</span>
+                    <span className="glyph-label">{t(sec.labelKey)}</span>
                   </span>
                   {changedSectionIds.has(sec.id) && (
                     <span className="config-change-dot" role="img" aria-label={t('cfg.source_dirty')} />

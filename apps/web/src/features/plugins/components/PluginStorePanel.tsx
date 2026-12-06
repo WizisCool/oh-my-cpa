@@ -550,7 +550,7 @@ const StoreCard = React.memo(function StoreCard({ entry, isFeatured = false, isE
         <div className={styles.tags}>
           {tags.map((tag) => (
             <button key={tag} type="button" className={cn('tag is-small', styles['tag-button'])} onClick={() => onSelectTag(tag)} aria-label={t('plugin.tag_filter_apply', { tag })}>
-              {tag}
+              <span className="glyph-label">{tag}</span>
             </button>
           ))}
         </div>

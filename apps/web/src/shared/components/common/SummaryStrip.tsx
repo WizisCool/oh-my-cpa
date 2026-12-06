@@ -1,5 +1,6 @@
 import React from 'react';
 import { cn } from '@/shared/lib/utils';
+import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 import styles from './SummaryStrip.module.css';
 
 export type SummaryTone = 'healthy' | 'attention' | 'disabled' | 'meta' | 'warn' | 'success';
@@ -48,7 +49,7 @@ export function SummaryStrip({ total, totalTestId, items, children, className, t
   return (
     <div className={cn(styles['summary-strip'], className)} data-testid={testId}>
       {total !== undefined && total !== null && total !== '' && (
-        <span className={styles['summary-total']} data-testid={totalTestId}>
+        <span className={cn(styles['summary-total'], 'glyph-label')} data-testid={totalTestId}>
           {total}
         </span>
       )}
@@ -62,7 +63,7 @@ export function SummaryStrip({ total, totalTestId, items, children, className, t
             {needsDivider && <span aria-hidden="true" className={styles['summary-divider']} />}
             <span className={cn(styles['summary-item'], toneClass)} data-testid={item.testId}>
               {showDot && <span className={styles['status-dot']} aria-hidden="true" />}
-              {item.label}
+              {lineSlotChildren(item.label, 'glyph-label')}
             </span>
           </React.Fragment>
         );
@@ -81,7 +82,7 @@ SummaryStrip.Total = function SummaryTotal({
   testId?: string;
 }) {
   return (
-    <span className={cn(styles['summary-total'], className)} data-testid={testId}>
+    <span className={cn(styles['summary-total'], 'glyph-label', className)} data-testid={testId}>
       {children}
     </span>
   );
@@ -110,7 +111,7 @@ SummaryStrip.Item = function SummaryItem({
   return (
     <span className={cn(styles['summary-item'], toneClass, className)} data-testid={testId}>
       {showDot && <span className={styles['status-dot']} aria-hidden="true" />}
-      {children}
+      {lineSlotChildren(children, 'glyph-label')}
     </span>
   );
 };

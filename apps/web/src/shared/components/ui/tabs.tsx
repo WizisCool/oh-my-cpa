@@ -1,5 +1,6 @@
 import { Tabs as TabsPrimitive } from '@base-ui/react/tabs';
 import { cn } from '@/shared/lib/utils';
+import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 import { useSelectionThumb } from './selection-thumb';
 
 function Tabs(props: TabsPrimitive.Root.Props) {
@@ -21,7 +22,7 @@ function TabsList({ className, ...props }: TabsPrimitive.List.Props) {
   );
 }
 
-function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
+function TabsTrigger({ className, children, ...props }: TabsPrimitive.Tab.Props) {
   return (
     <TabsPrimitive.Tab
       data-slot="tabs-trigger"
@@ -34,7 +35,9 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
         className,
       )}
       {...props}
-    />
+    >
+      {lineSlotChildren(children, 'glyph-label')}
+    </TabsPrimitive.Tab>
   );
 }
 

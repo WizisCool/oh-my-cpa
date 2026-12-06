@@ -3,7 +3,7 @@ import { Combobox as ComboboxPrimitive } from '@base-ui/react/combobox';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Check, LoaderCircle, Plus, Search, X } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
-import { LineSlot } from '@/shared/components/ui/line-slot';
+import { LineSlot, lineSlotChildren } from '@/shared/components/ui/line-slot';
 import { DropdownCaret } from '@/shared/components/ui/dropdown-caret';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
 
@@ -781,7 +781,7 @@ export function Combobox<
 
   const renderSingleDisplay = () => {
     if (selected.length === 0) {
-      return placeholder ? <span className="truncate text-muted-foreground">{placeholder}</span> : null;
+      return placeholder ? <span className="truncate text-muted-foreground glyph-label is-clipped">{placeholder}</span> : null;
     }
     const current = selected[0];
     const opt = byValue.get(current);
@@ -1240,7 +1240,7 @@ export function Combobox<
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {selected.length === 0 ? (
               placeholder ? (
-                <span className="truncate pl-1 text-muted-foreground">{placeholder}</span>
+                <span className="truncate pl-1 text-muted-foreground glyph-label is-clipped">{placeholder}</span>
               ) : null
             ) : (
               <>
@@ -1288,9 +1288,12 @@ export function Combobox<
                 )}
                 {overflowCount > 0 ? (
                   <span className="inline-flex h-5 items-center rounded-sm bg-selected px-[7px] text-caption font-mono leading-none text-muted-foreground tabular-nums">
-                    {typeof maxTagPlaceholder === 'function'
-                      ? maxTagPlaceholder(omittedTags)
-                      : (maxTagPlaceholder ?? `+${overflowCount}`)}
+                    {lineSlotChildren(
+                      typeof maxTagPlaceholder === 'function'
+                        ? maxTagPlaceholder(omittedTags)
+                        : (maxTagPlaceholder ?? `+${overflowCount}`),
+                      'glyph-label',
+                    )}
                   </span>
                 ) : null}
               </>

@@ -105,7 +105,7 @@ export function Pager({
                 : 'bg-secondary text-foreground shadow-control hover:bg-secondary-hover',
             )}
           >
-            {entry}
+            <span className="glyph-label">{entry}</span>
           </button>
         ),
       )}

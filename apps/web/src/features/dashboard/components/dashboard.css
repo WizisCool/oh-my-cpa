@@ -221,7 +221,7 @@
 /* One pip, on the verdict. What sits beside it is the evidence for that number,
    so a hairline separates the two and the failure count carries the colour the
    pip would otherwise repeat. */
-.tile-rate { display: inline-flex; align-items: baseline; gap: 6px; }
+.tile-rate { display: inline-flex; align-items: center; gap: 6px; }
 .tile-rate .legend-dot { align-self: center; }
 .tile-split {
   display: inline-flex;

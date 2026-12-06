@@ -132,7 +132,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
       <div className="app-header-actions">
         {isDemo && (
           <Tooltip title={t('demo.badge_tooltip')}>
-            <span className="demo-chip" role="note" data-testid="demo-sandbox-badge">{demoBadgeLabel}</span>
+            <span className="demo-chip" role="note" data-testid="demo-sandbox-badge"><span className="glyph-label is-clipped">{demoBadgeLabel}</span></span>
           </Tooltip>
         )}
         <Button variant="ghost" icon={<ReloadOutlined />} loading={isDiscovering} onClick={onDiscover} aria-label={t('header.refresh_all')} />
@@ -171,7 +171,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
         <>
           <Tooltip title={t('demo.badge_tooltip')}>
             <span className="demo-chip" role="note" data-testid="demo-sandbox-badge">
-              {demoBadgeLabel}
+              <span className="glyph-label is-clipped">{demoBadgeLabel}</span>
             </span>
           </Tooltip>
           {demoChangeCount > 0 && (

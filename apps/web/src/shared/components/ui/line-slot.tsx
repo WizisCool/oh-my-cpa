@@ -26,7 +26,13 @@ export const LINE_SLOT_CLASS =
  */
 export function lineSlotChildren(children: React.ReactNode, wrapClassName = 'glyph-label is-clipped'): React.ReactNode {
   return React.Children.map(children, (child) => {
-    if (typeof child === 'string' || typeof child === 'number') {
+    if (typeof child === 'string') {
+      // Leave whitespace-only text nodes unwrapped: flex containers ignore them, whereas a wrapper
+      // span turns incidental JSX spacing into a phantom flex item with an extra gap.
+      if (child.trim() === '') return child;
+      return <span className={wrapClassName}>{child}</span>;
+    }
+    if (typeof child === 'number') {
       return <span className={wrapClassName}>{child}</span>;
     }
     if (React.isValidElement<{ children?: React.ReactNode }>(child) && child.type === React.Fragment) {

@@ -167,10 +167,10 @@ const KpiDelta: React.FC<{
           {comparison.change > 0 && <ArrowUpOutlined aria-hidden="true" />}
           {comparison.change < 0 && <ArrowDownOutlined aria-hidden="true" />}
           {comparison.change === 0 ? (
-            <span>{changeText}</span>
+            <span className="glyph-label">{changeText}</span>
           ) : (
             <>
-              <span aria-hidden="true">{changeText.replace(/^[+−]/, '')}</span>
+              <span className="glyph-label" aria-hidden="true">{changeText.replace(/^[+−]/, '')}</span>
               <span className="sr-only">{changeText}</span>
             </>
           )}
@@ -600,7 +600,8 @@ export const DashboardPage: React.FC = () => {
             <div className="tile-caption">
               <span className="tile-rate">
                 <Pip tone={rateTone(data.requests.success_rate)} />
-                {t('dash.success_rate_short')} <b>{formatRate(data.requests.success_rate)}</b>
+                <span className="glyph-label">{t('dash.success_rate_short')}</span>
+                <b className="glyph-label">{formatRate(data.requests.success_rate)}</b>
               </span>
               <span className="tile-split">
                 <span>{t('dash.success_label')} <b>{formatCount(data.requests.success)}</b></span>
@@ -697,7 +698,7 @@ export const DashboardPage: React.FC = () => {
         return (
           <Panel className="dashboard-tile kpi-tile">
             <div className="tile-label">
-              {t('dash.cache_rate')}
+              <span className="glyph-label">{t('dash.cache_rate')}</span>
               <Tooltip title={t('dash.cache_rate_hint')}>
                 <QuestionCircleOutlined className="tile-help" />
               </Tooltip>
@@ -728,7 +729,7 @@ export const DashboardPage: React.FC = () => {
           <Panel className="dashboard-tile kpi-tile">
             <div className="tile-head">
               <div className="tile-label">
-                {t('dash.total_cost')}
+                <span className="glyph-label">{t('dash.total_cost')}</span>
                 <Tooltip title={t('dash.cost_hint')}>
                   <QuestionCircleOutlined className="tile-help" />
                 </Tooltip>

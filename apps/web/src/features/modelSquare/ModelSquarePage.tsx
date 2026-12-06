@@ -147,7 +147,7 @@ const CopyModelName: React.FC<{ identity: string }> = ({ identity }) => {
     timerRef.current = setTimeout(() => setHasCopied(false), COPIED_MS);
   };
   return <button type="button" className={styles['copy-name']} data-copy-model={identity} data-copied={hasCopied || undefined} onClick={() => void copy()} aria-label={hasCopied ? t('common.copied') : t('models.copy_named', { model: identity })}>
-    <span className={styles['model-identity']}>{identity}</span>
+    <span className={cn(styles['model-identity'], 'glyph-label')}>{identity}</span>
     {hasCopied ? <CheckOutlined /> : <CopyOutlined />}
   </button>;
 };
@@ -196,12 +196,12 @@ const ModelRow: React.FC<ModelRowProps> = React.memo(({ entry, ledger, providers
         {/* One connection is named. Several would wrap the card to a height its neighbours do not share,
             so they collapse to their marks and a count; the details list every one of them. */}
         {connections.length === 1
-          ? <span className={styles['model-source']}><ProviderBrandIcon mark={connections[0]} size={14} />{connections[0].name}</span>
+          ? <span className={styles['model-source']}><ProviderBrandIcon mark={connections[0]} size={14} /><span className="glyph-label">{connections[0].name}</span></span>
           : connections.length > 1 && <span className={styles['model-source']} data-tip={connections.map(connection => connection.name).join(', ')}>
             <span className={styles['source-marks']}>
               {connections.slice(0, MAX_SOURCE_MARKS).map(connection => <ProviderBrandIcon key={connection.id} mark={connection} size={14} />)}
             </span>
-            {t('models.source_count', { count: connections.length })}
+            <span className="glyph-label">{t('models.source_count', { count: connections.length })}</span>
           </span>}
       </span>
     </span>
@@ -614,11 +614,11 @@ export const ModelSquarePage: React.FC = () => {
       </Toolbar>
       <div className={cn(styles['chip-group'], styles['maker-strip'], 'scroll-fade-x')} role="group" aria-label={t('models.filter_makers')}>
         <button type="button" className={cn(styles['chip'], selectionStyles['selection-control'])} aria-pressed={manufacturerId === ''} onClick={() => setParam('maker', '')}>
-          {t('common.all')}<Count size="small">{searched.length}</Count>
+          <span className="glyph-label">{t('common.all')}</span><Count size="small">{searched.length}</Count>
         </button>
         {makers.map(({ manufacturer, count }) => <button key={manufacturer.id} type="button" className={cn(styles['chip'], selectionStyles['selection-control'])} data-maker={manufacturer.id} aria-pressed={manufacturerId === manufacturer.id} onClick={() => setParam('maker', manufacturerId === manufacturer.id ? '' : manufacturer.id)}>
           <ManufacturerMark manufacturer={manufacturer} size={14} />
-          {manufacturerLabel(manufacturer, t)}<Count size="small">{count}</Count>
+          <span className="glyph-label">{manufacturerLabel(manufacturer, t)}</span><Count size="small">{count}</Count>
         </button>)}
       </div>
       {directory.data.partial.length > 0 && <Notice tone="warning" title={t('models.provenance_partial')} />}
@@ -629,8 +629,8 @@ export const ModelSquarePage: React.FC = () => {
           <div className={styles['group-heading']}>
             <div className={styles['group-title']}>
               <ManufacturerMark manufacturer={group.manufacturer} size={20} />
-              <h2>{manufacturerLabel(group.manufacturer, t)}</h2>
-              <span>{t('models.group_count', { count: group.total })}</span>
+              <h2 className="glyph-label">{manufacturerLabel(group.manufacturer, t)}</h2>
+              <span className="glyph-label">{t('models.group_count', { count: group.total })}</span>
             </div>
           </div>
           <ul className={styles['model-rows']}>

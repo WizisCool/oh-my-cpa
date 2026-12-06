@@ -1,5 +1,6 @@
 import React from 'react';
 import { cn } from '@/shared/lib/utils';
+import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 import selectionStyles from './selection.module.css';
 import styles from './ChartLegend.module.css';
 
@@ -37,6 +38,7 @@ export const ChartLegend: React.FC<ChartLegendProps> = ({ items, label, classNam
         const mark = item.isDashed
           ? <i className={cn(styles['swatch'], styles['swatch-dashed'])} aria-hidden="true" />
           : <i className={styles['swatch']} style={{ background: item.color }} aria-hidden="true" />;
+        const content = lineSlotChildren(item.content, 'glyph-label');
         return (
           <li key={item.id} data-testid={item.testId}>
             {item.onToggle ? (
@@ -49,12 +51,12 @@ export const ChartLegend: React.FC<ChartLegendProps> = ({ items, label, classNam
                 onClick={item.onToggle}
               >
                 {mark}
-                {item.content}
+                {content}
               </button>
             ) : (
               <>
                 {mark}
-                {item.content}
+                {content}
               </>
             )}
           </li>

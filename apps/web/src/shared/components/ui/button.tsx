@@ -3,6 +3,7 @@ import { Button as ButtonPrimitive } from '@base-ui/react/button';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { LoaderCircle } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
+import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 
 const buttonVariants = cva(
   [
@@ -165,14 +166,9 @@ export function Button({
       </span>
     ) : null;
 
-  // A plain label is a word beside the button's glyph, so it centres by its cap band; a node the
-  // caller laid out itself keeps its own box and its own centring.
-  const labelNode =
-    hasTextChildren && (typeof effectiveChildren === 'string' || typeof effectiveChildren === 'number') ? (
-      <span className="glyph-label">{effectiveChildren}</span>
-    ) : (
-      effectiveChildren
-    );
+  // Wrap any bare text or number child (including inside arrays and fragments) so every button
+  // label centres on its cap band, not only single-string children.
+  const labelNode = hasTextChildren ? lineSlotChildren(effectiveChildren, 'glyph-label') : effectiveChildren;
 
   const content = (
     <>

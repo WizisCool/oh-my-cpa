@@ -1,4 +1,5 @@
 import React from 'react';
+import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 import type { QuotaWindow } from '../../shared/types/quota';
 import QuotaCapacityDialog from './QuotaCapacityDialog';
 import styles from './QuotaPresentation.module.css';
@@ -67,7 +68,7 @@ export function QuotaCapacityButton({ owner, window, windows, className, hasTrig
             setIsOpen(true);
           }}
         >
-          {children}
+          {lineSlotChildren(children, 'glyph-label')}
         </button>
       )}
       {hasOpened && (

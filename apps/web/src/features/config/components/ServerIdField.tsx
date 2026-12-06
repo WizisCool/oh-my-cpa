@@ -248,7 +248,7 @@ export const ServerIdField: React.FC<ServerIdFieldProps> = ({
           {currentValue ? (
             <>
               <code
-                className="server-id-code"
+                className="server-id-code glyph-label is-clipped"
                 data-tip={currentValue}
                 data-tip-overflow=""
                 data-testid="cfg-server-id-value"

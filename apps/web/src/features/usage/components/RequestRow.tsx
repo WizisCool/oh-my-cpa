@@ -273,7 +273,7 @@ export const RequestRow = React.memo<RequestRowProps>(
           </time>
           <div className="req-time-sub">
             <span
-              className="req-time-sub-id"
+              className="req-time-sub-id glyph-label is-clipped"
               data-request-tooltip={event.request_id || undefined}
               data-request-tooltip-overflow=""
             >
@@ -384,7 +384,7 @@ export const RequestRow = React.memo<RequestRowProps>(
               />
             )}
             <strong
-              className="req-model-name"
+              className="req-model-name glyph-label is-clipped"
               {...(isLazyTooltips
                 ? (hasModelTip
                     ? LAZY_MODEL_TIP_ATTRS

@@ -125,8 +125,8 @@ export const PolicyStrip: React.FC<PolicyStripProps> = ({ settings, onChange, di
         onClick={() => setIsFailoverOpen((isOpen) => !isOpen)}
       >
         {isFailoverOpen ? <DownOutlined /> : <RightOutlined />}
-        <span>{t('orch.failover')}</span>
-        <span className={styles['policy-hint']}>
+        <span className="glyph-label">{t('orch.failover')}</span>
+        <span className={`${styles['policy-hint']} glyph-label`}>
           {t('orch.failover_summary', { rounds: settings.request_retry })}
         </span>
       </button>

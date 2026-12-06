@@ -21,6 +21,10 @@ import { Pager } from '../src/shared/components/common/Pager';
 import { SectionHeading } from '../src/shared/components/common/SectionHeading';
 import { SelectionBar } from '../src/shared/components/common/SelectionBar';
 import { EffortTag, Tag, ToggleTag } from '../src/shared/components/common/Tag';
+import { GlyphBadge } from '../src/shared/components/common/GlyphBadge';
+import { Button } from '../src/shared/components/ui/button';
+import { Tabs, TabsList, TabsTrigger } from '../src/shared/components/ui/tabs';
+import { ToggleGroup, ToggleGroupItem } from '../src/shared/components/ui/toggle-group';
 import { HeaderAction } from '../src/shared/components/common/HeaderAction';
 import { PageHeader } from '../src/shared/components/common/PageHeader';
 import { SummaryStrip } from '../src/shared/components/common/SummaryStrip';
@@ -167,6 +171,55 @@ describe('Tag', () => {
       unmount();
     }
     expect(render(<EffortTag effort="" />).container.innerHTML).toBe('');
+  });
+
+  // On Windows Segoe UI, untrimmed labels sit visibly low inside chips and beside icons even when
+  // macOS SF Pro looks centred. Shared primitives must wrap bare text across every child shape so
+  // callers never have to remember `.glyph-label` by hand.
+  it('wraps bare text in glyph-label across Tag, ToggleTag, Button, GlyphBadge, TabsTrigger and ToggleGroupItem', () => {
+    const tagPlain = render(<Tag>WebSockets</Tag>);
+    expect(tagPlain.container.querySelector('.glyph-label')?.textContent).toBe('WebSockets');
+    tagPlain.unmount();
+
+    const tagInlineIcon = render(<Tag><svg data-icon="proto" />{' '}Chat Completions</Tag>);
+    expect(tagInlineIcon.container.querySelector('.glyph-label')?.textContent).toBe('Chat Completions');
+    expect(tagInlineIcon.container.querySelector('[data-icon="proto"]')?.closest('.glyph-label')).toBeNull();
+    tagInlineIcon.unmount();
+
+    const toggleTag = render(<ToggleTag checked={false} onChange={() => {}}>Providers</ToggleTag>);
+    expect(toggleTag.container.querySelector('.glyph-label')?.textContent).toBe('Providers');
+    toggleTag.unmount();
+
+    const buttonArray = render(
+      <Button icon={<svg data-icon="filter" />}>
+        More filters
+        <span data-count="1">2</span>
+      </Button>,
+    );
+    expect(buttonArray.container.querySelector('.glyph-label')?.textContent).toBe('More filters');
+    buttonArray.unmount();
+
+    const badge = render(<GlyphBadge glyph={<svg data-icon="tier" />} label="1 tier" isStatic>{1}</GlyphBadge>);
+    expect(badge.container.querySelector('.glyph-label')?.textContent).toBe('1');
+    badge.unmount();
+
+    const tabs = render(
+      <Tabs value="a">
+        <TabsList>
+          <TabsTrigger value="a">Models</TabsTrigger>
+        </TabsList>
+      </Tabs>,
+    );
+    expect(tabs.container.querySelector('.glyph-label')?.textContent).toBe('Models');
+    tabs.unmount();
+
+    const toggles = render(
+      <ToggleGroup value={['a']}>
+        <ToggleGroupItem value="a">Tokens</ToggleGroupItem>
+      </ToggleGroup>,
+    );
+    expect(toggles.container.querySelector('.glyph-label')?.textContent).toBe('Tokens');
+    toggles.unmount();
   });
 });
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import { cn } from '@/shared/lib/utils';
+import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 import { effortBadgeName, effortColor, effortStep } from '../../theme/effortScale';
 
 /** `neutral` labels a kind; the others pass a verdict and take that verdict's ink. */
@@ -25,11 +26,10 @@ export const Tag = React.memo(React.forwardRef<HTMLSpanElement, TagProps>(functi
 ) {
   const hasIcon = icon !== undefined && icon !== null;
   const hasLabel = children !== undefined && children !== null && children !== false && children !== '';
-  // A word on the chip is a label beside its glyph, so it centres by its cap band; a node the
-  // caller laid out itself keeps its own box.
-  const label = hasIcon && (typeof children === 'string' || typeof children === 'number')
-    ? <span className="glyph-label">{children}</span>
-    : children;
+  // Every chip wraps bare text/numbers into a trimmed `.glyph-label` so text-only chips, icon-prop
+  // chips and inline-icon chips (`<Tag><LobeIcon /><span>…</span></Tag>`) all centre on their cap
+  // band regardless of platform font metrics.
+  const label = hasLabel ? lineSlotChildren(children, 'glyph-label') : children;
   return (
     <span
       {...attributes}
@@ -83,7 +83,7 @@ export function ToggleTag({ checked, onChange, className, children, ...attribute
       className={cn('tag is-toggle', className)}
       onClick={() => onChange(!checked)}
     >
-      {children}
+      {lineSlotChildren(children, 'glyph-label')}
     </button>
   );
 }
