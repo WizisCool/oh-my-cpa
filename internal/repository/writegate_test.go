@@ -701,3 +701,106 @@ func TestColumnMetadataSurvivesTheGate(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenAppliesOrderedSQLitePragmasAndTuning pins that connection setup
+// pragmas run in SQLite's required order (page_size before auto_vacuum and
+// journal_mode, avoiding modernc.org/sqlite's alphabetical DSN sorting), that
+// custom cache/mmap tuning applies cleanly, and that existing legacy 4 KiB
+// databases open losslessly without altering their on-disk page size.
+func TestOpenAppliesOrderedSQLitePragmasAndTuning(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	freshPath := filepath.Join(t.TempDir(), "fresh.db")
+	fresh, err := Open(ctx, freshPath)
+	if err != nil {
+		t.Fatalf("open fresh database: %v", err)
+	}
+	t.Cleanup(func() { _ = fresh.Close() })
+
+	var pageSize, autoVacuum, foreignKeys, synchronous, busyTimeout, cacheSize, mmapSize, analysisLimit int64
+	var journalMode string
+	for _, check := range []struct {
+		query string
+		dest  any
+	}{
+		{`PRAGMA page_size`, &pageSize},
+		{`PRAGMA auto_vacuum`, &autoVacuum},
+		{`PRAGMA foreign_keys`, &foreignKeys},
+		{`PRAGMA journal_mode`, &journalMode},
+		{`PRAGMA synchronous`, &synchronous},
+		{`PRAGMA busy_timeout`, &busyTimeout},
+		{`PRAGMA cache_size`, &cacheSize},
+		{`PRAGMA mmap_size`, &mmapSize},
+		{`PRAGMA analysis_limit`, &analysisLimit},
+	} {
+		if err := fresh.SQL.QueryRowContext(ctx, check.query).Scan(check.dest); err != nil {
+			t.Fatalf("%s: %v", check.query, err)
+		}
+	}
+	if pageSize != DefaultSQLitePageSize {
+		t.Fatalf("fresh page_size = %d, want %d", pageSize, DefaultSQLitePageSize)
+	}
+	if autoVacuum != AutoVacuumIncremental {
+		t.Fatalf("fresh auto_vacuum = %d, want %d", autoVacuum, AutoVacuumIncremental)
+	}
+	if journalMode != "wal" || foreignKeys != 1 || synchronous != 1 || busyTimeout != 5000 {
+		t.Fatalf("fresh connection settings: journal=%q fk=%d sync=%d busy=%d", journalMode, foreignKeys, synchronous, busyTimeout)
+	}
+	if wantCache := int64(-DefaultSQLiteCacheSizeMB * 1024); cacheSize != wantCache {
+		t.Fatalf("fresh cache_size = %d, want %d", cacheSize, wantCache)
+	}
+	if mmapSize != 0 {
+		t.Fatalf("fresh mmap_size = %d, want 0 (disabled by default)", mmapSize)
+	}
+	if analysisLimit != DefaultSQLiteAnalysisLimit {
+		t.Fatalf("fresh analysis_limit = %d, want %d", analysisLimit, DefaultSQLiteAnalysisLimit)
+	}
+
+	tunedPath := filepath.Join(t.TempDir(), "tuned.db")
+	tuned, err := Open(ctx, tunedPath, WithSQLiteTuning(SQLiteTuning{CacheSizeMB: 64, MmapSizeMB: 128}))
+	if err != nil {
+		t.Fatalf("open tuned database: %v", err)
+	}
+	t.Cleanup(func() { _ = tuned.Close() })
+	if err := tuned.SQL.QueryRowContext(ctx, `PRAGMA cache_size`).Scan(&cacheSize); err != nil || cacheSize != -65536 {
+		t.Fatalf("tuned cache_size = %d (err=%v), want -65536", cacheSize, err)
+	}
+	if err := tuned.SQL.QueryRowContext(ctx, `PRAGMA mmap_size`).Scan(&mmapSize); err != nil || mmapSize != 128<<20 {
+		t.Fatalf("tuned mmap_size = %d (err=%v), want %d", mmapSize, err, int64(128<<20))
+	}
+
+	if _, err := Open(ctx, filepath.Join(t.TempDir(), "bad.db"), WithSQLiteTuning(SQLiteTuning{CacheSizeMB: 1})); err == nil {
+		t.Fatal("invalid cache size was accepted")
+	}
+
+	// Legacy 4 KiB database: opening with the new defaults must preserve its
+	// existing page_size and rows losslessly while applying connection cache tuning.
+	legacyPath := filepath.Join(t.TempDir(), "legacy4k.db")
+	raw, err := sql.Open("sqlite", legacyPath+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `CREATE TABLE legacy_marker(id INTEGER PRIMARY KEY, note TEXT); INSERT INTO legacy_marker(note) VALUES ('preserved');`); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := Open(ctx, legacyPath)
+	if err != nil {
+		t.Fatalf("open legacy 4 KiB database: %v", err)
+	}
+	t.Cleanup(func() { _ = legacy.Close() })
+	if err := legacy.SQL.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&pageSize); err != nil || pageSize != 4096 {
+		t.Fatalf("legacy page_size = %d (err=%v), want 4096 preserved", pageSize, err)
+	}
+	if err := legacy.SQL.QueryRowContext(ctx, `PRAGMA cache_size`).Scan(&cacheSize); err != nil || cacheSize != int64(-DefaultSQLiteCacheSizeMB*1024) {
+		t.Fatalf("legacy cache_size = %d (err=%v), want %d", cacheSize, err, int64(-DefaultSQLiteCacheSizeMB*1024))
+	}
+	var note string
+	if err := legacy.SQL.QueryRowContext(ctx, `SELECT note FROM legacy_marker`).Scan(&note); err != nil || note != "preserved" {
+		t.Fatalf("legacy row = %q (err=%v), want preserved", note, err)
+	}
+}

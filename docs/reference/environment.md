@@ -46,6 +46,8 @@ These are read by the supplied Compose files, not by OMC itself.
 | `OMCPA_BASE_PATH` | `/` | URL prefix. The default serves the console at the root; a configured sub-path is normalised without a trailing slash |
 | `OMCPA_DEFAULT_LANGUAGE` | unset: each visitor's browser | Pins the console's reading language for every visitor: any registered console language ID (for example `zh` or `en`; see [`LANGUAGES`](../../apps/web/src/shared/i18n/language.ts)), or `auto` to follow each visitor's browser. A language chosen in the console is saved in that browser and outranks it, so changing the pin reaches every visitor who never chose one and leaves the others alone. Any other value stops start-up and lists the supported IDs |
 | `OMCPA_DATA_DIR` | `/data` (image) / `./data` (binary) | Directory holding `oh-my-cpa.db`. Local disk only |
+| `OMCPA_SQLITE_CACHE_SIZE_MB` | `32` | Per-connection SQLite page cache ceiling in MiB (`2`–`1024`). SQLite allocates cache pages lazily up to this limit |
+| `OMCPA_SQLITE_MMAP_SIZE_MB` | `0` | Optional SQLite memory-mapped I/O ceiling in MiB (`0`–`2047`). Disabled by default so disk I/O errors return `SQLITE_IOERR` rather than `SIGBUS` |
 | `OMCPA_PUBLIC_URL` | unset | The address browsers use. An `https://` value marks the session cookie `Secure` |
 | `OMCPA_TRUSTED_PROXY_CIDRS` | unset | Comma-separated CIDRs of reverse proxies whose forwarding headers may be trusted for login throttling |
 | `TZ` | system zone | Server calendar; see [Time zone](../operate/time-zone.md) |

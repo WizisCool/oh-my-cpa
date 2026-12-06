@@ -104,6 +104,8 @@ var QUERY_HIDDEN_TABLES = map[string]string{
 	"agent_documents":            "encrypted agent conversations and pending operations",
 	"cpa_config_backups":         "encrypted copies of CPA configuration files, which carry every secret in them",
 	"cpa_instances":              "the encrypted CPA management key",
+	"sqlite_stat1":               "SQLite query-planner statistics cover hidden tables as well as readable ones",
+	"sqlite_stat4":               "SQLite histogram statistics can retain sample column values from indexed tables",
 	"ui_preferences":             "operator preferences, including the playground's saved conversation",
 	"usage_inboxes":              "raw usage payloads as CPA published them, which can carry client keys",
 }

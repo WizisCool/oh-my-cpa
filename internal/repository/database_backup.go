@@ -9,14 +9,22 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"testing"
 
 	appcrypto "github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/migrations"
 )
 
-var ErrBackupSchemaNewer = errors.New("backup schema is newer than this OMC version")
+var (
+	ErrBackupSchemaNewer = errors.New("backup schema is newer than this OMC version")
+	// ErrDatabaseRebuildDirSync reports that a rebuilt database already replaced
+	// the original path, so retrying would rebuild the installed file rather than
+	// retry installation of the original.
+	ErrDatabaseRebuildDirSync = errors.New("database replacement installed, but directory sync failed and crash durability is unconfirmed")
+)
 
 // SnapshotDatabase holds the database's maintenance gate only while SQLite creates
 // its consistent file image. Encryption and delivery must happen after it returns.
@@ -25,7 +33,7 @@ func (db *DB) SnapshotDatabase(ctx context.Context, path string) error {
 		return err
 	}
 	defer db.writeGate.leaveMaintenance()
-	work := openGatedPool(gatedDSN(db.path), db.writeGate)
+	work := openGatedPool(db.path, db.tuning, db.writeGate)
 	defer work.Close()
 	work.SetMaxOpenConns(1)
 	if _, err := work.ExecContext(withMaintenanceContext(ctx), `VACUUM INTO ?`, path); err != nil {
@@ -67,7 +75,7 @@ func backupReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}).String()
+	uri := sqliteFileURI(absolute)
 	database, err := sql.Open("sqlite", uri+"?mode=ro&immutable=1&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=mmap_size(0)")
 	if err != nil {
 		return nil, err
@@ -189,17 +197,325 @@ func SnapshotStoppedDatabase(ctx context.Context, source, destination string) er
 	if err != nil {
 		return err
 	}
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}).String()
+	destAbs, err := filepath.Abs(destination)
+	if err != nil {
+		return err
+	}
+	uri := sqliteFileURI(absolute)
 	database, err := sql.Open("sqlite", uri+"?mode=rw&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return err
 	}
 	defer database.Close()
 	database.SetMaxOpenConns(1)
-	if _, err := database.ExecContext(ctx, `VACUUM INTO ?`, destination); err != nil {
+	var sourceAutoVacuum int64
+	if err := database.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&sourceAutoVacuum); err != nil {
+		return fmt.Errorf("read stopped database auto_vacuum: %w", err)
+	}
+	// Compact snapshots to the current default page size and incremental auto_vacuum
+	// without mutating the source file. Only NONE (0) can be queued on the source
+	// connection without writing to it; FULL (1) would rewrite the source header in
+	// place, so it is converted on the snapshot copy after VACUUM INTO instead.
+	pragmas := []string{
+		fmt.Sprintf(`PRAGMA cache_size = -%d`, DefaultSQLiteCacheSizeMB*1024),
+		fmt.Sprintf(`PRAGMA page_size = %d`, DefaultSQLitePageSize),
+	}
+	if sourceAutoVacuum == 0 {
+		pragmas = append(pragmas, `PRAGMA auto_vacuum = INCREMENTAL`)
+	}
+	for _, pragma := range pragmas {
+		if _, err := database.ExecContext(ctx, pragma); err != nil {
+			return fmt.Errorf("prepare stopped database snapshot: %w", err)
+		}
+	}
+	if _, err := database.ExecContext(ctx, `VACUUM INTO ?`, destAbs); err != nil {
 		return fmt.Errorf("snapshot stopped database: %w", err)
 	}
-	return os.Chmod(destination, 0o600)
+	if err := os.Chmod(destAbs, 0o600); err != nil {
+		return err
+	}
+	if sourceAutoVacuum == 1 {
+		snapshotDB, err := sql.Open("sqlite", sqliteFileURI(destAbs)+"?mode=rw&_pragma=busy_timeout(5000)")
+		if err != nil {
+			return fmt.Errorf("open stopped database snapshot: %w", err)
+		}
+		snapshotDB.SetMaxOpenConns(1)
+		_, execErr := snapshotDB.ExecContext(ctx, `PRAGMA auto_vacuum = INCREMENTAL`)
+		closeErr := snapshotDB.Close()
+		if err := errors.Join(execErr, closeErr); err != nil {
+			return fmt.Errorf("configure snapshot auto_vacuum: %w", err)
+		}
+	}
+	return nil
+}
+
+// DatabaseRebuildReport describes a completed offline lossless database rebuild.
+type DatabaseRebuildReport struct {
+	PageSizeBefore   int64  `json:"page_size_before"`
+	PageSizeAfter    int64  `json:"page_size_after"`
+	AutoVacuumBefore int64  `json:"auto_vacuum_before"`
+	AutoVacuumAfter  int64  `json:"auto_vacuum_after"`
+	PageCountBefore  int64  `json:"page_count_before"`
+	PageCountAfter   int64  `json:"page_count_after"`
+	BytesBefore      int64  `json:"bytes_before"`
+	BytesAfter       int64  `json:"bytes_after"`
+	ReclaimedBytes   int64  `json:"reclaimed_bytes"`
+	Integrity        string `json:"integrity"`
+}
+
+// RebuildStoppedDatabase losslessly rebuilds a stopped SQLite database into a
+// verified sibling file at DefaultSQLitePageSize (16 KiB) with incremental
+// auto_vacuum, WAL mode, and refreshed bounded sqlite_stat1 statistics, then
+// atomically replaces the original file while preserving file ownership.
+// The caller must hold the exclusive database lock and exclude all database
+// access for the entire rebuild.
+func RebuildStoppedDatabase(ctx context.Context, databasePath string, tuning SQLiteTuning) (DatabaseRebuildReport, error) {
+	return rebuildStoppedDatabase(ctx, databasePath, tuning, availableBytes, syncDatabaseDirectory)
+}
+
+func rebuildStoppedDatabase(
+	ctx context.Context,
+	databasePath string,
+	tuning SQLiteTuning,
+	freeSpace func(string) (uint64, error),
+	syncDir func(string) error,
+) (DatabaseRebuildReport, error) {
+	var report DatabaseRebuildReport
+	resolvedTuning, err := tuning.normalize()
+	if err != nil {
+		return report, err
+	}
+	absolute, err := filepath.Abs(databasePath)
+	if err != nil {
+		return report, fmt.Errorf("resolve database path: %w", err)
+	}
+	info, err := os.Lstat(absolute)
+	if err != nil {
+		return report, fmt.Errorf("stat database file: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return report, errors.New("database path must not be a symlink")
+	}
+	if !info.Mode().IsRegular() {
+		return report, errors.New("database path is not a regular file")
+	}
+	directory := filepath.Dir(absolute)
+	if !testing.Testing() {
+		if _, configured := os.LookupEnv("SQLITE_TMPDIR"); !configured {
+			if err := os.Setenv("SQLITE_TMPDIR", directory); err != nil {
+				return report, fmt.Errorf("set SQLite temporary directory: %w", err)
+			}
+		}
+	}
+	beforeFootprint := (&DB{path: absolute}).FileFootprint()
+	report.BytesBefore = beforeFootprint.TotalBytes
+
+	// Require room for the staged copy plus SQLite scratch work before writing anything.
+	requiredBytes := uint64(beforeFootprint.TotalBytes)*2 + (16 << 20)
+	freeBytes, err := freeSpace(directory)
+	if err != nil {
+		return report, fmt.Errorf("measure free disk space: %w", err)
+	}
+	if freeBytes < requiredBytes {
+		return report, fmt.Errorf("%w: rebuild needs at least %d bytes free and %d are available", ErrInsufficientDiskSpace, requiredBytes, freeBytes)
+	}
+
+	stagingDir, err := os.MkdirTemp(directory, ".rebuild-")
+	if err != nil {
+		return report, fmt.Errorf("create rebuild staging directory: %w", err)
+	}
+	defer os.RemoveAll(stagingDir)
+	if err := os.Chmod(stagingDir, 0o700); err != nil {
+		return report, fmt.Errorf("protect rebuild staging directory: %w", err)
+	}
+	stagedPath := filepath.Join(stagingDir, "rebuilt.db")
+
+	sourceDB, err := sql.Open("sqlite", sqliteFileURI(absolute)+"?mode=rw&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return report, fmt.Errorf("open source database: %w", err)
+	}
+	sourceClosed := false
+	defer func() {
+		if !sourceClosed {
+			_ = sourceDB.Close()
+		}
+	}()
+	sourceDB.SetMaxOpenConns(1)
+	if err := sourceDB.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&report.PageSizeBefore); err != nil {
+		return report, fmt.Errorf("read source page_size: %w", err)
+	}
+	if err := sourceDB.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&report.AutoVacuumBefore); err != nil {
+		return report, fmt.Errorf("read source auto_vacuum: %w", err)
+	}
+	if err := sourceDB.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&report.PageCountBefore); err != nil {
+		return report, fmt.Errorf("read source page_count: %w", err)
+	}
+
+	// VACUUM INTO copies all committed main + WAL pages into a new file at the
+	// target page size without mutating the source database. Only NONE (0) can
+	// be switched via PRAGMA auto_vacuum on the source connection without writing
+	// to the source header; FULL (1) is switched on the staged copy afterwards.
+	sourcePragmas := []string{
+		fmt.Sprintf(`PRAGMA cache_size = -%d`, resolvedTuning.CacheSizeMB*1024),
+		fmt.Sprintf(`PRAGMA page_size = %d`, DefaultSQLitePageSize),
+	}
+	if report.AutoVacuumBefore == 0 {
+		sourcePragmas = append(sourcePragmas, `PRAGMA auto_vacuum = INCREMENTAL`)
+	}
+	for _, pragma := range sourcePragmas {
+		if _, err := sourceDB.ExecContext(ctx, pragma); err != nil {
+			return report, fmt.Errorf("configure rebuild snapshot: %w", err)
+		}
+	}
+	if _, err := sourceDB.ExecContext(ctx, `VACUUM INTO ?`, stagedPath); err != nil {
+		return report, fmt.Errorf("rebuild database via VACUUM INTO: %w", err)
+	}
+	if err := os.Chmod(stagedPath, 0o600); err != nil {
+		return report, fmt.Errorf("protect rebuilt database: %w", err)
+	}
+
+	// Configure incremental auto_vacuum (for FULL sources), WAL mode, and freshly
+	// computed bounded sqlite_stat1 stats on the staged copy, then checkpoint and
+	// close cleanly so no -wal/-shm sidecars remain.
+	stagedDB, err := sql.Open("sqlite", sqliteFileURI(stagedPath)+"?mode=rw&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return report, fmt.Errorf("open rebuilt database: %w", err)
+	}
+	stagedDB.SetMaxOpenConns(1)
+	if report.AutoVacuumBefore == 1 {
+		if _, err := stagedDB.ExecContext(ctx, `PRAGMA auto_vacuum = INCREMENTAL`); err != nil {
+			_ = stagedDB.Close()
+			return report, fmt.Errorf("configure rebuilt auto_vacuum: %w", err)
+		}
+	}
+	if err := stagedDB.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&report.PageSizeAfter); err != nil {
+		_ = stagedDB.Close()
+		return report, fmt.Errorf("read rebuilt page_size: %w", err)
+	}
+	if err := stagedDB.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&report.AutoVacuumAfter); err != nil {
+		_ = stagedDB.Close()
+		return report, fmt.Errorf("read rebuilt auto_vacuum: %w", err)
+	}
+	if report.PageSizeAfter != DefaultSQLitePageSize || report.AutoVacuumAfter != AutoVacuumIncremental {
+		_ = stagedDB.Close()
+		return report, fmt.Errorf("rebuilt database geometry mismatch: page_size=%d auto_vacuum=%d", report.PageSizeAfter, report.AutoVacuumAfter)
+	}
+	for _, pragma := range []string{
+		fmt.Sprintf(`PRAGMA cache_size = -%d`, resolvedTuning.CacheSizeMB*1024),
+		`PRAGMA foreign_keys = 1`,
+		`PRAGMA journal_mode = WAL`,
+		`PRAGMA synchronous = NORMAL`,
+		fmt.Sprintf(`PRAGMA analysis_limit = %d`, DefaultSQLiteAnalysisLimit),
+		`ANALYZE`,
+	} {
+		if _, err := stagedDB.ExecContext(ctx, pragma); err != nil {
+			_ = stagedDB.Close()
+			return report, fmt.Errorf("finalize rebuilt database (%s): %w", pragma, err)
+		}
+	}
+	var stagedBusy, stagedLog, stagedCkpt int64
+	if err := stagedDB.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&stagedBusy, &stagedLog, &stagedCkpt); err != nil {
+		_ = stagedDB.Close()
+		return report, fmt.Errorf("checkpoint rebuilt database: %w", err)
+	}
+	if stagedBusy != 0 {
+		_ = stagedDB.Close()
+		return report, errors.New("rebuilt database checkpoint was blocked")
+	}
+	if err := stagedDB.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&report.PageCountAfter); err != nil {
+		_ = stagedDB.Close()
+		return report, fmt.Errorf("read rebuilt page_count: %w", err)
+	}
+	if err := stagedDB.Close(); err != nil {
+		return report, fmt.Errorf("close rebuilt database: %w", err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(stagedPath + suffix); err == nil {
+			return report, fmt.Errorf("rebuilt database left unexpected %s sidecar", suffix)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return report, err
+		}
+	}
+
+	// Verify full integrity, foreign keys, and schema_migrations before touching
+	// the source database.
+	if _, err := ValidateDatabaseBackup(ctx, stagedPath); err != nil {
+		return report, fmt.Errorf("verify rebuilt database: %w", err)
+	}
+	if err := preserveFileOwnership(stagedPath, info); err != nil {
+		return report, err
+	}
+	if err := os.Chmod(stagedPath, 0o600); err != nil {
+		return report, fmt.Errorf("protect rebuilt database: %w", err)
+	}
+	if err := syncFile(stagedPath); err != nil {
+		return report, fmt.Errorf("sync rebuilt database: %w", err)
+	}
+
+	// Fold and close the source database before swapping. The caller must exclude
+	// all database access for the entire rebuild; a busy checkpoint is an abort
+	// check rather than proof that no other access occurred.
+	var sourceBusy, sourceLog, sourceCkpt int64
+	if err := sourceDB.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&sourceBusy, &sourceLog, &sourceCkpt); err != nil {
+		return report, fmt.Errorf("checkpoint source database: %w", err)
+	}
+	if sourceBusy != 0 {
+		return report, errors.New("source database is busy; stop OMC before rebuilding")
+	}
+	sourceClosed = true
+	if err := sourceDB.Close(); err != nil {
+		return report, fmt.Errorf("close source database: %w", err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(absolute + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return report, fmt.Errorf("remove source %s sidecar: %w", suffix, err)
+		}
+	}
+	if err := os.Rename(stagedPath, absolute); err != nil {
+		return report, fmt.Errorf("replace database file: %w", err)
+	}
+	if err := syncDir(directory); err != nil {
+		return report, fmt.Errorf("%w: %w", ErrDatabaseRebuildDirSync, err)
+	}
+
+	afterFootprint := (&DB{path: absolute}).FileFootprint()
+	report.BytesAfter = afterFootprint.TotalBytes
+	if report.BytesAfter < report.BytesBefore {
+		report.ReclaimedBytes = report.BytesBefore - report.BytesAfter
+	}
+	report.Integrity = "ok"
+	return report, nil
+}
+
+func sqliteFileURI(absolutePath string) string {
+	slashed := filepath.ToSlash(absolutePath)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
+}
+
+func syncFile(path string) error {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	return errors.Join(syncErr, closeErr)
+}
+
+func syncDatabaseDirectory(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	syncErr := dir.Sync()
+	closeErr := dir.Close()
+	return errors.Join(syncErr, closeErr)
 }
 
 // RecordStoppedDatabaseAudit does not migrate the source just to export it.
@@ -209,7 +525,7 @@ func RecordStoppedDatabaseAudit(ctx context.Context, path string, event AuditEve
 	if err != nil {
 		return err
 	}
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}).String()
+	uri := sqliteFileURI(absolute)
 	database, err := sql.Open("sqlite", uri+"?mode=rw&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return err

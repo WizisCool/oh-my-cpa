@@ -16,10 +16,11 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
-const CommandUsage = `Usage: oh-my-cpa database <export|inspect|restore|cancel|remote-list|fetch> [options]
+const CommandUsage = `Usage: oh-my-cpa database <export|inspect|restore|cancel|rebuild|remote-list|fetch> [options]
 
 Stop OMC before using this command. Export and restore use the configured target
-database path and OMCPA_MASTER_KEY; inspection needs only the backup passphrase.
+database path and OMCPA_MASTER_KEY; inspection needs only the backup passphrase;
+rebuild needs only the stopped database directory.
 Passphrases are read from a private file, never command arguments.
 
   export  --output FILE --passphrase-file FILE
@@ -27,6 +28,7 @@ Passphrases are read from a private file, never command arguments.
   restore --file FILE --passphrase-file FILE --confirm
   restore --rollback-id ID --confirm
   cancel
+  rebuild
   remote-list --profile FILE --passphrase-file FILE [--destination ID]
   fetch --profile FILE --passphrase-file FILE --destination ID --object KEY --output FILE
 
@@ -74,6 +76,58 @@ func RunCommand(ctx context.Context, databasePath, masterKey, version string, ar
 		}
 		_, err := fmt.Fprintln(output, "Pending database restoration cancelled")
 		return err
+	}
+	if args[0] == "rebuild" {
+		hasFlag := false
+		flags.Visit(func(*flag.Flag) { hasFlag = true })
+		if hasFlag {
+			return errors.New(CommandUsage)
+		}
+		var pending restoreJournal
+		if err := readJSON(filepath.Join(stateDirectory(databasePath), "restore.json"), &pending); err == nil {
+			if pending.State != "committed" && pending.State != "rolled_back" {
+				return errors.New("a database restore is already pending; finish or cancel it first")
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		info, err := os.Lstat(databasePath)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("database path must not be a symlink")
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("database path is not a regular file")
+		}
+		id := newID()
+		if err := repository.RecordStoppedDatabaseAudit(ctx, databasePath, repository.AuditEvent{
+			Action:     "system.database.rebuild",
+			TargetType: "database",
+			TargetID:   id,
+			Result:     "admitted",
+		}); err != nil {
+			return fmt.Errorf("%w: %v", ErrAudit, err)
+		}
+		report, err := repository.RebuildStoppedDatabase(ctx, databasePath, repository.SQLiteTuning{})
+		if err != nil {
+			return err
+		}
+		if err := repository.RecordStoppedDatabaseAudit(ctx, databasePath, repository.AuditEvent{
+			Action:     "system.database.rebuild.completed",
+			TargetType: "database",
+			TargetID:   id,
+			Result:     "success",
+			Details: map[string]any{
+				"page_size_before": report.PageSizeBefore,
+				"page_size_after":  report.PageSizeAfter,
+				"reclaimed_bytes":  report.ReclaimedBytes,
+			},
+		}); err != nil {
+			return fmt.Errorf("database was rebuilt, but outcome audit failed: %w", err)
+		}
+		return json.NewEncoder(output).Encode(report)
 	}
 	var wrapping *appcrypto.Cipher
 	if args[0] != "inspect" {

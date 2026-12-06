@@ -165,11 +165,13 @@ func NewMaintenanceService(lifecycle context.Context, db *DB) (*MaintenanceServi
 	// The maintenance connection shares the database's gate rather than taking one of its
 	// own: the point of the second connection is to avoid contending for a pooled
 	// connection, not to bypass the exclusion the gate provides.
-	work := openGatedPool(gatedDSN(db.path), db.writeGate)
+	work := openGatedPool(db.path, db.tuning, db.writeGate)
 	// One connection is all a maintenance job needs; a second would only give it
-	// something to contend with itself.
+	// something to contend with itself. An idle expiry ensures a large VACUUM's
+	// page cache is returned to the OS once the job is over.
 	work.SetMaxOpenConns(1)
 	work.SetMaxIdleConns(1)
+	work.SetConnMaxIdleTime(time.Minute)
 	serviceCtx, cancel := context.WithCancel(lifecycle)
 	return &MaintenanceService{db: db, work: work, lifecycle: serviceCtx, cancelLifecycle: cancel}, nil
 }
@@ -469,6 +471,7 @@ func (s *MaintenanceService) finish(result MaintenanceStatus) {
 // error therefore proves only that the statement ran, so the counters are read and
 // the outcome is reported from them.
 func (s *MaintenanceService) runCheckpoint(ctx context.Context) (*CheckpointCounts, string, error) {
+	defer func() { _, _ = s.work.ExecContext(ctx, `PRAGMA shrink_memory`) }()
 	var busy, logFrames, checkpointed int64
 	if err := s.work.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
 		return nil, "", fmt.Errorf("truncate the write-ahead log: %w", err)
@@ -514,9 +517,45 @@ func interpretCheckpointResult(busy, logFrames, checkpointed int64) (*Checkpoint
 // The rebuild is also what moves a database created before incremental auto-vacuum
 // into that mode: the connection asks for it (gatedDSN), and SQLite applies the
 // request while it rewrites the file. From then on retention shrinks the file itself.
+const (
+	// vacuumCheckpointReserve leaves headroom for the post-VACUUM truncating
+	// checkpoint so best-effort planner optimization cannot exhaust the job
+	// deadline and leave the WAL un-truncated.
+	vacuumCheckpointReserve = 10 * time.Second
+	vacuumOptimizeMaxBudget = 10 * time.Second
+	vacuumOptimizeMinBudget = time.Second
+)
+
+func vacuumOptimizeBudget(ctx context.Context, now time.Time) (time.Duration, bool) {
+	if ctx.Err() != nil {
+		return 0, false
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		return vacuumOptimizeMaxBudget, true
+	}
+	remaining := deadline.Sub(now) - vacuumCheckpointReserve
+	if remaining < vacuumOptimizeMinBudget {
+		return 0, false
+	}
+	if remaining > vacuumOptimizeMaxBudget {
+		return vacuumOptimizeMaxBudget, true
+	}
+	return remaining, true
+}
+
 func (s *MaintenanceService) runVacuum(ctx context.Context) (*CheckpointCounts, string, error) {
+	defer func() { _, _ = s.work.ExecContext(ctx, `PRAGMA shrink_memory`) }()
 	if _, err := s.work.ExecContext(ctx, `VACUUM`); err != nil {
 		return nil, "", fmt.Errorf("rebuild the database: %w", err)
+	}
+	// Best-effort bounded planner statistics update before truncating the WAL,
+	// skipped when little job budget remains so the checkpoint keeps its margin.
+	if budget, ok := vacuumOptimizeBudget(ctx, time.Now()); ok {
+		optCtx, cancelOpt := context.WithTimeout(ctx, budget)
+		_, _ = s.work.ExecContext(optCtx, fmt.Sprintf(`PRAGMA analysis_limit = %d`, DefaultSQLiteAnalysisLimit))
+		_, _ = s.work.ExecContext(optCtx, `PRAGMA optimize(0x10002)`)
+		cancelOpt()
 	}
 	var busy, logFrames, checkpointed int64
 	if err := s.work.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {

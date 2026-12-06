@@ -79,6 +79,15 @@ func (r *Repository) SQL() *sql.DB {
 	return r.db.SQL
 }
 
+// OptimizeQueryPlanner refreshes SQLite's planner statistics under the
+// repository's bounded analysis_limit. See (*DB).OptimizeQueryPlanner.
+func (r *Repository) OptimizeQueryPlanner(ctx context.Context, includeUnanalyzed bool) error {
+	if r == nil || r.db == nil {
+		return errors.New("repository is not initialized")
+	}
+	return r.db.OptimizeQueryPlanner(ctx, includeUnanalyzed)
+}
+
 func (r *Repository) UpsertInstance(ctx context.Context, instance domain.CPAInstance) error {
 	if r == nil || r.db == nil || r.db.SQL == nil {
 		return errors.New("repository is not initialized")

@@ -190,6 +190,8 @@ export default {
   'audit.action.system.database.import.inspect.completed': "Validated a database backup",
   'audit.action.system.database.restore': "Requested a database restore",
   'audit.action.system.database.restore.completed': "Restored the database",
+  'audit.action.system.database.rebuild': "Requested an offline database rebuild",
+  'audit.action.system.database.rebuild.completed': "Rebuilt the database offline",
   'audit.action.system.database.delete': "Removed a database backup operation",
   'audit.action.system.diagnostics': 'Exported diagnostics',
   'audit.action.maintenance': 'Database maintenance: {name}',

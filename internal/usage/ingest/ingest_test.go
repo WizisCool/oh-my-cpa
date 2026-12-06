@@ -768,4 +768,8 @@ func TestRetentionFollowsTheConsoleWithoutARestart(t *testing.T) {
 	if status := maintenance.Status(); status.Purged != 1 || status.LastRetentionAt == nil {
 		t.Fatalf("maintenance status = %+v, want one purged record and a recorded pass", status)
 	}
+	var stat1Count int
+	if err := store.SQL().QueryRow(`SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = 'usage_events'`).Scan(&stat1Count); err != nil || stat1Count == 0 {
+		t.Fatalf("sqlite_stat1 usage_events rows = %d (err=%v), want > 0 after maintenance pass", stat1Count, err)
+	}
 }

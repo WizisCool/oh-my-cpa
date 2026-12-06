@@ -824,3 +824,36 @@ func TestAReleaseAfterLaunchCannotReportTheJobAsStopped(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 }
+
+func TestVacuumOptimizeBudgetReservesCheckpointTime(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+
+	if budget, ok := vacuumOptimizeBudget(context.Background(), now); !ok || budget != vacuumOptimizeMaxBudget {
+		t.Fatalf("no deadline budget = (%v, %v), want (%v, true)", budget, ok, vacuumOptimizeMaxBudget)
+	}
+
+	plentyCtx, cancelPlenty := context.WithDeadline(context.Background(), now.Add(5*time.Minute))
+	defer cancelPlenty()
+	if budget, ok := vacuumOptimizeBudget(plentyCtx, now); !ok || budget != vacuumOptimizeMaxBudget {
+		t.Fatalf("plenty budget = (%v, %v), want (%v, true)", budget, ok, vacuumOptimizeMaxBudget)
+	}
+
+	tightCtx, cancelTight := context.WithDeadline(context.Background(), now.Add(vacuumCheckpointReserve+4*time.Second))
+	defer cancelTight()
+	if budget, ok := vacuumOptimizeBudget(tightCtx, now); !ok || budget != 4*time.Second {
+		t.Fatalf("tight budget = (%v, %v), want (4s, true)", budget, ok)
+	}
+
+	shortCtx, cancelShort := context.WithDeadline(context.Background(), now.Add(vacuumCheckpointReserve))
+	defer cancelShort()
+	if budget, ok := vacuumOptimizeBudget(shortCtx, now); ok || budget != 0 {
+		t.Fatalf("short budget = (%v, %v), want (0, false)", budget, ok)
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if budget, ok := vacuumOptimizeBudget(canceledCtx, now); ok || budget != 0 {
+		t.Fatalf("canceled budget = (%v, %v), want (0, false)", budget, ok)
+	}
+}
