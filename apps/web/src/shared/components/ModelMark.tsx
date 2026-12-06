@@ -21,6 +21,11 @@ export interface ModelMarkProps {
   fallbackModel?: string;
   /** An icon chosen by the caller; wins over the operator's override and the maker mark. */
   iconId?: string;
+  /**
+   * Pre-read model icon override map from a parent surface (such as a virtualized list) so
+   * dense rows do not each mount their own TanStack Query subscription.
+   */
+  modelIcons?: Record<string, string>;
   /** Size in pixels (width and height). Defaults to 16. */
   size?: number;
   /** Optional custom CSS class. */
@@ -36,17 +41,14 @@ export interface ModelMarkProps {
  * An icon the operator picked in Model Square wins over the maker mark. A name with no maker
  * falls back to the upstream it routes to, then to a neutral glyph.
  */
-export const ModelMark: React.FC<ModelMarkProps> = React.memo(({
-  model,
-  callPoint,
-  metadata,
-  fallbackModel,
-  iconId: explicitIconId,
-  size = 16,
-  className,
-  style,
-}) => {
-  const primary = model ?? callPoint ?? '';
+export const ModelMark: React.FC<ModelMarkProps> = React.memo((props) => {
+  if (Boolean(props.iconId) || props.modelIcons !== undefined) {
+    return <ModelMarkView {...props} />;
+  }
+  return <ModelMarkWithPreferences {...props} />;
+});
+
+function ModelMarkWithPreferences(props: ModelMarkProps) {
   // Reads the shared preference document the console already holds; it never refetches on its own.
   const { data: modelIcons } = useQuery({
     queryKey: QUERY_KEYS.preferences,
@@ -55,6 +57,21 @@ export const ModelMark: React.FC<ModelMarkProps> = React.memo(({
     staleTime: Infinity,
     meta: { silent: true },
   });
+  return <ModelMarkView {...props} modelIcons={modelIcons} />;
+}
+
+const ModelMarkView: React.FC<ModelMarkProps> = React.memo(({
+  model,
+  callPoint,
+  metadata,
+  fallbackModel,
+  iconId: explicitIconId,
+  modelIcons,
+  size = 16,
+  className,
+  style,
+}) => {
+  const primary = model ?? callPoint ?? '';
   const iconId = React.useMemo(
     () => explicitIconId
       || (modelIcons && resolveModelIconOverride(modelIcons, primary, fallbackModel))

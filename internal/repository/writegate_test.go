@@ -804,3 +804,53 @@ func TestOpenAppliesOrderedSQLitePragmasAndTuning(t *testing.T) {
 		t.Fatalf("legacy row = %q (err=%v), want preserved", note, err)
 	}
 }
+
+func TestClassifyStatementMutationDomains(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	domainCases := []struct {
+		query string
+		want  mutationDomain
+	}{
+		{`UPDATE cpa_instances SET status = 'ok' WHERE id = 'default'`, mutCPAInstances},
+		{`INSERT INTO cpa_instances (id) VALUES ('default') ON CONFLICT(id) DO UPDATE SET status = 'ok'`, mutCPAInstances},
+		{`DELETE FROM cpa_instances WHERE id = 'default'`, mutAllDomains},
+		{`REPLACE INTO cpa_instances (id) VALUES ('default')`, mutAllDomains},
+		{`INSERT OR REPLACE INTO cpa_instances (id) VALUES ('default')`, mutAllDomains},
+		{`UPDATE OR REPLACE cpa_instances SET id = 'other'`, mutAllDomains},
+		{`WITH doomed AS (SELECT 'default') DELETE FROM cpa_instances WHERE id IN (SELECT * FROM doomed)`, mutAllDomains},
+		{"\ufeffDELETE FROM usage_events WHERE id = 1", mutUsageEventsDirty},
+	}
+	for _, tc := range domainCases {
+		_, domains, _ := classifyStatementAndMutations(ctx, tc.query)
+		if domains != tc.want {
+			t.Errorf("classifyStatementAndMutations(%q) domains = %v, want %v", tc.query, domains, tc.want)
+		}
+	}
+
+	txCases := []struct {
+		query    string
+		wantCtrl txControlKind
+	}{
+		{`BEGIN`, txControlBegin},
+		{`BEGIN IMMEDIATE;`, txControlBegin},
+		{"\ufeffBEGIN", txControlBegin},
+		{`COMMIT`, txControlCommit},
+		{`END TRANSACTION`, txControlCommit},
+		{`ROLLBACK`, txControlRollback},
+		{`ROLLBACK TRANSACTION;`, txControlRollback},
+		{`ROLLBACK TRANSACTION outer_tx`, txControlRollback},
+		{`ROLLBACK TO sp1`, txControlRollbackTo},
+		{`ROLLBACK TRANSACTION TO SAVEPOINT "MySP"`, txControlRollbackTo},
+		{`ROLLBACK TRANSACTION outer_tx TO SAVEPOINT inner_sp`, txControlRollbackTo},
+		{`SAVEPOINT sp1`, txControlSavepoint},
+		{`RELEASE SAVEPOINT sp1`, txControlRelease},
+	}
+	for _, tc := range txCases {
+		_, _, ctrl := classifyStatementAndMutations(ctx, tc.query)
+		if ctrl != tc.wantCtrl {
+			t.Errorf("classifyStatementAndMutations(%q) = %v, want %v", tc.query, ctrl, tc.wantCtrl)
+		}
+	}
+}

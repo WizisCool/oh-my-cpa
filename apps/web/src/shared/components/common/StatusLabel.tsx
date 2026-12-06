@@ -30,7 +30,7 @@ export interface StatusLabelProps extends React.HTMLAttributes<HTMLSpanElement> 
  * Both variants keep one height, so a row's other parts never move between them.
  */
 // Tooltip's trigger owns the DOM ref and pointer handlers; forwarding both keeps it on the label.
-export const StatusLabel = React.forwardRef<HTMLSpanElement, StatusLabelProps>(function StatusLabel(
+export const StatusLabel = React.memo(React.forwardRef<HTMLSpanElement, StatusLabelProps>(function StatusLabel(
   { tone, variant = 'text', size = 'default', trailing, children, className, ...attributes }, ref,
 ) {
   return (
@@ -46,4 +46,4 @@ export const StatusLabel = React.forwardRef<HTMLSpanElement, StatusLabelProps>(f
       )}
     </span>
   );
-});
+}));

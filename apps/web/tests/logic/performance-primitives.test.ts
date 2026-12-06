@@ -40,7 +40,20 @@ import {
 import { getIdentityDirectoryProjection } from '../../src/shared/hooks/useIdentityDirectory.ts';
 import type { IdentityDirectoryResponse } from '../../src/shared/types/identityDirectory.ts';
 import { dashboardWidgetSpec } from '../../src/shared/types/dashboardLayout.ts';
-import { isDiscreteWheel, keyScrollFor, pageDistance, routeWheel, WHEEL_LATCH_MS, type WheelSample } from '../../src/shared/utils/scrollSmoothing.ts';
+import { installScrollSmoothing, isDiscreteWheel, keyScrollFor, pageDistance, routeWheel, WHEEL_LATCH_MS, type WheelSample } from '../../src/shared/utils/scrollSmoothing.ts';
+import {
+  buildGroupedOffsetsCache,
+  buildGroupSegments,
+  buildPrefixOffsets,
+  computeGroupedVirtualWindow,
+  computeGroupedVirtualWindowFromCache,
+  computeVirtualWindow,
+  computeVirtualWindowFromOffsets,
+  isScrollInsideBand,
+  updatePrefixOffsetsFrom,
+} from '../../src/features/usage/components/requestVirtualWindow.ts';
+import { formatRequestTimestamp, formatRequestTimestampWithIso } from '../../src/features/usage/components/requestTimestamp.ts';
+import { configureTimeZone } from '../../src/shared/utils/time.ts';
 import { isSameDrawing } from '../../src/shared/charts/useChartMorph.ts';
 import {
   columnAt,
@@ -1596,5 +1609,185 @@ test('createVisibleClock refreshes idle active snapshots once per render pass wh
     assert.equal(clock.getActiveSnapshot(), Date.UTC(2026, 11, 1, 23, 59, 55));
   } finally {
     Date.now = realDateNow;
+  }
+});
+
+test('request virtual window cached prefix offsets and scroll bands stay bit-for-bit identical across dynamic height updates and grouping', () => {
+  const itemCount = 500;
+  const keys = Array.from({ length: itemCount }, (_, i) => i + 1);
+  const heights = new Map<string | number, number>();
+  for (let i = 0; i < itemCount; i += 1) {
+    if (i % 7 === 0) heights.set(keys[i], 96);
+    else if (i % 11 === 0) heights.set(keys[i], 124);
+  }
+  const getRowHeight = (index: number) => heights.get(keys[index]) ?? 72;
+  const offsets = buildPrefixOffsets(itemCount, getRowHeight);
+  const viewportHeight = 640;
+  const overscanPx = 432;
+
+  let cached = computeVirtualWindowFromOffsets({ offsets, itemCount, scrollTop: 0, viewportHeight, overscanPx });
+  let fastPathHits = 0;
+  for (let scrollTop = 0; scrollTop <= offsets[itemCount]; scrollTop += 19) {
+    const oracle = computeVirtualWindow({
+      itemCount,
+      getRowHeight,
+      scrollTop,
+      viewportHeight,
+      overscanPx,
+    });
+    if (isScrollInsideBand(cached.band, scrollTop, viewportHeight)) {
+      fastPathHits += 1;
+    } else {
+      cached = computeVirtualWindowFromOffsets({ offsets, itemCount, scrollTop, viewportHeight, overscanPx });
+    }
+    assert.equal(cached.startIndex, oracle.startIndex, `startIndex mismatch at scrollTop=${scrollTop}`);
+    assert.equal(cached.endIndex, oracle.endIndex, `endIndex mismatch at scrollTop=${scrollTop}`);
+    assert.equal(cached.offsetTop, oracle.offsetTop, `offsetTop mismatch at scrollTop=${scrollTop}`);
+    assert.equal(cached.totalHeight, oracle.totalHeight, `totalHeight mismatch at scrollTop=${scrollTop}`);
+  }
+  assert.ok(fastPathHits > 1500, `expected >1500 O(1) band hits, got ${fastPathHits}`);
+
+  // Incremental prefix patch after a row height grows must match a full rebuild.
+  heights.set(keys[42], 148);
+  heights.set(keys[210], 84);
+  updatePrefixOffsetsFrom(offsets, 42, itemCount, getRowHeight);
+  const rebuilt = buildPrefixOffsets(itemCount, getRowHeight);
+  assert.deepEqual([...offsets], [...rebuilt]);
+
+  // Grouped cached window + band parity against computeGroupedVirtualWindow.
+  const items = keys.map((id) => ({ id, group: `g-${id % 9}` }));
+  const segments = buildGroupSegments(items, (item) => item.group);
+  const groupHeights = new Map<string, number>([['g-2', 52], ['g-5', 44]]);
+  const getHeaderHeight = (groupKey: string) => groupHeights.get(groupKey) ?? 39;
+  const getItemHeight = (key: React.Key) => heights.get(key as number) ?? 72;
+  const groupCache = buildGroupedOffsetsCache({ segments, getItemKey: (item) => item.id, getHeaderHeight, getItemHeight });
+  let cachedGroup = computeGroupedVirtualWindowFromCache({ segments, cache: groupCache, scrollTop: 0, viewportHeight, overscanPx });
+  for (let scrollTop = 0; scrollTop <= groupCache.totalHeight; scrollTop += 37) {
+    const oracle = computeGroupedVirtualWindow({
+      segments,
+      getItemKey: (item) => item.id,
+      getHeaderHeight,
+      getItemHeight,
+      scrollTop,
+      viewportHeight,
+      overscanPx,
+    });
+    if (!isScrollInsideBand(cachedGroup.band, scrollTop, viewportHeight)) {
+      cachedGroup = computeGroupedVirtualWindowFromCache({ segments, cache: groupCache, scrollTop, viewportHeight, overscanPx });
+    }
+    assert.equal(cachedGroup.totalHeight, oracle.totalHeight);
+    assert.equal(cachedGroup.rangeKey, oracle.rangeKey, `grouped rangeKey mismatch at scrollTop=${scrollTop}`);
+    assert.equal(cachedGroup.slices.length, oracle.slices.length);
+  }
+});
+
+test('formatRequestTimestamp and formatRequestTimestampWithIso match Intl across timezones, DST transitions, and edge dates', () => {
+  const zones = ['UTC', 'Asia/Shanghai', 'America/New_York', 'Asia/Kathmandu', 'Pacific/Chatham'];
+  const timestamps = [
+    -500,
+    0,
+    500,
+    Date.UTC(2024, 1, 29, 23, 59, 59, 999), // leap day
+    Date.UTC(2024, 2, 10, 6, 59, 59, 999),  // 1ms before NY spring-forward
+    Date.UTC(2024, 2, 10, 7, 0, 0, 0),      // exact NY spring-forward
+    Date.UTC(2024, 2, 10, 7, 14, 59, 123),
+    Date.UTC(2024, 10, 3, 5, 59, 59, 500),  // NY fall-back boundary
+    Date.UTC(2024, 10, 3, 6, 0, 0, 5),
+    Date.UTC(2024, 10, 3, 6, 30, 12, 456),
+    Date.UTC(2025, 11, 31, 23, 59, 59, 999), // year rollover
+    Date.UTC(2026, 3, 5, 13, 44, 59, 888),  // Chatham DST transition
+    Date.UTC(2026, 3, 5, 13, 45, 0, 111),
+  ];
+
+  const intlOracle = (zone: string, ts: number) => {
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+      timeZone: zone,
+    });
+    const parts = Object.fromEntries(fmt.formatToParts(ts).map((p) => [p.type, p.value]));
+    const hour = parts.hour === '24' ? '00' : parts.hour;
+    const ms = String(((Math.trunc(ts) % 1000) + 1000) % 1000).padStart(3, '0');
+    const shortTime = `${parts.month}-${parts.day} ${hour}:${parts.minute}:${parts.second}`;
+    return {
+      shortTime,
+      fullTime: `${parts.year}-${shortTime}.${ms}`,
+      isoTime: new Date(ts).toISOString(),
+    };
+  };
+
+  try {
+    for (const zone of zones) {
+      configureTimeZone(zone);
+      for (const ts of timestamps) {
+        const expected = intlOracle(zone, ts);
+        const got = formatRequestTimestamp(ts);
+        assert.deepEqual(got, { shortTime: expected.shortTime, fullTime: expected.fullTime }, `zone=${zone} ts=${ts}`);
+        const gotWithIso = formatRequestTimestampWithIso(ts);
+        assert.deepEqual(gotWithIso, expected, `withIso zone=${zone} ts=${ts}`);
+      }
+    }
+  } finally {
+    configureTimeZone('UTC');
+  }
+});
+
+test('installScrollSmoothing detaches all non-passive wheel and input listeners when disabled and reattaches when enabled', () => {
+  const added = new Map<string, number>();
+  const removed = new Map<string, number>();
+  const origWindow = (globalThis as { window?: unknown }).window;
+  const origNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const keyOf = (type: string, capture: boolean) => `${type}:${capture ? 'cap' : 'bub'}`;
+  const fakeWindow = {
+    addEventListener(type: string, _fn: unknown, opts?: boolean | AddEventListenerOptions) {
+      const cap = typeof opts === 'boolean' ? opts : Boolean(opts?.capture);
+      const k = keyOf(type, cap);
+      added.set(k, (added.get(k) ?? 0) + 1);
+    },
+    removeEventListener(type: string, _fn: unknown, opts?: boolean | AddEventListenerOptions) {
+      const cap = typeof opts === 'boolean' ? opts : Boolean(opts?.capture);
+      const k = keyOf(type, cap);
+      removed.set(k, (removed.get(k) ?? 0) + 1);
+    },
+    cancelAnimationFrame() {},
+  };
+  (globalThis as { window?: unknown }).window = fakeWindow;
+  Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux', userAgent: 'Linux' }, configurable: true });
+  try {
+    const controller = installScrollSmoothing();
+    assert.equal(added.get('wheel:cap'), 1);
+    assert.equal(added.get('wheel:bub'), 1);
+    assert.equal(added.get('keydown:bub'), 1);
+    assert.equal(added.get('pointerdown:cap'), 1);
+
+    controller.setEnabled(false);
+    assert.equal(removed.get('wheel:cap'), 1);
+    assert.equal(removed.get('wheel:bub'), 1);
+    assert.equal(removed.get('keydown:bub'), 1);
+    assert.equal(removed.get('pointerdown:cap'), 1);
+
+    // Redundant disable is a no-op.
+    controller.setEnabled(false);
+    assert.equal(removed.get('wheel:cap'), 1);
+
+    // Re-enabling reattaches all 4 listeners.
+    controller.setEnabled(true);
+    assert.equal(added.get('wheel:cap'), 2);
+    assert.equal(added.get('wheel:bub'), 2);
+
+    controller.dispose();
+    assert.equal(removed.get('wheel:cap'), 2);
+    assert.equal(removed.get('wheel:bub'), 2);
+    assert.equal(removed.get('keydown:bub'), 2);
+    assert.equal(removed.get('pointerdown:cap'), 2);
+  } finally {
+    if (origWindow === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = origWindow;
+    if (origNavigator) Object.defineProperty(globalThis, 'navigator', origNavigator);
   }
 });

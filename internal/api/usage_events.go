@@ -593,7 +593,8 @@ func (h *Handler) listUsageEvents(writer http.ResponseWriter, request *http.Requ
 		}
 		filter.SinceID = since
 	}
-	if h.repo != nil {
+	if h.repo != nil && (len(filter.APIGroupKeys) > 0 || len(filter.Models) > 0 || len(filter.ResponseModels) > 0 ||
+		len(filter.ModelAliases) > 0 || len(filter.Providers) > 0 || len(filter.AuthIndexes) > 0 || len(filter.ClientAgents) > 0) {
 		dimFilters := map[repository.UsageDimension][]string{
 			repository.UsageDimensionKey:           filter.APIGroupKeys,
 			repository.UsageDimensionModel:         filter.Models,

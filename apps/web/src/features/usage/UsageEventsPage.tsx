@@ -9,7 +9,12 @@ import { TablePlaceholder } from '../../shared/components/common/ContentPlacehol
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import dayjs from '../../shared/utils/time';
 import { api } from '../../shared/api/client';
-import { useT } from '../../shared/i18n';
+import { QUERY_KEYS } from '../../shared/api/queryKeys';
+import { useI18n } from '../../shared/i18n';
+import { selectModelIcons } from '../../shared/types/modelIcons';
+import { useDisplayCurrency } from '../../shared/types/CurrencyDisplayContext';
+import { useTokenDisplayStyle } from '../../shared/types/tokenDisplayContext';
+import { tipCardText } from '../../shared/components/common/tipCard';
 import {
   usageEventParams,
   isUsageFacetsResponse,
@@ -23,7 +28,12 @@ import {
   eventWindowQuery,
   type EventFilterKey,
 } from '../../shared/types/usageEventQuery';
-import { createProviderNameResolver, credentialOptionLabel } from '../../shared/types/usageEventIdentity';
+import {
+  createProviderNameResolver,
+  credentialOptionLabel,
+  resolveProviderInfo,
+  type ResolvedProviderInfo,
+} from '../../shared/types/usageEventIdentity';
 import {
   UNKNOWN_EVENT_GROUP,
   eventCredentialIdentity,
@@ -41,8 +51,15 @@ import { isListStale, isViewChange } from './components/pollingPolicy';
 import { chipDisplayValue } from './components/chipDisplay';
 import { clientDisplayName, eventClientId } from '../../shared/types/clientAgents';
 import { ClientMark } from '../../shared/components/common/ClientMark';
-import { RequestRow } from './components/RequestRow';
-import { RequestTooltipLayer } from './components/RequestTooltip';
+import {
+  buildRequestCacheTip,
+  buildRequestModelTipCard,
+  buildRequestTokensTipCard,
+  buildRequestTpsTip,
+  RequestRow,
+} from './components/RequestRow';
+import { requestCostReading } from './components/requestCostReading';
+import { RequestTooltipLayer, type ResolvedRequestTip } from './components/RequestTooltip';
 import { useProviderBranding } from '../../shared/hooks/useProviderBranding';
 import { UsageEventDrawer } from './components/UsageEventDrawer';
 import { RequestFilterDrawer } from './components/RequestFilterDrawer';
@@ -69,9 +86,62 @@ import { LoadFailure, Notice } from '../../shared/components/feedback';
 import { EmptyState } from '../../shared/components/common/EmptyState';
 import { FactList } from '../../shared/components/common/FactList';
 
+const EMPTY_MODEL_ICONS: Record<string, string> = {};
+
+/**
+ * A chip names the dimension and the value it holds, in the operator's words.
+ * The credential dimension resolves to a file name and the caller dimension to
+ * its readable mask, because the stored value for both is a fingerprint that
+ * nobody recognises - but the chip must still remove the value it was given,
+ * not the label it displayed. The credential's file name is its display form,
+ * with its account masked where the name repeats it.
+ */
+const CHIP_LABELS: Record<EventFilterKey, MessageKey> = {
+  model: 'events.filter_chip_model',
+  response_model: 'events.filter_chip_response_model',
+  model_alias: 'events.filter_chip_model_alias',
+  provider: 'events.filter_chip_provider',
+  auth_index: 'events.filter_chip_credential',
+  auth_type: 'events.filter_chip_auth_type',
+  reasoning: 'events.filter_chip_reasoning',
+  service_tier: 'events.filter_chip_service_tier',
+  resolved_service_tier: 'events.filter_chip_resolved_service_tier',
+  source: 'events.filter_chip_source',
+  api_key: 'events.filter_chip_caller',
+  executor: 'events.filter_chip_executor',
+  q: 'events.filter_chip_search',
+  ua: 'events.filter_chip_ua',
+  endpoint: 'events.filter_chip_endpoint',
+  request_id: 'events.filter_chip_request_id',
+  regex: 'events.filter_chip_regex',
+  latency_min: 'events.filter_chip_latency_min',
+  latency_max: 'events.filter_chip_latency_max',
+  tokens_min: 'events.filter_chip_tokens_min',
+  tokens_max: 'events.filter_chip_tokens_max',
+  cost_min: 'events.filter_chip_cost_min',
+  cost_max: 'events.filter_chip_cost_max',
+  cost: 'events.filter_chip_cost_state',
+  served: 'events.filter_chip_served_model',
+  transport: 'events.filter_chip_transport',
+  failure: 'events.filter_chip_failure',
+  client_agent: 'events.filter_chip_client_agent',
+};
+
 export const UsageEventsPage: React.FC = () => {
   useTimeZone();
-  const t = useT();
+  const { lang, t } = useI18n();
+  const { currency } = useDisplayCurrency();
+  const { tpsMode, modelView } = useTokenDisplayStyle();
+  // Read model icon overrides once at page level so virtualized rows do not mount
+  // individual TanStack QueryObserver subscriptions while scrolling.
+  const { data: modelIconsData } = useQuery({
+    queryKey: QUERY_KEYS.preferences,
+    queryFn: api.getPreferences,
+    select: selectModelIcons,
+    staleTime: Infinity,
+    meta: { silent: true },
+  });
+  const modelIcons = modelIconsData ?? EMPTY_MODEL_ICONS;
   const {
     signature,
     query,
@@ -355,6 +425,64 @@ export const UsageEventsPage: React.FC = () => {
   // poll would re-render every memoized row on screen.
   const eventsRef = React.useRef(events);
   eventsRef.current = events;
+  const eventsById = React.useMemo(() => {
+    const map = new Map<number, UsageEvent>();
+    for (let i = 0; i < events.length; i += 1) {
+      map.set(events[i].id, events[i]);
+    }
+    return map;
+  }, [events]);
+  const eventsByIdRef = React.useRef(eventsById);
+  eventsByIdRef.current = eventsById;
+  const tipContext = React.useMemo(
+    () => ({ currency, lang, t, tpsMode, isCallView: modelView === 'call' }),
+    [currency, lang, t, tpsMode, modelView],
+  );
+  const tipContextRef = React.useRef(tipContext);
+  tipContextRef.current = tipContext;
+  const tipRevision = React.useMemo(() => ({ tipContext, eventsById }), [tipContext, eventsById]);
+  const resolveRequestTip = React.useCallback((element: HTMLElement): ResolvedRequestTip | null => {
+    const tipKind = element.dataset.requestTip;
+    if (!tipKind) return null;
+    const rowEl = element.closest<HTMLElement>('[data-request-event-id]');
+    if (!rowEl) return null;
+    const event = eventsByIdRef.current.get(Number(rowEl.dataset.requestEventId));
+    if (!event) return null;
+    const ctx = tipContextRef.current;
+    switch (tipKind) {
+      case 'tokens': {
+        const card = buildRequestTokensTipCard(event, ctx.t);
+        const title = tipCardText(card);
+        return title ? { title, card } : null;
+      }
+      case 'model': {
+        const card = buildRequestModelTipCard(event, ctx.isCallView, ctx.t);
+        if (!card) return null;
+        const title = tipCardText(card);
+        return title ? { title, card } : null;
+      }
+      case 'cost-metered': {
+        const reading = requestCostReading(event, ctx.currency, ctx.lang, ctx.t);
+        if (reading.kind !== 'metered') return null;
+        const title = tipCardText(reading.estimate);
+        return title ? { title, card: reading.estimate } : null;
+      }
+      case 'cost-unpriced': {
+        const reading = requestCostReading(event, ctx.currency, ctx.lang, ctx.t);
+        return reading.kind === 'unpriced' && reading.reason ? { title: reading.reason } : null;
+      }
+      case 'cache': {
+        const title = buildRequestCacheTip(event, ctx.t);
+        return title ? { title } : null;
+      }
+      case 'tps': {
+        const title = buildRequestTpsTip(event, ctx.tpsMode, ctx.t);
+        return title ? { title } : null;
+      }
+      default:
+        return null;
+    }
+  }, []);
   const selectionRef = React.useRef(selection);
   selectionRef.current = selection;
   const handleToggleSelect = React.useCallback((id: number, isRange: boolean) => {
@@ -407,45 +535,30 @@ export const UsageEventsPage: React.FC = () => {
     () => createFacetMarkRenderer({ credentials, providerIcons, configuredProviders, pluginLogos, multiPortalKeys, isProviderCatalogUnknown: isProviderCatalogUnproven, archive }),
     [credentials, providerIcons, configuredProviders, pluginLogos, multiPortalKeys, isProviderCatalogUnproven, archive],
   );
-
-  /**
-   * A chip names the dimension and the value it holds, in the operator's words.
-   * The credential dimension resolves to a file name and the caller dimension to
-   * its readable mask, because the stored value for both is a fingerprint that
-   * nobody recognises - but the chip must still remove the value it was given,
-   * not the label it displayed. The credential's file name is its display form,
-   * with its account masked where the name repeats it.
-   */
-  const chipLabels: Record<EventFilterKey, MessageKey> = {
-    model: 'events.filter_chip_model',
-    response_model: 'events.filter_chip_response_model',
-    model_alias: 'events.filter_chip_model_alias',
-    provider: 'events.filter_chip_provider',
-    auth_index: 'events.filter_chip_credential',
-    auth_type: 'events.filter_chip_auth_type',
-    reasoning: 'events.filter_chip_reasoning',
-    service_tier: 'events.filter_chip_service_tier',
-    resolved_service_tier: 'events.filter_chip_resolved_service_tier',
-    source: 'events.filter_chip_source',
-    api_key: 'events.filter_chip_caller',
-    executor: 'events.filter_chip_executor',
-    q: 'events.filter_chip_search',
-    ua: 'events.filter_chip_ua',
-    endpoint: 'events.filter_chip_endpoint',
-    request_id: 'events.filter_chip_request_id',
-    regex: 'events.filter_chip_regex',
-    latency_min: 'events.filter_chip_latency_min',
-    latency_max: 'events.filter_chip_latency_max',
-    tokens_min: 'events.filter_chip_tokens_min',
-    tokens_max: 'events.filter_chip_tokens_max',
-    cost_min: 'events.filter_chip_cost_min',
-    cost_max: 'events.filter_chip_cost_max',
-    cost: 'events.filter_chip_cost_state',
-    served: 'events.filter_chip_served_model',
-    transport: 'events.filter_chip_transport',
-    failure: 'events.filter_chip_failure',
-    client_agent: 'events.filter_chip_client_agent',
-  };
+  // Deduplicates provider resolution across rows sharing the same identity tuple and keeps
+  // ResolvedProviderInfo references stable for memoized ProviderBrandIcon renders.
+  const resolveProviderCached = React.useMemo(() => {
+    const cache = new Map<string, ResolvedProviderInfo>();
+    return (event: UsageEvent): ResolvedProviderInfo => {
+      const key = `${event.auth_type ?? ''}\0${event.auth_index ?? ''}\0${event.provider ?? ''}\0${event.resource_name ?? ''}\0${event.source ?? ''}`;
+      const cached = cache.get(key);
+      if (cached) return cached;
+      const resolved = resolveProviderInfo(
+        event,
+        credentials,
+        providerIcons,
+        configuredProviders,
+        pluginLogos,
+        isProviderCatalogUnproven,
+        pluginTitles,
+        multiPortalKeys,
+        archive,
+      );
+      if (cache.size >= 512) cache.clear();
+      cache.set(key, resolved);
+      return resolved;
+    };
+  }, [credentials, providerIcons, configuredProviders, pluginLogos, isProviderCatalogUnproven, pluginTitles, multiPortalKeys, archive]);
 
   const credentialNames = React.useMemo(
     () => new Map([...credentials].map(([index, file]) => [index, credentialOptionLabel(file)] as const)),
@@ -458,7 +571,7 @@ export const UsageEventsPage: React.FC = () => {
         const regex = parseUsageRegex(values[0]);
         return {
           label: regex
-            ? t(chipLabels.regex, { field: t(REGEX_FIELD_LABELS[regex.field]), val: regex.pattern })
+            ? t(CHIP_LABELS.regex, { field: t(REGEX_FIELD_LABELS[regex.field]), val: regex.pattern })
             : (values[0] ?? ''),
         };
       }
@@ -494,19 +607,76 @@ export const UsageEventsPage: React.FC = () => {
           other_failures: t('events.failure_other_failures'),
         },
       });
-      return { label: t(chipLabels[key], { val: shown }) };
+      return { label: t(CHIP_LABELS[key], { val: shown }) };
     },
     [credentialNames, facets.data, t, providerName],
   );
 
-  const activeFilters = EVENT_FILTER_KEYS.filter((key) => (committedParams[key]?.length ?? 0) > 0);
+  const activeFilters = React.useMemo(
+    () => EVENT_FILTER_KEYS.filter((key) => (committedParams[key]?.length ?? 0) > 0),
+    [committedParams],
+  );
   // The result verdict is a filter too, but it is not a URL parameter, so it has
   // to be counted separately: a list narrowed to failures with the Reset button
   // hidden would be a filter the operator can only clear by guessing.
   const hasActiveFilter = activeFilters.length > 0 || query.result !== 'all';
 
   const openFilterDrawer = React.useCallback(() => setIsFilterDrawerOpen(true), []);
+  const closeFilterDrawer = React.useCallback(() => setIsFilterDrawerOpen(false), []);
+  const closeEventDrawer = React.useCallback(() => setSelected(null), []);
+  const closeExportDialog = React.useCallback(() => setIsExportOpen(false), []);
+  const handleRetryProviders = React.useCallback(() => { void refetchProviders(); }, [refetchProviders]);
+  const resolveCredentialName = React.useCallback(
+    (authIndex: string) => credentialOptionLabel(credentials.get(authIndex)) || authIndex,
+    [credentials],
+  );
+  const handleApplyFilterDrawer = React.useCallback((next: { params: Partial<Record<EventFilterKey, string[]>>; result: typeof query.result }) => {
+    // Apply replaces every filter dimension, so a keystroke queued in the
+    // search box must not land on top of the applied view.
+    resetSearchQueue();
+    commit(next.params, { result: next.result });
+    setIsFilterDrawerOpen(false);
+  }, [commit, resetSearchQueue]);
   const getEventKey = React.useCallback((event: UsageEvent) => event.id, []);
+  const columnsControl = React.useMemo(
+    () => (!isStacked ? (
+      <RequestColumnsPopover
+        orderedColumns={orderedColumns}
+        userHidden={userHiddenSet}
+        autoFolded={autoFoldedColumns}
+        visibleCount={visibleCount}
+        totalCount={totalCount}
+        isReady={isColumnsReady}
+        hasHiddenColumns={hasHiddenColumns}
+        hasCustomOrder={hasCustomOrder}
+        hasCustomWidths={hasCustomWidths}
+        onToggle={handleToggleColumn}
+        onShowAll={handleShowAllColumns}
+        onMove={handleMoveColumn}
+        onStep={handleStepColumn}
+        onResetOrder={handleResetColumnOrder}
+        onResetWidths={handleResetAllWidths}
+      />
+    ) : undefined),
+    [
+      isStacked,
+      orderedColumns,
+      userHiddenSet,
+      autoFoldedColumns,
+      visibleCount,
+      totalCount,
+      isColumnsReady,
+      hasHiddenColumns,
+      hasCustomOrder,
+      hasCustomWidths,
+      handleToggleColumn,
+      handleShowAllColumns,
+      handleMoveColumn,
+      handleStepColumn,
+      handleResetColumnOrder,
+      handleResetAllWidths,
+    ],
+  );
   const streamStyle = React.useMemo(
     () =>
       ({
@@ -597,6 +767,9 @@ export const UsageEventsPage: React.FC = () => {
         pluginTitles={pluginTitles}
         isProviderCatalogUnknown={isProviderCatalogUnproven}
         archive={archive}
+        modelIcons={modelIcons}
+        resolveProvider={resolveProviderCached}
+        isLazyTooltips
         onOpen={setSelected}
         isSelected={selected === event.id}
         isChecked={selection.has(event.id)}
@@ -612,11 +785,13 @@ export const UsageEventsPage: React.FC = () => {
       handleToggleSelect,
       isProviderCatalogUnproven,
       isSelecting,
+      modelIcons,
       multiPortalKeys,
       pluginLogos,
       pluginTitles,
       providerIcons,
       archive,
+      resolveProviderCached,
       selected,
       selection,
     ],
@@ -730,25 +905,7 @@ export const UsageEventsPage: React.FC = () => {
             onClearFilters={clearFilters}
             grouping={grouping}
             onGroupingChange={changeGrouping}
-            columnsControl={!isStacked ? (
-              <RequestColumnsPopover
-                orderedColumns={orderedColumns}
-                userHidden={userHiddenSet}
-                autoFolded={autoFoldedColumns}
-                visibleCount={visibleCount}
-                totalCount={totalCount}
-                isReady={isColumnsReady}
-                hasHiddenColumns={hasHiddenColumns}
-                hasCustomOrder={hasCustomOrder}
-                hasCustomWidths={hasCustomWidths}
-                onToggle={handleToggleColumn}
-                onShowAll={handleShowAllColumns}
-                onMove={handleMoveColumn}
-                onStep={handleStepColumn}
-                onResetOrder={handleResetColumnOrder}
-                onResetWidths={handleResetAllWidths}
-              />
-            ) : undefined}
+            columnsControl={columnsControl}
           />
           <RequestFilterChips
             committed={committedParams}
@@ -758,20 +915,14 @@ export const UsageEventsPage: React.FC = () => {
           />
           <RequestFilterDrawer
             open={isFilterDrawerOpen}
-            onClose={() => setIsFilterDrawerOpen(false)}
+            onClose={closeFilterDrawer}
             committed={committedView}
             facets={facets.data?.facets}
             facetsFailed={facets.isError}
-            credentialName={(authIndex) => credentialOptionLabel(credentials.get(authIndex)) || authIndex}
+            credentialName={resolveCredentialName}
             providerName={providerName}
             renderFacetMark={renderFacetMark}
-            onApply={(next) => {
-              // Apply replaces every filter dimension, so a keystroke queued in the
-              // search box must not land on top of the applied view.
-              resetSearchQueue();
-              commit(next.params, { result: next.result });
-              setIsFilterDrawerOpen(false);
-            }}
+            onApply={handleApplyFilterDrawer}
           />
           {isCredentialsUnavailable && (
             <div className="request-detail-note" role="status">
@@ -804,7 +955,7 @@ export const UsageEventsPage: React.FC = () => {
               onToggleAll={handleToggleAll}
             />
             <div ref={listHostRef} className="request-list-host">
-              <RequestTooltipLayer hostRef={listHostRef} replay={query.replay} />
+              <RequestTooltipLayer hostRef={listHostRef} replay={query.replay} resolveTip={resolveRequestTip} resolveRevision={tipRevision} />
               {!isQueryEnabled || result.isLoading ? (
                 <TablePlaceholder rows={8} className="request-loading" />
               ) : events.length ? (
@@ -860,7 +1011,7 @@ export const UsageEventsPage: React.FC = () => {
       <UsageEventDrawer
         credentials={credentials}
         eventId={selected}
-        onClose={() => setSelected(null)}
+        onClose={closeEventDrawer}
         events={events}
         onSelectEvent={setSelected}
         providerIcons={providerIcons}
@@ -874,7 +1025,7 @@ export const UsageEventsPage: React.FC = () => {
       />
       <RequestExportDialog
         open={isExportOpen}
-        onClose={() => setIsExportOpen(false)}
+        onClose={closeExportDialog}
         selection={selection}
         colWidths={colWidths}
         credentials={credentials}
@@ -884,7 +1035,7 @@ export const UsageEventsPage: React.FC = () => {
         multiPortalKeys={multiPortalKeys}
         pluginTitles={pluginTitles}
         isProviderUnproven={isProviderCatalogUnproven}
-        onRetryProviders={() => void refetchProviders()}
+        onRetryProviders={handleRetryProviders}
         archive={archive}
       />
     </div>

@@ -170,15 +170,12 @@ export function useRequestListScroll({
       // Collapse into fullscreen on downward scroll across both desktop and mobile once the
       // list has enough scrollable runway beyond the expanded header tail that folding never
       // clamps the active scroll offset back toward zero.
-      const rawHeaderSpace = Number(pageRef.current?.dataset.headerSpace);
-      const headerSpace = Number.isFinite(rawHeaderSpace) && rawHeaderSpace > 0 ? rawHeaderSpace : 0;
-      if (
-        !collapse.get()
-        && scrollTop > 50
-        && scrollTop > previousScrollTop
-        && target.scrollHeight - target.clientHeight > headerSpace + AUTO_COLLAPSE_MIN_OVERFLOW_PX
-      ) {
-        collapse.set(true);
+      if (!collapse.get() && scrollTop > 50 && scrollTop > previousScrollTop) {
+        const rawHeaderSpace = Number(pageRef.current?.dataset.headerSpace);
+        const headerSpace = Number.isFinite(rawHeaderSpace) && rawHeaderSpace > 0 ? rawHeaderSpace : 0;
+        if (target.scrollHeight - target.clientHeight > headerSpace + AUTO_COLLAPSE_MIN_OVERFLOW_PX) {
+          collapse.set(true);
+        }
       }
     },
     [collapse, endReturnToTop, releaseHold, scrolledDown],

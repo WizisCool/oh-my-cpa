@@ -243,6 +243,7 @@ func (r *Repository) CommitUsageDecoded(ctx context.Context, decoded []UsageDeco
 	if len(decoded) == 0 {
 		return 0, nil
 	}
+	ctx = withUsageEventAppendContext(ctx)
 	tx, err := r.SQL().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin usage commit: %w", err)
@@ -564,6 +565,7 @@ func (r *Repository) InsertUsageEvents(ctx context.Context, events []usage.Event
 	if len(events) == 0 {
 		return 0, nil
 	}
+	ctx = withUsageEventAppendContext(ctx)
 	tx, err := r.SQL().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin usage event insert: %w", err)

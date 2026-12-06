@@ -141,11 +141,34 @@ export interface MarkArtworkSources {
 // Kimi's colour artwork is white on a transparent background; its silhouette follows the theme.
 const WHITE_GLYPH_COLOR_ICONS = new Set(['Kimi']);
 const CATALOG_BY_ID = new Map(LOBE_ICON_CATALOG.map((entry) => [entry.id, entry]));
+const CATALOG_ARTWORK_CACHE_LIMIT = 512;
+const catalogArtworkCache = new Map<string, MarkArtwork[]>();
 
 /** Ordered candidates are shared by DOM rendering and image export, including failed-image fallback. */
 export function resolveMarkArtworks(mark: BrandMark, sources: MarkArtworkSources): MarkArtwork[] {
-  const artworks: MarkArtwork[] = pluginLogoArtworks(mark.logo);
   const selected = resolveProviderArtwork(mark.iconId, mark.fallbackIconId, Boolean(mark.logo), Boolean(sources.isPluginOwned), Boolean(mark.isIdentityUnknown || sources.isOwnershipUnknown));
+  // Pure catalog marks depend only on baseURL, variant, selected, and fallbackIconId; caching
+  // avoids per-row allocations and preserves array identity for memoized MarkArtwork renders.
+  if (!mark.logo && !customIconID(selected) && !customIconID(mark.fallbackIconId)) {
+    const cacheKey = `${sources.baseURL}\0${sources.variant === 'mono' ? 'm' : 'c'}\0${selected ?? ''}\0${mark.fallbackIconId ?? ''}`;
+    const cached = catalogArtworkCache.get(cacheKey);
+    if (cached) return cached;
+    const artworks: MarkArtwork[] = [];
+    const appendCatalog = (reference: string | undefined) => {
+      if (!reference) return;
+      const metadata = CATALOG_BY_ID.get(reference);
+      if (!metadata) return;
+      const isColor = sources.variant !== 'mono' && metadata.hasColor && !WHITE_GLYPH_COLOR_ICONS.has(reference);
+      artworks.push({ url: `${sources.baseURL}lobe-icons/${lobeIconSlug(reference)}${isColor ? '-color' : ''}.svg`, isMono: !isColor });
+    };
+    appendCatalog(selected);
+    if (mark.fallbackIconId && mark.fallbackIconId !== selected) appendCatalog(mark.fallbackIconId);
+    if (catalogArtworkCache.size >= CATALOG_ARTWORK_CACHE_LIMIT) catalogArtworkCache.clear();
+    catalogArtworkCache.set(cacheKey, artworks);
+    return artworks;
+  }
+
+  const artworks: MarkArtwork[] = pluginLogoArtworks(mark.logo);
   for (const reference of new Set([selected, mark.fallbackIconId])) {
     const customID = customIconID(reference);
     if (customID) {

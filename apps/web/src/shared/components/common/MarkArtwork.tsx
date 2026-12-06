@@ -13,13 +13,21 @@ export interface MarkArtworkProps {
 }
 
 /** Failed sources belong to one candidate list; republished artwork starts with a clean slate. */
-export function MarkArtwork(props: MarkArtworkProps) {
-  return <ArtworkCandidates key={props.artworks.map((artwork) => artwork.url).join('\n')} {...props} />;
-}
+export const MarkArtwork = React.memo(function MarkArtwork(props: MarkArtworkProps) {
+  const { artworks } = props;
+  const candidateKey = artworks.length === 0
+    ? ''
+    : artworks.length === 1
+      ? artworks[0].url
+      : artworks.map((artwork) => artwork.url).join('\n');
+  return <ArtworkCandidates key={candidateKey} {...props} />;
+});
 
 function ArtworkCandidates({ artworks, size, fallback, className, style, loading = 'eager', children }: MarkArtworkProps) {
-  const [failedURLs, setFailedURLs] = React.useState<ReadonlySet<string>>(() => new Set());
-  const artwork = artworks.find((candidate) => !failedURLs.has(candidate.url));
+  const [failedURLs, setFailedURLs] = React.useState<ReadonlySet<string> | null>(null);
+  const artwork = failedURLs === null
+    ? artworks[0]
+    : artworks.find((candidate) => !failedURLs.has(candidate.url));
   const content = artwork ? (
     <RemoteImage
       src={artwork.url}
@@ -28,7 +36,11 @@ function ArtworkCandidates({ artworks, size, fallback, className, style, loading
       className={className}
       style={style}
       loading={loading}
-      onError={() => setFailedURLs((failed) => new Set([...failed, artwork.url]))}
+      onError={() => setFailedURLs((failed) => {
+        const next = new Set(failed ?? undefined);
+        next.add(artwork.url);
+        return next;
+      })}
     />
   ) : fallback;
   return children ? <>{children(artwork, content)}</> : <>{content}</>;

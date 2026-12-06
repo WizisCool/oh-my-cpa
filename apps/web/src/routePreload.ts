@@ -59,6 +59,14 @@ import {
 } from './shared/types/tokenDisplay';
 import { MODEL_VIEW_PREFERENCE } from './shared/types/tokenDisplayContext';
 import { getAppConfig } from './shared/types/config';
+import { usageEventParams } from './shared/types/usageEvents';
+import { eventWindowQuery, hasExplicitEventQuery, readEventQuery } from './shared/types/usageEventQuery';
+import {
+  DEFAULT_USAGE_EVENTS_VIEW,
+  USAGE_EVENTS_VIEW_PREFERENCE,
+  parseUsageEventsView,
+  urlParamsFromUsageEventsView,
+} from './shared/types/usageEventViewPreference';
 
 function readCachedPreferences(ctx: RoutePrefetchContext): Record<string, unknown> | undefined {
   return ctx.queryClient.getQueryData<Record<string, unknown>>(['preferences']);
@@ -100,6 +108,29 @@ async function prefetchPricingData(ctx: RoutePrefetchContext): Promise<void> {
   });
 }
 
+async function prefetchUsageEventsData(ctx: RoutePrefetchContext): Promise<void> {
+  const searchParams = new URLSearchParams(ctx.search ?? '');
+  let targetParams = searchParams;
+  if (!hasExplicitEventQuery(searchParams)) {
+    const prefs = readCachedPreferences(ctx);
+    if (!prefs) return;
+    const viewPref = parseUsageEventsView(prefs[USAGE_EVENTS_VIEW_PREFERENCE]) ?? DEFAULT_USAGE_EVENTS_VIEW;
+    targetParams = urlParamsFromUsageEventsView(viewPref);
+  }
+  const query = readEventQuery(targetParams);
+  const queryString = usageEventParams({
+    ...query,
+    ...eventWindowQuery(query),
+    ...(query.replay ? { replay: query.replay } : {}),
+  });
+  await ctx.queryClient.prefetchQuery({
+    queryKey: ['usage-events', queryString],
+    queryFn: ({ signal }) => api.getUsageEvents(queryString, signal),
+    staleTime: 5_000,
+    meta: { silent: true },
+  });
+}
+
 /**
  * Declarative route registry for the console's views.
  *
@@ -119,6 +150,7 @@ export const ROUTE_DESCRIPTORS: readonly RouteDescriptor[] = [
     priority: 'high',
     loadingBody: 'table',
     preloadChunk: loadUsageEventsPage,
+    prefetchData: prefetchUsageEventsData,
   },
   {
     path: '/insights',

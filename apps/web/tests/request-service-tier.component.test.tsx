@@ -20,6 +20,8 @@ import * as downloadUtils from '../src/shared/utils/download';
 import { CostBreakdownView } from '../src/features/pricing/components/CostBreakdownView';
 import type { RequestCostBreakdown } from '../src/shared/types/pricing';
 import { RequestRow } from '../src/features/usage/components/RequestRow';
+import { CurrencyDisplayProvider } from '../src/shared/types/CurrencyDisplayContext';
+import { EXCHANGE_RATES_QUERY_KEY } from '../src/shared/types/currencyDisplay';
 import { TokenDisplayProvider } from '../src/shared/types/tokenDisplayContext';
 import { USAGE_FACET_KEYS, type UsageEvent } from '../src/shared/types/usageEvents';
 import { installOmcApi } from './support/omcApi';
@@ -665,5 +667,121 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
       expect(api.requests.filter(request => request.path === '/usage/events').at(-1)?.query.get('limit')).toBe(String(limit));
       expect(api.requests.filter(request => request.path === '/usage/events').at(-1)?.query.has('cursor')).toBe(false);
     }
+  });
+
+  it('resolves lazy cell tooltip cards on demand for tokens, aliased/substituted models, metered cost, cache rate, and TPS', async () => {
+    const richEvent: UsageEvent = {
+      ...makeSyntheticEvents(1)[0],
+      id: 701,
+      event_key: 'evt-lazy-tips',
+      model: 'gpt-5-upstream',
+      model_alias: 'gpt-5-alias',
+      response_model: 'gpt-5-served',
+      model_substituted: true,
+      latency_ms: 2000,
+      ttft_ms: 200,
+      cost_usd: 0.042,
+      pricing_status: 'priced',
+      plugin_usage: { plugin_id: 'workbuddy', name: 'credits', value: 3, unit: 'credits' },
+      tokens: {
+        input: 1000,
+        output: 500,
+        reasoning: 100,
+        cached: 400,
+        cache_read: 400,
+        cache_creation: 0,
+        total: 1500,
+      },
+    };
+    const api = installOmcApi({
+      preferences: {
+        omc_models_view: 'call',
+        omc_request_model_icons: false,
+        omc_display_currency: 'CNY',
+        usage_events_view: { preset: '24h', limit: 100, grouping: 'time' },
+      },
+    });
+    api.on('GET', '/usage/ingest-status', () => ({ enabled: true, healthy: true, collector: { mode: 'subscribe', running: true, captured: 1 }, stats: { pending: 0 } }));
+    api.on('GET', '/usage/facets', () => ({ facets: Object.fromEntries(USAGE_FACET_KEYS.map(key => [key, []])) }));
+    api.on('GET', '/usage/events', () => ({ items: [richEvent], has_more: false }));
+    api.on('GET', '/exchange-rates', () => ({
+      base_currency: 'USD',
+      source: 'frankfurter_v2',
+      refresh_interval_hours: 6,
+      rates: [{ currency: 'CNY', rate: 7.0, date: '2026-01-01' }],
+      updated_at_ms: 1_800_000_000_000,
+      attempted_at_ms: 1_800_000_000_000,
+      next_refresh_at_ms: 1_800_021_600_000,
+      last_error: '',
+    }));
+
+    const client = createTestQueryClient();
+    const router = createMemoryRouter([{ path: '/usage/events', element: <UsageEventsPage /> }], { initialEntries: ['/usage/events?preset=24h'] });
+    const { container } = renderWithOmc(
+      <ThemeProvider>
+        <CurrencyDisplayProvider>
+          <TokenDisplayProvider>
+            <RouterProvider router={router} />
+          </TokenDisplayProvider>
+        </CurrencyDisplayProvider>
+      </ThemeProvider>,
+      { client },
+    );
+
+    await waitFor(() => expect(container.querySelector('.request-row')).not.toBeNull());
+    // Lazy rows omit serialized JSON tip cards from the DOM until hovered or focused.
+    expect(container.querySelector('[data-request-tooltip-card]')).toBeNull();
+    const row = container.querySelector<HTMLElement>('.request-row')!;
+    expect(row.dataset.requestEventId).toBe('701');
+
+    const hoverCell = async (selector: string) => {
+      const target = row.querySelector<HTMLElement>(selector)!;
+      expect(target).not.toBeNull();
+      fireEvent.pointerMove(target, { pointerType: 'mouse', clientX: 20, clientY: 20 });
+      await waitFor(() => expect(document.querySelector('.request-cell-tooltip')).not.toBeNull(), { timeout: 2000 });
+      const text = document.querySelector('.request-cell-tooltip')!.textContent ?? '';
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(document.querySelector('.request-cell-tooltip')).toBeNull(), { timeout: 2000 });
+      return text;
+    };
+
+    const tokensText = await hoverCell('.req-tokens');
+    expect(tokensText).toContain('1,500');
+
+    const modelText = await hoverCell('.req-model-name');
+    expect(modelText).toContain('gpt-5-alias');
+    expect(modelText).toContain('gpt-5-upstream');
+    expect(modelText).toContain('gpt-5-served');
+
+    // Open the metered-cost tooltip and verify a background exchange-rate update
+    // refreshes the exact open popup node in place without closing or re-hovering.
+    const costCell = row.querySelector<HTMLElement>('.req-cost-meter')!;
+    fireEvent.pointerMove(costCell, { pointerType: 'mouse', clientX: 20, clientY: 20 });
+    await waitFor(() => expect(document.querySelector('.request-cell-tooltip')?.textContent).toContain('¥0.29'), { timeout: 2000 });
+    const openPopup = document.querySelector<HTMLElement>('.request-cell-tooltip')!;
+    act(() => {
+      client.setQueryData(EXCHANGE_RATES_QUERY_KEY, {
+        base_currency: 'USD',
+        source: 'frankfurter_v2',
+        refresh_interval_hours: 6,
+        rates: [{ currency: 'CNY', rate: 10.0, date: '2026-01-02' }],
+        updated_at_ms: 1_800_000_060_000,
+        attempted_at_ms: 1_800_000_060_000,
+        next_refresh_at_ms: 1_800_021_660_000,
+        last_error: '',
+      });
+    });
+    await waitFor(() => {
+      expect(openPopup.isConnected).toBe(true);
+      expect(openPopup.textContent).toContain('¥0.42');
+    }, { timeout: 2000 });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(document.querySelector('.request-cell-tooltip')).toBeNull(), { timeout: 2000 });
+
+    const cacheText = await hoverCell('.req-cache-pill');
+    expect(cacheText).toContain('400');
+
+    const tpsText = await hoverCell('.req-tps-val');
+    expect(tpsText).toContain('250.00 t/s');
   });
 });

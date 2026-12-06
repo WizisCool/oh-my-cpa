@@ -1,19 +1,15 @@
 package repository
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
-	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
 )
 
@@ -296,9 +292,9 @@ func (r *Repository) countUsageEventsIngestedAfter(ctx context.Context, filter U
 	if err != nil {
 		return 0, err
 	}
-	var maxID int64
-	if err := r.SQL().QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM usage_events`).Scan(&maxID); err != nil {
-		return 0, fmt.Errorf("read usage event head id: %w", err)
+	maxID, err := r.cachedMaxUsageEventID(ctx)
+	if err != nil {
+		return 0, err
 	}
 	if maxID <= sinceID {
 		return 0, nil
@@ -340,9 +336,23 @@ func (r *Repository) countUsageEventsIngestedAfter(ctx context.Context, filter U
 // already provides the (instance_id, timestamp_ms DESC, id DESC) index that makes
 // this a plain index scan.
 func (r *Repository) ListUsageEvents(ctx context.Context, filter UsageEventFilter) (UsageEventPage, error) {
-	page := UsageEventPage{Items: []UsageEventRow{}, Limit: normalizeEventLimit(filter.Limit)}
+	return r.listUsageEvents(ctx, filter, false)
+}
+
+// ListUsageEventsWithPluginUsage adds the console's plugin metering projection
+// to the current page without changing the shared request query.
+func (r *Repository) ListUsageEventsWithPluginUsage(ctx context.Context, filter UsageEventFilter) (UsageEventPage, error) {
+	return r.listUsageEvents(ctx, filter, true)
+}
+
+func (r *Repository) listUsageEvents(ctx context.Context, filter UsageEventFilter, withPluginUsage bool) (UsageEventPage, error) {
+	limit := normalizeEventLimit(filter.Limit)
+	page := UsageEventPage{Items: []UsageEventRow{}, Limit: limit}
 	if r == nil || r.SQL() == nil {
 		return page, errors.New("repository is not initialized")
+	}
+	if err := ctx.Err(); err != nil {
+		return page, err
 	}
 
 	where, args, err := usageEventWhere(filter)
@@ -353,6 +363,18 @@ func (r *Repository) ListUsageEvents(ctx context.Context, filter UsageEventFilte
 	if err != nil {
 		return page, err
 	}
+
+	canCache := cursor == nil || !cursor.Legacy
+	snapBefore, hasGate := r.mutationSnap()
+	var baseKey, exactKey string
+	if canCache && hasGate {
+		baseKey = eventFilterBaseKey(filter, limit, withPluginUsage)
+		exactKey = eventFilterExactKey(baseKey, filter)
+		if cached, hit := r.lookupUsageEventPageCache(ctx, filter, baseKey, exactKey, snapBefore); hit {
+			return cached, nil
+		}
+	}
+
 	cursor, err = r.resolveEventCursor(ctx, filter.InstanceID, cursor)
 	if err != nil {
 		return page, err
@@ -387,29 +409,32 @@ func (r *Repository) ListUsageEvents(ctx context.Context, filter UsageEventFilte
 	query += " ORDER BY e.timestamp_ms DESC, e.id DESC LIMIT ?"
 	args = append(args, page.Limit+1)
 
-	page.Items, err = r.queryUsageEventRows(ctx, query, args...)
+	page.Items, err = r.queryUsageEventRowsCap(ctx, page.Limit+1, query, args...)
 	if err != nil {
 		return page, err
 	}
 
+	hasWitness := false
+	var witnessTimestampMS int64
 	if len(page.Items) > page.Limit {
+		hasWitness = true
+		witnessTimestampMS = page.Items[page.Limit].TimestampMS
 		page.Items = page.Items[:page.Limit]
 		page.HasMore = true
 		last := page.Items[len(page.Items)-1]
 		page.NextCursor = encodeEventCursor(last.TimestampMS, last.ID)
 	}
 	page.ArrivedCount = arrivedCount
-	return page, nil
-}
-
-// ListUsageEventsWithPluginUsage adds the console's plugin metering projection
-// to the current page without changing the shared request query.
-func (r *Repository) ListUsageEventsWithPluginUsage(ctx context.Context, filter UsageEventFilter) (UsageEventPage, error) {
-	page, err := r.ListUsageEvents(ctx, filter)
-	if err != nil {
-		return page, err
+	if withPluginUsage {
+		if err := r.attachPluginUsage(ctx, page.Items); err != nil {
+			return page, err
+		}
 	}
-	return page, r.attachPluginUsage(ctx, page.Items)
+	if canCache && hasGate {
+		snapAfter, _ := r.mutationSnap()
+		r.storeUsageEventPageCache(filter, baseKey, exactKey, page, hasWitness, witnessTimestampMS, snapBefore, snapAfter)
+	}
+	return page, nil
 }
 
 // usageEventListSelect is the list projection of a request record: every column
@@ -434,13 +459,20 @@ func usageEventListSelect(from string) string {
 // queryUsageEventRows runs a statement built on usageEventListSelect and scans
 // its rows.
 func (r *Repository) queryUsageEventRows(ctx context.Context, query string, args ...any) ([]UsageEventRow, error) {
+	return r.queryUsageEventRowsCap(ctx, 64, query, args...)
+}
+
+func (r *Repository) queryUsageEventRowsCap(ctx context.Context, initCap int, query string, args ...any) ([]UsageEventRow, error) {
 	rows, err := r.SQL().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list usage events: %w", err)
 	}
 	defer rows.Close()
 
-	items := make([]UsageEventRow, 0, 64)
+	if initCap <= 0 {
+		initCap = 64
+	}
+	items := make([]UsageEventRow, 0, initCap)
 	for rows.Next() {
 		var row UsageEventRow
 		var failed, generate int
@@ -493,64 +525,70 @@ type discoveredResourceClaim struct {
 }
 
 // attachDiscoveredResources joins unambiguous discovered_resources claims onto
-// scanned rows via idx_discovered_resources_auth_index, skipping the table
-// entirely when no row names an auth_index.
+// scanned rows from the write-gate-coherent per-instance claim cache, skipping
+// the lookup entirely when no row names an auth_index.
 func (r *Repository) attachDiscoveredResources(ctx context.Context, items []UsageEventRow) error {
 	if len(items) == 0 {
 		return nil
 	}
-	byInstance := map[string][]string{}
-	seen := map[[2]string]struct{}{}
+	var singleInstance string
+	var multiInstances map[string]struct{}
 	for i := range items {
 		if items[i].AuthIndex == "" || items[i].InstanceID == "" {
 			continue
 		}
-		pair := [2]string{items[i].InstanceID, items[i].AuthIndex}
-		if _, ok := seen[pair]; ok {
-			continue
+		if singleInstance == "" {
+			singleInstance = items[i].InstanceID
+		} else if singleInstance != items[i].InstanceID {
+			if multiInstances == nil {
+				multiInstances = map[string]struct{}{singleInstance: {}}
+			}
+			multiInstances[items[i].InstanceID] = struct{}{}
 		}
-		seen[pair] = struct{}{}
-		byInstance[items[i].InstanceID] = append(byInstance[items[i].InstanceID], items[i].AuthIndex)
 	}
-	if len(byInstance) == 0 {
+	if singleInstance == "" {
 		return nil
 	}
-	claims := make(map[[2]string]discoveredResourceClaim, len(seen))
-	for instanceID, indexes := range byInstance {
-		for start := 0; start < len(indexes); start += maxSQLiteParameters {
-			chunk := indexes[start:min(start+maxSQLiteParameters, len(indexes))]
-			args := make([]any, 0, 1+len(chunk))
-			args = append(args, instanceID)
-			for _, authIndex := range chunk {
-				args = append(args, authIndex)
+	if multiInstances == nil {
+		claims, err := r.discoveredResourceClaimsForInstance(ctx, singleInstance)
+		if err != nil {
+			return err
+		}
+		if len(claims) == 0 {
+			return nil
+		}
+		for i := range items {
+			if items[i].AuthIndex == "" || items[i].InstanceID != singleInstance {
+				continue
 			}
-			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
-			rows, err := r.SQL().QueryContext(ctx, `
-				SELECT cpa_auth_index, MIN(id), COALESCE(MIN(cpa_resource_name), '')
-				FROM discovered_resources
-				WHERE instance_id = ? AND cpa_auth_index IN (`+placeholders+`)
-				GROUP BY cpa_auth_index
-				HAVING COUNT(1) = 1`, args...)
-			if err != nil {
-				return fmt.Errorf("resolve discovered resources: %w", err)
+			claim, ok := claims[items[i].AuthIndex]
+			if !ok {
+				continue
 			}
-			for rows.Next() {
-				var authIndex, resID, resName string
-				if errScan := rows.Scan(&authIndex, &resID, &resName); errScan != nil {
-					rows.Close()
-					return fmt.Errorf("scan discovered resource: %w", errScan)
-				}
-				claims[[2]string{instanceID, authIndex}] = discoveredResourceClaim{id: resID, name: resName}
+			if claim.id != "" {
+				id := claim.id
+				items[i].ResourceID = &id
 			}
-			errRows := rows.Err()
-			rows.Close()
-			if errRows != nil {
-				return fmt.Errorf("iterate discovered resources: %w", errRows)
+			if strings.TrimSpace(claim.name) != "" {
+				name := claim.name
+				items[i].ResourceName = &name
 			}
 		}
+		return nil
+	}
+	claimsByInstance := make(map[string]map[string]discoveredResourceClaim, len(multiInstances))
+	for instanceID := range multiInstances {
+		claims, err := r.discoveredResourceClaimsForInstance(ctx, instanceID)
+		if err != nil {
+			return err
+		}
+		claimsByInstance[instanceID] = claims
 	}
 	for i := range items {
-		claim, ok := claims[[2]string{items[i].InstanceID, items[i].AuthIndex}]
+		if items[i].AuthIndex == "" || items[i].InstanceID == "" {
+			continue
+		}
+		claim, ok := claimsByInstance[items[i].InstanceID][items[i].AuthIndex]
 		if !ok {
 			continue
 		}
@@ -863,93 +901,10 @@ func (r *Repository) ClientKeyUsageWithBuckets(ctx context.Context, instanceID s
 
 // GetUsageFacets enumerates filter options within a time window.
 func (r *Repository) GetUsageFacets(ctx context.Context, instanceID string, fromMS, toMS int64) (UsageFacets, error) {
-	facets := UsageFacets{
-		Models:               []UsageFacetValue{},
-		Providers:            []UsageFacetValue{},
-		APIGroupKey:          []UsageFacetValue{},
-		AuthIndexes:          []UsageFacetValue{},
-		Sources:              []UsageFacetValue{},
-		Executors:            []UsageFacetValue{},
-		ModelAliases:         []UsageFacetValue{},
-		AuthTypes:            []UsageFacetValue{},
-		ReasoningEfforts:     []UsageFacetValue{},
-		ServiceTiers:         []UsageFacetValue{},
-		ResolvedServiceTiers: []UsageFacetValue{},
-	}
 	if r == nil || r.SQL() == nil {
-		return facets, errors.New("repository is not initialized")
+		return emptyUsageFacets(), errors.New("repository is not initialized")
 	}
-	// Scan the narrow projection once. Materializing the whole window and sorting it
-	// once per dimension held the shared SQLite connection for seconds on large ranges.
-	// Aggregate in Go so SQLite needs neither temporary tables nor repeated GROUP BYs.
-	rows, err := r.SQL().QueryContext(ctx, `
-		SELECT model, provider, api_group_key, auth_index, source, executor_type,
-		       COALESCE(model_alias, ''), auth_type, reasoning_effort, service_tier,
-		       response_service_tier, effective_service_tier, api_key_mask
-		FROM usage_events WHERE instance_id = ? AND timestamp_ms BETWEEN ? AND ?`, instanceID, fromMS, toMS)
-	if err != nil {
-		return facets, fmt.Errorf("read usage facets: %w", err)
-	}
-	defer rows.Close()
-
-	targets := [...]*[]UsageFacetValue{
-		&facets.Models, &facets.Providers, &facets.APIGroupKey, &facets.AuthIndexes,
-		&facets.Sources, &facets.Executors, &facets.ModelAliases, &facets.AuthTypes,
-		&facets.ReasoningEfforts, &facets.ServiceTiers, &facets.ResolvedServiceTiers,
-	}
-	var counts [len(targets)]map[string]UsageFacetValue
-	for dimension := range counts {
-		counts[dimension] = make(map[string]UsageFacetValue)
-	}
-	var model, provider, apiGroupKey, authIndex, source, executor string
-	var alias, authType, effort, requestedTier, responseTier, effectiveTier, mask string
-	for rows.Next() {
-		if err := rows.Scan(&model, &provider, &apiGroupKey, &authIndex, &source, &executor,
-			&alias, &authType, &effort, &requestedTier, &responseTier, &effectiveTier, &mask); err != nil {
-			return facets, fmt.Errorf("scan usage facets: %w", err)
-		}
-		resolvedTier, _ := pricing.ResolveServiceTier(provider, executor, responseTier, requestedTier, effectiveTier)
-		values := [...]string{model, provider, apiGroupKey, authIndex, source, executor,
-			alias, authType, effort, requestedTier, resolvedTier}
-		for dimension, value := range values {
-			if value == "" {
-				continue
-			}
-			entry := counts[dimension][value]
-			entry.Value = value
-			entry.Requests++
-			// Compare stored masks before normalization, matching SQLite's binary MAX.
-			if dimension == 2 && mask > entry.Mask {
-				entry.Mask = mask
-			}
-			counts[dimension][value] = entry
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return facets, fmt.Errorf("iterate usage facets: %w", err)
-	}
-	// Release the connection before ordering the small facet results.
-	if err := rows.Close(); err != nil {
-		return facets, fmt.Errorf("close usage facets: %w", err)
-	}
-	for dimension, entries := range counts {
-		values := make([]UsageFacetValue, 0, len(entries))
-		for _, entry := range entries {
-			values = append(values, entry)
-		}
-		slices.SortFunc(values, func(left, right UsageFacetValue) int {
-			if order := cmp.Compare(right.Requests, left.Requests); order != 0 {
-				return order
-			}
-			return strings.Compare(left.Value, right.Value)
-		})
-		values = values[:min(len(values), 200)]
-		for index := range values {
-			values[index].Mask = security.NormalizeMask(values[index].Mask)
-		}
-		*targets[dimension] = values
-	}
-	return facets, nil
+	return r.getUsageFacetsCached(ctx, instanceID, fromMS, toMS)
 }
 
 // usageEventSearchColumns is what the console's single search box covers. It is
@@ -1025,6 +980,49 @@ func usageEventInClause(column string, values []string) (string, []any, error) {
 	return column + " IN (" + placeholders + ")", args, nil
 }
 
+// usageEventClientAgentClause builds a sargable predicate on e.client_agent so
+// SQLite uses idx_usage_events_instance_client_time(instance_id, client_agent,
+// timestamp_ms DESC, id DESC) instead of scanning the full time window. Legacy
+// unbackfilled rows store ” for unknown, so requesting 'unknown' matches both.
+func usageEventClientAgentClause(values []string) (string, []any, error) {
+	cleaned := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	hasUnknown := false
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			continue
+		}
+		if _, duplicate := seen[trimmed]; duplicate {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		cleaned = append(cleaned, trimmed)
+		if trimmed == usage.ClientAgentUnknown {
+			hasUnknown = true
+		}
+	}
+	switch {
+	case len(cleaned) == 0:
+		return "", nil, nil
+	case len(cleaned) > MaxUsageEventFilterValues:
+		return "", nil, fmt.Errorf("%w: e.client_agent carries %d values, at most %d are accepted",
+			ErrUsageFilterInvalid, len(cleaned), MaxUsageEventFilterValues)
+	}
+	args := make([]any, 0, len(cleaned)+1)
+	for _, value := range cleaned {
+		args = append(args, value)
+	}
+	if hasUnknown {
+		args = append(args, "")
+	}
+	if len(args) == 1 {
+		return "e.client_agent = ?", args, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(args)), ", ")
+	return "e.client_agent IN (" + placeholders + ")", args, nil
+}
+
 // usageEventSubstringClause renders one literal contains-match.
 func usageEventSubstringClause(column, value string) (string, []any) {
 	trimmed := strings.TrimSpace(value)
@@ -1065,7 +1063,6 @@ func usageEventWhere(filter UsageEventFilter) ([]string, []any, error) {
 		{"e.reasoning_effort", filter.ReasoningEfforts},
 		{"e.service_tier", filter.ServiceTiers},
 		{RESOLVED_SERVICE_TIER_SQL, filter.ResolvedServiceTiers},
-		{`COALESCE(NULLIF(TRIM(e.client_agent), ''), 'unknown')`, filter.ClientAgents},
 	}
 	for _, dimension := range dimensions {
 		clause, clauseArgs, err := usageEventInClause(dimension.column, dimension.values)
@@ -1077,6 +1074,12 @@ func usageEventWhere(filter UsageEventFilter) ([]string, []any, error) {
 		}
 		where = append(where, clause)
 		args = append(args, clauseArgs...)
+	}
+	if clientClause, clientArgs, err := usageEventClientAgentClause(filter.ClientAgents); err != nil {
+		return nil, nil, err
+	} else if clientClause != "" {
+		where = append(where, clientClause)
+		args = append(args, clientArgs...)
 	}
 
 	if value := strings.TrimSpace(filter.RequestID); value != "" {
@@ -1306,16 +1309,7 @@ func (r *Repository) UsageEventSpan(ctx context.Context, instanceID string) (fir
 	if r == nil || r.SQL() == nil {
 		return 0, 0, errors.New("repository is not initialized")
 	}
-	// Separate endpoint seeks use the instance/time index. COUNT and paired
-	// MIN/MAX in one aggregate force a scan of the entire instance history.
-	err = r.SQL().QueryRowContext(ctx, `
-		SELECT COALESCE((SELECT timestamp_ms FROM usage_events WHERE instance_id = ? ORDER BY timestamp_ms ASC LIMIT 1), 0),
-		       COALESCE((SELECT timestamp_ms FROM usage_events WHERE instance_id = ? ORDER BY timestamp_ms DESC LIMIT 1), 0)`,
-		instanceID, instanceID).Scan(&firstMS, &lastMS)
-	if err != nil {
-		return 0, 0, fmt.Errorf("read usage event span: %w", err)
-	}
-	return firstMS, lastMS, nil
+	return r.cachedUsageEventSpan(ctx, instanceID)
 }
 
 // NewUsageEventFilter is a small helper for handlers: a window ending now.

@@ -1,5 +1,5 @@
-import { requestCostReading } from './requestCostReading';
-import type { TipRow } from '../../../shared/components/common/tipCard';
+import { requestCostDisplay, requestCostReading } from './requestCostReading';
+import type { TipCard, TipRow } from '../../../shared/components/common/tipCard';
 import { requestTipCard } from './RequestTooltip';
 import { tokenComposition, tokenSegmentColor, TOKEN_SEGMENT_LABELS } from '../../../shared/types/requestDetailSummary';
 import { formatModelShare } from '../../../shared/types/dashboardModels';
@@ -8,9 +8,10 @@ import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import React from 'react';
 
 import { NonStreamOutlined, WebsocketOutlined, ThunderboltFilled, CopyOutlined, DollarOutlined, RightOutlined, SwapOutlined } from '../../../shared/components/icons';
-import { formatRequestTimestamp } from './requestTimestamp';
+import { formatRequestTimestampWithIso } from './requestTimestamp';
 import { ProviderBrandIcon } from '../../../shared/components/LobeIcon';
 import { useI18n } from '../../../shared/i18n';
+import type { TFunc } from '../../../shared/i18n/catalog';
 import { useOpenPriceEditor } from '../../pricing/components/PricingEditorContext';
 import { copyText } from '../../../shared/utils/clipboard';
 import { maskKeyText } from '../../../shared/utils/maskKey';
@@ -23,6 +24,7 @@ import {
   type CredentialIndex,
   type ProviderLookupEntry,
   type ProviderResolutionArchive,
+  type ResolvedProviderInfo,
 } from '../../../shared/types/usageEventIdentity';
 import type { PluginOAuthLogos } from '../../../shared/types/pluginOAuthProviders';
 import {
@@ -45,12 +47,71 @@ import { REQUEST_COLUMN_IDS, requestColumnAlignClass, type RequestColumnId } fro
 import { ModelMark } from '../../../shared/components/ModelMark';
 import { useTokenDisplayStyle } from '../../../shared/types/tokenDisplayContext';
 import { formatTokens, formatTokensFull } from '../../../shared/types/tokenDisplay';
+import type { TpsCalculationMode } from '../../../shared/types/tpsCalculation';
 import { useToast } from '../../../shared/components/feedback';
 import { isRangeCheckboxClick, rowClickIntent } from '../../../shared/types/rowSelection';
 import './RequestList.css';
 import './requestMarks.css';
 import { StatusLabel } from '../../../shared/components/common/StatusLabel';
 import { EffortTag, Tag } from '../../../shared/components/common/Tag';
+
+const DEFAULT_INT_FORMATTER = new Intl.NumberFormat();
+
+export function buildRequestModelTipCard(event: UsageEvent, isCallView: boolean, t: TFunc): TipCard | null {
+  const rows: TipRow[] = [];
+  const isAliased = Boolean(event.model_alias && event.model_alias !== event.model);
+  if (isAliased) {
+    rows.push({ label: t('events.call_model'), value: event.model_alias! });
+    rows.push({ label: t('events.request_model'), value: event.model });
+  }
+  if (event.response_model && event.model_substituted) {
+    if (!isAliased && event.model) rows.push({ label: t(isCallView ? 'events.call_model' : 'events.request_model'), value: event.model });
+    rows.push({ label: t('events.served_model'), value: event.response_model });
+  }
+  return rows.length > 0 ? { rows } : null;
+}
+
+export function buildRequestTokensTipCard(event: UsageEvent, t: TFunc): TipCard {
+  const tokenParts = tokenComposition(event.tokens);
+  const tokensDrawn = tokenParts.segments.reduce((sum, segment) => sum + segment.value, 0);
+  return {
+    heading: `${formatTokensFull(event.tokens.total)} ${t('dash.unit_tokens')}`,
+    rows: tokenParts.segments.map((segment) => ({
+      label: t(TOKEN_SEGMENT_LABELS[segment.key]),
+      value: formatTokensFull(segment.value),
+      share: tokenParts.isReconciled ? formatModelShare(segment.value, tokensDrawn) : undefined,
+      color: tokenSegmentColor(segment.key),
+      isFigure: true,
+    })),
+    notes: [
+      tokenParts.unplacedReasoning > 0
+        && t('events.token_unplaced_reasoning', { count: formatTokensFull(tokenParts.unplacedReasoning) }),
+    ],
+  };
+}
+
+export function buildRequestCacheTip(event: UsageEvent, t: TFunc): string {
+  const cache = eventCacheRate(event.tokens);
+  return cache.hasData
+    ? t('events.cache_rate_tooltip', {
+        rate: formatCacheRate(cache.rate),
+        count: DEFAULT_INT_FORMATTER.format(cache.cached),
+      })
+    : t('events.cache_no_data');
+}
+
+export function buildRequestTpsTip(event: UsageEvent, tpsMode: TpsCalculationMode, t: TFunc): string | null {
+  const tpsInfo = eventTokensPerSecond(event, tpsMode);
+  if (tpsInfo.basis === null) return null;
+  return `${t(tpsCalculationHintKey(tpsInfo.basis))} (${tpsInfo.formatted})`;
+}
+
+const LAZY_MODEL_TIP_ATTRS = { 'data-request-tooltip': '', 'data-request-tip': 'model' } as const;
+const LAZY_TOKENS_TIP_ATTRS = { 'data-request-tooltip': '', 'data-request-tip': 'tokens' } as const;
+const LAZY_COST_METERED_TIP_ATTRS = { 'data-request-tooltip': '', 'data-request-tip': 'cost-metered' } as const;
+const LAZY_COST_UNPRICED_TIP_ATTRS = { 'data-request-tooltip': '', 'data-request-tip': 'cost-unpriced' } as const;
+const LAZY_CACHE_TIP_ATTRS = { 'data-request-tooltip': '', 'data-request-tip': 'cache' } as const;
+const LAZY_TPS_TIP_ATTRS = { 'data-request-tooltip': '', 'data-request-tip': 'tps' } as const;
 
 export interface RequestRowProps {
   event: UsageEvent;
@@ -65,6 +126,12 @@ export interface RequestRowProps {
   /** The provider catalog read has not settled, so a resolved name is a placeholder for now. */
   isProviderCatalogUnknown?: boolean;
   archive?: ProviderResolutionArchive;
+  /** Pre-read model icon overrides from the list owner so each row avoids its own QueryObserver. */
+  modelIcons?: Record<string, string>;
+  /** Optional list-level memoized provider resolver returning stable references per identity key. */
+  resolveProvider?: (event: UsageEvent) => ResolvedProviderInfo;
+  /** Defer structured TipCard and verbose tooltip serialization until the cell is hovered/focused. */
+  isLazyTooltips?: boolean;
   onOpen: (id: number) => void;
   isSelected?: boolean;
   /** Whether the row is picked. */
@@ -88,6 +155,9 @@ export const RequestRow = React.memo<RequestRowProps>(
     pluginTitles,
     isProviderCatalogUnknown = false,
     archive,
+    modelIcons,
+    resolveProvider,
+    isLazyTooltips = false,
     onOpen,
     isSelected = false,
     isChecked = false,
@@ -102,43 +172,40 @@ export const RequestRow = React.memo<RequestRowProps>(
     // The console-wide token unit style: the list scans compactly while every
     // accessible name keeps the exact count.
     const { currency } = useDisplayCurrency();
-    const cost = requestCostReading(event, currency, lang, t);
-  const { style: tokenStyle, tpsMode, modelView, showModelIcons } = useTokenDisplayStyle();
+    const cost = isLazyTooltips
+      ? requestCostDisplay(event, currency, lang, t)
+      : requestCostReading(event, currency, lang, t);
+    const { style: tokenStyle, tpsMode, modelView, showModelIcons } = useTokenDisplayStyle();
     const isCallView = modelView === 'call';
     const callModel = event.model_alias || event.model;
     const requestModel = event.model;
     const hasServedModel = Boolean(event.model_substituted && event.response_model);
     const hasRoutedModel = isCallView && callModel !== requestModel && Boolean(requestModel);
     const displayModel = (isCallView ? callModel : requestModel) || t('events.not_captured');
+    const hasModelTip = Boolean((event.model_alias && event.model_alias !== event.model) || hasServedModel);
 
     // The hint earns its place only when the request named more than one model: the call alias, the
     // model it was sent as and the one that answered, one row each. A single model is the cell's own
     // text, so it is offered only when the cell cuts it off.
     const modelTip = React.useMemo(() => {
-      const rows: TipRow[] = [];
-      const isAliased = Boolean(event.model_alias && event.model_alias !== event.model);
-      if (isAliased) {
-        rows.push({ label: t('events.call_model'), value: event.model_alias! });
-        rows.push({ label: t('events.request_model'), value: event.model });
-      }
-      if (event.response_model && event.model_substituted) {
-        if (!isAliased && event.model) rows.push({ label: t(isCallView ? 'events.call_model' : 'events.request_model'), value: event.model });
-        rows.push({ label: t('events.served_model'), value: event.response_model });
-      }
-      return rows.length > 0 ? requestTipCard({ rows }) : null;
-    }, [event.model, event.model_alias, event.response_model, event.model_substituted, isCallView, t]);
+      if (isLazyTooltips || !hasModelTip) return null;
+      const card = buildRequestModelTipCard(event, isCallView, t);
+      return card ? requestTipCard(card) : null;
+    }, [isLazyTooltips, hasModelTip, event, isCallView, t]);
 
-    const providerInfo = resolveProviderInfo(
-      event,
-      credentials,
-      providerIcons,
-      configuredProviders,
-      pluginLogos,
-      isProviderCatalogUnknown,
-      pluginTitles,
-      multiPortalKeys,
-      archive,
-    );
+    const providerInfo = resolveProvider
+      ? resolveProvider(event)
+      : resolveProviderInfo(
+          event,
+          credentials,
+          providerIcons,
+          configuredProviders,
+          pluginLogos,
+          isProviderCatalogUnknown,
+          pluginTitles,
+          multiPortalKeys,
+          archive,
+        );
 
     // Which of the provider's keys answered this request. The server resolves it
     // from CPA's credential lists and omits it when the credential cannot be
@@ -177,7 +244,6 @@ export const RequestRow = React.memo<RequestRowProps>(
       : undefined;
     const effortLabel = effortBadgeName(event.reasoning_effort);
     const tokenParts = tokenComposition(event.tokens);
-    const tokensDrawn = tokenParts.segments.reduce((sum, segment) => sum + segment.value, 0);
     const transport = requestTransport(event);
     const isFastTier = isFastTierEvent(event);
 
@@ -195,10 +261,7 @@ export const RequestRow = React.memo<RequestRowProps>(
     };
 
     const { shortTime: formattedTime, fullTime, isoTime } = React.useMemo(
-      () => ({
-        ...formatRequestTimestamp(event.timestamp_ms),
-        isoTime: new Date(event.timestamp_ms).toISOString(),
-      }),
+      () => formatRequestTimestampWithIso(event.timestamp_ms),
       [event.timestamp_ms, timeZone],
     );
 
@@ -315,13 +378,18 @@ export const RequestRow = React.memo<RequestRowProps>(
               <ModelMark
                 model={displayModel}
                 fallbackModel={event.model}
+                modelIcons={modelIcons}
                 size={16}
                 className="req-model-mark"
               />
             )}
             <strong
               className="req-model-name"
-              {...(modelTip ?? { 'data-request-tooltip': displayModel, 'data-request-tooltip-overflow': '' })}
+              {...(isLazyTooltips
+                ? (hasModelTip
+                    ? LAZY_MODEL_TIP_ATTRS
+                    : { 'data-request-tooltip': displayModel, 'data-request-tooltip-overflow': '' })
+                : (modelTip ?? { 'data-request-tooltip': displayModel, 'data-request-tooltip-overflow': '' }))}
             >
               {displayModel}
             </strong>
@@ -409,7 +477,9 @@ export const RequestRow = React.memo<RequestRowProps>(
           {tpsInfo.basis !== null ? (
             <span
               className="req-tps-val"
-              data-request-tooltip={`${t(tpsCalculationHintKey(tpsInfo.basis))} (${tpsInfo.formatted})`}
+              {...(isLazyTooltips
+                ? LAZY_TPS_TIP_ATTRS
+                : { 'data-request-tooltip': `${t(tpsCalculationHintKey(tpsInfo.basis))} (${tpsInfo.formatted})` })}
             >
               {tpsInfo.formatted}
             </span>
@@ -445,20 +515,7 @@ export const RequestRow = React.memo<RequestRowProps>(
               that both carry reads every part exactly. */}
           <div
             className="req-tokens"
-            {...requestTipCard({
-              heading: `${formatTokensFull(event.tokens.total)} ${t('dash.unit_tokens')}`,
-              rows: tokenParts.segments.map((segment) => ({
-                label: t(TOKEN_SEGMENT_LABELS[segment.key]),
-                value: formatTokensFull(segment.value),
-                share: tokenParts.isReconciled ? formatModelShare(segment.value, tokensDrawn) : undefined,
-                color: tokenSegmentColor(segment.key),
-                isFigure: true,
-              })),
-              notes: [
-                tokenParts.unplacedReasoning > 0
-                  && t('events.token_unplaced_reasoning', { count: formatTokensFull(tokenParts.unplacedReasoning) }),
-              ],
-            })}
+            {...(isLazyTooltips ? LAZY_TOKENS_TIP_ATTRS : requestTipCard(buildRequestTokensTipCard(event, t)))}
           >
             <div className="req-tokens-total">
               <strong>{formatTokens(event.tokens.total, tokenStyle)}</strong>
@@ -487,7 +544,9 @@ export const RequestRow = React.memo<RequestRowProps>(
             <strong
               className="req-cost-val req-cost-meter"
               tabIndex={0}
-              {...requestTipCard(cost.estimate)}
+              {...(isLazyTooltips
+                ? LAZY_COST_METERED_TIP_ATTRS
+                : (cost.estimate ? requestTipCard(cost.estimate) : undefined))}
             >
               {cost.value}
             </strong>
@@ -495,7 +554,12 @@ export const RequestRow = React.memo<RequestRowProps>(
             <strong className="req-cost-val">{cost.value}</strong>
           ) : (
             <>
-              <span className="req-cost-none" data-request-tooltip={cost.reason}>
+              <span
+                className="req-cost-none"
+                {...(isLazyTooltips
+                  ? LAZY_COST_UNPRICED_TIP_ATTRS
+                  : (cost.reason ? { 'data-request-tooltip': cost.reason } : undefined))}
+              >
                 —
               </span>
               {openPriceEditor && event.model && event.model !== 'unknown' && event.pricing_status !== 'legacy_unpriced' && (!event.token_accounting || event.token_accounting.status === 'complete') && (
@@ -530,14 +594,16 @@ export const RequestRow = React.memo<RequestRowProps>(
           <span
             className={`req-cache-pill${cache.hasData ? '' : ' is-empty'}`}
             style={cacheScaleStyle}
-            data-request-tooltip={
-              cache.hasData
-                ? t('events.cache_rate_tooltip', {
-                    rate: cacheLabel,
-                    count: cache.cached.toLocaleString(),
-                  })
-                : t('events.cache_no_data')
-            }
+            {...(isLazyTooltips
+              ? LAZY_CACHE_TIP_ATTRS
+              : {
+                  'data-request-tooltip': cache.hasData
+                    ? t('events.cache_rate_tooltip', {
+                        rate: cacheLabel,
+                        count: DEFAULT_INT_FORMATTER.format(cache.cached),
+                      })
+                    : t('events.cache_no_data'),
+                })}
           >
             <i className="req-cache-bullet" />
             {cacheLabel}
@@ -573,6 +639,7 @@ export const RequestRow = React.memo<RequestRowProps>(
       <div
         role="button"
         tabIndex={0}
+        data-request-event-id={event.id}
         className={`request-row${isSelected ? ' is-selected' : ''}${isChecked ? ' is-checked' : ''}`}
         // Shift extends a choice, so it must not also start a text selection across the rows.
         onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}

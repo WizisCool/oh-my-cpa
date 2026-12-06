@@ -2,11 +2,14 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
 )
@@ -628,5 +631,336 @@ func TestCachedClientsFitDefaultQueryTimeout(t *testing.T) {
 	}
 	if len(res.Items) != 1 || res.Items[0].Requests != 100000 || res.Items[0].NetTokens != 100000*150 {
 		t.Fatalf("unexpected cached Claude totals: %+v", res.Items)
+	}
+}
+
+func TestListUsageEventsCacheCoherence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := performanceRepository(t, 12)
+	if _, err := repo.SQL().Exec(`
+		UPDATE usage_events
+		SET auth_index = 'auth-1',
+		    api_group_key = 'hmac:key-1',
+		    api_group_label = 'api_key',
+		    model = 'gpt-5',
+		    timestamp_ms = 1700000000000 + id * 1000`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`
+		INSERT INTO discovered_resources (
+			id, instance_id, resource_key, cpa_resource_type, cpa_auth_index, cpa_resource_name,
+			cpa_driver, protocol_driver, protocol_display, status, last_seen_at, created_at, updated_at
+		) VALUES ('res-1', 'default', 'rk-1', 'auth_file', 'auth-1', 'cred-v1.json', 'codex', 'codex', 'Codex', 'triaged', 0, 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+
+	filter := UsageEventFilter{
+		InstanceID: "default",
+		FromMS:     1700000000000,
+		ToMS:       1700000020000,
+		Limit:      5,
+	}
+	first, err := repo.ListUsageEvents(ctx, filter)
+	if err != nil || len(first.Items) != 5 || !first.HasMore {
+		t.Fatalf("first page: len=%d hasMore=%v err=%v", len(first.Items), first.HasMore, err)
+	}
+	if first.Items[0].ResourceName == nil || *first.Items[0].ResourceName != "cred-v1.json" {
+		t.Fatalf("expected cred-v1.json, got %v", first.Items[0].ResourceName)
+	}
+
+	// Mutating returned pointers must not corrupt the cached page.
+	mutatedName := "mutated.json"
+	*first.Items[0].ResourceName = mutatedName
+	second, err := repo.ListUsageEvents(ctx, filter)
+	if err != nil || len(second.Items) == 0 {
+		t.Fatalf("second page: len=%d err=%v", len(second.Items), err)
+	}
+	if second.Items[0].ResourceName == nil || *second.Items[0].ResourceName != "cred-v1.json" {
+		t.Fatalf("cached page leaked caller mutation: %v", second.Items[0].ResourceName)
+	}
+
+	// Sliding window right with witness still >= FromMS reuses exact page; sliding past drops rows cleanly.
+	slidSafe := filter
+	slidSafe.FromMS = 1700000005000
+	slidSafe.ToMS = 1700000030000
+	pageSafe, err := repo.ListUsageEvents(ctx, slidSafe)
+	if err != nil || len(pageSafe.Items) != 5 || pageSafe.Items[0].ID != second.Items[0].ID || !pageSafe.HasMore {
+		t.Fatalf("slid safe page mismatch: len=%d hasMore=%v err=%v", len(pageSafe.Items), pageSafe.HasMore, err)
+	}
+	slidDrop := filter
+	slidDrop.FromMS = 1700000010000
+	slidDrop.ToMS = 1700000030000
+	pageDrop, err := repo.ListUsageEvents(ctx, slidDrop)
+	if err != nil || len(pageDrop.Items) != 3 || pageDrop.HasMore {
+		t.Fatalf("slid drop page mismatch: len=%d hasMore=%v err=%v", len(pageDrop.Items), pageDrop.HasMore, err)
+	}
+
+	// Updating discovered_resources invalidates cached pages immediately.
+	if _, err := repo.SQL().Exec(`UPDATE discovered_resources SET cpa_resource_name = 'cred-v2.json' WHERE id = 'res-1'`); err != nil {
+		t.Fatal(err)
+	}
+	afterResUpdate, err := repo.ListUsageEvents(ctx, filter)
+	if err != nil || len(afterResUpdate.Items) == 0 {
+		t.Fatalf("afterResUpdate page: len=%d err=%v", len(afterResUpdate.Items), err)
+	}
+	if afterResUpdate.Items[0].ResourceName == nil || *afterResUpdate.Items[0].ResourceName != "cred-v2.json" {
+		t.Fatalf("discovered_resources update not reflected: %v", afterResUpdate.Items[0].ResourceName)
+	}
+
+	// Appending a new event invalidates both exact and sliding page caches.
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{
+		{
+			InstanceID:  "default",
+			EventKey:    "new-top-event",
+			APIGroupKey: "hmac:key-1",
+			Model:       "gpt-5",
+			AuthIndex:   "auth-1",
+			TimestampMS: 1700000019000,
+			Generate:    true,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	afterInsert, err := repo.ListUsageEvents(ctx, filter)
+	if err != nil || len(afterInsert.Items) != 5 || afterInsert.Items[0].EventKey != "new-top-event" {
+		t.Fatalf("inserted top event not reflected: %+v err=%v", afterInsert.Items, err)
+	}
+
+	// Cached missing GetInstance result must be invalidated as soon as UpsertInstance inserts the row.
+	if _, err := repo.GetInstance(ctx, "fresh-inst"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("missing instance err = %v, want sql.ErrNoRows", err)
+	}
+	now := time.Now().UTC()
+	if err := repo.UpsertInstance(ctx, domain.CPAInstance{
+		ID:                      "fresh-inst",
+		Name:                    "Fresh",
+		BaseURL:                 "http://fresh.local",
+		UsageAddr:               "fresh.local",
+		ManagementKeyCiphertext: []byte{1},
+		ManagementKeyNonce:      []byte{2},
+		Status:                  "ok",
+		CreatedAt:               now,
+		UpdatedAt:               now,
+	}); err != nil {
+		t.Fatalf("UpsertInstance fresh-inst: %v", err)
+	}
+	gotInst, err := repo.GetInstance(ctx, "fresh-inst")
+	if err != nil || gotInst.ID != "fresh-inst" || gotInst.Name != "Fresh" {
+		t.Fatalf("GetInstance after UpsertInstance = %+v, err=%v", gotInst, err)
+	}
+
+	// Appending a row whose timestamp ties the sliding witness (same timestamp_ms,
+	// higher id) must invalidate the cached page and appear in the limit-2 window.
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{
+		{InstanceID: "fresh-inst", EventKey: "tie-10", Model: "gpt-5", TimestampMS: 2000, Generate: true},
+		{InstanceID: "fresh-inst", EventKey: "tie-20", Model: "gpt-5", TimestampMS: 2000, Generate: true},
+		{InstanceID: "fresh-inst", EventKey: "tie-30", Model: "gpt-5", TimestampMS: 3000, Generate: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tieFilter := UsageEventFilter{InstanceID: "fresh-inst", FromMS: 1000, ToMS: 4000, Limit: 2}
+	tieBefore, err := repo.ListUsageEvents(ctx, tieFilter)
+	if err != nil || len(tieBefore.Items) != 2 || tieBefore.Items[0].EventKey != "tie-30" || tieBefore.Items[1].EventKey != "tie-20" || !tieBefore.HasMore {
+		t.Fatalf("tieBefore mismatch: %+v hasMore=%v err=%v", tieBefore.Items, tieBefore.HasMore, err)
+	}
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{
+		{InstanceID: "fresh-inst", EventKey: "tie-31", Model: "gpt-5", TimestampMS: 2000, Generate: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tieAfter, err := repo.ListUsageEvents(ctx, tieFilter)
+	if err != nil || len(tieAfter.Items) != 2 || tieAfter.Items[0].EventKey != "tie-30" || tieAfter.Items[1].EventKey != "tie-31" {
+		t.Fatalf("tieAfter did not reflect equal-timestamp append: %+v err=%v", tieAfter.Items, err)
+	}
+
+	// Deleting a cpa_instances row via WITH CTE cascades to usage_events and must flush usage caches.
+	if _, err := repo.SQL().Exec(`WITH doomed AS (SELECT 'fresh-inst' AS id) DELETE FROM cpa_instances WHERE id IN (SELECT id FROM doomed)`); err != nil {
+		t.Fatal(err)
+	}
+	afterCascade, err := repo.ListUsageEvents(ctx, tieFilter)
+	if err != nil || len(afterCascade.Items) != 0 {
+		t.Fatalf("CTE cpa_instances cascade did not flush usage cache: len=%d err=%v", len(afterCascade.Items), err)
+	}
+
+	// Raw SQL transactions must keep activeMutWriters > 0 until COMMIT/ROLLBACK so
+	// reads executed inside an uncommitted raw transaction never poison caches.
+	const (
+		facetFromMS = int64(1700000000000)
+		facetToMS   = int64(1700000030000)
+	)
+	warmFacets, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS)
+	if err != nil || len(warmFacets.Models) != 1 || warmFacets.Models[0].Value != "gpt-5" {
+		t.Fatalf("warm facets unexpected: %+v err=%v", warmFacets.Models, err)
+	}
+	if _, err := repo.SQL().Exec(`BEGIN`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`UPDATE usage_events SET model = 'uncommitted-model'`); err != nil {
+		t.Fatal(err)
+	}
+	inTxFacets, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS)
+	if err != nil || len(inTxFacets.Models) != 1 || inTxFacets.Models[0].Value != "uncommitted-model" {
+		t.Fatalf("in-tx facets unexpected: %+v err=%v", inTxFacets.Models, err)
+	}
+	if _, err := repo.SQL().Exec(`ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	afterRollbackFacets, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS)
+	if err != nil || len(afterRollbackFacets.Models) != 1 || afterRollbackFacets.Models[0].Value != "gpt-5" {
+		t.Fatalf("rolled-back raw tx poisoned facet cache: %+v err=%v", afterRollbackFacets.Models, err)
+	}
+
+	// Raw SAVEPOINT / ROLLBACK TO / RELEASE must likewise never cache rolled-back writes.
+	if _, err := repo.SQL().Exec(`SAVEPOINT sp_test`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`UPDATE usage_events SET model = 'sp-uncommitted'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`ROLLBACK TO SAVEPOINT sp_test`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`RELEASE SAVEPOINT sp_test`); err != nil {
+		t.Fatal(err)
+	}
+	afterSavepointFacets, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS)
+	if err != nil || len(afterSavepointFacets.Models) != 1 || afterSavepointFacets.Models[0].Value != "gpt-5" {
+		t.Fatalf("rolled-back savepoint poisoned facet cache: %+v err=%v", afterSavepointFacets.Models, err)
+	}
+
+	// Raw BEGIN / UPDATE / COMMIT must invalidate stale caches on commit.
+	if _, err := repo.SQL().Exec(`BEGIN;`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`UPDATE usage_events SET model = 'committed-model'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`COMMIT;`); err != nil {
+		t.Fatal(err)
+	}
+	afterCommitFacets, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS)
+	if err != nil || len(afterCommitFacets.Models) != 1 || afterCommitFacets.Models[0].Value != "committed-model" {
+		t.Fatalf("committed raw tx did not invalidate facet cache: %+v err=%v", afterCommitFacets.Models, err)
+	}
+
+	// Raw rollback must advance affected sequences so a snapshot spanning BEGIN..ROLLBACK
+	// cannot store the rolled-back state into any cache.
+	spanBefore, ok := repo.mutationSnap()
+	if !ok || spanBefore.activeWriters != 0 {
+		t.Fatalf("expected clean snapshot before script rollback, got %+v ok=%v", spanBefore, ok)
+	}
+	// Multi-statement script leaving a transaction open must keep activeMutWriters > 0
+	// until the transaction closes, and must not allow rolled-back writes to be cached.
+	if _, err := repo.SQL().Exec(`BEGIN; UPDATE usage_events SET model = 'script-temp'`); err != nil {
+		t.Fatal(err)
+	}
+	if midSnap, _ := repo.mutationSnap(); midSnap.activeWriters <= 0 {
+		t.Fatalf("expected activeWriters > 0 after open multi-statement BEGIN script, got %+v", midSnap)
+	}
+	if _, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	spanAfter, _ := repo.mutationSnap()
+	if spanAfter.activeWriters != 0 || spanAfter.usageDirtySeq == spanBefore.usageDirtySeq {
+		t.Fatalf("raw rollback must release writers and advance dirty seq: before=%+v after=%+v", spanBefore, spanAfter)
+	}
+	afterScriptRollback, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS)
+	if err != nil || len(afterScriptRollback.Models) != 1 || afterScriptRollback.Models[0].Value != "committed-model" {
+		t.Fatalf("script rollback poisoned facet cache: %+v err=%v", afterScriptRollback.Models, err)
+	}
+
+	// A failed raw COMMIT (deferred foreign key violation) leaves SQLite in the
+	// transaction; tracking must stay active until ROLLBACK completes.
+	if _, err := repo.SQL().Exec(`BEGIN`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`PRAGMA defer_foreign_keys = ON`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`UPDATE usage_events SET model = 'deferred-fk-temp'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`UPDATE usage_events SET instance_id = 'no-such-instance' WHERE id = (SELECT MIN(id) FROM usage_events)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`COMMIT`); err == nil {
+		t.Fatal("expected deferred foreign key violation on raw COMMIT")
+	}
+	if midSnap, _ := repo.mutationSnap(); midSnap.activeWriters <= 0 {
+		t.Fatalf("failed raw COMMIT cleared tracking while transaction remained open: %+v", midSnap)
+	}
+	if _, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	afterFailedCommitRollback, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS)
+	if err != nil || len(afterFailedCommitRollback.Models) != 1 || afterFailedCommitRollback.Models[0].Value != "committed-model" {
+		t.Fatalf("failed raw COMMIT + ROLLBACK poisoned facet cache: %+v err=%v", afterFailedCommitRollback.Models, err)
+	}
+
+	// INSERT OR ROLLBACK inside a raw transaction ends the transaction on error;
+	// tracking must reconcile back to activeWriters == 0 cleanly.
+	if _, err := repo.SQL().Exec(`BEGIN`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`UPDATE usage_events SET model = 'or-rollback-temp'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`INSERT OR ROLLBACK INTO cpa_instances (id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, status, created_at, updated_at) VALUES ('default','Dup','http://x','x',x'00',x'00','ok',0,0)`); err == nil {
+		t.Fatal("expected PRIMARY KEY conflict on INSERT OR ROLLBACK")
+	}
+	if snapPostOrRollback, _ := repo.mutationSnap(); snapPostOrRollback.activeWriters != 0 {
+		t.Fatalf("INSERT OR ROLLBACK left activeWriters leaked: %+v", snapPostOrRollback)
+	}
+
+	// Non-mutating autocommit probe must preserve connection-level pragmas such as
+	// `PRAGMA defer_foreign_keys = ON;` (even with a trailing semicolon).
+	if _, err := repo.SQL().Exec(`PRAGMA defer_foreign_keys = ON;`); err != nil {
+		t.Fatal(err)
+	}
+	var deferFK int
+	if err := repo.SQL().QueryRow(`PRAGMA defer_foreign_keys`).Scan(&deferFK); err != nil {
+		t.Fatal(err)
+	}
+	if deferFK != 1 {
+		t.Fatalf("PRAGMA defer_foreign_keys = %d, want 1 (autocommit probe mutated connection state)", deferFK)
+	}
+	if _, err := repo.SQL().Exec(`PRAGMA defer_foreign_keys = OFF`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Nested savepoint opened inside a multi-statement script must keep mutation
+	// tracking active after releasing only the inner savepoint until the outer
+	// savepoint rolls back or releases.
+	if _, err := repo.SQL().Exec(`SAVEPOINT outer_sp`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`SAVEPOINT inner_sp; UPDATE usage_events SET model = 'nested-sp-pending'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`RELEASE inner_sp`); err != nil {
+		t.Fatal(err)
+	}
+	if midSnap, _ := repo.mutationSnap(); midSnap.activeWriters <= 0 {
+		t.Fatalf("releasing inner savepoint cleared tracking while outer savepoint was still open: %+v", midSnap)
+	}
+	if _, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	afterNestedRollback, err := repo.GetUsageFacets(ctx, "default", facetFromMS, facetToMS)
+	if err != nil || len(afterNestedRollback.Models) != 1 || afterNestedRollback.Models[0].Value != "committed-model" {
+		t.Fatalf("nested script savepoint rollback poisoned facet cache: %+v err=%v", afterNestedRollback.Models, err)
 	}
 }

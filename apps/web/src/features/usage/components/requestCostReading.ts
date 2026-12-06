@@ -15,6 +15,36 @@ type RequestCostReading =
   /** `amount` and `unit` are the reading's two halves, which a narrow column stacks. */
   | { kind: 'metered'; value: string; amount: string; unit: string; estimate: TipCard };
 
+export type RequestCostDisplay =
+  | { kind: 'estimated'; value: string }
+  | { kind: 'unpriced'; reason?: undefined }
+  | { kind: 'metered'; value: string; amount: string; unit: string; estimate?: undefined };
+
+/** Lightweight display-only projection for virtualized rows; tooltip cards resolve on demand. */
+export function requestCostDisplay(
+  event: Pick<UsageEvent, 'plugin_usage' | 'cost_usd'>,
+  currency: DisplayCurrency,
+  lang: Lang,
+  t: TFunc,
+): RequestCostDisplay {
+  const meter = event.plugin_usage;
+  if (!meter || meter.value == null) {
+    return event.cost_usd == null
+      ? { kind: 'unpriced' }
+      : { kind: 'estimated', value: formatCurrency(event.cost_usd, currency) };
+  }
+  const amount = measurementFormatters.get(lang)?.format(meter.value) ?? String(meter.value);
+  const unit = meter.unit === 'credits'
+    ? t(meter.value === 1 ? 'events.credit_unit_one' : 'events.credit_unit')
+    : meter.unit;
+  return {
+    kind: 'metered',
+    value: `${amount} ${unit}`,
+    amount,
+    unit,
+  };
+}
+
 export function requestCostReading(
   event: Pick<UsageEvent, 'plugin_usage' | 'cost_usd' | 'token_accounting'>,
   currency: DisplayCurrency,

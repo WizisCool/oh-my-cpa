@@ -18,6 +18,11 @@ export function useScrollSmoothing(): void {
   isActiveRef.current = isActive;
 
   React.useEffect(() => {
+    if (smoothingRef.current) {
+      smoothingRef.current.setEnabled(isActive);
+      return;
+    }
+    if (!isActive) return;
     let isDisposed = false;
     void import('../utils/scrollSmoothing').then(({ installScrollSmoothing }) => {
       if (isDisposed) return;
@@ -27,12 +32,14 @@ export function useScrollSmoothing(): void {
     });
     return () => {
       isDisposed = true;
+    };
+  }, [isActive]);
+
+  React.useEffect(
+    () => () => {
       smoothingRef.current?.dispose();
       smoothingRef.current = null;
-    };
-  }, []);
-
-  React.useEffect(() => {
-    smoothingRef.current?.setEnabled(isActive);
-  }, [isActive]);
+    },
+    [],
+  );
 }

@@ -1,6 +1,7 @@
 import {
   EVENT_FILTER_KEYS,
   EVENT_PRESETS,
+  filterParamsToUrl,
 } from './usageEventQuery';
 import type { EventFilterKey } from './usageEventQuery';
 import type {
@@ -165,4 +166,34 @@ export function parseUsageEventsView(raw: unknown): UsageEventsViewPreference | 
   if (Object.keys(filterValues).length) pref.filterValues = filterValues;
 
   return pref;
+}
+
+/** Projects a saved view preference back onto the URL parameter shape used by the route. */
+export function urlParamsFromUsageEventsView(viewPref: UsageEventsViewPreference): URLSearchParams {
+  const nextParams = new URLSearchParams();
+  if (viewPref.from !== undefined) {
+    nextParams.set('from', String(viewPref.from));
+    if (viewPref.to !== undefined) nextParams.set('to', String(viewPref.to));
+    if (viewPref.replay === 'calendar') nextParams.set('replay', 'calendar');
+  } else if (viewPref.preset && viewPref.preset !== '1h') {
+    nextParams.set('preset', viewPref.preset);
+  }
+  if (viewPref.result && viewPref.result !== 'all') {
+    nextParams.set('result', viewPref.result);
+  }
+  if (viewPref.limit && viewPref.limit !== 100) {
+    nextParams.set('limit', String(viewPref.limit));
+  }
+  if (viewPref.cost && viewPref.cost !== 'all') {
+    nextParams.set('cost', viewPref.cost);
+  }
+  // `cost` is a top-level query field, not a repeated filter dimension, so it
+  // travels as its own parameter. It must not also be replayed from the stored
+  // filter map, or the URL would carry it twice.
+  const storedFilters = filterParamsToUrl({
+    ...(viewPref.filterValues ?? {}),
+    cost: undefined,
+  });
+  storedFilters.forEach((value, key) => nextParams.append(key, value));
+  return nextParams;
 }

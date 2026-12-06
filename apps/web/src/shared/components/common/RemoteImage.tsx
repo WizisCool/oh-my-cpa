@@ -25,17 +25,81 @@ export interface RemoteImageProps {
  * is why the caller's `className` and `style` land on it: a mark is never the thing that shrinks
  * or drifts while the row it belongs to settles around it.
  */
-export function RemoteImage(props: RemoteImageProps) {
+export const RemoteImage = React.memo(function RemoteImage(props: RemoteImageProps) {
   // State belongs to one source: a mark that failed cannot leave the next candidate already drawn.
   return <FetchedMark key={props.src} {...props} />;
-}
+});
 
 const MAX_SETTLED_SOURCES = 512;
 const settledSources = new Set<string>();
 
+interface ActiveMaskedProbe {
+  probe: HTMLImageElement;
+  onSuccess: Set<() => void>;
+  onFailure: Set<() => void>;
+}
+
+// Coalesce concurrent masked probes for identical URLs so a scrolling list mounting 20 rows
+// with the same icon creates one Image probe instead of 20. Once settled, the entry leaves the
+// map so a later mount still re-probes and detects mid-session failures.
+const activeMaskedProbes = new Map<string, ActiveMaskedProbe>();
+
+function subscribeMaskedProbe(src: string, onSuccess: () => void, onFailure: () => void): () => void {
+  let entry = activeMaskedProbes.get(src);
+  if (!entry) {
+    const probe = new Image();
+    // The probe speaks for the same rule as the drawn mark: no console address reaches a source
+    // that was merely asked to render.
+    probe.referrerPolicy = 'no-referrer';
+    const created: ActiveMaskedProbe = {
+      probe,
+      onSuccess: new Set(),
+      onFailure: new Set(),
+    };
+    const finishSuccess = () => {
+      activeMaskedProbes.delete(src);
+      rememberSettledSource(src);
+      for (const listener of [...created.onSuccess]) listener();
+    };
+    const finishFailure = () => {
+      activeMaskedProbes.delete(src);
+      settledSources.delete(src);
+      for (const listener of [...created.onFailure]) listener();
+    };
+    created.onSuccess.add(onSuccess);
+    created.onFailure.add(onFailure);
+    activeMaskedProbes.set(src, created);
+    probe.onload = finishSuccess;
+    probe.onerror = finishFailure;
+    probe.src = src;
+    if (probe.complete && probe.naturalWidth > 0) {
+      finishSuccess();
+    }
+    entry = created;
+  } else {
+    entry.onSuccess.add(onSuccess);
+    entry.onFailure.add(onFailure);
+  }
+  const current = entry;
+  return () => {
+    current.onSuccess.delete(onSuccess);
+    current.onFailure.delete(onFailure);
+    if (current.onSuccess.size === 0 && current.onFailure.size === 0 && activeMaskedProbes.get(src) === current) {
+      current.probe.onload = null;
+      current.probe.onerror = null;
+      activeMaskedProbes.delete(src);
+    }
+  };
+}
+
 /** Clears session-cached mark URLs so non-isolated test runs start from a clean slate. */
 export function resetSettledRemoteSources(): void {
   settledSources.clear();
+  for (const entry of activeMaskedProbes.values()) {
+    entry.probe.onload = null;
+    entry.probe.onerror = null;
+  }
+  activeMaskedProbes.clear();
 }
 
 function rememberSettledSource(src: string): void {
@@ -54,7 +118,8 @@ function isInline(src: string): boolean {
 
 function FetchedMark({ src, size, isMasked = false, className, style, loading = 'eager', onError }: RemoteImageProps) {
   const isFetched = !isInline(src);
-  const [isReady, setIsReady] = React.useState(() => !isFetched || settledSources.has(src));
+  const wasSettledOnMountRef = React.useRef(!isFetched || settledSources.has(src));
+  const [isReady, setIsReady] = React.useState(wasSettledOnMountRef.current);
   const image = React.useRef<HTMLImageElement>(null);
   // The probe outlives a re-render: a caller's fresh handler is what it reports to, not a stale one.
   const reportedError = React.useRef(onError);
@@ -88,31 +153,32 @@ function FetchedMark({ src, size, isMasked = false, className, style, loading = 
     };
   }, [src]);
 
-  // A mask is fetched by CSS, which reports nothing back; the probe is what the box can wait on,
-  // and stays active even for previously settled URLs (without resetting readiness) so a source
-  // that starts failing mid-session still reaches `onError` and falls back.
+  // First-time masked marks probe synchronously before paint so cached images skip the skeleton.
   React.useLayoutEffect(() => {
-    if (!isMasked || !isFetched) return undefined;
-    const probe = new Image();
-    // The probe speaks for the same rule as the drawn mark: no console address reaches a source
-    // that was merely asked to render.
-    probe.referrerPolicy = 'no-referrer';
-    const settle = () => {
-      rememberSettledSource(src);
-      setIsReady(true);
-    };
-    probe.onload = settle;
-    probe.onerror = () => {
-      settledSources.delete(src);
-      setIsReady(true);
-      reportedError.current?.();
-    };
-    probe.src = src;
-    if (probe.complete && probe.naturalWidth > 0) settle();
-    return () => {
-      probe.onload = null;
-      probe.onerror = null;
-    };
+    if (!isMasked || !isFetched || wasSettledOnMountRef.current) return undefined;
+    return subscribeMaskedProbe(
+      src,
+      () => setIsReady(true),
+      () => {
+        setIsReady(true);
+        reportedError.current?.();
+      },
+    );
+  }, [src, isFetched, isMasked]);
+
+  // Previously settled masked marks are already visible; re-verify asynchronously after paint so
+  // scrolling through virtualized rows never runs synchronous Image probes inside layout effects,
+  // while mid-session failures still reach `onError` and fall back.
+  React.useEffect(() => {
+    if (!isMasked || !isFetched || !wasSettledOnMountRef.current) return undefined;
+    return subscribeMaskedProbe(
+      src,
+      () => setIsReady(true),
+      () => {
+        setIsReady(true);
+        reportedError.current?.();
+      },
+    );
   }, [src, isFetched, isMasked]);
 
   const reveal = () => {
