@@ -138,7 +138,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-standard);
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
 .section-head:hover {
@@ -195,7 +195,8 @@
 }
 
 .section-body {
-  padding: 0 16px 16px;
+  padding: 14px 16px 16px;
+  border-top: var(--hairline) solid var(--border-soft);
 }
 
 .section-actions {
@@ -340,7 +341,6 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-top: 4px;
 }
 
 .policy-field {
