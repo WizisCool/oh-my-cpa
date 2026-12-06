@@ -217,6 +217,11 @@ jobs:
       - name: Stage public site (docs, landing, API reference) and validate Worker config
         run: |
           node scripts/build/build-site.mjs --from-built-docs --skip-demo
+          # The docs-only job skips the Go demo export, while apps/site/worker.mjs
+          # imports deploy/cloudflare/routes.mjs which statically bundles responses.json.
+          mkdir -p deploy/cloudflare/data
+          trap 'rm -f deploy/cloudflare/data/responses.json' EXIT
+          printf '{"reference_ms":0}\n' > deploy/cloudflare/data/responses.json
           pnpm exec wrangler deploy --config apps/site/wrangler.jsonc --dry-run
       - name: Verify clean generated state
         run: |
