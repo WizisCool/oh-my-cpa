@@ -59,12 +59,12 @@ func (h *Handler) appendConfigKeyProviders(
 		func(context.Context) (struct{}, error) { return struct{}{}, nil },
 		func(ctx context.Context, _ struct{}) error {
 			_, err := client.AppendConfigKeyGroup(ctx, spec.Family, group, func(existing []management.ConfigAPIKey) error {
-				if err := verifyConfigProviderKeys(spec.Family, existing, expectedEntries, -1); err != nil {
-					return err
-				}
+				return verifyConfigProviderKeys(spec.Family, existing, expectedEntries, -1)
+			}, func(baseConfigVersion string) error {
 				candidate := pendingConnectionRemap{
 					Kind:                  pendingRemapCreate,
 					Committed:             false,
+					BaseConfigVersion:     baseConfigVersion,
 					AfterGroupFingerprint: storedConfigKeyGroupFingerprint(h.cipher, group),
 					TargetFamily:          string(spec.Family),
 					ExpectedKeys:          expectedKeys,

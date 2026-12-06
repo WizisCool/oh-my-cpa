@@ -687,6 +687,7 @@ func openAICompatStoredGroupMatchesLive(group map[string]any, live OpenAICompati
 }
 
 // UpdateOpenAICompatibility writes the OpenAI-compatible providers as v8
+// UpdateOpenAICompatibility writes the edited OpenAI-compatible providers as v8
 // groups, one per provider.
 func (c *Client) UpdateOpenAICompatibility(ctx context.Context, entries []OpenAICompatibility) error {
 	change, err := OpenAICompatibilityChange(entries)
@@ -694,6 +695,38 @@ func (c *Client) UpdateOpenAICompatibility(ctx context.Context, entries []OpenAI
 		return err
 	}
 	return c.ApplyConfigChanges(WithBackupReason(ctx, BackupReasonProviderKeys), []ConfigChange{change})
+}
+
+// UpdateOpenAICompatibilityWithGuard writes the edited OpenAI-compatible
+// providers as v8 groups, invoking beforePatch(baseConfigVersion) immediately
+// before the CPA PATCH so callers can durably record a write-ahead intent bound
+// to the exact If-Match revision.
+func (c *Client) UpdateOpenAICompatibilityWithGuard(ctx context.Context, entries []OpenAICompatibility, beforePatch func(baseConfigVersion string) error) error {
+	ctx = WithBackupReason(ctx, BackupReasonProviderKeys)
+	stored, err := c.keepStoredConfig(ctx)
+	if err != nil {
+		return err
+	}
+	groups, err := openAICompatibilityGroups(entries)
+	if err != nil {
+		return err
+	}
+	if beforePatch != nil {
+		if err := beforePatch(storedConfigVersion(stored)); err != nil {
+			return err
+		}
+	}
+	return c.writeProviderGroups(ctx, stored, OPENAI_COMPATIBILITY_GROUPS_PATH, groups)
+}
+
+// StoredOpenAICompatibilityGroup converts one OpenAICompatibility value into
+// the exact stored v8 group map shape written to CPA.
+func StoredOpenAICompatibilityGroup(entry OpenAICompatibility) (StoredConfigKeyGroup, error) {
+	groups, err := openAICompatibilityGroups([]OpenAICompatibility{entry})
+	if err != nil || len(groups) == 0 {
+		return StoredConfigKeyGroup{}, err
+	}
+	return StoredConfigKeyGroupFromMap(groups[0]), nil
 }
 
 // OpenAICompatibilityChange is the change that writes the edited providers as

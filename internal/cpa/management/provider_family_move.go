@@ -30,7 +30,7 @@ var ErrProviderSourceConflict = errors.New("the source provider identity is dupl
 // holds the provider write gate. Both family arrays, including an emptied
 // source, travel in one PATCH: separate append/delete requests could leave
 // duplicate or missing credentials.
-func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFamily string, index int, isConnection bool, convert func(ProviderFamilyEntry) (ProviderFamilyEntry, error)) (int, int, error) {
+func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFamily string, index int, isConnection bool, convert func(ProviderFamilyEntry) (ProviderFamilyEntry, error), beforePatch ...func(baseConfigVersion string, source, converted ProviderFamilyEntry) error) (int, int, error) {
 	ctx = WithBackupReason(ctx, BackupReasonProviderKeys)
 	stored, err := c.keepStoredConfig(ctx)
 	if err != nil {
@@ -143,6 +143,13 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 		return 0, 0, err
 	}
 	version := storedConfigVersion(stored)
+	for _, fn := range beforePatch {
+		if fn != nil {
+			if err := fn(version, entry, converted); err != nil {
+				return 0, 0, err
+			}
+		}
+	}
 	_, err = c.writeConfigAt(ctx, http.MethodPatch, "/config", data, "application/json", &version)
 	if err != nil {
 		scrubWriteRejection(err, stored, changes)

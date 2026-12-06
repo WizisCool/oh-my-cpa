@@ -18,7 +18,7 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 	if targetFamily != openAICompatibilityFamily && !isConfigFamily {
 		return nil, newProviderWriteError(http.StatusBadRequest, "unsupported provider family")
 	}
-	if spec.RequiresBaseURL && strings.TrimSpace(req.BaseURL) == "" {
+	if spec.RequiresBaseURL && !req.isConnection && strings.TrimSpace(req.BaseURL) == "" {
 		return nil, newProviderWriteError(http.StatusBadRequest, "base URL is required for this provider family")
 	}
 	meta, err := h.resolveProviderMetadataEdit(strings.TrimSpace(req.Name), req)
@@ -56,20 +56,26 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 				if source.Group != nil {
 					sourceCount = len(source.Keys)
 				}
-				converted, err := h.convertProviderFamily(source, sourceFamily, targetFamily, req, models, policy, keyMoves)
-				if err != nil {
-					return management.ProviderFamilyEntry{}, err
+				return h.convertProviderFamily(source, sourceFamily, targetFamily, req, models, policy, keyMoves)
+			}, func(baseConfigVersion string, source, converted management.ProviderFamilyEntry) error {
+				beforeSourceFP := ""
+				if source.Group != nil {
+					beforeSourceFP = storedConfigKeyGroupFingerprint(h.cipher, *source.Group)
+				} else if source.Compatibility != nil {
+					beforeSourceFP = openAICompatGroupFingerprint(h.cipher, *source.Compatibility)
 				}
 				candidate := pendingConnectionRemap{
-					Kind:          pendingRemapMove,
-					Committed:     false,
-					SourceFamily:  sourceFamily,
-					SourceID:      id,
-					SourceCount:   sourceCount,
-					TargetFamily:  targetFamily,
-					IsGroupedMove: req.isConnection,
-					Positions:     maps.Clone(keyMoves),
-					Edit:          persistedEditFrom(meta),
+					Kind:                         pendingRemapMove,
+					Committed:                    false,
+					BaseConfigVersion:            baseConfigVersion,
+					BeforeSourceGroupFingerprint: beforeSourceFP,
+					SourceFamily:                 sourceFamily,
+					SourceID:                     id,
+					SourceCount:                  sourceCount,
+					TargetFamily:                 targetFamily,
+					IsGroupedMove:                req.isConnection,
+					Positions:                    maps.Clone(keyMoves),
+					Edit:                         persistedEditFrom(meta),
 				}
 				if converted.Compatibility != nil {
 					compatName := strings.TrimSpace(converted.Compatibility.Name)
@@ -79,7 +85,7 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 				} else {
 					expectedEntries, err := expectedEntriesFromMoveTarget(converted)
 					if err != nil {
-						return management.ProviderFamilyEntry{}, err
+						return err
 					}
 					if converted.Group != nil {
 						candidate.AfterGroupFingerprint = storedConfigKeyGroupFingerprint(h.cipher, *converted.Group)
@@ -88,10 +94,10 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 					candidate.ExpectedVertex = buildPendingVertexExpectations(h.cipher, spec.Family, expectedEntries)
 				}
 				if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
-					return management.ProviderFamilyEntry{}, err
+					return err
 				}
 				intent = candidate
-				return converted, nil
+				return nil
 			})
 			if err != nil {
 				mapped := err
@@ -442,7 +448,7 @@ func verifyStoredGroupMovableToCompatibility(
 	// be represented in CPA's OpenAICompatibilityAPIKey schema.
 	for _, idx := range retained {
 		rawKey := storedGroup.RawKeys[idx]
-		if hasUnsupportedCompatibilityKeyOverrides(sourceFamily, rawKey, storedGroup.RawGroup) {
+		if hasUnsupportedCompatibilityKeyOverrides(sourceFamily, rawKey, storedGroup.RawGroup, req.BaseURL) {
 			return newProviderWriteErrorWithCode(http.StatusBadRequest, "per-key endpoint, headers, prefix, priority, or model overrides cannot be represented in OpenAI compatibility", providerKeyOverridesUnsupportedCode)
 		}
 	}
@@ -472,15 +478,22 @@ func hasDistinctRawKeyPolicyOverride(rawKey map[string]any, effective, groupDefa
 	return false
 }
 
-func hasUnsupportedCompatibilityKeyOverrides(sourceFamily management.ConfigKeyFamily, rawKey, rawGroup map[string]any) bool {
+func hasUnsupportedCompatibilityKeyOverrides(sourceFamily management.ConfigKeyFamily, rawKey, rawGroup map[string]any, targetBaseURL string) bool {
 	if rawKey == nil {
 		return false
 	}
 	if keyURLVal, hasURL := rawKey["base-url"]; hasURL && keyURLVal != nil {
 		keyURL, _ := keyURLVal.(string)
-		groupURL, _ := rawGroup["base-url"].(string)
-		if management.CanonicalFamilyEndpoint(sourceFamily, keyURL) != management.CanonicalFamilyEndpoint(sourceFamily, groupURL) {
-			return true
+		if strings.TrimSpace(keyURL) != "" {
+			keyEndpoint := management.CanonicalFamilyEndpoint(sourceFamily, keyURL)
+			destEndpoint := management.CanonicalFamilyEndpoint(management.ConfigKeyFamily(openAICompatibilityFamily), targetBaseURL)
+			if destEndpoint == "" {
+				groupURL, _ := rawGroup["base-url"].(string)
+				destEndpoint = management.CanonicalFamilyEndpoint(sourceFamily, groupURL)
+			}
+			if keyEndpoint != destEndpoint {
+				return true
+			}
 		}
 	}
 	for _, field := range []string{"headers", "prefix", "priority", "models"} {
@@ -711,6 +724,17 @@ func buildNativeGroupFromStoredGroup(
 	destGroup := management.StoredConfigKeyGroup{RawGroup: destRawGroup, RawKeys: destRawKeys}
 	if req.Disabled != allDisabled {
 		management.ApplyGroupDisabledState(&destGroup, req.Disabled)
+	}
+	if destSpec, ok := lookupProviderConfigFamily(targetFamily); ok && destSpec.RequiresBaseURL {
+		for _, rk := range destGroup.RawKeys {
+			effective, err := effectiveConfigAPIKeyFromRaw(destGroup.RawGroup, rk)
+			if err != nil {
+				return management.ProviderFamilyEntry{}, err
+			}
+			if strings.TrimSpace(effective.BaseURL) == "" {
+				return management.ProviderFamilyEntry{}, newProviderWriteError(http.StatusBadRequest, "base URL is required for this provider family")
+			}
+		}
 	}
 	return management.ProviderFamilyEntry{Group: &destGroup}, nil
 }

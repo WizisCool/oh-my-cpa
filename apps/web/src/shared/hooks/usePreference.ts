@@ -1,7 +1,15 @@
 import { useT } from '../i18n';
 import React from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api, apiErrorCode, describeError } from '../api/client';
+import {
+  api,
+  apiErrorCode,
+  describeError,
+  getPreferencesResponseLayoutRevision,
+  hasPreferencesResponseLayoutRevision,
+  PARTIAL_PREFERENCE_RECONCILE_OPT,
+  recordProviderLayoutRevision,
+} from '../api/client';
 import { QUERY_KEYS } from '../api/queryKeys';
 import { useToast } from '../components/feedback';
 
@@ -169,7 +177,7 @@ export async function reconcilePreferenceKeys(
   runPromise = (async (): Promise<boolean> => {
     let fresh: Record<string, unknown>;
     try {
-      fresh = await api.getPreferences();
+      fresh = await api.getPreferences(PARTIAL_PREFERENCE_RECONCILE_OPT);
     } catch {
       if (reconcileGeneration.get(queryClient) === generation) {
         activeSet.clear();
@@ -194,11 +202,13 @@ export async function reconcilePreferenceKeys(
     const appliedKeys = new Set<string>();
     const wasUnloaded = isPreferencesCacheUnloaded(queryClient);
     const shouldHydrateAll = canPopulateMissing && wasUnloaded;
+    let hydratedAll = shouldHydrateAll;
     queryClient.setQueryData<Record<string, unknown>>(
       QUERY_KEYS.preferences,
       (cached) => {
         if (!cached) {
           if (!canPopulateMissing) return cached;
+          hydratedAll = true;
           for (const key of idleKeys) appliedKeys.add(key);
           return { ...fresh };
         }
@@ -231,6 +241,14 @@ export async function reconcilePreferenceKeys(
       },
       wasUnloaded && !shouldHydrateAll ? { updatedAt: UNLOADED_PREFERENCES_TIMESTAMP } : undefined,
     );
+    if (hasPreferencesResponseLayoutRevision(fresh)) {
+      const layoutRevision = getPreferencesResponseLayoutRevision(fresh);
+      if (hydratedAll) {
+        recordProviderLayoutRevision('all', layoutRevision);
+      } else if (appliedKeys.size > 0) {
+        recordProviderLayoutRevision(appliedKeys, layoutRevision);
+      }
+    }
 
     let retryOk = true;
     const requestedRetries = retryLater.filter((key) => requestedKeys.includes(key));
@@ -343,6 +361,14 @@ export function usePreference<T>(
                   ? 'omc.exchange_rate_refresh_invalid'
                   : iconErrorKey ?? fontErrorKey;
         toast.error(settingErrorKey ? t(settingErrorKey) : describeError(err));
+        if (code === 'provider_stale_identity') {
+          let deferred = deferredReconcileKeys.get(queryClient);
+          if (!deferred) {
+            deferred = new Set();
+            deferredReconcileKeys.set(queryClient, deferred);
+          }
+          deferred.add(key);
+        }
         // Put the control back to the last saved value. Without this the optimistic value
         // stays in the cache while the server still holds the old one, and
         // because these preferences never auto-refetch (`staleTime: Infinity`)

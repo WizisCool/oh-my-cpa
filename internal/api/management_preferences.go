@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -123,6 +125,7 @@ func (h *Handler) listPreferences(writer http.ResponseWriter, request *http.Requ
 		writeInternalError(writer, err)
 		return
 	}
+	setProviderLayoutRevisionHeader(writer, h.loadProviderLayoutRevision(ctx))
 	writeJSON(writer, http.StatusOK, PreferenceListResponseDTO{Preferences: preferences, TimeZone: zone})
 }
 
@@ -133,6 +136,7 @@ func (h *Handler) listPreferences(writer http.ResponseWriter, request *http.Requ
 // @Produce json
 // @Security CookieAuth
 // @Param key path string true "Allowlisted preference key"
+// @Param expected_layout_revision query string false "Optional provider layout revision required when updating a positional provider overlay"
 // @Param body body any true "Valid JSON value (object, array, string, number, boolean, or null) for the preference key"
 // @Success 200 {object} PreferencePutResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
@@ -269,6 +273,7 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 		}
 	}
 	var releaseProviderGate func()
+	var currentLayoutRevision uint64
 	if isPositionalProviderOverlay(key) {
 		if err := h.providerWrites.acquire(request.Context()); err != nil {
 			writeProviderWriteError(writer, err)
@@ -285,6 +290,20 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
 				http.StatusConflict,
 				"provider positions changed after reconciliation; reload and retry",
+				providerStaleIdentityCode,
+			))
+			return
+		}
+		currentLayoutRevision = h.loadProviderLayoutRevision(request.Context())
+		expectedRev := strings.TrimSpace(firstNonEmpty(
+			request.URL.Query().Get("expected_layout_revision"),
+			request.Header.Get(providerLayoutRevisionHeader),
+		))
+		if expectedRev != "" && expectedRev != strconv.FormatUint(currentLayoutRevision, 10) {
+			h.providerWrites.release()
+			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
+				http.StatusConflict,
+				"provider positions changed; reload preferences and retry",
 				providerStaleIdentityCode,
 			))
 			return
@@ -347,6 +366,9 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 		}
 	} else if key == repository.PreferenceQuotaAutoPause {
 		h.wakeRefresh("quota_auto_refresh")
+	}
+	if isPositionalProviderOverlay(key) {
+		setProviderLayoutRevisionHeader(writer, currentLayoutRevision)
 	}
 	writeJSON(writer, http.StatusOK, PreferencePutResponseDTO{Key: key, Value: json.RawMessage(body)})
 }

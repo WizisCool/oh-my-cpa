@@ -259,16 +259,18 @@ func TestOpenAICompatRapidDisableThenEnableDoesNotSelfConflict(t *testing.T) {
 			{APIKey: "sk-toggle-1", ProxyURL: "http://p1.test:8080"},
 		},
 	})
+	expectedEndpointFP := providerEndpointFingerprint(fixture.handler.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), "https://relay.example.test/v1")
 	if _, err := fixture.handler.stateCoord.Mutate(ctx, stateDomainOpenAICompat, func(state *projectedConfigState) error {
 		if state.PendingOpenAIToggles == nil {
 			state.PendingOpenAIToggles = make(map[string]pendingProviderToggle)
 		}
 		state.ProviderToggleSeq++
 		state.PendingOpenAIToggles["name:relay-station"] = pendingProviderToggle{
-			Disabled:                false,
-			Seq:                     state.ProviderToggleSeq,
-			ExpectedMembers:         []string{"oa-live-1"},
-			ExpectedKeyFingerprints: expectedFPs,
+			Disabled:                    false,
+			Seq:                         state.ProviderToggleSeq,
+			ExpectedMembers:             []string{"oa-live-1"},
+			ExpectedKeyFingerprints:     expectedFPs,
+			ExpectedEndpointFingerprint: expectedEndpointFP,
 		}
 		return nil
 	}); err != nil {
@@ -284,11 +286,43 @@ func TestOpenAICompatRapidDisableThenEnableDoesNotSelfConflict(t *testing.T) {
 		t.Fatalf("provider remained disabled after follow-up enable flush: %v", gotDisabled)
 	}
 
-	// 2. A foreign credential change (different API key/proxy) must still fail closed!
+	// 2. If another client disables the provider AND edits its base-url, the self-toggle fallback must fail closed!
 	fixture.state.mu.Lock()
+	fixture.state.storedGroups[openAICompatibilityFamily][0]["disabled"] = true
+	fixture.state.storedGroups[openAICompatibilityFamily][0]["base-url"] = "https://other-endpoint.example.test/v1"
+	fixture.state.oaiProviders[0]["disabled"] = true
+	fixture.state.oaiProviders[0]["base-url"] = "https://other-endpoint.example.test/v1"
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-toggle-1", "proxy-url": "http://p1.test:8080"},
+	}
+	fixture.state.mu.Unlock()
+	if _, err := fixture.handler.stateCoord.Mutate(ctx, stateDomainOpenAICompat, func(state *projectedConfigState) error {
+		if state.PendingOpenAIToggles == nil {
+			state.PendingOpenAIToggles = make(map[string]pendingProviderToggle)
+		}
+		state.ProviderToggleSeq++
+		state.PendingOpenAIToggles["name:relay-station"] = pendingProviderToggle{
+			Disabled:                    false,
+			Seq:                         state.ProviderToggleSeq,
+			ExpectedMembers:             []string{"oa-live-1"},
+			ExpectedKeyFingerprints:     expectedFPs,
+			ExpectedEndpointFingerprint: expectedEndpointFP,
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("mutate endpoint-changed toggle: %v", err)
+	}
+	if err := fixture.handler.stateCoord.FlushNow(ctx); err == nil {
+		t.Fatal("flush unexpectedly re-enabled provider whose base-url was changed by another client")
+	}
+
+	// 3. A foreign credential change (different API key/proxy) must still fail closed!
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups[openAICompatibilityFamily][0]["base-url"] = "https://relay.example.test/v1"
 	fixture.state.storedGroups[openAICompatibilityFamily][0]["keys"] = []any{
 		map[string]any{"api-key": "sk-foreign-swapped", "proxy-url": "http://p1.test:8080"},
 	}
+	fixture.state.oaiProviders[0]["base-url"] = "https://relay.example.test/v1"
 	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
 		{"api-key": "sk-foreign-swapped", "proxy-url": "http://p1.test:8080"},
 	}
@@ -300,10 +334,11 @@ func TestOpenAICompatRapidDisableThenEnableDoesNotSelfConflict(t *testing.T) {
 		}
 		state.ProviderToggleSeq++
 		state.PendingOpenAIToggles["name:relay-station"] = pendingProviderToggle{
-			Disabled:                true,
-			Seq:                     state.ProviderToggleSeq,
-			ExpectedMembers:         []string{"oa-live-1"},
-			ExpectedKeyFingerprints: expectedFPs,
+			Disabled:                    true,
+			Seq:                         state.ProviderToggleSeq,
+			ExpectedMembers:             []string{"oa-live-1"},
+			ExpectedKeyFingerprints:     expectedFPs,
+			ExpectedEndpointFingerprint: expectedEndpointFP,
 		}
 		return nil
 	}); err != nil {

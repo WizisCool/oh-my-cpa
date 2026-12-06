@@ -675,30 +675,22 @@ export function useApiConnectionManagement({
       id: string;
       payload: SaveProviderPayload;
       icon: string;
-      previousMemberCount: number;
       drawerSession: number;
     }) => api.updateManagementProvider(id, payload, { connection: true }),
     onSuccess: async (data, variables) => {
-      const nextMemberCount = data.ids?.length ?? 1;
-      const mayHaveRemappedPositions =
-        data.id !== variables.id || variables.previousMemberCount !== nextMemberCount;
-      if (mayHaveRemappedPositions) {
-        // Reconcile both server-remapped positional overlays in one fetch before
-        // merging an icon pick, so stale local icons never overwrite moved rows.
-        const refreshed = await reconcilePreferenceKeys(
-          queryClient,
-          [PROVIDER_ICONS_PREFERENCE, PROVIDER_BALANCE_PINS_PREFERENCE],
-          { loadIfMissing: true },
-        );
-        if (!refreshed) {
-          toast.warning(t('pro.connection_saved_icon_failed'));
-          closeDrawerForSession(variables.drawerSession);
-          void invalidateApiConnectionCatalogs();
-          return;
-        }
-      } else {
-        // Balance pins are remapped atomically server-side across key edits.
-        void reconcilePreferenceKeys(queryClient, [PROVIDER_BALANCE_PINS_PREFERENCE]);
+      // Reconcile both server-remapped positional overlays in one fetch before
+      // merging an icon pick: resizes, family moves, and in-place key reorders
+      // can remap icons/balance pins and advance the provider layout revision.
+      const refreshed = await reconcilePreferenceKeys(
+        queryClient,
+        [PROVIDER_ICONS_PREFERENCE, PROVIDER_BALANCE_PINS_PREFERENCE],
+        { loadIfMissing: true },
+      );
+      if (!refreshed) {
+        toast.warning(t('pro.connection_saved_icon_failed'));
+        closeDrawerForSession(variables.drawerSession);
+        void invalidateApiConnectionCatalogs();
+        return;
       }
       const result = await writeApiConnectionIcon(data.id, variables.icon);
       if (!result.ok) {
@@ -1032,16 +1024,10 @@ export function useApiConnectionManagement({
     // by the id the server answers with, and for a create that id does not exist
     // until the row does.
     if (editingApiConnection) {
-      const previousMemberCount =
-        editingApiConnection.connection_member_ids?.length ??
-        (editingApiConnection.family === 'openai-compatibility'
-          ? 1
-          : Math.max(1, editingApiConnection.key_entries?.length ?? 1));
       updateApiConnectionMutation.mutate({
         id: editingApiConnection.id,
         payload,
         icon: formIcon,
-        previousMemberCount,
         drawerSession,
       });
     } else {

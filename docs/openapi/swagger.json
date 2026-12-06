@@ -13834,6 +13834,12 @@
             "required": true
           },
           {
+            "type": "string",
+            "description": "Optional provider layout revision required when updating a positional provider overlay",
+            "name": "expected_layout_revision",
+            "in": "query"
+          },
+          {
             "description": "Valid JSON value (object, array, string, number, boolean, or null) for the preference key",
             "name": "body",
             "in": "body",

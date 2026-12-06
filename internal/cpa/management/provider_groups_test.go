@@ -754,7 +754,7 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 		gateway := &groupsGateway{family: "gemini", stored: stored, runtime: runtime}
 		client := newGroupsClient(t, gateway)
 
-		err := client.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey) (*StoredConfigKeyGroup, error) {
+		err := client.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
 			group.RawGroup["prefix"] = "official"
 			return &group, nil
 		})
@@ -768,7 +768,7 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 		twinGateway := &groupsGateway{family: "gemini", stored: storedTwin, runtime: runtimeTwin}
 		twinClient := newGroupsClient(t, twinGateway)
 
-		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey) (*StoredConfigKeyGroup, error) {
+		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
 			return &group, nil
 		})
 		if !errors.Is(err, ErrProviderSourceConflict) {

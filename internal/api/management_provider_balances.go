@@ -170,6 +170,7 @@ type balanceRouteSpec struct {
 
 type balanceKeySpec struct {
 	index       int
+	disabled    bool
 	apiKey      string
 	proxyURL    string
 	route       balanceRouteSpec
@@ -732,6 +733,7 @@ func (h *Handler) balanceTargetsFromGroupedProviders(ctx context.Context, rawIte
 							route := h.resolveBalanceKeyRoute(ctx, spec.ID, keyProxy)
 							acc.keys = append(acc.keys, balanceKeySpec{
 								index:       keyOffset + ki,
+								disabled:    member.Disabled,
 								apiKey:      trimmedKey,
 								proxyURL:    keyProxy,
 								route:       route,
@@ -743,6 +745,7 @@ func (h *Handler) balanceTargetsFromGroupedProviders(ctx context.Context, rawIte
 						route := h.resolveBalanceKeyRoute(ctx, spec.ID, "")
 						acc.keys = append(acc.keys, balanceKeySpec{
 							index:       keyOffset,
+							disabled:    member.Disabled,
 							apiKey:      trimmedKey,
 							route:       route,
 							fingerprint: h.providerBalanceKeyFingerprint(spec.ID, trimmedKey, route.cacheIdentity),
@@ -808,9 +811,20 @@ func filterListedBalanceTargets(targets []balanceProviderTarget, providerID stri
 			}
 			continue
 		}
-		if !target.disabled {
-			out = append(out, target)
+		if target.disabled {
+			continue
 		}
+		enabledKeys := make([]balanceKeySpec, 0, len(target.keys))
+		for _, key := range target.keys {
+			if !key.disabled {
+				enabledKeys = append(enabledKeys, key)
+			}
+		}
+		if len(enabledKeys) == 0 {
+			continue
+		}
+		target.keys = enabledKeys
+		out = append(out, target)
 	}
 	return out
 }
@@ -834,9 +848,20 @@ func filterBalanceTargets(all []balanceProviderTarget, ambiguousIDs map[string]b
 		}
 		enabled := make([]balanceProviderTarget, 0, len(all))
 		for _, target := range all {
-			if !target.disabled {
-				enabled = append(enabled, target)
+			if target.disabled {
+				continue
 			}
+			enabledKeys := make([]balanceKeySpec, 0, len(target.keys))
+			for _, key := range target.keys {
+				if !key.disabled {
+					enabledKeys = append(enabledKeys, key)
+				}
+			}
+			if len(enabledKeys) == 0 {
+				continue
+			}
+			target.keys = enabledKeys
+			enabled = append(enabled, target)
 		}
 		return enabled, nil
 	}
@@ -868,19 +893,41 @@ func filterBalanceTargets(all []balanceProviderTarget, ambiguousIDs map[string]b
 			disabledIDs = append(disabledIDs, target.providerID)
 			continue
 		}
-		// An omitted key_index reads every key of the provider; a named one must exist.
+		// An omitted key_index reads every eligible key of the provider; a named one must exist.
 		if req.KeyIndex != nil {
 			var matchedKeys []balanceKeySpec
+			var matchedDisabled bool
 			for _, k := range target.keys {
 				if k.index == *req.KeyIndex {
+					if k.disabled && !req.IncludeDisabled {
+						matchedDisabled = true
+						continue
+					}
 					matchedKeys = append(matchedKeys, k)
 				}
+			}
+			if matchedDisabled && len(matchedKeys) == 0 {
+				keyFoundForID[target.providerID] = true
+				disabledIDs = append(disabledIDs, target.providerID)
+				continue
 			}
 			if len(matchedKeys) == 0 {
 				continue
 			}
 			keyFoundForID[target.providerID] = true
 			target.keys = matchedKeys
+		} else if !req.IncludeDisabled {
+			enabledKeys := make([]balanceKeySpec, 0, len(target.keys))
+			for _, k := range target.keys {
+				if !k.disabled {
+					enabledKeys = append(enabledKeys, k)
+				}
+			}
+			if len(enabledKeys) == 0 {
+				disabledIDs = append(disabledIDs, target.providerID)
+				continue
+			}
+			target.keys = enabledKeys
 		}
 		filtered = append(filtered, target)
 	}
@@ -1067,12 +1114,22 @@ func (h *Handler) persistProviderBalanceResults(
 
 	// Re-read the active provider inventory under the commit lock so concurrent additions
 	// survive and partial CPA outages skip pruning rather than dropping unseen keys.
+	// Union both flat and grouped balance fingerprints so a grouped OpenRouter account key
+	// anchored on a relay member is retained alongside flat-mode readings.
 	if client != nil {
 		currentItems, known := h.readProviderItemsWithStatus(ctx, client)
-		activeTargets, areKeysKnown := h.balanceTargetsFromProviders(ctx, currentItems)
-		if known && areKeysKnown {
+		flatTargets, areFlatKeysKnown := h.balanceTargetsFromProviders(ctx, currentItems)
+		groupedTargets, _, areGroupedKeysKnown := h.balanceTargetsFromGroupedProviders(ctx, currentItems)
+		if known && areFlatKeysKnown && areGroupedKeysKnown {
 			activeFingerprints := make(map[string]bool)
-			for _, target := range activeTargets {
+			for _, target := range flatTargets {
+				for _, key := range target.keys {
+					if key.fingerprint != "" {
+						activeFingerprints[key.fingerprint] = true
+					}
+				}
+			}
+			for _, target := range groupedTargets {
 				for _, key := range target.keys {
 					if key.fingerprint != "" {
 						activeFingerprints[key.fingerprint] = true

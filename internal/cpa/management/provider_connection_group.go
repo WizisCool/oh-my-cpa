@@ -316,6 +316,16 @@ func stringsToAnySlice(values []string) []any {
 	return out
 }
 
+// StoredConfigVersion reads CPA's current stored config YAML and returns the
+// exact ETag version used in If-Match preconditions on v8 config writes.
+func (c *Client) StoredConfigVersion(ctx context.Context) (string, error) {
+	stored, err := c.ConfigYAML(ctx)
+	if err != nil {
+		return "", err
+	}
+	return storedConfigVersion(stored), nil
+}
+
 // StoredKeyGroups returns the raw stored CPA v8 configuration groups for
 // family (including "openai-compatibility"). An absent family returns an empty
 // slice and nil error.
@@ -333,12 +343,15 @@ func (c *Client) StoredKeyGroups(ctx context.Context, family ConfigKeyFamily) ([
 
 // AppendConfigKeyGroup appends one new v8 credential group to a native family
 // without rewriting or dropping any existing stored groups (including inactive
-// credentials). The caller holds the provider write gate.
+// credentials). The caller holds the provider write gate. When beforePatch is
+// non-nil, it runs immediately before CPA PATCH with the exact If-Match config
+// version after all validation has succeeded.
 func (c *Client) AppendConfigKeyGroup(
 	ctx context.Context,
 	family ConfigKeyFamily,
 	group StoredConfigKeyGroup,
 	verify func(existing []ConfigAPIKey) error,
+	beforePatch ...func(baseConfigVersion string) error,
 ) (int, error) {
 	ctx = WithBackupReason(ctx, BackupReasonProviderKeys)
 	stored, err := c.keepStoredConfig(ctx)
@@ -365,6 +378,14 @@ func (c *Client) AppendConfigKeyGroup(
 	writtenGroup := group.ToMap()
 	writtenGroup["name"] = uniqueGroupName(groups, string(family), stringField(writtenGroup["name"]))
 	nextGroups := append(groups, writtenGroup)
+	baseVersion := storedConfigVersion(stored)
+	for _, fn := range beforePatch {
+		if fn != nil {
+			if err := fn(baseVersion); err != nil {
+				return 0, err
+			}
+		}
+	}
 	if err := c.writeProviderGroups(ctx, stored, family.GroupsPath(), nextGroups); err != nil {
 		return 0, err
 	}
@@ -378,7 +399,7 @@ func (c *Client) MutateConfigKeyGroup(
 	ctx context.Context,
 	family ConfigKeyFamily,
 	index int,
-	mutate func(liveGroup []ConfigAPIKey, storedGroup StoredConfigKeyGroup, others []ConfigAPIKey, nextNeighbor *ConfigAPIKey) (*StoredConfigKeyGroup, error),
+	mutate func(liveGroup []ConfigAPIKey, storedGroup StoredConfigKeyGroup, others []ConfigAPIKey, nextNeighbor *ConfigAPIKey, baseConfigVersion string) (*StoredConfigKeyGroup, error),
 ) error {
 	ctx = WithBackupReason(ctx, BackupReasonProviderKeys)
 	stored, err := c.keepStoredConfig(ctx)
@@ -419,7 +440,7 @@ func (c *Client) MutateConfigKeyGroup(
 		nextNeighbor = &neighbor
 	}
 
-	replacement, err := mutate(entries[start:end], storedGroup, others, nextNeighbor)
+	replacement, err := mutate(entries[start:end], storedGroup, others, nextNeighbor, storedConfigVersion(stored))
 	if err != nil {
 		return err
 	}

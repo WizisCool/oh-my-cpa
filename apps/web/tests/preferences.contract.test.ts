@@ -1,6 +1,14 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { api, ApiError, requestResponse, setUnauthorizedHandler } from '../src/shared/api/client';
+import {
+  api,
+  ApiError,
+  getPreferencesResponseLayoutRevision,
+  PARTIAL_PREFERENCE_RECONCILE_OPT,
+  recordProviderLayoutRevision,
+  requestResponse,
+  setUnauthorizedHandler,
+} from '../src/shared/api/client';
 import { createPreferenceFixture, PREFERENCE_CONTRACT, type PreferenceWireCase } from '../../../scripts/acceptance/preferences-fixture.mjs';
 
 afterEach(() => { setUnauthorizedHandler(undefined); });
@@ -80,4 +88,36 @@ it('reads certified non-UTC server metadata rather than silently using the fallb
     return new Response(JSON.stringify(response.json), { status: response.status, headers: response.headers });
   }));
   await expect(api.getPreferences()).resolves.toEqual({ omc_server_timezone: alternate.response.time_zone.server_timezone });
+});
+
+it('propagates X-OMC-Provider-Layout-Revision per positional key without advancing unreconciled overlays', async () => {
+  vi.stubGlobal('window', { __OMCPA_CONFIG__: { basePath: '/omc' } });
+  const requests: { path: string; options: RequestInit }[] = [];
+  let serverRev = '7';
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
+    requests.push({ path, options });
+    if ((options.method ?? 'GET') === 'GET') {
+      return new Response(JSON.stringify({ preferences: {}, time_zone: { server_timezone: 'UTC' } }), {
+        headers: { 'Content-Type': 'application/json', 'X-OMC-Provider-Layout-Revision': serverRev },
+      });
+    }
+    return new Response('{}', {
+      headers: { 'Content-Type': 'application/json', 'X-OMC-Provider-Layout-Revision': serverRev },
+    });
+  }));
+  await api.getPreferences();
+  await api.putPreference('provider_icons', { 'codex-0': 'OpenAI' });
+  await api.putPreference('theme', 'dark');
+  expect((requests[1].options.headers as Record<string, string>)['X-OMC-Provider-Layout-Revision']).toBe('7');
+  expect((requests[2].options.headers as Record<string, string>)['X-OMC-Provider-Layout-Revision']).toBeUndefined();
+
+  // A partial reconcile of provider_icons at revision 8 updates only provider_icons,
+  // leaving provider_order at revision 7 so a stale order PUT is still caught server-side.
+  serverRev = '8';
+  const partial = await api.getPreferences(PARTIAL_PREFERENCE_RECONCILE_OPT);
+  recordProviderLayoutRevision(['provider_icons'], getPreferencesResponseLayoutRevision(partial));
+  await api.putPreference('provider_icons', { 'codex-0': 'Anthropic' });
+  await api.putPreference('provider_order', ['codex-0']);
+  expect((requests[4].options.headers as Record<string, string>)['X-OMC-Provider-Layout-Revision']).toBe('8');
+  expect((requests[5].options.headers as Record<string, string>)['X-OMC-Provider-Layout-Revision']).toBe('7');
 });

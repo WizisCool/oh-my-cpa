@@ -241,6 +241,10 @@ func isConsoleOverlay(preference string) bool {
 // are replaced in one transaction, so a delete cannot leave names, websites,
 // icons and the display order describing different positions.
 func (h *Handler) shiftProviderMetadataAfterDelete(ctx context.Context, idPrefix string, deletedIndex int) error {
+	return h.shiftProviderMetadataAfterDeleteWithExtras(ctx, idPrefix, deletedIndex, nil)
+}
+
+func (h *Handler) shiftProviderMetadataAfterDeleteWithExtras(ctx context.Context, idPrefix string, deletedIndex int, extraDocs map[string]string) error {
 	if idPrefix == "" {
 		return nil
 	}
@@ -258,7 +262,7 @@ func (h *Handler) shiftProviderMetadataAfterDelete(ctx context.Context, idPrefix
 			updates[preference] = shiftPositionalProviderIDs(values, overlayKeyPrefix[preference]+idPrefix, deletedIndex)
 		}
 	}
-	encoded := make(map[string]string, len(updates))
+	encoded := make(map[string]string, len(updates)+len(extraDocs)+1)
 	for key, value := range updates {
 		document, err := json.Marshal(value)
 		if err != nil {
@@ -266,17 +270,25 @@ func (h *Handler) shiftProviderMetadataAfterDelete(ctx context.Context, idPrefix
 		}
 		encoded[key] = string(document)
 	}
+	encoded[repository.PreferenceProviderLayoutRevision] = h.nextProviderLayoutRevision(ctx)
+	for key, raw := range extraDocs {
+		encoded[key] = raw
+	}
 	return h.repo.PutProviderPreferencesAfterDelete(ctx, encoded, idPrefix, deletedIndex)
 }
 
 // applyOpenAICompatibilityMetadata persists metadata edits and atomically
 // remaps the provider's balance pin index when keys were reordered or removed.
 func (h *Handler) applyOpenAICompatibilityMetadata(ctx context.Context, id string, edit providerMetadataEdit, keyMoves map[int]int) error {
+	return h.applyOpenAICompatibilityMetadataWithExtras(ctx, id, edit, keyMoves, nil)
+}
+
+func (h *Handler) applyOpenAICompatibilityMetadataWithExtras(ctx context.Context, id string, edit providerMetadataEdit, keyMoves map[int]int, extraDocs map[string]string) error {
 	if id == "" {
 		return nil
 	}
 	if keyMoves == nil {
-		return h.applyProviderMetadata(ctx, id, edit)
+		return h.applyProviderMetadataForIDsWithExtras(ctx, "", []string{id}, edit, extraDocs)
 	}
 	updates := make(map[string]map[string]string, len(positionalProviderOverlays))
 	for _, preference := range positionalProviderOverlays {
@@ -324,10 +336,27 @@ func (h *Handler) applyOpenAICompatibilityMetadata(ctx context.Context, id strin
 			updates[preference] = values
 		}
 	}
-	if len(updates) == 0 {
+	if len(updates) == 0 && len(extraDocs) == 0 {
 		return nil
 	}
-	if err := h.saveStringPreferences(ctx, updates); err != nil {
+	if h.repo == nil {
+		return errors.New("repository is not initialized")
+	}
+	encoded := make(map[string]string, len(updates)+len(extraDocs)+1)
+	for key, value := range updates {
+		document, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("encode preference %q: %w", key, err)
+		}
+		encoded[key] = string(document)
+	}
+	if updates[repository.PreferenceProviderBalancePins] != nil {
+		encoded[repository.PreferenceProviderLayoutRevision] = h.nextProviderLayoutRevision(ctx)
+	}
+	for key, raw := range extraDocs {
+		encoded[key] = raw
+	}
+	if err := h.repo.PutPreferences(ctx, encoded); err != nil {
 		return fmt.Errorf("persist provider metadata: %w", err)
 	}
 	return nil
@@ -390,6 +419,7 @@ func (h *Handler) moveProviderMetadataWithExtras(ctx context.Context, oldID stri
 				}
 			}
 		} else {
+			rawBeforeShift := values
 			// Capture per-credential values BEFORE source positions are dropped.
 			// Single-slot sources (such as openai-compatibility, where all keys live
 			// under one positional ID) have only oldAnchorVal; never index past
@@ -401,12 +431,12 @@ func (h *Handler) moveProviderMetadataWithExtras(ctx context.Context, oldID stri
 						continue
 					}
 					srcID := fmt.Sprintf("%s%d", prefix, index+srcOffset)
-					if v := values[keyPrefix+srcID]; v != "" {
+					if v := rawBeforeShift[keyPrefix+srcID]; v != "" {
 						retainedVals[srcOffset] = v
 					}
 				}
 			}
-			values = remapProviderPositions(values, keyPrefix+prefix, shiftSource)
+			values = remapProviderPositions(rawBeforeShift, keyPrefix+prefix, shiftSource)
 			for _, id := range newIDs {
 				delete(values, keyPrefix+id)
 			}
@@ -418,8 +448,12 @@ func (h *Handler) moveProviderMetadataWithExtras(ctx context.Context, oldID stri
 						values[keyPrefix+destAnchor] = nextPin
 					}
 				case preference == repository.PreferenceProviderBalanceKeys:
-					if value := edit.value(preference, oldAnchorVal); value != "" {
-						values[keyPrefix+destAnchor] = value
+					if edit.modifies(preference) {
+						if value := edit.value(preference, oldAnchorVal); value != "" {
+							values[keyPrefix+destAnchor] = value
+						}
+					} else {
+						h.preserveGroupedSealedBalanceKeys(rawBeforeShift, prefix, index, sourceCount, newIDs, keyMoves, values)
 					}
 				case isConnectionAnchorOverlay(preference):
 					if oldAnchorVal != "" {
@@ -469,6 +503,7 @@ func (h *Handler) moveProviderMetadataWithExtras(ctx context.Context, oldID stri
 		}
 		encoded[preference] = string(document)
 	}
+	encoded[repository.PreferenceProviderLayoutRevision] = h.nextProviderLayoutRevision(ctx)
 	for key, raw := range extraDocs {
 		encoded[key] = raw
 	}

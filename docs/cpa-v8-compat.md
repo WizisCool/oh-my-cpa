@@ -149,16 +149,17 @@ moves into `openai-compatibility` that would drop mixed enabled states, model
 exclusions, distinct per-key retry/cooling policies or per-key
 endpoint/header/prefix/priority/model overrides, and remap positional overlays and
 balance pins atomically in SQLite after verified readback. Before patching CPA for a
-grouped create, update or protocol move, OMC durably records a secret-free write-ahead
-remap intent in SQLite (aborting before touching CPA if persistence fails), discards
-the intent if CPA refuses the patch, and clears it in the same SQLite transaction as
-the verified overlay commit. If post-write readback lags or fails (`502
-provider_metadata_unverified`) or local overlay persistence fails after an accepted
-CPA write (`500 provider_commit_partial`), the intent remains durable across restarts,
-blocks conflicting positional writes on affected families (`503
+grouped create, update, delete or protocol move, OMC durably records a secret-free
+write-ahead remap intent in SQLite (aborting before touching CPA if persistence
+fails), discards the intent if CPA refuses the patch, and clears it in the same
+SQLite transaction as the verified overlay commit. If post-write readback lags or
+fails (`502 provider_metadata_unverified`) or local overlay persistence fails after an
+accepted CPA write (`500 provider_commit_partial`), the intent remains durable across
+restarts, blocks conflicting positional writes on affected families (`503
 provider_metadata_unverified`), and reconciles automatically once CPA's stored and
-runtime views confirm the new layout; refused or unapplied prepared intents are
-discarded during recovery without shifting overlays. Client access keys and upstream
+runtime views confirm the new layout; uncommitted prepared intents stay pending while
+their `If-Match` patch could still land and are discarded only once CPA's config
+revision moves on or the write can no longer land. Client access keys and upstream
 provider keys occupy different configuration trees.
 
 API-key connection reuse is credential-scoped, not a global or OAuth policy.

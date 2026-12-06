@@ -161,7 +161,7 @@ func (h *Handler) patchManagementProviderStatus(writer http.ResponseWriter, requ
 func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Client, req patchProviderStatusRequest) error {
 	if spec, ok := lookupProviderConfigFamily(req.Family); ok {
 		if req.isConnection {
-			return h.mutateConfigKeyConnection(ctx, client, spec, req.Index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, _ []management.ConfigAPIKey, _ *management.ConfigAPIKey) (*management.StoredConfigKeyGroup, error) {
+			return h.mutateConfigKeyConnection(ctx, client, spec, req.Index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, _ []management.ConfigAPIKey, _ *management.ConfigAPIKey, _ string) (*management.StoredConfigKeyGroup, error) {
 				if req.beforeWrite != nil {
 					if err := req.beforeWrite(ctx); err != nil {
 						return nil, err
@@ -324,14 +324,17 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			state.ProviderToggleSeq++
 			selector := openAIToggleSelector(req.Index, state.OpenAICompat[req.Index].Name)
 			var expectedKeyFPs []string
+			var expectedEndpointFP string
 			if len(req.ExpectedAuthIndexes) > 0 {
 				expectedKeyFPs = h.openAICompatStoredKeyFingerprints(state.OpenAICompat[req.Index])
+				expectedEndpointFP = providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), state.OpenAICompat[req.Index].BaseURL)
 			}
 			state.PendingOpenAIToggles[selector] = pendingProviderToggle{
-				Disabled:                req.Disabled,
-				Seq:                     state.ProviderToggleSeq,
-				ExpectedMembers:         slices.Clone(req.ExpectedAuthIndexes),
-				ExpectedKeyFingerprints: expectedKeyFPs,
+				Disabled:                    req.Disabled,
+				Seq:                         state.ProviderToggleSeq,
+				ExpectedMembers:             slices.Clone(req.ExpectedAuthIndexes),
+				ExpectedKeyFingerprints:     expectedKeyFPs,
+				ExpectedEndpointFingerprint: expectedEndpointFP,
 			}
 			return nil
 		})

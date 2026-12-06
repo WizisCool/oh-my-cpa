@@ -1070,18 +1070,23 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 			t.Fatal("destination-conflict move leaked pending remap intent")
 		}
 
-		// Simulated crashed uncommitted move whose target does NOT exist in CPA must be discarded without moving SourceIcon.
+		// Simulated crashed uncommitted move whose target ALREADY existed in CPA while source is STILL present
+		// must NEVER falsely commit the move (source removal must also be verified!), and once BaseConfigVersion
+		// advances past the intent's If-Match version, it is discarded without touching SourceIcon.
+		srcGroup := management.StoredConfigKeyGroupFromMap(fixture.state.storedGroups["codex"][0])
 		ghostMove := pendingConnectionRemap{
 			ID:                                "ghost-move-1",
 			Kind:                              pendingRemapMove,
 			Committed:                         false,
+			BaseConfigVersion:                 "superseded-config-version",
+			BeforeSourceGroupFingerprint:      storedConfigKeyGroupFingerprint(fixture.handler.cipher, srcGroup),
 			SourceFamily:                      "codex",
 			SourceID:                          "codex-0",
 			SourceCount:                       1,
 			TargetFamily:                      openAICompatibilityFamily,
-			ExpectedCompatName:                "never-written",
-			ExpectedCompatEndpointFingerprint: providerEndpointFingerprint(fixture.handler.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), "https://src.test/v1"),
-			ExpectedKeys:                      []pendingRemapKeySpec{{KeyFingerprint: providerKeyFingerprint(fixture.handler.cipher, openAICompatibilityFamily, "never-written", "sk-move")}},
+			ExpectedCompatName:                "existing-relay",
+			ExpectedCompatEndpointFingerprint: providerEndpointFingerprint(fixture.handler.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), "https://existing.test/v1"),
+			ExpectedKeys:                      []pendingRemapKeySpec{{KeyFingerprint: providerCompatStoredKeyFingerprint(fixture.handler.cipher, "existing-relay", "sk-existing", "", nil)}},
 			IsGroupedMove:                     true,
 			Positions:                         map[int]int{0: 0},
 		}
@@ -1090,11 +1095,49 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 		}
 		_, _ = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
 		if fixture.handler.hasPendingConnectionRemaps(ctx) {
-			t.Fatal("unapplied prepared move intent was not discarded during recovery")
+			t.Fatal("unapplied prepared move intent with superseded version was not discarded during recovery")
 		}
 		icons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
 		if icons["codex-0"] != "SourceIcon" {
 			t.Fatalf("discarded move altered source overlays: %#v", icons)
+		}
+	})
+
+	t.Run("compat_move_compares_explicit_key_base_url_override_against_destination_url", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":     "explicit-repeat",
+				"base-url": "https://old.example.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "sk-repeat", "base-url": "https://old.example.test/v1"},
+				},
+			}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "sk-repeat", "auth-index": "ca-1"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Moving to openai-compatibility with a DIFFERENT destination URL must refuse before writing either family.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"openai-compatibility","name":"Changed URL","base_url":"https://new.example.test/v1","expected_auth_index":"ca-1","expected_auth_indexes":["ca-1"]}`)
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), providerKeyOverridesUnsupportedCode) {
+			t.Fatalf("compat move changing URL of key with explicit override = %d %s, want 400 %s", resp.StatusCode, payload, providerKeyOverridesUnsupportedCode)
+		}
+		fixture.state.mu.Lock()
+		puts := fixture.state.putCount
+		fixture.state.mu.Unlock()
+		if puts != 0 {
+			t.Fatalf("refused compat move wrote to CPA: putCount=%d", puts)
+		}
+
+		// Moving with matching destination URL https://old.example.test/v1 succeeds.
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"openai-compatibility","name":"Same URL","base_url":"https://old.example.test/v1","expected_auth_index":"ca-1","expected_auth_indexes":["ca-1"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("compat move with matching destination URL = %d %s", resp.StatusCode, payload)
 		}
 	})
 }

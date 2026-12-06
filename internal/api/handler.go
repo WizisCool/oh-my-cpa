@@ -130,6 +130,7 @@ type Handler struct {
 	// providerWrites serialises whole-list provider configuration writes; see
 	// management_provider_writes.go for why one global permit is required.
 	providerWrites      providerWriteGate
+	bootID              string
 	pendingRemapMu      sync.Mutex
 	pendingRemapsLoaded bool
 	pendingRemaps       []pendingConnectionRemap
@@ -186,6 +187,7 @@ func NewHandler(cfg config.Config, repo *repository.Repository, cipher *appcrypt
 		limiter:          newLoginLimiter(),
 		trustedProxies:   parseTrustedProxyNetworks(cfg.TrustedProxyCIDRs),
 		providerWrites:   newProviderWriteGate(),
+		bootID:           uuid.NewString(),
 		chineseHolidays:  pricing.NewChinaHolidayReference(),
 		providerKeyMasks: newProviderKeyMaskCache(),
 		pluginIdentities: newPluginIdentityCache(),

@@ -394,6 +394,7 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 		}
 	}
 	setStateVersionHeader(writer, version)
+	setProviderLayoutRevisionHeader(writer, h.loadProviderLayoutRevision(request.Context()))
 	writeJSON(writer, http.StatusOK, ManagementProviderListResponseDTO{
 		Providers: items,
 		Total:     len(items),
@@ -421,7 +422,11 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher 
 				item.ConnectionMemberIDs = []string{item.ID}
 			}
 			if shared := item.connectionDefaults; shared != nil {
-				item.BaseURL = shared.BaseURL
+				if includeKeys {
+					item.BaseURL = shared.BaseURL
+				} else {
+					item.BaseURL = security.PublicURL(shared.BaseURL)
+				}
 				item.Prefix = shared.Prefix
 				item.Priority = shared.Priority
 				item.Models = shared.Models
@@ -439,7 +444,10 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher 
 					item.Behavior = &behavior
 				}
 			} else if !includeKeys && item.Family != openAICompatibilityFamily {
+				item.BaseURL = security.PublicURL(item.BaseURL)
 				item.Headers = nil
+			} else if !includeKeys {
+				item.BaseURL = security.PublicURL(item.BaseURL)
 			}
 			connections = append(connections, item)
 			continue

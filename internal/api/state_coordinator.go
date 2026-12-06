@@ -257,10 +257,11 @@ type projectedConfigState struct {
 }
 
 type pendingProviderToggle struct {
-	Disabled                bool     `json:"disabled"`
-	Seq                     uint64   `json:"seq"`
-	ExpectedMembers         []string `json:"expected_members,omitempty"`
-	ExpectedKeyFingerprints []string `json:"expected_key_fingerprints,omitempty"`
+	Disabled                    bool     `json:"disabled"`
+	Seq                         uint64   `json:"seq"`
+	ExpectedMembers             []string `json:"expected_members,omitempty"`
+	ExpectedKeyFingerprints     []string `json:"expected_key_fingerprints,omitempty"`
+	ExpectedEndpointFingerprint string   `json:"expected_endpoint_fingerprint,omitempty"`
 }
 
 func clonePendingProviderToggles(src map[string]pendingProviderToggle) map[string]pendingProviderToggle {
@@ -839,8 +840,10 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 					actualTokens := h.openAICompatMemberTokens(liveEntries[matchedIdx])
 					if err := verifyConnectionMembership(actualTokens, "", toggle.ExpectedMembers, false); err != nil {
 						liveFPs := h.openAICompatStoredKeyFingerprints(liveEntries[matchedIdx])
+						liveEndpointFP := providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), liveEntries[matchedIdx].BaseURL)
 						if len(toggle.ExpectedKeyFingerprints) == 0 ||
 							!slices.Equal(liveFPs, toggle.ExpectedKeyFingerprints) ||
+							liveEndpointFP != toggle.ExpectedEndpointFingerprint ||
 							!isSelfToggleTokenTransition(actualTokens, toggle.ExpectedMembers) {
 							return err
 						}
