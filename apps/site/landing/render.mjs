@@ -35,7 +35,7 @@ const PROVIDER_DIR = path.join(path.dirname(webRequire.resolve('@lobehub/icons-s
 const PROVIDER_FILES = {
   claude: 'claude-color',
   claudecode: 'claudecode-color',
-  codex: 'codex-color',
+  codex: 'codex',
   gemini: 'gemini-color',
   antigravity: 'antigravity-color',
   vertex: 'vertexai-color',

@@ -413,7 +413,7 @@ test('DOM and exported marks share ownership, revision, missing-resource and col
   const candidates = resolveMarkArtworks(mark, sources);
   assert.deepEqual(candidates, [
     { url: `/omc/api/v1/custom-icons/${customID}/content?revision=3`, isMono: false },
-    { url: '/omc/lobe-icons/codex-color.svg', isMono: false },
+    { url: '/omc/lobe-icons/codex.svg', isMono: true },
   ]);
   assert.deepEqual(resolveMarkArtworks({ ...mark, isIdentityUnknown: true }, sources), candidates.slice(1));
   const renamedPlugin = resolveProviderMark({ id: 'compat-0', family: 'openai-compatibility', name: 'Renamed connection' }, {
@@ -438,7 +438,8 @@ test('DOM and exported marks share ownership, revision, missing-resource and col
   ]);
   assert.equal(resolveMarkArtworks(mark, { ...sources, customIcons: [{ ...icon, revision: 4 }] })[0].url.endsWith('revision=4'), true);
   assert.deepEqual(resolveMarkArtworks({ iconId: 'Kimi' }, sources), [{ url: '/omc/lobe-icons/kimi.svg', isMono: true }]);
-  assert.deepEqual(resolveMarkArtworks({ iconId: 'Codex' }, { ...sources, baseURL: '/', variant: 'mono' }), [{ url: '/lobe-icons/codex.svg', isMono: true }]);
+  assert.deepEqual(resolveMarkArtworks({ iconId: 'Codex' }, sources), [{ url: '/omc/lobe-icons/codex.svg', isMono: true }]);
+  assert.deepEqual(resolveMarkArtworks({ iconId: 'Claude' }, { ...sources, baseURL: '/', variant: 'mono' }), [{ url: '/lobe-icons/claude.svg', isMono: true }]);
   assert.deepEqual(resolveMarkArtworks({ iconId: 'no-such-icon', logo: 'javascript:alert(1)' }, sources), []);
 });
 

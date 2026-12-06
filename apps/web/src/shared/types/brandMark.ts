@@ -138,8 +138,9 @@ export interface MarkArtworkSources {
   variant?: 'color' | 'mono';
 }
 
-// Kimi's colour artwork is white on a transparent background; its silhouette follows the theme.
-const WHITE_GLYPH_COLOR_ICONS = new Set(['Kimi']);
+// Kimi's colour artwork is white on a transparent background, and Codex deprecated its blue-on-white
+// colour mark; both use their mono silhouette so they follow the active theme.
+const MONO_ONLY_CATALOG_ICONS = new Set(['Kimi', 'Codex']);
 const CATALOG_BY_ID = new Map(LOBE_ICON_CATALOG.map((entry) => [entry.id, entry]));
 const CATALOG_ARTWORK_CACHE_LIMIT = 512;
 const catalogArtworkCache = new Map<string, MarkArtwork[]>();
@@ -158,7 +159,7 @@ export function resolveMarkArtworks(mark: BrandMark, sources: MarkArtworkSources
       if (!reference) return;
       const metadata = CATALOG_BY_ID.get(reference);
       if (!metadata) return;
-      const isColor = sources.variant !== 'mono' && metadata.hasColor && !WHITE_GLYPH_COLOR_ICONS.has(reference);
+      const isColor = sources.variant !== 'mono' && metadata.hasColor && !MONO_ONLY_CATALOG_ICONS.has(reference);
       artworks.push({ url: `${sources.baseURL}lobe-icons/${lobeIconSlug(reference)}${isColor ? '-color' : ''}.svg`, isMono: !isColor });
     };
     appendCatalog(selected);
@@ -178,7 +179,7 @@ export function resolveMarkArtworks(mark: BrandMark, sources: MarkArtworkSources
     }
     const metadata = reference ? CATALOG_BY_ID.get(reference) : undefined;
     if (!metadata || !reference) continue;
-    const isColor = sources.variant !== 'mono' && metadata.hasColor && !WHITE_GLYPH_COLOR_ICONS.has(reference);
+    const isColor = sources.variant !== 'mono' && metadata.hasColor && !MONO_ONLY_CATALOG_ICONS.has(reference);
     artworks.push({ url: `${sources.baseURL}lobe-icons/${lobeIconSlug(reference)}${isColor ? '-color' : ''}.svg`, isMono: !isColor });
   }
   return artworks;

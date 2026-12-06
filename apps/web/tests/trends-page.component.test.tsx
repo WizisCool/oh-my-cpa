@@ -348,7 +348,7 @@ describe('trends page', () => {
     expect(within(pairs).getByText('gpt-5-mini')).toBeTruthy();
     // The provider is named and marked the way the rest of the console names it.
     expect(within(pairs).getByText('Codex')).toBeTruthy();
-    expect(within(pairs).getAllByRole('listitem')[0]!.querySelectorAll('svg, img').length).toBeGreaterThanOrEqual(3);
+    expect(within(pairs).getAllByRole('listitem')[0]!.querySelectorAll('svg, [data-remote-image]').length).toBeGreaterThanOrEqual(3);
     // Each lane reads against a time scale under the cells.
     expect(within(screen.getByTestId('trends-stability')).getByText('01-01 00:00')).toBeTruthy();
     expect(screen.getByTestId('trends-retention-notice')).toBeTruthy();
