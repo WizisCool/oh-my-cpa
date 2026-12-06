@@ -1,3 +1,4 @@
+import { ensureAnimationFrameShim, releaseAnimationFramesOnExit } from './support/animationFrame';
 import { afterAll, afterEach, beforeEach, vi } from 'vitest';
 import { resetSettledRemoteSources } from '../src/shared/components/common/RemoteImage';
 import { resetHintWarmup } from '../src/shared/components/common/tooltipIntent';
@@ -60,6 +61,7 @@ if (isBrowserEnvironment) {
   afterAll(() => {
     for (const handle of pendingTimers) cancel(handle);
     pendingTimers.clear();
+    releaseAnimationFramesOnExit();
     globalThis.setTimeout = schedule;
     globalThis.clearTimeout = cancel;
     window.getComputedStyle = nativeGetComputedStyle;
@@ -102,9 +104,17 @@ afterEach(async () => {
     resetHintWarmup();
     await settlePendingRouteLoaders();
   } finally {
+    if (vi.isFakeTimers()) {
+      vi.useRealTimers();
+    }
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     if (isBrowserEnvironment) {
+      ensureAnimationFrameShim();
+      if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+        document.activeElement.blur();
+      }
+      window.getSelection()?.removeAllRanges();
       window.localStorage.clear();
       delete window.__OMCPA_CONFIG__;
     }
