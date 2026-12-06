@@ -143,7 +143,7 @@ export default {
   'cfg.f_kv_store_sync_interval_err_invalid': 'Sync interval must be a valid Go duration (e.g. 100ms, 5s)',
   'cfg.f_kv_store_sync_interval_err_too_short': 'Sync interval must be at least 100ms',
   'cfg.f_kv_store_ttl_refresh_threshold': 'TTL refresh threshold',
-  'cfg.f_kv_store_ttl_refresh_threshold_desc': 'Skip sliding-TTL rewrites while remaining fraction reaches this threshold [0, 1); 0 disables',
+  'cfg.f_kv_store_ttl_refresh_threshold_desc': 'Skip sliding-TTL rewrites while remaining fraction reaches this threshold [0, 1)',
   'cfg.f_kv_store_ttl_refresh_threshold_err_range': 'TTL refresh threshold must be a number in [0, 1)',
   'cfg.f_api_keys': 'API Key List (access.api-keys)',
   'cfg.f_api_keys_desc': 'API keys required by clients to access the proxy service',

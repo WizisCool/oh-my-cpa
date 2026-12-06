@@ -143,7 +143,7 @@ export default {
   "cfg.f_kv_store_sync_interval_err_invalid": "同步間隔必須是有效的 Go 時長（如 100ms、5s）",
   "cfg.f_kv_store_sync_interval_err_too_short": "同步間隔必須至少為 100ms",
   "cfg.f_kv_store_ttl_refresh_threshold": "TTL 更新閾值",
-  "cfg.f_kv_store_ttl_refresh_threshold_desc": "剩餘 TTL 比例達到該閾值 [0, 1) 時略過續期，0 表示關閉",
+  "cfg.f_kv_store_ttl_refresh_threshold_desc": "剩餘 TTL 比例達到該閾值 [0, 1) 時略過續期",
   "cfg.f_kv_store_ttl_refresh_threshold_err_range": "TTL 更新閾值必須是 [0, 1) 範圍內的數值",
   "cfg.f_api_keys": "API 金鑰清單 (access.api-keys)",
   "cfg.f_api_keys_desc": "客戶端訪問代理服務所需的 API 金鑰",

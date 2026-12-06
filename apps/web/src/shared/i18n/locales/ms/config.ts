@@ -143,7 +143,7 @@ export default {
   "cfg.f_kv_store_sync_interval_err_invalid": "Selang segerak mesti tempoh Go yang sah (cth. 100ms, 5s)",
   "cfg.f_kv_store_sync_interval_err_too_short": "Selang segerak mesti sekurang-kurangnya 100ms",
   "cfg.f_kv_store_ttl_refresh_threshold": "Ambang muat semula TTL",
-  "cfg.f_kv_store_ttl_refresh_threshold_desc": "Langkau tulis semula TTL gelangsar selagi baki pecahan mencapai ambang ini [0, 1); 0 menyahdayakan",
+  "cfg.f_kv_store_ttl_refresh_threshold_desc": "Langkau tulis semula TTL gelangsar selagi baki pecahan mencapai ambang ini [0, 1)",
   "cfg.f_kv_store_ttl_refresh_threshold_err_range": "Ambang muat semula TTL mesti nombor dalam [0, 1)",
   "cfg.f_api_keys": "Senarai Kunci API (access.api-keys)",
   "cfg.f_api_keys_desc": "Kunci API yang diperlukan oleh klien untuk mengakses perkhidmatan proksi",

@@ -143,7 +143,7 @@ export default {
   'cfg.f_kv_store_sync_interval_err_invalid': 'Chu kỳ đồng bộ phải là thời lượng Go hợp lệ (ví dụ: 100ms, 5s)',
   'cfg.f_kv_store_sync_interval_err_too_short': 'Chu kỳ đồng bộ phải tối thiểu 100ms',
   'cfg.f_kv_store_ttl_refresh_threshold': 'Ngưỡng làm mới TTL',
-  'cfg.f_kv_store_ttl_refresh_threshold_desc': 'Bỏ qua ghi lại TTL trượt khi tỷ lệ còn lại đạt ngưỡng này [0, 1); 0 để tắt',
+  'cfg.f_kv_store_ttl_refresh_threshold_desc': 'Bỏ qua ghi lại TTL trượt khi tỷ lệ còn lại đạt ngưỡng này [0, 1)',
   'cfg.f_kv_store_ttl_refresh_threshold_err_range': 'Ngưỡng làm mới TTL phải là một số trong khoảng [0, 1)',
   'cfg.f_api_keys': 'Danh sách API key (access.api-keys)',
   'cfg.f_api_keys_desc': 'API key mà client cần để truy cập dịch vụ proxy',
