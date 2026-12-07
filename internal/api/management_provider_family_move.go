@@ -1154,7 +1154,13 @@ func (h *Handler) convertLegacyProviderFamily(
 			policy.applyBehaviorToConfigKey(&key)
 		}
 		if submitted.DisableImageGeneration != "" && policy.capabilities.hasDisableImageGeneration {
-			key.DisableImageGeneration, _ = parseDisableImageGenerationOverride(submitted.DisableImageGeneration)
+			if submitted.DisableImageGeneration == providerOverrideInherit {
+				if policy.behavior == nil || policy.behavior.DisableImageGeneration == "" {
+					key.DisableImageGeneration = nil
+				}
+			} else {
+				key.DisableImageGeneration, _ = parseDisableImageGenerationOverride(submitted.DisableImageGeneration)
+			}
 		}
 		old.CopyConnectionPoolTo(&key)
 		keyPool := submitted.ConnectionPool

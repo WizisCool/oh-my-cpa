@@ -661,6 +661,39 @@ func TestProviderCodexDisableImageGenerationGroupAndKeyRoundTrip(t *testing.T) {
 		// Grouped read with keys reports group default ("chat") without leaking key 0's override ("false"),
 		// and exposes each key's stored override independently.
 		_, revealedPayload := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?include_keys=true&connection=true")
+		// Assert exact snake_case wire field names independently of production DTO JSON tags.
+		var rawRevealed struct {
+			Providers []map[string]any `json:"providers"`
+		}
+		if err := json.Unmarshal(revealedPayload, &rawRevealed); err != nil {
+			t.Fatal(err)
+		}
+		var rawConn map[string]any
+		for _, item := range rawRevealed.Providers {
+			if item["id"] == "codex-0" {
+				rawConn = item
+				break
+			}
+		}
+		if rawConn == nil {
+			t.Fatalf("codex-0 not found in raw grouped providers: %#v", rawRevealed.Providers)
+		}
+		rawBehavior, _ := rawConn["behavior"].(map[string]any)
+		if rawBehavior["disable_image_generation"] != "chat" {
+			t.Fatalf("raw wire behavior = %#v, want disable_image_generation=\"chat\"", rawBehavior)
+		}
+		rawKeyEntries := anyList(rawConn["key_entries"])
+		wantWireKeys := []string{"false", "passthrough", "inherit"}
+		if len(rawKeyEntries) != len(wantWireKeys) {
+			t.Fatalf("raw wire key_entries = %#v, want %d entries", rawKeyEntries, len(wantWireKeys))
+		}
+		for i, want := range wantWireKeys {
+			entryMap, _ := rawKeyEntries[i].(map[string]any)
+			if got := entryMap["disable_image_generation"]; got != want {
+				t.Fatalf("raw wire key_entries[%d].disable_image_generation = %#v, want %q", i, got, want)
+			}
+		}
+
 		var revealed struct {
 			Providers []ProviderItemDTO `json:"providers"`
 		}
@@ -905,6 +938,25 @@ func TestProviderCodexDisableImageGenerationGroupAndKeyRoundTrip(t *testing.T) {
 		}
 		if _, has := keys[1].(map[string]any)["disable-image-generation"]; has {
 			t.Fatalf("key 1 = %#v, want inherited chat without redundant key field", keys[1])
+		}
+
+		// Sending per-key disable_image_generation="inherit" on a positional update restores
+		// group inheritance ("chat") without splitting the key out of its group.
+		inheritBody := `{"family":"codex","name":"Azure","base_url":"https://azure.test/v1","keys":[{"api_key":"","disable_image_generation":"inherit"}]}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0", inheritBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("legacy inherit update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		gotGroups = fixture.state.storedGroups["codex"]
+		fixture.state.mu.Unlock()
+		if len(gotGroups) != 1 || gotGroups[0]["disable-image-generation"] != "chat" {
+			t.Fatalf("after per-key inherit stored groups = %#v, want single group keeping chat", gotGroups)
+		}
+		keys = anyList(gotGroups[0]["keys"])
+		for i, k := range keys {
+			if _, has := k.(map[string]any)["disable-image-generation"]; has {
+				t.Fatalf("key %d = %#v, want key inheriting group without override", i, k)
+			}
 		}
 	})
 

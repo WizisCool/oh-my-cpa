@@ -62,7 +62,17 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 			return nil, err
 		}
 		if item.DisableImageGeneration != "" && policy.capabilities.hasDisableImageGeneration {
-			entry.DisableImageGeneration, _ = parseDisableImageGenerationOverride(item.DisableImageGeneration)
+			if item.DisableImageGeneration == providerOverrideInherit {
+				if policy.behavior == nil || policy.behavior.DisableImageGeneration == "" {
+					if groupDefaults, hasGroup, err := original.StoredGroupDefaults(); err == nil && hasGroup {
+						entry.DisableImageGeneration = groupDefaults.DisableImageGeneration
+					} else {
+						entry.DisableImageGeneration = nil
+					}
+				}
+			} else {
+				entry.DisableImageGeneration, _ = parseDisableImageGenerationOverride(item.DisableImageGeneration)
+			}
 		}
 		keys = append(keys, entry)
 	}
