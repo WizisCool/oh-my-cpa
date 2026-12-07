@@ -187,7 +187,8 @@
 @container quota (max-width: 640px) {
   .quota-toolbar { flex-wrap: wrap; }
   .quota-credential-select { flex: 1 1 100%; max-width: none; }
-  .quota-windows { flex: 1 1 auto; }
+  .quota-windows { flex: 1 1 0; min-width: 140px; }
+  .quota-window-select { width: 100%; }
   .quota-toolbar-end { flex-wrap: wrap; }
   .quota-figures {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -199,7 +200,14 @@
 }
 
 .burn-chart { position: relative; }
-.burn-chart-host { border-radius: var(--radius-md); outline: none; touch-action: pan-y; }
+.burn-chart-host {
+  border-radius: var(--radius-md);
+  outline: none;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 .burn-chart-host:focus-visible { box-shadow: var(--shadow-focus); }
 .burn-readout {
   position: absolute;
@@ -216,8 +224,9 @@
   font-size: var(--text-caption);
   pointer-events: none;
 }
-/* Once opened at its initial coordinates, the readout glides smoothly between points on the compositor. */
-:global(:root:not([data-reduced-motion='true'])) .burn-readout[data-ready='true'] { transition: transform 110ms var(--ease-out); }
+/* Once opened at its initial coordinates, the readout glides smoothly between points on the compositor;
+   active finger scrubbing disables the glide so the readout tracks 1:1 without lag. */
+:global(:root:not([data-reduced-motion='true'])) .burn-readout[data-ready='true']:not([data-scrubbing='true']) { transition: transform 110ms var(--ease-out); }
 .burn-readout[hidden] { display: none; }
 
 /* ── Movers ──────────────────────────────────────────────────────────────── */

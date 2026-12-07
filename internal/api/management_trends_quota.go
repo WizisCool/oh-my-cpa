@@ -553,34 +553,42 @@ type trendsQuotaPriorCycleAcc struct {
 	cycleStartMS  int64
 	cycleResetMS  int64
 	measuredToMS  int64
+	resetBase     *quota.CalibrationPoint
 	lastPoint     quota.CalibrationPoint
 	physical      TrendsUsageTotalsDTO
 	isApproximate bool
 }
 
 type trendsQuotaPreparedWindow struct {
-	dto              TrendsQuotaWindowDTO
-	source           quota.QuotaWindow
-	observation      *quota.NormalizedQuota
-	start            int64
-	at               int64
-	actualEnd        int64
-	capacityTo       int64
-	used             float64
-	points           []trendsQuotaPoint
-	cycles           []quota.CycleCalibration
-	live             int
-	isFeature        bool
-	isScoped         bool
-	supportsCapacity bool
-	needsCapacity    bool
-	scopeReason      string
+	dto                  TrendsQuotaWindowDTO
+	source               quota.QuotaWindow
+	observation          *quota.NormalizedQuota
+	start                int64
+	at                   int64
+	actualEnd            int64
+	capacityTo           int64
+	used                 float64
+	emitForecast         bool
+	hasMidCycleReset     bool
+	activeStartMS        int64
+	activeStartUsed      float64
+	points               []trendsQuotaPoint
+	cycles               []quota.CycleCalibration
+	live                 int
+	isFeature            bool
+	isScoped             bool
+	supportsCapacity     bool
+	needsCapacity        bool
+	scopeReason          string
+	bucketCostNanos      []int64
+	bucketCostedRequests []int64
 
-	displayedPhysical TrendsUsageTotalsDTO
-	snapshotPhysical  TrendsUsageTotalsDTO
-	postPhysical      TrendsUsageTotalsDTO
-	isApproximate     bool
-	priorCycles       []trendsQuotaPriorCycleAcc
+	displayedPhysical      TrendsUsageTotalsDTO
+	snapshotPhysical       TrendsUsageTotalsDTO
+	activeSnapshotPhysical TrendsUsageTotalsDTO
+	postPhysical           TrendsUsageTotalsDTO
+	isApproximate          bool
+	priorCycles            []trendsQuotaPriorCycleAcc
 
 	canReconcileLive    bool
 	isLegacyReconcile   bool
@@ -716,23 +724,145 @@ func prepareTrendsQuotaCredentialWindows(cred *trendsQuotaPreparedCred, cyclesBy
 	if len(observation.Windows) == 0 {
 		return
 	}
-	reads := make(map[string][]trendsQuotaReading)
-	for _, record := range slices.Backward(cred.history) {
+
+	// Walk history newest-first and stop at the first owner-fingerprint mismatch so
+	// snapshots from a replaced account at the same auth_index never contaminate this cycle.
+	latestOwner := cred.snapshot.OwnerFingerprint
+	sameOwnerHistory := make([]repository.QuotaSnapshotRecord, 0, len(cred.history))
+	hasOwnerSwitch := false
+	var ownerBoundaryAtMS int64
+	for _, record := range cred.history {
+		if record.Status == "stale" || record.Status == "error" || record.ObservedAtMS <= 0 {
+			continue
+		}
+		if latestOwner != "" && record.OwnerFingerprint != "" && record.OwnerFingerprint != latestOwner {
+			hasOwnerSwitch = true
+			break
+		}
+		sameOwnerHistory = append(sameOwnerHistory, record)
+		if ownerBoundaryAtMS == 0 || record.ObservedAtMS < ownerBoundaryAtMS {
+			ownerBoundaryAtMS = record.ObservedAtMS
+		}
+	}
+	slices.Reverse(sameOwnerHistory)
+
+	type parsedSnap struct {
+		record  repository.QuotaSnapshotRecord
+		windows []quota.QuotaWindow
+		credits *quota.CodexResetCreditsInfo
+		grants  []quota.ClaudeResetGrant
+		hasGrnt bool
+	}
+	parsed := make([]parsedSnap, 0, len(sameOwnerHistory))
+	for _, record := range sameOwnerHistory {
 		var windows []quota.QuotaWindow
 		if json.Unmarshal([]byte(record.WindowsJSON), &windows) != nil {
 			continue
 		}
-		for _, window := range windows {
-			if used, ok := quota.WindowUsedPercent(window); ok && window.ResetAtMS != nil {
-				key := quota.CapacityWindowKey(record.Provider, window)
-				reads[key] = append(reads[key], trendsQuotaReading{at: record.ObservedAtMS, used: used, reset: *window.ResetAtMS, planType: record.PlanType, planTier: record.PlanTier})
+		ps := parsedSnap{record: record, windows: windows}
+		if record.ResetCreditsJSON != "" {
+			var credits quota.CodexResetCreditsInfo
+			if json.Unmarshal([]byte(record.ResetCreditsJSON), &credits) == nil {
+				ps.credits = &credits
 			}
+		}
+		if record.ResetGrantsJSON != "" {
+			var grants []quota.ClaudeResetGrant
+			if json.Unmarshal([]byte(record.ResetGrantsJSON), &grants) == nil {
+				ps.grants = grants
+				ps.hasGrnt = true
+			}
+		}
+		parsed = append(parsed, ps)
+	}
+
+	reads := make(map[string][]trendsQuotaReading)
+	for snapIdx, ps := range parsed {
+		var prevSnap *parsedSnap
+		if snapIdx > 0 {
+			prevSnap = &parsed[snapIdx-1]
+		}
+		creditIDConsumed, creditCountDropped := false, false
+		anyStandardReset := false
+		var prevWinByKey map[string]quota.QuotaWindow
+		if prevSnap != nil {
+			creditIDConsumed, creditCountDropped = detectCodexResetCreditConsumption(prevSnap.credits, ps.credits, ps.record.ObservedAtMS)
+			if creditIDConsumed || creditCountDropped {
+				prevWinByKey = make(map[string]quota.QuotaWindow, len(prevSnap.windows))
+				for _, pw := range prevSnap.windows {
+					prevWinByKey[quota.CapacityWindowKey(prevSnap.record.Provider, pw)] = pw
+				}
+				for _, cw := range ps.windows {
+					if cw.Scope != "standard" {
+						continue
+					}
+					key := quota.CapacityWindowKey(ps.record.Provider, cw)
+					pw, ok := prevWinByKey[key]
+					if !ok {
+						continue
+					}
+					cUsed, cOK := quota.WindowUsedPercent(cw)
+					pUsed, pOK := quota.WindowUsedPercent(pw)
+					if cOK && pOK && cUsed < pUsed-1.0 {
+						anyStandardReset = true
+						break
+					}
+					if cw.ResetAtMS != nil && pw.ResetAtMS != nil {
+						tol := max(trendsQuotaCycleTolerance(cw.ResetAccuracy), trendsQuotaCycleTolerance(pw.ResetAccuracy))
+						diff := *cw.ResetAtMS - *pw.ResetAtMS
+						if diff > tol || diff < -tol {
+							anyStandardReset = true
+							break
+						}
+					}
+				}
+			}
+		}
+
+		for _, window := range ps.windows {
+			used, ok := quota.WindowUsedPercent(window)
+			if !ok || window.ResetAtMS == nil {
+				continue
+			}
+			key := quota.CapacityWindowKey(ps.record.Provider, window)
+			var periodHours float64
+			if window.PeriodHours != nil {
+				periodHours = *window.PeriodHours
+			}
+			isEntitlementReset := false
+			if prevSnap != nil {
+				if prevSnap.hasGrnt && ps.hasGrnt && detectClaudeResetGrantConsumption(prevSnap.grants, ps.grants, window, ps.record.ObservedAtMS) {
+					isEntitlementReset = true
+				}
+				if window.Scope == "standard" && (creditIDConsumed || creditCountDropped) {
+					if pw, found := prevWinByKey[key]; found {
+						if pUsed, pOK := quota.WindowUsedPercent(pw); pOK {
+							if (creditIDConsumed && (used <= pUsed || !anyStandardReset)) || (creditCountDropped && used < pUsed) {
+								isEntitlementReset = true
+							}
+						}
+					}
+				}
+			}
+			reads[key] = append(reads[key], trendsQuotaReading{
+				at:                 quota.WindowObservedAtMS(window, ps.record.ObservedAtMS),
+				used:               used,
+				usedAbs:            window.Used,
+				limit:              window.Limit,
+				reset:              *window.ResetAtMS,
+				periodHours:        periodHours,
+				resetAccuracy:      window.ResetAccuracy,
+				planType:           ps.record.PlanType,
+				planTier:           ps.record.PlanTier,
+				isEntitlementReset: isEntitlementReset,
+			})
 		}
 	}
 
 	cred.windows = make([]*trendsQuotaPreparedWindow, 0, len(observation.Windows))
 	for _, source := range observation.Windows {
-		start, at, reason := quota.WindowCycleRange(source, cred.snapshot.ObservedAtMS, cred.snapshot.ObservedAtMS)
+		windowAt := quota.WindowObservedAtMS(source, observation.ObservedAtMS)
+		start, at, reason := quota.WindowCycleRange(source, windowAt, windowAt)
 		used, ok := quota.WindowUsedPercent(source)
 		if reason != "" || !ok {
 			continue
@@ -740,7 +870,7 @@ func prepareTrendsQuotaCredentialWindows(cred *trendsQuotaPreparedCred, cyclesBy
 		key := quota.CapacityWindowKey(cred.snapshot.Provider, source)
 		rawCycles := cyclesByKey[key]
 		cycles := slices.Clone(rawCycles)
-		live := quota.LiveCycleIndex(source, observation.ObservedAtMS, cycles)
+		live := quota.LiveCycleIndex(source, windowAt, cycles)
 		if live >= 0 {
 			cycles[live].Points = slices.Clone(cycles[live].Points)
 		}
@@ -752,14 +882,21 @@ func prepareTrendsQuotaCredentialWindows(cred *trendsQuotaPreparedCred, cyclesBy
 			CycleStartMS: start, CycleResetMS: *source.ResetAtMS, UsedPercent: used, RemainingPercent: 100 - used,
 			Status: trendsQuotaNormal, Cycles: []TrendsQuotaCycleHistoryDTO{},
 		}
-		points := trendsQuotaPoints(dto, source, observation, reads[key], cycles, live)
-		active := trendsQuotaActivePoints(points)
+		points, hasPlanOrOwnerDiscontinuity := trendsQuotaPoints(dto, source, observation, windowAt, reads[key], cycles, live, hasOwnerSwitch, ownerBoundaryAtMS)
+		active, hasSegmentReset := trendsQuotaActiveSegment(points)
+		hasMidCycleReset := hasSegmentReset || hasPlanOrOwnerDiscontinuity
+		activeStartMS := start
+		activeStartUsed := 0.0
+		if hasMidCycleReset && len(active) > 0 {
+			activeStartMS = active[0].at
+			activeStartUsed = active[0].used
+		}
 		actualEnd := min(at, dto.CycleResetMS)
 		capacityTo := min(at, dto.CycleResetMS)
 		emitForecast := cred.isTrustworthyReading && nowMS < dto.CycleResetMS
 		if used >= 100 {
 			cutoffAt := actualEnd
-			if cutoff, _, ok := quota.ExhaustionCutoffPoint(source, observation.Plan, observation.ObservedAtMS, cycles); ok {
+			if cutoff, _, ok := quota.ExhaustionCutoffPoint(source, observation.Plan, windowAt, cycles); ok && (!hasMidCycleReset || cutoff.ObservedAtMS >= activeStartMS) {
 				cutoffAt = max(start, min(at, cutoff.ObservedAtMS))
 			} else {
 				for _, point := range active {
@@ -781,31 +918,12 @@ func prepareTrendsQuotaCredentialWindows(cred *trendsQuotaPreparedCred, cyclesBy
 			// Measurements and projections track wall-clock time (`nowMS`), not the stale timestamp of the
 			// last snapshot (`at`), so an unexhausted window's "Now" marker and exhaustion ETA never fall behind.
 			actualEnd = max(at, min(nowMS, dto.CycleResetMS))
-			if rate := trendsQuotaBurnRate(active); rate != nil {
-				dto.BurnRatePerHour = rate
-				remaining := float64(dto.CycleResetMS-actualEnd) / float64(repository.HourBucketMS)
-				projected := used + *rate*remaining
-				dto.ProjectedEndPercent = &projected
-				if *rate > 0 {
-					msToExhaustion := math.Ceil((100 - used) / *rate * float64(repository.HourBucketMS))
-					if msToExhaustion <= float64(math.MaxInt64-actualEnd-1) {
-						projectedMS := actualEnd + int64(msToExhaustion)
-						dto.ProjectedExhaustAtMS = &projectedMS
-						if projectedMS < dto.CycleResetMS {
-							dto.Status = trendsQuotaProjectedExhaust
-						}
-					}
-				}
-				if dto.Status == trendsQuotaNormal && float64(max(nowMS, at)-start)/float64(dto.CycleResetMS-start) > 0.60 && projected < 35 {
-					dto.Status = trendsQuotaUnderutilized
-				}
-			}
 		} else if cred.isTrustworthyReading {
 			actualEnd = dto.CycleResetMS
 		}
 
 		buckets := trendsQuotaGrid(start, dto.CycleResetMS, actualEnd, zone)
-		if !cred.isTrustworthyReading {
+		if !emitForecast {
 			buckets = slices.DeleteFunc(buckets, func(b TrendsQuotaBucketDTO) bool { return b.IsForecast })
 		}
 		dto.Buckets = buckets
@@ -820,23 +938,29 @@ func prepareTrendsQuotaCredentialWindows(cred *trendsQuotaPreparedCred, cyclesBy
 		needsCapacity := supportsCapacity && cred.isTrustworthyReading && nowMS < dto.CycleResetMS
 
 		w := &trendsQuotaPreparedWindow{
-			dto:              dto,
-			source:           source,
-			observation:      observation,
-			start:            start,
-			at:               at,
-			actualEnd:        actualEnd,
-			capacityTo:       capacityTo,
-			used:             used,
-			points:           points,
-			cycles:           cycles,
-			live:             live,
-			isFeature:        isFeature,
-			isScoped:         isScoped,
-			supportsCapacity: supportsCapacity,
-			needsCapacity:    needsCapacity,
-			scopeReason:      scopeReason,
-			capStartLowerMS:  max(0, start-repository.CapacityLatencyLookbackMS),
+			dto:                  dto,
+			source:               source,
+			observation:          observation,
+			start:                start,
+			at:                   at,
+			actualEnd:            actualEnd,
+			capacityTo:           capacityTo,
+			used:                 used,
+			emitForecast:         emitForecast,
+			hasMidCycleReset:     hasMidCycleReset,
+			activeStartMS:        activeStartMS,
+			activeStartUsed:      activeStartUsed,
+			points:               points,
+			cycles:               cycles,
+			live:                 live,
+			isFeature:            isFeature,
+			isScoped:             isScoped,
+			supportsCapacity:     supportsCapacity,
+			needsCapacity:        needsCapacity,
+			scopeReason:          scopeReason,
+			bucketCostNanos:      make([]int64, len(buckets)),
+			bucketCostedRequests: make([]int64, len(buckets)),
+			capStartLowerMS:      max(0, start-repository.CapacityLatencyLookbackMS),
 		}
 
 		if isScoped {
@@ -872,16 +996,31 @@ func prepareTrendsQuotaCredentialWindows(cred *trendsQuotaPreparedCred, cyclesBy
 
 		if !isFeature {
 			cred.expandSpan(start, actualEnd)
+			tolerance := trendsQuotaCycleTolerance(source.ResetAccuracy)
 			for idx, cycle := range cycles {
-				if idx == live || cycle.CycleResetAtMS > start || len(cycle.Points) == 0 {
+				if idx == live || cycle.CycleResetAtMS > start+tolerance || len(cycle.Points) == 0 {
 					continue
 				}
-				last := trendsQuotaCycleMeasurement(cycle.Points)
-				measuredTo := min(last.ObservedAtMS, cycle.CycleResetAtMS)
+				upperBound := min(cycle.CycleResetAtMS, start)
+				boundedPoints := make([]quota.CalibrationPoint, 0, len(cycle.Points))
+				for _, pt := range cycle.Points {
+					if pt.ObservedAtMS <= upperBound {
+						boundedPoints = append(boundedPoints, pt)
+					}
+				}
+				if len(boundedPoints) == 0 {
+					continue
+				}
+				last, resetBase := trendsQuotaCycleMeasurement(boundedPoints)
+				measuredTo := min(last.ObservedAtMS, upperBound)
+				if measuredTo <= cycle.CycleStartMS() {
+					continue
+				}
 				w.priorCycles = append(w.priorCycles, trendsQuotaPriorCycleAcc{
 					cycleStartMS: cycle.CycleStartMS(),
 					cycleResetMS: cycle.CycleResetAtMS,
 					measuredToMS: measuredTo,
+					resetBase:    resetBase,
 					lastPoint:    last,
 				})
 				cred.expandSpan(cycle.CycleStartMS(), measuredTo)
@@ -919,6 +1058,7 @@ func applyTrendsQuotaDeletedFacts(cred *trendsQuotaPreparedCred, horizonMS int64
 		isScoped bool,
 		fromMS, splitMS, toMS int64,
 		buckets []TrendsQuotaBucketDTO,
+		bucketCostNanos, bucketCostedRequests []int64,
 		displayed, beforeSplit, afterSplit *TrendsUsageTotalsDTO,
 		isApprox *bool,
 	) {
@@ -974,6 +1114,10 @@ func applyTrendsQuotaDeletedFacts(cred *trendsQuotaPreparedCred, horizonMS int64
 					bucket.Requests += physical.Requests
 					bucket.NetTokens += physical.NetTokens
 					bucket.TotalTokens += physical.TotalTokens
+					if bucketIndex < len(bucketCostNanos) {
+						bucketCostNanos[bucketIndex] += physical.CostNanos
+						bucketCostedRequests[bucketIndex] += physical.CostedRequests
+					}
 				}
 			}
 		}
@@ -983,10 +1127,10 @@ func applyTrendsQuotaDeletedFacts(cred *trendsQuotaPreparedCred, horizonMS int64
 		if w.isFeature {
 			continue
 		}
-		applySpan(w.isScoped, w.start, w.capacityTo, w.actualEnd, w.dto.Buckets, &w.displayedPhysical, &w.snapshotPhysical, &w.postPhysical, &w.isApproximate)
+		applySpan(w.isScoped, w.start, w.capacityTo, w.actualEnd, w.dto.Buckets, w.bucketCostNanos, w.bucketCostedRequests, &w.displayedPhysical, &w.snapshotPhysical, &w.postPhysical, &w.isApproximate)
 		for i := range w.priorCycles {
 			pc := &w.priorCycles[i]
-			applySpan(w.isScoped, pc.cycleStartMS, pc.measuredToMS, pc.measuredToMS, nil, &pc.physical, nil, nil, &pc.isApproximate)
+			applySpan(w.isScoped, pc.cycleStartMS, pc.measuredToMS, pc.measuredToMS, nil, nil, nil, &pc.physical, nil, nil, &pc.isApproximate)
 		}
 	}
 }
@@ -1000,6 +1144,9 @@ func accumulateTrendsQuotaEvent(cred *trendsQuotaPreparedCred, ev repository.Quo
 				splitMS := min(max(w.capacityTo, w.start), w.actualEnd)
 				if ev.CompletedMS+1 <= splitMS {
 					w.snapshotPhysical.add(physical)
+					if ev.CompletedMS >= w.activeStartMS {
+						w.activeSnapshotPhysical.add(physical)
+					}
 				} else if ev.CompletedMS >= splitMS {
 					w.postPhysical.add(physical)
 				}
@@ -1008,6 +1155,10 @@ func accumulateTrendsQuotaEvent(cred *trendsQuotaPreparedCred, ev repository.Quo
 					bucket.Requests += physical.Requests
 					bucket.NetTokens += physical.NetTokens
 					bucket.TotalTokens += physical.TotalTokens
+					if bucketIndex < len(w.bucketCostNanos) {
+						w.bucketCostNanos[bucketIndex] += physical.CostNanos
+						w.bucketCostedRequests[bucketIndex] += physical.CostedRequests
+					}
 				}
 			}
 			for i := range w.priorCycles {
@@ -1125,7 +1276,6 @@ func finalizeTrendsQuotaWindows(cred *trendsQuotaPreparedCred, nowMS, dbWatermar
 			}
 		}
 
-		fillTrendsQuotaBuckets(w.dto.Buckets, w.points, w.dto, w.actualEnd)
 		isApproximate := w.isApproximate
 		snapshotPhysical := w.snapshotPhysical
 		reconciledFromCalibration := false
@@ -1165,7 +1315,34 @@ func finalizeTrendsQuotaWindows(cred *trendsQuotaPreparedCred, nowMS, dbWatermar
 					}
 				}
 				w.dto.CurrentUsage = trendsQuotaWindowUsageDTO(usage)
-				estimated, capReason := quota.EstimateWindowCapacity(w.source, w.observation.Plan, w.observation.ObservedAtMS, nowMS, &usage, w.cycles)
+				var estimated *quota.WindowCapacity
+				var capReason string
+				if w.hasMidCycleReset {
+					activeUsage := quota.WindowUsage{
+						FromMS:         w.activeStartMS,
+						ToMS:           w.capacityTo,
+						Requests:       w.activeSnapshotPhysical.Requests,
+						PricedRequests: w.activeSnapshotPhysical.PricedRequests,
+						Tokens:         w.activeSnapshotPhysical.TotalTokens,
+						PromptTokens:   w.activeSnapshotPhysical.PromptTokens,
+						CachedTokens:   w.activeSnapshotPhysical.CacheReadTokens,
+						CostNanos:      w.activeSnapshotPhysical.CostNanos,
+					}
+					if activeCap := quota.ScaleWindowCapacity(quota.CapacityBasisCurrentWindow, w.used-w.activeStartUsed, activeUsage); activeCap != nil {
+						estimated = activeCap
+					} else {
+						// Active post-reset segment lacks evidence; only allow a previous-window
+						// fallback and never scale whole-cycle totals as current-window capacity.
+						zeroUsage := quota.WindowUsage{FromMS: w.start, ToMS: w.capacityTo}
+						if fallback, _ := quota.EstimateWindowCapacity(w.source, w.observation.Plan, w.at, nowMS, &zeroUsage, w.cycles); fallback != nil && fallback.Basis == quota.CapacityBasisPreviousWindow {
+							estimated = fallback
+						} else {
+							capReason = quota.CapacityReasonResetMidCycle
+						}
+					}
+				} else {
+					estimated, capReason = quota.EstimateWindowCapacity(w.source, w.observation.Plan, w.at, nowMS, &usage, w.cycles)
+				}
 				w.dto.Capacity, w.dto.CapacityUnavailable = trendsQuotaWindowCapacityDTO(estimated), capReason
 				if usage.Requests > snapshotPhysical.Requests && w.live >= 0 {
 					var netApprox bool
@@ -1186,10 +1363,39 @@ func finalizeTrendsQuotaWindows(cred *trendsQuotaPreparedCred, nowMS, dbWatermar
 				physical = reconciled
 			}
 		}
+
+		if w.used < 100 && w.emitForecast {
+			activeSnapPhys := snapshotPhysical
+			if w.hasMidCycleReset {
+				activeSnapPhys = w.activeSnapshotPhysical
+			}
+			forecast := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+				cycleStartMS:     w.start,
+				cycleResetMS:     w.dto.CycleResetMS,
+				observedAtMS:     w.at,
+				actualEndMS:      w.actualEnd,
+				usedPercent:      w.used,
+				hasDiscontinuity: w.hasMidCycleReset,
+				points:           w.points,
+				snapshotPhysical: activeSnapPhys,
+				postPhysical:     w.postPhysical,
+				isFeature:        w.isFeature,
+				isApproximate:    isApproximate,
+			})
+			w.dto.BurnRatePerHour = forecast.burnRatePerHour
+			w.dto.ProjectedEndPercent = forecast.projectedEndPercent
+			w.dto.ProjectedExhaustAtMS = forecast.projectedExhaustAtMS
+			w.dto.Status = forecast.status
+		}
+		if !w.emitForecast || (w.used < 100 && w.dto.BurnRatePerHour == nil) {
+			w.dto.Buckets, w.bucketCostNanos, w.bucketCostedRequests = trimForecastQuotaBuckets(w.dto.Buckets, w.bucketCostNanos, w.bucketCostedRequests)
+		}
+		fillTrendsQuotaBuckets(w.dto.Buckets, w.bucketCostNanos, w.bucketCostedRequests, w.points, w.dto, w.actualEnd)
+
 		w.dto.CurrentRequests, w.dto.CurrentNetTokens, w.dto.CurrentTotalTokens, w.dto.CurrentCostNanos = physical.Requests, physical.NetTokens, physical.TotalTokens, physical.CostNanos
 		w.dto.IsApproximate = isApproximate
 		w.dto.IsPhysicalUnavailable = w.isFeature
-		w.dto.Cycles = append(w.dto.Cycles, trendsQuotaCycle(w.start, w.dto.CycleResetMS, w.used, physical, snapshotPhysical, true, isApproximate, w.supportsCapacity))
+		w.dto.Cycles = append(w.dto.Cycles, trendsQuotaCurrentCycle(w, physical, snapshotPhysical, isApproximate))
 		for _, pc := range w.priorCycles {
 			prior := pc.physical
 			priorApproximate := pc.isApproximate
@@ -1202,104 +1408,656 @@ func finalizeTrendsQuotaWindows(cred *trendsQuotaPreparedCred, nowMS, dbWatermar
 				})
 				priorApproximate = priorApproximate || netApprox
 			}
-			w.dto.Cycles = append(w.dto.Cycles, trendsQuotaCycle(pc.cycleStartMS, pc.cycleResetMS, pc.lastPoint.UsedPercent, prior, prior, false, priorApproximate, w.supportsCapacity))
+			w.dto.Cycles = append(w.dto.Cycles, trendsQuotaPriorCycle(pc, prior, priorApproximate, w.supportsCapacity))
 		}
 		out = append(out, w.dto)
 	}
 	return out
 }
 
+const (
+	trendsQuotaCycleToleranceMS            = int64(60_000)
+	trendsQuotaApproximateCycleToleranceMS = int64(3_600_000)
+	trendsQuotaMaxProjectionHorizonMS      = int64(100 * 365 * 24 * repository.HourBucketMS)
+)
+
+func trendsQuotaCycleTolerance(accuracy string) int64 {
+	if accuracy == "approximate" {
+		return trendsQuotaApproximateCycleToleranceMS
+	}
+	return trendsQuotaCycleToleranceMS
+}
+
 type trendsQuotaReading struct {
 	at, reset          int64
 	used               float64
+	usedAbs            *float64
+	limit              *float64
+	periodHours        float64
+	resetAccuracy      string
 	planType, planTier string
+	isEntitlementReset bool
 }
 
 type trendsQuotaPoint struct {
-	at   int64
-	used float64
+	at      int64
+	used    float64
+	usedAbs *float64
+	limit   *float64
+	isReset bool
 }
 
-func trendsQuotaPoints(window TrendsQuotaWindowDTO, source quota.QuotaWindow, observation *quota.NormalizedQuota, reads []trendsQuotaReading, cycles []quota.CycleCalibration, live int) []trendsQuotaPoint {
-	pointsByTime := map[int64]float64{}
+func detectCodexResetCreditConsumption(prev, cur *quota.CodexResetCreditsInfo, curAt int64) (idConsumed, countDropped bool) {
+	if prev == nil || cur == nil || prev.Error != "" || cur.Error != "" {
+		return false, false
+	}
+	if len(prev.Credits) > 0 {
+		curIDs := make(map[string]struct{}, len(cur.Credits))
+		for _, c := range cur.Credits {
+			if c.ID != "" {
+				curIDs[c.ID] = struct{}{}
+			}
+		}
+		for _, c := range prev.Credits {
+			if c.ID == "" {
+				continue
+			}
+			if _, stillPresent := curIDs[c.ID]; !stillPresent {
+				if c.ExpiresAtMS == nil || *c.ExpiresAtMS > curAt {
+					return true, false
+				}
+			}
+		}
+		return false, false
+	}
+	return false, cur.AvailableCount < prev.AvailableCount
+}
+
+func detectClaudeResetGrantConsumption(prev, cur []quota.ClaudeResetGrant, window quota.QuotaWindow, curAt int64) bool {
+	if len(prev) == 0 {
+		return false
+	}
+	curByID := make(map[string]quota.ClaudeResetGrant, len(cur))
+	for _, g := range cur {
+		if g.ID != "" {
+			curByID[g.ID] = g
+		}
+	}
+	for _, pg := range prev {
+		if pg.ID == "" || pg.ResetsLeft <= 0 {
+			continue
+		}
+		applies := false
+		if len(pg.Clears) == 0 {
+			applies = window.Scope == "standard"
+		} else {
+			applies = slices.Contains(pg.Clears, window.ID)
+		}
+		if !applies {
+			continue
+		}
+		if cg, found := curByID[pg.ID]; found {
+			if cg.ResetsLeft < pg.ResetsLeft {
+				return true
+			}
+		} else if pg.EndsAtMS == nil || *pg.EndsAtMS > curAt {
+			return true
+		}
+	}
+	return false
+}
+
+func trendsQuotaReadingMatchesCycle(source quota.QuotaWindow, cycleResetMS int64, read trendsQuotaReading) bool {
+	if source.PeriodHours != nil && read.periodHours > 0 && *source.PeriodHours != read.periodHours {
+		return false
+	}
+	tolerance := max(trendsQuotaCycleTolerance(source.ResetAccuracy), trendsQuotaCycleTolerance(read.resetAccuracy))
+	diff := read.reset - cycleResetMS
+	return -tolerance <= diff && diff <= tolerance
+}
+
+func trendsQuotaLimitChanged(prev, cur *float64) bool {
+	if prev == nil || cur == nil || *prev <= 0 || *cur <= 0 {
+		return false
+	}
+	return math.Abs(*cur-*prev) / *prev > 0.01
+}
+
+func trendsQuotaPoints(
+	window TrendsQuotaWindowDTO,
+	source quota.QuotaWindow,
+	observation *quota.NormalizedQuota,
+	windowAt int64,
+	reads []trendsQuotaReading,
+	cycles []quota.CycleCalibration,
+	live int,
+	hasOwnerSwitch bool,
+	ownerBoundaryAtMS int64,
+) ([]trendsQuotaPoint, bool) {
+	pointsByTime := map[int64]trendsQuotaPoint{}
+	hasDiscontinuity := hasOwnerSwitch && ownerBoundaryAtMS > window.CycleStartMS
+	// Find the latest reading in this cycle with a different plan/tier so that a round-trip
+	// plan switch (e.g. Plus -> Pro -> Plus) cuts off all pre-transition points cleanly.
+	var planCutoffAtMS int64
+	hasPlanCutoff := false
+	if observation.Plan != nil {
+		for _, read := range reads {
+			if read.at < window.CycleStartMS || read.at >= windowAt {
+				continue
+			}
+			if read.reset != window.CycleResetMS && !trendsQuotaReadingMatchesCycle(source, window.CycleResetMS, read) {
+				continue
+			}
+			if read.planType != observation.Plan.PlanType || read.planTier != observation.Plan.Tier {
+				if !hasPlanCutoff || read.at > planCutoffAtMS {
+					planCutoffAtMS = read.at
+					hasPlanCutoff = true
+				}
+			}
+		}
+		if hasPlanCutoff {
+			hasDiscontinuity = true
+		}
+	}
 	if live >= 0 && quota.SameCalibrationPlan(cycles[live], observation.Plan) {
 		for _, point := range cycles[live].Points {
-			if point.ObservedAtMS >= window.CycleStartMS && point.ObservedAtMS <= observation.ObservedAtMS {
-				pointsByTime[point.ObservedAtMS] = point.UsedPercent
+			if point.ObservedAtMS < window.CycleStartMS || point.ObservedAtMS > windowAt {
+				continue
 			}
+			if hasOwnerSwitch && point.ObservedAtMS < ownerBoundaryAtMS {
+				continue
+			}
+			if hasPlanCutoff && point.ObservedAtMS <= planCutoffAtMS {
+				continue
+			}
+			pointsByTime[point.ObservedAtMS] = trendsQuotaPoint{at: point.ObservedAtMS, used: point.UsedPercent}
 		}
 	}
 	for _, read := range reads {
-		if read.at < window.CycleStartMS || read.at > observation.ObservedAtMS {
+		if read.at < window.CycleStartMS || read.at > windowAt {
 			continue
 		}
-		// Ordinary windows have stable resets; providers with approximate resets
-		// are matched against the same tolerance as the stored cycle evidence.
-		if read.reset != window.CycleResetMS {
-			reset := read.reset
-			candidate := source
-			candidate.ResetAtMS = &reset
-			if live < 0 || quota.LiveCycleIndex(candidate, read.at, cycles) != live {
-				continue
-			}
+		if read.reset != window.CycleResetMS && !trendsQuotaReadingMatchesCycle(source, window.CycleResetMS, read) {
+			continue
+		}
+		if hasPlanCutoff && read.at <= planCutoffAtMS {
+			continue
 		}
 		if observation.Plan != nil && (read.planType != observation.Plan.PlanType || read.planTier != observation.Plan.Tier) {
 			continue
 		}
-		pointsByTime[read.at] = read.used
+		existing := pointsByTime[read.at]
+		pt := trendsQuotaPoint{
+			at:      read.at,
+			used:    read.used,
+			usedAbs: read.usedAbs,
+			limit:   read.limit,
+			isReset: existing.isReset || read.isEntitlementReset,
+		}
+		pointsByTime[read.at] = pt
 	}
-	pointsByTime[observation.ObservedAtMS] = window.UsedPercent
+	latest := pointsByTime[windowAt]
+	latest.at = windowAt
+	latest.used = window.UsedPercent
+	if source.Used != nil {
+		latest.usedAbs = source.Used
+	}
+	if source.Limit != nil {
+		latest.limit = source.Limit
+	}
+	pointsByTime[windowAt] = latest
+
 	points := make([]trendsQuotaPoint, 0, len(pointsByTime))
-	for at, used := range pointsByTime {
-		points = append(points, trendsQuotaPoint{at: at, used: used})
+	for _, pt := range pointsByTime {
+		points = append(points, pt)
 	}
 	slices.SortFunc(points, func(left, right trendsQuotaPoint) int { return cmp.Compare(left.at, right.at) })
-	return points
-}
 
-func trendsQuotaActivePoints(points []trendsQuotaPoint) []trendsQuotaPoint {
-	for index := len(points) - 1; index > 0; index-- {
-		if points[index].used < points[index-1].used-1 {
-			return points[index:]
+	// Mark segment reset boundaries consistently across percentage drops (>1.0%, matching
+	// quota.capacityResetTolerancePercent), entitlement redemptions, and limit changes.
+	for i := 1; i < len(points); i++ {
+		prev, cur := points[i-1], &points[i]
+		if cur.isReset {
+			continue
+		}
+		if trendsQuotaLimitChanged(prev.limit, cur.limit) {
+			// A recharge/top-up that expands Limit while keeping Used monotonic can be
+			// re-normalized in computeTrendsQuotaForecast without throwing away prior history.
+			if prev.usedAbs == nil || cur.usedAbs == nil || *cur.usedAbs < *prev.usedAbs-1e-6 {
+				cur.isReset = true
+			}
+			continue
+		}
+		if isTrendsQuotaMidCycleReset(prev.used, cur.used) {
+			cur.isReset = true
 		}
 	}
-	return points
+	return points, hasDiscontinuity
 }
 
-func trendsQuotaBurnRate(points []trendsQuotaPoint) *float64 {
-	const maxRecent = 10
-	points = points[max(0, len(points)-maxRecent):]
-	if len(points) < 2 {
-		return nil
+func isTrendsQuotaMidCycleReset(prev, cur float64) bool {
+	drop := prev - cur
+	if drop <= 1.0 {
+		return false
 	}
-	// The median pairwise slope (Theil–Sen) downweights a delayed batch or
-	// one jump in the provider's rounded readings.
-	slopes := make([]float64, 0, len(points)*(len(points)-1)/2)
-	for i, left := range points {
-		for _, right := range points[i+1:] {
-			hours := float64(right.at-left.at) / float64(repository.HourBucketMS)
-			if hours > 0 {
-				slopes = append(slopes, max(right.used-left.used, 0)/hours)
+	// Dropping all the way to ~0% is always a real reset, even from low usage (e.g. 4% -> 0%).
+	if cur <= 0.5 {
+		return true
+	}
+	// Otherwise require a material absolute (>= 10pp) or relative (>= 25% of prior reading)
+	// drop so minor upstream calibration revisions (e.g. 96.8% -> 94.5%) stay smooth.
+	return drop >= 10.0 || (prev >= 4.0 && drop >= 0.25*prev)
+}
+
+func isCountedLimitTopUp(prev, cur trendsQuotaPoint) bool {
+	return trendsQuotaLimitChanged(prev.limit, cur.limit) &&
+		prev.usedAbs != nil && cur.usedAbs != nil &&
+		*cur.usedAbs >= *prev.usedAbs-1e-6
+}
+
+func trendsQuotaActiveSegment(points []trendsQuotaPoint) ([]trendsQuotaPoint, bool) {
+	for index := len(points) - 1; index > 0; index-- {
+		prev, cur := points[index-1], points[index]
+		if cur.isReset {
+			return points[index:], true
+		}
+		// Keep counted-limit top-ups (Limit expanded with monotonic Used) in the active
+		// segment so trendsQuotaNormalizeActiveLimit can rebase prior readings onto the new Limit.
+		if isCountedLimitTopUp(prev, cur) {
+			continue
+		}
+		if isTrendsQuotaMidCycleReset(prev.used, cur.used) {
+			return points[index:], true
+		}
+	}
+	return points, false
+}
+
+// trendsQuotaNormalizeActiveLimit handles counted-limit recharge cards where Limit
+// increases mid-cycle while cumulative Used keeps climbing monotonically. When all
+// points in active carry Used and the latest reading carries Limit, re-projecting
+// historical points onto the new Limit yields an immediately accurate post-topup
+// burn rate instead of discarding history or seeing a negative percentage slope.
+func trendsQuotaNormalizeActiveLimit(active []trendsQuotaPoint, hasDiscontinuity bool) ([]trendsQuotaPoint, bool) {
+	if len(active) < 2 {
+		return active, hasDiscontinuity
+	}
+	lastLimitChange := -1
+	for i := 1; i < len(active); i++ {
+		if trendsQuotaLimitChanged(active[i-1].limit, active[i].limit) {
+			lastLimitChange = i
+		}
+	}
+	if lastLimitChange < 0 {
+		return active, hasDiscontinuity
+	}
+	targetLimit := active[len(active)-1].limit
+	if targetLimit == nil || *targetLimit <= 0 {
+		return active[lastLimitChange:], true
+	}
+	canRenormalize := true
+	for i, pt := range active {
+		if pt.usedAbs == nil || *pt.usedAbs < 0 {
+			canRenormalize = false
+			break
+		}
+		if i > 0 && *pt.usedAbs < *active[i-1].usedAbs-1e-6 {
+			canRenormalize = false
+			break
+		}
+	}
+	if !canRenormalize {
+		return active[lastLimitChange:], true
+	}
+	out := make([]trendsQuotaPoint, len(active))
+	for i, pt := range active {
+		out[i] = pt
+		out[i].used = min(100, max(0, *pt.usedAbs / *targetLimit * 100))
+	}
+	return out, hasDiscontinuity
+}
+
+type trendsQuotaForecastInput struct {
+	cycleStartMS     int64
+	cycleResetMS     int64
+	observedAtMS     int64
+	actualEndMS      int64
+	usedPercent      float64
+	hasDiscontinuity bool
+	points           []trendsQuotaPoint
+	snapshotPhysical TrendsUsageTotalsDTO
+	postPhysical     TrendsUsageTotalsDTO
+	isFeature        bool
+	isApproximate    bool
+}
+
+type trendsQuotaForecastResult struct {
+	burnRatePerHour      *float64
+	projectedEndPercent  *float64
+	projectedExhaustAtMS *int64
+	status               string
+}
+
+func trendsQuotaMinEvidenceSpans(spanMS int64) (minNormal, minModerate, minFast int64) {
+	const (
+		minuteMS = int64(time.Minute / time.Millisecond)
+		hourMS   = repository.HourBucketMS
+	)
+	minNormal = min(spanMS/5, min(4*hourMS, max(10*minuteMS, spanMS/40)))
+	minNormal = max(minuteMS, minNormal)
+	minModerate = min(minNormal, min(spanMS/8, min(2*hourMS, max(10*minuteMS, spanMS/80))))
+	minModerate = max(minuteMS, minModerate)
+	minFast = min(minModerate, min(spanMS/10, min(hourMS, max(5*minuteMS, spanMS/100))))
+	minFast = max(minuteMS, minFast)
+	return minNormal, minModerate, minFast
+}
+
+func trendsQuotaPhysicalMeasurePair(snap, post TrendsUsageTotalsDTO) (snapVal, postVal float64) {
+	if snap.Requests > 0 && post.Requests > 0 &&
+		snap.CostedRequests >= snap.Requests && post.CostedRequests >= post.Requests &&
+		snap.CostNanos > 0 && post.CostNanos > 0 {
+		return float64(snap.CostNanos), float64(post.CostNanos)
+	}
+	if snap.NetTokens > 0 && post.NetTokens > 0 {
+		return float64(snap.NetTokens), float64(post.NetTokens)
+	}
+	if snap.TotalTokens > 0 && post.TotalTokens > 0 {
+		return float64(snap.TotalTokens), float64(post.TotalTokens)
+	}
+	if snap.Requests > 0 && post.Requests > 0 {
+		return float64(snap.Requests), float64(post.Requests)
+	}
+	return 0, 0
+}
+
+// computeTrendsQuotaForecast estimates the active burn rate and cycle-end projection
+// using time-integrated weighting rather than raw snapshot-count medians:
+//   - Intra-day windows (<48h) use continuous-time exponential decay (CT-EWMA), which is
+//     invariant to irregular polling cadence, response-header bursts, flat heartbeats,
+//     and 1% quantization ticks while adapting smoothly to session ramp-up or cooldown.
+//   - Multi-day windows (>=48h) use 24-hour diurnal blocks with daily exponential decay
+//     to eliminate workday/night oscillation and short-burst panic, blending smoothly into
+//     short-horizon CT-EWMA during the final 12 hours before reset or imminent exhaustion.
+//   - Discontinuities (mid-cycle resets, reset credits/grants, credential replacements,
+//     plan upgrades, and recharge-card top-ups) isolate or re-normalize the active segment
+//     so pre-event readings never distort post-event rates.
+//   - Projected cycle-end usage is physically capped at 100%; windows projected to hit 100%
+//     before reset report their exact ProjectedExhaustAtMS alongside status projected_exhaust.
+func computeTrendsQuotaForecast(in trendsQuotaForecastInput) trendsQuotaForecastResult {
+	result := trendsQuotaForecastResult{status: trendsQuotaNormal}
+	spanMS := in.cycleResetMS - in.cycleStartMS
+	if spanMS <= 0 || in.actualEndMS >= in.cycleResetMS {
+		return result
+	}
+
+	active, hasSegmentReset := trendsQuotaActiveSegment(in.points)
+	hasDiscontinuity := in.hasDiscontinuity || hasSegmentReset
+	active, hasDiscontinuity = trendsQuotaNormalizeActiveLimit(active, hasDiscontinuity)
+	seg := make([]trendsQuotaPoint, 0, len(active)+2)
+	if !hasDiscontinuity && (len(active) == 0 || active[0].at > in.cycleStartMS) {
+		seg = append(seg, trendsQuotaPoint{at: in.cycleStartMS, used: 0})
+	}
+	seg = append(seg, active...)
+	if len(seg) == 0 {
+		return result
+	}
+	// Smooth sub-1% upstream rounding dips backward from the authoritative endpoint
+	// so intervals remain monotonically non-decreasing without shifting the final level.
+	for i := len(seg) - 2; i >= 0; i-- {
+		if seg[i].used > seg[i+1].used {
+			seg[i].used = seg[i+1].used
+		}
+	}
+
+	const hourMS = float64(repository.HourBucketMS)
+	spanHours := float64(spanMS) / hourMS
+	obsEnd := seg[len(seg)-1]
+	obsSpanMS := obsEnd.at - seg[0].at
+	obsDelta := max(0, obsEnd.used-seg[0].used)
+
+	// Append a virtual post-observation interval [observedAtMS, actualEndMS] for rate
+	// estimation when this window is locally driven and not a feature allowance.
+	if gapMS := in.actualEndMS - obsEnd.at; gapMS > 0 && !in.isFeature {
+		if in.postPhysical.Requests == 0 {
+			if in.snapshotPhysical.Requests > 0 || obsEnd.used == 0 {
+				seg = append(seg, trendsQuotaPoint{at: in.actualEndMS, used: obsEnd.used})
+			}
+		} else if obsDelta == 0 && (obsEnd.used == 0 || in.hasDiscontinuity) {
+			// Local requests occurred after a 0% or post-reset flat observation before upstream ticked;
+			// withhold projection rather than asserting a false 0%/h rate.
+			return result
+		} else if !in.isApproximate && obsDelta >= 2.0 && obsSpanMS > 0 && in.snapshotPhysical.Requests >= 3 {
+			if snapM, postM := trendsQuotaPhysicalMeasurePair(in.snapshotPhysical, in.postPhysical); snapM > 0 && postM > 0 {
+				rawDelta := obsDelta * (postM / snapM)
+				obsAvgRate := obsDelta / (float64(obsSpanMS) / hourMS)
+				maxPostRate := max(3.0*obsAvgRate, 100.0/max(1.0, spanHours))
+				cappedDelta := min(rawDelta, maxPostRate*(float64(gapMS)/hourMS))
+				if cappedDelta >= 0 && !math.IsNaN(cappedDelta) && !math.IsInf(cappedDelta, 0) {
+					seg = append(seg, trendsQuotaPoint{at: in.actualEndMS, used: obsEnd.used + cappedDelta})
+				}
 			}
 		}
 	}
-	median, _ := trendsPercentiles(slopes)
-	return median
+	if len(seg) < 2 {
+		return result
+	}
+
+	evalEnd := seg[len(seg)-1]
+	evalSpanMS := evalEnd.at - seg[0].at
+	evalDelta := max(0, evalEnd.used-seg[0].used)
+	minNormal, minModerate, minFast := trendsQuotaMinEvidenceSpans(spanMS)
+	requiredSpan := minNormal
+	switch {
+	case evalDelta >= 10.0:
+		requiredSpan = minFast
+	case evalDelta >= 3.0:
+		requiredSpan = minModerate
+	}
+	if evalSpanMS < requiredSpan {
+		return result
+	}
+
+	// On intra-day windows (for example, a 5-hour window opened early by scheduled warmup),
+	// drop an explicitly observed leading 0% prefix once sustained non-trivial burn starts.
+	evalSeg := seg
+	if spanHours < 48 && evalDelta >= 5.0 {
+		lastZeroIdx := -1
+		for i, pt := range evalSeg {
+			if pt.used <= 0 {
+				lastZeroIdx = i
+			} else {
+				break
+			}
+		}
+		if lastZeroIdx > 0 && evalEnd.at-evalSeg[lastZeroIdx].at >= minModerate {
+			evalSeg = evalSeg[lastZeroIdx:]
+		}
+	}
+
+	remainingHours := float64(in.cycleResetMS-in.actualEndMS) / hourMS
+	var rate float64
+	var ok bool
+	if spanHours < 48 {
+		tauHours := min(6.0, max(0.25, 0.20*spanHours))
+		rate, ok = trendsQuotaCTEwmaRate(evalSeg, tauHours)
+	} else {
+		tauDayHours := min(168.0, max(24.0, 0.25*spanHours))
+		dailyRate, dailyOK := trendsQuotaDiurnalBlockRate(evalSeg, tauDayHours)
+		if dailyOK {
+			rate, ok = dailyRate, true
+			if remainingHours < 12.0 {
+				shortTau := min(4.0, max(1.0, 0.5*remainingHours))
+				if shortRate, shortOK := trendsQuotaCTEwmaRate(evalSeg, shortTau); shortOK {
+					alpha := 1.0 - remainingHours/12.0
+					rate = (1.0-alpha)*dailyRate + alpha*shortRate
+				}
+			} else if dailyRate > 0 {
+				// When exhaustion is already imminent (<12h away), an active faster session
+				// will hit 100% before the next overnight trough; blend upward without letting
+				// a short idle pause erase a multi-day exhaustion warning.
+				hoursToExhaust := (100 - in.usedPercent) / dailyRate
+				if hoursToExhaust > 0 && hoursToExhaust < 12.0 {
+					shortTau := min(4.0, max(1.0, 0.5*hoursToExhaust))
+					if shortRate, shortOK := trendsQuotaCTEwmaRate(evalSeg, shortTau); shortOK && shortRate > dailyRate {
+						alpha := 0.75 * (1.0 - hoursToExhaust/12.0)
+						rate = (1.0-alpha)*dailyRate + alpha*shortRate
+					}
+				}
+			}
+		}
+	}
+	if !ok || math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return result
+	}
+	rate = max(0, rate)
+	rawProjected := in.usedPercent + rate*remainingHours
+	if math.IsNaN(rawProjected) || math.IsInf(rawProjected, 0) {
+		return result
+	}
+	projected := min(100.0, max(0.0, rawProjected))
+	result.burnRatePerHour = &rate
+	result.projectedEndPercent = &projected
+	if rate > 0 {
+		msToExhaustion := math.Ceil((100 - in.usedPercent) / rate * hourMS)
+		if !math.IsNaN(msToExhaustion) && !math.IsInf(msToExhaustion, 0) && msToExhaustion >= 0 && msToExhaustion <= float64(trendsQuotaMaxProjectionHorizonMS) {
+			projectedMS := max(in.actualEndMS+1, in.actualEndMS+int64(msToExhaustion))
+			result.projectedExhaustAtMS = &projectedMS
+			if projectedMS < in.cycleResetMS {
+				result.status = trendsQuotaProjectedExhaust
+			}
+		}
+	}
+	// A credential that reset, upgraded, or switched owners mid-cycle already consumed
+	// prior allowance and must not be mislabeled as underutilized.
+	if !hasDiscontinuity && result.status == trendsQuotaNormal && float64(in.actualEndMS-in.cycleStartMS)/float64(spanMS) > 0.60 && projected < 35 {
+		result.status = trendsQuotaUnderutilized
+	}
+	return result
 }
 
-func trendsQuotaCycleMeasurement(points []quota.CalibrationPoint) quota.CalibrationPoint {
+func trendsQuotaCTEwmaRate(seg []trendsQuotaPoint, tauHours float64) (float64, bool) {
+	if len(seg) < 2 || tauHours <= 0 {
+		return 0, false
+	}
+	const hourMS = float64(repository.HourBucketMS)
+	tEnd := seg[len(seg)-1].at
+	var weightedBurn, weightedTime float64
+	for i := 1; i < len(seg); i++ {
+		dtHours := float64(seg[i].at-seg[i-1].at) / hourMS
+		if dtHours <= 0 {
+			continue
+		}
+		dy := max(0, seg[i].used-seg[i-1].used)
+		ageEnd := float64(tEnd-seg[i].at) / hourMS
+		u := dtHours / tauHours
+		oneMinusExp := -math.Expm1(-u)
+		decay := math.Exp(-ageEnd / tauHours)
+		weightedBurn += dy * decay * (oneMinusExp / u)
+		weightedTime += tauHours * decay * oneMinusExp
+	}
+	if weightedTime <= 0 {
+		return 0, false
+	}
+	return weightedBurn / weightedTime, true
+}
+
+func trendsQuotaEvalCumulative(seg []trendsQuotaPoint, at int64) float64 {
+	if at <= seg[0].at {
+		return seg[0].used
+	}
+	last := seg[len(seg)-1]
+	if at >= last.at {
+		return last.used
+	}
+	idx, found := slices.BinarySearchFunc(seg, at, func(pt trendsQuotaPoint, target int64) int {
+		return cmp.Compare(pt.at, target)
+	})
+	if found {
+		return seg[idx].used
+	}
+	left, right := seg[idx-1], seg[idx]
+	span := right.at - left.at
+	if span <= 0 {
+		return right.used
+	}
+	fraction := float64(at-left.at) / float64(span)
+	return left.used + (right.used-left.used)*fraction
+}
+
+func trendsQuotaDiurnalBlockRate(seg []trendsQuotaPoint, tauDayHours float64) (float64, bool) {
+	if len(seg) < 2 || tauDayHours <= 0 {
+		return 0, false
+	}
+	const (
+		hourMS = float64(repository.HourBucketMS)
+		dayMS  = repository.DayBucketMS
+	)
+	tStart, tEnd := seg[0].at, seg[len(seg)-1].at
+	if tEnd <= tStart {
+		return 0, false
+	}
+	gamma := math.Exp(-24.0 / tauDayHours)
+	weight := 1.0
+	var weightedBurn, weightedHours float64
+	for hi := tEnd; hi > tStart; hi -= dayMS {
+		lo := max(tStart, hi-dayMS)
+		delta := max(0, trendsQuotaEvalCumulative(seg, hi)-trendsQuotaEvalCumulative(seg, lo))
+		hours := float64(hi-lo) / hourMS
+		weightedBurn += weight * delta
+		weightedHours += weight * hours
+		weight *= gamma
+		if weight < 1e-9 {
+			break
+		}
+	}
+	if weightedHours <= 0 {
+		return 0, false
+	}
+	return weightedBurn / weightedHours, true
+}
+
+func trimForecastQuotaBuckets(buckets []TrendsQuotaBucketDTO, costNanos, costedReqs []int64) ([]TrendsQuotaBucketDTO, []int64, []int64) {
+	keep := 0
+	for keep < len(buckets) && !buckets[keep].IsForecast {
+		keep++
+	}
+	if keep == len(buckets) {
+		return buckets, costNanos, costedReqs
+	}
+	outBuckets := make([]TrendsQuotaBucketDTO, 0, keep)
+	outCost := make([]int64, 0, keep)
+	outCosted := make([]int64, 0, keep)
+	for i, b := range buckets {
+		if b.IsForecast {
+			continue
+		}
+		outBuckets = append(outBuckets, b)
+		if i < len(costNanos) {
+			outCost = append(outCost, costNanos[i])
+			outCosted = append(outCosted, costedReqs[i])
+		}
+	}
+	return outBuckets, outCost, outCosted
+}
+
+func trendsQuotaCycleMeasurement(points []quota.CalibrationPoint) (quota.CalibrationPoint, *quota.CalibrationPoint) {
 	start := 0
 	for i := 1; i < len(points); i++ {
-		if points[i].UsedPercent < points[i-1].UsedPercent-1 {
+		if isTrendsQuotaMidCycleReset(points[i-1].UsedPercent, points[i].UsedPercent) {
 			start = i
 		}
 	}
+	var resetBase *quota.CalibrationPoint
+	if start > 0 {
+		base := points[start]
+		resetBase = &base
+	}
 	for _, point := range points[start:] {
 		if point.UsedPercent >= 100 {
-			return point
+			return point, resetBase
 		}
 	}
-	return points[len(points)-1]
+	return points[len(points)-1], resetBase
 }
 
 // Calibration preserves a cycle's total and cached reads after request detail
@@ -1325,6 +2083,58 @@ func mergeTrendsQuotaUsage(physical TrendsUsageTotalsDTO, usage quota.WindowUsag
 	}, isNetApproximate
 }
 
+const trendsQuotaMaxInt64Exclusive = float64(uint64(1) << 63)
+
+func trendsQuotaCurrentCycle(w *trendsQuotaPreparedWindow, actualPhysical, snapshotPhysical TrendsUsageTotalsDTO, isApproximate bool) TrendsQuotaCycleHistoryDTO {
+	if !w.hasMidCycleReset {
+		return trendsQuotaCycle(w.start, w.dto.CycleResetMS, w.used, actualPhysical, snapshotPhysical, true, isApproximate, w.supportsCapacity)
+	}
+	result := TrendsQuotaCycleHistoryDTO{
+		CycleStartMS: w.start, CycleResetMS: w.dto.CycleResetMS, IsCurrent: true, UsedPercent: w.used,
+		ActualRequests: actualPhysical.Requests, ActualNetTokens: actualPhysical.NetTokens, ActualTotalTokens: actualPhysical.TotalTokens,
+		IsApproximate: isApproximate,
+	}
+	if w.supportsCapacity && w.dto.Capacity != nil && w.dto.Capacity.Basis == quota.CapacityBasisCurrentWindow {
+		req, tok := w.dto.Capacity.Requests, w.dto.Capacity.Tokens
+		result.FullRequests, result.FullTotalTokens, result.FullCostNanos = &req, &tok, w.dto.Capacity.CostNanos
+		dUsed := w.used - w.activeStartUsed
+		if !isApproximate && dUsed >= 0.01 && w.activeSnapshotPhysical.NetTokens > 0 &&
+			(w.activeSnapshotPhysical.PromptTokens > 0 || w.activeSnapshotPhysical.CompletionTokens > 0 || w.activeSnapshotPhysical.CacheReadTokens > 0) {
+			value := math.Round(float64(w.activeSnapshotPhysical.NetTokens) * 100 / dUsed)
+			if !math.IsNaN(value) && !math.IsInf(value, 0) && value >= 0 && value < trendsQuotaMaxInt64Exclusive {
+				net := max(w.activeSnapshotPhysical.NetTokens, int64(value))
+				result.FullNetTokens = &net
+			}
+		}
+	}
+	return result
+}
+
+func trendsQuotaPriorCycle(pc trendsQuotaPriorCycleAcc, actualPhysical TrendsUsageTotalsDTO, isApproximate, supportsCapacity bool) TrendsQuotaCycleHistoryDTO {
+	if pc.resetBase == nil {
+		return trendsQuotaCycle(pc.cycleStartMS, pc.cycleResetMS, pc.lastPoint.UsedPercent, actualPhysical, actualPhysical, false, isApproximate, supportsCapacity)
+	}
+	result := TrendsQuotaCycleHistoryDTO{
+		CycleStartMS: pc.cycleStartMS, CycleResetMS: pc.cycleResetMS, IsCurrent: false, UsedPercent: pc.lastPoint.UsedPercent,
+		ActualRequests: actualPhysical.Requests, ActualNetTokens: actualPhysical.NetTokens, ActualTotalTokens: actualPhysical.TotalTokens,
+		IsApproximate: isApproximate,
+	}
+	if !supportsCapacity {
+		return result
+	}
+	dUsed := pc.lastPoint.UsedPercent - pc.resetBase.UsedPercent
+	dUsage := quota.WindowUsage{
+		Requests:       max(pc.lastPoint.Requests-pc.resetBase.Requests, 0),
+		PricedRequests: max(pc.lastPoint.PricedRequests-pc.resetBase.PricedRequests, 0),
+		Tokens:         max(pc.lastPoint.Tokens-pc.resetBase.Tokens, 0),
+		CostNanos:      max(pc.lastPoint.CostNanos-pc.resetBase.CostNanos, 0),
+	}
+	if capacity := quota.ScaleWindowCapacity(quota.CapacityBasisCurrentWindow, dUsed, dUsage); capacity != nil {
+		result.FullRequests, result.FullTotalTokens, result.FullCostNanos = &capacity.Requests, &capacity.Tokens, capacity.CostNanos
+	}
+	return result
+}
+
 func trendsQuotaCycle(start, reset int64, used float64, actualPhysical, snapshotPhysical TrendsUsageTotalsDTO, isCurrent, isApproximate, supportsCapacity bool) TrendsQuotaCycleHistoryDTO {
 	result := TrendsQuotaCycleHistoryDTO{
 		CycleStartMS: start, CycleResetMS: reset, IsCurrent: isCurrent, UsedPercent: used,
@@ -1338,8 +2148,9 @@ func trendsQuotaCycle(start, reset int64, used float64, actualPhysical, snapshot
 	if capacity := quota.ScaleWindowCapacity(quota.CapacityBasisCurrentWindow, used, usage); capacity != nil {
 		result.FullRequests, result.FullTotalTokens, result.FullCostNanos = &capacity.Requests, &capacity.Tokens, capacity.CostNanos
 		value := math.Round(float64(snapshotPhysical.NetTokens) * 100 / used)
-		if value < float64(math.MaxInt64) && (snapshotPhysical.PromptTokens > 0 || snapshotPhysical.CompletionTokens > 0 || snapshotPhysical.CacheReadTokens > 0) {
-			net := int64(value)
+		if !math.IsNaN(value) && !math.IsInf(value, 0) && value >= 0 && value < trendsQuotaMaxInt64Exclusive &&
+			(snapshotPhysical.PromptTokens > 0 || snapshotPhysical.CompletionTokens > 0 || snapshotPhysical.CacheReadTokens > 0) {
+			net := max(snapshotPhysical.NetTokens, int64(value))
 			result.FullNetTokens = &net
 		}
 	}
@@ -1384,7 +2195,10 @@ func trendsQuotaGrid(start, reset, measuredTo int64, zone *time.Location) []Tren
 	return buckets
 }
 
-func fillTrendsQuotaBuckets(buckets []TrendsQuotaBucketDTO, readings []trendsQuotaPoint, window TrendsQuotaWindowDTO, measuredEndMS int64) {
+func fillTrendsQuotaBuckets(buckets []TrendsQuotaBucketDTO, bucketCostNanos, bucketCostedRequests []int64, readings []trendsQuotaPoint, window TrendsQuotaWindowDTO, measuredEndMS int64) {
+	if len(buckets) == 0 {
+		return
+	}
 	points := make([]trendsQuotaPoint, 1, len(readings)+1)
 	points[0] = trendsQuotaPoint{at: window.CycleStartMS}
 	for _, point := range readings {
@@ -1393,14 +2207,22 @@ func fillTrendsQuotaBuckets(buckets []TrendsQuotaBucketDTO, readings []trendsQuo
 			*previous = point
 			continue
 		}
-		if point.used >= previous.used-1 && point.at != readings[len(readings)-1].at {
-			point.used = max(point.used, previous.used)
-		}
 		points = append(points, point)
 	}
-	if len(points) < 2 {
-		return
+	// Smooth sub-1% rounding dips within each continuous non-reset segment while
+	// preserving genuine mid-cycle resets and keeping the final reading exact.
+	segStart := 0
+	for i := 1; i <= len(points); i++ {
+		if i == len(points) || points[i].isReset || isTrendsQuotaMidCycleReset(points[i-1].used, points[i].used) {
+			for j := i - 2; j >= segStart; j-- {
+				if points[j].used > points[j+1].used {
+					points[j].used = points[j+1].used
+				}
+			}
+			segStart = i
+		}
 	}
+
 	last := points[len(points)-1]
 	forecastFrom := max(last.at, measuredEndMS)
 	interpolate := func(at int64) float64 {
@@ -1421,16 +2243,21 @@ func fillTrendsQuotaBuckets(buckets []TrendsQuotaBucketDTO, readings []trendsQuo
 			if at == right.at {
 				return right.used
 			}
-			if right.used < left.used {
+			if right.isReset || right.used < left.used {
 				return left.used
-			} // An observed reset is a step, not negative consumption.
-			net, requests := trendsQuotaWeights(buckets, left.at, right.at)
-			partialNet, partialRequests := trendsQuotaWeights(buckets, left.at, at)
+			} // An observed reset or top-up is a step, not negative consumption.
+			totalWeights := trendsQuotaWeights(buckets, bucketCostNanos, bucketCostedRequests, left.at, right.at)
+			partialWeights := trendsQuotaWeights(buckets, bucketCostNanos, bucketCostedRequests, left.at, at)
 			fraction := float64(at-left.at) / float64(right.at-left.at)
-			if net > 0 {
-				fraction = partialNet / net
-			} else if requests > 0 {
-				fraction = partialRequests / requests
+			switch {
+			case totalWeights.requests > 0 && totalWeights.costed >= totalWeights.requests-1e-9 && totalWeights.cost > 0:
+				fraction = partialWeights.cost / totalWeights.cost
+			case totalWeights.net > 0:
+				fraction = partialWeights.net / totalWeights.net
+			case totalWeights.total > 0:
+				fraction = partialWeights.total / totalWeights.total
+			case totalWeights.requests > 0:
+				fraction = partialWeights.requests / totalWeights.requests
 			}
 			return left.used + (right.used-left.used)*min(1, max(0, fraction))
 		}
@@ -1445,8 +2272,13 @@ func fillTrendsQuotaBuckets(buckets []TrendsQuotaBucketDTO, readings []trendsQuo
 	}
 }
 
-func trendsQuotaWeights(buckets []TrendsQuotaBucketDTO, fromMS, toMS int64) (net, requests float64) {
-	for _, bucket := range buckets {
+type trendsQuotaWeightSum struct {
+	cost, costed, net, total, requests float64
+}
+
+func trendsQuotaWeights(buckets []TrendsQuotaBucketDTO, bucketCostNanos, bucketCostedRequests []int64, fromMS, toMS int64) trendsQuotaWeightSum {
+	var sum trendsQuotaWeightSum
+	for i, bucket := range buckets {
 		if bucket.IsForecast || bucket.StartMS >= toMS {
 			break
 		}
@@ -1455,8 +2287,13 @@ func trendsQuotaWeights(buckets []TrendsQuotaBucketDTO, fromMS, toMS int64) (net
 			continue
 		}
 		weight := float64(overlap) / float64(bucket.EndMS-bucket.StartMS)
-		net += weight * float64(bucket.NetTokens)
-		requests += weight * float64(bucket.Requests)
+		sum.net += weight * float64(bucket.NetTokens)
+		sum.total += weight * float64(bucket.TotalTokens)
+		sum.requests += weight * float64(bucket.Requests)
+		if i < len(bucketCostNanos) {
+			sum.cost += weight * float64(bucketCostNanos[i])
+			sum.costed += weight * float64(bucketCostedRequests[i])
+		}
 	}
-	return net, requests
+	return sum
 }

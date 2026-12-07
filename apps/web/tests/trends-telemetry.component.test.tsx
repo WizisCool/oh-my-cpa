@@ -24,12 +24,12 @@ function quotaWindow(id: string, patch: Partial<TrendsQuotaWindow> = {}): Trends
   return {
     window_id: id, label: id === '5h' ? '5-hour' : 'Weekly', period_hours: id === '5h' ? 5 : 168,
     cycle_start_ms: 0, cycle_reset_ms: 5 * HOUR, used_percent: 60, remaining_percent: 40,
-    status: 'projected_exhaust', projected_exhaust_at_ms: 3 * HOUR, projected_end_percent: 140, burn_rate_per_hour: 30,
+    status: 'projected_exhaust', projected_exhaust_at_ms: 3 * HOUR, projected_end_percent: 100, burn_rate_per_hour: 30,
     current_requests: 30, current_net_tokens: 9000, current_total_tokens: 12000, current_cost_nanos: 0,
     buckets: [
       { start_ms: 0, end_ms: HOUR, used_percent: 25, delta_percent: 25, requests: 10, net_tokens: 3000, total_tokens: 4000, is_forecast: false },
       { start_ms: HOUR, end_ms: 2 * HOUR, used_percent: 60, delta_percent: 35, requests: 20, net_tokens: 6000, total_tokens: 8000, is_forecast: false },
-      { start_ms: 2 * HOUR, end_ms: 5 * HOUR, used_percent: 140, delta_percent: 80, requests: 0, net_tokens: 0, total_tokens: 0, is_forecast: true },
+      { start_ms: 2 * HOUR, end_ms: 5 * HOUR, used_percent: 100, delta_percent: 40, requests: 0, net_tokens: 0, total_tokens: 0, is_forecast: true },
     ],
     cycles: [],
     ...patch,
@@ -692,7 +692,7 @@ describe('trends telemetry & failure attribution', () => {
               remaining_percent: 28,
               status: 'projected_exhaust',
               projected_exhaust_at_ms: 2 * HOUR + 45 * 60_000,
-              projected_end_percent: 150,
+              projected_end_percent: 100,
               burn_rate_per_hour: 36,
             }),
             QUOTA.items[0]!.windows[1]!,

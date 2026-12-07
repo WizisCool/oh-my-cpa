@@ -293,8 +293,13 @@ func TestTrendsQuotaCyclesForecastAndPhysicalUsage(t *testing.T) {
 	if limited.ExhaustedAtMS == nil || *limited.ExhaustedAtMS != start.Add(3*time.Hour).UnixMilli() || limited.CurrentRequests != 3 || limited.CurrentNetTokens != 90 || limited.CurrentTotalTokens != 360 {
 		t.Fatalf("earliest exhaustion and pre-limit usage=%+v", limited)
 	}
-	if len(forecast.Buckets) != 20 || forecast.ProjectedEndPercent == nil || *forecast.ProjectedEndPercent <= 100 || forecast.ProjectedExhaustAtMS == nil || *forecast.ProjectedExhaustAtMS >= reset.UnixMilli() || forecast.BurnRatePerHour == nil || *forecast.BurnRatePerHour < 20 {
-		t.Fatalf("forecast should pass 100 before reset=%+v", forecast)
+	if len(forecast.Buckets) != 20 || forecast.ProjectedEndPercent == nil || *forecast.ProjectedEndPercent != 100 || forecast.ProjectedExhaustAtMS == nil || *forecast.ProjectedExhaustAtMS >= reset.UnixMilli() || forecast.BurnRatePerHour == nil || *forecast.BurnRatePerHour < 20 {
+		t.Fatalf("forecast should reach 100%% cap before reset=%+v", forecast)
+	}
+	for i, point := range forecast.Buckets {
+		if point.UsedPercent > 100 {
+			t.Fatalf("forecast bucket %d exceeded 100%% ceiling: %+v", i, point)
+		}
 	}
 	if idle.ProjectedEndPercent == nil || *idle.ProjectedEndPercent >= 35 || idle.Status != "underutilized" {
 		t.Fatalf("low use should remain below 35%%=%+v", idle)
@@ -1587,5 +1592,854 @@ func TestTrendsQuotaTieBreakOrderAndCaseInsensitiveEndpointPartition(t *testing.
 	if win.CurrentNetTokens != 120 || win.CurrentTotalTokens != 160 {
 		t.Fatalf("case-insensitive /v1/MESSAGES partition mismatch: net=%d total=%d, want net=120 total=160",
 			win.CurrentNetTokens, win.CurrentTotalTokens)
+	}
+}
+
+func TestTrendsQuotaForecastAlgorithmAccuracyAndEdgeCases(t *testing.T) {
+	t.Parallel()
+	const (
+		minMS  = int64(time.Minute / time.Millisecond)
+		hourMS = repository.HourBucketMS
+		dayMS  = repository.DayBucketMS
+	)
+	pt := func(at int64, used float64) trendsQuotaPoint { return trendsQuotaPoint{at: at, used: used} }
+
+	t.Run("steady 5h linear burn is exact", func(t *testing.T) {
+		res := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: 3 * hourMS, actualEndMS: 3 * hourMS,
+			usedPercent: 60,
+			points:      []trendsQuotaPoint{pt(hourMS, 20), pt(2*hourMS, 40), pt(3*hourMS, 60)},
+		})
+		if res.burnRatePerHour == nil || math.Abs(*res.burnRatePerHour-20) > 1e-6 {
+			t.Fatalf("steady rate=%v, want 20", res.burnRatePerHour)
+		}
+		if res.projectedEndPercent == nil || math.Abs(*res.projectedEndPercent-100) > 1e-6 {
+			t.Fatalf("steady projected end=%v, want 100", res.projectedEndPercent)
+		}
+	})
+
+	t.Run("7d short header burst does not panic-extrapolate", func(t *testing.T) {
+		pts := []trendsQuotaPoint{pt(dayMS, 10), pt(2*dayMS, 20), pt(3*dayMS, 30)}
+		for i := int64(1); i <= 10; i++ {
+			pts = append(pts, pt(3*dayMS+i*minMS, 30+float64(i)*0.5))
+		}
+		now := 3*dayMS + 10*minMS
+		res := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 7 * dayMS, observedAtMS: now, actualEndMS: now,
+			usedPercent: 35, points: pts,
+		})
+		if res.burnRatePerHour == nil || *res.burnRatePerHour < 0.40 || *res.burnRatePerHour > 0.70 {
+			t.Fatalf("7d short burst rate=%v, want calm ~0.53%%/h", res.burnRatePerHour)
+		}
+		if res.status == trendsQuotaProjectedExhaust || res.projectedEndPercent == nil || *res.projectedEndPercent >= 100 {
+			t.Fatalf("7d short burst must not false-alarm exhaustion: %+v", res)
+		}
+	})
+
+	t.Run("5h idle heartbeat tail decays smoothly instead of zeroing out", func(t *testing.T) {
+		pts := []trendsQuotaPoint{pt(hourMS, 30), pt(2*hourMS, 60)}
+		for i := int64(1); i <= 9; i++ {
+			pts = append(pts, pt(2*hourMS+i*5*minMS, 60))
+		}
+		now := 2*hourMS + 45*minMS
+		res := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: now, actualEndMS: now,
+			usedPercent: 60, points: pts,
+		})
+		if res.burnRatePerHour == nil || *res.burnRatePerHour < 10 || *res.burnRatePerHour > 20 {
+			t.Fatalf("5h heartbeat tail rate=%v, want smooth decay in [10,20]%%/h", res.burnRatePerHour)
+		}
+	})
+
+	t.Run("7d diurnal workday-night cycle stays unbiased at end-of-day and morning", func(t *testing.T) {
+		var pts []trendsQuotaPoint
+		for d := int64(0); d < 3; d++ {
+			pts = append(pts, pt(d*dayMS+10*hourMS, float64(d)*12))
+			for h := int64(1); h <= 8; h++ {
+				pts = append(pts, pt(d*dayMS+(10+h)*hourMS, float64(d)*12+float64(h)*1.5))
+			}
+		}
+		evening := 2*dayMS + 18*hourMS
+		resEvening := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 7 * dayMS, observedAtMS: evening, actualEndMS: evening,
+			usedPercent: 36, points: pts,
+		})
+		morning := 3*dayMS + 9*hourMS
+		ptsMorning := append(slices.Clone(pts), pt(morning, 36))
+		resMorning := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 7 * dayMS, observedAtMS: morning, actualEndMS: morning,
+			usedPercent: 36, points: ptsMorning,
+		})
+		for label, res := range map[string]trendsQuotaForecastResult{"evening": resEvening, "morning": resMorning} {
+			if res.burnRatePerHour == nil || math.Abs(*res.burnRatePerHour-0.5) > 0.08 {
+				t.Fatalf("diurnal %s rate=%v, want ~0.50%%/h", label, res.burnRatePerHour)
+			}
+			if res.status != trendsQuotaNormal {
+				t.Fatalf("diurnal %s should remain normal, got %+v", label, res)
+			}
+		}
+	})
+
+	t.Run("7d slow integer-quantized burn with 5m heartbeats recovers true pace", func(t *testing.T) {
+		pts := []trendsQuotaPoint{pt(10*hourMS, 5), pt(20*hourMS, 10)}
+		for i := int64(1); i <= 48; i++ {
+			at := 20*hourMS + i*5*minMS
+			used := math.Floor(10 + float64(i*5)/60.0*0.5)
+			pts = append(pts, pt(at, used))
+		}
+		res := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 7 * dayMS, observedAtMS: 24 * hourMS, actualEndMS: 24 * hourMS,
+			usedPercent: 12, points: pts,
+		})
+		if res.burnRatePerHour == nil || math.Abs(*res.burnRatePerHour-0.5) > 0.05 {
+			t.Fatalf("quantized slow burn rate=%v, want ~0.50%%/h", res.burnRatePerHour)
+		}
+	})
+
+	t.Run("7d regime shift and final-hours sprint detect exhaustion", func(t *testing.T) {
+		shift := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 7 * dayMS, observedAtMS: 4 * dayMS, actualEndMS: 4 * dayMS,
+			usedPercent: 60,
+			points:      []trendsQuotaPoint{pt(dayMS, 5), pt(2*dayMS, 10), pt(3*dayMS, 35), pt(4*dayMS, 60)},
+		})
+		if shift.status != trendsQuotaProjectedExhaust || shift.burnRatePerHour == nil || *shift.burnRatePerHour < 0.75 {
+			t.Fatalf("7d regime shift should project exhaustion: %+v", shift)
+		}
+
+		sprintEnd := 7*dayMS - 3*hourMS
+		sprint := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 7 * dayMS, observedAtMS: sprintEnd, actualEndMS: sprintEnd,
+			usedPercent: 92,
+			points: []trendsQuotaPoint{
+				pt(dayMS, 14), pt(2*dayMS, 28), pt(3*dayMS, 42),
+				pt(4*dayMS, 56), pt(5*dayMS, 70), pt(6*dayMS, 82),
+				pt(7*dayMS-5*hourMS, 82), pt(sprintEnd, 92),
+			},
+		})
+		if sprint.status != trendsQuotaProjectedExhaust || sprint.projectedEndPercent == nil || *sprint.projectedEndPercent != 100 || sprint.projectedExhaustAtMS == nil || *sprint.projectedExhaustAtMS >= 7*dayMS {
+			t.Fatalf("7d final-hours sprint should project exhaustion capped at 100%%: %+v", sprint)
+		}
+
+		// Early-week imminent exhaustion (5d23h left, already at 96.8% with recent surge 65%->96.8% in 4h):
+		// diurnal pace alone (~3.8%/h) underestimates active sprint (~7.95%/h); upward imminent-exhaustion blend
+		// pulls ETA closer to reality while keeping rate bounded.
+		imminentNow := 25 * hourMS
+		imminent := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 7 * dayMS, observedAtMS: imminentNow, actualEndMS: imminentNow,
+			usedPercent: 96.8,
+			points: []trendsQuotaPoint{
+				pt(12*hourMS, 40), pt(21*hourMS, 65), pt(23*hourMS, 80), pt(imminentNow, 96.8),
+			},
+		})
+		if imminent.status != trendsQuotaProjectedExhaust || imminent.burnRatePerHour == nil || *imminent.burnRatePerHour <= 4.5 {
+			t.Fatalf("imminent exhaustion during active surge should blend upward above 24h average, got %+v", imminent)
+		}
+
+		// Non-reset upstream revision drop (e.g. 96.8% -> 94.5%, <10pp and <25%) must not split the segment
+		// or suppress forecast as a fake mid-cycle reset.
+		revisionDrop := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 7 * dayMS, observedAtMS: 25 * hourMS, actualEndMS: 25 * hourMS,
+			usedPercent: 94.5,
+			points: []trendsQuotaPoint{
+				pt(12*hourMS, 45), pt(24*hourMS, 96.8), pt(25*hourMS, 94.5),
+			},
+		})
+		if revisionDrop.burnRatePerHour == nil || *revisionDrop.burnRatePerHour < 3.0 {
+			t.Fatalf("minor upstream downward revision (96.8%%->94.5%%) must not trigger mid-cycle reset split: %+v", revisionDrop)
+		}
+	})
+
+	t.Run("single reading anchors at cycle start while early noise is suppressed", func(t *testing.T) {
+		single := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: 2 * hourMS, actualEndMS: 2 * hourMS,
+			usedPercent: 40, points: []trendsQuotaPoint{pt(2*hourMS, 40)},
+		})
+		if single.burnRatePerHour == nil || math.Abs(*single.burnRatePerHour-20) > 1e-6 {
+			t.Fatalf("single mid-cycle reading rate=%v, want 20", single.burnRatePerHour)
+		}
+
+		early5h := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: 30_000, actualEndMS: 30_000,
+			usedPercent: 1, points: []trendsQuotaPoint{pt(30_000, 1)},
+		})
+		if early5h.burnRatePerHour != nil {
+			t.Fatalf("30s 1%% reading on 5h must suppress forecast, got %+v", early5h)
+		}
+
+		early7dStep := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 7 * dayMS, observedAtMS: 15 * minMS, actualEndMS: 15 * minMS,
+			usedPercent: 20, points: []trendsQuotaPoint{pt(15*minMS, 20)},
+		})
+		if early7dStep.burnRatePerHour != nil {
+			t.Fatalf("15m 20%% step on 7d must suppress forecast, got %+v", early7dStep)
+		}
+	})
+
+	t.Run("warmup leading zero prefix trimmed only on sustained non-trivial burn", func(t *testing.T) {
+		warmupHeavy := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: 3*hourMS + 30*minMS, actualEndMS: 3*hourMS + 30*minMS,
+			usedPercent: 25,
+			points:      []trendsQuotaPoint{pt(hourMS, 0), pt(3*hourMS, 0), pt(3*hourMS+30*minMS, 25)},
+		})
+		if warmupHeavy.burnRatePerHour == nil || math.Abs(*warmupHeavy.burnRatePerHour-50) > 0.1 {
+			t.Fatalf("warmup-started active session rate=%v, want ~50%%/h", warmupHeavy.burnRatePerHour)
+		}
+
+		trickle := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: 3*hourMS + 15*minMS, actualEndMS: 3*hourMS + 15*minMS,
+			usedPercent: 1,
+			points:      []trendsQuotaPoint{pt(3*hourMS, 0), pt(3*hourMS+15*minMS, 1)},
+		})
+		if trickle.burnRatePerHour == nil || *trickle.burnRatePerHour > 2.5 {
+			t.Fatalf("1%% rounding tick after 3h idle must not trim leading zero: %+v", trickle)
+		}
+	})
+
+	t.Run("mid-cycle reset isolates post-reset segment and sub-1% dip stays smooth", func(t *testing.T) {
+		postResetOne := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: 2*hourMS + 30*minMS, actualEndMS: 2*hourMS + 30*minMS,
+			usedPercent: 5,
+			points:      []trendsQuotaPoint{pt(hourMS, 50), pt(2*hourMS, 80), pt(2*hourMS+30*minMS, 5)},
+		})
+		if postResetOne.burnRatePerHour != nil {
+			t.Fatalf("single point after mid-cycle reset must not anchor at cycle_start: %+v", postResetOne)
+		}
+
+		postResetTwo := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: 3*hourMS + 30*minMS, actualEndMS: 3*hourMS + 30*minMS,
+			usedPercent: 25,
+			points:      []trendsQuotaPoint{pt(hourMS, 50), pt(2*hourMS, 80), pt(2*hourMS+30*minMS, 5), pt(3*hourMS+30*minMS, 25)},
+		})
+		if postResetTwo.burnRatePerHour == nil || math.Abs(*postResetTwo.burnRatePerHour-20) > 1e-6 {
+			t.Fatalf("post-reset segment rate=%v, want 20%%/h", postResetTwo.burnRatePerHour)
+		}
+
+		minorDip := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: 2 * hourMS, actualEndMS: 2 * hourMS,
+			usedPercent: 39.6,
+			points:      []trendsQuotaPoint{pt(hourMS, 20), pt(90*minMS, 40.2), pt(2*hourMS, 39.6)},
+		})
+		if minorDip.burnRatePerHour == nil || *minorDip.burnRatePerHour < 15 || *minorDip.burnRatePerHour > 25 {
+			t.Fatalf("sub-1%% rounding dip must stay smooth without resetting segment: %+v", minorDip)
+		}
+	})
+
+	t.Run("post-observation physical traffic updates rate while guarding external and overflow cases", func(t *testing.T) {
+		snapPhys := TrendsUsageTotalsDTO{
+			TrendsUsageGroupMeasuresDTO: TrendsUsageGroupMeasuresDTO{Requests: 10, NetTokens: 100_000, TotalTokens: 150_000, CostNanos: 1_000_000},
+			CostedRequests:              10,
+		}
+		// Local idle gap (0 requests in [1h, 3h]) decays rate cleanly.
+		localIdle := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: hourMS, actualEndMS: 3 * hourMS,
+			usedPercent: 30, points: []trendsQuotaPoint{pt(hourMS, 30)},
+			snapshotPhysical: snapPhys,
+		})
+		if localIdle.burnRatePerHour == nil || *localIdle.burnRatePerHour >= 10 {
+			t.Fatalf("local 2h idle gap should decay rate below 10%%/h, got %v", localIdle.burnRatePerHour)
+		}
+
+		// Local active post-observation traffic at same pace preserves 30%/h.
+		postSamePace := TrendsUsageTotalsDTO{
+			TrendsUsageGroupMeasuresDTO: TrendsUsageGroupMeasuresDTO{Requests: 20, NetTokens: 200_000, TotalTokens: 300_000, CostNanos: 2_000_000},
+			CostedRequests:              20,
+		}
+		localActive := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: hourMS, actualEndMS: 3 * hourMS,
+			usedPercent: 30, points: []trendsQuotaPoint{pt(hourMS, 30)},
+			snapshotPhysical: snapPhys, postPhysical: postSamePace,
+		})
+		if localActive.burnRatePerHour == nil || math.Abs(*localActive.burnRatePerHour-30) > 1e-6 {
+			t.Fatalf("local active same-pace gap rate=%v, want 30%%/h", localActive.burnRatePerHour)
+		}
+
+		// Mixed-external 1000x token ratio is capped instead of exploding.
+		hugePost := TrendsUsageTotalsDTO{
+			TrendsUsageGroupMeasuresDTO: TrendsUsageGroupMeasuresDTO{Requests: 10, NetTokens: 100_000_000, TotalTokens: 100_000_000},
+		}
+		capped := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: hourMS, actualEndMS: 2 * hourMS,
+			usedPercent: 20, points: []trendsQuotaPoint{pt(hourMS, 20)},
+			snapshotPhysical: TrendsUsageTotalsDTO{TrendsUsageGroupMeasuresDTO: TrendsUsageGroupMeasuresDTO{Requests: 3, NetTokens: 100, TotalTokens: 100}},
+			postPhysical:     hugePost,
+		})
+		if capped.burnRatePerHour == nil || *capped.burnRatePerHour > 60 {
+			t.Fatalf("mixed-external post-observation spike must stay bounded, got %v", capped.burnRatePerHour)
+		}
+
+		// External-only credential (0 snapshotPhysical requests, used > 0) does not decay on 0 local post requests.
+		external := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: hourMS, actualEndMS: 3 * hourMS,
+			usedPercent: 30, points: []trendsQuotaPoint{pt(hourMS, 30)},
+		})
+		if external.burnRatePerHour == nil || math.Abs(*external.burnRatePerHour-30) > 1e-6 {
+			t.Fatalf("external-only credential must not decay on 0 local requests: %v", external.burnRatePerHour)
+		}
+
+		// Feature window does not decay on 0 local post requests.
+		feature := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: hourMS, actualEndMS: 3 * hourMS,
+			usedPercent: 30, points: []trendsQuotaPoint{pt(hourMS, 30)},
+			isFeature: true,
+		})
+		if feature.burnRatePerHour == nil || math.Abs(*feature.burnRatePerHour-30) > 1e-6 {
+			t.Fatalf("feature window must not decay on 0 local requests: %v", feature.burnRatePerHour)
+		}
+
+		// Tiny positive rate never overflows int64 ProjectedExhaustAtMS.
+		tiny := computeTrendsQuotaForecast(trendsQuotaForecastInput{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, observedAtMS: 2 * hourMS, actualEndMS: 2 * hourMS,
+			usedPercent: 1e-12, points: []trendsQuotaPoint{pt(2*hourMS, 1e-12)},
+		})
+		if tiny.projectedExhaustAtMS != nil {
+			t.Fatalf("astronomical exhaustion ETA should be omitted without int64 overflow, got %d", *tiny.projectedExhaustAtMS)
+		}
+	})
+
+	t.Run("bucket fill stays monotonic across sub-1% final dip and mid-cycle reset scales post-reset delta", func(t *testing.T) {
+		rate := 10.0
+		buckets := trendsQuotaGrid(0, 5*hourMS, 2*hourMS, time.UTC)
+		win := TrendsQuotaWindowDTO{
+			CycleStartMS:    0,
+			CycleResetMS:    5 * hourMS,
+			UsedPercent:     49.8,
+			BurnRatePerHour: &rate,
+		}
+		fillTrendsQuotaBuckets(buckets, nil, nil, []trendsQuotaPoint{pt(hourMS, 50.4), pt(2*hourMS, 49.8)}, win, 2*hourMS)
+		var prev float64
+		for i, b := range buckets {
+			if b.UsedPercent < prev-1e-9 || b.DeltaPercent < 0 {
+				t.Fatalf("bucket %d non-monotonic after sub-1%% final dip: prev=%v cur=%+v", i, prev, b)
+			}
+			prev = b.UsedPercent
+		}
+		if math.Abs(buckets[7].UsedPercent-49.8) > 1e-6 {
+			t.Fatalf("measured divider bucket should land on authoritative 49.8%%, got %v", buckets[7].UsedPercent)
+		}
+		if math.Abs(buckets[len(buckets)-1].UsedPercent-(49.8+30.0)) > 1e-6 {
+			t.Fatalf("forecast end bucket should project to 79.8%%, got %v", buckets[len(buckets)-1].UsedPercent)
+		}
+
+		// Prior cycle with mid-cycle reset (80% -> 5% -> 25%) scales only the post-reset 20% climb (10 reqs -> 50 full),
+		// not the 110 cumulative requests across the reset.
+		lastPt, resetBase := trendsQuotaCycleMeasurement([]quota.CalibrationPoint{
+			{ObservedAtMS: hourMS, UsedPercent: 80, Requests: 100, Tokens: 100_000},
+			{ObservedAtMS: 2 * hourMS, UsedPercent: 5, Requests: 100, Tokens: 100_000},
+			{ObservedAtMS: 3 * hourMS, UsedPercent: 25, Requests: 110, Tokens: 110_000},
+		})
+		if resetBase == nil {
+			t.Fatalf("expected resetBase on mid-cycle reset prior cycle")
+		}
+		priorDTO := trendsQuotaPriorCycle(trendsQuotaPriorCycleAcc{
+			cycleStartMS: 0, cycleResetMS: 5 * hourMS, measuredToMS: 3 * hourMS,
+			resetBase: resetBase, lastPoint: lastPt,
+		}, TrendsUsageTotalsDTO{TrendsUsageGroupMeasuresDTO: TrendsUsageGroupMeasuresDTO{Requests: 110, TotalTokens: 110_000}}, false, true)
+		if priorDTO.FullRequests == nil || *priorDTO.FullRequests != 50 {
+			t.Fatalf("expected post-reset scaled FullRequests=50, got %+v", priorDTO)
+		}
+	})
+}
+
+func TestTrendsQuotaEdgeCasesCarriedObservedDerivedJitterAndOvershoot(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
+	now := start.Add(3 * time.Hour)
+	const (
+		authCarried = "trends-quota-carried"
+		authKimi    = "trends-quota-kimi-jitter"
+		authEarly   = "trends-quota-early"
+		authCost    = "trends-quota-cost-interp"
+	)
+	client, baseURL, repo := startDashboardTestServer(t, trendsAuthFilesHandler([]map[string]any{
+		{"auth_index": authCarried, "name": "carried.json", "type": "claude", "provider": "claude", "account_type": "oauth"},
+		{"auth_index": authKimi, "name": "kimi.json", "type": "kimi", "provider": "kimi", "account_type": "oauth"},
+		{"auth_index": authEarly, "name": "early.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+		{"auth_index": authCost, "name": "cost.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+	}, nil), func(handler *Handler) { handler.nowFn = func() time.Time { return now } })
+	ctx := context.Background()
+
+	// 1. Carried seven_day window retains its own per-window ObservedAtMS across 10 five_hour header updates
+	//    and historical stale/error snapshots are excluded from the trajectory.
+	weekReset := start.Add(7 * 24 * time.Hour).UnixMilli()
+	fiveReset := start.Add(5 * time.Hour).UnixMilli()
+	weekPeriod, fivePeriod := 168.0, 5.0
+	tWeek1 := start.Add(time.Hour).UnixMilli()
+	tWeek2 := start.Add(2 * time.Hour).UnixMilli()
+	saveCarried := func(id string, snapAt int64, status string, fiveUsed, weekUsed float64, weekObs *int64) {
+		raw, _ := json.Marshal([]quota.QuotaWindow{
+			{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &fivePeriod, UsedPercent: &fiveUsed, ResetAtMS: &fiveReset, ResetAccuracy: "exact"},
+			{ID: "seven_day", Scope: "standard", Kind: "weekly", PeriodHours: &weekPeriod, UsedPercent: &weekUsed, ResetAtMS: &weekReset, ResetAccuracy: "exact", ObservedAtMS: weekObs},
+		})
+		if err := repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			ID: id, AuthIndex: authCarried, Provider: "claude", Status: status,
+			ObservedAtMS: snapAt, CreatedAtMS: snapAt, WindowsJSON: string(raw),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveCarried("carried-1", tWeek1, "healthy", 10, 5, nil)
+	saveCarried("carried-err", tWeek1+30*60_000, "error", 95, 95, nil) // corrupted error snapshot must be ignored
+	saveCarried("carried-2", tWeek2, "healthy", 30, 10, nil)
+	// 10 rapid five_hour header updates carrying seven_day's older ObservedAtMS = tWeek2.
+	for i := int64(1); i <= 10; i++ {
+		at := tWeek2 + i*5*60_000
+		saveCarried(fmt.Sprintf("carried-hdr-%d", i), at, "healthy", 30+float64(i)*5, 10, &tWeek2)
+	}
+
+	// 2. Non-capacity provider (kimi, live < 0) with derived reset jitter (±4s across polls).
+	//    Accelerating curve (5% -> 25% -> 75%) distinguishes 3-reading CT-EWMA (>35%/h) from
+	//    the single-reading cycle-start fallback (75%/3h = 25%/h) if jittered readings were dropped.
+	kimiResetBase := start.Add(5 * time.Hour).UnixMilli()
+	for i, step := range []struct {
+		offset time.Duration
+		jitter int64
+		used   float64
+	}{
+		{time.Hour, -3000, 5},
+		{2 * time.Hour, 4000, 25},
+		{3 * time.Hour, 0, 75},
+	} {
+		used := step.used
+		resetMS := kimiResetBase + step.jitter
+		raw, _ := json.Marshal([]quota.QuotaWindow{
+			{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &fivePeriod, UsedPercent: &used, ResetAtMS: &resetMS, ResetAccuracy: "derived"},
+		})
+		at := start.Add(step.offset).UnixMilli()
+		if err := repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			ID: fmt.Sprintf("kimi-%d", i), AuthIndex: authKimi, Provider: "kimi", Status: "healthy",
+			ObservedAtMS: at, CreatedAtMS: at, WindowsJSON: string(raw),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 3. Brand-new cycle 30 seconds in at 1%: must suppress burn rate and omit forecast buckets.
+	earlyReset := now.Add(5*time.Hour - 30*time.Second).UnixMilli()
+	earlyUsed := 1.0
+	earlyRaw, _ := json.Marshal([]quota.QuotaWindow{
+		{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &fivePeriod, UsedPercent: &earlyUsed, ResetAtMS: &earlyReset, ResetAccuracy: "exact"},
+	})
+	if err := repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		ID: "early-snap", AuthIndex: authEarly, Provider: "codex", Status: "healthy",
+		ObservedAtMS: now.UnixMilli(), CreatedAtMS: now.UnixMilli(), WindowsJSON: string(earlyRaw),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Cost-weighted bucket interpolation: equal net tokens in two buckets, 9:1 CostNanos ratio.
+	for _, row := range []struct {
+		key       string
+		at        time.Time
+		model     string
+		costNanos int64
+	}{
+		{"cost-cheap", start.Add(10 * time.Minute), "gpt-mini", 1_000_000},
+		{"cost-expensive", start.Add(40 * time.Minute), "gpt-pro", 9_000_000},
+	} {
+		if _, err := repo.SQL().ExecContext(ctx,
+			`INSERT INTO usage_events (instance_id, event_key, api_group_key, provider, model, auth_index, timestamp_ms, created_at_ms, input_tokens, output_tokens, total_tokens, cost_nanos, pricing_status)
+			 VALUES ('default', ?, 'group', 'codex', ?, ?, ?, ?, 100, 100, 200, ?, 'priced')`,
+			row.key, row.model, authCost, row.at.UnixMilli(), row.at.UnixMilli(), row.costNanos,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	costUsed := 50.0
+	costRaw, _ := json.Marshal([]quota.QuotaWindow{
+		{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &fivePeriod, UsedPercent: &costUsed, ResetAtMS: &fiveReset, ResetAccuracy: "exact"},
+	})
+	if err := repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		ID: "cost-snap", AuthIndex: authCost, Provider: "codex", Status: "healthy",
+		ObservedAtMS: start.Add(time.Hour).UnixMilli(), CreatedAtMS: start.Add(time.Hour).UnixMilli(), WindowsJSON: string(costRaw),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify carried window & stale/error snapshot filtering & unclamped forecast overshoot.
+	carriedResp := trendsTestRead[TrendsQuotaResponseDTO](t, client, baseURL+"/omc/api/v1/management/trends/quota?auth_index="+authCarried)
+	var fiveWin, weekWin *TrendsQuotaWindowDTO
+	for i := range carriedResp.Items[0].Windows {
+		w := &carriedResp.Items[0].Windows[i]
+		if w.WindowID == "five_hour" {
+			fiveWin = w
+		} else if w.WindowID == "seven_day" {
+			weekWin = w
+		}
+	}
+	if fiveWin == nil || weekWin == nil {
+		t.Fatalf("missing windows: %+v", carriedResp.Items[0].Windows)
+	}
+	// seven_day was observed at tWeek1 (5%) and tWeek2 (10%) — not flattened to 0%/h by five_hour headers,
+	// and not corrupted by the 95% error snapshot.
+	if weekWin.BurnRatePerHour == nil || math.Abs(*weekWin.BurnRatePerHour-5.0) > 0.25 {
+		t.Fatalf("carried seven_day burn rate=%v, want ~5.0%%/h", weekWin.BurnRatePerHour)
+	}
+	// Unexhausted five_hour forecast buckets cap at 100% while still projecting exhaustion before reset.
+	if fiveWin.ProjectedEndPercent == nil || *fiveWin.ProjectedEndPercent != 100 || fiveWin.ProjectedExhaustAtMS == nil || *fiveWin.ProjectedExhaustAtMS >= fiveReset {
+		t.Fatalf("expected five_hour to project exhaustion before reset capped at 100%%, got %+v", fiveWin)
+	}
+	for i, b := range fiveWin.Buckets {
+		if b.UsedPercent > 100 {
+			t.Fatalf("five_hour bucket %d exceeded 100%% ceiling: %+v", i, b)
+		}
+	}
+	lastFiveBucket := fiveWin.Buckets[len(fiveWin.Buckets)-1]
+	if !lastFiveBucket.IsForecast || math.Abs(lastFiveBucket.UsedPercent-*fiveWin.ProjectedEndPercent) > 1e-6 {
+		t.Fatalf("final forecast bucket used=%v must match ProjectedEndPercent=%v", lastFiveBucket.UsedPercent, *fiveWin.ProjectedEndPercent)
+	}
+
+	// Verify Kimi derived reset jitter matches all 3 readings (>35%/h vs 25%/h fallback) and caps at 100%.
+	kimiWin := trendsTestRead[TrendsQuotaResponseDTO](t, client, baseURL+"/omc/api/v1/management/trends/quota?auth_index="+authKimi).Items[0].Windows[0]
+	if kimiWin.BurnRatePerHour == nil || *kimiWin.BurnRatePerHour <= 35 || kimiWin.Status != trendsQuotaProjectedExhaust || kimiWin.ProjectedExhaustAtMS == nil || *kimiWin.ProjectedExhaustAtMS >= kimiWin.CycleResetMS {
+		t.Fatalf("kimi derived-jitter window must include jittered readings (>35%%/h) and project exhaustion, got %+v", kimiWin)
+	}
+	lastKimiBucket := kimiWin.Buckets[len(kimiWin.Buckets)-1]
+	if !lastKimiBucket.IsForecast || lastKimiBucket.UsedPercent != 100 {
+		t.Fatalf("kimi forecast bucket should cap cleanly at 100%%, got %+v", lastKimiBucket)
+	}
+
+	// Verify early-cycle suppression omits forecast buckets cleanly instead of drawing a flat amber line.
+	earlyWin := trendsTestRead[TrendsQuotaResponseDTO](t, client, baseURL+"/omc/api/v1/management/trends/quota?auth_index="+authEarly).Items[0].Windows[0]
+	if earlyWin.BurnRatePerHour != nil || earlyWin.ProjectedEndPercent != nil || earlyWin.ProjectedExhaustAtMS != nil {
+		t.Fatalf("early 30s 1%% window must omit forecast figures, got %+v", earlyWin)
+	}
+	for _, b := range earlyWin.Buckets {
+		if b.IsForecast {
+			t.Fatalf("window with nil BurnRatePerHour must not emit forecast buckets: %+v", b)
+		}
+	}
+
+	// Verify cost-weighted interpolation allocates 10% of the 50% climb (5%) to the cheap bucket
+	// and 90% (45%) to the expensive bucket even though both have identical NetTokens.
+	costWin := trendsTestRead[TrendsQuotaResponseDTO](t, client, baseURL+"/omc/api/v1/management/trends/quota?auth_index="+authCost).Items[0].Windows[0]
+	var cheapBucket, expensiveBucket *TrendsQuotaBucketDTO
+	for i := range costWin.Buckets {
+		b := &costWin.Buckets[i]
+		if b.StartMS == start.UnixMilli() {
+			cheapBucket = b
+		} else if b.StartMS == start.Add(30*time.Minute).UnixMilli() {
+			expensiveBucket = b
+		}
+	}
+	if cheapBucket == nil || expensiveBucket == nil || math.Abs(cheapBucket.DeltaPercent-5.0) > 1e-6 || math.Abs(expensiveBucket.DeltaPercent-45.0) > 1e-6 {
+		t.Fatalf("expected 5%%/45%% cost-weighted interpolation across equal-token buckets, got cheap=%+v expensive=%+v", cheapBucket, expensiveBucket)
+	}
+}
+
+func TestTrendsQuotaResetsRechargeCardsAndAccountSwitch(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	now := start.Add(4 * time.Hour)
+	resetMS := start.Add(5 * time.Hour).UnixMilli()
+	period5h := 5.0
+	const (
+		authOwnerSwitch = "trends-quota-owner-switch"
+		authCodexCredit = "trends-quota-codex-credit"
+		authCodexFlat   = "trends-quota-codex-flat-credit"
+		authCreditErr   = "trends-quota-credit-read-error"
+		authClaudeGrant = "trends-quota-claude-grant"
+		authRecharge    = "trends-quota-recharge-card"
+		authPartialTop  = "trends-quota-partial-topup"
+		authPlanUpgrade = "trends-quota-plan-upgrade"
+		authPendingPost = "trends-quota-pending-post-reset"
+	)
+
+	client, baseURL, repo := startDashboardTestServer(t, trendsAuthFilesHandler([]map[string]any{
+		{"auth_index": authOwnerSwitch, "name": "owner.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+		{"auth_index": authCodexCredit, "name": "codex-credit.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+		{"auth_index": authCodexFlat, "name": "codex-flat.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+		{"auth_index": authCreditErr, "name": "credit-err.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+		{"auth_index": authClaudeGrant, "name": "claude-grant.json", "type": "claude", "provider": "claude", "account_type": "oauth"},
+		{"auth_index": authRecharge, "name": "recharge.json", "type": "kimi", "provider": "kimi", "account_type": "oauth"},
+		{"auth_index": authPartialTop, "name": "partial.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+		{"auth_index": authPlanUpgrade, "name": "plan.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+		{"auth_index": authPendingPost, "name": "pending.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+	}, nil), func(handler *Handler) { handler.nowFn = func() time.Time { return now } })
+	ctx := context.Background()
+
+	saveSnap := func(rec repository.QuotaSnapshotRecord, win quota.QuotaWindow) {
+		raw, err := json.Marshal([]quota.QuotaWindow{win})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.WindowsJSON = string(raw)
+		if rec.Status == "" {
+			rec.Status = "healthy"
+		}
+		if rec.CreatedAtMS == 0 {
+			rec.CreatedAtMS = rec.ObservedAtMS
+		}
+		if err := repo.SaveQuotaSnapshot(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f64Ptr := func(v float64) *float64 { return &v }
+
+	// 1. Credential replacement (OwnerFingerprint changes on the same auth_index):
+	//    Old account hit 80%; new account started at 10% and rose to 20% over 1h -> rate ~10%/h.
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "owner-old", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-old",
+		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(80), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "owner-new-1", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-new",
+		ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(10), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "owner-new-2", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-new",
+		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "owner-new-3", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-new",
+		ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(30), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+
+	// 2. Codex reset credit redemption mid-cycle (recovering from 100% exhausted):
+	//    100% (credits=2) -> 0% (credits=1) at t+2h -> 30% at t+3h -> 60% at t+4h.
+	//    Pre-reset requests (1000 tokens) vs post-reset requests (600 tokens) verify active physical capacity isolation.
+	credit2JSON, _ := json.Marshal(quota.CodexResetCreditsInfo{AvailableCount: 2, ApplicableAvailableCount: 2})
+	credit1JSON, _ := json.Marshal(quota.CodexResetCreditsInfo{AvailableCount: 1, ApplicableAvailableCount: 1})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-cr-1", AuthIndex: authCodexCredit, Provider: "codex", ResetCreditsJSON: string(credit2JSON),
+		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(100), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-cr-2", AuthIndex: authCodexCredit, Provider: "codex", ResetCreditsJSON: string(credit1JSON),
+		ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(0), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-cr-3", AuthIndex: authCodexCredit, Provider: "codex", ResetCreditsJSON: string(credit1JSON),
+		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(30), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-cr-4", AuthIndex: authCodexCredit, Provider: "codex", ResetCreditsJSON: string(credit1JSON),
+		ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(60), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	// Pre-reset usage event (t+30m, 1000 net tokens) + post-reset usage event (t+3h30m, 600 net tokens).
+	evPre := eventFor("cr-pre", start.Add(30*time.Minute), usage.TokenStats{InputTokens: 600, OutputTokens: 400, TotalTokens: 1000}, false)
+	evPre.Provider, evPre.AuthIndex, evPre.Model = "codex", authCodexCredit, "gpt-5.4"
+	evPost := eventFor("cr-post", start.Add(210*time.Minute), usage.TokenStats{InputTokens: 400, OutputTokens: 200, TotalTokens: 600}, false)
+	evPost.Provider, evPost.AuthIndex, evPost.Model = "codex", authCodexCredit, "gpt-5.4"
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{evPre, evPost}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2b. Codex reset credit consumed by ID with a flat percentage (20% -> 20% -> 30%):
+	//     Percentage drop alone cannot detect this reset; entitlement detection must split the segment
+	//     and scale ALL capacity fields (FullTotalTokens, FullNetTokens, FullRequests) from the post-reset 1000 tokens.
+	creditIDBeforeJSON, _ := json.Marshal(quota.CodexResetCreditsInfo{
+		AvailableCount: 1, ApplicableAvailableCount: 1,
+		Credits: []quota.CodexResetCredit{{ID: "cr-id-1", Status: "available"}},
+	})
+	creditIDAfterJSON, _ := json.Marshal(quota.CodexResetCreditsInfo{AvailableCount: 0, ApplicableAvailableCount: 0})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-flat-1", AuthIndex: authCodexFlat, Provider: "codex", ResetCreditsJSON: string(creditIDBeforeJSON),
+		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-flat-2", AuthIndex: authCodexFlat, Provider: "codex", ResetCreditsJSON: string(creditIDBeforeJSON),
+		ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-flat-3", AuthIndex: authCodexFlat, Provider: "codex", ResetCreditsJSON: string(creditIDAfterJSON),
+		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-flat-4", AuthIndex: authCodexFlat, Provider: "codex", ResetCreditsJSON: string(creditIDAfterJSON),
+		ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(30), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	evFlatPre := eventFor("cf-pre", start.Add(90*time.Minute), usage.TokenStats{InputTokens: 6000, OutputTokens: 3000, TotalTokens: 9000}, false)
+	evFlatPre.Provider, evFlatPre.AuthIndex, evFlatPre.Model = "codex", authCodexFlat, "gpt-5.4"
+	evFlatPost := eventFor("cf-post", start.Add(210*time.Minute), usage.TokenStats{InputTokens: 600, OutputTokens: 400, TotalTokens: 1000}, false)
+	evFlatPost.Provider, evFlatPost.AuthIndex, evFlatPost.Model = "codex", authCodexFlat, "gpt-5.4"
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{evFlatPre, evFlatPost}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2c. Failed supplementary credit read (Error != "", AvailableCount == 0) must NOT trigger a false reset.
+	creditErrJSON, _ := json.Marshal(quota.CodexResetCreditsInfo{Error: "upstream_500", AvailableCount: 0})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "ce-1", AuthIndex: authCreditErr, Provider: "codex", ResetCreditsJSON: string(credit2JSON),
+		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "ce-2", AuthIndex: authCreditErr, Provider: "codex", ResetCreditsJSON: string(creditErrJSON),
+		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(19.5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "ce-3", AuthIndex: authCreditErr, Provider: "codex", ResetCreditsJSON: string(credit2JSON),
+		ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(40), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+
+	// 3. Claude reset grant consumption with a small sub-1% drop (30% -> 29.5% -> 40%):
+	//    Percentage drop alone is below reset tolerance; entitlement marker must split the segment (~10.5%/h vs ~14%/h).
+	grant1JSON, _ := json.Marshal([]quota.ClaudeResetGrant{{ID: "g1", ResetsLeft: 1, ResetsTotal: 1, Clears: []string{"five_hour"}}})
+	grant0JSON, _ := json.Marshal([]quota.ClaudeResetGrant{{ID: "g1", ResetsLeft: 0, ResetsTotal: 1, Clears: []string{"five_hour"}}})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "claude-gr-1", AuthIndex: authClaudeGrant, Provider: "claude", ResetGrantsJSON: string(grant1JSON),
+		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "claude-gr-2", AuthIndex: authClaudeGrant, Provider: "claude", ResetGrantsJSON: string(grant1JSON),
+		ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(30), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "claude-gr-3", AuthIndex: authClaudeGrant, Provider: "claude", ResetGrantsJSON: string(grant0JSON),
+		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(29.5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "claude-gr-4", AuthIndex: authClaudeGrant, Provider: "claude", ResetGrantsJSON: string(grant0JSON),
+		ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(40), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+
+	// 4. Counted-limit recharge / top-up card (Limit increases from 100 to 200 while cumulative Used stays monotonic):
+	//    20/100 (20%) -> 80/100 (80%) -> [top-up +100] -> 80/200 (40%).
+	//    We query RIGHT AT the 80/200 top-up poll (before any post-top-up poll) to prove pre-top-up history
+	//    was rebased onto Limit=200 (10% -> 40% over 1h) rather than discarded.
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "rc-1", AuthIndex: authRecharge, Provider: "kimi", ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "credits", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, Used: f64Ptr(20), Limit: f64Ptr(100), UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "rc-2", AuthIndex: authRecharge, Provider: "kimi", ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "credits", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, Used: f64Ptr(80), Limit: f64Ptr(100), UsedPercent: f64Ptr(80), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "rc-3", AuthIndex: authRecharge, Provider: "kimi", ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "credits", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, Used: f64Ptr(80), Limit: f64Ptr(200), UsedPercent: f64Ptr(40), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+
+	// 5. Opaque partial recharge drop (80% -> 20% with no counted Limit/Used, then 20% -> 22% over 1h):
+	//    Must isolate post-top-up segment (~2%/h), NOT anchor at cycleStart (which would falsely claim 5.5%/h),
+	//    and suppress false "underutilized" status because a mid-cycle recharge discontinuity happened.
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "pt-1", AuthIndex: authPartialTop, Provider: "codex", ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(80), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "pt-2", AuthIndex: authPartialTop, Provider: "codex", ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "pt-3", AuthIndex: authPartialTop, Provider: "codex", ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(22), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+
+	// 6. Round-trip mid-cycle plan change (plus 10% -> pro 48% -> plus 60% -> plus 70%):
+	//    Must cut off at the latest plan transition (pro 48%) so the earlier plus 10% reading is NOT
+	//    merged into the post-switch plus segment (~10%/h, not ~25%/h).
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "plan-1", AuthIndex: authPlanUpgrade, Provider: "codex", PlanType: "plus", ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(10), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "plan-2", AuthIndex: authPlanUpgrade, Provider: "codex", PlanType: "pro", ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(48), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "plan-3", AuthIndex: authPlanUpgrade, Provider: "codex", PlanType: "plus", ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(60), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "plan-4", AuthIndex: authPlanUpgrade, Provider: "codex", PlanType: "plus", ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(70), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+
+	// 7. Reset to non-zero flat reading (50% -> 5% -> 5%) followed by local requests before upstream refreshes:
+	//    Must withhold premature 0%/h forecast instead of declaring underutilized.
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "pr-1", AuthIndex: authPendingPost, Provider: "codex", ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(50), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "pr-2", AuthIndex: authPendingPost, Provider: "codex", ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "pr-3", AuthIndex: authPendingPost, Provider: "codex", ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	evPending := eventFor("pr-local", start.Add(210*time.Minute), usage.TokenStats{InputTokens: 500, OutputTokens: 300, TotalTokens: 800}, false)
+	evPending.Provider, evPending.AuthIndex, evPending.Model = "codex", authPendingPost, "gpt-5.4"
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{evPending}); err != nil {
+		t.Fatal(err)
+	}
+
+	readWin := func(auth string) TrendsQuotaWindowDTO {
+		t.Helper()
+		resp := trendsTestRead[TrendsQuotaResponseDTO](t, client, baseURL+"/omc/api/v1/management/trends/quota?auth_index="+auth)
+		if len(resp.Items) != 1 || len(resp.Items[0].Windows) != 1 {
+			t.Fatalf("unexpected quota response for %s: %+v", auth, resp)
+		}
+		return resp.Items[0].Windows[0]
+	}
+
+	// Assert 1: Owner switch ignores old 80% account snapshot.
+	ownerWin := readWin(authOwnerSwitch)
+	if ownerWin.BurnRatePerHour == nil || math.Abs(*ownerWin.BurnRatePerHour-10.0) > 0.25 {
+		t.Fatalf("owner switch burn rate=%v, want ~10%%/h", ownerWin.BurnRatePerHour)
+	}
+	if ownerWin.ProjectedEndPercent == nil || math.Abs(*ownerWin.ProjectedEndPercent-40.0) > 0.5 {
+		t.Fatalf("owner switch projected end=%v, want ~40%%", ownerWin.ProjectedEndPercent)
+	}
+
+	// Assert 2: Codex reset credit clears prior 100% exhaustion, computes post-reset burn rate (~30%/h),
+	// caps forecast at 100%, and isolates post-reset FullNetTokens (~1000, not (1000+600)/0.6 = 2667).
+	codexWin := readWin(authCodexCredit)
+	if codexWin.ExhaustedAtMS != nil || codexWin.Status == trendsQuotaLimitReached {
+		t.Fatalf("redeemed Codex credit must clear stale pre-reset exhaustion: %+v", codexWin)
+	}
+	if codexWin.BurnRatePerHour == nil || math.Abs(*codexWin.BurnRatePerHour-30.0) > 0.5 {
+		t.Fatalf("post-credit burn rate=%v, want ~30%%/h", codexWin.BurnRatePerHour)
+	}
+	if codexWin.ProjectedEndPercent == nil || *codexWin.ProjectedEndPercent != 90.0 {
+		t.Fatalf("post-credit projected end=%v, want 90%% (60%% + 1h*30%%/h)", codexWin.ProjectedEndPercent)
+	}
+	if len(codexWin.Cycles) == 0 || codexWin.Cycles[0].FullNetTokens == nil || *codexWin.Cycles[0].FullNetTokens != 1000 {
+		t.Fatalf("post-credit current cycle should estimate FullNetTokens=1000 from post-reset 600 tokens at 60%%, got %+v", codexWin.Cycles)
+	}
+
+	// Assert 2b: Flat-percentage Codex credit redemption isolates post-reset burn rate (~10%/h)
+	// AND scales ALL capacity fields (FullTotalTokens=10000, FullNetTokens=10000, FullRequests=10) from post-reset 1000 tokens over 10%.
+	codexFlatWin := readWin(authCodexFlat)
+	if codexFlatWin.BurnRatePerHour == nil || math.Abs(*codexFlatWin.BurnRatePerHour-10.0) > 0.25 {
+		t.Fatalf("flat-percentage credit redemption burn rate=%v, want ~10%%/h", codexFlatWin.BurnRatePerHour)
+	}
+	if len(codexFlatWin.Cycles) == 0 ||
+		codexFlatWin.Cycles[0].FullTotalTokens == nil || *codexFlatWin.Cycles[0].FullTotalTokens != 10000 ||
+		codexFlatWin.Cycles[0].FullNetTokens == nil || *codexFlatWin.Cycles[0].FullNetTokens != 10000 ||
+		codexFlatWin.Cycles[0].FullRequests == nil || *codexFlatWin.Cycles[0].FullRequests != 10 {
+		t.Fatalf("flat-percentage credit redemption must scale all capacity fields from post-reset segment (10000 tok / 10 req), got %+v", codexFlatWin.Cycles)
+	}
+
+	// Assert 2c: Failed credit read (Error != "") does NOT trigger a false reset split.
+	creditErrWin := readWin(authCreditErr)
+	if creditErrWin.BurnRatePerHour == nil || *creditErrWin.BurnRatePerHour < 10.0 {
+		t.Fatalf("failed credit read must not split segment falsely, got %+v", creditErrWin)
+	}
+
+	// Assert 3: Sub-1% Claude reset grant redemption isolates post-grant 10.5%/h pace cleanly.
+	claudeWin := readWin(authClaudeGrant)
+	if claudeWin.BurnRatePerHour == nil || math.Abs(*claudeWin.BurnRatePerHour-10.5) > 0.25 {
+		t.Fatalf("post-grant Claude burn rate=%v, want ~10.5%%/h", claudeWin.BurnRatePerHour)
+	}
+
+	// Assert 4: Counted-limit recharge card re-normalizes onto the active 200-credit pool RIGHT AT the 80/200 poll.
+	rcWin := readWin(authRecharge)
+	if rcWin.BurnRatePerHour == nil || *rcWin.BurnRatePerHour <= 0 {
+		t.Fatalf("re-normalized recharge card must produce non-nil burn rate right at 80/200 top-up poll, got %+v", rcWin)
+	}
+	for i, b := range rcWin.Buckets {
+		if b.UsedPercent > 100 {
+			t.Fatalf("recharge bucket %d exceeded 100%%: %+v", i, b)
+		}
+	}
+
+	// Assert 5: Opaque partial top-up isolates post-top-up 2%/h pace and does not flag underutilized.
+	ptWin := readWin(authPartialTop)
+	if ptWin.BurnRatePerHour == nil || math.Abs(*ptWin.BurnRatePerHour-2.0) > 0.25 {
+		t.Fatalf("partial top-up burn rate=%v, want ~2%%/h", ptWin.BurnRatePerHour)
+	}
+	if ptWin.Status == trendsQuotaUnderutilized {
+		t.Fatalf("partial top-up window must not be flagged underutilized: %+v", ptWin)
+	}
+
+	// Assert 6: Mid-cycle plan upgrade isolates post-upgrade 10%/h pace cleanly.
+	planWin := readWin(authPlanUpgrade)
+	if planWin.BurnRatePerHour == nil || math.Abs(*planWin.BurnRatePerHour-10.0) > 0.25 {
+		t.Fatalf("plan upgrade burn rate=%v, want ~10%%/h", planWin.BurnRatePerHour)
+	}
+
+	// Assert 7: Pending post-reset local traffic withholds premature 0%/h projection.
+	prWin := readWin(authPendingPost)
+	if prWin.BurnRatePerHour != nil || prWin.ProjectedEndPercent != nil || prWin.Status == trendsQuotaUnderutilized {
+		t.Fatalf("post-reset 0%% with active local requests must withhold projection and avoid underutilized: %+v", prWin)
 	}
 }

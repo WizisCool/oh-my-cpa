@@ -10,7 +10,12 @@ import {
   YAxis,
   usePlotArea,
 } from 'recharts';
-import { ChartContainer, type ChartConfig } from '@/shared/components/ui/chart';
+import {
+  ChartContainer,
+  claimTouchChartDismiss,
+  releaseTouchChartDismiss,
+  type ChartConfig,
+} from '@/shared/components/ui/chart';
 import { TooltipReadout } from '../../../shared/components/common/Tooltip';
 import { useMorphedProps } from '../../../shared/charts/useChartMorph';
 import { clampSparklineTooltipX } from '../../../shared/charts/monotoneSparkline';
@@ -24,6 +29,7 @@ import { useTokenDisplayStyle } from '../../../shared/types/tokenDisplayContext'
 import { formatTokens } from '../../../shared/types/tokenDisplay';
 import {
   QUOTA_AXIS_MAX,
+  computeNowLineLabelLayout,
   formatPercent,
   nearestPointIndex,
   stepPointIndex,
@@ -52,6 +58,12 @@ export interface QuotaBurnChartProps {
 const READOUT_OFFSET = 18;
 /** Pixel radius around the projected-exhaustion marker that snaps straight onto the milestone. */
 const MILESTONE_SNAP_PX = 10;
+/** Wider snap radius on touch screens so a fingertip easily lands on the exhaustion milestone. */
+const TOUCH_MILESTONE_SNAP_PX = 18;
+/** Horizontal drag distance (px) that promotes a touch gesture into live finger scrubbing. */
+const TOUCH_SCRUB_THRESHOLD_PX = 6;
+/** Vertical drag distance (px) that yields immediately to native page scrolling. */
+const TOUCH_SCROLL_DISMISS_PX = 10;
 /** The readout's size before it has been measured once. */
 const READOUT_FALLBACK = { width: 220, height: 136 };
 
@@ -120,13 +132,17 @@ function QuotaChartOverlay({ overlayRef, strokeBg }: { overlayRef: React.Mutable
   );
 }
 
-const Y_TICKS = [0, 50, 100, 150];
+const Y_TICKS = [0, 25, 50, 75, 100];
 
 function clampAxis(value: number | null): number | null {
   return value === null ? null : Math.min(QUOTA_AXIS_MAX, Math.max(0, value));
 }
 
 type BurnRow = QuotaBurnPoint & { actualShown: number | null; forecastShown: number | null };
+
+function burnPointKey(point: { t: number; isExhaustMilestone?: boolean }): string {
+  return `${point.t}:${point.isExhaustMilestone ? 1 : 0}`;
+}
 
 interface QuotaBurnPlotProps {
   id: string;
@@ -141,6 +157,7 @@ interface QuotaBurnPlotProps {
   projectedExhaustAtMs?: number;
   lastForecast: BurnRow | null;
   projectedEndPercent?: number;
+  plotWidth: number;
   plotRef: React.MutableRefObject<PlotBox | null>;
   overlayRef: React.MutableRefObject<OverlayRefs>;
   onPlotChange: (box: PlotBox | null) => void;
@@ -159,6 +176,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
   projectedExhaustAtMs,
   lastForecast,
   projectedEndPercent,
+  plotWidth,
   plotRef,
   overlayRef,
   onPlotChange,
@@ -167,6 +185,12 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
   const { theme } = useTheme();
   const span = Math.max(1, cycleReset - cycleStart);
   const nowMarker = nowMs ?? divider;
+  const dividerUsed = React.useMemo(() => {
+    for (let index = data.length - 1; index >= 0; index -= 1) {
+      if (data[index]!.actualShown !== null) return data[index]!.actualShown!;
+    }
+    return 0;
+  }, [data]);
   const showExhaustMilestone = Boolean(
     hasForecast &&
     lastForecast !== null &&
@@ -176,15 +200,20 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
     projectedExhaustAtMs >= cycleStart &&
     projectedExhaustAtMs <= cycleReset,
   );
+  // Only show the right-edge end percentage when the window stays below 100% through reset;
+  // projected exhaustions already carry the milestone marker on the 100% limit line.
   const showEndDot = Boolean(
     lastForecast &&
+    !showExhaustMilestone &&
+    projectedExhaustAtMs === undefined &&
     projectedEndPercent !== undefined &&
+    projectedEndPercent < QUOTA_AXIS_MAX &&
     lastForecast.t >= cycleStart &&
     lastForecast.t <= cycleReset,
   );
 
   return (
-    <ComposedChart data={data as BurnRow[]} margin={{ top: 16, right: 48, bottom: 4, left: 4 }}>
+    <ComposedChart data={data as BurnRow[]} margin={{ top: 26, right: 48, bottom: 4, left: 4 }}>
       <defs>
         <linearGradient id={`${id}-measured`} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={theme.palette.success} stopOpacity={0.28} />
@@ -226,7 +255,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
       />
       <Area
         dataKey="actualShown"
-        type="monotone"
+        type="linear"
         stroke="none"
         fill={`url(#${id}-measured)`}
         connectNulls={false}
@@ -235,7 +264,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
       {hasForecast && (
         <Area
           dataKey="forecastShown"
-          type="monotone"
+          type="linear"
           stroke="none"
           fill={`url(#${id}-hatch)`}
           connectNulls={false}
@@ -244,7 +273,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
       )}
       <Line
         dataKey="actualShown"
-        type="monotone"
+        type="linear"
         stroke={theme.palette.success}
         strokeWidth={2}
         dot={false}
@@ -255,7 +284,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
       {hasForecast && (
         <Line
           dataKey="forecastShown"
-          type="monotone"
+          type="linear"
           stroke={theme.palette.warn}
           strokeWidth={1.75}
           strokeDasharray="5 3"
@@ -270,7 +299,51 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
           x={nowMarker}
           stroke={theme.palette.muted}
           strokeDasharray="2 3"
-          label={{ value: t('trends.quota.now_line'), position: 'insideTopRight', fill: theme.palette.fg2, fontSize: TEXT.caption }}
+          label={({ viewBox }: { viewBox?: { x?: number; y?: number; height?: number } }) => {
+            const vx = viewBox?.x;
+            const vy = viewBox?.y;
+            const vh = viewBox?.height;
+            if (vx === undefined || vy === undefined || vh === undefined) return null;
+            const nowLabel = t('trends.quota.now_line');
+            const nowRatio = (nowMarker - cycleStart) / span;
+            const exhaustRatio = showExhaustMilestone && projectedExhaustAtMs !== undefined
+              ? (projectedExhaustAtMs - cycleStart) / span
+              : undefined;
+            const { side, vertical } = computeNowLineLabelLayout({
+              nowRatio,
+              exhaustRatio,
+              plotWidth,
+              dividerUsed,
+              labelText: nowLabel,
+            });
+            const textY = vertical === 'bottom' ? vy + vh - 8 : vy + 14;
+            const stemY = textY - 3.5;
+            const isLeft = side === 'left';
+            return (
+              <g pointerEvents="none">
+                <line
+                  x1={vx}
+                  x2={isLeft ? vx - 3 : vx + 3}
+                  y1={stemY}
+                  y2={stemY}
+                  stroke={theme.palette.muted}
+                  strokeWidth={1.25}
+                />
+                <text
+                  x={isLeft ? vx - 6 : vx + 6}
+                  y={textY}
+                  textAnchor={isLeft ? 'end' : 'start'}
+                  fill={theme.palette.fg2}
+                  stroke={theme.palette.bg}
+                  strokeWidth={4}
+                  paintOrder="stroke"
+                  fontSize={TEXT.caption}
+                >
+                  {nowLabel}
+                </text>
+              </g>
+            );
+          }}
         />
       )}
       {showExhaustMilestone && projectedExhaustAtMs !== undefined && (
@@ -295,7 +368,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
             const vy = viewBox?.y;
             if (vx === undefined || vy === undefined) return null;
             const ratio = (projectedExhaustAtMs - cycleStart) / span;
-            const anchor = ratio >= 0.85 ? 'end' : ratio <= 0.12 ? 'start' : 'middle';
+            const anchor = ratio >= 0.72 ? 'end' : ratio <= 0.28 ? 'start' : 'middle';
             const dx = anchor === 'end' ? -6 : anchor === 'start' ? 6 : 0;
             const timeLabel = dayjs(projectedExhaustAtMs).format(isSameDay ? 'HH:mm' : 'MM-DD HH:mm');
             return (
@@ -304,6 +377,9 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
                 y={vy - 10}
                 textAnchor={anchor}
                 fill={theme.palette.warn}
+                stroke={theme.palette.bg}
+                strokeWidth={3}
+                paintOrder="stroke"
                 fontSize={TEXT.caption}
                 fontWeight={600}
               >
@@ -325,8 +401,8 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
             const vy = viewBox?.y;
             if (vx === undefined || vy === undefined) return null;
             const yShown = lastForecast.forecastShown ?? 0;
-            // Keep the end percentage clear of the horizontal 100% line and the "Limit" margin label.
-            const dy = yShown >= 100 ? -10 : yShown >= 90 ? 15 : 4;
+            // Keep the end percentage clear of the horizontal 100% Limit label on the right margin.
+            const dy = yShown >= 90 ? 14 : 4;
             return (
               <text
                 x={vx + 6}
@@ -374,7 +450,23 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
   const [readoutSize, setReadoutSize] = React.useState(READOUT_FALLBACK);
   const [activeState, setActiveState] = React.useState<{ t: number; isExhaustMilestone: boolean; follow: 'pointer' | 'key' } | null>(null);
   const [isReadoutAnimated, setIsReadoutAnimated] = React.useState(false);
+  const [isTouchScrubbing, setIsTouchScrubbing] = React.useState(false);
   const isTouchReadingRef = React.useRef(false);
+  const touchOpenBeforeDownRef = React.useRef<{ wasOpen: boolean; key: string; activePointerId: number | null }>({
+    wasOpen: false,
+    key: '',
+    activePointerId: null,
+  });
+  const touchGestureRef = React.useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    mode: 'pending' | 'scrubbing';
+    wasOpen: boolean;
+    prevKey: string;
+    tappedKey: string;
+    hasCapture: boolean;
+  } | null>(null);
 
   const overlayRef = React.useRef<OverlayRefs>({ crosshair: null, halo: null, dot: null });
 
@@ -420,6 +512,8 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
   React.useEffect(() => {
     if (activeState && !activePoint) {
       isTouchReadingRef.current = false;
+      touchGestureRef.current = null;
+      setIsTouchScrubbing(false);
       setActiveState(null);
     }
   }, [activePoint, activeState]);
@@ -492,43 +586,119 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
     dot.removeAttribute('display');
   }, [active, cycleStart, plotBox, span, theme.palette.fg2, theme.palette.success, theme.palette.warn]);
 
-  const instantAt = (clientX: number): number | null => {
+  const instantAt = (clientX: number, clampToCycle = false): number | null => {
     const plot = plotRef.current;
     const host = hostRef.current;
     if (!plot || !host || plot.width <= 0) return null;
     const x = clientX - host.getBoundingClientRect().left;
-    return cycleStart + ((x - plot.x) / plot.width) * span;
+    const raw = cycleStart + ((x - plot.x) / plot.width) * span;
+    return clampToCycle ? Math.min(cycleReset, Math.max(cycleStart, raw)) : raw;
   };
 
-  const snapPointForInstant = (instant: number): number => {
+  const snapPointForInstant = (instant: number, snapRadiusPx = MILESTONE_SNAP_PX): number => {
+    const nearestIdx = nearestPointIndex(visiblePoints, instant);
     if (milestoneVisibleIndex >= 0 && plotRef.current && plotRef.current.width > 0) {
       const milestone = visiblePoints[milestoneVisibleIndex]!;
       const pxDistance = (Math.abs(instant - milestone.t) / span) * plotRef.current.width;
-      if (pxDistance <= MILESTONE_SNAP_PX) return visible[milestoneVisibleIndex]!;
+      const nearest = nearestIdx >= 0 ? visiblePoints[nearestIdx] : undefined;
+      // Keep measured quota points reachable on narrow screens when exhaustion is imminent:
+      // only snap to the milestone when no measured point is strictly closer to the pointer/touch.
+      const measuredIsCloser = nearest !== undefined
+        && !nearest.isForecast
+        && Math.abs(instant - nearest.t) < Math.abs(instant - milestone.t);
+      if (pxDistance <= snapRadiusPx && !measuredIsCloser) return visible[milestoneVisibleIndex]!;
     }
-    const index = nearestPointIndex(visiblePoints, instant);
-    return index < 0 ? -1 : visible[index]!;
+    return nearestIdx < 0 ? -1 : visible[nearestIdx]!;
   };
 
   const clearReading = React.useCallback(() => {
     isTouchReadingRef.current = false;
+    touchGestureRef.current = null;
+    setIsTouchScrubbing(false);
+    releaseTouchChartDismiss(clearReading);
     setActiveState((curr) => (curr === null ? null : null));
   }, []);
 
+  React.useEffect(() => () => {
+    releaseTouchChartDismiss(clearReading);
+  }, [clearReading]);
+
+  const onHostPointerDownCapture = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'touch') return;
+    // Snapshot prior touch readout & active pointer before ChartContainer's pointerDown runs claimTouchChartDismiss.
+    touchOpenBeforeDownRef.current = {
+      wasOpen: Boolean(active && isTouchReadingRef.current),
+      key: active ? burnPointKey(active) : '',
+      activePointerId: touchGestureRef.current?.pointerId ?? null,
+    };
+  };
+
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== 'touch') return;
-    const instant = instantAt(event.clientX);
-    if (instant === null) return;
-    const index = snapPointForInstant(instant);
-    const point = index >= 0 ? data[index] : undefined;
-    if (point) {
-      isTouchReadingRef.current = true;
-      setActiveState({ t: point.t, isExhaustMilestone: Boolean(point.isExhaustMilestone), follow: 'pointer' });
+    const { wasOpen, key: prevKey, activePointerId } = touchOpenBeforeDownRef.current;
+    // A second finger cancels single-finger scrubbing so native pinch-zoom stays uninterrupted.
+    if (activePointerId !== null && activePointerId !== event.pointerId) {
+      clearReading();
+      return;
     }
+    const instant = instantAt(event.clientX, true);
+    if (instant === null) return;
+    const index = snapPointForInstant(instant, TOUCH_MILESTONE_SNAP_PX);
+    const point = index >= 0 ? data[index] : undefined;
+    if (!point) return;
+    claimTouchChartDismiss(clearReading);
+    isTouchReadingRef.current = true;
+    touchGestureRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      mode: 'pending',
+      wasOpen,
+      prevKey,
+      tappedKey: burnPointKey(point),
+      hasCapture: false,
+    };
+    setIsTouchScrubbing(false);
+    setActiveState({ t: point.t, isExhaustMilestone: Boolean(point.isExhaustMilestone), follow: 'pointer' });
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'touch') return;
+    if (event.pointerType === 'touch') {
+      const gesture = touchGestureRef.current;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      const dx = Math.abs(event.clientX - gesture.startX);
+      const dy = Math.abs(event.clientY - gesture.startY);
+      if (gesture.mode === 'pending') {
+        if (dy > TOUCH_SCROLL_DISMISS_PX && dy > dx) {
+          clearReading();
+          return;
+        }
+        if (dx < TOUCH_SCRUB_THRESHOLD_PX || dx < dy) return;
+        gesture.mode = 'scrubbing';
+        setIsTouchScrubbing(true);
+        if (typeof event.currentTarget.setPointerCapture === 'function') {
+          try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            gesture.hasCapture = true;
+          } catch {
+            // Synthetic or detached events without an active browser pointer ID.
+          }
+        }
+      }
+      const instant = instantAt(event.clientX, true);
+      if (instant === null) return;
+      const index = snapPointForInstant(instant, TOUCH_MILESTONE_SNAP_PX);
+      const point = index >= 0 ? data[index] : undefined;
+      if (!point) return;
+      const isMilestone = Boolean(point.isExhaustMilestone);
+      isTouchReadingRef.current = true;
+      setActiveState((curr) => (
+        curr && curr.t === point.t && curr.isExhaustMilestone === isMilestone && curr.follow === 'pointer'
+          ? curr
+          : { t: point.t, isExhaustMilestone: isMilestone, follow: 'pointer' }
+      ));
+      return;
+    }
     const instant = instantAt(event.clientX);
     if (instant === null) return;
     const index = snapPointForInstant(instant);
@@ -546,7 +716,26 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
     ));
   };
 
-  // Dismiss touch tooltips on outside tap or scroll so mobile never leaves a stuck overlay.
+  const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'touch') return;
+    const gesture = touchGestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    touchGestureRef.current = null;
+    setIsTouchScrubbing(false);
+    if (gesture.hasCapture && typeof event.currentTarget.releasePointerCapture === 'function') {
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Already released by the browser.
+      }
+    }
+    // Tapping the same already-visible point again toggles the touch readout closed.
+    if (gesture.mode === 'pending' && gesture.wasOpen && gesture.tappedKey === gesture.prevKey) {
+      clearReading();
+    }
+  };
+
+  // Dismiss touch tooltips on outside tap, scroll, or app switch so mobile never leaves a stuck overlay.
   const isTouchShowing = Boolean(active && isTouchReadingRef.current);
   React.useEffect(() => {
     if (!isTouchShowing) return undefined;
@@ -555,10 +744,16 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
       if (!host || !(event.target instanceof Node) || !host.contains(event.target)) clearReading();
     };
     document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('touchstart', onOutside, { capture: true, passive: true });
     document.addEventListener('scroll', clearReading, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', clearReading);
+    window.addEventListener('blur', clearReading);
     return () => {
       document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener('touchstart', onOutside, true);
       document.removeEventListener('scroll', clearReading, true);
+      document.removeEventListener('visibilitychange', clearReading);
+      window.removeEventListener('blur', clearReading);
     };
   }, [clearReading, isTouchShowing]);
 
@@ -602,7 +797,7 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
   }, [active, cycleStart, plotBox, readoutSize.width, span]);
 
   return (
-    <div className={styles['burn-chart']} ref={hostRef}>
+    <div className={styles['burn-chart']} ref={hostRef} onPointerDownCapture={onHostPointerDownCapture}>
       <ChartContainer
         config={config}
         role="group"
@@ -615,6 +810,7 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
         initialDimension={{ width: 760, height }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
         onPointerCancel={(event) => {
           if (event.pointerType === 'touch') clearReading();
         }}
@@ -637,6 +833,7 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
           projectedExhaustAtMs={projectedExhaustAtMs}
           lastForecast={lastForecast}
           projectedEndPercent={projectedEndPercent}
+          plotWidth={plotBox?.width ?? Math.max(180, hostWidthRef.current - 96)}
           plotRef={plotRef}
           overlayRef={overlayRef}
           onPlotChange={setPlotBox}
@@ -647,6 +844,7 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
         className={styles['burn-readout']}
         data-follow={activeState?.follow ?? 'pointer'}
         data-ready={isReadoutAnimated ? 'true' : undefined}
+        data-scrubbing={isTouchScrubbing ? 'true' : undefined}
         style={{ transform: `translate3d(${readoutAt.x}px, ${readoutAt.y}px, 0)` }}
         data-testid="trends-quota-readout"
         aria-live="polite"
@@ -665,9 +863,10 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
               ]}
             />
           ) : (() => {
+            const showPhysicalRows = !isPhysicalUnavailable && !active.isForecast;
             const notes = [
               ...(active.isForecast ? [t('trends.quota.forecast_note')] : []),
-              ...(isPhysicalUnavailable ? [t('trends.quota.physical_unavailable')] : []),
+              ...(isPhysicalUnavailable && !active.isForecast ? [t('trends.quota.physical_unavailable')] : []),
             ];
             return (
               <TooltipReadout
@@ -675,13 +874,13 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
                 rows={[
                   { key: 'used', name: t('trends.quota.used'), value: formatPercent(active.used), tone: active.used >= 100 ? 'danger' : undefined },
                   { key: 'delta', name: t('trends.quota.delta'), value: `+${formatPercent(active.delta)}` },
-                  ...(isPhysicalUnavailable
-                    ? []
-                    : [
+                  ...(showPhysicalRows
+                    ? [
                         { key: 'requests', name: t('trends.metric.requests'), value: active.requests.toLocaleString('en') },
                         { key: 'net', name: t('trends.metric.net_tokens'), value: formatTokens(active.netTokens, style) },
                         { key: 'total', name: t('trends.metric.total_tokens'), value: formatTokens(active.totalTokens, style), tone: 'muted' as const },
-                      ]),
+                      ]
+                    : []),
                 ]}
                 notes={notes.length > 0 ? notes : undefined}
               />

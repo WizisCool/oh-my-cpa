@@ -6,6 +6,7 @@ import {
   availablePerfGroups,
   buildQuotaBurnSeries,
   canRefreshTrendsQuotaCredential,
+  computeNowLineLabelLayout,
   countdownParts,
   filterGroupByForKey,
   filterKeyForGroupBy,
@@ -162,8 +163,10 @@ test('quota burn splits the measured curve from its projection at one shared poi
   const points = buildQuotaBurnSeries(window);
   assert.deepEqual(points.map((point) => point.t), [0, HOUR, 2 * HOUR, 5 * HOUR]);
   assert.deepEqual(points.map((point) => point.actual), [0, 25, 60, null]);
-  // The last measured reading starts the projection too, so the two lines meet without a gap.
-  assert.deepEqual(points.map((point) => point.forecast), [null, null, 60, 140]);
+  // The last measured reading starts the projection too, and legacy >100% payloads clamp at the 100% limit.
+  assert.deepEqual(points.map((point) => point.forecast), [null, null, 60, 100]);
+  assert.equal(points[3]!.used, 100);
+  assert.equal(points[3]!.delta, 40);
   assert.equal(points[3]!.isForecast, true);
   assert.equal(quotaDivider(window), 2 * HOUR);
   assert.equal(quotaDivider(quotaWindow({ exhausted_at_ms: 90 * 60_000 })), 90 * 60_000);
@@ -175,13 +178,43 @@ test('quota burn splits the measured curve from its projection at one shared poi
   assert.equal(withMilestone[3]!.isExhaustMilestone, true);
   assert.equal(withMilestone[3]!.used, 100);
   assert.equal(withMilestone[3]!.forecast, 100);
-  // Already-exhausted windows or exhaustions past reset do not add a synthetic milestone.
+  // Already-exhausted windows, exhaustions past reset, or measured-only series do not add a synthetic milestone.
   assert.equal(buildQuotaBurnSeries(quotaWindow({ exhausted_at_ms: 2 * HOUR, projected_exhaust_at_ms: 3.5 * HOUR })).some((p) => p.isExhaustMilestone), false);
   assert.equal(buildQuotaBurnSeries(quotaWindow({ projected_exhaust_at_ms: 6 * HOUR })).some((p) => p.isExhaustMilestone), false);
+  assert.equal(
+    buildQuotaBurnSeries(quotaWindow({
+      projected_exhaust_at_ms: 3.5 * HOUR,
+      buckets: [
+        { start_ms: 0, end_ms: HOUR, used_percent: 25, delta_percent: 25, requests: 10, net_tokens: 3000, total_tokens: 4000, is_forecast: false },
+        { start_ms: HOUR, end_ms: 2 * HOUR, used_percent: 60, delta_percent: 35, requests: 20, net_tokens: 6000, total_tokens: 8000, is_forecast: false },
+      ],
+    })).some((p) => p.isExhaustMilestone),
+    false,
+  );
 
   // Pointer and keyboard land on the nearest reading and stay inside the curve.
   assert.equal(nearestPointIndex(points, 1.4 * HOUR), 1);
   assert.equal(stepPointIndex(null, 'ArrowRight', 4), 0);
+
+  // "Now" marker stays on the measured (left) side whenever it fits, avoiding the forecast ramp and
+  // exhaustion dot on narrow mobile charts; when forced right beside a nearby exhaustion dot or when
+  // the curve hugs the 100% ceiling, it drops cleanly to the bottom of the line.
+  assert.deepEqual(
+    computeNowLineLabelLayout({ nowRatio: 0.155, exhaustRatio: 0.25, plotWidth: 215, dividerUsed: 58, labelText: '现在' }),
+    { side: 'left', vertical: 'top' },
+  );
+  assert.deepEqual(
+    computeNowLineLabelLayout({ nowRatio: 0.04, exhaustRatio: 0.12, plotWidth: 215, dividerUsed: 58, labelText: '现在' }),
+    { side: 'right', vertical: 'bottom' },
+  );
+  assert.deepEqual(
+    computeNowLineLabelLayout({ nowRatio: 0.04, exhaustRatio: 0.7, plotWidth: 215, dividerUsed: 15, labelText: 'Now' }),
+    { side: 'right', vertical: 'top' },
+  );
+  assert.deepEqual(
+    computeNowLineLabelLayout({ nowRatio: 0.45, exhaustRatio: 0.6, plotWidth: 215, dividerUsed: 90, labelText: '现在' }),
+    { side: 'left', vertical: 'bottom' },
+  );
   assert.equal(stepPointIndex(null, 'ArrowLeft', 4), 3);
   assert.equal(stepPointIndex(3, 'ArrowRight', 4), 3);
   assert.equal(stepPointIndex(1, 'ArrowLeft', 4), 0);
