@@ -187,6 +187,6 @@ export default {
   'oauth.status_success_badge': 'Authorization succeeded! Credentials stored in CPA',
   'oauth.status_error_badge': 'Authorization failed: {msg}',
   'oauth.status_unread': 'Status read failed; retrying: {msg}',
-  'oauth.view_auth_files': 'Go to OAuth management',
+  'oauth.view_auth_files': 'Go to OAuth Management',
   'oauth.login_another': 'Sign in another account',
 } satisfies Translation<typeof source>;

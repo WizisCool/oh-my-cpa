@@ -1,11 +1,7 @@
 import * as React from 'react';
 import { Combobox as ComboboxPrimitive } from '@base-ui/react/combobox';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import Check from 'kubai-icons-react/line/icons/check';
-import LoaderCircle from 'kubai-icons-react/line/icons/loader-circle';
-import Plus from 'kubai-icons-react/line/icons/plus';
-import Search from 'kubai-icons-react/line/icons/search';
-import X from 'kubai-icons-react/line/icons/x';
+import { Check, LoaderCircle, Plus, Search, X } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
 import { LineSlot, lineSlotChildren } from '@/shared/components/ui/line-slot';
 import { DropdownCaret } from '@/shared/components/ui/dropdown-caret';
@@ -260,7 +256,7 @@ function ComboboxItem({
             data-slot="combobox-item-indicator"
             className="inline-flex shrink-0 items-center text-brand"
           >
-            <Check trigger="none" className="size-3.5 shrink-0" />
+            <Check className="size-3.5 shrink-0" />
           </ComboboxPrimitive.ItemIndicator>
         </>
       )}
@@ -985,7 +981,7 @@ export function Combobox<
                 <LineSlot className="leading-tight">{renderChipLabel(val)}</LineSlot>
                 {!disabled ? (
                   <ComboboxChipRemove aria-label={`Remove ${String(val)}`}>
-                    <X trigger="none" className="size-2.5" />
+                    <X className="size-2.5" />
                   </ComboboxChipRemove>
                 ) : null}
               </ComboboxChip>
@@ -1068,7 +1064,7 @@ export function Combobox<
       <span className="min-w-0 flex-1 truncate">
         {formatAddLabel ? formatAddLabel(text) : `+ "${text}"`}
       </span>
-      <Plus trigger="none" className="size-3.5 shrink-0 text-brand" />
+      <Plus className="size-3.5 shrink-0 text-brand" />
     </ComboboxItem>
   );
 
@@ -1284,7 +1280,7 @@ export function Combobox<
                           }}
                           className="relative z-[1] inline-flex size-3.5 shrink-0 items-center justify-center rounded-xs text-muted-foreground hover:text-foreground"
                         >
-                          <X trigger="none" className="size-2.5" />
+                          <X className="size-2.5" />
                         </span>
                       ) : null}
                     </span>
@@ -1314,7 +1310,7 @@ export function Combobox<
           </>
         )}
         <span className="inline-flex shrink-0 items-center gap-1">
-          {loading ? <LoaderCircle trigger="none" className="size-3.5 animate-spin text-muted-foreground" /> : null}
+          {loading ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" /> : null}
           {showClear ? <span aria-hidden="true" className="inline-block size-4 shrink-0" /> : null}
           {suffixIcon !== null ? (
             suffixIcon ?? (
@@ -1351,7 +1347,7 @@ export function Combobox<
                   : 'right-2.5',
           )}
         >
-          <X trigger="none" className="size-3" aria-hidden="true" />
+          <X className="size-3" aria-hidden="true" />
         </button>
       ) : null}
       </div>
@@ -1366,7 +1362,7 @@ export function Combobox<
               data-slot="combobox"
               className="flex items-center gap-2 border-b-[length:var(--hairline)] border-b-border-soft px-3 py-2"
             >
-              <Search trigger="none" className="size-3.5 shrink-0 text-muted-foreground" />
+              <Search className="size-3.5 shrink-0 text-muted-foreground" />
               <ComboboxInput
                 ref={searchInputRef}
                 placeholder={searchPlaceholder}
@@ -1399,7 +1395,7 @@ export function Combobox<
                   }}
                   className="inline-flex size-4 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent p-0 text-muted-foreground hover:text-foreground"
                 >
-                  <X trigger="none" className="size-3" />
+                  <X className="size-3" />
                 </button>
               ) : null}
             </div>

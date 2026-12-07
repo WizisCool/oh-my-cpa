@@ -8,16 +8,19 @@ reviewer can tell a mistake from a choice — and so a new sentence looks like t
 Second person, addressed to the operator who runs the deployment. The console says what a screen
 does and what a control changes; it does not congratulate, apologise, or explain itself.
 
-- `en`: sentence case, no trailing period in a label, tooltip or button; a full sentence that
-  explains a consequence keeps its period.
+- `en`: Title Case for navigation entries (`nav.*`), page titles, and references to named console
+  pages; sentence case for labels, section headings, tooltips, buttons, and prose, with no trailing
+  period except in a full sentence that explains a consequence.
 - `zh`: full-width punctuation (`，。：；`), a space between a Chinese sentence and an inline Latin
   word or number is not inserted — the font handles the gap.
 - `zh-Hant`: the same, written in Hong Kong Traditional Chinese (軟件, 網絡, 帳戶, 金鑰). See
   `GLOSSARY.md` for the terms.
-- `ms`: sentence case, Latin punctuation, and the standard Malaysian spelling (the catalog writes
-  `tetapan`, not `setelan`).
-- `vi`: sentence case, Latin punctuation, and full diacritics. Product, protocol and contract names
-  stay in English (API key, token, model, plugin, upstream); `GLOSSARY.md` lists the settled terms.
+- `ms`: Title Case for navigation entries (`nav.*`), page titles, and references to named console
+  pages; sentence case for labels, section headings, tooltips, buttons, and prose, with Latin
+  punctuation and standard Malaysian spelling (the catalog writes `tetapan`, not `setelan`).
+- `vi`: sentence case throughout (following standard Vietnamese orthography), Latin punctuation,
+  and full diacritics. Product, protocol and contract names stay in English (API key, token, model,
+  plugin, upstream); `GLOSSARY.md` lists the settled terms.
 
 ## What a sentence may contain
 
@@ -39,6 +42,27 @@ does and what a control changes; it does not congratulate, apologise, or explain
 A surface is named once and keeps that name: the same word for the page title, the menu entry, the
 breadcrumb and the empty state. `GLOSSARY.md` is where the name for a concept is decided; this file
 is only about how a sentence around it is written.
+
+### Capitalization contract (`en` & `ms`)
+
+- **Navigation entries & page titles use Title Case.** Every sidebar group/item (`nav.*`, excluding
+  non-navigation status strings like `nav.update_available`) and every route's `PageHeader` title
+  uses Title Case in both `en` and `ms` (e.g. `Key Management` / `Pengurusan Kunci`, `OAuth Management`
+  / `Pengurusan OAuth`, `Audit Trail` / `Jejak Audit`, `Plugin Store` / `Kedai Pemalam`). Minor
+  connectors (`and`, `of`, `in`, `for`, `dan`, `di`, `ke`, `yang`) stay lowercase unless first;
+  acronyms and brand names (`API`, `OAuth`, `OMC`, `CPA`, `GitHub`) keep their canonical casing.
+- **Sidebar, breadcrumb, and page heading must agree.** Never write Title Case in the sidebar and
+  sentence case in the page heading (or vice versa). When a page has its own `*.title` key instead
+  of reusing `nav.*`, it must match the corresponding `nav.*` casing and wording.
+- **Cross-references keep the page's canonical name.** Buttons, hints, and empty states that refer
+  to a console page by name preserve its Title Case name inside an otherwise sentence-case phrase
+  (e.g. `Open Key Management`, `Go to OAuth Management`, `Buka Pengurusan Kunci`,
+  `Semak Pengurusan Kunci.`).
+- **Ordinary UI chrome stays in sentence case.** Form labels, tooltips, buttons, empty states,
+  status text, and sibling section headings on a page use sentence case (never mix Title Case and
+  sentence case across sibling sections on the same screen).
+- **Automated gate.** `pnpm check-i18n` enforces Title Case on `nav.*` and registered page-title
+  keys in `en` and `ms`, as well as nav-to-page-title parity across every locale.
 
 ## Errors
 

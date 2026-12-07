@@ -277,6 +277,30 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
     }
   }
 
+  // Capitalization contract (STYLE.md): navigation entries and page titles use Title Case in `en`
+  // and `ms`, and dedicated page-title keys must agree with their sidebar `nav.*` entry across
+  // every locale so the sidebar, breadcrumb, and page heading never drift apart.
+  for (const lang of TITLE_CASE_LOCALES) {
+    const catalog = catalogs.get(lang);
+    if (!catalog) continue;
+    for (const [key, value] of Object.entries(catalog)) {
+      const isNavEntry = key.startsWith('nav.') && !TITLE_CASE_EXCLUDED_NAV.has(key);
+      if (!isNavEntry && !PAGE_TITLE_KEYS.has(key)) continue;
+      if (!isTitleCase(value)) {
+        fail('casing', `${lang}: "${key}" = "${value}" must use Title Case (see apps/web/src/shared/i18n/STYLE.md)`);
+      }
+    }
+  }
+  for (const [lang, catalog] of catalogs.entries()) {
+    for (const [navKey, pageTitleKey] of NAV_PAGE_TITLE_PARITY) {
+      const navValue = catalog[navKey];
+      const pageValue = catalog[pageTitleKey];
+      if (navValue && pageValue && navValue !== pageValue) {
+        fail('casing', `${lang}: "${pageTitleKey}" ("${pageValue}") must match "${navKey}" ("${navValue}")`);
+      }
+    }
+  }
+
   // Copy that never reached the catalogs. A Chinese caption in a component reads as Chinese to
   // every reader, whatever language they chose, which is the one failure the catalog checks cannot
   // see. Files that name their language or a font in Chinese are listed here rather than exempted
@@ -317,6 +341,56 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
 }
 
 const CAPABILITY_PREFIX = 'agent.capability.';
+
+const TITLE_CASE_LOCALES = ['en', 'ms'] as const;
+const TITLE_CASE_EXCLUDED_NAV = new Set(['nav.update_available']);
+const PAGE_TITLE_KEYS = new Set([
+  'pro.connections_title',
+  'keys.title',
+  'orch.title',
+  'ranking.title',
+  'pricing.title',
+  'omc.title',
+  'sys.title',
+]);
+// Dedicated page-title keys that must match their sidebar `nav.*` entry in every locale.
+// (`nav.ranking` vs `ranking.title` is intentionally excluded: the sidebar uses the short label
+// "Ranking" / "排行" while the page heading uses "Community Ranking" / "社区排行".)
+const NAV_PAGE_TITLE_PARITY: ReadonlyArray<readonly [string, string]> = [
+  ['nav.api_connections', 'pro.connections_title'],
+  ['nav.api_keys', 'keys.title'],
+  ['nav.routing', 'orch.title'],
+  ['nav.pricing', 'pricing.title'],
+  ['nav.omc_settings', 'omc.title'],
+  ['nav.system', 'sys.title'],
+];
+const TITLE_CASE_MINOR_WORDS = new Set([
+  'a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'via', 'with',
+  'atau', 'dan', 'dari', 'dengan', 'di', 'ke', 'pada', 'untuk', 'yang',
+]);
+const CANONICAL_TITLE_TOKENS: Readonly<Record<string, string>> = {
+  api: 'API',
+  cpa: 'CPA',
+  github: 'GitHub',
+  oauth: 'OAuth',
+  omc: 'OMC',
+};
+
+function isTitleCase(value: string): boolean {
+  const tokens = value
+    .replace(/\{[^}]*\}/g, '')
+    .split(/[\s/]+/)
+    .map((token) => token.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''))
+    .filter(Boolean);
+  return tokens.every((token, index) => {
+    if (!/^[A-Za-z]/.test(token)) return true;
+    const lower = token.toLowerCase();
+    const canonical = CANONICAL_TITLE_TOKENS[lower];
+    if (canonical) return token === canonical;
+    if (index > 0 && TITLE_CASE_MINOR_WORDS.has(lower)) return token === lower;
+    return /^[A-Z]/.test(token);
+  });
+}
 
 /**
  * Characters whose Simplified and Traditional forms are never interchangeable, paired in both

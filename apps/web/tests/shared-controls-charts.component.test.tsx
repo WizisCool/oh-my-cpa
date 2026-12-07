@@ -1675,7 +1675,7 @@ describe('Select and Combobox inline action controls', () => {
     );
     const getTrigger = () => container.querySelector<HTMLElement>('[data-slot="select-trigger"]');
     expect(getTrigger()).not.toBeNull();
-    const spinner = getTrigger()!.querySelector<SVGSVGElement>('svg.kubai-icon-loader-circle');
+    const spinner = getTrigger()!.querySelector<SVGSVGElement>('svg.lucide-loader-circle');
     expect(spinner).not.toBeNull();
     expect(spinner!.getAttribute('class')).toContain('animate-spin');
 
@@ -1686,7 +1686,7 @@ describe('Select and Combobox inline action controls', () => {
         options={[{ value: 'alpha', label: 'Alpha' }]}
       />,
     );
-    expect(getTrigger()!.querySelector('svg.kubai-icon-loader-circle')).toBeNull();
+    expect(getTrigger()!.querySelector('svg.lucide-loader-circle')).toBeNull();
   });
 });
 

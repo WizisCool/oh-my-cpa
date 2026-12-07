@@ -1,8 +1,7 @@
 import * as React from 'react';
 import { Checkbox as CheckboxPrimitive } from '@base-ui/react/checkbox';
 import { CheckboxGroup as CheckboxGroupPrimitive } from '@base-ui/react/checkbox-group';
-import Check from 'kubai-icons-react/line/icons/check';
-import Minus from 'kubai-icons-react/line/icons/minus';
+import { Check, Minus } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
 
 export interface CheckboxProps
@@ -58,9 +57,9 @@ export function Checkbox({
         className="omc-mark-pop inline-flex items-center justify-center text-current"
       >
         {indeterminate ? (
-          <Minus trigger="none" strokeWidth={2.5} className="size-3" aria-hidden="true" />
+          <Minus className="size-3 stroke-[2.5]" aria-hidden="true" />
         ) : (
-          <Check trigger="none" strokeWidth={2.5} className="size-3" aria-hidden="true" />
+          <Check className="size-3 stroke-[2.5]" aria-hidden="true" />
         )}
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>

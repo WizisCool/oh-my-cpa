@@ -185,7 +185,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
               <HeaderAction
                 label={t('demo.reset_sandbox')}
                 tooltip={false}
-                icon={<RollbackOutlined trigger="parent" />}
+                icon={<RollbackOutlined />}
                 data-testid="demo-sandbox-reset"
               />
             </ConfirmAction>
@@ -195,7 +195,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
       {isDemo && (
         <HeaderAction
           label={t('header.open_api_docs')}
-          icon={<BookOpenOutlined trigger="parent" />}
+          icon={<BookOpenOutlined />}
           href={apiDocsUrl}
           target="_blank"
           rel="noopener noreferrer"
@@ -214,13 +214,13 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
         {stars}
       </HeaderAction>
       <span className="app-header-divider" aria-hidden="true" />
-      <HeaderAction label={t('header.refresh_all')} icon={<ReloadOutlined trigger="parent" />} loading={isDiscovering} onClick={onDiscover} />
+      <HeaderAction label={t('header.refresh_all')} icon={<ReloadOutlined />} loading={isDiscovering} onClick={onDiscover} />
       <PreferenceMenus />
       <HeaderAction
         className="header-logout"
         tone="muted"
         label={t('header.logout')}
-        icon={<LogoutOutlined trigger="parent" />}
+        icon={<LogoutOutlined />}
         loading={isLoggingOut}
         onClick={onLogout}
       />

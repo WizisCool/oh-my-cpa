@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
-import Check from 'kubai-icons-react/line/icons/check';
+import { Check } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
 import { resolveFloatingPlacement, type FloatingPlacement } from './popover';
@@ -180,7 +180,7 @@ export function DropdownMenuRadioItem({
       )}
       <span className="flex-1 min-w-0 glyph-label">{children}</span>
       <MenuPrimitive.RadioItemIndicator className="inline-flex items-center shrink-0 text-brand">
-        <Check trigger="none" className="size-3.5" aria-hidden="true" />
+        <Check className="size-3.5" aria-hidden="true" />
       </MenuPrimitive.RadioItemIndicator>
     </MenuPrimitive.RadioItem>
   );

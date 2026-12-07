@@ -71,11 +71,11 @@ export const COPY = {
       caption:
         'An operator asks the Oh My CPA agent to compare requests and failure rates by provider over the last 24 hours, sees Codex is failing due to team-2 nearing its 5-hour limit, and approves moving team-3 to the top of the Codex route with an automatic configuration backup.',
       nav: [
-        ['Operate', [['layout-grid', 'Dashboard'], ['bot', 'Agent'], ['square-terminal', 'Playground'], ['boxes', 'Model Square']]],
-        ['Gateway', [['server', 'API Connections'], ['log-in', 'OAuth management'], ['key-round', 'Key management'], ['layers', 'Routing']]],
-        ['Observe', [['chart-line', 'Insights'], ['history', 'Request Events'], ['dollar-sign', 'Model Pricing'], ['file-text', 'Logs'], ['scroll-text', 'Audit trail']]],
-        ['Plugins', [['puzzle', 'Plugin management'], ['store', 'Plugin store']]],
-        ['Control', [['sliders-horizontal', 'Config panel'], ['settings', 'OMC settings'], ['info', 'System info']]],
+        ['Operate', [['gauge', 'Dashboard'], ['bot', 'Agent'], ['test-tube-diagonal', 'Playground'], ['blocks', 'Model Square']]],
+        ['Gateway', [['cloud', 'API Connections'], ['log-in', 'OAuth Management'], ['key-round', 'Key Management'], ['layers', 'Routing']]],
+        ['Observe', [['chart-line', 'Insights'], ['list-clock', 'Request Events'], ['dollar-sign', 'Model Pricing'], ['file-text', 'Logs'], ['scroll-text', 'Audit Trail']]],
+        ['Plugins', [['puzzle', 'Plugin Management'], ['store', 'Plugin Store']]],
+        ['Control', [['sliders-horizontal', 'Config Panel'], ['settings', 'OMC Settings'], ['info', 'System Info']]],
       ],
       crumb: ['Operate', 'Agent'],
       placeholder: 'Ask or operate this deployment',
@@ -275,9 +275,9 @@ export const COPY = {
     console: {
       caption: '操作员让 Oh My CPA 的 Agent 对比最近 24 小时各提供商的请求数与失败率，发现 Codex 因 team-2 接近 5 小时限额导致失败率偏高，随后批准将 team-3 调到 Codex 路由第一优先级并自动保存配置备份。',
       nav: [
-        ['运行', [['layout-grid', '仪表盘'], ['bot', '智能体'], ['square-terminal', '操练场'], ['boxes', '模型广场']]],
-        ['网关', [['server', 'API 接入'], ['log-in', 'OAuth 管理'], ['key-round', '密钥管理'], ['layers', '路由编排']]],
-        ['观测', [['chart-line', '洞察'], ['history', '请求记录'], ['dollar-sign', '模型定价'], ['file-text', '日志查看'], ['scroll-text', '操作审计']]],
+        ['运行', [['gauge', '仪表盘'], ['bot', '智能体'], ['test-tube-diagonal', '操练场'], ['blocks', '模型广场']]],
+        ['网关', [['cloud', 'API 接入'], ['log-in', 'OAuth 管理'], ['key-round', '密钥管理'], ['layers', '路由编排']]],
+        ['观测', [['chart-line', '洞察'], ['list-clock', '请求记录'], ['dollar-sign', '模型定价'], ['file-text', '日志查看'], ['scroll-text', '操作审计']]],
         ['插件', [['puzzle', '插件管理'], ['store', '插件商店']]],
         ['控制', [['sliders-horizontal', '配置面板'], ['settings', 'OMC 设置'], ['info', '系统信息']]],
       ],

@@ -115,7 +115,6 @@ export function CollapsedNavGroups({ groups, folded, currentGroupKey, flaggedGro
             className={cn('app-menu-item app-menu-group-icon', group.key === currentGroupKey && 'app-menu-item-selected')}
             data-nav-group={group.key}
             data-highlight-key={`group:${group.key}`}
-            data-kubai-trigger=""
             aria-label={isFlagged ? `${label} (${t('nav.update_available')})` : label}
             aria-haspopup="dialog"
             aria-expanded={isOpen}

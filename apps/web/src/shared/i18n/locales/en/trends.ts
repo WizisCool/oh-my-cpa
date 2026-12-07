@@ -71,7 +71,7 @@ export default {
   'trends.quota.countdown_minutes': '{m}m',
   'trends.quota.projected_exhaust': 'Projected to hit the limit at {at}',
   'trends.quota.exhaust_marker': 'Limit {at}',
-  'trends.quota.open_credentials': 'Open OAuth management',
+  'trends.quota.open_credentials': 'Open OAuth Management',
   'trends.quota.chart_role': 'Quota trend chart',
   'trends.quota.chart_label': '{window} quota trend for {name}; step with the arrow keys',
   'trends.quota.measured': 'Measured',

@@ -6,9 +6,7 @@ import {
   DialogTitle,
 } from '@/shared/components/ui/dialog';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
-import ChevronLeft from 'kubai-icons-react/line/icons/chevron-left';
-import ChevronRight from 'kubai-icons-react/line/icons/chevron-right';
-import X from 'kubai-icons-react/line/icons/x';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button';
 import { ActionBarPrimitive, MessagePartPrimitive, MessagePrimitive, groupPartByType, useAuiState } from '@assistant-ui/react';
 import type { MessagePartState } from '@assistant-ui/react';
@@ -149,7 +147,7 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
                 onClick={() => setActiveIndex((activeIndex - 1 + count) % count)}
                 className="absolute left-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
               >
-                <ChevronLeft trigger="none" className="size-4" aria-hidden="true" />
+                <ChevronLeft className="size-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -157,7 +155,7 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
                 onClick={() => setActiveIndex((activeIndex + 1) % count)}
                 className="absolute right-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
               >
-                <ChevronRight trigger="none" className="size-4" aria-hidden="true" />
+                <ChevronRight className="size-4" aria-hidden="true" />
               </button>
             </>
           )}
@@ -165,7 +163,7 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
             aria-label={t('common.close')}
             className="absolute -top-3 -right-3 inline-flex size-8 items-center justify-center rounded-md border-0 bg-elevated text-foreground shadow-float hover:bg-secondary focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
           >
-            <X trigger="none" className="size-4" aria-hidden="true" />
+            <X className="size-4" aria-hidden="true" />
           </DialogClose>
         </DialogContent>
       </Dialog>

@@ -1,11 +1,13 @@
 import * as React from 'react';
 import { Toast as ToastPrimitive } from '@base-ui/react/toast';
-import CircleAlert from 'kubai-icons-react/line/icons/circle-alert';
-import CircleCheck from 'kubai-icons-react/line/icons/circle-check';
-import Info from 'kubai-icons-react/line/icons/info';
-import LoaderCircle from 'kubai-icons-react/line/icons/loader-circle';
-import TriangleAlert from 'kubai-icons-react/line/icons/triangle-alert';
-import X from 'kubai-icons-react/line/icons/x';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Info,
+  LoaderCircle,
+  X,
+} from 'lucide-react';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
 import { DelegatedTooltipLayer } from '@/shared/components/ui/tooltip';
 import { cn } from '@/shared/lib/utils';
@@ -35,11 +37,11 @@ export interface BaseToasterProps {
 export const omcToastManager = ToastPrimitive.createToastManager<OmcToastData>();
 
 const TONE_ICONS: Record<OmcToastTone, React.ReactNode> = {
-  success: <CircleCheck trigger="none" className="size-4 text-success shrink-0" aria-hidden="true" />,
-  info: <Info trigger="none" className="size-4 text-brand shrink-0" aria-hidden="true" />,
-  warning: <TriangleAlert trigger="none" className="size-4 text-warn shrink-0" aria-hidden="true" />,
-  error: <CircleAlert trigger="none" className="size-4 text-danger shrink-0" aria-hidden="true" />,
-  pending: <LoaderCircle trigger="none" className="size-4 text-muted-foreground animate-spin shrink-0" aria-hidden="true" />,
+  success: <CheckCircle2 className="size-4 text-success shrink-0" aria-hidden="true" />,
+  info: <Info className="size-4 text-brand shrink-0" aria-hidden="true" />,
+  warning: <AlertTriangle className="size-4 text-warn shrink-0" aria-hidden="true" />,
+  error: <AlertCircle className="size-4 text-danger shrink-0" aria-hidden="true" />,
+  pending: <LoaderCircle className="size-4 text-muted-foreground animate-spin shrink-0" aria-hidden="true" />,
 };
 
 const SWIPE_IGNORE_SELECTOR = 'button,a,input,textarea,[role="button"],[data-base-ui-swipe-ignore]';
@@ -167,7 +169,7 @@ function ToastList({
                     isRich && '-mt-0.5 -mr-0.5',
                   )}
                 >
-                  <X trigger="none" className="size-3.5" aria-hidden="true" />
+                  <X className="size-3.5" aria-hidden="true" />
                 </ToastPrimitive.Close>
               )}
             </ToastPrimitive.Root>
