@@ -141,6 +141,8 @@ export default {
   'omc.reduced_motion_desc': "减少界面、图表和数字动画，并关闭平滑滚动。",
   'omc.reduced_motion_on': '开启',
   'omc.reduced_motion_off': '关闭',
+  'omc.icon_motion': '图标动态效果',
+  'omc.icon_motion_desc': '在侧边栏和操作图标悬停时播放微动效。',
   'omc.font_ui': '界面字体',
   'omc.font_ui_desc': '标签、标题、正文与控件',
   'omc.font_mono': '等宽字体',

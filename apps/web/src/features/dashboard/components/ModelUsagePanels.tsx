@@ -1,7 +1,8 @@
 import React from 'react';
 import { Segmented } from '@/shared/components/ui/segmented';
 import { cn } from '@/shared/lib/utils';
-import { CircleHelp, Layers } from 'lucide-react';
+import CircleHelp from 'kubai-icons-react/line/icons/circle-help';
+import Layers from 'kubai-icons-react/line/icons/layers';
 import { useQueryClient } from '@tanstack/react-query';
 import { Tabs, TabsList, TabsTrigger } from '@/shared/components/ui/tabs';
 import { EmptyState } from '../../../shared/components/common/EmptyState';
@@ -323,7 +324,7 @@ function useGroupNaming(lens: ModelPanelLens): GroupNaming {
             <ClientMark
               id={group.model}
               category={group.category}
-              fallback={<CircleHelp size={16} strokeWidth={1.75} className="model-series-mark-folded" />}
+              fallback={<CircleHelp trigger="none" size={16} strokeWidth={1.75} className="model-series-mark-folded" />}
             />
           </span>
         ),
@@ -363,7 +364,7 @@ const SeriesName: React.FC<{ group: DashboardModelUsage; naming: GroupNaming }> 
   return (
     <span className="model-series-name" data-tip={label} data-tip-overflow="">
       {group.folded ? (
-        <Layers size={16} strokeWidth={1.75} className="model-series-mark model-series-mark-folded" aria-hidden="true" />
+        <Layers trigger="none" size={16} strokeWidth={1.75} className="model-series-mark model-series-mark-folded" aria-hidden="true" />
       ) : (
         naming.markOf(group)
       )}

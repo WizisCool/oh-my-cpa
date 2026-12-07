@@ -23,7 +23,7 @@ export function RefreshButton({
 }: RefreshButtonProps) {
   const t = useT();
   const name = label ?? t('common.refresh');
-  const icon = <ReloadOutlined spin={isRefreshing} />;
+  const icon = <ReloadOutlined spin={isRefreshing} trigger="parent" />;
   return (
     <ToolButton
       size={size}

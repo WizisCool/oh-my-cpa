@@ -1,4 +1,4 @@
-import { Clock } from 'lucide-react';
+import Clock from 'kubai-icons-react/line/icons/clock';
 import { cn } from '@/shared/lib/utils';
 
 const CLOCK_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -60,7 +60,7 @@ export function TimePicker({
         onChange={(e) => onChange?.(e.target.value)}
         className="h-full min-w-[76px] flex-1 border-0 bg-transparent p-0 text-body text-foreground tabular-nums outline-none disabled:cursor-not-allowed [&::-webkit-calendar-picker-indicator]:hidden"
       />
-      <Clock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <Clock trigger="none" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </div>
   );
 }
@@ -129,7 +129,7 @@ export function TimeRangeField({
         onChange={(e) => onChange({ start: startValue, end: e.target.value })}
         className="h-full min-w-[68px] border-0 bg-transparent p-0 text-body text-foreground tabular-nums outline-none disabled:cursor-not-allowed [&::-webkit-calendar-picker-indicator]:hidden"
       />
-      <Clock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <Clock trigger="none" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </div>
   );
 }

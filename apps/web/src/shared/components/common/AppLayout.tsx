@@ -670,6 +670,7 @@ export const AppLayout: React.FC = () => {
         type="button"
         data-route-path={entry.key}
         data-selected={isSelected ? '' : undefined}
+        data-kubai-trigger=""
         aria-current={isSelected ? 'page' : undefined}
         aria-label={isCollapsedRail ? accessibleLabel : undefined}
         className={cn('app-menu-item', isSelected && 'app-menu-item-selected')}
@@ -704,6 +705,7 @@ export const AppLayout: React.FC = () => {
         key={entry.key}
         type="button"
         data-route-path={entry.key}
+        data-kubai-trigger=""
         aria-current={isSelected ? 'page' : undefined}
         className={cn('app-menu-item', isSelected && 'app-menu-item-selected')}
         onClick={() => navigateToKey(entry.key)}
@@ -874,10 +876,10 @@ export const AppLayout: React.FC = () => {
         <header className="app-header">
           <div className="app-header-left">
             {isMobile ? (
-              <Button variant="ghost" icon={<MenuUnfoldOutlined />} onClick={() => setIsMobileNavOpen(true)} aria-label={t('header.open_nav')} />
+              <Button variant="ghost" data-kubai-trigger="" icon={<MenuUnfoldOutlined trigger="parent" />} onClick={() => setIsMobileNavOpen(true)} aria-label={t('header.open_nav')} />
             ) : (
               <Tooltip title={isCollapsed ? t('header.expand_sidebar') : t('header.collapse_sidebar')}>
-                <Button variant="ghost" icon={isCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setIsCollapsed(!isCollapsed)} disabled={!sidebarPreference.loaded} aria-label={t(isCollapsed ? 'header.expand_sidebar' : 'header.collapse_sidebar')} />
+                <Button variant="ghost" data-kubai-trigger="" icon={isCollapsed ? <MenuUnfoldOutlined trigger="parent" /> : <MenuFoldOutlined trigger="parent" />} onClick={() => setIsCollapsed(!isCollapsed)} disabled={!sidebarPreference.loaded} aria-label={t(isCollapsed ? 'header.expand_sidebar' : 'header.collapse_sidebar')} />
               </Tooltip>
             )}
             <nav aria-label="Breadcrumb" className="app-breadcrumb">

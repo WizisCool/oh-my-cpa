@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import ChevronDown from 'kubai-icons-react/line/icons/chevron-down';
+import ChevronUp from 'kubai-icons-react/line/icons/chevron-up';
 import { cn } from '@/shared/lib/utils';
 import { useWheelStep } from '@/shared/hooks/useWheelStep';
 
@@ -323,7 +324,7 @@ export function NumberInput<T extends number | string = number>({
             }}
             className="flex items-center justify-center w-4 h-3 border-0 bg-transparent p-0 text-muted-foreground hover:text-foreground disabled:opacity-30 cursor-pointer"
           >
-            <ChevronUp className="size-3" />
+            <ChevronUp trigger="none" className="size-3" />
           </button>
           <button
             type="button"
@@ -337,7 +338,7 @@ export function NumberInput<T extends number | string = number>({
             }}
             className="flex items-center justify-center w-4 h-3 border-0 bg-transparent p-0 text-muted-foreground hover:text-foreground disabled:opacity-30 cursor-pointer"
           >
-            <ChevronDown className="size-3" />
+            <ChevronDown trigger="none" className="size-3" />
           </button>
         </span>
       )}

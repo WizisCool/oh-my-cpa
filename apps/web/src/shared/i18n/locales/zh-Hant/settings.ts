@@ -144,6 +144,8 @@ export default {
   "omc.reduced_motion_desc": "減少介面、圖表與數字動畫，並關閉平滑捲動。",
   "omc.reduced_motion_on": "開啟",
   "omc.reduced_motion_off": "關閉",
+  "omc.icon_motion": "圖示動態效果",
+  "omc.icon_motion_desc": "在側邊欄與操作圖示懸停時播放微動效。",
   "omc.font_ui": "介面字型",
   "omc.font_ui_desc": "標籤、標題、內文與控制項",
   "omc.font_mono": "等寬字型",

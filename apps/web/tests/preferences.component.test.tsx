@@ -5,9 +5,9 @@ import { usePreference, type PreferenceWrite } from '../src/shared/hooks/usePref
 import { installOmcApi, json as jsonResponse, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 import { TokenDisplayProvider, useTokenDisplayStyle } from '../src/shared/types/tokenDisplayContext';
-import { MotionPreferenceSync, MotionProvider, useReducedMotionPreference } from '../src/shared/hooks/useReducedMotionPreference';
+import { MotionPreferenceSync, MotionProvider, useIconMotionPreference, useReducedMotionPreference } from '../src/shared/hooks/useReducedMotionPreference';
 import { usePrefersReducedMotion } from '../src/shared/hooks/usePrefersReducedMotion';
-import { isMotionReduced, REDUCED_MOTION_QUERY } from '../src/shared/utils/motionPreference';
+import { isIconMotionEnabled, isMotionReduced, REDUCED_MOTION_QUERY, useIconMotionEnabled } from '../src/shared/utils/motionPreference';
 import { ContextReadout } from '../src/shared/components/workspace/ContextReadout';
 import { OutboundProxySettings } from '../src/features/settings/components/OutboundProxySettings';
 import { AutoRefreshSettings } from '../src/features/settings/components/AutoRefreshSettings';
@@ -302,6 +302,54 @@ describe('console motion preference', () => {
     mount(<MotionProvider><MotionPreferenceSync /><Control /></MotionProvider>);
     await waitFor(() => expect(screen.getByLabelText('motion preference').textContent).toBe('off'));
     expectReduced(false);
+  });
+
+  it('persists icon motion preference and disables icon motion whenever reduced motion is active', async () => {
+    function IconMotionControl() {
+      const reduced = useReducedMotionPreference();
+      const iconMotion = useIconMotionPreference();
+      const isEnabled = useIconMotionEnabled();
+      return <>
+        <output aria-label="icon motion enabled">{String(isEnabled)}</output>
+        <output aria-label="icon motion pref">{String(iconMotion.value)}</output>
+        <button onClick={() => { writeResults.push(iconMotion.set(false)); }}>disable icon motion</button>
+        <button onClick={() => { writeResults.push(iconMotion.set(true)); }}>enable icon motion</button>
+        <button onClick={() => { writeResults.push(reduced.set('on')); }}>reduce on</button>
+        <button onClick={() => { writeResults.push(reduced.set('off')); }}>reduce off</button>
+      </>;
+    }
+    mount(<MotionProvider><MotionPreferenceSync /><IconMotionControl /></MotionProvider>);
+    await waitFor(() => expect(reads()).toBe(1));
+    expect(screen.getByLabelText('icon motion enabled').textContent).toBe('true');
+    expect(isIconMotionEnabled()).toBe(true);
+
+    // Turning off icon motion persists omc_icon_motion = false.
+    fireEvent.click(screen.getByRole('button', { name: 'disable icon motion' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ key: 'omc_icon_motion', value: false });
+    expect(screen.getByLabelText('icon motion enabled').textContent).toBe('false');
+    expect(isIconMotionEnabled()).toBe(false);
+    await completeWrite(0);
+
+    // Re-enabling icon motion restores it, then turning Reduce motion on overrides it to false.
+    fireEvent.click(screen.getByRole('button', { name: 'enable icon motion' }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    await completeWrite(1);
+    expect(screen.getByLabelText('icon motion enabled').textContent).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'reduce on' }));
+    await waitFor(() => expect(writes).toHaveLength(3));
+    expect(screen.getByLabelText('icon motion enabled').textContent).toBe('false');
+    expect(isIconMotionEnabled()).toBe(false);
+    expect(screen.getByLabelText('icon motion pref').textContent).toBe('true');
+    await completeWrite(2);
+
+    // Turning Reduce motion back off restores the operator's saved icon motion choice.
+    fireEvent.click(screen.getByRole('button', { name: 'reduce off' }));
+    await waitFor(() => expect(writes).toHaveLength(4));
+    expect(screen.getByLabelText('icon motion enabled').textContent).toBe('true');
+    expect(isIconMotionEnabled()).toBe(true);
+    await completeWrite(3);
   });
 
   it('manages GitHub token status, saves a new token, tests quota, and clears it', async () => {

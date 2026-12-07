@@ -14,9 +14,9 @@ import { HeaderAction } from './HeaderAction';
 import { LanguageOptionLabel } from './LanguageOptionLabel';
 
 const MODE_ICONS: Record<ThemeModePreference, React.ReactNode> = {
-  light: <SunOutlined />,
-  dark: <MoonOutlined />,
-  system: <DesktopOutlined />,
+  light: <SunOutlined trigger="parent" />,
+  dark: <MoonOutlined trigger="parent" />,
+  system: <DesktopOutlined trigger="parent" />,
 };
 
 const MODE_LABEL_KEYS: Record<ThemeModePreference, MessageKey> = {
@@ -45,7 +45,7 @@ export const PreferenceMenus: React.FC = () => {
             <HeaderAction
               label={t('header.language')}
               tooltip={t('common.action_on', { action: t('header.language'), target: activeLanguage ? activeLanguage.name : lang })}
-              icon={<GlobalOutlined />}
+              icon={<GlobalOutlined trigger="parent" />}
             >
               <span className="language-trigger-code glyph-label">{activeLanguage?.code ?? lang}</span>
             </HeaderAction>

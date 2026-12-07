@@ -27,7 +27,7 @@ export const HeaderAction = React.forwardRef<HTMLButtonElement | HTMLAnchorEleme
     const labelContent = lineSlotChildren(children, isLabelFolded ? 'glyph-label is-clipped' : 'glyph-label');
     const label = hasLabel ? <span className={styles['label']}>{labelContent}</span> : null;
     const button = (
-      <Button ref={ref} variant="ghost" className={classNames} aria-label={accessibleLabel} {...buttonProps}>
+      <Button ref={ref} variant="ghost" data-kubai-trigger="" className={classNames} aria-label={accessibleLabel} {...buttonProps}>
         {label && isLabelFolded ? <span className={styles['fold']}>{label}</span> : label}
       </Button>
     );

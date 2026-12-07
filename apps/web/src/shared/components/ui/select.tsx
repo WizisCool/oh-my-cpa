@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { Select as SelectPrimitive } from '@base-ui/react/select';
-import { Check, LoaderCircle, X } from 'lucide-react';
+import Check from 'kubai-icons-react/line/icons/check';
+import LoaderCircle from 'kubai-icons-react/line/icons/loader-circle';
+import X from 'kubai-icons-react/line/icons/x';
 import { cn } from '@/shared/lib/utils';
 import { DropdownCaret } from '@/shared/components/ui/dropdown-caret';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
@@ -89,7 +91,7 @@ function SelectTrigger({
       {prefix ? <span className="inline-flex shrink-0 items-center text-muted-foreground">{prefix}</span> : null}
       {children}
       <span className="inline-flex shrink-0 items-center gap-1">
-        {loading ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" /> : null}
+        {loading ? <LoaderCircle trigger="none" className="size-3.5 animate-spin text-muted-foreground" /> : null}
         {onClear && !disabled ? (
           <span
             role="button"
@@ -106,7 +108,7 @@ function SelectTrigger({
             }}
             className="relative z-[1] inline-flex size-4 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-hover-inset hover:text-foreground"
           >
-            <X className="size-3" />
+            <X trigger="none" className="size-3" />
           </span>
         ) : null}
         {!hideCaret ? (
@@ -202,7 +204,7 @@ function SelectItem({ className, children, onClickCapture, ...props }: SelectPri
         {lineSlotChildren(children, 'glyph-label is-clipped')}
       </SelectPrimitive.ItemText>
       <SelectPrimitive.ItemIndicator data-slot="select-item-indicator" className="inline-flex shrink-0 items-center text-brand">
-        <Check className="size-3.5" />
+        <Check trigger="none" className="size-3.5" />
       </SelectPrimitive.ItemIndicator>
     </SelectPrimitive.Item>
   );
