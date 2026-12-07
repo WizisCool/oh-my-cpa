@@ -121,6 +121,45 @@ To keep local feedback and CI fast, follow the 3-tier testing pyramid in [Testin
 - `pnpm verify`: Runs `test:fast`, `test:components`, and `verify:build` (`type-check`, `build`, `check:bundle`).
 - Agents commit or push only when explicitly asked by the user.
 
+## Pull request & release notes contract
+
+GitHub Releases append native generated notes (`gh release create --generate-notes`) below the Docker and native delivery header using `.github/release.yml`. Every PR authored by an agent or contributor must obey this contract so release notes stay high-signal and accurately categorized:
+
+- **PR title format & length**:
+  - Must follow Conventional Commits: `<type>(<scope>): <summary>` (or `<type>: <summary>` for repository-wide changes; optional `!` before `:` for breaking changes).
+  - **Hard limit: ≤ 72 characters** for the entire PR title (including type and scope).
+  - **End-user readable**: Write the summary in concise, imperative English describing the user-visible capability, performance gain, or bug fixed. Never include internal debugging chatter, trial-and-error notes, temporary probe names, or bare issue numbers as the summary.
+  - Use established scopes (`web`, `quota`, `config`, `usage`, `dashboard`, `oauth`, `pricing`, `api-connections`, `providers`, `trends`, `ranking`, `insights`, `agent`, `api`, `sqlite`, `site`, `demo`, `docs`, `release`, `ci`, `repo`).
+  - `refactor:` PRs are included in release notes under **Other Changes**; if a refactor is purely internal with no user-visible or operational impact, attach `ignore-for-release` (and if it delivers a new feature or measurable runtime speedup, prefer `feat:` or `perf:`). Conversely, if a `perf` or `fix` change only affects CI, tests, or non-shipping tooling, use `ci:` / `test:` or attach `ignore-for-release`.
+- **Label mapping & release-notes routing** (mirrors `.github/release.yml` and `.github/workflows/pr-labeler.yml`):
+
+| PR title prefix | GitHub label | Release notes section |
+| --- | --- | --- |
+| `feat:` | `feat` | Highlights & New Features (also accepts `enhancement`) |
+| `perf:` | `perf` | Highlights & New Features |
+| `fix:` | `fix` | Bug Fixes (also accepts `bug`) |
+| `refactor:` | `refactor` | Other Changes (`*`) |
+| `revert:` / `Revert "..."` | *(none)* | Other Changes (`*`) |
+| `chore:`, `build:`, `style:` | `chore` | Excluded |
+| `docs:` | `docs` | Excluded (also excludes `documentation`) |
+| `test:` | `test` | Excluded |
+| `ci:` | `ci` | Excluded |
+| *(any prefix)* + `ignore-for-release` | `ignore-for-release` | Excluded (overrides all categories) |
+
+- **When to add `ignore-for-release`**:
+  - Purely internal `refactor:` PRs with no user-visible or operational impact.
+  - Follow-up fixes for an unreleased feature introduced since the previous release tag.
+  - Internal CI, test-harness, or developer-tooling changes titled `perf:` or `fix:` that do not affect the shipped binary, container image, or console.
+  - Reverts of internal or unreleased changes.
+  - Routine `chore(release): prepare vX.Y.Z` and automated `chore(docs): refresh README screenshots` PRs are already excluded by the `chore` label.
+- **Explicit labeling on PR creation (do not rely solely on CI)**:
+  - Always pass `--label <type>` explicitly when running `gh pr create` (plus `--label ignore-for-release` when excluding, and `--label full-ci` when full CI is required):
+    ```bash
+    gh pr create --title "feat(quota): update OAuth quota from response headers" --label feat --body "..."
+    ```
+  - Setting labels at creation time guarantees immediate categorization and avoids triggering a follow-up `labeled` event that cancels in-flight PR CI runs.
+  - `.github/workflows/pr-labeler.yml` acts as the automated guardrail on `opened`, `edited`, and `reopened`: it ensures the matching type label is present, removes stale managed type labels when a PR title prefix changes, warns on unrecognized prefixes or titles over 72 characters, and leaves orthogonal labels (`ignore-for-release`, `full-ci`, `bug`, `enhancement`, etc.) untouched. If you change a PR title's type, update its label immediately as well.
+
 ## Code style & documentation hygiene
 
 - Write all technical documentation (`AGENTS.md`, `CONTRIBUTING.md`, English guides under `docs/`) and code comments in English. Only `README.zh-CN.md`, `docs/zh/**`, and `apps/web/src/shared/i18n/locales/zh*` use Chinese.

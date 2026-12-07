@@ -64,8 +64,9 @@ signed automatic OMC updates.
    The installation guides use stable aliases, so they do not need a version bump.
 2. Run the checks required by [Testing](testing.md). Land the preparation on `main`
    and wait for that exact commit's main CI to be green. A release-preparation PR may
-   use `chore(release): prepare vX.Y.Z` so automated review does not re-review notes
-   about already reviewed changes.
+   use `chore(release): prepare vX.Y.Z` with the `chore` label so automated review does
+   not re-review notes about already reviewed changes and generated GitHub Release notes
+   exclude the preparation PR.
 3. From a clean checkout of that verified commit, derive and publish its tag:
 
    ```bash
@@ -87,9 +88,11 @@ signed automatic OMC updates.
    packaging runs isolated from shared CI caches against the same verified source;
    its extracted Linux package is smoke-tested.
 5. After image and native assets succeed, release publication revalidates attachments,
-   signs `release-manifest.json` and stages the GitHub release as a draft. It publishes
-   only after every attachment succeeds. Docker `latest` promotion follows public
-   release publication and rechecks that a newer version has not appeared.
+   signs `release-manifest.json` and stages the GitHub release as a draft. GitHub
+   appends categorized release notes configured by [`.github/release.yml`](../../.github/release.yml)
+   below the Docker and native delivery header. It publishes only after every attachment
+   succeeds. Docker `latest` promotion follows public release publication and rechecks
+   that a newer version has not appeared.
 6. Verify the public manifest, image and native assets. Check an installation's running
    version and update observation. Versioned pulls must work independently of `latest`.
 
