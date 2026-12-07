@@ -219,8 +219,8 @@ export function trendsQuotaParams(filters: TrendsFilters): string {
 
 // ── Quota burn ─────────────────────────────────────────────────────────────
 
-/** The fixed vertical range of a burn chart: past the limit, so an overshoot reads as one. */
-export const QUOTA_AXIS_MAX = 150;
+/** The fixed vertical ceiling of a quota burn chart: a window cannot exceed 100%. */
+export const QUOTA_AXIS_MAX = 100;
 
 export interface QuotaBurnPoint {
   /** The instant the cumulative reading belongs to: a bucket's end, or the cycle's start. */
@@ -440,6 +440,45 @@ export function quotaDivider(window: TrendsQuotaWindow): number {
   return last;
 }
 
+export interface NowLineLabelLayout {
+  side: 'left' | 'right';
+  vertical: 'top' | 'bottom';
+}
+
+function estimateCaptionTextWidth(label: string): number {
+  let width = 0;
+  for (const ch of label) {
+    width += (ch.codePointAt(0) ?? 0) >= 0x2e80 ? 11 : 6.5;
+  }
+  return Math.max(18, width);
+}
+
+/**
+ * Places the "Now" label beside its vertical reference line without colliding with the Y-axis,
+ * the forecast ramp, or the projected-exhaustion marker on narrow mobile viewports.
+ */
+export function computeNowLineLabelLayout(params: {
+  nowRatio: number;
+  exhaustRatio?: number;
+  plotWidth: number;
+  dividerUsed: number;
+  labelText: string;
+}): NowLineLabelLayout {
+  const { nowRatio, exhaustRatio, plotWidth, dividerUsed, labelText } = params;
+  const labelWidth = estimateCaptionTextWidth(labelText);
+  const effectivePlotWidth = Math.max(120, plotWidth);
+  const leftSpacePx = nowRatio * effectivePlotWidth;
+  // Prefer the left (measured) side whenever it fits inside the plot, keeping the label clear
+  // of the forecast ramp and any projected exhaustion dot to the right.
+  const side: 'left' | 'right' = leftSpacePx >= labelWidth + 6 ? 'left' : 'right';
+  const exhaustNearOnRight = side === 'right'
+    && exhaustRatio !== undefined
+    && exhaustRatio > nowRatio
+    && (exhaustRatio - nowRatio) * effectivePlotWidth < labelWidth + 22;
+  const vertical: 'top' | 'bottom' = dividerUsed >= 82 || exhaustNearOnRight ? 'bottom' : 'top';
+  return { side, vertical };
+}
+
 /**
  * The burn curve: one cumulative point at the cycle's start and one at each bucket's end. The
  * measured and projected lines are two series sharing the point where one becomes the other, so
@@ -448,8 +487,10 @@ export function quotaDivider(window: TrendsQuotaWindow): number {
 export function buildQuotaBurnSeries(window: TrendsQuotaWindow): QuotaBurnPoint[] {
   const buckets = [...window.buckets].sort((a, b) => a.start_ms - b.start_ms);
   if (buckets.length === 0) return [];
+  const clampPercent = (value: number) => Math.min(QUOTA_AXIS_MAX, Math.max(0, value));
   const first = buckets[0]!;
-  const startUsed = Math.max(0, first.used_percent - first.delta_percent);
+  const firstUsed = clampPercent(first.used_percent);
+  const startUsed = clampPercent(first.used_percent - first.delta_percent);
   const points: QuotaBurnPoint[] = [{
     t: first.start_ms,
     startMs: first.start_ms,
@@ -463,19 +504,24 @@ export function buildQuotaBurnSeries(window: TrendsQuotaWindow): QuotaBurnPoint[
     actual: first.is_forecast ? null : startUsed,
     forecast: first.is_forecast ? startUsed : null,
   }];
-  for (const bucket of buckets) {
+  let prevUsed = startUsed;
+  for (let index = 0; index < buckets.length; index += 1) {
+    const bucket = buckets[index]!;
+    const used = index === 0 ? firstUsed : clampPercent(bucket.used_percent);
+    const delta = bucket.used_percent > QUOTA_AXIS_MAX ? Math.max(0, used - prevUsed) : Math.max(0, bucket.delta_percent);
+    prevUsed = used;
     points.push({
       t: bucket.end_ms,
       startMs: bucket.start_ms,
       endMs: bucket.end_ms,
-      used: bucket.used_percent,
-      delta: bucket.delta_percent,
+      used,
+      delta,
       requests: bucket.requests,
       netTokens: bucket.net_tokens,
       totalTokens: bucket.total_tokens,
       isForecast: bucket.is_forecast,
-      actual: bucket.is_forecast ? null : bucket.used_percent,
-      forecast: bucket.is_forecast ? bucket.used_percent : null,
+      actual: bucket.is_forecast ? null : used,
+      forecast: bucket.is_forecast ? used : null,
     });
   }
   // The last measured point starts the projection too.
@@ -484,9 +530,10 @@ export function buildQuotaBurnSeries(window: TrendsQuotaWindow): QuotaBurnPoint[
   if (lastActual >= 0 && lastActual < points.length - 1) points[lastActual] = { ...points[lastActual]!, forecast: points[lastActual]!.used };
 
   // Insert the exact projected-exhaustion instant as a snap-to milestone on the 100% line when it falls in the forecast span.
+  const hasForecastBucket = lastActual < points.length - 1;
   const exhaustAt = window.exhausted_at_ms === undefined ? window.projected_exhaust_at_ms : undefined;
   const lastMeasuredEnd = lastActual >= 0 ? points[lastActual]!.t : window.cycle_start_ms;
-  if (exhaustAt !== undefined && exhaustAt > lastMeasuredEnd && exhaustAt < window.cycle_reset_ms) {
+  if (hasForecastBucket && exhaustAt !== undefined && exhaustAt > lastMeasuredEnd && exhaustAt < window.cycle_reset_ms) {
     const existingIndex = points.findIndex((point) => point.t === exhaustAt);
     if (existingIndex >= 0) {
       points[existingIndex] = { ...points[existingIndex]!, used: 100, forecast: 100, isExhaustMilestone: true };

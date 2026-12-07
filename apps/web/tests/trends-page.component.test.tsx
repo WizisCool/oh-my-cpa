@@ -28,12 +28,12 @@ function quotaWindow(id: string, patch: Partial<TrendsQuotaWindow> = {}): Trends
   return {
     window_id: id, label: id === '5h' ? '5-hour' : 'Weekly', period_hours: id === '5h' ? 5 : 168,
     cycle_start_ms: 0, cycle_reset_ms: 5 * HOUR, used_percent: 60, remaining_percent: 40,
-    status: 'projected_exhaust', projected_exhaust_at_ms: 3 * HOUR, projected_end_percent: 140, burn_rate_per_hour: 30,
+    status: 'projected_exhaust', projected_exhaust_at_ms: 3 * HOUR, projected_end_percent: 100, burn_rate_per_hour: 30,
     current_requests: 30, current_net_tokens: 9000, current_total_tokens: 12000, current_cost_nanos: 0,
     buckets: [
       { start_ms: 0, end_ms: HOUR, used_percent: 25, delta_percent: 25, requests: 10, net_tokens: 3000, total_tokens: 4000, is_forecast: false },
       { start_ms: HOUR, end_ms: 2 * HOUR, used_percent: 60, delta_percent: 35, requests: 20, net_tokens: 6000, total_tokens: 8000, is_forecast: false },
-      { start_ms: 2 * HOUR, end_ms: 5 * HOUR, used_percent: 140, delta_percent: 80, requests: 0, net_tokens: 0, total_tokens: 0, is_forecast: true },
+      { start_ms: 2 * HOUR, end_ms: 5 * HOUR, used_percent: 100, delta_percent: 40, requests: 0, net_tokens: 0, total_tokens: 0, is_forecast: true },
     ],
     cycles: [],
     ...patch,
@@ -157,8 +157,10 @@ describe('trends page', () => {
     expect(within(readout).getByText('10')).toBeTruthy();
 
     fireEvent.keyDown(chart, { key: 'End' });
-    expect(within(readout).getByText('140%')).toBeTruthy();
+    expect(within(readout).getByText('100%')).toBeTruthy();
     expect(within(readout).getByText('Projected from the current rate of use')).toBeTruthy();
+    expect(within(readout).queryByText('Requests')).toBeNull();
+    expect(within(readout).queryByText('Net tokens')).toBeNull();
     fireEvent.keyDown(chart, { key: 'Escape' });
     expect(readout.hidden).toBe(true);
 
@@ -220,7 +222,7 @@ describe('trends page', () => {
     fireEvent.keyDown(quotaChart, { key: 'Home' });
     expect(within(readout).getByText('0.0%')).toBeTruthy();
     fireEvent.keyDown(quotaChart, { key: 'End' });
-    expect(within(readout).getByText('140%')).toBeTruthy();
+    expect(within(readout).getByText('100%')).toBeTruthy();
     fireEvent.keyDown(quotaChart, { key: 'Escape' });
   });
 
@@ -383,16 +385,86 @@ describe('trends page', () => {
     expect(await screen.findByTestId('trends-movers-risers')).toBeTruthy();
   });
 
-  it('keeps touch quota readout open on pointerLeave', async () => {
-    mount();
+  it('supports touch scrubbing, repeat-tap toggle, scroll/multitouch dismiss, and phone 3-window select', async () => {
+    const desktop = mount();
     const chart = await screen.findByTestId('trends-quota-chart', {}, { timeout: 5000 });
     const readout = screen.getByTestId('trends-quota-readout');
-    fireEvent.pointerDown(chart, { clientX: 180, clientY: 80, pointerType: 'touch' });
+
+    // Initial tap opens readout and pointerLeave keeps it open.
+    fireEvent.pointerDown(chart, { pointerId: 1, clientX: 180, clientY: 80, pointerType: 'touch' });
     expect(readout.hidden).toBe(false);
-    fireEvent.pointerLeave(chart, { pointerType: 'touch' });
+    expect(readout.dataset.scrubbing).toBeUndefined();
+    fireEvent.pointerLeave(chart, { pointerId: 1, pointerType: 'touch' });
     expect(readout.hidden).toBe(false);
-    fireEvent.pointerCancel(chart, { pointerType: 'touch' });
+
+    // Horizontal drag enters zero-lag scrubbing and tracks across buckets; lifting keeps the scrubbed point open.
+    const initialTransform = readout.style.transform;
+    fireEvent.pointerMove(chart, { pointerId: 1, clientX: 210, clientY: 81, pointerType: 'touch' });
+    expect(readout.dataset.scrubbing).toBe('true');
+    fireEvent.pointerMove(chart, { pointerId: 1, clientX: 520, clientY: 82, pointerType: 'touch' });
+    expect(readout.style.transform).not.toBe(initialTransform);
+    fireEvent.pointerUp(chart, { pointerId: 1, clientX: 520, clientY: 82, pointerType: 'touch' });
+    expect(readout.hidden).toBe(false);
+    expect(readout.dataset.scrubbing).toBeUndefined();
+
+    // Tapping the same already-visible point again toggles the touch readout closed.
+    fireEvent.pointerDown(chart, { pointerId: 2, clientX: 520, clientY: 82, pointerType: 'touch' });
+    fireEvent.pointerUp(chart, { pointerId: 2, clientX: 520, clientY: 82, pointerType: 'touch' });
     expect(readout.hidden).toBe(true);
+
+    // Vertical drag yields immediately to page scroll and dismisses the readout.
+    fireEvent.pointerDown(chart, { pointerId: 3, clientX: 200, clientY: 80, pointerType: 'touch' });
+    expect(readout.hidden).toBe(false);
+    fireEvent.pointerMove(chart, { pointerId: 3, clientX: 202, clientY: 112, pointerType: 'touch' });
+    expect(readout.hidden).toBe(true);
+
+    // A second finger touching down cancels single-finger scrubbing cleanly for native pinch-zoom.
+    fireEvent.pointerDown(chart, { pointerId: 4, clientX: 200, clientY: 80, pointerType: 'touch' });
+    expect(readout.hidden).toBe(false);
+    fireEvent.pointerDown(chart, { pointerId: 5, clientX: 320, clientY: 90, pointerType: 'touch' });
+    expect(readout.hidden).toBe(true);
+
+    // Pointer cancellation also dismisses cleanly.
+    fireEvent.pointerDown(chart, { pointerId: 6, clientX: 180, clientY: 80, pointerType: 'touch' });
+    expect(readout.hidden).toBe(false);
+    fireEvent.pointerCancel(chart, { pointerId: 6, pointerType: 'touch' });
+    expect(readout.hidden).toBe(true);
+
+    // On phone viewports (<= 640px), 3+ quota windows collapse to a compact Select rather than cramped segments.
+    desktop.unmount();
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === '(max-width: 640px)',
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+    try {
+      api.on('GET', '/management/trends/quota', () => ({
+        ...QUOTA,
+        items: [{
+          ...QUOTA.items[0]!,
+          windows: [
+            quotaWindow('5h'),
+            quotaWindow('weekly', { used_percent: 12, status: 'normal', projected_exhaust_at_ms: 8 * HOUR, projected_end_percent: 30 }),
+            quotaWindow('weekly_sonnet', { label: 'Weekly Sonnet', used_percent: 18, status: 'normal', projected_exhaust_at_ms: undefined, projected_end_percent: 42 }),
+          ],
+        }],
+      }));
+      const phone = mount();
+      const phonePicker = await phone.findByTestId('trends-quota-window', {}, { timeout: 5000 });
+      expect(phonePicker.getAttribute('role')).toBe('combobox');
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: originalMatchMedia });
+    }
   });
 
   it('scopes substitution links to telemetry.window and surfaces secondary telemetryItemQuery errors', async () => {
@@ -592,17 +664,21 @@ describe('trends page', () => {
     renderWithOmc(<Host />);
     const chart = screen.getByTestId('trends-quota-chart');
     const readout = screen.getByTestId('trends-quota-readout');
-    // Points: [0, 1h, 2h, 2.5h (milestone), 3h (115%), 5h (140%)]. ArrowRight 5 times lands on 3h (115%).
+    // Points: [0, 1h, 2h, 2.5h (milestone), 3h (clamped 100%), 5h (clamped 100%)].
+    // ArrowRight 5 times lands on 3h (01-01 02:00 – 03:00), clamped cleanly at 100%.
     for (let i = 0; i < 5; i += 1) fireEvent.keyDown(chart, { key: 'ArrowRight' });
-    expect(within(readout).getByText('115%')).toBeTruthy();
+    expect(within(readout).getByText('01-01 02:00 – 03:00')).toBeTruthy();
+    expect(within(readout).getByText('100%')).toBeTruthy();
 
     // Moving the milestone past 3h changes array indices, yet the 3h point keeps its reading.
     act(() => setWin(winAfter));
     expect(readout.hidden).toBe(false);
-    expect(within(readout).getByText('115%')).toBeTruthy();
+    expect(within(readout).getByText('01-01 02:00 – 03:00')).toBeTruthy();
+    expect(within(readout).getByText('100%')).toBeTruthy();
 
     // Moving a selected milestone point away clears the stale reading rather than selecting a neighbor.
     fireEvent.keyDown(chart, { key: 'ArrowRight' });
+    expect(within(readout).getByText('01-01 03:30')).toBeTruthy();
     expect(within(readout).getByText('100%')).toBeTruthy();
     act(() => setWin(winBefore));
     expect(readout.hidden).toBe(true);
