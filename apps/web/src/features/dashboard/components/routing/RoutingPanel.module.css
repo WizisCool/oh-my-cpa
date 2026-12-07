@@ -274,15 +274,10 @@
 }
 
 /* ---- First read ---- */
-
+/* The enclosing `.map` carries `.placeholder-wave` so the lanes and node cards breathe together
+   on a single compositor layer instead of animating each SVG path on the main thread. */
 .lane-placeholder {
   stroke-dasharray: 4 5;
-  animation: lane-breathe 1600ms ease-in-out infinite alternate both;
-  animation-delay: calc(var(--placeholder-epoch, 0ms) + var(--placeholder-row, 0) * 85ms);
-}
-
-@keyframes lane-breathe {
-  to { opacity: calc(var(--map-track-rest) * 0.45); }
 }
 
 

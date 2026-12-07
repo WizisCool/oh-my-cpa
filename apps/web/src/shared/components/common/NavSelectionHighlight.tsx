@@ -63,7 +63,10 @@ function samePlacement(a: Placement | null, b: Placement | null): boolean {
 
 function applyPlacement(layer: HTMLElement, placement: Placement) {
   layer.style.transform = `translate3d(0, ${placement.top}px, 0)`;
-  layer.style.height = `${placement.height}px`;
+  const nextHeight = `${placement.height}px`;
+  if (layer.style.height !== nextHeight) {
+    layer.style.height = nextHeight;
+  }
 }
 
 /** Moves a layer without letting its transition play: the move is a reflow, not a selection. */

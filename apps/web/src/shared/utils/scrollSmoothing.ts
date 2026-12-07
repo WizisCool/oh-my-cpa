@@ -681,6 +681,13 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
     const route = routeWheel(latch, event.timeStamp, {
       isOver: (element) => element.isConnected && target !== null && element.contains(target),
       canMove: (element) => {
+        if (latch && latch.scroller === element && element !== document.scrollingElement) {
+          const maxScroll = maxScrollTop(element);
+          if (maxScroll <= 0) return false;
+          resolvedMaxScroll = maxScroll;
+          resolvedIsVirtual = latch.isVirtual;
+          return canMoveInWithMax(element, direction, maxScroll);
+        }
         const info = inspectVerticalScroller(element, false);
         if (!info.isScrollable) return false;
         resolvedMaxScroll = info.maxScroll;

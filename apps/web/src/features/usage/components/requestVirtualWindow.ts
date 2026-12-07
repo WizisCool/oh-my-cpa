@@ -2,8 +2,8 @@ import type React from 'react';
 
 export const DEFAULT_REQUEST_ROW_HEIGHT = 72;
 export const DEFAULT_REQUEST_GROUP_HEADER_HEIGHT = 39;
-export const REQUEST_VIRTUAL_OVERSCAN_PX = 432;
-export const REQUEST_VIRTUAL_STRIDE_ROWS = 2;
+export const REQUEST_VIRTUAL_OVERSCAN_PX = 576;
+export const REQUEST_VIRTUAL_STRIDE_ROWS = 4;
 
 export interface VirtualWindow {
   readonly totalHeight: number;

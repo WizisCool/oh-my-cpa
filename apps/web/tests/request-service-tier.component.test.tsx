@@ -784,4 +784,114 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
     const tpsText = await hoverCell('.req-tps-val');
     expect(tpsText).toContain('250.00 t/s');
   });
+
+  it('recycles flat virtual list row DOM slots in visual order, cancels recycled arrival animations, and restarts measurement on tall slots', () => {
+    const callbacks: ResizeObserverCallback[] = [];
+    const observed: Element[] = [];
+    const unobserved: Element[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          callbacks.push(callback);
+        }
+        observe(target: Element) {
+          observed.push(target);
+        }
+        unobserve(target: Element) {
+          unobserved.push(target);
+        }
+        disconnect() {}
+      },
+    );
+
+    const startedAnimations: Array<{ target: HTMLElement; cancel: ReturnType<typeof vi.fn> }> = [];
+    const animateDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'animate');
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      writable: true,
+      value(this: HTMLElement) {
+        const cancel = vi.fn();
+        startedAnimations.push({ target: this, cancel });
+        return { cancel, addEventListener: vi.fn() } as unknown as Animation;
+      },
+    });
+
+    try {
+      installTouchMatchMedia(false);
+      const events = makeSyntheticEvents(80);
+      let setHarnessItems: ((next: UsageEvent[]) => void) | undefined;
+      function RecycleHarness() {
+        const [items, setItems] = useState<UsageEvent[]>(events);
+        setHarnessItems = setItems;
+        return <StreamHarness items={items} />;
+      }
+      const { container } = renderWithOmc(<RecycleHarness />);
+      const list = container.querySelector<HTMLElement>('.request-list')!;
+      Object.defineProperty(list, 'clientHeight', { configurable: true, value: 500 });
+      Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 5_760 });
+
+      const initialRows = [...container.querySelectorAll<HTMLElement>('.request-list-item')];
+      const initialSlotNodes = new Set(initialRows);
+      expect(initialSlotNodes.size).toBeGreaterThan(0);
+      const tailNode = container.querySelector<HTMLElement>('.request-list-tail')!;
+      expect(observed).toContain(tailNode);
+
+      // Measure the first slot at a non-default height (120px vs 72px default).
+      const tallSlot = initialRows[0]!;
+      act(() => {
+        for (const callback of callbacks) {
+          callback(
+            [{ target: tallSlot, contentRect: { width: 800, height: 120 } } as unknown as ResizeObserverEntry],
+            {} as ResizeObserver,
+          );
+        }
+      });
+
+      // Prepending an arrival starts glide/fade animations without cancelling surviving records' slots.
+      const arrival: UsageEvent = { ...events[0], id: 81 };
+      act(() => {
+        setHarnessItems?.([arrival, ...events]);
+      });
+      expect(startedAnimations.length).toBeGreaterThan(0);
+      for (const entry of startedAnimations) {
+        expect(entry.cancel).not.toHaveBeenCalled();
+      }
+      observed.length = 0;
+      unobserved.length = 0;
+
+      // Scrolling deep down reuses existing slot DOM nodes, cancels the previous records' active
+      // arrival animations before paint, keeps visual descending ID order immediately for keyboard
+      // traversal, and restarts ResizeObserver on the recycled tall slot.
+      list.scrollTop = 2_880;
+      fireEvent.scroll(list);
+      const midSlotNodes = [...container.querySelectorAll<HTMLElement>('.request-list-item')];
+      const midSlotSet = new Set(midSlotNodes);
+      const reusedCount = midSlotNodes.filter((node) => initialSlotNodes.has(node)).length;
+      expect(reusedCount).toBe(initialSlotNodes.size);
+      expect(screen.queryByText('row-81')).toBeNull();
+      const midIds = screen.getAllByTestId('virtual-req-row').map((el) => Number(el.textContent?.replace('row-', '')));
+      for (let i = 1; i < midIds.length; i += 1) {
+        expect(midIds[i]).toBe(midIds[i - 1] - 1);
+      }
+      const recycledAnimated = startedAnimations.filter((entry) => midSlotSet.has(entry.target));
+      expect(recycledAnimated.length).toBeGreaterThan(0);
+      for (const entry of recycledAnimated) {
+        expect(entry.cancel).toHaveBeenCalledTimes(1);
+      }
+      expect(unobserved).toContain(tallSlot);
+      expect(observed).toContain(tallSlot);
+
+      // Returning to the top restores row-81 at index 0.
+      list.scrollTop = 0;
+      fireEvent.scroll(list);
+      expect(screen.getAllByTestId('virtual-req-row')[0].textContent).toBe('row-81');
+    } finally {
+      if (animateDescriptor) {
+        Object.defineProperty(HTMLElement.prototype, 'animate', animateDescriptor);
+      } else {
+        delete (HTMLElement.prototype as { animate?: unknown }).animate;
+      }
+    }
+  });
 });

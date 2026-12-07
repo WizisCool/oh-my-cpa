@@ -168,6 +168,13 @@ export function useRequestColumnLayout(isSelecting: boolean) {
       return;
     }
     if (typeof ResizeObserver === 'undefined') return;
+    // Measure once synchronously on attach so stacked narrow viewports render stacked on first paint
+    // without relying on a CSS container query (`container-type: inline-size`) over the virtual list.
+    const initialWidth = node.getBoundingClientRect().width;
+    if (initialWidth > 0 && initialWidth !== streamWidth.current) {
+      streamWidth.current = initialWidth;
+      refold();
+    }
     observer.current = new ResizeObserver(([entry]) => {
       // The list also changes height on every frame of the header's fold, and
       // only its width decides what fits.

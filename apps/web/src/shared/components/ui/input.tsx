@@ -236,7 +236,7 @@ export function PasswordInput({
 }: PasswordInputProps) {
   const [isVisible, setIsVisible] = React.useState(false);
   const [hasToggled, setHasToggled] = React.useState(false);
-  const swap = hasToggled ? ' omc-icon-swap' : '';
+  const swap = hasToggled ? ' omc-icon-state-swap' : '';
   const label = isVisible ? hideLabel : revealLabel;
   return (
     <Input

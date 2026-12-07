@@ -105,7 +105,11 @@ export function ToolbarPlaceholder({
   className?: string;
 }) {
   return (
-    <div className={cn('placeholder-toolbar', className)} aria-hidden="true">
+    <div
+      className={cn('placeholder-toolbar placeholder-wave', className)}
+      style={{ '--placeholder-row': row } as React.CSSProperties}
+      aria-hidden="true"
+    >
       <Placeholder width={236} height={32} row={row} className="is-control placeholder-toolbar-search" />
       {hasFilter && (
         <Placeholder width={116} height={32} row={row} className="is-control placeholder-toolbar-filter" />
@@ -149,17 +153,18 @@ export function CardsPlaceholder({
     <div className={cn('placeholder-cards', variant === 'model' && 'is-model-cards', className)} aria-hidden="true">
       {Array.from({ length: count }, (_, index) => {
         const cardRow = row + Math.floor(index / 2);
+        const waveStyle = { '--placeholder-row': cardRow } as React.CSSProperties;
         if (variant === 'model') {
           return (
             <div key={index} className="placeholder-card is-model">
-              <div className="placeholder-card-head">
+              <div className="placeholder-card-head placeholder-wave" style={waveStyle}>
                 <div className="placeholder-card-identity">
                   <Placeholder width={CARD_TITLE_WIDTHS[index % CARD_TITLE_WIDTHS.length]} row={cardRow} className="placeholder-line" />
                   <Placeholder width={CARD_META_WIDTHS[index % CARD_META_WIDTHS.length]} row={cardRow} className="placeholder-line is-meta" />
                 </div>
                 <Placeholder width={20} height={20} row={cardRow} className="is-control" />
               </div>
-              <div className="placeholder-card-foot">
+              <div className="placeholder-card-foot placeholder-wave" style={waveStyle}>
                 <Placeholder width={72} row={cardRow + 1} className="placeholder-line is-meta" />
                 <div className="placeholder-card-marks">
                   <Placeholder width={16} height={16} row={cardRow + 1} className="is-circle" />
@@ -171,7 +176,7 @@ export function CardsPlaceholder({
         }
         return (
           <div key={index} className="placeholder-card">
-            <div className="placeholder-card-head">
+            <div className="placeholder-card-head placeholder-wave" style={waveStyle}>
               <Placeholder width={32} height={32} row={cardRow} className="is-control" />
               <div className="placeholder-card-identity">
                 <Placeholder width={CARD_TITLE_WIDTHS[index % CARD_TITLE_WIDTHS.length]} row={cardRow} className="placeholder-line" />
@@ -179,11 +184,11 @@ export function CardsPlaceholder({
               </div>
               <Placeholder width={24} height={24} row={cardRow} className="is-control" />
             </div>
-            <div className="placeholder-card-body">
+            <div className="placeholder-card-body placeholder-wave" style={waveStyle}>
               <Placeholder width="92%" row={cardRow + 1} className="placeholder-line is-meta" />
               <Placeholder width="68%" row={cardRow + 1} className="placeholder-line is-meta" />
             </div>
-            <div className="placeholder-card-foot">
+            <div className="placeholder-card-foot placeholder-wave" style={waveStyle}>
               <Placeholder width={56} height={20} row={cardRow + 2} />
               <Placeholder width={36} height={20} row={cardRow + 2} className="is-pill" />
             </div>
@@ -207,7 +212,11 @@ export function ChartLinesPlaceholder({
   const uid = React.useId().replace(/:/g, '');
   if (kind === 'flow') {
     return (
-      <div className="placeholder-chart-flow" style={{ height }} aria-hidden="true">
+      <div
+        className="placeholder-chart-flow placeholder-wave"
+        style={{ height, '--placeholder-row': row } as React.CSSProperties}
+        aria-hidden="true"
+      >
         {[4, 5, 3].map((nodes, col) => (
           <div key={col} className="placeholder-chart-flow-col">
             {Array.from({ length: nodes }, (_, idx) => (
@@ -227,8 +236,13 @@ export function ChartLinesPlaceholder({
   if (kind === 'rhythm') {
     return (
       <div
-        className="placeholder-chart-rhythm"
-        style={height !== undefined ? { maxHeight: height, overflow: 'hidden' } : undefined}
+        className="placeholder-chart-rhythm placeholder-wave"
+        style={
+          {
+            ...(height !== undefined ? { maxHeight: height, overflow: 'hidden' } : {}),
+            '--placeholder-row': row,
+          } as React.CSSProperties
+        }
         aria-hidden="true"
       >
         {Array.from({ length: 24 * 7 }, (_, cell) => {
@@ -247,7 +261,11 @@ export function ChartLinesPlaceholder({
   }
   const gradId = `chart-skel-${uid}`;
   return (
-    <div className="placeholder-chart-trend" style={{ height }} aria-hidden="true">
+    <div
+      className="placeholder-chart-trend placeholder-wave"
+      style={{ height, '--placeholder-row': row } as React.CSSProperties}
+      aria-hidden="true"
+    >
       <div className="placeholder-chart-legend">
         {[68, 84, 58, 76].map((width, idx) => (
           <span key={idx} className="placeholder-chart-legend-item">
@@ -403,7 +421,7 @@ export function InsightsSkeleton({
           title={<Placeholder width={120} row={3} className="placeholder-line" />}
           extra={<Placeholder width={132} height={26} row={3} className="is-control" />}
         >
-          <div className="placeholder-anatomy">
+          <div className="placeholder-anatomy placeholder-wave" style={{ '--placeholder-row': 3 } as React.CSSProperties}>
             <Placeholder width="100%" height={12} row={3} />
             <div className="placeholder-anatomy-parts">
               {[0, 1, 2, 3, 4].map((part) => (
@@ -421,7 +439,7 @@ export function InsightsSkeleton({
               key={panel}
               title={<Placeholder width={84 + (panel % 2) * 20} row={3} className="placeholder-line" />}
             >
-              <div className="placeholder-ranking-rows">
+              <div className="placeholder-ranking-rows placeholder-wave" style={{ '--placeholder-row': 4 + panel } as React.CSSProperties}>
                 {[88, 66, 48, 30].map((bar, item) => (
                   <div key={item} className="placeholder-ranking-row">
                     <div className="placeholder-ranking-copy">
@@ -447,7 +465,7 @@ const STANDING_NAME_WIDTHS = ['46%', '58%', '40%', '64%', '52%', '36%', '60%', '
 export function RankingStandingsPlaceholder({ rows = 8, row = 0 }: { rows?: number; row?: number }) {
   return (
     <div className="placeholder-standings" aria-hidden="true">
-      <div className="placeholder-standing is-head">
+      <div className="placeholder-standing is-head placeholder-wave" style={{ '--placeholder-row': row } as React.CSSProperties}>
         <Placeholder width={24} row={row} className="placeholder-line is-meta placeholder-standing-rank" />
         <Placeholder width={48} row={row} className="placeholder-line is-meta" />
         <Placeholder width={40} row={row} className="placeholder-line is-meta placeholder-standing-end" />
@@ -455,7 +473,7 @@ export function RankingStandingsPlaceholder({ rows = 8, row = 0 }: { rows?: numb
       {Array.from({ length: rows }, (_, index) => {
         const rowIndex = row + 1 + index;
         return (
-          <div key={index} className="placeholder-standing">
+          <div key={index} className="placeholder-standing placeholder-wave" style={{ '--placeholder-row': rowIndex } as React.CSSProperties}>
             <Placeholder width={12} row={rowIndex} className="placeholder-line placeholder-standing-rank" />
             <span className="placeholder-standing-who">
               <Placeholder width={24} height={24} row={rowIndex} className="is-circle" />

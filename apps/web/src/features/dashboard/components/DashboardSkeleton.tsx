@@ -76,7 +76,7 @@ export function DashboardHeadPlaceholder() {
     <PageHeadPlaceholder
       titleWidth={76}
       actions={(
-        <div className="dash-skeleton-actions" aria-hidden="true">
+        <div className="dash-skeleton-actions placeholder-wave" aria-hidden="true">
           <Placeholder height={32} className="is-control dash-skeleton-range-filter" />
           <Placeholder height={32} className="is-control dash-skeleton-key-filter" />
           <Placeholder width={32} height={32} className="is-control dash-skeleton-desktop-only" />
@@ -110,52 +110,57 @@ export function DashboardKpiTilePlaceholder({
 
   return (
     <Panel className="dashboard-tile kpi-tile">
-      <div className="dash-skeleton-tile-head" aria-hidden="true">
-        <Placeholder width={isWide ? 72 : 56} row={index} className="placeholder-line is-meta" />
-        {hasLink && <Placeholder width={48} row={index} className="placeholder-line is-meta" />}
-      </div>
-      <div className="dash-skeleton-tile-value" aria-hidden="true">
-        <Placeholder width={isWide ? '34%' : '46%'} height={28} row={index + 1} className="placeholder-title" />
-        {hasDelta && <Placeholder width={38} height={14} row={index + 1} className="is-meta" />}
-      </div>
-      <div className="dash-skeleton-tile-caption" aria-hidden="true">
-        {id === 'requests' ? (
-          <>
-            <Placeholder width={72} row={index + 2} className="placeholder-line is-meta" />
-            <Placeholder width={54} row={index + 2} className="placeholder-line is-meta" />
-            <Placeholder width={46} row={index + 2} className="placeholder-line is-meta" />
-          </>
-        ) : id === 'tokens' ? (
-          <>
-            <Placeholder width={56} row={index + 2} className="placeholder-line is-meta" />
-            <Placeholder width={50} row={index + 2} className="placeholder-line is-meta" />
-            <Placeholder width={64} row={index + 2} className="placeholder-line is-meta" />
-          </>
-        ) : (
-          <>
-            <Placeholder width={64} row={index + 2} className="placeholder-line is-meta" />
-            <Placeholder width={44} row={index + 2} className="placeholder-line is-meta" />
-          </>
-        )}
-      </div>
-      <div className="chart-placeholder" style={{ height: sparkHeight }} aria-hidden="true">
-        <svg
-          className="chart-placeholder-svg"
-          style={{ '--placeholder-row': index + 2 } as PlaceholderStyle}
-          viewBox="0 0 240 48"
-          preserveAspectRatio="none"
-          focusable="false"
-        >
-          <defs>
-            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="currentColor" stopOpacity="0.1" />
-              <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          <line className="chart-placeholder-base" x1="0" y1="46" x2="240" y2="46" vectorEffect="non-scaling-stroke" />
-          <path d={path.area} fill={`url(#${gradId})`} style={{ color: 'var(--fg)' }} />
-          <path className="chart-placeholder-line" d={path.line} vectorEffect="non-scaling-stroke" />
-        </svg>
+      <div
+        className="dash-skeleton-panel-body placeholder-wave"
+        style={{ '--placeholder-row': index } as PlaceholderStyle}
+      >
+        <div className="dash-skeleton-tile-head" aria-hidden="true">
+          <Placeholder width={isWide ? 72 : 56} row={index} className="placeholder-line is-meta" />
+          {hasLink && <Placeholder width={48} row={index} className="placeholder-line is-meta" />}
+        </div>
+        <div className="dash-skeleton-tile-value" aria-hidden="true">
+          <Placeholder width={isWide ? '34%' : '46%'} height={28} row={index + 1} className="placeholder-title" />
+          {hasDelta && <Placeholder width={38} height={14} row={index + 1} className="is-meta" />}
+        </div>
+        <div className="dash-skeleton-tile-caption" aria-hidden="true">
+          {id === 'requests' ? (
+            <>
+              <Placeholder width={72} row={index + 2} className="placeholder-line is-meta" />
+              <Placeholder width={54} row={index + 2} className="placeholder-line is-meta" />
+              <Placeholder width={46} row={index + 2} className="placeholder-line is-meta" />
+            </>
+          ) : id === 'tokens' ? (
+            <>
+              <Placeholder width={56} row={index + 2} className="placeholder-line is-meta" />
+              <Placeholder width={50} row={index + 2} className="placeholder-line is-meta" />
+              <Placeholder width={64} row={index + 2} className="placeholder-line is-meta" />
+            </>
+          ) : (
+            <>
+              <Placeholder width={64} row={index + 2} className="placeholder-line is-meta" />
+              <Placeholder width={44} row={index + 2} className="placeholder-line is-meta" />
+            </>
+          )}
+        </div>
+        <div className="chart-placeholder" style={{ height: sparkHeight }} aria-hidden="true">
+          <svg
+            className="chart-placeholder-svg"
+            style={{ '--placeholder-row': index + 2 } as PlaceholderStyle}
+            viewBox="0 0 240 48"
+            preserveAspectRatio="none"
+            focusable="false"
+          >
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="currentColor" stopOpacity="0.1" />
+                <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <line className="chart-placeholder-base" x1="0" y1="46" x2="240" y2="46" vectorEffect="non-scaling-stroke" />
+            <path d={path.area} fill={`url(#${gradId})`} style={{ color: 'var(--fg)' }} />
+            <path className="chart-placeholder-line" d={path.line} vectorEffect="non-scaling-stroke" />
+          </svg>
+        </div>
       </div>
     </Panel>
   );
@@ -163,7 +168,11 @@ export function DashboardKpiTilePlaceholder({
 
 export function ModelTrendBarsPlaceholder({ index = 0 }: { index?: number }) {
   return (
-    <div className="dash-skeleton-bars" aria-hidden="true">
+    <div
+      className="dash-skeleton-bars placeholder-wave"
+      style={{ '--placeholder-row': index } as PlaceholderStyle}
+      aria-hidden="true"
+    >
       {TREND_BAR_HEIGHTS.map((height, bar) => (
         <span
           key={bar}
@@ -177,7 +186,10 @@ export function ModelTrendBarsPlaceholder({ index = 0 }: { index?: number }) {
 
 export function ModelTrendPlaceholder({ index = 0, hasHeader = true }: { index?: number; hasHeader?: boolean }) {
   const body = (
-    <>
+    <div
+      className="dash-skeleton-panel-body placeholder-wave"
+      style={{ '--placeholder-row': index } as PlaceholderStyle}
+    >
       <div className="dash-skeleton-legend" aria-hidden="true">
         {[72, 86, 62, 78, 68].map((width, chip) => (
           <span key={chip} className="dash-skeleton-legend-chip">
@@ -187,7 +199,7 @@ export function ModelTrendPlaceholder({ index = 0, hasHeader = true }: { index?:
         ))}
       </div>
       <ModelTrendBarsPlaceholder index={index + 1} />
-    </>
+    </div>
   );
   if (!hasHeader) return body;
   return (
@@ -202,7 +214,10 @@ export function ModelTrendPlaceholder({ index = 0, hasHeader = true }: { index?:
 
 export function ModelUsagePlaceholder({ index = 0, hasHeader = true }: { index?: number; hasHeader?: boolean }) {
   const body = (
-    <>
+    <div
+      className="dash-skeleton-panel-body placeholder-wave"
+      style={{ '--placeholder-row': index } as PlaceholderStyle}
+    >
       <div className="dash-skeleton-usage-bar" aria-hidden="true">
         {USAGE_SEGMENTS.map((grow, seg) => (
           <span
@@ -224,7 +239,7 @@ export function ModelUsagePlaceholder({ index = 0, hasHeader = true }: { index?:
           </li>
         ))}
       </ul>
-    </>
+    </div>
   );
   if (!hasHeader) return body;
   return (
@@ -239,7 +254,11 @@ export function ModelUsagePlaceholder({ index = 0, hasHeader = true }: { index?:
 
 export function HeatmapPlaceholder({ index = 0, hasHeader = true }: { index?: number; hasHeader?: boolean }) {
   const body = (
-    <div className="dash-skeleton-heatmap-body" aria-hidden="true">
+    <div
+      className="dash-skeleton-heatmap-body placeholder-wave"
+      style={{ '--placeholder-row': index } as PlaceholderStyle}
+      aria-hidden="true"
+    >
       <div className="dash-skeleton-heatmap-months">
         {[24, 22, 24, 22, 24].map((width, month) => (
           <Placeholder key={month} width={width} row={index} className="placeholder-line is-meta" />
@@ -293,7 +312,11 @@ export function HeatmapPlaceholder({ index = 0, hasHeader = true }: { index?: nu
 
 export function CredentialQuotaPlaceholder({ index = 0, hasHeader = true }: { index?: number; hasHeader?: boolean }) {
   const rows = (
-    <div className="dash-skeleton-quota-rows" aria-hidden="true">
+    <div
+      className="dash-skeleton-quota-rows placeholder-wave"
+      style={{ '--placeholder-row': index } as PlaceholderStyle}
+      aria-hidden="true"
+    >
       {QUOTA_ROWS.map((row, rowIdx) => (
         <div key={rowIdx} className="dash-skeleton-quota-row">
           <Placeholder width={16} height={16} row={index + rowIdx} />
@@ -318,7 +341,11 @@ export function CredentialQuotaPlaceholder({ index = 0, hasHeader = true }: { in
   if (!hasHeader) return rows;
   return (
     <Panel className="dashboard-tile credential-quota-panel">
-      <div className="dash-skeleton-quota-head" aria-hidden="true">
+      <div
+        className="dash-skeleton-quota-head placeholder-wave"
+        style={{ '--placeholder-row': index } as PlaceholderStyle}
+        aria-hidden="true"
+      >
         <Placeholder width={72} row={index} className="placeholder-line is-meta" />
         <span className="dash-skeleton-quota-aside">
           <Placeholder width={44} row={index} className="placeholder-line is-meta" />
@@ -341,7 +368,11 @@ export function ProvidersPlaceholder({ index = 0, hasHeader = true }: { index?: 
       )}
       <div className="placeholder-frame">
         {PROVIDER_ROWS.map((row, rowIdx) => (
-          <div key={rowIdx} className="dash-skeleton-provider-row">
+          <div
+            key={rowIdx}
+            className="dash-skeleton-provider-row placeholder-wave"
+            style={{ '--placeholder-row': index + rowIdx } as PlaceholderStyle}
+          >
             <div className="dash-skeleton-provider-main">
               <Placeholder width={32} height={32} row={index + rowIdx} className="is-control" />
               <Placeholder width={row.name} row={index + rowIdx} className="placeholder-line" />

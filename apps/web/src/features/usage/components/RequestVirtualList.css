@@ -16,6 +16,10 @@
   overscroll-behavior: contain;
   overflow-anchor: none;
   position: relative;
+  contain: strict;
+  /* Promote the scrolling list onto its own compositor scroll layer so wheel/trackpad scrolling
+     translates rasterized tiles without the giant transform-layerize cost on fast flings. */
+  will-change: scroll-position;
   /* Hide the native scrollbar so the header and rows share the exact same inline width
      across platforms; the overlay thumb below provides position and drag control. */
   scrollbar-width: none !important;
@@ -69,6 +73,12 @@
 .request-virtual-root[data-scrolling] > .request-scroll-track,
 .request-virtual-root[data-dragging] > .request-scroll-track {
   opacity: 1;
+}
+
+/* Suppress hover/selection transitions on rows while the viewport is actively scrolling so rows
+   gliding past a stationary pointer never churn CSS transitions across every frame. */
+.request-virtual-root[data-scrolling] :is(.request-row, .request-chevron, .req-id-copy) {
+  transition: none;
 }
 
 .request-scroll-thumb {

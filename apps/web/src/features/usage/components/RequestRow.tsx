@@ -4,6 +4,7 @@ import { requestTipCard } from './RequestTooltip';
 import { tokenComposition, tokenSegmentColor, TOKEN_SEGMENT_LABELS } from '../../../shared/types/requestDetailSummary';
 import { formatModelShare } from '../../../shared/types/dashboardModels';
 import { useDisplayCurrency } from '../../../shared/types/CurrencyDisplayContext';
+import type { DisplayCurrency } from '../../../shared/types/currencyDisplay';
 import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import React from 'react';
 
@@ -144,7 +145,25 @@ export interface RequestRowProps {
   columnOrder?: readonly RequestColumnId[];
 }
 
-export const RequestRow = React.memo<RequestRowProps>(
+/** Hoisted list-level preferences & callbacks so virtualized rows skip 6 Context reads per row. */
+export interface RequestRowContext {
+  timeZone: string;
+  lang: ReturnType<typeof useI18n>['lang'];
+  t: TFunc;
+  toast: ReturnType<typeof useToast>;
+  openPriceEditor: ReturnType<typeof useOpenPriceEditor>;
+  currency: DisplayCurrency;
+  tokenStyle: ReturnType<typeof useTokenDisplayStyle>['style'];
+  tpsMode: TpsCalculationMode;
+  modelView: ReturnType<typeof useTokenDisplayStyle>['modelView'];
+  showModelIcons: boolean;
+}
+
+export interface RequestRowViewProps extends RequestRowProps {
+  rowContext: RequestRowContext;
+}
+
+export const RequestRowView = React.memo<RequestRowViewProps>(
   ({
     event,
     credentials,
@@ -164,18 +183,23 @@ export const RequestRow = React.memo<RequestRowProps>(
     isSelecting = false,
     onToggleSelect,
     columnOrder = REQUEST_COLUMN_IDS,
+    rowContext,
   }) => {
-    const timeZone = useTimeZone();
-    const { lang, t } = useI18n();
-    const toast = useToast();
-    const openPriceEditor = useOpenPriceEditor();
-    // The console-wide token unit style: the list scans compactly while every
-    // accessible name keeps the exact count.
-    const { currency } = useDisplayCurrency();
+    const {
+      timeZone,
+      lang,
+      t,
+      toast,
+      openPriceEditor,
+      currency,
+      tokenStyle,
+      tpsMode,
+      modelView,
+      showModelIcons,
+    } = rowContext;
     const cost = isLazyTooltips
       ? requestCostDisplay(event, currency, lang, t)
       : requestCostReading(event, currency, lang, t);
-    const { style: tokenStyle, tpsMode, modelView, showModelIcons } = useTokenDisplayStyle();
     const isCallView = modelView === 'call';
     const callModel = event.model_alias || event.model;
     const requestModel = event.model;
@@ -299,7 +323,6 @@ export const RequestRow = React.memo<RequestRowProps>(
       ),
       result: (
         <div key="result" className={`req-col req-col-result ${requestColumnAlignClass('result')}`}>
-          <span className="req-mobile-label">{t('events.col_result')}</span>
           {event.failed && event.fail_status_code ? (
             // The status is what the list knows; the popup reads the upstream's
             // error body for this record when the pill is hovered or focused.
@@ -422,58 +445,59 @@ export const RequestRow = React.memo<RequestRowProps>(
           ) : null}
         </div>
       ),
-      mode: (
-        <div key="mode" className={`req-col req-col-mode ${requestColumnAlignClass('mode')}`}>
-          <span className="req-mobile-label">{t('events.col_mode')}</span>
-          {event.reasoning_effort || isFastTier || transport === 'websocket' || transport === 'http' ? (
-            <div className="req-mode-marks">
-              {event.reasoning_effort && (
-                <EffortTag
-                  effort={event.reasoning_effort}
-                  className="req-effort-badge"
-                  data-request-tooltip={`${t('events.reasoning_effort')}: ${effortLabel}`}
-                />
-              )}
-              {isFastTier && (
-                <span
-                  className="req-mode-mark req-fast-icon"
-                  role="img"
-                  aria-label={t(fastTierHintKey(event), { tier: event.resolved_service_tier ?? '' })}
-                  data-testid="request-fast-tier"
-                  data-request-tooltip={t(fastTierHintKey(event), { tier: event.resolved_service_tier ?? '' })}
-                >
-                  <ThunderboltFilled />
-                </span>
-              )}
-              {transport === 'websocket' && (
-                <span
-                  className="req-mode-mark req-websocket-icon"
-                  role="img"
-                  aria-label={t('events.websocket_hint')}
-                  data-request-tooltip={t('events.websocket_hint')}
-                >
-                  <WebsocketOutlined />
-                </span>
-              )}
-              {transport === 'http' && (
-                <span
-                  className="req-mode-mark req-non-stream-icon"
-                  role="img"
-                  aria-label={t('events.non_stream_hint')}
-                  data-request-tooltip={t('events.non_stream_hint')}
-                >
-                  <NonStreamOutlined />
-                </span>
-              )}
-            </div>
-          ) : (
-            <span className="req-mode-none">—</span>
-          )}
-        </div>
-      ),
+      mode: (() => {
+        const hasModeMarks = Boolean(event.reasoning_effort || isFastTier || transport === 'websocket' || transport === 'http');
+        return (
+          <div key="mode" className={`req-col req-col-mode ${requestColumnAlignClass('mode')}${hasModeMarks ? '' : ' is-empty'}`}>
+            {hasModeMarks ? (
+              <div className="req-mode-marks">
+                {event.reasoning_effort && (
+                  <EffortTag
+                    effort={event.reasoning_effort}
+                    className="req-effort-badge"
+                    data-request-tooltip={`${t('events.reasoning_effort')}: ${effortLabel}`}
+                  />
+                )}
+                {isFastTier && (
+                  <span
+                    className="req-mode-mark req-fast-icon"
+                    role="img"
+                    aria-label={t(fastTierHintKey(event), { tier: event.resolved_service_tier ?? '' })}
+                    data-testid="request-fast-tier"
+                    data-request-tooltip={t(fastTierHintKey(event), { tier: event.resolved_service_tier ?? '' })}
+                  >
+                    <ThunderboltFilled />
+                  </span>
+                )}
+                {transport === 'websocket' && (
+                  <span
+                    className="req-mode-mark req-websocket-icon"
+                    role="img"
+                    aria-label={t('events.websocket_hint')}
+                    data-request-tooltip={t('events.websocket_hint')}
+                  >
+                    <WebsocketOutlined />
+                  </span>
+                )}
+                {transport === 'http' && (
+                  <span
+                    className="req-mode-mark req-non-stream-icon"
+                    role="img"
+                    aria-label={t('events.non_stream_hint')}
+                    data-request-tooltip={t('events.non_stream_hint')}
+                  >
+                    <NonStreamOutlined />
+                  </span>
+                )}
+              </div>
+            ) : (
+              <span className="req-mode-none">—</span>
+            )}
+          </div>
+        );
+      })(),
       tps: (
-        <div key="tps" className={`req-col req-col-tps ${requestColumnAlignClass('tps')}`}>
-          <span className="req-mobile-label">{t('events.col_tps')}</span>
+        <div key="tps" className={`req-col req-col-tps ${requestColumnAlignClass('tps')}${tpsInfo.basis === null ? ' is-empty' : ''}`}>
           {tpsInfo.basis !== null ? (
             <span
               className="req-tps-val"
@@ -490,7 +514,6 @@ export const RequestRow = React.memo<RequestRowProps>(
       ),
       latency: (
         <div key="latency" className={`req-col req-col-latency ${requestColumnAlignClass('latency')}`}>
-          <span className="req-mobile-label">{t('events.col_latency')}</span>
           {durationScaleStyle ? (
             <strong className="req-latency-val req-timing-value" style={durationScaleStyle}>
               {formatEventDuration(event.latency_ms)}
@@ -509,7 +532,6 @@ export const RequestRow = React.memo<RequestRowProps>(
       ),
       tokens: (
         <div key="tokens" className={`req-col req-col-tokens ${requestColumnAlignClass('tokens')}`}>
-          <span className="req-mobile-label">{t('events.col_tokens')}</span>
           {/* The total over a bar of where the tokens went, the drawer's composition at the list's
               scale: the bar answers how the request spent its tokens at a glance, and the card
               that both carry reads every part exactly. */}
@@ -539,7 +561,6 @@ export const RequestRow = React.memo<RequestRowProps>(
         // Missing prices can be configured for future requests; unresolved
         // accounting cannot be repaired by changing the model's price.
         <div key="cost" className={`req-col req-col-cost ${requestColumnAlignClass('cost')}`}>
-          <span className="req-mobile-label">{t(cost.kind === 'metered' ? 'events.metered_usage' : 'events.col_cost')}</span>
           {cost.kind === 'metered' ? (
             <strong
               className="req-cost-val req-cost-meter"
@@ -585,7 +606,6 @@ export const RequestRow = React.memo<RequestRowProps>(
       ),
       cache: (
         <div key="cache" className={`req-col req-col-cache ${requestColumnAlignClass('cache')}`}>
-          <span className="req-mobile-label">{t('events.col_cache_rate')}</span>
           {/* One badge for every reading: 0% keeps the pill and the dot — it
               is a real value, not a missing one. Only the no-data case drops
               to the neutral stop. The cached count lives in the tooltip: as a
@@ -612,7 +632,6 @@ export const RequestRow = React.memo<RequestRowProps>(
       ),
       key: (
         <div key="key" className={`req-col req-col-key ${requestColumnAlignClass('key')}`}>
-          <span className="req-mobile-label">{t('events.col_key')}</span>
           <span className="req-key-val" data-request-tooltip={keyLabel} data-request-tooltip-overflow="">
             {keyLabel}
           </span>
@@ -620,7 +639,6 @@ export const RequestRow = React.memo<RequestRowProps>(
       ),
       client: (
         <div key="client" className={`req-col req-col-client ${requestColumnAlignClass('client')}`}>
-          <span className="req-mobile-label">{t('events.col_client')}</span>
           {clientId ? (
             <span className="req-client" data-request-tooltip={userAgent || undefined}>
               <span className="req-client-mark" aria-hidden="true">
@@ -640,7 +658,7 @@ export const RequestRow = React.memo<RequestRowProps>(
         role="button"
         tabIndex={0}
         data-request-event-id={event.id}
-        className={`request-row${isSelected ? ' is-selected' : ''}${isChecked ? ' is-checked' : ''}`}
+        className={`request-row${isSelected ? ' is-selected' : ''}${isChecked ? ' is-checked' : ''}${tpsInfo.basis !== null ? ' has-tps' : ''}`}
         // Shift extends a choice, so it must not also start a text selection across the rows.
         onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
         onClick={(e) => {
@@ -682,6 +700,33 @@ export const RequestRow = React.memo<RequestRowProps>(
     );
   },
 );
+
+RequestRowView.displayName = 'RequestRowView';
+
+export const RequestRow = React.memo<RequestRowProps>(function RequestRow(props) {
+  const timeZone = useTimeZone();
+  const { lang, t } = useI18n();
+  const toast = useToast();
+  const openPriceEditor = useOpenPriceEditor();
+  const { currency } = useDisplayCurrency();
+  const { style: tokenStyle, tpsMode, modelView, showModelIcons } = useTokenDisplayStyle();
+  const rowContext = React.useMemo<RequestRowContext>(
+    () => ({
+      timeZone,
+      lang,
+      t,
+      toast,
+      openPriceEditor,
+      currency,
+      tokenStyle,
+      tpsMode,
+      modelView,
+      showModelIcons,
+    }),
+    [timeZone, lang, t, toast, openPriceEditor, currency, tokenStyle, tpsMode, modelView, showModelIcons],
+  );
+  return <RequestRowView {...props} rowContext={rowContext} />;
+});
 
 
 

@@ -24,10 +24,157 @@ export interface RemoteImageProps {
  * shows it, and an inline source has nothing to wait for. The box is the mark's layout slot, which
  * is why the caller's `className` and `style` land on it: a mark is never the thing that shrinks
  * or drifts while the row it belongs to settles around it.
+ *
+ * Source switches update the frame in place rather than unmounting and remounting so recycled
+ * virtual-list rows swap icons without tearing down DOM nodes or re-running layout effects.
  */
-export const RemoteImage = React.memo(function RemoteImage(props: RemoteImageProps) {
-  // State belongs to one source: a mark that failed cannot leave the next candidate already drawn.
-  return <FetchedMark key={props.src} {...props} />;
+export const RemoteImage = React.memo(function RemoteImage({
+  src,
+  size,
+  isMasked = false,
+  className,
+  style,
+  loading = 'eager',
+  onError,
+}: RemoteImageProps) {
+  const isFetched = !isInline(src);
+  const [readiness, setReadiness] = React.useState<{
+    src: string;
+    wasSettled: boolean;
+    isReady: boolean;
+  }>(() => {
+    const initialSettled = !isFetched || settledSources.has(src);
+    return { src, wasSettled: initialSettled, isReady: initialSettled };
+  });
+  if (readiness.src !== src) {
+    const nextSettled = !isFetched || settledSources.has(src);
+    setReadiness({ src, wasSettled: nextSettled, isReady: nextSettled });
+  }
+  const wasSettledOnEntry = readiness.src === src
+    ? readiness.wasSettled
+    : !isFetched || settledSources.has(src);
+  const isReady = readiness.src === src ? readiness.isReady : wasSettledOnEntry;
+  const markReady = React.useCallback((targetSrc: string) => {
+    setReadiness((prev) => (prev.src === targetSrc && !prev.isReady ? { ...prev, isReady: true } : prev));
+  }, []);
+  const image = React.useRef<HTMLImageElement>(null);
+  // Publish the committed `(src, onError)` pair after commit so a discarded render never mutates
+  // a ref and an in-flight probe for an older `src` can never invoke a newer source's `onError`,
+  // including between layout commit and passive-effect cleanup.
+  const committedErrorRef = React.useRef<{ src: string; onError: (() => void) | undefined }>({
+    src,
+    onError,
+  });
+  React.useLayoutEffect(() => {
+    committedErrorRef.current = { src, onError };
+  }, [src, onError]);
+  const reportErrorFor = React.useCallback((targetSrc: string) => {
+    if (committedErrorRef.current.src !== targetSrc) return;
+    committedErrorRef.current.onError?.();
+  }, []);
+
+  // A cached source is complete before the first paint, so it is drawn without ever showing the
+  // placeholder. Once proven ready in this session, recycled virtual-list rows render it in a
+  // single pass without mounting a placeholder or touching DOM image properties in a layout effect.
+  React.useLayoutEffect(() => {
+    if (isMasked || wasSettledOnEntry) return undefined;
+    const mark = image.current;
+    if (!mark?.complete) return undefined;
+    markReady(src);
+    if (mark.naturalWidth > 0) {
+      rememberSettledSource(src);
+      return undefined;
+    }
+    let isCurrent = true;
+    mark.decode().then(
+      () => {
+        if (isCurrent) rememberSettledSource(src);
+      },
+      () => {
+        settledSources.delete(src);
+        if (isCurrent) reportErrorFor(src);
+      },
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [src, isMasked, wasSettledOnEntry, markReady, reportErrorFor]);
+
+  // First-time masked marks probe synchronously before paint so cached images skip the skeleton.
+  React.useLayoutEffect(() => {
+    if (!isMasked || !isFetched || wasSettledOnEntry) return undefined;
+    return subscribeMaskedProbe(
+      src,
+      () => markReady(src),
+      () => {
+        markReady(src);
+        reportErrorFor(src);
+      },
+    );
+  }, [src, isFetched, isMasked, wasSettledOnEntry, markReady, reportErrorFor]);
+
+  // Previously settled fetched masked marks are already visible; re-verify asynchronously after
+  // paint (coalesced per URL via `activeMaskedProbes`) so mid-session cache evictions or failed
+  // reloads still reach `onError` and select fallback artwork for both remote and bundled icons.
+  const shouldReverifyMasked = isMasked && isFetched && wasSettledOnEntry;
+  React.useEffect(() => {
+    if (!shouldReverifyMasked) return undefined;
+    return subscribeMaskedProbe(
+      src,
+      () => markReady(src),
+      () => {
+        markReady(src);
+        reportErrorFor(src);
+      },
+    );
+  }, [src, shouldReverifyMasked, markReady, reportErrorFor]);
+
+  const reveal = React.useCallback(() => {
+    rememberSettledSource(src);
+    markReady(src);
+  }, [src, markReady]);
+
+  const handleImgError = React.useCallback(() => {
+    settledSources.delete(src);
+    markReady(src);
+    reportErrorFor(src);
+  }, [src, markReady, reportErrorFor]);
+
+  return (
+    <span
+      className={[styles.frame, className].filter(Boolean).join(' ')}
+      style={{ width: size, height: size, ...style }}
+      data-remote-image={isReady ? 'loaded' : 'loading'}
+    >
+      {!isReady && <Placeholder width="100%" height="100%" className={styles.skeleton} />}
+      {isMasked ? (
+        <span
+          aria-hidden="true"
+          className={styles.mark}
+          style={{
+            backgroundColor: style?.color ?? 'var(--fg)',
+            mask: `url("${src}") center / contain no-repeat`,
+            WebkitMask: `url("${src}") center / contain no-repeat`,
+          }}
+        />
+      ) : (
+        <img
+          ref={image}
+          className={styles.mark}
+          src={src}
+          alt=""
+          width={typeof size === 'number' ? size : undefined}
+          height={typeof size === 'number' ? size : undefined}
+          loading={loading}
+          decoding="async"
+          // A publisher learns nothing about the console's address from artwork it was asked to serve.
+          referrerPolicy="no-referrer"
+          onLoad={reveal}
+          onError={handleImgError}
+        />
+      )}
+    </span>
+  );
 });
 
 const MAX_SETTLED_SOURCES = 512;
@@ -114,114 +261,4 @@ function rememberSettledSource(src: string): void {
 /** Inline bytes (`data:`, `blob:`) are read from memory rather than fetched over a link. */
 function isInline(src: string): boolean {
   return /^(?:data|blob):/i.test(src);
-}
-
-function FetchedMark({ src, size, isMasked = false, className, style, loading = 'eager', onError }: RemoteImageProps) {
-  const isFetched = !isInline(src);
-  const wasSettledOnMountRef = React.useRef(!isFetched || settledSources.has(src));
-  const [isReady, setIsReady] = React.useState(wasSettledOnMountRef.current);
-  const image = React.useRef<HTMLImageElement>(null);
-  // The probe outlives a re-render: a caller's fresh handler is what it reports to, not a stale one.
-  const reportedError = React.useRef(onError);
-  React.useLayoutEffect(() => {
-    reportedError.current = onError;
-  }, [onError]);
-
-  // A cached source is complete before the first paint, so it is drawn without ever showing the
-  // placeholder. Once proven ready in this session, recycled virtual-list rows render it in a
-  // single pass without mounting a placeholder or forcing a second layout-effect commit.
-  React.useLayoutEffect(() => {
-    const mark = image.current;
-    if (!mark?.complete) return undefined;
-    setIsReady(true);
-    if (mark.naturalWidth > 0) {
-      rememberSettledSource(src);
-      return undefined;
-    }
-    let isCurrent = true;
-    mark.decode().then(
-      () => {
-        if (isCurrent) rememberSettledSource(src);
-      },
-      () => {
-        settledSources.delete(src);
-        if (isCurrent) reportedError.current?.();
-      },
-    );
-    return () => {
-      isCurrent = false;
-    };
-  }, [src]);
-
-  // First-time masked marks probe synchronously before paint so cached images skip the skeleton.
-  React.useLayoutEffect(() => {
-    if (!isMasked || !isFetched || wasSettledOnMountRef.current) return undefined;
-    return subscribeMaskedProbe(
-      src,
-      () => setIsReady(true),
-      () => {
-        setIsReady(true);
-        reportedError.current?.();
-      },
-    );
-  }, [src, isFetched, isMasked]);
-
-  // Previously settled masked marks are already visible; re-verify asynchronously after paint so
-  // scrolling through virtualized rows never runs synchronous Image probes inside layout effects,
-  // while mid-session failures still reach `onError` and fall back.
-  React.useEffect(() => {
-    if (!isMasked || !isFetched || !wasSettledOnMountRef.current) return undefined;
-    return subscribeMaskedProbe(
-      src,
-      () => setIsReady(true),
-      () => {
-        setIsReady(true);
-        reportedError.current?.();
-      },
-    );
-  }, [src, isFetched, isMasked]);
-
-  const reveal = () => {
-    rememberSettledSource(src);
-    setIsReady(true);
-  };
-  return (
-    <span
-      className={[styles.frame, className].filter(Boolean).join(' ')}
-      style={{ width: size, height: size, ...style }}
-      data-remote-image={isReady ? 'loaded' : 'loading'}
-    >
-      {!isReady && <Placeholder width="100%" height="100%" className={styles.skeleton} />}
-      {isMasked ? (
-        <span
-          aria-hidden="true"
-          className={styles.mark}
-          style={{
-            backgroundColor: style?.color ?? 'var(--fg)',
-            mask: `url("${src}") center / contain no-repeat`,
-            WebkitMask: `url("${src}") center / contain no-repeat`,
-          }}
-        />
-      ) : (
-        <img
-          ref={image}
-          className={styles.mark}
-          src={src}
-          alt=""
-          width={typeof size === 'number' ? size : undefined}
-          height={typeof size === 'number' ? size : undefined}
-          loading={loading}
-          decoding="async"
-          // A publisher learns nothing about the console's address from artwork it was asked to serve.
-          referrerPolicy="no-referrer"
-          onLoad={reveal}
-          onError={() => {
-            settledSources.delete(src);
-            setIsReady(true);
-            onError?.();
-          }}
-        />
-      )}
-    </span>
-  );
 }
