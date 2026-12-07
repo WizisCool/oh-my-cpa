@@ -137,7 +137,7 @@
   block-size: 28px;
   overflow: clip;
   color: var(--fg);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-heading);
   font-weight: 500;
   line-height: 28px;
@@ -168,7 +168,7 @@
   margin: 0;
   overflow: clip;
   color: var(--fg);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-caption);
   line-height: 22px;
   text-overflow: ellipsis;

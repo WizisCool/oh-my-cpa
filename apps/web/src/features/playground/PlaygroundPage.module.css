@@ -160,7 +160,6 @@
   margin: 0;
   color: var(--fg);
   font-size: var(--text-body);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }

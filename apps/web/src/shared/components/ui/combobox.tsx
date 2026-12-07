@@ -1287,7 +1287,7 @@ export function Combobox<
                   ),
                 )}
                 {overflowCount > 0 ? (
-                  <span className="inline-flex h-5 items-center rounded-sm bg-selected px-[7px] text-caption font-mono leading-none text-muted-foreground tabular-nums">
+                  <span className="inline-flex h-5 items-center rounded-sm bg-selected px-[7px] text-caption leading-none text-muted-foreground tabular-nums">
                     {lineSlotChildren(
                       typeof maxTagPlaceholder === 'function'
                         ? maxTagPlaceholder(omittedTags)

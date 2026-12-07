@@ -75,7 +75,6 @@
   min-width: var(--pulse-slot);
   margin: -0.25em 0;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 

@@ -508,7 +508,6 @@
   flex-shrink: 0;
   color: var(--meta);
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -625,7 +624,6 @@
 .sent-file-size {
   flex-shrink: 0;
   color: var(--meta);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -903,7 +901,6 @@
 .count {
   color: var(--meta);
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1331,7 +1328,6 @@
 .question-progress {
   margin-left: auto;
   color: var(--meta);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1382,7 +1378,6 @@
   border: 1px solid var(--border);
   border-radius: 50%;
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 

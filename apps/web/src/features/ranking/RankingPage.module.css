@@ -292,7 +292,6 @@
 .specialty-value {
   color: var(--fg-2);
   font-size: var(--text-body);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
@@ -520,7 +519,6 @@
 .mine-value {
   flex: none;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -715,7 +713,7 @@
   inset-inline-end: 10px;
   padding-inline: 0.15em;
   color: color-mix(in oklch, var(--ranking-fill) var(--stand-place-ink), transparent);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 64px; /* glyph */
   font-weight: 500;
   font-style: italic;
@@ -827,7 +825,6 @@
   color: var(--ranking-ink);
   font-size: var(--text-caption);
   font-weight: 400;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -912,7 +909,6 @@
   font-size: var(--text-heading);
   justify-self: start;
   font-weight: 500;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   line-height: var(--leading-tight);
   white-space: nowrap;
@@ -962,7 +958,6 @@
 .stand-facts dd {
   margin: 0;
   color: var(--fg-2);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1201,7 +1196,6 @@
 .rank {
   justify-self: center;
   color: var(--muted);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -1402,7 +1396,6 @@
   flex: none;
   min-width: 64px;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
   text-align: right;
@@ -1822,7 +1815,6 @@ a.terms-destination-name:focus-visible {
   align-items: baseline;
   gap: 8px;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -2036,7 +2028,6 @@ button.seat-card[data-podium]:hover {
   min-height: 28px;
   overflow: hidden;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-size: var(--text-title);
   font-variant-numeric: tabular-nums;
   line-height: var(--leading-tight);
@@ -2227,13 +2218,11 @@ button.seat-card[data-podium]:hover {
 .day-date {
   color: var(--muted);
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .day-num {
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;

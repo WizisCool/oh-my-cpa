@@ -233,7 +233,7 @@ export function NumberInput<T extends number | string = number>({
         inputRef.current?.focus();
       }}
       className={cn(
-        'group/num inline-flex items-center gap-1.5 rounded-md border-0 text-foreground font-mono tabular-nums',
+        'group/num inline-flex items-center gap-1.5 rounded-md border-0 text-foreground tabular-nums',
         variant === 'borderless'
           ? [
               'bg-transparent shadow-none focus-within:shadow-field-focus',
@@ -294,7 +294,7 @@ export function NumberInput<T extends number | string = number>({
             stepBy(-1);
           }
         }}
-        className="flex-1 min-w-0 w-full h-full border-0 bg-transparent p-0 font-mono tabular-nums text-inherit placeholder:font-sans placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
+        className="flex-1 min-w-0 w-full h-full border-0 bg-transparent p-0 tabular-nums text-inherit placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
       />
       {(suffix !== undefined && suffix !== null) && (
         <span data-slot="number-input-suffix" className="inline-flex items-center shrink-0 text-muted-foreground text-caption font-sans select-none">

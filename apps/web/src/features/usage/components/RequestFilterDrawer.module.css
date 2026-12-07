@@ -60,7 +60,6 @@
 }
 .range-unit {
   color: var(--muted);
-  font-family: var(--font-mono);
   font-size: var(--text-caption);
   flex-shrink: 0;
   min-width: 42px;

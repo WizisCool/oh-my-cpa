@@ -303,7 +303,6 @@
   text-overflow: ellipsis;
   font-size: var(--text-caption);
   font-weight: 400;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--fg);
 }
@@ -488,7 +487,6 @@
 .req-latency-val {
   font-size: var(--text-body);
   font-weight: 400;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   max-width: 100%;
@@ -507,7 +505,6 @@
 .req-ttft-val {
   font-size: var(--text-caption);
   color: var(--muted);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   max-width: 100%;
@@ -525,7 +522,6 @@
   text-overflow: ellipsis;
   font-size: var(--text-body);
   font-weight: 400;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--fg);
 }
@@ -542,7 +538,6 @@
   display: flex;
   align-items: baseline;
   gap: 4px;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   max-width: 100%;
@@ -610,7 +605,6 @@
   font-size: var(--text-body);
   font-weight: 400;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   max-width: 100%;
@@ -664,7 +658,6 @@
   gap: 4px;
   font-size: var(--text-body);
   font-weight: 400;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   max-width: 100%;

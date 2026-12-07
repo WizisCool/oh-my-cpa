@@ -132,7 +132,8 @@
      `theme/fontLibrary.ts` sets before the first frame. The console ships no typeface. */
   --font-system-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-system-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  /* The two typographic roles (`types/fonts.ts`): the interface, and every data value. An
+  /* The two typographic roles (`types/fonts.ts`): the interface (with `tabular-nums` for aligned
+     figures, metrics and dates), and monospace strictly for code and machine identifiers. An
      operator's choice (OMC Settings → Appearance) is written over both on the root element. */
   --font-ui: var(--font-system-ui);
   --font-mono: var(--font-system-mono);
@@ -590,7 +591,7 @@
   /* The scale's heaviest weight; the browser's own `bolder` would reach past it. */
   b, strong { font-weight: 600; }
   code, kbd, samp, pre { font-family: var(--font-mono); }
-  time { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  time { font-variant-numeric: tabular-nums; }
   a { color: inherit; }
   [hidden]:where(:not([hidden='until-found'])) { display: none !important; }
   /* Fallback focus ring for plain HTML and CSS-module controls that do not declare their own
@@ -892,8 +893,9 @@
 @media (forced-colors: active) {
   .omc-thumb-host[data-thumb]::before { border: 1px solid Highlight; }
 }
-/* A chart's axes read out values - times, counts, amounts - so they are drawn in the mono role. */
-.recharts-cartesian-axis-tick-value { font-family: var(--font-mono); }
+/* Chart axis ticks stay in the interface face with tabular numerals so numbers align cleanly
+   without inflating tick widths. */
+.recharts-cartesian-axis-tick-value { font-variant-numeric: tabular-nums; }
 /* A chart's inner layers take focus when clicked (the library parks it on whichever group it
    rendered last), and the browser drew its default ring around that group. Only keyboard focus on
    the plot itself is marked. */
@@ -1071,8 +1073,8 @@ h1, h2, h3, h4 { font-family: inherit; }
   margin-bottom: 4px;
 }
 .omc-toast-group-count {
-  font-family: var(--font-mono);
   font-weight: 400;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 /* Nested inside a floating toast (`--elevated`), the item list recedes one step into its host
@@ -1522,7 +1524,6 @@ h1, h2, h3, h4 { font-family: inherit; }
   color: var(--meta);
   font-size: var(--text-caption);
   font-weight: 400;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
@@ -1535,7 +1536,7 @@ h1, h2, h3, h4 { font-family: inherit; }
 .section-head-extra { flex: none; display: inline-flex; align-items: center; gap: 8px; }
 
 /* Count (components/common/Count.tsx): how many rows a label stands for. */
-.count { color: var(--meta); font-size: var(--text-caption); font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-box: trim-both cap alphabetic; }
+.count { color: var(--meta); font-size: var(--text-caption); font-variant-numeric: tabular-nums; text-box: trim-both cap alphabetic; }
 .count.is-small { font-size: var(--text-caption); }
 
 /* Meter (components/common/Meter.tsx): a reading as a share of a track. The fill takes its colour
@@ -1644,7 +1645,7 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   .selection-bar-start { flex-wrap: wrap; }
   .selection-bar-actions { padding-inline-start: 0; border-inline-start: 0; }
 }
-.selection-bar-count { color: var(--fg); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.selection-bar-count { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; text-box: trim-both cap alphabetic; }
 .selection-bar-note { color: var(--muted); text-box: trim-both cap alphabetic; }
 .selection-bar-start [data-slot="button"][data-variant="link"] { padding-inline: 0; white-space: nowrap; }
 /* A phone's bar is one line: the way out, the count and the reach of the selection, then the actions
@@ -1796,7 +1797,6 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   margin: 0;
   font-size: var(--text-body);
   text-align: right;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -1891,8 +1891,8 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   background: var(--surface);
 }
 .terminal-muted { color: var(--muted); }
-/* A data value outside a component of its own: the mono role with figures that line up. */
-.terminal-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+/* A machine identifier or code token outside `<code>`: the mono role. */
+.terminal-mono { font-family: var(--font-mono); }
 
 /* A scrollbar is a quiet wash of the ink on no track, so an inner list's bar reads as part of the
    panel rather than as a grey slab beside it. Engines that honour the standard properties use
@@ -2210,7 +2210,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .app-breadcrumb-current { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 500; text-box: trim-both cap alphabetic; }
 /* Neutral, not amber: amber is the console's warning hue, and this star is a count. */
 .header-star-icon { color: var(--fg-2); }
-.header-star-count { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; color: var(--fg-2); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.header-star-count { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; color: var(--fg-2); font-variant-numeric: tabular-nums; }
 .app-header-divider { flex: none; width: 1px; height: 16px; margin: 0 2px; background: var(--border); }
 /* The demonstration's marker. It borrows the credential card's own badge language -
    accent text on the surface with a border edge - rather than introducing a hue, so it
@@ -2376,7 +2376,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   color: var(--muted);
   font-size: var(--text-body);
 }
-.tile-caption b { color: var(--fg); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.tile-caption b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
 .tile-caption .tile-caption-link { height: auto; padding: 0; font-size: inherit; line-height: inherit; color: var(--warn); }
 .chart-slot { position: relative; margin-top: 14px; min-width: 0; }
 .chart-slot > div { width: 100%; height: 100%; }
@@ -3258,7 +3258,6 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .config-field-count {
   color: var(--muted);
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -3769,7 +3768,6 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   gap: 4px;
   font-size: var(--text-caption);
   text-align: right;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 

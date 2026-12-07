@@ -865,7 +865,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                                 key: 'requests',
                                 label: t('af.detail_total_requests'),
                                 value: (
-                                  <MetaLine className="terminal-mono">
+                                  <MetaLine>
                                     {t('dash.success_n', { n: file.success })}
                                     <span className={file.failed > 0 ? 'text-danger' : undefined}>{t('dash.failure_n', { n: file.failed })}</span>
                                   </MetaLine>

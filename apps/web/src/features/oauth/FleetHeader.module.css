@@ -59,7 +59,6 @@
 .tool-count {
   font-size: var(--text-caption);
   font-weight: 400;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -115,7 +114,6 @@
 .lens-count {
   color: var(--fg);
   font-weight: 400;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 

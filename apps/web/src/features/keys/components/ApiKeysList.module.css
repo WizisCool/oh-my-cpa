@@ -57,7 +57,6 @@
 .figure {
   color: var(--fg-2);
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -154,12 +153,11 @@
   gap: 8px;
   color: var(--muted);
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .reading-value b {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-caption);
   font-weight: 400;
 }

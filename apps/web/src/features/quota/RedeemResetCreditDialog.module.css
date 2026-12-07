@@ -108,13 +108,13 @@
 
 .option-countdown b {
   color: var(--fg);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
 
 .option-date {
   color: var(--meta);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-caption);
   white-space: nowrap;
 }

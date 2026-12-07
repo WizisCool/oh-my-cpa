@@ -32,7 +32,7 @@
   background: color-mix(in srgb, var(--fg) 6%, transparent);
   border-radius: var(--radius-sm);
   color: var(--fg);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-caption);
   font-weight: 400;
   line-height: 1;
@@ -55,7 +55,6 @@
   margin-left: auto;
   padding-left: 8px;
   color: var(--muted);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .req-clear-all-chips {

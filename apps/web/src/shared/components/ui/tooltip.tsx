@@ -403,14 +403,14 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
                 <span
                   className={cn(
                     isReceded ? 'text-muted-foreground' : 'text-foreground',
-                    row.isText ? 'font-medium text-right [overflow-wrap:anywhere]' : 'font-mono whitespace-nowrap',
+                    row.isText ? 'font-medium text-right [overflow-wrap:anywhere]' : 'tabular-nums whitespace-nowrap',
                     row.tone && VALUE_TONES[row.tone],
                   )}
                 >
                   {row.value}
                 </span>
                 {hasMeta && (row.share !== undefined || row.note !== undefined) && (
-                  <span className="min-w-[4ch] text-right font-mono text-fg-2 whitespace-nowrap">
+                  <span className="min-w-[4ch] text-right tabular-nums text-fg-2 whitespace-nowrap">
                     {row.share ?? row.note}
                   </span>
                 )}

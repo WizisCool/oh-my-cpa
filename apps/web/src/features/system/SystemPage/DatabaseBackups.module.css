@@ -476,7 +476,6 @@
 .location-text > span:not(.location-name) {
   color: var(--fg-2);
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -616,7 +615,6 @@
   width: 24px;
   height: 24px;
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--fg-2);
   border: 1px solid var(--border);
@@ -699,7 +697,6 @@
   width: 20px;
   height: 20px;
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   border: 1px solid var(--border);
   border-radius: 50%;
@@ -795,7 +792,7 @@
 }
 
 .facts dt { color: var(--fg-2); }
-.facts dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 /* ── jobs: one row per operation, its kind as a glyph, its state beside its name ── */
 .job {

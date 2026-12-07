@@ -83,7 +83,7 @@ button.card:focus-visible {
 
 .value b {
   color: var(--fg);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-title);
   font-weight: 500;
   line-height: var(--leading-tight);
@@ -111,7 +111,7 @@ button.card:focus-visible {
 
 .estimate b {
   color: var(--fg);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
 
@@ -181,7 +181,7 @@ button.card:focus-visible {
 
 .reset-bar-meta b {
   color: var(--fg);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
 
@@ -210,7 +210,7 @@ button.card:focus-visible {
 
 .credit-date {
   color: var(--meta);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-caption);
   white-space: nowrap;
 }

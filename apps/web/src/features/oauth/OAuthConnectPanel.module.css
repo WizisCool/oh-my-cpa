@@ -205,7 +205,7 @@
   color: var(--accent-on);
   font-size: var(--text-caption);
   font-weight: 400;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .step-title {
