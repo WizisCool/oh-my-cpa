@@ -353,6 +353,9 @@ const PAGE_TITLE_KEYS = new Set([
   'omc.title',
   'sys.title',
 ]);
+// Dedicated page-title keys that must match their sidebar `nav.*` entry in every locale.
+// (`nav.ranking` vs `ranking.title` is intentionally excluded: the sidebar uses the short label
+// "Ranking" / "排行" while the page heading uses "Community Ranking" / "社区排行".)
 const NAV_PAGE_TITLE_PARITY: ReadonlyArray<readonly [string, string]> = [
   ['nav.api_connections', 'pro.connections_title'],
   ['nav.api_keys', 'keys.title'],
@@ -365,6 +368,13 @@ const TITLE_CASE_MINOR_WORDS = new Set([
   'a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'via', 'with',
   'atau', 'dan', 'dari', 'dengan', 'di', 'ke', 'pada', 'untuk', 'yang',
 ]);
+const CANONICAL_TITLE_TOKENS: Readonly<Record<string, string>> = {
+  api: 'API',
+  cpa: 'CPA',
+  github: 'GitHub',
+  oauth: 'OAuth',
+  omc: 'OMC',
+};
 
 function isTitleCase(value: string): boolean {
   const tokens = value
@@ -374,7 +384,10 @@ function isTitleCase(value: string): boolean {
     .filter(Boolean);
   return tokens.every((token, index) => {
     if (!/^[A-Za-z]/.test(token)) return true;
-    if (index > 0 && TITLE_CASE_MINOR_WORDS.has(token.toLowerCase())) return true;
+    const lower = token.toLowerCase();
+    const canonical = CANONICAL_TITLE_TOKENS[lower];
+    if (canonical) return token === canonical;
+    if (index > 0 && TITLE_CASE_MINOR_WORDS.has(lower)) return token === lower;
     return /^[A-Z]/.test(token);
   });
 }

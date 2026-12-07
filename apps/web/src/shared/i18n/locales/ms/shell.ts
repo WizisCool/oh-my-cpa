@@ -16,7 +16,7 @@ export default {
   "route_error.no_stack": "Jejak tindanan tidak tersedia. Semak konsol pelayar.",
   "route_error.status": "Konsol terganggu",
   "route_error.title": "Halaman ini tidak dapat dimuatkan",
-  "route_error.description": "Masalah berlaku semasa memuatkan atau memaparkan halaman ini. Muat semula untuk mencuba lagi, atau kembali ke papan pemuka.",
+  "route_error.description": "Masalah berlaku semasa memuatkan atau memaparkan halaman ini. Muat semula untuk mencuba lagi, atau kembali ke Papan Pemuka.",
   "route_error.reload": "Muat semula halaman",
   "route_error.home": "Ke Papan Pemuka",
   "route_error.hint": "Jika masalah berterusan, hubungi pentadbir pemasangan anda.",
