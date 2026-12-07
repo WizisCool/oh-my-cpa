@@ -16,7 +16,7 @@ import {
 } from '@/shared/components/ui/chart';
 import { BucketBrush } from '../../../shared/charts/BucketBrush';
 import { StackedColumns, type StackedReadout, type StackedSeries } from '../../../shared/charts/StackedColumns';
-import { evenTickIndices } from '../../../shared/charts/stackedColumns';
+import { evenTickIndices } from '../../../shared/charts/stackedColumnsLayout';
 import dayjs from '../../../shared/utils/time';
 import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import { useT } from '../../../shared/i18n';

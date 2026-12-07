@@ -1,7 +1,7 @@
 /* ── Stacked columns (`StackedColumns.tsx`) ──────────────────────────────────
    Geometry is written as fractions of the plot: a bucket's band is the plot's width over the column
    count, a column is the band less a gap that gives way first on a dense axis, and a segment's height
-   is its share of the value axis. `stackedColumns.ts` holds the same formula for the readout. */
+   is its share of the value axis. `stackedColumnsLayout.ts` holds the same formula for the readout. */
 .chart {
   --band: calc(100% / var(--n));
   --bar: min(28px, calc(var(--band) - min(6px, calc(var(--band) * 0.4))));
