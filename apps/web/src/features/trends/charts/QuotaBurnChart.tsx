@@ -596,13 +596,19 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
   };
 
   const snapPointForInstant = (instant: number, snapRadiusPx = MILESTONE_SNAP_PX): number => {
+    const nearestIdx = nearestPointIndex(visiblePoints, instant);
     if (milestoneVisibleIndex >= 0 && plotRef.current && plotRef.current.width > 0) {
       const milestone = visiblePoints[milestoneVisibleIndex]!;
       const pxDistance = (Math.abs(instant - milestone.t) / span) * plotRef.current.width;
-      if (pxDistance <= snapRadiusPx) return visible[milestoneVisibleIndex]!;
+      const nearest = nearestIdx >= 0 ? visiblePoints[nearestIdx] : undefined;
+      // Keep measured quota points reachable on narrow screens when exhaustion is imminent:
+      // only snap to the milestone when no measured point is strictly closer to the pointer/touch.
+      const measuredIsCloser = nearest !== undefined
+        && !nearest.isForecast
+        && Math.abs(instant - nearest.t) < Math.abs(instant - milestone.t);
+      if (pxDistance <= snapRadiusPx && !measuredIsCloser) return visible[milestoneVisibleIndex]!;
     }
-    const index = nearestPointIndex(visiblePoints, instant);
-    return index < 0 ? -1 : visible[index]!;
+    return nearestIdx < 0 ? -1 : visible[nearestIdx]!;
   };
 
   const clearReading = React.useCallback(() => {

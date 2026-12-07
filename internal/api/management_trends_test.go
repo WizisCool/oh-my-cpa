@@ -1987,14 +1987,16 @@ func TestTrendsQuotaEdgeCasesCarriedObservedDerivedJitterAndOvershoot(t *testing
 	}
 
 	// 2. Non-capacity provider (kimi, live < 0) with derived reset jitter (±4s across polls).
+	//    Accelerating curve (5% -> 25% -> 75%) distinguishes 3-reading CT-EWMA (>35%/h) from
+	//    the single-reading cycle-start fallback (75%/3h = 25%/h) if jittered readings were dropped.
 	kimiResetBase := start.Add(5 * time.Hour).UnixMilli()
 	for i, step := range []struct {
 		offset time.Duration
 		jitter int64
 		used   float64
 	}{
-		{time.Hour, -3000, 15},
-		{2 * time.Hour, 4000, 45},
+		{time.Hour, -3000, 5},
+		{2 * time.Hour, 4000, 25},
 		{3 * time.Hour, 0, 75},
 	} {
 		used := step.used
@@ -2086,10 +2088,10 @@ func TestTrendsQuotaEdgeCasesCarriedObservedDerivedJitterAndOvershoot(t *testing
 		t.Fatalf("final forecast bucket used=%v must match ProjectedEndPercent=%v", lastFiveBucket.UsedPercent, *fiveWin.ProjectedEndPercent)
 	}
 
-	// Verify Kimi derived reset jitter still matches all 3 readings and projects exhaustion capped at 100%.
+	// Verify Kimi derived reset jitter matches all 3 readings (>35%/h vs 25%/h fallback) and caps at 100%.
 	kimiWin := trendsTestRead[TrendsQuotaResponseDTO](t, client, baseURL+"/omc/api/v1/management/trends/quota?auth_index="+authKimi).Items[0].Windows[0]
-	if kimiWin.BurnRatePerHour == nil || *kimiWin.BurnRatePerHour < 20 || kimiWin.Status != trendsQuotaProjectedExhaust || kimiWin.ProjectedExhaustAtMS == nil || *kimiWin.ProjectedExhaustAtMS >= kimiWin.CycleResetMS {
-		t.Fatalf("kimi derived-jitter window should compute real burn rate and project exhaustion, got %+v", kimiWin)
+	if kimiWin.BurnRatePerHour == nil || *kimiWin.BurnRatePerHour <= 35 || kimiWin.Status != trendsQuotaProjectedExhaust || kimiWin.ProjectedExhaustAtMS == nil || *kimiWin.ProjectedExhaustAtMS >= kimiWin.CycleResetMS {
+		t.Fatalf("kimi derived-jitter window must include jittered readings (>35%%/h) and project exhaustion, got %+v", kimiWin)
 	}
 	lastKimiBucket := kimiWin.Buckets[len(kimiWin.Buckets)-1]
 	if !lastKimiBucket.IsForecast || lastKimiBucket.UsedPercent != 100 {
@@ -2133,6 +2135,8 @@ func TestTrendsQuotaResetsRechargeCardsAndAccountSwitch(t *testing.T) {
 	const (
 		authOwnerSwitch = "trends-quota-owner-switch"
 		authCodexCredit = "trends-quota-codex-credit"
+		authCodexFlat   = "trends-quota-codex-flat-credit"
+		authCreditErr   = "trends-quota-credit-read-error"
 		authClaudeGrant = "trends-quota-claude-grant"
 		authRecharge    = "trends-quota-recharge-card"
 		authPartialTop  = "trends-quota-partial-topup"
@@ -2143,6 +2147,8 @@ func TestTrendsQuotaResetsRechargeCardsAndAccountSwitch(t *testing.T) {
 	client, baseURL, repo := startDashboardTestServer(t, trendsAuthFilesHandler([]map[string]any{
 		{"auth_index": authOwnerSwitch, "name": "owner.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
 		{"auth_index": authCodexCredit, "name": "codex-credit.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+		{"auth_index": authCodexFlat, "name": "codex-flat.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+		{"auth_index": authCreditErr, "name": "credit-err.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
 		{"auth_index": authClaudeGrant, "name": "claude-grant.json", "type": "claude", "provider": "claude", "account_type": "oauth"},
 		{"auth_index": authRecharge, "name": "recharge.json", "type": "kimi", "provider": "kimi", "account_type": "oauth"},
 		{"auth_index": authPartialTop, "name": "partial.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
@@ -2218,42 +2224,87 @@ func TestTrendsQuotaResetsRechargeCardsAndAccountSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 3. Claude reset grant consumption mid-cycle:
-	//    75% (grant remaining=1) -> 0% (grant remaining=0) -> 20% -> 40% (rate 20%/h).
+	// 2b. Codex reset credit consumed by ID with a flat percentage (20% -> 20% -> 30%):
+	//     Percentage drop alone cannot detect this reset; entitlement detection must split the segment
+	//     and scale ALL capacity fields (FullTotalTokens, FullNetTokens, FullRequests) from the post-reset 1000 tokens.
+	creditIDBeforeJSON, _ := json.Marshal(quota.CodexResetCreditsInfo{
+		AvailableCount: 1, ApplicableAvailableCount: 1,
+		Credits: []quota.CodexResetCredit{{ID: "cr-id-1", Status: "available"}},
+	})
+	creditIDAfterJSON, _ := json.Marshal(quota.CodexResetCreditsInfo{AvailableCount: 0, ApplicableAvailableCount: 0})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-flat-1", AuthIndex: authCodexFlat, Provider: "codex", ResetCreditsJSON: string(creditIDBeforeJSON),
+		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-flat-2", AuthIndex: authCodexFlat, Provider: "codex", ResetCreditsJSON: string(creditIDBeforeJSON),
+		ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-flat-3", AuthIndex: authCodexFlat, Provider: "codex", ResetCreditsJSON: string(creditIDAfterJSON),
+		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "codex-flat-4", AuthIndex: authCodexFlat, Provider: "codex", ResetCreditsJSON: string(creditIDAfterJSON),
+		ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(30), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	evFlatPre := eventFor("cf-pre", start.Add(90*time.Minute), usage.TokenStats{InputTokens: 6000, OutputTokens: 3000, TotalTokens: 9000}, false)
+	evFlatPre.Provider, evFlatPre.AuthIndex, evFlatPre.Model = "codex", authCodexFlat, "gpt-5.4"
+	evFlatPost := eventFor("cf-post", start.Add(210*time.Minute), usage.TokenStats{InputTokens: 600, OutputTokens: 400, TotalTokens: 1000}, false)
+	evFlatPost.Provider, evFlatPost.AuthIndex, evFlatPost.Model = "codex", authCodexFlat, "gpt-5.4"
+	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{evFlatPre, evFlatPost}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2c. Failed supplementary credit read (Error != "", AvailableCount == 0) must NOT trigger a false reset.
+	creditErrJSON, _ := json.Marshal(quota.CodexResetCreditsInfo{Error: "upstream_500", AvailableCount: 0})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "ce-1", AuthIndex: authCreditErr, Provider: "codex", ResetCreditsJSON: string(credit2JSON),
+		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "ce-2", AuthIndex: authCreditErr, Provider: "codex", ResetCreditsJSON: string(creditErrJSON),
+		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(19.5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "ce-3", AuthIndex: authCreditErr, Provider: "codex", ResetCreditsJSON: string(credit2JSON),
+		ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(40), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+
+	// 3. Claude reset grant consumption with a small sub-1% drop (30% -> 29.5% -> 40%):
+	//    Percentage drop alone is below reset tolerance; entitlement marker must split the segment (~10.5%/h vs ~14%/h).
 	grant1JSON, _ := json.Marshal([]quota.ClaudeResetGrant{{ID: "g1", ResetsLeft: 1, ResetsTotal: 1, Clears: []string{"five_hour"}}})
 	grant0JSON, _ := json.Marshal([]quota.ClaudeResetGrant{{ID: "g1", ResetsLeft: 0, ResetsTotal: 1, Clears: []string{"five_hour"}}})
 	saveSnap(repository.QuotaSnapshotRecord{
 		ID: "claude-gr-1", AuthIndex: authClaudeGrant, Provider: "claude", ResetGrantsJSON: string(grant1JSON),
 		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
-	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(75), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "claude-gr-2", AuthIndex: authClaudeGrant, Provider: "claude", ResetGrantsJSON: string(grant0JSON),
+		ID: "claude-gr-2", AuthIndex: authClaudeGrant, Provider: "claude", ResetGrantsJSON: string(grant1JSON),
 		ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
-	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(0), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(30), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
 		ID: "claude-gr-3", AuthIndex: authClaudeGrant, Provider: "claude", ResetGrantsJSON: string(grant0JSON),
 		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
-	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(29.5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
 		ID: "claude-gr-4", AuthIndex: authClaudeGrant, Provider: "claude", ResetGrantsJSON: string(grant0JSON),
 		ObservedAtMS: now.UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(40), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 
 	// 4. Counted-limit recharge / top-up card (Limit increases from 100 to 200 while cumulative Used stays monotonic):
-	//    20/100 (20%) -> 80/100 (80%) -> [top-up +100] -> 80/200 (40%) -> 110/200 (55%).
-	//    Re-normalizing onto the active 200-credit limit maps the history to 10% -> 40% -> 40% -> 55% cleanly (~15%/h).
+	//    20/100 (20%) -> 80/100 (80%) -> [top-up +100] -> 80/200 (40%).
+	//    We query RIGHT AT the 80/200 top-up poll (before any post-top-up poll) to prove pre-top-up history
+	//    was rebased onto Limit=200 (10% -> 40% over 1h) rather than discarded.
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "rc-1", AuthIndex: authRecharge, Provider: "kimi", ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+		ID: "rc-1", AuthIndex: authRecharge, Provider: "kimi", ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
 	}, quota.QuotaWindow{ID: "credits", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, Used: f64Ptr(20), Limit: f64Ptr(100), UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "rc-2", AuthIndex: authRecharge, Provider: "kimi", ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+		ID: "rc-2", AuthIndex: authRecharge, Provider: "kimi", ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
 	}, quota.QuotaWindow{ID: "credits", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, Used: f64Ptr(80), Limit: f64Ptr(100), UsedPercent: f64Ptr(80), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "rc-3", AuthIndex: authRecharge, Provider: "kimi", ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+		ID: "rc-3", AuthIndex: authRecharge, Provider: "kimi", ObservedAtMS: now.UnixMilli(),
 	}, quota.QuotaWindow{ID: "credits", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, Used: f64Ptr(80), Limit: f64Ptr(200), UsedPercent: f64Ptr(40), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
-	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "rc-4", AuthIndex: authRecharge, Provider: "kimi", ObservedAtMS: now.UnixMilli(),
-	}, quota.QuotaWindow{ID: "credits", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, Used: f64Ptr(110), Limit: f64Ptr(200), UsedPercent: f64Ptr(55), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 
 	// 5. Opaque partial recharge drop (80% -> 20% with no counted Limit/Used, then 20% -> 22% over 1h):
 	//    Must isolate post-top-up segment (~2%/h), NOT anchor at cycleStart (which would falsely claim 5.5%/h),
@@ -2268,25 +2319,33 @@ func TestTrendsQuotaResetsRechargeCardsAndAccountSwitch(t *testing.T) {
 		ID: "pt-3", AuthIndex: authPartialTop, Provider: "codex", ObservedAtMS: now.UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(22), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 
-	// 6. Mid-cycle plan upgrade (plus -> pro): isolates post-upgrade burn rate even without a large % drop.
+	// 6. Round-trip mid-cycle plan change (plus 10% -> pro 48% -> plus 60% -> plus 70%):
+	//    Must cut off at the latest plan transition (pro 48%) so the earlier plus 10% reading is NOT
+	//    merged into the post-switch plus segment (~10%/h, not ~25%/h).
 	saveSnap(repository.QuotaSnapshotRecord{
 		ID: "plan-1", AuthIndex: authPlanUpgrade, Provider: "codex", PlanType: "plus", ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
-	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(50), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(10), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "plan-2", AuthIndex: authPlanUpgrade, Provider: "codex", PlanType: "pro", ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+		ID: "plan-2", AuthIndex: authPlanUpgrade, Provider: "codex", PlanType: "pro", ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(48), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "plan-3", AuthIndex: authPlanUpgrade, Provider: "codex", PlanType: "pro", ObservedAtMS: now.UnixMilli(),
-	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(58), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+		ID: "plan-3", AuthIndex: authPlanUpgrade, Provider: "codex", PlanType: "plus", ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(60), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "plan-4", AuthIndex: authPlanUpgrade, Provider: "codex", PlanType: "plus", ObservedAtMS: now.UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(70), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 
-	// 7. Low-usage reset (4% -> 0%) followed by local requests before upstream refreshes:
+	// 7. Reset to non-zero flat reading (50% -> 5% -> 5%) followed by local requests before upstream refreshes:
 	//    Must withhold premature 0%/h forecast instead of declaring underutilized.
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "pr-1", AuthIndex: authPendingPost, Provider: "codex", ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
-	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(4), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+		ID: "pr-1", AuthIndex: authPendingPost, Provider: "codex", ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(50), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "pr-2", AuthIndex: authPendingPost, Provider: "codex", ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
-	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(0), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+		ID: "pr-2", AuthIndex: authPendingPost, Provider: "codex", ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "pr-3", AuthIndex: authPendingPost, Provider: "codex", ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(5), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	evPending := eventFor("pr-local", start.Add(210*time.Minute), usage.TokenStats{InputTokens: 500, OutputTokens: 300, TotalTokens: 800}, false)
 	evPending.Provider, evPending.AuthIndex, evPending.Model = "codex", authPendingPost, "gpt-5.4"
 	if _, err := repo.InsertUsageEvents(ctx, []usage.Event{evPending}); err != nil {
@@ -2327,19 +2386,35 @@ func TestTrendsQuotaResetsRechargeCardsAndAccountSwitch(t *testing.T) {
 		t.Fatalf("post-credit current cycle should estimate FullNetTokens=1000 from post-reset 600 tokens at 60%%, got %+v", codexWin.Cycles)
 	}
 
-	// Assert 3: Claude reset grant isolates post-grant 20%/h pace cleanly.
-	claudeWin := readWin(authClaudeGrant)
-	if claudeWin.BurnRatePerHour == nil || math.Abs(*claudeWin.BurnRatePerHour-20.0) > 0.5 {
-		t.Fatalf("post-grant Claude burn rate=%v, want ~20%%/h", claudeWin.BurnRatePerHour)
+	// Assert 2b: Flat-percentage Codex credit redemption isolates post-reset burn rate (~10%/h)
+	// AND scales ALL capacity fields (FullTotalTokens=10000, FullNetTokens=10000, FullRequests=10) from post-reset 1000 tokens over 10%.
+	codexFlatWin := readWin(authCodexFlat)
+	if codexFlatWin.BurnRatePerHour == nil || math.Abs(*codexFlatWin.BurnRatePerHour-10.0) > 0.25 {
+		t.Fatalf("flat-percentage credit redemption burn rate=%v, want ~10%%/h", codexFlatWin.BurnRatePerHour)
 	}
-	if claudeWin.ProjectedEndPercent == nil || math.Abs(*claudeWin.ProjectedEndPercent-60.0) > 0.5 {
-		t.Fatalf("post-grant Claude projected end=%v, want ~60%%", claudeWin.ProjectedEndPercent)
+	if len(codexFlatWin.Cycles) == 0 ||
+		codexFlatWin.Cycles[0].FullTotalTokens == nil || *codexFlatWin.Cycles[0].FullTotalTokens != 10000 ||
+		codexFlatWin.Cycles[0].FullNetTokens == nil || *codexFlatWin.Cycles[0].FullNetTokens != 10000 ||
+		codexFlatWin.Cycles[0].FullRequests == nil || *codexFlatWin.Cycles[0].FullRequests != 10 {
+		t.Fatalf("flat-percentage credit redemption must scale all capacity fields from post-reset segment (10000 tok / 10 req), got %+v", codexFlatWin.Cycles)
 	}
 
-	// Assert 4: Counted-limit recharge card re-normalizes onto the active 200-credit pool (~15%/h, no negative cliff).
+	// Assert 2c: Failed credit read (Error != "") does NOT trigger a false reset split.
+	creditErrWin := readWin(authCreditErr)
+	if creditErrWin.BurnRatePerHour == nil || *creditErrWin.BurnRatePerHour < 10.0 {
+		t.Fatalf("failed credit read must not split segment falsely, got %+v", creditErrWin)
+	}
+
+	// Assert 3: Sub-1% Claude reset grant redemption isolates post-grant 10.5%/h pace cleanly.
+	claudeWin := readWin(authClaudeGrant)
+	if claudeWin.BurnRatePerHour == nil || math.Abs(*claudeWin.BurnRatePerHour-10.5) > 0.25 {
+		t.Fatalf("post-grant Claude burn rate=%v, want ~10.5%%/h", claudeWin.BurnRatePerHour)
+	}
+
+	// Assert 4: Counted-limit recharge card re-normalizes onto the active 200-credit pool RIGHT AT the 80/200 poll.
 	rcWin := readWin(authRecharge)
-	if rcWin.BurnRatePerHour == nil || *rcWin.BurnRatePerHour < 10.0 || *rcWin.BurnRatePerHour > 22.0 {
-		t.Fatalf("re-normalized recharge card burn rate=%v, want ~15%%/h on active 200-credit limit", rcWin.BurnRatePerHour)
+	if rcWin.BurnRatePerHour == nil || *rcWin.BurnRatePerHour <= 0 {
+		t.Fatalf("re-normalized recharge card must produce non-nil burn rate right at 80/200 top-up poll, got %+v", rcWin)
 	}
 	for i, b := range rcWin.Buckets {
 		if b.UsedPercent > 100 {

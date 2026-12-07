@@ -6,6 +6,7 @@ import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { createTestQueryClient, openSelect, renderWithOmc, preferReducedMotionForTest } from './support/render';
 import { TrendsPage } from '../src/features/trends/TrendsPage';
 import { QuotaBurnChart } from '../src/features/trends/charts/QuotaBurnChart';
+import { QuotaBurnPanel } from '../src/features/trends/components/QuotaBurnPanel';
 import { buildQuotaBurnSeries } from '../src/features/trends/trendsLogic';
 import { ChartContainer, ChartTooltipContent } from '../src/shared/components/ui/chart';
 import { sharedResizeObserverHub } from '../src/shared/performance/resizeObserverHub';
@@ -430,7 +431,7 @@ describe('trends page', () => {
     fireEvent.pointerCancel(chart, { pointerId: 6, pointerType: 'touch' });
     expect(readout.hidden).toBe(true);
 
-    // On phone viewports (<= 640px), 3+ quota windows collapse to a compact Select rather than cramped segments.
+    // On phone viewports (<= 640px), 3+ quota windows collapse to a compact Select and switch windows cleanly.
     desktop.unmount();
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, 'matchMedia', {
@@ -448,20 +449,39 @@ describe('trends page', () => {
       }),
     });
     try {
-      api.on('GET', '/management/trends/quota', () => ({
+      const onChange = vi.fn();
+      const threeWindowQuota: TrendsQuotaResponse = {
         ...QUOTA,
         items: [{
           ...QUOTA.items[0]!,
           windows: [
             quotaWindow('5h'),
             quotaWindow('weekly', { used_percent: 12, status: 'normal', projected_exhaust_at_ms: 8 * HOUR, projected_end_percent: 30 }),
-            quotaWindow('weekly_sonnet', { label: 'Weekly Sonnet', used_percent: 18, status: 'normal', projected_exhaust_at_ms: undefined, projected_end_percent: 42 }),
+            quotaWindow('weekly_sonnet', { label: 'Weekly Sonnet', model: 'sonnet', used_percent: 18, status: 'normal', projected_exhaust_at_ms: undefined, projected_end_percent: 42 }),
           ],
         }],
-      }));
-      const phone = mount();
-      const phonePicker = await phone.findByTestId('trends-quota-window', {}, { timeout: 5000 });
+      };
+      renderWithOmc(
+        <ThemeProvider>
+          <QuotaBurnPanel
+            data={threeWindowQuota}
+            isLoading={false}
+            error={null}
+            onRetry={() => {}}
+            credentialId="c1"
+            windowId="5h"
+            view="burn"
+            nowMs={NOW}
+            onChange={onChange}
+            onNavigate={() => {}}
+          />
+        </ThemeProvider>,
+      );
+      const phonePicker = screen.getByTestId('trends-quota-window');
       expect(phonePicker.getAttribute('role')).toBe('combobox');
+      openSelect(phonePicker);
+      fireEvent.click(await screen.findByRole('option', { name: /Sonnet/i }));
+      expect(onChange).toHaveBeenCalledWith({ quotaCredential: 'c1', quotaWindow: 'weekly_sonnet' });
     } finally {
       Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: originalMatchMedia });
     }
