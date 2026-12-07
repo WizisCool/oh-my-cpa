@@ -1,10 +1,10 @@
 name: PR labeler
 
-# Uses pull_request_target so labeling also works on PRs opened from forks, where
-# pull_request receives a read-only GITHUB_TOKEN. This workflow never checks out PR
-# head code and reads only trusted webhook metadata through github-script.
+# Uses pull_request (not pull_request_target, which GitHub restricts by default on
+# public repositories). Fork PRs receive a read-only GITHUB_TOKEN, so label writes
+# are skipped cleanly for cross-repo PRs instead of failing with 403.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened]
 
 permissions:
@@ -66,6 +66,12 @@ jobs:
                 `PR title "${title}" does not start with a recognized Conventional Commits prefix ` +
                 `(${[...TYPE_TO_LABEL.keys()].join(', ')}, revert).`,
               );
+            }
+
+            const isFork = pr.head?.repo?.full_name !== pr.base?.repo?.full_name;
+            if (isFork) {
+              core.notice('Fork PR receives a read-only token under pull_request; skipping automatic label sync.');
+              return;
             }
 
             const { owner, repo } = context.repo;
