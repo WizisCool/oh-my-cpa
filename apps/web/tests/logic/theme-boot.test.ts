@@ -2018,8 +2018,10 @@ test('skeleton breathing, sidebar selection highlight, and request stream avoid 
   const foldControlsCss = readStrippedSource('features/usage/components/RequestFoldControls.css');
 
   // Grouped skeleton waves promote one compositor opacity animation and silence child placeholders.
+  const contentPlaceholderTsx = readStrippedSource('shared/components/common/ContentPlaceholder.tsx');
   assert.match(indexCss, /\.placeholder-wave\s*\{[^}]*animation:\s*placeholder-breathe[^}]*will-change:\s*opacity;/);
   assert.match(indexCss, /\.placeholder-wave\s*:is\([\s\S]*?\.placeholder[\s\S]*?\.dash-skeleton-heatmap-cell[\s\S]*?\)\s*\{[^}]*animation:\s*none;/);
+  assert.doesNotMatch(contentPlaceholderTsx, /<LoadingRegion[^>]*placeholder-wave/);
   assert.doesNotMatch(routingCss, /@keyframes\s+lane-breathe/);
   assert.doesNotMatch(routingCss, /animation:\s*lane-breathe/);
 
@@ -2028,7 +2030,7 @@ test('skeleton breathing, sidebar selection highlight, and request stream avoid 
   assert.match(indexCss, /\.omc-icon-state-swap\s*\{/);
 
   // Sidebar selection highlight stays compositor-only (transform + opacity, no height transition).
-  const highlightRule = /\.app-menu-highlight\s*\{([^}]*)\}/.exec(indexCss)?.[1] ?? '';
+  const highlightRule = indexCss.match(/\.app-menu-highlight\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.match(highlightRule, /will-change:\s*transform,\s*opacity;/);
   assert.doesNotMatch(highlightRule, /transition:[^;]*\bheight\b/);
 

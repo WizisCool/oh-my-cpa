@@ -1629,6 +1629,21 @@ describe('RemoteImage', () => {
     expect(onErrorB).toHaveBeenCalledTimes(1);
     concurrentMasked.unmount();
 
+    // Switching masked src A -> B never routes an old probe failure for A to B's onError.
+    const staleA = 'https://cdn.example/stale-mask-a.svg';
+    const freshB = 'https://cdn.example/fresh-mask-b.svg';
+    const onErrorStaleA = vi.fn();
+    const onErrorFreshB = vi.fn();
+    const switched = render(<RemoteImage src={staleA} size={20} isMasked onError={onErrorStaleA} />);
+    const probeA = probes[probes.length - 1];
+    switched.rerender(<RemoteImage src={freshB} size={20} isMasked onError={onErrorFreshB} />);
+    act(() => {
+      probeA.onerror?.(new Event('error'));
+    });
+    expect(onErrorStaleA).not.toHaveBeenCalled();
+    expect(onErrorFreshB).not.toHaveBeenCalled();
+    switched.unmount();
+
     // MarkArtwork resets stored failures across A (fails) -> B (succeeds) -> A transitions.
     const markA = [{ url: 'https://cdn.example/retry-a.png', isMono: false }];
     const markB = [{ url: 'https://cdn.example/retry-b.png', isMono: false }];

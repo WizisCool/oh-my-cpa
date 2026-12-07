@@ -30,8 +30,11 @@ const PARAGRAPH_WIDTHS = ['100%', '92%', '64%', '96%', '84%', '72%', '100%', '58
 /** Lines of a body that will hold prose, a form or a document: a drawer, a panel, an editor. */
 export function ParagraphPlaceholder({ rows = 4, className }: { rows?: number; className?: string }) {
   return (
-    <LoadingRegion className={cn('placeholder-paragraph placeholder-wave', className)}>
-      <PlaceholderLines widths={Array.from({ length: rows }, (_, index) => PARAGRAPH_WIDTHS[index % PARAGRAPH_WIDTHS.length])} />
+    <LoadingRegion className={cn('placeholder-paragraph', className)}>
+      <PlaceholderLines
+        className="placeholder-wave"
+        widths={Array.from({ length: rows }, (_, index) => PARAGRAPH_WIDTHS[index % PARAGRAPH_WIDTHS.length])}
+      />
     </LoadingRegion>
   );
 }
@@ -126,11 +129,15 @@ const CODE_LINE_SHAPES = [
 /** Indented YAML/code editor lines with line-number gutter. */
 export function CodeLinesPlaceholder({ rows = 12, className }: { rows?: number; className?: string }) {
   return (
-    <LoadingRegion className={cn('placeholder-code-lines placeholder-wave', className)}>
+    <LoadingRegion className={cn('placeholder-code-lines', className)}>
       {Array.from({ length: rows }, (_, row) => {
         const shape = CODE_LINE_SHAPES[row % CODE_LINE_SHAPES.length];
         return (
-          <div key={row} className="placeholder-code-row">
+          <div
+            key={row}
+            className="placeholder-code-row placeholder-wave"
+            style={{ '--placeholder-row': row } as WaveStyle}
+          >
             <Placeholder width={20} row={row} className="placeholder-line is-meta" />
             <span className="placeholder-code-body" style={{ paddingLeft: `${shape.indent * 18}px` }}>
               <Placeholder width={shape.width} row={row} className="placeholder-line" />

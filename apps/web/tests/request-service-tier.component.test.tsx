@@ -834,6 +834,8 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
       const initialRows = [...container.querySelectorAll<HTMLElement>('.request-list-item')];
       const initialSlotNodes = new Set(initialRows);
       expect(initialSlotNodes.size).toBeGreaterThan(0);
+      const tailNode = container.querySelector<HTMLElement>('.request-list-tail')!;
+      expect(observed).toContain(tailNode);
 
       // Measure the first slot at a non-default height (120px vs 72px default).
       const tallSlot = initialRows[0]!;

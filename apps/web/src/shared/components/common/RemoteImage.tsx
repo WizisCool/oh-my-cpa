@@ -38,20 +38,40 @@ export const RemoteImage = React.memo(function RemoteImage({
   onError,
 }: RemoteImageProps) {
   const isFetched = !isInline(src);
-  const settledEntryRef = React.useRef<{ src: string; wasSettled: boolean }>({
-    src,
-    wasSettled: !isFetched || settledSources.has(src),
+  const [readiness, setReadiness] = React.useState<{
+    src: string;
+    wasSettled: boolean;
+    isReady: boolean;
+  }>(() => {
+    const initialSettled = !isFetched || settledSources.has(src);
+    return { src, wasSettled: initialSettled, isReady: initialSettled };
   });
-  if (settledEntryRef.current.src !== src) {
-    settledEntryRef.current = { src, wasSettled: !isFetched || settledSources.has(src) };
+  if (readiness.src !== src) {
+    const nextSettled = !isFetched || settledSources.has(src);
+    setReadiness({ src, wasSettled: nextSettled, isReady: nextSettled });
   }
-  const wasSettledOnEntry = settledEntryRef.current.wasSettled;
-  const [readySrc, setReadySrc] = React.useState<string | null>(() => (wasSettledOnEntry ? src : null));
-  const isReady = wasSettledOnEntry || readySrc === src;
+  const wasSettledOnEntry = readiness.src === src
+    ? readiness.wasSettled
+    : !isFetched || settledSources.has(src);
+  const isReady = readiness.src === src ? readiness.isReady : wasSettledOnEntry;
+  const markReady = React.useCallback((targetSrc: string) => {
+    setReadiness((prev) => (prev.src === targetSrc && !prev.isReady ? { ...prev, isReady: true } : prev));
+  }, []);
   const image = React.useRef<HTMLImageElement>(null);
-  // The probe outlives a re-render: a caller's fresh handler is what it reports to, not a stale one.
-  const reportedError = React.useRef(onError);
-  reportedError.current = onError;
+  // Publish the committed `(src, onError)` pair after commit so a discarded render never mutates
+  // a ref and an in-flight probe for an older `src` can never invoke a newer source's `onError`,
+  // including between layout commit and passive-effect cleanup.
+  const committedErrorRef = React.useRef<{ src: string; onError: (() => void) | undefined }>({
+    src,
+    onError,
+  });
+  React.useLayoutEffect(() => {
+    committedErrorRef.current = { src, onError };
+  }, [src, onError]);
+  const reportErrorFor = React.useCallback((targetSrc: string) => {
+    if (committedErrorRef.current.src !== targetSrc) return;
+    committedErrorRef.current.onError?.();
+  }, []);
 
   // A cached source is complete before the first paint, so it is drawn without ever showing the
   // placeholder. Once proven ready in this session, recycled virtual-list rows render it in a
@@ -60,7 +80,7 @@ export const RemoteImage = React.memo(function RemoteImage({
     if (isMasked || wasSettledOnEntry) return undefined;
     const mark = image.current;
     if (!mark?.complete) return undefined;
-    setReadySrc(src);
+    markReady(src);
     if (mark.naturalWidth > 0) {
       rememberSettledSource(src);
       return undefined;
@@ -72,26 +92,26 @@ export const RemoteImage = React.memo(function RemoteImage({
       },
       () => {
         settledSources.delete(src);
-        if (isCurrent) reportedError.current?.();
+        if (isCurrent) reportErrorFor(src);
       },
     );
     return () => {
       isCurrent = false;
     };
-  }, [src, isMasked, wasSettledOnEntry]);
+  }, [src, isMasked, wasSettledOnEntry, markReady, reportErrorFor]);
 
   // First-time masked marks probe synchronously before paint so cached images skip the skeleton.
   React.useLayoutEffect(() => {
     if (!isMasked || !isFetched || wasSettledOnEntry) return undefined;
     return subscribeMaskedProbe(
       src,
-      () => setReadySrc(src),
+      () => markReady(src),
       () => {
-        setReadySrc(src);
-        reportedError.current?.();
+        markReady(src);
+        reportErrorFor(src);
       },
     );
-  }, [src, isFetched, isMasked, wasSettledOnEntry]);
+  }, [src, isFetched, isMasked, wasSettledOnEntry, markReady, reportErrorFor]);
 
   // Previously settled fetched masked marks are already visible; re-verify asynchronously after
   // paint (coalesced per URL via `activeMaskedProbes`) so mid-session cache evictions or failed
@@ -101,24 +121,24 @@ export const RemoteImage = React.memo(function RemoteImage({
     if (!shouldReverifyMasked) return undefined;
     return subscribeMaskedProbe(
       src,
-      () => setReadySrc(src),
+      () => markReady(src),
       () => {
-        setReadySrc(src);
-        reportedError.current?.();
+        markReady(src);
+        reportErrorFor(src);
       },
     );
-  }, [src, shouldReverifyMasked]);
+  }, [src, shouldReverifyMasked, markReady, reportErrorFor]);
 
   const reveal = React.useCallback(() => {
     rememberSettledSource(src);
-    setReadySrc(src);
-  }, [src]);
+    markReady(src);
+  }, [src, markReady]);
 
   const handleImgError = React.useCallback(() => {
     settledSources.delete(src);
-    setReadySrc(src);
-    reportedError.current?.();
-  }, [src]);
+    markReady(src);
+    reportErrorFor(src);
+  }, [src, markReady, reportErrorFor]);
 
   return (
     <span

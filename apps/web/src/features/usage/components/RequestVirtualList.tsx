@@ -619,6 +619,16 @@ function RequestVirtualListInner<T>(
       invalidateTrackGeometry,
       { freezeOnTransition: false, epsilonPx: 1 },
     );
+    // The header fold adjusts `.request-list-tail` height even when `track` is hidden
+    // (`display: none`), so observing the tail ensures scrollbar visibility recovers on expand.
+    const tail = tailRef.current;
+    const unsubTail = tail
+      ? sharedResizeObserverHub.observe(
+        tail,
+        invalidateTrackGeometry,
+        { freezeOnTransition: false, epsilonPx: 1 },
+      )
+      : null;
     viewport.addEventListener('scroll', markScrolling, { passive: true });
     thumb.addEventListener('pointerdown', handleThumbPointerDown);
     track.addEventListener('pointerdown', handleTrackPointerDown);
@@ -626,6 +636,7 @@ function RequestVirtualListInner<T>(
 
     return () => {
       unsubTrack();
+      unsubTail?.();
       drawThumbRef.current = null;
       viewport.removeEventListener('scroll', markScrolling);
       thumb.removeEventListener('pointerdown', handleThumbPointerDown);
