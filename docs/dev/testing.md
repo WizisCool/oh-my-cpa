@@ -52,12 +52,13 @@ retain diagnostics under `tmp/browser-acceptance-failure/`.
 ## CI and releases
 
 The GitHub Actions workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`,
-`.github/workflows/maintenance.yml`, and `.github/workflows/readme-screenshots.yml`)
-are the executable source of truth:
+`.github/workflows/maintenance.yml`, `.github/workflows/readme-screenshots.yml`, and
+`.github/workflows/pr-labeler.yml`) are the executable source of truth:
 
 - **Pull requests**: Repository hygiene (`static-repo`: workflow lint, toolchain pin, doc links, worktree/history secret scans) runs on every change; `changes` selects `static-go`, `static-frontend`, `docs-site` (for public docs, landing page, or Fumadocs edits), `docker-check`, and `browser` smoke (`pnpm verify:browser:smoke`) only when relevant paths change.
 - **Main, merge queue, nightly, manual, or `full-ci` label**: Full static and unit suites plus full built-artifact browser acceptance (`pnpm verify:browser`), Cloudflare demo staging dry-run, and `docker-check` when container inputs change.
 - **Weekly/manual maintenance**: Go race detector, bounded fuzzing, dependency advisories, and host-native runtime checks.
+- **PR labeling**: Syncs Conventional Commits type labels from PR titles (`.github/workflows/pr-labeler.yml`) so generated GitHub Release notes stay categorized via `.github/release.yml`.
 - **README screenshots**: Refreshed automatically in CI (`.github/workflows/readme-screenshots.yml`) on a daily schedule or manual dispatch, enabling squash auto-merge on the rolling pull request without local generation.
 - **Release**: Static gates, full browser acceptance, and isolated candidate native packaging/smoke run in parallel before publication gates (`verify`), followed by immutable tag/commit verification, same-builder container smoke and attested multi-platform Docker push, Ed25519-signed manifests, GitHub Release publication, and `latest` promotion. See [Releasing](releasing.md).
 

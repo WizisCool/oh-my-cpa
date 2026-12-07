@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 env:
   CGO_ENABLED: '0'
@@ -107,10 +108,11 @@ jobs:
           body="Automated README screenshot refresh generated from \`main\` (${source_sha}) using \`pnpm readme:screenshots\`."
           if [ -n "$existing_pr" ]; then
             pr_number="$existing_pr"
-            gh pr edit "$pr_number" --repo "$GITHUB_REPOSITORY" --title "chore(docs): refresh README screenshots" --body "$body"
+            gh pr edit "$pr_number" --repo "$GITHUB_REPOSITORY" --title "chore(docs): refresh README screenshots" --body "$body" --add-label chore
           else
             pr_url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
               --title "chore(docs): refresh README screenshots" \
+              --label chore \
               --body "$body")"
             pr_number="${pr_url##*/}"
           fi

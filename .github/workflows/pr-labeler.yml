@@ -1,0 +1,106 @@
+name: PR labeler
+
+# Uses pull_request_target so labeling also works on PRs opened from forks, where
+# pull_request receives a read-only GITHUB_TOKEN. This workflow never checks out PR
+# head code and reads only trusted webhook metadata through github-script.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions:
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: pr-labeler-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label-from-title:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Sync type label from Conventional Commits PR title
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr) {
+              core.setFailed('Missing pull_request payload.');
+              return;
+            }
+
+            // Recompute on every event (including body-only edits): because this workflow
+            // uses cancel-in-progress per PR, a body edit can cancel an in-flight title
+            // sync, so the surviving run must always reconcile the label state.
+            // Keep this map aligned with `.github/release.yml` and the PR contract in `AGENTS.md`.
+            const TYPE_TO_LABEL = new Map([
+              ['feat', 'feat'],
+              ['fix', 'fix'],
+              ['perf', 'perf'],
+              ['refactor', 'refactor'],
+              ['docs', 'docs'],
+              ['test', 'test'],
+              ['ci', 'ci'],
+              ['chore', 'chore'],
+              ['build', 'chore'],
+              ['style', 'chore'],
+            ]);
+            const MANAGED_LABELS = new Set(TYPE_TO_LABEL.values());
+            const MAX_TITLE_LENGTH = 72;
+
+            const title = (pr.title || '').trim();
+            if (title.length > MAX_TITLE_LENGTH) {
+              core.warning(
+                `PR title is ${title.length} characters (contract limit: <= ${MAX_TITLE_LENGTH} characters).`,
+              );
+            }
+
+            const match = /^([a-z]+)(?:\([^)]+\))?!?:\s+\S/i.exec(title);
+            const prefix = match ? match[1].toLowerCase() : null;
+            const targetLabel = prefix ? (TYPE_TO_LABEL.get(prefix) ?? null) : null;
+
+            const isRevert = prefix === 'revert' || /^revert\s+"/i.test(title);
+            if (!targetLabel && !isRevert) {
+              core.warning(
+                `PR title "${title}" does not start with a recognized Conventional Commits prefix ` +
+                `(${[...TYPE_TO_LABEL.keys()].join(', ')}, revert).`,
+              );
+            }
+
+            const { owner, repo } = context.repo;
+            const issue_number = pr.number;
+            const existing = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const currentNames = new Set(existing.map((label) => label.name));
+
+            // Remove stale managed type labels when a title is retyped, while leaving
+            // orthogonal labels (ignore-for-release, full-ci, bug, enhancement, etc.) intact.
+            for (const name of currentNames) {
+              if (MANAGED_LABELS.has(name) && name !== targetLabel) {
+                try {
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number, name });
+                  core.info(`Removed stale type label: ${name}`);
+                } catch (error) {
+                  if (error.status !== 404) throw error;
+                }
+              }
+            }
+
+            if (targetLabel && !currentNames.has(targetLabel)) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number,
+                labels: [targetLabel],
+              });
+              core.info(`Added type label: ${targetLabel}`);
+            } else if (targetLabel) {
+              core.info(`Type label "${targetLabel}" already synced.`);
+            } else {
+              core.info('No managed type label applies to this PR title.');
+            }

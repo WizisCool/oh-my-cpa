@@ -1,0 +1,26 @@
+# GitHub automatically generated release notes configuration.
+# Consumed by `gh release create --generate-notes` in `.github/workflows/release.yml`,
+# appended below the Docker and native delivery header in `/tmp/release-notes.md`.
+# PR type labels are synced by `.github/workflows/pr-labeler.yml`.
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - chore
+      - test
+      - docs
+      - documentation
+      - ci
+  categories:
+    - title: Highlights & New Features
+      labels:
+        - feat
+        - enhancement
+        - perf
+    - title: Bug Fixes
+      labels:
+        - fix
+        - bug
+    - title: Other Changes
+      labels:
+        - "*"

@@ -1,4 +1,10 @@
-<!-- Title: type(scope): concise description of the adopted change. -->
+<!--
+Title: <type>(<scope>): <concise user-facing summary> (<= 72 characters total).
+Types: feat | perf | fix | chore | docs | test | ci | refactor | revert
+Labels: pass --label <type> when opening the PR (build/style -> chore); add
+ignore-for-release for follow-up fixes to unreleased changes or internal-only work.
+See AGENTS.md ("Pull request & release notes contract").
+-->
 
 ## Summary
 
@@ -16,6 +22,7 @@ that it fails without the fix. Explain any test claim removed or moved. -->
 
 ## Safety
 
+- [ ] PR title follows Conventional Commits (<= 72 chars, end-user readable) and carries the matching type label (plus `ignore-for-release` if not user-facing).
 - [ ] No keys, tokens, auth files or production data in the diff, description or screenshots.
 - [ ] User-facing copy is translated in every supported locale.
 - [ ] Persistence changes preserve forward migrations and immutable history.
