@@ -30,25 +30,23 @@ jobs:
               return;
             }
 
-            if (context.payload.action === 'edited' && !context.payload.changes?.title) {
-              core.info('PR title did not change; skipping label sync.');
-              return;
-            }
-
+            // Recompute on every event (including body-only edits): because this workflow
+            // uses cancel-in-progress per PR, a body edit can cancel an in-flight title
+            // sync, so the surviving run must always reconcile the label state.
             // Keep this map aligned with `.github/release.yml` and the PR contract in `AGENTS.md`.
-            const TYPE_TO_LABEL = {
-              feat: 'feat',
-              fix: 'fix',
-              perf: 'perf',
-              refactor: 'refactor',
-              docs: 'docs',
-              test: 'test',
-              ci: 'ci',
-              chore: 'chore',
-              build: 'chore',
-              style: 'chore',
-            };
-            const MANAGED_LABELS = new Set(Object.values(TYPE_TO_LABEL));
+            const TYPE_TO_LABEL = new Map([
+              ['feat', 'feat'],
+              ['fix', 'fix'],
+              ['perf', 'perf'],
+              ['refactor', 'refactor'],
+              ['docs', 'docs'],
+              ['test', 'test'],
+              ['ci', 'ci'],
+              ['chore', 'chore'],
+              ['build', 'chore'],
+              ['style', 'chore'],
+            ]);
+            const MANAGED_LABELS = new Set(TYPE_TO_LABEL.values());
             const MAX_TITLE_LENGTH = 72;
 
             const title = (pr.title || '').trim();
@@ -60,13 +58,13 @@ jobs:
 
             const match = /^([a-z]+)(?:\([^)]+\))?!?:\s+\S/i.exec(title);
             const prefix = match ? match[1].toLowerCase() : null;
-            const targetLabel = prefix ? (TYPE_TO_LABEL[prefix] ?? null) : null;
+            const targetLabel = prefix ? (TYPE_TO_LABEL.get(prefix) ?? null) : null;
 
             const isRevert = prefix === 'revert' || /^revert\s+"/i.test(title);
             if (!targetLabel && !isRevert) {
               core.warning(
                 `PR title "${title}" does not start with a recognized Conventional Commits prefix ` +
-                `(${Object.keys(TYPE_TO_LABEL).join(', ')}, revert).`,
+                `(${[...TYPE_TO_LABEL.keys()].join(', ')}, revert).`,
               );
             }
 
