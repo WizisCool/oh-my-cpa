@@ -644,7 +644,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       className={styles['appeal-link']}
       data-testid="auth-file-tos-appeal"
     >
-      <span className={styles['appeal-link-label']} data-tip={appeal.label} data-tip-overflow="">
+      <span className={`${styles['appeal-link-label']} glyph-label is-clipped`} data-tip={appeal.label} data-tip-overflow="">
         {appeal.label}
       </span>
     </Button>

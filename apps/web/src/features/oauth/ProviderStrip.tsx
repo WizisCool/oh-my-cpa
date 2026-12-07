@@ -118,10 +118,10 @@ export function ProviderStrip(props: ProviderStripProps) {
             </span>
           )}
         >
-          <span className={styles['scope-name']}>
+          <span className={cn(styles['scope-name'], 'glyph-label is-clipped')}>
             {isAll ? t('omc.fleet_all_accounts') : providerDisplayName(active, pluginTitles)}
           </span>
-          <span className={styles['tab-count']}>{isAll ? total : (activeSummary?.total ?? 0)}</span>
+          <span className={cn(styles['tab-count'], 'glyph-label')}>{isAll ? total : (activeSummary?.total ?? 0)}</span>
           <span className={styles['scope-caret']}><DropdownCaret /></span>
         </Button>
         {list}

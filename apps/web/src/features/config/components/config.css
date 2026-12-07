@@ -12,7 +12,7 @@
   flex-wrap: wrap;
   min-width: 0;
 }
-.config-search-input {
+.config-toolbar-actions > .config-search-input {
   flex: 0 1 280px;
   width: 280px;
   min-width: 160px;
@@ -366,7 +366,7 @@
   .config-toolbar-actions {
     width: 100%;
   }
-  .config-search-input {
+  .config-toolbar-actions > .config-search-input {
     flex: 1 1 180px;
     width: auto;
     min-width: 140px;
@@ -403,7 +403,7 @@
   .config-toolbar-actions {
     width: 100%;
   }
-  .config-search-input {
+  .config-toolbar-actions > .config-search-input {
     flex: 1 1 180px;
     width: auto;
     min-width: 140px;
@@ -418,7 +418,7 @@
     justify-content: space-between;
     width: 100%;
   }
-  .config-search-input {
+  .config-toolbar-actions > .config-search-input {
     flex: 1 1 100%;
     width: 100%;
   }
