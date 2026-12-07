@@ -25,7 +25,6 @@
 .time-tick {
   position: absolute;
   color: var(--muted);
-  font-family: var(--font-mono);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   line-height: 1;

@@ -3,7 +3,7 @@
 .labelled.labelled { gap: 6px; padding: 0 8px; }
 .muted.muted { color: var(--muted); }
 /* Tabular figures hold the control's width when a digit changes under it. */
-.label { display: inline-flex; align-items: center; gap: 4px; font-family: var(--font-mono); font-size: var(--text-body); font-weight: 400; line-height: 1; font-variant-numeric: tabular-nums; }
+.label { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-body); font-weight: 400; line-height: 1; font-variant-numeric: tabular-nums; }
 
 /* A folded label. At rest the control is exactly an icon button: no gap, and the label's
    track is zero wide. A trailing spacer inside the label stands in for the gap, so it is

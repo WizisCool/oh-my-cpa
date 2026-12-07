@@ -23,7 +23,7 @@
 
 .count {
   flex: none;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .track {

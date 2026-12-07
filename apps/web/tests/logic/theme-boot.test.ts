@@ -1396,6 +1396,29 @@ test('chip primitives keep unified breathing room, centered icons, and unclipped
 
   // Code elements follow the operator-configured `--font-mono` role rather than the browser UA fallback.
   assert.match(indexCss, /code,\s*kbd,\s*samp,\s*pre\s*\{\s*font-family:\s*var\(--font-mono\);\s*\}/);
+
+  // Human-facing dates, chart ticks, UI counts and generic definition values stay in the interface
+  // face with `tabular-nums`; `--font-mono` is reserved for code and machine-parsed identifiers.
+  assert.match(indexCss, /time\s*\{\s*font-variant-numeric:\s*tabular-nums;\s*\}/);
+  assert.match(indexCss, /\.recharts-cartesian-axis-tick-value\s*\{\s*font-variant-numeric:\s*tabular-nums;\s*\}/);
+  for (const selector of ['.count', '.section-head-count', '.selection-bar-count', '.header-star-count', '.fact-list dd']) {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const rule = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(indexCss);
+    assert.ok(rule, `expected ${selector} rule in index.css`);
+    assert.match(rule[1]!, /font-variant-numeric:\s*tabular-nums;/, `${selector} should align digits with tabular-nums`);
+    assert.doesNotMatch(rule[1]!, /var\(--font-mono\)/, `${selector} should use the interface face rather than --font-mono`);
+  }
+  for (const [file, selector] of [
+    ['shared/components/common/StatTiles.module.css', '.stat-tile-value'],
+    ['features/dashboard/components/dashboard.css', '.tile-value'],
+  ] as const) {
+    const css = readStrippedSource(file);
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const rule = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+    assert.ok(rule, `expected ${selector} rule in ${file}`);
+    assert.match(rule[1]!, /font-variant-numeric:\s*tabular-nums;/, `${selector} in ${file} should use tabular-nums`);
+    assert.doesNotMatch(rule[1]!, /var\(--font-mono\)/, `${selector} in ${file} should use the interface face rather than --font-mono`);
+  }
 });
 
 /*

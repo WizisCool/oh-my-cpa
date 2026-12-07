@@ -59,7 +59,7 @@
 .copy-name :global(.omc-icon) { flex: none; font-size: var(--text-caption); }
 .model-identity { color: var(--fg); font-size: var(--text-body); overflow-wrap: anywhere; font-family: var(--font-mono); }
 .model-caption { color: var(--muted); font-size: var(--text-caption); overflow-wrap: anywhere; }
-.model-price { min-width: 0; color: var(--fg-2); font-size: var(--text-caption); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.model-price { min-width: 0; color: var(--fg-2); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 .set-price { display: inline-flex; align-items: center; padding: 0; border-radius: var(--radius-sm); color: inherit; }
 .set-price :global(.status-label-trailing) { transition: transform var(--motion-fast) var(--ease-out); }
 .set-price:hover :global(.status-label-text) { text-decoration: underline; text-underline-offset: 3px; }
@@ -81,7 +81,7 @@
 
 .details-drawer { max-width: 100vw; }
 .details-drawer :global([data-slot='sheet-title']) { overflow-wrap: anywhere; min-width: 0; }
-.details-position { color: var(--muted); font-size: var(--text-caption); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.details-position { color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 
 .link-row h3 { margin: 0; color: var(--muted); font-size: var(--text-caption); font-weight: 500; }
 
@@ -97,7 +97,7 @@
 .limit-tiles { margin-top: 20px; }
 .stat-tiles > div { border: 0; padding: 12px; box-shadow: var(--shadow-edge); border-radius: var(--radius-lg); background: var(--bg); min-width: 0; }
 .stat-tiles dt { color: var(--muted); font-size: var(--text-caption); }
-.stat-tiles dd { margin: 6px 0 0; color: var(--fg); font-size: var(--text-title); font-weight: 500; font-family: var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stat-tiles dd { margin: 6px 0 0; color: var(--fg); font-size: var(--text-title); font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .stat-tiles dd .is-absent { font-size: var(--text-body); font-weight: 400; }
 
 .connections-section { margin-top: 8px; }
@@ -107,7 +107,7 @@
   box-shadow: var(--shadow-edge); border-radius: var(--radius-lg); background: var(--bg);
 }
 .request-strip-label { color: var(--muted); font-size: var(--text-caption); }
-.request-strip strong { color: var(--fg); font-size: var(--text-title); font-weight: 500; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.request-strip strong { color: var(--fg); font-size: var(--text-title); font-weight: 500; font-variant-numeric: tabular-nums; }
 .request-strip .reference-link { margin-left: auto; }
 .connection-list { padding: 0; margin: 12px 0 0; list-style: none; box-shadow: var(--shadow-edge); border-radius: var(--radius-lg); }
 .connection-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; min-width: 0; font-size: var(--text-caption); }
@@ -128,7 +128,7 @@
 .model-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; margin: 0; }
 .model-facts > div { padding: 10px 0; min-width: 0; }
 .model-facts dt { font-size: var(--text-caption); color: var(--muted); }
-.model-facts dd { margin: 4px 0 0; font-size: var(--text-body); color: var(--fg); overflow-wrap: anywhere; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.model-facts dd { margin: 4px 0 0; font-size: var(--text-body); color: var(--fg); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .fact-wide { grid-column: 1 / -1; }
 .modality-list { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 /* A modality as a glyph on the tag's chip geometry; its name is the tooltip. */

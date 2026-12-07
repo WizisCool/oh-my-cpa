@@ -120,7 +120,6 @@
   font-size: var(--text-body);
   font-weight: 400;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 /* The rate's own colour is set inline from the row's band, which is why this rule carries only the
@@ -128,7 +127,6 @@
 .provider-rate-col {
   font-size: var(--text-body);
   color: var(--muted);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .provider-visual-col {
@@ -173,10 +171,9 @@
 .tile-value {
   margin-top: 8px;
   font-size: var(--text-display);
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.47em;
   letter-spacing: var(--tracking-tight);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--fg);
 }
@@ -201,7 +198,6 @@
   font-weight: 400;
   line-height: 1;
   letter-spacing: normal;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--fg-2);
   vertical-align: baseline;
@@ -465,7 +461,7 @@
 .quota-fleet-segment.is-disabled, .quota-fleet-key .is-disabled .quota-fleet-swatch { background: color-mix(in srgb, var(--muted) 40%, transparent); }
 .quota-fleet-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; color: var(--fg-2); font-size: var(--text-caption); }
 .quota-fleet-key > li { display: inline-flex; align-items: center; gap: 6px; }
-.quota-fleet-key b { color: var(--fg); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.quota-fleet-key b { color: var(--fg); font-weight: 400; font-variant-numeric: tabular-nums; }
 .quota-fleet-key .is-exception, .quota-fleet-key .is-exception b { color: var(--danger); }
 .quota-fleet-swatch { flex: none; width: 8px; height: 8px; border-radius: var(--radius-xs); }
 /* The list takes whatever height the activity grid beside it gives the row, and never less than
@@ -518,7 +514,7 @@
 .quota-window-fill.is-ample { background: var(--success); }
 .quota-window-fill.is-partial { background: var(--warn); }
 .quota-window-fill.is-low { background: var(--danger); }
-.quota-window-value { color: var(--fg); font-size: var(--text-caption); text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.quota-window-value { color: var(--fg); font-size: var(--text-caption); text-align: right; font-variant-numeric: tabular-nums; }
 .quota-row-status { grid-area: reading; display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); }
 /* A credential that recovers on its own clock is a warning; one that waits for the operator is a
    failure. */
@@ -535,7 +531,6 @@
   color: var(--muted);
   font-size: var(--text-caption);
   white-space: nowrap;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .quota-row-when-icon { font-size: var(--text-caption); flex: none; }

@@ -12,7 +12,7 @@
 .page [data-trend='up'] { color: var(--trend-up); }
 .page [data-trend='down'] { color: var(--trend-down); }
 
-.window-span { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.window-span { font-variant-numeric: tabular-nums; }
 .panel-meta { color: var(--muted); font-size: var(--text-caption); font-weight: 400; }
 
 .scale-legend { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 10px; color: var(--muted); font-size: var(--text-caption); }
@@ -113,7 +113,7 @@
 }
 .filter-value:hover { background: var(--hover); }
 .filter-value-name { min-width: 0; }
-.filter-value-count { color: var(--muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.filter-value-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* ── Metric tiles: the shared StatTiles strip; this is only its change line ── */
 .tile-change { display: inline-flex; align-items: center; gap: 4px; }
@@ -124,7 +124,7 @@
 /* ── Token anatomy: five parts of the selection's tokens on one bar ──────── */
 .anatomy { container: anatomy / inline-size; display: flex; flex-direction: column; gap: 18px; }
 .anatomy-rates { color: var(--muted); font-size: var(--text-caption); font-weight: 400; }
-.anatomy-rates b { color: var(--fg); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.anatomy-rates b { color: var(--fg); font-weight: 400; font-variant-numeric: tabular-nums; }
 .anatomy-bar { display: flex; gap: 2px; height: 12px; border-radius: var(--radius-sm); background: var(--series-track); overflow: hidden; }
 .anatomy-bar > span {
   min-width: 3px;
@@ -165,7 +165,7 @@
 }
 .anatomy-part-name > i { flex: none; width: 8px; height: 8px; border-radius: var(--radius-xs); }
 /* A full reading wider than its column puts its share on the next line rather than over a neighbour. */
-.anatomy-part-reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding-left: 16px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.anatomy-part-reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding-left: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .anatomy-part-value { color: var(--fg); font-size: var(--text-title); font-weight: 500; line-height: var(--leading-tight); letter-spacing: var(--tracking-tight); }
 .anatomy-part-share { color: var(--muted); font-size: var(--text-caption); }
 /* Too narrow for five columns (a drawer, a phone), each part is a row: its name, then its reading. */
@@ -181,7 +181,6 @@
 /* A rate on its two-token ramp; the component supplies the stops and the weight. */
 .rate-text {
   color: color-mix(in oklch, var(--rate-from) var(--rate-from-share), var(--rate-to));
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .sort-head {
@@ -302,7 +301,6 @@
 .profile-count {
   color: var(--muted);
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -408,7 +406,6 @@
   font-size: var(--text-body);
   font-weight: 400;
   line-height: var(--leading-tight);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

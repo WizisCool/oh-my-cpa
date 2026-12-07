@@ -87,10 +87,9 @@
   max-width: 100%;
   color: var(--fg);
   font-size: var(--text-figure);
-  font-weight: 500;
+  font-weight: 600;
   line-height: var(--leading-tight);
   letter-spacing: var(--tracking-tight);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

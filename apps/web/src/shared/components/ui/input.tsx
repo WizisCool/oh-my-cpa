@@ -204,7 +204,7 @@ export function Input({
         </button>
       )}
       {showCount && props.maxLength !== undefined && (
-        <span data-slot="input-count" className="inline-flex items-center shrink-0 font-mono text-caption text-meta tabular-nums select-none" aria-hidden="true">
+        <span data-slot="input-count" className="inline-flex items-center shrink-0 font-sans text-caption text-meta tabular-nums select-none" aria-hidden="true">
           {`${value !== undefined && value !== null ? String(value).length : 0} / ${props.maxLength}`}
         </span>
       )}

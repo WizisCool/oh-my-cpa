@@ -220,7 +220,7 @@ function JobCard({
           <dt>{t('sys.backup_source_time')}</dt>
           <dd>{dayjs(job.backup_created_at_ms).format('YYYY-MM-DD HH:mm:ss')}</dd>
           <dt>{t('sys.backup_source_version')}</dt>
-          <dd>{job.source_version}</dd>
+          <dd><code>{job.source_version}</code></dd>
           {job.state === 'completed' && (
             <>
               <dt>{t('sys.backup_rollback_id')}</dt>

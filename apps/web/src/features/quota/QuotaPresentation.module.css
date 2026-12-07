@@ -70,7 +70,7 @@
 .card-meta-time {
   font-size: var(--text-caption);
   color: var(--meta);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .quota-body {

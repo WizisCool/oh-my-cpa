@@ -1008,7 +1008,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--font-mono);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   color: var(--meta);
@@ -1270,7 +1269,6 @@
 
 .picker-count {
   color: var(--meta);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 

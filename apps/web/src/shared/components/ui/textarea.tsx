@@ -86,7 +86,7 @@ export function Textarea({
   return (
     <div className="flex flex-col gap-1 w-full">
       {textarea}
-      <span className="self-end font-mono text-caption text-meta tabular-nums" aria-hidden="true">
+      <span className="self-end text-caption text-meta tabular-nums" aria-hidden="true">
         {maxLength !== undefined ? `${length} / ${maxLength}` : length}
       </span>
     </div>

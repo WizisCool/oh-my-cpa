@@ -24,7 +24,6 @@
   justify-content: center;
   min-width: 20px;
   height: 20px;
-  font-family: var(--font-mono);
   font-size: var(--text-caption);
   font-weight: 400;
   font-variant-numeric: tabular-nums;

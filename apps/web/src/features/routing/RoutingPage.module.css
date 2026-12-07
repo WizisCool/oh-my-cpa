@@ -14,7 +14,7 @@
 .policy-inline { display: inline-flex; align-items: center; gap: 10px; }
 .policy-affinity-action { display: flex; justify-content: flex-start; margin-top: -4px; }
 .session-release-field { display: flex; flex-direction: column; gap: 6px; }
-.ttl-input { width: 72px; font-family: var(--font-mono); }
+.ttl-input { width: 72px; font-variant-numeric: tabular-nums; }
 /* The option is a glyph beside a label rather than a line of text, so it is centred in the item as
    a box: on the text's baseline it sat at the item's foot. */
 .strategy-control :global([data-slot='segmented-item']) { justify-content: flex-start; min-height: 34px; text-align: left; }
@@ -100,13 +100,12 @@
 .tier-gutter { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding-top: 2px; }
 .tier-step {
   display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px;
-  border-radius: 50%; color: var(--fg-2); background: color-mix(in srgb, var(--fg) 8%, transparent);
-  font-family: var(--font-mono); font-size: var(--text-caption); font-variant-numeric: tabular-nums;
+  border-radius: 50%; color: var(--fg-2); background: color-mix(in srgb, var(--fg) 8%, transparent); font-size: var(--text-caption); font-variant-numeric: tabular-nums;
 }
 .tier-primary .tier-step { color: var(--bg); background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
 .tier-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .tier-name { color: var(--fg); font-size: var(--text-caption); font-weight: 600; }
-.tier-priority { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.tier-priority { color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 .tier-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tier-role { column-gap: 8px; color: var(--muted); font-size: var(--text-caption); }
 .tier-primary .tier-role { color: var(--accent); }
@@ -157,7 +156,7 @@
 .card-sub { flex-wrap: nowrap; column-gap: 8px; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; }
 .card-sub code { font-family: var(--font-mono); }
 .card-end { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding-left: 4px; }
-.card-share { color: var(--accent); font-family: var(--font-mono); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.card-share { color: var(--accent); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 /* A standby tier's split is what it would take, not traffic it carries now. */
 .card-share-idle { color: var(--muted); }
 /* A share arrives with the model that gives it meaning: the figure fades in and the bar along the
@@ -258,7 +257,7 @@
 .weight-chip {
   border: 0;
   min-width: 34px; height: 24px; padding: 0 6px; box-shadow: var(--shadow-edge); border-radius: var(--radius-md);
-  background: transparent; color: var(--fg-2); font-family: var(--font-mono); font-size: var(--text-caption); cursor: pointer;
+  background: transparent; color: var(--fg-2); font-variant-numeric: tabular-nums; font-size: var(--text-caption); cursor: pointer;
   transition: color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
 }
 .weight-chip:hover { color: var(--fg); box-shadow: var(--shadow-raised); }

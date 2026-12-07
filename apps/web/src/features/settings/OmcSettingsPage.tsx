@@ -521,7 +521,7 @@ const PaletteTokenRow: React.FC<{
         onChangeComplete={() => onCommit()}
       />
       <span
-        className={`terminal-mono palette-token-ratio is-${status}`}
+        className={`palette-token-ratio is-${status}`}
         data-tip={
           floor === undefined
             ? t('omc.contrast_layer')

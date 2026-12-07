@@ -77,15 +77,21 @@ font library, or a family installed on their own device; the first two are share
 `omc_fonts` preference, while a device family stays in that browser, because another device may not
 have it (`types/fonts.ts`).
 
-There are two roles, and what a piece of text *is* decides its role, not where it sits:
+There are two font roles, and **semantic identity — not whether a string contains digits — decides the role**:
 
-- **Mono (`--font-mono`)** for every data value: numbers and measurements in a data position,
-  timestamps, model ids and names, keys and masks, request ids, hashes, file names, paths, URLs,
-  status codes, header names, config keys, versions and code. Put the role on the element that
-  holds the value, or use `.terminal-mono`; `code`, `pre`, `kbd` and `time` take it already.
-- **Interface (`--font-ui`)** for labels, headings, prose, controls, status words and the names
-  people give things. A translated sentence keeps the interface face even when it carries a
-  number, and a container that pairs a label with a value is never mono as a whole.
+- **Interface (`--font-ui`)** for everything the operator reads as UI or human-facing quantities:
+  labels, headings, prose, controls, status words, human names, **and** KPI/display figures,
+  counts, badges, step numbers, prices, costs, token counts, percentages, latencies, chart ticks,
+  dates, timestamps and durations. Whenever digits need vertical column alignment or jitter-free
+  live updates, apply `font-variant-numeric: tabular-nums` on the interface face (`tnum`) rather
+  than switching to monospace; `time` takes `tabular-nums` globally.
+- **Mono (`--font-mono`)** strictly for **code and machine-parsed identifiers** where exact
+  character shapes, syntax or copyable tokens matter: `code`, `pre`, `kbd`, `samp`, JSON/YAML/config
+  payloads, CLI commands, raw service logs, API keys and masks, request/session/server ids, hashes,
+  fingerprints, device codes, model ids, endpoints/URLs/hosts, file names and paths, config keys,
+  header names, regex patterns and raw HTTP status codes. Put the role on the element that holds
+  the identifier (`<code>`, `.terminal-mono` or `font-mono`), never on a whole `<dd>` container or
+  a numeric KPI, counter or date.
 
 The scale has six sizes named by role - `caption` 12, `body` 13, `title` 16, `heading` 20,
 `figure` 24, `display` 32 - three weights (400, 500 for a label that must hold beside a value,

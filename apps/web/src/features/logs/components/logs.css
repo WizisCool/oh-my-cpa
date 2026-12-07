@@ -18,7 +18,7 @@
 .log-level-chip.is-active { color: var(--fg); background: color-mix(in srgb, var(--fg) 9%, transparent); }
 .log-level-chip.is-warn.is-active { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .log-level-chip.is-error.is-active, .log-level-chip.is-fatal.is-active { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
-.logs-counts { color: var(--meta); font-size: var(--text-caption); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.logs-counts { color: var(--meta); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 .logs-tail { position: relative; }
 .logs-alert { margin-bottom: 10px; }
 .log-list {

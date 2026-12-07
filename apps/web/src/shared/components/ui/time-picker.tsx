@@ -58,7 +58,7 @@ export function TimePicker({
         placeholder={placeholder}
         aria-label={ariaLabel}
         onChange={(e) => onChange?.(e.target.value)}
-        className="h-full min-w-[76px] flex-1 border-0 bg-transparent p-0 text-body font-mono text-foreground tabular-nums outline-none disabled:cursor-not-allowed [&::-webkit-calendar-picker-indicator]:hidden"
+        className="h-full min-w-[76px] flex-1 border-0 bg-transparent p-0 text-body text-foreground tabular-nums outline-none disabled:cursor-not-allowed [&::-webkit-calendar-picker-indicator]:hidden"
       />
       <Clock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </div>
@@ -113,7 +113,7 @@ export function TimeRangeField({
         disabled={disabled}
         aria-label={startLabel ?? (ariaLabel ? `${ariaLabel} start` : 'Start time')}
         onChange={(e) => onChange({ start: e.target.value, end: endValue })}
-        className="h-full min-w-[68px] border-0 bg-transparent p-0 text-body font-mono text-foreground tabular-nums outline-none disabled:cursor-not-allowed [&::-webkit-calendar-picker-indicator]:hidden"
+        className="h-full min-w-[68px] border-0 bg-transparent p-0 text-body text-foreground tabular-nums outline-none disabled:cursor-not-allowed [&::-webkit-calendar-picker-indicator]:hidden"
       />
       <span className="text-caption text-muted-foreground select-none" aria-hidden="true">
         –
@@ -127,7 +127,7 @@ export function TimeRangeField({
         disabled={disabled}
         aria-label={endLabel ?? (ariaLabel ? `${ariaLabel} end` : 'End time')}
         onChange={(e) => onChange({ start: startValue, end: e.target.value })}
-        className="h-full min-w-[68px] border-0 bg-transparent p-0 text-body font-mono text-foreground tabular-nums outline-none disabled:cursor-not-allowed [&::-webkit-calendar-picker-indicator]:hidden"
+        className="h-full min-w-[68px] border-0 bg-transparent p-0 text-body text-foreground tabular-nums outline-none disabled:cursor-not-allowed [&::-webkit-calendar-picker-indicator]:hidden"
       />
       <Clock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </div>

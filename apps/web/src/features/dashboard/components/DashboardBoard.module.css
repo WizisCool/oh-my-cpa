@@ -101,7 +101,6 @@
   background: var(--elevated);
   box-shadow: var(--shadow-float);
   color: var(--fg);
-  font-family: var(--font-mono);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   pointer-events: none;

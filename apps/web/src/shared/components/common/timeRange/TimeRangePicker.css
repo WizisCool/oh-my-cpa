@@ -98,7 +98,7 @@
 .time-range-calendar { display: flex; gap: 20px; }
 .time-range-month { flex: 1 1 0; min-width: 0; }
 .time-range-month-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
-.time-range-month-title { color: var(--fg); font-size: var(--text-body); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.time-range-month-title { color: var(--fg); font-size: var(--text-body); font-weight: 400; font-variant-numeric: tabular-nums; }
 .time-range-month-step {
   display: inline-flex;
   align-items: center;
@@ -133,7 +133,6 @@
   background: transparent;
   color: var(--fg-2);
   font: inherit;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
@@ -227,7 +226,7 @@
 /* The end the next press on the calendar will set: the well a focused field becomes. */
 .time-range-field.is-next { border-color: var(--accent); background: var(--elevated); }
 .time-range-field-label { flex: 1 0 100%; color: var(--meta); font-size: var(--text-caption); }
-.time-range-field-value { color: var(--fg); font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.time-range-field-value { color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .time-range-field-value.is-empty { color: var(--meta); }
 .time-range-time {
   width: 5ch;
@@ -238,7 +237,6 @@
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .time-range-time:focus { outline: none; color: var(--accent); }

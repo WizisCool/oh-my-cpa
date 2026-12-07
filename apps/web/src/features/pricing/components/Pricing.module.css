@@ -149,7 +149,6 @@
 .rate-cell dd {
   margin: 0;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -237,7 +236,6 @@
   flex: none;
   color: var(--muted);
   font-size: var(--text-caption);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -278,7 +276,6 @@
 }
 
 .rate-delta {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -456,7 +453,6 @@
 
 .tier-date-input {
   width: 148px;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -714,7 +710,6 @@
 
 .history-item time {
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -755,7 +750,6 @@
 .breakdown-total strong {
   color: var(--fg);
   font-size: var(--text-title);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }

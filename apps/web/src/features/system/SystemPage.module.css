@@ -290,7 +290,6 @@
 
 .changelog-count {
   color: var(--meta);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -432,7 +431,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-caption);
   color: var(--meta);
 }
@@ -612,7 +611,6 @@
 
 .storage-total-num {
   color: var(--fg);
-  font-family: var(--font-mono);
   font-size: var(--text-figure);
   font-weight: 500;
   line-height: var(--leading-tight);
@@ -674,7 +672,6 @@
 .storage-legend-item dd {
   margin: 0;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -802,7 +799,6 @@
 .maintenance-outcome-facts dd {
   margin: 0;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-size: var(--text-body);
   font-variant-numeric: tabular-nums;
 }
@@ -833,7 +829,7 @@
 }
 
 .vacuum-space-row span:last-child {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
 
@@ -1012,7 +1008,7 @@
 .component-facts :global(dd) {
   max-width: 100%;
   color: var(--fg-2);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-body);
   font-weight: 400;
   text-align: start;

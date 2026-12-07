@@ -68,7 +68,6 @@
 /* A version leads a card's secondary line in the reading ink. */
 .meta-strong {
   color: var(--fg-2);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
@@ -111,7 +110,6 @@
 .status-strip-value {
   margin-left: 6px;
   color: var(--fg);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
