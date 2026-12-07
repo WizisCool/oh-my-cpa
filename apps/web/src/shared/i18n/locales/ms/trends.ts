@@ -71,7 +71,7 @@ export default {
   'trends.quota.countdown_minutes': '{m} min',
   'trends.quota.projected_exhaust': 'Dijangka capai had pada {at}',
   'trends.quota.exhaust_marker': 'Had {at}',
-  'trends.quota.open_credentials': 'Buka pengurusan OAuth',
+  'trends.quota.open_credentials': 'Buka Pengurusan OAuth',
   'trends.quota.chart_role': 'Carta trend kuota',
   'trends.quota.chart_label': 'Trend kuota {window} untuk {name}; langkah dengan kekunci anak panah',
   'trends.quota.measured': 'Diukur',

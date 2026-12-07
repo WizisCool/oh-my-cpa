@@ -1,5 +1,5 @@
 import * as React from 'react';
-import LoaderCircle from 'kubai-icons-react/line/icons/loader-circle';
+import { LoaderCircle } from 'lucide-react';
 import {
   Table,
   TableBody,
@@ -122,7 +122,7 @@ export function DataTable<T extends object>({
     <div data-slot="data-table" className={cn('relative w-full', className)} style={style}>
       {loading ? (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md bg-background/55">
-          <LoaderCircle trigger="none" className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+          <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
         </div>
       ) : null}
       <div className="w-full" style={scrollStyle}>

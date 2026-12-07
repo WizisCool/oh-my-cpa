@@ -454,7 +454,7 @@ export default {
   'events.prev_item': 'Previous',
   'events.next_item': 'Next',
   'events.record_nav': '{current} of {total}',
-  'events.error_banner_title': 'Request Failed',
+  'events.error_banner_title': 'Request failed',
   'events.view_diagnostics': 'View Diagnostics',
   'events.copy_error': 'Copy Error',
   'events.usage_tab': 'Usage',

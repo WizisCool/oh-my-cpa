@@ -37,8 +37,8 @@ import type { TpsCalculationMode } from '../../shared/types/tpsCalculation';
 import type { TokenNumberStyle } from '../../shared/types/tokenDisplay';
 import { TOKEN_NUMBER_STYLES } from '../../shared/types/tokenDisplay';
 import { PageHeader } from '../../shared/components/common/PageHeader';
-import { useIconMotionPreference, useReducedMotionPreference } from '../../shared/hooks/useReducedMotionPreference';
-import { REDUCED_MOTION_PREFERENCES, useMotionPreference, type ReducedMotionPreference } from '../../shared/utils/motionPreference';
+import { useReducedMotionPreference } from '../../shared/hooks/useReducedMotionPreference';
+import { REDUCED_MOTION_PREFERENCES, type ReducedMotionPreference } from '../../shared/utils/motionPreference';
 import { SettingsGroup } from './components/SettingsGroup';
 import { SettingRow } from '../../shared/components/common/SettingRow';
 import { FontSettings } from './components/FontSettings';
@@ -157,8 +157,6 @@ export const OmcSettingsPage: React.FC = () => {
   // narrow breakpoint it becomes a vertical list instead, which is the shape that fits.
   const isNarrow = useIsNarrowViewport();
   const reducedMotion = useReducedMotionPreference();
-  const iconMotion = useIconMotionPreference();
-  const { isReducedMotion } = useMotionPreference();
 
   // Deep links such as `/omc-settings#github-token` scroll straight to the target settings group.
   React.useEffect(() => {
@@ -313,18 +311,6 @@ export const OmcSettingsPage: React.FC = () => {
               aria-label={t('omc.reduced_motion')}
               vertical={isNarrow}
               block={isNarrow}
-            />
-          }
-        />
-        <SettingRow
-          label={t('omc.icon_motion')}
-          description={t('omc.icon_motion_desc')}
-          control={
-            <Switch
-              checked={!isReducedMotion && iconMotion.value}
-              disabled={isReducedMotion || !iconMotion.loaded}
-              onChange={(enabled) => { void iconMotion.set(enabled); }}
-              aria-label={t('omc.icon_motion')}
             />
           }
         />

@@ -18,10 +18,10 @@ let api: OmcApi;
 
 const MODEL_ORDER = [
   'Dashboard', 'Agent', 'Playground', 'Model Square',
-  'API Connections', 'OAuth management', 'Key management', 'Routing',
-  'Request Events', 'Logs', 'Audit trail',
+  'API Connections', 'OAuth Management', 'Key Management', 'Routing',
+  'Request Events', 'Logs', 'Audit Trail',
   'Insights', 'Trends', 'Ranking', 'Model Pricing',
-  'Plugin management', 'Plugin store',
+  'Plugin Management', 'Plugin Store',
   'Config', 'OMC Settings', 'System Information',
 ];
 
@@ -86,7 +86,7 @@ describe('sidebar layout panel', () => {
     const dialog = await openPanel();
     const connectionSwitch = await readySwitch('API Connections');
     expect(connectionSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(rowOrder(dialog).slice(4, 8)).toEqual(['Routing', 'OAuth management', 'API Connections', 'Key management']);
+    expect(rowOrder(dialog).slice(4, 8)).toEqual(['Routing', 'OAuth Management', 'API Connections', 'Key Management']);
     expect(api.preferenceWrites()).toHaveLength(0);
   });
 
@@ -278,7 +278,7 @@ describe('sidebar folds', () => {
       expect(node).not.toBeNull();
       return node!;
     });
-    fireEvent.click(within(flyout).getByRole('button', { name: 'Plugin store' }));
+    fireEvent.click(within(flyout).getByRole('button', { name: 'Plugin Store' }));
     await waitFor(() => expect(document.querySelector('.app-menu-flyout')).toBeNull());
     // Arriving opens the group, so the page gets its own icon on the rail.
     await waitFor(() => expect(api.preferenceWrites()).toContainEqual({ key: 'omc_nav_folded', value: [] }));

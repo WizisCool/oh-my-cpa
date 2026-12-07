@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Button as ButtonPrimitive } from '@base-ui/react/button';
 import { cva, type VariantProps } from 'class-variance-authority';
-import LoaderCircle from 'kubai-icons-react/line/icons/loader-circle';
+import { LoaderCircle } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
 import { lineSlotChildren } from '@/shared/components/ui/line-slot';
 
@@ -150,7 +150,7 @@ export function Button({
   const hasTextChildren = hasChildren && effectiveSize !== 'icon' && effectiveSize !== 'icon-sm';
 
   const leadingGlyph = loading ? (
-    <LoaderCircle trigger="none" className="size-3.5 animate-spin" aria-hidden="true" />
+    <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
   ) : (
     icon ?? null
   );

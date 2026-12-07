@@ -454,7 +454,7 @@ export default {
   "events.prev_item": "Sebelumnya",
   "events.next_item": "Seterusnya",
   "events.record_nav": "{current} daripada {total}",
-  "events.error_banner_title": "Permintaan Gagal",
+  "events.error_banner_title": "Permintaan gagal",
   "events.view_diagnostics": "Lihat Diagnostik",
   "events.copy_error": "Ralat Salin",
   "events.usage_tab": "Penggunaan",

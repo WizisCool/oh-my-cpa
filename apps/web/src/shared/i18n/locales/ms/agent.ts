@@ -434,7 +434,7 @@ export default {
   "pg.no_keys": "Tiada kunci klien tersedia. Cipta kunci dahulu.",
   "pg.manage_keys": "Urus kunci",
   "pg.no_models": "Gerbang tidak mengembalikan model yang boleh dipanggil. Semak konfigurasi penyedia.",
-  "pg.manage_models": "Urus sambungan API",
+  "pg.manage_models": "Urus Sambungan API",
   "conversation.latest": "Kembali ke terkini",
   "pg.input": "Masukkan mesej, atau tampal imej…",
   "pg.send": "Hantar",

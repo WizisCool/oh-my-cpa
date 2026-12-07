@@ -22,14 +22,14 @@ export const ToolButton = React.forwardRef<HTMLButtonElement, ToolButtonProps>(
     const isLabelled = React.useContext(LabelledActionsContext);
     if (isLabelled) {
       return (
-        <Button ref={ref} data-kubai-trigger="" size={size} icon={icon} {...buttonProps}>
+        <Button ref={ref} size={size} icon={icon} {...buttonProps}>
           {label}
         </Button>
       );
     }
     return (
       <Tooltip title={tooltip ?? label}>
-        <Button ref={ref} data-kubai-trigger="" size={size} icon={icon} aria-label={label} {...buttonProps} />
+        <Button ref={ref} size={size} icon={icon} aria-label={label} {...buttonProps} />
       </Tooltip>
     );
   },

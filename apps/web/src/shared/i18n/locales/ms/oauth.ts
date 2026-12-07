@@ -187,6 +187,6 @@ export default {
   "oauth.status_success_badge": "Keizinan berjaya! Kredensial disimpan dalam CPA",
   "oauth.status_error_badge": "Keizinan gagal: {msg}",
   "oauth.status_unread": "Gagal membaca status kebenaran; mencuba semula: {msg}",
-  "oauth.view_auth_files": "Pergi ke pengurusan OAuth",
+  "oauth.view_auth_files": "Pergi ke Pengurusan OAuth",
   "oauth.login_another": "Log masuk akaun lain",
 } satisfies Translation<typeof source>;

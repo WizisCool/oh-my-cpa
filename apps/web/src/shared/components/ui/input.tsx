@@ -1,7 +1,5 @@
 import * as React from 'react';
-import Eye from 'kubai-icons-react/line/icons/eye';
-import EyeOff from 'kubai-icons-react/line/icons/eye-off';
-import X from 'kubai-icons-react/line/icons/x';
+import { Eye, EyeOff, X } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
 
 export type InputSize = 'default' | 'sm' | 'lg';
@@ -202,7 +200,7 @@ export function Input({
           onClick={triggerClear}
           className="inline-flex items-center justify-center shrink-0 border-0 bg-transparent p-0 text-muted-foreground hover:text-foreground cursor-pointer rounded-xs"
         >
-          {customClearIcon ?? <X trigger="none" className="size-3.5" aria-hidden="true" />}
+          {customClearIcon ?? <X className="size-3.5" aria-hidden="true" />}
         </button>
       )}
       {showCount && props.maxLength !== undefined && (
@@ -257,8 +255,8 @@ export function PasswordInput({
           >
             {/* Keyed, so each change plays the swap: the new eye turns in where the old one was. */}
             {isVisible
-              ? <Eye trigger="none" key="shown" className={`size-3.5${swap}`} aria-hidden="true" />
-              : <EyeOff trigger="none" key="hidden" className={`size-3.5${swap}`} aria-hidden="true" />}
+              ? <Eye key="shown" className={`size-3.5${swap}`} aria-hidden="true" />
+              : <EyeOff key="hidden" className={`size-3.5${swap}`} aria-hidden="true" />}
           </button>
         ) : undefined
       }

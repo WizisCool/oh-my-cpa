@@ -104,7 +104,6 @@ const (
 	PreferenceDashboardComparison = "omc_dashboard_comparison"
 	PreferenceTheme               = "omc_theme"
 	PreferenceReducedMotion       = "omc_reduced_motion"
-	PreferenceIconMotion          = "omc_icon_motion"
 
 	// PreferenceNavHidden is the console rail entries the operator has hidden, as an
 	// array of route keys. Storing the hidden set rather than the visible one is what
