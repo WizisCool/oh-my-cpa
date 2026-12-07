@@ -740,11 +740,12 @@
   }
 }
 /* An icon that stands for a state turns in when the state changes: the password eye opening and
-   closing. Keyed by the caller, so each change mounts the new glyph and plays this once. */
-:root:not([data-reduced-motion='true']) .omc-icon-swap {
-  animation: omc-icon-swap var(--motion-spring) var(--ease-spring);
+   closing. Keyed by the caller, so each change mounts the new glyph and plays this once. Uses a
+   dedicated class so `SwapOutlined`'s default `.omc-icon-swap` never inherits this entrance. */
+:root:not([data-reduced-motion='true']) .omc-icon-state-swap {
+  animation: omc-icon-state-swap var(--motion-spring) var(--ease-spring);
 }
-@keyframes omc-icon-swap {
+@keyframes omc-icon-state-swap {
   from { opacity: 0; transform: rotate(-35deg) scale(0.5); }
 }
 /* A check or radio mark arrives with a small pop as its box fills, and shrinks away as it empties. */
@@ -980,7 +981,8 @@
 }
 .omc-sheet-surface[data-nested-dialog-open] { scale: 0.985; }
 .omc-sheet-surface[data-nested-dialog-open]::after { opacity: 1; }
-:is([data-slot='sheet-content'], .app-shell):has(> .panel-resize[data-dragging]) { user-select: none; }
+.app-shell[data-resizing],
+[data-slot='sheet-content']:has(> .panel-resize[data-dragging]) { user-select: none; }
 a[data-slot='button']:not([data-variant='link']) { color: var(--fg); }
 a[data-slot='button'][data-variant='primary'] { color: var(--primary-on); }
 
@@ -2149,10 +2151,12 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   border-radius: var(--radius-md);
   /* The current page is a tile of the page's own material lifted off the canvas: the rail
      points at the panel by drawing a small piece of it, where a darker wash would read as one
-     more hover. */
+     more hover. Promote transform & opacity only so the glide stays on the GPU compositor even
+     while a heavy destination route mounts. */
   background: var(--bg);
   box-shadow: var(--shadow-control);
-  transition: transform var(--motion-slow) var(--ease-out), height var(--motion-slow) var(--ease-out), opacity var(--motion-base) var(--ease-standard);
+  will-change: transform, opacity;
+  transition: transform var(--motion-slow) var(--ease-out), opacity var(--motion-base) var(--ease-standard);
 }
 .app-menu-item-selected,
 .app-menu-item-selected:hover { color: var(--fg); font-weight: 500; background: transparent; }
@@ -2221,7 +2225,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
    the document, which the shell's `overflow: hidden` stops the reader scrolling but not a script: a
    drag held at the window's edge would auto-scroll the whole console out of the window. */
 .app-content { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; background: var(--bg); }
-.app-content:has(> .workspace-route) { overflow: hidden; scrollbar-gutter: auto; }
+.app-content.is-workspace { overflow: hidden; scrollbar-gutter: auto; }
 .route-cached-view.is-inactive {
   display: none;
 }
@@ -2558,6 +2562,25 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   background: color-mix(in oklab, var(--fg) 8.5%, transparent);
   animation: placeholder-breathe 1600ms ease-in-out infinite alternate both;
   animation-delay: calc(var(--placeholder-epoch, 0ms) + var(--placeholder-row, 0) * 85ms);
+}
+/* Compositor-promoted breathing group: animates opacity once for a panel, row, or matrix instead
+   of spawning dozens or hundreds of individual placeholder animations during page loads. */
+.placeholder-wave {
+  animation: placeholder-breathe 1600ms ease-in-out infinite alternate both;
+  animation-delay: calc(var(--placeholder-epoch, 0ms) + var(--placeholder-row, 0) * 85ms);
+  will-change: opacity;
+}
+.placeholder-wave :is(
+  .placeholder,
+  .placeholder-rhythm-cell,
+  .chart-placeholder-svg,
+  .dash-skeleton-bar-col,
+  .dash-skeleton-usage-seg,
+  .dash-skeleton-heatmap-cell,
+  .placeholder-wave
+) {
+  animation: none;
+  will-change: auto;
 }
 @keyframes placeholder-breathe {
   from { opacity: 1; }
@@ -3191,6 +3214,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
     animation-iteration-count: 1 !important;
   }
   .route-transition, .data-table, .responsive-list, .loading-region, .selection-bar { animation: none; }
+  .app-menu-highlight { will-change: auto; }
   &::view-transition-old(root),
   &::view-transition-new(root) { animation: none; }
   /* Rough progress updates on task events only; waiting activity and the completion fade are removed. */
@@ -3198,7 +3222,17 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   .progress-bar-activity-mark { animation: none; opacity: 0; }
   /* A placeholder keeps its place and drops the breath. */
   .placeholder,
-  .placeholder-rhythm-cell { animation: none; opacity: 0.78; }
+  .placeholder-rhythm-cell,
+  .placeholder-wave { animation: none; opacity: 0.78; will-change: auto; }
+  .placeholder-wave :is(
+    .placeholder,
+    .placeholder-rhythm-cell,
+    .chart-placeholder-svg,
+    .dash-skeleton-bar-col,
+    .dash-skeleton-usage-seg,
+    .dash-skeleton-heatmap-cell,
+    .placeholder-wave
+  ) { opacity: 1; }
   /* The static glyph still reads as "refreshing"; only its rotation is dropped. */
   .omc-icon-spin { animation: none; }
 }

@@ -56,7 +56,8 @@ import {
   buildRequestModelTipCard,
   buildRequestTokensTipCard,
   buildRequestTpsTip,
-  RequestRow,
+  RequestRowView,
+  type RequestRowContext,
 } from './components/RequestRow';
 import { requestCostReading } from './components/requestCostReading';
 import { RequestTooltipLayer, type ResolvedRequestTip } from './components/RequestTooltip';
@@ -69,7 +70,9 @@ import { RequestStreamHeader } from './components/RequestStreamHeader';
 import { REGEX_FIELD_LABELS } from './components/RequestFilterDrawer';
 import { createFacetMarkRenderer } from './components/RequestFacetMark';
 import { RequestSelectionBar } from './components/RequestSelectionBar';
-import { RequestExportDialog } from './components/RequestExportDialog';
+const LazyRequestExportDialog = React.lazy(() =>
+  import('./components/RequestExportDialog').then((module) => ({ default: module.RequestExportDialog })),
+);
 import {
   loadedSelectionState,
   setLoadedSelection,
@@ -82,7 +85,8 @@ import { RefreshButton } from '../../shared/components/common/RefreshButton';
 import { ToolButton } from '../../shared/components/common/ToolButton';
 import type { SelectionAnchor } from '../../shared/types/rowSelection';
 import { CheckSquareOutlined } from '../../shared/components/icons';
-import { LoadFailure, Notice } from '../../shared/components/feedback';
+import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
+import { useOpenPriceEditor } from '../pricing/components/PricingEditorContext';
 import { EmptyState } from '../../shared/components/common/EmptyState';
 import { FactList } from '../../shared/components/common/FactList';
 
@@ -128,10 +132,27 @@ const CHIP_LABELS: Record<EventFilterKey, MessageKey> = {
 };
 
 export const UsageEventsPage: React.FC = () => {
-  useTimeZone();
+  const timeZone = useTimeZone();
   const { lang, t } = useI18n();
+  const toast = useToast();
+  const openPriceEditor = useOpenPriceEditor();
   const { currency } = useDisplayCurrency();
-  const { tpsMode, modelView } = useTokenDisplayStyle();
+  const { style: tokenStyle, tpsMode, modelView, showModelIcons } = useTokenDisplayStyle();
+  const rowContext = React.useMemo<RequestRowContext>(
+    () => ({
+      timeZone,
+      lang,
+      t,
+      toast,
+      openPriceEditor,
+      currency,
+      tokenStyle,
+      tpsMode,
+      modelView,
+      showModelIcons,
+    }),
+    [timeZone, lang, t, toast, openPriceEditor, currency, tokenStyle, tpsMode, modelView, showModelIcons],
+  );
   // Read model icon overrides once at page level so virtualized rows do not mount
   // individual TanStack QueryObserver subscriptions while scrolling.
   const { data: modelIconsData } = useQuery({
@@ -757,7 +778,7 @@ export const UsageEventsPage: React.FC = () => {
 
   const renderRequestRow = React.useCallback(
     (event: UsageEvent) => (
-      <RequestRow
+      <RequestRowView
         event={event}
         credentials={credentials}
         providerIcons={providerIcons}
@@ -776,6 +797,7 @@ export const UsageEventsPage: React.FC = () => {
         isSelecting={isSelecting}
         onToggleSelect={handleToggleSelect}
         columnOrder={columnOrder}
+        rowContext={rowContext}
       />
     ),
     [
@@ -792,6 +814,7 @@ export const UsageEventsPage: React.FC = () => {
       providerIcons,
       archive,
       resolveProviderCached,
+      rowContext,
       selected,
       selection,
     ],
@@ -813,6 +836,13 @@ export const UsageEventsPage: React.FC = () => {
           ? 'events.ingest_healthy'
           : 'events.ingest_attention';
 
+
+  const [hasOpenedFilterDrawer, setHasOpenedFilterDrawer] = React.useState(false);
+  const [hasOpenedEventDrawer, setHasOpenedEventDrawer] = React.useState(false);
+  const [hasOpenedExport, setHasOpenedExport] = React.useState(false);
+  if (isFilterDrawerOpen && !hasOpenedFilterDrawer) setHasOpenedFilterDrawer(true);
+  if (selected !== null && !hasOpenedEventDrawer) setHasOpenedEventDrawer(true);
+  if (isExportOpen && !hasOpenedExport) setHasOpenedExport(true);
 
   return (
     <div ref={pageRef} className="terminal-page usage-events-page request-events-page">
@@ -913,17 +943,19 @@ export const UsageEventsPage: React.FC = () => {
             onRemove={removeFilterValue}
             onClearAll={clearFilters}
           />
-          <RequestFilterDrawer
-            open={isFilterDrawerOpen}
-            onClose={closeFilterDrawer}
-            committed={committedView}
-            facets={facets.data?.facets}
-            facetsFailed={facets.isError}
-            credentialName={resolveCredentialName}
-            providerName={providerName}
-            renderFacetMark={renderFacetMark}
-            onApply={handleApplyFilterDrawer}
-          />
+          {hasOpenedFilterDrawer && (
+            <RequestFilterDrawer
+              open={isFilterDrawerOpen}
+              onClose={closeFilterDrawer}
+              committed={committedView}
+              facets={facets.data?.facets}
+              facetsFailed={facets.isError}
+              credentialName={resolveCredentialName}
+              providerName={providerName}
+              renderFacetMark={renderFacetMark}
+              onApply={handleApplyFilterDrawer}
+            />
+          )}
           {isCredentialsUnavailable && (
             <div className="request-detail-note" role="status">
               {t('events.credentials_unavailable')}
@@ -931,10 +963,10 @@ export const UsageEventsPage: React.FC = () => {
           )}
         </div>
       </RequestCollapsibleHeader>
-      <div className="request-stream-slot">
+      <div className={cn('request-stream-slot', isSelecting && 'has-selection-dock')}>
         <section
           ref={streamRef}
-          className={cn('request-stream', isSelecting && 'is-selecting', isResizing && 'is-resizing')}
+          className={cn('request-stream', isStacked && 'is-stacked', isSelecting && 'is-selecting', isResizing && 'is-resizing')}
           data-hidden-columns={hiddenColumnsAttr}
           data-seam-columns={seamColumnsAttr}
           aria-label={t('events.title')}
@@ -962,7 +994,7 @@ export const UsageEventsPage: React.FC = () => {
                 <RequestVirtualList<UsageEvent>
                   ref={listRef}
                   key={`${viewScope}:${grouping}`}
-                  overscanPx={isNativeScroll ? 640 : 432}
+                  overscanPx={isNativeScroll ? 640 : 576}
                   items={events}
                   getItemKey={getEventKey}
                   group={group}
@@ -1008,36 +1040,42 @@ export const UsageEventsPage: React.FC = () => {
         </section>
         <RequestBackToTop scrolledDown={scrolledDown} pendingCount={pendingCount} onBackToTop={handleBackToTop} />
       </div>
-      <UsageEventDrawer
-        credentials={credentials}
-        eventId={selected}
-        onClose={closeEventDrawer}
-        events={events}
-        onSelectEvent={setSelected}
-        providerIcons={providerIcons}
-        configuredProviders={configuredProviders}
-        pluginLogos={pluginLogos}
-        multiPortalKeys={multiPortalKeys}
-        pluginTitles={pluginTitles}
-        isProviderCatalogUnknown={isProviderCatalogUnproven}
-        archive={archive}
-        replay={query.replay}
-      />
-      <RequestExportDialog
-        open={isExportOpen}
-        onClose={closeExportDialog}
-        selection={selection}
-        colWidths={colWidths}
-        credentials={credentials}
-        providerIcons={providerIcons}
-        configuredProviders={configuredProviders}
-        pluginLogos={pluginLogos}
-        multiPortalKeys={multiPortalKeys}
-        pluginTitles={pluginTitles}
-        isProviderUnproven={isProviderCatalogUnproven}
-        onRetryProviders={handleRetryProviders}
-        archive={archive}
-      />
+      {hasOpenedEventDrawer && (
+        <UsageEventDrawer
+          credentials={credentials}
+          eventId={selected}
+          onClose={closeEventDrawer}
+          events={events}
+          onSelectEvent={setSelected}
+          providerIcons={providerIcons}
+          configuredProviders={configuredProviders}
+          pluginLogos={pluginLogos}
+          multiPortalKeys={multiPortalKeys}
+          pluginTitles={pluginTitles}
+          isProviderCatalogUnknown={isProviderCatalogUnproven}
+          archive={archive}
+          replay={query.replay}
+        />
+      )}
+      {hasOpenedExport && (
+        <React.Suspense fallback={null}>
+          <LazyRequestExportDialog
+            open={isExportOpen}
+            onClose={closeExportDialog}
+            selection={selection}
+            colWidths={colWidths}
+            credentials={credentials}
+            providerIcons={providerIcons}
+            configuredProviders={configuredProviders}
+            pluginLogos={pluginLogos}
+            multiPortalKeys={multiPortalKeys}
+            pluginTitles={pluginTitles}
+            isProviderUnproven={isProviderCatalogUnproven}
+            onRetryProviders={handleRetryProviders}
+            archive={archive}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 };

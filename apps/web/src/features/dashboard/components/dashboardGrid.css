@@ -34,6 +34,7 @@
    Placed beside the board rules so cold boots (`ShellLoading`) and route downloads
    (`DashboardSkeleton`) draw the exact loaded structure before `dashboard.css` arrives. */
 .dash-skeleton-actions { display: flex; align-items: center; gap: 8px; }
+.dash-skeleton-panel-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .dash-skeleton-range-filter { width: 138px; }
 .dash-skeleton-key-filter { width: 180px; }
 .dash-skeleton-phone-only { display: none; }

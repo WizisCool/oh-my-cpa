@@ -135,7 +135,11 @@ export function ListPlaceholder({ rows = 6, isFramed = false }: { rows?: number;
   return (
     <div className={cn('placeholder-list', isFramed && 'placeholder-frame')}>
       {Array.from({ length: rows }, (_, index) => (
-        <div key={index} className="placeholder-list-row">
+        <div
+          key={index}
+          className="placeholder-list-row placeholder-wave"
+          style={{ '--placeholder-row': index } as PlaceholderStyle}
+        >
           <Placeholder width={32} height={32} row={index} className="is-control" />
           <span className="placeholder-list-text">
             <Placeholder width={`${NAME_WIDTHS[index % NAME_WIDTHS.length]}%`} row={index} className="placeholder-line" />
@@ -164,7 +168,7 @@ export function PageHeadPlaceholder({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="terminal-page-head placeholder-page-head">
+    <div className="terminal-page-head placeholder-page-head placeholder-wave">
       <div className="terminal-page-heading placeholder-page-heading">
         <Placeholder width={titleWidth} className="placeholder-title" />
         {subtitleWidth !== undefined && (

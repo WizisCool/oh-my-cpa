@@ -2009,3 +2009,38 @@ test('ButtonGroup tolerates Base UI focus-guard and portal-owner siblings when a
   }
   assert.equal(cn(...requiredClasses), requiredClasses.join(' '));
 });
+
+test('skeleton breathing, sidebar selection highlight, and request stream avoid animation and invalidation storms', () => {
+  const indexCss = readStrippedSource('index.css');
+  const routingCss = readStrippedSource('features/dashboard/components/routing/RoutingPanel.module.css');
+  const usageEventsCss = readStrippedSource('features/usage/UsageEventsPage.css');
+  const requestListCss = readStrippedSource('features/usage/components/RequestList.css');
+  const foldControlsCss = readStrippedSource('features/usage/components/RequestFoldControls.css');
+
+  // Grouped skeleton waves promote one compositor opacity animation and silence child placeholders.
+  assert.match(indexCss, /\.placeholder-wave\s*\{[^}]*animation:\s*placeholder-breathe[^}]*will-change:\s*opacity;/);
+  assert.match(indexCss, /\.placeholder-wave\s*:is\([\s\S]*?\.placeholder[\s\S]*?\.dash-skeleton-heatmap-cell[\s\S]*?\)\s*\{[^}]*animation:\s*none;/);
+  assert.doesNotMatch(routingCss, /@keyframes\s+lane-breathe/);
+  assert.doesNotMatch(routingCss, /animation:\s*lane-breathe/);
+
+  // Password eye swap uses its own class so `SwapOutlined` (.omc-icon-swap) never spins on mount.
+  assert.doesNotMatch(indexCss, /\.omc-icon-swap\s*\{/);
+  assert.match(indexCss, /\.omc-icon-state-swap\s*\{/);
+
+  // Sidebar selection highlight stays compositor-only (transform + opacity, no height transition).
+  const highlightRule = /\.app-menu-highlight\s*\{([^}]*)\}/.exec(indexCss)?.[1] ?? '';
+  assert.match(highlightRule, /will-change:\s*transform,\s*opacity;/);
+  assert.doesNotMatch(highlightRule, /transition:[^;]*\bheight\b/);
+
+  // Root shell containers and the virtualized request stream avoid :has() and container-query invalidation storms.
+  assert.doesNotMatch(indexCss, /\.app-shell\):has\(/);
+  assert.doesNotMatch(indexCss, /\.app-content:has\(/);
+  assert.doesNotMatch(usageEventsCss, /container-type:\s*inline-size;/);
+  assert.doesNotMatch(usageEventsCss, /:has\(/);
+  assert.doesNotMatch(requestListCss, /:has\(/);
+  assert.doesNotMatch(requestListCss, /\.request-row\.is-(?:selected|checked)::before/);
+  const selectedIdx = requestListCss.indexOf('.request-row.is-selected {');
+  const checkedIdx = requestListCss.indexOf('.request-row.is-checked {');
+  assert.ok(selectedIdx > -1 && checkedIdx > selectedIdx, '.request-row.is-checked keeps its tint and precedence after .is-selected');
+  assert.doesNotMatch(foldControlsCss, /:has\(/);
+});

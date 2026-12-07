@@ -123,8 +123,7 @@
   cursor: pointer;
   font-size: var(--text-caption);
   position: relative;
-  contain: content;
-  isolation: isolate;
+  contain: layout style;
   transition:
     background-color var(--motion-fast) var(--ease-standard),
     grid-template-columns var(--select-reveal),
@@ -133,10 +132,8 @@
 /* The selection track opens from 0px: while it is shut, trimming the grid's leading padding by one
    inter-column gap keeps whichever data column sits first flush with `--req-pad-inline` without
    relying on a hardcoded column class or widening the first column's hit box. */
-@container reqstream (width > 1000px) {
-  .request-stream:not(.is-selecting) :is(.request-table-header, .request-row) {
-    padding-inline-start: calc(var(--req-pad-inline) - var(--req-grid-gap));
-  }
+.request-stream:not(.is-stacked):not(.is-selecting) :is(.request-table-header, .request-row) {
+  padding-inline-start: calc(var(--req-pad-inline) - var(--req-grid-gap));
 }
 /* Rows are kept apart by their rhythm, not by rules: a stream of hundreds of ruled rows read as a
    ledger of hairlines. Every other row lies on a band that runs edge to edge, so the eye can follow
@@ -145,38 +142,18 @@
    The bands never move under the pointer: any wash a hover adds reads as one more band among
    them. A row says it opens by its own way in instead: the chevron at its end brightens and leans
    toward the drawer, and the quick-copy beside the id shows. The open record is the lit face
-   tinted with the accent, and needs no bar: the drawer beside it already says which one is open. */
-.request-row::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  transition: background-color var(--motion-fast) var(--ease-standard);
-  pointer-events: none;
-}
-/* Records alternate between two tones of their own, so the list reads as one material rather than
-   strips laid on the page, and it is tone alone: an edge or a shadow on a band would draw the very
-   lines the bands replace. On a dark ground one tone is the ground and the other a breath of the ink.
-   On a light ground one is lit, most of the way to the raised surface, and the other sinks by the same
-   breath of ink: neither tone is the page's own, which would read as a gap between white strips.
+   tinted with the accent, and needs no bar: the drawer beside it already says which one is open.
 
    A band belongs to its record, which keeps it for as long as it stays in the list
-   (`assignBandTones`), and is drawn on the record's place in the list rather than on the row. A
-   record arriving at the top takes the tone opposite its neighbour and the stripes slide down with
-   the records beneath it: a band fixed to its place would turn every tone on the page over at once. */
-.request-list-item::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.request-list-item.is-even::before {
+   (`assignBandTones`), and is painted directly on `.request-list-item` while selection tints
+   `.request-row` above it - avoiding per-row `::before` pseudo-elements and stacking contexts. */
+.request-list-item.is-even {
   background: color-mix(in srgb, var(--fg) 2.5%, transparent);
 }
-:root[data-theme-mode='light'] .request-list-item.is-odd::before {
+:root[data-theme-mode='light'] .request-list-item.is-odd {
   background: color-mix(in oklab, var(--bg), var(--elevated) 65%);
 }
-.request-row.is-selected::before {
+.request-row.is-selected {
   background-color: color-mix(in srgb, var(--accent) 8%, var(--select-surface));
 }
 .request-row:focus-visible {
@@ -290,7 +267,7 @@
     content: none;
   }
 }
-.request-row.is-checked::before {
+.request-row.is-checked {
   background-color: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 /* Column 1: Time */
@@ -726,13 +703,6 @@
   color: var(--muted);
   font-weight: 400;
 }
-.req-mobile-label {
-  display: none;
-  font-size: var(--text-caption);
-  font-weight: 600;
-  color: var(--muted);
-  margin-bottom: 2px;
-}
 .request-chevron {
   justify-self: end;
   color: var(--muted);
@@ -760,9 +730,9 @@
    The DOM is the table row's own. The cells that hold two facts (time and id, total and bar,
    latency and first token) dissolve with `display: contents` so each fact can sit on its own
    line, and the line breaks are those cells' pseudo-elements, which a dissolved box still
-   generates. The row's own `::before` is its state wash and is left alone. A zero-height break
-   is a flex line of its own, so the visible gap between two lines is twice `row-gap`. */
-@container reqstream (max-width: 1000px) {
+   generates. A zero-height break is a flex line of its own, so the visible gap between two
+   lines is twice `row-gap`. */
+.request-stream.is-stacked {
   .request-table-header {
     display: none;
   }
@@ -799,7 +769,7 @@
   .req-col-tokens::before { order: 29; }
 
   /* While choosing, the left padding is the pick's column, so the three lines share one left edge. */
-  .is-selecting .request-row {
+  &.is-selecting .request-row {
     padding-left: 44px;
   }
   .req-select {
@@ -848,7 +818,7 @@
     flex-wrap: nowrap;
   }
   /* A request made the ordinary way has no mode to state; the em dash is a table's placeholder. */
-  .req-col-mode:has(> .req-mode-none) {
+  .req-col-mode.is-empty {
     display: none;
   }
   .req-col-cost {
@@ -943,8 +913,8 @@
     font-weight: 400;
     color: var(--fg-2);
   }
-  .req-col-tps:not(:has(.req-tps-val)),
-  .request-row:has(.req-tps-val) .req-latency-val {
+  .req-col-tps.is-empty,
+  .request-row.has-tps .req-latency-val {
     display: none;
   }
 

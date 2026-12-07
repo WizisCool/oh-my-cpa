@@ -599,8 +599,17 @@ export const AppLayout: React.FC = () => {
   // for the target page to load. The rail answers the click at once instead: it marks the entry the
   // hand chose until the transition settles, whether it committed or was overtaken.
   const [intendedKey, setIntendedKey] = React.useState<string | null>(null);
+  const pendingNavRef = React.useRef<{ raf: number | null; timer: number | null } | null>(null);
+  const cancelPendingNav = React.useCallback(() => {
+    const pending = pendingNavRef.current;
+    if (!pending) return;
+    if (pending.raf !== null) window.cancelAnimationFrame(pending.raf);
+    if (pending.timer !== null) window.clearTimeout(pending.timer);
+    pendingNavRef.current = null;
+  }, []);
+  React.useEffect(() => cancelPendingNav, [cancelPendingNav]);
   React.useEffect(() => {
-    if (!isNavigationPending) setIntendedKey(null);
+    if (!isNavigationPending && !pendingNavRef.current) setIntendedKey(null);
   }, [isNavigationPending, location.pathname, location.search]);
   const menuSelectedKey = intendedKey ?? selectedKey;
 
@@ -608,8 +617,23 @@ export const AppLayout: React.FC = () => {
     setIsMobileNavOpen(false);
     const currentAddress = `${location.pathname}${location.search}`;
     if (key !== currentAddress || intendedKey !== null) {
+      cancelPendingNav();
+      const targetPath = key.split('?')[0] || key;
+      warmRouteIntent(targetPath, { queryClient, pathname: targetPath, timeZone });
       setIntendedKey(key === currentAddress ? null : key);
-      navigateTo(key);
+      // Let the rail's urgent click frame paint and hand `.app-menu-highlight`'s transform/opacity
+      // transition to the GPU compositor before React starts mounting a heavy destination route.
+      const pending: { raf: number | null; timer: number | null } = { raf: null, timer: null };
+      pendingNavRef.current = pending;
+      pending.raf = window.requestAnimationFrame(() => {
+        pending.raf = null;
+        pending.timer = window.setTimeout(() => {
+          if (pendingNavRef.current === pending) {
+            pendingNavRef.current = null;
+            navigateTo(key);
+          }
+        }, 0);
+      });
     }
   };
 
@@ -904,7 +928,7 @@ export const AppLayout: React.FC = () => {
           />
         </header>
         <main
-          className="app-content"
+          className={cn('app-content', isWorkspaceView && 'is-workspace')}
           ref={contentRef}
           data-scroll-root
           onScroll={(event) => {

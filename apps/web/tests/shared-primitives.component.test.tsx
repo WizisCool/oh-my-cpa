@@ -1578,6 +1578,74 @@ describe('RemoteImage', () => {
     expect(container.querySelector('[data-fallback]')).not.toBeNull();
     expect(container.querySelector('.placeholder')).toBeNull();
   });
+
+  it('updates src in place without remounting, coalesces bundled mask probes with failure detection, and resets MarkArtwork failures across candidate transitions', () => {
+    const probes: HTMLImageElement[] = [];
+    const NativeImage = window.Image;
+    vi.spyOn(window, 'Image').mockImplementation(function MockImage() {
+      const img = new NativeImage();
+      probes.push(img);
+      return img;
+    } as unknown as typeof Image);
+
+    const firstUrl = 'https://cdn.example/first-recycle.png';
+    const secondUrl = 'https://cdn.example/second-recycle.png';
+    const { container, rerender } = render(<RemoteImage src={firstUrl} size={20} />);
+    const imgNode = container.querySelector('img')!;
+    fireEvent.load(imgNode);
+
+    rerender(<RemoteImage src={secondUrl} size={20} />);
+    expect(container.querySelector('img')).toBe(imgNode);
+    expect(imgNode.getAttribute('src')).toBe(secondUrl);
+    expect(container.querySelector('[data-remote-image="loading"]')).not.toBeNull();
+    fireEvent.load(imgNode);
+    expect(container.querySelector('[data-remote-image="loaded"]')).not.toBeNull();
+
+    // Settled bundled static icons (/lobe-icons/...) remain visible immediately, coalesce
+    // concurrent post-paint probes, and still report errors if a later reload fails.
+    const staticMasked = '/lobe-icons/openai.svg';
+    const firstMasked = render(<RemoteImage src={staticMasked} size={20} isMasked />);
+    expect(probes).toHaveLength(1);
+    act(() => {
+      probes[0].onload?.(new Event('load'));
+    });
+    expect(firstMasked.container.querySelector('[data-remote-image="loaded"]')).not.toBeNull();
+    firstMasked.unmount();
+
+    const onErrorA = vi.fn();
+    const onErrorB = vi.fn();
+    const concurrentMasked = render(
+      <>
+        <RemoteImage src={staticMasked} size={20} isMasked onError={onErrorA} />
+        <RemoteImage src={staticMasked} size={20} isMasked onError={onErrorB} />
+      </>,
+    );
+    expect(concurrentMasked.container.querySelectorAll('[data-remote-image="loaded"]')).toHaveLength(2);
+    expect(probes).toHaveLength(2);
+    act(() => {
+      probes[1].onerror?.(new Event('error'));
+    });
+    expect(onErrorA).toHaveBeenCalledTimes(1);
+    expect(onErrorB).toHaveBeenCalledTimes(1);
+    concurrentMasked.unmount();
+
+    // MarkArtwork resets stored failures across A (fails) -> B (succeeds) -> A transitions.
+    const markA = [{ url: 'https://cdn.example/retry-a.png', isMono: false }];
+    const markB = [{ url: 'https://cdn.example/retry-b.png', isMono: false }];
+    const recycled = render(
+      <MarkArtwork artworks={markA} size={20} fallback={<span data-fallback="" />} />,
+    );
+    fireEvent.error(recycled.container.querySelector('img')!);
+    expect(recycled.container.querySelector('[data-fallback]')).not.toBeNull();
+
+    recycled.rerender(<MarkArtwork artworks={markB} size={20} fallback={<span data-fallback="" />} />);
+    fireEvent.load(recycled.container.querySelector('img')!);
+    expect(recycled.container.querySelector('[data-remote-image="loaded"]')).not.toBeNull();
+
+    recycled.rerender(<MarkArtwork artworks={markA} size={20} fallback={<span data-fallback="" />} />);
+    expect(recycled.container.querySelector('[data-fallback]')).toBeNull();
+    expect(recycled.container.querySelector('img')?.getAttribute('src')).toBe('https://cdn.example/retry-a.png');
+  });
 });
 
 describe('PageHeader', () => {

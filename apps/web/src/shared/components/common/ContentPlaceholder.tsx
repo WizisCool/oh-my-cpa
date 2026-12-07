@@ -1,5 +1,8 @@
+import type React from 'react';
 import { cn } from '@/shared/lib/utils';
 import { LoadingRegion, Placeholder } from './Placeholder';
+
+type WaveStyle = React.CSSProperties & { '--placeholder-row'?: number };
 
 // Page-only compositions stay behind route imports; sign-in and shell fallbacks need only the kit.
 export interface PlaceholderLinesProps {
@@ -27,7 +30,7 @@ const PARAGRAPH_WIDTHS = ['100%', '92%', '64%', '96%', '84%', '72%', '100%', '58
 /** Lines of a body that will hold prose, a form or a document: a drawer, a panel, an editor. */
 export function ParagraphPlaceholder({ rows = 4, className }: { rows?: number; className?: string }) {
   return (
-    <LoadingRegion className={cn('placeholder-paragraph', className)}>
+    <LoadingRegion className={cn('placeholder-paragraph placeholder-wave', className)}>
       <PlaceholderLines widths={Array.from({ length: rows }, (_, index) => PARAGRAPH_WIDTHS[index % PARAGRAPH_WIDTHS.length])} />
     </LoadingRegion>
   );
@@ -50,7 +53,7 @@ export function TablePlaceholder({
   return (
     <LoadingRegion className={cn('placeholder-table', className)}>
       {hasHeader && (
-        <div className="placeholder-table-head" aria-hidden="true">
+        <div className="placeholder-table-head placeholder-wave" aria-hidden="true">
           {TABLE_COLUMNS.map((share, column) => (
             <span key={column} className="placeholder-table-cell" style={{ flexBasis: `${share}%` }}>
               <Placeholder width={`${36 + ((column * 17) % 3) * 14}%`} row={0} className="placeholder-line is-meta" />
@@ -59,7 +62,11 @@ export function TablePlaceholder({
         </div>
       )}
       {Array.from({ length: rows }, (_, row) => (
-        <div key={row} className="placeholder-table-row">
+        <div
+          key={row}
+          className="placeholder-table-row placeholder-wave"
+          style={{ '--placeholder-row': row + (hasHeader ? 1 : 0) } as WaveStyle}
+        >
           {TABLE_COLUMNS.map((share, column) => (
             <span key={column} className="placeholder-table-cell" style={{ flexBasis: `${share}%` }}>
               <Placeholder width={`${55 + ((row * 5 + column * 3) % 4) * 15}%`} row={row + (hasHeader ? 1 : 0)} className="placeholder-line" />
@@ -87,7 +94,11 @@ export function LogLinesPlaceholder({ rows = 8, className }: { rows?: number; cl
       {Array.from({ length: rows }, (_, row) => {
         const shape = LOG_ROW_SHAPES[row % LOG_ROW_SHAPES.length];
         return (
-          <div key={row} className="placeholder-log-row">
+          <div
+            key={row}
+            className="placeholder-log-row placeholder-wave"
+            style={{ '--placeholder-row': row } as WaveStyle}
+          >
             <Placeholder width={68} row={row} className="placeholder-line is-meta" />
             <Placeholder width={shape.level} height={18} row={row} />
             <Placeholder width={shape.method} row={row} className="placeholder-line is-meta" />
@@ -115,7 +126,7 @@ const CODE_LINE_SHAPES = [
 /** Indented YAML/code editor lines with line-number gutter. */
 export function CodeLinesPlaceholder({ rows = 12, className }: { rows?: number; className?: string }) {
   return (
-    <LoadingRegion className={cn('placeholder-code-lines', className)}>
+    <LoadingRegion className={cn('placeholder-code-lines placeholder-wave', className)}>
       {Array.from({ length: rows }, (_, row) => {
         const shape = CODE_LINE_SHAPES[row % CODE_LINE_SHAPES.length];
         return (

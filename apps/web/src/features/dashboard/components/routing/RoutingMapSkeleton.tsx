@@ -37,7 +37,12 @@ export const RoutingMapSkeleton = React.memo(function RoutingMapSkeleton({ class
 
   return (
     <LoadingRegion className={className}>
-      <div className={cn(wire['wire'], styles['map'])} data-testid="routing-skeleton" aria-hidden="true">
+      <div
+        className={cn(wire['wire'], styles['map'], 'placeholder-wave')}
+        style={{ '--placeholder-row': 1 } as React.CSSProperties}
+        data-testid="routing-skeleton"
+        aria-hidden="true"
+      >
         <div
           ref={planeRef}
           className={cn(styles['plane'], metrics.isCompact && styles['plane-compact'])}
@@ -51,12 +56,11 @@ export const RoutingMapSkeleton = React.memo(function RoutingMapSkeleton({ class
           {width > 0 && (
             <>
               <svg className={styles['lanes']}>
-                {LINKS.map(([from, to], index) => (
+                {LINKS.map(([from, to]) => (
                   <path
                     key={`${from}>${to}`}
                     className={cn(wire['edge'], styles['lane-placeholder'])}
                     d={laneBetween(layout.get(from)!, layout.get(to)!, metrics)}
-                    style={{ '--placeholder-row': index % 3 } as React.CSSProperties}
                   />
                 ))}
               </svg>
@@ -87,7 +91,11 @@ export const RoutingMapSkeleton = React.memo(function RoutingMapSkeleton({ class
 export function RoutingPanelPlaceholder({ row = 0 }: { row?: number }) {
   return (
     <Panel className={cn('dashboard-tile', styles['panel'])}>
-      <div className={styles['head']} aria-hidden="true">
+      <div
+        className={cn(styles['head'], 'placeholder-wave')}
+        style={{ '--placeholder-row': row } as React.CSSProperties}
+        aria-hidden="true"
+      >
         <Placeholder width={120} row={row} className="placeholder-line is-meta" />
         <Placeholder width={72} row={row} className="placeholder-line is-meta" />
       </div>

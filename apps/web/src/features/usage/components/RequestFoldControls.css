@@ -82,7 +82,7 @@
   }
 }
 /* A docked selection takes the strip above the footer, so the button stands clear above it. */
-.request-stream-slot:has(.request-selection-dock) .req-back-to-top-btn {
+.request-stream-slot.has-selection-dock .req-back-to-top-btn {
   bottom: 122px;
 }
 .req-back-to-top-btn:hover {
@@ -139,7 +139,7 @@
     gap: 4px;
     border-radius: var(--radius-md);
   }
-  .request-stream-slot:has(.request-selection-dock) .req-back-to-top-btn {
+  .request-stream-slot.has-selection-dock .req-back-to-top-btn {
     bottom: 110px;
   }
 }

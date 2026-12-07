@@ -105,6 +105,19 @@ function RequestVirtualListInner<T>(
   const groupRefCallbacksRef = React.useRef<Map<string, (node: HTMLDivElement | null) => void>>(new Map());
   const rowElementsRef = React.useRef<Map<React.Key, HTMLDivElement>>(new Map());
   const groupElementsRef = React.useRef<Map<string, HTMLDivElement>>(new Map());
+  // Free-list DOM slot pool for flat virtualized scrolling: surviving records keep their exact
+  // slot & DOM element (preserving React.memo bailouts and arrival glides), while newly entering
+  // records reuse slots released by departing records instead of destroying/creating DOM trees.
+  const slotPoolRef = React.useRef<{ byItem: Map<React.Key, number>; free: number[]; nextId: number }>({
+    byItem: new Map(),
+    free: [],
+    nextId: 0,
+  });
+  const slotElementsRef = React.useRef<Map<number, HTMLDivElement>>(new Map());
+  const slotRefCallbacksRef = React.useRef<Map<number, (node: HTMLDivElement | null) => void>>(new Map());
+  const slotObservedHeightRef = React.useRef<WeakMap<Element, number>>(new WeakMap());
+  const arrivalAnimationsRef = React.useRef<WeakMap<Element, Set<Animation>>>(new WeakMap());
+  const lastThumbScrollHeightRef = React.useRef(-1);
   const itemObserverRef = React.useRef<ResizeObserver | null>(null);
 
   const [, setRenderTick] = React.useState(0);
@@ -361,6 +374,7 @@ function RequestVirtualListInner<T>(
         const size = Math.round(readBlockSize(entry));
         if (!(size > 0)) continue;
         if (meta.kind === 'row') {
+          slotObservedHeightRef.current.set(entry.target, size);
           const prev = rowHeightsRef.current.get(meta.key) ?? defaultRowHeightRef.current;
           if (Math.abs(size - prev) >= 1) {
             rowHeightsRef.current.set(meta.key, size);
@@ -429,6 +443,7 @@ function RequestVirtualListInner<T>(
       }
     });
     itemObserverRef.current = observer;
+    for (const element of slotElementsRef.current.values()) observer.observe(element);
     for (const element of rowElementsRef.current.values()) observer.observe(element);
     for (const element of groupElementsRef.current.values()) observer.observe(element);
     return () => {
@@ -495,25 +510,21 @@ function RequestVirtualListInner<T>(
     let frame = 0;
     let idleTimer = 0;
     let isScrollingAttr = false;
-    let lastScrollHeight = -1;
-    let lastClientHeight = -1;
-    let lastTrackHeight = -1;
+    let isGeometryDirty = true;
     let lastTrackHidden: boolean | null = null;
     let lastThumbHeight = -1;
     let lastThumbOffset = Number.NaN;
     let cachedScrollRange = 0;
     let cachedTravel = 0;
 
+    // On scroll frames where container/content geometry has not changed, read scrollTop from
+    // `scrollTopRef` and update only the compositor transform - zero synchronous layout reads.
     const draw = () => {
       frame = 0;
-      const scrollHeight = viewport.scrollHeight;
-      const clientHeight = viewport.clientHeight;
-      const scrollRange = scrollHeight - clientHeight;
-      const shouldHide = scrollRange <= 1;
-
-      if (scrollHeight !== lastScrollHeight || clientHeight !== lastClientHeight || lastTrackHeight <= 0) {
-        lastScrollHeight = scrollHeight;
-        lastClientHeight = clientHeight;
+      if (isGeometryDirty) {
+        isGeometryDirty = false;
+        const scrollRange = viewport.scrollHeight - viewport.clientHeight;
+        const shouldHide = scrollRange <= 1;
         if (lastTrackHidden !== shouldHide) {
           track.hidden = shouldHide;
           lastTrackHidden = shouldHide;
@@ -521,12 +532,13 @@ function RequestVirtualListInner<T>(
         if (shouldHide) {
           cachedScrollRange = 0;
           cachedTravel = 0;
-          lastTrackHeight = 0;
           return;
         }
         const trackHeight = track.clientHeight;
-        lastTrackHeight = trackHeight;
-        if (trackHeight <= 0) return;
+        if (trackHeight <= 0) {
+          isGeometryDirty = true;
+          return;
+        }
         const visibleHeight = Math.max(1, trackHeight);
         const contentHeight = Math.max(visibleHeight, scrollRange + visibleHeight);
         const thumbHeight = Math.max(
@@ -539,11 +551,11 @@ function RequestVirtualListInner<T>(
           thumb.style.height = `${thumbHeight}px`;
           lastThumbHeight = thumbHeight;
         }
-      } else if (shouldHide || cachedScrollRange <= 1) {
+      } else if (lastTrackHidden || cachedScrollRange <= 1) {
         return;
       }
 
-      const offset = Math.round((viewport.scrollTop / cachedScrollRange) * cachedTravel);
+      const offset = Math.round((scrollTopRef.current / cachedScrollRange) * cachedTravel);
       if (offset !== lastThumbOffset) {
         thumb.style.transform = `translateY(${offset}px)`;
         lastThumbOffset = offset;
@@ -553,7 +565,7 @@ function RequestVirtualListInner<T>(
       if (frame === 0) frame = requestAnimationFrame(draw);
     };
     const invalidateTrackGeometry = () => {
-      lastTrackHeight = -1;
+      isGeometryDirty = true;
       scheduleDraw();
     };
     drawThumbRef.current = invalidateTrackGeometry;
@@ -625,6 +637,27 @@ function RequestVirtualListInner<T>(
     };
   }, []);
 
+  const getSlotRef = (slotId: number) => {
+    let attachSlot = slotRefCallbacksRef.current.get(slotId);
+    if (!attachSlot) {
+      attachSlot = (node: HTMLDivElement | null) => {
+        const previous = slotElementsRef.current.get(slotId);
+        if (previous && previous !== node) {
+          itemObserverRef.current?.unobserve(previous);
+          slotElementsRef.current.delete(slotId);
+        }
+        if (node) {
+          slotElementsRef.current.set(slotId, node);
+          itemObserverRef.current?.observe(node);
+        } else {
+          slotRefCallbacksRef.current.delete(slotId);
+        }
+      };
+      slotRefCallbacksRef.current.set(slotId, attachSlot);
+    }
+    return attachSlot;
+  };
+
   const getRowRef = (key: React.Key) => {
     let attachRow = rowRefCallbacksRef.current.get(key);
     if (!attachRow) {
@@ -687,8 +720,13 @@ function RequestVirtualListInner<T>(
   // Where each drawn row sits, in drawing order, for the arrival glide; the grouped stream has
   // headers that reflow around its rows, so its records land without one.
   let drawnTops: Map<React.Key, number> | null = null;
+  let flatSlotAssignments: Array<{ slotId: number; key: React.Key }> | null = null;
 
   if (group) {
+    if (slotPoolRef.current.byItem.size > 0 || slotPoolRef.current.free.length > 0) {
+      slotPoolRef.current.byItem.clear();
+      slotPoolRef.current.free.length = 0;
+    }
     const precomputed = precomputedWinRef.current;
     const groupedWin = (
       precomputed
@@ -774,16 +812,37 @@ function RequestVirtualListInner<T>(
     const tops = new Map<React.Key, number>();
     drawnTops = tops;
     const mounted = win.endIndex >= win.startIndex ? items.slice(win.startIndex, win.endIndex + 1) : [];
+    const pool = slotPoolRef.current;
+    const mountedKeys = new Set<React.Key>();
+    for (let i = 0; i < mounted.length; i += 1) {
+      mountedKeys.add(getItemKey(mounted[i]));
+    }
+    for (const [prevKey, slotId] of pool.byItem) {
+      if (!mountedKeys.has(prevKey)) {
+        pool.byItem.delete(prevKey);
+        pool.free.push(slotId);
+      }
+    }
+    // Keep recycled slots in visual top-to-bottom item order so keyboard Tab traversal and
+    // screen-reader reading order always match the rendered list without an idle reorder delay.
+    const assignments: Array<{ slotId: number; key: React.Key }> = new Array(mounted.length);
+    flatSlotAssignments = assignments;
     content = (
       <div className="request-list-spacer" style={{ height: win.totalHeight }}>
         {mounted.map((item, offset) => {
           const key = getItemKey(item);
+          let slotId = pool.byItem.get(key);
+          if (slotId === undefined) {
+            slotId = pool.free.length > 0 ? pool.free.pop()! : pool.nextId++;
+            pool.byItem.set(key, slotId);
+          }
           const rowTop = win.offsets[win.startIndex + offset] ?? 0;
           tops.set(key, rowTop);
+          assignments[offset] = { slotId, key };
           return (
             <div
-              key={key}
-              ref={getRowRef(key)}
+              key={`slot-${slotId}`}
+              ref={getSlotRef(slotId)}
               className={itemClassName(key)}
               style={{ transform: `translateY(${rowTop}px)` }}
             >
@@ -794,6 +853,48 @@ function RequestVirtualListInner<T>(
       </div>
     );
   }
+
+  // Keep itemKey <-> DOM element lookup maps synchronized with recycled flat slots before
+  // ResizeObserver callbacks or arrival-glide animations read them. When a slot receives a new
+  // item whose expected height differs from the slot's last observed box height (e.g. consecutive
+  // 120px stacked rows when the default estimate is 96px), restart ResizeObserver on that node so
+  // the replacement item is measured even when the DOM box dimensions did not change.
+  React.useLayoutEffect(() => {
+    if (!flatSlotAssignments) return;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    const observer = itemObserverRef.current;
+    rowElementsRef.current.clear();
+    for (let i = 0; i < flatSlotAssignments.length; i += 1) {
+      const { slotId, key } = flatSlotAssignments[i];
+      const node = slotElementsRef.current.get(slotId);
+      if (!node) continue;
+      const prevMeta = elementKeyMapRef.current.get(node);
+      const isRecycledToNewItem = prevMeta !== undefined && prevMeta.kind === 'row' && prevMeta.key !== key;
+      if (isRecycledToNewItem) {
+        if (activeEl && node.contains(activeEl)) {
+          (activeEl as HTMLElement).blur?.();
+        }
+        const pendingAnimations = arrivalAnimationsRef.current.get(node);
+        if (pendingAnimations) {
+          arrivalAnimationsRef.current.delete(node);
+          for (const animation of pendingAnimations) {
+            animation.cancel?.();
+          }
+        }
+      }
+      elementKeyMapRef.current.set(node, { kind: 'row', key });
+      rowElementsRef.current.set(key, node);
+      if (isRecycledToNewItem && observer) {
+        const lastObservedHeight = slotObservedHeightRef.current.get(node);
+        const nextExpectedHeight = rowHeightsRef.current.get(key) ?? defaultRowHeightRef.current;
+        if (lastObservedHeight !== undefined && Math.abs(lastObservedHeight - nextExpectedHeight) >= 1) {
+          slotObservedHeightRef.current.delete(node);
+          observer.unobserve(node);
+          observer.observe(node);
+        }
+      }
+    }
+  });
 
   React.useLayoutEffect(() => {
     renderedSignatureRef.current = nextRenderedSignature;
@@ -806,7 +907,10 @@ function RequestVirtualListInner<T>(
         scrollTopRef.current = viewport.scrollTop;
       }
     }
-    drawThumbRef.current?.();
+    if (lastThumbScrollHeightRef.current !== totalScrollHeight) {
+      lastThumbScrollHeightRef.current = totalScrollHeight;
+      drawThumbRef.current?.();
+    }
   }, [items.length, nextRenderedSignature, totalScrollHeight]);
 
   // A record that lands while the reader follows the live edge is carried in rather than cut in:
@@ -845,17 +949,45 @@ function RequestVirtualListInner<T>(
       const moves = viewport && !isMotionReduced()
         ? planArrivalGlide({ previousKeys, previousTops: previous.tops, drawnTops, maxTravel })
         : null;
+      const trackArrivalAnimation = (element: Element, animation: Animation | undefined) => {
+        if (!animation) return;
+        let active = arrivalAnimationsRef.current.get(element);
+        if (!active) {
+          active = new Set();
+          arrivalAnimationsRef.current.set(element, active);
+        }
+        active.add(animation);
+        const cleanup = () => {
+          const current = arrivalAnimationsRef.current.get(element);
+          if (!current) return;
+          current.delete(animation);
+          if (current.size === 0) arrivalAnimationsRef.current.delete(element);
+        };
+        if (typeof animation.addEventListener === 'function') {
+          animation.addEventListener('finish', cleanup, { once: true });
+          animation.addEventListener('cancel', cleanup, { once: true });
+        } else {
+          animation.onfinish = cleanup;
+          animation.oncancel = cleanup;
+        }
+      };
       for (const move of moves ?? []) {
         const element = rowElementsRef.current.get(move.key);
         if (typeof element?.animate !== 'function') continue;
         if (move.from !== 0) {
-          element.animate(
-            [{ transform: `translateY(${move.from}px)` }, { transform: 'translateY(0)' }],
-            { duration: MOTION_ARRIVAL.duration, easing: MOTION_ARRIVAL.easing, composite: 'add' },
+          trackArrivalAnimation(
+            element,
+            element.animate(
+              [{ transform: `translateY(${move.from}px)` }, { transform: 'translateY(0)' }],
+              { duration: MOTION_ARRIVAL.duration, easing: MOTION_ARRIVAL.easing, composite: 'add' },
+            ),
           );
         }
         if (move.isArrival) {
-          element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION_ARRIVAL.duration, easing: MOTION_ARRIVAL.easing });
+          trackArrivalAnimation(
+            element,
+            element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION_ARRIVAL.duration, easing: MOTION_ARRIVAL.easing }),
+          );
         }
       }
     }
