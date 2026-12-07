@@ -33,7 +33,7 @@ import type { useApiConnectionManagement } from './useApiConnectionManagement';
 import { EditorSection } from './EditorSection';
 import { Fold } from '../../../shared/components/common/Fold';
 import { RuntimePolicySection } from './RuntimePolicySection';
-import { countPolicyOverrides } from './runtimePolicy';
+import { countPolicyOverrides, imageGenerationOverrideOptions } from './runtimePolicy';
 import { ModelOptionsFields } from './ModelOptionsFields';
 import { modelOptionsProblem } from './modelOptions';
 import { ModelPickerModal } from './ModelPickerModal';
@@ -44,7 +44,7 @@ import {
   withOpenCodeSessionHeader,
 } from './opencodeSession';
 import { recognizeOfficialProvider } from '../../../shared/types/knownProviders';
-import type { ProviderBalanceItem } from '../../../shared/types/providers';
+import type { DisableImageGenerationOverride, ProviderBalanceItem } from '../../../shared/types/providers';
 import { ApiConnectionBalanceSection } from './ApiConnectionBalanceSection';
 import { Notice } from '../../../shared/components/feedback';
 import { SecretInput } from '../../../shared/components/common/SecretInput';
@@ -282,6 +282,8 @@ export function ApiConnectionEditorDrawer({
     </>
   );
   const supportsModelImage = familyMeta?.supportsModelImage ?? false;
+  const supportsDisableImageGeneration = familyMeta?.behaviorSwitches?.includes('disable_image_generation') ?? false;
+  const imageGenerationKeyOptions = imageGenerationOverrideOptions(t, 'key');
   const modelOptionFields = familyMeta?.modelOptionFields ?? [];
   const policyOverrideCount = countPolicyOverrides(formPolicy, formBehavior, familyMeta?.behaviorSwitches) + (formConnectionPool.isConfigured ? 1 : 0);
   const configuredModelNames = new Set(
@@ -845,6 +847,29 @@ export function ApiConnectionEditorDrawer({
                               {t('pro.weight_desc')}
                             </div>
                           </div>
+                          {supportsDisableImageGeneration && (
+                            <div>
+                              <label
+                                className={styles['item-field-label']}
+                                htmlFor={`${fieldIdPrefix}-key-${k.id}-image-generation`}
+                              >
+                                {t('policy.image_generation')}
+                              </label>
+                              <Select
+                                id={`${fieldIdPrefix}-key-${k.id}-image-generation`}
+                                className={styles['full-width']}
+                                value={k.disableImageGeneration ?? 'inherit'}
+                                options={imageGenerationKeyOptions}
+                                onChange={(disableImageGeneration: DisableImageGenerationOverride) =>
+                                  setFormKeys((prev) =>
+                                    prev.map((item) =>
+                                      item.id === k.id ? { ...item, disableImageGeneration } : item
+                                    )
+                                  )
+                                }
+                              />
+                            </div>
+                          )}
                           <ConnectionPoolEditor
                             draft={k.connectionPool ?? EMPTY_CONNECTION_POOL_DRAFT}
                             defaults={buildConnectionPool(formConnectionPool)}

@@ -1,9 +1,13 @@
-import type {
-  ProviderBehavior,
-  ProviderBehaviorSwitch,
-  ProviderItem,
-  ProviderOverride,
-  ProviderRuntimePolicy,
+import type { MessageKey } from '../../../shared/i18n/catalog';
+import {
+  DISABLE_IMAGE_GENERATION_MODES,
+  type DisableImageGenerationMode,
+  type DisableImageGenerationOverride,
+  type ProviderBehavior,
+  type ProviderBehaviorSwitch,
+  type ProviderItem,
+  type ProviderOverride,
+  type ProviderRuntimePolicy,
 } from '../../../shared/types/providers';
 import {
   buildErrorRules,
@@ -40,6 +44,7 @@ export const EMPTY_BEHAVIOR_DRAFT: BehaviorDraft = {
   alpha_search: false,
   websockets: false,
   codex_cloaking: 'inherit',
+  disable_image_generation: 'inherit',
   rebuild_mid_system_message: false,
   native_tool_search: false,
   support_prompt_cache_key: false,
@@ -48,6 +53,47 @@ export const EMPTY_BEHAVIOR_DRAFT: BehaviorDraft = {
  openapi: 'inherit',
  openapi_location: '',
 };
+
+const DISABLE_IMAGE_GENERATION_OVERRIDE_LABELS: Record<DisableImageGenerationMode, MessageKey> = {
+  false: 'policy.image_gen_enabled',
+  true: 'cfg.image_gen_disabled',
+  chat: 'cfg.image_gen_chat',
+  passthrough: 'cfg.image_gen_passthrough',
+};
+
+export function readDisableImageGenerationOverride(value?: string | null): DisableImageGenerationOverride {
+  if (
+    value === 'inherit'
+    || (typeof value === 'string' && (DISABLE_IMAGE_GENERATION_MODES as readonly string[]).includes(value))
+  ) {
+    return value as DisableImageGenerationOverride;
+  }
+  return 'inherit';
+}
+
+export function keyDisableImageGenerationEdit(
+  draft: DisableImageGenerationOverride | undefined,
+  stored: DisableImageGenerationOverride | undefined,
+  isSupported: boolean,
+): DisableImageGenerationOverride | undefined {
+  if (!isSupported) return undefined;
+  const next = draft ?? 'inherit';
+  const original = stored ?? 'inherit';
+  return next === original ? undefined : next;
+}
+
+export function imageGenerationOverrideOptions(
+  t: (key: MessageKey) => string,
+  scope: 'group' | 'key',
+): { value: DisableImageGenerationOverride; label: string }[] {
+  return [
+    { value: 'inherit', label: t(scope === 'group' ? 'policy.override_inherit' : 'pool.inherit_fields') },
+    ...DISABLE_IMAGE_GENERATION_MODES.map((value) => ({
+      value,
+      label: t(DISABLE_IMAGE_GENERATION_OVERRIDE_LABELS[value]),
+    })),
+  ];
+}
 
 export function readRuntimePolicyDraft(apiConnection: ProviderItem): RuntimePolicyDraft {
   const policy = apiConnection.runtime_policy;
@@ -63,7 +109,11 @@ export function readRuntimePolicyDraft(apiConnection: ProviderItem): RuntimePoli
 }
 
 export function readBehaviorDraft(apiConnection: ProviderItem): BehaviorDraft {
-  return { ...EMPTY_BEHAVIOR_DRAFT, ...apiConnection.behavior };
+  return {
+    ...EMPTY_BEHAVIOR_DRAFT,
+    ...apiConnection.behavior,
+    disable_image_generation: readDisableImageGenerationOverride(apiConnection.behavior?.disable_image_generation),
+  };
 }
 
 export type RuntimePolicyProblem =

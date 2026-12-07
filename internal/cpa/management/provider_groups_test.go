@@ -795,3 +795,147 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 		}
 	})
 }
+
+func TestDisableImageGenerationWireAndGroupSemantics(t *testing.T) {
+	t.Parallel()
+
+	t.Run("json_wire_round_trip", func(t *testing.T) {
+		raw := `[
+			{"api-key":"k-inherit","base-url":"https://codex.test/v1"},
+			{"api-key":"k-false","base-url":"https://codex.test/v1","disable-image-generation":false},
+			{"api-key":"k-true","base-url":"https://codex.test/v1","disable-image-generation":true},
+			{"api-key":"k-chat","base-url":"https://codex.test/v1","disable-image-generation":" CHAT "},
+			{"api-key":"k-pass","base-url":"https://codex.test/v1","disable-image-generation":"passthrough"},
+			{"api-key":"k-null","base-url":"https://codex.test/v1","disable-image-generation":null}
+		]`
+		var keys []ConfigAPIKey
+		if err := json.Unmarshal([]byte(raw), &keys); err != nil {
+			t.Fatalf("unmarshal keys: %v", err)
+		}
+		wantModes := []*DisableImageGenerationMode{
+			nil,
+			ptrDisableImageGenMode(DisableImageGenerationFalse),
+			ptrDisableImageGenMode(DisableImageGenerationTrue),
+			ptrDisableImageGenMode(DisableImageGenerationChat),
+			ptrDisableImageGenMode(DisableImageGenerationPassthrough),
+			nil,
+		}
+		for i, want := range wantModes {
+			got := keys[i].DisableImageGeneration
+			if want == nil {
+				if got != nil {
+					t.Fatalf("keys[%d].DisableImageGeneration = %q, want nil", i, *got)
+				}
+				continue
+			}
+			if got == nil || *got != *want {
+				t.Fatalf("keys[%d].DisableImageGeneration = %v, want %q", i, got, *want)
+			}
+		}
+
+		encoded, err := json.Marshal(keys)
+		if err != nil {
+			t.Fatalf("marshal keys: %v", err)
+		}
+		var wire []map[string]any
+		if err := json.Unmarshal(encoded, &wire); err != nil {
+			t.Fatalf("decode wire: %v", err)
+		}
+		if _, has := wire[0]["disable-image-generation"]; has {
+			t.Fatalf("wire[0] unexpectedly included disable-image-generation: %#v", wire[0])
+		}
+		if wire[1]["disable-image-generation"] != false {
+			t.Fatalf("wire[1] disable-image-generation = %#v (%T), want bool false", wire[1]["disable-image-generation"], wire[1]["disable-image-generation"])
+		}
+		if wire[2]["disable-image-generation"] != true {
+			t.Fatalf("wire[2] disable-image-generation = %#v (%T), want bool true", wire[2]["disable-image-generation"], wire[2]["disable-image-generation"])
+		}
+		if wire[3]["disable-image-generation"] != "chat" {
+			t.Fatalf("wire[3] disable-image-generation = %#v, want \"chat\"", wire[3]["disable-image-generation"])
+		}
+		if wire[4]["disable-image-generation"] != "passthrough" {
+			t.Fatalf("wire[4] disable-image-generation = %#v, want \"passthrough\"", wire[4]["disable-image-generation"])
+		}
+		if _, has := wire[5]["disable-image-generation"]; has {
+			t.Fatalf("wire[5] unexpectedly included disable-image-generation: %#v", wire[5])
+		}
+	})
+
+	t.Run("v8_group_preserves_pointer_semantics_and_explicit_false", func(t *testing.T) {
+		stored := `[{"name":"azure","base-url":"https://azure.test/v1","disable-image-generation":"chat","keys":[{"api-key":"k1"},{"api-key":"k2","disable-image-generation":null},{"api-key":"k3","disable-image-generation":false}]}]`
+		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://azure.test/v1","disable-image-generation":"chat"},{"api-key":"k2","auth-index":"a2","base-url":"https://azure.test/v1","disable-image-generation":"chat"},{"api-key":"k3","auth-index":"a3","base-url":"https://azure.test/v1","disable-image-generation":false}]}`
+		gateway := &groupsGateway{family: "codex", stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// k2 had explicit null so it inherits the group's "chat"; k3 keeps explicit false.
+		if entries[0].DisableImageGeneration == nil || *entries[0].DisableImageGeneration != DisableImageGenerationChat ||
+			entries[1].DisableImageGeneration == nil || *entries[1].DisableImageGeneration != DisableImageGenerationChat ||
+			entries[2].DisableImageGeneration == nil || *entries[2].DisableImageGeneration != DisableImageGenerationFalse {
+			t.Fatalf("flattened modes = [%v, %v, %v], want [chat, chat, false]",
+				entries[0].DisableImageGeneration, entries[1].DisableImageGeneration, entries[2].DisableImageGeneration)
+		}
+
+		// Setting k1 to explicit false keeps the single group with disable-image-generation="chat".
+		entries[0].DisableImageGeneration = ptrDisableImageGenMode(DisableImageGenerationFalse)
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantOverride := decodeGroups(t, `[{"name":"azure","base-url":"https://azure.test/v1","disable-image-generation":"chat","keys":[{"api-key":"k1","disable-image-generation":false},{"api-key":"k2"},{"api-key":"k3","disable-image-generation":false}]}]`)
+		if !reflect.DeepEqual(gateway.written, wantOverride) {
+			t.Fatalf("per-key override:\n got: %#v\nwant: %#v", gateway.written, wantOverride)
+		}
+
+		// Clearing k1 back to nil (inherit global) splits k1 into its own group because CPA v8
+		// cannot clear a non-nil group default on a single key inside the group.
+		entries[0].DisableImageGeneration = nil
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantSplit := decodeGroups(t, `[
+			{"name":"azure-2","base-url":"https://azure.test/v1","keys":[{"api-key":"k1"}]},
+			{"name":"azure","base-url":"https://azure.test/v1","disable-image-generation":"chat","keys":[{"api-key":"k2"},{"api-key":"k3","disable-image-generation":false}]}
+		]`)
+		if !reflect.DeepEqual(gateway.written, wantSplit) {
+			t.Fatalf("clear single key to global inherit:\n got: %#v\nwant: %#v", gateway.written, wantSplit)
+		}
+
+		// Clearing every key to nil keeps all keys in one group and drops the group field.
+		entries[1].DisableImageGeneration = nil
+		entries[2].DisableImageGeneration = nil
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantAllCleared := decodeGroups(t, `[{"name":"azure","base-url":"https://azure.test/v1","keys":[{"api-key":"k1"},{"api-key":"k2"},{"api-key":"k3"}]}]`)
+		if !reflect.DeepEqual(gateway.written, wantAllCleared) {
+			t.Fatalf("all keys cleared:\n got: %#v\nwant: %#v", gateway.written, wantAllCleared)
+		}
+	})
+
+	t.Run("explicit_false_group_survives_unrelated_edit", func(t *testing.T) {
+		stored := `[{"name":"enabled-group","base-url":"https://codex.test/v1","disable-image-generation":false,"keys":[{"api-key":"k1"},{"api-key":"k2"}]}]`
+		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1","disable-image-generation":false},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1","disable-image-generation":false}]}`
+		gateway := &groupsGateway{family: "codex", stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries[0].Headers = map[string]string{"X-Test": "1"}
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+			t.Fatal(err)
+		}
+		want := decodeGroups(t, `[{"name":"enabled-group","base-url":"https://codex.test/v1","disable-image-generation":false,"keys":[{"api-key":"k1","headers":{"X-Test":"1"}},{"api-key":"k2"}]}]`)
+		if !reflect.DeepEqual(gateway.written, want) {
+			t.Fatalf("explicit false group after unrelated edit:\n got: %#v\nwant: %#v", gateway.written, want)
+		}
+	})
+}
+
+func ptrDisableImageGenMode(m DisableImageGenerationMode) *DisableImageGenerationMode {
+	return &m
+}

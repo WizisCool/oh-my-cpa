@@ -29,7 +29,9 @@ import {
   EMPTY_RUNTIME_POLICY_DRAFT,
   buildBehavior,
   buildRuntimePolicy,
+  keyDisableImageGenerationEdit,
   readBehaviorDraft,
+  readDisableImageGenerationOverride,
   readRuntimePolicyDraft,
   runtimePolicyProblem,
   type BehaviorDraft,
@@ -846,6 +848,10 @@ export function useApiConnectionManagement({
           id: `key-edit-${i}`,
           connectionPool: readConnectionPoolDraft(k.connection_pool),
           storedConnectionPool: k.connection_pool,
+          disableImageGeneration: readDisableImageGenerationOverride(k.disable_image_generation),
+          storedDisableImageGeneration: k.disable_image_generation
+            ? readDisableImageGenerationOverride(k.disable_image_generation)
+            : undefined,
           storedIndex: k.index,
           apiKey: k.api_key || '',
           proxyUrl: k.proxy_url,
@@ -967,9 +973,15 @@ export function useApiConnectionManagement({
       return;
     }
 
+    const supportsDisableImageGeneration = family?.behaviorSwitches?.includes('disable_image_generation') ?? false;
     const keysPayload: SaveProviderKeyItem[] = formKeys.map((k) => ({
       api_key: k.apiKey || '',
       connection_pool: k.connectionPool ? connectionPoolEdit(k.connectionPool, k.storedConnectionPool) : undefined,
+      disable_image_generation: keyDisableImageGenerationEdit(
+        k.disableImageGeneration,
+        k.storedDisableImageGeneration,
+        supportsDisableImageGeneration,
+      ),
       proxy_url: k.proxyUrl || '',
       source_index: k.storedIndex,
       weight: k.weight,

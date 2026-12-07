@@ -47,9 +47,19 @@ export interface ProviderConnectionPoolGroup {
   defaults: ProviderConnectionPoolSettings | null;
 }
 
+/** CPA's four-state image generation setting (`false | true | "chat" | "passthrough"`). */
+export const DISABLE_IMAGE_GENERATION_MODES = ['false', 'true', 'chat', 'passthrough'] as const;
+export type DisableImageGenerationMode = (typeof DISABLE_IMAGE_GENERATION_MODES)[number];
+
+/** Codex connection/key override: `'inherit'` delegates to the enclosing scope (group -> global). */
+export const DISABLE_IMAGE_GENERATION_OVERRIDES = ['inherit', ...DISABLE_IMAGE_GENERATION_MODES] as const;
+export type DisableImageGenerationOverride = (typeof DISABLE_IMAGE_GENERATION_OVERRIDES)[number];
+
 export interface ProviderKeyEntry {
   connection_pool?: ProviderConnectionPoolSettings | null;
   effective_connection_pool?: ProviderConnectionPoolSettings | null;
+  /** Codex-only: stored per-key override for `disable-image-generation`. */
+  disable_image_generation?: DisableImageGenerationOverride;
   index: number;
   api_key: string;
   proxy_url?: string;
@@ -129,6 +139,8 @@ export interface ProviderBehavior {
   /** Codex and xAI: serve downstream WebSocket requests over the upstream WebSocket transport. */
   websockets?: boolean;
   codex_cloaking?: ProviderOverride;
+  /** Codex-only: connection-level override for `multimedia.disable-image-generation`. */
+  disable_image_generation?: DisableImageGenerationOverride;
   rebuild_mid_system_message?: boolean;
   /** Claude-only: trust the key's custom base URL with Anthropic native tool search. */
   native_tool_search?: boolean;
@@ -189,6 +201,8 @@ export interface ProviderItem {
 export interface SaveProviderKeyItem {
   /** Omit to keep, null to remove, {} to opt in with inherited/default fields. */
   connection_pool?: ProviderConnectionPoolSettings | null;
+  /** Codex-only: omit to keep, `'inherit'` to inherit group, or an explicit mode. */
+  disable_image_generation?: DisableImageGenerationOverride;
   api_key?: string;
   proxy_url?: string;
   source_index?: number;

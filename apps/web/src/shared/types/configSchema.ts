@@ -1,4 +1,8 @@
 import type { MessageKey } from '../i18n/catalog';
+import {
+  DISABLE_IMAGE_GENERATION_MODES,
+  type DisableImageGenerationMode,
+} from './providers';
 
 export type ConfigSectionId =
   | 'connectivity'
@@ -78,6 +82,18 @@ const KV_STORE_SYNC_MODE_LABELS: Record<KVStoreSyncMode, MessageKey> = {
   sync: 'cfg.kv_sync_mode_sync',
   batch: 'cfg.kv_sync_mode_batch',
   periodic: 'cfg.kv_sync_mode_periodic',
+};
+
+const DISABLE_IMAGE_GENERATION_MODE_LABELS: Record<DisableImageGenerationMode, MessageKey> = {
+  false: 'cfg.image_gen_enabled',
+  true: 'cfg.image_gen_disabled',
+  chat: 'cfg.image_gen_chat',
+  passthrough: 'cfg.image_gen_passthrough',
+};
+
+const DISABLE_IMAGE_GENERATION_YAML_VALUES: Partial<Record<DisableImageGenerationMode, boolean>> = {
+  false: false,
+  true: true,
 };
 
 export interface ConfigFieldOption {
@@ -828,12 +844,13 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     yamlPath: ['multimedia', 'disable-image-generation'],
     type: 'select',
     defaultValue: false,
-    options: [
-      { value: 'false', labelKey: 'cfg.image_gen_enabled', yamlValue: false },
-      { value: 'true', labelKey: 'cfg.image_gen_disabled', yamlValue: true },
-      { value: 'chat', labelKey: 'cfg.image_gen_chat' },
-      { value: 'passthrough', labelKey: 'cfg.image_gen_passthrough' },
-    ],
+    options: DISABLE_IMAGE_GENERATION_MODES.map((value) => ({
+      value,
+      labelKey: DISABLE_IMAGE_GENERATION_MODE_LABELS[value],
+      ...(value in DISABLE_IMAGE_GENERATION_YAML_VALUES
+        ? { yamlValue: DISABLE_IMAGE_GENERATION_YAML_VALUES[value] }
+        : {}),
+    })),
     keywords: ['image', 'dall-e', 'chat', 'passthrough'],
   },
   {

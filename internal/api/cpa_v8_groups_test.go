@@ -15,7 +15,8 @@ import (
 var providerGroupSharedFields = map[string]bool{
 	"base-url": true, "priority": true, "prefix": true, "proxy-url": true, "headers": true,
 	"models": true, "excluded-models": true, "disable-cooling": true, "request-retry": true,
-	"request-scoped-errors": true, "connection-pool": true,
+	"request-scoped-errors": true, "connection-pool": true, "allow-vertex-signatures": true,
+	"disable-image-generation": true,
 }
 
 // serveProviderGroups answers the v8 configuration routes a provider write

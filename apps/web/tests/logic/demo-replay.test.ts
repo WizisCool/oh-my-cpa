@@ -992,4 +992,59 @@ describe('sandbox verify cooldown behavior', () => {
   assert.equal(agUnknownPayload.quotas[0]?.recommendation.priority, 'low');
   assert.match(agUnknownPayload.quotas[0]?.recommendation.reason ?? '', /unknown/i);
   });
+
+  test('sandbox Codex key update keeps matched retained override and defaults new keys to inherit', async () => {
+    resetDemoSandbox();
+    const providersFetch = async (urlPath: string): Promise<Response> => {
+      if (urlPath.startsWith('/management/providers')) {
+        return new Response(JSON.stringify({
+          total: 1,
+          providers: [{
+            id: 'codex-0',
+            family: 'codex',
+            name: 'Azure Codex',
+            protocol: 'OpenAI Responses',
+            base_url: 'https://azure.test/v1',
+            disabled: false,
+            key_configured: true,
+            behavior: { disable_image_generation: 'inherit' },
+            key_entries: [
+              { index: 0, api_key: 'sk-a••••1111', disable_image_generation: 'false', weight: 1 },
+              { index: 1, api_key: 'sk-b••••2222', disable_image_generation: 'chat', weight: 1 },
+            ],
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+
+    // Delete key A (index 0), retain key B (source_index: 1), and add new key C (no source_index).
+    const updateRes = await interceptDemoRequest(
+      '/management/providers/codex-0?connection=true',
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          family: 'codex',
+          name: 'Azure Codex',
+          base_url: 'https://azure.test/v1',
+          keys: [
+            { api_key: '', source_index: 1, weight: 1 },
+            { api_key: 'sk-c-brand-new-3333', weight: 1 },
+          ],
+        }),
+      },
+      providersFetch,
+    );
+    assert.equal(updateRes?.status, 200);
+
+    const listRes = await interceptDemoRequest('/management/providers?include_keys=true&connection=true', { method: 'GET' }, providersFetch);
+    const listed = (await listRes!.json()) as {
+      providers: Array<{ id: string; key_entries?: Array<{ disable_image_generation?: string }> }>;
+    };
+    const codex = listed.providers.find((p) => p.id === 'codex-0');
+    assert.deepEqual(
+      codex?.key_entries?.map((k) => k.disable_image_generation),
+      ['chat', 'inherit'],
+    );
+  });
 });

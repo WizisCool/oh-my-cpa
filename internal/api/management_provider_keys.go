@@ -61,6 +61,9 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 		if err := policy.applyToConfigKey(&entry, req.DisableCooling); err != nil {
 			return nil, err
 		}
+		if item.DisableImageGeneration != "" && policy.capabilities.hasDisableImageGeneration {
+			entry.DisableImageGeneration, _ = parseDisableImageGenerationOverride(item.DisableImageGeneration)
+		}
 		keys = append(keys, entry)
 	}
 	if len(keys) == 0 {

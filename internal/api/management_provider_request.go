@@ -10,8 +10,12 @@ import (
 
 type SaveProviderKeyEntry struct {
 	ConnectionPool json.RawMessage `json:"connection_pool,omitempty"`
-	APIKey         string          `json:"api_key,omitempty"`
-	ProxyURL       string          `json:"proxy_url,omitempty"`
+	// DisableImageGeneration is codex-only: per-key override for
+	// disable-image-generation ("inherit", "false", "true", "chat", "passthrough").
+	// Omit to keep the stored per-key override untouched.
+	DisableImageGeneration string `json:"disable_image_generation,omitempty"`
+	APIKey                 string `json:"api_key,omitempty"`
+	ProxyURL               string `json:"proxy_url,omitempty"`
 	// SourceIndex names the row this draft was opened from. It keeps a rotated
 	// key tied to its stored settings without sending the old credential back.
 	SourceIndex *int `json:"source_index,omitempty"`

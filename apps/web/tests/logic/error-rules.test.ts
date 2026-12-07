@@ -17,6 +17,9 @@ import {
   buildBehavior,
   buildRuntimePolicy,
   countPolicyOverrides,
+  imageGenerationOverrideOptions,
+  keyDisableImageGenerationEdit,
+  readBehaviorDraft,
   readRuntimePolicyDraft,
   runtimePolicyProblem,
 } from '../../src/features/apiConnections/components/runtimePolicy.ts';
@@ -27,7 +30,11 @@ import {
   oauthErrorRuleProblem,
   validateOAuthErrorRuleDrafts,
 } from '../../src/features/oauth/credentials/oauthRequestScopedErrorsLogic.ts';
-import type { ProviderErrorRule, ProviderItem } from '../../src/shared/types/providers.ts';
+import {
+  DISABLE_IMAGE_GENERATION_MODES,
+  type ProviderErrorRule,
+  type ProviderItem,
+} from '../../src/shared/types/providers.ts';
 
 const storedRules: ProviderErrorRule[] = [
   { status: 429, match: ['quota'], match_regex: ['rate.?limit'], action: 'stop-and-cooldown' },
@@ -152,6 +159,54 @@ test('allow_vertex_signatures is gated exclusively to gemini and interactions fa
     ),
     1,
   );
+});
+
+test('disable_image_generation is gated exclusively to codex and preserves group/key diff semantics', () => {
+  const allowed = PROVIDER_FAMILIES
+    .filter((family) => family.behaviorSwitches?.includes('disable_image_generation'))
+    .map((family) => family.id);
+  assert.deepEqual(allowed, ['codex']);
+
+  // Group and key selectors both derive directly from the shared mode tuple after 'inherit'.
+  const groupOpts = imageGenerationOverrideOptions((key) => key, 'group');
+  const keyOpts = imageGenerationOverrideOptions((key) => key, 'key');
+  assert.deepEqual(groupOpts.map((opt) => opt.value), ['inherit', ...DISABLE_IMAGE_GENERATION_MODES]);
+  assert.deepEqual(keyOpts.map((opt) => opt.value), ['inherit', ...DISABLE_IMAGE_GENERATION_MODES]);
+  assert.equal(groupOpts[0].label, 'policy.override_inherit');
+  assert.equal(keyOpts[0].label, 'pool.inherit_fields');
+
+  // Explicit false is a real override (counted and emitted), while inherit is not counted.
+  assert.equal(
+    countPolicyOverrides(EMPTY_RUNTIME_POLICY_DRAFT, EMPTY_BEHAVIOR_DRAFT, ['disable_image_generation']),
+    0,
+  );
+  for (const mode of DISABLE_IMAGE_GENERATION_MODES) {
+    assert.equal(
+      countPolicyOverrides(
+        EMPTY_RUNTIME_POLICY_DRAFT,
+        { ...EMPTY_BEHAVIOR_DRAFT, disable_image_generation: mode },
+        ['disable_image_generation'],
+      ),
+      1,
+    );
+  }
+
+  // Same-family diff omits untouched group override and emits only changes.
+  const opened = readBehaviorDraft({ behavior: { disable_image_generation: 'chat' } } as ProviderItem);
+  assert.equal(opened.disable_image_generation, 'chat');
+  assert.equal(buildBehavior(opened, ['disable_image_generation'], opened), undefined);
+  assert.deepEqual(
+    buildBehavior({ ...opened, disable_image_generation: 'false' }, ['disable_image_generation'], opened),
+    { disable_image_generation: 'false' },
+  );
+
+  // Per-key override omits untouched state, sends 'inherit' to clear, and is always omitted for non-Codex.
+  assert.equal(keyDisableImageGenerationEdit('chat', 'chat', true), undefined);
+  assert.equal(keyDisableImageGenerationEdit('inherit', undefined, true), undefined);
+  assert.equal(keyDisableImageGenerationEdit('inherit', 'chat', true), 'inherit');
+  assert.equal(keyDisableImageGenerationEdit('false', 'inherit', true), 'false');
+  assert.equal(keyDisableImageGenerationEdit('false', 'inherit', false), undefined);
+  assert.equal(keyDisableImageGenerationEdit('inherit', 'chat', false), undefined);
 });
 
 test('the section count is the number of settings that depart from the defaults', () => {

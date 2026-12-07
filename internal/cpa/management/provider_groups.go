@@ -31,14 +31,15 @@ type keyGroupOrigin struct {
 var groupSharedFields = []string{
 	"base-url", "priority", "prefix", "proxy-url", "headers", "models",
 	"excluded-models", "disable-cooling", "request-retry", "request-scoped-errors",
-	"allow-vertex-signatures",
+	"allow-vertex-signatures", "disable-image-generation",
 }
 
 // keyZeroOverrides are the shared settings whose absence CPA reads as the zero
 // value, so a key can clear its group's value by stating that zero. The other
-// shared settings (disable-cooling, request-retry) are pointers in CPA, where
-// absent means "inherit the global setting" and no key-level value says that;
-// a key that clears one of them is moved into a group of its own instead.
+// shared settings (disable-cooling, request-retry, disable-image-generation)
+// are pointers in CPA, where absent means "inherit the global setting" and no
+// key-level value says that; a key that clears one of them is moved into a
+// group of its own instead.
 var keyZeroOverrides = map[string]any{
 	"priority":                float64(0),
 	"prefix":                  "",

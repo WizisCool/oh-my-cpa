@@ -5,12 +5,13 @@ import React from 'react';
 import { Input } from '@/shared/components/ui/input';
 import { Checkbox } from '@/shared/components/ui/checkbox';
 import { Segmented } from '@/shared/components/ui/segmented';
+import { Select } from '@/shared/components/ui/select';
 import { NumberInput } from '../../../shared/components/common/NumberInput';
 
 import { useT } from '../../../shared/i18n';
-import type { ProviderBehaviorSwitch, ProviderOverride } from '../../../shared/types/providers';
+import type { DisableImageGenerationOverride, ProviderBehaviorSwitch, ProviderOverride } from '../../../shared/types/providers';
 import { ErrorRulesEditor } from '../../../shared/components/policy/ErrorRulesEditor';
-import type { BehaviorDraft, RuntimePolicyDraft } from './runtimePolicy';
+import { imageGenerationOverrideOptions, type BehaviorDraft, type RuntimePolicyDraft } from './runtimePolicy';
 import styles from './ApiConnectionEditorDrawer.module.css';
 
 interface RuntimePolicySectionProps {
@@ -27,7 +28,7 @@ interface RuntimePolicySectionProps {
   showProblems: boolean;
 }
 
-const BOOLEAN_SWITCHES: { name: Exclude<ProviderBehaviorSwitch, 'codex_cloaking' | 'openapi' | 'openapi_location'>; labelKey: MessageKey; descKey: MessageKey }[] = [
+const BOOLEAN_SWITCHES: { name: Exclude<ProviderBehaviorSwitch, 'codex_cloaking' | 'disable_image_generation' | 'openapi' | 'openapi_location'>; labelKey: MessageKey; descKey: MessageKey }[] = [
   { name: 'alpha_search', labelKey: 'policy.alpha_search', descKey: 'policy.alpha_search_desc' },
   { name: 'websockets', labelKey: 'af.field_websockets', descKey: 'policy.websockets_desc' },
   { name: 'rebuild_mid_system_message', labelKey: 'policy.rebuild_mid_system', descKey: 'policy.rebuild_mid_system_desc' },
@@ -61,6 +62,7 @@ export function RuntimePolicySection({
     { value: 'enabled', label: t('policy.override_enabled') },
     { value: 'disabled', label: t('policy.override_disabled') },
   ];
+  const imageGenerationOptions = imageGenerationOverrideOptions(t, 'group');
   const isRetryInvalid = showProblems && policy.requestRetry !== null && policy.requestRetry < 0;
 
   return (
@@ -102,6 +104,24 @@ export function RuntimePolicySection({
             onChange={(value) => onBehaviorChange((prev) => ({ ...prev, codex_cloaking: value }))}
           />
           <div className={styles['policy-desc']}>{t('policy.codex_cloaking_desc')}</div>
+        </div>
+      )}
+
+      {behaviorSwitches.includes('disable_image_generation') && (
+        <div className={styles['policy-field']}>
+          <label className={styles['item-field-label']} htmlFor="api-connection-policy-image-generation">
+            {t('policy.image_generation')}
+          </label>
+          <Select
+            id="api-connection-policy-image-generation"
+            className={styles['full-width']}
+            value={behavior.disable_image_generation}
+            options={imageGenerationOptions}
+            onChange={(value: DisableImageGenerationOverride) =>
+              onBehaviorChange((prev) => ({ ...prev, disable_image_generation: value }))
+            }
+          />
+          <div className={styles['policy-desc']}>{t('policy.image_generation_desc')}</div>
         </div>
       )}
 

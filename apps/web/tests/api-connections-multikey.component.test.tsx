@@ -136,6 +136,87 @@ it('saves only the edited connection pool layer', async () => {
   } finally { view.unmount(); }
 });
 
+it('edits Codex group and per-key disable_image_generation independently without rewriting untouched siblings', async () => {
+  const api = installOmcApi();
+  api.on('PUT', '/management/providers/codex-0', () => ({ status: 'ok', family: 'codex', id: 'codex-0' }));
+
+  function CodexImageGenEditor() {
+    const t = useT();
+    const icons = useApiConnectionIconOverrides();
+    const editor = useApiConnectionManagement({ ...icons, t, toast, settleApiConnectionRow: () => {} });
+    return <>
+      <button onClick={() => {
+        editor.handleOpenEdit({
+          id: 'codex-0',
+          family: 'codex',
+          name: 'Azure Codex',
+          protocol: 'OpenAI Responses',
+          base_url: 'https://azure.test/v1',
+          disabled: false,
+          key_configured: true,
+          auth_index: 'cx-1',
+          auth_indexes: ['cx-1', 'cx-2'],
+          membership_tokens: ['cx-1', 'cx-2'],
+          behavior: {
+            websockets: false,
+            alpha_search: false,
+            codex_cloaking: 'inherit',
+            disable_image_generation: 'chat',
+          },
+          key_entries: [
+            { index: 0, api_key: 'fixture-key-one', disable_image_generation: 'false', proxy_url: '', weight: 1 },
+            { index: 1, api_key: 'fixture-key-two', disable_image_generation: 'passthrough', proxy_url: '', weight: 1 },
+          ],
+        });
+      }}>Open Codex</button>
+      <ApiConnectionEditorDrawer {...editor} familyDisplayNames={{}} />
+    </>;
+  }
+
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const view = renderWithOmc(<CodexImageGenEditor />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open Codex' }));
+    // Expand Runtime policy section and change the group default Select from "chat" to "true".
+    fireEvent.click(screen.getByRole('button', { name: /Runtime policy/i }));
+    const groupSelect = document.getElementById('api-connection-policy-image-generation') as HTMLElement;
+    expect(groupSelect).toBeTruthy();
+    fireEvent.click(groupSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /Disabled everywhere/i }));
+
+    // Expand Key #1 and reset its per-key override Select from "false" back to "Inherit".
+    fireEvent.click(screen.getByRole('button', { name: /^Key #1/ }));
+    const imageGenSelects = screen.getAllByRole('combobox', { name: 'Image generation' });
+    const keyOneSelect = imageGenSelects.find((el) => el.id !== 'api-connection-policy-image-generation')!;
+    expect(keyOneSelect).toBeTruthy();
+    fireEvent.click(keyOneSelect);
+    fireEvent.click(await screen.findByRole('option', { name: 'Inherit' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.writes('/providers/codex-0')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const firstWrite = api.writes('/providers/codex-0')[0].body as Record<string, unknown>;
+    expect(firstWrite.behavior).toEqual({ disable_image_generation: 'true' });
+    const firstKeys = firstWrite.keys as Record<string, unknown>[];
+    expect(firstKeys[0].disable_image_generation).toBe('inherit');
+    expect(firstKeys[1].disable_image_generation).toBeUndefined();
+
+    // Switching away from codex via the protocol selector hides the controls and omits both overrides.
+    fireEvent.click(screen.getByRole('button', { name: 'Open Codex' }));
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Driver / Protocol' }));
+    fireEvent.click(await screen.findByRole('option', { name: /Anthropic Messages/i }));
+    expect(document.getElementById('api-connection-policy-image-generation')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.writes('/providers/codex-0')).toHaveLength(2));
+    const moveWrite = api.writes('/providers/codex-0')[1].body as Record<string, unknown>;
+    expect((moveWrite.behavior as Record<string, unknown> | undefined)?.disable_image_generation).toBeUndefined();
+    const moveKeys = moveWrite.keys as Record<string, unknown>[];
+    expect(moveKeys[0].disable_image_generation).toBeUndefined();
+    expect(moveKeys[1].disable_image_generation).toBeUndefined();
+  } finally { view.unmount(); }
+});
+
 it('reads official DeepSeek and OpenRouter balances from a collapsed editor group', async () => {
   const api = installOmcApi();
   const balanceBodies: Record<string, unknown>[] = [];
