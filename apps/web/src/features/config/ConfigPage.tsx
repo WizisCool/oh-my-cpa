@@ -340,9 +340,12 @@ export const ConfigPage: React.FC = () => {
             </ActionMenu>
           </div>
           {viewMode === 'visual' && (
-            <SearchInput size="sm" className="config-search-input"
+            <SearchInput
+              className="config-search-input"
               label={t('cfg.search_placeholder')}
-              value={searchQuery} onChange={setSearchQuery} />
+              value={searchQuery}
+              onChange={setSearchQuery}
+            />
           )}
         </div>
       ) : (
