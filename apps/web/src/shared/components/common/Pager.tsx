@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import ChevronLeft from 'kubai-icons-react/line/icons/chevron-left';
+import ChevronRight from 'kubai-icons-react/line/icons/chevron-right';
 import { cn } from '@/shared/lib/utils';
 
 export interface PagerProps {
@@ -59,13 +60,13 @@ export function Pager({
         className={cn('pager inline-flex items-center gap-2 text-caption text-muted-foreground tabular-nums', className)}
       >
         <button type="button" aria-label="Previous page" disabled={safePage <= 1} onClick={() => go(safePage - 1)} className={navBtnClass}>
-          <ChevronLeft className="size-3.5" />
+          <ChevronLeft trigger="none" className="size-3.5" />
         </button>
         <span className="px-1 text-caption text-foreground">
           {safePage} / {totalPages}
         </span>
         <button type="button" aria-label="Next page" disabled={safePage >= totalPages} onClick={() => go(safePage + 1)} className={navBtnClass}>
-          <ChevronRight className="size-3.5" />
+          <ChevronRight trigger="none" className="size-3.5" />
         </button>
       </nav>
     );
@@ -84,7 +85,7 @@ export function Pager({
       )}
     >
       <button type="button" aria-label="Previous page" disabled={safePage <= 1} onClick={() => go(safePage - 1)} className={navBtnClass}>
-        <ChevronLeft className="size-3.5" />
+        <ChevronLeft trigger="none" className="size-3.5" />
       </button>
       {pages.map((entry) =>
         typeof entry === 'string' ? (
@@ -110,7 +111,7 @@ export function Pager({
         ),
       )}
       <button type="button" aria-label="Next page" disabled={safePage >= totalPages} onClick={() => go(safePage + 1)} className={navBtnClass}>
-        <ChevronRight className="size-3.5" />
+        <ChevronRight trigger="none" className="size-3.5" />
       </button>
       {hasQuickJumper ? (
         <input

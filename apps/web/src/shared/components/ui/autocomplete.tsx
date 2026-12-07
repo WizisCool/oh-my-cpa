@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Autocomplete as AutocompletePrimitive } from '@base-ui/react/autocomplete';
-import { X } from 'lucide-react';
+import X from 'kubai-icons-react/line/icons/x';
 import { cn } from '@/shared/lib/utils';
 import { LineSlot } from '@/shared/components/ui/line-slot';
 import { DropdownCaret } from '@/shared/components/ui/dropdown-caret';
@@ -472,7 +472,7 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
           <span className={cn('inline-flex shrink-0 items-center gap-1', !showCaret && 'pr-2')}>
             {allowClear && currentValue !== '' && !disabled ? (
               <AutocompleteClear aria-label={clearLabel}>
-                <X className="size-3" />
+                <X trigger="none" className="size-3" />
               </AutocompleteClear>
             ) : null}
             {suffix !== undefined ? (

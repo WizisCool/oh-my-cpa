@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
-import { X } from 'lucide-react';
+import X from 'kubai-icons-react/line/icons/x';
 import { cn } from '@/shared/lib/utils';
 import { OVERLAY_Z } from './overlay-z';
 
@@ -81,7 +81,7 @@ export function DialogContent({
               aria-label={closeLabel}
               className="absolute top-4 right-4 inline-flex size-8 items-center justify-center rounded-md border-0 bg-transparent p-0 text-fg-2 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:shadow-focus cursor-pointer transition-colors [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-1 [@media(pointer:coarse)]:before:content-['']"
             >
-              <X className="size-4" aria-hidden="true" />
+              <X trigger="none" className="size-4" aria-hidden="true" />
             </DialogClose>
           )}
         </DialogPopup>

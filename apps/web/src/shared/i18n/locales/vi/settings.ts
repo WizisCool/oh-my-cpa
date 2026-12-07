@@ -144,6 +144,8 @@ export default {
   'omc.reduced_motion_desc': 'Giảm hiệu ứng của giao diện, biểu đồ và con số, đồng thời tắt cuộn mượt.',
   'omc.reduced_motion_on': 'Bật',
   'omc.reduced_motion_off': 'Tắt',
+  'omc.icon_motion': 'Hiệu ứng biểu tượng',
+  'omc.icon_motion_desc': 'Phát hiệu ứng khi di chuột vào biểu tượng thanh bên và thao tác.',
   'omc.font_ui': 'Phông giao diện',
   'omc.font_ui_desc': 'Nhãn, tiêu đề, văn bản nội dung và điều khiển',
   'omc.font_mono': 'Phông đơn cách',

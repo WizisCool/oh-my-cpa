@@ -144,6 +144,8 @@ export default {
   "omc.reduced_motion_desc": "Kurangkan animasi antara muka, carta dan nombor, serta matikan tatal lancar.",
   "omc.reduced_motion_on": "Hidup",
   "omc.reduced_motion_off": "Mati",
+  "omc.icon_motion": "Animasi ikon",
+  "omc.icon_motion_desc": "Mainkan animasi tudingan pada ikon bar sisi dan tindakan.",
   "omc.font_ui": "Fon antara muka",
   "omc.font_ui_desc": "Label, tajuk, teks badan dan kawalan",
   "omc.font_mono": "Fon monoruang",

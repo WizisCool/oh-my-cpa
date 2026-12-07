@@ -144,6 +144,8 @@ export default {
   'omc.reduced_motion_desc': "Reduce interface, chart and number animations, and turn off smooth scrolling.",
   'omc.reduced_motion_on': 'On',
   'omc.reduced_motion_off': 'Off',
+  'omc.icon_motion': 'Icon animations',
+  'omc.icon_motion_desc': 'Play hover animations on sidebar and action icons.',
   'omc.font_ui': 'Interface font',
   'omc.font_ui_desc': 'Labels, headings, body text and controls',
   'omc.font_mono': 'Monospace font',

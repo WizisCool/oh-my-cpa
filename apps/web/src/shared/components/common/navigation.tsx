@@ -1,4 +1,5 @@
 import {
+  ApiConnectionOutlined,
   ApiOutlined,
   BarChartOutlined,
   GaugeOutlined,
@@ -8,7 +9,6 @@ import {
   ShopOutlined,
   ToolOutlined,
   AuditOutlined,
-  CloudServerOutlined,
   CodeSandboxOutlined,
   ControlOutlined,
   DashboardOutlined,
@@ -39,26 +39,26 @@ import {
 export { PLUGIN_PAGE_ROUTE_PREFIX };
 
 const NAV_ENTRY_ICONS: Readonly<Record<string, React.ReactNode>> = {
-  '/dashboard': <DashboardOutlined />,
-  '/agent': <RobotOutlined />,
-  '/playground': <CodeSandboxOutlined />,
-  '/model-square': <BlockOutlined />,
-  '/api-connections': <CloudServerOutlined />,
-  '/oauth-management': <LoginOutlined />,
-  '/api-keys': <KeyOutlined />,
-  '/routing': <LayersOutlined />,
-  '/insights': <InsightsOutlined />,
-  '/trends': <LineChartOutlined />,
-  '/ranking': <TrophyOutlined />,
-  '/usage/events': <HistoryOutlined />,
-  '/pricing': <DollarOutlined />,
-  '/logs': <ProfileOutlined />,
-  '/audit': <AuditOutlined />,
-  '/plugins': <PuzzleOutlined />,
-  '/plugins/store': <ShopOutlined />,
-  '/config': <ControlOutlined />,
-  '/omc-settings': <SettingOutlined />,
-  '/system': <InfoCircleOutlined />,
+  '/dashboard': <DashboardOutlined trigger="parent" />,
+  '/agent': <RobotOutlined trigger="parent" />,
+  '/playground': <CodeSandboxOutlined trigger="parent" />,
+  '/model-square': <BlockOutlined trigger="parent" />,
+  '/api-connections': <ApiConnectionOutlined trigger="parent" />,
+  '/oauth-management': <LoginOutlined trigger="parent" />,
+  '/api-keys': <KeyOutlined trigger="parent" />,
+  '/routing': <LayersOutlined trigger="parent" />,
+  '/insights': <InsightsOutlined trigger="parent" />,
+  '/trends': <LineChartOutlined trigger="parent" />,
+  '/ranking': <TrophyOutlined trigger="parent" />,
+  '/usage/events': <HistoryOutlined trigger="parent" />,
+  '/pricing': <DollarOutlined trigger="parent" />,
+  '/logs': <ProfileOutlined trigger="parent" />,
+  '/audit': <AuditOutlined trigger="parent" />,
+  '/plugins': <PuzzleOutlined trigger="parent" />,
+  '/plugins/store': <ShopOutlined trigger="parent" />,
+  '/config': <ControlOutlined trigger="parent" />,
+  '/omc-settings': <SettingOutlined trigger="parent" />,
+  '/system': <InfoCircleOutlined trigger="parent" />,
 };
 
 /**
@@ -67,19 +67,19 @@ const NAV_ENTRY_ICONS: Readonly<Record<string, React.ReactNode>> = {
  * would then read as a shortcut to that page rather than as the group.
  */
 export const NAV_GROUP_ICONS: Readonly<Record<string, React.ReactNode>> = {
-  operate: <GaugeOutlined />,
-  gateway: <NodeIndexOutlined />,
-  observe: <BarChartOutlined />,
-  records: <ListOutlined />,
-  plugins: <ApiOutlined />,
-  control: <ToolOutlined />,
+  operate: <GaugeOutlined trigger="parent" />,
+  gateway: <NodeIndexOutlined trigger="parent" />,
+  observe: <BarChartOutlined trigger="parent" />,
+  records: <ListOutlined trigger="parent" />,
+  plugins: <ApiOutlined trigger="parent" />,
+  control: <ToolOutlined trigger="parent" />,
 };
 
 function toNavEntry(spec: NavEntrySpec): NavEntry {
   return {
     key: spec.key,
     labelKey: spec.labelKey,
-    icon: NAV_ENTRY_ICONS[spec.key] ?? <ProfileOutlined />,
+    icon: NAV_ENTRY_ICONS[spec.key] ?? <ProfileOutlined trigger="parent" />,
   };
 }
 
