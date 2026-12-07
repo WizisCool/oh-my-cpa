@@ -26,7 +26,7 @@ function isModelExcluded(model, patterns) {
   });
 }
 
-const GROUP_SHARED_FIELDS = new Set(['base-url', 'priority', 'prefix', 'proxy-url', 'headers', 'models', 'excluded-models', 'disable-cooling', 'request-retry', 'request-scoped-errors', 'connection-pool', 'allow-vertex-signatures']);
+const GROUP_SHARED_FIELDS = new Set(['base-url', 'priority', 'prefix', 'proxy-url', 'headers', 'models', 'excluded-models', 'disable-cooling', 'request-retry', 'request-scoped-errors', 'connection-pool', 'allow-vertex-signatures', 'disable-image-generation']);
 
 // groupEntries renders a flat credential list the way CPA renders a converted
 // pre-v8 file: one group per entry, without the runtime auth index.
@@ -72,7 +72,10 @@ function flattenGroups(family, groups, previous) {
     for (const [field, value] of Object.entries(group)) {
       if (field !== 'name' && field !== 'keys') entry[field] = value;
     }
-    return { ...entry, ...key, 'auth-index': indexOf(key['api-key']) };
+    for (const [field, value] of Object.entries(key)) {
+      if (value !== null && value !== undefined) entry[field] = value;
+    }
+    return { ...entry, 'auth-index': indexOf(key['api-key']) };
   }));
 }
 

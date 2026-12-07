@@ -1,6 +1,9 @@
 import type { ConnectionPoolDraft } from './connectionPool';
-import type { ProviderConnectionPoolSettings } from '../../../shared/types/providers';
-import type { ProviderItem } from '../../../shared/types/providers';
+import type {
+  DisableImageGenerationOverride,
+  ProviderConnectionPoolSettings,
+  ProviderItem,
+} from '../../../shared/types/providers';
 import type { ModelOptionsDraft } from './modelOptions';
 
 /**
@@ -21,6 +24,8 @@ export interface ApiConnectionListData {
 export interface FormKeyItem {
   connectionPool?: ConnectionPoolDraft;
   storedConnectionPool?: ProviderConnectionPoolSettings | null;
+  disableImageGeneration?: DisableImageGenerationOverride;
+  storedDisableImageGeneration?: DisableImageGenerationOverride;
   /** The key's index in the connection row this draft was opened from. */
   storedIndex?: number;
   id: string;

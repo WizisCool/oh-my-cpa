@@ -13,6 +13,7 @@ import {
   CONFIG_GROUPS,
   type ConfigFieldDefinition,
 } from '../../src/shared/types/configSchema.ts';
+import { DISABLE_IMAGE_GENERATION_MODES } from '../../src/shared/types/providers.ts';
 import { readOutline } from '../../src/features/config/components/outlineReading.ts';
 import { describeConfigSaveError } from '../../src/features/config/components/configSaveErrors.ts';
 import { ApiError } from '../../src/shared/api/client.ts';
@@ -275,6 +276,10 @@ test('State Machine: moving image generation from everywhere to chat-only stays 
   const currentDoc = parseDocument(serverYaml);
   const imageGeneration = schemaField('disableImageGeneration');
 
+  assert.deepEqual(
+    imageGeneration.options?.map((option) => option.value),
+    [...DISABLE_IMAGE_GENERATION_MODES],
+  );
   updateFieldWithBaseline(currentDoc, serverDoc, imageGeneration, 'chat');
   assert.equal(currentDoc.getIn(['multimedia', 'disable-image-generation']), 'chat');
   assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, ALL_CONFIG_FIELDS), false);

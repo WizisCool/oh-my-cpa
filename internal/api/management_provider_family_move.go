@@ -719,6 +719,7 @@ func buildNativeGroupFromStoredGroup(
 		if err := applyRawConnectionPoolEdit(destKey, item.entry.ConnectionPool); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
+		applyRawKeyDisableImageGeneration(destKey, item.entry.DisableImageGeneration, policy.capabilities)
 		applyRawKeyBehavior(destKey, policy)
 		if isNewKey && req.Disabled && allDisabled && !rawGroupHasExcludedAll(destRawGroup) {
 			destKey["excluded-models"] = []any{management.ExcludedAllPattern}
@@ -759,6 +760,9 @@ func filterCommonGroupFields(src map[string]any, caps providerPolicyCapabilities
 	if caps.hasAllowVertexSignatures {
 		allowed = append(allowed, "allow-vertex-signatures")
 	}
+	if caps.hasDisableImageGeneration {
+		allowed = append(allowed, "disable-image-generation")
+	}
 	for _, field := range allowed {
 		if val, ok := src[field]; ok && val != nil {
 			cloned := management.DeepCloneJSONMap(map[string]any{field: val})
@@ -782,6 +786,9 @@ func filterCommonKeyFields(src map[string]any, targetFamily string, caps provide
 	}
 	if caps.hasAllowVertexSignatures {
 		allowed = append(allowed, "allow-vertex-signatures")
+	}
+	if caps.hasDisableImageGeneration {
+		allowed = append(allowed, "disable-image-generation")
 	}
 	for _, field := range allowed {
 		if val, ok := src[field]; ok && val != nil {
@@ -961,6 +968,7 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 		if err := applyRawConnectionPoolEdit(destKey, item.entry.ConnectionPool); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
+		applyRawKeyDisableImageGeneration(destKey, item.entry.DisableImageGeneration, policy.capabilities)
 		applyRawKeyBehavior(destKey, policy)
 		destRawKeys = append(destRawKeys, destKey)
 	}
@@ -1144,6 +1152,15 @@ func (h *Handler) convertLegacyProviderFamily(
 			// only the target behavior is reapplied, not the shared policy that
 			// the key's explicit retry/cooling/error overrides just replaced.
 			policy.applyBehaviorToConfigKey(&key)
+		}
+		if submitted.DisableImageGeneration != "" && policy.capabilities.hasDisableImageGeneration {
+			if submitted.DisableImageGeneration == providerOverrideInherit {
+				if policy.behavior == nil || policy.behavior.DisableImageGeneration == "" {
+					key.DisableImageGeneration = nil
+				}
+			} else {
+				key.DisableImageGeneration, _ = parseDisableImageGenerationOverride(submitted.DisableImageGeneration)
+			}
 		}
 		old.CopyConnectionPoolTo(&key)
 		keyPool := submitted.ConnectionPool

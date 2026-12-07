@@ -1,6 +1,7 @@
 package management
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,123 @@ import (
 	"reflect"
 	"strings"
 )
+
+// DisableImageGenerationMode is CPA's four-state disable-image-generation
+// setting for Codex API keys and groups (CPA v8.1.18+): false (enabled),
+// true (disabled everywhere), "chat" (disabled in chat only), or
+// "passthrough" (forward client payload unchanged). A nil pointer inherits
+// from the enclosing scope (group -> global).
+type DisableImageGenerationMode string
+
+const (
+	DisableImageGenerationFalse       DisableImageGenerationMode = "false"
+	DisableImageGenerationTrue        DisableImageGenerationMode = "true"
+	DisableImageGenerationChat        DisableImageGenerationMode = "chat"
+	DisableImageGenerationPassthrough DisableImageGenerationMode = "passthrough"
+)
+
+// WireValue returns the exact JSON/YAML scalar CPA expects for this mode
+// (boolean false/true or string "chat"/"passthrough").
+func (m DisableImageGenerationMode) WireValue() any {
+	switch m {
+	case DisableImageGenerationFalse:
+		return false
+	case DisableImageGenerationTrue:
+		return true
+	case DisableImageGenerationChat:
+		return "chat"
+	case DisableImageGenerationPassthrough:
+		return "passthrough"
+	default:
+		return false
+	}
+}
+
+func (m DisableImageGenerationMode) MarshalJSON() ([]byte, error) {
+	switch m {
+	case DisableImageGenerationFalse:
+		return []byte("false"), nil
+	case DisableImageGenerationTrue:
+		return []byte("true"), nil
+	case DisableImageGenerationChat:
+		return json.Marshal("chat")
+	case DisableImageGenerationPassthrough:
+		return json.Marshal("passthrough")
+	default:
+		return nil, fmt.Errorf("invalid disable-image-generation mode %q", string(m))
+	}
+}
+
+func (m *DisableImageGenerationMode) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*m = DisableImageGenerationFalse
+		return nil
+	}
+	var b bool
+	if err := json.Unmarshal(trimmed, &b); err == nil {
+		if b {
+			*m = DisableImageGenerationTrue
+		} else {
+			*m = DisableImageGenerationFalse
+		}
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err != nil {
+		return fmt.Errorf("invalid disable-image-generation value")
+	}
+	parsed, ok := parseDisableImageGenerationString(s)
+	if !ok {
+		return fmt.Errorf("invalid disable-image-generation value %q", s)
+	}
+	*m = parsed
+	return nil
+}
+
+// ParseDisableImageGenerationWire decodes a generic JSON/YAML map value read
+// from a CPA v8 configuration group or key. Nil reports (nil, true) for inherit.
+func ParseDisableImageGenerationWire(raw any) (*DisableImageGenerationMode, bool) {
+	switch typed := raw.(type) {
+	case nil:
+		return nil, true
+	case bool:
+		mode := DisableImageGenerationFalse
+		if typed {
+			mode = DisableImageGenerationTrue
+		}
+		return &mode, true
+	case string:
+		mode, ok := parseDisableImageGenerationString(typed)
+		if !ok {
+			return nil, false
+		}
+		return &mode, true
+	case DisableImageGenerationMode:
+		mode, ok := parseDisableImageGenerationString(string(typed))
+		if !ok {
+			return nil, false
+		}
+		return &mode, true
+	default:
+		return nil, false
+	}
+}
+
+func parseDisableImageGenerationString(raw string) (DisableImageGenerationMode, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "false", "0", "off", "no":
+		return DisableImageGenerationFalse, true
+	case "true", "1", "on", "yes":
+		return DisableImageGenerationTrue, true
+	case "chat":
+		return DisableImageGenerationChat, true
+	case "passthrough":
+		return DisableImageGenerationPassthrough, true
+	default:
+		return "", false
+	}
+}
 
 // ConfigKeyFamily names one of CPA's `{family}-api-key` credential lists.
 //
@@ -91,8 +209,11 @@ type ConfigAPIKey struct {
 	Interactions bool `json:"interactions,omitempty"`
 	// DisableCodexCloaking overrides the global Codex cloaking switch; nil
 	// inherits it.
-	DisableCodexCloaking    *bool `json:"disable-codex-cloaking,omitempty"`
-	RebuildMidSystemMessage bool  `json:"rebuild-mid-system-message,omitempty"`
+	DisableCodexCloaking *bool `json:"disable-codex-cloaking,omitempty"`
+	// DisableImageGeneration overrides the global multimedia.disable-image-generation
+	// mode for Codex credentials (CPA v8.1.18+); nil inherits the enclosing scope.
+	DisableImageGeneration  *DisableImageGenerationMode `json:"disable-image-generation,omitempty"`
+	RebuildMidSystemMessage bool                        `json:"rebuild-mid-system-message,omitempty"`
 	// NativeToolSearch trusts a Claude key's custom base URL with Anthropic
 	// native tool search for Codex tool_search (CPA v8.0.24+); it takes effect
 	// only while upstream.claude.tool-search is on.

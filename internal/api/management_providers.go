@@ -17,10 +17,14 @@ import (
 type ProviderKeyEntryDTO struct {
 	ConnectionPool          *ProviderConnectionPoolSettingsDTO `json:"connection_pool"`
 	EffectiveConnectionPool *ProviderConnectionPoolSettingsDTO `json:"effective_connection_pool"`
-	Index                   int                                `json:"index"`
-	APIKey                  string                             `json:"api_key"`
-	ProxyURL                string                             `json:"proxy_url,omitempty"`
-	Weight                  *int                               `json:"weight,omitempty"`
+	// DisableImageGeneration is codex-only: stored per-key override ("inherit",
+	// "false", "true", "chat", "passthrough"). Omitted for non-Codex families or
+	// runtime-only fallback reads where stored key ownership is unavailable.
+	DisableImageGeneration string `json:"disable_image_generation,omitempty"`
+	Index                  int    `json:"index"`
+	APIKey                 string `json:"api_key"`
+	ProxyURL               string `json:"proxy_url,omitempty"`
+	Weight                 *int   `json:"weight,omitempty"`
 }
 
 type ThinkingDTO struct {
@@ -228,6 +232,7 @@ func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.
 
 		models, modelEntries := configProviderModels(entry.Models)
 
+		keyDisableImageGen := rawKeyDisableImageGenerationState(rawAnchorKey, capabilities)
 		keyEntries := make([]ProviderKeyEntryDTO, 0)
 		var runtimeKeys []providerRuntimeKey
 		if strings.TrimSpace(entry.APIKey) != "" {
@@ -235,6 +240,7 @@ func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.
 			keyEntries = append(keyEntries, ProviderKeyEntryDTO{
 				ConnectionPool:          providerPoolSettingsDTO(pool.Override),
 				EffectiveConnectionPool: providerPoolSettingsDTO(pool.Effective),
+				DisableImageGeneration:  keyDisableImageGen,
 				Index:                   0,
 				APIKey:                  entry.APIKey,
 				ProxyURL:                entry.ProxyURL,
@@ -448,10 +454,20 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher 
 				} else {
 					item.Headers = nil
 				}
-				if shared.Behavior != nil && item.Behavior != nil && shared.Behavior.AllowVertexSignatures != nil {
+				if shared.Behavior != nil && item.Behavior != nil {
 					behavior := *item.Behavior
-					behavior.AllowVertexSignatures = shared.Behavior.AllowVertexSignatures
-					item.Behavior = &behavior
+					changed := false
+					if shared.Behavior.AllowVertexSignatures != nil {
+						behavior.AllowVertexSignatures = shared.Behavior.AllowVertexSignatures
+						changed = true
+					}
+					if shared.Behavior.DisableImageGeneration != "" {
+						behavior.DisableImageGeneration = shared.Behavior.DisableImageGeneration
+						changed = true
+					}
+					if changed {
+						item.Behavior = &behavior
+					}
 				}
 			} else if !includeKeys && item.Family != openAICompatibilityFamily {
 				item.BaseURL = security.PublicURL(item.BaseURL)

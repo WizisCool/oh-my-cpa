@@ -61,6 +61,19 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 		if err := policy.applyToConfigKey(&entry, req.DisableCooling); err != nil {
 			return nil, err
 		}
+		if item.DisableImageGeneration != "" && policy.capabilities.hasDisableImageGeneration {
+			if item.DisableImageGeneration == providerOverrideInherit {
+				if policy.behavior == nil || policy.behavior.DisableImageGeneration == "" {
+					if groupDefaults, hasGroup, err := original.StoredGroupDefaults(); err == nil && hasGroup {
+						entry.DisableImageGeneration = groupDefaults.DisableImageGeneration
+					} else {
+						entry.DisableImageGeneration = nil
+					}
+				}
+			} else {
+				entry.DisableImageGeneration, _ = parseDisableImageGenerationOverride(item.DisableImageGeneration)
+			}
+		}
 		keys = append(keys, entry)
 	}
 	if len(keys) == 0 {

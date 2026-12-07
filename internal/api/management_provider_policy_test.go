@@ -630,3 +630,383 @@ func TestOpenAICompatibleKeyRotationPreservesStoredPool(t *testing.T) {
 		t.Fatal("group pool default changed")
 	}
 }
+
+func TestProviderCodexDisableImageGenerationGroupAndKeyRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	t.Run("grouped_read_and_independent_group_key_writes", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		var groups []map[string]any
+		if err := json.Unmarshal([]byte(`[{
+			"name": "azure-codex",
+			"base-url": "https://azure.test/v1",
+			"disable-image-generation": "chat",
+			"keys": [
+				{"api-key": "sk-c-1", "disable-image-generation": false},
+				{"api-key": "sk-c-2", "disable-image-generation": "passthrough"},
+				{"api-key": "sk-c-3"}
+			]
+		}]`), &groups); err != nil {
+			t.Fatal(err)
+		}
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{"codex": groups}
+		fixture.state.codexProviders = flattenGroups("codex", groups, []map[string]any{
+			{"api-key": "sk-c-1", "auth-index": "cx-1"},
+			{"api-key": "sk-c-2", "auth-index": "cx-2"},
+			{"api-key": "sk-c-3", "auth-index": "cx-3"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Grouped read with keys reports group default ("chat") without leaking key 0's override ("false"),
+		// and exposes each key's stored override independently.
+		_, revealedPayload := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?include_keys=true&connection=true")
+		// Assert exact snake_case wire field names independently of production DTO JSON tags.
+		var rawRevealed struct {
+			Providers []map[string]any `json:"providers"`
+		}
+		if err := json.Unmarshal(revealedPayload, &rawRevealed); err != nil {
+			t.Fatal(err)
+		}
+		var rawConn map[string]any
+		for _, item := range rawRevealed.Providers {
+			if item["id"] == "codex-0" {
+				rawConn = item
+				break
+			}
+		}
+		if rawConn == nil {
+			t.Fatalf("codex-0 not found in raw grouped providers: %#v", rawRevealed.Providers)
+		}
+		rawBehavior, _ := rawConn["behavior"].(map[string]any)
+		if rawBehavior["disable_image_generation"] != "chat" {
+			t.Fatalf("raw wire behavior = %#v, want disable_image_generation=\"chat\"", rawBehavior)
+		}
+		rawKeyEntries := anyList(rawConn["key_entries"])
+		wantWireKeys := []string{"false", "passthrough", "inherit"}
+		if len(rawKeyEntries) != len(wantWireKeys) {
+			t.Fatalf("raw wire key_entries = %#v, want %d entries", rawKeyEntries, len(wantWireKeys))
+		}
+		for i, want := range wantWireKeys {
+			entryMap, _ := rawKeyEntries[i].(map[string]any)
+			if got := entryMap["disable_image_generation"]; got != want {
+				t.Fatalf("raw wire key_entries[%d].disable_image_generation = %#v, want %q", i, got, want)
+			}
+		}
+
+		var revealed struct {
+			Providers []ProviderItemDTO `json:"providers"`
+		}
+		if err := json.Unmarshal(revealedPayload, &revealed); err != nil {
+			t.Fatal(err)
+		}
+		var conn ProviderItemDTO
+		foundConn := false
+		for _, item := range revealed.Providers {
+			if item.ID == "codex-0" {
+				conn = item
+				foundConn = true
+				break
+			}
+		}
+		if !foundConn {
+			t.Fatalf("codex-0 not found in grouped providers: %+v", revealed.Providers)
+		}
+		if conn.Behavior == nil || conn.Behavior.DisableImageGeneration != "chat" {
+			t.Fatalf("connection behavior = %+v, want disable_image_generation=chat", conn.Behavior)
+		}
+		if len(conn.KeyEntries) != 3 ||
+			conn.KeyEntries[0].DisableImageGeneration != "false" ||
+			conn.KeyEntries[1].DisableImageGeneration != "passthrough" ||
+			conn.KeyEntries[2].DisableImageGeneration != "inherit" {
+			t.Fatalf("key entries = %+v, want [false, passthrough, inherit]", conn.KeyEntries)
+		}
+
+		// Sanitized grouped read strips key entries while retaining the non-secret group default.
+		_, sanitizedPayload := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?include_keys=false&connection=true")
+		var sanitized struct {
+			Providers []ProviderItemDTO `json:"providers"`
+		}
+		if err := json.Unmarshal(sanitizedPayload, &sanitized); err != nil {
+			t.Fatal(err)
+		}
+		var sanitizedConn ProviderItemDTO
+		for _, item := range sanitized.Providers {
+			if item.ID == "codex-0" {
+				sanitizedConn = item
+				break
+			}
+		}
+		if sanitizedConn.Behavior == nil || sanitizedConn.Behavior.DisableImageGeneration != "chat" || len(sanitizedConn.KeyEntries) != 0 {
+			t.Fatalf("sanitized connection = %+v, want behavior=chat and nil key_entries", sanitizedConn)
+		}
+
+		// Updating only the group default keeps every per-key override intact.
+		groupUpdate := `{
+			"family": "codex",
+			"name": "Azure Codex",
+			"base_url": "https://azure.test/v1",
+			"expected_auth_indexes": ["cx-1", "cx-2", "cx-3"],
+			"behavior": {"disable_image_generation": "passthrough"},
+			"keys": [
+				{"api_key": "", "source_index": 0},
+				{"api_key": "", "source_index": 1},
+				{"api_key": "", "source_index": 2}
+			]
+		}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true", groupUpdate); resp.StatusCode != http.StatusOK {
+			t.Fatalf("group update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		gotGroup := fixture.state.storedGroups["codex"][0]
+		fixture.state.mu.Unlock()
+		gotKeys := anyList(gotGroup["keys"])
+		if gotGroup["disable-image-generation"] != "passthrough" ||
+			gotKeys[0].(map[string]any)["disable-image-generation"] != false ||
+			gotKeys[1].(map[string]any)["disable-image-generation"] != "passthrough" {
+			t.Fatalf("after group update stored group = %#v", gotGroup)
+		}
+		if _, has := gotKeys[2].(map[string]any)["disable-image-generation"]; has {
+			t.Fatalf("key 2 unexpectedly gained override: %#v", gotKeys[2])
+		}
+
+		// Updating per-key overrides without behavior preserves the group default and untouched sibling.
+		keyUpdate := `{
+			"family": "codex",
+			"name": "Azure Codex",
+			"base_url": "https://azure.test/v1",
+			"expected_auth_indexes": ["cx-1", "cx-2", "cx-3"],
+			"keys": [
+				{"api_key": "", "source_index": 0, "disable_image_generation": "inherit"},
+				{"api_key": "", "source_index": 1},
+				{"api_key": "", "source_index": 2, "disable_image_generation": "true"},
+				{"api_key": "sk-c-4"}
+			]
+		}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true", keyUpdate); resp.StatusCode != http.StatusOK {
+			t.Fatalf("key update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		gotGroup = fixture.state.storedGroups["codex"][0]
+		fixture.state.mu.Unlock()
+		gotKeys = anyList(gotGroup["keys"])
+		if gotGroup["disable-image-generation"] != "passthrough" {
+			t.Fatalf("group default changed during key edit: %#v", gotGroup)
+		}
+		if _, has := gotKeys[0].(map[string]any)["disable-image-generation"]; has {
+			t.Fatalf("key 0 did not clear to inherit: %#v", gotKeys[0])
+		}
+		if gotKeys[1].(map[string]any)["disable-image-generation"] != "passthrough" {
+			t.Fatalf("sibling key 1 override lost: %#v", gotKeys[1])
+		}
+		if gotKeys[2].(map[string]any)["disable-image-generation"] != true {
+			t.Fatalf("key 2 override = %#v, want bool true", gotKeys[2].(map[string]any)["disable-image-generation"])
+		}
+		if _, has := gotKeys[3].(map[string]any)["disable-image-generation"]; has {
+			t.Fatalf("new key 3 should inherit group rather than copying sibling override: %#v", gotKeys[3])
+		}
+
+		// Clearing the group default to inherit deletes only the group field and keeps explicit key overrides.
+		clearGroup := `{
+			"family": "codex",
+			"name": "Azure Codex",
+			"base_url": "https://azure.test/v1",
+			"expected_auth_indexes": ["cx-1", "cx-2", "cx-3", "` + fmt.Sprint(fixture.state.codexProviders[3]["auth-index"]) + `"],
+			"behavior": {"disable_image_generation": "inherit"}
+		}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true", clearGroup); resp.StatusCode != http.StatusOK {
+			t.Fatalf("clear group update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		gotGroup = fixture.state.storedGroups["codex"][0]
+		fixture.state.mu.Unlock()
+		if _, has := gotGroup["disable-image-generation"]; has {
+			t.Fatalf("group disable-image-generation not cleared: %#v", gotGroup)
+		}
+		gotKeys = anyList(gotGroup["keys"])
+		if gotKeys[1].(map[string]any)["disable-image-generation"] != "passthrough" || gotKeys[2].(map[string]any)["disable-image-generation"] != true {
+			t.Fatalf("key overrides lost when clearing group default: %#v", gotKeys)
+		}
+
+		// When a Codex group omits disable-image-generation while its first key sets true,
+		// grouped read must report group default="inherit" and key 0="true" (never promoting key 0 to group).
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups["codex"] = []map[string]any{{
+			"name":     "omit-group",
+			"base-url": "https://azure.test/v1",
+			"keys": []any{
+				map[string]any{"api-key": "sk-c-1", "disable-image-generation": true},
+				map[string]any{"api-key": "sk-c-2"},
+			},
+		}}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "sk-c-1", "auth-index": "cx-1"},
+			{"api-key": "sk-c-2", "auth-index": "cx-2"},
+		})
+		fixture.state.mu.Unlock()
+		_, omittedGroupPayload := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?include_keys=true&connection=true")
+		var omittedGroupResp struct {
+			Providers []ProviderItemDTO `json:"providers"`
+		}
+		if err := json.Unmarshal(omittedGroupPayload, &omittedGroupResp); err != nil {
+			t.Fatal(err)
+		}
+		var omittedConn ProviderItemDTO
+		for _, item := range omittedGroupResp.Providers {
+			if item.ID == "codex-0" {
+				omittedConn = item
+				break
+			}
+		}
+		if omittedConn.Behavior == nil || omittedConn.Behavior.DisableImageGeneration != "inherit" {
+			t.Fatalf("omitted group behavior = %+v, want disable_image_generation=inherit", omittedConn.Behavior)
+		}
+		if len(omittedConn.KeyEntries) != 2 ||
+			omittedConn.KeyEntries[0].DisableImageGeneration != "true" ||
+			omittedConn.KeyEntries[1].DisableImageGeneration != "inherit" {
+			t.Fatalf("omitted group key entries = %+v, want [true, inherit]", omittedConn.KeyEntries)
+		}
+	})
+
+	t.Run("create_writes_exact_bool_false_and_key_override", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.codexProviders = nil
+		fixture.state.storedGroups = map[string][]map[string]any{}
+		fixture.state.mu.Unlock()
+
+		createBody := `{
+			"family": "codex",
+			"name": "Codex Images",
+			"base_url": "https://codex.test/v1",
+			"behavior": {"disable_image_generation": "false"},
+			"keys": [
+				{"api_key": "sk-new-1"},
+				{"api_key": "sk-new-2", "disable_image_generation": "chat"}
+			]
+		}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint, createBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("create = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		groups := fixture.state.storedGroups["codex"]
+		fixture.state.mu.Unlock()
+		if len(groups) != 1 || groups[0]["disable-image-generation"] != false {
+			t.Fatalf("created codex group = %#v, want explicit bool false on group", groups)
+		}
+		keys := anyList(groups[0]["keys"])
+		if _, has := keys[0].(map[string]any)["disable-image-generation"]; has {
+			t.Fatalf("key 0 should inherit group default: %#v", keys[0])
+		}
+		if keys[1].(map[string]any)["disable-image-generation"] != "chat" {
+			t.Fatalf("key 1 = %#v, want chat override", keys[1])
+		}
+	})
+
+	t.Run("legacy_positional_update_preserves_group_and_sibling", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		var groups []map[string]any
+		if err := json.Unmarshal([]byte(`[{
+			"name": "azure-codex",
+			"base-url": "https://azure.test/v1",
+			"disable-image-generation": "chat",
+			"keys": [{"api-key": "sk-leg-1"}, {"api-key": "sk-leg-2"}]
+		}]`), &groups); err != nil {
+			t.Fatal(err)
+		}
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{"codex": groups}
+		fixture.state.codexProviders = flattenGroups("codex", groups, []map[string]any{
+			{"api-key": "sk-leg-1", "auth-index": "lg-1"},
+			{"api-key": "sk-leg-2", "auth-index": "lg-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		body := `{"family":"codex","name":"Azure","base_url":"https://azure.test/v1","keys":[{"api_key":""}],"behavior":{"disable_image_generation":"false"}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0", body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("legacy update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		gotGroups := fixture.state.storedGroups["codex"]
+		fixture.state.mu.Unlock()
+		if len(gotGroups) != 1 || gotGroups[0]["disable-image-generation"] != "chat" {
+			t.Fatalf("stored groups = %#v, want single group keeping chat", gotGroups)
+		}
+		keys := anyList(gotGroups[0]["keys"])
+		if keys[0].(map[string]any)["disable-image-generation"] != false {
+			t.Fatalf("key 0 = %#v, want explicit false override", keys[0])
+		}
+		if _, has := keys[1].(map[string]any)["disable-image-generation"]; has {
+			t.Fatalf("key 1 = %#v, want inherited chat without redundant key field", keys[1])
+		}
+
+		// Sending per-key disable_image_generation="inherit" on a positional update restores
+		// group inheritance ("chat") without splitting the key out of its group.
+		inheritBody := `{"family":"codex","name":"Azure","base_url":"https://azure.test/v1","keys":[{"api_key":"","disable_image_generation":"inherit"}]}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0", inheritBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("legacy inherit update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		gotGroups = fixture.state.storedGroups["codex"]
+		fixture.state.mu.Unlock()
+		if len(gotGroups) != 1 || gotGroups[0]["disable-image-generation"] != "chat" {
+			t.Fatalf("after per-key inherit stored groups = %#v, want single group keeping chat", gotGroups)
+		}
+		keys = anyList(gotGroups[0]["keys"])
+		for i, k := range keys {
+			if _, has := k.(map[string]any)["disable-image-generation"]; has {
+				t.Fatalf("key %d = %#v, want key inheriting group without override", i, k)
+			}
+		}
+	})
+
+	t.Run("rejects_invalid_values_and_non_codex_families_before_writing", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.codexProviders = []map[string]any{{"api-key": "sk-cx", "auth-index": "cx-1", "base-url": "https://codex.test/v1"}}
+		*fixture.state.providerList("claude") = []map[string]any{{"api-key": "sk-cl", "auth-index": "cl-1", "base-url": "https://claude.test"}}
+		*fixture.state.providerList("gemini") = []map[string]any{{"api-key": "sk-gm", "auth-index": "gm-1"}}
+		*fixture.state.providerList("xai") = []map[string]any{{"api-key": "sk-xa", "auth-index": "xa-1", "base-url": "https://xai.test/v1"}}
+		*fixture.state.providerList("meta") = []map[string]any{{"api-key": "sk-mt", "auth-index": "mt-1", "base-url": "https://meta.test/v1"}}
+		*fixture.state.providerList("vertex") = []map[string]any{{"api-key": "sk-vx", "auth-index": "vx-1"}}
+		*fixture.state.providerList("interactions") = []map[string]any{{"api-key": "sk-in", "auth-index": "in-1"}}
+		fixture.state.oaiProviders = []map[string]any{{"name": "oai", "base-url": "https://oai.test/v1", "api-key-entries": []any{map[string]any{"api-key": "sk-oai", "auth-index": "oa-1"}}}}
+		fixture.state.mu.Unlock()
+
+		for _, bad := range []string{"invalid", "enabled", "yes", "CHAT"} {
+			body := fmt.Sprintf(`{"family":"codex","name":"Codex","base_url":"https://codex.test/v1","behavior":{"disable_image_generation":%q}}`, bad)
+			if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true", body); resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("bad group value %q: got %d %s, want 400", bad, resp.StatusCode, payload)
+			}
+			keyBody := fmt.Sprintf(`{"family":"codex","name":"Codex","base_url":"https://codex.test/v1","keys":[{"api_key":"","source_index":0,"disable_image_generation":%q}]}`, bad)
+			if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true", keyBody); resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("bad key value %q: got %d %s, want 400", bad, resp.StatusCode, payload)
+			}
+		}
+
+		for _, tc := range []struct{ family, id string }{
+			{"claude", "claude-0"},
+			{"gemini", "gemini-0"},
+			{"interactions", "interactions-0"},
+			{"xai", "xai-0"},
+			{"meta", "meta-0"},
+			{"vertex", "vertex-0"},
+			{openAICompatibilityFamily, "openai-compat-0"},
+		} {
+			groupBody := fmt.Sprintf(`{"family":%q,"name":"P","base_url":"https://relay.test/v1","behavior":{"disable_image_generation":"chat"}}`, tc.family)
+			if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/"+tc.id+"?connection=true", groupBody); resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("%s group override: got %d %s, want 400", tc.family, resp.StatusCode, payload)
+			}
+			keyBody := fmt.Sprintf(`{"family":%q,"name":"P","base_url":"https://relay.test/v1","keys":[{"api_key":"","source_index":0,"disable_image_generation":"inherit"}]}`, tc.family)
+			if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/"+tc.id+"?connection=true", keyBody); resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("%s key override: got %d %s, want 400", tc.family, resp.StatusCode, payload)
+			}
+		}
+
+		fixture.state.mu.Lock()
+		defer fixture.state.mu.Unlock()
+		if fixture.state.putCount != 0 {
+			t.Fatalf("putCount = %d, want rejected requests never to reach CPA", fixture.state.putCount)
+		}
+	})
+}

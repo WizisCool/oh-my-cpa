@@ -1196,3 +1196,139 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 		}
 	})
 }
+
+func TestProviderProtocolChangeStripsOrAppliesCodexDisableImageGeneration(t *testing.T) {
+	t.Parallel()
+
+	t.Run("grouped_codex_to_claude_strips_group_and_key_overrides", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.claudeProviders = nil
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":                     "azure-codex",
+				"base-url":                 "https://relay.example.test/v1",
+				"disable-image-generation": "chat",
+				"keys": []any{
+					map[string]any{"api-key": "sk-cx-1", "disable-image-generation": false},
+					map[string]any{"api-key": "sk-cx-2", "disable-image-generation": "passthrough"},
+				},
+			}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "sk-cx-1", "auth-index": "cx-1"},
+			{"api-key": "sk-cx-2", "auth-index": "cx-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Submitting disable_image_generation on a move out of codex is rejected before writing.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"claude","name":"Moved","base_url":"https://relay.example.test","expected_auth_indexes":["cx-1","cx-2"],"behavior":{"disable_image_generation":"chat"}}`)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("codex->claude with disable_image_generation = %d %s, want 400", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		if fixture.state.putCount != 0 {
+			fixture.state.mu.Unlock()
+			t.Fatalf("rejected move wrote to CPA: putCount=%d", fixture.state.putCount)
+		}
+		fixture.state.mu.Unlock()
+
+		// Valid move codex -> claude strips disable-image-generation from group and every key.
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"claude","name":"Moved Claude","base_url":"https://relay.example.test","expected_auth_indexes":["cx-1","cx-2"],"keys":[{"api_key":"","source_index":0},{"api_key":"","source_index":1}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("codex->claude move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		claudeGroups := fixture.state.storedGroups["claude"]
+		fixture.state.mu.Unlock()
+		if len(claudeGroups) != 1 {
+			t.Fatalf("claudeGroups = %#v, want 1", claudeGroups)
+		}
+		if _, has := claudeGroups[0]["disable-image-generation"]; has {
+			t.Fatalf("claude group retained disable-image-generation: %#v", claudeGroups[0])
+		}
+		for i, rawKey := range anyList(claudeGroups[0]["keys"]) {
+			if _, has := rawKey.(map[string]any)["disable-image-generation"]; has {
+				t.Fatalf("claude key %d retained disable-image-generation: %#v", i, rawKey)
+			}
+		}
+	})
+
+	t.Run("grouped_codex_to_openai_compat_strips_overrides_and_back_applies_them", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.oaiProviders = nil
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":                     "azure-codex",
+				"base-url":                 "https://relay.example.test/v1",
+				"disable-image-generation": true,
+				"keys": []any{
+					map[string]any{"api-key": "sk-cx-1", "disable-image-generation": false},
+					map[string]any{"api-key": "sk-cx-2"},
+				},
+			}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "sk-cx-1", "auth-index": "cx-1"},
+			{"api-key": "sk-cx-2", "auth-index": "cx-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		// codex -> openai-compatibility strips disable-image-generation cleanly.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"openai-compatibility","name":"Moved Compat","base_url":"https://relay.example.test/v1","expected_auth_indexes":["cx-1","cx-2"],"keys":[{"api_key":"","source_index":0},{"api_key":"","source_index":1}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("codex->compat move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		oaiGroups := fixture.state.storedGroups[openAICompatibilityFamily]
+		oaiAuth0 := fmt.Sprint(anyList(fixture.state.oaiProviders[0]["api-key-entries"])[0].(map[string]any)["auth-index"])
+		oaiAuth1 := fmt.Sprint(anyList(fixture.state.oaiProviders[0]["api-key-entries"])[1].(map[string]any)["auth-index"])
+		fixture.state.mu.Unlock()
+		if len(oaiGroups) != 1 {
+			t.Fatalf("oaiGroups = %#v, want 1", oaiGroups)
+		}
+		if _, has := oaiGroups[0]["disable-image-generation"]; has {
+			t.Fatalf("openai-compatibility group retained disable-image-generation: %#v", oaiGroups[0])
+		}
+		for i, rawKey := range anyList(oaiGroups[0]["keys"]) {
+			if _, has := rawKey.(map[string]any)["disable-image-generation"]; has {
+				t.Fatalf("openai-compatibility key %d retained disable-image-generation: %#v", i, rawKey)
+			}
+		}
+
+		// openai-compatibility -> codex accepts and writes group + per-key disable_image_generation.
+		moveBack := fmt.Sprintf(`{
+			"family": "codex",
+			"name": "Back to Codex",
+			"base_url": "https://relay.example.test/v1",
+			"expected_name": "Moved Compat",
+			"expected_auth_indexes": [%q, %q],
+			"behavior": {"disable_image_generation": "false"},
+			"keys": [
+				{"api_key": "", "source_index": 0, "disable_image_generation": "chat"},
+				{"api_key": "", "source_index": 1}
+			]
+		}`, oaiAuth0, oaiAuth1)
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true", moveBack)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("compat->codex move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		codexGroups := fixture.state.storedGroups["codex"]
+		fixture.state.mu.Unlock()
+		if len(codexGroups) != 1 || codexGroups[0]["disable-image-generation"] != false {
+			t.Fatalf("moved back codex group = %#v, want explicit bool false on group", codexGroups)
+		}
+		movedKeys := anyList(codexGroups[0]["keys"])
+		if movedKeys[0].(map[string]any)["disable-image-generation"] != "chat" {
+			t.Fatalf("moved key 0 = %#v, want chat", movedKeys[0])
+		}
+		if _, has := movedKeys[1].(map[string]any)["disable-image-generation"]; has {
+			t.Fatalf("moved key 1 unexpectedly got override: %#v", movedKeys[1])
+		}
+	})
+}

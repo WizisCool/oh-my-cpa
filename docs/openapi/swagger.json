@@ -18171,6 +18171,10 @@
         "codex_cloaking": {
           "type": "string"
         },
+        "disable_image_generation": {
+          "description": "DisableImageGeneration is codex-only: overrides global\nmultimedia.disable-image-generation (\"inherit\", \"false\", \"true\", \"chat\", \"passthrough\").",
+          "type": "string"
+        },
         "interactions": {
           "description": "Interactions is vertex-only: native Vertex Interactions API routing.",
           "type": "boolean"
@@ -18407,6 +18411,10 @@
         },
         "connection_pool": {
           "$ref": "#/definitions/api.ProviderConnectionPoolSettingsDTO"
+        },
+        "disable_image_generation": {
+          "description": "DisableImageGeneration is codex-only: stored per-key override (\"inherit\",\n\"false\", \"true\", \"chat\", \"passthrough\"). Omitted for non-Codex families or\nruntime-only fallback reads where stored key ownership is unavailable.",
+          "type": "string"
         },
         "effective_connection_pool": {
           "$ref": "#/definitions/api.ProviderConnectionPoolSettingsDTO"
@@ -19413,6 +19421,10 @@
         },
         "connection_pool": {
           "type": "object"
+        },
+        "disable_image_generation": {
+          "description": "DisableImageGeneration is codex-only: per-key override for\ndisable-image-generation (\"inherit\", \"false\", \"true\", \"chat\", \"passthrough\").\nOmit to keep the stored per-key override untouched.",
+          "type": "string"
         },
         "proxy_url": {
           "type": "string"

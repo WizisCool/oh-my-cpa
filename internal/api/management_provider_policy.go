@@ -50,14 +50,17 @@ type ProviderRuntimePolicyDTO struct {
 // ProviderBehaviorDTO carries the request-behaviour switches a family has. A
 // field is present on a read only for a family that has it.
 type ProviderBehaviorDTO struct {
-	OpenAPI                 string  `json:"openapi,omitempty"`
-	OpenAPILocation         *string `json:"openapi_location,omitempty"`
-	AlphaSearch             *bool   `json:"alpha_search,omitempty"`
-	Websockets              *bool   `json:"websockets,omitempty"`
-	CodexCloaking           string  `json:"codex_cloaking,omitempty"`
-	RebuildMidSystemMessage *bool   `json:"rebuild_mid_system_message,omitempty"`
-	NativeToolSearch        *bool   `json:"native_tool_search,omitempty"`
-	SupportPromptCacheKey   *bool   `json:"support_prompt_cache_key,omitempty"`
+	OpenAPI         string  `json:"openapi,omitempty"`
+	OpenAPILocation *string `json:"openapi_location,omitempty"`
+	AlphaSearch     *bool   `json:"alpha_search,omitempty"`
+	Websockets      *bool   `json:"websockets,omitempty"`
+	CodexCloaking   string  `json:"codex_cloaking,omitempty"`
+	// DisableImageGeneration is codex-only: overrides global
+	// multimedia.disable-image-generation ("inherit", "false", "true", "chat", "passthrough").
+	DisableImageGeneration  string `json:"disable_image_generation,omitempty"`
+	RebuildMidSystemMessage *bool  `json:"rebuild_mid_system_message,omitempty"`
+	NativeToolSearch        *bool  `json:"native_tool_search,omitempty"`
+	SupportPromptCacheKey   *bool  `json:"support_prompt_cache_key,omitempty"`
 	// AllowVertexSignatures is gemini and interactions only: preserve Vertex AI
 	// bare-Tink thoughtSignature values on custom relays backed by Vertex AI.
 	AllowVertexSignatures *bool `json:"allow_vertex_signatures,omitempty"`
@@ -73,6 +76,7 @@ type providerPolicyCapabilities struct {
 	hasAlphaSearch             bool
 	hasWebsockets              bool
 	hasCodexCloaking           bool
+	hasDisableImageGeneration  bool
 	hasRebuildMidSystemMessage bool
 	hasNativeToolSearch        bool
 	hasPromptCacheKey          bool
@@ -83,7 +87,7 @@ type providerPolicyCapabilities struct {
 func providerPolicyCapabilitiesFor(family string) providerPolicyCapabilities {
 	switch management.ConfigKeyFamily(family) {
 	case management.ConfigFamilyCodex:
-		return providerPolicyCapabilities{hasErrorRules: true, hasAlphaSearch: true, hasCodexCloaking: true, hasWebsockets: true}
+		return providerPolicyCapabilities{hasErrorRules: true, hasAlphaSearch: true, hasCodexCloaking: true, hasDisableImageGeneration: true, hasWebsockets: true}
 	case management.ConfigFamilyXAI:
 		return providerPolicyCapabilities{hasErrorRules: true, hasWebsockets: true}
 	case management.ConfigFamilyClaude:
@@ -149,6 +153,49 @@ func providerRuntimePolicyDTO(disableCooling *bool, requestRetry *int, rules []m
 	return policy
 }
 
+func disableImageGenerationState(mode *management.DisableImageGenerationMode) string {
+	if mode == nil {
+		return providerOverrideInherit
+	}
+	return string(*mode)
+}
+
+func parseDisableImageGenerationOverride(state string) (*management.DisableImageGenerationMode, bool) {
+	switch state {
+	case providerOverrideInherit:
+		return nil, true
+	case string(management.DisableImageGenerationFalse):
+		mode := management.DisableImageGenerationFalse
+		return &mode, true
+	case string(management.DisableImageGenerationTrue):
+		mode := management.DisableImageGenerationTrue
+		return &mode, true
+	case string(management.DisableImageGenerationChat):
+		mode := management.DisableImageGenerationChat
+		return &mode, true
+	case string(management.DisableImageGenerationPassthrough):
+		mode := management.DisableImageGenerationPassthrough
+		return &mode, true
+	default:
+		return nil, false
+	}
+}
+
+func rawKeyDisableImageGenerationState(rawKey map[string]any, capabilities providerPolicyCapabilities) string {
+	if !capabilities.hasDisableImageGeneration || rawKey == nil {
+		return ""
+	}
+	rawVal, has := rawKey["disable-image-generation"]
+	if !has || rawVal == nil {
+		return providerOverrideInherit
+	}
+	mode, ok := management.ParseDisableImageGenerationWire(rawVal)
+	if !ok || mode == nil {
+		return providerOverrideInherit
+	}
+	return string(*mode)
+}
+
 func configKeyBehaviorDTO(entry management.ConfigAPIKey, capabilities providerPolicyCapabilities) *ProviderBehaviorDTO {
 	behavior := &ProviderBehaviorDTO{}
 	if capabilities.hasAlphaSearch {
@@ -161,6 +208,9 @@ func configKeyBehaviorDTO(entry management.ConfigAPIKey, capabilities providerPo
 	}
 	if capabilities.hasCodexCloaking {
 		behavior.CodexCloaking = overrideState(entry.DisableCodexCloaking)
+	}
+	if capabilities.hasDisableImageGeneration {
+		behavior.DisableImageGeneration = disableImageGenerationState(entry.DisableImageGeneration)
 	}
 	if capabilities.hasRebuildMidSystemMessage {
 		isEnabled := entry.RebuildMidSystemMessage
@@ -226,6 +276,7 @@ func resolveProviderPolicyEdit(family string, req SaveProviderRequest) (provider
 		case behavior.AlphaSearch != nil && !capabilities.hasAlphaSearch,
 			behavior.Websockets != nil && !capabilities.hasWebsockets,
 			behavior.CodexCloaking != "" && !capabilities.hasCodexCloaking,
+			behavior.DisableImageGeneration != "" && !capabilities.hasDisableImageGeneration,
 			behavior.RebuildMidSystemMessage != nil && !capabilities.hasRebuildMidSystemMessage,
 			behavior.NativeToolSearch != nil && !capabilities.hasNativeToolSearch,
 			behavior.SupportPromptCacheKey != nil && !capabilities.hasPromptCacheKey,
@@ -250,6 +301,22 @@ func resolveProviderPolicyEdit(family string, req SaveProviderRequest) (provider
 			if _, ok := overrideValue(behavior.CodexCloaking); !ok {
 				return refuse("behavior.codex_cloaking must be inherit, enabled or disabled")
 			}
+		}
+		if behavior.DisableImageGeneration != "" {
+			if _, ok := parseDisableImageGenerationOverride(behavior.DisableImageGeneration); !ok {
+				return refuse("behavior.disable_image_generation must be inherit, false, true, chat or passthrough")
+			}
+		}
+	}
+	for pos, key := range req.Keys {
+		if key.DisableImageGeneration == "" {
+			continue
+		}
+		if !edit.capabilities.hasDisableImageGeneration {
+			return refuse("keys[%d].disable_image_generation is only supported for codex providers", pos)
+		}
+		if _, ok := parseDisableImageGenerationOverride(key.DisableImageGeneration); !ok {
+			return refuse("keys[%d].disable_image_generation must be inherit, false, true, chat or passthrough", pos)
 		}
 	}
 	return edit, nil
@@ -364,6 +431,9 @@ func (e providerPolicyEdit) applyBehaviorToConfigKey(entry *management.ConfigAPI
 		}
 		if behavior.CodexCloaking != "" {
 			entry.DisableCodexCloaking, _ = overrideValue(behavior.CodexCloaking)
+		}
+		if behavior.DisableImageGeneration != "" {
+			entry.DisableImageGeneration, _ = parseDisableImageGenerationOverride(behavior.DisableImageGeneration)
 		}
 		if behavior.RebuildMidSystemMessage != nil {
 			entry.RebuildMidSystemMessage = *behavior.RebuildMidSystemMessage

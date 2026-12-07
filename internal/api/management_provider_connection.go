@@ -1955,6 +1955,7 @@ func buildNewConfigKeyGroup(
 		if err := applyRawConnectionPoolEdit(rawKey, item.ConnectionPool); err != nil {
 			return management.StoredConfigKeyGroup{}, nil, err
 		}
+		applyRawKeyDisableImageGeneration(rawKey, item.DisableImageGeneration, policy.capabilities)
 		applyRawKeyBehavior(rawKey, policy)
 		rawKeys = append(rawKeys, rawKey)
 
@@ -2154,6 +2155,7 @@ func editStoredConfigKeyGroup(
 			if err := applyRawConnectionPoolEdit(rawKey, item.ConnectionPool); err != nil {
 				return management.StoredConfigKeyGroup{}, nil, nil, false, err
 			}
+			applyRawKeyDisableImageGeneration(rawKey, item.DisableImageGeneration, policy.capabilities)
 			applyRawKeyBehavior(rawKey, policy)
 
 			// A newly added key in an already-disabled group whose disabled state
@@ -2289,7 +2291,31 @@ func applyRawGroupPolicy(rawGroup map[string]any, policy providerPolicyEdit, leg
 			delete(rawGroup, "allow-vertex-signatures")
 		}
 	}
+	if policy.behavior != nil && policy.behavior.DisableImageGeneration != "" && policy.capabilities.hasDisableImageGeneration {
+		if mode, ok := parseDisableImageGenerationOverride(policy.behavior.DisableImageGeneration); ok {
+			if mode == nil {
+				delete(rawGroup, "disable-image-generation")
+			} else {
+				rawGroup["disable-image-generation"] = mode.WireValue()
+			}
+		}
+	}
 	return nil
+}
+
+func applyRawKeyDisableImageGeneration(rawKey map[string]any, submitted string, caps providerPolicyCapabilities) {
+	if submitted == "" || !caps.hasDisableImageGeneration {
+		return
+	}
+	mode, ok := parseDisableImageGenerationOverride(submitted)
+	if !ok {
+		return
+	}
+	if mode == nil {
+		delete(rawKey, "disable-image-generation")
+		return
+	}
+	rawKey["disable-image-generation"] = mode.WireValue()
 }
 
 // inheritRawKeyBehavior seeds a newly added key in an existing group with the
