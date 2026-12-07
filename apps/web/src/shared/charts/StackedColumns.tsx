@@ -18,7 +18,7 @@ import {
   stepColumn,
   stepSegment,
   type ColumnLayout,
-} from './stackedColumns';
+} from './stackedColumnsLayout';
 import styles from './StackedColumns.module.css';
 
 export interface StackedSeries {

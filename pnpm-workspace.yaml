@@ -21,6 +21,8 @@ overrides:
   # below the advisory floors; hold each major line at its patched release.
   undici@^7.0.0: 7.30.1
   undici@^8.0.0: 8.12.3
+  # miniflare pulls ws 8.21.0, below the GHSA-37g9-w4hg-h9qr fix (8.23.0).
+  ws: 8.23.1
   # @ag-ui/core@0.0.53 still asks for zod ^3.22.4 and no patched 3.x exists, so
   # its instance is lifted onto the patched 4.x line rather than left vulnerable.
   zod: 4.6.7

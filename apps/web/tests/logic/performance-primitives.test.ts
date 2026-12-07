@@ -67,7 +67,7 @@ import {
   segmentAt,
   stepColumn,
   stepSegment,
-} from '../../src/shared/charts/stackedColumns.ts';
+} from '../../src/shared/charts/stackedColumnsLayout.ts';
 import { isSameReadout } from '../../src/shared/components/common/RollingNumber.tsx';
 import { PAGE_SKELETON_REGISTRY } from '../../src/shared/components/common/PageLoading.tsx';
 import {
