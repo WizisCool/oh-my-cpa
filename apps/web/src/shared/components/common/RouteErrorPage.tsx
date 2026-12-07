@@ -107,10 +107,10 @@ export const RouteErrorPage: React.FC = () => {
   const unavailable = t('route_error.unavailable');
   const facts = [
     { key: 'type', label: t('route_error.type'), value: diagnostics.errorType || unavailable },
-    { key: 'route', label: t('route_error.route'), value: diagnostics.routePath },
-    { key: 'version', label: t('route_error.version'), value: diagnostics.version || unavailable },
+    { key: 'route', label: t('route_error.route'), value: <span className="terminal-mono">{diagnostics.routePath}</span> },
+    { key: 'version', label: t('route_error.version'), value: diagnostics.version ? <span className="terminal-mono">{diagnostics.version}</span> : unavailable },
     { key: 'time', label: t('route_error.time'), value: diagnostics.occurredAt },
-    ...(diagnostics.status !== undefined ? [{ key: 'status', label: t('route_error.http_status'), value: diagnostics.status }] : []),
+    ...(diagnostics.status !== undefined ? [{ key: 'status', label: t('route_error.http_status'), value: <span className="terminal-mono">{diagnostics.status}</span> }] : []),
   ];
 
   // A new document clears rejected lazy imports; client-side navigation cannot reliably retry them.

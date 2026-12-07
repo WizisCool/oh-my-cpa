@@ -294,7 +294,7 @@ const ModelProfile: React.FC<ModelProfileProps> = ({ identity, metadata, iconId,
       {/* Only an open-weight model names a repository; a closed one has nothing to report missing. */}
       {weightsURL && isSafeReferenceURL(weightsURL) && <div>
         <dt>{t('models.weights')}</dt>
-        <dd><a className={styles['inline-link']} href={weightsURL} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{metadata.hugging_face_id}<ExternalLinkOutlined /></a></dd>
+        <dd><a className={cn(styles['inline-link'], 'terminal-mono')} href={weightsURL} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{metadata.hugging_face_id}<ExternalLinkOutlined /></a></dd>
       </div>}
     </dl>
     <ExternalLookup identity={identity} metadata={metadata} />

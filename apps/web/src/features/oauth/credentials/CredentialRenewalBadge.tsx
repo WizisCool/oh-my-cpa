@@ -83,7 +83,7 @@ export function CredentialRenewalBadge({ file, onOpen, className }: CredentialRe
           {file.refresh_error && (
             <div className={cn(styles['tooltip-meta-row'], styles['tooltip-error'])}>
               <span className={styles['tooltip-meta-label']}>{t('recovery.refresh_error')}</span>
-              <span className={styles['tooltip-meta-value']}>
+              <span className={cn(styles['tooltip-meta-value'], 'terminal-mono')}>
                 {formatErrorCode({ code: file.refresh_error.code, status: file.refresh_error.http_status })}
               </span>
             </div>

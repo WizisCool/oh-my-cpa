@@ -267,6 +267,8 @@ export interface TooltipReadoutRow {
   tone?: TipTone;
   /** A name rather than a figure (a model alias, a time range): it may wrap instead of overflowing. */
   isText?: boolean;
+  /** A machine identifier or code token (e.g. a model id): drawn in the mono role. */
+  isMono?: boolean;
   /** A share (0-100) drawn as a bar under the row; `color` is the fill, the secondary ink without one. */
   meter?: { value: number; color?: string };
 }
@@ -403,7 +405,11 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
                 <span
                   className={cn(
                     isReceded ? 'text-muted-foreground' : 'text-foreground',
-                    row.isText ? 'font-medium text-right [overflow-wrap:anywhere]' : 'tabular-nums whitespace-nowrap',
+                    row.isMono
+                      ? 'font-mono text-right [overflow-wrap:anywhere]'
+                      : row.isText
+                        ? 'font-medium text-right [overflow-wrap:anywhere]'
+                        : 'tabular-nums whitespace-nowrap',
                     row.tone && VALUE_TONES[row.tone],
                   )}
                 >
@@ -472,6 +478,7 @@ function TipCardView({ card, leadingRow, heading, footer }: {
         color: row.color,
         share: row.share,
         isText: !row.isFigure,
+        isMono: row.isMono,
         meter: row.meter,
       }))]}
       notes={(card.notes ?? []).filter((note): note is string => typeof note === 'string' && note !== '')}

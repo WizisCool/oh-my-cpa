@@ -61,12 +61,12 @@ export function buildRequestModelTipCard(event: UsageEvent, isCallView: boolean,
   const rows: TipRow[] = [];
   const isAliased = Boolean(event.model_alias && event.model_alias !== event.model);
   if (isAliased) {
-    rows.push({ label: t('events.call_model'), value: event.model_alias! });
-    rows.push({ label: t('events.request_model'), value: event.model });
+    rows.push({ label: t('events.call_model'), value: event.model_alias!, isMono: true });
+    rows.push({ label: t('events.request_model'), value: event.model, isMono: true });
   }
   if (event.response_model && event.model_substituted) {
-    if (!isAliased && event.model) rows.push({ label: t(isCallView ? 'events.call_model' : 'events.request_model'), value: event.model });
-    rows.push({ label: t('events.served_model'), value: event.response_model });
+    if (!isAliased && event.model) rows.push({ label: t(isCallView ? 'events.call_model' : 'events.request_model'), value: event.model, isMono: true });
+    rows.push({ label: t('events.served_model'), value: event.response_model, isMono: true });
   }
   return rows.length > 0 ? { rows } : null;
 }

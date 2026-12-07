@@ -95,7 +95,7 @@ export function BackupRestore({ destinations, jobs, isBusy, onInspected, onSched
             <dt>{t('sys.backup_source_time')}</dt>
             <dd>{dayjs(preview.backup_created_at_ms).format('YYYY-MM-DD HH:mm:ss')}</dd>
             <dt>{t('sys.backup_source_version')}</dt>
-            <dd>{preview.source_version}</dd>
+            <dd><code>{preview.source_version}</code></dd>
             <dt>{t('sys.backup_size')}</dt>
             <dd>{formatBytes(preview.size_bytes)}</dd>
           </dl>

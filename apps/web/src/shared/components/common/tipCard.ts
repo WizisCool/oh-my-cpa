@@ -18,8 +18,10 @@ export interface TipRow {
   color?: string;
   /** The row's part of the whole, beside its value. */
   share?: string;
-  /** A count or a measure rather than a name: drawn in the mono role, on one line. */
+  /** A count or a measure rather than a name: drawn with tabular numerals, on one line. */
   isFigure?: boolean;
+  /** A machine identifier or code token (e.g. a model id): drawn in the mono role. */
+  isMono?: boolean;
   /** A share (0-100) drawn as a bar under the row, for a reading too small to draw where it sits. */
   meter?: { value: number; color?: string };
 }
