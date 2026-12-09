@@ -204,7 +204,7 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
           onClick={() => setIsGuideOpen((open) => !open)}
         >
           {isGuideOpen ? <DownOutlined aria-hidden="true" /> : <RightOutlined aria-hidden="true" />}
-          <span>{t('omc.github_token_guide_toggle')}</span>
+          <span className="glyph-label">{t('omc.github_token_guide_toggle')}</span>
         </button>
         <Fold isOpen={isGuideOpen} id="github-token-create-guide" className={styles['guide-body']}>
           <div className={styles['guide-card']}>
@@ -222,7 +222,7 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  <span>{t('omc.github_token_guide_open_fine_grained')}</span>
+                  <span className="glyph-label">{t('omc.github_token_guide_open_fine_grained')}</span>
                   <ExternalLinkOutlined aria-hidden="true" />
                 </a>
               </div>
@@ -238,7 +238,7 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  <span>{t('omc.github_token_guide_open_classic')}</span>
+                  <span className="glyph-label">{t('omc.github_token_guide_open_classic')}</span>
                   <ExternalLinkOutlined aria-hidden="true" />
                 </a>
               </div>
