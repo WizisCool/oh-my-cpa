@@ -367,6 +367,7 @@ export function renderFieldControl(
         field={field}
         value={val}
         disabled={disabled}
+        ariaDescribedBy={ariaDescribedBy}
         t={t}
         onChange={(target, next) => updateFieldInDoc(target, next)}
       />
@@ -427,6 +428,7 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
     field.type === 'json_editor' ||
     field.type === 'string_map' ||
     field.type === 'pattern_rules' ||
+    field.type === 'ice_servers' ||
     field.type === 'server_id' ||
     field.id === 'proxyUrl' ||
     field.id === 'authDir' ||
@@ -439,26 +441,7 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
     field.id === 'modelsDevinCatalog';
 
   if (field.type === 'switch') {
-    return (
-      <div key={field.id} className={`settings-field is-switch-field${isFull ? ' is-full' : ''}`}>
-        <div className="settings-field-switch-header">
-          <div className="settings-field-heading">
-            <label htmlFor={`cfg-${field.id}`} className="settings-field-label glyph-label">
-              {labelText}
-            </label>
-            {hintText ? <InfoHint content={hintText} target={labelText} /> : null}
-          </div>
-          <div className="settings-field-control is-switch">
-            {renderFieldControl(view, field, disabled, describedBy)}
-          </div>
-        </div>
-        {inlineText ? (
-          <div id={inlineId} className="settings-field-desc">
-            {inlineText}
-          </div>
-        ) : null}
-      </div>
-    );
+    return renderToggleRow(view, field, disabled);
   }
 
   const scalarIssue = view.scalarFieldIssues[field.id];
@@ -678,9 +661,14 @@ export function renderGroupPanel(view: ConfigSectionContext, grp: ConfigGroupDef
       );
     }
 
-    // Default: Form Grid variant
-    const hasHost = groupFields.some((f) => f.id === 'host');
-    const hasPort = groupFields.some((f) => f.id === 'port');
+    // Default: Form Grid variant.
+    // Boolean switches render in a separate toggle-list band below the grid so single-line
+    // switches never share a 2-column row with stacked label+input controls or sit sandwiched
+    // between input rows.
+    const gridFields = groupFields.filter((f) => f.type !== 'switch');
+    const switchFields = groupFields.filter((f) => f.type === 'switch');
+    const hasHost = gridFields.some((f) => f.id === 'host');
+    const hasPort = gridFields.some((f) => f.id === 'port');
     const hostField = ALL_CONFIG_FIELDS.find((f) => f.id === 'host');
     const portField = ALL_CONFIG_FIELDS.find((f) => f.id === 'port');
     const combineHostPort = hasHost && hasPort && !visibleFieldIds;
@@ -688,33 +676,26 @@ export function renderGroupPanel(view: ConfigSectionContext, grp: ConfigGroupDef
     return (
       <div key={grp.id} id={groupAnchorId(grp.id)} className="settings-group">
         <SectionHeading className="settings-group-head" title={t(grp.labelKey)} description={grp.descKey ? t(grp.descKey) : undefined} />
-        <div className="settings-group-body">
-          <div className="settings-form-grid">
-            {combineHostPort && hostField && portField && (
-              <div key="host-port-combo" className="settings-field-host-port">
-                <div className="settings-field">
-                  <div className="settings-field-heading">
-                    <label htmlFor="cfg-host" className="settings-field-label">
-                      <span>{t(hostField.labelKey)}</span>
-                    </label>
-                  </div>
-                  <div className="settings-field-control">{renderFieldControl(view, hostField)}</div>
+        {gridFields.length > 0 && (
+          <div className="settings-group-body">
+            <div className="settings-form-grid">
+              {combineHostPort && hostField && portField && (
+                <div key="host-port-combo" className="settings-field-host-port">
+                  {renderGridField(view, hostField)}
+                  {renderGridField(view, portField)}
                 </div>
-                <div className="settings-field">
-                  <div className="settings-field-heading">
-                    <label htmlFor="cfg-port" className="settings-field-label">
-                      <span>{t(portField.labelKey)}</span>
-                    </label>
-                  </div>
-                  <div className="settings-field-control">{renderFieldControl(view, portField)}</div>
-                </div>
-              </div>
-            )}
-            {groupFields
-              .filter((f) => (combineHostPort ? f.id !== 'host' && f.id !== 'port' : true))
-              .map((f) => renderGridField(view, f))}
+              )}
+              {gridFields
+                .filter((f) => (combineHostPort ? f.id !== 'host' && f.id !== 'port' : true))
+                .map((f) => renderGridField(view, f))}
+            </div>
           </div>
-        </div>
+        )}
+        {switchFields.length > 0 && (
+          <div className="settings-list-rows">
+            {switchFields.map((f) => renderToggleRow(view, f))}
+          </div>
+        )}
       </div>
     );
 }

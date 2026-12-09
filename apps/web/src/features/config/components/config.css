@@ -224,6 +224,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 20px;
   min-width: 0;
 }
 .settings-field-label {
@@ -245,29 +246,6 @@
   font-size: var(--text-caption);
   color: var(--danger);
   line-height: var(--leading-normal);
-}
-.settings-field-switch-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.settings-field-switch-header .settings-field-heading {
-  flex: 1;
-  min-width: 0;
-}
-.settings-field-switch-header .settings-field-label {
-  margin-bottom: 0;
-  cursor: pointer;
-}
-/* The shared control rule stretches every control to the row and adds a top gap below stacked
-   labels; a switch sits beside its label and must keep only its own width and zero top offset. */
-.settings-field-control.is-switch {
-  flex: none;
-  width: auto;
-  margin-top: 0;
-  display: flex;
-  align-items: center;
 }
 /* Variant 2: Settings List (Toggle switches) */
 .settings-list-rows {
@@ -297,12 +275,21 @@
     .is-string_list,
     .is-string_map,
     .is-pattern_rules,
+    .is-ice_servers,
     .is-select,
     .is-textarea,
     .is-json_editor
   ) {
     width: 100%;
     max-width: 100%;
+  }
+  .string-map-editor:not(.has-rows),
+  .pattern-rules-editor:not(.has-rows),
+  .ice-servers-editor:not(.has-rows) {
+    align-items: flex-start;
+  }
+  .ice-server-secrets {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 /* Variant 3: TLS Accordion */
@@ -1032,6 +1019,75 @@
   color: var(--danger);
   line-height: var(--leading-normal);
 }
+.ice-servers-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: 100%;
+  gap: 10px;
+}
+.ice-servers-editor.has-rows {
+  align-items: stretch;
+}
+.ice-servers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+.ice-server-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.ice-server-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ice-server-card-title {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--fg);
+}
+.ice-server-urls,
+.ice-server-secret {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.ice-server-label {
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+.ice-server-secrets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.ice-server-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ice-server-secret-input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.ice-servers-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
 .server-id-field {
   display: flex;
   flex-direction: column;
@@ -1110,11 +1166,13 @@
     display: flex;
     flex-wrap: wrap;
   }
-  .string-map-editor {
+  .string-map-editor:not(.has-rows),
+  .pattern-rules-editor:not(.has-rows),
+  .ice-servers-editor:not(.has-rows) {
     align-items: flex-start;
   }
-  .pattern-rules-editor {
-    align-items: flex-start;
+  .ice-server-secrets {
+    grid-template-columns: minmax(0, 1fr);
   }
   .pattern-rule-row {
     grid-template-columns: auto minmax(0, 1fr) auto;

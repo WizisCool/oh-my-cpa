@@ -3345,6 +3345,10 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   padding: 20px;
 }
 
+.settings-group-body + .settings-list-rows {
+  border-top: var(--hairline) solid var(--border-soft);
+}
+
 .settings-field-control {
   width: 100%;
   margin-top: 2px;
@@ -3430,41 +3434,43 @@ label.settings-toggle-title,
   width: auto;
 }
 
-.settings-toggle-row:has(.string-map-editor.has-rows),
-.settings-toggle-row:has(.pattern-rules-editor.has-rows) {
-  align-items: flex-start;
-}
-
 .settings-toggle-control.is-string,
 .settings-toggle-control.is-string_list,
+.settings-toggle-control.is-select,
 .settings-toggle-control.is-textarea,
 .settings-toggle-control.is-json_editor {
-  width: 380px;
+  width: min(380px, 52cqi);
 }
 
-.settings-toggle-control.is-string_map {
-  width: min(440px, 100%);
+.settings-toggle-control.is-string_map,
+.settings-toggle-control.is-pattern_rules,
+.settings-toggle-control.is-ice_servers {
+  width: auto;
 }
 
-.settings-toggle-control.is-pattern_rules {
-  width: min(500px, 100%);
+.settings-toggle-row:has(:is(.string-map-editor, .pattern-rules-editor, .ice-servers-editor).has-rows) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.settings-toggle-row:has(:is(.string-map-editor, .pattern-rules-editor, .ice-servers-editor).has-rows) > .settings-toggle-control {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
 }
 
 .settings-toggle-control.is-number {
   width: auto;
 }
 
-.settings-toggle-control.is-select {
-  width: 280px;
-}
-
-/* The config panel's select rows size their own picker. `Select` sizes to its content
-   width by default, so the longest option of the four-mode image-generation setting ("Disabled
-   everywhere (including /v1/images)") measured wider than the 280px column that owns its fill and
-   spilled out of it. Scoped by the `is-select` modifier the config renderer emits, which the OMC
+/* The config panel's select rows size their own picker to match sibling text inputs. `Select` sizes
+   to its content width by default, so long options would otherwise spill out of the column that
+   owns their fill. Scoped by the `is-select` modifier the config renderer emits, which the OMC
    settings page's rows do not carry: that page's own pickers size themselves (the timezone picker is
    440px) and are measured by their own browser scenario. */
-.settings-toggle-control.is-select [data-slot="select-trigger"] {
+.settings-toggle-control.is-select :is([data-slot="select-trigger"], [data-slot="combobox-trigger"]) {
   width: 100%;
 }
 
@@ -3476,7 +3482,7 @@ label.settings-toggle-title,
 
 .settings-field-control > [data-slot="input"] {
   width: 100%;
-  height: 36px;
+  height: 32px;
 }
 
 /* Number inputs: compact semantic width 132px + unit */
@@ -3490,14 +3496,14 @@ label.settings-toggle-title,
 .settings-number-control [data-slot="number-input"] {
   flex: 0 0 132px;
   width: 132px;
-  height: 36px;
+  height: 32px;
 }
 
-/* Select dropdowns */
-.settings-field-control [data-slot="select-trigger"] {
+/* Select dropdowns match their form-grid column width and standard 32px control height. */
+.settings-field-control :is([data-slot="select-trigger"], [data-slot="combobox-trigger"]) {
   width: 100%;
-  max-width: 280px;
-  height: 36px;
+  max-width: none;
+  height: 32px;
 }
 
 /* Free-form list fields wrap tags across lines across the full column width. */
@@ -3505,7 +3511,7 @@ label.settings-toggle-title,
 .settings-toggle-control.is-string_list :is([data-slot="combobox-trigger"], [data-slot="combobox-inline-tags"]) {
   width: 100%;
   max-width: none;
-  min-height: 36px;
+  min-height: 32px;
   height: auto;
 }
 
@@ -3573,6 +3579,7 @@ label.settings-toggle-title,
   .settings-toggle-control.is-string_list,
   .settings-toggle-control.is-string_map,
   .settings-toggle-control.is-pattern_rules,
+  .settings-toggle-control.is-ice_servers,
   .settings-toggle-control.is-select,
   .settings-toggle-control.is-textarea,
   .settings-toggle-control.is-json_editor {

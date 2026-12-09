@@ -1329,10 +1329,18 @@ test('no retired input-wrapper slot selectors remain and alignment invariants ho
   );
   assert.match(
     indexCss,
+    /\.settings-group-body\s*\+\s*\.settings-list-rows\s*\{[^}]*border-top:\s*var\(--hairline\)\s+solid\s+var\(--border-soft\);/,
+  );
+  assert.match(
+    indexCss,
+    /\.settings-toggle-row:has\(:is\(\.string-map-editor,\s*\.pattern-rules-editor,\s*\.ice-servers-editor\)\.has-rows\)\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+  );
+  assert.match(
+    indexCss,
     /\[data-slot="panel"\]:has\(>\s*\[data-slot="panel-body"\]\s*>\s*\.empty-state:only-child\)\s*>\s*\[data-slot="panel-body"\]/,
   );
-  assert.match(configCss, /\.settings-field-control\.is-switch\s*\{[^}]*margin-top:\s*0;/);
-  assert.equal(/\.settings-field-switch-header\s*\{[^}]*min-height:/.test(configCss), false);
+  assert.equal(/\.settings-field-switch-header/.test(configCss), false);
+  assert.match(configCss, /\.settings-field-heading\s*\{[^}]*min-height:\s*20px;/);
   assert.match(dashboardCss, /\.model-trend-legend\s*\{\s*margin:\s*0 0 8px;/);
   assert.match(dashboardCss, /\.heatmap-head,\s*\.quota-head\s*\{\s*min-height:\s*28px;/);
   assert.match(

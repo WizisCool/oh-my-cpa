@@ -97,6 +97,7 @@ interface IceServersEditorProps {
   field: ConfigFieldDefinition;
   value: unknown;
   disabled?: boolean;
+  ariaDescribedBy?: string;
   t: ReturnType<typeof useT>;
   onChange: (field: ConfigFieldDefinition, value: unknown) => void;
 }
@@ -116,6 +117,7 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
   field,
   value,
   disabled,
+  ariaDescribedBy,
   t,
   onChange,
 }) => {
@@ -217,11 +219,11 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
         : { credentialMode: nextMode, credentialValue: text });
     };
     return (
-      <div style={{ marginTop: 8 }}>
-        <div className="mb-1 text-caption">{label}</div>
+      <div className="ice-server-secret">
+        <div className="ice-server-label">{label}</div>
         {mode === 'keep' && (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <Input value="••••••••" disabled style={{ maxWidth: 220 }} aria-label={label} />
+          <div className="ice-server-secret-row">
+            <Input className="ice-server-secret-input" value="••••••••" disabled aria-label={label} />
             <Button size="sm" disabled={disabled} onClick={startReplacement}>
               {t('cfg.ice_replace')}
             </Button>
@@ -231,11 +233,11 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
           </div>
         )}
         {mode === 'set' && (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="ice-server-secret-row">
             <Input
+              className="ice-server-secret-input"
               value={secretValue}
               disabled={disabled}
-              style={{ maxWidth: 220 }}
               aria-label={label}
               placeholder={label}
               onChange={(event) => updateReplacement(event.target.value)}
@@ -246,7 +248,7 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
           </div>
         )}
         {mode === 'clear' && (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="ice-server-secret-row">
             <span className="text-caption text-muted-foreground">{t('cfg.ice_will_clear')}</span>
             <Button size="sm" disabled={disabled} onClick={startReplacement}>
               {t('cfg.ice_replace')}
@@ -254,16 +256,18 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
           </div>
         )}
         {mode === 'absent' && (
-          <Button size="sm" disabled={disabled} onClick={startReplacement}>
-            {t('cfg.ice_add_secret', { secret: label })}
-          </Button>
+          <div className="ice-server-secret-row">
+            <Button size="sm" disabled={disabled} onClick={startReplacement}>
+              {t('cfg.ice_add_secret', { secret: label })}
+            </Button>
+          </div>
         )}
         {mode === 'undecided' && (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="ice-server-secret-row">
             <Input
+              className="ice-server-secret-input"
               value={secretValue}
               disabled={disabled}
-              style={{ maxWidth: 220 }}
               aria-label={label}
               placeholder={t('cfg.ice_reenter_placeholder')}
               onChange={(event) => updateReplacement(event.target.value)}
@@ -277,50 +281,75 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
     );
   };
 
+  if (rows.length === 0) {
+    return (
+      <div className="ice-servers-editor">
+        <Button
+          aria-describedby={ariaDescribedBy}
+          icon={<PlusOutlined />}
+          disabled={disabled}
+          onClick={addRow}
+        >
+          {t('cfg.ice_add_server')}
+        </Button>
+      </div>
+    );
+  }
+
   return (
-    <div>
+    <div className="ice-servers-editor has-rows">
       {shapeChanged && (
-        <div style={{ marginBottom: 8 }}>
-          <Notice tone="warning" title={t('cfg.ice_reentry_notice')} />
-        </div>
+        <Notice tone="warning" title={t('cfg.ice_reentry_notice')} />
       )}
-      {rows.map((row, index) => {
-        const badUrl = invalidUrl(row.urlsText);
-        const emptyUrls = parseUrls(row.urlsText).length === 0;
-        return (
-          <div key={row.key} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: 12, marginBottom: 8 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <span className="font-semibold">{t('cfg.ice_server_title', { n: index + 1 })}</span>
-              <Button
-                size="sm"
-                danger
-                icon={<DeleteOutlined />}
-                disabled={disabled}
-                aria-label={t('cfg.ice_remove_server', { n: index + 1 })}
-                onClick={() => removeRow(row.key)}
-              />
+      <div className="ice-servers-list">
+        {rows.map((row, index) => {
+          const badUrl = invalidUrl(row.urlsText);
+          const emptyUrls = parseUrls(row.urlsText).length === 0;
+          return (
+            <div key={row.key} className="ice-server-card">
+              <div className="ice-server-card-head">
+                <span className="ice-server-card-title">{t('cfg.ice_server_title', { n: index + 1 })}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  danger
+                  icon={<DeleteOutlined />}
+                  disabled={disabled}
+                  aria-label={t('cfg.ice_remove_server', { n: index + 1 })}
+                  onClick={() => removeRow(row.key)}
+                />
+              </div>
+              <div className="ice-server-urls">
+                <div className="ice-server-label">{t('cfg.ice_urls')}</div>
+                <Textarea
+                  id={index === 0 ? `cfg-${field.id}` : undefined}
+                  aria-describedby={index === 0 ? ariaDescribedBy : undefined}
+                  className="config-mono-textarea"
+                  value={row.urlsText}
+                  disabled={disabled}
+                  autoSize={{ minRows: 1, maxRows: 4 }}
+                  placeholder={t('cfg.ice_urls_placeholder')}
+                  aria-label={t('cfg.ice_urls')}
+                  onChange={(event) => patchRow(row.key, { urlsText: event.target.value })}
+                />
+                {emptyUrls && <div className="settings-field-error">{t('cfg.ice_urls_required')}</div>}
+                {badUrl && <div className="settings-field-error">{t('cfg.ice_bad_url', { url: badUrl })}</div>}
+              </div>
+              <div className="ice-server-secrets">
+                {renderSecret(row, 'username')}
+                {renderSecret(row, 'credential')}
+              </div>
             </div>
-            <div className="mb-1 text-caption">{t('cfg.ice_urls')}</div>
-            <Textarea
-              value={row.urlsText}
-              disabled={disabled}
-              autoSize={{ minRows: 1, maxRows: 4 }}
-              placeholder={t('cfg.ice_urls_placeholder')}
-              aria-label={t('cfg.ice_urls')}
-              onChange={(event) => patchRow(row.key, { urlsText: event.target.value })}
-            />
-            {emptyUrls && <div className="mt-1 text-caption text-danger">{t('cfg.ice_urls_required')}</div>}
-            {badUrl && <div className="mt-1 text-caption text-danger">{t('cfg.ice_bad_url', { url: badUrl })}</div>}
-            {renderSecret(row, 'username')}
-            {renderSecret(row, 'credential')}
-          </div>
-        );
-      })}
-      <Button icon={<PlusOutlined />} disabled={disabled} onClick={addRow}>
-        {t('cfg.ice_add_server')}
-      </Button>
+          );
+        })}
+      </div>
+      <div className="ice-servers-footer">
+        <Button size="sm" variant="dashed" icon={<PlusOutlined />} disabled={disabled} onClick={addRow}>
+          {t('cfg.ice_add_server')}
+        </Button>
+      </div>
       {shapeChanged && needsReentry && (
-        <div className="mt-2 text-caption text-muted-foreground">{t('cfg.ice_reentry_hint')}</div>
+        <div className="text-caption text-muted-foreground">{t('cfg.ice_reentry_hint')}</div>
       )}
     </div>
   );
