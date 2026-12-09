@@ -2049,5 +2049,7 @@ test('skeleton breathing, sidebar selection highlight, and request stream avoid 
   // Request Events page height subtracts both the app header and the desktop shell body inset
   // so `.app-content` has zero spurious overflow behind the virtualized list.
   assert.match(indexCss, /--app-body-inset:\s*8px;/);
+  assert.match(indexCss, /\.app-shell > \.app-body\s*\{[^}]*height:\s*calc\(100% - var\(--app-body-inset\) \* 2\);/);
+  assert.match(indexCss, /@media\s*\(max-width:\s*900px\)\s*\{[^}]*:root\s*\{\s*--app-body-inset:\s*0px;\s*\}/);
   assert.match(usageEventsCss, /\.request-events-page\s*\{[^}]*height:\s*calc\(100dvh - var\(--app-header-height\) - var\(--app-body-inset\) \* 2\);/);
 });
