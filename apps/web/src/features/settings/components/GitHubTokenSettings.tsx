@@ -16,10 +16,14 @@ import { SecretInput } from '../../../shared/components/common/SecretInput';
 import { StatusLabel } from '../../../shared/components/common/StatusLabel';
 import { ConfirmAction } from '../../../shared/components/common/ConfirmAction';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
+import { Fold } from '../../../shared/components/common/Fold';
+import { DownOutlined, ExternalLinkOutlined, RightOutlined } from '../../../shared/components/icons';
 import { LoadFailure, useToast } from '../../../shared/components/feedback';
 import styles from './GitHubTokenSettings.module.css';
 
 const GITHUB_TOKEN_TEST_TOAST_KEY = 'github-token-test';
+const GITHUB_FINE_GRAINED_TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
+const GITHUB_CLASSIC_TOKEN_URL = 'https://github.com/settings/tokens/new?description=Oh+My+CPA';
 
 function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
   useTimeZone();
@@ -27,6 +31,7 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [draft, setDraft] = React.useState('');
+  const [isGuideOpen, setIsGuideOpen] = React.useState(false);
   const trimmedDraft = draft.trim();
   const tokenStateKey = `${status.cpa_revision}\0${status.configured ? '1' : '0'}\0${trimmedDraft}`;
   const activeTokenStateRef = React.useRef(tokenStateKey);
@@ -175,7 +180,7 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
               className={styles['token-input']}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={status.configured ? t('omc.github_token_replace_placeholder') : 'ghp_...'}
+              placeholder={status.configured ? t('omc.github_token_replace_placeholder') : 'github_pat_... / ghp_...'}
               disabled={isWriting || !status.cpa_revision}
               aria-label={t('omc.github_token_input')}
             />
@@ -190,6 +195,58 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
           </form>
         )}
       />
+      <div className={styles['guide-shell']}>
+        <button
+          type="button"
+          className={styles['guide-toggle']}
+          aria-expanded={isGuideOpen}
+          aria-controls="github-token-create-guide"
+          onClick={() => setIsGuideOpen((open) => !open)}
+        >
+          {isGuideOpen ? <DownOutlined aria-hidden="true" /> : <RightOutlined aria-hidden="true" />}
+          <span className="glyph-label">{t('omc.github_token_guide_toggle')}</span>
+        </button>
+        <Fold isOpen={isGuideOpen} id="github-token-create-guide" className={styles['guide-body']}>
+          <div className={styles['guide-card']}>
+            <p className={styles['guide-summary']}>{t('omc.github_token_guide_summary')}</p>
+            <div className={styles['guide-grid']}>
+              <div className={styles['guide-option']}>
+                <div className={styles['guide-option-head']}>
+                  <span className={styles['guide-option-title']}>{t('omc.github_token_guide_fine_grained_title')}</span>
+                  <code className={`terminal-mono ${styles['guide-prefix']}`}>github_pat_</code>
+                </div>
+                <p className={styles['guide-option-desc']}>{t('omc.github_token_guide_fine_grained_desc')}</p>
+                <a
+                  className={styles['guide-link']}
+                  href={GITHUB_FINE_GRAINED_TOKEN_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span className="glyph-label">{t('omc.github_token_guide_open_fine_grained')}</span>
+                  <ExternalLinkOutlined aria-hidden="true" />
+                </a>
+              </div>
+              <div className={styles['guide-option']}>
+                <div className={styles['guide-option-head']}>
+                  <span className={styles['guide-option-title']}>{t('omc.github_token_guide_classic_title')}</span>
+                  <code className={`terminal-mono ${styles['guide-prefix']}`}>ghp_</code>
+                </div>
+                <p className={styles['guide-option-desc']}>{t('omc.github_token_guide_classic_desc')}</p>
+                <a
+                  className={styles['guide-link']}
+                  href={GITHUB_CLASSIC_TOKEN_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span className="glyph-label">{t('omc.github_token_guide_open_classic')}</span>
+                  <ExternalLinkOutlined aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+            <p className={styles['guide-private-note']}>{t('omc.github_token_guide_private_note')}</p>
+          </div>
+        </Fold>
+      </div>
     </>
   );
 }

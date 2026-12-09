@@ -1259,6 +1259,7 @@ test('no retired Ant Design, rc-component, dayjs or ECharts packages or selector
 
 test('foldable panels, Collapse variants, and payload builder do not clip edge shadows or focus rings', () => {
   const indexCss = readStrippedSource('index.css');
+  const foldCss = readStrippedSource('shared/components/common/Fold.module.css');
   const configCss = readStrippedSource('features/config/components/config.css');
   const agentCss = readStrippedSource('features/agent/AgentPage.module.css');
   const accordionTsx = readStrippedSource('shared/components/ui/accordion.tsx');
@@ -1267,7 +1268,10 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   const configRenderersTsx = readStrippedSource('features/config/components/configSectionRenderers.tsx');
 
   assert.match(indexCss, /\.omc-fold-panel\[data-open\]:not\(\[data-starting-style\]\):not\(\[data-ending-style\]\)\s*\{[^}]*overflow:\s*visible\s*;/);
+  assert.match(foldCss, /\.fold\[data-open\]\s*>\s*\.fold-inner\s*\{[^}]*overflow:\s*visible\s*;/);
+  assert.match(foldCss, /--fold-bleed:/);
   assert.match(agentCss, /\.fold\[data-open\]\s*>\s*\.fold-inner\s*\{[^}]*overflow:\s*visible\s*;/);
+  assert.match(agentCss, /--fold-bleed:/);
   assert.match(configCss, /\.settings-tls-body\.is-open\s*>\s*\.settings-tls-inner\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(configCss, /\.payload-collapse\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(configCss, /\.payload-collapse\s*>\s*\[data-slot="accordion-item"\]\s*\{[^}]*overflow:\s*visible\s*;/);
