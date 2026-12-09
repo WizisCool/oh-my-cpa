@@ -3930,24 +3930,103 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .action-menu-content {
   display: flex;
   flex-direction: column;
-  width: min(260px, calc(100vw - 40px));
+  width: max-content;
+  min-width: 180px;
+  max-width: min(280px, calc(100vw - 32px));
   max-height: calc(100dvh - 96px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  gap: 4px;
 }
-.action-menu-content [data-slot="button"] {
-  min-height: 44px;
+
+/* One menu row for the whole console. A `DropdownMenu` item and a button listed in an `ActionMenu`
+   are the same row whatever variant the button carries on the page: no fill and no edge at rest, a
+   wash under the pointer or keyboard, a muted glyph before the name. A row is a target in a list
+   rather than a part of a line, so it stands taller than a control (36px) and a finger gets 44px.
+   It sits 4px inside its menu's `lg` corner, so its own corner is `md`. */
+.menu-row,
+.action-menu-content > [data-slot="button"] {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
   height: auto;
+  align-items: center;
   justify-content: flex-start;
-  white-space: normal;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  box-shadow: none;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--text-body);
+  font-weight: 400;
   text-align: start;
+  text-decoration: none;
+  white-space: normal;
+  outline: none;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
+.menu-row-icon,
+.action-menu-content > [data-slot="button"] > [data-slot="button-icon"] {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  color: var(--muted);
+}
+.menu-row-icon svg,
+.action-menu-content > [data-slot="button"] > [data-slot="button-icon"] svg {
+  width: 16px; /* glyph */
+  height: 16px; /* glyph */
+}
+.menu-row[data-highlighted],
+button.menu-row:not(:disabled):hover,
+.action-menu-content > [data-slot="button"]:not(:disabled, [aria-disabled="true"]):hover {
+  background: var(--hover);
+}
+/* A Base UI menu moves focus as its highlight; a row that is a plain button is reached by Tab and
+   takes the keyboard's accent ring, which the reset above would otherwise take away. */
+button.menu-row:focus-visible,
+.action-menu-content > [data-slot="button"]:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+.menu-row[data-checked],
 .action-menu-content > [data-slot="button"][aria-pressed="true"] {
   background: var(--selected-inset);
-  font-weight: 600;
+  font-weight: 500;
 }
-.action-menu-label { padding: 4px 12px; font-size: var(--text-caption); color: var(--muted); overflow-wrap: anywhere; }
+.menu-row[data-danger],
+.menu-row[data-danger] .menu-row-icon,
+.action-menu-content > [data-slot="button"][data-danger],
+.action-menu-content > [data-slot="button"][data-danger] > [data-slot="button-icon"] {
+  color: var(--danger);
+}
+.menu-row[data-danger][data-highlighted],
+.action-menu-content > [data-slot="button"][data-danger]:not(:disabled, [aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.menu-row[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+@media (pointer: coarse) {
+  .menu-row,
+  .action-menu-content > [data-slot="button"] { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .menu-row[data-highlighted],
+  button.menu-row:focus-visible,
+  .action-menu-content > [data-slot="button"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+/* A caption naming the rows below it, set on the rows' text line. */
+.menu-label {
+  padding: 8px 10px 4px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
 
 @media (max-width: 640px) {
   :root { --app-header-height: 48px; }
