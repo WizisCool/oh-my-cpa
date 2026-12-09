@@ -68,9 +68,11 @@ const MAX_BACK_TO_TOP_RUNWAY_PX = 960;
 export function useRequestListScroll({
   viewScope,
   cursor,
+  grouping,
 }: {
   viewScope: string;
   cursor: string | undefined;
+  grouping?: string;
 }) {
   const scopeKey = `${viewScope}:${cursor ?? ''}`;
   const heldScopeRef = React.useRef(scopeKey);
@@ -209,6 +211,13 @@ export function useRequestListScroll({
       lastWheelAt = e.timeStamp;
 
       if (!collapse.get() && e.deltaY > 10 && lastScrollTopRef.current <= 5) {
+        // Only auto-collapse when a scrollable virtual list is mounted; wheeling over the
+        // loading placeholder, empty state, or a short list that already fits must not fold
+        // the header or trap wheel gestures before rows arrive.
+        const list = area.querySelector<HTMLElement>('.request-list');
+        if (!list || list.scrollHeight - list.clientHeight <= 1) {
+          return;
+        }
         consumeWheel(e);
         if (e.cancelable) e.preventDefault();
         collapse.set(true);
@@ -360,7 +369,17 @@ export function useRequestListScroll({
   React.useEffect(() => {
     collapse.set(false);
     scrolledDown.set(false);
+    lastScrollTopRef.current = 0;
+    syncTopWheelListenerRef.current?.(0);
   }, [collapse, scrolledDown, viewScope]);
+
+  // Changing grouping remounts RequestVirtualList at scrollTop 0, so clear the tracked offset
+  // and re-arm the top-edge wheel listener without altering the reader's fold state.
+  React.useEffect(() => {
+    scrolledDown.set(false);
+    lastScrollTopRef.current = 0;
+    syncTopWheelListenerRef.current?.(0);
+  }, [grouping, scrolledDown]);
 
   const observeLatest = React.useCallback((items: UsageEvent[] | undefined) => {
     latestItemsRef.current = items ?? [];

@@ -2045,4 +2045,11 @@ test('skeleton breathing, sidebar selection highlight, and request stream avoid 
   const checkedIdx = requestListCss.indexOf('.request-row.is-checked {');
   assert.ok(selectedIdx > -1 && checkedIdx > selectedIdx, '.request-row.is-checked keeps its tint and precedence after .is-selected');
   assert.doesNotMatch(foldControlsCss, /:has\(/);
+
+  // Request Events page height subtracts both the app header and the desktop shell body inset
+  // so `.app-content` has zero spurious overflow behind the virtualized list.
+  assert.match(indexCss, /--app-body-inset:\s*8px;/);
+  assert.match(indexCss, /\.app-shell > \.app-body\s*\{[^}]*height:\s*calc\(100% - var\(--app-body-inset\) \* 2\);/);
+  assert.match(indexCss, /@media\s*\(max-width:\s*900px\)\s*\{[^}]*:root\s*\{\s*--app-body-inset:\s*0px;\s*\}/);
+  assert.match(usageEventsCss, /\.request-events-page\s*\{[^}]*height:\s*calc\(100dvh - var\(--app-header-height\) - var\(--app-body-inset\) \* 2\);/);
 });

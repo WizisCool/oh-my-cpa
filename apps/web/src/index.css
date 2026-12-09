@@ -410,6 +410,10 @@
   /* The top bar's height. A page that fills the content pane (the request list) subtracts it,
      so the two cannot disagree when a phone takes the shorter bar. */
   --app-header-height: 52px;
+  /* The panel's vertical inset inside the shell on desktop (zeroed at <= 900px where the panel
+     becomes the screen). Full-height pages subtract both edges so they fit `.app-content`
+     without creating a spurious 16px outer scroll range. */
+  --app-body-inset: 8px;
   /* Shared duration steps for CSS transitions and the runtime motion tokens in `themeConfig.ts`. */
   --motion-fast: 120ms;
   --motion-base: 180ms;
@@ -1937,8 +1941,8 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   display: flex;
   flex-direction: column;
   border: 0;
-  height: calc(100% - 16px);
-  margin: 8px 8px 8px 0;
+  height: calc(100% - var(--app-body-inset) * 2);
+  margin: var(--app-body-inset) var(--app-body-inset) var(--app-body-inset) 0;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -2242,6 +2246,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 }
 /* A phone has no room for a frame around the page: the panel becomes the screen. */
 @media (max-width: 900px) {
+  :root { --app-body-inset: 0px; }
   .app-shell > .app-body { border: 0; height: 100%; margin: 0; border-radius: 0; box-shadow: none; }
 }
 /* On the phone shell the content column never pans sideways. `overflow-y: auto` alone computes the

@@ -40,7 +40,7 @@ import {
 import { getIdentityDirectoryProjection } from '../../src/shared/hooks/useIdentityDirectory.ts';
 import type { IdentityDirectoryResponse } from '../../src/shared/types/identityDirectory.ts';
 import { dashboardWidgetSpec } from '../../src/shared/types/dashboardLayout.ts';
-import { installScrollSmoothing, isDiscreteWheel, keyScrollFor, pageDistance, routeWheel, WHEEL_LATCH_MS, type WheelSample } from '../../src/shared/utils/scrollSmoothing.ts';
+import { consumeWheel, installScrollSmoothing, isDiscreteWheel, keyScrollFor, pageDistance, routeWheel, WHEEL_LATCH_MS, type WheelSample } from '../../src/shared/utils/scrollSmoothing.ts';
 import {
   buildGroupedOffsetsCache,
   buildGroupSegments,
@@ -1799,6 +1799,195 @@ test('installScrollSmoothing detaches all non-passive wheel and input listeners 
   } finally {
     if (origWindow === undefined) delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window?: unknown }).window = origWindow;
+    if (origNavigator) Object.defineProperty(globalThis, 'navigator', origNavigator);
+  }
+});
+
+test('installScrollSmoothing never latches on consumed wheels and expires boundary holds so newly mounted child lists remain scrollable', () => {
+  const origWindow = (globalThis as { window?: unknown }).window;
+  const origDocument = (globalThis as { document?: unknown }).document;
+  const origElement = (globalThis as { Element?: unknown }).Element;
+  const origGetComputedStyle = (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+  const origRAF = (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+  const origCAF = (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame;
+  const origNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+  class FakeElement {
+    isConnected = true;
+    scrollTop = 0;
+    scrollHeight = 0;
+    clientHeight = 0;
+    parentElement: FakeElement | null = null;
+    firstElementChild: FakeElement | null = null;
+    nextElementSibling: FakeElement | null = null;
+    localName = 'div';
+    className = '';
+    overflowY = 'auto';
+    overscrollBehaviorY = 'contain';
+    contains(other: unknown): boolean {
+      let cur = other as FakeElement | null;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+  }
+
+  let capListener: ((e: WheelEvent) => void) | undefined;
+  let bubListener: ((e: WheelEvent) => void) | undefined;
+  let nextFrameId = 1;
+  const scheduledFrames = new Map<number, (now: number) => void>();
+
+  const fakeWindow = {
+    devicePixelRatio: 1,
+    addEventListener(type: string, fn: (e: WheelEvent) => void, opts?: boolean | AddEventListenerOptions) {
+      if (type !== 'wheel') return;
+      const cap = typeof opts === 'boolean' ? opts : Boolean(opts?.capture);
+      if (cap) capListener = fn;
+      else bubListener = fn;
+    },
+    removeEventListener(type: string, _fn: unknown, opts?: boolean | AddEventListenerOptions) {
+      if (type !== 'wheel') return;
+      const cap = typeof opts === 'boolean' ? opts : Boolean(opts?.capture);
+      if (cap) capListener = undefined;
+      else bubListener = undefined;
+    },
+    cancelAnimationFrame(id: number) {
+      scheduledFrames.delete(id);
+    },
+  };
+
+  const makeWheel = (target: FakeElement, deltaY: number, timeStamp: number) => {
+    let defaultPrevented = false;
+    return {
+      deltaMode: 0,
+      deltaX: 0,
+      deltaY,
+      wheelDeltaY: -deltaY,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      metaKey: false,
+      cancelable: true,
+      isTrusted: true,
+      timeStamp,
+      target,
+      get defaultPrevented() {
+        return defaultPrevented;
+      },
+      preventDefault() {
+        defaultPrevented = true;
+      },
+    } as unknown as WheelEvent;
+  };
+
+  const flushFrames = (startMs: number) => {
+    for (let step = 0; step < 3 && scheduledFrames.size > 0; step += 1) {
+      const entries = [...scheduledFrames.entries()];
+      scheduledFrames.clear();
+      for (const [, cb] of entries) cb(startMs + step * 150);
+    }
+  };
+
+  const dispatchWheel = (
+    target: FakeElement,
+    deltaY: number,
+    timeStamp: number,
+    onTarget?: (event: WheelEvent) => void,
+  ) => {
+    const event = makeWheel(target, deltaY, timeStamp);
+    capListener?.(event);
+    onTarget?.(event);
+    bubListener?.(event);
+    return event;
+  };
+
+  (globalThis as { window?: unknown }).window = fakeWindow;
+  (globalThis as { document?: unknown }).document = { scrollingElement: null, body: new FakeElement() };
+  (globalThis as { Element?: unknown }).Element = FakeElement;
+  (globalThis as { getComputedStyle?: unknown }).getComputedStyle = (el: FakeElement) => ({
+    overflowY: el.overflowY,
+    overscrollBehaviorY: el.overscrollBehaviorY,
+    scrollPaddingBottom: '0px',
+  });
+  (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = (cb: (now: number) => void) => {
+    const id = nextFrameId++;
+    scheduledFrames.set(id, cb);
+    return id;
+  };
+  (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = (id: number) => {
+    scheduledFrames.delete(id);
+  };
+  Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux', userAgent: 'Linux' }, configurable: true });
+
+  const controller = installScrollSmoothing({ durationMs: 100 });
+  try {
+    const appContent = new FakeElement();
+    appContent.clientHeight = 600;
+    appContent.scrollHeight = 616; // 16px outer overflow while list is still loading
+
+    const loadingRow = new FakeElement();
+    loadingRow.overflowY = 'visible';
+    loadingRow.parentElement = appContent;
+
+    // 1. A wheel notch consumed by a descendant (e.g. header fold) must NOT latch appContent.
+    dispatchWheel(loadingRow, 120, 1000, (event) => {
+      consumeWheel(event);
+      event.preventDefault();
+    });
+    assert.equal(appContent.scrollTop, 0);
+
+    // Mount the child virtual list right afterward (within WHEEL_LATCH_MS).
+    const requestList = new FakeElement();
+    requestList.clientHeight = 500;
+    requestList.scrollHeight = 5000;
+    requestList.parentElement = appContent;
+
+    const listRow = new FakeElement();
+    listRow.overflowY = 'visible';
+    listRow.parentElement = requestList;
+
+    // Next unconsumed wheel over the newly mounted list scrolls requestList immediately, not appContent.
+    dispatchWheel(listRow, 120, 1100);
+    flushFrames(1300);
+    assert.equal(appContent.scrollTop, 0);
+    assert.equal(requestList.scrollTop, 120);
+
+    // 2. If appContent genuinely scrolled to its limit while loading, boundary `hold` must NOT
+    // refresh latch.at forever: continuous wheeling releases to requestList once WHEEL_LATCH_MS elapses.
+    requestList.scrollTop = 0;
+    appContent.scrollTop = 0;
+    dispatchWheel(loadingRow, 120, 2000);
+    flushFrames(2200);
+    assert.equal(appContent.scrollTop, 16);
+
+    // Rapid notches inside WHEEL_LATCH_MS (2000..2499) hold at appContent's boundary without extending it.
+    dispatchWheel(listRow, 120, 2150);
+    dispatchWheel(listRow, 120, 2300);
+    dispatchWheel(listRow, 120, 2450);
+    flushFrames(2480);
+    assert.equal(requestList.scrollTop, 0);
+
+    // Once WHEEL_LATCH_MS passes since the last real movement (t=2000), the very next continuous notch
+    // at t=2550 (only 100ms after the prior hold notch!) routes cleanly to requestList.
+    dispatchWheel(listRow, 120, 2550);
+    flushFrames(2750);
+    assert.equal(requestList.scrollTop, 120);
+  } finally {
+    controller.dispose();
+    if (origWindow === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = origWindow;
+    if (origDocument === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = origDocument;
+    if (origElement === undefined) delete (globalThis as { Element?: unknown }).Element;
+    else (globalThis as { Element?: unknown }).Element = origElement;
+    if (origGetComputedStyle === undefined) delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+    else (globalThis as { getComputedStyle?: unknown }).getComputedStyle = origGetComputedStyle;
+    if (origRAF === undefined) delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+    else (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = origRAF;
+    if (origCAF === undefined) delete (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame;
+    else (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = origCAF;
     if (origNavigator) Object.defineProperty(globalThis, 'navigator', origNavigator);
   }
 });

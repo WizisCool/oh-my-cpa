@@ -671,6 +671,7 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
     const needsDpr = event.deltaMode === 0 && !isApple && typeof rawWheelDeltaY === 'number' && rawWheelDeltaY !== 0 && rawWheelDeltaY % WHEEL_NOTCH !== 0;
     if (!isDiscreteWheel(event, { isApple, devicePixelRatio: needsDpr ? (window.devicePixelRatio || 1) : 1 })) {
       lastContinuousAt = event.timeStamp;
+      latch = null;
       return;
     }
     if (event.timeStamp - lastContinuousAt < CONTINUOUS_STREAM_MS) return;
@@ -678,12 +679,18 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
     const direction = Math.sign(event.deltaY);
     let resolvedMaxScroll = 0;
     let resolvedIsVirtual = false;
+    let latchedMaxScroll: number | null = null;
+    const readLatchedMaxScroll = (element: Element) => {
+      if (latchedMaxScroll === null) latchedMaxScroll = maxScrollTop(element);
+      return latchedMaxScroll;
+    };
     const route = routeWheel(latch, event.timeStamp, {
-      isOver: (element) => element.isConnected && target !== null && element.contains(target),
+      isOver: (element) =>
+        element.isConnected && target !== null && element.contains(target) && readLatchedMaxScroll(element) >= 1,
       canMove: (element) => {
         if (latch && latch.scroller === element && element !== document.scrollingElement) {
-          const maxScroll = maxScrollTop(element);
-          if (maxScroll <= 0) return false;
+          const maxScroll = readLatchedMaxScroll(element);
+          if (maxScroll < 1) return false;
           resolvedMaxScroll = maxScroll;
           resolvedIsVirtual = latch.isVirtual;
           return canMoveInWithMax(element, direction, maxScroll);
@@ -710,7 +717,6 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
     if (route.kind === 'hold') {
       resolvedIsVirtual = latch?.scroller === scroller ? latch.isVirtual : isVirtualHolder(scroller);
     }
-    latch = { scroller, at: event.timeStamp, isVirtual: resolvedIsVirtual };
     const distance = wheelDistance(event, event.deltaMode === 2 ? visibleScrollerHeight(scroller) : scroller.clientHeight);
     // A bound wheel passes over whatever lies inside its scroller, so a virtualized list it crosses
     // must not take the notch for itself.
@@ -731,13 +737,20 @@ export function installScrollSmoothing({ durationMs = MOTION_SCROLL.duration }: 
   const onWheelBubble = (event: WheelEvent) => {
     const pending = pendingWheel;
     pendingWheel = null;
-    if (!pending || pending.event !== event || event.defaultPrevented) return;
-    if (consumedWheels.has(event)) {
-      if (event.cancelable) event.preventDefault();
+    if (!pending || pending.event !== event) return;
+    if (event.defaultPrevented || consumedWheels.has(event)) {
+      if (consumedWheels.has(event) && event.cancelable) event.preventDefault();
+      // A descendant turned this notch into its own gesture (such as folding the request header),
+      // so nothing scrolled and any prior scroll latch belongs to an earlier gesture.
+      latch = null;
       return;
     }
     event.preventDefault();
     if (!pending.isHold) {
+      // Commit/refresh the latch only when this notch actually scrolls the target scroller;
+      // holding at a boundary must expire WHEEL_LATCH_MS after the last real movement rather
+      // than renewing forever while the reader tries to scroll a newly mounted child list.
+      latch = { scroller: pending.scroller, at: event.timeStamp, isVirtual: pending.isVirtual };
       glideTo(pending.scroller, destinationOf(pending.scroller) + pending.distance, pending.isVirtual, pending.maxScroll);
     }
   };

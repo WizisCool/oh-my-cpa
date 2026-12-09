@@ -261,7 +261,7 @@ export const UsageEventsPage: React.FC = () => {
   });
   const cursors = pagination.scope === viewScope ? pagination.cursors : [];
   const cursor = cursors.at(-1);
-  const liveEdge = useRequestListScroll({ viewScope, cursor });
+  const liveEdge = useRequestListScroll({ viewScope, cursor, grouping });
   const {
     pageRef,
     scrollAreaRef,
