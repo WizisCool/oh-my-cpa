@@ -1156,3 +1156,78 @@ it('blocks an invalid Antigravity refresh lead and saves only the accepted lead 
     client.clear();
   }
 });
+
+describe('Config form-grid layout separation', () => {
+  it('separates switches into .settings-list-rows below .settings-form-grid across every mixed form-grid group, handles switch-only search matches, and toggles .has-rows on IceServersEditor', async () => {
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'fixture-r1',
+      safe_yaml: 'server:\n  host: 0.0.0.0\n  port: 8317\nrouting:\n  strategy: round-robin\n',
+      stored_layout: 'v8',
+    });
+
+    function MixedGroupsHarness() {
+      const draft = useConfigDraft();
+      const t = useT();
+      const [visibleOnlySwitch, setVisibleOnlySwitch] = React.useState(false);
+      const view = {
+        ...draft,
+        doc: draft.docRef.current,
+        configuredKeyCount: 0,
+        navigate: () => undefined,
+        searchMatchedGroups: [],
+        t,
+      };
+      const groupIds = ['grp_service', 'grp_routing_affinity', 'grp_streaming_transport', 'grp_claude_headers', 'grp_codex_live_relay'];
+      return (
+        <>
+          <button type="button" onClick={() => setVisibleOnlySwitch((prev) => !prev)}>
+            Toggle switch-only filter
+          </button>
+          {groupIds.map((id) => {
+            const group = CONFIG_GROUPS.find((item) => item.id === id)!;
+            return renderGroupPanel(
+              view,
+              group,
+              visibleOnlySwitch && id === 'grp_service' ? ['kvStoreDisabled'] : undefined,
+              visibleOnlySwitch ? 'search' : 'section',
+            );
+          })}
+        </>
+      );
+    }
+
+    try {
+      const { container } = renderWithOmc(<MixedGroupsHarness />, { client, isStrict: true });
+      await screen.findByLabelText('Host');
+
+      for (const id of ['grp_service', 'grp_routing_affinity', 'grp_streaming_transport', 'grp_claude_headers']) {
+        const card = container.querySelector(`#cfg-group-${id}`)!;
+        expect(card).toBeTruthy();
+        const formGrid = card.querySelector('.settings-form-grid')!;
+        const toggleList = card.querySelector('.settings-list-rows')!;
+        expect(formGrid).toBeTruthy();
+        expect(toggleList).toBeTruthy();
+        // No switch ever renders inside the 2-column form grid.
+        expect(formGrid.querySelectorAll('[role="switch"]')).toHaveLength(0);
+        // Every switch for the group lives in the separated toggle-list band below the grid.
+        expect(toggleList.querySelectorAll('[role="switch"]').length).toBeGreaterThan(0);
+      }
+
+      // IceServersEditor starts compact (without .has-rows) and stacks (.has-rows) once a server is added.
+      const relayCard = container.querySelector('#cfg-group-grp_codex_live_relay')!;
+      expect(relayCard.querySelector('.ice-servers-editor')?.classList.contains('has-rows')).toBe(false);
+      fireEvent.click(within(relayCard as HTMLElement).getByRole('button', { name: /Add server/i }));
+      expect(relayCard.querySelector('.ice-servers-editor')?.classList.contains('has-rows')).toBe(true);
+
+      // When a search matches only a switch in a form-grid group, the empty grid body is omitted.
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle switch-only filter' }));
+      const serviceCard = container.querySelector('#cfg-group-grp_service')!;
+      expect(serviceCard.querySelector('.settings-group-body')).toBeNull();
+      expect(serviceCard.querySelectorAll('.settings-list-rows [role="switch"]')).toHaveLength(1);
+    } finally {
+      client.clear();
+    }
+  });
+});

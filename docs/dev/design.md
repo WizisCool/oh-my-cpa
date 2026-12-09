@@ -317,12 +317,14 @@ pointer that merely crosses the control, so a wheel scrolls the page it was mean
 
 In form grids (such as `.settings-form-grid`), controls must maintain consistent horizontal
 alignment across columns. Field labels sit at the top of each cell (with any optional `InfoHint`
-immediately beside the label), input controls sit directly below their labels with a uniform height
-(such as 32px for switches, selects, number inputs, and text fields), and inline validation errors,
-active risk warnings, or search-matched descriptions sit underneath the control, never between the
-label and the control. Combos (such as host/port) align at the start (`align-items: start`) so both
-labels and control baselines align horizontally. Whether a control carries a hint or inline copy
-follows [Interface copy](#interface-copy).
+immediately beside the label), input controls sit directly below their labels at the console's
+standard 32px control height across selects, number inputs, tag lists, and text fields, and inline
+validation errors, active risk warnings, or search-matched descriptions sit underneath the control,
+never between the label and the control. Boolean switches in mixed form-grid groups never share a
+grid row with stacked inputs or sit sandwiched between input rows; they render below the grid in a
+hairline-separated `.settings-list-rows` toggle band. Combos (such as host/port) align at the start
+(`align-items: start`) so both labels and control baselines align horizontally. Whether a control
+carries a hint or inline copy follows [Interface copy](#interface-copy).
 
 Put the primary action where the task finishes. Destructive actions need an explicit
 confirmation that names the affected resource. Preserve edits during background
