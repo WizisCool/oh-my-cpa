@@ -24,6 +24,17 @@
   align-items: start;
   gap: 10px;
 }
+.label-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-top: 6px;
+}
+
+.label-heading > .label {
+  padding-top: 0;
+}
+
 .label {
   padding-top: 6px;
   font-size: var(--text-caption);
@@ -96,10 +107,4 @@
 }
 .regex-pattern input {
   font-family: var(--font-mono);
-}
-.hint {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-normal);
 }

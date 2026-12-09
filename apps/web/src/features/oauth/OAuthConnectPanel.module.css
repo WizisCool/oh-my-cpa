@@ -12,6 +12,13 @@
   container: oauthconnect / inline-size;
 }
 
+.field-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+}
+
 .field-label {
   display: block;
   color: var(--fg-2);

@@ -31,7 +31,7 @@ export default {
   "plugin.state_waiting_register": "CPA 尚未註冊此外掛，可能需要重新載入或重新啟動閘道。",
   "plugin.state_disabled": "已停用",
   "plugin.badge_not_registered": "未註冊",
-  "plugin.badge_auth_provider": "驗證提供方",
+  "plugin.badge_auth_provider": "驗證供應商",
   "plugin.badge_quota": "配額",
   "plugin.badge_official": "CPA 官方",
   "plugin.badge_official_source": "CPA 社群",

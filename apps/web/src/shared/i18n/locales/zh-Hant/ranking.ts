@@ -178,7 +178,7 @@ export default {
   'ranking.toast.joined': '已成功加入社群排行榜',
   'ranking.toast.profile_synced': '已從 GitHub 同步暱稱與頭像',
   'ranking.toast.oauth_denied': '已取消 GitHub 授權',
-  'ranking.toast.oauth_expired': '授權請求已過期，請重新發起',
+  'ranking.toast.oauth_expired': '授權請求已過期，請重新發起。',
   'ranking.toast.oauth_closed': '目標排行榜服務目前已暫停新註冊',
   'ranking.toast.oauth_seat_limit': '此 GitHub 帳號的排行榜席位數量已達上限',
   'ranking.toast.synced': '已上報排行榜快照',

@@ -31,7 +31,7 @@ export default {
   'quota.last_refresh_outcome_failed': 'failed',
   'quota.last_refresh_outcome_succeeded': 'succeeded',
   'quota.cooldown_active_desc': 'CPA 429 rate limit protection active',
-  'quota.clear_cooldown': 'Clear Cooldown',
+  'quota.clear_cooldown': 'Clear cooldown',
   'quota.clear_cooldown_success': 'CPA cooldown cleared successfully',
   'quota.clear_cooldown_failed': 'Failed to clear cooldown: {msg}',
   'quota.redeem_credit_confirm_title': 'Use a reset credit',

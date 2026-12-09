@@ -179,7 +179,7 @@ export default {
   'trends.stability.drawer.substituted_requests': '换模请求样本',
   'trends.stability.drawer.error_body': '上游返回',
   'trends.stability.drawer.http_status': 'HTTP {code}',
-  'trends.stability.drawer.related_errors': '关联错误事件 ({n})',
+  'trends.stability.drawer.related_errors': '关联错误事件（{n}）',
   'trends.stability.drawer.no_samples': '这个范围内没有匹配的请求记录',
   'trends.stability.drawer.unassigned_unfilterable': '未分配凭据的记录无法按凭据筛选',
   'trends.stability.drawer.unfilterable': '当前对象的标识已脱敏，无法直接关联请求记录',

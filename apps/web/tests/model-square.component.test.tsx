@@ -47,18 +47,18 @@ it('picks a model icon from the card without opening the details, and keeps the 
 
   api.on('PUT', `/preferences/${MODEL_ICONS_PREFERENCE}`, () => json({ error: 'write_failed' }, 500));
   fireEvent.click(tile);
-  const dialog = await screen.findByRole('dialog', { name: 'Select Model Icon' });
+  const dialog = await screen.findByRole('dialog', { name: 'Select model icon' });
   expect(within(dialog).queryByTestId('icon-picker-reset')).toBeNull();
   fireEvent.click(dialog.querySelector('[data-icon-id="Claude"]')!);
   await waitFor(() => expect(api.preferenceWrites()).toHaveLength(1));
-  expect(screen.getByRole('dialog', { name: 'Select Model Icon' })).toBeTruthy();
+  expect(screen.getByRole('dialog', { name: 'Select model icon' })).toBeTruthy();
 
   api.on('PUT', `/preferences/${MODEL_ICONS_PREFERENCE}`, (request, state) => {
     state.preferences[MODEL_ICONS_PREFERENCE] = request.body;
     return { key: MODEL_ICONS_PREFERENCE, value: request.body };
   });
   fireEvent.click(dialog.querySelector('[data-icon-id="Claude"]')!);
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Select Model Icon' })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Select model icon' })).toBeNull());
   // The write merges into the stored document rather than replacing another model's choice.
   expect(api.preferenceWrites().at(-1)?.value).toEqual({ 'mystery-x': 'Gemini', 'gpt-5': 'Claude' });
   expect(document.querySelector('[data-slot="sheet-title"]')).toBeNull();
@@ -70,9 +70,9 @@ it('changes and resets the icon from the details drawer', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'View information for gpt-5' }));
   fireEvent.click(await screen.findByTestId('model-profile-icon'));
 
-  const dialog = await screen.findByRole('dialog', { name: 'Select Model Icon' });
+  const dialog = await screen.findByRole('dialog', { name: 'Select model icon' });
   fireEvent.click(within(dialog).getByTestId('icon-picker-reset'));
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Select Model Icon' })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Select model icon' })).toBeNull());
   expect(api.preferenceWrites().at(-1)).toEqual({ key: MODEL_ICONS_PREFERENCE, value: { 'mystery-x': 'Gemini' } });
 });
 
@@ -102,15 +102,15 @@ it('an alias with one upstream shows the icon chosen for that upstream but reset
   await waitFor(() => expect(screen.getByTestId('model-profile-icon').innerHTML).toMatch(/gemini/i));
 
   fireEvent.click(tile);
-  let dialog = await screen.findByRole('dialog', { name: 'Select Model Icon' });
+  let dialog = await screen.findByRole('dialog', { name: 'Select model icon' });
   expect(within(dialog).queryByTestId('icon-picker-reset')).toBeNull();
   expect(dialog.querySelector('[data-icon-id="Gemini"]')?.getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(dialog.querySelector('[data-icon-id="Claude"]')!);
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Select Model Icon' })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Select model icon' })).toBeNull());
   expect(api.preferenceWrites().at(-1)?.value).toEqual({ 'gpt-5': 'Gemini', 'team/fast': 'Claude' });
 
   fireEvent.click(tile);
-  dialog = await screen.findByRole('dialog', { name: 'Select Model Icon' });
+  dialog = await screen.findByRole('dialog', { name: 'Select model icon' });
   expect(within(dialog).getByTestId('icon-picker-reset')).toBeTruthy();
 });
 
@@ -125,11 +125,11 @@ it('gates icon writes until the preferences document has loaded', async () => {
 
   const tile = await iconTile('gpt-5');
   fireEvent.click(tile);
-  const dialog = await screen.findByRole('dialog', { name: 'Select Model Icon' });
+  const dialog = await screen.findByRole('dialog', { name: 'Select model icon' });
   fireEvent.click(dialog.querySelector('[data-icon-id="Claude"]')!);
   await act(async () => { await Promise.resolve(); });
   expect(api.preferenceWrites()).toHaveLength(0);
-  expect(screen.getByRole('dialog', { name: 'Select Model Icon' })).toBeTruthy();
+  expect(screen.getByRole('dialog', { name: 'Select model icon' })).toBeTruthy();
 });
 
 it('cancels an in-flight preferences read before updating model_icons so a late response cannot erase the pick', async () => {
@@ -142,7 +142,7 @@ it('cancels an in-flight preferences read before updating model_icons so a late 
   await staleRead.arrived;
 
   fireEvent.click(tile);
-  const dialog = await screen.findByRole('dialog', { name: 'Select Model Icon' });
+  const dialog = await screen.findByRole('dialog', { name: 'Select model icon' });
   fireEvent.click(dialog.querySelector('[data-icon-id="Claude"]')!);
   await waitFor(() => expect(api.preferenceWrites()).toHaveLength(1));
   expect(api.preferenceWrites()[0].value).toEqual({ 'gpt-5': 'OpenAI', 'mystery-x': 'Claude' });
@@ -181,7 +181,7 @@ it('reconciles remote model_icons on state_sync while preserving unrelated and p
   // and deferred reconciliation catches up if that local write fails.
   const pendingPut = api.hold('PUT', `/preferences/${MODEL_ICONS_PREFERENCE}`);
   fireEvent.click(mysteryTile);
-  const dialog = await screen.findByRole('dialog', { name: 'Select Model Icon' });
+  const dialog = await screen.findByRole('dialog', { name: 'Select model icon' });
   fireEvent.click(dialog.querySelector('[data-icon-id="Gemini"]')!);
   await pendingPut.arrived;
 

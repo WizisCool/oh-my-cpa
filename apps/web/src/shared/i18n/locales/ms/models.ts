@@ -30,7 +30,7 @@ export default {
   "models.unknown_maker": "Pengeluar tidak dikenal pasti",
   "models.multiple_makers": "Berbilang pengeluar",
   "models.details_for": "Lihat maklumat untuk {model}",
-  "models.icon_picker_title": "Pilih Ikon Model",
+  "models.icon_picker_title": "Pilih ikon model",
   "models.change_icon_for": "Tukar ikon untuk {model}",
   "models.icon_saved": "Ikon model dikemas kini",
   "models.icon_reset": "Ikon lalai dipulihkan",

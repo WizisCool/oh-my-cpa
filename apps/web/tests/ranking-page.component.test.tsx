@@ -203,7 +203,7 @@ describe('RankingPage workflows', () => {
     await waitFor(() => expect(screen.getByTestId('ranking-podium').querySelector('img')?.getAttribute('src'))
       .toBe('/api/v1/management/ranking/avatars/01'));
     fireEvent.click(await screen.findByTestId('ranking-join-btn'));
-    const join = await screen.findByRole('dialog', { name: 'Join Community Ranking' });
+    const join = await screen.findByRole('dialog', { name: 'Join community ranking' });
     expect(within(join).queryByRole('textbox')).toBeNull();
 
     // The terms come first, and only an explicit agreement lets GitHub be asked.
@@ -584,7 +584,7 @@ describe('RankingPage workflows', () => {
     // A link to the retired overall board lands on the default usage board.
     mount('/ranking?board=overall');
     const tabs = await screen.findByTestId('ranking-board-tabs');
-    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Usage', 'Total Cost']);
+    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Usage', 'Total cost']);
     expect(within(tabs).getByRole('tab', { name: 'Usage' }).getAttribute('aria-selected')).toBe('true');
     const row = (clientId: string) => document.querySelector<HTMLElement>(`[role="row"][data-ranking-client="${clientId}"]`);
     await waitFor(() => expect(row('cli_self')?.textContent).toContain('450.00 K'));
@@ -600,16 +600,16 @@ describe('RankingPage workflows', () => {
     expect(within(seat).getByTestId('ranking-seat-board-ttft').textContent).toContain('340 ms');
     // Another board's card takes the page to that board.
     fireEvent.click(within(seat).getByTestId('ranking-seat-board-cost'));
-    await waitFor(() => expect(within(tabs).getByRole('tab', { name: 'Total Cost' }).getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(within(tabs).getByRole('tab', { name: 'Total cost' }).getAttribute('aria-selected')).toBe('true'));
     await waitFor(() => expect(row('cli_top')?.textContent).toContain('$1,234.50'));
 
     // The specialty boards stand under the cost board too, and close back onto it.
     fireEvent.click(screen.getByTestId('ranking-specialty-ttft'));
-    const modal = await screen.findByRole('dialog', { name: 'First-Token Latency' });
+    const modal = await screen.findByRole('dialog', { name: 'First-token latency' });
     expect(await within(modal).findByText('340 ms')).toBeTruthy();
     fireEvent.keyDown(modal, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'First-Token Latency' })).toBeNull());
-    expect(within(tabs).getByRole('tab', { name: 'Total Cost' }).getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'First-token latency' })).toBeNull());
+    expect(within(tabs).getByRole('tab', { name: 'Total cost' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('keeps an open seat on the displayed UTC window while other boards refresh at midnight', async () => {
@@ -719,8 +719,8 @@ describe('RankingPage workflows', () => {
     await waitFor(() => expect(within(seat).getByText('SelfRunner')).toBeTruthy());
     fireEvent.click(within(seat).getByTestId('ranking-seat-withdraw-btn'));
     // The popover's confirm button joins the trigger of the same name.
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Withdraw Seat' })).toHaveLength(2));
-    const confirm = screen.getAllByRole('button', { name: 'Withdraw Seat' }).at(-1)!;
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Withdraw seat' })).toHaveLength(2));
+    const confirm = screen.getAllByRole('button', { name: 'Withdraw seat' }).at(-1)!;
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     await withdrawal.arrived;
@@ -775,13 +775,13 @@ describe('RankingPage workflows', () => {
 
     mount('/ranking');
     fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
-    const drawer = await screen.findByRole('dialog', { name: 'Ranking Settings' });
+    const drawer = await screen.findByRole('dialog', { name: 'Ranking settings' });
     expect(within(drawer).queryByRole('textbox')).toBeNull();
     expect(within(drawer).queryByText('claude-sonnet-4-6')).toBeNull();
     expect(api.requests.some((r) => r.path === '/management/ranking/preview')).toBe(false);
 
-    fireEvent.click(within(drawer).getByRole('button', { name: 'View Preview' }));
-    const preview = within(await screen.findByRole('dialog', { name: 'Snapshot Preview' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'View preview' }));
+    const preview = within(await screen.findByRole('dialog', { name: 'Snapshot preview' }));
     expect(await preview.findByText('claude-sonnet-4-6')).toBeTruthy();
 
     fireEvent.click(preview.getByRole('radio', { name: 'Yesterday' }));
@@ -790,8 +790,8 @@ describe('RankingPage workflows', () => {
 
     fireEvent.click(preview.getByRole('button', { name: 'Close' }));
     await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: 'Snapshot Preview' })).toBeNull();
-      expect(screen.getByRole('dialog', { name: 'Ranking Settings' })).toBe(drawer);
+      expect(screen.queryByRole('dialog', { name: 'Snapshot preview' })).toBeNull();
+      expect(screen.getByRole('dialog', { name: 'Ranking settings' })).toBe(drawer);
     });
   });
 
@@ -887,7 +887,7 @@ describe('RankingPage workflows', () => {
       expect(within(drawer).getByTestId('ranking-day-2026-11-30')).toBeTruthy();
 
       fireEvent.click(within(drawer).getByTestId('ranking-open-preview-btn'));
-      const preview = within(await screen.findByRole('dialog', { name: 'Snapshot Preview' }));
+      const preview = within(await screen.findByRole('dialog', { name: 'Snapshot preview' }));
       expect(await preview.findByText('dec1-model')).toBeTruthy();
 
       isNextDay = true;

@@ -40,6 +40,7 @@ import styles from './Plugins.module.css';
 import { useConfirmModal, useToast } from '../../../shared/components/feedback';
 import { LoadFailure, Notice } from '../../../shared/components/feedback';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { AppDrawer } from '../../../shared/components/common/AppDrawer';
 import { Tooltip } from '../../../shared/components/common/Tooltip';
 
@@ -317,9 +318,10 @@ export function PluginConfigDrawer({ plugin, listing, isPluginSystemEnabled, isD
                   </div>
                 </div>
                 <div className={styles['config-field']}>
-                  <div>
-                    <div className={styles['config-field-label']}>priority <span className={styles['config-field-type']}>integer</span></div>
-                    <div className={styles['config-field-desc']}>{t('plugin.config_priority_hint')}</div>
+                  <div className={styles['config-field-label']}>
+                    <span className="glyph-label">priority</span>
+                    <span className={styles['config-field-type']}>integer</span>
+                    <InfoHint content={t('plugin.config_priority_hint')} target="priority" />
                   </div>
                   <div className={styles['config-control']}>
                     <Input
@@ -356,8 +358,12 @@ export function PluginConfigDrawer({ plugin, listing, isPluginSystemEnabled, isD
 
               {extraKeys.length > 0 && (
                 <section className={styles['config-section']}>
-                  <SectionHeading level="label" className={styles['config-section-title']} title={t('plugin.config_extra_title')} />
-                  <p className={styles['config-field-desc']}>{t('plugin.config_extra_desc')}</p>
+                  <SectionHeading
+                    level="label"
+                    className={styles['config-section-title']}
+                    title={t('plugin.config_extra_title')}
+                    hint={t('plugin.config_extra_desc')}
+                  />
                   <div className={styles['extra-keys']}>
                     {extraKeys.map((key) => (
                       <span key={key} className={styles['extra-key']}>
@@ -491,12 +497,10 @@ function ConfigFieldRow({ field, draft, error, isChanged, isReadOnly, onChange, 
 
   return (
     <div className={`${styles['config-field']} ${isChanged ? styles['config-field-changed'] : ''}`} data-plugin-config-field={field.name}>
-      <div>
-        <div className={styles['config-field-label']}>
-          {field.name}
-          <span className={styles['config-field-type']}>{kind}</span>
-        </div>
-        {field.description && <div className={styles['config-field-desc']}>{field.description}</div>}
+      <div className={styles['config-field-label']}>
+        <span className="glyph-label">{field.name}</span>
+        <span className={styles['config-field-type']}>{kind}</span>
+        {field.description && <InfoHint content={field.description} target={field.name} />}
       </div>
       <div className={styles['config-control']}>
         <div className={styles['config-control-row']}>

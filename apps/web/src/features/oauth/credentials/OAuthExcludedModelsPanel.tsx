@@ -1,5 +1,6 @@
 import React, { useId, useMemo, useState } from 'react';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Checkbox } from '@/shared/components/ui/checkbox';
@@ -174,10 +175,13 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
   return (
     <div className={styles['excluded-box']} data-testid="oauth-excluded-models-panel">
       <div className={styles['excluded-header']}>
-        <span className={styles['summary-count']} data-testid="oauth-excluded-models-summary">
-          {hasCatalog
-            ? t(summaryKey, { excluded: view.excludedCount, total: view.totalCount })
-            : t('af.excluded_summary_rules', { n: view.activeRules.length })}
+        <span className={styles['summary-heading']}>
+          <span className={`${styles['summary-count']} glyph-label`} data-testid="oauth-excluded-models-summary">
+            {hasCatalog
+              ? t(summaryKey, { excluded: view.excludedCount, total: view.totalCount })
+              : t('af.excluded_summary_rules', { n: view.activeRules.length })}
+          </span>
+          <InfoHint content={t('af.excluded_rule_hint')} target={t('af.excluded_rules_title')} />
         </span>
       </div>
 
@@ -194,7 +198,7 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
             status={ruleError ? 'error' : undefined}
             placeholder={t('af.excluded_rule_placeholder')}
             aria-label={t('af.excluded_rules_title')}
-            aria-describedby={hintId}
+            aria-describedby={ruleError ? hintId : undefined}
             disabled={isDisabled}
             onChange={(event) => {
               setRuleInput(event.target.value);
@@ -211,9 +215,11 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
             {t('af.excluded_rule_add')}
           </Button>
         </div>
-        <p id={hintId} className={ruleError ? styles['field-error'] : styles['hint']} role={ruleError ? 'alert' : undefined}>
-          {ruleError ? ruleErrorMessage(ruleError, t) : t('af.excluded_rule_hint')}
-        </p>
+        {ruleError && (
+          <p id={hintId} className={styles['field-error']} role="alert">
+            {ruleErrorMessage(ruleError, t)}
+          </p>
+        )}
         {view.activeRules.length > 0 && (
           <RowReorder
             items={orderedRules}

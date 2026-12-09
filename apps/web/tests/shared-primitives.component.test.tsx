@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider, useRouteError } from 'react-router-dom';
 import { DeferredMount } from '../src/shared/components/common/DeferredMount';
@@ -706,7 +706,7 @@ describe('Tooltip', () => {
 });
 
 describe('Field', () => {
-  it('propagates invalid and disabled states across Base UI composable primitives and preserves declarative bindings', () => {
+  it('propagates invalid and disabled states across Base UI composable primitives and preserves declarative bindings', async () => {
     const onAliasClick = vi.fn();
     const { rerender } = render(
       <FieldSet disabled={false}>
@@ -724,6 +724,7 @@ describe('Field', () => {
             label="API alias"
             htmlFor="decl-alias-input"
             hint="Optional display name"
+            extra={<span data-testid="decl-extra">Live status</span>}
           >
             <Input id="decl-alias-input" defaultValue="prod" onClick={onAliasClick} />
           </Field>
@@ -764,7 +765,15 @@ describe('Field', () => {
     expect(declLabel.control).toBe(declInput);
     fireEvent.click(declLabel);
     expect(onAliasClick).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Optional display name')).toBeTruthy();
+    // Static hint lives inside the on-demand InfoHint beside the label, not inline prose.
+    expect(screen.queryByText('Optional display name')).toBeNull();
+    expect(screen.getByTestId('decl-extra').textContent).toBe('Live status');
+    const hintButton = within(declField).getByRole('button', { name: /API alias/ });
+    fireEvent.pointerDown(hintButton, { pointerType: 'touch' });
+    fireEvent.click(hintButton);
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Optional display name');
+    fireEvent.pointerDown(hintButton, { pointerType: 'touch' });
+    fireEvent.click(hintButton);
 
     const disabledDeclField = screen.getByTestId('disabled-decl-field');
     expect(disabledDeclField.getAttribute('data-disabled')).toBe('');
@@ -796,7 +805,17 @@ describe('Field', () => {
     expect((screen.getByLabelText('Endpoint URL') as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByTestId('decl-field').getAttribute('data-invalid')).toBe('');
     expect(screen.getByRole('alert').textContent).toBe('Alias already exists');
-    expect(screen.queryByText('Optional display name')).toBeNull();
+    expect(within(screen.getByTestId('decl-field')).getByRole('button', { name: /API alias/ })).toBeTruthy();
+  });
+
+  it('attaches InfoHint to SectionHeading when hint is provided', async () => {
+    const { SectionHeading } = await import('../src/shared/components/common/SectionHeading');
+    render(<SectionHeading title="Error rules" hint="Checked in order; first match applies." />);
+    expect(screen.queryByText('Checked in order; first match applies.')).toBeNull();
+    const hintButton = screen.getByRole('button', { name: /Error rules/ });
+    fireEvent.pointerDown(hintButton, { pointerType: 'touch' });
+    fireEvent.click(hintButton);
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Checked in order; first match applies.');
   });
 });
 

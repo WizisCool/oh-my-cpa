@@ -7,6 +7,7 @@ import { Segmented } from '@/shared/components/ui/segmented';
 import { useCustomIcons } from '../../../shared/hooks/useCustomIcons';
 import { useI18n } from '../../../shared/i18n';
 import { SearchSelect } from '../../../shared/components/common/SearchSelect';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { useTheme } from '../../../shared/theme/ThemeContext';
 import type { PluginOAuthLogos } from '../../../shared/types/pluginOAuthProviders';
 import { useTokenDisplayStyle } from '../../../shared/types/tokenDisplayContext';
@@ -280,8 +281,10 @@ export const RequestExportDialog: React.FC<RequestExportDialogProps> = ({
         ]}
       />
       <fieldset className="req-export-masks">
-        <legend>{t('events.export_mask')}</legend>
-        <p className="req-export-hint">{t('events.export_mask_hint')}</p>
+        <legend className="req-export-legend">
+          <span className="glyph-label">{t('events.export_mask')}</span>
+          <InfoHint content={t('events.export_mask_hint')} target={t('events.export_mask')} />
+        </legend>
         <div className="req-export-mask-row">
           <CheckboxGroup
             value={details}

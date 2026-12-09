@@ -39,6 +39,7 @@ import { EmptyState } from '../../../shared/components/common/EmptyState';
 import { ListLoading } from '../../../shared/components/common/PageLoading';
 import { SearchSelect } from '../../../shared/components/common/SearchSelect';
 import { Tooltip } from '../../../shared/components/common/Tooltip';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { AppDrawer } from '../../../shared/components/common/AppDrawer';
 
 export type OAuthModelRulesSection = 'aliases' | 'excluded' | 'errors';
@@ -467,8 +468,11 @@ export const OAuthModelRulesDrawer: React.FC<OAuthModelRulesDrawerProps> = ({
       return (
         <div className={styles['excluded-box']} data-testid="oauth-error-rules-panel">
           <div className={styles['excluded-header']}>
-            <span className={styles['summary-count']} data-testid="oauth-error-rules-summary">
-              {t('af.error_rules_summary', { n: errorRuleDrafts.length })}
+            <span className={styles['summary-heading']}>
+              <span className={`${styles['summary-count']} glyph-label`} data-testid="oauth-error-rules-summary">
+                {t('af.error_rules_summary', { n: errorRuleDrafts.length })}
+              </span>
+              <InfoHint content={t('policy.rules_note')} target={t('policy.rules')} />
             </span>
           </div>
           <ErrorRulesEditor

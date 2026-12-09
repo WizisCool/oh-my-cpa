@@ -372,16 +372,14 @@ export function ApiConnectionBalanceSection({
         <Field
           label={t('pro.balance_key_label')}
           htmlFor={fieldId}
+          hint={t('pro.balance_key_desc')}
           className={styles['key-field']}
-          extra={
-            <>
-              {t('pro.balance_key_desc')}{' '}
-              <a className={styles['create-link']} href={keyLink.createURL} target="_blank" rel="noreferrer noopener">
-                {t('pro.balance_key_create')}
-                <ExternalLinkOutlined />
-              </a>
-            </>
-          }
+          extra={(
+            <a className={styles['create-link']} href={keyLink.createURL} target="_blank" rel="noreferrer noopener">
+              {t('pro.balance_key_create')}
+              <ExternalLinkOutlined />
+            </a>
+          )}
         >
           <div className={styles['key-row']}>
             <SecretInput

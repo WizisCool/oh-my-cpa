@@ -30,7 +30,7 @@ export default {
   'models.unknown_maker': 'Unidentified maker',
   'models.multiple_makers': 'Multiple makers',
   'models.details_for': 'View information for {model}',
-  'models.icon_picker_title': 'Select Model Icon',
+  'models.icon_picker_title': 'Select model icon',
   'models.change_icon_for': 'Change icon for {model}',
   'models.icon_saved': 'Model icon updated',
   'models.icon_reset': 'Default icon restored',

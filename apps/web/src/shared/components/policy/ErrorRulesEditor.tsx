@@ -89,7 +89,6 @@ export function ErrorRulesEditor({
 
   return (
     <div data-testid="error-rules-editor">
-      <p className={styles['rule-note']}>{t('policy.rules_note')}</p>
       {rules.length > 0 && (
         <div className={styles['rule-list']}>
           {rules.map((rule, position) => {

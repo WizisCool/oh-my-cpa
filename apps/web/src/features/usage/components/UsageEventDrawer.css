@@ -352,7 +352,10 @@
 .request-detail-section {
   margin: 0 0 24px;
 }
-.request-detail-section h3 {
+.request-detail-section-head {
+  margin: 0 0 12px;
+}
+.request-detail-section > h3 {
   margin: 0 0 12px;
   font-size: var(--text-body);
 }
@@ -421,13 +424,6 @@
 }
 /* Response headers read as name/value pairs in two tracks: the names align so a
    reader scans one column for the header they came for. */
-.request-header-note {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0 0 12px;
-}
 .request-header-group {
   margin: 0 0 16px;
 }

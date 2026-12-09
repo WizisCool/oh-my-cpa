@@ -3,6 +3,7 @@ import { Field as FieldPrimitive } from '@base-ui/react/field';
 import { Fieldset as FieldsetPrimitive } from '@base-ui/react/fieldset';
 import { useRender } from '@base-ui/react/use-render';
 import { cva, type VariantProps } from 'class-variance-authority';
+import { InfoHint } from '@/shared/components/common/InfoHint';
 import { cn } from '@/shared/lib/utils';
 
 const InFieldContext = React.createContext(false);
@@ -64,8 +65,12 @@ export interface FieldProps extends FieldRootProps {
   label?: React.ReactNode;
   htmlFor?: string;
   required?: boolean;
-  extra?: React.ReactNode;
+  /** On-demand explanation placed on an InfoHint icon button beside the label. */
   hint?: React.ReactNode;
+  /** Optional explicit accessible name for the InfoHint button when `label` is not a plain string. */
+  hintLabel?: string;
+  /** Live state, active warning, or interactive link rendered directly under the control. */
+  extra?: React.ReactNode;
   error?: React.ReactNode;
 }
 
@@ -75,6 +80,7 @@ function Field({
   required,
   extra,
   hint,
+  hintLabel,
   error,
   invalid,
   className,
@@ -82,24 +88,31 @@ function Field({
   ...props
 }: FieldProps) {
   const hasError = error !== undefined && error !== null && error !== false && error !== '';
-  const description =
-    extra !== undefined && extra !== null && extra !== false && extra !== '' ? extra : hint;
-  const hasDescription =
-    description !== undefined && description !== null && description !== false && description !== '';
+  const hasExtra = extra !== undefined && extra !== null && extra !== false && extra !== '';
+  const hasHint = hint !== undefined && hint !== null && hint !== false && hint !== '';
   const resolvedInvalid = invalid ?? (hasError || undefined);
 
   return (
     <FieldRoot invalid={resolvedInvalid} className={cn('mb-4', className)} {...props}>
       {label !== undefined && label !== null ? (
-        <FieldLabel {...(htmlFor !== undefined ? { htmlFor } : undefined)} required={required}>
-          {label}
-        </FieldLabel>
+        <div className="flex min-h-5 items-center gap-1">
+          <FieldLabel {...(htmlFor !== undefined ? { htmlFor } : undefined)} required={required}>
+            {label}
+          </FieldLabel>
+          {hasHint ? (
+            <InfoHint
+              content={hint}
+              label={hintLabel}
+              target={typeof label === 'string' ? label : undefined}
+            />
+          ) : null}
+        </div>
       ) : null}
       {children}
       {hasError ? (
         <FieldError match>{error}</FieldError>
-      ) : hasDescription ? (
-        <FieldDescription render={<div />}>{description}</FieldDescription>
+      ) : hasExtra ? (
+        <FieldDescription render={<div />}>{extra}</FieldDescription>
       ) : null}
     </FieldRoot>
   );
@@ -145,6 +158,12 @@ function FieldLabel({ required, className, children, ...props }: FieldLabelProps
     'group-data-[disabled]/field:cursor-not-allowed group-data-[disabled]/field:opacity-50',
     className,
   );
+  const labelNode =
+    typeof children === 'string' || typeof children === 'number' ? (
+      <span className="glyph-label">{children}</span>
+    ) : (
+      children
+    );
   const content = (
     <>
       {required ? (
@@ -152,7 +171,7 @@ function FieldLabel({ required, className, children, ...props }: FieldLabelProps
           *
         </span>
       ) : null}
-      {children}
+      {labelNode}
     </>
   );
 

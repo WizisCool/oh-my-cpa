@@ -569,7 +569,7 @@ test('single-record OMC log captures full diagnostics, masks identities, and for
   assert.ok(enTextBody.includes('=== Upstream response ==='));
   assert.ok(enTextBody.includes('retry-after: 30'));
   assert.ok(enTextBody.includes('is disabled due to rate limit'));
-  assert.ok(enTextBody.includes('=== Correlated Errors & Credential Status ==='));
+  assert.ok(enTextBody.includes('=== Correlated errors & credential status ==='));
   assert.ok(enTextBody.includes('Quota reason: rpm_exceeded'));
 
   assert.ok(zhTextBody.includes('=== 请求详情 ==='));

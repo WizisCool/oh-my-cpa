@@ -3,6 +3,7 @@ import { useT } from '../../../shared/i18n';
 import type { MessageKey } from '../../../shared/i18n/catalog';
 import type { StructuredUsageDetails, CacheUsageDetails } from '../../../shared/types/structuredUsage';
 import { FactList, type Fact } from '../../../shared/components/common/FactList';
+import { SectionHeading } from '../../../shared/components/common/SectionHeading';
 
 const FIELD_LABELS = {
   image_search_calls: 'events.detail_image_search_calls',
@@ -99,15 +100,25 @@ export function StructuredUsageView({ details }: { details?: StructuredUsageDeta
     return <div><h4>{t(label)}</h4>{list(Object.entries(values).map(([key, value]) => ({ key, label: Object.prototype.hasOwnProperty.call(FIELD_LABELS, key) ? t(FIELD_LABELS[key as keyof typeof FIELD_LABELS]) : key, value: NUMBERS.format(value) })))}</div>;
   };
   const cache = (values?: CacheUsageDetails) => <>{list(facts(values))}{namedCounters('events.detail_group_by_ttl', values?.by_ttl)}</>;
-  const group = (label: MessageKey, values?: object, extra?: ReactNode) => {
+  const group = (label: MessageKey, values?: object, extra?: ReactNode, hint?: ReactNode) => {
     if (!values) return null;
-    return <section className="request-detail-section"><h3>{t(label)}</h3>{list(facts(values))}{extra}</section>;
+    return (
+      <section className="request-detail-section">
+        <SectionHeading as="h3" className="request-detail-section-head" title={t(label)} hint={hint} />
+        {list(facts(values))}
+        {extra}
+      </section>
+    );
   };
 
   return <section className="request-detail-section" aria-label={t('events.detail_group_title')}>
-    <h3>{t('events.detail_group_title')}</h3>
+    <SectionHeading
+      as="h3"
+      className="request-detail-section-head"
+      title={t('events.detail_group_title')}
+      hint={details ? t('events.detail_group_note') : undefined}
+    />
     {!details ? <p className="request-detail-note">{t('events.not_captured')}</p> : <>
-      <p className="request-detail-note">{t('events.detail_group_note')}</p>
       {details.is_partial && <p role="status" className="request-detail-note">{t('events.detail_group_partial')}</p>}
       {group('events.detail_group_tokens', details.tokens)}
       {group('events.detail_group_cache', details.cache_details, namedCounters('events.detail_group_by_ttl', details.cache_details?.by_ttl))}
@@ -122,7 +133,7 @@ export function StructuredUsageView({ details }: { details?: StructuredUsageDeta
         {cache(iteration.cache_creation)}
         {!Object.keys(iteration).length && <p className="request-detail-note">{t('events.not_captured')}</p>}
       </section>)}
-      {group('events.detail_group_costs', details.cost_details, <p className="request-detail-note">{t('events.detail_group_cost_note')}</p>)}
+      {group('events.detail_group_costs', details.cost_details, undefined, t('events.detail_group_cost_note'))}
     </>}
   </section>;
 }

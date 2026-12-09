@@ -182,7 +182,7 @@ export default {
   'trends.stability.drawer.substituted_requests': '換模請求樣本',
   'trends.stability.drawer.error_body': '上游返回',
   'trends.stability.drawer.http_status': 'HTTP {code}',
-  'trends.stability.drawer.related_errors': '關聯錯誤事件 ({n})',
+  'trends.stability.drawer.related_errors': '關聯錯誤事件（{n}）',
   'trends.stability.drawer.no_samples': '這個範圍內沒有符合的請求記錄',
   'trends.stability.drawer.unassigned_unfilterable': '未分配憑證的記錄無法按憑證篩選',
   'trends.stability.drawer.unfilterable': '目前對象的識別碼已去識別化，無法直接關聯請求記錄',

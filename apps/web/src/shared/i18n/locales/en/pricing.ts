@@ -66,7 +66,7 @@ export default {
   'pricing.candidate.suggested': 'OpenRouter lists a similarly named {id} ({rates})',
   'pricing.candidate.automatic_hint': 'With automatic matching, prices update during sync; historical records remain unchanged.',
   'pricing.candidate.suggested_hint': 'Verify the model identity before linking; historical records remain unchanged.',
-  'pricing.candidate.follow': 'Switch to Auto',
+  'pricing.candidate.follow': 'Switch to auto',
   'pricing.candidate.dismiss': 'Ignore',
   'pricing.candidate.followed': '{model} now follows {id} automatically',
   'pricing.candidate.dismissed': 'Ignored the new match for {model}',

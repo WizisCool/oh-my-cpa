@@ -90,6 +90,7 @@ import {
 import { SearchInput } from '../../../shared/components/common/SearchInput';
 import { FilterItem, FilterTransition } from '../../../shared/motion/filter';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { AppDrawer } from '../../../shared/components/common/AppDrawer';
 import { Tag } from '../../../shared/components/common/Tag';
 import { FactList } from '../../../shared/components/common/FactList';
@@ -938,8 +939,8 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                           <Field
                             label={t('af.field_priority')}
                             htmlFor="af-field-priority"
+                            hint={t('af.field_priority_hint')}
                             error={priorityInvalid ? t('af.val_priority_safe_int') : undefined}
-                            extra={t('af.field_priority_hint')}
                           >
                             <NumberInput
                               id="af-field-priority"
@@ -955,8 +956,8 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                           <Field
                             label={t('af.field_weight')}
                             htmlFor="af-field-weight"
+                            hint={t('af.field_weight_hint')}
                             error={weightInvalid ? t('af.val_weight_range') : undefined}
-                            extra={t('af.field_weight_hint')}
                           >
                             <NumberInput
                               id="af-field-weight"
@@ -979,7 +980,11 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                               onChange={(e) => updateDraft({ prefix: e.target.value })}
                             />
                           </Field>
-                          <Field label={t('af.field_proxy_url')} htmlFor="af-field-proxy-url" extra={t('af.field_proxy_auth_hint')}>
+                          <Field
+                            label={t('af.field_proxy_url')}
+                            htmlFor="af-field-proxy-url"
+                            hint={t('af.field_proxy_auth_hint')}
+                          >
                             <SecretInput
                               id="af-field-proxy-url"
                               allowClear
@@ -993,7 +998,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                           <Field
                             label={t('af.field_expired')}
                             htmlFor="af-field-expired"
-                            extra={t('af.field_expired_hint')}
+                            hint={t('af.field_expired_hint')}
                           >
                             <Input
                               id="af-field-expired"
@@ -1046,9 +1051,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                         <div className={styles['policy']}>
                           <h4 className={styles['policy-title']}>{t('af.policy_section')}</h4>
                           <div>
-                            <label className={styles['policy-label']} htmlFor="credential-policy-retry">
-                              {t('policy.retry')}
-                            </label>
+                            <div className={styles['policy-label-row']}>
+                              <label className={`${styles['policy-label']} glyph-label`} htmlFor="credential-policy-retry">
+                                {t('policy.retry')}
+                              </label>
+                              <InfoHint content={t('policy.retry_desc')} target={t('policy.retry')} />
+                            </div>
                             <NumberInput
                               id="credential-policy-retry"
                               className={styles['policy-number']}
@@ -1060,11 +1068,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                               placeholder={t('policy.retry_placeholder')}
                               onChange={(requestRetry) => handlePolicyChange({ ...policy, requestRetry })}
                             />
-                            <div className={styles['policy-desc']}>{t('af.policy_retry_desc')}</div>
                           </div>
                           <div>
-                            <div className={styles['policy-label']}>{t('policy.rules')}</div>
-                            <div className={styles['policy-desc']}>{t('af.policy_rules_desc')}</div>
+                            <div className={styles['policy-label-row']}>
+                              <span className={`${styles['policy-label']} glyph-label`}>{t('policy.rules')}</span>
+                              <InfoHint content={t('af.policy_rules_desc')} target={t('policy.rules')} />
+                            </div>
                             {safeFieldsReady && (
                               <ErrorRulesEditor
                                 rules={policy.errorRules}
@@ -1074,8 +1083,10 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                             )}
                           </div>
                           <div>
-                            <div className={styles['policy-label']}>{t('af.policy_aliases')}</div>
-                            <div className={styles['policy-desc']}>{t('af.policy_aliases_desc')}</div>
+                            <div className={styles['policy-label-row']}>
+                              <span className={`${styles['policy-label']} glyph-label`}>{t('af.policy_aliases')}</span>
+                              <InfoHint content={t('af.policy_aliases_desc')} target={t('af.policy_aliases')} />
+                            </div>
                             {safeFieldsReady && (
                               <CredentialModelAliasesEditor
                                 isVertex={isVertex}
@@ -1144,11 +1155,14 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
 
                         {isVertex && (
                           <div className={styles['policy']} data-testid="vertex-openapi-section">
-                            <h4 className={styles['policy-title']}>{t('af.vertex_openapi_section')}</h4>
-                            <div className={styles['policy-desc']}>{t('af.vertex_openapi_section_desc')}</div>
+                            <SectionHeading
+                              as="h4"
+                              title={t('af.vertex_openapi_section')}
+                              hint={t('af.vertex_openapi_section_desc')}
+                            />
                             <Field
                               label={t('af.vertex_openapi_mode')}
-                              extra={t('af.vertex_openapi_mode_hint')}
+                              hint={t('af.vertex_openapi_mode_hint')}
                             >
                               <Segmented
                                 value={draft.openapi_mode ?? 'inherit'}
@@ -1164,7 +1178,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                             <Field
                               label={t('af.vertex_openapi_location')}
                               htmlFor="af-vertex-openapi-location"
-                              extra={t('af.vertex_openapi_location_hint')}
+                              hint={t('af.vertex_openapi_location_hint')}
                             >
                               <Input
                                 id="af-vertex-openapi-location"
@@ -1179,7 +1193,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                             <Field
                               label={t('af.vertex_openapi_models')}
                               htmlFor="af-vertex-openapi-models"
-                              extra={t('af.vertex_openapi_models_hint')}
+                              hint={t('af.vertex_openapi_models_hint')}
                             >
                               <Textarea
                                 id="af-vertex-openapi-models"
@@ -1206,7 +1220,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                         <Field
                           className={styles['field-grid-wide']}
                           label={t('af.field_excluded_models')}
-                          extra={t('af.field_excluded_models_hint')}
+                          hint={t('af.field_excluded_models_hint')}
                         >
                           <OAuthExcludedModelsPanel
                             rules={normalizeExcludedModelRules(normalizeExcludedModelsText(draft.excluded_models))}

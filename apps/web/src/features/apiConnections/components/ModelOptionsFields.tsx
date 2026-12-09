@@ -4,6 +4,7 @@ import { Checkbox } from '@/shared/components/ui/checkbox';
 import { NumberInput } from '../../../shared/components/common/NumberInput';
 
 import { VertexModelOpenAPI } from '../../oauth/credentials/VertexModelOpenAPI';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { useT } from '../../../shared/i18n';
 import { SearchSelect } from '../../../shared/components/common/SearchSelect';
 import type { ProviderModelOptionField } from '../../../shared/types/providers';
@@ -58,9 +59,11 @@ export function ModelOptionsFields({ idPrefix, options, onChange, fields, proble
   return (
     <>
       {fields.includes('openapi') && <div className={styles['policy-field']}>
-        <div className={styles['item-field-label']}>{t('vertex.openapi_model')}</div>
+        <div className={styles['item-field-heading']}>
+          <span className={`${styles['item-field-label-inline']} glyph-label`}>{t('vertex.openapi_model')}</span>
+          <InfoHint content={t('vertex.openapi_precedence')} target={t('vertex.openapi_model')} />
+        </div>
         <VertexModelOpenAPI value={options.openapi} onChange={(openapi) => onChange({ openapi })} />
-        <div className={styles['policy-desc']}>{t('vertex.openapi_precedence')}</div>
       </div>}
       <div className={styles['option-grid']}>
         <div>
@@ -165,33 +168,33 @@ export function ModelOptionsFields({ idPrefix, options, onChange, fields, proble
       )}
 
       <div className={styles['flag-list']}>
-        <div className={styles['flag']}>
+        <div className={styles['flag-row']}>
           <Checkbox
             checked={options.thinkingZeroAllowed}
             onCheckedChange={(checked) => onChange({ thinkingZeroAllowed: checked })}
           >
             <span className={styles['flag-label']}>{t('pro.model_thinking_zero')}</span>
           </Checkbox>
-          <div className={styles['flag-desc']}>{t('pro.model_thinking_zero_desc')}</div>
+          <InfoHint content={t('pro.model_thinking_zero_desc')} target={t('pro.model_thinking_zero')} />
         </div>
-        <div className={styles['flag']}>
+        <div className={styles['flag-row']}>
           <Checkbox
             checked={options.thinkingDynamicAllowed}
             onCheckedChange={(checked) => onChange({ thinkingDynamicAllowed: checked })}
           >
             <span className={styles['flag-label']}>{t('pro.model_thinking_dynamic')}</span>
           </Checkbox>
-          <div className={styles['flag-desc']}>{t('pro.model_thinking_dynamic_desc')}</div>
+          <InfoHint content={t('pro.model_thinking_dynamic_desc')} target={t('pro.model_thinking_dynamic')} />
         </div>
         {FLAGS.filter((flag) => !flag.field || fields.includes(flag.field)).map((flag) => (
-          <div key={flag.name} className={styles['flag']}>
+          <div key={flag.name} className={styles['flag-row']}>
             <Checkbox
               checked={options[flag.name]}
               onCheckedChange={(checked) => onChange({ [flag.name]: checked })}
             >
               <span className={styles['flag-label']}>{t(flag.labelKey)}</span>
             </Checkbox>
-            <div className={styles['flag-desc']}>{t(flag.descKey)}</div>
+            <InfoHint content={t(flag.descKey)} target={t(flag.labelKey)} />
           </div>
         ))}
       </div>

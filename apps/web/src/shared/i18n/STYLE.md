@@ -11,13 +11,19 @@ does and what a control changes; it does not congratulate, apologise, or explain
 - `en`: Title Case for navigation entries (`nav.*`), page titles, and references to named console
   pages; sentence case for labels, section headings, tooltips, buttons, and prose, with no trailing
   period except in a full sentence that explains a consequence.
-- `zh`: full-width punctuation (`，。：；（）`) with a single ASCII space between CJK characters
-  and inline Latin words or numbers (no extra space adjacent to full-width punctuation).
-- `zh-Hant`: the same, written in Hong Kong Traditional Chinese (軟件, 網絡, 帳戶, 金鑰). See
-  `GLOSSARY.md` for the terms.
+- `zh`: full-width punctuation (`，。：；（）`) and Chinese curly double quotes (`“...”`, never
+  corner brackets `「...」`), with a single ASCII space between CJK characters and inline Latin
+  words or numbers (no extra space adjacent to full-width punctuation). Omit redundant parenthetical
+  English glosses (`轮询`, not `轮询 (Round Robin)`), and use full-width `（...）` whenever a
+  config key or parenthetical note accompanies Chinese text.
+- `zh-Hant`: Hong Kong Traditional Chinese (軟件, 網絡, 帳戶, 金鑰) with full-width punctuation
+  (`，。：；（）`) and corner brackets (`「...」`, never curly double quotes `“...”`). See
+  `GLOSSARY.md` for settled terms.
 - `ms`: Title Case for navigation entries (`nav.*`), page titles, and references to named console
   pages; sentence case for labels, section headings, tooltips, buttons, and prose, with Latin
-  punctuation and standard Malaysian spelling (the catalog writes `tetapan`, not `setelan`).
+  punctuation and standard Malaysian spelling (the catalog writes `tetapan`, not `setelan`). Keep
+  literal config, header, and JSON/YAML keys untranslated (`from-protocol`, `headers`, `tools`,
+  `temperature`).
 - `vi`: sentence case throughout (following standard Vietnamese orthography), Latin punctuation,
   and full diacritics. Product, protocol and contract names stay in English (API key, token, model,
   plugin, upstream); `GLOSSARY.md` lists the settled terms.
@@ -93,8 +99,8 @@ interface, not a legal disclaimer, an architecture manual, or an agent safety cu
 
 ### Where secondary copy belongs
 
-- **Field-level explanations (all settings surfaces — OMC Settings, CPA Configuration, plugin settings, drawers):** Default to **no description**. When a field has non-obvious scope, protocol mechanics, precedence, trigger rules, syntax constraints, or caveats, move the explanation onto an `InfoHint` icon button beside the label (rather than printing inline subtitles below the field). On searchable configuration pages, reveal a matched hint inline only while the active search query hits that hint rather than the label.
-- **Inline visible copy:** Reserve inline text strictly for (1) one-line group orientation on `SectionHeading`, (2) dynamic live values/state (masked tokens, exchange rates, counts, resolved system mode), and (3) active warnings, validation errors, or destructive consequences (`Notice`, active `.is-warn` text, or confirmation copy) — never hide hazards inside tooltips.
+- **Field- and section-level explanations (every surface across the console — OMC Settings, CPA Configuration, plugin settings, drawers, modals, and forms):** Default to **no description**. When a control or subsection has non-obvious scope, protocol mechanics, precedence, trigger rules, syntax constraints, or caveats, move the explanation onto an `InfoHint` icon button beside the label or heading via the shared primitives (`SettingRow`'s `hint`, `Field`'s `hint`, or `SectionHeading`'s `hint`) rather than printing inline prose underneath. On searchable configuration pages, reveal a matched hint inline only while the active search query hits that hint rather than the label.
+- **Inline visible copy:** Reserve inline text strictly for (1) one-line group orientation on `SectionHeading`'s `description`, (2) dynamic live values/state (`SettingRow`'s `description`, `Field`'s `extra` for live state or interactive links), and (3) active warnings, validation errors, or destructive consequences (`Notice`, active `.is-warn` text, `Field`'s `error`, or confirmation copy) — never hide hazards inside tooltips.
 
 ### Unified style invariants
 
@@ -106,9 +112,13 @@ interface, not a legal disclaimer, an architecture manual, or an agent safety cu
    - Ordinary labels, group headings, and single-clause captions/subtitles carry **no trailing
      period** across all locales (`en`, `ms`, `vi`, `zh`, `zh-Hant`).
    - Full multi-clause sentences explaining a consequence, warning, notice, or confirmation keep
-     standard sentence-ending punctuation (`。` in Chinese, `.` in Latin scripts).
-   - `en` and `ms` use sentence case for all field labels and group headings (never Title Case on
-     config sections or field labels; Title Case is reserved for `nav.*` and page titles).
+     standard sentence-ending punctuation (`。` in Chinese, `.` in Latin scripts), consistently
+     across all locales for the same catalog key.
+   - `en` and `ms` use sentence case for all field labels, buttons, dialog/drawer headings, table
+     headers, and group headings (Title Case is reserved for `nav.*`, page titles, and explicit
+     references to named console pages).
+   - `pnpm check-i18n` enforces glossary spellings, `zh`/`zh-Hant` quote style and CJK full-width
+     parentheses, cross-locale sentence-ending punctuation parity, and `nav.*`/page-title casing.
 3. **User necessity over agent defense.** State what the field does, what format it accepts, or
    what its immediate effect is. Never write defensive disclaimers ("并非解除所有限制",
    "请谨慎操作以免造成不可挽回的损失"), passive-aggressive warnings, or historical gateway version

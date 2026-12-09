@@ -9,6 +9,7 @@ import { ReorderHandle, RowReorder, useReorderRow } from '../../../shared/compon
 import { Switch } from '../../../shared/components/common/Switch';
 import { Tag } from '../../../shared/components/common/Tag';
 import { ToolButton } from '../../../shared/components/common/ToolButton';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -1837,9 +1838,17 @@ export function renderReplaceTargetSection(
           </div>
 
           <div className="payload-replace-positions-row">
-            <label htmlFor={positionsInputId} className="payload-replace-target-label">
-              {t('cfg.payload_replace_positions_label')}
-            </label>
+            <div className="payload-replace-label-heading">
+              <label htmlFor={positionsInputId} className="payload-replace-target-label glyph-label">
+                {t('cfg.payload_replace_positions_label')}
+              </label>
+              {target.role === 'system' && (
+                <InfoHint
+                  content={t('cfg.payload_replace_positions_hint')}
+                  target={t('cfg.payload_replace_positions_label')}
+                />
+              )}
+            </div>
             <ReplacePositionsInput
               id={positionsInputId}
               ruleIndex={ruleIndex}
@@ -1862,15 +1871,18 @@ export function renderReplaceTargetSection(
               onBlur={() => markTouched(targetId)}
             />
           </div>
-          {target.role === 'system' && (
-            <span className="payload-replace-hint">{t('cfg.payload_replace_positions_hint')}</span>
-          )}
         </div>
       ) : (
         <div className="payload-replace-target-box">
           <div className="payload-replace-paths-header">
-            <span className="payload-replace-target-label">
-              {t('cfg.payload_replace_paths_label')}
+            <span className="payload-replace-label-heading">
+              <span className="payload-replace-target-label glyph-label">
+                {t('cfg.payload_replace_paths_label')}
+              </span>
+              <InfoHint
+                content={t('cfg.payload_replace_paths_hint')}
+                target={t('cfg.payload_replace_paths_label')}
+              />
             </span>
             <div className="payload-replace-role-group">
               {target.conflictingRoleFields && (
@@ -1908,8 +1920,6 @@ export function renderReplaceTargetSection(
           {!target.invalidPaths && (
             <ReplacePathsEditor draft={draft} ruleIndex={ruleIndex} paths={target.paths} />
           )}
-
-          <span className="payload-replace-hint">{t('cfg.payload_replace_paths_hint')}</span>
         </div>
       )}
 

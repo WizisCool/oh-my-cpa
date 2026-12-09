@@ -288,6 +288,7 @@ export function PluginSettingsPanel({ isDemo }: PluginSettingsPanelProps) {
           <SectionHeading
             as="h2"
             title={t('plugin.settings_auth')}
+            hint={t('plugin.settings_auth_secret_note')}
             description={t('plugin.settings_auth_desc')}
             extra={(
               <Button
@@ -405,7 +406,6 @@ export function PluginSettingsPanel({ isDemo }: PluginSettingsPanelProps) {
               })}
             </div>
           )}
-          <span className={styles['setting-hint']}>{t('plugin.settings_auth_secret_note')}</span>
         </section>
       </Panel>
 

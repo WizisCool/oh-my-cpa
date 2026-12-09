@@ -162,9 +162,7 @@ export const VertexImportModal: React.FC<VertexImportModalProps> = ({ open, onCl
             status={isLocationValid ? undefined : 'error'}
             onChange={(event) => setLocation(event.target.value)}
           />
-          {isLocationValid
-            ? <p className={styles.desc}>{t('af.vertex_location_desc', { location: DEFAULT_VERTEX_LOCATION })}</p>
-            : <p className={styles.problem} role="alert">{t('af.vertex_location_invalid')}</p>}
+          {!isLocationValid && <p className={styles.problem} role="alert">{t('af.vertex_location_invalid')}</p>}
         </div>
       </div>
     </AppModal>

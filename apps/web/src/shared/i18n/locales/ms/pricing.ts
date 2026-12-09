@@ -66,7 +66,7 @@ export default {
   "pricing.candidate.suggested": "OpenRouter menyenaraikan {id} yang namanya serupa ({rates})",
   "pricing.candidate.automatic_hint": "Dengan pemadanan automatik, harga dikemas kini semasa penyegerakan; rekod sejarah kekal tidak berubah.",
   "pricing.candidate.suggested_hint": "Sahkan identiti model sebelum memaut; rekod sejarah kekal tidak berubah.",
-  "pricing.candidate.follow": "Tukar kepada Auto",
+  "pricing.candidate.follow": "Tukar kepada auto",
   "pricing.candidate.dismiss": "Abaikan",
   "pricing.candidate.followed": "{model} kini mengikut {id} secara automatik",
   "pricing.candidate.dismissed": "Padanan baharu untuk {model} diabaikan",

@@ -10,7 +10,9 @@
  * - Each translation reads the exact same placeholders as its source sentence;
  * - Empty, whitespace-padded, or structurally malformed translation values are rejected;
  * - Every key in the source catalog is referenced somewhere in codebase or through a computed prefix;
- * - Every registered Agent capability has localized copy.
+ * - Every registered Agent capability has localized copy;
+ * - Enforced GLOSSARY.md terms, CJK quote/parenthesis conventions, cross-locale sentence-period
+ *   parity, and nav/page-title casing contracts from STYLE.md hold across every locale.
  *
  * Whether a sentence reads naturally is a linguistic question requiring native review: `--report`
  * lists entries that share verbatim strings with their source language for targeted human audit.
@@ -277,6 +279,47 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
     }
   }
 
+  // Chinese typography (STYLE.md): `zh` uses curly double quotes (“...”), `zh-Hant` uses corner
+  // brackets (「...」), and both use full-width parentheses around Chinese prose or beside CJK text.
+  const zhCatalog = catalogs.get('zh');
+  if (zhCatalog) {
+    for (const [key, value] of Object.entries(zhCatalog)) {
+      if (/[「」]/.test(value)) {
+        fail('punctuation', `zh: "${key}" uses corner brackets 「…」; STYLE.md uses curly quotes “…” in Simplified Chinese`);
+      }
+      if (hasCjkHalfWidthParens(value)) {
+        fail('punctuation', `zh: "${key}" uses half-width parentheses with CJK text; use full-width （…） (see STYLE.md)`);
+      }
+    }
+  }
+  const zhHantCatalog = catalogs.get('zh-Hant');
+  if (zhHantCatalog) {
+    for (const [key, value] of Object.entries(zhHantCatalog)) {
+      if (/[“”]/.test(value)) {
+        fail('punctuation', `zh-Hant: "${key}" uses curly quotes “…”; STYLE.md uses corner brackets 「…」 in Traditional Chinese`);
+      }
+      if (hasCjkHalfWidthParens(value)) {
+        fail('punctuation', `zh-Hant: "${key}" uses half-width parentheses with CJK text; use full-width （…） (see STYLE.md)`);
+      }
+    }
+  }
+
+  // Sentence-ending full-stop parity (STYLE.md): full sentences end with `。` in Chinese and `.`
+  // in Latin scripts consistently across locales for the same key; labels and single-clause hints
+  // omit trailing periods in every locale.
+  for (const key of Object.keys(source)) {
+    const statuses: Array<[string, boolean]> = [];
+    for (const lang of registered) {
+      const value = catalogs.get(lang)?.[key];
+      if (typeof value !== 'string') continue;
+      statuses.push([lang, endsWithSentencePeriod(lang, value)]);
+    }
+    if (statuses.length > 1 && statuses.some(([, end]) => end) && !statuses.every(([, end]) => end)) {
+      const summary = statuses.map(([lang, end]) => `${lang}:${end ? 'period' : 'none'}`).join(', ');
+      fail('punctuation', `"${key}" mixes trailing sentence periods across locales (${summary})`);
+    }
+  }
+
   // Capitalization contract (STYLE.md): navigation entries and page titles use Title Case in `en`
   // and `ms`, and dedicated page-title keys must agree with their sidebar `nav.*` entry across
   // every locale so the sidebar, breadcrumb, and page heading never drift apart.
@@ -375,6 +418,55 @@ const CANONICAL_TITLE_TOKENS: Readonly<Record<string, string>> = {
   oauth: 'OAuth',
   omc: 'OMC',
 };
+
+const CJK_HALF_WIDTH_PAREN = /[\u3400-\u4dbf\u4e00-\u9fff]\s*\(|\)\s*[\u3400-\u4dbf\u4e00-\u9fff]|\([^)]*[\u3400-\u4dbf\u4e00-\u9fff][^)]*\)/;
+const LATIN_ABBREV_END = /\b(?:prev|etc|e\.g|i\.e|vs)\.$/i;
+
+export function hasCjkHalfWidthParens(value: string): boolean {
+  // Ignore mathematical half-open intervals (`[0, 1)`), protocol suffix shorthands (`HTTP(S)`,
+  // `SOCKS5(H)`), and inline regex flags (`(?i)`).
+  const cleaned = value
+    .replace(/\[[^\]]+\)/g, '')
+    .replace(/\b[A-Za-z0-9]+\([A-Za-z]\)/g, '')
+    .replace(/\(\?[a-zA-Z-]+\)/g, '');
+  return CJK_HALF_WIDTH_PAREN.test(cleaned);
+}
+
+/** Extracts the plural branches when `trimmed` ends with a balanced `{var, plural, ...}` block. */
+function terminalPluralBranches(trimmed: string): Map<string, string> | undefined {
+  if (!trimmed.endsWith('}')) return undefined;
+  let depth = 0;
+  let open = -1;
+  for (let i = trimmed.length - 1; i >= 0; i--) {
+    if (trimmed[i] === '}') depth++;
+    else if (trimmed[i] === '{') {
+      depth--;
+      if (depth === 0) {
+        open = i;
+        break;
+      }
+    }
+  }
+  if (open < 0) return undefined;
+  const body = trimmed.slice(open + 1, trimmed.length - 1);
+  const pluralHead = /^\s*([A-Za-z0-9_]+)\s*,\s*plural\s*,/.exec(body);
+  if (!pluralHead) return undefined;
+  return pluralBranches(body.slice(pluralHead[0].length));
+}
+
+export function endsWithSentencePeriod(lang: string, value: string): boolean {
+  const trimmed = value.trim();
+  const branches = terminalPluralBranches(trimmed);
+  if (branches) {
+    const nonEmpty = [...branches.values()].filter((branch) => branch.trim().length > 0);
+    return nonEmpty.length > 0 && nonEmpty.every((branch) => endsWithSentencePeriod(lang, branch));
+  }
+  if (lang === 'zh' || lang === 'zh-Hant') return trimmed.endsWith('。');
+  if (!trimmed.endsWith('.') || trimmed.endsWith('...')) return false;
+  // Treat a bare "No." label as an abbreviation, while allowing sentences ending in the word "No.".
+  if (/^no\.$/i.test(trimmed)) return false;
+  return !LATIN_ABBREV_END.test(trimmed);
+}
 
 function isTitleCase(value: string): boolean {
   const tokens = value

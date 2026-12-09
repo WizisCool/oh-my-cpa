@@ -263,6 +263,13 @@
   width: 100%;
 }
 
+.field-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+}
+
 .multiplier-field :global([data-slot='number-input']) {
   width: 160px;
 }
@@ -308,8 +315,9 @@
 
 .tier-group-head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
 }
 
 .tier-group > .tier-group-head {

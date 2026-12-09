@@ -7,6 +7,7 @@ import { Checkbox } from '@/shared/components/ui/checkbox';
 import { Segmented } from '@/shared/components/ui/segmented';
 import { Select } from '@/shared/components/ui/select';
 import { NumberInput } from '../../../shared/components/common/NumberInput';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 
 import { useT } from '../../../shared/i18n';
 import type { DisableImageGenerationOverride, ProviderBehaviorSwitch, ProviderOverride } from '../../../shared/types/providers';
@@ -69,18 +70,23 @@ export function RuntimePolicySection({
     <div className={styles['policy']}>
       {connectionPool && onConnectionPoolChange && <ConnectionPoolEditor isGroup draft={connectionPool} onChange={onConnectionPoolChange} groupName={poolGroupName} groupSize={poolGroupSize} />}
       <div className={styles['policy-field']}>
-        <div className={styles['item-field-label']} id="api-connection-policy-cooling">{t('policy.cooling')}</div>
+        <div className={styles['item-field-heading']}>
+          <span className={`${styles['item-field-label-inline']} glyph-label`} id="api-connection-policy-cooling">{t('policy.cooling')}</span>
+          <InfoHint content={t('policy.cooling_desc')} target={t('policy.cooling')} />
+        </div>
         <Segmented
           aria-labelledby="api-connection-policy-cooling"
           value={policy.cooling}
           options={overrideOptions}
           onChange={(cooling) => onPolicyChange((prev) => ({ ...prev, cooling }))}
         />
-        <div className={styles['policy-desc']}>{t('policy.cooling_desc')}</div>
       </div>
 
       <div className={styles['policy-field']}>
-        <label className={styles['item-field-label']} htmlFor="api-connection-policy-retry">{t('policy.retry')}</label>
+        <div className={styles['item-field-heading']}>
+          <label className={`${styles['item-field-label-inline']} glyph-label`} htmlFor="api-connection-policy-retry">{t('policy.retry')}</label>
+          <InfoHint content={t('policy.retry_desc')} target={t('policy.retry')} />
+        </div>
         <NumberInput
           id="api-connection-policy-retry"
           className={styles['policy-number']}
@@ -91,27 +97,31 @@ export function RuntimePolicySection({
           placeholder={t('policy.retry_placeholder')}
           onChange={(requestRetry) => onPolicyChange((prev) => ({ ...prev, requestRetry }))}
         />
-        <div className={styles['policy-desc']}>{t('policy.retry_desc')}</div>
       </div>
 
       {behaviorSwitches.includes('codex_cloaking') && (
         <div className={styles['policy-field']}>
-          <div className={styles['item-field-label']} id="api-connection-policy-cloaking">{t('policy.codex_cloaking')}</div>
+          <div className={styles['item-field-heading']}>
+            <span className={`${styles['item-field-label-inline']} glyph-label`} id="api-connection-policy-cloaking">{t('policy.codex_cloaking')}</span>
+            <InfoHint content={t('policy.codex_cloaking_desc')} target={t('policy.codex_cloaking')} />
+          </div>
           <Segmented
             aria-labelledby="api-connection-policy-cloaking"
             value={behavior.codex_cloaking}
             options={overrideOptions}
             onChange={(value) => onBehaviorChange((prev) => ({ ...prev, codex_cloaking: value }))}
           />
-          <div className={styles['policy-desc']}>{t('policy.codex_cloaking_desc')}</div>
         </div>
       )}
 
       {behaviorSwitches.includes('disable_image_generation') && (
         <div className={styles['policy-field']}>
-          <label className={styles['item-field-label']} htmlFor="api-connection-policy-image-generation">
-            {t('policy.image_generation')}
-          </label>
+          <div className={styles['item-field-heading']}>
+            <label className={`${styles['item-field-label-inline']} glyph-label`} htmlFor="api-connection-policy-image-generation">
+              {t('policy.image_generation')}
+            </label>
+            <InfoHint content={t('policy.image_generation_desc')} target={t('policy.image_generation')} />
+          </div>
           <Select
             id="api-connection-policy-image-generation"
             className={styles['full-width']}
@@ -121,35 +131,45 @@ export function RuntimePolicySection({
               onBehaviorChange((prev) => ({ ...prev, disable_image_generation: value }))
             }
           />
-          <div className={styles['policy-desc']}>{t('policy.image_generation_desc')}</div>
         </div>
       )}
 
-      {behaviorSwitches.includes('openapi') && <div className={styles['policy-field']}>
-        <div className={styles['item-field-label']} id="api-connection-openapi">{t('vertex.openapi_default')}</div>
-        <Segmented aria-labelledby="api-connection-openapi" value={behavior.openapi} options={overrideOptions}
-          onChange={(openapi) => onBehaviorChange((previous) => ({ ...previous, openapi }))} />
-        <div className={styles['policy-desc']}>{t('vertex.openapi_precedence')}</div>
-        <label className={styles['item-field-label']} htmlFor="api-connection-openapi-location">{t('af.vertex_openapi_location')}</label>
-        <Input id="api-connection-openapi-location" value={behavior.openapi_location} maxLength={64} placeholder="global"
-          onChange={(event) => onBehaviorChange((previous) => ({ ...previous, openapi_location: event.target.value }))} />
-        <div className={styles['policy-desc']}>{t('af.vertex_openapi_location_hint')}</div>
-      </div>}
+      {behaviorSwitches.includes('openapi') && <>
+        <div className={styles['policy-field']}>
+          <div className={styles['item-field-heading']}>
+            <span className={`${styles['item-field-label-inline']} glyph-label`} id="api-connection-openapi">{t('vertex.openapi_default')}</span>
+            <InfoHint content={t('vertex.openapi_precedence')} target={t('vertex.openapi_default')} />
+          </div>
+          <Segmented aria-labelledby="api-connection-openapi" value={behavior.openapi} options={overrideOptions}
+            onChange={(openapi) => onBehaviorChange((previous) => ({ ...previous, openapi }))} />
+        </div>
+        <div className={styles['policy-field']}>
+          <div className={styles['item-field-heading']}>
+            <label className={`${styles['item-field-label-inline']} glyph-label`} htmlFor="api-connection-openapi-location">{t('af.vertex_openapi_location')}</label>
+            <InfoHint content={t('af.vertex_openapi_location_hint')} target={t('af.vertex_openapi_location')} />
+          </div>
+          <Input id="api-connection-openapi-location" value={behavior.openapi_location} maxLength={64} placeholder="global"
+            onChange={(event) => onBehaviorChange((previous) => ({ ...previous, openapi_location: event.target.value }))} />
+        </div>
+      </>}
       {BOOLEAN_SWITCHES.filter((item) => behaviorSwitches.includes(item.name)).map((item) => (
-        <div key={item.name} className={styles['flag']}>
+        <div key={item.name} className={styles['flag-row']}>
           <Checkbox
             checked={behavior[item.name]}
             onCheckedChange={(checked) => onBehaviorChange((prev) => ({ ...prev, [item.name]: checked }))}
           >
             <span className={styles['flag-label']}>{t(item.labelKey)}</span>
           </Checkbox>
-          <div className={styles['flag-desc']}>{t(item.descKey)}</div>
+          <InfoHint content={t(item.descKey)} target={t(item.labelKey)} />
         </div>
       ))}
 
       {supportsErrorRules && (
         <div className={styles['policy-field']}>
-          <div className={styles['item-field-label']}>{t('policy.rules')}</div>
+          <div className={styles['item-field-heading']}>
+            <span className={`${styles['item-field-label-inline']} glyph-label`}>{t('policy.rules')}</span>
+            <InfoHint content={t('policy.rules_note')} target={t('policy.rules')} />
+          </div>
           <ErrorRulesEditor
             rules={policy.errorRules}
             showProblems={showProblems}
