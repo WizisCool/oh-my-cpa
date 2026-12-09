@@ -2052,4 +2052,19 @@ test('skeleton breathing, sidebar selection highlight, and request stream avoid 
   assert.match(indexCss, /\.app-shell > \.app-body\s*\{[^}]*height:\s*calc\(100% - var\(--app-body-inset\) \* 2\);/);
   assert.match(indexCss, /@media\s*\(max-width:\s*900px\)\s*\{[^}]*:root\s*\{\s*--app-body-inset:\s*0px;\s*\}/);
   assert.match(usageEventsCss, /\.request-events-page\s*\{[^}]*height:\s*calc\(100dvh - var\(--app-header-height\) - var\(--app-body-inset\) \* 2\);/);
+
+  // Page scroller compositing & Model Square scroll-path isolation.
+  const appContentRule = indexCss.match(/\.app-content\s*\{([^}]*)\}/)?.[1] ?? '';
+  const workspaceContentRule = indexCss.match(/\.app-content\.is-workspace\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(appContentRule, /will-change:\s*scroll-position;/);
+  assert.match(workspaceContentRule, /will-change:\s*auto;/);
+
+  const modelSquareCss = readStrippedSource('features/modelSquare/ModelSquarePage.module.css');
+  assert.doesNotMatch(modelSquareCss, /:has\(/);
+  assert.match(modelSquareCss, /\.model-row\s*\{[^}]*contain:\s*layout style;/);
+  assert.match(modelSquareCss, /\.group-list:not\(\.is-scrolling\)\s+\.model-row:hover/);
+  assert.match(modelSquareCss, /\.group-list:not\(\.is-scrolling\)\s+\.model-details:hover/);
+  assert.match(modelSquareCss, /\.is-scrolling\s+\.model-row[^{]*\{[^}]*transition:\s*none;/);
+  assert.match(modelSquareCss, /\.model-details:focus-visible::after\s*\{[^}]*outline:/);
+  assert.match(modelSquareCss, /@media\s*\(min-width:\s*641px\)\s*\{[^}]*\.maker-strip:global\(\.scroll-fade-x\)\s*\{[^}]*mask:\s*none;[^}]*animation:\s*none;/);
 });

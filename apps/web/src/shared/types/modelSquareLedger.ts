@@ -1,4 +1,4 @@
-import type { ModelPrice, PricingResponse } from './pricing';
+import type { ModelPrice, PricingProvider, PricingResponse } from './pricing';
 import type { ModelSquareRoute } from './modelSquare';
 import type { UsageFacetsResponse } from './usageEvents';
 import { EVENT_PRESETS } from './usageEventQuery';
@@ -78,18 +78,82 @@ export function routePricingTarget(route: ModelSquareRoute, pricing: PricingResp
   return channel ? targets.find(target => target.channel === channel && target.model === route.upstream_model) : undefined;
 }
 
+interface IndexedPricing {
+  providers: Map<string, { provider: PricingProvider; models: ReadonlySet<string> }>;
+  channelPrices: Map<string, Map<string, ModelPrice>>;
+  priced: Map<string, ModelPrice>;
+  knownModels: Set<string>;
+}
+
+function indexPricing(pricing: PricingResponse): IndexedPricing {
+  const providers = new Map<string, { provider: PricingProvider; models: ReadonlySet<string> }>();
+  for (const provider of pricing.providers ?? []) {
+    if (!providers.has(provider.id)) {
+      providers.set(provider.id, { provider, models: new Set(provider.models) });
+    }
+  }
+  const channelPrices = new Map<string, Map<string, ModelPrice>>();
+  for (const price of pricing.channel_models ?? []) {
+    if (!price.channel) continue;
+    let byModel = channelPrices.get(price.channel);
+    if (!byModel) {
+      byModel = new Map<string, ModelPrice>();
+      channelPrices.set(price.channel, byModel);
+    }
+    if (!byModel.has(price.model)) byModel.set(price.model, price);
+  }
+  const priced = new Map<string, ModelPrice>();
+  const knownModels = new Set<string>();
+  for (const model of pricing.models) {
+    if (!priced.has(model.model)) priced.set(model.model, model);
+    knownModels.add(model.model);
+  }
+  for (const row of pricing.unpriced) knownModels.add(row.model);
+  return { providers, channelPrices, priced, knownModels };
+}
+
+function indexedPricingTargets(
+  identity: string,
+  indexed: IndexedPricing,
+  matching: readonly ModelSquareRoute[],
+): ModelPricingTarget[] {
+  const targets = new Map<string, ModelPricingTarget>();
+  for (const route of matching) {
+    if (!route.upstream_model) continue;
+    const matched = indexed.providers.get(route.provider_id);
+    if (!matched || !matched.provider.channel || !matched.models.has(route.upstream_model)) continue;
+    const { provider } = matched;
+    const model = route.upstream_model;
+    const channel = provider.channel;
+    const price = indexed.channelPrices.get(channel)?.get(model) ?? indexed.priced.get(model);
+    targets.set(JSON.stringify([channel, model]), { model, channel, channelLabel: provider.name, price });
+  }
+  if (targets.size === 0 && matching.length === 0 && indexed.knownModels.has(identity)) {
+    targets.set(identity, { model: identity, price: indexed.priced.get(identity) });
+  }
+  return [...targets.values()];
+}
+
 export function buildModelLedger(identities: readonly string[], pricing?: PricingResponse, facets?: UsageFacetsResponse, routes: readonly ModelSquareRoute[] = []): ModelLedger {
-  const priced = new Map((pricing?.models ?? []).map(model => [model.model, model]));
+  const indexed = pricing ? indexPricing(pricing) : undefined;
+  const routesByCallPoint = new Map<string, ModelSquareRoute[]>();
+  if (indexed) {
+    for (const route of routes) {
+      const bucket = routesByCallPoint.get(route.call_point);
+      if (bucket) bucket.push(route);
+      else routesByCallPoint.set(route.call_point, [route]);
+    }
+  }
   const aliases = facets?.facets.model_aliases;
   const requests = new Map((aliases ?? []).map(facet => [facet.value, facet.requests]));
   const isRequestListComplete = aliases !== undefined && aliases.length < USAGE_FACET_VALUE_CAP;
 
   const entries = new Map<string, ModelLedgerEntry>();
   for (const identity of identities) {
-    const pricingTargets = pricing ? modelPricingTargets(identity, pricing, routes) : [];
-    const price = pricingTargets.length === 1 ? pricingTargets[0].price : priced.get(identity);
+    const pricingTargets = indexed ? indexedPricingTargets(identity, indexed, routesByCallPoint.get(identity) ?? []) : [];
+    const price = pricingTargets.length === 1 ? pricingTargets[0].price : indexed?.priced.get(identity);
     const entry: ModelLedgerEntry = { price: { status: 'unknown' }, pricingTargets };
-    if (pricing) {
+    if (indexed) {
       // A name the book does not list has no price row, which is exactly what unpriced means.
       entry.price = price ? { status: 'priced', price } : { status: 'unpriced' };
       if (pricingTargets.length > 1) entry.price = { status: 'unknown' };

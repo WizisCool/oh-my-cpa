@@ -2,7 +2,9 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest';
 import { QUERY_KEYS } from '../src/shared/api/queryKeys';
 import { reconcileStateSyncEvent } from '../src/shared/hooks/useEventSource';
+import { FILTER_GLIDING_LIMIT } from '../src/shared/motion/filter';
 import { ModelSquarePage } from '../src/features/modelSquare/ModelSquarePage';
+import modelSquareStyles from '../src/features/modelSquare/ModelSquarePage.module.css';
 import { ModelMark } from '../src/shared/components/ModelMark';
 import { MODEL_ICONS_PREFERENCE } from '../src/shared/types/modelIcons';
 import type { ModelSquareDirectory } from '../src/shared/types/modelSquare';
@@ -197,4 +199,50 @@ it('reconciles remote model_icons on state_sync while preserving unrelated and p
   expect(client.getQueryData<Record<string, unknown>>(QUERY_KEYS.preferences)?.[MODEL_ICONS_PREFERENCE]).toEqual({
     'gpt-5': 'DeepSeek',
   });
+});
+
+it('toggles is-scrolling on the model list during scroll without blocking card clicks, and preserves keyboard focus across the gliding ceiling', async () => {
+  const makeModels = (count: number) => Array.from({ length: count }, (_, index) => {
+    const id = `${index % 2 === 0 ? 'gpt-5' : 'claude-4'}-${String(index).padStart(2, '0')}`;
+    return { id, call_point: id, vision: 'unknown' as const };
+  });
+  let currentModels = makeModels(FILTER_GLIDING_LIMIT);
+  const client = createTestQueryClient();
+  const api = installOmcApi();
+  api.on('GET', '/management/model-square', () => ({ ...DIRECTORY, models: currentModels }));
+  api.on('GET', '/pricing', () => json({ error: 'unavailable' }, 503));
+  api.on('GET', '/usage/facets', () => json({ error: 'unavailable' }, 503));
+  api.on('GET', '/custom-icons', () => ({ icons: [] }));
+
+  const { container } = renderWithOmc(
+    <main data-scroll-root="">
+      <ModelSquarePage />
+    </main>,
+    { route: '/model-square', client },
+  );
+  await screen.findByText('gpt-5-00');
+
+  // Crossing FILTER_GLIDING_LIMIT during a background refresh keeps the focused card button mounted.
+  const firstDetails = screen.getByRole('button', { name: 'View information for gpt-5-00' });
+  firstDetails.focus();
+  expect(document.activeElement).toBe(firstDetails);
+  currentModels = makeModels(FILTER_GLIDING_LIMIT + 1);
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ['model-square'] });
+  });
+  await screen.findByText(`gpt-5-${String(FILTER_GLIDING_LIMIT).padStart(2, '0')}`);
+  expect(document.activeElement).toBe(firstDetails);
+
+  const scroller = container.querySelector<HTMLElement>('[data-scroll-root]')!;
+  const groupList = container.querySelector<HTMLUListElement>(`ul.${modelSquareStyles['group-list']}`)!;
+  expect(groupList.classList.contains(modelSquareStyles['is-scrolling'])).toBe(false);
+
+  fireEvent.scroll(scroller);
+  expect(groupList.classList.contains(modelSquareStyles['is-scrolling'])).toBe(true);
+
+  // Clicking a card mid-scroll still opens its details drawer immediately.
+  fireEvent.click(firstDetails);
+  expect(await screen.findByText('gpt-5-00', { selector: '[data-slot="sheet-title"]' })).toBeTruthy();
+
+  await waitFor(() => expect(groupList.classList.contains(modelSquareStyles['is-scrolling'])).toBe(false), { timeout: 1000 });
 });

@@ -43,7 +43,7 @@ interface FilterMove {
  * needs is the row it was looking for, at once. The limit is about measurement work - one frame's
  * worth - rather than about taste, and it keeps every list the console draws bounded.
  */
-const GLIDING_LIMIT = 80;
+export const FILTER_GLIDING_LIMIT = 80;
 
 const FilterMoveContext = React.createContext<FilterMove>({
   isMoving: false,
@@ -57,6 +57,8 @@ export interface FilterTransitionProps {
    * and a read. The caller passes the same keys it gives its items.
    */
   itemKeys: readonly string[];
+  /** Disables gliding when an outer grouped view exceeds `FILTER_GLIDING_LIMIT` across sections. */
+  isDisabled?: boolean;
   children: React.ReactNode;
 }
 
@@ -67,13 +69,13 @@ export interface FilterTransitionProps {
  * Layout animation is loaded with the list rather than with the shell: a page that never filters
  * pays for neither the feature nor the chunk.
  */
-export function FilterTransition({ itemKeys, children }: FilterTransitionProps) {
+export function FilterTransition({ itemKeys, isDisabled = false, children }: FilterTransitionProps) {
   // The keys drawn before this render, read during it: a change that keeps a key is a move, and a
   // change that keeps none is a replacement. It starts empty, so a list's first draw has nothing to
   // be a move from; recorded after the commit so a re-render that draws nothing new is not mistaken
   // for a move.
   const drawn = React.useRef<readonly string[]>([]);
-  const isGliding = itemKeys.length <= GLIDING_LIMIT;
+  const isGliding = !isDisabled && itemKeys.length <= FILTER_GLIDING_LIMIT;
   const isMoving = isGliding && keepsSomething(drawn.current, itemKeys);
   const keysDependency = React.useMemo(() => itemKeys.join('\u0000'), [itemKeys]);
   React.useLayoutEffect(() => {
