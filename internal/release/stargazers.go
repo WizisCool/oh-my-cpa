@@ -76,9 +76,7 @@ func (c *Client) FetchStargazers(ctx context.Context, repository string) (int64,
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests {
-		if limit := rateLimitFrom(response.Header); limit.Exhausted() {
-			return 0, fmt.Errorf("%w (resets %s)", ErrRateLimited, resetDescription(limit))
-		}
+		return 0, formatRefusedError("star count read", response, rateLimitFrom(response.Header), request.Header.Get("Authorization") != "")
 	}
 	if response.StatusCode == http.StatusUnauthorized && request.Header.Get("Authorization") != "" {
 		// Same rule as the release feed: name the configuration field, because a revoked token

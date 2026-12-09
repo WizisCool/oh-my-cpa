@@ -27,6 +27,9 @@ type ReleaseManager interface {
 	// CheckReportingFreshness also reports whether the feed was actually read, so the caller
 	// can distinguish a real check from an answer served by the floor.
 	CheckReportingFreshness(ctx context.Context, product string) (bool, error)
+	// ResetCheckFloor allows the next Check or CheckReportingFreshness call per product to
+	// bypass CheckFloor once, used after GitHub credentials or outbound routing change.
+	ResetCheckFloor()
 	Products() []release.Product
 	// Stargazers answers the project's star count; mayFetch permits spending a request.
 	Stargazers(ctx context.Context, mayFetch bool) (int64, bool)

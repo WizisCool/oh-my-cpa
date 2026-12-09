@@ -1540,3 +1540,104 @@ func TestARejectedTokenIsReportedAsSuch(t *testing.T) {
 		t.Fatalf("star count error = %v, want one naming the rejected token", err)
 	}
 }
+
+func TestForbiddenResponsesSurfaceUpstreamMessageAndTokenContext(t *testing.T) {
+	t.Parallel()
+	const orgPolicyMessage = "The 'router-for-me' organization forbids access via a fine-grained personal access tokens if the token's lifetime is greater than 366 days."
+	orgPolicy := func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.Header().Set("X-RateLimit-Limit", "5000")
+		writer.Header().Set("X-RateLimit-Remaining", "4976")
+		writer.WriteHeader(http.StatusForbidden)
+		_, _ = writer.Write([]byte(`{"message":"` + orgPolicyMessage + `"}`))
+	}
+
+	ctx := context.Background()
+	authenticated, _ := newTestServiceWithToken(t, "github_pat_long_lived", orgPolicy)
+	_, err := authenticated.CheckNow(ctx, ProductCPA)
+	if err == nil {
+		t.Fatal("authenticated 403 reported success")
+	}
+	if !strings.Contains(err.Error(), "server.github-token") {
+		t.Fatalf("error = %q, want server.github-token attribution", err.Error())
+	}
+	if !strings.Contains(err.Error(), orgPolicyMessage) {
+		t.Fatalf("error = %q, want upstream org policy message", err.Error())
+	}
+
+	// Unauthenticated 403 surfaces the upstream message without blaming server.github-token.
+	anonymous, _ := newTestService(t, orgPolicy)
+	_, err = anonymous.CheckNow(ctx, ProductCPA)
+	if err == nil || strings.Contains(err.Error(), "server.github-token") || !strings.Contains(err.Error(), orgPolicyMessage) {
+		t.Fatalf("anonymous 403 error = %v, want upstream message without server.github-token", err)
+	}
+
+	// Secondary rate limits (Retry-After / rate limit message) must not be mislabeled as token policy refusals.
+	secondaryLimit, _ := newTestServiceWithToken(t, "github_pat_ok", func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.Header().Set("Retry-After", "60")
+		writer.Header().Set("X-RateLimit-Limit", "5000")
+		writer.Header().Set("X-RateLimit-Remaining", "4999")
+		writer.WriteHeader(http.StatusForbidden)
+		_, _ = writer.Write([]byte(`{"message":"You have exceeded a secondary rate limit."}`))
+	})
+	_, err = secondaryLimit.CheckNow(ctx, ProductCPA)
+	if err == nil || strings.Contains(err.Error(), "server.github-token") || !strings.Contains(err.Error(), "secondary rate limit") {
+		t.Fatalf("secondary rate limit error = %v, want message without server.github-token", err)
+	}
+
+	// Stargazer reads surface the same 403 diagnostic when authenticated.
+	stargazerServer := httptest.NewServer(http.HandlerFunc(orgPolicy))
+	t.Cleanup(stargazerServer.Close)
+	client := NewClientWithTransport(stargazerServer.Client().Transport, stargazerServer.URL, func(context.Context) string { return "github_pat_long_lived" })
+	if _, err := client.FetchStargazers(ctx, ProjectRepository); err == nil || !strings.Contains(err.Error(), "server.github-token") || !strings.Contains(err.Error(), orgPolicyMessage) {
+		t.Fatalf("star count 403 error = %v, want token attribution and upstream message", err)
+	}
+}
+
+func TestResetCheckFloorGrantsOneImmediateCheck(t *testing.T) {
+	t.Parallel()
+	var fail atomic.Bool
+	fail.Store(true)
+	service, stub := newTestService(t, func(writer http.ResponseWriter, request *http.Request) {
+		if fail.Load() {
+			writer.WriteHeader(http.StatusForbidden)
+			return
+		}
+		writeJSON(t, writer, []Release{{Tag: "v8.1.18", Body: "notes", PublishedAt: "2026-12-09T00:00:00Z"}})
+	})
+	ctx := context.Background()
+
+	// First attempt fails and arms CheckFloor.
+	if read, err := service.CheckReportingFreshness(ctx, ProductCPA); err == nil || !read {
+		t.Fatalf("first check = (read=%v, err=%v), want failure after reading feed", read, err)
+	}
+	callsAfterFail := stub.callCount()
+
+	// Repeated check inside the floor returns cached without hitting the feed.
+	if read, err := service.CheckReportingFreshness(ctx, ProductCPA); err != nil || read {
+		t.Fatalf("cached check = (read=%v, err=%v), want cached result", read, err)
+	}
+	if stub.callCount() != callsAfterFail {
+		t.Fatalf("feed calls grew from %d to %d inside floor", callsAfterFail, stub.callCount())
+	}
+
+	// Resetting the floor after credential/route updates allows one immediate re-check.
+	fail.Store(false)
+	service.ResetCheckFloor()
+	if read, err := service.CheckReportingFreshness(ctx, ProductCPA); err != nil || !read {
+		t.Fatalf("post-reset check = (read=%v, err=%v), want live feed read", read, err)
+	}
+	callsAfterReset := stub.callCount()
+	if callsAfterReset <= callsAfterFail {
+		t.Fatalf("post-reset check did not hit feed (%d -> %d)", callsAfterFail, callsAfterReset)
+	}
+
+	// The floor is re-armed immediately after that one check.
+	if read, err := service.CheckReportingFreshness(ctx, ProductCPA); err != nil || read {
+		t.Fatalf("follow-up check = (read=%v, err=%v), want cached result", read, err)
+	}
+	if stub.callCount() != callsAfterReset {
+		t.Fatalf("follow-up check bypassed re-armed floor (%d -> %d)", callsAfterReset, stub.callCount())
+	}
+}

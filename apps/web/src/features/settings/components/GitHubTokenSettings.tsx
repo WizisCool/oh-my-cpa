@@ -212,26 +212,15 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
             <div className={styles['guide-grid']}>
               <div className={styles['guide-option']}>
                 <div className={styles['guide-option-head']}>
-                  <span className={styles['guide-option-title']}>{t('omc.github_token_guide_fine_grained_title')}</span>
-                  <code className={`terminal-mono ${styles['guide-prefix']}`}>github_pat_</code>
-                </div>
-                <p className={styles['guide-option-desc']}>{t('omc.github_token_guide_fine_grained_desc')}</p>
-                <a
-                  className={styles['guide-link']}
-                  href={GITHUB_FINE_GRAINED_TOKEN_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <span className="glyph-label">{t('omc.github_token_guide_open_fine_grained')}</span>
-                  <ExternalLinkOutlined aria-hidden="true" />
-                </a>
-              </div>
-              <div className={styles['guide-option']}>
-                <div className={styles['guide-option-head']}>
                   <span className={styles['guide-option-title']}>{t('omc.github_token_guide_classic_title')}</span>
                   <code className={`terminal-mono ${styles['guide-prefix']}`}>ghp_</code>
                 </div>
-                <p className={styles['guide-option-desc']}>{t('omc.github_token_guide_classic_desc')}</p>
+                <dl className={styles['guide-facts']}>
+                  <dt>{t('omc.github_token_guide_label_permissions')}</dt>
+                  <dd>{t('omc.github_token_guide_classic_permissions')}</dd>
+                  <dt>{t('omc.github_token_guide_label_expiration')}</dt>
+                  <dd>{t('omc.github_token_guide_classic_expiration')}</dd>
+                </dl>
                 <a
                   className={styles['guide-link']}
                   href={GITHUB_CLASSIC_TOKEN_URL}
@@ -239,6 +228,27 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
                   rel="noopener noreferrer"
                 >
                   <span className="glyph-label">{t('omc.github_token_guide_open_classic')}</span>
+                  <ExternalLinkOutlined aria-hidden="true" />
+                </a>
+              </div>
+              <div className={styles['guide-option']}>
+                <div className={styles['guide-option-head']}>
+                  <span className={styles['guide-option-title']}>{t('omc.github_token_guide_fine_grained_title')}</span>
+                  <code className={`terminal-mono ${styles['guide-prefix']}`}>github_pat_</code>
+                </div>
+                <dl className={styles['guide-facts']}>
+                  <dt>{t('omc.github_token_guide_label_permissions')}</dt>
+                  <dd>{t('omc.github_token_guide_fine_grained_permissions')}</dd>
+                  <dt>{t('omc.github_token_guide_label_expiration')}</dt>
+                  <dd>{t('omc.github_token_guide_fine_grained_expiration')}</dd>
+                </dl>
+                <a
+                  className={styles['guide-link']}
+                  href={GITHUB_FINE_GRAINED_TOKEN_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span className="glyph-label">{t('omc.github_token_guide_open_fine_grained')}</span>
                   <ExternalLinkOutlined aria-hidden="true" />
                 </a>
               </div>

@@ -177,6 +177,7 @@ func (h *Handler) putGitHubToken(writer http.ResponseWriter, request *http.Reque
 		return
 	}
 	h.afterConfigWrite()
+	h.resetReleaseCheckFloor()
 
 	// Derive both readback verification and the returned revision from one YAML snapshot
 	// so a concurrent change can never pair one token's mask with another token's revision.

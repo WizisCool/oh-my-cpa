@@ -374,6 +374,9 @@ func (h *Handler) restoreConfigBackup(writer http.ResponseWriter, request *http.
 		return
 	}
 	h.afterConfigWrite()
+	if githubTokenChangedInYAML(currentYAML, document) {
+		h.resetReleaseCheckFloor()
+	}
 	response := ConfigBackupRestoreResponseDTO{Status: "ok"}
 	if savedYAML, err := client.ConfigYAML(request.Context()); err == nil {
 		response.Revision = configyaml.ComputeRevision(savedYAML)
