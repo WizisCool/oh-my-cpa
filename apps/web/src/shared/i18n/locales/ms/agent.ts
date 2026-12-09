@@ -143,7 +143,7 @@ export default {
   "agent.connect.notes.key": "Kelayakan ialah kunci pengurusan CPA, yang setara dengan pentadbir. Sambungkan hanya ejen dan hos yang dipercayai, dan gilirkan kunci apabila kepercayaan itu berubah.",
   "agent.connect.notes.approval": "Ejen luaran tidak boleh meluluskan operasi, menghantar rahsia atau melengkapkan log masuk OAuth. Apabila ia menyediakan perubahan, ia memberi anda pautan kelulusan yang membuka keputusan itu dalam konsol ini.",
   "agent.authorize.title": "Benarkan ejen luaran",
-  "agent.authorize.title.agent": "Benarkan ejen",
+  "agent.authorize.title.agent": "Benarkan Ejen",
   "agent.authorize.intro": "Ejen luaran yang disambungkan melalui MCP meminta untuk menjalankan operasi ini pada {host}.",
   "agent.authorize.intro.agent": "Ejen terbina dalam meminta untuk menjalankan operasi ini pada {host}.",
   "agent.authorize.fine": "Benarkan menjalankannya serta-merta, dan hanya terhadap keadaan yang ditunjukkan di sini. Keputusan direkodkan dalam jejak audit.",
