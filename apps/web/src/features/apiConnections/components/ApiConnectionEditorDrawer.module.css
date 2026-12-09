@@ -81,12 +81,6 @@
   width: 100%;
 }
 
-.field-hint {
-  margin-top: 4px;
-  color: var(--meta);
-  font-size: var(--text-caption);
-}
-
 /* The endpoint notice is part of the Base URL field, so it keeps the field rhythm. */
 .endpoint-notice {
   margin-bottom: 16px;
@@ -95,7 +89,7 @@
 .flag-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   margin-bottom: 20px;
 }
 
@@ -103,15 +97,15 @@
   min-width: 0;
 }
 
-.flag-label {
-  font-weight: 500;
+.flag-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
-/* Aligned under the checkbox's label rather than its box. */
-.flag-desc {
-  margin: 2px 0 0 24px;
-  color: var(--meta);
-  font-size: var(--text-caption);
+.flag-label {
+  font-weight: 500;
 }
 
 /* ── collapsible groups (`EditorSection`) ───────────────────────────────── */
@@ -296,6 +290,20 @@
   gap: 14px;
   padding: 14px 16px 16px;
   border-top: 1px solid var(--border-soft);
+}
+
+.item-field-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  margin-bottom: 6px;
+}
+
+.item-field-label-inline {
+  color: var(--fg);
+  font-size: var(--text-body);
+  font-weight: 500;
 }
 
 .item-field-label {

@@ -82,12 +82,6 @@
   font-size: var(--text-caption);
 }
 
-.rule-note {
-  margin: 0 0 12px;
-  color: var(--meta);
-  font-size: var(--text-caption);
-}
-
 /* A finger has no hover and needs a taller target than a pointer does. */
 @media (pointer: coarse) {
   .rule-tools :global([data-slot='button']),

@@ -25,9 +25,12 @@
   padding: 0;
   border: 0;
 }
-.req-export-masks legend {
+.req-export-masks legend.req-export-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 0;
-  margin-bottom: 2px;
+  margin-bottom: 8px;
   color: var(--fg);
   font-size: var(--text-body);
   font-weight: 600;

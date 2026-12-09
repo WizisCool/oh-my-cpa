@@ -4,6 +4,7 @@ import { DataTable } from '@/shared/components/common/DataTable';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { VertexModelOpenAPI } from './VertexModelOpenAPI';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { Switch } from '../../../shared/components/common/Switch';
 import { DeleteOutlined, PlusOutlined } from '../../../shared/components/icons';
 import { useT } from '../../../shared/i18n';
@@ -113,7 +114,14 @@ export const OAuthModelAliasPanel: React.FC<OAuthModelAliasPanelProps> = ({
       ),
     }] : []),
     ...(isVertex ? [{
-      title: t('vertex.openapi_model'), key: 'openapi', width: 160,
+      title: (
+        <span className={styles['col-heading']}>
+          <span className="glyph-label">{t('vertex.openapi_model')}</span>
+          <InfoHint content={t('vertex.openapi_precedence')} target={t('vertex.openapi_model')} />
+        </span>
+      ),
+      key: 'openapi',
+      width: 160,
       render: (_value: unknown, row: ManagementOAuthModelAliasDraft) => <VertexModelOpenAPI value={row.openapi}
         disabled={isDisabled} label={`${t('vertex.openapi_model')} ${row.alias || row.name}`}
         onChange={(openapi) => updateDraft(row.rowKey, 'openapi', openapi)} />,
@@ -230,7 +238,6 @@ export const OAuthModelAliasPanel: React.FC<OAuthModelAliasPanelProps> = ({
         {catalogState === 'ready' && t('af.alias_catalog_ready', { n: catalog.length })}
         {(catalogState === 'unavailable' || catalogState === 'error') && t('af.alias_catalog_unavailable')}
       </p>
-      {isVertex && <p className={styles['hint']}>{t('vertex.openapi_precedence')}</p>}
       {drafts.length === 0 ? (
         <EmptyState size="compact" title={t('af.alias_empty')}>
           <Button icon={<PlusOutlined />} disabled={isDisabled || drafts.length >= OAUTH_MODEL_ALIAS_ENTRY_LIMIT} onClick={addDraft}>

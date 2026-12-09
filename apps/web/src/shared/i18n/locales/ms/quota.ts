@@ -31,7 +31,7 @@ export default {
   "quota.last_refresh_outcome_failed": "gagal",
   "quota.last_refresh_outcome_succeeded": "berjaya",
   "quota.cooldown_active_desc": "Perlindungan had kadar CPA 429 aktif",
-  "quota.clear_cooldown": "Kosongkan Cooldown",
+  "quota.clear_cooldown": "Kosongkan cooldown",
   "quota.clear_cooldown_success": "Cooldown CPA berjaya dibersihkan",
   "quota.clear_cooldown_failed": "Gagal mengosongkan cooldown: {msg}",
   "quota.redeem_credit_confirm_title": "Guna kredit set semula",

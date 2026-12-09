@@ -1,5 +1,6 @@
 import React from 'react';
 import { cn } from '@/shared/lib/utils';
+import { InfoHint } from './InfoHint';
 
 export interface SectionHeadingProps {
   title: React.ReactNode;
@@ -12,6 +13,10 @@ export interface SectionHeadingProps {
   as?: 'h2' | 'h3' | 'h4' | 'div';
   /** How many entries the section holds, set after the title in tabular numerals. */
   count?: React.ReactNode;
+  /** On-demand explanation placed on an InfoHint icon button beside the title. */
+  hint?: React.ReactNode;
+  /** Optional explicit accessible name for the InfoHint button when `title` is not a plain string. */
+  hintLabel?: string;
   /** One line under the title; a `label` has no room for one and ignores it. */
   description?: React.ReactNode;
   /** A control or status that belongs to this section alone, at the head's trailing edge. */
@@ -36,21 +41,34 @@ export function SectionHeading({
   level = 'group',
   as: Title = 'h3',
   count,
+  hint,
+  hintLabel,
   description,
   extra,
   id,
   descriptionId,
   className,
 }: SectionHeadingProps) {
+  const hasHint = hint !== undefined && hint !== null && hint !== false && hint !== '';
   const hasDescription = level !== 'label' && description !== undefined && description !== null && description !== false;
   const hasExtra = extra !== undefined && extra !== null && extra !== false;
+  const heading = (
+    <Title className="section-head-title" id={id}>
+      {hasHint && (typeof title === 'string' || typeof title === 'number')
+        ? <span className="glyph-label">{title}</span>
+        : title}
+      {count !== undefined && count !== null && <span className="section-head-count">{count}</span>}
+    </Title>
+  );
   return (
     <div className={cn('section-head', `is-${level}`, hasDescription && 'has-description', className)}>
       <div className="section-head-main">
-        <Title className="section-head-title" id={id}>
-          {title}
-          {count !== undefined && count !== null && <span className="section-head-count">{count}</span>}
-        </Title>
+        {hasHint ? (
+          <div className="section-head-heading">
+            {heading}
+            <InfoHint content={hint} label={hintLabel} target={typeof title === 'string' ? title : undefined} />
+          </div>
+        ) : heading}
         {hasDescription && <p className="section-head-description" id={descriptionId}>{description}</p>}
       </div>
       {hasExtra && <div className="section-head-extra">{extra}</div>}

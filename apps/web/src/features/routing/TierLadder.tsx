@@ -764,7 +764,6 @@ const WeightControl: React.FC<{
           />
         </label>
       ))}
-      <span className={styles['policy-hint']}>{t('orch.weight_hint')}</span>
     </div>
   );
   return (

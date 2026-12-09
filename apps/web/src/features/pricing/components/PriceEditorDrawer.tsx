@@ -39,6 +39,7 @@ import { AppDrawer } from '../../../shared/components/common/AppDrawer';
 import { ConfirmAction } from '../../../shared/components/common/ConfirmAction';
 import { FactList } from '../../../shared/components/common/FactList';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { ProviderBrandIcon } from '../../../shared/components/LobeIcon';
 import { useProviderBranding } from '../../../shared/hooks/useProviderBranding';
 import { useSwrQuery } from '../../../shared/performance/swrContract';
@@ -628,9 +629,13 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
           )}
 
           <section className={styles.section}>
-            <label className={styles['multiplier-field']}>
-              <span>{t('pricing.editor.multiplier')}</span>
+            <div className={styles['multiplier-field']}>
+              <div className={styles['field-heading']}>
+                <label htmlFor={`${fieldIdBase}-multiplier`} className="glyph-label">{t('pricing.editor.multiplier')}</label>
+                <InfoHint content={t('pricing.editor.multiplier_hint')} target={t('pricing.editor.multiplier')} />
+              </div>
               <NumberInput
+                id={`${fieldIdBase}-multiplier`}
                 min={0.01}
                 max={100}
                 step={0.05}
@@ -639,8 +644,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
                 suffix="×"
                 data-testid="pricing-multiplier"
               />
-              <span className={styles['tier-note']}>{t('pricing.editor.multiplier_hint')}</span>
-            </label>
+            </div>
           </section>
 
           <Collapse

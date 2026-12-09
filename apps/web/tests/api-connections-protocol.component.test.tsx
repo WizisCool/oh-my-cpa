@@ -173,7 +173,7 @@ it('saves a changed protocol with the original identity and refreshes migrated i
   const view = renderWithOmc(<Editor />, { client });
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
-    const protocol = await screen.findByRole('combobox', { name: 'Driver / Protocol' });
+    const protocol = await screen.findByRole('combobox', { name: 'Driver / protocol' });
     expect((protocol as HTMLInputElement).disabled).toBe(false);
     await openSelect(protocol);
     fireEvent.click(await screen.findByText('OpenAI Responses'));
@@ -302,22 +302,22 @@ it('associates every single-control Field label with its focusable control in Ap
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
 
-    const family = await screen.findByRole('combobox', { name: 'Driver / Protocol' });
-    const name = screen.getByRole('textbox', { name: 'Display Name' }) as HTMLInputElement;
+    const family = await screen.findByRole('combobox', { name: 'Driver / protocol' });
+    const name = screen.getByRole('textbox', { name: 'Display name' }) as HTMLInputElement;
     const baseUrl = screen.getByRole('textbox', { name: 'Endpoint Base URL' }) as HTMLInputElement;
     const website = screen.getByRole('textbox', { name: 'Website' }) as HTMLInputElement;
     const prefix = screen.getByRole('textbox', { name: 'Prefix' }) as HTMLInputElement;
     const priority = screen.getByRole('spinbutton', { name: 'Priority' }) as HTMLInputElement;
-    const testModel = screen.getByRole('combobox', { name: 'Test Model' });
+    const testModel = screen.getByRole('combobox', { name: 'Test model' });
 
     // Confirm DOM <label htmlFor> lookup matches the exact same focusable controls.
-    expect(screen.getByLabelText(/Driver \/ Protocol/)).toBe(family);
-    expect(screen.getByLabelText(/Display Name/)).toBe(name);
-    expect(screen.getByLabelText(/Endpoint Base URL/)).toBe(baseUrl);
+    expect(screen.getByLabelText(/Driver \/ protocol/)).toBe(family);
+    expect(screen.getByLabelText(/Display name/)).toBe(name);
+    expect(screen.getByLabelText(/Endpoint Base URL/, { selector: 'input' })).toBe(baseUrl);
     expect(screen.getByLabelText('Website')).toBe(website);
     expect(screen.getByLabelText('Prefix')).toBe(prefix);
     expect(screen.getByLabelText('Priority')).toBe(priority);
-    expect(screen.getByLabelText('Test Model')).toBe(testModel);
+    expect(screen.getByLabelText('Test model')).toBe(testModel);
 
     expect(name.value).toBe('Relay');
     expect(baseUrl.value).toBe(PROVIDER.base_url);
@@ -354,14 +354,23 @@ it('shows five primary protocols by default, reveals secondary drivers via Show 
   const view = renderWithOmc(<Editor />, { client });
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
-    const protocol = await screen.findByRole('combobox', { name: 'Driver / Protocol' });
-    const displayName = screen.getByRole('textbox', { name: 'Display Name' }) as HTMLInputElement;
+    const protocol = await screen.findByRole('combobox', { name: 'Driver / protocol' });
+    const displayName = screen.getByRole('textbox', { name: 'Display name' }) as HTMLInputElement;
     const baseUrl = screen.getByRole('textbox', { name: 'Endpoint Base URL' }) as HTMLInputElement;
+    const readBaseUrlHint = async () => {
+      const hintBtn = screen.getByRole('button', { name: /Endpoint Base URL/i });
+      fireEvent.pointerDown(hintBtn, { pointerType: 'touch' });
+      fireEvent.click(hintBtn);
+      const text = (await screen.findByRole('tooltip')).textContent ?? '';
+      fireEvent.pointerDown(hintBtn, { pointerType: 'touch' });
+      fireEvent.click(hintBtn);
+      return text;
+    };
 
     // Default openai-compatibility (OpenAI Chat Completions) requires /v1 and carries its own name placeholder.
     expect(displayName.placeholder).toBe('e.g. DeepSeek / OpenRouter');
     expect(baseUrl.placeholder).toBe('https://example.com/v1');
-    expect(screen.getByText(/including the \/v1 path/i)).toBeTruthy();
+    expect(await readBaseUrlHint()).toMatch(/including the \/v1 path/i);
 
     const listbox = await openSelect(protocol);
     const defaultOptions = Array.from(listbox.querySelectorAll('[role="option"]')).map((node) => node.textContent?.trim());
@@ -398,12 +407,13 @@ it('shows five primary protocols by default, reveals secondary drivers via Show 
     expect(listbox.querySelector('[role="option"] [data-remote-image] span[style*="meta.svg"]')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
 
-    // Switching to Vertex AI switches name placeholder, Base URL placeholder, and concise no-/v1 description.
+    // Switching to Vertex AI switches name placeholder, Base URL placeholder, and concise no-/v1 hint.
     fireEvent.click(screen.getByRole('option', { name: 'Vertex AI' }));
     expect(protocol.textContent?.trim()).toBe('Vertex AI');
     expect(displayName.placeholder).toBe('e.g. Vertex AI / ZenMux');
     expect(baseUrl.placeholder).toBe('https://example.com');
-    const baseUrlDesc = screen.getByText(/without \/v1/i).textContent ?? '';
+    const baseUrlDesc = await readBaseUrlHint();
+    expect(baseUrlDesc).toMatch(/without \/v1/i);
     expect(baseUrlDesc).not.toMatch(/appends the version path/i);
 
     // Reopening while a secondary protocol is selected keeps secondary options visible.
@@ -416,7 +426,7 @@ it('shows five primary protocols by default, reveals secondary drivers via Show 
     expect(protocol.textContent?.trim()).toBe('Anthropic Messages');
     expect(displayName.placeholder).toBe('e.g. Anthropic / Kimi');
     expect(baseUrl.placeholder).toBe('https://example.com');
-    expect(screen.getByText(/without \/v1/i)).toBeTruthy();
+    expect(await readBaseUrlHint()).toMatch(/without \/v1/i);
 
     const reopenedPrimary = await openSelect(protocol);
     expect(reopenedPrimary.querySelectorAll('[role="option"]').length).toBe(5);

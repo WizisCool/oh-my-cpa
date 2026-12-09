@@ -30,7 +30,7 @@ it('saves credential field changes without sending redacted proxy URLs', async (
     const note = await screen.findByLabelText('Note');
     await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
     fireEvent.change(note, { target: { value: 'Updated note' } });
-    const saveButton = screen.getByRole('button', { name: 'Save Fields' });
+    const saveButton = screen.getByRole('button', { name: 'Save fields' });
     await waitFor(() => expect((saveButton as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(saveButton);
     const writes = () => api.writes('/management/auth-files/fields').map(request => request.body);
@@ -52,7 +52,7 @@ it('preserves credential status when only its display name is saved', async () =
   try {
     await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Team seat' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Fields' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
     expect(onSaved.mock.calls[0][0]).toEqual({ ...file, display_name: 'Team seat', display_name_version: 1 });
     expect(api.writes('/management/auth-files/fields')).toHaveLength(0);
@@ -83,7 +83,7 @@ it('reorders excluded models via the row handle and saves the new order', async 
       const order = Array.from(list.querySelectorAll('li[data-rule]')).map(el => el.getAttribute('data-rule'));
       expect(order).toEqual(['claude-opus-*', 'claude-3-5-sonnet-20240620']);
     });
-    const saveButton = screen.getByRole('button', { name: 'Save Fields' });
+    const saveButton = screen.getByRole('button', { name: 'Save fields' });
     await waitFor(() => expect((saveButton as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(saveButton);
     const writes = () => api.writes('/management/auth-files/fields').map(request => request.body);
@@ -117,7 +117,7 @@ it('reorders credential model aliases via the row handle and saves the new order
       const inputs = Array.from(list.querySelectorAll<HTMLInputElement>('input[placeholder="Client alias"]')).map(el => el.value);
       expect(inputs).toEqual(['opus', 'sonnet']);
     });
-    const saveButton = screen.getByRole('button', { name: 'Save Fields' });
+    const saveButton = screen.getByRole('button', { name: 'Save fields' });
     await waitFor(() => expect((saveButton as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(saveButton);
     const writes = () => api.writes('/management/auth-files/fields').map(request => request.body);
@@ -170,7 +170,7 @@ it('disables credential model alias reordering when read-only or while saving', 
     await waitFor(() => expect(list.querySelectorAll('[data-reorder-handle]')).toHaveLength(2));
     const note = await screen.findByLabelText('Note');
     fireEvent.change(note, { target: { value: 'Saving note' } });
-    const saveButton = screen.getByRole('button', { name: 'Save Fields' });
+    const saveButton = screen.getByRole('button', { name: 'Save fields' });
     await waitFor(() => expect((saveButton as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(saveButton);
     await waitFor(() => expect(list.querySelectorAll('[data-reorder-handle]')).toHaveLength(0));
@@ -273,7 +273,7 @@ it('saves per-credential auto-pause override from AuthFileDetailDrawer without t
     fireEvent.change(fiveHourInput, { target: { value: '15' } });
     fireEvent.blur(fiveHourInput);
 
-    const saveButton = screen.getByRole('button', { name: 'Save Fields' }) as HTMLButtonElement;
+    const saveButton = screen.getByRole('button', { name: 'Save fields' }) as HTMLButtonElement;
     await waitFor(() => expect(saveButton.disabled).toBe(false));
     fireEvent.click(saveButton);
 
@@ -340,7 +340,7 @@ it('holds the auto-pause rule inert until the credential confirms support', asyn
     // Withdrawn: the draft neither enables Save nor reaches the preference.
     act(() => control.setSupported?.(false));
     await waitFor(() => expect(screen.queryByTestId('credential-auto-pause-section')).toBeNull());
-    const saveButton = screen.getByRole('button', { name: 'Save Fields' }) as HTMLButtonElement;
+    const saveButton = screen.getByRole('button', { name: 'Save fields' }) as HTMLButtonElement;
     expect(saveButton.disabled).toBe(true);
     fireEvent.click(saveButton);
     await waitFor(() => expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(0));
@@ -581,14 +581,14 @@ it('initializes safe fields when auto-pause is edited first and preserves partia
 
     // Edit prefix too, then fail CPA fields write after auto-pause preference succeeds.
     fireEvent.change(prefixInput, { target: { value: 'next-' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Fields' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
     await waitFor(() => expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(1));
     await waitFor(() => expect(api.writes('/management/auth-files/fields')).toHaveLength(1));
 
     // Reselecting 'Default' (inherit) after partial save must remain dirty and persist on retry.
     fireEvent.click(screen.getByRole('radio', { name: 'Default' }));
     rejectFields = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Save Fields' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
     await waitFor(() => expect(api.writes('/preferences/omc_quota_auto_pause')).toHaveLength(2));
     expect(api.writes('/preferences/omc_quota_auto_pause')[1].body).toEqual({
       five_hour_max_used_percent: 90,

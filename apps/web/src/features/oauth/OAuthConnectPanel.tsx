@@ -31,6 +31,7 @@ import { BrandTile } from '../../shared/components/common/BrandTile';
 import { FactList } from '../../shared/components/common/FactList';
 import { SearchSelect } from '../../shared/components/common/SearchSelect';
 import { SectionHeading } from '../../shared/components/common/SectionHeading';
+import { InfoHint } from '../../shared/components/common/InfoHint';
 import { SecretInput } from '../../shared/components/common/SecretInput';
 import { StatusLabel } from '../../shared/components/common/StatusLabel';
 import { Tag } from '../../shared/components/common/Tag';
@@ -314,16 +315,19 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
             </>}
             {!isWaiting && !session?.starting && (
               <div className={styles['field']}>
-                <label className={styles['field-label']} htmlFor="oauth-connect-proxy">{t('oauth.session_proxy')}</label>
+                <div className={styles['field-heading']}>
+                  <label className={`${styles['field-label']} glyph-label`} htmlFor="oauth-connect-proxy">
+                    {t('oauth.session_proxy')}
+                  </label>
+                  <InfoHint content={t('oauth.session_proxy_hint')} target={t('oauth.session_proxy')} />
+                </div>
                 <SecretInput
                   key={choice.id}
                   id="oauth-connect-proxy"
                   maxLength={4096}
                   value={proxyUrl}
-                  aria-describedby="oauth-connect-proxy-hint"
                   onChange={(event) => setProxyUrl(event.target.value)}
                 />
-                <p id="oauth-connect-proxy-hint" className={styles['step-hint']}>{t('oauth.session_proxy_hint')}</p>
               </div>
             )}
             <div className={styles['connect-actions']}>

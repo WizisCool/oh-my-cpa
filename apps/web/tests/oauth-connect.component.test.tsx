@@ -389,7 +389,7 @@ it('runs GitHub Copilot device sign-in from the picker and supports targeted dev
 
     const start = surface.baseElement.querySelector<HTMLButtonElement>('[data-oauth-start="copilot"]');
     expect(start).toBeTruthy();
-    expect(start?.textContent).toContain('Start GitHub Copilot Sign-in');
+    expect(start?.textContent).toContain('Start GitHub Copilot sign-in');
     await act(async () => { fireEvent.click(start!); });
 
     expect(server.writes('/management/oauth/start').map(request => request.body)).toEqual([{ provider: 'copilot' }]);

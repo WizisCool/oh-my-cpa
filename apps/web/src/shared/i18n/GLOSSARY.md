@@ -14,7 +14,10 @@ does not enforce them, and a translator who settles one moves it up.
 | Language | Concept | Use | Not | Why |
 | --- | --- | --- | --- | --- |
 | `zh` | provider | 提供商 | 供应商 | The catalog's own count before this table existed: 101 against 7. |
+| `zh` | provider | 提供商 | 提供方 | One word across API Connections, OAuth, plugins, and agent capabilities. |
+| `zh` | credential | 凭据 | 凭证 | Unified across OAuth, quota, audit, dashboard, settings, and usage views. |
 | `zh-Hant` | provider | 供應商 | 提供商 | Hong Kong usage, and the catalog's majority: 62 against 42. |
+| `zh-Hant` | provider | 供應商 | 提供方 | One word across API Connections, OAuth, plugins, and agent capabilities. |
 | `zh-Hant` | credential | 憑證 | 憑據 | The majority: 147 against 35. 憑據 is understood but reads as a document, not as an access credential. |
 | `zh-Hant` | key | 金鑰 | 密鑰 | The catalog's majority: 136 against 1. Hong Kong sources split the two, so the catalog's own usage decides. |
 | `ms` | provider | penyedia | pembekal | The majority: 73 against 30. `pembekal` is the ordinary word for a shop's supplier and reads oddly for an API upstream. |
@@ -28,7 +31,6 @@ row here without a line there is a row the gate does not check.
 
 | Language | Concept | In use | Question |
 | --- | --- | --- | --- |
-| `zh` | credential | 凭据 (103), 凭证 (79) | Both are correct Mandarin. Settling it moves ~80 strings, so it needs a reader who can judge the surrounding sentences, not a count. |
 | `zh` | channel | 渠道 (19), 通道 (2) | 渠道 is the majority; 通道 may be deliberate where the line is a transport rather than a reseller. |
 | `zh-Hant` | channel | 渠道 (10), 通道 (10) | An even split. Hong Kong usage prefers 渠道 for a reseller and 通道 for a physical path, which is the distinction the copy is already making inconsistently. |
 | `ms` | credential | kelayakan (99), kredensial (46) | `kelayakan` ("eligibility") reads better in prose; `kredensial` is the direct borrowing. A native reader decides. |
@@ -59,7 +61,10 @@ formatter, not of a catalog.
 
 ```glossary-enforced
 zh	供应商	提供商
+zh	提供方	提供商
+zh	凭证	凭据
 zh-Hant	提供商	供應商
+zh-Hant	提供方	供應商
 zh-Hant	憑據	憑證
 zh-Hant	密鑰	金鑰
 ms	pembekal	penyedia

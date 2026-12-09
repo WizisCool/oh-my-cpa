@@ -67,6 +67,7 @@ import { Tooltip } from '../../../shared/components/common/Tooltip';
 import { Tag } from '../../../shared/components/common/Tag';
 import { Fold } from '../../../shared/components/common/Fold';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { AnimatePresence, MotionScope, m, useIsPresent, useSpringTransition } from '../../../shared/motion';
 
 function formatTierWeekdays(t: TFunc, weekdays: readonly number[] | undefined): string {
@@ -866,8 +867,11 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
           <FoldItem key={kind} fold={fold}>
             <div className={styles['tier-group']} data-testid={kind === 'context' ? 'pricing-context-tiers' : 'pricing-window-tiers'}>
               <div className={styles['tier-group-head']}>
-                <h4>{t(kind === 'context' ? 'pricing.editor.context_title' : 'pricing.editor.window_title')}</h4>
-                <p className={styles['mode-hint']}>{t(kind === 'context' ? (lane ? 'pricing.editor.lane_context_hint' : 'pricing.editor.context_hint') : 'pricing.editor.window_hint')}</p>
+                <h4 className="glyph-label">{t(kind === 'context' ? 'pricing.editor.context_title' : 'pricing.editor.window_title')}</h4>
+                <InfoHint
+                  content={t(kind === 'context' ? (lane ? 'pricing.editor.lane_context_hint' : 'pricing.editor.context_hint') : 'pricing.editor.window_hint')}
+                  target={t(kind === 'context' ? 'pricing.editor.context_title' : 'pricing.editor.window_title')}
+                />
               </div>
               {/* The group itself unfolds with its first tier, so that tier arrives with it. */}
               <AnimatePresence initial={false}>
@@ -887,7 +891,7 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
   return (
     <MotionScope>
       <section className={styles['tier-sections']}>
-        <SectionHeading title={t('pricing.editor.tiers_title')} description={t('pricing.editor.tiers_hint')} />
+        <SectionHeading title={t('pricing.editor.tiers_title')} hint={t('pricing.editor.tiers_hint')} />
 
         <Fold isOpen={lanes.length > 0} className={styles['tier-lanes']}>
           <ResponsiveSegmented<string>
@@ -915,8 +919,8 @@ export const TieredPricingEditor: React.FC<TieredPricingEditorProps> = ({ drafts
               data-testid="pricing-service-lane"
             >
               <div className={styles['tier-group-head']}>
-                <h4>{t('pricing.editor.lane_title')}</h4>
-                <p className={styles['mode-hint']}>{t('pricing.editor.lane_hint')}</p>
+                <h4 className="glyph-label">{t('pricing.editor.lane_title')}</h4>
+                <InfoHint content={t('pricing.editor.lane_hint')} target={t('pricing.editor.lane_title')} />
               </div>
               <label className={styles['tier-field']}>
                 <span>{t('pricing.editor.lane_tiers')}</span>

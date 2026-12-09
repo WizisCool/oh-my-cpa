@@ -7,6 +7,7 @@ import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Segmented } from '@/shared/components/ui/segmented';
 import { NumberInput } from '../../../shared/components/common/NumberInput';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import type {
   UsageCostFilter,
   UsageFacetValue,
@@ -250,11 +251,20 @@ export const RequestFilterDrawer: React.FC<RequestFilterDrawerProps> = ({
    */
   // Keyed by the control's id: the rows are rendered from the facet and field lists, and the id is
   // the one value already unique across them.
-  const row = (labelKey: MessageKey, labelFor: string, control: React.ReactNode, errorKeys?: string[]) => (
+  const row = (labelKey: MessageKey, labelFor: string, control: React.ReactNode, errorKeys?: string[], hintKey?: MessageKey) => (
     <div className={cn('req-filter-row', styles['row'])} key={labelFor}>
-      <label className={styles['label']} htmlFor={labelFor}>
-        {t(labelKey)}
-      </label>
+      {hintKey ? (
+        <div className={styles['label-heading']}>
+          <label className={`${styles['label']} glyph-label`} htmlFor={labelFor}>
+            {t(labelKey)}
+          </label>
+          <InfoHint content={t(hintKey)} target={t(labelKey)} />
+        </div>
+      ) : (
+        <label className={styles['label']} htmlFor={labelFor}>
+          {t(labelKey)}
+        </label>
+      )}
       <div className={styles['control']}>
         {control}
         {errorKeys?.map((key) =>
@@ -318,37 +328,35 @@ export const RequestFilterDrawer: React.FC<RequestFilterDrawerProps> = ({
   const regexRow = row(
     'events.regex',
     'req-regex-pattern',
-    <>
-      <ButtonGroup className={styles['regex']}>
-        <Select<UsageRegexField>
-          className={styles['regex-field']}
-          aria-label={t('events.regex_field')}
-          value={regexField}
-          popupMatchSelectWidth={false}
-          onChange={(field) => {
-            setPendingRegexField(field);
-            setText('regex', formatUsageRegex(field, committedRegex?.pattern ?? ''));
-          }}
-          options={USAGE_REGEX_FIELDS.map((field) => ({ value: field, label: t(REGEX_FIELD_LABELS[field]) }))}
-        />
-        <Input
-          id="req-regex-pattern"
-          className={styles['regex-pattern']}
-          aria-label={t('events.regex')}
-          placeholder="^claude-.*-(opus|sonnet)"
-          value={committedRegex?.pattern ?? ''}
-          allowClear
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          status={errors.regex ? 'error' : undefined}
-          onChange={(event) => setText('regex', formatUsageRegex(regexField, event.target.value))}
-          onPressEnter={handleApply}
-        />
-      </ButtonGroup>
-      <p className={styles['hint']}>{t('events.regex_hint')}</p>
-    </>,
+    <ButtonGroup className={styles['regex']}>
+      <Select<UsageRegexField>
+        className={styles['regex-field']}
+        aria-label={t('events.regex_field')}
+        value={regexField}
+        popupMatchSelectWidth={false}
+        onChange={(field) => {
+          setPendingRegexField(field);
+          setText('regex', formatUsageRegex(field, committedRegex?.pattern ?? ''));
+        }}
+        options={USAGE_REGEX_FIELDS.map((field) => ({ value: field, label: t(REGEX_FIELD_LABELS[field]) }))}
+      />
+      <Input
+        id="req-regex-pattern"
+        className={styles['regex-pattern']}
+        aria-label={t('events.regex')}
+        placeholder="^claude-.*-(opus|sonnet)"
+        value={committedRegex?.pattern ?? ''}
+        allowClear
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        status={errors.regex ? 'error' : undefined}
+        onChange={(event) => setText('regex', formatUsageRegex(regexField, event.target.value))}
+        onPressEnter={handleApply}
+      />
+    </ButtonGroup>,
     ['regex'],
+    'events.regex_hint',
   );
 
   const rangeRow = (key: 'latency' | 'tokens' | 'cost', labelKey: MessageKey, unit: string) => {

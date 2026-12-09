@@ -59,7 +59,7 @@ it('adding a raw rule updates the actual configuration draft and exposes its sav
   try {
     const { container } = render(<React.StrictMode><I18nProvider><QueryClientProvider client={client}><ConfigPayloadDraft /></QueryClientProvider></I18nProvider></React.StrictMode>);
     await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe('requests: {}\n'));
-    const header = screen.getByRole('button', { name: /^Override Raw Rules/ });
+    const header = screen.getByRole('button', { name: /^Override raw rules/ });
     fireEvent.click(header);
     const panel = header.closest('[data-slot="accordion-item"]')!;
     fireEvent.click(panel.querySelector('[data-slot="accordion-panel"] button')!);

@@ -411,14 +411,14 @@ a control does from its label, its options, its unit, its placeholder, and the g
 A self-explanatory control is always better than an explained one. Cut wordy, repetitive or
 lecturing prose; keep what remains direct, concise and natural.
 
-Three roles govern whether a setting carries explanatory text and where it lives — consistently
-across the whole console (OMC Settings, CPA Configuration, plugin settings and drawers):
+Three roles govern whether a control or section carries explanatory text and where it lives —
+consistently across the whole console (every page, drawer, modal, form, and settings panel):
 
 | Role | Where it belongs | Rule |
 | --- | --- | --- |
-| **Implicit (default)** | Ordinary settings whose label, options, placeholder or unit already name the behaviour | Carry no description or hint. |
-| **On-demand hint (`InfoHint`)** | Any specific or complex field explanation: protocol mechanics, precedence, scope, trigger rules, env overrides, syntax or caveats | Keep the field clean and move the explanation onto an [`InfoHint`](../../apps/web/src/shared/components/common/InfoHint.tsx) icon button beside the label (`SettingRow`'s `hint` prop or a field heading, backed by `Tooltip isTapReadable`). Mouse, keyboard focus and touch tap all reach it. On searchable configuration pages, a field whose hint matches the active search query (while its label does not) temporarily reveals that hint inline so the match explains itself. |
-| **Inline visible** | Group summaries, live state and active hazards | Keep group-level one-line orientation on `SectionHeading`, live values on the row (conversion rates, masked tokens, counts, resolved system mode), and active warnings, validation errors or destructive consequences visibly inline (`Notice`, `.is-warn` caption or confirmation copy) — never tucked inside a tooltip. |
+| **Implicit (default)** | Ordinary controls whose label, options, placeholder or unit already name the behaviour | Carry no description or hint. |
+| **On-demand hint (`InfoHint`)** | Any specific or complex field or subsection explanation: protocol mechanics, precedence, scope, trigger rules, env overrides, syntax or caveats | Keep the layout clean and attach the explanation to an [`InfoHint`](../../apps/web/src/shared/components/common/InfoHint.tsx) icon button beside the label or heading via the shared primitives (`SettingRow`'s `hint`, `Field`'s `hint`, or `SectionHeading`'s `hint`, backed by `Tooltip isTapReadable`). Mouse, keyboard focus and touch tap all reach it. On searchable configuration pages, a field whose hint matches the active search query (while its label does not) temporarily reveals that hint inline so the match explains itself. |
+| **Inline visible** | Group summaries, live state and active hazards | Keep group-level one-line orientation on `SectionHeading`'s `description`, live values or interactive links on the row (`SettingRow`'s `description`, `Field`'s `extra`), and active warnings, validation errors or destructive consequences visibly inline (`Notice`, `.is-warn` caption, `Field`'s `error`, or confirmation copy) — never tucked inside a tooltip. |
 
 Write every tier in one quiet, consistent voice: state what the setting changes, accepts or
 affects directly, without filler openers ("Set…", "Control…"), label restatements, defensive
@@ -449,8 +449,9 @@ states: a provenance fact the head lacks (a licence, a recorded homepage) joins 
 said once, by its placeholder or by the control's own default state, never again in a line under
 it.
 
-A field's inline description, when [Interface copy](#interface-copy) calls for one, goes under the
-control through `Field`'s `extra`, not after the label. Catalog sentences follow the same rule:
+A field's static explanation goes on `Field`'s `hint` (`InfoHint` beside the label); dynamic live
+status or interactive links, when [Interface copy](#interface-copy) calls for them, go under the
+control through `Field`'s `extra`. Catalog sentences follow the same rule:
 write the relation in words or parentheses instead of `A · B`. Data that arrives joined from
 upstream (Antigravity's stored group label) is parsed in one named helper and shown as its parts.
 `pnpm check:feedback` refuses a middle dot in `.ts`, `.tsx` and `.css` files under `apps/web/src/`.

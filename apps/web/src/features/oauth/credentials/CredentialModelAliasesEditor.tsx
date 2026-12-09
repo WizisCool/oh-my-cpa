@@ -4,6 +4,7 @@ import { Input } from '@/shared/components/ui/input';
 import { Checkbox } from '@/shared/components/ui/checkbox';
 
 import { VertexModelOpenAPI } from './VertexModelOpenAPI';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { useT } from '../../../shared/i18n';
 import { DeleteOutlined, PlusOutlined } from '../../../shared/components/icons';
 import {
@@ -59,11 +60,13 @@ const CredentialAliasRow: React.FC<{
             onChange={(event) => onPatch(entry.rowKey, { display_name: event.target.value })}
           />
         </div>
-        {isVertex && <>
-          <VertexModelOpenAPI value={entry.openapi} disabled={isDisabled} label={`${t('vertex.openapi_model')} ${position + 1}`}
-            onChange={(openapi) => onPatch(entry.rowKey, { openapi })} />
-          <div className={styles['policy-desc']}>{t('vertex.openapi_precedence')}</div>
-        </>}
+        {isVertex && (
+          <div className={styles['alias-openapi']}>
+            <VertexModelOpenAPI value={entry.openapi} disabled={isDisabled} label={`${t('vertex.openapi_model')} ${position + 1}`}
+              onChange={(openapi) => onPatch(entry.rowKey, { openapi })} />
+            <InfoHint content={t('vertex.openapi_precedence')} target={t('vertex.openapi_model')} />
+          </div>
+        )}
         <div className={styles['alias-flags']}>
           <Checkbox checked={Boolean(entry.fork)} disabled={isDisabled} onCheckedChange={(checked) => onPatch(entry.rowKey, { fork: checked })}>
             {t('af.alias_col_fork')}

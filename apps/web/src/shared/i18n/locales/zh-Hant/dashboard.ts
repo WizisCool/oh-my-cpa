@@ -97,7 +97,7 @@ export default {
   "dash.cost_placeholder_short": "暫無計價",
   "dash.cost_placeholder_empty": "暫無已計價請求",
   "dash.cost_placeholder_note": "視窗內沒有已計價的請求",
-  "dash.cost_partial_note": "部分請求發生時沒有價格，金額不包含這些請求",
+  "dash.cost_partial_note": "部分請求發生時沒有價格，金額不包含這些請求。",
   "dash.calendar_quiet": "目前週期尚無請求記錄。",
   "dash.empty_title": "尚未捕獲任何請求記錄",
   "dash.empty_desc": "傳送一次代理請求，或確認 CPA 已開啟 usage-statistics-enabled。",

@@ -814,6 +814,12 @@
   gap: 6px;
   min-width: 0;
 }
+.payload-replace-label-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+}
 .payload-replace-target-label {
   font-size: var(--text-body);
   color: var(--fg-2);

@@ -33,6 +33,7 @@ import type { useApiConnectionManagement } from './useApiConnectionManagement';
 import { EditorSection } from './EditorSection';
 import { Fold } from '../../../shared/components/common/Fold';
 import { RuntimePolicySection } from './RuntimePolicySection';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { countPolicyOverrides, imageGenerationOverrideOptions } from './runtimePolicy';
 import { ModelOptionsFields } from './ModelOptionsFields';
 import { modelOptionsProblem } from './modelOptions';
@@ -508,7 +509,7 @@ export function ApiConnectionEditorDrawer({
             required={familyMeta?.requiresBaseURL ?? false}
             label={t('pro.field_base_url')}
             htmlFor={`${fieldIdPrefix}-base-url`}
-            extra={t(
+            hint={t(
               familyMeta
                 ? familyMeta.baseURLIncludesV1
                   ? 'pro.field_base_url_desc_with_v1'
@@ -606,8 +607,8 @@ export function ApiConnectionEditorDrawer({
           <Field
             label={t('pro.field_website')}
             htmlFor={`${fieldIdPrefix}-website`}
+            hint={t('pro.field_website_desc')}
             error={websiteInputState.status === 'error' ? websiteInputState.help : undefined}
-            extra={t('pro.field_website_desc')}
           >
             <Input
               id={`${fieldIdPrefix}-website`}
@@ -681,9 +682,6 @@ export function ApiConnectionEditorDrawer({
               >
                 <span className={styles['flag-label']}>{t('pro.field_disabled')}</span>
               </Checkbox>
-              <div className={styles['flag-desc']}>
-                {t('pro.field_disabled_desc')}
-              </div>
             </div>
           </div>
 
@@ -826,8 +824,11 @@ export function ApiConnectionEditorDrawer({
 
                           {/* Schedule Weight */}
                           <div>
-                            <div className={styles['item-field-label']}>
-                              {t('pro.weight_label')}
+                            <div className={styles['item-field-heading']}>
+                              <span className={`${styles['item-field-label-inline']} glyph-label`}>
+                                {t('pro.weight_label')}
+                              </span>
+                              <InfoHint content={t('pro.weight_desc')} target={t('pro.weight_label')} />
                             </div>
                             <NumberInput
                               value={k.weight ?? 1}
@@ -843,9 +844,6 @@ export function ApiConnectionEditorDrawer({
                               className={styles['full-width']}
                               placeholder="1"
                             />
-                            <div className={styles['field-hint']}>
-                              {t('pro.weight_desc')}
-                            </div>
                           </div>
                           {supportsDisableImageGeneration && (
                             <div>
@@ -1084,7 +1082,7 @@ export function ApiConnectionEditorDrawer({
                             {/* Only the OpenAI-compatible model entry has the image flag;
                                 CPA refuses it on every other family's list. */}
                             {supportsModelImage && (
-                              <div>
+                              <div className={styles['flag-row']}>
                                 <Checkbox
                                   checked={m.image || false}
                                   onCheckedChange={(checked) => updateModelImage(m.id, checked)}
@@ -1093,9 +1091,10 @@ export function ApiConnectionEditorDrawer({
                                     {t('pro.allow_image_endpoint')}
                                   </span>
                                 </Checkbox>
-                                <div className={styles['flag-desc']}>
-                                  {t('pro.allow_image_endpoint_desc')}
-                                </div>
+                                <InfoHint
+                                  content={t('pro.allow_image_endpoint_desc')}
+                                  target={t('pro.allow_image_endpoint')}
+                                />
                               </div>
                             )}
 

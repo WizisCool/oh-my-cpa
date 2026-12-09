@@ -477,13 +477,6 @@
   font-weight: 500;
 }
 
-.setting-hint {
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-normal);
-}
-
 .source-list {
   display: flex;
   flex-direction: column;
@@ -706,13 +699,6 @@
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   font-weight: 400;
-}
-
-.config-field-desc {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-normal);
 }
 
 .config-control {

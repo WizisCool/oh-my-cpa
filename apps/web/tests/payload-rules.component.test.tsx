@@ -75,7 +75,7 @@ describe('payload rule disclosures', () => {
     expect(headers).toHaveLength(6);
     expect(headers.map(header => header.getAttribute('aria-expanded'))).toEqual(Array(6).fill('false'));
 
-    const getDefaultHeader = () => screen.getByRole('button', { name: /^Default Rules/ });
+    const getDefaultHeader = () => screen.getByRole('button', { name: /^Default rules/ });
     rerender(<PayloadSurface doc={doc} onDocChange={onDocChange} validateTrigger={1} />);
     expect(getDefaultHeader().getAttribute('aria-expanded')).toBe('true');
     expect(onDocChange).not.toHaveBeenCalled();
@@ -89,7 +89,7 @@ describe('payload rule disclosures', () => {
     try {
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe('requests: {}\n'));
 
-      const replaceHeader = screen.getByRole('button', { name: /^Replacement Rules/ });
+      const replaceHeader = screen.getByRole('button', { name: /^Replacement rules/ });
       fireEvent.click(replaceHeader);
       fireEvent.click(screen.getByTestId('payload-replace-add-rule'));
 
@@ -176,7 +176,7 @@ describe('payload rule disclosures', () => {
     const { rerender } = render(
       <PayloadSurface doc={conflictDoc} onDocChange={vi.fn()} onValidationChange={onValidationChange} validateTrigger={0} />,
     );
-    const replaceHeader = screen.getByRole('button', { name: /^Replacement Rules/ });
+    const replaceHeader = screen.getByRole('button', { name: /^Replacement rules/ });
     expect(replaceHeader.getAttribute('aria-expanded')).toBe('false');
     expect(onValidationChange).toHaveBeenCalledWith(
       expect.arrayContaining([
@@ -215,7 +215,7 @@ describe('payload rule disclosures', () => {
     try {
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(cleanYaml));
 
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
       const posInput = screen.getByTestId('payload-replace-positions-0') as HTMLInputElement;
 
       // Entering `bad,` on a clean rule targeting `[1]` preserves the invalid token in serialized YAML,
@@ -335,7 +335,7 @@ requests:
     try {
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(baseYaml));
 
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
 
       // 1) Typing pending text `2` without separator/blur keeps `2` across a concurrent server refresh
       // (even when the server prepends a new rule shifting our rule from index 0 to index 1).
@@ -456,7 +456,7 @@ requests:
     renderWithOmc(<UnresolvedDraftHost />, { client, isStrict: true });
     try {
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(initialYaml));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
 
       fireEvent.change(screen.getByTestId('payload-replace-positions-1'), { target: { value: '3' } });
       expect((screen.getByTestId('payload-replace-positions-1') as HTMLInputElement).value).toBe('3');
@@ -543,7 +543,7 @@ requests:
     renderWithOmc(<HandoffHost />, { client, isStrict: true });
     try {
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(initialRoleYaml));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
 
       fireEvent.change(screen.getByTestId('payload-replace-positions-0'), { target: { value: '2' } });
       expect((screen.getByTestId('payload-replace-positions-0') as HTMLInputElement).value).toBe('2');
@@ -589,7 +589,7 @@ requests:
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
     expect(screen.getByTestId('payload-replace-role-tag-0').textContent).toBe('role: assistant');
     expect(screen.getByText('Target role must be system, developer, or user')).toBeTruthy();
     expect(latestIssues.map((i) => i.messageKey)).toContain('cfg.payload_replace_role_invalid');
@@ -652,7 +652,7 @@ requests:
     try {
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(initialYaml));
 
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
 
       // 1) Select system role via role dropdown.
       const roleSelect = screen.getByTestId('payload-replace-role-select-0');
@@ -776,7 +776,7 @@ requests:
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
     expect(latestIssues.map((i) => i.messageKey)).toContain('cfg.payload_replace_paths_conflict');
     expect(screen.getByTestId('payload-replace-clear-role-fields-0')).toBeTruthy();
 
@@ -825,7 +825,7 @@ requests:
     renderWithOmc(<ConfigPayloadDraft />, { client, isStrict: true });
     try {
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(cleanPathsYaml));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
 
       // Repairing non-string pattern keeps non-string numeric replacement verbatim and links the error description to destination.
       const patternInput = screen.getByTestId('payload-replace-pattern-0-0') as HTMLTextAreaElement;
@@ -956,7 +956,7 @@ requests:
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(warningRegexYaml));
       // Mount Payload first, verify the non-blocking regex warning for `(`, then navigate away before saving port.
       fireEvent.click(screen.getByTestId('go-payload'));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
       expect(screen.getByTestId('payload-replace-warning-0-0').textContent).toContain('Invalid Go RE2');
 
       fireEvent.click(screen.getByTestId('go-conn'));
@@ -975,7 +975,7 @@ requests:
 
       // Editing a replacement entry to an invalid regex and navigating away still warns in Ctrl+S save confirmation.
       fireEvent.click(screen.getByTestId('go-payload'));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
       fireEvent.change(screen.getByTestId('payload-replace-pattern-0-0'), { target: { value: 'foo(?=bar)' } });
       fireEvent.click(screen.getByTestId('go-conn'));
       fireEvent.keyDown(window, { key: 's', ctrlKey: true });
@@ -985,7 +985,7 @@ requests:
 
       // Switch to Paths, navigate to Connectivity and back, then switch back to Role: inactive role target survives unmount.
       fireEvent.click(screen.getByTestId('go-payload'));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
       fireEvent.click(screen.getByTestId('payload-replace-all-0'));
       fireEvent.change(screen.getByTestId('payload-replace-positions-0'), { target: { value: '2, 4' } });
       fireEvent.click(within(screen.getByTestId('payload-replace-mode-0')).getByText('JSON paths'));
@@ -993,7 +993,7 @@ requests:
 
       fireEvent.click(screen.getByTestId('go-conn'));
       fireEvent.click(screen.getByTestId('go-payload'));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
       fireEvent.click(within(screen.getByTestId('payload-replace-mode-0')).getByText('Role messages'));
       const restoredDoc = parseDocument(screen.getByTestId('payload-draft').textContent ?? '');
       expect((readPayloadCategory(restoredDoc, 'replace') as Array<{ target: Record<string, unknown> }>)[0].target).toEqual({
@@ -1096,7 +1096,7 @@ requests:
       // While the first save is still in flight, navigate to Payload, type invalid position `abc`,
       // and navigate away to Connectivity so setActiveSection flushes `abc` and unmounts the editor.
       fireEvent.click(screen.getByTestId('go-payload'));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
       fireEvent.change(screen.getByTestId('payload-replace-positions-0'), { target: { value: 'abc' } });
       fireEvent.click(screen.getByTestId('go-conn'));
       await waitFor(() => expect(screen.getByTestId('connectivity-view')).toBeTruthy());
@@ -1200,7 +1200,7 @@ requests:
     renderWithOmc(<SourceSwitchHost />, { client, isStrict: true });
     try {
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(initialYaml));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
       fireEvent.change(screen.getByTestId('payload-replace-positions-0'), { target: { value: '3' } });
 
       act(() => {
@@ -1400,7 +1400,7 @@ requests:
     renderWithOmc(<CleanComposeHost />, { client, isStrict: true });
     try {
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(initialA));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
 
       const toInputA = screen.getByTestId('payload-replace-to-0-0') as HTMLTextAreaElement;
       fireEvent.compositionStart(toInputA);
@@ -1464,7 +1464,7 @@ requests:
     }
 
     render(<InlinePendingHost />);
-    fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
     fireEvent.change(screen.getByTestId('payload-replace-positions-0'), { target: { value: '2' } });
     expect(screen.getByTestId('inline-pending').textContent).toBe('true');
     expect(states[states.length - 1]).toBe(true);
@@ -1518,7 +1518,7 @@ requests:
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(cleanYaml));
 
       fireEvent.click(screen.getByTestId('go-payload'));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
       fireEvent.change(screen.getByTestId('payload-replace-positions-0'), { target: { value: '2' } });
       expect(screen.getByTestId('payload-dirty').textContent).toBe('true');
 
@@ -1531,7 +1531,7 @@ requests:
 
       // Return to payload, enter `3`, then transition via search without blurring: `3` must commit too.
       fireEvent.click(screen.getByTestId('go-payload'));
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
       fireEvent.change(screen.getByTestId('payload-replace-positions-0'), { target: { value: '3' } });
       fireEvent.click(screen.getByTestId('set-search'));
       await waitFor(() => expect(screen.getByTestId('other-view')).toBeTruthy());
@@ -1610,7 +1610,7 @@ requests:
     try {
       await waitFor(() => expect(screen.getByTestId('payload-draft').textContent).toBe(initialAB));
 
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
 
       // Make an unrelated local edit so adoptBaseline rebases instead of discarding.
       act(() => {
@@ -1624,10 +1624,10 @@ requests:
 
       const modal = await screen.findByRole('dialog');
       expect(modal.textContent).toContain('model-b');
-      const addBtns = within(modal).getAllByRole('button', { name: /Add Condition/ });
+      const addBtns = within(modal).getAllByRole('button', { name: /Add condition/ });
       fireEvent.click(addBtns[0]);
-      fireEvent.change(within(modal).getByPlaceholderText('Key / Path'), { target: { value: 'X-Rule' } });
-      fireEvent.change(within(modal).getByPlaceholderText('Value / Pattern'), { target: { value: 'from-b' } });
+      fireEvent.change(within(modal).getByPlaceholderText('Key / path'), { target: { value: 'X-Rule' } });
+      fireEvent.change(within(modal).getByPlaceholderText('Value / pattern'), { target: { value: 'from-b' } });
 
       // Background refresh reorders [A, B] -> [B, A] while modal is open.
       await refreshConfig(client, 'fixture-r2', reorderedBA);
@@ -1722,21 +1722,21 @@ requests:
 
       // 1) Open Advanced Model Conditions on a `default` rule, edit conditions, and receive an
       // unrelated server port refresh: modal and unsaved `advDraft` stay open and intact.
-      const defaultHeader = screen.getByRole('button', { name: /^Default Rules/ });
+      const defaultHeader = screen.getByRole('button', { name: /^Default rules/ });
       fireEvent.click(defaultHeader);
       const defaultPanel = defaultHeader.closest('[data-slot="accordion-item"]') as HTMLElement;
       fireEvent.click(within(defaultPanel).getByRole('button', { name: 'Advanced' }));
 
       const defaultModal = await screen.findByRole('dialog');
-      fireEvent.click(within(defaultModal).getAllByRole('button', { name: /Add Condition/ })[0]);
-      fireEvent.change(within(defaultModal).getByPlaceholderText('Key / Path'), { target: { value: 'X-Keep' } });
-      fireEvent.change(within(defaultModal).getByPlaceholderText('Value / Pattern'), { target: { value: 'yes' } });
+      fireEvent.click(within(defaultModal).getAllByRole('button', { name: /Add condition/ })[0]);
+      fireEvent.change(within(defaultModal).getByPlaceholderText('Key / path'), { target: { value: 'X-Keep' } });
+      fireEvent.change(within(defaultModal).getByPlaceholderText('Value / pattern'), { target: { value: 'yes' } });
 
       await refreshConfig(client2, 'fixture-r2', refreshedUnrelated);
       expect(screen.getByTestId('payload-draft').textContent).toContain('port: 8318');
       expect(screen.getByRole('dialog')).toBeTruthy();
-      expect((within(screen.getByRole('dialog')).getByPlaceholderText('Key / Path') as HTMLInputElement).value).toBe('X-Keep');
-      expect((within(screen.getByRole('dialog')).getByPlaceholderText('Value / Pattern') as HTMLInputElement).value).toBe('yes');
+      expect((within(screen.getByRole('dialog')).getByPlaceholderText('Key / path') as HTMLInputElement).value).toBe('X-Keep');
+      expect((within(screen.getByRole('dialog')).getByPlaceholderText('Value / pattern') as HTMLInputElement).value).toBe('yes');
       expect(screen.queryByTestId('payload-adv-stale-notice')).toBeNull();
 
       // Confirming applies the preserved `advDraft` to `default`.
@@ -1747,7 +1747,7 @@ requests:
 
       // 2) Open Advanced Model Conditions on replace rule B, then remove rule B via refresh:
       // modal remains open with stale warning + disabled Confirm until explicitly discarded.
-      fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
       const cardB2 = screen.getByTestId('payload-replace-rule-card-1');
       fireEvent.click(within(cardB2).getByRole('button', { name: 'Advanced' }));
       expect(await screen.findByRole('dialog')).toBeTruthy();
@@ -1797,7 +1797,7 @@ requests:
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /^Replacement Rules/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Replacement rules/ }));
 
     // 1) Malformed `all: "true"` and non-array `replacements` surface immediately and survive unrelated edits.
     expect(screen.getByTestId('payload-replace-all-tag-0').textContent).toBe('all: true');
