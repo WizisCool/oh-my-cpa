@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { buildModelLedger, modelRequestsLink, routePricingTarget, MODEL_REQUEST_FACET_QUERY } from '../../src/shared/types/modelSquareLedger.ts';
+import { buildModelLedger, modelPricingTargets, modelRequestsLink, routePricingTarget, MODEL_REQUEST_FACET_QUERY } from '../../src/shared/types/modelSquareLedger.ts';
 import { readEventQuery } from '../../src/shared/types/usageEventQuery.ts';
 import { USAGE_MULTI_FILTER_KEYS, type UsageFacetsResponse } from '../../src/shared/types/usageEvents.ts';
 import type { PricingResponse } from '../../src/shared/types/pricing.ts';
@@ -69,4 +69,30 @@ test('each connection of a name priced apart finds its own channel target and pr
   // A route its provider does not list, or an unread price book, has no target of its own.
   assert.equal(routePricingTarget(routes[2], pricing, pricingTargets), undefined);
   assert.equal(routePricingTarget(routes[1], undefined, pricingTargets), undefined);
+  // Indexed buildModelLedger matches direct modelPricingTargets semantics, including first-match priority.
+  const duplicatePricing = {
+    ...pricing,
+    models: [
+      { ...PRICE, model: 'deepseek-flash', prompt_price_per_1m: 0.11 },
+      { ...PRICE, model: 'deepseek-flash', prompt_price_per_1m: 0.99 },
+    ],
+    channel_models: [
+      { ...PRICE, model: 'deepseek-v4.1-flash', channel: 'oc', prompt_price_per_1m: 0.3 },
+      { ...PRICE, model: 'deepseek-v4.1-flash', channel: 'oc', prompt_price_per_1m: 0.9 },
+    ],
+    providers: [
+      provider('deepseek', 'ds', ['deepseek-flash']),
+      provider('deepseek', 'ds-dup', ['deepseek-flash']),
+      provider('opencode', 'oc', ['deepseek-v4.1-flash']),
+    ],
+  } as unknown as PricingResponse;
+  const ledgerEntry = buildModelLedger(['deepseek-v4.1-flash', 'team/fast'], duplicatePricing, undefined, routes);
+  assert.deepEqual(
+    ledgerEntry.entryFor('deepseek-v4.1-flash').pricingTargets,
+    modelPricingTargets('deepseek-v4.1-flash', duplicatePricing, routes),
+  );
+  assert.deepEqual(
+    ledgerEntry.entryFor('team/fast').pricingTargets,
+    modelPricingTargets('team/fast', duplicatePricing, routes),
+  );
 });

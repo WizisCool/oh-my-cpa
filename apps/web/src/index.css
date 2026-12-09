@@ -2228,8 +2228,10 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
    with no positioned ancestor - a visually hidden label - would otherwise escape this clip and lengthen
    the document, which the shell's `overflow: hidden` stops the reader scrolling but not a script: a
    drag held at the window's edge would auto-scroll the whole console out of the window. */
-.app-content { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; background: var(--bg); }
-.app-content.is-workspace { overflow: hidden; scrollbar-gutter: auto; }
+/* Promote the single page scroller to its own compositor scroll layer so high-density pages
+   like Model Square translate rasterized tiles instead of re-rasterizing `.app-body` every frame. */
+.app-content { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; background: var(--bg); will-change: scroll-position; }
+.app-content.is-workspace { overflow: hidden; scrollbar-gutter: auto; will-change: auto; }
 .route-cached-view.is-inactive {
   display: none;
 }

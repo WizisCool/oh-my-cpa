@@ -48,8 +48,7 @@ import {
 import styles from './ModelSquarePage.module.css';
 import selectionStyles from '../../shared/components/common/selection.module.css';
 import { SearchInput } from '../../shared/components/common/SearchInput';
-import { FilterTransition, useFilterItemMotion } from '../../shared/motion/filter';
-import { m } from '../../shared/motion';
+import { FILTER_GLIDING_LIMIT, FilterItem, FilterTransition } from '../../shared/motion/filter';
 import { EmptyState } from '../../shared/components/common/EmptyState';
 import { SectionHeading } from '../../shared/components/common/SectionHeading';
 import { AppDrawer } from '../../shared/components/common/AppDrawer';
@@ -62,6 +61,8 @@ import { useModelIconOverrides } from '../../shared/hooks/useModelIconOverrides'
 import { resolveModelIconOverride } from '../../shared/types/modelIcons';
 
 const PAGE_SIZE = 120;
+/** How long after the last scroll event card hover styling stays quiet to prevent frame drops. */
+const SCROLL_IDLE_MS = 150;
 /** How long the check mark stands in for the copy glyph, matching `CopyButton`. */
 const COPIED_MS = 1500;
 /** The modalities drawn as a glyph; one the catalog adds later reads as its own name. */
@@ -109,7 +110,9 @@ const ModelIconMark: React.FC<{ manufacturer: ModelManufacturer; iconId?: string
 /** Marks drawn for a model served by several connections; the count beside them states the rest. */
 const MAX_SOURCE_MARKS = 3;
 
-function describeProvider(provider: ModelSquareProvider, branding: ProviderBrandSources): BrandMark & { id: string; name: string } {
+type DescribedProvider = BrandMark & { id: string; name: string };
+
+function describeProvider(provider: ModelSquareProvider, branding: ProviderBrandSources): DescribedProvider {
   const hasOwnName = provider.name !== '' && provider.name.toLowerCase() !== provider.family.toLowerCase();
   return {
     id: provider.id,
@@ -119,9 +122,16 @@ function describeProvider(provider: ModelSquareProvider, branding: ProviderBrand
   };
 }
 
-function entryProviders(entry: ModelSquareEntry, providers: ReadonlyMap<string, ModelSquareProvider>): ModelSquareProvider[] {
-  const ids = [...new Set(entry.routes.map(route => route.provider_id))];
-  return ids.flatMap(id => providers.get(id) ?? []);
+function entryConnections(entry: ModelSquareEntry, describedProviders: ReadonlyMap<string, DescribedProvider>): DescribedProvider[] {
+  const seen = new Set<string>();
+  const connections: DescribedProvider[] = [];
+  for (const route of entry.routes) {
+    if (seen.has(route.provider_id)) continue;
+    seen.add(route.provider_id);
+    const provider = describedProviders.get(route.provider_id);
+    if (provider) connections.push(provider);
+  }
+  return connections;
 }
 
 /**
@@ -153,10 +163,9 @@ const CopyModelName: React.FC<{ identity: string }> = ({ identity }) => {
 };
 
 interface ModelRowProps {
-  branding: ProviderBrandSources;
+  describedProviders: ReadonlyMap<string, DescribedProvider>;
   entry: ModelSquareEntry;
   ledger: ModelLedgerEntry;
-  providers: ReadonlyMap<string, ModelSquareProvider>;
   /** The icon the operator chose for this model, if any. */
   iconId?: string;
   onOpen: (identity: string) => void;
@@ -164,11 +173,10 @@ interface ModelRowProps {
   onSetPrice?: (identity: string) => void;
 }
 
-const ModelRow: React.FC<ModelRowProps> = React.memo(({ entry, ledger, providers, branding, iconId, onOpen, onPickIcon, onSetPrice }) => {
+const ModelRow: React.FC<ModelRowProps> = React.memo(({ entry, ledger, describedProviders, iconId, onOpen, onPickIcon, onSetPrice }) => {
   const t = useT();
-  const filterMotion = useFilterItemMotion();
   const reference = resolveEntryReference(entry);
-  const connections = entryProviders(entry, providers).map(provider => describeProvider(provider, branding));
+  const connections = entryConnections(entry, describedProviders);
   const upstream = entry.profiles[0].identity;
   let caption = '';
   // Several routes to one model repeat its name; the caption names each distinct model once.
@@ -177,7 +185,7 @@ const ModelRow: React.FC<ModelRowProps> = React.memo(({ entry, ledger, providers
   else if (upstream !== entry.identity) caption = upstream;
   const { price } = ledger;
 
-  return <m.li {...filterMotion} className={styles['model-row']}>
+  return <FilterItem as="li" className={styles['model-row']}>
     <IconTileButton className={styles['model-icon']} label={t('models.change_icon_for', { model: entry.identity })} data-model-icon={entry.identity} onClick={() => onPickIcon(entry.identity)}>
       <ModelIconMark manufacturer={entry.manufacturer} iconId={iconId} size={20} />
     </IconTileButton>
@@ -209,7 +217,7 @@ const ModelRow: React.FC<ModelRowProps> = React.memo(({ entry, ledger, providers
     <button type="button" className={styles['model-details']} data-focus-ring="outer" data-model-identity={entry.identity} onClick={() => onOpen(entry.identity)} aria-label={t('models.details_for', { model: entry.identity })}>
       <RightOutlined />
     </button>
-  </m.li>;
+  </FilterItem>;
 });
 ModelRow.displayName = 'ModelRow';
 
@@ -495,10 +503,53 @@ export const ModelSquarePage: React.FC = () => {
   const [page, setPage] = React.useState(1);
   const [selectedIdentity, setSelectedIdentity] = React.useState<string>();
   const closeDetails = React.useCallback(() => setSelectedIdentity(undefined), []);
+  const pageRef = React.useRef<HTMLDivElement>(null);
+  const groupListRef = React.useRef<HTMLUListElement>(null);
   const detailsRef = React.useRef<HTMLDivElement>(null);
   const toast = useToast();
   const { modelIcons, writeModelIcon, resetModelIcon } = useModelIconOverrides();
   const [iconTarget, setIconTarget] = React.useState<string>();
+  const [hasOpenedIconPicker, setHasOpenedIconPicker] = React.useState(false);
+  const openIconPicker = React.useCallback((identity: string) => {
+    setHasOpenedIconPicker(true);
+    setIconTarget(identity);
+  }, []);
+
+  React.useEffect(() => {
+    const scroller = pageRef.current?.closest<HTMLElement>('[data-scroll-root]');
+    if (!scroller) return undefined;
+    let idleTimer: number | undefined;
+    let activeList: HTMLUListElement | null = null;
+    const clearScrolling = () => {
+      if (idleTimer !== undefined) {
+        window.clearTimeout(idleTimer);
+        idleTimer = undefined;
+      }
+      if (activeList) {
+        activeList.classList.remove(styles['is-scrolling']);
+        activeList = null;
+      }
+    };
+    const markScrolling = () => {
+      const list = groupListRef.current;
+      if (!list) {
+        clearScrolling();
+        return;
+      }
+      if (activeList !== list) {
+        activeList?.classList.remove(styles['is-scrolling']);
+        list.classList.add(styles['is-scrolling']);
+        activeList = list;
+      }
+      if (idleTimer !== undefined) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(clearScrolling, SCROLL_IDLE_MS);
+    };
+    scroller.addEventListener('scroll', markScrolling, { passive: true });
+    return () => {
+      scroller.removeEventListener('scroll', markScrolling);
+      clearScrolling();
+    };
+  }, []);
 
   const directory = useQuery({
     queryKey: ['model-square'],
@@ -508,12 +559,17 @@ export const ModelSquarePage: React.FC = () => {
     refetchInterval: query => query.state.data?.partial.includes('routes') ? 5_000 : 60_000,
   });
   const allEntries = React.useMemo(() => directory.data ? buildModelSquareEntries(directory.data, '') : [], [directory.data]);
+  const allMakerCount = React.useMemo(() => countModelManufacturers(allEntries).length, [allEntries]);
   const searched = React.useMemo(() => directory.data ? buildModelSquareEntries(directory.data, search) : [], [directory.data, search]);
   // The maker strip counts what the search leaves, so a count is what selecting that maker will
   // show; the maker filter itself must not zero its own siblings.
   const makers = React.useMemo(() => countModelManufacturers(searched), [searched]);
   const entries = React.useMemo(() => filterModelSquareEntries(searched, manufacturerId), [searched, manufacturerId]);
   const providers = React.useMemo(() => new Map((directory.data?.providers ?? []).map(provider => [provider.id, provider])), [directory.data]);
+  const describedProviders = React.useMemo(
+    () => new Map((directory.data?.providers ?? []).map(provider => [provider.id, describeProvider(provider, branding)])),
+    [directory.data, branding],
+  );
 
   // Both neighbours are optional: a price book or request count that cannot be read leaves its
   // cells unstated and the directory itself untouched. The price book shares the pricing page's
@@ -530,12 +586,19 @@ export const ModelSquarePage: React.FC = () => {
     retry: false,
   });
   const ledger = React.useMemo(() => buildModelLedger(allEntries.map(entry => entry.identity), pricing.data, requests.data, directory.data?.routes), [allEntries, pricing.data, requests.data, directory.data?.routes]);
+  const ledgerRef = React.useRef(ledger);
+  React.useLayoutEffect(() => {
+    ledgerRef.current = ledger;
+  }, [ledger]);
   const openEditor = useOpenPriceEditor();
-  const openPriceEditor = openEditor ? (identity: string) => {
-    const targets = ledger.entryFor(identity).pricingTargets;
-    if (targets.length === 1) openEditor(targets[0].model, targets[0]);
-    else if (targets.length > 1) setSelectedIdentity(identity);
-  } : undefined;
+  const openPriceEditor = React.useMemo(() => {
+    if (!openEditor) return undefined;
+    return (identity: string) => {
+      const targets = ledgerRef.current.entryFor(identity).pricingTargets;
+      if (targets.length === 1) openEditor(targets[0].model, targets[0]);
+      else if (targets.length > 1) setSelectedIdentity(identity);
+    };
+  }, [openEditor]);
   // The editor takes over from the details rather than opening a second drawer over them.
   const priceFromDetails = openEditor ? (target: ModelPricingTarget) => {
     closeDetails();
@@ -545,12 +608,34 @@ export const ModelSquarePage: React.FC = () => {
 
   const pageCount = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
-  const visibleEntries = entries.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-  const groups = countModelManufacturers(visibleEntries).map(({ manufacturer }) => ({
-    manufacturer,
-    entries: visibleEntries.filter(entry => entry.manufacturer.id === manufacturer.id),
-    total: entries.filter(entry => entry.manufacturer.id === manufacturer.id).length,
-  }));
+  const visibleEntries = React.useMemo(
+    () => entries.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [entries, currentPage],
+  );
+  // Enforce the gliding item ceiling across all groups combined without changing tree structure
+  // when a background refresh crosses the threshold, so keyboard focus on a card stays intact.
+  const isGliding = visibleEntries.length <= FILTER_GLIDING_LIMIT;
+  const groups = React.useMemo(() => {
+    const totalByMaker = new Map<string, number>();
+    for (const entry of entries) {
+      totalByMaker.set(entry.manufacturer.id, (totalByMaker.get(entry.manufacturer.id) ?? 0) + 1);
+    }
+    const entriesByMaker = new Map<string, ModelSquareEntry[]>();
+    for (const entry of visibleEntries) {
+      const bucket = entriesByMaker.get(entry.manufacturer.id);
+      if (bucket) bucket.push(entry);
+      else entriesByMaker.set(entry.manufacturer.id, [entry]);
+    }
+    return countModelManufacturers(visibleEntries).map(({ manufacturer }) => {
+      const groupEntries = entriesByMaker.get(manufacturer.id) ?? [];
+      return {
+        manufacturer,
+        entries: groupEntries,
+        keys: groupEntries.map(entry => entry.identity),
+        total: totalByMaker.get(manufacturer.id) ?? groupEntries.length,
+      };
+    });
+  }, [entries, visibleEntries]);
 
   const updateParams = (change: (next: URLSearchParams) => void, options?: ViewChangeOptions) => {
     setPage(1);
@@ -597,10 +682,10 @@ export const ModelSquarePage: React.FC = () => {
   const needsKey = errorCode === 'client_key_required' || errorCode === 'client_key_missing';
   const subtitle = directory.data && t('models.summary_line', {
     models: directory.data.models.length,
-    makers: countModelManufacturers(allEntries).length,
+    makers: allMakerCount,
   });
 
-  return <div className={cn(styles['page'], 'terminal-page', 'model-square-page')}>
+  return <div ref={pageRef} className={cn(styles['page'], 'terminal-page', 'model-square-page')}>
     <PageHeader title={t('nav.model_square')} subtitle={subtitle} actions={<CatalogRefreshButton onReread={reread} />} />
     {directory.isError && <LoadFailure title={t(needsKey ? 'models.key_required' : 'models.load_failed')} error={directory.error} onRetry={() => void directory.refetch()} />}
     {needsKey && <Link to="/api-keys">{t('models.manage_keys')}</Link>}
@@ -624,7 +709,7 @@ export const ModelSquarePage: React.FC = () => {
       {directory.data.partial.length > 0 && <Notice tone="warning" title={t('models.provenance_partial')} />}
       {entries.length === 0 ? <EmptyState className={styles['empty']} title={t(directory.data.models.length ? 'models.no_results' : 'models.empty')}>
         {directory.data.models.length ? <Button onClick={clearFilters}>{t('models.clear_filters')}</Button> : <Link to="/api-connections">{t('models.manage_connections')}</Link>}
-      </EmptyState> : <ul className={styles['group-list']}>
+      </EmptyState> : <ul ref={groupListRef} className={styles['group-list']}>
         {groups.map(group => <li className={styles['model-group']} key={group.manufacturer.id} data-model-group={group.manufacturer.id}>
           <div className={styles['group-heading']}>
             <div className={styles['group-title']}>
@@ -634,8 +719,19 @@ export const ModelSquarePage: React.FC = () => {
             </div>
           </div>
           <ul className={styles['model-rows']}>
-            <FilterTransition itemKeys={group.entries.map((entry) => entry.identity)}>
-              {group.entries.map(entry => <ModelRow branding={branding} key={entry.identity} entry={entry} ledger={ledger.entryFor(entry.identity)} providers={providers} iconId={resolveModelIconOverride(modelIcons, entry.identity, singleUpstreamIdentity(entry))} onOpen={setSelectedIdentity} onPickIcon={setIconTarget} onSetPrice={openPriceEditor} />)}
+            <FilterTransition itemKeys={group.keys} isDisabled={!isGliding}>
+              {group.entries.map(entry => (
+                <ModelRow
+                  describedProviders={describedProviders}
+                  key={entry.identity}
+                  entry={entry}
+                  ledger={ledger.entryFor(entry.identity)}
+                  iconId={resolveModelIconOverride(modelIcons, entry.identity, singleUpstreamIdentity(entry))}
+                  onOpen={setSelectedIdentity}
+                  onPickIcon={openIconPicker}
+                  onSetPrice={openPriceEditor}
+                />
+              ))}
             </FilterTransition>
           </ul>
         </li>)}
@@ -658,14 +754,14 @@ export const ModelSquarePage: React.FC = () => {
     >
       {selected && <div ref={detailsRef}>
         {matchedProfiles.length > 0
-          ? matchedProfiles.map(profile => <ModelProfile key={profile.identity} identity={profile.identity} metadata={profile.metadata} iconId={matchedProfiles.length > 1 ? resolveModelIconOverride(modelIcons, selected.identity, profile.identity) : selectedIcon} onPickIcon={() => setIconTarget(selected.identity)} />)
+          ? matchedProfiles.map(profile => <ModelProfile key={profile.identity} identity={profile.identity} metadata={profile.metadata} iconId={matchedProfiles.length > 1 ? resolveModelIconOverride(modelIcons, selected.identity, profile.identity) : selectedIcon} onPickIcon={() => openIconPicker(selected.identity)} />)
           // Unmatched names say so once; each connection row below names the upstream it routes to.
-          : <ModelProfile identity={selected.profiles.length === 1 ? selected.profiles[0].identity : selected.identity} iconId={selectedIcon} onPickIcon={() => setIconTarget(selected.identity)} />}
+          : <ModelProfile identity={selected.profiles.length === 1 ? selected.profiles[0].identity : selected.identity} iconId={selectedIcon} onPickIcon={() => openIconPicker(selected.identity)} />}
         <ModelConnections identity={selected.identity} ledger={ledger.entryFor(selected.identity)} routes={selectedRoutes} providers={providers} branding={branding} pricing={pricing.data} onSetPrice={priceFromDetails} />
         {matchedProfiles.length > 0 && <p className={styles['scope-note']}>{t('models.reference_note')}</p>}
       </div>}
     </AppDrawer>
-    <IconPickerModal
+    {hasOpenedIconPicker && <IconPickerModal
       open={iconTarget !== undefined}
       title={t('models.icon_picker_title')}
       currentIcon={iconShown}
@@ -673,6 +769,6 @@ export const ModelSquarePage: React.FC = () => {
       onSelect={pickIcon}
       onReset={resetIcon}
       onClose={closeIconPicker}
-    />
+    />}
   </div>;
 };

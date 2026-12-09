@@ -7,6 +7,11 @@
 
 .chip-group { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .maker-strip { margin: 16px 0 8px; }
+@media (min-width: 641px) {
+  /* Above phone width the maker strip wraps rather than scrolling sideways, so suppress
+     `.scroll-fade-x`'s subtract mask and ScrollTimeline animations. */
+  .maker-strip:global(.scroll-fade-x) { mask: none; animation: none; }
+}
 .chip {
   display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 3px 12px;
   border: 0; border-radius: var(--radius-md); background: color-mix(in srgb, var(--fg) 4%, transparent);
@@ -34,12 +39,13 @@
   border: 0;
   position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) 28px; align-items: center; align-content: space-between; gap: 10px; min-width: 0;
   padding: 10px 4px 10px 12px; box-shadow: var(--shadow-edge); border-radius: var(--radius-lg); background: var(--bg);
+  contain: layout style;
   transition: background-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
 }
-/* A pressable card rises under the pointer and never moves; the chevron says where it goes. */
-.model-row:hover { background: color-mix(in srgb, var(--elevated) 55%, var(--bg)); box-shadow: var(--shadow-raised); }
-/* The stretched details button carries the card's focus, so the ring goes round the whole card. */
-.model-row:has(.model-details:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A pressable card rises under the pointer and never moves; the chevron says where it goes.
+   Hover styles are gated on `:not(.is-scrolling)` so cards gliding under a stationary cursor
+   never churn box-shadow repaints, SVG transform layouts, or compositor layerize passes. */
+.group-list:not(.is-scrolling) .model-row:hover { background: color-mix(in srgb, var(--elevated) 55%, var(--bg)); box-shadow: var(--shadow-raised); }
 .model-name { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
 .model-meta { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; min-width: 0; padding-right: 8px; }
 /* The card's own controls sit above the details button that is stretched over the card. */
@@ -52,9 +58,11 @@
   border-radius: var(--radius-sm); color: var(--muted); text-align: left;
   transition: color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
 }
-.copy-name:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg-2); }
+.group-list:not(.is-scrolling) .copy-name:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg-2); }
 .copy-name:focus-visible, .set-price:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .model-details:focus-visible { outline: none; }
+/* The stretched details button carries the card's focus, so its full-card hit overlay draws the ring without `:has()`. */
+.model-details:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 1px; }
 .copy-name[data-copied] { color: var(--success); }
 .copy-name :global(.omc-icon) { flex: none; font-size: var(--text-caption); }
 .model-identity { color: var(--fg); font-size: var(--text-body); overflow-wrap: anywhere; font-family: var(--font-mono); }
@@ -62,18 +70,26 @@
 .model-price { min-width: 0; color: var(--fg-2); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 .set-price { display: inline-flex; align-items: center; padding: 0; border-radius: var(--radius-sm); color: inherit; }
 .set-price :global(.status-label-trailing) { transition: transform var(--motion-fast) var(--ease-out); }
-.set-price:hover :global(.status-label-text) { text-decoration: underline; text-underline-offset: 3px; }
-.set-price:hover :global(.status-label-trailing) { transform: translateX(1px); }
+.group-list:not(.is-scrolling) .set-price:hover :global(.status-label-text) { text-decoration: underline; text-underline-offset: 3px; }
+.group-list:not(.is-scrolling) .set-price:hover :global(.status-label-trailing) { transform: translateX(1px); }
 :global(:root[data-reduced-motion='true']) .set-price :global(.status-label-trailing) { transition: none; }
 .model-sources { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; min-width: 0; margin-left: auto; }
 .model-source { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg-2); font-size: var(--text-caption); }
 .source-marks { display: inline-flex; align-items: center; gap: 4px; }
 .model-details { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: center; height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: var(--text-title); cursor: pointer; }
-.model-details::after { content: ""; position: absolute; inset: 0; }
+.model-details::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-lg); }
 .model-details :global(.omc-icon) { transition: transform var(--motion-base) var(--ease-out); }
-/* The chevron answers only where a click opens the details, not over the card's own controls. */
-.model-row:hover:not(:has(.model-icon:hover, .copy-name:hover, .set-price:hover)) .model-details { color: var(--fg); }
-.model-row:hover:not(:has(.model-icon:hover, .copy-name:hover, .set-price:hover)) .model-details :global(.omc-icon) { transform: translateX(2px); }
+/* The chevron answers only where a click opens the details: `.model-icon`, `.copy-name` and
+   `.set-price` sit above `.model-details::after` at `z-index: 1`, so `:hover` on `.model-details`
+   naturally excludes them without `:has()`. */
+.group-list:not(.is-scrolling) .model-details:hover { color: var(--fg); }
+.group-list:not(.is-scrolling) .model-details:hover :global(.omc-icon) { transform: translateX(2px); }
+.is-scrolling .model-icon:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.is-scrolling .model-row,
+.is-scrolling .model-icon,
+.is-scrolling .copy-name,
+.is-scrolling .model-details :global(.omc-icon),
+.is-scrolling .set-price :global(.status-label-trailing) { transition: none; }
 :global(:root[data-reduced-motion='true']) .model-details :global(.omc-icon) { transition: none; }
 .is-absent { color: var(--meta); font-family: var(--font-ui); }
 
