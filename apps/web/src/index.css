@@ -3996,6 +3996,12 @@ button.menu-row:focus-visible,
   background: var(--selected-inset);
   font-weight: 500;
 }
+/* The highlight still has to show on the chosen row, where it is the keyboard's only mark: the
+   wash is laid over the selected fill rather than replaced by it. */
+.menu-row[data-checked][data-highlighted],
+.action-menu-content > [data-slot="button"][aria-pressed="true"]:not(:disabled, [aria-disabled="true"]):hover {
+  background: linear-gradient(var(--select-halo), var(--select-halo)), var(--selected-inset);
+}
 .menu-row[data-danger],
 .menu-row[data-danger] .menu-row-icon,
 .action-menu-content > [data-slot="button"][data-danger],
