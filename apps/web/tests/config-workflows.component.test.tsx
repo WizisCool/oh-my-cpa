@@ -1081,9 +1081,17 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       expect(matchedDesc?.classList.contains('is-warn')).toBe(false);
       expect(screen.queryByRole('button', { name: 'More info: Local KV sync mode' })).toBeNull();
 
-      // Query matches the label ("Local KV"): stays tucked inside InfoHint.
+      // Query matches description ("bbolt") while periodic is active: both the matched hint and crash warning render inline.
+      fireEvent.click(screen.getByRole('combobox', { name: 'Local KV sync mode' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'periodic (timed background fsync)' }));
+      expect(document.getElementById('match-kvStoreSyncMode')?.textContent).toContain('bbolt');
+      expect(document.getElementById('desc-kvStoreSyncMode')?.classList.contains('is-warn')).toBe(true);
+      expect(screen.queryByRole('button', { name: 'More info: Local KV sync mode' })).toBeNull();
+
+      // Query matches the label ("Local KV"): matched hint collapses back to InfoHint while active periodic warning stays visible.
       fireEvent.change(screen.getByLabelText('Filter config fields'), { target: { value: 'Local KV' } });
-      expect(document.getElementById('desc-kvStoreSyncMode')).toBeNull();
+      expect(document.getElementById('match-kvStoreSyncMode')).toBeNull();
+      expect(document.getElementById('desc-kvStoreSyncMode')?.classList.contains('is-warn')).toBe(true);
       expect(screen.getByRole('button', { name: 'More info: Local KV sync mode' })).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'More info: Port' })).toBeNull();
     } finally {

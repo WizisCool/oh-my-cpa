@@ -195,7 +195,7 @@ export function PluginSettingsPanel({ isDemo }: PluginSettingsPanelProps) {
           <div>
             <div className={styles['setting-row']}>
               <div className={styles['setting-label']}>
-                {t('plugin.settings_enabled')}
+                <span className="glyph-label">{t('plugin.settings_enabled')}</span>
                 <InfoHint content={t('plugin.settings_enabled_hint')} target={t('plugin.settings_enabled')} />
               </div>
               <Switch
@@ -207,7 +207,7 @@ export function PluginSettingsPanel({ isDemo }: PluginSettingsPanelProps) {
             </div>
             <div className={styles['setting-row']}>
               <div className={styles['setting-label']}>
-                {t('plugin.settings_dir')}
+                <span className="glyph-label">{t('plugin.settings_dir')}</span>
                 <InfoHint content={t('plugin.settings_dir_hint')} target={t('plugin.settings_dir')} />
               </div>
               <code className={styles['status-strip-path']}>{settingsQuery.data?.dir}</code>
@@ -350,7 +350,7 @@ export function PluginSettingsPanel({ isDemo }: PluginSettingsPanelProps) {
                       </label>
                       <div className={`${styles['rule-field']} ${styles['rule-field-wide']}`}>
                         <span className={styles['rule-field-label']}>
-                          {t('plugin.auth_apply_to')}
+                          <span className="glyph-label">{t('plugin.auth_apply_to')}</span>
                           <InfoHint content={t('plugin.auth_apply_to_hint')} target={t('plugin.auth_apply_to')} />
                         </span>
                         <CheckboxGroup

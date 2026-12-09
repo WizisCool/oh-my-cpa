@@ -451,7 +451,7 @@ A field's inline description, when [Interface copy](#interface-copy) calls for o
 control through `Field`'s `extra`, not after the label. Catalog sentences follow the same rule:
 write the relation in words or parentheses instead of `A · B`. Data that arrives joined from
 upstream (Antigravity's stored group label) is parsed in one named helper and shown as its parts.
-`pnpm check:feedback` refuses a middle dot in web source, styles and catalogs.
+`pnpm check:feedback` refuses a middle dot in `.ts`, `.tsx` and `.css` files under `apps/web/src/`.
 
 ## Tooltips
 

@@ -31,7 +31,9 @@ export const SettingRow: React.FC<{
   <div className={`settings-toggle-row${isStacked ? ' is-stacked' : ''}`}>
     <div className="settings-toggle-info">
       <div className="settings-toggle-title">
-        {label}
+        {typeof label === 'string' || typeof label === 'number'
+          ? <span className="glyph-label">{label}</span>
+          : label}
         {hint && <InfoHint content={hint} label={hintLabel} target={typeof label === 'string' ? label : undefined} />}
       </div>
       {description && <div className="settings-toggle-desc">{description}</div>}

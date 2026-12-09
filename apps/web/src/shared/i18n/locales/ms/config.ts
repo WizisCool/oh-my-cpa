@@ -432,7 +432,7 @@ export default {
   "cfg.grp_codex_behavior": "Tingkah laku Codex",
   "cfg.grp_codex_behavior_desc": "Pemampatan pengangkutan Codex, penyamaran, keserasian berbilang ejen dan penimbalan permulaan strim",
   "cfg.grp_codex_live_relay": "Geganti media Codex Live",
-  "cfg.grp_codex_live_relay_desc": "Menamatkan dan mengganti saluran audio serta data WebRTC Codex Live dalam proses ini; memerlukan UDP masuk",
+  "cfg.grp_codex_live_relay_desc": "Menamatkan dan meneruskan saluran audio serta data WebRTC Codex Live dalam proses ini; memerlukan UDP masuk",
   "cfg.grp_claude_behavior": "Tingkah laku Claude",
   "cfg.grp_claude_behavior_desc": "Skop log masuk OAuth, skop penyejukan, tetapan lalai penyamaran dan pin tarikh sesi untuk Claude",
   "cfg.grp_antigravity_behavior": "Sambungan & kata sensitif Antigravity",

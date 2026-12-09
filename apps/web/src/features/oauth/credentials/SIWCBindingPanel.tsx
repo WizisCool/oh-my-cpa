@@ -82,7 +82,7 @@ export function SIWCBindingPanel({ file, canEdit, bindings }: { file: Management
     {summary.siwc_status === 'invalid' && !isPending && <Notice tone="warning" description={t('siwc.invalid_hint')} />}
     <div className={styles['setting']}>
       <span className={styles['setting-label']}>
-        {t('siwc.use')}
+        <span className="glyph-label">{t('siwc.use')}</span>
         <InfoHint content={t('siwc.use_hint')} label={t('siwc.about_use')} />
       </span>
       <Switch aria-label={t('siwc.use')} checked={Boolean(summary.use_siwc)} loading={useMutationResult.isPending}
@@ -118,7 +118,7 @@ export function SIWCBindingPanel({ file, canEdit, bindings }: { file: Management
           <span className={styles['step-index']} aria-hidden="true">2</span>
           <div className={styles['step-body']}>
             <span className={styles['step-title']}>
-              {t('siwc.callback')}
+              <span className="glyph-label">{t('siwc.callback')}</span>
               <InfoHint content={t('siwc.callback_hint')} label={t('siwc.about_callback')} />
             </span>
             <Textarea

@@ -96,22 +96,29 @@ function resolveFieldGuidance(view: ConfigSectionContext, field: ConfigFieldDefi
   );
 
   if (isPeriodicWarn) {
+    const warnId = `desc-${field.id}`;
+    const inlineId = isSearchDescMatch ? `match-${field.id}` : undefined;
     return {
       labelText,
-      hintText: descText,
-      inlineText: view.t('cfg.f_kv_store_sync_mode_periodic_warn'),
-      isWarn: true,
-      inlineId: `desc-${field.id}`,
+      hintText: isSearchDescMatch ? '' : descText,
+      inlineText: isSearchDescMatch ? descText : '',
+      inlineId,
+      warnText: view.t('cfg.f_kv_store_sync_mode_periodic_warn'),
+      warnId,
+      describedBy: [inlineId, warnId].filter(Boolean).join(' ') || undefined,
     };
   }
 
   if (isSearchDescMatch) {
+    const inlineId = `desc-${field.id}`;
     return {
       labelText,
       hintText: '',
       inlineText: descText,
-      isWarn: false,
-      inlineId: `desc-${field.id}`,
+      inlineId,
+      warnText: '',
+      warnId: undefined,
+      describedBy: inlineId,
     };
   }
 
@@ -119,8 +126,10 @@ function resolveFieldGuidance(view: ConfigSectionContext, field: ConfigFieldDefi
     labelText,
     hintText: descText,
     inlineText: '',
-    isWarn: false,
     inlineId: undefined,
+    warnText: '',
+    warnId: undefined,
+    describedBy: undefined,
   };
 }
 
@@ -412,7 +421,7 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
     t,
   } = view;
 
-  const { labelText, hintText, inlineText, isWarn, inlineId } = resolveFieldGuidance(view, field);
+  const { labelText, hintText, inlineText, inlineId, warnText, warnId, describedBy } = resolveFieldGuidance(view, field);
   const isFull =
     field.type === 'textarea' ||
     field.type === 'json_editor' ||
@@ -434,13 +443,13 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
       <div key={field.id} className={`settings-field is-switch-field${isFull ? ' is-full' : ''}`}>
         <div className="settings-field-switch-header">
           <div className="settings-field-heading">
-            <label htmlFor={`cfg-${field.id}`} className="settings-field-label">
-              <span>{labelText}</span>
+            <label htmlFor={`cfg-${field.id}`} className="settings-field-label glyph-label">
+              {labelText}
             </label>
             {hintText ? <InfoHint content={hintText} target={labelText} /> : null}
           </div>
           <div className="settings-field-control is-switch">
-            {renderFieldControl(view, field, disabled, inlineId)}
+            {renderFieldControl(view, field, disabled, describedBy)}
           </div>
         </div>
         {inlineText ? (
@@ -458,13 +467,13 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
   return (
     <div key={field.id} className={`settings-field${isFull ? ' is-full' : ''}`}>
       <div className="settings-field-heading">
-        <label htmlFor={`cfg-${field.id}`} className="settings-field-label">
-          <span>{labelText}</span>
+        <label htmlFor={`cfg-${field.id}`} className="settings-field-label glyph-label">
+          {labelText}
         </label>
         {hintText ? <InfoHint content={hintText} target={labelText} /> : null}
       </div>
       <div className={`settings-field-control is-${field.type}`}>
-        {renderFieldControl(view, field, disabled, inlineId)}
+        {renderFieldControl(view, field, disabled, describedBy)}
       </div>
       {scalarErrorText ? (
         <div id={`err-${field.id}`} className="settings-field-error" role="alert">
@@ -472,12 +481,13 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
         </div>
       ) : null}
       {inlineText ? (
-        <div
-          id={inlineId}
-          className={isWarn ? 'settings-field-desc is-warn' : 'settings-field-desc'}
-          role={isWarn ? 'status' : undefined}
-        >
+        <div id={inlineId} className="settings-field-desc">
           {inlineText}
+        </div>
+      ) : null}
+      {warnText ? (
+        <div id={warnId} className="settings-field-desc is-warn" role="status">
+          {warnText}
         </div>
       ) : null}
     </div>
@@ -491,7 +501,7 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
     t,
   } = view;
 
-  const { labelText, hintText, inlineText, inlineId } = resolveFieldGuidance(view, field);
+  const { labelText, hintText, inlineText, inlineId, describedBy } = resolveFieldGuidance(view, field);
   const isStacked = field.type === 'textarea' || field.type === 'json_editor';
   const scalarIssue = view.scalarFieldIssues[field.id];
   const scalarErrorText = scalarIssue ? formatConfigScalarIssue(scalarIssue, t) : '';
@@ -500,7 +510,7 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
     <div key={field.id} className={`settings-toggle-row${isStacked ? ' is-stacked' : ''}`}>
       <div className="settings-toggle-info">
         <div className="settings-toggle-title">
-          <label htmlFor={`cfg-${field.id}`}>
+          <label htmlFor={`cfg-${field.id}`} className="glyph-label">
             {labelText}
           </label>
           {hintText ? <InfoHint content={hintText} target={labelText} /> : null}
@@ -517,7 +527,7 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
         ) : null}
       </div>
       <div className={`settings-toggle-control is-${field.type}`}>
-        {renderFieldControl(view, field, disabled, inlineId)}
+        {renderFieldControl(view, field, disabled, describedBy)}
       </div>
     </div>
   );
