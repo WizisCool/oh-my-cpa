@@ -249,13 +249,19 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
     items,
     arrivedCount,
     onParentRender,
+    isLoading = false,
+    viewScope = 'preset=1h',
+    grouping = 'time',
   }: {
     items: UsageEvent[];
     arrivedCount?: number;
     onParentRender?: () => void;
+    isLoading?: boolean;
+    viewScope?: string;
+    grouping?: string;
   }) {
     onParentRender?.();
-    const scroll = useRequestListScroll({ viewScope: 'preset=1h', cursor: undefined });
+    const scroll = useRequestListScroll({ viewScope, cursor: undefined, grouping });
     scroll.observeLatest(items);
     if (arrivedCount !== undefined) {
       scroll.noteFetchedBoundaryID(scroll.getHeldBoundaryID());
@@ -273,14 +279,19 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
         <div className="request-stream-slot">
           <section className="request-stream">
             <div ref={scroll.scrollAreaRef} className="request-table-scroll-area">
-              <RequestVirtualList
-                ref={scroll.listRef}
-                overscanPx={144}
-                items={displayed}
-                getItemKey={(item) => item.id}
-                onScroll={scroll.handleScroll}
-                renderItem={(item) => <div data-testid="virtual-req-row">row-{item.id}</div>}
-              />
+              {isLoading ? (
+                <div className="request-loading">loading...</div>
+              ) : (
+                <RequestVirtualList
+                  key={`${viewScope}:${grouping}`}
+                  ref={scroll.listRef}
+                  overscanPx={144}
+                  items={displayed}
+                  getItemKey={(item) => item.id}
+                  onScroll={scroll.handleScroll}
+                  renderItem={(item) => <div data-testid="virtual-req-row">row-{item.id}</div>}
+                />
+              )}
             </div>
             <footer className="request-pagination">
               <RequestRestoreButton collapse={scroll.collapse} onRestore={scroll.handleToggleExpand} />
@@ -893,5 +904,70 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
         delete (HTMLElement.prototype as { animate?: unknown }).animate;
       }
     }
+  });
+
+  it('ignores auto-collapse wheels while loading or non-overflowing and re-arms top-edge wheel after grouping/scope remount', () => {
+    installTouchMatchMedia(false);
+    setReducedMotionPreference('on');
+    const events = makeSyntheticEvents(80);
+    let updateHarness: ((next: { items: UsageEvent[]; isLoading: boolean; grouping?: string }) => void) | undefined;
+    function LoadingTransitionHarness() {
+      const [state, setState] = useState<{ items: UsageEvent[]; isLoading: boolean; grouping?: string }>({
+        items: [],
+        isLoading: true,
+        grouping: 'time',
+      });
+      updateHarness = setState;
+      return <StreamHarness items={state.items} isLoading={state.isLoading} grouping={state.grouping} />;
+    }
+    const { container } = renderWithOmc(<LoadingTransitionHarness />);
+
+    const header = container.querySelector<HTMLElement>('.request-collapsible-header')!;
+    const scrollArea = container.querySelector<HTMLElement>('.request-table-scroll-area')!;
+
+    // Wheeling down/up while loading must not fold the header or consume the event.
+    const loadingDown = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+    act(() => {
+      scrollArea.dispatchEvent(loadingDown);
+    });
+    expect(header.classList.contains('is-collapsed')).toBe(false);
+    expect(loadingDown.defaultPrevented).toBe(false);
+
+    // Once loaded with a non-overflowing list (scrollHeight === clientHeight), wheel-down still does not fold.
+    act(() => {
+      updateHarness?.({ items: events.slice(0, 2), isLoading: false, grouping: 'time' });
+    });
+    let list = container.querySelector<HTMLElement>('.request-list')!;
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 500 });
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 500 });
+    act(() => {
+      scrollArea.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }));
+    });
+    expect(header.classList.contains('is-collapsed')).toBe(false);
+
+    // Once overflowing records arrive, wheel-down folds the header cleanly.
+    act(() => {
+      updateHarness?.({ items: events, isLoading: false, grouping: 'time' });
+    });
+    list = container.querySelector<HTMLElement>('.request-list')!;
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 500 });
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 5_760 });
+    act(() => {
+      scrollArea.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }));
+    });
+    expect(header.classList.contains('is-collapsed')).toBe(true);
+
+    // Scroll deep down (detaching the top-edge wheel listener), then switch grouping (which remounts the list at 0).
+    list.scrollTop = 720;
+    fireEvent.scroll(list);
+    act(() => {
+      updateHarness?.({ items: events, isLoading: false, grouping: 'source' });
+    });
+
+    // Top-edge wheel-up must immediately restore the collapsed header on the remounted list.
+    act(() => {
+      scrollArea.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }));
+    });
+    expect(header.classList.contains('is-collapsed')).toBe(false);
   });
 });
