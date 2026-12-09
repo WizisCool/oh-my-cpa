@@ -5,7 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, labeled]
+    # Omit `labeled`: `gh pr create --label` fires `opened` and `labeled` within milliseconds,
+    # causing concurrency races on the same head SHA. `changes` reads live PR labels instead.
+    types: [opened, synchronize, reopened]
   merge_group:
   schedule:
     - cron: '17 19 * * *'
@@ -14,6 +16,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 env:
   # Shipped binaries are CGO-free; sharing one build mode keeps Go caches warm across lanes.
@@ -53,6 +56,8 @@ jobs:
           REF: ${{ github.ref }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/verify/ci-scope.mjs >> "$GITHUB_OUTPUT"
 
   static-repo:
@@ -256,7 +261,7 @@ jobs:
 
   static:
     needs: [changes, static-repo, static-go, static-frontend, docs-site, docker-check]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -369,7 +374,7 @@ jobs:
             pnpm verify:browser:smoke
           fi
       - name: Upload bundle report
-        if: always() && steps.prepare.outcome == 'success'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: bundle-report
@@ -393,7 +398,7 @@ jobs:
 
   browser:
     needs: [changes, browser-acceptance]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -408,7 +413,7 @@ jobs:
 
   probes:
     needs: [static, browser]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

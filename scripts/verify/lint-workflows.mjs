@@ -34,6 +34,24 @@ export function pinningProblems(file, workflow) {
       problems.push(`${file} ${jobName}: only the release job may read RELEASE_SIGNING_KEY`);
     }
   }
+  // PR label mutations happen via separate API calls right after `opened` (for example
+  // `gh pr create --label`). Triggering `ci.yml` on `labeled` starts colliding runs in the
+  // same concurrency group; gate jobs using bare `always()` then still run on the cancelled
+  // run and emit false `failure` check-runs that block merge.
+  if (file === 'ci.yml') {
+    const prTypes = workflow.on?.pull_request?.types;
+    if (Array.isArray(prTypes) && prTypes.includes('labeled')) {
+      problems.push(`${file}: pull_request.types must not include "labeled" (reads live PR labels in changes instead)`);
+    }
+  }
+  if (file === 'ci.yml' || file === 'release.yml') {
+    for (const [jobName, job] of Object.entries(jobs)) {
+      if (!job.needs || typeof job.if !== 'string') continue;
+      if (/\balways\s*\(\s*\)/.test(job.if) && !/!\s*cancelled\s*\(\s*\)/.test(job.if)) {
+        problems.push(`${file} ${jobName}: dependent job must guard against cancellation with !cancelled() instead of bare always()`);
+      }
+    }
+  }
   return problems;
 }
 

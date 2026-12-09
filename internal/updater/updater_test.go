@@ -43,13 +43,14 @@ func testTiming() Timing {
 
 // proxyRegistryFixture serves a multi-platform image solely through an authenticated forward proxy.
 type proxyRegistryFixture struct {
-	repository       string
-	directRepository string
-	digest           string
-	proxyURL         string
-	images           map[string]v1.Image
-	requests         atomic.Int64
-	corruptLayer     bool
+	repository         string
+	directRepository   string
+	digest             string
+	proxyURL           string
+	images             map[string]v1.Image
+	requests           atomic.Int64
+	corruptLayerServed atomic.Int64
+	corruptLayer       bool
 
 	corruptManifest bool
 }
@@ -135,6 +136,7 @@ func newProxyRegistry(t *testing.T) *proxyRegistryFixture {
 
 		// Keep the configuration valid so corruption is detected while streaming a layer.
 		if fixture.corruptLayer && !isConfig && strings.Contains(request.URL.Path, "/blobs/") {
+			fixture.corruptLayerServed.Add(1)
 			writer.WriteHeader(http.StatusOK)
 			_, _ = writer.Write([]byte("corrupted proxy image blob"))
 			return
@@ -393,10 +395,21 @@ func TestProxyDownloadsRejectCorruptContent(t *testing.T) {
 
 			daemon.mu.Lock()
 			loads := daemon.loads
+			loadedImageID := daemon.loadedImageID
 			daemon.mu.Unlock()
 
-			if !corruptManifest && loads != 1 {
-				t.Fatal("the corrupted layer was not exercised during archive import")
+			// Observe corrupt-layer rejection via the synchronous registry counter rather than
+			// daemon.loads: when tarball.Write aborts the io.Pipe on the corrupt blob, the HTTP
+			// client can close /images/load before fakeDaemon's server goroutine increments loads.
+			corruptLayers := registry.corruptLayerServed.Load()
+			if corruptManifest && (loads != 0 || corruptLayers != 0) {
+				t.Fatalf("corrupted manifest reached archive import: loads=%d corruptLayers=%d", loads, corruptLayers)
+			}
+			if !corruptManifest && corruptLayers != 1 {
+				t.Fatalf("the corrupted layer was not exercised during archive import: corruptLayers=%d", corruptLayers)
+			}
+			if loadedImageID != "" {
+				t.Fatalf("corrupted content imported an image: %q", loadedImageID)
 			}
 		})
 	}

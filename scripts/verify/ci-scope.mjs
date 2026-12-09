@@ -131,18 +131,43 @@ function changedFiles(base, execute = execFileSync) {
   }
 }
 
-export function decideRunScope(env, execute = execFileSync) {
-  const labels = (() => {
-    try {
-      const parsed = JSON.parse(env.LABELS || '[]');
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  })();
+const PR_NUMBER_PATTERN = /^\d+$/;
+const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
+function parseLabels(raw) {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed.filter((value) => typeof value === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function readLivePullRequestLabels(env, execute) {
+  if (!env.GH_TOKEN || !PR_NUMBER_PATTERN.test(env.PR_NUMBER || '') || !REPOSITORY_PATTERN.test(env.GITHUB_REPOSITORY || '')) {
+    return [];
+  }
+  try {
+    const output = execute(
+      'gh',
+      ['api', `repos/${env.GITHUB_REPOSITORY}/pulls/${env.PR_NUMBER}`, '--jq', '[.labels[].name]'],
+      { encoding: 'utf8', timeout: 10_000 },
+    );
+    return parseLabels(output);
+  } catch (error) {
+    console.error(`[ci-scope] live PR label lookup failed; using event labels: ${error?.message || error}`);
+    return [];
+  }
+}
+
+export function decideRunScope(env, execute = execFileSync) {
   const isMainPush = env.EVENT === 'push' && env.REF === 'refs/heads/main';
   const isPullRequest = env.EVENT === 'pull_request';
+  const eventLabels = parseLabels(env.LABELS);
+  const labels = isPullRequest && !eventLabels.includes('full-ci')
+    ? [...new Set([...eventLabels, ...readLivePullRequestLabels(env, execute)])]
+    : eventLabels;
+
   const hasFullLabel = isPullRequest && labels.includes('full-ci');
   const isFull = !isPullRequest || hasFullLabel;
 
