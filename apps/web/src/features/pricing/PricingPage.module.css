@@ -31,9 +31,11 @@
   width: 140px;
 }
 
+/* A panel, not a row: it keeps a panel's inset inside the menu's row inset. */
 :global(.action-menu-content) > .sync-popover {
   width: 100%;
   max-width: 100%;
+  padding: 8px;
 }
 
 /* ── The model list ── */

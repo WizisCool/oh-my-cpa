@@ -79,24 +79,8 @@
 .filter-clear,
 .filter-requests { padding-inline: 4px; }
 
-.filter-menu { display: flex; flex-direction: column; min-width: 180px; padding: 2px 0; }
-.filter-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  font-size: var(--text-body);
-  text-align: left;
-  cursor: pointer;
-}
-.filter-menu-item:hover { background: var(--hover); }
-.filter-menu-count { color: var(--muted); font-size: var(--text-caption); }
+.filter-menu { display: flex; flex-direction: column; min-width: 180px; }
+.filter-menu-count { margin-inline-start: auto; color: var(--muted); font-size: var(--text-caption); }
 .filter-values { display: flex; flex-direction: column; gap: 8px; width: min(320px, calc(100vw - 48px)); }
 .filter-values-head { display: flex; align-items: center; gap: 4px; color: var(--fg-2); font-size: var(--text-caption); }
 .filter-values-list { display: flex; flex-direction: column; max-height: 300px; overflow-y: auto; }

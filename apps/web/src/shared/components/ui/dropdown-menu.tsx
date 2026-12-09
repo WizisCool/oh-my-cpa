@@ -55,7 +55,7 @@ export function DropdownMenuContent({
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           className={cn(
-            'omc-float-surface min-w-[160px] max-w-[calc(100vw-24px)] max-h-[min(420px,calc(100dvh-24px))] overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-float outline-none select-none',
+            'omc-float-surface min-w-[180px] max-w-[calc(100vw-24px)] max-h-[min(420px,calc(100dvh-24px))] overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-float outline-none select-none',
             className,
           )}
           {...props}
@@ -73,16 +73,10 @@ export function DropdownMenuGroup(props: DropdownMenuGroupProps) {
   return <MenuPrimitive.Group data-slot="dropdown-menu-group" {...props} />;
 }
 
-function dropdownMenuItemClassName(danger: boolean, className?: string) {
-  return cn(
-    'flex min-h-8 [@media(pointer:coarse)]:min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-body text-foreground no-underline outline-none cursor-pointer',
-    'transition-colors',
-    'data-highlighted:bg-hover',
-    danger && 'text-danger data-highlighted:bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] data-highlighted:text-danger',
-    'data-disabled:cursor-not-allowed data-disabled:opacity-50',
-    '[&_svg]:size-4 [&_svg]:shrink-0',
-    className,
-  );
+// The row's geometry, ink and states live in `.menu-row` (index.css), which an `ActionMenu` shares.
+function MenuRowIcon({ icon }: { icon: React.ReactNode }) {
+  if (icon === undefined || icon === null) return null;
+  return <span className="menu-row-icon" aria-hidden="true">{icon}</span>;
 }
 
 export interface DropdownMenuItemProps extends Omit<MenuPrimitive.Item.Props, 'className'> {
@@ -102,14 +96,10 @@ export function DropdownMenuItem({
     <MenuPrimitive.Item
       data-slot="dropdown-menu-item"
       data-danger={danger ? '' : undefined}
-      className={dropdownMenuItemClassName(danger, className)}
+      className={cn('menu-row', className)}
       {...props}
     >
-      {icon !== undefined && icon !== null && (
-        <span className={cn('inline-flex items-center shrink-0', !danger && 'text-muted-foreground')} aria-hidden="true">
-          {icon}
-        </span>
-      )}
+      <MenuRowIcon icon={icon} />
       <span className="flex-1 min-w-0 glyph-label">{children}</span>
     </MenuPrimitive.Item>
   );
@@ -134,14 +124,10 @@ export function DropdownMenuLinkItem({
       closeOnClick={closeOnClick}
       data-slot="dropdown-menu-link-item"
       data-danger={danger ? '' : undefined}
-      className={dropdownMenuItemClassName(danger, className)}
+      className={cn('menu-row', className)}
       {...props}
     >
-      {icon !== undefined && icon !== null && (
-        <span className={cn('inline-flex items-center shrink-0', !danger && 'text-muted-foreground')} aria-hidden="true">
-          {icon}
-        </span>
-      )}
+      <MenuRowIcon icon={icon} />
       <span className="flex-1 min-w-0 glyph-label">{children}</span>
     </MenuPrimitive.LinkItem>
   );
@@ -163,21 +149,10 @@ export function DropdownMenuRadioItem({
     <MenuPrimitive.RadioItem
       closeOnClick={closeOnClick}
       data-slot="dropdown-menu-radio-item"
-      className={cn(
-        'flex min-h-8 [@media(pointer:coarse)]:min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-body text-foreground outline-none cursor-pointer',
-        'transition-colors',
-        'data-highlighted:bg-hover',
-        'data-checked:bg-selected data-checked:font-medium',
-        'data-disabled:cursor-not-allowed data-disabled:opacity-50',
-        className,
-      )}
+      className={cn('menu-row', className)}
       {...props}
     >
-      {icon !== undefined && icon !== null && (
-        <span className="inline-flex items-center shrink-0" aria-hidden="true">
-          {icon}
-        </span>
-      )}
+      <MenuRowIcon icon={icon} />
       <span className="flex-1 min-w-0 glyph-label">{children}</span>
       <MenuPrimitive.RadioItemIndicator className="inline-flex items-center shrink-0 text-brand">
         <Check className="size-3.5" aria-hidden="true" />
@@ -204,7 +179,7 @@ export function DropdownMenuLabel({ className, ...props }: DropdownMenuLabelProp
   return (
     <MenuPrimitive.GroupLabel
       data-slot="dropdown-menu-label"
-      className={cn('px-2.5 py-1 text-caption font-medium text-muted-foreground', className)}
+      className={cn('menu-label', className)}
       {...props}
     />
   );

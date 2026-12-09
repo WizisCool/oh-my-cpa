@@ -260,6 +260,18 @@ the importance: `default` (32px) for page and dialog actions, `sm` (28px) inside
 and dense toolbars, `lg` only on the sign-in form. An icon-only action is a `ToolButton`, which
 carries the name the glyph cannot.
 
+## Menus
+
+Every menu in the console draws the same row (`.menu-row` in `index.css`), whether it is a
+`DropdownMenu` of commands or an `ActionMenu` that folds a toolbar's buttons away on a phone. A
+button listed in an `ActionMenu` becomes that row whatever variant it carries on the page: no fill
+and no edge at rest, the `--hover` wash under the pointer or the keyboard, a muted 16px glyph
+before its name. A row is a target in a list rather than a part of a line, so it stands taller
+than a control - 36px, and 44px for a finger - and sits 4px inside the menu's `lg` corner with an
+`md` corner of its own. A chosen option or a pressed toggle takes the `--selected-inset` fill at
+weight 500; a destructive row takes the danger ink and its wash, and goes last after a separator.
+A caption over a group of rows, or a status line closing the menu, is a `.menu-label`.
+
 ## Composition and shared controls
 
 Use the shared page, panel, toolbar, field, empty-state, drawer, dialog and

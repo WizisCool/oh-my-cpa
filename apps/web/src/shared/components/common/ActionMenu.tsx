@@ -6,7 +6,7 @@ import { useT } from '../../i18n';
 import { LabelledActionsContext } from './ToolButton';
 
 const MENU_VIEWPORT_GAP = 12;
-const MENU_CHROME = 2 * 12;
+const MENU_CHROME = 2 * 4;
 
 export interface ActionMenuProps {
   children: React.ReactNode;
@@ -67,12 +67,13 @@ export function ActionMenu({ children, label }: ActionMenuProps) {
         initialFocus={() => contentRef.current?.querySelector<HTMLElement>('button:not(:disabled), a[href]') ?? null}
         finalFocus={triggerRef}
         positionerClassName="action-menu-popup"
-        className="p-3"
+        className="p-1"
       >
         <div
           ref={contentRef}
           className="action-menu-content"
-          style={anchor ? { maxWidth: anchor.maxWidth } : undefined}
+          // The room beside the trigger tightens the stylesheet's cap rather than replacing it.
+          style={anchor ? ({ '--action-menu-room': `${anchor.maxWidth}px` } as React.CSSProperties) : undefined}
           role="group"
           aria-label={label ?? t('common.more')}
           onClick={(event) => {

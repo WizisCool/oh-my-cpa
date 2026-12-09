@@ -79,7 +79,7 @@ export const InsightsFilterBar: React.FC<InsightsFilterBarProps> = ({ cube, filt
   const panel = dimension === null ? (
     <div className={styles['filter-menu']} role="menu">
       {dimensions.map((item) => (
-        <button key={item} type="button" role="menuitem" className={styles['filter-menu-item']} onClick={() => setDimension(item)}>
+        <button key={item} type="button" role="menuitem" className="menu-row" onClick={() => setDimension(item)}>
           {t(`insights.dim.${item}`)}
           {(filters[item]?.length ?? 0) > 0 && <span className={styles['filter-menu-count']}>{filters[item]!.length}</span>}
         </button>
@@ -149,7 +149,7 @@ export const InsightsFilterBar: React.FC<InsightsFilterBarProps> = ({ cube, filt
             </Button>
           }
         />
-        <PopoverContent placement="bottomLeft">
+        <PopoverContent placement="bottomLeft" className={dimension === null ? 'p-1' : undefined}>
           {panel}
         </PopoverContent>
       </Popover>

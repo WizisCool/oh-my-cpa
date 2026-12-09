@@ -142,13 +142,13 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
               {t('demo.reset_sandbox')}
             </Button>
           )}
-          <span className="action-menu-label">{t('header.theme')}</span>
+          <span className="menu-label">{t('header.theme')}</span>
           {(['light', 'dark', 'system'] as const).map((mode) => (
             <Button key={mode} variant="ghost" aria-pressed={modePreference === mode} onClick={() => setModePreference(mode)}>
               {t(`omc.theme_mode_${mode}`)}
             </Button>
           ))}
-          <span className="action-menu-label">{t('header.language')}</span>
+          <span className="menu-label">{t('header.language')}</span>
           <LanguageSelect block aria-label={t('header.language')} />
           {isDemo && (
             <Button variant="ghost" icon={<BookOpenOutlined />} href={apiDocsUrl} target="_blank" rel="noopener noreferrer" data-testid="demo-api-docs-link">

@@ -331,7 +331,7 @@ export const ConfigPage: React.FC = () => {
             <ActionMenu label={t('cfg.tools')}>
               <ConfigBackupsButton isDirty={isDirty} onRestored={reloadBaseline} />
               <ToolButton icon={<ReloadOutlined />} label={t('cfg.reload')} disabled={isDirty || configQuery.isFetching} onClick={() => void configQuery.refetch()} />
-              <span className="action-menu-label">
+              <span className="menu-label">
                 <MetaLine>
                   <b>{isDirty ? t('cfg.source_dirty') : t('cfg.source_clean')}</b>
                   {t('cfg.items_count', { n: ALL_CONFIG_FIELDS.length })}
@@ -573,7 +573,7 @@ export const ConfigPage: React.FC = () => {
               {isPhone || isSourceFocused ? (
                 <ActionMenu label={t('cfg.source_tools')}>
                   {sourceTools}
-                  <span className="action-menu-label">
+                  <span className="menu-label">
                     <MetaLine>
                       <span className="tabular-nums">{`${(new Blob([rawYaml]).size / 1024).toFixed(1)} KB`}</span>
                       {t('cfg.lines_count', { n: rawYaml.split('\n').length })}
