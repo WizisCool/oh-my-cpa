@@ -398,13 +398,15 @@ describe('hot route slot caching and security boundary', () => {
     );
 
     const dashNode = await screen.findByTestId('fake-dashboard');
-    expect(dashboardMounts).toBe(1);
+    await waitFor(() => expect(dashboardMounts).toBe(1));
     expect(dashNode.getAttribute('data-route-active')).toBe('true');
 
     // Navigate to secret-bearing /api-keys: Dashboard stays cached and inactive; /api-keys mounts fresh.
+    // `navigateToKey` defers navigation via rAF + setTimeout + startTransition outside `act()`, so
+    // `findByTestId` can resolve on the commit's MutationObserver before passive `useEffect` flushes.
     fireEvent.click(surface.container.querySelector<HTMLElement>('[data-route-path="/api-keys"]')!);
     await screen.findByTestId('fake-api-keys');
-    expect(apiKeysMounts).toBe(1);
+    await waitFor(() => expect(apiKeysMounts).toBe(1));
     const dashSlot = surface.container.querySelector<HTMLElement>('[data-hot-route="/dashboard"]')!;
     expect(dashSlot.classList.contains('is-inactive')).toBe(true);
     expect(dashSlot.getAttribute('aria-hidden')).toBe('true');
@@ -412,12 +414,14 @@ describe('hot route slot caching and security boundary', () => {
 
     // Return to /dashboard: exact same DOM node & mount count preserved, while /api-keys unmounts immediately!
     fireEvent.click(surface.container.querySelector<HTMLElement>('[data-route-path="/dashboard"]')!);
-    await waitFor(() => expect(dashSlot.classList.contains('is-inactive')).toBe(false));
-    expect(apiKeysUnmounts).toBe(1);
+    await waitFor(() => {
+      expect(dashSlot.classList.contains('is-inactive')).toBe(false);
+      expect(apiKeysUnmounts).toBe(1);
+    });
     expect(screen.queryByTestId('fake-api-keys')).toBeNull();
     expect(screen.getByTestId('fake-dashboard')).toBe(dashNode);
-    expect(dashboardMounts).toBe(1);
     await waitFor(() => expect(dashNode.getAttribute('data-route-active')).toBe('true'));
+    expect(dashboardMounts).toBe(1);
 
     // Verify search parameter updates and history Back inside the cached slot stay synchronized without remounting.
     fireEvent.click(screen.getByRole('button', { name: 'Filter gpt-5' }));
