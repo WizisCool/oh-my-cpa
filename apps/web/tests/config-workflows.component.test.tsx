@@ -333,7 +333,7 @@ describe('ConfigOutline', () => {
   });
 });
 
-function ConfigServiceDraft() {
+function ConfigServiceDraft({ searchQuery = '' }: { searchQuery?: string }) {
   const draft = useConfigDraft();
   const t = useT();
   const serviceGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_service')!;
@@ -348,7 +348,7 @@ function ConfigServiceDraft() {
           doc: draft.docRef.current,
           configuredKeyCount: 0,
           navigate: () => undefined,
-          searchQuery: '',
+          searchQuery,
           searchMatchedGroups: [],
           t,
         },
@@ -738,15 +738,23 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       expect(thresholdInput.value).toBe('');
       expect(screen.getByTestId('service-dirty').textContent).toBe('false');
 
-      const syncModeDesc = document.getElementById('desc-kvStoreSyncMode');
-      expect(syncModeDesc?.textContent).toContain('unused in Home mode');
-      expect(syncModeDesc?.textContent).toContain('losing unsynced writes or corrupting KV files');
-      expect(syncModeDesc?.classList.contains('is-warn')).toBe(false);
+      // Field explanation lives inside InfoHint while safe modes are active (no inline wall of text).
+      expect(document.getElementById('desc-kvStoreSyncMode')).toBeNull();
+      const syncModeHint = screen.getByRole('button', { name: 'More info: Local KV sync mode' });
+      fireEvent.pointerDown(syncModeHint, { pointerType: 'touch' });
+      fireEvent.click(syncModeHint);
+      const syncModeTip = await screen.findByText(/unused in Home mode/);
+      expect(syncModeTip.textContent).toContain('losing unsynced writes or corrupting KV files');
+      fireEvent.pointerDown(syncModeHint, { pointerType: 'touch' });
+      fireEvent.click(syncModeHint);
+      await waitFor(() => expect(screen.queryByText(/unused in Home mode/)).toBeNull());
 
-      // Selecting periodic highlights the crash/corruption risk warning without shifting layout.
+      // Selecting periodic surfaces the crash/corruption risk warning visibly inline.
       fireEvent.click(syncModeTrigger);
       fireEvent.click(await screen.findByRole('option', { name: 'periodic (timed background fsync)' }));
-      expect(syncModeDesc?.classList.contains('is-warn')).toBe(true);
+      const syncModeWarn = document.getElementById('desc-kvStoreSyncMode');
+      expect(syncModeWarn?.classList.contains('is-warn')).toBe(true);
+      expect(syncModeWarn?.textContent).toContain('losing unsynced writes or corrupting KV files');
 
       // Intervals below 100ms and thresholds outside [0, 1) show alerts and block saving.
       fireEvent.change(syncIntervalInput, { target: { value: '99ms' } });
@@ -787,12 +795,12 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
         'rev-1',
       );
       await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
-      expect(syncModeDesc?.classList.contains('is-warn')).toBe(true);
+      expect(document.getElementById('desc-kvStoreSyncMode')?.classList.contains('is-warn')).toBe(true);
 
-      // Switching away from periodic clears the warning emphasis; explicit 0 is written as numeric 0.
+      // Switching away from periodic clears the inline warning; explicit 0 is written as numeric 0.
       fireEvent.click(syncModeTrigger);
       fireEvent.click(await screen.findByRole('option', { name: 'batch (coalesce concurrent fsyncs)' }));
-      expect(syncModeDesc?.classList.contains('is-warn')).toBe(false);
+      expect(document.getElementById('desc-kvStoreSyncMode')).toBeNull();
       fireEvent.change(thresholdInput, { target: { value: '0' } });
 
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -1038,6 +1046,50 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       client.clear();
     }
   });
+
+  it('reveals a field explanation inline only when the active search query matches the description rather than the label', async () => {
+    const initialYaml = 'server:\n  port: 8317\n';
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    function SearchableServiceDraft() {
+      const [query, setQuery] = React.useState('bbolt');
+      return (
+        <>
+          <input
+            aria-label="Filter config fields"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <ConfigServiceDraft searchQuery={query} />
+        </>
+      );
+    }
+
+    try {
+      renderWithOmc(<SearchableServiceDraft />, { client, isStrict: true });
+      await screen.findByRole('combobox', { name: 'Local KV sync mode' });
+
+      // Query matches description ("bbolt") but not label: shown inline without repeating InfoHint.
+      const matchedDesc = document.getElementById('desc-kvStoreSyncMode');
+      expect(matchedDesc?.textContent).toContain('bbolt');
+      expect(matchedDesc?.classList.contains('is-warn')).toBe(false);
+      expect(screen.queryByRole('button', { name: 'More info: Local KV sync mode' })).toBeNull();
+
+      // Query matches the label ("Local KV"): stays tucked inside InfoHint.
+      fireEvent.change(screen.getByLabelText('Filter config fields'), { target: { value: 'Local KV' } });
+      expect(document.getElementById('desc-kvStoreSyncMode')).toBeNull();
+      expect(screen.getByRole('button', { name: 'More info: Local KV sync mode' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'More info: Port' })).toBeNull();
+    } finally {
+      client.clear();
+    }
+  });
 });
 
 it('blocks an invalid Antigravity refresh lead and saves only the accepted lead and gzip threshold', async () => {
@@ -1066,8 +1118,8 @@ it('blocks an invalid Antigravity refresh lead and saves only the accepted lead 
   try {
     renderWithOmc(<ConfigProviderMapDraft saveRef={saveRef} />, { client, isStrict: true });
     await waitFor(() => expect(screen.getByTestId('provider-map-draft').textContent).toBe(initialYaml));
-    const lead = screen.getByLabelText('Token Refresh Lead Time');
-    const gzip = screen.getByLabelText<HTMLInputElement>('Request Compression Threshold');
+    const lead = screen.getByLabelText('Token refresh lead time');
+    const gzip = screen.getByLabelText<HTMLInputElement>('Request compression threshold');
     expect(gzip.value).toBe('-1');
 
     fireEvent.change(lead, { target: { value: ' 500ms ' } });

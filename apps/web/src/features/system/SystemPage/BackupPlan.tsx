@@ -354,7 +354,7 @@ function Schedule({ value, isBusy, onSave }: { value: BackupAutomation; isBusy: 
       <div className={`settings-group ${styles['group']}`}>
         <SettingRow
           label={t('sys.backup_auto_enabled')}
-          description={t('sys.backup_auto_desc')}
+          hint={t('sys.backup_auto_desc')}
           control={
             <Switch
               checked={value.enabled}

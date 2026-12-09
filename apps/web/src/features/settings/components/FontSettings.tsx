@@ -96,7 +96,7 @@ export const FontSettings: React.FC = () => {
         <SettingRow
           key={role}
           label={t(ROLE_LABEL_KEYS[role].label)}
-          description={t(ROLE_LABEL_KEYS[role].description)}
+          hint={t(ROLE_LABEL_KEYS[role].description)}
           control={<FontPicker role={role} fonts={fonts} localFonts={local.fonts} />}
         />
       ))}
@@ -116,7 +116,8 @@ export const FontSettings: React.FC = () => {
       )}
       <SettingRow
         label={t('omc.font_library')}
-        description={fonts.length ? t('omc.font_library_count', { n: fonts.length }) : t('omc.font_library_desc')}
+        hint={t('omc.font_library_desc')}
+        description={fonts.length ? t('omc.font_library_count', { n: fonts.length }) : undefined}
         control={<Button onClick={() => setIsLibraryOpen(true)}>{t('omc.font_library_manage')}</Button>}
       />
       <FontLibraryDialog open={isLibraryOpen} fonts={fonts} isLoading={library.isPending} onClose={() => setIsLibraryOpen(false)} />

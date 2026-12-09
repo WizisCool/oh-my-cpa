@@ -1,0 +1,42 @@
+/* An on-demand explanation beside a specific setting label; never a paragraph under it. */
+.trigger {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  cursor: help;
+  transition:
+    color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.trigger:hover,
+.trigger:focus-visible {
+  color: var(--fg);
+  background: var(--hover);
+}
+
+.trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+@media (pointer: coarse) {
+  .trigger::before {
+    content: '';
+    position: absolute;
+    inset: -8px;
+  }
+}
+
+:global(:root[data-reduced-motion='true']) .trigger {
+  transition: none;
+}

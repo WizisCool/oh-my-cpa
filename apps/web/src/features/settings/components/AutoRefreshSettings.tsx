@@ -114,7 +114,6 @@ export const AutoRefreshSettings: React.FC = () => {
     <SettingsGroup id="auto-refresh" title={t('omc.section_auto_refresh')} testId="omc-auto-refresh-settings">
       <SettingRow
         label={t('omc.release_check_interval')}
-        description={t('omc.release_check_interval_desc')}
         control={(
           <Select<number>
             value={updateSettings.interval_minutes}
@@ -130,7 +129,6 @@ export const AutoRefreshSettings: React.FC = () => {
       />
       <SettingRow
         label={t('omc.plugin_check_interval')}
-        description={t('omc.plugin_check_interval_desc')}
         control={(
           <Select<number>
             value={updateSettings.plugin_interval_minutes}
@@ -146,7 +144,6 @@ export const AutoRefreshSettings: React.FC = () => {
       />
       <SettingRow
         label={t('omc.quota_auto_refresh_interval')}
-        description={t('omc.quota_auto_refresh_interval_desc')}
         control={(
           <Select<number>
             value={quotaSettings.interval_minutes}
@@ -162,7 +159,7 @@ export const AutoRefreshSettings: React.FC = () => {
       />
       <SettingRow
         label={t('omc.quota_refresh_on_reset')}
-        description={t('omc.quota_refresh_on_reset_desc')}
+        hint={t('omc.quota_refresh_on_reset_desc')}
         control={(
           <Switch
             checked={quotaSettings.refresh_on_reset}
@@ -176,7 +173,7 @@ export const AutoRefreshSettings: React.FC = () => {
       />
       <SettingRow
         label={t('omc.pricing_auto_sync_interval')}
-        description={t('omc.pricing_auto_sync_interval_desc')}
+        hint={t('omc.pricing_auto_sync_interval_desc')}
         control={(
           <Select<number>
             value={pricingScheduleQuery.data ? pricingHours : undefined}
@@ -199,7 +196,6 @@ export const AutoRefreshSettings: React.FC = () => {
       )}
       <SettingRow
         label={t('omc.exchange_rate_refresh_interval')}
-        description={t('omc.exchange_rate_refresh_interval_desc')}
         control={(
           <Select<number>
             value={exchangeRateSettings.interval_hours}

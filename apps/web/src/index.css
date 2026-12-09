@@ -3398,9 +3398,16 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .settings-toggle-row.is-stacked .theme-preset-grid { width: 100%; }
 
 .settings-toggle-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--text-body);
   font-weight: 400;
   color: var(--fg);
+}
+
+label.settings-toggle-title,
+.settings-toggle-title label {
   cursor: pointer;
 }
 

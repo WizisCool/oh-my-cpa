@@ -55,7 +55,8 @@ export const CurrencySettings: React.FC = () => {
   return <>
     <SettingRow
       label={t('omc.display_currency')}
-      description={<>{t('omc.display_currency_desc')}{status && <span className={styles['status']}>{status}</span>}</>}
+      hint={t('omc.display_currency_desc')}
+      description={status ? <span className={styles['status']}>{status}</span> : undefined}
       control={<div className={styles['control']}>
         <SearchSelect
           label={t('omc.display_currency')}

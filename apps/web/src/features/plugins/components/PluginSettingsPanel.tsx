@@ -24,6 +24,7 @@ import styles from './Plugins.module.css';
 import { useToast } from '../../../shared/components/feedback';
 import { LoadFailure, Notice } from '../../../shared/components/feedback';
 import { EmptyState } from '../../../shared/components/common/EmptyState';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
 import { Panel } from '../../../shared/components/common/Panel';
 import { Tooltip } from '../../../shared/components/common/Tooltip';
@@ -190,12 +191,12 @@ export function PluginSettingsPanel({ isDemo }: PluginSettingsPanelProps) {
 
       <Panel>
         <section className={styles['settings-section']}>
-          <SectionHeading as="h2" title={t('plugin.settings_system')} description={t('plugin.settings_system_desc')} />
+          <SectionHeading as="h2" title={t('plugin.settings_system')} />
           <div>
             <div className={styles['setting-row']}>
-              <div>
-                <div className={styles['setting-label']}>{t('plugin.settings_enabled')}</div>
-                <div className={styles['setting-hint']}>{t('plugin.settings_enabled_hint')}</div>
+              <div className={styles['setting-label']}>
+                {t('plugin.settings_enabled')}
+                <InfoHint content={t('plugin.settings_enabled_hint')} target={t('plugin.settings_enabled')} />
               </div>
               <Switch
                 checked={current.enabled}
@@ -205,9 +206,9 @@ export function PluginSettingsPanel({ isDemo }: PluginSettingsPanelProps) {
               />
             </div>
             <div className={styles['setting-row']}>
-              <div>
-                <div className={styles['setting-label']}>{t('plugin.settings_dir')}</div>
-                <div className={styles['setting-hint']}>{t('plugin.settings_dir_hint')}</div>
+              <div className={styles['setting-label']}>
+                {t('plugin.settings_dir')}
+                <InfoHint content={t('plugin.settings_dir_hint')} target={t('plugin.settings_dir')} />
               </div>
               <code className={styles['status-strip-path']}>{settingsQuery.data?.dir}</code>
             </div>
@@ -217,7 +218,7 @@ export function PluginSettingsPanel({ isDemo }: PluginSettingsPanelProps) {
 
       <Panel>
         <section className={styles['settings-section']}>
-          <SectionHeading as="h2" title={t('plugin.settings_sources')} description={t('plugin.settings_sources_desc')} />
+          <SectionHeading as="h2" title={t('plugin.settings_sources')} />
           <div className={styles['source-list']}>
             <OmcSourceRow url={settingsQuery.data?.omc_source_url} isDemo={isDemo} />
             <div className={styles['source-fixed']} data-plugin-official-source>
@@ -348,14 +349,16 @@ export function PluginSettingsPanel({ isDemo }: PluginSettingsPanelProps) {
                         />
                       </label>
                       <div className={`${styles['rule-field']} ${styles['rule-field-wide']}`}>
-                        <span className={styles['rule-field-label']}>{t('plugin.auth_apply_to')}</span>
+                        <span className={styles['rule-field-label']}>
+                          {t('plugin.auth_apply_to')}
+                          <InfoHint content={t('plugin.auth_apply_to_hint')} target={t('plugin.auth_apply_to')} />
+                        </span>
                         <CheckboxGroup
                           value={rule.apply_to}
                           disabled={isDemo}
                           options={PLUGIN_STORE_AUTH_TARGETS.map((target) => ({ value: target, label: targetLabels[target] }))}
                           onValueChange={(values) => updateRule(index, { apply_to: values as PluginStoreAuthTarget[] })}
                         />
-                        <span className={styles['setting-hint']}>{t('plugin.auth_apply_to_hint')}</span>
                       </div>
                       {rule.type === 'header' && (
                         <label className={styles['rule-field']}>

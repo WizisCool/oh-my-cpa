@@ -66,10 +66,10 @@ function ProxyForm({ settings }: { settings: Settings }) {
       )} />
       {mode === 'proxy' && (
         <>
-          <SettingRow label={t('omc.proxy_address')} description={t('omc.proxy_address_desc')} control={(
+          <SettingRow label={t('omc.proxy_address')} hint={t('omc.proxy_address_desc')} control={(
             <SecretInput value={url} onChange={(event) => setURL(event.target.value)} placeholder={settings.address || 'http://proxy:7890'} disabled={isDisabled} aria-label={t('omc.proxy_address')} />
           )} />
-          <SettingRow label={t('omc.proxy_exclusions')} description={t('omc.proxy_exclusions_desc')} control={(
+          <SettingRow label={t('omc.proxy_exclusions')} hint={t('omc.proxy_exclusions_desc')} control={(
             <Input value={noProxy} onChange={(event) => setNoProxy(event.target.value)} placeholder="localhost,.internal" disabled={isDisabled} aria-label={t('omc.proxy_exclusions')} />
           )} />
         </>
@@ -79,7 +79,7 @@ function ProxyForm({ settings }: { settings: Settings }) {
           <Notice tone="warning" description={t('omc.proxy_backup_warning')} />
         </div>
       )}
-      <SettingRow label={t('omc.proxy_apply')} description={t('omc.proxy_apply_desc')} control={(
+      <SettingRow label={t('omc.proxy_apply')} hint={t('omc.proxy_apply_desc')} control={(
         <Button variant="primary" onClick={submit} loading={save.isPending} disabled={isDisabled}>{t('common.save')}</Button>
       )} />
     </>

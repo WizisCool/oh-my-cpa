@@ -101,6 +101,7 @@ export default {
   'common.loading': '加载中…',
   'common.actions': '操作',
   'common.details': '详情',
+  'common.info_hint': '说明',
   'common.reveal_secret': '显示密钥',
   'common.hide_secret': '隐藏密钥',
   'common.all': '全部',

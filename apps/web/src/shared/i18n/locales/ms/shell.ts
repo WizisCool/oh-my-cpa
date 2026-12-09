@@ -104,6 +104,7 @@ export default {
   "common.loading": "Memuatkan…",
   "common.actions": "Tindakan",
   "common.details": "Butiran",
+  "common.info_hint": "Maklumat lanjut",
   "common.reveal_secret": "Tunjuk rahsia",
   "common.hide_secret": "Sembunyikan rahsia",
   "common.all": "Semua",
