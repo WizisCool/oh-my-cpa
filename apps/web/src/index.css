@@ -3930,9 +3930,11 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .action-menu-content {
   display: flex;
   flex-direction: column;
+  /* `ActionMenu` narrows the room to the side of its trigger that has more of it. */
+  --action-menu-room: 100vw;
   width: max-content;
   min-width: 180px;
-  max-width: min(280px, calc(100vw - 32px));
+  max-width: min(280px, calc(100vw - 32px), var(--action-menu-room));
   max-height: calc(100dvh - 96px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -4016,6 +4018,9 @@ button.menu-row:focus-visible,
   cursor: not-allowed;
   opacity: 0.5;
 }
+button.menu-row:disabled,
+.action-menu-content > [data-slot="button"]:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
+.action-menu-content > [data-slot="button"][aria-busy="true"] { cursor: progress; }
 @media (pointer: coarse) {
   .menu-row,
   .action-menu-content > [data-slot="button"] { min-height: 44px; }

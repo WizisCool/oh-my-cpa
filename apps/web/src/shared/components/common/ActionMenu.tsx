@@ -72,7 +72,8 @@ export function ActionMenu({ children, label }: ActionMenuProps) {
         <div
           ref={contentRef}
           className="action-menu-content"
-          style={anchor ? { maxWidth: anchor.maxWidth } : undefined}
+          // The room beside the trigger tightens the stylesheet's cap rather than replacing it.
+          style={anchor ? ({ '--action-menu-room': `${anchor.maxWidth}px` } as React.CSSProperties) : undefined}
           role="group"
           aria-label={label ?? t('common.more')}
           onClick={(event) => {
