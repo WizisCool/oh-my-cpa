@@ -1501,4 +1501,8 @@ func TestSavingGitHubTokenResetsReleaseCheckFloor(t *testing.T) {
 	if !fourth.ServedFromCache {
 		t.Fatalf("fourth check = %+v, want cached after floor re-armed", fourth)
 	}
+
+	if !touchesGitHubTokenPath([]string{"server"}) || !touchesGitHubTokenPath([]string{"server.github-token"}) || touchesGitHubTokenPath([]string{"server.port"}) {
+		t.Fatal("touchesGitHubTokenPath must match server-map replacements and exact server.github-token only")
+	}
 }

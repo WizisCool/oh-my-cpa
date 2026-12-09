@@ -84,7 +84,7 @@ export default {
   'omc.github_token_guide_open_classic': 'Tạo token Classic',
   'omc.github_token_guide_fine_grained_title': 'Fine-grained',
   'omc.github_token_guide_fine_grained_permissions': 'Giữ mặc định (repo công khai)',
-  'omc.github_token_guide_fine_grained_expiration': '≤ 366 ngày (phải có thời hạn)',
+  'omc.github_token_guide_fine_grained_expiration': '≤ 366 ngày (theo chính sách tổ chức)',
   'omc.github_token_guide_open_fine_grained': 'Tạo token Fine-grained',
   'omc.github_token_guide_private_note': 'Repo plugin riêng tư: chọn repo (Classic) hoặc Contents: Read-only cho repo đó (Fine-grained).',
 

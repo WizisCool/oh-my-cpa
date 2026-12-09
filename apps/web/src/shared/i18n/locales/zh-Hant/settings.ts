@@ -84,7 +84,7 @@ export default {
   "omc.github_token_guide_open_classic": "前往建立 Classic 權杖",
   "omc.github_token_guide_fine_grained_title": "Fine-grained",
   "omc.github_token_guide_fine_grained_permissions": "保持預設（僅公開儲存庫）",
-  "omc.github_token_guide_fine_grained_expiration": "≤ 366 天（不可永不過期）",
+  "omc.github_token_guide_fine_grained_expiration": "≤ 366 天（遵循組織策略）",
   "omc.github_token_guide_open_fine_grained": "前往建立 Fine-grained 權杖",
   "omc.github_token_guide_private_note": "私有外掛儲存庫：Classic 勾選 repo，Fine-grained 僅選該儲存庫的 Contents: Read-only。",
 

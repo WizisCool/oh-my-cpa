@@ -84,7 +84,7 @@ export default {
   'omc.github_token_guide_open_classic': 'Create Classic token',
   'omc.github_token_guide_fine_grained_title': 'Fine-grained',
   'omc.github_token_guide_fine_grained_permissions': 'Keep defaults (public repos)',
-  'omc.github_token_guide_fine_grained_expiration': '≤ 366 days (must expire)',
+  'omc.github_token_guide_fine_grained_expiration': '≤ 366 days (per org policy)',
   'omc.github_token_guide_open_fine_grained': 'Create Fine-grained token',
   'omc.github_token_guide_private_note': 'Private plugin repos: select repo (Classic) or Contents: Read-only on that repo (Fine-grained).',
 

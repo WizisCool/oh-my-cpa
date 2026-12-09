@@ -81,7 +81,7 @@ export default {
   'omc.github_token_guide_open_classic': '前往创建 Classic 令牌',
   'omc.github_token_guide_fine_grained_title': 'Fine-grained',
   'omc.github_token_guide_fine_grained_permissions': '保持默认（仅公开仓库）',
-  'omc.github_token_guide_fine_grained_expiration': '≤ 366 天（不可永不过期）',
+  'omc.github_token_guide_fine_grained_expiration': '≤ 366 天（遵循组织策略）',
   'omc.github_token_guide_open_fine_grained': '前往创建 Fine-grained 令牌',
   'omc.github_token_guide_private_note': '私有插件仓库：Classic 勾选 repo，Fine-grained 仅选该仓库的 Contents: Read-only。',
 

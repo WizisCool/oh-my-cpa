@@ -84,7 +84,7 @@ export default {
   "omc.github_token_guide_open_classic": "Cipta token Classic",
   "omc.github_token_guide_fine_grained_title": "Fine-grained",
   "omc.github_token_guide_fine_grained_permissions": "Kekalkan lalai (repositori awam)",
-  "omc.github_token_guide_fine_grained_expiration": "≤ 366 hari (mesti tamat tempoh)",
+  "omc.github_token_guide_fine_grained_expiration": "≤ 366 hari (ikut dasar organisasi)",
   "omc.github_token_guide_open_fine_grained": "Cipta token Fine-grained",
   "omc.github_token_guide_private_note": "Repositori pemalam peribadi: pilih repo (Classic) atau Contents: Read-only pada repositori itu (Fine-grained).",
 

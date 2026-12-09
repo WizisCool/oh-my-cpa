@@ -13,7 +13,8 @@ no operator-supplied URL — using the OMC outbound network policy. Background s
 intervals chosen in **OMC Settings → Updates & auto-refresh** (OMC & CPA version checks and
 plugin store update checks can each be tuned independently from 15 minutes to 24 hours, or
 turned off, defaulting to hourly); opening the page and the
-**Check for updates** button also check, subject to a fifteen-minute floor per product —
+**Check for updates** button also check, subject to a fifteen-minute floor per product
+(bypassed once per product after changing the GitHub token or outbound proxy settings) —
 inside it the answer comes from the stored index and the message says so, because the feed
 is one shared per-address budget. A refused read — including a 429 — is reported on the page
 and the next sweep asks again: an exhausted budget delays a release notice, it never ends

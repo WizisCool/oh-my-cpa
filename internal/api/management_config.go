@@ -245,7 +245,7 @@ func (h *Handler) managementConfigPatch(writer http.ResponseWriter, request *htt
 		_ = h.recordAudit(request, "config.save_changes", "config", "config_changes", "failure", configWriteFailureDetail(err, map[string]any{"paths": paths}))
 		if errors.Is(err, management.ErrConfigPartiallyApplied) {
 			h.afterConfigWrite()
-			if slices.Contains(paths, "server.github-token") {
+			if touchesGitHubTokenPath(paths) {
 				h.resetReleaseCheckFloor()
 			}
 		}
@@ -257,7 +257,7 @@ func (h *Handler) managementConfigPatch(writer http.ResponseWriter, request *htt
 		return
 	}
 	h.afterConfigWrite()
-	if slices.Contains(paths, "server.github-token") {
+	if touchesGitHubTokenPath(paths) {
 		h.resetReleaseCheckFloor()
 	}
 	// The managed plugin source is a key of this document. A save that removed it is
@@ -351,6 +351,10 @@ func (h *Handler) resetReleaseCheckFloor() {
 		return
 	}
 	h.release.ResetCheckFloor()
+}
+
+func touchesGitHubTokenPath(paths []string) bool {
+	return slices.Contains(paths, "server") || slices.Contains(paths, "server.github-token")
 }
 
 func githubTokenChangedInYAML(beforeYAML, afterYAML string) bool {
