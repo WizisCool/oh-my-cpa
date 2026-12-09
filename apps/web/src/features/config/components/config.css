@@ -283,14 +283,6 @@
     width: 100%;
     max-width: 100%;
   }
-  .string-map-editor:not(.has-rows),
-  .pattern-rules-editor:not(.has-rows),
-  .ice-servers-editor:not(.has-rows) {
-    align-items: flex-start;
-  }
-  .ice-server-secrets {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 /* Variant 3: TLS Accordion */
 .settings-tls-body {
@@ -1087,6 +1079,16 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
+}
+@container settings-list (max-width: 560px) {
+  .string-map-editor:not(.has-rows),
+  .pattern-rules-editor:not(.has-rows),
+  .ice-servers-editor:not(.has-rows) {
+    align-items: flex-start;
+  }
+  .ice-server-secrets {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .server-id-field {
   display: flex;
