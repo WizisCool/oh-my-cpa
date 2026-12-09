@@ -231,7 +231,9 @@ function ChainGroup({ group, children }: { group: GroupPart; children: React.Rea
       </button>
       <div id={bodyID} className={styles['fold']} data-open={isOpen || undefined}>
         <div className={styles['fold-inner']}>
-          {(isOpen || hasOpened) && <div className={styles['chain-body']}>{children}</div>}
+          <div className={styles['fold-bleed']}>
+            {(isOpen || hasOpened) && <div className={styles['chain-body']}>{children}</div>}
+          </div>
         </div>
       </div>
     </div>

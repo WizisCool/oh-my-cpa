@@ -325,6 +325,17 @@ describe('console motion preference', () => {
     const card = await screen.findByTestId('omc-github-token-settings');
     expect(await screen.findByText('Not configured')).toBeTruthy();
 
+    // Token creation guide starts collapsed and expands on demand with direct GitHub links.
+    const guideToggle = screen.getByRole('button', { name: 'How to create a minimal-permission token' });
+    expect(guideToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('link', { name: 'Create Fine-grained token' })).toBeNull();
+    fireEvent.click(guideToggle);
+    expect(guideToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('link', { name: 'Create Fine-grained token' }).getAttribute('href'))
+      .toBe('https://github.com/settings/personal-access-tokens/new');
+    expect(screen.getByRole('link', { name: 'Create Classic token' }).getAttribute('href'))
+      .toBe('https://github.com/settings/tokens/new?description=Oh+My+CPA');
+
     // Test anonymous quota before setting a token; outcome surfaces in a toast rather than an inline notice.
     fireEvent.click(screen.getByRole('button', { name: 'Test quota' }));
     const anonToastTitle = await screen.findByText('Using anonymous access');

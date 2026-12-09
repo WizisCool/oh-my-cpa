@@ -85,27 +85,29 @@ export const CapabilityCall = React.memo(function CapabilityCall({ trace, childr
       )}
       <div id={panelID} className={styles['fold']} data-open={isOpen || undefined} data-testid="agent-call-panel" role="region" aria-label={title}>
         <div className={styles['fold-inner']}>
-          {hasOpened && (
-            <div className={styles['call-detail']}>
-              <div className={styles['call-facts']}>
-                <code className={styles['call-name']}>{trace.name}</code>
-                <StatusLabel size="small" tone={workspaceStatusTone(tone)}>
-                  {t(callStatusKey(trace))}
-                </StatusLabel>
-                {!!trace.started_at_ms && <span>{formatClock(trace.started_at_ms, lang)}</span>}
-              </div>
-              <section className={styles['call-section']}>
-                <h4 className={workspace['section-title']}>{t('agent.details.arguments')}</h4>
-                <CodeBlock lang="json" block>{prettyJSON(trace.arguments)}</CodeBlock>
-              </section>
-              {received && (
+          <div className={styles['fold-bleed']}>
+            {hasOpened && (
+              <div className={styles['call-detail']}>
+                <div className={styles['call-facts']}>
+                  <code className={styles['call-name']}>{trace.name}</code>
+                  <StatusLabel size="small" tone={workspaceStatusTone(tone)}>
+                    {t(callStatusKey(trace))}
+                  </StatusLabel>
+                  {!!trace.started_at_ms && <span>{formatClock(trace.started_at_ms, lang)}</span>}
+                </div>
                 <section className={styles['call-section']}>
-                  <h4 className={workspace['section-title']}>{t('agent.details.model_content')}</h4>
-                  <CodeBlock lang="json" block>{received}</CodeBlock>
+                  <h4 className={workspace['section-title']}>{t('agent.details.arguments')}</h4>
+                  <CodeBlock lang="json" block>{prettyJSON(trace.arguments)}</CodeBlock>
                 </section>
-              )}
-            </div>
-          )}
+                {received && (
+                  <section className={styles['call-section']}>
+                    <h4 className={workspace['section-title']}>{t('agent.details.model_content')}</h4>
+                    <CodeBlock lang="json" block>{received}</CodeBlock>
+                  </section>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
       {children}

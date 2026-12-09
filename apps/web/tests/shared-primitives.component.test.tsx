@@ -15,6 +15,7 @@ import { progressTasks } from '../src/shared/utils/progressTasks';
 import { AppDrawer } from '../src/shared/components/common/AppDrawer';
 import { ConfirmAction } from '../src/shared/components/common/ConfirmAction';
 import { EmptyState } from '../src/shared/components/common/EmptyState';
+import { Fold } from '../src/shared/components/common/Fold';
 import { Meter } from '../src/shared/components/common/Meter';
 import { NumberInput } from '../src/shared/components/common/NumberInput';
 import { Pager } from '../src/shared/components/common/Pager';
@@ -1695,5 +1696,53 @@ describe('PageHeader', () => {
     const subtitle = container.querySelector('.terminal-subtitle');
     expect(subtitle?.tagName.toLowerCase()).toBe('div');
     expect(subtitle?.querySelector('[class*="summary-strip"]')).not.toBeNull();
+  });
+});
+
+describe('Fold', () => {
+  it('mounts folded on first open and flips data-open after animation frames so the transition always plays', () => {
+    const frames: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    try {
+      const { rerender } = render(<Fold isOpen={false} id="fold-probe"><span>Guide body</span></Fold>);
+      expect(document.getElementById('fold-probe')).toBeNull();
+
+      // Opening for the first time mounts the fold in its closed (0fr) state before flipping data-open.
+      rerender(<Fold isOpen id="fold-probe"><span>Guide body</span></Fold>);
+      const node = document.getElementById('fold-probe');
+      expect(node).not.toBeNull();
+      expect(node?.hasAttribute('data-open')).toBe(false);
+      expect(frames.length).toBe(1);
+
+      act(() => { frames.shift()?.(16); });
+      expect(node?.hasAttribute('data-open')).toBe(false);
+      expect(frames.length).toBe(1);
+
+      act(() => { frames.shift()?.(32); });
+      expect(node?.hasAttribute('data-open')).toBe(true);
+
+      // Closing removes data-open immediately so the fold animates shut; reopening again waits for frames.
+      rerender(<Fold isOpen={false} id="fold-probe"><span>Guide body</span></Fold>);
+      expect(node?.hasAttribute('data-open')).toBe(false);
+
+      rerender(<Fold isOpen id="fold-probe"><span>Guide body</span></Fold>);
+      expect(node?.hasAttribute('data-open')).toBe(false);
+      act(() => { frames.shift()?.(48); });
+      act(() => { frames.shift()?.(64); });
+      expect(node?.hasAttribute('data-open')).toBe(true);
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
+  });
+
+  it('shows immediately with data-open when mounted already open', () => {
+    render(<Fold isOpen id="fold-initial-open"><span>Open content</span></Fold>);
+    expect(document.getElementById('fold-initial-open')?.hasAttribute('data-open')).toBe(true);
   });
 });
