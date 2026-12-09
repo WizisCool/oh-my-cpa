@@ -1,6 +1,8 @@
 import React, { type ReactNode } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { cn } from '@/shared/lib/utils';
 import { useProgressTask } from '../../hooks/useProgressTask';
+import { resolveOAuthSkeletonLayout, type OAuthWorkspaceLayout } from '../../types/oauth';
 import {
   CodeLinesPlaceholder,
   LogLinesPlaceholder,
@@ -663,16 +665,19 @@ export function DirectorySkeleton({
   );
 }
 
-/** OAuth Management (`/oauth-management`): provider strip + health lenses + EntityCard grid. */
+/** OAuth Management (`/oauth-management`): provider strip + health lenses + credential list or EntityCard grid. */
 export function FleetSkeleton({
   hasHeader = true,
-  layout = 'cards',
+  layout,
   isImmediate = false,
 }: {
   hasHeader?: boolean;
-  layout?: 'cards' | 'list';
+  layout?: OAuthWorkspaceLayout;
   isImmediate?: boolean;
 }) {
+  const queryClient = React.useContext(QueryClientContext);
+  const preferences = queryClient?.getQueryData<Record<string, unknown>>(['preferences']);
+  const resolvedLayout = layout ?? resolveOAuthSkeletonLayout(preferences);
   return (
     <div className={cn(hasHeader && 'terminal-page')}>
       <LoadingRegion isImmediate={isImmediate} className="placeholder-stack">
@@ -693,7 +698,7 @@ export function FleetSkeleton({
           ))}
         </div>
         <ToolbarPlaceholder chips={4} hasFilter hasTrailingSummary row={1} />
-        {layout === 'list' ? (
+        {resolvedLayout === 'list' ? (
           <ListPlaceholder rows={6} isFramed />
         ) : (
           <CardsPlaceholder count={6} variant="entity" row={2} />

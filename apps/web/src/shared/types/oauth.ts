@@ -57,3 +57,58 @@ export interface SIWCBindingStatus {
   completed?: boolean;
   file?: import('./managementAuthFile').ManagementAuthFile;
 }
+
+/** The two ways the OAuth workspace draws credentials: rows to manage, cards to read. */
+export type OAuthWorkspaceLayout = 'list' | 'cards';
+
+export const OAUTH_MANAGEMENT_VIEW_PREFERENCE = 'oauth_management_view_v1';
+export const DEFAULT_OAUTH_WORKSPACE_LAYOUT: OAuthWorkspaceLayout = 'list';
+
+const OAUTH_LAYOUT_STORAGE_KEY = 'omc-oauth-layout';
+
+export function parseOAuthWorkspaceLayout(raw: unknown): OAuthWorkspaceLayout | undefined {
+  return raw === 'cards' || raw === 'list' ? raw : undefined;
+}
+
+export function readStoredOAuthLayout(): OAuthWorkspaceLayout | undefined {
+  try {
+    if (typeof window === 'undefined') return undefined;
+    return parseOAuthWorkspaceLayout(window.localStorage.getItem(OAUTH_LAYOUT_STORAGE_KEY));
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeStoredOAuthLayout(layout: OAuthWorkspaceLayout): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(OAUTH_LAYOUT_STORAGE_KEY, layout);
+  } catch {
+    // Storage may be unavailable in restricted contexts; the server preference still persists.
+  }
+}
+
+/**
+ * Resolves the OAuth workspace layout for skeletons before the page mounts:
+ * explicit URL `?layout=` wins, then cached server preference, then the browser mirror
+ * for cold reloads before `/api/preferences` returns, falling back to `'list'`.
+ */
+export function resolveOAuthSkeletonLayout(
+  preferences?: Record<string, unknown>,
+  search?: string,
+): OAuthWorkspaceLayout {
+  const querySearch = search ?? (typeof window !== 'undefined' ? window.location.search : '');
+  if (querySearch) {
+    const fromUrl = parseOAuthWorkspaceLayout(new URLSearchParams(querySearch).get('layout'));
+    if (fromUrl) return fromUrl;
+  }
+  if (preferences !== undefined) {
+    const rawPref = preferences[OAUTH_MANAGEMENT_VIEW_PREFERENCE];
+    if (rawPref && typeof rawPref === 'object') {
+      const fromPref = parseOAuthWorkspaceLayout((rawPref as Record<string, unknown>).layout);
+      if (fromPref) return fromPref;
+    }
+    return DEFAULT_OAUTH_WORKSPACE_LAYOUT;
+  }
+  return readStoredOAuthLayout() ?? DEFAULT_OAUTH_WORKSPACE_LAYOUT;
+}
