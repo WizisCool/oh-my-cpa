@@ -236,6 +236,7 @@ func (h *Handler) putOutboundProxy(writer http.ResponseWriter, request *http.Req
 		writeJSON(writer, http.StatusConflict, map[string]string{"error": message, "code": code})
 		return
 	}
+	h.resetReleaseCheckFloor()
 	_ = h.recordAudit(request, "outbound_proxy.save", "config", "outbound_proxy", "success", map[string]any{"mode": settings.Mode})
 	if shouldWriteCPA {
 		if yaml, err := client.ConfigYAML(request.Context()); err == nil {

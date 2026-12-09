@@ -213,6 +213,9 @@ test('exchange-rate refresh parser and GitHub token error matcher enforce contra
   }
   assert.equal(isGitHubTokenError('the GitHub API rate limit for this address is exhausted'), true);
   assert.equal(isGitHubTokenError('release feed rejected the configured GitHub token: check GitHub Token in OMC Settings (server.github-token)'), true);
+  assert.equal(isGitHubTokenError("release feed refused the configured GitHub token (server.github-token): status 403: The 'router-for-me' organization forbids access via a fine-grained personal access tokens if the token's lifetime is greater than 366 days."), true);
+  assert.equal(isGitHubTokenError('release feed refused the request: status 403: You have exceeded a secondary rate limit.'), true);
+  assert.equal(isGitHubTokenError('release feed refused the request: status 403'), false);
   assert.equal(isGitHubTokenError('HTTP 429 Too Many Requests'), true);
   assert.equal(isGitHubTokenError('HTTP 429 Too Many Requests', { sourceUrl: 'https://raw.githubusercontent.com/org/plugins/main/registry.json' }), true);
   assert.equal(isGitHubTokenError('HTTP 429 Too Many Requests', { isBuiltInGitHub: true }), true);

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -244,6 +245,9 @@ func (h *Handler) managementConfigPatch(writer http.ResponseWriter, request *htt
 		_ = h.recordAudit(request, "config.save_changes", "config", "config_changes", "failure", configWriteFailureDetail(err, map[string]any{"paths": paths}))
 		if errors.Is(err, management.ErrConfigPartiallyApplied) {
 			h.afterConfigWrite()
+			if touchesGitHubTokenPath(paths) {
+				h.resetReleaseCheckFloor()
+			}
 		}
 		if errors.Is(err, management.ErrInvalidConfigChange) {
 			writeJSON(writer, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "config_invalid_change"})
@@ -253,6 +257,9 @@ func (h *Handler) managementConfigPatch(writer http.ResponseWriter, request *htt
 		return
 	}
 	h.afterConfigWrite()
+	if touchesGitHubTokenPath(paths) {
+		h.resetReleaseCheckFloor()
+	}
 	// The managed plugin source is a key of this document. A save that removed it is
 	// repaired here, inside the save's own lock scope, so the revision read below is
 	// the document the editor compares its next save against.
@@ -337,6 +344,26 @@ func (h *Handler) afterConfigWriteSideEffects() {
 func (h *Handler) afterConfigWrite() {
 	h.afterConfigWriteSideEffects()
 	h.invalidateCoordinator(stateConfigScopes...)
+}
+
+func (h *Handler) resetReleaseCheckFloor() {
+	if h == nil || h.release == nil {
+		return
+	}
+	h.release.ResetCheckFloor()
+}
+
+func touchesGitHubTokenPath(paths []string) bool {
+	return slices.Contains(paths, "server") || slices.Contains(paths, "server.github-token")
+}
+
+func githubTokenChangedInYAML(beforeYAML, afterYAML string) bool {
+	beforeToken, beforeErr := extractGitHubTokenFromYAML(beforeYAML)
+	afterToken, afterErr := extractGitHubTokenFromYAML(afterYAML)
+	if beforeErr != nil || afterErr != nil {
+		return true
+	}
+	return beforeToken != afterToken
 }
 
 // @Summary Set a scalar CPA configuration setting
@@ -587,6 +614,9 @@ func (h *Handler) managementConfigSourcePut(writer http.ResponseWriter, request 
 	}
 
 	h.afterConfigWrite()
+	if githubTokenChangedInYAML(currentYAML, finalYAML) {
+		h.resetReleaseCheckFloor()
+	}
 	// A whole-document save can drop the managed plugin source too; restore it inside
 	// the save's lock scope so the baseline returned here already contains it.
 	if _, reconcileErr := h.reconcileOMCPluginSourceLocked(request.Context(), request, client); reconcileErr != nil {

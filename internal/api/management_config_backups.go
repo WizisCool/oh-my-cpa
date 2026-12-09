@@ -358,9 +358,9 @@ func (h *Handler) restoreConfigBackup(writer http.ResponseWriter, request *http.
 		return
 	}
 
-	// The current document is read only to scrub its secrets from a refusal; a
-	// failed read does not block the restore.
-	currentYAML, _ := client.ConfigYAML(request.Context())
+	// The current document is read only to scrub its secrets from a refusal and
+	// detect token changes; a failed read does not block the restore.
+	currentYAML, currentYAMLErr := client.ConfigYAML(request.Context())
 	target := strconv.FormatInt(backup.ID, 10)
 	detail := map[string]any{"revision": backup.Revision, "created_at_ms": backup.CreatedAtMS}
 	if auditErr := h.recordAudit(request, "config.restore_backup", "config", target, "attempt", detail); auditErr != nil {
@@ -374,6 +374,9 @@ func (h *Handler) restoreConfigBackup(writer http.ResponseWriter, request *http.
 		return
 	}
 	h.afterConfigWrite()
+	if currentYAMLErr != nil || githubTokenChangedInYAML(currentYAML, document) {
+		h.resetReleaseCheckFloor()
+	}
 	response := ConfigBackupRestoreResponseDTO{Status: "ok"}
 	if savedYAML, err := client.ConfigYAML(request.Context()); err == nil {
 		response.Revision = configyaml.ComputeRevision(savedYAML)

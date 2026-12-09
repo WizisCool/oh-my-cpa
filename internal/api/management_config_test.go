@@ -14,6 +14,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/configyaml"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pluginregistry"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/release"
 	"gopkg.in/yaml.v3"
 )
 
@@ -1429,5 +1430,79 @@ func TestManagementConfigSourceJSONEscapingHeadroomAndYAMLSizeLimit(t *testing.T
 	resp, body = doJSON(t, client, http.MethodPut, baseURL+"/omc/api/v1/management/config/source", string(tooLargeBody))
 	if resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(body), requestTooLargeCode) {
 		t.Fatalf("oversized YAML status = %d body %s, want 413 request_too_large", resp.StatusCode, body)
+	}
+}
+
+func TestSavingGitHubTokenResetsReleaseCheckFloor(t *testing.T) {
+	t.Parallel()
+	fixture := &configFixtureCPA{}
+	feed := newStubFeed()
+	feed.fail["router-for-me/CLIProxyAPI"] = fmt.Errorf("release feed refused the configured GitHub token (server.github-token): status 403")
+
+	client, baseURL, _ := startDashboardTestServer(t, fixture.serve, func(h *Handler) {
+		releaseService, err := release.New(release.Options{
+			Repository:    h.repo,
+			OMCRepository: "WizisCool/oh-my-cpa",
+			CPARepository: "router-for-me/CLIProxyAPI",
+			Client:        feed,
+		})
+		if err != nil {
+			t.Fatalf("build release service: %v", err)
+		}
+		h.SetRelease(releaseService)
+	})
+
+	checkUpdates := func() SystemCheckUpdatesResponseDTO {
+		t.Helper()
+		resp, payload := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/system/check-updates", "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("check-updates = %d %s", resp.StatusCode, payload)
+		}
+		var out SystemCheckUpdatesResponseDTO
+		if err := json.Unmarshal(payload, &out); err != nil {
+			t.Fatalf("decode check-updates: %v", err)
+		}
+		return out
+	}
+
+	// First check fails for CPA and arms the 15-minute floor.
+	first := checkUpdates()
+	if first.ServedFromCache || first.CPAVersion.CheckError == "" {
+		t.Fatalf("first check = %+v, want live check with CPA failure", first)
+	}
+
+	// Immediate retry stays cached inside the floor.
+	second := checkUpdates()
+	if !second.ServedFromCache || second.CPAVersion.CheckError == "" {
+		t.Fatalf("second check = %+v, want cached failure inside floor", second)
+	}
+
+	// Updating server.github-token resets the check floor so the next check hits the feed immediately.
+	_, initPayload := getJSON(t, client, baseURL+"/omc/api/v1/management/github-token")
+	var initial GitHubTokenStatusDTO
+	if err := json.Unmarshal(initPayload, &initial); err != nil {
+		t.Fatal(err)
+	}
+	delete(feed.fail, "router-for-me/CLIProxyAPI")
+	saveResp, savePayload := doJSON(t, client, http.MethodPut, baseURL+"/omc/api/v1/management/github-token", mustJSON(map[string]any{
+		"token": "ghp_fixed_token_1234567890", "cpa_revision": initial.CPARevision,
+	}))
+	if saveResp.StatusCode != http.StatusOK {
+		t.Fatalf("save github token = %d %s", saveResp.StatusCode, savePayload)
+	}
+
+	third := checkUpdates()
+	if third.ServedFromCache || third.CPAVersion.CheckError != "" || third.CPAVersion.LatestVersion != "v7.3.7" {
+		t.Fatalf("post-token-save check = %+v, want live recovery to v7.3.7", third)
+	}
+
+	// Subsequent click is throttled again by the re-armed floor.
+	fourth := checkUpdates()
+	if !fourth.ServedFromCache {
+		t.Fatalf("fourth check = %+v, want cached after floor re-armed", fourth)
+	}
+
+	if !touchesGitHubTokenPath([]string{"server"}) || !touchesGitHubTokenPath([]string{"server.github-token"}) || touchesGitHubTokenPath([]string{"server.port"}) {
+		t.Fatal("touchesGitHubTokenPath must match server-map replacements and exact server.github-token only")
 	}
 }

@@ -31,6 +31,12 @@ const (
 	// kilobytes; the cap exists so a hostile or broken response cannot be read into
 	// memory in full.
 	maxFeedBytes = 4 << 20
+	// maxErrorBytes bounds error response reads so a broken or hostile upstream cannot
+	// force unbounded memory allocation when extracting a diagnostic message.
+	maxErrorBytes = 16 << 10
+	// maxErrorMessageRunes caps the upstream error text stored in release_check_state
+	// and displayed in the console.
+	maxErrorMessageRunes = 320
 	// userAgent identifies this client, as the GitHub API requires.
 	userAgent = "oh-my-cpa-release-check"
 	// maxFeedPages bounds pagination. Each page is one request from the operator's
@@ -269,10 +275,7 @@ func (c *Client) fetchPage(ctx context.Context, repository, etag string, page in
 		pageFeed.NotModified = true
 		return pageFeed, nil
 	case response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests:
-		if pageFeed.RateLimit.Exhausted() {
-			return Feed{}, fmt.Errorf("%w (resets %s)", ErrRateLimited, resetDescription(pageFeed.RateLimit))
-		}
-		return Feed{}, fmt.Errorf("release feed refused the request: status %d", response.StatusCode)
+		return Feed{}, formatRefusedError("release feed", response, pageFeed.RateLimit, request.Header.Get("Authorization") != "")
 	case response.StatusCode == http.StatusNotFound:
 		return Feed{}, fmt.Errorf("release feed has no repository %q", repository)
 	case response.StatusCode == http.StatusUnauthorized && request.Header.Get("Authorization") != "":
@@ -360,4 +363,49 @@ func resetDescription(limit RateLimit) string {
 		return "later"
 	}
 	return time.UnixMilli(limit.ResetAtMS).UTC().Format(time.RFC3339)
+}
+
+func readGitHubErrorMessage(body io.Reader) string {
+	if body == nil {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(body, maxErrorBytes))
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	var decoded struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return ""
+	}
+	collapsed := strings.Join(strings.Fields(decoded.Message), " ")
+	if collapsed == "" {
+		return ""
+	}
+	runes := []rune(collapsed)
+	if len(runes) > maxErrorMessageRunes {
+		return string(runes[:maxErrorMessageRunes]) + "..."
+	}
+	return collapsed
+}
+
+func formatRefusedError(subject string, response *http.Response, limit RateLimit, authenticated bool) error {
+	if limit.Exhausted() {
+		return fmt.Errorf("%w (resets %s)", ErrRateLimited, resetDescription(limit))
+	}
+	detail := readGitHubErrorMessage(response.Body)
+	isRateLimitRefusal := response.StatusCode == http.StatusTooManyRequests ||
+		strings.TrimSpace(response.Header.Get("Retry-After")) != "" ||
+		strings.Contains(strings.ToLower(detail), "rate limit")
+	if response.StatusCode == http.StatusForbidden && authenticated && !isRateLimitRefusal {
+		if detail != "" {
+			return fmt.Errorf("%s refused the configured GitHub token (server.github-token): status %d: %s", subject, response.StatusCode, detail)
+		}
+		return fmt.Errorf("%s refused the configured GitHub token (server.github-token): status %d", subject, response.StatusCode)
+	}
+	if detail != "" {
+		return fmt.Errorf("%s refused the request: status %d: %s", subject, response.StatusCode, detail)
+	}
+	return fmt.Errorf("%s refused the request: status %d", subject, response.StatusCode)
 }
