@@ -5,7 +5,8 @@ import { api } from '../../../shared/api/client';
 import { Switch } from '../../../shared/components/common/Switch';
 import { Button } from '@/shared/components/ui/button';
 import { Textarea } from '@/shared/components/ui/textarea';
-import { CopyOutlined, InfoCircleOutlined } from '../../../shared/components/icons';
+import { CopyOutlined } from '../../../shared/components/icons';
+import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { StatusLabel, type StatusTone } from '../../../shared/components/common/StatusLabel';
 import { formatGatewayTimestamp } from '../../../shared/utils/time';
 import { useT } from '../../../shared/i18n';
@@ -66,9 +67,7 @@ export function SIWCBindingPanel({ file, canEdit, bindings }: { file: Management
     <div className={styles['status-card']}>
       <div className={styles['status-head']}>
         <StatusLabel tone={statusTone}>{t(statusKey)}</StatusLabel>
-        <Tooltip title={t('siwc.summary_hint')} isTapReadable>
-          <button type="button" className={styles['info']} aria-label={t('siwc.about_status')}><InfoCircleOutlined /></button>
-        </Tooltip>
+        <InfoHint content={t('siwc.summary_hint')} label={t('siwc.about_status')} />
       </div>
       <div className={styles['status-meta']}>
         {hasSummary && <span>{t(summary.siwc_bound ? 'siwc.bound' : 'siwc.badge_unbound')}</span>}
@@ -83,10 +82,8 @@ export function SIWCBindingPanel({ file, canEdit, bindings }: { file: Management
     {summary.siwc_status === 'invalid' && !isPending && <Notice tone="warning" description={t('siwc.invalid_hint')} />}
     <div className={styles['setting']}>
       <span className={styles['setting-label']}>
-        {t('siwc.use')}
-        <Tooltip title={t('siwc.use_hint')} isTapReadable>
-          <button type="button" className={styles['info']} aria-label={t('siwc.about_use')}><InfoCircleOutlined /></button>
-        </Tooltip>
+        <span className="glyph-label">{t('siwc.use')}</span>
+        <InfoHint content={t('siwc.use_hint')} label={t('siwc.about_use')} />
       </span>
       <Switch aria-label={t('siwc.use')} checked={Boolean(summary.use_siwc)} loading={useMutationResult.isPending}
         disabled={!canEdit || file.runtime_only || isPending || summary.siwc_status === undefined || (!summary.use_siwc && summary.siwc_bound !== true)}
@@ -121,10 +118,8 @@ export function SIWCBindingPanel({ file, canEdit, bindings }: { file: Management
           <span className={styles['step-index']} aria-hidden="true">2</span>
           <div className={styles['step-body']}>
             <span className={styles['step-title']}>
-              {t('siwc.callback')}
-              <Tooltip title={t('siwc.callback_hint')} isTapReadable>
-                <button type="button" className={styles['info']} aria-label={t('siwc.about_callback')}><InfoCircleOutlined /></button>
-              </Tooltip>
+              <span className="glyph-label">{t('siwc.callback')}</span>
+              <InfoHint content={t('siwc.callback_hint')} label={t('siwc.about_callback')} />
             </span>
             <Textarea
               aria-label={t('siwc.callback')}

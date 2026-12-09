@@ -104,6 +104,7 @@ export default {
   'common.loading': 'Đang tải…',
   'common.actions': 'Thao tác',
   'common.details': 'Chi tiết',
+  'common.info_hint': 'Thông tin thêm',
   'common.reveal_secret': 'Hiện bí mật',
   'common.hide_secret': 'Ẩn bí mật',
   'common.all': 'Tất cả',

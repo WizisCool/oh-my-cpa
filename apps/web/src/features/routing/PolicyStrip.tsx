@@ -81,7 +81,7 @@ export const PolicyStrip: React.FC<PolicyStripProps> = ({ settings, onChange, di
       </div>
       <SettingRow
         label={t('cfg.f_affinity')}
-        description={t('cfg.f_affinity_desc')}
+        hint={t('cfg.f_affinity_desc')}
         control={(
           <span className={styles['policy-inline']}>
             {settings.session_affinity && (

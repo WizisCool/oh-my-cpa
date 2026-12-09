@@ -316,15 +316,13 @@ caret, the wheel steps the field by its own step and bounds. A value never chang
 pointer that merely crosses the control, so a wheel scrolls the page it was meant for.
 
 In form grids (such as `.settings-form-grid`), controls must maintain consistent horizontal
-alignment across columns. Field labels sit at the top of each cell, input controls sit directly
-below their labels with a uniform height (such as 32px for switches, selects, number inputs,
-and text fields), and optional secondary copy (descriptions/hints) sits underneath the control,
-never between the label and the control. This prevents uneven subtitle lengths from pushing
-adjacent controls out of alignment. Combos (such as host/port) align at the start
-(`align-items: start`) so both labels and control baselines align horizontally. Secondary
-copy is strictly optional: self-explanatory settings (ports, URLs with formatted placeholders,
-standard toggles) omit subtitles entirely rather than cluttering cards with redundant or
-defensive text.
+alignment across columns. Field labels sit at the top of each cell (with any optional `InfoHint`
+immediately beside the label), input controls sit directly below their labels with a uniform height
+(such as 32px for switches, selects, number inputs, and text fields), and inline validation errors,
+active risk warnings, or search-matched descriptions sit underneath the control, never between the
+label and the control. Combos (such as host/port) align at the start (`align-items: start`) so both
+labels and control baselines align horizontally. Whether a control carries a hint or inline copy
+follows [Interface copy](#interface-copy).
 
 Put the primary action where the task finishes. Destructive actions need an explicit
 confirmation that names the affected resource. Preserve edits during background
@@ -404,6 +402,28 @@ identity once, and the sections below it hold only what the card does not. Manag
 opens its drawer where the reader stands, whichever grid the card is in, rather than sending the
 reader to another page to open it there.
 
+## Interface copy
+
+Copy is design, and less is more. Assume the interface is implicit: an operator should grasp what
+a control does from its label, its options, its unit, its placeholder, and the group it sits in.
+A self-explanatory control is always better than an explained one. Cut wordy, repetitive or
+lecturing prose; keep what remains direct, concise and natural.
+
+Three roles govern whether a setting carries explanatory text and where it lives — consistently
+across the whole console (OMC Settings, CPA Configuration, plugin settings and drawers):
+
+| Role | Where it belongs | Rule |
+| --- | --- | --- |
+| **Implicit (default)** | Ordinary settings whose label, options, placeholder or unit already name the behaviour | Carry no description or hint. |
+| **On-demand hint (`InfoHint`)** | Any specific or complex field explanation: protocol mechanics, precedence, scope, trigger rules, env overrides, syntax or caveats | Keep the field clean and move the explanation onto an [`InfoHint`](../../apps/web/src/shared/components/common/InfoHint.tsx) icon button beside the label (`SettingRow`'s `hint` prop or a field heading, backed by `Tooltip isTapReadable`). Mouse, keyboard focus and touch tap all reach it. On searchable configuration pages, a field whose hint matches the active search query (while its label does not) temporarily reveals that hint inline so the match explains itself. |
+| **Inline visible** | Group summaries, live state and active hazards | Keep group-level one-line orientation on `SectionHeading`, live values on the row (conversion rates, masked tokens, counts, resolved system mode), and active warnings, validation errors or destructive consequences visibly inline (`Notice`, `.is-warn` caption or confirmation copy) — never tucked inside a tooltip. |
+
+Write every tier in one quiet, consistent voice: state what the setting changes, accepts or
+affects directly, without filler openers ("Set…", "Control…"), label restatements, defensive
+negations or empty-fallback enumerations. Give genuinely complex backend mechanics clear, explicit
+explanations inside `InfoHint` rather than vague glosses. Per-locale casing, punctuation and
+phrasing rules live in [`STYLE.md`](../../apps/web/src/shared/i18n/STYLE.md).
+
 ## Information expression
 
 Facts about one thing are structured by layout, not by punctuation. The middle dot (`·`) is not a
@@ -427,20 +447,22 @@ states: a provenance fact the head lacks (a licence, a recorded homepage) joins 
 said once, by its placeholder or by the control's own default state, never again in a line under
 it.
 
-A field's description goes under the control through `Field`'s `extra`, not after the label.
-Catalog sentences follow the same rule: write the relation in words or parentheses instead of
-`A · B`. Data that arrives joined from upstream (Antigravity's stored group label) is parsed in
-one named helper and shown as its parts. `pnpm check:feedback` refuses a middle dot in web source,
-styles and catalogs.
+A field's inline description, when [Interface copy](#interface-copy) calls for one, goes under the
+control through `Field`'s `extra`, not after the label. Catalog sentences follow the same rule:
+write the relation in words or parentheses instead of `A · B`. Data that arrives joined from
+upstream (Antigravity's stored group label) is parsed in one named helper and shown as its parts.
+`pnpm check:feedback` refuses a middle dot in `.ts`, `.tsx` and `.css` files under `apps/web/src/`.
 
 ## Tooltips
 
-A tooltip answers a reader who stopped on something and wants what the page cannot show in place.
-It is the last resort, after a visible label, a description under the control, or a column.
+A tooltip answers a reader who stopped on something and wants what the page cannot show in place —
+or what would clutter the resting layout if printed under every control. It never replaces a clear
+label or a visible warning.
 
 A tooltip earns its place when it:
 
 - names an icon-only control (the `aria-label` alone does not reach a sighted pointer user);
+- holds an on-demand explanation on an [`InfoHint`](../../apps/web/src/shared/components/common/InfoHint.tsx) icon button beside a specific setting (`isTapReadable`), keeping the layout quiet while leaving non-obvious behaviour one hover, focus or tap away;
 - says why a control is disabled;
 - completes text the layout truncates (`data-tip-overflow`, shown only while it is cut off);
 - gives the exact figure behind a rounded one, or the instant behind a relative time;

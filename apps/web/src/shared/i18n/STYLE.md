@@ -11,8 +11,8 @@ does and what a control changes; it does not congratulate, apologise, or explain
 - `en`: Title Case for navigation entries (`nav.*`), page titles, and references to named console
   pages; sentence case for labels, section headings, tooltips, buttons, and prose, with no trailing
   period except in a full sentence that explains a consequence.
-- `zh`: full-width punctuation (`，。：；`), a space between a Chinese sentence and an inline Latin
-  word or number is not inserted — the font handles the gap.
+- `zh`: full-width punctuation (`，。：；（）`) with a single ASCII space between CJK characters
+  and inline Latin words or numbers (no extra space adjacent to full-width punctuation).
 - `zh-Hant`: the same, written in Hong Kong Traditional Chinese (軟件, 網絡, 帳戶, 金鑰). See
   `GLOSSARY.md` for the terms.
 - `ms`: Title Case for navigation entries (`nav.*`), page titles, and references to named console
@@ -76,42 +76,62 @@ rather than "操作失败".
 
 ## Length
 
+Copy is design, and less is more. Assume an implicit UI: an operator should understand a control
+from its label, options, placeholder, unit, and surrounding group without a sentence beneath it.
+
 A label has one line. When a sentence does not fit in a control, the answer is a shorter sentence,
-not a wider control: the mobile console renders the same catalog. A tooltip may hold the longer
-explanation, and that is where a caveat belongs. A tooltip never repeats the control's own label or
-explains how to press it ("点击以筛选"); see `docs/dev/design.md`, Tooltips.
+not a wider control: the mobile console renders the same catalog. When a specific console setting
+needs an explanation, attach it to an `InfoHint` icon button beside the label instead of printing
+inline prose underneath; a tooltip never repeats the control's own label or explains how to press
+it ("点击以筛选"). See `docs/dev/design.md`, Interface copy and Tooltips.
 
 ## Subtitles, hints, and secondary copy (Captions)
 
-Secondary copy (form field hints, card subtitles, section descriptions, table footers) exists to help
-the operator act with clarity and confidence. It is a visual whisper that supports the interface,
-not a legal disclaimer, an architecture manual, or an agent safety cushion.
+Secondary copy (on-demand `InfoHint` tooltips, backend field subtitles, group descriptions, table
+footers) exists to help the operator act with clarity and confidence. It is a quiet support to the
+interface, not a legal disclaimer, an architecture manual, or an agent safety cushion.
 
-### Invariants for secondary copy
+### Where secondary copy belongs
 
-1. **User necessity over agent defense.** State what the field does, what format it accepts, or what
-   its immediate effect is. Never write defensive disclaimers ("并非解除所有限制", "请谨慎操作以免造成不可挽回的损失"),
-   passive-aggressive warnings, or historical gateway version lectures ("此优先级要求 CPA v8.0.33 或更高版本；依赖凭据覆盖前请先升级旧网关").
-   If an old gateway version is incompatible, enforce that via API/feature detection or graceful validation,
-   not by lecturing the user in the caption.
-2. **Concise precision on real gotchas.** When a real hazard or subtle rule exists (e.g. data deletion,
-   precedence overriding an upstream wildcard, restart required), state it in a single, calm sentence.
-   Do not explain the theoretical philosophy behind why the system was designed this way.
-3. **Typographic budget & visual rhythm.**
-   - A hint should typically be 1 concise sentence (maximum 2 short sentences).
-   - Chinese copy should generally not exceed 40–50 characters.
-   - Secondary copy must never dominate the vertical height or draw more visual attention than the control itself.
-4. **No negative preemption and defensive case enumeration.**
-   - Do not write what something is *not* ("不是xxx") unless users regularly and dangerously mistake it
-     for something destructive (e.g. "清空列表将恢复继承当前提供商规则" is complete and clean; adding "并非解除所有限制"
-     is redundant defensive clutter). State positive ownership directly (e.g. "CPA 运行时文件路径" rather than "不是Oh My CPA的路径").
-   - Do not enumerate obvious default/empty fallback states ("为空时xxx，为xx时xxx", "0 为默认").
-     Let placeholders, control defaults, and unit labels carry ordinary fallbacks. When a special sentinel value
-     carries non-obvious semantics (e.g. `0` meaning "unlimited" rather than "zero"), convey that through the
-     placeholder (e.g. `0（无限制）`) or a concise positive caption.
-5. **Omission is preferred over redundancy.** If the field's label, placeholder, unit, or picker options
-   are already self-explanatory (e.g. "端口", "TLS 证书路径", "调试模式", "启用连接池"), omit the subtitle entirely.
-   Retain secondary copy only when it provides genuine value that prevents real operator ambiguity.
+- **Field-level explanations (all settings surfaces — OMC Settings, CPA Configuration, plugin settings, drawers):** Default to **no description**. When a field has non-obvious scope, protocol mechanics, precedence, trigger rules, syntax constraints, or caveats, move the explanation onto an `InfoHint` icon button beside the label (rather than printing inline subtitles below the field). On searchable configuration pages, reveal a matched hint inline only while the active search query hits that hint rather than the label.
+- **Inline visible copy:** Reserve inline text strictly for (1) one-line group orientation on `SectionHeading`, (2) dynamic live values/state (masked tokens, exchange rates, counts, resolved system mode), and (3) active warnings, validation errors, or destructive consequences (`Notice`, active `.is-warn` text, or confirmation copy) — never hide hazards inside tooltips.
+
+### Unified style invariants
+
+1. **Direct, natural phrasing.** Lead with what the setting changes, accepts, or affects. Avoid
+   mechanical filler openers ("设置…", "控制…", "配置…", "Sets…", "Controls…", "Configure…") when
+   a direct phrase reads more cleanly, and write naturally in each language rather than translating
+   word for word.
+2. **Consistent punctuation and casing.**
+   - Ordinary labels, group headings, and single-clause captions/subtitles carry **no trailing
+     period** across all locales (`en`, `ms`, `vi`, `zh`, `zh-Hant`).
+   - Full multi-clause sentences explaining a consequence, warning, notice, or confirmation keep
+     standard sentence-ending punctuation (`。` in Chinese, `.` in Latin scripts).
+   - `en` and `ms` use sentence case for all field labels and group headings (never Title Case on
+     config sections or field labels; Title Case is reserved for `nav.*` and page titles).
+3. **User necessity over agent defense.** State what the field does, what format it accepts, or
+   what its immediate effect is. Never write defensive disclaimers ("并非解除所有限制",
+   "请谨慎操作以免造成不可挽回的损失"), passive-aggressive warnings, or historical gateway version
+   lectures. Enforce version incompatibilities via API/feature detection or graceful validation.
+4. **Concise precision on complex rules.** When a real hazard or intricate backend rule exists
+   (data deletion, override precedence, crash durability, restart required, non-obvious sentinel
+   values), explain it clearly and explicitly in 1–2 calm, tight sentences — never sacrifice
+   clarity on complex settings just to shave a word.
+5. **Typographic budget & visual rhythm.**
+   - A short caption or `InfoHint` should typically be 1 concise clause or sentence (maximum 2
+     short sentences for genuinely complex backend mechanics).
+   - Secondary copy must never dominate vertical height or outweigh the control itself.
+6. **No negative preemption or fallback enumeration.**
+   - Do not write what something is *not* ("不是xxx") unless users regularly and dangerously mistake
+     it for something destructive. State positive ownership directly ("CPA 运行时文件路径" rather
+     than "不是 Oh My CPA 的路径").
+   - Do not enumerate obvious empty/default fallback states ("为空时xxx，为xx时xxx", "0 为默认").
+     Let placeholders, control defaults, and unit labels carry ordinary fallbacks. When a sentinel
+     value carries non-obvious semantics (e.g. `0` meaning "keep for the life of the session"
+     rather than "zero days"), state that specific meaning concisely.
+7. **Omission beats redundancy.** If the label, placeholder, unit, or options already explain the
+   setting (e.g. "端口", "TLS 证书路径", "调试模式", "启用连接池", "TPS 计算方式" beside
+   "包含首字延迟 / 排除首字延迟"), omit both subtitle and hint entirely.
 
 ### Bad vs Good Examples
 

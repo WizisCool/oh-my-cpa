@@ -189,13 +189,13 @@ export const OmcSettingsPage: React.FC = () => {
       <SettingsGroup title={t('omc.section_display')}>
         <SettingRow
           label={t('omc.timezone')}
-          description={t('omc.timezone_desc')}
+          hint={t('omc.timezone_desc')}
           control={<TimeZoneSelect value={timezone.value} serverTimezone={timezone.server} onChange={(zone) => { void timezone.set(zone === timezone.server ? '' : zone); }} />}
         />
         <CurrencySettings />
         <SettingRow
           label={t('omc.token_style')}
-          description={t('omc.token_style_desc')}
+          hint={t('omc.token_style_desc')}
           control={
             <Segmented
               value={style}
@@ -209,7 +209,6 @@ export const OmcSettingsPage: React.FC = () => {
         />
         <SettingRow
           label={t('omc.tps_calculation_mode')}
-          description={t('omc.tps_calculation_desc')}
           control={
             <Segmented
               value={tpsMode}
@@ -231,7 +230,6 @@ export const OmcSettingsPage: React.FC = () => {
         )}
         <SettingRow
           label={t('omc.request_model_icons')}
-          description={t('omc.request_model_icons_desc')}
           control={
             <Switch
               checked={showModelIcons}
@@ -255,10 +253,9 @@ export const OmcSettingsPage: React.FC = () => {
       <SettingsGroup title={t('omc.section_appearance')}>
         <SettingRow
           label={t('omc.theme_mode')}
-          description={t(
-            modePreference === 'system' ? 'omc.theme_mode_desc_system' : 'omc.theme_mode_desc',
-            { mode: t(MODE_LABEL_KEYS[themeMode]) },
-          )}
+          description={modePreference === 'system'
+            ? t('omc.theme_mode_desc', { mode: t(MODE_LABEL_KEYS[themeMode]) })
+            : undefined}
           control={
             <Segmented
               value={modePreference}
@@ -279,7 +276,7 @@ export const OmcSettingsPage: React.FC = () => {
         <PaletteSetting mode="dark" />
         <SettingRow
           label={t('omc.trend_colour')}
-          description={t('omc.trend_colour_desc')}
+          hint={t('omc.trend_colour_desc')}
           control={
             <Segmented
               value={preferences.riseHue}
@@ -302,7 +299,7 @@ export const OmcSettingsPage: React.FC = () => {
         />
         <SettingRow
           label={t('omc.reduced_motion')}
-          description={t('omc.reduced_motion_desc')}
+          hint={t('omc.reduced_motion_desc')}
           control={
             <Segmented
               value={reducedMotion.value}
@@ -329,7 +326,7 @@ const PluginSourceGroup: React.FC = () => {
     <SettingsGroup title={t('omc.section_plugin_source')}>
       <SettingRow
         label={t('omc.plugin_source')}
-        description={t('omc.plugin_source_desc')}
+        hint={t('omc.plugin_source_desc')}
         control={(
           <Switch
             checked={source.isEnabled}

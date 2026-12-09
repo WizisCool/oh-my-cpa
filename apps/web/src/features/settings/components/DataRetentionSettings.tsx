@@ -78,7 +78,7 @@ export const DataRetentionSettings: React.FC = () => {
     <SettingsGroup title={t('omc.section_retention')} testId="omc-retention-settings">
       <SettingRow
         label={t('omc.retention_records')}
-        description={t('omc.retention_records_desc')}
+        hint={t('omc.retention_records_desc')}
         control={(
           <Select<number>
             value={data ? current : undefined}

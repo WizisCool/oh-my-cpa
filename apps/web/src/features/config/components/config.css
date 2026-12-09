@@ -220,6 +220,12 @@
 .settings-field.is-full {
   grid-column: 1 / -1;
 }
+.settings-field-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
 .settings-field-label {
   font-size: var(--text-body);
   font-weight: 500;
@@ -246,9 +252,11 @@
   justify-content: space-between;
   gap: 12px;
 }
-.settings-field-switch-header .settings-field-label {
+.settings-field-switch-header .settings-field-heading {
   flex: 1;
   min-width: 0;
+}
+.settings-field-switch-header .settings-field-label {
   margin-bottom: 0;
   cursor: pointer;
 }

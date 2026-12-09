@@ -104,6 +104,7 @@ export default {
   "common.loading": "載入中…",
   "common.actions": "操作",
   "common.details": "詳情",
+  "common.info_hint": "說明",
   "common.reveal_secret": "顯示金鑰",
   "common.hide_secret": "隱藏金鑰",
   "common.all": "全部",

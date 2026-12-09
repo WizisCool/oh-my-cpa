@@ -104,6 +104,7 @@ export default {
   'common.loading': 'Loading…',
   'common.actions': 'Actions',
   'common.details': 'Details',
+  'common.info_hint': 'More info',
   'common.reveal_secret': 'Reveal secret',
   'common.hide_secret': 'Hide secret',
   'common.all': 'All',

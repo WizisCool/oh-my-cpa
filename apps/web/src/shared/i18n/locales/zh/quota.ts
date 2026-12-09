@@ -5,7 +5,7 @@ export default {
   'quota.model_cooldown': '{model} 正在 CPA 冷却',
   'quota.backoff_level': '退避等级：{level}',
   'quota.reset_estimated_hint': '基于上游计费周期推导的重置时间',
-  'quota.window_five_hour': '5小时限额',
+  'quota.window_five_hour': '5 小时限额',
   'quota.window_daily': '每日限额',
   'quota.window_weekly': '周限额',
   'quota.window_monthly': '每月限额',

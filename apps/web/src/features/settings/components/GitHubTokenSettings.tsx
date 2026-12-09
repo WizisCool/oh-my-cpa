@@ -167,7 +167,7 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
       />
       <SettingRow
         label={t('omc.github_token_input')}
-        description={t('omc.github_token_desc')}
+        hint={t('omc.github_token_desc')}
         control={(
           <form
             className={styles['input-control']}

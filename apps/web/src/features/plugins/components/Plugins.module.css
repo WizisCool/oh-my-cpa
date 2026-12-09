@@ -469,6 +469,9 @@
 }
 
 .setting-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--fg);
   font-size: var(--text-body);
   font-weight: 500;
@@ -603,6 +606,9 @@
 }
 
 .rule-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--muted);
   font-size: var(--text-caption);
 }

@@ -27,7 +27,9 @@ import { Button } from '../src/shared/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '../src/shared/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '../src/shared/components/ui/toggle-group';
 import { HeaderAction } from '../src/shared/components/common/HeaderAction';
+import { InfoHint } from '../src/shared/components/common/InfoHint';
 import { PageHeader } from '../src/shared/components/common/PageHeader';
+import { SettingRow } from '../src/shared/components/common/SettingRow';
 import { SummaryStrip } from '../src/shared/components/common/SummaryStrip';
 import { MaskedText } from '../src/shared/components/common/MaskedText';
 import { MarkArtwork } from '../src/shared/components/common/MarkArtwork';
@@ -1744,5 +1746,42 @@ describe('Fold', () => {
   it('shows immediately with data-open when mounted already open', () => {
     render(<Fold isOpen id="fold-initial-open"><span>Open content</span></Fold>);
     expect(document.getElementById('fold-initial-open')?.hasAttribute('data-open')).toBe(true);
+  });
+});
+
+describe('InfoHint and SettingRow', () => {
+  beforeEach(() => {
+    window.localStorage.setItem('omc-lang', 'en');
+    resetHintWarmup();
+  });
+
+  it('places specific setting explanations on a tap-readable icon button without rendering an inline subtitle', async () => {
+    const { container } = renderWithOmc(
+      <SettingRow
+        label="Time zone"
+        hint="Applies to timestamps and calendar-day totals"
+        control={<button type="button">UTC</button>}
+      />,
+    );
+
+    expect(container.querySelector('.settings-toggle-desc')).toBeNull();
+    const trigger = screen.getByRole('button', { name: 'More info: Time zone' });
+
+    // Touch tap opens and closes the tooltip via Tooltip's `isTapReadable` contract.
+    fireEvent.pointerDown(trigger, { pointerType: 'touch' });
+    fireEvent.click(trigger);
+    expect(await screen.findByText('Applies to timestamps and calendar-day totals')).toBeTruthy();
+
+    fireEvent.pointerDown(trigger, { pointerType: 'touch' });
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByText('Applies to timestamps and calendar-day totals')).toBeNull());
+  });
+
+  it('renders nothing when InfoHint has empty content and accepts an explicit accessible label', () => {
+    const { container, rerender } = renderWithOmc(<InfoHint content="" target="Time zone" />);
+    expect(container.querySelector('button')).toBeNull();
+
+    rerender(<InfoHint content="Shared across views" label="About pricing sync" />);
+    expect(screen.getByRole('button', { name: 'About pricing sync' })).toBeTruthy();
   });
 });
