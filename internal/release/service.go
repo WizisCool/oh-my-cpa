@@ -68,9 +68,6 @@ type Service struct {
 	// result with its own older snapshot. A lock rather than a cooldown: the second
 	// check still runs and still fetches, it just cannot publish out of order.
 	checkLocks map[string]*sync.Mutex
-	// bookkeepingBudget overrides `bookkeepingTimeout` for tests, which need to exercise a fetch
-	// slower than the budget without waiting the budget out.
-	bookkeepingBudget time.Duration
 	// sweepTick overrides `SweepTick` for tests, which need to exercise the schedule without
 	// waiting a minute for the loop's next wake.
 	sweepTick time.Duration
@@ -276,7 +273,7 @@ func (s *Service) check(ctx context.Context, productKey string, force bool) (Com
 	// reintroducing the exact failure the detached context exists to prevent. The phases are the
 	// attempt, the outcome, and the snapshot publication.
 	bookkeeping := func() (context.Context, context.CancelFunc) {
-		return context.WithTimeout(context.WithoutCancel(ctx), s.bookkeepingTimeout())
+		return context.WithTimeout(context.WithoutCancel(ctx), bookkeepingTimeout)
 	}
 
 	attemptCtx, cancelAttempt := bookkeeping()
@@ -386,14 +383,6 @@ func (s *Service) outcome() {
 	if s.onOutcome != nil {
 		s.onOutcome()
 	}
-}
-
-// bookkeepingTimeout returns the budget for one bookkeeping phase.
-func (s *Service) bookkeepingTimeout() time.Duration {
-	if s.bookkeepingBudget > 0 {
-		return s.bookkeepingBudget
-	}
-	return bookkeepingTimeout
 }
 
 // withinFloor reports whether the last attempt is recent enough to answer from the store.

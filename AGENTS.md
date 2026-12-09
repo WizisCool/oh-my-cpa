@@ -157,7 +157,7 @@ GitHub Releases append native generated notes (`gh release create --generate-not
     ```bash
     gh pr create --title "feat(quota): update OAuth quota from response headers" --label feat --body "..."
     ```
-  - Setting labels at creation time categorizes the PR immediately rather than relying solely on CI fallback. Note that `gh pr create` applies `--label` in a second API request after the PR exists, which can emit a `labeled` event that cancels the initial `opened` CI run.
+  - Setting labels at creation time categorizes the PR immediately rather than relying solely on CI fallback. `ci.yml` does not trigger on `labeled` events (avoiding duplicate runs and concurrency races), and its `changes` job reads live PR labels so `gh pr create --label full-ci` and workflow re-runs pick up `full-ci` directly.
   - `.github/workflows/pr-labeler.yml` acts as the automated guardrail on `opened`, `edited`, and `reopened`: it ensures the matching type label is present, removes stale managed type labels when a PR title prefix changes, warns on unrecognized prefixes or titles over 72 characters, and leaves orthogonal labels (`ignore-for-release`, `full-ci`, `bug`, `enhancement`, etc.) untouched. If you change a PR title's type, update its label immediately as well.
 
 ## Code style & documentation hygiene

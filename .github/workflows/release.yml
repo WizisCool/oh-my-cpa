@@ -263,7 +263,7 @@ jobs:
           OMCPA_SEED_USAGE_BINARY: tmp/seed-usage-browser
         run: pnpm verify:browser
       - name: Upload bundle report
-        if: always() && steps.prepare.outcome == 'success'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: release-bundle-report
@@ -287,7 +287,7 @@ jobs:
           git status --short
           test -z "$(git status --porcelain)"
       - name: Require bundle verification success
-        if: always() && steps.prepare.outcome == 'success'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         env:
           BUNDLE_OUTCOME: ${{ steps.bundle.outcome }}
         run: test "${BUNDLE_OUTCOME}" = success
@@ -400,7 +400,7 @@ jobs:
     needs:
       - identity
       - native-build
-    if: always() && needs.identity.result == 'success'
+    if: ${{ !cancelled() && needs.identity.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -477,7 +477,7 @@ jobs:
       - static-frontend
       - browser
       - native
-    if: always()
+    if: ${{ !cancelled() }}
     outputs:
       tag: ${{ needs.identity.outputs.tag }}
       revision: ${{ needs.identity.outputs.revision }}

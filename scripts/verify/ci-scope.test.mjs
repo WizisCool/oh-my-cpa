@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
+import YAML from 'yaml';
 import { decideRunScope, scopeOf } from './ci-scope.mjs';
+import { pinningProblems } from './lint-workflows.mjs';
 
 test('docs-only and review config changes skip heavy Go, frontend, browser, docker, and docs-site lanes', () => {
   assert.deepEqual(scopeOf(['docs/dev/testing.md', 'scripts/README.md', '.coderabbit.yaml', 'lychee.toml']), {
@@ -280,4 +283,78 @@ test('decideRunScope handles main pushes, full-ci labels, and base-diff failures
     decideRunScope({ EVENT: 'pull_request', BASE: 'abc123' }, () => { throw new Error('git diff failed'); }),
     { go: true, frontend: true, browser: true, docker: true, docs: true, full: true, fileCount: null },
   );
+});
+
+test('decideRunScope reads live PR labels so gh pr create --label full-ci and reruns pick up full-ci without a labeled trigger', () => {
+  const calls = [];
+  const execStub = (bin, args) => {
+    calls.push([bin, args]);
+    if (bin === 'gh') return '["feat","full-ci"]\n';
+    return 'README.md\0';
+  };
+
+  assert.deepEqual(
+    decideRunScope({
+      EVENT: 'pull_request',
+      BASE: 'abc123',
+      LABELS: '[]',
+      PR_NUMBER: '1001',
+      GITHUB_REPOSITORY: 'WizisCool/oh-my-cpa',
+      GH_TOKEN: 'test-token',
+    }, execStub),
+    { go: true, frontend: true, browser: true, docker: true, docs: true, full: true, fileCount: null },
+  );
+  assert.deepEqual(calls, [
+    ['gh', ['api', 'repos/WizisCool/oh-my-cpa/pulls/1001', '--jq', '[.labels[].name]']],
+  ]);
+
+  // If event labels already include full-ci, avoid an extra API call.
+  calls.length = 0;
+  assert.deepEqual(
+    decideRunScope({
+      EVENT: 'pull_request',
+      BASE: 'abc123',
+      LABELS: '["full-ci"]',
+      PR_NUMBER: '1001',
+      GITHUB_REPOSITORY: 'WizisCool/oh-my-cpa',
+      GH_TOKEN: 'test-token',
+    }, execStub),
+    { go: true, frontend: true, browser: true, docker: true, docs: true, full: true, fileCount: null },
+  );
+  assert.deepEqual(calls, []);
+
+  // A transient gh API failure falls back to event labels and normal path scope rather than failing CI.
+  const failingGhStub = (bin) => {
+    if (bin === 'gh') throw new Error('502 Bad Gateway');
+    return 'internal/quota/forecast.go\0';
+  };
+  assert.deepEqual(
+    decideRunScope({
+      EVENT: 'pull_request',
+      BASE: 'abc123',
+      LABELS: '["fix"]',
+      PR_NUMBER: '1001',
+      GITHUB_REPOSITORY: 'WizisCool/oh-my-cpa',
+      GH_TOKEN: 'test-token',
+    }, failingGhStub),
+    { go: true, frontend: false, browser: true, docker: false, docs: false, full: false, fileCount: 1 },
+  );
+});
+
+test('workflow policy rejects ci.yml labeled triggers and bare always() gate jobs while passing checked-in workflows', () => {
+  const brokenCi = {
+    on: { pull_request: { branches: ['main'], types: ['opened', 'synchronize', 'labeled'] } },
+    jobs: {
+      changes: { steps: [] },
+      static: { needs: ['changes'], if: 'always()', steps: [] },
+    },
+  };
+  const problems = pinningProblems('ci.yml', brokenCi);
+  assert.ok(problems.some((line) => line.includes('pull_request.types must not include "labeled"')), problems.join('\n'));
+  assert.ok(problems.some((line) => line.includes('must guard against cancellation with !cancelled()')), problems.join('\n'));
+
+  for (const name of ['ci.yml', 'release.yml']) {
+    const parsed = YAML.parse(fs.readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), 'utf8'));
+    assert.deepEqual(pinningProblems(name, parsed), [], name);
+  }
 });

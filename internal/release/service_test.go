@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -1273,55 +1274,55 @@ func TestASweepLogsNoCredential(t *testing.T) {
 // reported "checking" for a check that had stopped - the failure the detached context exists to
 // prevent, reintroduced by where the clock started.
 //
-// The budget is injectable so this does not wait ten real seconds, and the delay is real rather
-// than simulated: the point is that a slow read must not consume the write's deadline.
+// Running under synctest lets the fetch outlast the full bookkeeping timeout instantaneously while
+// preventing parallel CPU load from expiring the real SQLite writes on a tiny wall-clock budget.
 func TestASlowFetchStillRecordsItsOutcome(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	db, err := repository.Open(ctx, fmt.Sprintf("file:memdb_slow_fetch_%d?mode=memory&cache=shared", releaseServiceCounter.Add(1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		db, err := repository.Open(ctx, fmt.Sprintf("file:memdb_slow_fetch_%d?mode=memory&cache=shared", releaseServiceCounter.Add(1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
 
-	service, err := New(Options{
-		Repository:    repository.New(db),
-		CPARepository: "router-for-me/CLIProxyAPI",
-		Client: feedSourceFunc(func(context.Context, string, string) (Feed, error) {
-			// Longer than the bookkeeping budget below, which is what used to expire it.
-			time.Sleep(60 * time.Millisecond)
-			return Feed{
-				Repository: "router-for-me/CLIProxyAPI",
-				Releases:   []Release{{Tag: "v7.3.11", Body: "notes"}},
-				ETag:       `W/"slow"`,
-			}, nil
-		}),
+		service, err := New(Options{
+			Repository:    repository.New(db),
+			CPARepository: "router-for-me/CLIProxyAPI",
+			Client: feedSourceFunc(func(context.Context, string, string) (Feed, error) {
+				// Outlast the real bookkeeping timeout under synctest's fake clock.
+				time.Sleep(bookkeepingTimeout + time.Second)
+				return Feed{
+					Repository: "router-for-me/CLIProxyAPI",
+					Releases:   []Release{{Tag: "v7.3.11", Body: "notes"}},
+					ETag:       `W/"slow"`,
+				}, nil
+			}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		comparison, err := service.CheckNow(ctx, ProductCPA)
+		if err != nil {
+			t.Fatalf("a slow fetch failed the check outright: %v", err)
+		}
+		if comparison.LatestVersion != "v7.3.11" {
+			t.Fatalf("latest = %q, want the release the slow fetch returned", comparison.LatestVersion)
+		}
+
+		// The outcome was recorded despite the fetch outlasting the budget.
+		state, err := service.repository.GetReleaseCheckState(ctx, ProductCPA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.Running {
+			t.Fatal("a fetch slower than the bookkeeping budget left the running flag set, so the page reports checking forever")
+		}
+		if state.LatestTag != "v7.3.11" {
+			t.Fatalf("stored latest tag = %q, want v7.3.11: the snapshot write was expired by the fetch", state.LatestTag)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A budget well under the fetch's duration.
-	service.bookkeepingBudget = 20 * time.Millisecond
-
-	comparison, err := service.CheckNow(ctx, ProductCPA)
-	if err != nil {
-		t.Fatalf("a slow fetch failed the check outright: %v", err)
-	}
-	if comparison.LatestVersion != "v7.3.11" {
-		t.Fatalf("latest = %q, want the release the slow fetch returned", comparison.LatestVersion)
-	}
-
-	// The outcome was recorded despite the fetch outlasting the budget.
-	state, err := service.repository.GetReleaseCheckState(ctx, ProductCPA)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.Running {
-		t.Fatal("a fetch slower than the bookkeeping budget left the running flag set, so the page reports checking forever")
-	}
-	if state.LatestTag != "v7.3.11" {
-		t.Fatalf("stored latest tag = %q, want v7.3.11: the snapshot write was expired by the fetch", state.LatestTag)
-	}
 }
 
 func TestFirstFailedCheckDoesNotClaimNoReleases(t *testing.T) {
