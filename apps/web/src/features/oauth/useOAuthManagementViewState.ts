@@ -1,6 +1,7 @@
 import React from 'react';
 import { useViewSearchParams, type ViewChangeOptions } from '../../shared/hooks/useViewSearchParams';
 import { usePreference } from '../../shared/hooks/usePreference';
+import { OAUTH_MANAGEMENT_VIEW_PREFERENCE, writeStoredOAuthLayout } from '../../shared/types/oauth';
 import {
   DEFAULT_OAUTH_MANAGEMENT_VIEW,
   parseOAuthManagementView,
@@ -11,10 +12,14 @@ import {
 export function useOAuthManagementViewState() {
   const [searchParams, setSearchParams] = useViewSearchParams();
   const preference = usePreference(
-    'oauth_management_view_v1',
+    OAUTH_MANAGEMENT_VIEW_PREFERENCE,
     DEFAULT_OAUTH_MANAGEMENT_VIEW,
     parseOAuthManagementView,
   );
+  // Mirror the saved layout for cold-boot skeletons before `/api/preferences` returns.
+  React.useEffect(() => {
+    if (preference.loaded) writeStoredOAuthLayout(preference.value.layout);
+  }, [preference.loaded, preference.value.layout]);
   // Links override only the dimensions they name; the saved view supplies the rest.
   const resolvedParams = React.useMemo(() => {
     const next = new URLSearchParams(searchParams);

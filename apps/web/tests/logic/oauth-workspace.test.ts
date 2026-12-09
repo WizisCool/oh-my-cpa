@@ -15,6 +15,10 @@ import { buildCredentialQuotaBoard, resolveCredentialQuotaStatusDetail } from '.
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { MANAGEMENT_RENEWAL_STATES, type ManagementAuthFile } from '../../src/shared/types/managementAuthFile.ts';
+import {
+  OAUTH_MANAGEMENT_VIEW_PREFERENCE,
+  resolveOAuthSkeletonLayout,
+} from '../../src/shared/types/oauth.ts';
 import type { QuotaItem } from '../../src/shared/types/quota.ts';
 import {
   evaluateQuotaWindows,
@@ -1734,4 +1738,25 @@ test('independent pool policy prevents Antigravity partial exhaustion from block
     [partialUnknownPeer],
   );
   assert.match(resolveCredentialQuotaStatusDetail(unknownPeerBoard.rows[0]!, en) ?? '', /unknown/i);
+});
+
+test('resolveOAuthSkeletonLayout honors URL override, cached preference, and default list layout', () => {
+  assert.equal(resolveOAuthSkeletonLayout(undefined, ''), 'list');
+  assert.equal(resolveOAuthSkeletonLayout({}, ''), 'list');
+  assert.equal(
+    resolveOAuthSkeletonLayout({ [OAUTH_MANAGEMENT_VIEW_PREFERENCE]: { layout: 'cards' } }, ''),
+    'cards',
+  );
+  assert.equal(
+    resolveOAuthSkeletonLayout({ [OAUTH_MANAGEMENT_VIEW_PREFERENCE]: { layout: 'cards' } }, '?layout=list'),
+    'list',
+  );
+  assert.equal(
+    resolveOAuthSkeletonLayout({ [OAUTH_MANAGEMENT_VIEW_PREFERENCE]: { layout: 'list' } }, '?layout=cards'),
+    'cards',
+  );
+  assert.equal(
+    resolveOAuthSkeletonLayout({ [OAUTH_MANAGEMENT_VIEW_PREFERENCE]: { layout: 'invalid' } }, '?layout=bogus'),
+    'list',
+  );
 });

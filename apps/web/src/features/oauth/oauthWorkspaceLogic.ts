@@ -8,11 +8,16 @@ import { OAUTH_PROVIDER_PATTERN } from '../../shared/types/pluginOAuthProviders'
 import type { OAuthProviderChoice } from './oauthProviderLogic';
 import type { QuotaItem } from '../../shared/types/quota';
 import { evaluateQuotaWindows, quotaExhaustedPoolsOf } from '../../shared/types/quotaPolicy';
+import {
+  DEFAULT_OAUTH_WORKSPACE_LAYOUT,
+  OAUTH_MANAGEMENT_VIEW_PREFERENCE,
+  type OAuthWorkspaceLayout,
+} from '../../shared/types/oauth';
 import { parseHealthLens, type HealthLens } from './fleetPresentation';
 
+export { DEFAULT_OAUTH_WORKSPACE_LAYOUT, OAUTH_MANAGEMENT_VIEW_PREFERENCE, type OAuthWorkspaceLayout };
+
 export type OAuthWorkspaceDensity = 'compact' | 'expanded';
-/** The two ways the workspace draws credentials: rows to manage, cards to read. */
-export type OAuthWorkspaceLayout = 'list' | 'cards';
 export type OAuthWorkspaceQuotaFilter =
   | 'all'
   | 'attention'
@@ -135,7 +140,7 @@ export interface OAuthManagementViewPreference {
 
 export const DEFAULT_OAUTH_MANAGEMENT_VIEW: OAuthManagementViewPreference = {
   pageSize: 12,
-  layout: 'list',
+  layout: DEFAULT_OAUTH_WORKSPACE_LAYOUT,
   status: 'all',
   quota: 'all',
   sort: DEFAULT_OAUTH_SORT,
