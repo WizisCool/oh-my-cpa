@@ -249,6 +249,16 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
     scrollToFn,
   });
 
+  // Invalidate cached item measurements when rowHeight changes across the 640px phone breakpoint
+  // so virtual row offsets and total height match the rendered row height without moving scrollTop.
+  const prevRowHeightRef = React.useRef(rowHeight);
+  React.useLayoutEffect(() => {
+    if (prevRowHeightRef.current !== rowHeight) {
+      prevRowHeightRef.current = rowHeight;
+      virtualizer.measure();
+    }
+  }, [rowHeight, virtualizer]);
+
   React.useImperativeHandle(virtualRef, () => ({
     scrollToIndex: (index: number, behavior: 'auto' | 'smooth') => {
       allowProgrammaticScrollRef.current = true;
@@ -315,6 +325,8 @@ export interface RankingBoardListProps {
   isLoadingMore?: boolean;
   /** True when fetching the next page failed so the footer offers an explicit retry. */
   isLoadMoreError?: boolean;
+  /** True while a foreground/background refresh is settling so appends pause and resume cleanly. */
+  isRefreshing?: boolean;
   /** Invoked when infinite scroll nears the bottom and needs the next page from the server. */
   onLoadMore?: () => void;
   /** Whether this instance's seat is among the board's published standings, searched or not. */
@@ -346,6 +358,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
   hasMorePages = false,
   isLoadingMore = false,
   isLoadMoreError = false,
+  isRefreshing = false,
   onLoadMore,
   isSelfListed,
   isSearching = false,
@@ -385,11 +398,11 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
 
   const loadMoreLockRef = React.useRef(false);
   React.useEffect(() => {
-    if (!isLoadingMore) loadMoreLockRef.current = false;
-  }, [isLoadingMore, shownCount, loadedCount]);
+    if (!isLoadingMore && !isRefreshing) loadMoreLockRef.current = false;
+  }, [isLoadingMore, isRefreshing, shownCount, loadedCount]);
 
   const requestMore = React.useCallback(() => {
-    if (isLoadingMore || isLoadMoreError || loadMoreLockRef.current) return;
+    if (isLoadingMore || isLoadMoreError || isRefreshing || loadMoreLockRef.current) return;
     if (hasMoreClientRows) {
       const nextLimit = visibleLimit + RANKING_PAGE_SIZE;
       setLimitState({ key: resetKey, count: nextLimit });
@@ -410,6 +423,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
     hasMoreRemotePages,
     isLoadMoreError,
     isLoadingMore,
+    isRefreshing,
     loadedCount,
     onLoadMore,
     resetKey,
@@ -468,7 +482,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
         rowsEl.classList.remove(scrollingClass);
         idleTimer = undefined;
       }, SCROLL_IDLE_MS);
-      if (hasMore && !isLoadingMore && !isLoadMoreError) {
+      if (hasMore && !isLoadingMore && !isLoadMoreError && !isRefreshing) {
         const sentinel = sentinelRef.current;
         if (sentinel) {
           const scrollerBottom = scroller === document.documentElement || scroller === document.body
@@ -487,12 +501,13 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
       if (idleTimer !== undefined) window.clearTimeout(idleTimer);
       rowsEl.classList.remove(scrollingClass);
     };
-  }, [hasMore, isLoadMoreError, isLoadingMore, isVirtualized, totalCount]);
+  }, [hasMore, isLoadMoreError, isLoadingMore, isRefreshing, isVirtualized, totalCount]);
 
   // Infinite-scroll sentinel observer: triggers lazy loading as soon as the sentinel enters the
-  // prefetch band below the scroll container's viewport.
+  // prefetch band below the scroll container's viewport, and re-subscribes once a refresh settles
+  // so paging continues without requiring another scroll.
   React.useEffect(() => {
-    if (!hasMore || isLoadingMore || isLoadMoreError) return undefined;
+    if (!hasMore || isLoadingMore || isLoadMoreError || isRefreshing) return undefined;
     const sentinel = sentinelRef.current;
     if (!sentinel || typeof IntersectionObserver === 'undefined') return undefined;
     const scroller = findScrollContainer(rowsRef.current ?? sentinel);
@@ -509,7 +524,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, isLoadMoreError, isLoadingMore, shownCount, loadedCount]);
+  }, [hasMore, isLoadMoreError, isLoadingMore, isRefreshing, shownCount, loadedCount]);
 
   React.useEffect(() => () => {
     if (flashTimerRef.current !== undefined) window.clearTimeout(flashTimerRef.current);
@@ -618,7 +633,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
           <span className={styles['board-more-status']} data-testid="ranking-visible-status">
             {isLoadMoreError
               ? t('ranking.table.load_more_error')
-              : t('ranking.table.showing_of', {
+              : t(isSearching ? 'ranking.table.showing_matches' : 'ranking.table.showing_of', {
                   shown: shownCount.toLocaleString('en-US'),
                   total: totalCount.toLocaleString('en-US'),
                 })}

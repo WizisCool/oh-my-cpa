@@ -18,6 +18,7 @@ import {
   formatRankingMetric,
   formatRankingPercent,
   formatRankingUTCDay,
+  hasRankingSnapshotMismatch,
   indexRankingReadings,
   isRankingBoard,
   mergeRankingLeaderboardPages,
@@ -323,4 +324,14 @@ test('nextRankingPageOffset and mergeRankingLeaderboardPages handle paged infini
 
   // Guard against mock/static server that repeats page 0 despite offset.
   assert.equal(nextRankingPageOffset(page0, [page0, page0], 50, 50), undefined);
+
+  // Pages from a newer upstream snapshot must not be stitched onto page 0.
+  const newerSnapshotPage1: RankingLeaderboardResponse = {
+    ...page1,
+    generated_at: '2026-04-20T12:05:00Z',
+  };
+  assert.equal(hasRankingSnapshotMismatch([page0, page1]), false);
+  assert.equal(hasRankingSnapshotMismatch([page0, newerSnapshotPage1]), true);
+  assert.equal(nextRankingPageOffset(newerSnapshotPage1, [page0, newerSnapshotPage1], 50, 50), undefined);
+  assert.equal(mergeRankingLeaderboardPages([page0, newerSnapshotPage1])?.entries.length, 50);
 });

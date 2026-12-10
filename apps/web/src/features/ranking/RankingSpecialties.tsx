@@ -1,5 +1,5 @@
 import React from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../shared/api/client';
 import { QUERY_KEYS } from '../../shared/api/queryKeys';
 import { AppModal } from '../../shared/components/common/AppModal';
@@ -13,6 +13,7 @@ import { useI18n } from '../../shared/i18n';
 import {
   RANKING_PAGE_SIZE,
   RANKING_SPECIALTY_BOARDS,
+  hasRankingSnapshotMismatch,
   mergeRankingLeaderboardPages,
   nextRankingPageOffset,
   rankingUTCDayStaleTime,
@@ -141,6 +142,7 @@ interface RankingSpecialtyModalProps {
   period: RankingPeriod;
   periodLabel: string;
   myClientId?: string;
+  isRefreshPending?: boolean;
   onOpenSeat: (entry: RankingLeaderboardEntry) => void;
   onClose: () => void;
 }
@@ -151,10 +153,12 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = React
   period,
   periodLabel,
   myClientId,
+  isRefreshPending = false,
   onOpenSeat,
   onClose,
 }) => {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   // Keep the last opened board while the modal plays its closing transition.
   const [lastBoard, setLastBoard] = React.useState<RankingSpecialtyBoard>(board ?? 'cache');
   React.useEffect(() => {
@@ -174,14 +178,28 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = React
   });
   const {
     hasNextPage,
+    isFetching,
     isFetchingNextPage,
     isFetchNextPageError,
     fetchNextPage,
   } = pagesQuery;
+  const isRefetchingPages = isRefreshPending || (isFetching && !isFetchingNextPage);
+
+  // If the server snapshot rolled between pages, drop the mismatched tail and refetch from offset 0
+  // while keeping page 0 visible so the modal never stitches mixed snapshots or flashes ranks 51+.
+  const hasSnapshotMismatch = hasRankingSnapshotMismatch(pagesQuery.data?.pages);
+  React.useEffect(() => {
+    if (!hasSnapshotMismatch || isFetching || isRefreshPending) return;
+    const key = QUERY_KEYS.rankingLeaderboardPages(shownBoard, period);
+    const firstPage = pagesQuery.data?.pages[0];
+    queryClient.setQueryData(key, firstPage ? { pages: [firstPage], pageParams: [0] } : undefined);
+    void queryClient.refetchQueries({ queryKey: key, exact: true });
+  }, [hasSnapshotMismatch, isFetching, isRefreshPending, pagesQuery.data?.pages, period, queryClient, shownBoard]);
+
   const handleLoadMore = React.useCallback(() => {
-    if (!hasNextPage || isFetchingNextPage) return;
+    if (!hasNextPage || isFetching || isRefreshPending) return;
     void fetchNextPage();
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
+  }, [fetchNextPage, hasNextPage, isFetching, isRefreshPending]);
 
   const data = React.useMemo(
     () => mergeRankingLeaderboardPages(pagesQuery.data?.pages),
@@ -246,6 +264,7 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = React
               hasMorePages={Boolean(hasNextPage)}
               isLoadingMore={isFetchingNextPage}
               isLoadMoreError={isFetchNextPageError}
+              isRefreshing={isRefetchingPages}
               onLoadMore={handleLoadMore}
               isSelfListed={isSelfListed}
               leaderMetric={entries[0]?.metric}

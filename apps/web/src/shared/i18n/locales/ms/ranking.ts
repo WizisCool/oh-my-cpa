@@ -58,6 +58,7 @@ export default {
   'ranking.table.participants_count': '{count} peserta',
   'ranking.table.participants_one': '1 peserta',
   'ranking.table.showing_of': 'Menunjukkan {shown} teratas daripada {total}',
+  'ranking.table.showing_matches': 'Menunjukkan {shown} daripada {total} padanan',
   'ranking.table.loading_more': 'Memuatkan lagi kedudukan…',
   'ranking.table.load_more_error': 'Gagal memuatkan lagi kedudukan',
   'ranking.table.empty_title': 'Tiada kedudukan lagi',

@@ -58,6 +58,7 @@ export default {
   'ranking.table.participants_count': '{count} 位參與者',
   'ranking.table.participants_one': '1 位參與者',
   'ranking.table.showing_of': '目前顯示前 {shown} 名，共 {total} 名',
+  'ranking.table.showing_matches': '目前顯示 {shown} / {total} 位符合參與者',
   'ranking.table.loading_more': '正在載入更多排名…',
   'ranking.table.load_more_error': '無法載入更多排名',
   'ranking.table.empty_title': '暫無參榜數據',

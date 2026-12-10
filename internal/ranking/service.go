@@ -103,6 +103,9 @@ type Service struct {
 	// numbered at or below leaderboardFloor began before the cache was last cleared.
 	leaderboardSeq   atomic.Uint64
 	leaderboardFloor uint64
+	// leaderboardGen separates singleflight groups across cache invalidations so a GET started
+	// after Withdraw/Reset never joins an in-flight upstream read that predated the mutation.
+	leaderboardGen   atomic.Uint64
 	catalogCache     map[string]cachedCatalog
 	avatarCacheMu    sync.Mutex
 	avatarImageCache *avatarLRUCache
@@ -470,9 +473,11 @@ func (s *Service) GetLeaderboardSnapshot(ctx context.Context, board, period stri
 		return snap, clientID, nil
 	}
 
-	// Deduplicate concurrent non-forced cache-miss/stale refreshes for the same board+period.
-	// Use a detached timeout context so one waiter cancelling never aborts sibling waiters.
-	snap, err := s.leaderboardFlights.Do(ctx, cacheKey, func() (*LeaderboardSnapshot, error) {
+	// Deduplicate concurrent non-forced cache-miss/stale refreshes for the same board+period
+	// within the same invalidation generation. Use a detached timeout context so one waiter
+	// cancelling never aborts sibling waiters.
+	flightKey := cacheKey + "#" + strconv.FormatUint(s.leaderboardGen.Load(), 10)
+	snap, err := s.leaderboardFlights.Do(ctx, flightKey, func() (*LeaderboardSnapshot, error) {
 		// Re-check cache inside singleflight in case another fetch just populated it.
 		checkNow := s.nowFn()
 		s.cacheMu.RLock()
@@ -1730,6 +1735,7 @@ func (s *Service) invalidateLeaderboardCache() {
 	s.cacheMu.Lock()
 	s.leaderboardCache = make(map[string]cachedLeaderboard)
 	s.leaderboardFloor = s.leaderboardSeq.Load()
+	s.leaderboardGen.Add(1)
 	s.daySummaryCache = make(map[string]cachedDaySummary)
 	s.cacheMu.Unlock()
 }
@@ -1738,6 +1744,7 @@ func (s *Service) invalidateCaches() {
 	s.cacheMu.Lock()
 	s.leaderboardCache = make(map[string]cachedLeaderboard)
 	s.leaderboardFloor = s.leaderboardSeq.Load()
+	s.leaderboardGen.Add(1)
 	s.catalogCache = make(map[string]cachedCatalog)
 	s.daySummaryCache = make(map[string]cachedDaySummary)
 	s.cacheMu.Unlock()

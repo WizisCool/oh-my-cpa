@@ -139,6 +139,8 @@ interface RankingSeatDrawerProps {
   /** The seat opened, from any board, or null while closed; it names who, not where they stand. */
   entry: RankingLeaderboardEntry | null;
   board: RankingPrimaryBoard;
+  /** True when `entry` came from the active headline board and period so its known rank can show while full readings load. */
+  isEntryFromCurrentBoard?: boolean;
   readings: RankingReadings;
   /** Boards whose read failed with no standings to show. */
   failedBoards: ReadonlySet<RankingBoard>;
@@ -162,6 +164,7 @@ interface RankingSeatDrawerProps {
 export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = React.memo(({
   entry,
   board,
+  isEntryFromCurrentBoard = false,
   readings,
   failedBoards,
   periodLabel,
@@ -179,7 +182,14 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = React.memo(({
   const seat = entry ?? shown;
 
   // The headline board's index holds the reader's own standing even outside the published entries.
-  const standing = seat ? readings[board]?.get(seat.client_id) : undefined;
+  // While the full board is still loading, show the clicked row's known rank (when from this board
+  // and period) or a pending placeholder instead of flashing "Not ranked".
+  const boardStandings = readings[board];
+  const isBoardFailed = !boardStandings && failedBoards.has(board);
+  const standing = seat
+    ? (boardStandings ? boardStandings.get(seat.client_id) : (isEntryFromCurrentBoard && seat.rank > 0 ? seat : undefined))
+    : undefined;
+  const isStandingPending = Boolean(seat && !boardStandings && !isBoardFailed && !standing);
   const isSelf = Boolean(seat && myClientId && seat.client_id === myClientId);
   const place = standing && standing.rank <= 3 ? standing.rank : undefined;
 
@@ -202,16 +212,22 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = React.memo(({
             <div className={styles['seat-hero-text']}>
               <span className={styles['seat-hero-name']} data-tip={seat.display_name} data-tip-overflow="">{seat.display_name}</span>
               <span className={styles['seat-hero-tags']}>
-                <Tag
-                  icon={place === 1 ? <CrownOutlined /> : undefined}
-                  className={styles['medal-tag']}
-                  data-medal={place}
-                  data-testid="ranking-seat-rank"
-                >
-                  {standing
-                    ? t('ranking.seat.board_rank', { board: t(BOARD_LABEL_KEYS[board]), rank: String(standing.rank) })
-                    : t('ranking.seat.unranked')}
-                </Tag>
+                {isStandingPending ? (
+                  <Placeholder width={88} height={22} />
+                ) : (
+                  <Tag
+                    icon={place === 1 ? <CrownOutlined /> : undefined}
+                    className={styles['medal-tag']}
+                    data-medal={place}
+                    data-testid="ranking-seat-rank"
+                  >
+                    {standing
+                      ? t('ranking.seat.board_rank', { board: t(BOARD_LABEL_KEYS[board]), rank: String(standing.rank) })
+                      : isBoardFailed
+                        ? t('ranking.seat.load_failed')
+                        : t('ranking.seat.unranked')}
+                  </Tag>
+                )}
                 {isSelf && <Tag tone="accent">{t('ranking.table.you_tag')}</Tag>}
                 <RankingClientList slugs={seat.reporting_clients} />
               </span>

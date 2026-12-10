@@ -55,6 +55,7 @@ export default {
   'ranking.table.participants_count': '{count} 位参与者',
   'ranking.table.participants_one': '1 位参与者',
   'ranking.table.showing_of': '当前显示前 {shown} 名，共 {total} 名',
+  'ranking.table.showing_matches': '当前显示 {shown} / {total} 位匹配参与者',
   'ranking.table.loading_more': '正在加载更多排名…',
   'ranking.table.load_more_error': '未能加载更多排名',
   'ranking.table.empty_title': '暂无参榜数据',

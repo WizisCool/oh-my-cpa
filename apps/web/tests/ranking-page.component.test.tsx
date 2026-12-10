@@ -1181,13 +1181,18 @@ describe('RankingPage workflows', () => {
 
       // Verify virtualization never resets scrollTop back to 0 during pagination.
       const scroller = (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+      const originalScrollTop = scroller.scrollTop;
       scroller.scrollTop = 1800;
-      // Infinite scroll lazily fetches page 2 (offset=50, limit=50) without requesting the full board.
-      triggerSentinel(screen.getByTestId('ranking-scroll-sentinel'));
-      await waitFor(() => expect(screen.getByTestId('ranking-visible-status').textContent).toBe('Showing top 100 of 120'));
-      expect(scroller.scrollTop).toBe(1800);
-      expect(lbCalls().some((r) => r.query.get('board') === 'usage' && r.query.get('offset') === '50' && r.query.get('limit') === '50')).toBe(true);
-      expect(lbCalls().some((r) => r.query.get('board') === 'usage' && !r.query.get('limit'))).toBe(false);
+      try {
+        // Infinite scroll lazily fetches page 2 (offset=50, limit=50) without requesting the full board.
+        triggerSentinel(screen.getByTestId('ranking-scroll-sentinel'));
+        await waitFor(() => expect(screen.getByTestId('ranking-visible-status').textContent).toBe('Showing top 100 of 120'));
+        expect(scroller.scrollTop).toBe(1800);
+        expect(lbCalls().some((r) => r.query.get('board') === 'usage' && r.query.get('offset') === '50' && r.query.get('limit') === '50')).toBe(true);
+        expect(lbCalls().some((r) => r.query.get('board') === 'usage' && !r.query.get('limit'))).toBe(false);
+      } finally {
+        scroller.scrollTop = originalScrollTop;
+      }
 
       // Next page failure surfaces an inline Retry button instead of spinning in a loop; clicking Retry completes the list.
       triggerSentinel(screen.getByTestId('ranking-scroll-sentinel'));

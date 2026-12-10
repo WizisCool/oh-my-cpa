@@ -915,10 +915,29 @@ export function formatCompactServerId(serverId: string): string {
   return `${trimmed.slice(0, 8)}\u2026${trimmed.slice(-8)}`;
 }
 
+function rankingSnapshotKey(page: RankingLeaderboardResponse): string {
+  return `${page.board}|${page.period}|${page.start}|${page.end ?? ''}|${page.generated_at}`;
+}
+
+/**
+ * Reports whether an appended page belongs to a different upstream standings snapshot than page 0,
+ * meaning the paginated series must restart from offset 0 instead of stitching mixed snapshots.
+ */
+export function hasRankingSnapshotMismatch(
+  pages: readonly RankingLeaderboardResponse[] | undefined,
+): boolean {
+  if (!pages || pages.length <= 1) return false;
+  const baseKey = rankingSnapshotKey(pages[0]!);
+  for (let i = 1; i < pages.length; i += 1) {
+    if (rankingSnapshotKey(pages[i]!) !== baseKey) return true;
+  }
+  return false;
+}
+
 /**
  * Computes the next zero-based offset for infinite-scroll leaderboard pagination,
- * returning `undefined` when all standings are loaded or the server returns a non-paginated
- * full response (such as static demo exports) or a short/empty final page.
+ * returning `undefined` when all standings are loaded, a snapshot mismatch requires restart,
+ * or the server returns a non-paginated full response (such as static demo exports) or a short/empty final page.
  */
 export function nextRankingPageOffset(
   lastPage: RankingLeaderboardResponse,
@@ -926,6 +945,7 @@ export function nextRankingPageOffset(
   lastPageOffset: number,
   pageSize = RANKING_PAGE_SIZE,
 ): number | undefined {
+  if (hasRankingSnapshotMismatch(allPages)) return undefined;
   const count = lastPage.entries.length;
   if (count === 0 || count < pageSize) return undefined;
   const nextOffset = lastPageOffset + count;
@@ -940,7 +960,8 @@ export function nextRankingPageOffset(
 
 /**
  * Merges lazily fetched leaderboard pages into a single deduplicated response while
- * preserving rank order and zero-copy fast-pathing the single-page initial top-50 load.
+ * refusing to stitch pages from different upstream snapshots and zero-copy fast-pathing
+ * the single-page initial top-50 load.
  */
 export function mergeRankingLeaderboardPages(
   pages: readonly RankingLeaderboardResponse[] | undefined,
@@ -948,11 +969,15 @@ export function mergeRankingLeaderboardPages(
   if (!pages || pages.length === 0) return undefined;
   if (pages.length === 1) return pages[0];
   const first = pages[0]!;
-  const latest = pages[pages.length - 1]!;
+  const baseKey = rankingSnapshotKey(first);
+  let lastCompatible = first;
   const seen = new Set<string>();
   const entries: RankingLeaderboardEntry[] = [];
   for (let p = 0; p < pages.length; p += 1) {
-    const list = pages[p]!.entries;
+    const page = pages[p]!;
+    if (p > 0 && rankingSnapshotKey(page) !== baseKey) break;
+    lastCompatible = page;
+    const list = page.entries;
     for (let i = 0; i < list.length; i += 1) {
       const entry = list[i]!;
       if (seen.has(entry.client_id)) continue;
@@ -960,12 +985,13 @@ export function mergeRankingLeaderboardPages(
       entries.push(entry);
     }
   }
+  if (lastCompatible === first) return first;
   return {
-    ...latest,
-    my_client_id: latest.my_client_id ?? first.my_client_id,
-    my_entry: latest.my_entry ?? first.my_entry,
-    my_neighbor: latest.my_neighbor ?? first.my_neighbor,
-    total_entries: Math.max(latest.total_entries, entries.length),
+    ...lastCompatible,
+    my_client_id: lastCompatible.my_client_id ?? first.my_client_id,
+    my_entry: lastCompatible.my_entry ?? first.my_entry,
+    my_neighbor: lastCompatible.my_neighbor ?? first.my_neighbor,
+    total_entries: Math.max(lastCompatible.total_entries, entries.length),
     entries,
   };
 }

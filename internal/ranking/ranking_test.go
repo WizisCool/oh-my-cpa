@@ -1732,6 +1732,37 @@ func TestRankingSingleflightAndAvatarLRUCache(t *testing.T) {
 		t.Fatalf("concurrent cold callers triggered %d upstream fetches, want 1", calls)
 	}
 
+	// A cache invalidation separates singleflight generations so a post-invalidation caller
+	// starts a new upstream fetch instead of joining an older pre-invalidation flight.
+	svc.invalidateLeaderboardCache()
+	gate.publish(`"ranking-stale"`, "150")
+	staleDone := make(chan leaderboardResult, 1)
+	go func() {
+		snap, _, err := svc.GetLeaderboardSnapshot(context.Background(), BoardCost, PeriodToday, false)
+		var lb LeaderboardResponse
+		if snap != nil {
+			lb = snap.Data
+		}
+		staleDone <- leaderboardResult{lb, err}
+	}()
+	staleArrival := <-gate.arrivals
+	svc.invalidateLeaderboardCache()
+	gate.publish(`"ranking-fresh"`, "250")
+	freshDone := make(chan leaderboardResult, 1)
+	go func() {
+		snap, _, err := svc.GetLeaderboardSnapshot(context.Background(), BoardCost, PeriodToday, false)
+		var lb LeaderboardResponse
+		if snap != nil {
+			lb = snap.Data
+		}
+		freshDone <- leaderboardResult{lb, err}
+	}()
+	freshArrival := <-gate.arrivals
+	close(freshArrival.release)
+	requireLeaderboard(t, "post-invalidation caller", <-freshDone, "250", `"ranking-fresh"`)
+	close(staleArrival.release)
+	<-staleDone
+
 	// Avatar LRU cache evicts the least-recently-used entry instead of wiping the whole cache.
 	lru := newAvatarLRUCache(2, 1024)
 	lru.Set("a", AvatarImage{Data: []byte("aaa")})

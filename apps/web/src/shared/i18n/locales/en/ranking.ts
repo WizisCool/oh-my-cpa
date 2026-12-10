@@ -58,6 +58,7 @@ export default {
   'ranking.table.participants_count': '{count} participants',
   'ranking.table.participants_one': '1 participant',
   'ranking.table.showing_of': 'Showing top {shown} of {total}',
+  'ranking.table.showing_matches': 'Showing {shown} of {total} matches',
   'ranking.table.loading_more': 'Loading more standings…',
   'ranking.table.load_more_error': 'Unable to load more standings',
   'ranking.table.empty_title': 'No standings yet',
