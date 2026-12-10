@@ -27,6 +27,7 @@ import {
 import { rowClickIntent } from '../../shared/types/rowSelection';
 import { isRecordBodyClick } from '../../shared/components/common/recordClick';
 import { maskedCredentialLabel, type OAuthWorkspaceRecord } from './oauthWorkspaceLogic';
+import { missingQuotaFallbackKey } from './credentialSections';
 import { QuotaLines, QuotaMetrics } from './QuotaGauges';
 import styles from './CredentialList.module.css';
 
@@ -264,13 +265,14 @@ function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, acti
     }
     : undefined;
   const hasLines = facts.quotaLines.length > 0;
+  const missingQuotaText = facts.explanation ?? t(missingQuotaFallbackKey(record, facts.isDisabled, 'list'));
   // Provider summary figures sit below the limit readings, or stand alone for a provider without any.
   const quota = hasLines || metrics.length > 0 ? (
     <>
       {hasLines && <QuotaLines lines={facts.quotaLines} provider={record.displayProvider} observedAtMS={record.quota?.observed_at_ms} isMuted={facts.isQuotaMuted} isRefreshing={facts.isRefreshing} nowMS={nowMS} owner={owner} />}
       {metrics.length > 0 && <QuotaMetrics metrics={metrics} isMuted={facts.isQuotaMuted} isStandalone={!hasLines} />}
     </>
-  ) : <span className={styles.missing}>{facts.explanation ?? t('omc.fleet_no_reading')}</span>;
+  ) : <span className={styles.missing} data-tip={missingQuotaText} data-tip-overflow="">{missingQuotaText}</span>;
   return (
     <m.div
       {...filterMotion}

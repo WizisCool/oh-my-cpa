@@ -24,6 +24,9 @@ export const PROVIDER_ICON_IDS: Record<string, string> = {
   meta: 'Meta',
   copilot: 'GithubCopilot',
   'github-copilot': 'GithubCopilot',
+  'google-ultra': 'Google',
+  google_ultra: 'Google',
+  'google-ai-ultra': 'Google',
   codebuddy: 'CodeBuddy',
   workbuddy: 'CodeBuddy',
   openai: 'OpenAI',
@@ -126,6 +129,8 @@ const COMMON_ALIASES: Record<string, string> = {
   '日日新': 'SenseNova',
   '深度求索': 'DeepSeek',
   'llama': 'Meta',
+  'google-ultra': 'Google',
+  'google-ai-ultra': 'Google',
   'google': 'Gemini',
   'anthropic': 'Claude',
   'claude': 'Claude',
@@ -233,6 +238,7 @@ function computeProviderIcon(f: string, n: string, url: string): string | undefi
 
   // Fallback by family
   if (f.includes('claude') || f.includes('anthropic')) return 'Claude';
+  if (f.includes('google-ultra') || f.includes('google_ultra') || f.includes('google-ai-ultra')) return 'Google';
   if (f.includes('gemini') || f.includes('google')) return 'Gemini';
   if (f.includes('codex')) return 'Codex';
   if (f.includes('antigravity')) return 'Antigravity';

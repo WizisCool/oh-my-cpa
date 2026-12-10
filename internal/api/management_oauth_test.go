@@ -559,6 +559,9 @@ func TestOAuthProviderRegistryWiring(t *testing.T) {
 	if flows["copilot"] != "device" || names["copilot"] != "GitHub Copilot" {
 		t.Fatalf("copilot provider = (%q, %q), want (device, GitHub Copilot)", flows["copilot"], names["copilot"])
 	}
+	if flows["google-ultra"] != "redirect" || names["google-ultra"] != "Google AI Ultra" {
+		t.Fatalf("google-ultra provider = (%q, %q), want (redirect, Google AI Ultra)", flows["google-ultra"], names["google-ultra"])
+	}
 	if flows["kimi"] != "device" || flows["codex"] != "redirect" {
 		t.Fatalf("existing providers changed flow: %#v", flows)
 	}
@@ -582,6 +585,9 @@ func TestOAuthProviderRegistryWiring(t *testing.T) {
 
 	if query := isWebUIFor("devin"); query != "true" {
 		t.Fatalf("devin is_webui = %q, want true", query)
+	}
+	if query := isWebUIFor("google-ultra"); query != "true" {
+		t.Fatalf("google-ultra is_webui = %q, want true", query)
 	}
 	if query := isWebUIFor("meta"); query != "" {
 		t.Fatalf("meta must not request the loopback callback, got is_webui=%q", query)

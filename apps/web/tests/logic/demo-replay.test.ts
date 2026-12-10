@@ -265,6 +265,9 @@ test('demo sandbox isolates provider, api key, routing, and reset state', async 
     },
     '/preferences': { preferences: {}, time_zone: { server_timezone: 'UTC' } },
     '/management/audit/events': { events: [], next_cursor: '' },
+    '/management/config': { scalars: {}, supported_keys: [], revision: 'demo-rev-1', safe_yaml: 'server:\n  port: 8317\n' },
+    '/management/config/source': { yaml: 'server:\n  port: 8317\n', revision: 'demo-rev-1', size_bytes: 20 },
+    '/management/config/backups': { backups: [], settings: { retention: 10 } },
   };
 
   const fetchBaseline = async (path: string) => {
@@ -424,6 +427,39 @@ test('demo sandbox isolates provider, api key, routing, and reset state', async 
     Date.now = realDateNow;
     unsubscribe();
   }
+
+  // Google AI Ultra config patch redacts client-secret in demo sandbox storage and starts a redirect flow
+  const ultraPatch = await interceptDemoRequest(
+    '/management/config',
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        changes: [
+          { path: ['oauth', 'providers', 'google-ultra', 'client-id'], value: 'demo-ultra-id' },
+          { path: ['oauth', 'providers', 'google-ultra', 'client-secret'], value: 'demo-ultra-raw-secret' },
+          { path: ['oauth', 'providers', 'google-ultra', 'client-version'], value: '1.0.0' },
+        ],
+      }),
+    },
+    fetchBaseline,
+  );
+  assert.ok(ultraPatch && ultraPatch.status === 200);
+  const ultraPatchBody = (await ultraPatch.json()) as { safe_yaml: string };
+  assert.ok(!ultraPatchBody.safe_yaml.includes('demo-ultra-raw-secret'), 'sandbox must never retain raw google-ultra client-secret');
+  assert.ok(ultraPatchBody.safe_yaml.includes('__OMCPA_UNCHANGED__'));
+  const ultraSourceRes = await interceptDemoRequest('/management/config/source', { method: 'GET' }, fetchBaseline);
+  assert.ok(ultraSourceRes && ultraSourceRes.status === 200);
+  const ultraSourceText = await ultraSourceRes.text();
+  assert.ok(!ultraSourceText.includes('demo-ultra-raw-secret'), 'stored config source must never retain raw google-ultra client-secret');
+  assert.ok(ultraSourceText.includes('__OMCPA_UNCHANGED__'));
+  const ultraStart = await interceptDemoRequest(
+    '/management/oauth/start',
+    { method: 'POST', body: JSON.stringify({ provider: 'google-ultra' }) },
+    fetchBaseline,
+  );
+  const ultraStarted = (await ultraStart!.json()) as { state: string; flow?: string; user_code?: string };
+  assert.equal(ultraStarted.flow, 'redirect');
+  assert.equal(ultraStarted.user_code, undefined);
 
   // Auth JSON upload & Vertex import are intercepted locally with zero secret retention
   const authUploadRes = await interceptDemoRequest(

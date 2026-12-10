@@ -23,6 +23,7 @@ import { isRecordBodyClick } from '../../shared/components/common/recordClick';
 import { rowClickIntent } from '../../shared/types/rowSelection';
 import { activityOf } from './fleetPresentation';
 import { maskedCredentialLabel, type OAuthWorkspaceRecord } from './oauthWorkspaceLogic';
+import { missingQuotaFallbackKey } from './credentialSections';
 import { ActivitySpark, QuotaLines, QuotaMetrics } from './QuotaGauges';
 import { MetaLine } from '../../shared/components/common/MetaLine';
 import type { QuotaCapacityOwner } from '../quota/QuotaCapacityButton';
@@ -158,7 +159,7 @@ function CredentialCard({ record, providerName, isSelected, isSelecting, nowMS, 
         {metrics.length > 0 && <QuotaMetrics metrics={metrics} isMuted={facts.isQuotaMuted} isStandalone={!hasLines} />}
         <CardResetSummary record={record} isMuted={facts.isQuotaMuted} isStandalone={!hasLines && metrics.length === 0} nowMS={nowMS} />
         {!hasLines && metrics.length === 0 && (
-          <span className={styles.quiet}>{facts.explanation ?? t('omc.quota_unobserved')}</span>
+          <span className={styles.quiet}>{facts.explanation ?? t(missingQuotaFallbackKey(record, facts.isDisabled, 'card'))}</span>
         )}
       </div>
 

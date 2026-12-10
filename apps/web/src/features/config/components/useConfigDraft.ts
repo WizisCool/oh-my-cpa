@@ -445,8 +445,9 @@ export function useConfigDraft() {
     }
   }, []);
 
-  const updateFieldInDoc = React.useCallback(
-    (field: ConfigFieldDefinition, value: unknown) => {
+  const updateFieldsInDoc = React.useCallback(
+    (updates: ReadonlyArray<readonly [ConfigFieldDefinition, unknown]>) => {
+      if (updates.length === 0) return;
       let currentDoc = docRef.current;
       if (!currentDoc) {
         try {
@@ -458,7 +459,9 @@ export function useConfigDraft() {
         }
       }
 
-      updateFieldWithBaseline(currentDoc, serverDocRef.current, field, value);
+      for (const [field, value] of updates) {
+        updateFieldWithBaseline(currentDoc, serverDocRef.current, field, value);
+      }
 
       // If after update, currentDoc is semantically identical to serverDoc across all fields and payload,
       // revert rawYaml completely back to serverYaml so no formatting artifacts trigger dirty!
@@ -473,6 +476,13 @@ export function useConfigDraft() {
       }
     },
     [toast, t],
+  );
+
+  const updateFieldInDoc = React.useCallback(
+    (field: ConfigFieldDefinition, value: unknown) => {
+      updateFieldsInDoc([[field, value]]);
+    },
+    [updateFieldsInDoc],
   );
 
   const getFieldValue = React.useCallback(
@@ -945,6 +955,7 @@ export function useConfigDraft() {
     isDirty,
     syncDocChanges,
     updateFieldInDoc,
+    updateFieldsInDoc,
     getFieldValue,
     saveMutation,
     validateTrigger,

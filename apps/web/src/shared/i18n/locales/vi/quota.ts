@@ -13,6 +13,8 @@ export default {
   'quota.window_weekly': 'Giới hạn tuần',
   'quota.window_monthly': 'Giới hạn tháng',
   'quota.window_credit_usage': 'Mức dùng credit',
+  'quota.bucket_tokens': 'Token',
+  'quota.bucket_requests': 'Yêu cầu',
   'quota.recovered': 'Đã khôi phục',
   'quota.status_normal': 'Bình thường',
   'quota.status_warning': 'Cảnh báo',

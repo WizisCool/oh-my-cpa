@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -916,4 +918,203 @@ func TestQuotaOverviewAndDetailRecomputeProviderAvailability(t *testing.T) {
 		t.Fatalf("WorkBuddy detail: HTTP %d, quota = %+v", wbResp.StatusCode, wbDetail.Quota)
 	}
 	assertWorkBuddyWindows(wbDetail.Quota.Windows)
+}
+
+func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
+	t.Parallel()
+	const managementKey = "management-secret"
+	const opaqueMarker = "ya29.synthetic-opaque-google-credential-marker"
+	now := time.Now().UTC().Truncate(time.Second)
+	resetTime := now.Add(14 * 24 * time.Hour).Format(time.RFC3339)
+
+	var (
+		mu                                        sync.Mutex
+		apiCallCount, refreshCount                int
+		gotURLs                                   []string
+		gotUserAgent, gotAPIClient, gotAuthHeader string
+		returnUnauthorized                        bool
+		returnOuterBadGateway                     bool
+	)
+
+	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer "+managementKey {
+			writer.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/v8/management/credentials":
+			_, _ = writer.Write([]byte(`{"files":[
+				{"id":"gu-1","name":"google-ultra-user@example.com.json","auth_index":"ultra-e2e-1","type":"google-ultra","provider":"google-ultra","disabled":false}
+			]}`))
+		case "/v8/management/config":
+			_, _ = writer.Write([]byte(`{"oauth":{"providers":{"google-ultra":{"client-version":"opencode/2.5.1"}}}}`))
+		case "/v8/management/routing/model-definitions/google-ultra":
+			_, _ = writer.Write([]byte(`{"channel":"google-ultra","models":[{"id":"gemini-4-hydrogen"},{"id":"gemini-4-neon"}]}`))
+		case "/v8/management/credentials/refresh":
+			mu.Lock()
+			refreshCount++
+			mu.Unlock()
+			_, _ = writer.Write([]byte(`{"ok":true}`))
+		case "/v8/management/requests/api-call":
+			var req struct {
+				AuthIndex string            `json:"auth_index"`
+				Method    string            `json:"method"`
+				URL       string            `json:"url"`
+				Header    map[string]string `json:"header"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&req); err != nil {
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			apiCallCount++
+			gotURLs = append(gotURLs, req.URL)
+			gotUserAgent = req.Header["User-Agent"]
+			gotAPIClient = req.Header["x-goog-api-client"]
+			gotAuthHeader = req.Header["Authorization"]
+			fail401 := returnUnauthorized
+			failOuter502 := returnOuterBadGateway
+			mu.Unlock()
+			if failOuter502 {
+				writer.WriteHeader(http.StatusBadGateway)
+				_, _ = writer.Write([]byte(`{"error":"outer gateway body ` + opaqueMarker + `"}`))
+				return
+			}
+			if fail401 {
+				_, _ = writer.Write([]byte(`{"status_code":401,"header":{"content-type":["application/json"]},"body":{"error":{"code":401,"message":"UNAUTHENTICATED ` + opaqueMarker + `"}}}`))
+				return
+			}
+			if req.URL == quota.GoogleUltraUsageURL("gemini-4-hydrogen") {
+				_, _ = writer.Write([]byte(`{"status_code":200,"header":{"content-type":["application/json"]},"body":{"quotaItems":[{"type":"TOKENS","resetTime":"` + resetTime + `"}]}}`))
+				return
+			}
+			_, _ = writer.Write([]byte(`{"status_code":200,"header":{"content-type":["application/json"]},"body":{"quotaItems":[{"type":"TOKENS","resetTime":"` + resetTime + `","remainingPercentage":82.4}]}}`))
+		default:
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	defer cpaServer.Close()
+
+	handler := testHandler(t, "")
+	appServer := httptest.NewServer(handler.Router())
+	defer appServer.Close()
+
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, nonce, err := cipher.Encrypt([]byte(managementKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.UpsertInstance(context.Background(), domain.CPAInstance{
+		ID:                      "default",
+		Name:                    "Default",
+		BaseURL:                 cpaServer.URL,
+		UsageAddr:               strings.TrimPrefix(cpaServer.URL, "http://"),
+		ManagementKeyCiphertext: ciphertext,
+		ManagementKeyNonce:      nonce,
+		CreatedAt:               now,
+		UpdatedAt:               now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	client := signedInClient(t, appServer.URL+"/api/auth/login", managementKey)
+	resp, payload := doJSON(t, client, http.MethodPost, appServer.URL+"/api/v1/management/quota/refresh", `{"auth_index":"ultra-e2e-1"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("refresh status = %d, payload = %s", resp.StatusCode, string(payload))
+	}
+
+	mu.Lock()
+	gotCalls, gotRefreshes := apiCallCount, refreshCount
+	snapURLs := append([]string(nil), gotURLs...)
+	snapUA, snapClient, snapAuth := gotUserAgent, gotAPIClient, gotAuthHeader
+	mu.Unlock()
+
+	if gotCalls != 2 || gotRefreshes != 0 {
+		t.Fatalf("apiCallCount=%d refreshCount=%d, want 2 and 0", gotCalls, gotRefreshes)
+	}
+	wantURLs := []string{
+		quota.GoogleUltraUsageURL("gemini-4-hydrogen"),
+		quota.GoogleUltraUsageURL("gemini-4-neon"),
+	}
+	if !slices.Equal(snapURLs, wantURLs) {
+		t.Fatalf("urls = %v, want %v", snapURLs, wantURLs)
+	}
+	if snapAuth != "Bearer $TOKEN$" || snapUA != "opencode/2.5.1" || snapClient != "opencode/2.5.1" {
+		t.Fatalf("headers = auth:%q ua:%q api-client:%q", snapAuth, snapUA, snapClient)
+	}
+
+	var refreshed struct {
+		Quota quota.NormalizedQuota `json:"quota"`
+	}
+	if err := json.Unmarshal(payload, &refreshed); err != nil {
+		t.Fatalf("decode refresh response: %v", err)
+	}
+	// gemini-4-hydrogen is exhausted (Proto3 omitted zero) while gemini-4-neon has 82.4% remaining:
+	// independent_pools must mark the credential warning with ExhaustedPools=["gemini-4-hydrogen"].
+	if refreshed.Quota.Provider != "google-ultra" || refreshed.Quota.Status != "warning" {
+		t.Fatalf("refreshed quota = %+v", refreshed.Quota)
+	}
+	if !slices.Equal(refreshed.Quota.ExhaustedPools, []string{"gemini-4-hydrogen"}) {
+		t.Fatalf("ExhaustedPools = %v, want [gemini-4-hydrogen]", refreshed.Quota.ExhaustedPools)
+	}
+	if refreshed.Quota.Plan == nil || refreshed.Quota.Plan.PlanLabel != "Google AI Ultra" {
+		t.Fatalf("plan = %+v", refreshed.Quota.Plan)
+	}
+	if len(refreshed.Quota.Windows) != 2 || refreshed.Quota.Windows[0].Scope != "group" || refreshed.Quota.Windows[0].PeriodHours != nil || *refreshed.Quota.Windows[0].RemainingPercent != 0 || *refreshed.Quota.Windows[1].RemainingPercent != 82.4 {
+		t.Fatalf("windows = %+v", refreshed.Quota.Windows)
+	}
+	if !refreshed.Quota.Capabilities.RefreshSupported || refreshed.Quota.Capabilities.AutoPauseSupported {
+		t.Fatalf("capabilities = %+v", refreshed.Quota.Capabilities)
+	}
+
+	// An upstream 401 fails read-only without mutating credential tokens or echoing opaque upstream messages.
+	mu.Lock()
+	returnUnauthorized = true
+	mu.Unlock()
+
+	resp401, payload401 := doJSON(t, client, http.MethodPost, appServer.URL+"/api/v1/management/quota/refresh", `{"auth_index":"ultra-e2e-1"}`)
+	if resp401.StatusCode != http.StatusOK {
+		t.Fatalf("401 refresh status = %d, payload = %s", resp401.StatusCode, string(payload401))
+	}
+	if strings.Contains(string(payload401), opaqueMarker) {
+		t.Fatalf("quota refresh response leaked opaque upstream error message: %s", string(payload401))
+	}
+	mu.Lock()
+	afterRefreshes := refreshCount
+	mu.Unlock()
+	if afterRefreshes != 0 {
+		t.Fatalf("quota refresh must not invoke CPA credentials/refresh on 401; got %d calls", afterRefreshes)
+	}
+	attempts, err := handler.repo.GetQuotaRefreshAttempts(context.Background(), []string{"ultra-e2e-1"})
+	if err != nil {
+		t.Fatalf("get refresh attempts: %v", err)
+	}
+	if attempt, ok := attempts["ultra-e2e-1"]; !ok || attempt.Outcome != "failed" || strings.Contains(attempt.Error, opaqueMarker) {
+		t.Fatalf("persisted attempt missing or leaked opaque marker: ok=%v attempt=%+v", ok, attempt)
+	}
+
+	// An outer HTTP 502 from CPA /requests/api-call must not leak its response body into the response or persisted attempt.
+	mu.Lock()
+	returnUnauthorized = false
+	returnOuterBadGateway = true
+	mu.Unlock()
+
+	resp502, payload502 := doJSON(t, client, http.MethodPost, appServer.URL+"/api/v1/management/quota/refresh", `{"auth_index":"ultra-e2e-1"}`)
+	if resp502.StatusCode != http.StatusOK {
+		t.Fatalf("502 refresh status = %d, payload = %s", resp502.StatusCode, string(payload502))
+	}
+	if strings.Contains(string(payload502), opaqueMarker) {
+		t.Fatalf("outer 502 quota refresh response leaked CPA body: %s", string(payload502))
+	}
+	attempts502, err := handler.repo.GetQuotaRefreshAttempts(context.Background(), []string{"ultra-e2e-1"})
+	if err != nil {
+		t.Fatalf("get refresh attempts after 502: %v", err)
+	}
+	if attempt, ok := attempts502["ultra-e2e-1"]; !ok || attempt.Outcome != "failed" || !strings.Contains(attempt.Error, "502") || strings.Contains(attempt.Error, opaqueMarker) {
+		t.Fatalf("persisted 502 attempt invalid or leaked body: ok=%v attempt=%+v", ok, attempt)
+	}
 }

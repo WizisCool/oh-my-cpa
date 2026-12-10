@@ -430,9 +430,11 @@ func isSensitivePath(path []string) bool {
 		return true
 	default:
 		// `api-key` is an upstream provider credential wherever it appears (under
-		// each `api-keys.<family>` entry in v8). The caller keys at
-		// `access.api-keys` stay readable: the key page lists and reveals them.
-		if strings.HasSuffix(joined, ".secret-key") || strings.HasSuffix(joined, ".key") || strings.HasSuffix(joined, ".api-key") {
+		// each `api-keys.<family>` entry in v8), and `client-secret` holds an
+		// OAuth client secret (e.g. `oauth.providers.google-ultra.client-secret`).
+		// The caller keys at `access.api-keys` stay readable: the key page lists
+		// and reveals them.
+		if strings.HasSuffix(joined, ".secret-key") || strings.HasSuffix(joined, ".key") || strings.HasSuffix(joined, ".api-key") || strings.HasSuffix(joined, ".client-secret") {
 			return true
 		}
 		// A Codex live-media-relay ICE server carries TURN secrets beside its

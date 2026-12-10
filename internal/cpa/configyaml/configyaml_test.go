@@ -171,6 +171,52 @@ func TestSanitizeSafeYAMLRedactsServerGithubToken(t *testing.T) {
 	}
 }
 
+func TestSanitizeSafeYAMLRedactsOAuthClientSecret(t *testing.T) {
+	t.Parallel()
+	original := `oauth:
+  providers:
+    google-ultra:
+      client-id: "1234567890.apps.googleusercontent.com"
+      client-secret: "GOCSPX-top-secret-value"
+      client-version: "1.2.3"
+`
+
+	safe, err := SanitizeSafeYAML(original)
+	if err != nil {
+		t.Fatalf("SanitizeSafeYAML failed: %v", err)
+	}
+	if strings.Contains(safe, "GOCSPX-top-secret-value") {
+		t.Fatalf("safe YAML leaked google-ultra client-secret: %s", safe)
+	}
+	if !strings.Contains(safe, UnchangedSentinel) {
+		t.Fatalf("safe YAML missing sentinel %q: %s", UnchangedSentinel, safe)
+	}
+	if !strings.Contains(safe, "1234567890.apps.googleusercontent.com") || !strings.Contains(safe, "1.2.3") {
+		t.Fatalf("safe YAML unexpectedly altered non-secret google-ultra fields: %s", safe)
+	}
+
+	restored, err := RestoreSentinels(safe, original)
+	if err != nil {
+		t.Fatalf("RestoreSentinels failed: %v", err)
+	}
+	if !strings.Contains(restored, "GOCSPX-top-secret-value") || strings.Contains(restored, UnchangedSentinel) {
+		t.Fatalf("RestoreSentinels did not restore client-secret: %s", restored)
+	}
+
+	replaced, err := RestoreSentinels(strings.Replace(safe, UnchangedSentinel, "GOCSPX-rotated-secret", 1), original)
+	if err != nil {
+		t.Fatalf("RestoreSentinels failed on replacement: %v", err)
+	}
+	if !strings.Contains(replaced, "GOCSPX-rotated-secret") {
+		t.Fatalf("RestoreSentinels did not keep replaced client-secret: %s", replaced)
+	}
+
+	scrubbed := ScrubStoredSecrets("upstream rejected GOCSPX-top-secret-value", original)
+	if strings.Contains(scrubbed, "GOCSPX-top-secret-value") || !strings.Contains(scrubbed, SCRUBBED_SECRET_TEXT) {
+		t.Fatalf("ScrubStoredSecrets failed to scrub client-secret: %q", scrubbed)
+	}
+}
+
 func TestSanitizeSafeYAMLRedactsSchemelessAndNestedProxyCredentials(t *testing.T) {
 	t.Parallel()
 	original := `proxy-url: user:pass@proxy.example.test:8080?token=secret

@@ -13,13 +13,15 @@ import {
   normalizeOAuthFlow,
   normalizeOAuthStatus,
   resolveClaudeOAuthScope,
+  resolveGoogleUltraOAuthConfig,
   resolveStartedOAuthFlow,
   resolveXaiCallback,
   validateDevinCallback,
+  validateGoogleUltraCallback,
 } from '../../src/features/oauth/oauthProviderLogic.ts';
 import { storeListingsByPluginId } from '../../src/features/plugins/components/pluginStoreLogic.ts';
 import type { PluginItem, StorePluginItem } from '../../src/shared/types/plugin.ts';
-import { BUILTIN_OAUTH_IDS, OAUTH_PROVIDER_PATTERN, pluginOAuthProviderTitles } from '../../src/shared/types/pluginOAuthProviders.ts';
+import { BUILTIN_OAUTH_IDS, OAUTH_PROVIDER_PATTERN, pluginMultiPortalKeys, pluginOAuthProviderTitles } from '../../src/shared/types/pluginOAuthProviders.ts';
 import { providerDisplayName } from '../../src/shared/types/providerMetadata.ts';
 
 test('Registry: provider ids are unique, routable and consistent with the lookup', () => {
@@ -63,7 +65,57 @@ test('Registry: the Devin, Meta Muse and GitHub Copilot adapters are registered'
   assert.equal(copilot?.requiresExplicitCancel, undefined, 'a device flow is restartable by design');
   assert.equal(copilot?.callback, undefined);
 
+  const googleUltra = lookupOAuthProvider('GOOGLE-ULTRA');
+  assert.equal(googleUltra?.id, 'google-ultra');
+  assert.equal(googleUltra?.iconId, 'Google');
+  assert.equal(googleUltra?.flow, 'manual-callback');
+  assert.equal(googleUltra?.keyBase, 'google_ultra');
+  assert.equal(googleUltra?.requiresExplicitCancel, true, 'Google AI Ultra holds one loopback attempt at a time');
+  assert.equal(typeof googleUltra?.callback?.validate, 'function');
+
   assert.equal(lookupOAuthProvider('not-a-provider'), undefined);
+});
+
+test('Google AI Ultra callback validation and prerequisite YAML inspection', () => {
+  const state = 'ultra-state-42';
+  assert.equal(
+    validateGoogleUltraCallback(`http://127.0.0.1:8787/oauth2callback?code=auth-code&state=${state}`, state),
+    undefined,
+  );
+  assert.equal(
+    validateGoogleUltraCallback(`https://proxy.example.test/google-ultra/callback?error=access_denied&state=${state}`, state),
+    undefined,
+  );
+  assert.equal(
+    validateGoogleUltraCallback(`http://127.0.0.1:8787/oauth2callback?code=auth-code&state=stale-state`, state),
+    'state_mismatch',
+  );
+  assert.equal(validateGoogleUltraCallback(`http://127.0.0.1:8787/oauth2callback?state=${state}`, state), 'invalid');
+  assert.equal(validateGoogleUltraCallback('ftp://127.0.0.1:8787/oauth2callback?code=1&state=' + state, state), 'invalid');
+
+  assert.equal(resolveGoogleUltraOAuthConfig(undefined), undefined);
+  assert.deepEqual(resolveGoogleUltraOAuthConfig('server:\n  port: 8317\n'), {
+    isConfigured: false,
+    missingFields: ['client-id', 'client-secret', 'client-version'],
+  });
+  assert.deepEqual(
+    resolveGoogleUltraOAuthConfig(
+      'oauth:\n  providers:\n    google-ultra:\n      client-id: my-client-id\n      client-secret: __OMCPA_UNCHANGED__\n',
+    ),
+    {
+      isConfigured: false,
+      missingFields: ['client-version'],
+    },
+  );
+  assert.deepEqual(
+    resolveGoogleUltraOAuthConfig(
+      'oauth:\n  providers:\n    google-ultra:\n      client-id: my-client-id\n      client-secret: __OMCPA_UNCHANGED__\n      client-version: 1.2.3\n',
+    ),
+    {
+      isConfigured: true,
+      missingFields: [],
+    },
+  );
 });
 
 test('normalizeOAuthFlow: unknown labels keep the declared flow', () => {
@@ -249,6 +301,16 @@ test('provider choices keep built-ins, plugin ids and disabled discovery separat
       oauth_providers: ['copilot'],
     }),
     plugin({
+      id: 'google-ultra-plugin',
+      metadata: { name: 'Duplicate Google Ultra' },
+      enabled: true,
+      effective_enabled: true,
+      registered: true,
+      supports_oauth: true,
+      oauth_provider: 'google-ultra',
+      oauth_providers: ['google-ultra', 'google-ai-ultra'],
+    }),
+    plugin({
       id: 'duplicate-auth', enabled: true, effective_enabled: true, supports_oauth: true,
       oauth_providers: ['iflow-international'],
     }),
@@ -266,6 +328,17 @@ test('provider choices keep built-ins, plugin ids and disabled discovery separat
   assert.deepEqual(choices.map((choice) => choice.id), ['iflow', 'iflow-international', 'legacy-login', 'legacy-id', 'portal-one', 'portal-two']);
   assert.equal(choices[0].pluginId, 'iflow-auth');
   assert.equal(choices[0].logo, 'data:image/svg+xml,fixture');
+  assert.equal(
+    pluginMultiPortalKeys([
+      plugin({
+        id: 'google-alias-mixed',
+        supports_oauth: true,
+        oauth_providers: ['google-ai-ultra', 'custom-only'],
+      }),
+    ]).size,
+    0,
+    'built-in alias google-ai-ultra must not count toward multi-portal plugin classification',
+  );
   assert.equal(choices[0].callback?.errorKeys.missingState, 'oauth.missing_state');
   assert.equal(choices[1].pluginId, 'iflow-auth');
   assert.equal(choices[1].logo, choices[0].logo);

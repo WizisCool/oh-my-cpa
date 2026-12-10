@@ -270,3 +270,19 @@ export function credentialStatusOf(record: OAuthWorkspaceRecord, isDisabled: boo
       return status('success', 'quota.status_normal');
   }
 }
+
+/**
+ * The fallback label key a list row or card uses when a credential carries no quota windows or
+ * summary metrics and no blocking explanation supersedes it. A read that succeeded without
+ * publishing a window stays distinct from an unread credential.
+ */
+export function missingQuotaFallbackKey(
+  record: Pick<OAuthWorkspaceRecord, 'quota'>,
+  isDisabled: boolean,
+  view: 'list' | 'card',
+): MessageKey {
+  if (!isDisabled && record.quota?.status === 'unpublished') {
+    return 'quota.usage_not_published';
+  }
+  return view === 'list' ? 'omc.fleet_no_reading' : 'omc.quota_unobserved';
+}

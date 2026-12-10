@@ -113,12 +113,28 @@ var OAuthProviders = []OAuthProvider{
 		Description: "GitHub Copilot device code / OAuth flow",
 		Flow:        OAuthFlowDevice,
 	},
+	{
+		ID:                   "google-ultra",
+		Name:                 "Google AI Ultra",
+		Description:          "Google AI Ultra OAuth flow; requires oauth.providers.google-ultra credentials and lands on CPA's loopback callback",
+		Flow:                 OAuthFlowRedirect,
+		UsesLoopbackCallback: true,
+	},
+}
+
+func canonicalOAuthProviderAlias(id string) string {
+	switch normalized := strings.ToLower(strings.TrimSpace(id)); normalized {
+	case "google_ultra", "google-ai-ultra":
+		return "google-ultra"
+	default:
+		return normalized
+	}
 }
 
 // loginProviderFor is the `provider` query value CPA's shared login endpoint
 // expects for a console provider id; a plugin provider passes through unchanged.
 func loginProviderFor(id string) string {
-	normalized := strings.ToLower(strings.TrimSpace(id))
+	normalized := canonicalOAuthProviderAlias(id)
 	if registered, ok := LookupOAuthProvider(normalized); ok && registered.LoginProvider != "" {
 		return registered.LoginProvider
 	}
@@ -129,7 +145,7 @@ func loginProviderFor(id string) string {
 // Plugin-registered providers are absent by design; callers must keep working
 // when the lookup fails.
 func LookupOAuthProvider(id string) (OAuthProvider, bool) {
-	normalized := strings.ToLower(strings.TrimSpace(id))
+	normalized := canonicalOAuthProviderAlias(id)
 	for _, provider := range OAuthProviders {
 		if provider.ID == normalized {
 			return provider, true

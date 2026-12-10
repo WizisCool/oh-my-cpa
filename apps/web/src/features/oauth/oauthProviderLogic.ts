@@ -3,10 +3,10 @@ import { getFieldSemanticValue } from '../config/components/configDirty';
 import { collectPluginPages } from '../plugins/components/pluginPages';
 import { installedPluginOrigin } from '../plugins/components/pluginStoreLogic';
 import { resolveCredentialMark, type BrandMark } from '../../shared/types/brandMark';
-import { ALL_CONFIG_FIELDS } from '../../shared/types/configSchema';
+import { ALL_CONFIG_FIELDS, type ConfigFieldDefinition } from '../../shared/types/configSchema';
 import type { MessageKey, TFunc } from '../../shared/i18n';
 import type { PluginItem, StorePluginItem } from '../../shared/types/plugin';
-import { BUILTIN_OAUTH_IDS, pluginOAuthProviderIds, pluginOAuthProviderLogos, pluginPortalTitles } from '../../shared/types/pluginOAuthProviders';
+import { BUILTIN_OAUTH_IDS, isBuiltinOAuthId, pluginOAuthProviderIds, pluginOAuthProviderLogos, pluginPortalTitles } from '../../shared/types/pluginOAuthProviders';
 
 /**
  * The OAuth provider contract for the console: which authorizations exist, how
@@ -54,7 +54,7 @@ export interface OAuthCallbackRules {
  * They are written out rather than composed from `keyBase` so that renaming a provider's copy is a
  * compile error in this table instead of a card that renders an id.
  */
-export type BuiltinOAuthKeyBase = 'kimi' | 'kimi_ai' | 'codex' | 'anthropic' | 'antigravity' | 'xai' | 'devin' | 'meta' | 'copilot';
+export type BuiltinOAuthKeyBase = 'kimi' | 'kimi_ai' | 'codex' | 'anthropic' | 'antigravity' | 'xai' | 'devin' | 'meta' | 'copilot' | 'google_ultra';
 
 const OAUTH_COPY: Record<BuiltinOAuthKeyBase, { title: MessageKey; hint: MessageKey; login: MessageKey }> = {
   kimi: { title: 'oauth.kimi_title', hint: 'oauth.kimi_hint', login: 'oauth.kimi_login' },
@@ -66,6 +66,7 @@ const OAUTH_COPY: Record<BuiltinOAuthKeyBase, { title: MessageKey; hint: Message
   devin: { title: 'oauth.devin_title', hint: 'oauth.devin_hint', login: 'oauth.devin_login' },
   meta: { title: 'oauth.meta_title', hint: 'oauth.meta_hint', login: 'oauth.meta_login' },
   copilot: { title: 'oauth.copilot_title', hint: 'oauth.copilot_hint', login: 'oauth.copilot_login' },
+  google_ultra: { title: 'oauth.google_ultra_title', hint: 'oauth.google_ultra_hint', login: 'oauth.google_ultra_login' },
 };
 
 export interface OAuthProviderDefinition {
@@ -192,17 +193,7 @@ export function resolveXaiCallback(input: string, expectedState?: string): strin
   return callbackUrl.toString();
 }
 
-/**
- * validateDevinCallback judges a pasted Devin redirect.
- *
- * Devin's redirect target is a loopback address on the CPA host, so a remote
- * browser shows a page it cannot load and the operator has to copy the URL out
- * of the address bar. That paste is the only thing carrying the code, and it is
- * also the only place the attempt's state can be checked: nothing is inferred
- * and no URL is manufactured, so a URL from an earlier attempt is refused
- * instead of being submitted against the live session.
- */
-export function validateDevinCallback(input: string, expectedState?: string): OAuthCallbackError | undefined {
+function validateLoopbackOAuthCallback(input: string, expectedState?: string): OAuthCallbackError | undefined {
   let url: URL;
   try {
     url = new URL(input.trim());
@@ -222,6 +213,29 @@ export function validateDevinCallback(input: string, expectedState?: string): OA
     return 'state_mismatch';
   }
   return undefined;
+}
+
+/**
+ * validateDevinCallback judges a pasted Devin redirect.
+ *
+ * Devin's redirect target is a loopback address on the CPA host, so a remote
+ * browser shows a page it cannot load and the operator has to copy the URL out
+ * of the address bar. That paste is the only thing carrying the code, and it is
+ * also the only place the attempt's state can be checked: nothing is inferred
+ * and no URL is manufactured, so a URL from an earlier attempt is refused
+ * instead of being submitted against the live session.
+ */
+export function validateDevinCallback(input: string, expectedState?: string): OAuthCallbackError | undefined {
+  return validateLoopbackOAuthCallback(input, expectedState);
+}
+
+/**
+ * validateGoogleUltraCallback judges a pasted Google AI Ultra loopback redirect
+ * (`http://127.0.0.1:8787/oauth2callback`), requiring an http(s) URL carrying
+ * the live session's exact `state` and a `code`, `error`, or `error_description`.
+ */
+export function validateGoogleUltraCallback(input: string, expectedState?: string): OAuthCallbackError | undefined {
+  return validateLoopbackOAuthCallback(input, expectedState);
 }
 
 /**
@@ -324,6 +338,23 @@ export const BUILTIN_OAUTH_PROVIDERS: OAuthProviderDefinition[] = [
     iconId: 'GithubCopilot',
     keyBase: 'copilot',
     flow: 'device',
+  },
+  {
+    id: 'google-ultra',
+    iconId: 'Google',
+    keyBase: 'google_ultra',
+    flow: 'manual-callback',
+    requiresExplicitCancel: true,
+    callback: {
+      validate: validateGoogleUltraCallback,
+      errorKeys: {
+        invalid: 'oauth.google_ultra_callback_invalid',
+        stateMismatch: 'oauth.google_ultra_callback_state_mismatch',
+        missingState: 'oauth.missing_state',
+        hintKey: 'oauth.google_ultra_callback_hint',
+        placeholderKey: 'oauth.google_ultra_callback_placeholder',
+      },
+    },
   },
 ];
 
@@ -433,7 +464,7 @@ export function pluginOAuthProviderChoices(
     const pluginPageRoute = pages.find((page) => page.pluginId === plugin.id)?.route;
     const isOmcPlugin = installedPluginOrigin(catalog?.get(plugin.id)) === 'omc';
     for (const providerId of providerIds) {
-      if (seen.has(providerId)) continue;
+      if (isBuiltinOAuthId(providerId) || seen.has(providerId)) continue;
       seen.add(providerId);
       const title = portalTitle(providerId);
       choices.push({
@@ -513,6 +544,50 @@ export function resolveClaudeOAuthScope(
     return {
       includesCreateApiKey,
       scopeText: includesCreateApiKey ? CLAUDE_OAUTH_DEFAULT_SCOPES : CLAUDE_OAUTH_USER_SCOPES,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export type GoogleUltraConfigKey = 'client-id' | 'client-secret' | 'client-version';
+
+export interface GoogleUltraOAuthConfigStatus {
+  isConfigured: boolean;
+  missingFields: GoogleUltraConfigKey[];
+}
+
+const GOOGLE_ULTRA_CONFIG_FIELDS: readonly { key: GoogleUltraConfigKey; field: ConfigFieldDefinition | undefined }[] = [
+  { key: 'client-id', field: ALL_CONFIG_FIELDS.find((field) => field.id === 'googleUltraClientId') },
+  { key: 'client-secret', field: ALL_CONFIG_FIELDS.find((field) => field.id === 'googleUltraClientSecret') },
+  { key: 'client-version', field: ALL_CONFIG_FIELDS.find((field) => field.id === 'googleUltraClientVersion') },
+];
+
+/**
+ * Checks whether all three required `oauth.providers.google-ultra` fields are populated
+ * in the redacted configuration YAML (a stored `client-secret` reads as `__OMCPA_UNCHANGED__`).
+ * Returns `undefined` when the configuration is unavailable or malformed.
+ */
+export function resolveGoogleUltraOAuthConfig(
+  safeYaml: string | undefined,
+): GoogleUltraOAuthConfigStatus | undefined {
+  if (safeYaml === undefined) return undefined;
+  try {
+    const doc = parseDocument(safeYaml);
+    if (doc.errors.length > 0) return undefined;
+    const missingFields: GoogleUltraConfigKey[] = [];
+    for (const { key, field } of GOOGLE_ULTRA_CONFIG_FIELDS) {
+      if (!field) continue;
+      const value = getFieldSemanticValue(doc, field);
+      const isPopulated = value !== null && value !== undefined && typeof value !== 'object'
+        && String(value).trim().length > 0;
+      if (!isPopulated) {
+        missingFields.push(key);
+      }
+    }
+    return {
+      isConfigured: missingFields.length === 0,
+      missingFields,
     };
   } catch {
     return undefined;

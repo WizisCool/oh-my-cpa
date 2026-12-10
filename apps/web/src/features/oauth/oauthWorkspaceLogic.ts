@@ -173,6 +173,7 @@ const BUILTIN_SIGN_IN_IDS: Record<string, string> = {
   devin: 'devin',
   meta: 'meta',
   copilot: 'copilot',
+  'google-ultra': 'google-ultra',
 };
 
 const NO_PORTAL_KEYS: ReadonlySet<string> = new Set();

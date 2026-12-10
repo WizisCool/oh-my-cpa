@@ -272,6 +272,7 @@
   }
   .settings-toggle-row:not(:has(> .settings-toggle-control > [role='switch']):not(:has(> .settings-toggle-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden'])))) > .settings-toggle-control:is(
     .is-string,
+    .is-secret,
     .is-string_list,
     .is-string_map,
     .is-pattern_rules,
@@ -1161,10 +1162,82 @@
   color: var(--danger);
   line-height: var(--leading-normal);
 }
+.secret-field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.secret-field-input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.secret-field-cleared {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  background: var(--thread-field);
+  box-shadow: var(--shadow-well);
+  font-size: var(--text-body);
+  color: var(--muted);
+}
+.secret-field-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.settings-group-head.has-preset {
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.google-ultra-preset-select {
+  min-width: 196px;
+  max-width: 100%;
+}
+.google-ultra-preset-prefix {
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.google-ultra-preset-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+}
+.google-ultra-preset-name {
+  font-size: var(--text-body);
+  color: var(--fg);
+  white-space: nowrap;
+}
+.google-ultra-preset-version {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--muted);
+  white-space: nowrap;
+}
 @media (max-width: 640px) {
-  .server-id-row {
+  .settings-group-head.has-preset .section-head-extra {
+    width: 100%;
+  }
+  .google-ultra-preset-select {
+    width: 100%;
+    min-width: 0;
+  }
+  .server-id-row,
+  .secret-field-row {
     flex-direction: column;
     align-items: stretch;
+  }
+  .secret-field-actions {
+    justify-content: flex-end;
   }
   .server-id-readout {
     flex: none;

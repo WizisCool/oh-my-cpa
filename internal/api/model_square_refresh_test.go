@@ -266,8 +266,8 @@ func TestModelCatalogRefreshRequiresSessionOriginAndAudit(t *testing.T) {
 
 func TestSafeModelCatalogProvidersIncludesCopilot(t *testing.T) {
 	t.Parallel()
-	got := safeModelCatalogProviders([]string{"copilot", "claude", "unknown-secret-channel"})
-	if !slices.Equal(got, []string{"claude", "copilot"}) {
-		t.Fatalf("safeModelCatalogProviders = %v, want [claude copilot]", got)
+	got := safeModelCatalogProviders([]string{"copilot", "google-ultra", "claude", "unknown-secret-channel"})
+	if !slices.Equal(got, []string{"claude", "copilot", "google-ultra"}) {
+		t.Fatalf("safeModelCatalogProviders = %v, want [claude copilot google-ultra]", got)
 	}
 }

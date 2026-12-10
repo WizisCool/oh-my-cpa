@@ -12,11 +12,14 @@ import (
 
 func sameOAuthProvider(left, right string) bool {
 	normalize := func(value string) string {
-		value = strings.ToLower(strings.TrimSpace(value))
-		if value == "anthropic" {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "anthropic":
 			return "claude"
+		case "google_ultra", "google-ai-ultra":
+			return "google-ultra"
+		default:
+			return strings.ToLower(strings.TrimSpace(value))
 		}
-		return value
 	}
 	return normalize(left) == normalize(right)
 }

@@ -22,7 +22,13 @@ import { useT } from '../../shared/i18n';
 import { isDemoMode } from '../../shared/types/demoMode';
 import { copyText } from '../../shared/utils/clipboard';
 import { ProviderBrandIcon } from '../../shared/components/LobeIcon';
-import { oauthProviderGroups, resolveClaudeOAuthScope, type OAuthProviderChoice, type OAuthProviderGroup } from './oauthProviderLogic';
+import {
+  oauthProviderGroups,
+  resolveClaudeOAuthScope,
+  resolveGoogleUltraOAuthConfig,
+  type OAuthProviderChoice,
+  type OAuthProviderGroup,
+} from './oauthProviderLogic';
 import type { OAuthSessionsController } from './useOAuthSessions';
 import styles from './OAuthConnectPanel.module.css';
 import { useToast } from '../../shared/components/feedback';
@@ -96,15 +102,23 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
   const isError = session?.status === 'error';
   const hasStarted = Boolean(session?.url || isWaiting || isSuccess || isError);
   const isClaude = choice?.id === 'anthropic';
-  const claudeConfigQuery = useQuery({
+  const isGoogleUltra = choice?.id === 'google-ultra';
+  const managementConfigQuery = useQuery({
     queryKey: ['management-config'],
     queryFn: () => api.getConfigScalars(),
-    enabled: open && isClaude,
+    enabled: open && (isClaude || isGoogleUltra),
     staleTime: 60000,
   });
   const claudeScope = React.useMemo(
-    () => (isClaude ? resolveClaudeOAuthScope(claudeConfigQuery.data?.safe_yaml, session?.url) : undefined),
-    [isClaude, claudeConfigQuery.data?.safe_yaml, session?.url],
+    () => (isClaude ? resolveClaudeOAuthScope(managementConfigQuery.data?.safe_yaml, session?.url) : undefined),
+    [isClaude, managementConfigQuery.data?.safe_yaml, session?.url],
+  );
+  const googleUltraConfig = React.useMemo(
+    () => (isGoogleUltra ? resolveGoogleUltraOAuthConfig(managementConfigQuery.data?.safe_yaml) : undefined),
+    [isGoogleUltra, managementConfigQuery.data?.safe_yaml],
+  );
+  const isGoogleUltraUnconfigured = Boolean(
+    isGoogleUltra && !isDemo && googleUltraConfig && !googleUltraConfig.isConfigured,
   );
 
   const target = session?.recoveryTarget ?? recoveryTarget;
@@ -128,14 +142,14 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
     && !isWaiting;
 
   const startAuthorization = () => {
-    if (!choice || isStartBlocked || (target && !isRecoverySupported)) return;
+    if (!choice || isStartBlocked || isGoogleUltraUnconfigured || (target && !isRecoverySupported)) return;
     const selectedProxy = proxyUrl.trim();
     setProxyUrl('');
     void sessions.start(choice.id, selectedProxy || undefined, target ? { ...target, verify: shouldVerify } : undefined);
   };
 
   const useDefaultRoute = () => {
-    if (!choice || (target && !isRecoverySupported)) return;
+    if (!choice || isGoogleUltraUnconfigured || (target && !isRecoverySupported)) return;
     setProxyUrl('');
     void sessions.startDefaultRoute(choice.id, target ? { ...target, verify: shouldVerify } : undefined);
   };
@@ -306,6 +320,29 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
               </div>
             )}
 
+            {isGoogleUltraUnconfigured && googleUltraConfig && (
+              <Notice
+                tone="warning"
+                data-testid="google-ultra-config-notice"
+                title={t('oauth.google_ultra_config_required_title')}
+                description={t('oauth.google_ultra_config_required_desc', {
+                  fields: googleUltraConfig.missingFields.join(', '),
+                })}
+                action={(
+                  <Button
+                    size="sm"
+                    data-testid="google-ultra-open-config"
+                    onClick={() => {
+                      onClose();
+                      navigate('/config?section=providers&group=grp_google_ultra');
+                    }}
+                  >
+                    {t('oauth.google_ultra_open_config')}
+                  </Button>
+                )}
+              />
+            )}
+
             {target && <>
               <Notice tone="info" title={t('recovery.target', { name: target.name })} description={t('recovery.target_hint')} />
               {!isRecoverySupported && <Notice tone="warning" title={t('recovery.upgrade_required')} />}
@@ -344,7 +381,7 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
               <Button
                 variant="primary"
                 loading={session?.starting}
-                disabled={isWaiting || isStartBlocked || (Boolean(target) && !isRecoverySupported)}
+                disabled={isWaiting || isStartBlocked || isGoogleUltraUnconfigured || (Boolean(target) && !isRecoverySupported)}
                 onClick={startAuthorization}
                 data-oauth-start={choice.id}
               >
@@ -395,7 +432,10 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                               if (completingSandbox || !isWaiting) return;
                               setCompletingSandbox(true);
                               const stateToken = session.state ?? '';
-                              const callbackUrl = `http://localhost:1455/auth/callback?code=sandbox-code&state=${encodeURIComponent(stateToken)}`;
+                              const callbackBase = choice.id === 'google-ultra'
+                                ? 'http://127.0.0.1:8787/oauth2callback'
+                                : 'http://localhost:1455/auth/callback';
+                              const callbackUrl = `${callbackBase}?code=sandbox-code&state=${encodeURIComponent(stateToken)}`;
                               sessions.setCallbackUrl(choice.id, callbackUrl);
                               void api.handleOAuthCallback({ provider: choice.id, redirect_url: callbackUrl })
                                 .then(() => sessions.check(choice.id))

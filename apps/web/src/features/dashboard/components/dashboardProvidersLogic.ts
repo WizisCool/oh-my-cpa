@@ -83,7 +83,15 @@ export const OAUTH_CHANNEL_META: Record<string, { protocol: string }> = {
   claude: { protocol: 'Anthropic Claude (OAuth)' },
   xai: { protocol: 'xAI Grok (OAuth)' },
   copilot: { protocol: 'GitHub Copilot (OAuth)' },
+  'google-ultra': { protocol: 'Google AI Ultra (OAuth)' },
   codebuddy: { protocol: 'Codebuddy (OAuth)' },
+};
+
+const OAUTH_CHANNEL_META_BY_NORM: Record<string, { canonicalId: string; protocol: string }> = {
+  ...Object.fromEntries(
+    Object.entries(OAUTH_CHANNEL_META).map(([key, meta]) => [normalizeProviderKey(key), { canonicalId: key, ...meta }]),
+  ),
+  googleaiultra: { canonicalId: 'google-ultra', protocol: 'Google AI Ultra (OAuth)' },
 };
 
 
@@ -100,7 +108,7 @@ export function normalizeProviderKey(str: string | undefined): string {
 export function isOAuthChannel(id: string, accountType?: string, pluginOAuthIds?: Set<string>): boolean {
   const norm = normalizeProviderKey(id);
   if (accountType && accountType.toLowerCase().trim() === 'oauth') return true;
-  if (OAUTH_CHANNEL_META[norm]) return true;
+  if (OAUTH_CHANNEL_META_BY_NORM[norm]) return true;
   if (pluginOAuthIds && (pluginOAuthIds.has(norm) || pluginOAuthIds.has((id || '').toLowerCase().trim()))) return true;
   return false;
 }
@@ -614,7 +622,7 @@ export function aggregateProviders({
     // claiming it would hide the row whose real name it borrows.
     markClaimed(identity);
 
-    const oauthChannelId = isOAuth ? (OAUTH_CHANNEL_META[normIdentity] ? normIdentity : identity) : cp.id;
+    const oauthChannelId = isOAuth ? (OAUTH_CHANNEL_META_BY_NORM[normIdentity]?.canonicalId ?? identity) : cp.id;
 
     result.push({
       key: `configured:${cp.id}`,
@@ -658,7 +666,7 @@ export function aggregateProviders({
     // because API-key families like `gemini` may be mixed into `count`.
     if (!isOAuth && item.api_keys === undefined) continue;
 
-    const meta = isOAuth ? OAUTH_CHANNEL_META[normType] : undefined;
+    const meta = isOAuth ? OAUTH_CHANNEL_META_BY_NORM[normType] : undefined;
     const name = providerDisplayName(item.type, pluginTitles);
     const mark = resolveProviderMark({ id: item.type, family: item.type, name: item.type, is_oauth: isOAuth, aliases: [normType] }, { providerIcons: customIcons, pluginLogos, isProviderCatalogUnknown });
 
@@ -711,9 +719,10 @@ export function aggregateProviders({
       const canFallback = (isProviderCatalogUnknown || preSplitTypes.has(normId)) && !configuredFamilies.has(normId);
       if (!canFallback) continue;
     }
-    const meta = isOAuth ? OAUTH_CHANNEL_META[normId] : undefined;
+    const meta = isOAuth ? OAUTH_CHANNEL_META_BY_NORM[normId] : undefined;
+    const channelFamily = meta?.canonicalId ?? normId;
     const name = providerDisplayName(op.id, pluginTitles);
-    const mark = resolveProviderMark({ id: op.id, family: normId, name: op.id, is_oauth: isOAuth }, { providerIcons: customIcons, pluginLogos, isProviderCatalogUnknown });
+    const mark = resolveProviderMark({ id: op.id, family: channelFamily, name: op.id, is_oauth: isOAuth }, { providerIcons: customIcons, pluginLogos, isProviderCatalogUnknown });
 
     const traffic = resolveTraffic([op.id]);
 
@@ -725,7 +734,7 @@ export function aggregateProviders({
       name,
       kind: isOAuth ? 'oauth' : 'ai_provider',
       managementTarget: isOAuth ? 'auth_files' : 'api_connections',
-      family: normId,
+      family: channelFamily,
       ...mark,
       iconId: mark.iconId ?? '',
       credentials: op.credentials,

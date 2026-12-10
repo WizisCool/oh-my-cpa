@@ -22,6 +22,8 @@ const recoveryPluginCredentialFixture = `{"id":"runtime-zcode-id","name":"zcode-
 
 const recoveryCopilotCredentialFixture = `{"id":"runtime-copilot-id","name":"copilot-42.json","auth_index":"idx-copilot","type":"copilot","provider":"copilot","requires_sign_in":true,"renewal_state":"sign_in_required"}`
 
+const recoveryGoogleUltraCredentialFixture = `{"id":"runtime-google-ultra-id","name":"google-ultra-1.json","auth_index":"idx-google-ultra","type":"google-ultra","provider":"google-ai-ultra","requires_sign_in":true,"renewal_state":"sign_in_required"}`
+
 const (
 	recoveryDisabledAccountOnHoldFixture = `{"id":"runtime-claude-hold","name":"claude-hold.json","auth_index":"idx-hold","type":"claude","provider":"claude","status":"disabled","disabled":true,"requires_sign_in":false,"renewal_state":"disabled","recovery_stage":"loaded","adopted":true,"inference_verified":false,"renewal_verified":false,"refresh_error":{"code":"account_on_hold","http_status":400,"message":"Account disabled: OPAQUE-SECRET","access_token":"OPAQUE-SECRET","failure_stage":"PRIVATE-STAGE","receipt":"PRIVATE-RECEIPT","journal":{"refresh_token":"OPAQUE-SECRET"}},"refresh_token":"OPAQUE-SECRET"}`
 	recoveryDisabledPlainFixture         = `{"id":"runtime-codex-disabled","name":"codex-disabled.json","auth_index":"idx-disabled","type":"codex","provider":"codex","status":"disabled","disabled":true,"requires_sign_in":false,"renewal_state":"disabled","adopted":true,"inference_verified":true,"renewal_verified":false}`
@@ -91,10 +93,11 @@ func TestCredentialRecoveryProjectionAndVerification(t *testing.T) {
 
 func TestTargetedOAuthRecoveryNeverDowngrades(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"targeted", "opt_in", "stale", "provider_mismatch", "old_cpa", "missing_endpoint", "missing_state", "missing_target", "different_target", "wrong_account", "plugin_entry", "plugin_family", "plugin_sibling_entry", "plugin_entry_unreported", "copilot_device", "copilot_provider_mismatch"} {
+	for _, scenario := range []string{"targeted", "opt_in", "stale", "provider_mismatch", "old_cpa", "missing_endpoint", "missing_state", "missing_target", "different_target", "wrong_account", "plugin_entry", "plugin_family", "plugin_sibling_entry", "plugin_entry_unreported", "copilot_device", "copilot_provider_mismatch", "google_ultra_alias"} {
 		t.Run(scenario, func(t *testing.T) {
 			isPlugin := strings.HasPrefix(scenario, "plugin_")
 			isCopilot := strings.HasPrefix(scenario, "copilot_")
+			isGoogleUltra := scenario == "google_ultra_alias"
 			fixture := recoveryCredentialFixture
 			if isPlugin {
 				fixture = recoveryPluginCredentialFixture
@@ -103,6 +106,8 @@ func TestTargetedOAuthRecoveryNeverDowngrades(t *testing.T) {
 				}
 			} else if isCopilot {
 				fixture = recoveryCopilotCredentialFixture
+			} else if isGoogleUltra {
+				fixture = recoveryGoogleUltraCredentialFixture
 			}
 			client, base, recorder := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -132,6 +137,8 @@ func TestTargetedOAuthRecoveryNeverDowngrades(t *testing.T) {
 						targetID = "runtime-zcode-id"
 					} else if isCopilot {
 						targetID = "runtime-copilot-id"
+					} else if isGoogleUltra {
+						targetID = "runtime-google-ultra-id"
 					}
 					if scenario == "missing_target" {
 						targetID = ""
@@ -152,6 +159,8 @@ func TestTargetedOAuthRecoveryNeverDowngrades(t *testing.T) {
 				body = `{"provider":"zcode-zai","name":"zcode-demo.json","auth_index":"idx-z"}`
 			} else if isCopilot {
 				body = `{"provider":"copilot","name":"copilot-42.json","auth_index":"idx-copilot"}`
+			} else if isGoogleUltra {
+				body = `{"provider":"google-ultra","name":"google-ultra-1.json","auth_index":"idx-google-ultra"}`
 			}
 			wantStatus, wantCalls := 200, 1
 			switch scenario {
@@ -186,7 +195,7 @@ func TestTargetedOAuthRecoveryNeverDowngrades(t *testing.T) {
 			if response.StatusCode != wantStatus || recorder.count(http.MethodPost, "/v8/management/oauth/auth-url") != wantCalls || recorder.count(http.MethodGet, "/v8/management/oauth/auth-url") != 0 || strings.Contains(string(raw), "OPAQUE-SECRET") {
 				t.Fatalf("targeted recovery: %d %s, calls=%+v", response.StatusCode, raw, recorder.all())
 			}
-			if scenario == "targeted" || scenario == "opt_in" || scenario == "plugin_entry" || scenario == "plugin_family" || scenario == "copilot_device" {
+			if scenario == "targeted" || scenario == "opt_in" || scenario == "plugin_entry" || scenario == "plugin_family" || scenario == "copilot_device" || scenario == "google_ultra_alias" {
 				wantName, wantIndex, wantProvider := "codex.json", "idx-1", "codex"
 				if isPlugin {
 					wantName, wantIndex = "zcode-demo.json", "idx-z"
@@ -196,11 +205,16 @@ func TestTargetedOAuthRecoveryNeverDowngrades(t *testing.T) {
 					}
 				} else if isCopilot {
 					wantName, wantIndex, wantProvider = "copilot-42.json", "idx-copilot", "copilot"
+				} else if isGoogleUltra {
+					wantName, wantIndex, wantProvider = "google-ultra-1.json", "idx-google-ultra", "google-ultra"
 				}
 				var forwarded map[string]any
 				json.Unmarshal([]byte(recorder.last(t, http.MethodPost, "/v8/management/oauth/auth-url").Body), &forwarded)
 				if forwarded["provider"] != wantProvider || forwarded["name"] != wantName || forwarded["auth_index"] != wantIndex || forwarded["verify"] != (scenario == "opt_in") {
 					t.Fatalf("target/opt-in lost: %+v", forwarded)
+				}
+				if isGoogleUltra && forwarded["is_webui"] != true {
+					t.Fatalf("google-ultra recovery must request loopback callback: %+v", forwarded)
 				}
 				if isCopilot {
 					if forwarded["is_webui"] != nil {

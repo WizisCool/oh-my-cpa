@@ -20,6 +20,7 @@ export const PRIMARY_CREDENTIAL_PROVIDERS = [
   'devin',
   'meta',
   'copilot',
+  'google-ultra',
 ];
 
 /**

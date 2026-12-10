@@ -1,6 +1,6 @@
 import React from 'react';
 import { MetaLine } from '../../shared/components/common/MetaLine';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/shared/components/ui/button';
 import { Segmented } from '@/shared/components/ui/segmented';
 import { CodeLinesPlaceholder } from '../../shared/components/common/ContentPlaceholder';
@@ -28,6 +28,7 @@ import { useFocusedRegion } from '../../shared/hooks/useFocusedRegion';
 import { resolveSourceWrap, type SourceWrap } from './components/sourceWrap';
 import { ActionMenu } from '../../shared/components/common/ActionMenu';
 import {
+  groupAnchorId,
   renderGroupPanel,
   sectionIcon,
   type ConfigSectionContext,
@@ -41,6 +42,7 @@ import {
   CONFIG_GROUPS,
   getGroupsForSection,
   type ConfigGroupDefinition,
+  type ConfigSectionId,
 } from '../../shared/types/configSchema';
 import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
 import { SearchInput } from '../../shared/components/common/SearchInput';
@@ -58,6 +60,7 @@ export const ConfigPage: React.FC = () => {
   const toast = useToast();
   const { theme } = useTheme();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const draft = useConfigDraft();
   const isPhone = useIsPhoneViewport();
   const [isSourceFocused, setIsSourceFocused] = React.useState(false);
@@ -136,6 +139,50 @@ export const ConfigPage: React.FC = () => {
       scroller.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, []);
+
+  const requestedSection = searchParams.get('section');
+  const requestedGroup = searchParams.get('group');
+  const [pendingScrollGroup, setPendingScrollGroup] = React.useState<{
+    id: string;
+    sectionId: ConfigSectionId;
+    seq: number;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (!requestedSection && !requestedGroup) return;
+    const validGroup = CONFIG_GROUPS.find((grp) => grp.id === requestedGroup);
+    const validSection = CONFIG_SECTIONS.find((sec) => sec.id === requestedSection)?.id
+      ?? validGroup?.sectionId;
+    if (validSection) {
+      setActiveSection(validSection);
+      setSearchQuery('');
+    }
+    if (validGroup) {
+      setPendingScrollGroup((prev) => ({
+        id: validGroup.id,
+        sectionId: validGroup.sectionId,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('section');
+    next.delete('group');
+    setSearchParams(next, { replace: true });
+  }, [requestedSection, requestedGroup, searchParams, setActiveSection, setSearchParams, setSearchQuery]);
+
+  React.useEffect(() => {
+    if (!pendingScrollGroup) return;
+    if (configQuery.isPending && !rawYaml) return;
+    if (viewMode !== 'visual' || activeSection !== pendingScrollGroup.sectionId || searchQuery.trim() !== '') {
+      setPendingScrollGroup(null);
+      return;
+    }
+    const element = document.getElementById(groupAnchorId(pendingScrollGroup.id));
+    setPendingScrollGroup(null);
+    if (!element) return;
+    const isReduced = document.documentElement.dataset.reducedMotion === 'true';
+    element.scrollIntoView({ behavior: isReduced ? 'auto' : 'smooth', block: 'start' });
+  }, [pendingScrollGroup, activeSection, configQuery.isPending, rawYaml, searchQuery, viewMode]);
 
   const wasSearchEmpty = React.useRef(true);
   React.useEffect(() => {

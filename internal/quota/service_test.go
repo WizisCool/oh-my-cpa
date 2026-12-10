@@ -14,11 +14,13 @@ import (
 )
 
 type mockCPAClient struct {
-	apiCallFunc   func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error)
-	resetQuotaFn  func(ctx context.Context, authIndex string) error
-	authFilesFunc func(ctx context.Context) (management.AuthFilesResponse, error)
-	pluginsFunc   func(ctx context.Context) ([]management.PluginItem, error)
-	pluginQuotaFn func(ctx context.Context, pluginID, authIndex string) (json.RawMessage, error)
+	apiCallFunc                    func(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error)
+	resetQuotaFn                   func(ctx context.Context, authIndex string) error
+	authFilesFunc                  func(ctx context.Context) (management.AuthFilesResponse, error)
+	pluginsFunc                    func(ctx context.Context) ([]management.PluginItem, error)
+	pluginQuotaFn                  func(ctx context.Context, pluginID, authIndex string) (json.RawMessage, error)
+	configViewFunc                 func(ctx context.Context) (map[string]any, management.ResponseMeta, error)
+	oauthChannelModelDefinitionsFn func(ctx context.Context, channel string) ([]management.AuthModel, bool, error)
 }
 
 func (m *mockCPAClient) ApiCall(ctx context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
@@ -54,6 +56,20 @@ func (m *mockCPAClient) FetchPluginQuota(ctx context.Context, pluginID, authInde
 		return m.pluginQuotaFn(ctx, pluginID, authIndex)
 	}
 	return nil, errors.New("unimplemented")
+}
+
+func (m *mockCPAClient) ConfigView(ctx context.Context) (map[string]any, management.ResponseMeta, error) {
+	if m.configViewFunc != nil {
+		return m.configViewFunc(ctx)
+	}
+	return map[string]any{}, management.ResponseMeta{}, nil
+}
+
+func (m *mockCPAClient) OAuthChannelModelDefinitions(ctx context.Context, channel string) ([]management.AuthModel, bool, error) {
+	if m.oauthChannelModelDefinitionsFn != nil {
+		return m.oauthChannelModelDefinitionsFn(ctx, channel)
+	}
+	return []management.AuthModel{}, false, nil
 }
 
 func TestSSRFProtection(t *testing.T) {

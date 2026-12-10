@@ -21,10 +21,19 @@ import { type Document } from 'yaml';
 import { PayloadRulesEditor } from './PayloadRulesEditor';
 import { IceServersEditor } from './IceServersEditor';
 import { PatternRulesEditor } from './PatternRulesEditor';
+import { CONFIG_UNCHANGED_SENTINEL, SecretConfigField } from './SecretConfigField';
 import { ServerIdField } from './ServerIdField';
 import { StringMapEditor } from './StringMapEditor';
 import { getFieldSemanticValue } from './configDirty';
 import { formatConfigScalarIssue, parseStrictFiniteNumber, trimGoSpace } from './goDuration';
+import {
+  GOOGLE_ULTRA_FIELD_IDS,
+  GOOGLE_ULTRA_PRESETS,
+  GOOGLE_ULTRA_PRESET_BY_ID,
+  getGoogleUltraPreset,
+  matchGoogleUltraPreset,
+  type GoogleUltraPresetId,
+} from './googleUltraPresets';
 
 import type { useT } from '../../../shared/i18n';
 import {
@@ -190,6 +199,22 @@ export function renderFieldControl(
               }
             : undefined
         }
+      />
+    );
+  }
+
+  if (field.type === 'secret') {
+    const hasStoredSecret =
+      getFieldSemanticValue(view.serverDocRef.current, field) === CONFIG_UNCHANGED_SENTINEL;
+    return (
+      <SecretConfigField
+        field={field}
+        value={val}
+        hasStoredSecret={hasStoredSecret}
+        disabled={disabled}
+        ariaDescribedBy={ariaDescribedBy}
+        t={t}
+        onChange={(target, next) => updateFieldInDoc(target, next)}
       />
     );
   }
@@ -430,6 +455,7 @@ export function renderGridField(view: ConfigSectionContext, field: ConfigFieldDe
     field.type === 'pattern_rules' ||
     field.type === 'ice_servers' ||
     field.type === 'server_id' ||
+    field.type === 'secret' ||
     field.id === 'proxyUrl' ||
     field.id === 'authDir' ||
     field.id === 'logDir' ||
@@ -672,10 +698,20 @@ export function renderGroupPanel(view: ConfigSectionContext, grp: ConfigGroupDef
     const hostField = ALL_CONFIG_FIELDS.find((f) => f.id === 'host');
     const portField = ALL_CONFIG_FIELDS.find((f) => f.id === 'port');
     const combineHostPort = hasHost && hasPort && !visibleFieldIds;
+    const googleUltraPresetExtra =
+      grp.id === 'grp_google_ultra'
+      && (!visibleFieldIds || GOOGLE_ULTRA_FIELD_IDS.every((id) => visibleFieldIds.includes(id)))
+        ? renderGoogleUltraPresetExtra(view)
+        : undefined;
 
     return (
       <div key={grp.id} id={groupAnchorId(grp.id)} className="settings-group">
-        <SectionHeading className="settings-group-head" title={t(grp.labelKey)} description={grp.descKey ? t(grp.descKey) : undefined} />
+        <SectionHeading
+          className={`settings-group-head${googleUltraPresetExtra ? ' has-preset' : ''}`}
+          title={t(grp.labelKey)}
+          description={grp.descKey ? t(grp.descKey) : undefined}
+          extra={googleUltraPresetExtra}
+        />
         {gridFields.length > 0 && (
           <div className="settings-group-body">
             <div className="settings-form-grid">
@@ -698,4 +734,58 @@ export function renderGroupPanel(view: ConfigSectionContext, grp: ConfigGroupDef
         )}
       </div>
     );
+}
+
+function renderGoogleUltraPresetExtra(view: ConfigSectionContext) {
+  const clientIdField = ALL_CONFIG_FIELDS.find((f) => f.id === 'googleUltraClientId');
+  const clientVersionField = ALL_CONFIG_FIELDS.find((f) => f.id === 'googleUltraClientVersion');
+  const clientSecretField = ALL_CONFIG_FIELDS.find((f) => f.id === 'googleUltraClientSecret');
+  if (!clientIdField || !clientVersionField || !clientSecretField) return undefined;
+
+  const matchedPreset = matchGoogleUltraPreset({
+    clientId: view.getFieldValue(clientIdField),
+    clientVersion: view.getFieldValue(clientVersionField),
+    clientSecret: view.getFieldValue(clientSecretField),
+  });
+
+  const handlePresetChange = (nextId: GoogleUltraPresetId | undefined) => {
+    const preset = getGoogleUltraPreset(nextId);
+    if (!preset) return;
+    view.updateFieldsInDoc([
+      [clientIdField, preset.clientId],
+      [clientVersionField, preset.clientVersion],
+      [clientSecretField, preset.clientSecret],
+    ]);
+  };
+
+  return (
+    <Select<GoogleUltraPresetId>
+      id="cfg-google-ultra-preset"
+      className="google-ultra-preset-select"
+      value={matchedPreset?.id ?? null}
+      placeholder={view.t('cfg.google_ultra_preset_placeholder')}
+      prefix={
+        matchedPreset ? (
+          <span className="google-ultra-preset-prefix">{view.t('cfg.google_ultra_preset_label')}</span>
+        ) : undefined
+      }
+      aria-label={view.t('cfg.google_ultra_preset_label')}
+      popupMatchSelectWidth={false}
+      options={GOOGLE_ULTRA_PRESETS.map((preset) => ({
+        value: preset.id,
+        label: preset.label,
+      }))}
+      optionRender={({ value, label }) => {
+        const preset = GOOGLE_ULTRA_PRESET_BY_ID.get(value);
+        return (
+          <span className="google-ultra-preset-option">
+            <span className="google-ultra-preset-name">{label}</span>
+            {preset && <span className="google-ultra-preset-version">{preset.clientVersion}</span>}
+          </span>
+        );
+      }}
+      onChange={(nextId: GoogleUltraPresetId | undefined) => handlePresetChange(nextId)}
+      data-testid="cfg-google-ultra-preset"
+    />
+  );
 }

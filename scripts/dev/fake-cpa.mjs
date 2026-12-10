@@ -209,6 +209,10 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       { id: 'claude-3-5-sonnet', display_name: 'Claude 3.5 Sonnet' },
       { id: 'claude-3-5-haiku', display_name: 'Claude 3.5 Haiku' },
     ],
+    'google-ultra': [
+      { id: 'gemini-4-hydrogen', display_name: 'Gemini 4 Hydrogen' },
+      { id: 'gemini-4-neon', display_name: 'Gemini 4 Neon' },
+    ],
     // CPA answers a channel without a built-in catalog from the plugin host, as
     // it does for the `iflow-auth` fixture plugin's OAuth provider.
     iflow: [
@@ -1045,6 +1049,22 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
               { displayName: 'Gemini 4 Argon', buckets: [
                 { bucketId: 'gemini-4-argon-week', displayName: 'Weekly Limit', window: 'weekly', remainingFraction: 0.8, resetTime: new Date(Date.now() + 6 * 86400000).toISOString() },
               ] },
+            ],
+          },
+        });
+        return;
+      }
+      if (targetURL.includes('getUsagePerUserQuota')) {
+        json(response, 200, {
+          status_code: 200,
+          header: { 'content-type': ['application/json'] },
+          body: {
+            quotaItems: [
+              {
+                type: 'TOKENS',
+                resetTime: new Date(Date.now() + 18 * 86400000).toISOString(),
+                remainingPercentage: 82.4,
+              },
             ],
           },
         });

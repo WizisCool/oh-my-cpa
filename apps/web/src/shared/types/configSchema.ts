@@ -16,6 +16,7 @@ export type ConfigSectionId =
 export type ConfigFieldType =
   | 'switch'
   | 'string'
+  | 'secret'
   | 'server_id'
   | 'number'
   | 'select'
@@ -109,7 +110,11 @@ export interface ConfigFieldOption {
   yamlValue?: unknown;
 }
 
-export type ConfigStringValidation = 'whole_second_duration' | 'positive_duration' | 'min_100ms_duration';
+export type ConfigStringValidation =
+  | 'whole_second_duration'
+  | 'positive_duration'
+  | 'min_100ms_duration'
+  | 'http_header_value';
 
 export type ConfigNumberValidation = 'unit_interval';
 
@@ -301,6 +306,18 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     descKey: 'cfg.grp_model_catalogs_desc',
     variant: 'form-grid',
     fieldIds: ['modelsCatalog', 'modelsCodexCatalog', 'modelsDevinCatalog'],
+  },
+  {
+    id: 'grp_google_ultra',
+    sectionId: 'providers',
+    labelKey: 'cfg.grp_google_ultra',
+    descKey: 'cfg.grp_google_ultra_desc',
+    variant: 'form-grid',
+    fieldIds: [
+      'googleUltraClientId',
+      'googleUltraClientVersion',
+      'googleUltraClientSecret',
+    ],
   },
   {
     id: 'grp_codex_behavior',
@@ -1878,6 +1895,34 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     yamlPath: ['oauth', 'providers', 'antigravity', 'sensitive-patterns-replace'],
     type: 'pattern_rules',
     keywords: ['antigravity', 'sensitive', 'patterns', 'regex', 're2', 'replace', 'sensitive-patterns-replace'],
+  },
+  {
+    id: 'googleUltraClientId',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_google_ultra_client_id',
+    descKey: 'cfg.f_google_ultra_client_id_desc',
+    yamlPath: ['oauth', 'providers', 'google-ultra', 'client-id'],
+    type: 'string',
+    keywords: ['google-ultra', 'google ai ultra', 'google', 'ultra', 'oauth', 'client-id', 'client id'],
+  },
+  {
+    id: 'googleUltraClientVersion',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_google_ultra_client_version',
+    descKey: 'cfg.f_google_ultra_client_version_desc',
+    yamlPath: ['oauth', 'providers', 'google-ultra', 'client-version'],
+    type: 'string',
+    stringValidation: 'http_header_value',
+    keywords: ['google-ultra', 'google ai ultra', 'google', 'ultra', 'oauth', 'client-version', 'client version', 'user-agent', 'x-goog-api-client'],
+  },
+  {
+    id: 'googleUltraClientSecret',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_google_ultra_client_secret',
+    descKey: 'cfg.f_google_ultra_client_secret_desc',
+    yamlPath: ['oauth', 'providers', 'google-ultra', 'client-secret'],
+    type: 'secret',
+    keywords: ['google-ultra', 'google ai ultra', 'google', 'ultra', 'oauth', 'client-secret', 'client secret', 'secret'],
   },
   {
     id: 'xaiInjectXSearch',

@@ -502,3 +502,86 @@ it('uses an icon-only OMC mark tag on OAuth picker tiles and keeps the full labe
     surface.unmount();
   }
 });
+
+it('guides operators to Config when Google AI Ultra settings are missing and runs loopback sign-in once configured', async () => {
+  const server = installOmcApi();
+  server.on('GET', '/management/config', () => ({
+    scalars: {},
+    supported_keys: [],
+    revision: 'rev-missing',
+    safe_yaml: 'oauth:\n  providers:\n    google-ultra:\n      client-id: my-client-id\n',
+    stored_layout: 'v8',
+  }));
+
+  const unconfiguredSurface = renderWithOmc(<BuiltinConnectWorkspace initialProviderId="google-ultra" />, {
+    route: '/omc/oauth-management',
+    isStrict: true,
+  });
+  try {
+    const notice = await screen.findByTestId('google-ultra-config-notice');
+    expect(notice.textContent).toContain('client-secret, client-version');
+    const start = unconfiguredSurface.baseElement.querySelector<HTMLButtonElement>('[data-oauth-start="google-ultra"]')!;
+    expect(start.disabled).toBe(true);
+    expect(screen.getByTestId('google-ultra-open-config')).toBeTruthy();
+  } finally {
+    unconfiguredSurface.unmount();
+  }
+
+  server.on('GET', '/management/config', () => ({
+    scalars: {},
+    supported_keys: [],
+    revision: 'rev-ready',
+    safe_yaml: [
+      'oauth:',
+      '  providers:',
+      '    google-ultra:',
+      '      client-id: my-client-id',
+      '      client-secret: __OMCPA_UNCHANGED__',
+      '      client-version: 1.2.3',
+      '',
+    ].join('\n'),
+    stored_layout: 'v8',
+  }));
+  server.on('POST', '/management/oauth/start', () => ({
+    url: 'https://accounts.google.com/o/oauth2/v2/auth?state=ultra-st-1',
+    state: 'ultra-st-1',
+    session_id: 'ultra-st-1',
+    provider: 'google-ultra',
+    flow: 'redirect',
+  }));
+  server.on('POST', '/management/oauth/callback', () => ({ status: 'ok', completed: true }));
+
+  const configuredSurface = renderWithOmc(<BuiltinConnectWorkspace initialProviderId="google-ultra" />, {
+    route: '/omc/oauth-management',
+    isStrict: true,
+  });
+  const session = () => JSON.parse(screen.getByTestId('sessions').textContent!)['google-ultra'];
+  try {
+    const start = configuredSurface.baseElement.querySelector<HTMLButtonElement>('[data-oauth-start="google-ultra"]')!;
+    await waitFor(() => expect(start.disabled).toBe(false));
+    expect(screen.queryByTestId('google-ultra-config-notice')).toBeNull();
+
+    await act(async () => { fireEvent.click(start); });
+    expect(server.writes('/management/oauth/start').at(-1)?.body).toEqual({ provider: 'google-ultra' });
+    expect(session()).toMatchObject({ status: 'waiting', flow: 'manual-callback', state: 'ultra-st-1' });
+
+    // A stale callback with a mismatched state is refused locally before reaching CPA.
+    const callbackInput = configuredSurface.baseElement.querySelector<HTMLTextAreaElement>('[data-oauth-callback-input]')!;
+    const submitBtn = configuredSurface.baseElement.querySelector<HTMLButtonElement>('[data-oauth-callback-submit]')!;
+    fireEvent.change(callbackInput, { target: { value: 'http://127.0.0.1:8787/oauth2callback?code=c1&state=wrong' } });
+    await act(async () => { fireEvent.click(submitBtn); });
+    expect(server.writes('/management/oauth/callback')).toHaveLength(0);
+
+    // A matching loopback callback submits to CPA and completes the session.
+    const validCallback = 'http://127.0.0.1:8787/oauth2callback?code=c1&state=ultra-st-1';
+    fireEvent.change(callbackInput, { target: { value: validCallback } });
+    await act(async () => { fireEvent.click(submitBtn); });
+    expect(server.writes('/management/oauth/callback').at(-1)?.body).toEqual({
+      provider: 'google-ultra',
+      redirect_url: validCallback,
+    });
+    expect(session().status).toBe('success');
+  } finally {
+    configuredSurface.unmount();
+  }
+});

@@ -269,14 +269,15 @@ func TestCapabilitiesForFileFollowsTheQuotaReader(t *testing.T) {
 func TestAutoPauseSupportedProviders(t *testing.T) {
 	t.Parallel()
 	cases := map[string]bool{
-		"codex":       true,
-		"claude":      true,
-		"kimi":        true,
-		"xai":         true,
-		"devin":       true,
-		"meta":        true,
-		"antigravity": false,
-		"codebuddy":   false,
+		"codex":        true,
+		"claude":       true,
+		"kimi":         true,
+		"xai":          true,
+		"devin":        true,
+		"meta":         true,
+		"antigravity":  false,
+		"google-ultra": false,
+		"codebuddy":    false,
 	}
 	for provider, want := range cases {
 		if got := CapabilitiesForProvider(provider).AutoPauseSupported; got != want {

@@ -29,6 +29,14 @@ test('provider aliases normalize to the CPA channel keys', () => {
   ]);
   assert.equal(underscored.ok, true);
   if (underscored.ok) assert.equal(underscored.provider, 'my-provider');
+
+  for (const variant of ['google_ultra', 'google-ai-ultra', 'Google-Ultra']) {
+    const ultra = validateOAuthModelAliasDrafts(variant, [
+      { rowKey: 'row-1', name: 'gemini-3-pro', alias: 'ultra-pro' },
+    ]);
+    assert.equal(ultra.ok, true, `expected ${variant} to normalize`);
+    if (ultra.ok) assert.equal(ultra.provider, 'google-ultra');
+  }
 });
 
 test('model alias validation rejects shapes CPA silently drops', () => {

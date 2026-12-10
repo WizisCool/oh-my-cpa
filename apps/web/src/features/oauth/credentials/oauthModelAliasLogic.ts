@@ -9,6 +9,7 @@ const PROVIDER_ALIASES: Record<string, string> = {
   grok: 'xai',
   'x-ai': 'xai',
   'x.ai': 'xai',
+  'google-ai-ultra': 'google-ultra',
 };
 
 const PROVIDER_PATTERN = /^[a-z0-9-]+$/;

@@ -184,12 +184,14 @@ func TestManagementOAuthModelAliasesGuardrails(t *testing.T) {
 func TestNormalizeManagementOAuthModelAliasProvider(t *testing.T) {
 	t.Parallel()
 	for input, want := range map[string]string{
-		" Codex ":      "codex",
-		"anti-gravity": "antigravity",
-		"grok":         "xai",
-		"x-ai":         "xai",
-		"x.ai":         "xai",
-		"my_provider":  "my-provider",
+		" Codex ":         "codex",
+		"anti-gravity":    "antigravity",
+		"grok":            "xai",
+		"x-ai":            "xai",
+		"x.ai":            "xai",
+		"google_ultra":    "google-ultra",
+		"google-ai-ultra": "google-ultra",
+		"my_provider":     "my-provider",
 	} {
 		got, err := normalizeManagementOAuthModelAliasProvider(input)
 		if err != nil || got != want {

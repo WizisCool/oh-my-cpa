@@ -301,6 +301,8 @@ func normalizeManagementOAuthModelAliasProvider(raw string) (string, error) {
 		provider = "antigravity"
 	case "grok", "x-ai", "x.ai":
 		provider = "xai"
+	case "google-ai-ultra":
+		provider = "google-ultra"
 	}
 	if provider == "" {
 		return "", errors.New("provider must be a non-empty provider key")

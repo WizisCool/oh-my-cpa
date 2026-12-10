@@ -13,6 +13,8 @@ export default {
   "quota.window_weekly": "Had mingguan",
   "quota.window_monthly": "Had bulanan",
   "quota.window_credit_usage": "Penggunaan kredit",
+  "quota.bucket_tokens": "Token",
+  "quota.bucket_requests": "Permintaan",
   "quota.recovered": "Pulih",
   "quota.status_normal": "Biasa",
   "quota.status_warning": "Amaran",
