@@ -51,13 +51,32 @@ func TestQuotaPriorityBoostLifecycle(t *testing.T) {
 		t.Fatalf("BatchActiveQuotaPriorityBoosts = %+v, err=%v", batch, err)
 	}
 
-	// Manual override suppresses re-boosting until resetAt.
+	pendingPriority := 25
+	rec.PendingPriority = &pendingPriority
+	if err := repo.SaveQuotaPriorityBoost(ctx, rec); err != nil {
+		t.Fatalf("SaveQuotaPriorityBoost pending: %v", err)
+	}
+	if isSettled, err := repo.SettleQuotaPriorityBoostPending(ctx, "codex-1", 25, boostedAt+100); err != nil || !isSettled {
+		t.Fatalf("SettleQuotaPriorityBoostPending = %v, %v; want true, nil", isSettled, err)
+	}
+	got, err = repo.GetQuotaPriorityBoost(ctx, "codex-1")
+	if err != nil || got == nil || got.PendingPriority != nil || got.BoostedPriority != 25 {
+		t.Fatalf("after settle got = %+v, err=%v", got, err)
+	}
+
+	// Manual override suppresses re-boosting until resetAt and drops a pending write.
+	if err := repo.SaveQuotaPriorityBoost(ctx, rec); err != nil {
+		t.Fatalf("SaveQuotaPriorityBoost pending: %v", err)
+	}
 	if err := repo.SuppressActiveQuotaPriorityBoost(ctx, "codex-1", boostedAt+500); err != nil {
 		t.Fatalf("SuppressActiveQuotaPriorityBoost: %v", err)
 	}
 	got, err = repo.GetQuotaPriorityBoost(ctx, "codex-1")
-	if err != nil || got == nil || got.IsActiveBoost() || !got.IsSuppressedAt(resetAt-1) || got.IsSuppressedAt(resetAt) {
+	if err != nil || got == nil || got.IsActiveBoost() || got.PendingPriority != nil || !got.IsSuppressedAt(resetAt-1) || got.IsSuppressedAt(resetAt) {
 		t.Fatalf("after suppress got = %+v, err=%v", got, err)
+	}
+	if isSettled, err := repo.SettleQuotaPriorityBoostPending(ctx, "codex-1", 25, boostedAt+600); err != nil || isSettled {
+		t.Fatalf("SettleQuotaPriorityBoostPending on a suppressed row = %v, %v; want false, nil", isSettled, err)
 	}
 	hasActive, err = repo.HasActiveQuotaPriorityBoosts(ctx)
 	if err != nil || hasActive {

@@ -36,7 +36,10 @@ func matchesPriorityBoostIdentity(file management.AuthFile, rec repository.Quota
 }
 
 func projectRoutingPriorityBoost(file management.AuthFile, rec repository.QuotaPriorityBoostRecord, hasRec bool) *operations.RoutingPriorityBoost {
-	if !hasRec || !rec.IsActiveBoost() || !matchesPriorityBoostIdentity(file, rec) || file.Priority != rec.BoostedPriority {
+	if !hasRec || !rec.IsActiveBoost() || rec.PendingPriority != nil || rec.BoostedPriority == rec.OriginalPriority {
+		return nil
+	}
+	if !matchesPriorityBoostIdentity(file, rec) || file.Priority != rec.BoostedPriority {
 		return nil
 	}
 	return &operations.RoutingPriorityBoost{
@@ -128,6 +131,22 @@ func (h *Handler) reconcilePriorityBoostsInRound(
 			_ = h.repo.DeleteQuotaPriorityBoost(ctx, rec.AuthIndex)
 			delete(recordsByIndex, rec.AuthIndex)
 			continue
+		}
+		if rec.PendingPriority != nil {
+			if file.Priority != *rec.PendingPriority && file.Priority != rec.BoostedPriority {
+				h.yieldPriorityBoost(ctx, rec.AuthIndex)
+				continue
+			}
+			isSettled, err := h.repo.SettleQuotaPriorityBoostPending(ctx, rec.AuthIndex, file.Priority, nowMS)
+			if err != nil {
+				h.logger.Warn("failed to settle pending quota priority boost write", "auth_index", rec.AuthIndex, "error", err.Error())
+			}
+			if !isSettled {
+				continue
+			}
+			rec.BoostedPriority = file.Priority
+			rec.PendingPriority = nil
+			recordsByIndex[rec.AuthIndex] = rec
 		}
 		if file.Priority != rec.BoostedPriority {
 			h.yieldPriorityBoost(ctx, rec.AuthIndex)
@@ -241,7 +260,7 @@ func (h *Handler) storedBoostIs(ctx context.Context, authIndex string, expected 
 	if expected == nil {
 		return stored == nil
 	}
-	return stored != nil && stored.IsActiveBoost() &&
+	return stored != nil && stored.IsActiveBoost() && stored.PendingPriority == nil &&
 		stored.OriginalPriority == expected.OriginalPriority && stored.BoostedPriority == expected.BoostedPriority
 }
 
@@ -290,26 +309,29 @@ func (h *Handler) applyPriorityBoost(
 	if err := h.recordBackgroundAuditStrict(ctx, "quota.priority_boost.apply", "auth_file", rec.AuthIndex, "attempt", details); err != nil {
 		return false
 	}
-	// Saved before the write so a crash after CPA accepts it still knows the original priority.
-	if err := h.repo.SaveQuotaPriorityBoost(ctx, rec); err != nil {
+	intent := rec
+	intent.BoostedPriority = livePriority
+	intent.PendingPriority = &rec.BoostedPriority
+	if err := h.repo.SaveQuotaPriorityBoost(ctx, intent); err != nil {
 		_ = h.recordBackgroundAuditStrict(ctx, "quota.priority_boost.apply", "auth_file", rec.AuthIndex, "failure", map[string]any{
 			"error": "state_persistence_failed",
 		})
 		return false
 	}
+	cleanupCtx := context.WithoutCancel(ctx)
 	if err := h.writeBoostPriority(ctx, client, file, rec, rec.BoostedPriority); err != nil {
-		cleanupCtx := context.WithoutCancel(ctx)
-		// When CPA's state cannot be read, a new boost keeps its record: skipping one week's
-		// boost is safer than stacking a second boost on one that did land.
-		if previous != nil {
-			_ = h.repo.SaveQuotaPriorityBoost(cleanupCtx, *previous)
-		} else if h.livePriorityIs(cleanupCtx, client, rec, rec.OriginalPriority) {
-			_ = h.repo.DeleteQuotaPriorityBoost(cleanupCtx, rec.AuthIndex)
+		if h.livePriorityIs(cleanupCtx, client, rec, livePriority) {
+			if previous == nil {
+				_ = h.repo.DeleteQuotaPriorityBoost(cleanupCtx, rec.AuthIndex)
+			} else {
+				h.settlePriorityBoost(cleanupCtx, rec.AuthIndex, livePriority)
+			}
 		}
 		h.recordPriorityBoostWriteFailure(cleanupCtx, "quota.priority_boost.apply", rec, err)
 		return false
 	}
-	_ = h.recordBackgroundAuditStrict(context.WithoutCancel(ctx), "quota.priority_boost.apply", "auth_file", rec.AuthIndex, "success", details)
+	h.settlePriorityBoost(cleanupCtx, rec.AuthIndex, rec.BoostedPriority)
+	_ = h.recordBackgroundAuditStrict(cleanupCtx, "quota.priority_boost.apply", "auth_file", rec.AuthIndex, "success", details)
 	return true
 }
 
@@ -329,6 +351,11 @@ func (h *Handler) restorePriorityBoost(
 	if !h.storedBoostIs(ctx, rec.AuthIndex, &rec) || !h.livePriorityIs(ctx, client, rec, rec.BoostedPriority) {
 		return false
 	}
+	cleanupCtx := context.WithoutCancel(ctx)
+	if rec.BoostedPriority == rec.OriginalPriority {
+		h.deleteRestoredPriorityBoost(cleanupCtx, rec.AuthIndex)
+		return true
+	}
 
 	details := map[string]any{
 		"file_name":         rec.FileName,
@@ -339,15 +366,38 @@ func (h *Handler) restorePriorityBoost(
 	if err := h.recordBackgroundAuditStrict(ctx, "quota.priority_boost.restore", "auth_file", rec.AuthIndex, "attempt", details); err != nil {
 		return false
 	}
-	if err := h.writeBoostPriority(ctx, client, file, rec, rec.OriginalPriority); err != nil {
-		h.recordPriorityBoostWriteFailure(context.WithoutCancel(ctx), "quota.priority_boost.restore", rec, err)
+	intent := rec
+	intent.PendingPriority = &rec.OriginalPriority
+	if err := h.repo.SaveQuotaPriorityBoost(ctx, intent); err != nil {
+		_ = h.recordBackgroundAuditStrict(ctx, "quota.priority_boost.restore", "auth_file", rec.AuthIndex, "failure", map[string]any{
+			"error": "state_persistence_failed",
+		})
 		return false
 	}
-	if err := h.repo.DeleteQuotaPriorityBoost(context.WithoutCancel(ctx), rec.AuthIndex); err != nil {
-		h.logger.Warn("failed to delete restored quota priority boost record", "auth_index", rec.AuthIndex, "error", err.Error())
+	if err := h.writeBoostPriority(ctx, client, file, rec, rec.OriginalPriority); err != nil {
+		if h.livePriorityIs(cleanupCtx, client, rec, rec.BoostedPriority) {
+			h.settlePriorityBoost(cleanupCtx, rec.AuthIndex, rec.BoostedPriority)
+		}
+		h.recordPriorityBoostWriteFailure(cleanupCtx, "quota.priority_boost.restore", rec, err)
+		return false
 	}
-	_ = h.recordBackgroundAuditStrict(context.WithoutCancel(ctx), "quota.priority_boost.restore", "auth_file", rec.AuthIndex, "success", details)
+	h.deleteRestoredPriorityBoost(cleanupCtx, rec.AuthIndex)
+	_ = h.recordBackgroundAuditStrict(cleanupCtx, "quota.priority_boost.restore", "auth_file", rec.AuthIndex, "success", details)
 	return true
+}
+
+func (h *Handler) deleteRestoredPriorityBoost(ctx context.Context, authIndex string) {
+	if err := h.repo.DeleteQuotaPriorityBoost(ctx, authIndex); err != nil {
+		h.logger.Warn("failed to delete restored quota priority boost record", "auth_index", authIndex, "error", err.Error())
+	}
+}
+
+// settlePriorityBoost records the priority CPA was confirmed to hold. If it fails, the
+// pending write stays and the next round settles it from CPA's listing.
+func (h *Handler) settlePriorityBoost(ctx context.Context, authIndex string, priority int) {
+	if _, err := h.repo.SettleQuotaPriorityBoostPending(ctx, authIndex, priority, h.now().UnixMilli()); err != nil {
+		h.logger.Warn("failed to settle quota priority boost write", "auth_index", authIndex, "error", err.Error())
+	}
 }
 
 func (h *Handler) recordPriorityBoostWriteFailure(ctx context.Context, action string, rec repository.QuotaPriorityBoostRecord, err error) {

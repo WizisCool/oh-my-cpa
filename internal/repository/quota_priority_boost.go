@@ -12,6 +12,8 @@ import (
 // priority boost (BoostedAtMS != nil && SuppressedUntilMS == nil) or a manual-override
 // suppression marker (BoostedAtMS == nil && SuppressedUntilMS != nil) so OMC does not
 // fight an operator who edited a credential's priority during the current weekly cycle.
+// PendingPriority is a priority write whose outcome is not confirmed yet; CPA holds
+// either it or BoostedPriority unless an operator changed it.
 type QuotaPriorityBoostRecord struct {
 	AuthIndex         string `json:"auth_index"`
 	FileName          string `json:"file_name"`
@@ -19,6 +21,7 @@ type QuotaPriorityBoostRecord struct {
 	AccountID         string `json:"account_id,omitempty"`
 	OriginalPriority  int    `json:"original_priority"`
 	BoostedPriority   int    `json:"boosted_priority"`
+	PendingPriority   *int   `json:"pending_priority,omitempty"`
 	ResetAtMS         int64  `json:"reset_at_ms"`
 	BoostedAtMS       *int64 `json:"boosted_at_ms,omitempty"`
 	SuppressedUntilMS *int64 `json:"suppressed_until_ms,omitempty"`
@@ -37,12 +40,12 @@ func (r QuotaPriorityBoostRecord) IsSuppressedAt(nowMS int64) bool {
 
 const quotaPriorityBoostSelectColumns = `
 	auth_index, file_name, provider, account_id, original_priority, boosted_priority,
-	reset_at_ms, boosted_at_ms, suppressed_until_ms, updated_at_ms
+	pending_priority, reset_at_ms, boosted_at_ms, suppressed_until_ms, updated_at_ms
 `
 
 func scanQuotaPriorityBoostRow(scanner interface{ Scan(dest ...any) error }) (QuotaPriorityBoostRecord, error) {
 	var rec QuotaPriorityBoostRecord
-	var boostedAt, suppressedUntil sql.NullInt64
+	var pendingPriority, boostedAt, suppressedUntil sql.NullInt64
 	err := scanner.Scan(
 		&rec.AuthIndex,
 		&rec.FileName,
@@ -50,6 +53,7 @@ func scanQuotaPriorityBoostRow(scanner interface{ Scan(dest ...any) error }) (Qu
 		&rec.AccountID,
 		&rec.OriginalPriority,
 		&rec.BoostedPriority,
+		&pendingPriority,
 		&rec.ResetAtMS,
 		&boostedAt,
 		&suppressedUntil,
@@ -57,6 +61,10 @@ func scanQuotaPriorityBoostRow(scanner interface{ Scan(dest ...any) error }) (Qu
 	)
 	if err != nil {
 		return QuotaPriorityBoostRecord{}, err
+	}
+	if pendingPriority.Valid {
+		pending := int(pendingPriority.Int64)
+		rec.PendingPriority = &pending
 	}
 	if boostedAt.Valid {
 		v := boostedAt.Int64
@@ -204,6 +212,10 @@ func (r *Repository) SaveQuotaPriorityBoost(ctx context.Context, rec QuotaPriori
 	if rec.AuthIndex == "" {
 		return errors.New("auth_index is required")
 	}
+	var pendingVal any
+	if rec.PendingPriority != nil {
+		pendingVal = *rec.PendingPriority
+	}
 	var boostedVal any
 	if rec.BoostedAtMS != nil {
 		boostedVal = *rec.BoostedAtMS
@@ -215,14 +227,15 @@ func (r *Repository) SaveQuotaPriorityBoost(ctx context.Context, rec QuotaPriori
 	if _, err := r.SQL().ExecContext(ctx, `
 		INSERT INTO quota_priority_boosts (
 			auth_index, file_name, provider, account_id, original_priority, boosted_priority,
-			reset_at_ms, boosted_at_ms, suppressed_until_ms, updated_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pending_priority, reset_at_ms, boosted_at_ms, suppressed_until_ms, updated_at_ms
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(auth_index) DO UPDATE SET
 			file_name = excluded.file_name,
 			provider = excluded.provider,
 			account_id = excluded.account_id,
 			original_priority = excluded.original_priority,
 			boosted_priority = excluded.boosted_priority,
+			pending_priority = excluded.pending_priority,
 			reset_at_ms = excluded.reset_at_ms,
 			boosted_at_ms = excluded.boosted_at_ms,
 			suppressed_until_ms = excluded.suppressed_until_ms,
@@ -233,6 +246,7 @@ func (r *Repository) SaveQuotaPriorityBoost(ctx context.Context, rec QuotaPriori
 		rec.AccountID,
 		rec.OriginalPriority,
 		rec.BoostedPriority,
+		pendingVal,
 		rec.ResetAtMS,
 		boostedVal,
 		suppressedVal,
@@ -256,6 +270,7 @@ func (r *Repository) SuppressActiveQuotaPriorityBoost(ctx context.Context, authI
 	if _, err := r.SQL().ExecContext(ctx, `
 		UPDATE quota_priority_boosts
 		SET boosted_at_ms = NULL,
+		    pending_priority = NULL,
 		    suppressed_until_ms = reset_at_ms,
 		    updated_at_ms = ?
 		WHERE auth_index = ?
@@ -264,6 +279,32 @@ func (r *Repository) SuppressActiveQuotaPriorityBoost(ctx context.Context, authI
 		return fmt.Errorf("suppress quota priority boost: %w", err)
 	}
 	return nil
+}
+
+// SettleQuotaPriorityBoostPending records the priority CPA was confirmed to hold and
+// clears the pending write. It changes only an active boost with a pending write and
+// reports whether it did.
+func (r *Repository) SettleQuotaPriorityBoostPending(ctx context.Context, authIndex string, settledPriority int, nowMS int64) (bool, error) {
+	if r == nil || r.SQL() == nil {
+		return false, errors.New("repository is not initialized")
+	}
+	result, err := r.SQL().ExecContext(ctx, `
+		UPDATE quota_priority_boosts
+		SET boosted_priority = ?,
+		    pending_priority = NULL,
+		    updated_at_ms = ?
+		WHERE auth_index = ?
+		  AND pending_priority IS NOT NULL
+		  AND boosted_at_ms IS NOT NULL
+		  AND suppressed_until_ms IS NULL`, settledPriority, nowMS, strings.TrimSpace(authIndex))
+	if err != nil {
+		return false, fmt.Errorf("settle quota priority boost: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("settle quota priority boost: %w", err)
+	}
+	return changed == 1, nil
 }
 
 // DeleteQuotaPriorityBoost removes the stored boost or suppression row for one auth_index.

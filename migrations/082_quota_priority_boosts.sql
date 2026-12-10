@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS quota_priority_boosts (
     account_id          TEXT NOT NULL DEFAULT '',
     original_priority   INTEGER NOT NULL DEFAULT 0,
     boosted_priority    INTEGER NOT NULL DEFAULT 0,
+    pending_priority    INTEGER,
     reset_at_ms         INTEGER NOT NULL,
     boosted_at_ms       INTEGER,
     suppressed_until_ms INTEGER,

@@ -26,6 +26,14 @@ type priorityBoostFixture struct {
 	calls                []map[string]any
 	ignorePriorityWrites bool
 	garbleWriteResponses bool
+	isListingDownAfter   bool
+	isListingDown        bool
+}
+
+func (f *priorityBoostFixture) update(change func(*priorityBoostFixture)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
 }
 
 func (f *priorityBoostFixture) priorityOf(authIndex string) (int, bool) {
@@ -72,6 +80,11 @@ func newPriorityBoostTestEnv(t *testing.T, fixture *priorityBoostFixture, now ti
 			_, _ = writer.Write([]byte(`{"routing":{"strategy":"round-robin"}}`))
 		case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodGet:
 			fixture.mu.Lock()
+			if fixture.isListingDown {
+				fixture.mu.Unlock()
+				writer.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			payload := map[string]any{"files": fixture.files}
 			data, _ := json.Marshal(payload)
 			fixture.mu.Unlock()
@@ -93,6 +106,7 @@ func newPriorityBoostTestEnv(t *testing.T, fixture *priorityBoostFixture, now ti
 				}
 			}
 			isGarbled := fixture.garbleWriteResponses
+			fixture.isListingDown = fixture.isListingDownAfter
 			fixture.mu.Unlock()
 			if isGarbled {
 				_, _ = writer.Write([]byte(`{"status":`))
@@ -422,84 +436,137 @@ func TestQuotaPriorityBoostLeavesPriorityChangedAfterRoundListing(t *testing.T) 
 	}
 }
 
-func TestQuotaPriorityBoostKeepsOwnershipWhenAppliedWriteAnswersUnreadably(t *testing.T) {
+type weeklyBoostEnv struct {
+	handler *Handler
+	fixture *priorityBoostFixture
+	now     time.Time
+}
+
+func newWeeklyBoostEnv(t *testing.T) weeklyBoostEnv {
+	t.Helper()
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	fixture := &priorityBoostFixture{
 		files: []map[string]any{
 			{"name": "acc1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex", "email": "1@example.com", "priority": 0},
 		},
-		garbleWriteResponses: true,
 	}
 	handler, _, _ := newPriorityBoostTestEnv(t, fixture, now)
-	ctx := context.Background()
-	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoRefresh, `{"interval_minutes":0,"refresh_on_reset":false}`); err != nil {
-		t.Fatal(err)
-	}
-	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaPriorityBoost, `{"enabled":true,"window_hours":24,"priority_delta":10}`); err != nil {
+	if err := handler.repo.PutPreference(context.Background(), repository.PreferenceQuotaAutoRefresh, `{"interval_minutes":0,"refresh_on_reset":false}`); err != nil {
 		t.Fatal(err)
 	}
 	saveWeeklyQuotaSnapshot(t, handler.repo, "codex-1", "codex", 10, now.Add(10*time.Hour).UnixMilli(), now.UnixMilli())
+	env := weeklyBoostEnv{handler: handler, fixture: fixture, now: now}
+	env.setDelta(t, 10)
+	return env
+}
 
-	if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.PriorityBoosted != 1 {
-		t.Fatalf("garbled boost round = %+v, err=%v", round, err)
-	}
-	fixture.mu.Lock()
-	fixture.garbleWriteResponses = false
-	fixture.mu.Unlock()
-	if _, err := handler.runQuotaAutoRefreshRound(ctx); err != nil {
+func (env weeklyBoostEnv) setDelta(t *testing.T, delta int) {
+	t.Helper()
+	policy, _ := json.Marshal(quota.PriorityBoostSettings{Enabled: true, WindowHours: 24, PriorityDelta: delta})
+	if err := env.handler.repo.PutPreference(context.Background(), repository.PreferenceQuotaPriorityBoost, string(policy)); err != nil {
 		t.Fatal(err)
-	}
-	if priority, _ := fixture.priorityOf("codex-1"); priority != 10 {
-		t.Fatalf("priority = %d, want a single boost to 10", priority)
-	}
-
-	handler.nowFn = func() time.Time { return now.Add(11 * time.Hour) }
-	if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.PriorityRestored != 1 {
-		t.Fatalf("post-reset round = %+v, err=%v", round, err)
-	}
-	if priority, _ := fixture.priorityOf("codex-1"); priority != 0 {
-		t.Fatalf("priority after reset = %d, want original 0", priority)
 	}
 }
 
+func (env weeklyBoostEnv) runRound(t *testing.T) quotaAutoRefreshRound {
+	t.Helper()
+	round, err := env.handler.runQuotaAutoRefreshRound(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return round
+}
+
+func (env weeklyBoostEnv) requirePriority(t *testing.T, want int) {
+	t.Helper()
+	if priority, _ := env.fixture.priorityOf("codex-1"); priority != want {
+		t.Fatalf("priority = %d, want %d", priority, want)
+	}
+}
+
+func (env weeklyBoostEnv) runPastReset(t *testing.T) quotaAutoRefreshRound {
+	t.Helper()
+	env.handler.nowFn = func() time.Time { return env.now.Add(11 * time.Hour) }
+	return env.runRound(t)
+}
+
+func TestQuotaPriorityBoostKeepsOwnershipWhenAppliedWriteAnswersUnreadably(t *testing.T) {
+	env := newWeeklyBoostEnv(t)
+	env.fixture.update(func(fixture *priorityBoostFixture) { fixture.garbleWriteResponses = true })
+	if round := env.runRound(t); round.PriorityBoosted != 1 {
+		t.Fatalf("garbled boost round = %+v, want boosted=1", round)
+	}
+	env.fixture.update(func(fixture *priorityBoostFixture) { fixture.garbleWriteResponses = false })
+	env.runRound(t)
+	env.requirePriority(t, 10)
+
+	if round := env.runPastReset(t); round.PriorityRestored != 1 {
+		t.Fatalf("post-reset round = %+v, want restored=1", round)
+	}
+	env.requirePriority(t, 0)
+}
+
 func TestQuotaPriorityBoostRestoresAfterUnappliedDeltaChange(t *testing.T) {
-	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	fixture := &priorityBoostFixture{
-		files: []map[string]any{
-			{"name": "acc1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex", "email": "1@example.com", "priority": 0},
-		},
+	env := newWeeklyBoostEnv(t)
+	env.runRound(t)
+	env.setDelta(t, 25)
+	env.fixture.update(func(fixture *priorityBoostFixture) { fixture.ignorePriorityWrites = true })
+	if round := env.runRound(t); round.PriorityBoosted != 0 {
+		t.Fatalf("unapplied delta round = %+v, want boosted=0", round)
 	}
-	handler, _, _ := newPriorityBoostTestEnv(t, fixture, now)
-	ctx := context.Background()
-	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoRefresh, `{"interval_minutes":0,"refresh_on_reset":false}`); err != nil {
-		t.Fatal(err)
-	}
-	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaPriorityBoost, `{"enabled":true,"window_hours":24,"priority_delta":10}`); err != nil {
-		t.Fatal(err)
-	}
-	saveWeeklyQuotaSnapshot(t, handler.repo, "codex-1", "codex", 10, now.Add(10*time.Hour).UnixMilli(), now.UnixMilli())
-	if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.PriorityBoosted != 1 {
-		t.Fatalf("boost round = %+v, err=%v", round, err)
-	}
+	env.fixture.update(func(fixture *priorityBoostFixture) { fixture.ignorePriorityWrites = false })
 
-	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaPriorityBoost, `{"enabled":true,"window_hours":24,"priority_delta":25}`); err != nil {
-		t.Fatal(err)
+	if round := env.runPastReset(t); round.PriorityRestored != 1 {
+		t.Fatalf("post-reset round = %+v, want restored=1", round)
 	}
-	fixture.mu.Lock()
-	fixture.ignorePriorityWrites = true
-	fixture.mu.Unlock()
-	if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.PriorityBoosted != 0 {
-		t.Fatalf("unapplied delta round = %+v, err=%v", round, err)
-	}
-	fixture.mu.Lock()
-	fixture.ignorePriorityWrites = false
-	fixture.mu.Unlock()
+	env.requirePriority(t, 0)
+}
 
-	handler.nowFn = func() time.Time { return now.Add(11 * time.Hour) }
-	if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.PriorityRestored != 1 {
-		t.Fatalf("post-reset round = %+v, err=%v", round, err)
+func TestQuotaPriorityBoostRestoresAfterAppliedDeltaChangeWithoutReadback(t *testing.T) {
+	env := newWeeklyBoostEnv(t)
+	env.runRound(t)
+	env.setDelta(t, 25)
+	env.fixture.update(func(fixture *priorityBoostFixture) { fixture.isListingDownAfter = true })
+	env.runRound(t)
+	env.fixture.update(func(fixture *priorityBoostFixture) { fixture.isListingDownAfter, fixture.isListingDown = false, false })
+	env.requirePriority(t, 25)
+
+	env.runRound(t)
+	if round := env.runPastReset(t); round.PriorityRestored != 1 {
+		t.Fatalf("post-reset round = %+v, want restored=1", round)
 	}
-	if priority, _ := fixture.priorityOf("codex-1"); priority != 0 {
-		t.Fatalf("priority after reset = %d, want original 0", priority)
+	env.requirePriority(t, 0)
+}
+
+func TestQuotaPriorityBoostRetriesNewBoostThatDidNotLandWithoutReadback(t *testing.T) {
+	env := newWeeklyBoostEnv(t)
+	env.fixture.update(func(fixture *priorityBoostFixture) {
+		fixture.ignorePriorityWrites, fixture.isListingDownAfter = true, true
+	})
+	env.runRound(t)
+	env.fixture.update(func(fixture *priorityBoostFixture) {
+		fixture.ignorePriorityWrites, fixture.isListingDownAfter, fixture.isListingDown = false, false, false
+	})
+	env.requirePriority(t, 0)
+
+	if round := env.runRound(t); round.PriorityBoosted != 1 {
+		t.Fatalf("retry round = %+v, want boosted=1", round)
 	}
+	env.requirePriority(t, 10)
+}
+
+func TestQuotaPriorityBoostYieldsToManualEditWhileWritePending(t *testing.T) {
+	env := newWeeklyBoostEnv(t)
+	env.runRound(t)
+	env.setDelta(t, 25)
+	env.fixture.update(func(fixture *priorityBoostFixture) { fixture.isListingDownAfter = true })
+	env.runRound(t)
+	env.fixture.update(func(fixture *priorityBoostFixture) { fixture.isListingDownAfter, fixture.isListingDown = false, false })
+
+	env.fixture.setPriority("codex-1", 70)
+	env.runRound(t)
+	if round := env.runPastReset(t); round.PriorityRestored != 0 {
+		t.Fatalf("post-reset round = %+v, want restored=0", round)
+	}
+	env.requirePriority(t, 70)
 }
