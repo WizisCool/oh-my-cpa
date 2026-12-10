@@ -41,6 +41,7 @@ import {
   getGoogleUltraPreset,
   matchGoogleUltraPreset,
 } from '../../src/features/config/components/googleUltraPresets.ts';
+import { clientIconId } from '../../src/shared/types/clientAgents.ts';
 import {
   ALL_CONFIG_FIELDS,
   ANTIGRAVITY_REFRESH_MODES,
@@ -2480,7 +2481,11 @@ test('Google AI Ultra group sits right above Codex behavior and built-in presets
     GOOGLE_ULTRA_PRESETS.map((p) => p.id),
     ['opencode', 'openclaw', 'hermes', 'oh-my-pi', 'pi'],
   );
+  assert.equal(getGoogleUltraPreset('oh-my-pi')?.label, 'Oh-My-Pi');
   for (const preset of GOOGLE_ULTRA_PRESETS) {
+    if (preset.id !== 'oh-my-pi') {
+      assert.ok(clientIconId(preset.id), `expected icon mapping for preset ${preset.id}`);
+    }
     assert.match(preset.clientId, /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/, preset.id);
     assert.equal(validateHttpHeaderValue(preset.clientVersion), null, preset.id);
     assert.match(preset.clientSecret, /^GOCSPX-[A-Za-z0-9_-]{28}$/, preset.id);

@@ -942,7 +942,7 @@ test('insights token anatomy, net scope, request drill-down and export', () => {
   assert.equal(csv.split('\r\n')[1], `"Key","'+Ada","sk-…aaaa",2,0,400,600,0,200,100,1300,700,60,,200,`);
 
   assert.equal(clientProductName('claude-code'), 'Claude Code');
-  assert.equal(clientProductName('oh-my-pi'), 'Oh My Pi (omp)');
+  assert.equal(clientProductName('oh-my-pi'), 'Oh-My-Pi');
   assert.equal(clientProductName('new-agent'), 'New Agent');
   assert.equal(clientProductName('oh-my-cpa'), 'Oh My CPA');
   assert.equal(clientProductName('hindsight'), 'Hindsight');
@@ -952,6 +952,7 @@ test('insights token anatomy, net scope, request drill-down and export', () => {
   // Identifiers come from request headers; one that names an `Object.prototype` member is still just a word.
   assert.equal(clientProductName('constructor'), 'Constructor');
   assert.equal(clientIconId('constructor'), undefined);
+  assert.equal(clientIconId('oh-my-pi'), undefined);
   assert.equal(clientIconId('claude-code'), 'ClaudeCode');
   assert.equal(clientCoverageShare({ total_requests: 40, retained_requests: 10 }), 25);
   assert.equal(clientCoverageShare({ total_requests: 40, retained_requests: 40 }), null);
