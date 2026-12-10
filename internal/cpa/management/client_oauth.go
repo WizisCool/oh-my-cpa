@@ -299,13 +299,14 @@ func (c *Client) OAuthModelAliases(ctx context.Context) (map[string][]OAuthModel
 }
 
 func (c *Client) oauthModelAliasesWithMeta(ctx context.Context) (map[string][]OAuthModelAlias, ResponseMeta, error) {
+	readSeq := c.runtimeConfigReadSeq()
 	var stored map[string][]OAuthModelAlias
 	_, meta, err := c.configValueAtWithMeta(ctx, OAUTH_MODEL_ALIAS_PATH, &stored)
 	if err != nil {
 		return nil, meta, err
 	}
 	aliases := sanitizeOAuthModelAliases(stored)
-	c.observeConfigETag(meta.Header.Get("ETag"))
+	c.observeConfigETagIfSeq(meta.Header.Get("ETag"), readSeq)
 	return aliases, meta, nil
 }
 

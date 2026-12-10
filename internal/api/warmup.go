@@ -643,6 +643,33 @@ func (h *Handler) executeTaskRun(
 			file = &f
 		}
 	}
+	if file == nil && task.Account != "" {
+		for _, candidate := range filesByIndex {
+			if firstNonEmpty(strings.TrimSpace(candidate.Name), strings.TrimSpace(candidate.AuthIndex)) == task.Account &&
+				(task.Provider == "" || warmupProvider(candidate) == task.Provider) {
+				f := candidate
+				file = &f
+				break
+			}
+		}
+	}
+	// If a task's target credential changed after warmupCatalogForTasks filtered
+	// the catalog for the round, resolve that credential on demand so Auto model
+	// selection still succeeds instead of falsely recording model_unavailable.
+	if account == nil && file != nil && client != nil {
+		if provider := warmupProvider(*file); provider != "" {
+			allFiles := make([]management.AuthFile, 0, len(filesByIndex))
+			for _, f := range filesByIndex {
+				allFiles = append(allFiles, f)
+			}
+			var snapshots map[string]repository.QuotaSnapshotRecord
+			if h.repo != nil {
+				snapshots, _ = h.repo.GetLatestQuotaSnapshots(ctx, []string{strings.TrimSpace(file.AuthIndex)})
+			}
+			resolved := h.buildWarmupCatalogAccount(ctx, client, provider, *file, allFiles, snapshots)
+			account = &resolved
+		}
+	}
 	model := warmup.ResolveModel(task, account)
 	accountName := task.Account
 	if accountName == "" && account != nil {
@@ -1066,24 +1093,7 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 		workerCount := min(4, len(targets))
 		if workerCount <= 1 {
 			for i, target := range targets {
-				models := h.warmupModelsForFile(ctx, client, target.provider, target.file, filesResp.Files)
-				upstream := h.warmupModelUpstreams(ctx, client, target.file, models)
-				models = warmup.FilterWarmupModels(models, upstream)
-				autoModel := h.pickWarmupAutoModel(ctx, target.provider, models, upstream)
-				windows, snapshotAt := warmupAccountWindows(target.provider, target.idx, snapshots)
-				accounts[i] = warmup.CatalogAccount{
-					AuthIndex:     target.idx,
-					Name:          firstNonEmpty(strings.TrimSpace(target.file.Name), target.idx),
-					Provider:      target.provider,
-					OAuthProvider: strings.TrimSpace(target.file.OAuthProvider),
-					Email:         strings.TrimSpace(target.file.Email),
-					Status:        strings.TrimSpace(target.file.Status),
-					Disabled:      target.file.Disabled || target.file.Unavailable,
-					Models:        models,
-					AutoModel:     autoModel,
-					Windows:       windows,
-					SnapshotAt:    snapshotAt,
-				}
+				accounts[i] = h.buildWarmupCatalogAccount(ctx, client, target.provider, target.file, filesResp.Files, snapshots)
 			}
 		} else {
 			jobs := make(chan int, len(targets))
@@ -1098,24 +1108,7 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 					defer wg.Done()
 					for i := range jobs {
 						target := targets[i]
-						models := h.warmupModelsForFile(ctx, client, target.provider, target.file, filesResp.Files)
-						upstream := h.warmupModelUpstreams(ctx, client, target.file, models)
-						models = warmup.FilterWarmupModels(models, upstream)
-						autoModel := h.pickWarmupAutoModel(ctx, target.provider, models, upstream)
-						windows, snapshotAt := warmupAccountWindows(target.provider, target.idx, snapshots)
-						accounts[i] = warmup.CatalogAccount{
-							AuthIndex:     target.idx,
-							Name:          firstNonEmpty(strings.TrimSpace(target.file.Name), target.idx),
-							Provider:      target.provider,
-							OAuthProvider: strings.TrimSpace(target.file.OAuthProvider),
-							Email:         strings.TrimSpace(target.file.Email),
-							Status:        strings.TrimSpace(target.file.Status),
-							Disabled:      target.file.Disabled || target.file.Unavailable,
-							Models:        models,
-							AutoModel:     autoModel,
-							Windows:       windows,
-							SnapshotAt:    snapshotAt,
-						}
+						accounts[i] = h.buildWarmupCatalogAccount(ctx, client, target.provider, target.file, filesResp.Files, snapshots)
 					}
 				}()
 			}
@@ -1149,6 +1142,35 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 		})
 	}
 	return catalog, filesByIndex
+}
+
+func (h *Handler) buildWarmupCatalogAccount(
+	ctx context.Context,
+	client *management.Client,
+	provider string,
+	file management.AuthFile,
+	allFiles []management.AuthFile,
+	snapshots map[string]repository.QuotaSnapshotRecord,
+) warmup.CatalogAccount {
+	idx := strings.TrimSpace(file.AuthIndex)
+	models := h.warmupModelsForFile(ctx, client, provider, file, allFiles)
+	upstream := h.warmupModelUpstreams(ctx, client, file, models)
+	models = warmup.FilterWarmupModels(models, upstream)
+	autoModel := h.pickWarmupAutoModel(ctx, provider, models, upstream)
+	windows, snapshotAt := warmupAccountWindows(provider, idx, snapshots)
+	return warmup.CatalogAccount{
+		AuthIndex:     idx,
+		Name:          firstNonEmpty(strings.TrimSpace(file.Name), idx),
+		Provider:      provider,
+		OAuthProvider: strings.TrimSpace(file.OAuthProvider),
+		Email:         strings.TrimSpace(file.Email),
+		Status:        strings.TrimSpace(file.Status),
+		Disabled:      file.Disabled || file.Unavailable,
+		Models:        models,
+		AutoModel:     autoModel,
+		Windows:       windows,
+		SnapshotAt:    snapshotAt,
+	}
 }
 
 // refreshWarmupCatalogSnapshots reloads only the local SQLite quota windows for

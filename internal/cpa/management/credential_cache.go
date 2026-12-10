@@ -206,10 +206,14 @@ func (s *credentialCacheStore) gateway(scope string, create bool) *gatewayCreden
 	return gw
 }
 
-// observeConfigETag records the latest strong config ETag seen for scope.
+// observeConfigETagIfSeq records the latest strong config ETag seen for scope
+// when the read started at or after the latest configuration write.
 // When the tag advances, stale cached credential models are retired immediately
-// while credential-local file metadata (model_aliases/prefix) stays valid.
-func (s *credentialCacheStore) observeConfigETag(scope, etag string) {
+// while credential-local file metadata (model_aliases/prefix) stays valid. If
+// runtime revision tracking is active for the gateway, an external strong ETag
+// transition also arms the post-write reload grace so pre-reload model lists
+// are not cached under the new ETag before CPA applies the hot reload.
+func (s *credentialCacheStore) observeConfigETagIfSeq(scope, etag string, observedAtSeq uint64) {
 	etag = strings.TrimSpace(etag)
 	if !IsStrongETag(etag) {
 		return
@@ -220,18 +224,26 @@ func (s *credentialCacheStore) observeConfigETag(scope, etag string) {
 	}
 	configKey := "etag:" + etag
 	gw.mu.Lock()
+	if observedAtSeq < gw.writeSeq {
+		gw.mu.Unlock()
+		return
+	}
 	if gw.lastStrongTag != "" && gw.lastStrongTag != etag {
 		gw.modelsGen++
 		clear(gw.models)
+		if gw.lastRuntimeRev != "" {
+			gw.pendingReloadTag = etag
+			gw.pendingReloadUntil = s.clock().Add(configWriteReloadGrace)
+		}
 	}
 	gw.lastStrongTag = etag
 	gw.lastConfigKey = configKey
 	gw.mu.Unlock()
 }
 
-func (s *credentialCacheStore) observeConfigKey(scope, configKey string) {
+func (s *credentialCacheStore) observeConfigKeyIfSeq(scope, configKey string, observedAtSeq uint64) {
 	if strings.HasPrefix(configKey, "etag:") {
-		s.observeConfigETag(scope, strings.TrimPrefix(configKey, "etag:"))
+		s.observeConfigETagIfSeq(scope, strings.TrimPrefix(configKey, "etag:"), observedAtSeq)
 		return
 	}
 	if configKey == "" {
@@ -242,6 +254,10 @@ func (s *credentialCacheStore) observeConfigKey(scope, configKey string) {
 		return
 	}
 	gw.mu.Lock()
+	if observedAtSeq < gw.writeSeq {
+		gw.mu.Unlock()
+		return
+	}
 	if gw.lastStrongTag == "" {
 		if gw.lastConfigKey != "" && gw.lastConfigKey != configKey {
 			gw.modelsGen++
@@ -253,8 +269,8 @@ func (s *credentialCacheStore) observeConfigKey(scope, configKey string) {
 }
 
 // runtimeReadSeq captures the gateway's config-write sequence before starting
-// a RuntimeConfigRevision GET so a delayed response from an earlier read
-// cannot clear a newer save's post-write hot-reload grace window.
+// a config or runtime GET so a delayed response from an earlier read cannot
+// overwrite the post-save ETag or clear a newer save's hot-reload grace window.
 func (s *credentialCacheStore) runtimeReadSeq(scope string) uint64 {
 	gw := s.gateway(scope, false)
 	if gw == nil {
@@ -269,8 +285,10 @@ func (s *credentialCacheStore) runtimeReadSeq(scope string) uint64 {
 // observeRuntimeConfigRevision tracks CPA's applied runtime configuration
 // fingerprint. Because stored config.yaml saves precede CPA's asynchronous hot
 // reload, advancing the runtime fingerprint retires any pre-reload model entries
-// cached under the already-saved ETag. Only a read started after the latest
-// config write (observedAtSeq == gw.writeSeq) may clear the pending reload grace.
+// cached under the already-saved ETag and ends the pending reload grace. Reads
+// started before the latest config write (observedAtSeq < gw.writeSeq) are
+// ignored completely so out-of-order responses cannot corrupt lastRuntimeRev
+// or prematurely clear the grace window.
 func (s *credentialCacheStore) observeRuntimeConfigRevision(scope, revision string, observedAtSeq uint64) {
 	revision = strings.TrimSpace(revision)
 	if revision == "" {
@@ -281,13 +299,15 @@ func (s *credentialCacheStore) observeRuntimeConfigRevision(scope, revision stri
 		return
 	}
 	gw.mu.Lock()
+	if observedAtSeq < gw.writeSeq {
+		gw.mu.Unlock()
+		return
+	}
 	if gw.lastRuntimeRev != "" && gw.lastRuntimeRev != revision {
 		gw.modelsGen++
 		clear(gw.models)
-		if observedAtSeq == gw.writeSeq {
-			gw.pendingReloadTag = ""
-			gw.pendingReloadUntil = time.Time{}
-		}
+		gw.pendingReloadTag = ""
+		gw.pendingReloadUntil = time.Time{}
 	}
 	gw.lastRuntimeRev = revision
 	gw.mu.Unlock()
@@ -375,10 +395,19 @@ func (s *credentialCacheStore) prune(scope string, live map[string]struct{}) {
 			delete(gw.meta, name)
 		}
 	}
+	prunedCredGen := false
 	for name := range gw.credGen {
 		if _, ok := live[name]; !ok {
 			delete(gw.credGen, name)
+			prunedCredGen = true
 		}
+	}
+	if prunedCredGen {
+		// Advance the shared generations when tombstones are removed so an
+		// in-flight fetch captured before deletion (with credGen 0) cannot pass
+		// the generation check after delete(gw.credGen, name) resets it to 0.
+		gw.modelsGen++
+		gw.metaGen++
 	}
 	gw.mu.Unlock()
 }
@@ -666,11 +695,11 @@ func (c *Client) cacheScope() string {
 	return gatewayCacheScope(c.baseURL, c.management)
 }
 
-func (c *Client) observeConfigETag(etag string) {
+func (c *Client) observeConfigETagIfSeq(etag string, observedAtSeq uint64) {
 	if c == nil {
 		return
 	}
-	c.credentialCache().observeConfigETag(c.cacheScope(), etag)
+	c.credentialCache().observeConfigETagIfSeq(c.cacheScope(), etag, observedAtSeq)
 }
 
 func (c *Client) runtimeConfigReadSeq() uint64 {

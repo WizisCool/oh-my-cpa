@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -657,7 +658,14 @@ func TestRoutingModelsReusesWatermarkCache(t *testing.T) {
 			_, _ = w.Write([]byte(`{"files":[{"name":"a.json","auth_index":"a","provider":"codex","updated_at":"2026-04-01T00:00:00Z"},{"name":"b.json","auth_index":"b","provider":"codex","updated_at":"2026-04-01T00:00:00Z"}]}`))
 		case "/v8/management/credentials/models":
 			modelReads.Add(1)
-			_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5"}]}`))
+			switch r.URL.Query().Get("name") {
+			case "a.json":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5-a"}]}`))
+			case "b.json":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5-b"}]}`))
+			default:
+				http.NotFound(w, r)
+			}
 		default:
 			_, _ = w.Write([]byte(`{}`))
 		}
@@ -676,7 +684,8 @@ func TestRoutingModelsReusesWatermarkCache(t *testing.T) {
 		if err := json.Unmarshal(payload, &dto); err != nil {
 			t.Fatal(err)
 		}
-		if len(dto.Models["credential:a.json"]) != 1 || len(dto.Models["credential:b.json"]) != 1 {
+		if !slices.Equal(dto.Models["credential:a.json"], []string{"gpt-5-a"}) ||
+			!slices.Equal(dto.Models["credential:b.json"], []string{"gpt-5-b"}) {
 			t.Fatalf("unexpected routing models: %+v", dto)
 		}
 	}

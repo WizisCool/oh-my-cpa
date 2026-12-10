@@ -517,7 +517,16 @@ func (s *Service) Run(ctx context.Context) error {
 	s.mu.Lock()
 	s.rootCtx = ctx
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.stopped = true; s.mu.Unlock(); s.workers.Wait() }()
+	defer func() {
+		s.mu.Lock()
+		s.stopped = true
+		s.mu.Unlock()
+		select {
+		case s.triggerWakeCh <- struct{}{}:
+		default:
+		}
+		s.workers.Wait()
+	}()
 	if state, err := s.store.GetPricingSyncState(ctx, SourceOpenRouter); err == nil {
 		s.mu.Lock()
 		s.autoSyncIntervalHours = state.AutoSyncIntervalHours

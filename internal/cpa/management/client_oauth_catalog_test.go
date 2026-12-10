@@ -905,12 +905,17 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *test
 	}
 
 	// 1. Invalidation retires an in-flight GET: post-refresh caller does NOT
-	// join the pre-refresh flight, and the stale flight does NOT repopulate cache.
+	// join the pre-refresh flight, and the stale flight does NOT repopulate or
+	// evict the newer cache entry.
 	blockFirstActive.Store(true)
-	oldResCh := make(chan []AuthModel, 1)
+	type staleOutcome struct {
+		models []AuthModel
+		err    error
+	}
+	oldResCh := make(chan staleOutcome, 1)
 	go func() {
-		m, _ := clientA.AuthFileModelsForFile(context.Background(), file)
-		oldResCh <- m
+		m, err := clientA.AuthFileModelsForFile(context.Background(), file)
+		oldResCh <- staleOutcome{models: m, err: err}
 	}()
 	select {
 	case <-firstStarted:
@@ -930,15 +935,19 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *test
 	if len(freshModels) != 1 || freshModels[0].ID != "fresh-after-refresh" {
 		t.Fatalf("post-refresh caller got %v, want fresh-after-refresh", freshModels)
 	}
-	// Release the pre-refresh flight; its stale response must not overwrite cache.
+	// Release the pre-refresh flight; its stale response must not overwrite or evict cache.
 	releaseFirst()
-	<-oldResCh
-	afterStale, err := clientA.AuthFileModelsForFile(context.Background(), file)
+	oldOutcome := <-oldResCh
+	if oldOutcome.err != nil || len(oldOutcome.models) != 1 || oldOutcome.models[0].ID != "stale-in-flight" {
+		t.Fatalf("old waiter got (%v, %v), want (stale-in-flight, nil)", oldOutcome.models, oldOutcome.err)
+	}
+	readsBeforeCheck := modelReads.Load()
+	afterStale, hitAfterStale, err := clientA.cachedAuthFileModels(context.Background(), file, "")
 	if err != nil {
 		t.Fatalf("read after stale completion failed: %v", err)
 	}
-	if len(afterStale) != 1 || afterStale[0].ID != "fresh-after-refresh" {
-		t.Fatalf("stale in-flight result overwrote cache: got %v", afterStale)
+	if !hitAfterStale || modelReads.Load() != readsBeforeCheck || len(afterStale) != 1 || afterStale[0].ID != "fresh-after-refresh" {
+		t.Fatalf("fresh entry did not survive stale completion: hit=%v reads=%d->%d models=%v", hitAfterStale, readsBeforeCheck, modelReads.Load(), afterStale)
 	}
 
 	// 2. Different management key on same gateway cannot read clientA's warm cache,
@@ -1049,9 +1058,15 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *test
 	if hitPre1 || len(preReload) != 1 || preReload[0].ID != "pre-reload-excluded" {
 		t.Fatalf("unexpected pre-reload result: hit=%v models=%v", hitPre1, preReload)
 	}
-	// A delayed runtime revision observation from before the save must not clear
-	// the pending reload grace window.
-	clientA.observeRuntimeConfigRevision("delayed-r1", staleReadSeq)
+	// A delayed runtime revision observation AND a delayed config ETag from
+	// before the save must neither corrupt lastRuntimeRev nor replace etag-v2.
+	clientA.observeRuntimeConfigRevision("delayed-r0", staleReadSeq)
+	clientA.observeConfigETagIfSeq(`"etag-v1"`, staleReadSeq)
+	// A fresh post-save runtime check that STILL observes pre-reload r1 must
+	// also keep the reload grace armed (not treat delayed-r0 -> r1 as a reload).
+	if _, err := clientA.RuntimeConfigRevision(context.Background()); err != nil {
+		t.Fatalf("unchanged post-save RuntimeConfigRevision failed: %v", err)
+	}
 	// Repeating the lookup before runtime reload must still miss and hit CPA.
 	preReload2, hitPre2, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
 	if err != nil {
@@ -1082,5 +1097,46 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *test
 	}
 	if !hit2 || len(cachedPost) != 1 || cachedPost[0].ID != "post-reload-clean" {
 		t.Fatalf("expected cache hit after post-reload fetch, hit=%v models=%v", hit2, cachedPost)
+	}
+
+	// 5. External strong ETag transition also arms the reload guard when runtime
+	// tracking is active, and clears once RuntimeConfigRevision advances R2 -> R3.
+	extSeq := clientA.runtimeConfigReadSeq()
+	clientA.observeConfigETagIfSeq(`"etag-v3"`, extSeq)
+	mu.Lock()
+	modelResponse = `{"models":[{"id":"ext-pre-reload"}]}`
+	mu.Unlock()
+	if _, hitExt1, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || hitExt1 {
+		t.Fatalf("first external-edit read: hit=%v err=%v", hitExt1, err)
+	}
+	if _, hitExt2, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || hitExt2 {
+		t.Fatalf("external-edit repeat before runtime reload must not cache: hit=%v err=%v", hitExt2, err)
+	}
+	mu.Lock()
+	runtimeBody = `{"version":"r3"}`
+	modelResponse = `{"models":[{"id":"ext-post-reload"}]}`
+	mu.Unlock()
+	if _, err := clientA.RuntimeConfigRevision(context.Background()); err != nil {
+		t.Fatalf("r3 RuntimeConfigRevision failed: %v", err)
+	}
+	if got, hit3, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || hit3 || len(got) != 1 || got[0].ID != "ext-post-reload" {
+		t.Fatalf("post-r3 read: hit=%v err=%v models=%v", hit3, err, got)
+	}
+	if got, hit4, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || !hit4 || len(got) != 1 || got[0].ID != "ext-post-reload" {
+		t.Fatalf("post-r3 cached read: hit=%v err=%v models=%v", hit4, err, got)
+	}
+
+	// 6. Pruning a deleted credential's credGen advances shared generations so a
+	// pre-deletion in-flight fetch (captured with credGen 0) cannot repopulate.
+	gw := cache.gateway(clientA.cacheScope(), false)
+	gw.mu.RLock()
+	preDeleteMGen := gw.modelsGen
+	preDeleteCGen := gw.credGen["deleted.json"]
+	gw.mu.RUnlock()
+	clientA.invalidateCredentialCache("deleted.json")
+	cache.prune(clientA.cacheScope(), map[string]struct{}{"acct.json": {}})
+	cache.putModelsIfGen(clientA.cacheScope(), "deleted.json", "wm", "", false, []AuthModel{{ID: "zombie"}}, preDeleteMGen, preDeleteCGen)
+	if _, ok := cache.getModels(clientA.cacheScope(), "deleted.json", "wm", ""); ok {
+		t.Fatal("pre-deletion in-flight fetch repopulated cache after prune removed credGen")
 	}
 }

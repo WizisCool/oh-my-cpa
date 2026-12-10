@@ -448,13 +448,14 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 			if file.Disabled {
 				continue
 			}
+			aliasReadSeq := c.runtimeConfigReadSeq()
 			stored, aliasMeta, aliasErr := c.oauthModelAliasesWithMeta(ctx)
 			if aliasErr != nil {
 				errs = append(errs, fmt.Errorf("oauth model aliases: %w", aliasErr))
 			} else {
 				aliases = stored
 				configKey = oauthAliasesConfigKey(aliasMeta, aliases)
-				store.observeConfigKey(scope, configKey)
+				store.observeConfigKeyIfSeq(scope, configKey, aliasReadSeq)
 			}
 			hasOAuthAliases = aliasErr == nil
 			break

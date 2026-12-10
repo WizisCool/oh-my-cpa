@@ -100,6 +100,9 @@ func (c *Client) RefreshModelCatalogs(ctx context.Context) (ModelCatalogRefreshR
 	request.Header.Set("Accept", "application/json")
 	response, meta, err := c.sendAccepting(request, http.StatusBadGateway)
 	if err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateCredentialModelsCache()
+		}
 		// Other error bodies may contain source paths or credentials. Even the
 		// shared facade error renderer must not inspect their native wording.
 		var httpErr *HTTPError

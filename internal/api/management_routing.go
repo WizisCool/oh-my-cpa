@@ -646,7 +646,10 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 	ctx, cancel := context.WithTimeout(request.Context(), ROUTING_MODELS_BUDGET)
 	defer cancel()
 	// Read RoutingSettings, every config API-key family, OpenAI-compatibility,
-	// and AuthFiles concurrently instead of serially.
+	// and AuthFiles concurrently; cancel sibling reads immediately if
+	// RoutingSettings fails so a stalled provider read cannot delay the error.
+	fetchCtx, cancelFetch := context.WithCancel(ctx)
+	defer cancelFetch()
 	familyEntries := make([][]management.ConfigAPIKey, len(providerConfigFamilies))
 	familyErrs := make([]error, len(providerConfigFamilies))
 	var (
@@ -661,21 +664,24 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 	fetchWG.Add(3 + len(providerConfigFamilies))
 	go func() {
 		defer fetchWG.Done()
-		settings, setErr = client.RoutingSettings(ctx)
+		settings, setErr = client.RoutingSettings(fetchCtx)
+		if setErr != nil {
+			cancelFetch()
+		}
 	}()
 	for idx, spec := range providerConfigFamilies {
 		go func(i int, fam management.ConfigKeyFamily) {
 			defer fetchWG.Done()
-			familyEntries[i], familyErrs[i] = client.ConfigAPIKeys(ctx, fam)
+			familyEntries[i], familyErrs[i] = client.ConfigAPIKeys(fetchCtx, fam)
 		}(idx, spec.Family)
 	}
 	go func() {
 		defer fetchWG.Done()
-		compat, compatErr = client.OpenAICompatibility(ctx)
+		compat, compatErr = client.OpenAICompatibility(fetchCtx)
 	}()
 	go func() {
 		defer fetchWG.Done()
-		files, filesErr = client.AuthFiles(ctx)
+		files, filesErr = client.AuthFiles(fetchCtx)
 	}()
 	fetchWG.Wait()
 	if setErr != nil {
