@@ -379,11 +379,74 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 		if !slices.Equal(got.ExhaustedPools, []string{"gemini-4-hydrogen"}) {
 			t.Fatalf("ExhaustedPools = %v, want [gemini-4-hydrogen]", got.ExhaustedPools)
 		}
-		if len(got.Windows) != 2 {
-			t.Fatalf("len(windows) = %d, want 2: %+v", len(got.Windows), got.Windows)
+		if len(got.Windows) != 3 {
+			t.Fatalf("len(windows) = %d, want 3 (2 readable + 1 unknown): %+v", len(got.Windows), got.Windows)
 		}
-		if got.Windows[0].PeriodHours != nil || got.Windows[1].PeriodHours != nil {
-			t.Fatalf("windows must omit PeriodHours: %+v", got.Windows)
+		if got.Windows[0].PeriodHours != nil || got.Windows[1].PeriodHours != nil || got.Windows[2].RemainingPercent != nil || got.Windows[2].Label != "gemini-4-carbon" {
+			t.Fatalf("windows = %+v", got.Windows)
+		}
+	})
+
+	t.Run("zero_plus_failed_model_preserves_unknown_pool_and_avoids_false_all_exhausted", func(t *testing.T) {
+		client := &mockCPAClient{
+			configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
+				return map[string]any{"oauth": map[string]any{"providers": map[string]any{"google-ultra": map[string]any{"client-version": "opencode/2.5.1"}}}}, management.ResponseMeta{}, nil
+			},
+			oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
+				return []management.AuthModel{{ID: "gemini-4-hydrogen"}, {ID: "gemini-4-neon"}}, true, nil
+			},
+			apiCallFunc: func(_ context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
+				if req.URL == GoogleUltraUsageURL("gemini-4-hydrogen") {
+					return management.ApiCallResponse{
+						StatusCode: http.StatusOK,
+						Body:       json.RawMessage(`{"quotaItems":[{"type":"TOKENS","resetTime":"` + resetStr + `"}]}`),
+					}, nil
+				}
+				return management.ApiCallResponse{
+					StatusCode: http.StatusInternalServerError,
+					Body:       json.RawMessage(`{"error":{"code":500,"message":"internal"}}`),
+				}, nil
+			},
+		}
+		svc := NewServiceWithClock(client, func() time.Time { return now })
+		got, err := svc.RefreshCredentialQuotaWith(context.Background(), baseFile, nil, ReadOptions{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Status != "warning" || got.Recommendation.Status != "warning" {
+			t.Fatalf("got status=%q rec=%+v, want partial warning (not exhausted) when peer model probe failed", got.Status, got.Recommendation)
+		}
+		if !slices.Equal(got.ExhaustedPools, []string{"gemini-4-hydrogen"}) {
+			t.Fatalf("ExhaustedPools = %v, want [gemini-4-hydrogen]", got.ExhaustedPools)
+		}
+		if len(got.Windows) != 2 || got.Windows[1].Label != "gemini-4-neon" || got.Windows[1].RemainingPercent != nil {
+			t.Fatalf("expected unknown pool window for failed neon probe, got %+v", got.Windows)
+		}
+	})
+
+	t.Run("outer_cpa_502_strips_response_body_from_error", func(t *testing.T) {
+		const opaqueBody = "opaque-cpa-502-diagnostic-body"
+		client := &mockCPAClient{
+			configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
+				return map[string]any{"oauth": map[string]any{"providers": map[string]any{"google-ultra": map[string]any{"client-version": "opencode/2.5.1"}}}}, management.ResponseMeta{}, nil
+			},
+			oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
+				return []management.AuthModel{{ID: "gemini-4-hydrogen"}}, true, nil
+			},
+			apiCallFunc: func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
+				return management.ApiCallResponse{}, &management.HTTPError{StatusCode: http.StatusBadGateway, Body: opaqueBody}
+			},
+		}
+		svc := NewServiceWithClock(client, func() time.Time { return now })
+		got, err := svc.RefreshCredentialQuotaWith(context.Background(), baseFile, nil, ReadOptions{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Status != "error" || !strings.Contains(got.Error, "502") {
+			t.Fatalf("got status=%q error=%q, want error with HTTP 502", got.Status, got.Error)
+		}
+		if strings.Contains(got.Error, opaqueBody) {
+			t.Fatalf("outer CPA 502 body leaked into quota error: %q", got.Error)
 		}
 	})
 

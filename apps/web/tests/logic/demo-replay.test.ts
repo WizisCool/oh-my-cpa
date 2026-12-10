@@ -447,6 +447,11 @@ test('demo sandbox isolates provider, api key, routing, and reset state', async 
   const ultraPatchBody = (await ultraPatch.json()) as { safe_yaml: string };
   assert.ok(!ultraPatchBody.safe_yaml.includes('demo-ultra-raw-secret'), 'sandbox must never retain raw google-ultra client-secret');
   assert.ok(ultraPatchBody.safe_yaml.includes('__OMCPA_UNCHANGED__'));
+  const ultraSourceRes = await interceptDemoRequest('/management/config/source', { method: 'GET' }, fetchBaseline);
+  assert.ok(ultraSourceRes && ultraSourceRes.status === 200);
+  const ultraSourceText = await ultraSourceRes.text();
+  assert.ok(!ultraSourceText.includes('demo-ultra-raw-secret'), 'stored config source must never retain raw google-ultra client-secret');
+  assert.ok(ultraSourceText.includes('__OMCPA_UNCHANGED__'));
   const ultraStart = await interceptDemoRequest(
     '/management/oauth/start',
     { method: 'POST', body: JSON.stringify({ provider: 'google-ultra' }) },

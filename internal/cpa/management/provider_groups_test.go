@@ -226,6 +226,50 @@ func TestPatchOAuthExcludedModelsReplacesEverySpellingOfTheProvider(t *testing.T
 	}
 }
 
+func TestPatchOAuthRulesClearCanonicalAliasKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("clearing google-ultra aliases removes stored google-ai-ultra key", func(t *testing.T) {
+		gateway := &configGateway{stored: "config-version: 8\n", answer: func(method, path string) (int, string) {
+			if method == http.MethodGet && path == "/v8/management/config/oauth/model-alias" {
+				return http.StatusOK, `{"google-ai-ultra":[{"name":"gemini-4-hydrogen","alias":"ultra"}],"claude":[{"name":"c","alias":"d"}]}`
+			}
+			return 0, ""
+		}}
+		client := newConfigClient(t, gateway)
+		if err := client.PatchOAuthModelAliases(context.Background(), "google-ultra", nil); err != nil {
+			t.Fatal(err)
+		}
+		sent := strings.Join(gateway.sent(), "\n")
+		if !strings.Contains(sent, "DELETE /v8/management/config/oauth/model-alias/google-ai-ultra") {
+			t.Fatalf("expected alias spelling removal, requests = %s", sent)
+		}
+		if strings.Contains(sent, "model-alias/claude") {
+			t.Fatalf("another provider was touched: %s", sent)
+		}
+	})
+
+	t.Run("clearing google-ultra exclusions removes stored google-ai-ultra key", func(t *testing.T) {
+		gateway := &configGateway{stored: "config-version: 8\n", answer: func(method, path string) (int, string) {
+			if method == http.MethodGet && path == "/v8/management/config/oauth/excluded-models" {
+				return http.StatusOK, `{"google-ai-ultra":["gemini-4-carbon"],"claude":["claude-3-haiku"]}`
+			}
+			return 0, ""
+		}}
+		client := newConfigClient(t, gateway)
+		if err := client.PatchOAuthExcludedModels(context.Background(), "google-ultra", nil); err != nil {
+			t.Fatal(err)
+		}
+		sent := strings.Join(gateway.sent(), "\n")
+		if !strings.Contains(sent, "DELETE /v8/management/config/oauth/excluded-models/google-ai-ultra") {
+			t.Fatalf("expected alias spelling removal, requests = %s", sent)
+		}
+		if strings.Contains(sent, "excluded-models/claude") {
+			t.Fatalf("another provider was touched: %s", sent)
+		}
+	})
+}
+
 func TestPatchOAuthExcludedModelsWritesNothingForAProviderWithoutRules(t *testing.T) {
 	t.Parallel()
 	gateway := &configGateway{stored: "config-version: 8\n", answer: func(method, path string) (int, string) {

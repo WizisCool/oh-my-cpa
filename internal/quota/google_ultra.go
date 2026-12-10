@@ -407,6 +407,7 @@ func (s *Service) fetchGoogleUltraQuota(ctx context.Context, file management.Aut
 
 	var (
 		allWindows      []QuotaWindow
+		unknownModels   []string
 		sawEmptySuccess bool
 		firstErr        error
 		forbiddenErr    error
@@ -422,13 +423,20 @@ func (s *Service) fetchGoogleUltraQuota(ctx context.Context, file management.Aut
 			if ctx.Err() != nil {
 				return nil, nil, err
 			}
+			unknownModels = append(unknownModels, model)
 			if firstErr == nil {
-				firstErr = err
+				var httpErr *management.HTTPError
+				if errors.As(err, &httpErr) && httpErr.StatusCode > 0 {
+					firstErr = errors.New(googleUltraStatusError(httpErr.StatusCode))
+				} else {
+					firstErr = errors.New("Google AI Ultra quota request failed")
+				}
 			}
 			continue
 		}
 		normBody, bErr := resp.NormalizedBody()
 		if bErr != nil {
+			unknownModels = append(unknownModels, model)
 			if firstErr == nil {
 				firstErr = bErr
 			}
@@ -447,6 +455,7 @@ func (s *Service) fetchGoogleUltraQuota(ctx context.Context, file management.Aut
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			modelWindows, parseErr := ParseGoogleUltraModelUsage(model, normBody, nowMS)
 			if parseErr != nil {
+				unknownModels = append(unknownModels, model)
 				if firstErr == nil {
 					firstErr = parseErr
 				}
@@ -456,10 +465,12 @@ func (s *Service) fetchGoogleUltraQuota(ctx context.Context, file management.Aut
 				allWindows = append(allWindows, modelWindows...)
 			} else {
 				sawEmptySuccess = true
+				unknownModels = append(unknownModels, model)
 			}
 			continue
 		}
 
+		unknownModels = append(unknownModels, model)
 		errMsg := errors.New(googleUltraStatusError(resp.StatusCode))
 		if resp.StatusCode == http.StatusForbidden && forbiddenErr == nil {
 			forbiddenErr = errMsg
@@ -470,6 +481,18 @@ func (s *Service) fetchGoogleUltraQuota(ctx context.Context, file management.Aut
 	}
 
 	if len(allWindows) > 0 {
+		// Preserve unreadable/unpopulated catalog models as unknown-remaining pools
+		// so independent_pools never reports whole-credential exhaustion from
+		// incomplete evidence when one model is 0% and another failed to read.
+		for _, model := range unknownModels {
+			allWindows = append(allWindows, QuotaWindow{
+				ID:            fmt.Sprintf("google_ultra_%s_unknown", model),
+				Label:         model,
+				Scope:         "group",
+				Model:         model,
+				ModelFamilies: []string{model},
+			})
+		}
 		return defaultGoogleUltraPlan(), allWindows, nil
 	}
 	if sawEmptySuccess && firstErr == nil {

@@ -257,7 +257,7 @@ export function validateHttpHeaderValue(raw: unknown): ConfigStringIssue | null 
   if (typeof raw !== 'string' && typeof raw !== 'number' && typeof raw !== 'boolean') {
     return { kind: 'http_control_chars' };
   }
-  const text = String(raw);
+  const text = trimGoSpace(String(raw));
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
     if (code < 0x20 || code === 0x7f) {

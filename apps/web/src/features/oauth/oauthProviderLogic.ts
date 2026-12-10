@@ -6,7 +6,7 @@ import { resolveCredentialMark, type BrandMark } from '../../shared/types/brandM
 import { ALL_CONFIG_FIELDS, type ConfigFieldDefinition } from '../../shared/types/configSchema';
 import type { MessageKey, TFunc } from '../../shared/i18n';
 import type { PluginItem, StorePluginItem } from '../../shared/types/plugin';
-import { BUILTIN_OAUTH_IDS, pluginOAuthProviderIds, pluginOAuthProviderLogos, pluginPortalTitles } from '../../shared/types/pluginOAuthProviders';
+import { BUILTIN_OAUTH_IDS, isBuiltinOAuthId, pluginOAuthProviderIds, pluginOAuthProviderLogos, pluginPortalTitles } from '../../shared/types/pluginOAuthProviders';
 
 /**
  * The OAuth provider contract for the console: which authorizations exist, how
@@ -464,7 +464,7 @@ export function pluginOAuthProviderChoices(
     const pluginPageRoute = pages.find((page) => page.pluginId === plugin.id)?.route;
     const isOmcPlugin = installedPluginOrigin(catalog?.get(plugin.id)) === 'omc';
     for (const providerId of providerIds) {
-      if (seen.has(providerId)) continue;
+      if (isBuiltinOAuthId(providerId) || seen.has(providerId)) continue;
       seen.add(providerId);
       const title = portalTitle(providerId);
       choices.push({

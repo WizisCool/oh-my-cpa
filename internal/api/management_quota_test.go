@@ -933,6 +933,7 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 		gotURLs                                   []string
 		gotUserAgent, gotAPIClient, gotAuthHeader string
 		returnUnauthorized                        bool
+		returnOuterBadGateway                     bool
 	)
 
 	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -973,7 +974,13 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 			gotAPIClient = req.Header["x-goog-api-client"]
 			gotAuthHeader = req.Header["Authorization"]
 			fail401 := returnUnauthorized
+			failOuter502 := returnOuterBadGateway
 			mu.Unlock()
+			if failOuter502 {
+				writer.WriteHeader(http.StatusBadGateway)
+				_, _ = writer.Write([]byte(`{"error":"outer gateway body ` + opaqueMarker + `"}`))
+				return
+			}
 			if fail401 {
 				_, _ = writer.Write([]byte(`{"status_code":401,"header":{"content-type":["application/json"]},"body":{"error":{"code":401,"message":"UNAUTHENTICATED ` + opaqueMarker + `"}}}`))
 				return
@@ -1088,5 +1095,26 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 	}
 	if attempt, ok := attempts["ultra-e2e-1"]; !ok || attempt.Outcome != "failed" || strings.Contains(attempt.Error, opaqueMarker) {
 		t.Fatalf("persisted attempt missing or leaked opaque marker: ok=%v attempt=%+v", ok, attempt)
+	}
+
+	// An outer HTTP 502 from CPA /requests/api-call must not leak its response body into the response or persisted attempt.
+	mu.Lock()
+	returnUnauthorized = false
+	returnOuterBadGateway = true
+	mu.Unlock()
+
+	resp502, payload502 := doJSON(t, client, http.MethodPost, appServer.URL+"/api/v1/management/quota/refresh", `{"auth_index":"ultra-e2e-1"}`)
+	if resp502.StatusCode != http.StatusOK {
+		t.Fatalf("502 refresh status = %d, payload = %s", resp502.StatusCode, string(payload502))
+	}
+	if strings.Contains(string(payload502), opaqueMarker) {
+		t.Fatalf("outer 502 quota refresh response leaked CPA body: %s", string(payload502))
+	}
+	attempts502, err := handler.repo.GetQuotaRefreshAttempts(context.Background(), []string{"ultra-e2e-1"})
+	if err != nil {
+		t.Fatalf("get refresh attempts after 502: %v", err)
+	}
+	if attempt, ok := attempts502["ultra-e2e-1"]; !ok || attempt.Outcome != "failed" || !strings.Contains(attempt.Error, "502") || strings.Contains(attempt.Error, opaqueMarker) {
+		t.Fatalf("persisted 502 attempt invalid or leaked body: ok=%v attempt=%+v", ok, attempt)
 	}
 }

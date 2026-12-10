@@ -10,6 +10,14 @@ export const OAUTH_PROVIDER_PATTERN = /^[a-z0-9-]+$/;
  */
 export const BUILTIN_OAUTH_IDS: ReadonlySet<string> = new Set(['kimi', 'kimi-ai', 'codex', 'anthropic', 'antigravity', 'xai', 'devin', 'meta', 'copilot', 'google-ultra']);
 
+/** Whether an identifier (or its canonical provider alias, e.g. `google-ai-ultra`) belongs to a built-in OAuth provider. */
+export function isBuiltinOAuthId(id: string): boolean {
+  const normalized = id.trim().toLowerCase();
+  if (!normalized) return false;
+  if (BUILTIN_OAUTH_IDS.has(normalized)) return true;
+  return BUILTIN_OAUTH_IDS.has(getCredentialProviderMetadata(normalized).id);
+}
+
 function collectDeclaredPluginOAuthProviders(plugin: PluginItem): string[] {
   return [...new Set([...(plugin.oauth_providers ?? []), plugin.oauth_provider ?? '']
     .map((id) => id.trim().toLowerCase()).filter(Boolean))];
@@ -76,7 +84,7 @@ export function pluginMultiPortalKeys(plugins: PluginItem[] | undefined): Readon
   const keys = new Set<string>();
   for (const plugin of plugins ?? []) {
     if (!plugin.supports_oauth) continue;
-    const portals = pluginOAuthProviderIds(plugin).filter((id) => !BUILTIN_OAUTH_IDS.has(id));
+    const portals = pluginOAuthProviderIds(plugin).filter((id) => !isBuiltinOAuthId(id));
     if (portals.length > 1) for (const portal of portals) keys.add(portal);
   }
   return keys;
@@ -230,7 +238,7 @@ export function pluginOAuthProviderTitles(plugins: PluginItem[] | undefined): Ma
     .sort((a, b) => Number(isEnabled(b)) - Number(isEnabled(a)));
   const claim = (key: string, title: string) => {
     const canonical = getCredentialProviderMetadata(key).id;
-    if (BUILTIN_OAUTH_IDS.has(key) || BUILTIN_OAUTH_IDS.has(canonical) || RESERVED_PROVIDER_KEYS.has(canonical) || titles.has(key)) return;
+    if (isBuiltinOAuthId(key) || RESERVED_PROVIDER_KEYS.has(canonical) || titles.has(key)) return;
     titles.set(key, title);
   };
   const portals = ordered.flatMap((plugin) => {

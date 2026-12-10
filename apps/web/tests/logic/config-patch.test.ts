@@ -2451,10 +2451,10 @@ test('KV store sync-mode, sync-interval (>=100ms), and ttl-refresh-threshold ([0
 });
 
 test('validateHttpHeaderValue rejects HTTP control characters for google-ultra client-version', () => {
-  for (const valid of [undefined, null, '', '1.2.3', 'gl-node/20.0.0 gax/4.0.0']) {
+  for (const valid of [undefined, null, '', '1.2.3', '\t1.0\t', '  1.2.3  ', 'gl-node/20.0.0 gax/4.0.0']) {
     assert.equal(validateHttpHeaderValue(valid), null, `expected valid: ${JSON.stringify(valid)}`);
   }
-  for (const invalid of ['1.0\r\nX-Test: 1', '1.0\n2', '1.0\t2', '1.0\x00', '1.0\x1f', '1.0\x7f']) {
+  for (const invalid of ['1.0\r\nX-Test: 1', '1.0\n2', '1\t0', '1.0\t2', '1.0\x00', '1.0\x1f', '1.0\x7f']) {
     assert.deepEqual(validateHttpHeaderValue(invalid), { kind: 'http_control_chars' });
   }
   const invalidDoc = parseDocument(
