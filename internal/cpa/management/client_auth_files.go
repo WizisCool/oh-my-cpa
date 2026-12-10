@@ -6,9 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +48,21 @@ func (c *Client) PatchAuthFileStatus(ctx context.Context, name, authIndex string
 	return c.PatchAuthFileStatusWithAdmission(ctx, name, authIndex, disabled, nil)
 }
 
+// writeMayHaveMutatedCPA reports whether a failed write after dispatch could
+// still have been applied by CPA (for example a connection drop before headers,
+// a timeout, a 5xx failure, or an undecodable 2xx body). Explicit 4xx refusals
+// mean CPA rejected the request before mutating state.
+func writeMayHaveMutatedCPA(err error) bool {
+	if err == nil {
+		return true
+	}
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500 {
+		return false
+	}
+	return true
+}
+
 // PatchAuthFileStatusWithAdmission runs an optional final check after the
 // backup, just before dispatch. A refused check does not send the PATCH.
 func (c *Client) PatchAuthFileStatusWithAdmission(ctx context.Context, name, authIndex string, disabled bool, admit func() error) (map[string]any, error) {
@@ -64,10 +82,25 @@ func (c *Client) PatchAuthFileStatusWithAdmission(ctx context.Context, name, aut
 	if err != nil {
 		return nil, err
 	}
+	refusedByAdmit := false
+	wrappedAdmit := admit
+	if admit != nil {
+		wrappedAdmit = func() error {
+			if err := admit(); err != nil {
+				refusedByAdmit = true
+				return err
+			}
+			return nil
+		}
+	}
 	var response map[string]any
-	if _, err := c.doWithAdmission(request, &response, admit); err != nil {
+	if _, err := c.doWithAdmission(request, &response, wrappedAdmit); err != nil {
+		if !refusedByAdmit && writeMayHaveMutatedCPA(err) {
+			c.invalidateCredentialCache(name)
+		}
 		return nil, err
 	}
+	c.invalidateCredentialCache(name)
 	return response, nil
 }
 
@@ -75,14 +108,20 @@ func (c *Client) PatchAuthFileStatusWithAdmission(ctx context.Context, name, aut
 // fields to CPA's fixed fields endpoint.
 func (c *Client) PatchAuthFileFields(ctx context.Context, name string, fields map[string]any) (map[string]any, error) {
 	payload := make(map[string]any, len(fields)+1)
-	payload["name"] = strings.TrimSpace(name)
 	for key, value := range fields {
 		payload[key] = value
 	}
+	// Keep the explicit name argument authoritative for both the wire payload
+	// and cache invalidation even if a caller passes a "name" key in fields.
+	payload["name"] = strings.TrimSpace(name)
 	var response map[string]any
 	if err := c.doJSONBody(ctx, http.MethodPatch, "/credentials/fields", payload, &response); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateCredentialCache(name)
+		}
 		return nil, err
 	}
+	c.invalidateCredentialCache(name)
 	return response, nil
 }
 
@@ -94,7 +133,14 @@ func (c *Client) RefreshAuthFile(ctx context.Context, name, authIndex string) er
 		"name":       strings.TrimSpace(name),
 		"auth_index": strings.TrimSpace(authIndex),
 	}
-	return c.doJSONBody(ctx, http.MethodPost, "/credentials/refresh", payload, nil)
+	if err := c.doJSONBody(ctx, http.MethodPost, "/credentials/refresh", payload, nil); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateCredentialCache(name)
+		}
+		return err
+	}
+	c.invalidateCredentialCache(name)
+	return nil
 }
 
 // UploadAuthFile uses CPA's documented raw-JSON upload form. The filename is
@@ -105,8 +151,12 @@ func (c *Client) UploadAuthFile(ctx context.Context, name string, data []byte) (
 	query.Set("name", strings.TrimSpace(name))
 	var response map[string]any
 	if err := c.doBody(ctx, http.MethodPost, "/credentials?"+query.Encode(), data, "application/json", &response); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateCredentialCache(name)
+		}
 		return nil, err
 	}
+	c.invalidateCredentialCache(name)
 	return response, nil
 }
 
@@ -115,8 +165,12 @@ func (c *Client) DeleteAuthFiles(ctx context.Context, names []string) (map[strin
 	payload := map[string]any{"names": names}
 	var response map[string]any
 	if err := c.doJSONBody(ctx, http.MethodDelete, "/credentials", payload, &response); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateCredentialCache(names...)
+		}
 		return nil, err
 	}
+	c.invalidateCredentialCache(names...)
 	return response, nil
 }
 
@@ -243,7 +297,100 @@ type AuthFile struct {
 	Note        string          `json:"note"`
 	CreatedAt   json.RawMessage `json:"created_at"`
 	UpdatedAt   json.RawMessage `json:"updated_at"`
+	ModTime     json.RawMessage `json:"modtime,omitempty"`
 	LastRefresh json.RawMessage `json:"last_refresh"`
+}
+
+// Clone returns an isolated deep copy of f without JSON round-tripping,
+// preserving both exported fields and unexported decode flags.
+func (f AuthFile) Clone() AuthFile {
+	out := f
+	if f.RequiresSignIn != nil {
+		v := *f.RequiresSignIn
+		out.RequiresSignIn = &v
+	}
+	if f.Adopted != nil {
+		v := *f.Adopted
+		out.Adopted = &v
+	}
+	if f.InferenceVerified != nil {
+		v := *f.InferenceVerified
+		out.InferenceVerified = &v
+	}
+	if f.RenewalVerified != nil {
+		v := *f.RenewalVerified
+		out.RenewalVerified = &v
+	}
+	if f.RefreshError != nil {
+		v := *f.RefreshError
+		out.RefreshError = &v
+	}
+	if f.Weight != nil {
+		v := *f.Weight
+		out.Weight = &v
+	}
+	out.IDToken = slices.Clone(f.IDToken)
+	out.QuotaProbe = slices.Clone(f.QuotaProbe)
+	out.CreatedAt = slices.Clone(f.CreatedAt)
+	out.UpdatedAt = slices.Clone(f.UpdatedAt)
+	out.ModTime = slices.Clone(f.ModTime)
+	out.LastRefresh = slices.Clone(f.LastRefresh)
+	out.RecentRequests = slices.Clone(f.RecentRequests)
+	out.Models = slices.Clone(f.Models)
+	if f.Quota != nil {
+		out.Quota = cloneAnyMap(f.Quota)
+	}
+	if f.ModelQuotas != nil {
+		out.ModelQuotas = make(map[string]map[string]any, len(f.ModelQuotas))
+		for k, v := range f.ModelQuotas {
+			out.ModelQuotas[k] = cloneAnyMap(v)
+		}
+	}
+	return out
+}
+
+// CloneAuthFiles returns an isolated deep copy of files.
+func CloneAuthFiles(files []AuthFile) []AuthFile {
+	if files == nil {
+		return nil
+	}
+	out := make([]AuthFile, len(files))
+	for i := range files {
+		out[i] = files[i].Clone()
+	}
+	return out
+}
+
+func cloneAnyMap(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = cloneAnyValue(v)
+	}
+	return dst
+}
+
+func cloneAnyValue(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return cloneAnyMap(typed)
+	case []any:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = cloneAnyValue(item)
+		}
+		return out
+	case map[string]string:
+		return maps.Clone(typed)
+	case []string:
+		return slices.Clone(typed)
+	case json.RawMessage:
+		return slices.Clone(typed)
+	default:
+		return v
+	}
 }
 
 // UnmarshalJSON distinguishes an explicit JSON `"unavailable": false` from an
@@ -587,7 +734,15 @@ func (c *Client) ImportVertexCredential(ctx context.Context, serviceAccount []by
 	}
 	var result VertexImportResult
 	if err = c.doBody(ctx, http.MethodPost, "/oauth/import?provider=vertex", body.Bytes(), form.FormDataContentType(), &result); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateAllCredentialCache()
+		}
 		return VertexImportResult{}, err
+	}
+	if name := strings.TrimSpace(filepath.Base(result.AuthFile)); name != "" && name != "." && name != "/" {
+		c.invalidateCredentialCache(name)
+	} else {
+		c.invalidateAllCredentialCache()
 	}
 	return result, nil
 }

@@ -294,11 +294,19 @@ var OAUTH_MODEL_ALIAS_PATH = []string{"oauth", "model-alias"}
 // it: the stored lists pass through the same cleanup CPA runs when it loads
 // them (see sanitizeOAuthModelAliases).
 func (c *Client) OAuthModelAliases(ctx context.Context) (map[string][]OAuthModelAlias, error) {
+	aliases, _, err := c.oauthModelAliasesWithMeta(ctx)
+	return aliases, err
+}
+
+func (c *Client) oauthModelAliasesWithMeta(ctx context.Context) (map[string][]OAuthModelAlias, ResponseMeta, error) {
 	var stored map[string][]OAuthModelAlias
-	if _, err := c.configValueAt(ctx, OAUTH_MODEL_ALIAS_PATH, &stored); err != nil {
-		return nil, err
+	_, meta, err := c.configValueAtWithMeta(ctx, OAUTH_MODEL_ALIAS_PATH, &stored)
+	if err != nil {
+		return nil, meta, err
 	}
-	return sanitizeOAuthModelAliases(stored), nil
+	aliases := sanitizeOAuthModelAliases(stored)
+	c.observeConfigETag(meta.Header.Get("ETag"))
+	return aliases, meta, nil
 }
 
 // ResolveOAuthModelAlias returns the upstream model a credential's call point reaches. Rules are

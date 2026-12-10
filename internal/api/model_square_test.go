@@ -581,3 +581,67 @@ func TestModelSquareMissingKeyErrorSurvivesWrapping(t *testing.T) {
 		t.Fatalf("wrapped key error: %d %s", writer.Code, writer.Body.String())
 	}
 }
+
+func TestRunModelSquareProvenanceCoalescesBurstWithCooldown(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	var sweeps atomic.Int64
+	upstream := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/v8/management/credentials":
+			sweeps.Add(1)
+			io.WriteString(writer, `{"files":[]}`)
+		default:
+			io.WriteString(writer, `{}`)
+		}
+	}))
+	defer upstream.Close()
+	pointPlaygroundAt(t, fixture.handler, upstream.URL)
+
+	interval := time.Hour
+	debounce := 30 * time.Millisecond
+	cooldown := 200 * time.Millisecond
+	fixture.handler.modelSquare.mu.Lock()
+	fixture.handler.modelSquare.intervalOverride = &interval
+	fixture.handler.modelSquare.debounceOverride = &debounce
+	fixture.handler.modelSquare.cooldownOverride = &cooldown
+	fixture.handler.modelSquare.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- fixture.handler.RunModelSquareProvenance(ctx)
+	}()
+
+	// Wait for the immediate startup sweep.
+	deadline := time.Now().Add(2 * time.Second)
+	for sweeps.Load() < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if sweeps.Load() != 1 {
+		cancel()
+		t.Fatalf("startup sweeps = %d, want 1", sweeps.Load())
+	}
+
+	// Send a burst of 15 refresh signals inside the cooldown window.
+	for range 15 {
+		fixture.handler.RequestModelSquareProvenanceRefresh()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if sweeps.Load() != 1 {
+		cancel()
+		t.Fatalf("burst bypassed cooldown: sweeps = %d, want 1", sweeps.Load())
+	}
+
+	// After cooldown elapses, the entire burst coalesces into one follow-up sweep.
+	deadline = time.Now().Add(2 * time.Second)
+	for sweeps.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(60 * time.Millisecond)
+	cancel()
+	<-done
+	if sweeps.Load() != 2 {
+		t.Fatalf("coalesced burst sweeps = %d, want 2", sweeps.Load())
+	}
+}

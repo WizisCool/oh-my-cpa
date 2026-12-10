@@ -645,9 +645,41 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 	}
 	ctx, cancel := context.WithTimeout(request.Context(), ROUTING_MODELS_BUDGET)
 	defer cancel()
-	settings, err := client.RoutingSettings(ctx)
-	if err != nil {
-		writeCPAFacadeError(writer, err)
+	// Read RoutingSettings, every config API-key family, OpenAI-compatibility,
+	// and AuthFiles concurrently instead of serially.
+	familyEntries := make([][]management.ConfigAPIKey, len(providerConfigFamilies))
+	familyErrs := make([]error, len(providerConfigFamilies))
+	var (
+		settings  management.RoutingSettings
+		setErr    error
+		compat    management.OpenAICompatibilityResponse
+		compatErr error
+		files     management.AuthFilesResponse
+		filesErr  error
+		fetchWG   sync.WaitGroup
+	)
+	fetchWG.Add(3 + len(providerConfigFamilies))
+	go func() {
+		defer fetchWG.Done()
+		settings, setErr = client.RoutingSettings(ctx)
+	}()
+	for idx, spec := range providerConfigFamilies {
+		go func(i int, fam management.ConfigKeyFamily) {
+			defer fetchWG.Done()
+			familyEntries[i], familyErrs[i] = client.ConfigAPIKeys(ctx, fam)
+		}(idx, spec.Family)
+	}
+	go func() {
+		defer fetchWG.Done()
+		compat, compatErr = client.OpenAICompatibility(ctx)
+	}()
+	go func() {
+		defer fetchWG.Done()
+		files, filesErr = client.AuthFiles(ctx)
+	}()
+	fetchWG.Wait()
+	if setErr != nil {
+		writeCPAFacadeError(writer, setErr)
 		return
 	}
 	result := routingModelsDTO{Models: map[string][]string{}, Unknown: []string{}}
@@ -672,8 +704,8 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 		return compactStrings(ids)
 	}
 	builtIn := map[string][]string{}
-	for _, spec := range providerConfigFamilies {
-		entries, err := client.ConfigAPIKeys(ctx, spec.Family)
+	for idx, spec := range providerConfigFamilies {
+		entries, err := familyEntries[idx], familyErrs[idx]
 		if err != nil {
 			if management.IsMissingCapability(err) {
 				continue
@@ -711,9 +743,8 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 			result.Models[key] = callable(names, entry.Prefix, entry.ExcludedModels)
 		}
 	}
-	compat, err := client.OpenAICompatibility(ctx)
-	if err != nil {
-		writeCPAFacadeError(writer, err)
+	if compatErr != nil {
+		writeCPAFacadeError(writer, compatErr)
 		return
 	}
 	for index, entry := range compat.Entries {
@@ -732,9 +763,8 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 		}
 		result.Models[key] = callable(names, entry.Prefix, nil)
 	}
-	files, err := client.AuthFiles(ctx)
-	if err != nil {
-		writeCPAFacadeError(writer, err)
+	if filesErr != nil {
+		writeCPAFacadeError(writer, filesErr)
 		return
 	}
 	var mu sync.Mutex
@@ -758,7 +788,7 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 			continue
 		}
 		wg.Add(1)
-		go func(key, name string) {
+		go func(key string, file management.AuthFile) {
 			defer wg.Done()
 			select {
 			case slots <- struct{}{}:
@@ -769,7 +799,7 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 				return
 			}
 			defer func() { <-slots }()
-			models, err := client.AuthFileModels(ctx, name)
+			models, err := client.AuthFileModelsForFile(ctx, file)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -777,7 +807,7 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 				return
 			}
 			result.Models[key] = authModelIDs(models)
-		}(key, file.Name)
+		}(key, file)
 	}
 	wg.Wait()
 	sort.Strings(result.Unknown)

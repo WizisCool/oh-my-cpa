@@ -1,9 +1,12 @@
 package operations
 
 import (
+	"regexp"
+	"strings"
+	"testing"
+
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/gateway"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
-	"testing"
 )
 
 func TestModelSquarePreservesAliasFanoutAndOAuthDirectory(t *testing.T) {
@@ -93,5 +96,29 @@ func TestModelSquareUsesResolvedOAuthRoutesWhenPresent(t *testing.T) {
 	}, true)
 	if len(directory.Routes) != 1 || directory.Routes[0].CallPoint != "team/gemini-4-hydrogen" || directory.Routes[0].UpstreamModel != "gemini-4-hydrogen-xhigh" {
 		t.Fatalf("routes = %+v", directory.Routes)
+	}
+}
+
+func TestIsModelExcludedMatchesRegexSemantics(t *testing.T) {
+	t.Parallel()
+	patterns := []string{
+		"", "  ", "*", "**", "gpt-*", "*-mini", "*claude*", "a*b*c",
+		"model[1]+(v2).$", "  GPT-5.* ", "a*\nb", "κ*ς", "straße*",
+	}
+	models := []string{
+		"", "gpt-5", "GPT-5.4", "openai/gpt-5-mini", "CLAUDE-OPUS-4",
+		"abc", "axxxbyyyc", "axxxbyyy", "model[1]+(v2).$", "MODEL[1]+(V2).$",
+		"a\nb", "ax\nb", "a\n\nb", "Κόσμος", "STRASSE-1", "Straße-1",
+	}
+	for _, pattern := range patterns {
+		expr := "(?i)^" + strings.ReplaceAll(regexp.QuoteMeta(strings.TrimSpace(pattern)), `\*`, ".*") + "$"
+		compiled := regexp.MustCompile(expr)
+		for _, model := range models {
+			want := compiled.MatchString(model)
+			got := IsModelExcluded(model, []string{pattern})
+			if got != want {
+				t.Fatalf("IsModelExcluded(%q, [%q]) = %v, regex want %v", model, pattern, got, want)
+			}
+		}
 	}
 }

@@ -108,6 +108,10 @@ func (c *Client) RefreshModelCatalogs(ctx context.Context) (ModelCatalogRefreshR
 		}
 		return ModelCatalogRefreshResult{}, meta, err
 	}
+	// CPA may have updated upstream definitions even on partial/502 outcomes.
+	// Drop cached per-credential model lists so the immediate provenance read
+	// observes the newly refreshed catalog without re-downloading credential files.
+	c.invalidateCredentialModelsCache()
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, MODEL_CATALOG_REFRESH_RESPONSE_LIMIT+1))
 	if err != nil || len(body) > MODEL_CATALOG_REFRESH_RESPONSE_LIMIT {

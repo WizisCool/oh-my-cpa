@@ -762,7 +762,7 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	catalog, filesByIndex := h.warmupCatalogWithFiles(ctx, client)
+	catalog, filesByIndex := h.warmupCatalogForTasks(ctx, client, enabled)
 	marksMap, err := h.repo.ListWarmupMarks(ctx, warmupInstanceID)
 	if err != nil {
 		return err
@@ -820,7 +820,7 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 		}
 	}
 	if refreshedAny {
-		catalog, filesByIndex = h.warmupCatalogWithFiles(ctx, client)
+		h.refreshWarmupCatalogSnapshots(ctx, &catalog)
 	}
 
 	now = h.now().UTC()
@@ -977,6 +977,12 @@ func (h *Handler) clearWarmupRefreshBackoff(authIndex string) {
 }
 
 func (h *Handler) warmupCatalogWithFiles(ctx context.Context, client *management.Client) (warmup.Catalog, map[string]management.AuthFile) {
+	return h.warmupCatalogForTasks(ctx, client, nil)
+}
+
+// warmupCatalogForTasks builds the warmup catalog for all accounts when tasks is
+// nil, or only the accounts referenced by tasks during scheduled background rounds.
+func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.Client, tasks []warmup.Task) (warmup.Catalog, map[string]management.AuthFile) {
 	catalog := warmup.Catalog{
 		Providers: []warmup.CatalogProvider{},
 		TimeZone:  h.warmupTimezoneName(),
@@ -990,6 +996,37 @@ func (h *Handler) warmupCatalogWithFiles(ctx context.Context, client *management
 		return catalog, filesByIndex
 	}
 
+	var (
+		filterActive   = tasks != nil
+		wantedIndex    map[string]struct{}
+		wantedAccount  map[string]struct{}
+		wantedProvider map[string]struct{}
+	)
+	if filterActive {
+		wantedIndex = make(map[string]struct{}, len(tasks))
+		wantedAccount = make(map[string]struct{}, len(tasks))
+		wantedProvider = make(map[string]struct{})
+		for _, task := range tasks {
+			if idx := strings.TrimSpace(task.AuthIndex); idx != "" {
+				wantedIndex[idx] = struct{}{}
+			}
+			if acc := strings.TrimSpace(task.Account); acc != "" {
+				wantedAccount[acc] = struct{}{}
+			}
+			if strings.TrimSpace(task.AuthIndex) == "" && strings.TrimSpace(task.Account) == "" {
+				if p := strings.TrimSpace(task.Provider); p != "" {
+					wantedProvider[p] = struct{}{}
+				}
+			}
+		}
+	}
+
+	type catalogTarget struct {
+		file     management.AuthFile
+		idx      string
+		provider string
+	}
+	targets := make([]catalogTarget, 0, len(filesResp.Files))
 	authIndices := make([]string, 0, len(filesResp.Files))
 	for _, file := range filesResp.Files {
 		idx := strings.TrimSpace(file.AuthIndex)
@@ -997,6 +1034,20 @@ func (h *Handler) warmupCatalogWithFiles(ctx context.Context, client *management
 			continue
 		}
 		filesByIndex[idx] = file
+		provider := warmupProvider(file)
+		if provider == "" {
+			continue
+		}
+		if filterActive {
+			name := firstNonEmpty(strings.TrimSpace(file.Name), idx)
+			_, byIdx := wantedIndex[idx]
+			_, byAcc := wantedAccount[name]
+			_, byProv := wantedProvider[provider]
+			if !byIdx && !byAcc && !byProv {
+				continue
+			}
+		}
+		targets = append(targets, catalogTarget{file: file, idx: idx, provider: provider})
 		authIndices = append(authIndices, idx)
 	}
 	snapshots, _ := h.repo.GetLatestQuotaSnapshots(ctx, authIndices)
@@ -1005,34 +1056,74 @@ func (h *Handler) warmupCatalogWithFiles(ctx context.Context, client *management
 		"codex":  {},
 		"claude": {},
 	}
-	for _, file := range filesResp.Files {
-		idx := strings.TrimSpace(file.AuthIndex)
-		if idx == "" || file.RuntimeOnly {
-			continue
+	if len(targets) > 0 {
+		// Prime shared caches once before concurrent per-account resolution so
+		// cold builds do not duplicate global alias or price-book reads.
+		_ = h.oauthGlobalAliasRules(ctx, client)
+		_ = h.warmupPrices(ctx)
+
+		accounts := make([]warmup.CatalogAccount, len(targets))
+		workerCount := min(4, len(targets))
+		if workerCount <= 1 {
+			for i, target := range targets {
+				models := h.warmupModelsForFile(ctx, client, target.provider, target.file, filesResp.Files)
+				upstream := h.warmupModelUpstreams(ctx, client, target.file, models)
+				models = warmup.FilterWarmupModels(models, upstream)
+				autoModel := h.pickWarmupAutoModel(ctx, target.provider, models, upstream)
+				windows, snapshotAt := warmupAccountWindows(target.provider, target.idx, snapshots)
+				accounts[i] = warmup.CatalogAccount{
+					AuthIndex:     target.idx,
+					Name:          firstNonEmpty(strings.TrimSpace(target.file.Name), target.idx),
+					Provider:      target.provider,
+					OAuthProvider: strings.TrimSpace(target.file.OAuthProvider),
+					Email:         strings.TrimSpace(target.file.Email),
+					Status:        strings.TrimSpace(target.file.Status),
+					Disabled:      target.file.Disabled || target.file.Unavailable,
+					Models:        models,
+					AutoModel:     autoModel,
+					Windows:       windows,
+					SnapshotAt:    snapshotAt,
+				}
+			}
+		} else {
+			jobs := make(chan int, len(targets))
+			for i := range targets {
+				jobs <- i
+			}
+			close(jobs)
+			var wg sync.WaitGroup
+			wg.Add(workerCount)
+			for range workerCount {
+				go func() {
+					defer wg.Done()
+					for i := range jobs {
+						target := targets[i]
+						models := h.warmupModelsForFile(ctx, client, target.provider, target.file, filesResp.Files)
+						upstream := h.warmupModelUpstreams(ctx, client, target.file, models)
+						models = warmup.FilterWarmupModels(models, upstream)
+						autoModel := h.pickWarmupAutoModel(ctx, target.provider, models, upstream)
+						windows, snapshotAt := warmupAccountWindows(target.provider, target.idx, snapshots)
+						accounts[i] = warmup.CatalogAccount{
+							AuthIndex:     target.idx,
+							Name:          firstNonEmpty(strings.TrimSpace(target.file.Name), target.idx),
+							Provider:      target.provider,
+							OAuthProvider: strings.TrimSpace(target.file.OAuthProvider),
+							Email:         strings.TrimSpace(target.file.Email),
+							Status:        strings.TrimSpace(target.file.Status),
+							Disabled:      target.file.Disabled || target.file.Unavailable,
+							Models:        models,
+							AutoModel:     autoModel,
+							Windows:       windows,
+							SnapshotAt:    snapshotAt,
+						}
+					}
+				}()
+			}
+			wg.Wait()
 		}
-		provider := warmupProvider(file)
-		if provider == "" {
-			continue
+		for _, account := range accounts {
+			byProvider[account.Provider] = append(byProvider[account.Provider], account)
 		}
-		models := h.warmupModelsForFile(ctx, client, provider, file, filesResp.Files)
-		upstream := h.warmupModelUpstreams(ctx, client, file, models)
-		models = warmup.FilterWarmupModels(models, upstream)
-		autoModel := h.pickWarmupAutoModel(ctx, provider, models, upstream)
-		windows, snapshotAt := warmupAccountWindows(provider, idx, snapshots)
-		account := warmup.CatalogAccount{
-			AuthIndex:     idx,
-			Name:          firstNonEmpty(strings.TrimSpace(file.Name), idx),
-			Provider:      provider,
-			OAuthProvider: strings.TrimSpace(file.OAuthProvider),
-			Email:         strings.TrimSpace(file.Email),
-			Status:        strings.TrimSpace(file.Status),
-			Disabled:      file.Disabled || file.Unavailable,
-			Models:        models,
-			AutoModel:     autoModel,
-			Windows:       windows,
-			SnapshotAt:    snapshotAt,
-		}
-		byProvider[provider] = append(byProvider[provider], account)
 	}
 
 	providerOrder := []string{"codex", "claude"}
@@ -1058,6 +1149,37 @@ func (h *Handler) warmupCatalogWithFiles(ctx context.Context, client *management
 		})
 	}
 	return catalog, filesByIndex
+}
+
+// refreshWarmupCatalogSnapshots reloads only the local SQLite quota windows for
+// accounts already in catalog after a background quota refresh, avoiding a
+// redundant CPA credential sweep in the same round.
+func (h *Handler) refreshWarmupCatalogSnapshots(ctx context.Context, catalog *warmup.Catalog) {
+	if catalog == nil || h.repo == nil {
+		return
+	}
+	indices := make([]string, 0)
+	for pIdx := range catalog.Providers {
+		for aIdx := range catalog.Providers[pIdx].Accounts {
+			if idx := catalog.Providers[pIdx].Accounts[aIdx].AuthIndex; idx != "" {
+				indices = append(indices, idx)
+			}
+		}
+	}
+	if len(indices) == 0 {
+		return
+	}
+	snapshots, err := h.repo.GetLatestQuotaSnapshots(ctx, indices)
+	if err != nil {
+		return
+	}
+	for pIdx := range catalog.Providers {
+		provider := catalog.Providers[pIdx].Provider
+		for aIdx := range catalog.Providers[pIdx].Accounts {
+			acc := &catalog.Providers[pIdx].Accounts[aIdx]
+			acc.Windows, acc.SnapshotAt = warmupAccountWindows(provider, acc.AuthIndex, snapshots)
+		}
+	}
 }
 
 func warmupAccountWindows(provider, authIndex string, snapshots map[string]repository.QuotaSnapshotRecord) ([]warmup.QuotaWindow, string) {
@@ -1166,7 +1288,7 @@ func warmupProvider(file management.AuthFile) string {
 func (h *Handler) warmupModelsForFile(ctx context.Context, client *management.Client, provider string, file management.AuthFile, allFiles []management.AuthFile) []string {
 	candidates := modelIDs(file.Models)
 	if len(candidates) == 0 {
-		candidates = h.warmupAuthFileModels(ctx, client, file.Name)
+		candidates = h.warmupAuthFileModels(ctx, client, file)
 	}
 	if len(candidates) == 0 {
 		candidates = h.warmupModelsForProvider(ctx, client, provider, allFiles)
@@ -1198,10 +1320,16 @@ func (h *Handler) warmupModelUpstreams(ctx context.Context, client *management.C
 	})
 	var credential aliasCacheEntry
 	if name := strings.TrimSpace(file.Name); name != "" && !file.RuntimeOnly {
-		credential = h.cachedAliasRules(name, func() (aliasCacheEntry, error) {
-			rules, err := client.CredentialModelAliases(ctx, name)
-			return aliasCacheEntry{credential: rules}, err
-		})
+		if file.HasVersionWatermark() {
+			if rules, err := client.CredentialModelAliasesForFile(ctx, file); err == nil {
+				credential = aliasCacheEntry{credential: rules}
+			}
+		} else {
+			credential = h.cachedAliasRules(name, func() (aliasCacheEntry, error) {
+				rules, err := client.CredentialModelAliasesForFile(ctx, file)
+				return aliasCacheEntry{credential: rules}, err
+			})
+		}
 	}
 	rules := append(slices.Clone(credential.credential), global.global[management.ModelAliasFamily(file)]...)
 	if len(rules) == 0 {
@@ -1344,14 +1472,21 @@ func (h *Handler) pickWarmupAutoModel(ctx context.Context, provider string, mode
 	return warmup.PickAutoModel(models, upstream)
 }
 
-// warmupAuthFileModels returns the models CPA reports for one credential, cached by file name.
-// An answer that lists nothing is cached too: a catalog build otherwise asks again for the same
-// credential from the provider-wide scan, which turns each tick into a request per credential.
+// warmupAuthFileModels returns the models CPA reports for one credential.
+// Watermarked credentials reuse management's shared per-gateway cache directly;
+// unwatermarked entries fall back to warmup's local 5-minute TTL cache.
 // A failed read is not cached, so the next tick retries it.
-func (h *Handler) warmupAuthFileModels(ctx context.Context, client *management.Client, name string) []string {
-	name = strings.TrimSpace(name)
+func (h *Handler) warmupAuthFileModels(ctx context.Context, client *management.Client, file management.AuthFile) []string {
+	name := strings.TrimSpace(file.Name)
 	if client == nil || name == "" {
 		return nil
+	}
+	if file.HasVersionWatermark() {
+		listed, err := client.AuthFileModelsForFile(ctx, file)
+		if err != nil {
+			return nil
+		}
+		return modelIDs(listed)
 	}
 	now := h.now()
 	h.warmupRuntime.mu.Lock()
@@ -1362,7 +1497,7 @@ func (h *Handler) warmupAuthFileModels(ctx context.Context, client *management.C
 	}
 	h.warmupRuntime.mu.Unlock()
 
-	listed, err := client.AuthFileModels(ctx, name)
+	listed, err := client.AuthFileModelsForFile(ctx, file)
 	if err != nil {
 		return nil
 	}
@@ -1404,7 +1539,7 @@ func (h *Handler) warmupModelsForProvider(ctx context.Context, client *managemen
 		if warmupProvider(f) == provider {
 			add(modelIDs(f.Models))
 			if len(f.Models) == 0 {
-				add(h.warmupAuthFileModels(ctx, client, f.Name))
+				add(h.warmupAuthFileModels(ctx, client, f))
 			}
 		}
 	}

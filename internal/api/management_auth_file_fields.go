@@ -52,6 +52,7 @@ func (h *Handler) applyManagementAuthFileFields(ctx context.Context, client *man
 	if h.pricing != nil {
 		h.pricing.NotifyModelsChanged()
 	}
+	h.requestModelSquareProvenanceRefresh()
 	h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 	safeFields := managementAuthFileSafeFields{Name: name}
 	hasSafeReadback := managementAuthFileNeedsSafeReadback(fields)

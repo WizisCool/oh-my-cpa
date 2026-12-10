@@ -63,20 +63,26 @@ var OPENAI_COMPATIBILITY_GROUPS_PATH = []string{"api-keys", "openai-compatibilit
 // configValueAt reads one path of the v8 configuration view into output. An
 // absent path is not an error: it reports false.
 func (c *Client) configValueAt(ctx context.Context, path []string, output any) (bool, error) {
+	found, _, err := c.configValueAtWithMeta(ctx, path, output)
+	return found, err
+}
+
+func (c *Client) configValueAtWithMeta(ctx context.Context, path []string, output any) (bool, ResponseMeta, error) {
 	if c == nil {
-		return false, errors.New("CPA client is not initialized")
+		return false, ResponseMeta{}, errors.New("CPA client is not initialized")
 	}
 	request, err := c.newRequest(ctx, http.MethodGet, configPathEndpoint(path), nil, "")
 	if err != nil {
-		return false, err
+		return false, ResponseMeta{}, err
 	}
-	if _, err := c.do(request, output); err != nil {
+	meta, err := c.do(request, output)
+	if err != nil {
 		if isConfigPathMissing(err) {
-			return false, nil
+			return false, meta, nil
 		}
-		return false, err
+		return false, meta, err
 	}
-	return true, nil
+	return true, meta, nil
 }
 
 func isConfigPathMissing(err error) bool {

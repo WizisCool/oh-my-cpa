@@ -21,6 +21,11 @@ var managementTransports = [2]*http.Transport{newManagementTransport(false), new
 
 func newManagementTransport(insecure bool) *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// Every CPA call targets one management host; Go's default of 2 idle
+	// connections per host tears down and re-handshakes sockets on every
+	// concurrent read burst.
+	transport.MaxIdleConns = 64
+	transport.MaxIdleConnsPerHost = 32
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: insecure} // #nosec G402 -- explicit operator opt-in only.
 	return transport
 }
@@ -30,6 +35,7 @@ type Client struct {
 	management   string
 	httpClient   *http.Client
 	configBackup ConfigBackup
+	credCache    *credentialCacheStore
 }
 
 func NewClient(baseURL, managementKey string, timeout time.Duration, tlsSkipVerify bool) (*Client, error) {
@@ -222,6 +228,9 @@ func (c *Client) sendAccepting(request *http.Request, acceptedStatus int) (*http
 	defer response.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 16*1024))
 	httpErr := &HTTPError{StatusCode: response.StatusCode, Body: redactSecret(strings.TrimSpace(string(body)), c.management)}
+	if httpErr.StatusCode == http.StatusUnauthorized || httpErr.StatusCode == http.StatusForbidden {
+		c.invalidateAllCredentialCache()
+	}
 	if IsMissingCapability(httpErr) && strings.Contains(request.URL.Path, "/"+string(APIGenerationV8)+"/management/") {
 		// Refusal of a conditional If-None-Match probe (405/501) does not indicate
 		// that the v8 management tree disappeared; keep 404 eviction intact for rollback detection.

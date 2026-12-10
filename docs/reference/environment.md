@@ -89,6 +89,18 @@ To keep the old seat, restore the original address instead.
 | `OMCPA_USAGE_INBOX_RETENTION_DAYS` | `7` | Days a captured payload is kept after it was decoded into a request record, `0` to keep it as long as the record. Payloads are the largest part of the database and nothing reads them once decoded except a re-decode after a decoder fix. |
 | `OMCPA_ANALYTICS_CACHE` | `true` | Server-side in-memory cache and conditional ETag (`304 Not Modified`) revalidation for dashboard, insights, and usage/telemetry trend endpoints. Set to `0` or `false` (`off`, `no`, `disabled`) in the OMC process environment (including container `environment:`) to disable caching and restore `Cache-Control: no-store` |
 
+## Model catalog and pricing refresh
+
+OMC refreshes model provenance and pricing catalogs on startup and on debounced
+CPA configuration or credential change signals. These variables tune the
+background fallback intervals and shared rate-limit cooldown.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OMCPA_MODEL_PROVENANCE_INTERVAL` | `15m` | Fallback interval between background model-provenance sweeps. Set to `0` to disable the periodic timer (updates still run at startup and on change signals, while a failed sweep waits for the next change signal or manual refresh) |
+| `OMCPA_PRICING_CATALOG_INTERVAL` | `30m` | Fallback interval between background pricing-catalog reconciliation sweeps. Set to `0` to disable the periodic timer (manual sync and change-driven syncs still run) |
+| `OMCPA_CATALOG_REFRESH_COOLDOWN` | `30s` | Minimum cooldown between consecutive change-triggered provenance or pricing sweeps. Explicit manual syncs bypass this cooldown; set to `0` to disable cooldown throttling |
+
 ## Update checks and demo
 
 | Variable | Default | Purpose |

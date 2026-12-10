@@ -276,29 +276,27 @@ func (e OpenAICompatibility) ProviderRuntimeView() OpenAICompatibility {
 	return view
 }
 
-// CopyRuntimeMetadataFrom preserves unexported runtime projections across JSON deep clones.
+// CopyRuntimeMetadataFrom preserves unexported runtime projections across deep clones
+// without sharing mutable pool defaults, overrides, or runtime-view fields.
 func (e *ConfigAPIKey) CopyRuntimeMetadataFrom(source ConfigAPIKey) {
 	e.runtimeBaseURL = source.runtimeBaseURL
 	e.explicitAllowVertexSignaturesFalse = source.explicitAllowVertexSignaturesFalse
 	e.origin = source.origin
 	e.groupKeyIndexPlus1 = source.groupKeyIndexPlus1
 	if source.pool != nil {
-		poolCopy := *source.pool
-		e.pool = &poolCopy
+		e.pool = cloneConfigKeyPool(source.pool)
 	}
 	if source.runtimeView != nil {
-		viewCopy := *source.runtimeView
+		viewCopy := cloneConfigAPIKeyBase(*source.runtimeView)
 		e.runtimeView = &viewCopy
 	}
 }
 
-// CopyRuntimeMetadataFrom preserves unexported runtime projections across JSON deep clones.
+// CopyRuntimeMetadataFrom preserves unexported runtime projections across deep clones
+// without sharing mutable headers, pools, entries, or models with the source view.
 func (e *OpenAICompatibility) CopyRuntimeMetadataFrom(source OpenAICompatibility) {
 	if source.runtimeView != nil {
-		viewCopy := *source.runtimeView
-		viewCopy.APIKeyEntries = append([]APIKeyEntry(nil), source.runtimeView.APIKeyEntries...)
-		viewCopy.LegacyAPIKeys = append([]string(nil), source.runtimeView.LegacyAPIKeys...)
-		viewCopy.Models = append([]ModelAlias(nil), source.runtimeView.Models...)
+		viewCopy := cloneOpenAICompatibilityBase(*source.runtimeView)
 		e.runtimeView = &viewCopy
 	}
 }

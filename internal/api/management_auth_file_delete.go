@@ -128,6 +128,7 @@ func (h *Handler) deleteManagementAuthFiles(writer http.ResponseWriter, request 
 		if h.pricing != nil {
 			h.pricing.NotifyModelsChanged()
 		}
+		h.requestModelSquareProvenanceRefresh()
 		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota", stateScopeIdentityDirectory)
 	}
 

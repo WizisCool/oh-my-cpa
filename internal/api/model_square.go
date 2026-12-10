@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/gateway"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
@@ -24,6 +25,13 @@ type modelSquareCache struct {
 	directory operations.ModelSquareDirectory
 	// isIncomplete reports a failed refresh while preserving the last good entry.
 	isIncomplete bool
+	// lastRefreshAt records when the last sweep completed so burst refresh signals
+	// honour the minimum cooldown window.
+	lastRefreshAt time.Time
+	// optional test overrides for RunModelSquareProvenance timing.
+	intervalOverride *time.Duration
+	debounceOverride *time.Duration
+	cooldownOverride *time.Duration
 	// once initializes the coalescing wake channel for zero-value handlers too.
 	once sync.Once
 	// refresh queues a background sweep after a model configuration change.
@@ -34,6 +42,15 @@ type modelSquareCache struct {
 func (h *Handler) modelSquareRefreshSignal() chan struct{} {
 	h.modelSquare.once.Do(func() { h.modelSquare.refresh = make(chan struct{}, 1) })
 	return h.modelSquare.refresh
+}
+
+// RequestModelSquareProvenanceRefresh queues a debounced background provenance
+// refresh without blocking callers.
+func (h *Handler) RequestModelSquareProvenanceRefresh() {
+	if h == nil {
+		return
+	}
+	h.requestModelSquareProvenanceRefresh()
 }
 
 // requestModelSquareProvenanceRefresh coalesces changes without blocking writes.
@@ -61,21 +78,168 @@ func (h *Handler) cachedModelSquareProvenance(baseURL string) operations.ModelSq
 	return directory
 }
 
-// RunModelSquareProvenance refreshes every credential at startup and once a minute.
-// The application owns cancellation; page requests only read the last published entry.
+func (h *Handler) modelSquareRefreshPolicy() (interval, debounce, cooldown time.Duration) {
+	if h.cfg.Catalog.IsConfigured {
+		interval = h.cfg.Catalog.ModelProvenanceInterval
+		cooldown = h.cfg.Catalog.RefreshCooldown
+	} else {
+		interval = config.DefaultModelProvenanceInterval
+		cooldown = config.DefaultCatalogRefreshCooldown
+	}
+	debounce = config.DefaultCatalogRefreshDebounce
+	h.modelSquare.mu.RLock()
+	if h.modelSquare.intervalOverride != nil {
+		interval = *h.modelSquare.intervalOverride
+	}
+	if h.modelSquare.debounceOverride != nil {
+		debounce = *h.modelSquare.debounceOverride
+	}
+	if h.modelSquare.cooldownOverride != nil {
+		cooldown = *h.modelSquare.cooldownOverride
+	}
+	h.modelSquare.mu.RUnlock()
+	if debounce <= 0 {
+		debounce = 150 * time.Millisecond
+	}
+	if cooldown < 0 {
+		cooldown = 0
+	}
+	return interval, debounce, cooldown
+}
+
+func (h *Handler) lastModelSquareRefreshAt() time.Time {
+	h.modelSquare.mu.RLock()
+	defer h.modelSquare.mu.RUnlock()
+	return h.modelSquare.lastRefreshAt
+}
+
+// RunModelSquareProvenance refreshes provenance at startup, on debounced/rate-limited
+// change signals, and on a relaxed fallback interval. Page requests only read
+// the last published cache entry.
 func (h *Handler) RunModelSquareProvenance(ctx context.Context) error {
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
+	interval, debounce, cooldown := h.modelSquareRefreshPolicy()
+	var ticker *time.Ticker
+	var tickerC <-chan time.Time
+	if interval > 0 {
+		ticker = time.NewTicker(interval)
+		tickerC = ticker.C
+		defer ticker.Stop()
+	}
 	refresh := h.modelSquareRefreshSignal()
+
+	// Initial startup sweep runs immediately before entering the event loop.
+	_ = h.RefreshModelSquareProvenance(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	for {
-		_ = h.RefreshModelSquareProvenance(ctx)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case <-tickerC:
+			_ = h.RefreshModelSquareProvenance(ctx)
 		case <-refresh:
+			for {
+				if !h.waitForModelSquareRefreshWindow(ctx, refresh, tickerC, debounce, cooldown) {
+					return ctx.Err()
+				}
+				ran, err := h.refreshModelSquareProvenanceScheduled(ctx, cooldown)
+				if err != nil && ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if ran {
+					break
+				}
+			}
 		}
 	}
+}
+
+// waitForModelSquareRefreshWindow coalesces rapid change notifications behind a
+// trailing debounce (capped so sustained traffic still converges) and minimum
+// cooldown since the previous completed refresh.
+func (h *Handler) waitForModelSquareRefreshWindow(
+	ctx context.Context,
+	refresh <-chan struct{},
+	tickerC <-chan time.Time,
+	debounce, cooldown time.Duration,
+) bool {
+	now := h.now()
+	firstSignalAt := now
+	lastSignalAt := now
+	maxDebounce := debounce * 5
+	if debounce >= 500*time.Millisecond && maxDebounce < 10*time.Second {
+		maxDebounce = 10 * time.Second
+	}
+	nextWait := func(cur time.Time) time.Duration {
+		due := lastSignalAt.Add(debounce)
+		if capDue := firstSignalAt.Add(maxDebounce); due.After(capDue) {
+			due = capDue
+		}
+		if cooldown > 0 {
+			if lastRefresh := h.lastModelSquareRefreshAt(); !lastRefresh.IsZero() {
+				if cooldownDue := lastRefresh.Add(cooldown); cooldownDue.After(due) {
+					due = cooldownDue
+				}
+			}
+		}
+		return due.Sub(cur)
+	}
+	for {
+		wait := nextWait(h.now())
+		if wait <= 0 {
+			// Fold an already-pending periodic tick into the sweep that is about to
+			// run while leaving ticks that arrive during the sweep eligible later.
+			select {
+			case <-tickerC:
+			default:
+			}
+			return ctx.Err() == nil
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-refresh:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			lastSignalAt = h.now()
+		case <-tickerC:
+			// Fold an arriving periodic tick into the pending refresh rather than
+			// triggering a second back-to-back sweep afterwards.
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+		case <-timer.C:
+			// Loop to recheck cooldown in case a manual sweep finished while waiting.
+		}
+	}
+}
+
+// refreshModelSquareProvenanceScheduled enforces the cooldown atomically under
+// refreshMu so a manual sweep completing just before admission postpones the
+// scheduled change-triggered sweep rather than running back-to-back.
+func (h *Handler) refreshModelSquareProvenanceScheduled(ctx context.Context, cooldown time.Duration) (bool, error) {
+	h.modelSquare.refreshMu.Lock()
+	defer h.modelSquare.refreshMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if cooldown > 0 {
+		if lastRefresh := h.lastModelSquareRefreshAt(); !lastRefresh.IsZero() && h.now().Sub(lastRefresh) < cooldown {
+			return false, nil
+		}
+	}
+	return true, h.refreshModelSquareProvenanceLocked(ctx)
 }
 
 // RefreshModelSquareProvenance publishes a full sweep or retains the last good entry.
@@ -83,6 +247,10 @@ func (h *Handler) RunModelSquareProvenance(ctx context.Context) error {
 func (h *Handler) RefreshModelSquareProvenance(ctx context.Context) error {
 	h.modelSquare.refreshMu.Lock()
 	defer h.modelSquare.refreshMu.Unlock()
+	return h.refreshModelSquareProvenanceLocked(ctx)
+}
+
+func (h *Handler) refreshModelSquareProvenanceLocked(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -100,6 +268,7 @@ func (h *Handler) RefreshModelSquareProvenance(ctx context.Context) error {
 		// Upstream error text can include credential identities; keep the log non-secret.
 		h.logger.Warn("model provenance refresh failed; keeping cached sources")
 	}
+	h.modelSquare.lastRefreshAt = h.now()
 	h.modelSquare.isIncomplete = err != nil
 	if err == nil {
 		h.modelSquare.baseURL = client.BaseURL()
