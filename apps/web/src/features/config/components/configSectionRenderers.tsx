@@ -3,6 +3,7 @@ import { Combobox } from '@/shared/components/ui/combobox';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Textarea } from '@/shared/components/ui/textarea';
+import { ClientMark } from '../../../shared/components/common/ClientMark';
 import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { NumberInput } from '../../../shared/components/common/NumberInput';
 import { SearchSelect } from '../../../shared/components/common/SearchSelect';
@@ -775,11 +776,24 @@ function renderGoogleUltraPresetExtra(view: ConfigSectionContext) {
         value: preset.id,
         label: preset.label,
       }))}
+      labelRender={({ value, label }) => (
+        <>
+          <span className="google-ultra-preset-mark" aria-hidden="true">
+            <ClientMark id={value} />
+          </span>
+          {label}
+        </>
+      )}
       optionRender={({ value, label }) => {
         const preset = GOOGLE_ULTRA_PRESET_BY_ID.get(value);
         return (
           <span className="google-ultra-preset-option">
-            <span className="google-ultra-preset-name">{label}</span>
+            <span className="google-ultra-preset-identity">
+              <span className="google-ultra-preset-mark" aria-hidden="true">
+                <ClientMark id={value} />
+              </span>
+              <span className="google-ultra-preset-name">{label}</span>
+            </span>
             {preset && <span className="google-ultra-preset-version">{preset.clientVersion}</span>}
           </span>
         );

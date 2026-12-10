@@ -16,7 +16,7 @@ import {
   type ProviderResolutionArchive,
 } from '../../../shared/types/usageEventIdentity';
 import { eventKeyLabel, eventResultLabelKey } from '../../../shared/types/usageEventLabels';
-import { clientDisplayName, clientIconId, eventClientId } from '../../../shared/types/clientAgents';
+import { clientDisplayName, clientIconId, clientOwnLogo, eventClientId } from '../../../shared/types/clientAgents';
 import {
   eventCacheRate,
   eventTokensPerSecond,
@@ -208,11 +208,13 @@ const text = (
   isMono = false,
 ): SheetSegment => ({ kind: 'text', text: value, tone, size, weight, isMono });
 
-/** The client as the list names it: its catalog mark, where it has one, before its name. */
+/** The client as the list names it: its brand mark, where it has one, before its name. */
 function clientLine(clientId: string | undefined, t: TFunc): SheetLine {
   if (!clientId) return [text('—', 'muted', 12)];
+  const logo = clientOwnLogo(clientId);
   const iconId = clientIconId(clientId);
   const name = text(clientDisplayName(clientId, t), 'fg2', 12, 500);
+  if (logo) return [{ kind: 'mark', mark: { logo } }, name];
   return iconId ? [{ kind: 'mark', mark: { iconId } }, name] : [name];
 }
 

@@ -1206,11 +1206,25 @@
 }
 .google-ultra-preset-option {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   width: 100%;
   min-width: 0;
+}
+.google-ultra-preset-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.google-ultra-preset-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
 }
 .google-ultra-preset-name {
   font-size: var(--text-body);

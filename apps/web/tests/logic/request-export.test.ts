@@ -16,6 +16,7 @@ import {
   REQUEST_RECORD_LOG_SCHEMA,
   requestRecordLogFileName,
 } from '../../src/features/usage/components/requestRecordLog.ts';
+import { clientOwnLogo } from '../../src/shared/types/clientAgents.ts';
 import { buildRequestSheet, sheetStrings } from '../../src/features/usage/components/requestSheetModel.ts';
 import { tokenBarSegmentWidths } from '../../src/features/usage/components/requestSheetPainter.ts';
 import { TEXT } from '../../src/shared/theme/typography.ts';
@@ -52,6 +53,25 @@ test('request image export uses the same issuing portal name and artwork as the 
   });
   assert.equal(sheet.rows[0].cells.provider.mark?.logo, cnLogo);
   assert.ok(sheetStrings(sheet).includes('Qoder CN'));
+
+  const ompSheet = buildRequestSheet({
+    rows: [{ ...event, client_agent: 'oh-my-pi' }],
+    masks: effectiveMasks([], []),
+    colWidths: {},
+    caption: '',
+    t: (key) => key,
+    lang: 'en',
+    tokenStyle: 'en-compact',
+    tpsMode: 'exclude_ttft',
+    credentials,
+  });
+  const ompLine = ompSheet.rows[0].cells.client.lines[0];
+  assert.equal(ompLine[0]?.kind, 'mark');
+  if (ompLine[0]?.kind === 'mark') {
+    assert.equal(ompLine[0].mark.logo, clientOwnLogo('oh-my-pi'));
+    assert.equal(ompLine[0].mark.iconId, undefined);
+  }
+  assert.equal(ompLine[1]?.kind === 'text' ? ompLine[1].text : '', 'Oh-My-Pi');
 });
 
 test('request image export prints the plugin meter and falls back to the model estimate', () => {

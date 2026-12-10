@@ -54,7 +54,7 @@ id = "generic-api-key"
 
   # Built-in Google AI Ultra OAuth presets store the per-client 28-byte body of the
   # public Google Desktop app client secrets published by upstream open-source clients
-  # (OpenCode, OpenClaw, Hermes, OhMyPi, Pi Coding Agent) as Base64-encoded ASCII strings.
+  # (OpenCode, OpenClaw, Hermes, Oh-My-Pi, Pi Coding Agent) as Base64-encoded ASCII strings.
   # Desktop client secrets are non-confidential per RFC 8252 Section 8.5; allowlisted
   # strictly by rule + preset catalog path + 40-char Base64 body shape.
   [[rules.allowlists]]

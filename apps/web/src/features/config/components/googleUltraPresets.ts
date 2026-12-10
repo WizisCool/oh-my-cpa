@@ -67,7 +67,7 @@ const ENCODED_GOOGLE_ULTRA_PRESETS: readonly EncodedGoogleUltraPreset[] = [
   },
   {
     id: 'oh-my-pi',
-    label: 'OhMyPi',
+    label: 'Oh-My-Pi',
     clientIdBodyBase64: 'MTk0NDUwMzE3NTY0LXVnNnZqMjIyMWFndHQ0OTIwMG9oaDRvZWMyYjNoYmts',
     clientVersion: 'omp/19.4.10',
     clientSecretBodyBase64: 'R2VTUFhQRWJ4dFFLbVViVHVTeDVWeUNaS2dOYw==',

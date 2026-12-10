@@ -1379,13 +1379,21 @@ describe('Config form-grid layout separation', () => {
 
       // Pick OpenCode from an unconfigured block -> fills all 3 fields and marks draft dirty.
       fireEvent.click(trigger);
-      fireEvent.click(await screen.findByRole('option', { name: /OpenCode/ }));
+      const openCodeOption = await screen.findByRole('option', { name: /OpenCode/ });
+      expect(openCodeOption.querySelector('.google-ultra-preset-mark [data-remote-image]')).toBeTruthy();
+      const ohMyPiOption = screen.getByRole('option', { name: /Oh-My-Pi/ });
+      const ohMyPiMark = ohMyPiOption.querySelector('.google-ultra-preset-mark svg[data-mark="oh-my-pi"]');
+      expect(ohMyPiMark).toBeTruthy();
+      expect(ohMyPiMark?.querySelector('linearGradient')?.id).toBeTruthy();
+      fireEvent.click(openCodeOption);
 
       expect((screen.getByLabelText('Client ID') as HTMLInputElement).value).toBe(openCode.clientId);
       expect((screen.getByLabelText('Client version') as HTMLInputElement).value).toBe(openCode.clientVersion);
       expect((screen.getByTestId('cfg-secret-input-googleUltraClientSecret') as HTMLInputElement).value).toBe(openCode.clientSecret);
       expect(screen.getByTestId('preset-dirty').textContent).toBe('true');
-      expect(screen.getByTestId('cfg-google-ultra-preset').textContent).toContain('OpenCode');
+      const selectedTrigger = screen.getByTestId('cfg-google-ultra-preset');
+      expect(selectedTrigger.textContent).toContain('OpenCode');
+      expect(selectedTrigger.querySelector('.google-ultra-preset-mark [data-remote-image]')).toBeTruthy();
 
       // Save sends all 3 fields and retains OpenCode match when server returns redacted sentinel.
       const savedOpenCodeYaml = [

@@ -33,6 +33,23 @@ function NodeJsMark() {
   );
 }
 
+/** Oh-My-Pi's (omp.sh) gradient pi mark; the gradient id is per instance. */
+function OhMyPiMark() {
+  const gradId = React.useId();
+  return (
+    <svg width={16} height={16} viewBox="0 0 64 64" aria-hidden="true" focusable="false" data-mark="oh-my-pi">
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#f84fcc" />
+          <stop offset="0.5" stopColor="#9362f4" />
+          <stop offset="1" stopColor="#00dbe4" />
+        </linearGradient>
+      </defs>
+      <path fill={`url(#${gradId})`} d="M10 14h45v9h-9v33h-9V23h-9v22h-9V23h-9z" />
+    </svg>
+  );
+}
+
 /** Marks for clients the icon catalog does not carry; null when the client has none. */
 function ownClientMark(id: string): React.ReactNode {
   switch (id) {
@@ -42,6 +59,8 @@ function ownClientMark(id: string): React.ReactNode {
       return <HindsightMark />;
     case 'node-http':
       return <NodeJsMark />;
+    case 'oh-my-pi':
+      return <OhMyPiMark />;
     default:
       return null;
   }
