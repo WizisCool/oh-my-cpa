@@ -619,7 +619,7 @@ func sanitizeOAuthRequestScopedErrorList(rules []RequestScopedErrorRule) []Reque
 // position retain any wire fields the console does not model, and case-colliding
 // spellings of the same provider are removed together.
 func (c *Client) PatchOAuthRequestScopedErrors(ctx context.Context, provider string, rules []RequestScopedErrorRule) error {
-	provider = canonicalOAuthConfigProviderKey(provider)
+	provider = strings.ToLower(strings.TrimSpace(provider))
 	var stored map[string][]RequestScopedErrorRule
 	if _, err := c.configValueAt(ctx, OAUTH_REQUEST_SCOPED_ERRORS_PATH, &stored); err != nil {
 		return err
@@ -636,8 +636,10 @@ func (c *Client) PatchOAuthRequestScopedErrors(ctx context.Context, provider str
 	path := append(append([]string{}, OAUTH_REQUEST_SCOPED_ERRORS_PATH...), provider)
 	var changes []ConfigChange
 	_, isStored := stored[provider]
-	for _, storedProvider := range equivalentStoredProviderKeys(stored, provider) {
-		changes = append(changes, ConfigChange{Path: append(append([]string{}, OAUTH_REQUEST_SCOPED_ERRORS_PATH...), storedProvider), Remove: true})
+	for storedProvider := range stored {
+		if storedProvider != provider && strings.ToLower(strings.TrimSpace(storedProvider)) == provider {
+			changes = append(changes, ConfigChange{Path: append(append([]string{}, OAUTH_REQUEST_SCOPED_ERRORS_PATH...), storedProvider), Remove: true})
+		}
 	}
 	if len(merged) > 0 {
 		changes = append(changes, ConfigChange{Path: path, Value: merged})
