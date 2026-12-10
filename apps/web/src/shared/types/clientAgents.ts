@@ -246,8 +246,20 @@ export function eventClientId(event: Pick<UsageEvent, 'client_agent'>): string |
   return id && id !== 'unknown' ? id : undefined;
 }
 
+const OH_MY_PI_MARK_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f84fcc"/><stop offset="0.5" stop-color="#9362f4"/><stop offset="1" stop-color="#00dbe4"/></linearGradient></defs><path fill="url(#g)" d="M10 14h45v9h-9v33h-9V23h-9v22h-9V23h-9z"/></svg>';
+
+const CLIENT_OWN_LOGOS: Readonly<Record<string, string>> = {
+  'oh-my-pi': `data:image/svg+xml,${encodeURIComponent(OH_MY_PI_MARK_SVG)}`,
+};
+
 export function clientIconId(id: string): string | undefined {
   return hasOwn(CLIENT_ICONS, id) ? CLIENT_ICONS[id] : undefined;
+}
+
+/** Data-URI brand mark for clients that carry custom artwork outside the Lobe icon catalog. */
+export function clientOwnLogo(id: string): string | undefined {
+  return hasOwn(CLIENT_OWN_LOGOS, id) ? CLIENT_OWN_LOGOS[id] : undefined;
 }
 
 /** A client's totals in the cube's normalised measure shape, so they rank, scope and format like any group. */
