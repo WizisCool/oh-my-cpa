@@ -1076,4 +1076,183 @@ describe('RankingPage workflows', () => {
       vi.useRealTimers();
     }
   });
+
+  it('shows top 50 standings by default, lazy-loads pages via infinite scroll with retry, searches full board, and keeps detached self row reachable', async () => {
+    const total = 120;
+    const allEntries = Array.from({ length: total }, (_, idx) => ({
+      rank: idx + 1,
+      client_id: idx === 74 ? 'cli_self' : `cli_${idx + 1}`,
+      display_name: idx === 74 ? 'SelfRunner' : `Runner-${String(idx + 1).padStart(3, '0')}`,
+      avatar_id: '01',
+      metric: String((total - idx) * 10000),
+    }));
+    const selfEntry = allEntries[74]!;
+    const neighborEntry = allEntries[73]!;
+
+    // Capture IntersectionObserver instances so the test can deterministically trigger infinite scroll.
+    type ObserverRecord = { target: Element; callback: IntersectionObserverCallback };
+    const observers: ObserverRecord[] = [];
+    const OriginalIO = globalThis.IntersectionObserver;
+    class MockIntersectionObserver implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '0px';
+      readonly thresholds = [0];
+      private readonly cb: IntersectionObserverCallback;
+      constructor(cb: IntersectionObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        observers.push({ target, callback: this.cb });
+      }
+      unobserve(target: Element) {
+        const idx = observers.findIndex((o) => o.target === target && o.callback === this.cb);
+        if (idx >= 0) observers.splice(idx, 1);
+      }
+      disconnect() {
+        for (let i = observers.length - 1; i >= 0; i -= 1) {
+          if (observers[i]!.callback === this.cb) observers.splice(i, 1);
+        }
+      }
+      takeRecords(): IntersectionObserverEntry[] {
+        return [];
+      }
+    }
+    const triggerSentinel = (sentinel: Element) => {
+      for (const rec of [...observers]) {
+        if (rec.target === sentinel) {
+          rec.callback(
+            [{ isIntersecting: true, target: sentinel } as IntersectionObserverEntry],
+            {} as IntersectionObserver,
+          );
+        }
+      }
+    };
+    globalThis.IntersectionObserver = MockIntersectionObserver as unknown as typeof IntersectionObserver;
+
+    try {
+      let failUsageOffset100Once = true;
+      api.on('GET', '/management/ranking/status', () => ACTIVE_STATUS);
+      api.on('GET', '/management/ranking/leaderboard', ({ query }) => {
+        const board = (query.get('board') ?? 'usage') as RankingLeaderboardResponse['board'];
+        const limitRaw = query.get('limit');
+        const offsetRaw = query.get('offset');
+        const offset = offsetRaw ? Number(offsetRaw) : 0;
+        const limit = limitRaw ? Number(limitRaw) : total;
+        if (board === 'usage' && offset === 100 && failUsageOffset100Once) {
+          failUsageOffset100Once = false;
+          return json({ error: 'transient page failure', code: 'ranking_unavailable' }, 503);
+        }
+        const sliced = Number.isFinite(limit) && limit > 0
+          ? allEntries.slice(offset, offset + limit)
+          : allEntries.slice(offset);
+        return {
+          board,
+          period: 'today',
+          start: '2026-04-20',
+          end: '2026-04-21',
+          generated_at: '2026-04-20T12:00:00Z',
+          my_client_id: 'cli_self',
+          my_entry: selfEntry,
+          my_neighbor: neighborEntry,
+          entries: sliced,
+          total_entries: total,
+        };
+      });
+
+      renderWithOmc(
+        <div
+          data-scroll-root=""
+          data-testid="ranking-test-scroll-root"
+          ref={(node) => {
+            if (!node) return;
+            Object.defineProperties(node, {
+              clientHeight: { value: 800, configurable: true },
+              offsetHeight: { value: 800, configurable: true },
+              clientWidth: { value: 960, configurable: true },
+              offsetWidth: { value: 960, configurable: true },
+            });
+            node.getBoundingClientRect = () => ({
+              top: 0,
+              left: 0,
+              right: 960,
+              bottom: 800,
+              width: 960,
+              height: 800,
+              x: 0,
+              y: 0,
+              toJSON: () => ({}),
+            });
+          }}
+        >
+          <Routes>
+            <Route path="/ranking" element={<ThemeProvider><RankingPage /></ThemeProvider>} />
+          </Routes>
+        </div>,
+        { route: '/ranking' },
+      );
+      const scrollRoot = screen.getByTestId('ranking-test-scroll-root');
+      const page = await screen.findByTestId('ranking-page');
+      await waitFor(() => {
+        expect(page.querySelector('[role="row"][data-ranking-client="cli_1"]')).not.toBeNull();
+      });
+
+      // Default view loads top 50 (virtualized rowgroup sized to 50 rows) + detached self row (rank 75) and infinite-scroll sentinel.
+      const rowgroup = page.querySelector<HTMLElement>('[role="rowgroup"]');
+      expect(rowgroup?.style.height).toBe(`${50 * 44}px`);
+      expect(page.querySelector('[role="row"][data-ranking-client="cli_51"]')).toBeNull();
+      expect(page.querySelector('[role="row"][data-ranking-client="cli_self"]')).not.toBeNull();
+      expect(screen.getByTestId('ranking-visible-status').textContent).toBe('Showing top 50 of 120');
+      expect(screen.getByTestId('ranking-my-gap').textContent).toContain('No. 74');
+
+      // Initial load fetched only top-50 for usage and top-3 summaries for specialty cards.
+      const lbCalls = () => api.requests.filter((r) => r.path === '/management/ranking/leaderboard');
+      expect(lbCalls().some((r) => r.query.get('board') === 'usage' && r.query.get('limit') === '50' && !r.query.get('offset'))).toBe(true);
+      expect(lbCalls().some((r) => r.query.get('board') === 'ttft' && r.query.get('limit') === '3')).toBe(true);
+      expect(lbCalls().some((r) => r.query.get('board') === 'usage' && !r.query.get('limit'))).toBe(false);
+
+      // Verify virtualization never resets scrollTop back to 0 on the app's scroll root during pagination.
+      const originalScrollTop = scrollRoot.scrollTop;
+      scrollRoot.scrollTop = 1800;
+      try {
+        // Infinite scroll lazily fetches page 2 (offset=50, limit=50) without requesting the full board.
+        triggerSentinel(screen.getByTestId('ranking-scroll-sentinel'));
+        await waitFor(() => expect(screen.getByTestId('ranking-visible-status').textContent).toBe('Showing top 100 of 120'));
+        expect(scrollRoot.scrollTop).toBe(1800);
+        expect(lbCalls().some((r) => r.query.get('board') === 'usage' && r.query.get('offset') === '50' && r.query.get('limit') === '50')).toBe(true);
+        expect(lbCalls().some((r) => r.query.get('board') === 'usage' && !r.query.get('limit'))).toBe(false);
+      } finally {
+        scrollRoot.scrollTop = originalScrollTop;
+      }
+
+      // Next page failure surfaces an inline Retry button instead of spinning in a loop; clicking Retry completes the list.
+      triggerSentinel(screen.getByTestId('ranking-scroll-sentinel'));
+      const retryBtn = await screen.findByTestId('ranking-load-more-retry');
+      expect(screen.getByTestId('ranking-visible-status').textContent).toBe('Unable to load more standings');
+      fireEvent.click(retryBtn);
+      await waitFor(() => expect(screen.queryByTestId('ranking-scroll-sentinel')).toBeNull());
+      expect(lbCalls().some((r) => r.query.get('board') === 'usage' && r.query.get('offset') === '100' && r.query.get('limit') === '50')).toBe(true);
+
+      // Search lazily fetches the full board and matches a participant beyond rank 100.
+      fireEvent.change(screen.getByTestId('ranking-search-input'), { target: { value: 'Runner-115' } });
+      await waitFor(() => {
+        expect(page.querySelector('[role="row"][data-ranking-client="cli_115"]')).not.toBeNull();
+        expect(page.querySelectorAll('[role="row"][data-ranking-client]')).toHaveLength(1);
+      });
+      fireEvent.change(screen.getByTestId('ranking-search-input'), { target: { value: '' } });
+
+      // Switching boards resets back to the initial top-50 lazy slice.
+      fireEvent.click(screen.getByRole('tab', { name: 'Total cost' }));
+      await waitFor(() => expect(screen.getByTestId('ranking-visible-status').textContent).toBe('Showing top 50 of 120'));
+
+      // Specialty modal also starts at top 50 and lazy-loads offset=50 on infinite scroll.
+      fireEvent.click(screen.getByTestId('ranking-specialty-ttft'));
+      const modal = await screen.findByTestId('ranking-specialty-modal');
+      await waitFor(() => expect(within(modal).getByTestId('ranking-visible-status').textContent).toBe('Showing top 50 of 120'));
+      triggerSentinel(within(modal).getByTestId('ranking-scroll-sentinel'));
+      await waitFor(() => expect(within(modal).getByTestId('ranking-visible-status').textContent).toBe('Showing top 100 of 120'));
+      expect(lbCalls().some((r) => r.query.get('board') === 'ttft' && r.query.get('offset') === '50' && r.query.get('limit') === '50')).toBe(true);
+    } finally {
+      globalThis.IntersectionObserver = OriginalIO;
+    }
+  });
 });

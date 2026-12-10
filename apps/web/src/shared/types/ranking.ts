@@ -20,6 +20,12 @@ export type RankingSpecialtyBoard = (typeof RANKING_SPECIALTY_BOARDS)[number];
 export const RANKING_PERIODS = ['today', 'yesterday', 'week', 'month', 'year', 'all'] as const;
 export type RankingPeriod = (typeof RANKING_PERIODS)[number];
 
+/** Default number of leaderboard standings rendered initially and per "Show more" step. */
+export const RANKING_PAGE_SIZE = 50;
+
+/** Beyond this many visible rows, switch to windowed virtualization to keep DOM size bounded. */
+export const RANKING_VIRTUALIZE_THRESHOLD = 80;
+
 export type RankingParticipationState =
   | 'not_joined'
   | 'pending_oauth'
@@ -117,8 +123,12 @@ export interface RankingLeaderboardResponse {
   start: string;
   end: string | null;
   generated_at: string;
+  /** Content-derived digest of the ordered standings snapshot used to keep paginated fetches consistent. */
+  snapshot_version?: string;
   my_client_id?: string;
   my_entry?: RankingLeaderboardEntry | null;
+  /** Immediate neighbor (place above, or runner-up when No. 1) so gap badges remain exact on sliced responses. */
+  my_neighbor?: RankingLeaderboardEntry | null;
   entries: RankingLeaderboardEntry[];
   total_entries: number;
 }
@@ -206,6 +216,24 @@ export function isRankingSpecialtyBoard(value: string | null | undefined): value
  */
 export type RankingReadings = Partial<Record<RankingBoard, ReadonlyMap<string, RankingLeaderboardEntry>>>;
 
+const BOARD_READINGS_CACHE = new WeakMap<RankingLeaderboardResponse, ReadonlyMap<string, RankingLeaderboardEntry>>();
+
+function indexSingleBoard(board: RankingLeaderboardResponse): ReadonlyMap<string, RankingLeaderboardEntry> {
+  const cached = BOARD_READINGS_CACHE.get(board);
+  if (cached) return cached;
+  const standings = new Map<string, RankingLeaderboardEntry>();
+  const { entries } = board;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    standings.set(entry.client_id, entry);
+  }
+  // The reader's own standing can lie outside the published entries; it still has a place.
+  const mine = board.my_entry;
+  if (mine && !standings.has(mine.client_id)) standings.set(mine.client_id, mine);
+  BOARD_READINGS_CACHE.set(board, standings);
+  return standings;
+}
+
 /**
  * Indexes the boards that cover the displayed UTC window. Relative periods such as `today`
  * can have different bounds while boards refresh independently at rollover.
@@ -217,11 +245,7 @@ export function indexRankingReadings(
   const readings: RankingReadings = {};
   for (const board of boards) {
     if (!board || board.period !== period || board.start !== start || board.end !== end) continue;
-    const standings = new Map(board.entries.map((entry) => [entry.client_id, entry]));
-    // The reader's own standing can lie outside the published entries; it still has a place.
-    const mine = board.my_entry;
-    if (mine && !standings.has(mine.client_id)) standings.set(mine.client_id, mine);
-    readings[board.board] = standings;
+    readings[board.board] = indexSingleBoard(board);
   }
   return readings;
 }
@@ -337,6 +361,49 @@ export function describeRankingRollover(period: RankingPeriod, nowMS: number): R
   return { atMS, phraseKey: period === 'today' ? 'ranking.rollover.closes' : 'ranking.rollover.next', countdown };
 }
 
+const DIGITS_ONLY_PATTERN = /^\d+$/;
+
+const ZH_COUNT_UNITS = [
+  { base: 10_000, bigBase: 10_000n, suffix: '\u4e07' },
+  { base: 100_000_000, bigBase: 100_000_000n, suffix: '\u4ebf' },
+] as const;
+
+const EN_COUNT_UNITS = [
+  { base: 1_000, bigBase: 1_000n, suffix: 'K' },
+  { base: 1_000_000, bigBase: 1_000_000n, suffix: 'M' },
+  { base: 1_000_000_000, bigBase: 1_000_000_000n, suffix: 'B' },
+  { base: 1_000_000_000_000, bigBase: 1_000_000_000_000n, suffix: 'T' },
+] as const;
+
+const DURATION_UNITS = [
+  { size: 86_400n, unit: 'd' },
+  { size: 3_600n, unit: 'h' },
+  { size: 60n, unit: 'm' },
+  { size: 1n, unit: 's' },
+] as const;
+
+/** Inserts ASCII thousands commas into an arbitrary-length unsigned digit string without ICU/BigInt overhead. */
+function groupIntegerDigits(digits: string): string {
+  let start = 0;
+  const len = digits.length;
+  while (start < len - 1 && digits.charCodeAt(start) === 48) start += 1;
+  const clean = start === 0 ? digits : digits.slice(start);
+  const n = clean.length;
+  if (n <= 3) return clean;
+  const head = n % 3 || 3;
+  let out = clean.slice(0, head);
+  for (let i = head; i < n; i += 3) {
+    out += `,${clean.slice(i, i + 3)}`;
+  }
+  return out;
+}
+
+function formatScaledHundredths(scaled: number, suffix: string): string {
+  const whole = Math.floor(scaled / 100);
+  const frac = scaled - whole * 100;
+  return `${whole}.${frac < 10 ? `0${frac}` : frac} ${suffix}`;
+}
+
 /**
  * Formats an exact decimal-string int64 counter using BigInt scaling so values
  * above Number.MAX_SAFE_INTEGER (2^53 - 1) never lose precision.
@@ -347,52 +414,69 @@ export function formatRankingCount(
   lang: Lang = 'en',
 ): string {
   if (raw === null || raw === undefined || raw === '') return '—';
-  if (!/^\d+$/.test(raw)) return raw;
-  const count = BigInt(raw);
-  if (style === 'full') return count.toLocaleString('en-US');
+  if (!DIGITS_ONLY_PATTERN.test(raw)) return raw;
+  if (style === 'full') return groupIntegerDigits(raw);
 
-  if (style === 'zh' && isChineseLanguage(lang)) {
-    if (count < 10_000n) return count.toLocaleString('en-US');
-    // Unit glyphs expressed via Unicode escapes so check-i18n sees no stray CJK literals outside catalogs.
-    const units: readonly { base: bigint; suffix: string }[] = [
-      { base: 10_000n, suffix: '\u4e07' },
-      { base: 100_000_000n, suffix: '\u4ebf' },
-    ];
-    let index = count >= units[1].base ? 1 : 0;
-    let scaled = (count * 100n + units[index].base / 2n) / units[index].base;
-    if (scaled >= 1_000_000n && index === 0) {
-      index = 1;
-      scaled = (count * 100n + units[index].base / 2n) / units[index].base;
+  // Up to 13 digits (9.99T), count * 100 + base/2 stays strictly below Number.MAX_SAFE_INTEGER
+  // so IEEE-754 integer arithmetic matches BigInt half-up scaling bit-for-bit without heap allocs.
+  if (raw.length <= 13) {
+    const count = Number(raw);
+    if (style === 'zh' && isChineseLanguage(lang)) {
+      if (count < 10_000) return groupIntegerDigits(raw);
+      let index = count >= ZH_COUNT_UNITS[1].base ? 1 : 0;
+      let scaled = Math.floor((count * 100 + ZH_COUNT_UNITS[index].base / 2) / ZH_COUNT_UNITS[index].base);
+      if (scaled >= 1_000_000 && index === 0) {
+        index = 1;
+        scaled = Math.floor((count * 100 + ZH_COUNT_UNITS[index].base / 2) / ZH_COUNT_UNITS[index].base);
+      }
+      return formatScaledHundredths(scaled, ZH_COUNT_UNITS[index].suffix);
     }
-    return `${scaled / 100n}.${String(scaled % 100n).padStart(2, '0')} ${units[index].suffix}`;
+    if (count < 1_000) return String(count);
+    let index = 0;
+    for (let i = EN_COUNT_UNITS.length - 1; i >= 0; i -= 1) {
+      if (count >= EN_COUNT_UNITS[i]!.base) {
+        index = i;
+        break;
+      }
+    }
+    let scaled = Math.floor((count * 100 + EN_COUNT_UNITS[index]!.base / 2) / EN_COUNT_UNITS[index]!.base);
+    if (scaled >= 100_000 && index < EN_COUNT_UNITS.length - 1) {
+      index += 1;
+      scaled = Math.floor((count * 100 + EN_COUNT_UNITS[index]!.base / 2) / EN_COUNT_UNITS[index]!.base);
+    }
+    return formatScaledHundredths(scaled, EN_COUNT_UNITS[index]!.suffix);
   }
 
-  if (count < 1_000n) return count.toString();
-  const units: readonly { base: bigint; suffix: string }[] = [
-    { base: 1_000n, suffix: 'K' },
-    { base: 1_000_000n, suffix: 'M' },
-    { base: 1_000_000_000n, suffix: 'B' },
-    { base: 1_000_000_000_000n, suffix: 'T' },
-  ];
+  const count = BigInt(raw);
+  if (style === 'zh' && isChineseLanguage(lang)) {
+    let index = count >= ZH_COUNT_UNITS[1].bigBase ? 1 : 0;
+    let scaled = (count * 100n + ZH_COUNT_UNITS[index].bigBase / 2n) / ZH_COUNT_UNITS[index].bigBase;
+    if (scaled >= 1_000_000n && index === 0) {
+      index = 1;
+      scaled = (count * 100n + ZH_COUNT_UNITS[index].bigBase / 2n) / ZH_COUNT_UNITS[index].bigBase;
+    }
+    return `${scaled / 100n}.${String(scaled % 100n).padStart(2, '0')} ${ZH_COUNT_UNITS[index].suffix}`;
+  }
+
   let index = 0;
-  for (let i = units.length - 1; i >= 0; i--) {
-    if (count >= units[i].base) {
+  for (let i = EN_COUNT_UNITS.length - 1; i >= 0; i -= 1) {
+    if (count >= EN_COUNT_UNITS[i]!.bigBase) {
       index = i;
       break;
     }
   }
-  let scaled = (count * 100n + units[index].base / 2n) / units[index].base;
-  if (scaled >= 100_000n && index < units.length - 1) {
+  let scaled = (count * 100n + EN_COUNT_UNITS[index]!.bigBase / 2n) / EN_COUNT_UNITS[index]!.bigBase;
+  if (scaled >= 100_000n && index < EN_COUNT_UNITS.length - 1) {
     index += 1;
-    scaled = (count * 100n + units[index].base / 2n) / units[index].base;
+    scaled = (count * 100n + EN_COUNT_UNITS[index]!.bigBase / 2n) / EN_COUNT_UNITS[index]!.bigBase;
   }
-  return `${scaled / 100n}.${String(scaled % 100n).padStart(2, '0')} ${units[index].suffix}`;
+  return `${scaled / 100n}.${String(scaled % 100n).padStart(2, '0')} ${EN_COUNT_UNITS[index]!.suffix}`;
 }
 
 export function formatRankingExactCount(raw: string | null | undefined): string {
   if (raw === null || raw === undefined || raw === '') return '—';
-  if (!/^\d+$/.test(raw)) return raw;
-  return BigInt(raw).toLocaleString('en-US');
+  if (!DIGITS_ONLY_PATTERN.test(raw)) return raw;
+  return groupIntegerDigits(raw);
 }
 
 /**
@@ -402,10 +486,39 @@ export function formatRankingExactCount(raw: string | null | undefined): string 
 export function formatRankingDuration(raw: string | number | null | undefined): string {
   if (raw === null || raw === undefined || raw === '') return '—';
   const text = typeof raw === 'number' ? (Number.isFinite(raw) ? raw.toFixed(2) : '') : raw.trim();
-  if (!/^\d+(?:\.\d+)?$/.test(text)) return text || '—';
+  if (!DECIMAL_PATTERN.test(text)) return text || '—';
 
-  const [whole, fraction = ''] = text.split('.');
-  const ticks = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2));
+  const dot = text.indexOf('.');
+  const whole = dot < 0 ? text : text.slice(0, dot);
+  const fraction = dot < 0 ? '' : text.slice(dot + 1);
+  const fracTwo = (fraction.length === 0 ? 0
+    : fraction.length === 1 ? Number(fraction) * 10
+      : Number(fraction.slice(0, 2)));
+
+  // Fast integer-number path for typical durations up to 12 whole digits (~31 years in ms).
+  if (whole.length <= 12) {
+    const ticks = Number(whole) * 100 + fracTwo;
+    if (ticks === 0) return /[1-9]/.test(text) ? '<1 ms' : '0 ms';
+    if (ticks < 100) return '<1 ms';
+    if (ticks < 100_000) {
+      const milliseconds = Math.floor((ticks + 50) / 100);
+      if (milliseconds < 1_000) return `${milliseconds} ms`;
+    }
+    if (ticks < 6_000_000) {
+      const places = ticks < 1_000_000 ? 100 : 10;
+      const step = 100_000 / places;
+      const seconds = Math.floor((ticks + step / 2) / step);
+      if (seconds < 60 * places) {
+        const wholeSec = Math.floor(seconds / places);
+        const rem = seconds - wholeSec * places;
+        if (rem === 0) return `${wholeSec} s`;
+        const decimal = String(rem).padStart(places === 100 ? 2 : 1, '0').replace(/0+$/, '');
+        return `${wholeSec}.${decimal} s`;
+      }
+    }
+  }
+
+  const ticks = BigInt(whole) * 100n + BigInt(fracTwo);
   if (ticks === 0n) return /[1-9]/.test(text) ? '<1 ms' : '0 ms';
   if (ticks < 100n) return '<1 ms';
   if (ticks < 100_000n) {
@@ -425,14 +538,8 @@ export function formatRankingDuration(raw: string | number | null | undefined): 
   }
   let remaining = ticks / 100_000n;
   if (remaining < 60n) remaining = 60n;
-  const units = [
-    { size: 86_400n, unit: 'd' },
-    { size: 3_600n, unit: 'h' },
-    { size: 60n, unit: 'm' },
-    { size: 1n, unit: 's' },
-  ];
   const parts: string[] = [];
-  for (const { size, unit } of units) {
+  for (const { size, unit } of DURATION_UNITS) {
     const amount = remaining / size;
     remaining %= size;
     if (amount > 0n) {
@@ -489,9 +596,10 @@ export function formatRankingCost(
 export function formatRankingExactCost(raw: string | null | undefined): string {
   if (raw === null || raw === undefined || raw === '') return '—';
   if (!DECIMAL_PATTERN.test(raw)) return raw;
-  const [whole, fraction] = raw.split('.');
-  const grouped = BigInt(whole).toLocaleString('en-US');
-  return `$${fraction === undefined ? grouped : `${grouped}.${fraction}`}`;
+  const dot = raw.indexOf('.');
+  const whole = dot < 0 ? raw : raw.slice(0, dot);
+  const grouped = groupIntegerDigits(whole);
+  return dot < 0 ? `$${grouped}` : `$${grouped}.${raw.slice(dot + 1)}`;
 }
 
 /**
@@ -523,18 +631,31 @@ export function rankingNeighborGap(
   entries: readonly RankingLeaderboardEntry[],
   clientId: string,
   board: RankingPrimaryBoard,
+  fallbackMine?: RankingLeaderboardEntry | null,
+  fallbackNeighbor?: RankingLeaderboardEntry | null,
 ): RankingNeighborGap | null {
   const index = entries.findIndex((entry) => entry.client_id === clientId);
-  if (index < 0) return null;
-  const mine = entries[index];
-  const other = index > 0 ? entries[index - 1] : entries[1];
-  if (!other) return null;
+  let mine: RankingLeaderboardEntry | undefined;
+  let other: RankingLeaderboardEntry | undefined;
+  let isLeader: boolean;
+  if (index >= 0) {
+    mine = entries[index];
+    other = index > 0 ? entries[index - 1] : entries[1];
+    isLeader = index === 0;
+  } else if (fallbackMine && fallbackMine.client_id === clientId && fallbackNeighbor) {
+    mine = fallbackMine;
+    other = fallbackNeighbor;
+    isLeader = fallbackMine.rank === 1;
+  } else {
+    return null;
+  }
+  if (!mine || !other) return null;
   const mineValue = parseHundredths(mine.metric);
   const otherValue = parseHundredths(other.metric);
   if (mineValue === null || otherValue === null) return null;
-  const difference = index > 0 ? otherValue - mineValue : mineValue - otherValue;
+  const difference = isLeader ? mineValue - otherValue : otherValue - mineValue;
   if (difference <= 0n) return { kind: 'tied', neighbor: other };
-  return { kind: index > 0 ? 'behind' : 'ahead', neighbor: other, gap: formatHundredths(difference, board) };
+  return { kind: isLeader ? 'ahead' : 'behind', neighbor: other, gap: formatHundredths(difference, board) };
 }
 
 export function formatRankingPercent(raw: string | null | undefined): string {
@@ -622,23 +743,124 @@ export function rankingDayTone(status: RankingDayStateKind): StatusTone {
   }
 }
 
+interface SearchIndexEntry {
+  lowerName: string;
+  clientId: string;
+  rankTag: string;
+}
+
+const SEARCH_INDEX_CACHE = new WeakMap<readonly RankingLeaderboardEntry[], SearchIndexEntry[]>();
+
+function getSearchIndex(entries: readonly RankingLeaderboardEntry[]): SearchIndexEntry[] {
+  let index = SEARCH_INDEX_CACHE.get(entries);
+  if (!index) {
+    index = new Array<SearchIndexEntry>(entries.length);
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      index[i] = {
+        lowerName: entry.display_name.toLowerCase(),
+        clientId: entry.client_id,
+        rankTag: `#${entry.rank}`,
+      };
+    }
+    SEARCH_INDEX_CACHE.set(entries, index);
+  }
+  return index;
+}
+
 export function filterRankingEntries(
   entries: readonly RankingLeaderboardEntry[],
   query: string,
 ): RankingLeaderboardEntry[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [...entries];
-  return entries.filter((entry) =>
-    entry.display_name.toLowerCase().includes(needle)
-    || entry.client_id === needle
-    || `#${entry.rank}` === needle,
-  );
+  const index = getSearchIndex(entries);
+  const result: RankingLeaderboardEntry[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const item = index[i]!;
+    if (
+      item.lowerName.includes(needle)
+      || item.clientId === needle
+      || item.rankTag === needle
+    ) {
+      result.push(entries[i]!);
+    }
+  }
+  return result;
 }
 
 function clampUnit(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   if (value >= 1) return 1;
   return value;
+}
+
+function parseSafeHundredthsNumber(raw: string): number | null {
+  if (!DECIMAL_PATTERN.test(raw)) return null;
+  const dot = raw.indexOf('.');
+  const whole = dot < 0 ? raw : raw.slice(0, dot);
+  if (whole.length > 10) return null; // val * 1000 must stay within MAX_SAFE_INTEGER
+  const frac = dot < 0 ? 0
+    : dot + 2 === raw.length ? Number(raw.slice(dot + 1)) * 10
+      : Number(raw.slice(dot + 1, dot + 3));
+  return Number(whole) * 100 + frac;
+}
+
+/**
+ * Builds a pre-parsed ratio calculator for one board's leader metric so rendering a list of rows
+ * does not re-parse the leader's decimal string on every row.
+ */
+export function createRankingMetricRatioFn(
+  board: RankingBoard,
+  leaderMetric: string | null | undefined,
+): (entryMetric: string | null | undefined) => number {
+  if (board === 'cache' || board === 'success') {
+    return (entryMetric) => {
+      if (!entryMetric) return 0;
+      return clampUnit(Number.parseFloat(entryMetric) / 100);
+    };
+  }
+  if (board === 'cost' || board === 'usage') {
+    if (!leaderMetric) return () => 0;
+    const maxSafe = parseSafeHundredthsNumber(leaderMetric);
+    const maxBig = maxSafe !== null ? null : parseHundredths(leaderMetric);
+    if (maxSafe !== null) {
+      if (maxSafe <= 0) return () => 0;
+      return (entryMetric) => {
+        if (!entryMetric) return 0;
+        const valSafe = parseSafeHundredthsNumber(entryMetric);
+        if (valSafe !== null) {
+          if (valSafe <= 0) return 0;
+          if (valSafe >= maxSafe) return 1;
+          return clampUnit(Math.floor((valSafe * 1000) / maxSafe) / 1000);
+        }
+        const valBig = parseHundredths(entryMetric);
+        const bigLeader = BigInt(maxSafe);
+        if (valBig === null || valBig <= 0n) return 0;
+        if (valBig >= bigLeader) return 1;
+        return clampUnit(Number((valBig * 1000n) / bigLeader) / 1000);
+      };
+    }
+    if (maxBig === null || maxBig <= 0n) return () => 0;
+    return (entryMetric) => {
+      if (!entryMetric) return 0;
+      const valBig = parseHundredths(entryMetric);
+      if (valBig === null || valBig <= 0n) return 0;
+      if (valBig >= maxBig) return 1;
+      return clampUnit(Number((valBig * 1000n) / maxBig) / 1000);
+    };
+  }
+  // ttft: lower latency yields a fuller bar relative to the fastest leader.
+  const leaderMs = leaderMetric ? Number.parseFloat(leaderMetric) : Number.NaN;
+  const hasValidLeader = Number.isFinite(leaderMs) && leaderMs >= 0;
+  return (entryMetric) => {
+    if (!entryMetric) return 0;
+    const valMs = Number.parseFloat(entryMetric);
+    if (!Number.isFinite(valMs) || valMs < 0) return 0;
+    if (valMs === 0) return 1;
+    if (!hasValidLeader || valMs <= leaderMs) return 1;
+    return Math.max(0.06, clampUnit(leaderMs / valMs));
+  };
 }
 
 /**
@@ -652,27 +874,7 @@ export function computeRankingMetricRatio(
   board: RankingBoard,
   leaderMetric: string | null | undefined,
 ): number {
-  if (!entryMetric) return 0;
-  if (board === 'cache' || board === 'success') {
-    const val = Number.parseFloat(entryMetric);
-    return clampUnit(val / 100);
-  }
-  if (board === 'cost' || board === 'usage') {
-    const val = leaderMetric ? parseHundredths(entryMetric) : null;
-    const max = leaderMetric ? parseHundredths(leaderMetric) : null;
-    if (val === null || max === null || val <= 0n || max <= 0n) return 0;
-    if (val >= max) return 1;
-    return clampUnit(Number((val * 1000n) / max) / 1000);
-  }
-  // ttft: lower latency yields a fuller bar relative to the fastest leader.
-  const valMs = Number.parseFloat(entryMetric);
-  const leaderMs = leaderMetric ? Number.parseFloat(leaderMetric) : Number.NaN;
-  if (!Number.isFinite(valMs) || valMs < 0) return 0;
-  // Nothing is faster than an instant answer, so 0 ms fills the bar.
-  if (valMs === 0) return 1;
-  if (!Number.isFinite(leaderMs) || leaderMs < 0) return 1;
-  if (valMs <= leaderMs) return 1;
-  return Math.max(0.06, clampUnit(leaderMs / valMs));
+  return createRankingMetricRatioFn(board, leaderMetric)(entryMetric);
 }
 
 export interface PreviewModelShare {
@@ -713,4 +915,141 @@ export function formatCompactServerId(serverId: string): string {
   const trimmed = serverId.trim();
   if (trimmed.length <= 18) return trimmed;
   return `${trimmed.slice(0, 8)}\u2026${trimmed.slice(-8)}`;
+}
+
+export function rankingSnapshotKey(page: RankingLeaderboardResponse): string {
+  const version = page.snapshot_version
+    ? `v:${page.snapshot_version}`
+    : `g:${page.generated_at}|n:${page.total_entries}`;
+  return `${page.board}|${page.period}|${page.start}|${page.end ?? ''}|${version}`;
+}
+
+export interface RankingPagesCacheData {
+  pages: RankingLeaderboardResponse[];
+  pageParams: number[];
+}
+
+/**
+ * Merges a freshly fetched page-0 (or full) leaderboard response into an existing infinite-query
+ * cache entry: when the snapshot matches, preserves already-loaded tail pages and offsets so
+ * refreshing keeps list geometry intact; when the snapshot changed, restarts from page 0.
+ */
+export function mergeRefreshedRankingPages(
+  existing: RankingPagesCacheData | undefined,
+  freshPage: RankingLeaderboardResponse,
+  isFull: boolean,
+): RankingPagesCacheData {
+  if (isFull || !existing || existing.pages.length === 0) {
+    return { pages: [freshPage], pageParams: [0] };
+  }
+  const freshKey = rankingSnapshotKey(freshPage);
+  const firstExisting = existing.pages[0]!;
+  if (rankingSnapshotKey(firstExisting) !== freshKey) {
+    return { pages: [freshPage], pageParams: [0] };
+  }
+  if (existing.pages.length === 1 && firstExisting.entries.length > freshPage.entries.length) {
+    return {
+      pages: [{
+        ...firstExisting,
+        my_client_id: freshPage.my_client_id,
+        my_entry: freshPage.my_entry,
+        my_neighbor: freshPage.my_neighbor,
+      }],
+      pageParams: [existing.pageParams[0] ?? 0],
+    };
+  }
+  if (firstExisting.entries.length !== freshPage.entries.length) {
+    return { pages: [freshPage], pageParams: [0] };
+  }
+  const pages: RankingLeaderboardResponse[] = [freshPage];
+  const pageParams: number[] = [existing.pageParams[0] ?? 0];
+  for (let i = 1; i < existing.pages.length; i += 1) {
+    const tail = existing.pages[i]!;
+    if (rankingSnapshotKey(tail) !== freshKey) break;
+    pages.push({
+      ...tail,
+      my_client_id: freshPage.my_client_id,
+      my_entry: freshPage.my_entry,
+      my_neighbor: freshPage.my_neighbor,
+    });
+    pageParams.push(existing.pageParams[i] ?? pageParams[i - 1]! + pages[i - 1]!.entries.length);
+  }
+  return { pages, pageParams };
+}
+
+/**
+ * Reports whether an appended page belongs to a different upstream standings snapshot than page 0,
+ * meaning the paginated series must restart from offset 0 instead of stitching mixed snapshots.
+ */
+export function hasRankingSnapshotMismatch(
+  pages: readonly RankingLeaderboardResponse[] | undefined,
+): boolean {
+  if (!pages || pages.length <= 1) return false;
+  const baseKey = rankingSnapshotKey(pages[0]!);
+  for (let i = 1; i < pages.length; i += 1) {
+    if (rankingSnapshotKey(pages[i]!) !== baseKey) return true;
+  }
+  return false;
+}
+
+/**
+ * Computes the next zero-based offset for infinite-scroll leaderboard pagination,
+ * returning `undefined` when all standings are loaded, a snapshot mismatch requires restart,
+ * or the server returns a non-paginated full response (such as static demo exports) or a short/empty final page.
+ */
+export function nextRankingPageOffset(
+  lastPage: RankingLeaderboardResponse,
+  allPages: readonly RankingLeaderboardResponse[],
+  lastPageOffset: number,
+  pageSize = RANKING_PAGE_SIZE,
+): number | undefined {
+  if (hasRankingSnapshotMismatch(allPages)) return undefined;
+  const count = lastPage.entries.length;
+  if (count === 0 || count < pageSize) return undefined;
+  const nextOffset = lastPageOffset + count;
+  if (nextOffset >= lastPage.total_entries) return undefined;
+  // Guard against static/non-paginated backends that ignore offset and repeat page 0.
+  if (allPages.length > 1) {
+    const firstId = allPages[0]?.entries[0]?.client_id;
+    if (firstId && lastPage.entries[0]?.client_id === firstId) return undefined;
+  }
+  return nextOffset;
+}
+
+/**
+ * Merges lazily fetched leaderboard pages into a single deduplicated response while
+ * refusing to stitch pages from different upstream snapshots and zero-copy fast-pathing
+ * the single-page initial top-50 load.
+ */
+export function mergeRankingLeaderboardPages(
+  pages: readonly RankingLeaderboardResponse[] | undefined,
+): RankingLeaderboardResponse | undefined {
+  if (!pages || pages.length === 0) return undefined;
+  if (pages.length === 1) return pages[0];
+  const first = pages[0]!;
+  const baseKey = rankingSnapshotKey(first);
+  let lastCompatible = first;
+  const seen = new Set<string>();
+  const entries: RankingLeaderboardEntry[] = [];
+  for (let p = 0; p < pages.length; p += 1) {
+    const page = pages[p]!;
+    if (p > 0 && rankingSnapshotKey(page) !== baseKey) break;
+    lastCompatible = page;
+    const list = page.entries;
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i]!;
+      if (seen.has(entry.client_id)) continue;
+      seen.add(entry.client_id);
+      entries.push(entry);
+    }
+  }
+  if (lastCompatible === first) return first;
+  return {
+    ...lastCompatible,
+    my_client_id: lastCompatible.my_client_id ?? first.my_client_id,
+    my_entry: lastCompatible.my_entry ?? first.my_entry,
+    my_neighbor: lastCompatible.my_neighbor ?? first.my_neighbor,
+    total_entries: Math.max(lastCompatible.total_entries, entries.length),
+    entries,
+  };
 }

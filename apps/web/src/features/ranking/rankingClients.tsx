@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrandArtwork } from '../../shared/components/common/BrandArtwork';
+import { brandDrawing, brandMarkPaths } from '../../shared/assets/brand/markup';
 import { useI18n } from '../../shared/i18n';
 import ecpaMarkSrc from './ecpa-mark.webp';
 import styles from './RankingPage.module.css';
@@ -23,14 +23,37 @@ export interface RankingClientIdentity {
 // grid, where a fractional margin would leave it half a pixel off centre on a 1x screen.
 const SQUARE_KEYLINE_INSET = 1;
 
-const OmcMark: React.FC<ClientMarkProps> = ({ size }) => <BrandArtwork shape="mark" height={size - 2 * SQUARE_KEYLINE_INSET} />;
+const OMC_MARK_DRAWING = brandDrawing('mark');
+const OMC_MARK_PATHS = brandMarkPaths();
+
+/**
+ * Draws the OMC brand mark directly against theme CSS tokens so dense leaderboard rows avoid
+ * per-row theme context subscriptions, template string substitution, and duplicate SVG ids.
+ */
+const OmcMark: React.FC<ClientMarkProps> = React.memo(({ size }) => {
+  const height = size - 2 * SQUARE_KEYLINE_INSET;
+  const width = Math.round((height * OMC_MARK_DRAWING.width) / OMC_MARK_DRAWING.height);
+  return (
+    <svg
+      viewBox={OMC_MARK_DRAWING.viewBox}
+      width={width}
+      height={height}
+      role="presentation"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path fill="var(--fg)" d={OMC_MARK_PATHS.ink} />
+      <path fill="var(--accent)" d={OMC_MARK_PATHS.accent} />
+    </svg>
+  );
+});
 
 /**
  * The card fan from CPA Usage Keeper's logo, without its wordmark, cropped to a square.
  * Source: https://github.com/Willxup/cpa-usage-keeper (assets/keeper-logo-light.svg).
  * MIT License, Copyright (c) 2026 Will.
  */
-const KeeperMark: React.FC<ClientMarkProps> = ({ size }) => (
+const KeeperMark: React.FC<ClientMarkProps> = React.memo(({ size }) => (
   <svg viewBox="13.5 -3.2 168 168" width={size} height={size} aria-hidden="true" focusable="false">
     <g transform="translate(12 20)">
       <rect x="12" y="52" width="52" height="60" rx="10" fill="#2563eb" fillOpacity=".9" transform="rotate(-38 38 82)" />
@@ -41,14 +64,14 @@ const KeeperMark: React.FC<ClientMarkProps> = ({ size }) => (
       <rect x="94" y="70" width="58" height="40" rx="10" fill="#db2777" fillOpacity=".82" transform="rotate(2 123 90)" />
     </g>
   </svg>
-);
+));
 
 /**
  * EasyCLIProxyAPI's square app icon, downsampled to 64x64 WebP.
  * Source: https://github.com/router-for-me/EasyCLIProxyAPI (src-tauri/icons/icon.png).
  * MIT License, Copyright (c) 2026 Router-For.ME.
  */
-const EcpaMark: React.FC<ClientMarkProps> = ({ size }) => {
+const EcpaMark: React.FC<ClientMarkProps> = React.memo(({ size }) => {
   const inset = size - 2 * SQUARE_KEYLINE_INSET;
   return (
     <img
@@ -57,12 +80,14 @@ const EcpaMark: React.FC<ClientMarkProps> = ({ size }) => {
       width={inset}
       height={inset}
       style={{ width: inset, height: inset }}
+      loading="lazy"
+      decoding="async"
       aria-hidden="true"
       draggable={false}
       className={styles['client-mark-img']}
     />
   );
-};
+});
 
 const ECPA_CLIENT: RankingClientIdentity = { name: 'EasyCLIProxyAPI', Mark: EcpaMark };
 
@@ -88,21 +113,31 @@ const MARK_SIZE = 14;
  * The known panels a seat reports through, in the service's order, each as its mark in a tile. A
  * mark is a focus stop so its name reads from the keyboard as from the pointer.
  */
-export const RankingClientList: React.FC<{ slugs?: readonly string[]; className?: string }> = ({ slugs, className }) => {
+export const RankingClientList: React.FC<{ slugs?: readonly string[]; className?: string }> = React.memo(({ slugs, className }) => {
   const { t } = useI18n();
-  const seen = new Set<RankingClientIdentity>();
-  const clients = (slugs ?? []).flatMap((slug) => {
-    const client = resolveRankingClient(slug);
-    if (!client || seen.has(client)) return [];
-    seen.add(client);
-    return [{ slug, ...client }];
-  });
-  if (clients.length === 0) return null;
+  if (!slugs || slugs.length === 0) return null;
+  let clients: Array<{ slug: string; name: string; Mark: React.FC<ClientMarkProps> }>;
+  if (slugs.length === 1) {
+    const first = resolveRankingClient(slugs[0]!);
+    if (!first) return null;
+    clients = [{ slug: slugs[0]!, ...first }];
+  } else {
+    const seen = new Set<RankingClientIdentity>();
+    clients = [];
+    for (let i = 0; i < slugs.length; i += 1) {
+      const slug = slugs[i]!;
+      const client = resolveRankingClient(slug);
+      if (!client || seen.has(client)) continue;
+      seen.add(client);
+      clients.push({ slug, ...client });
+    }
+    if (clients.length === 0) return null;
+  }
   return (
     <span
       role="list"
       aria-label={t('ranking.table.clients_label')}
-      className={[styles['clients'], className].filter(Boolean).join(' ')}
+      className={className ? `${styles['clients']} ${className}` : styles['clients']}
       data-testid="ranking-row-clients"
     >
       {clients.map(({ slug, name, Mark }) => {
@@ -123,4 +158,4 @@ export const RankingClientList: React.FC<{ slugs?: readonly string[]; className?
       })}
     </span>
   );
-};
+});

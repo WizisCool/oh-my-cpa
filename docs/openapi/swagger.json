@@ -9390,6 +9390,18 @@
             "in": "query"
           },
           {
+            "type": "integer",
+            "description": "Optional maximum number of top entries to return (omit for all)",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "type": "integer",
+            "description": "Optional zero-based entry offset when paginating",
+            "name": "offset",
+            "in": "query"
+          },
+          {
             "type": "boolean",
             "description": "Bypass local short-TTL cache and revalidate upstream",
             "name": "refresh",
@@ -18993,7 +19005,13 @@
         "my_entry": {
           "$ref": "#/definitions/api.RankingLeaderboardEntryDTO"
         },
+        "my_neighbor": {
+          "$ref": "#/definitions/api.RankingLeaderboardEntryDTO"
+        },
         "period": {
+          "type": "string"
+        },
+        "snapshot_version": {
           "type": "string"
         },
         "start": {

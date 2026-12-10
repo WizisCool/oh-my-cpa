@@ -1,9 +1,13 @@
 package api
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,15 +32,17 @@ type RankingStatusDTO = ranking.Status
 // RankingLeaderboardResponseDTO projects a public leaderboard together with the
 // current deployment's bound seat rank when present.
 type RankingLeaderboardResponseDTO struct {
-	Board        string                       `json:"board"`
-	Period       string                       `json:"period"`
-	Start        string                       `json:"start"`
-	End          *string                      `json:"end"`
-	GeneratedAt  string                       `json:"generated_at"`
-	MyClientID   string                       `json:"my_client_id,omitempty"`
-	MyEntry      *RankingLeaderboardEntryDTO  `json:"my_entry,omitempty"`
-	Entries      []RankingLeaderboardEntryDTO `json:"entries"`
-	TotalEntries int                          `json:"total_entries"`
+	Board           string                       `json:"board"`
+	Period          string                       `json:"period"`
+	Start           string                       `json:"start"`
+	End             *string                      `json:"end"`
+	GeneratedAt     string                       `json:"generated_at"`
+	SnapshotVersion string                       `json:"snapshot_version,omitempty"`
+	MyClientID      string                       `json:"my_client_id,omitempty"`
+	MyEntry         *RankingLeaderboardEntryDTO  `json:"my_entry,omitempty"`
+	MyNeighbor      *RankingLeaderboardEntryDTO  `json:"my_neighbor,omitempty"`
+	Entries         []RankingLeaderboardEntryDTO `json:"entries"`
+	TotalEntries    int                          `json:"total_entries"`
 }
 
 // RankingLeaderboardEntryDTO is one public leaderboard seat as the console shows it.
@@ -54,15 +60,59 @@ type RankingLeaderboardEntryDTO struct {
 }
 
 func projectRankingLeaderboardEntry(entry ranking.LeaderboardEntry) RankingLeaderboardEntryDTO {
-	return RankingLeaderboardEntryDTO{
-		Rank:        entry.Rank,
-		ClientID:    entry.ClientID,
-		DisplayName: entry.DisplayName,
-		AvatarID:    entry.AvatarID,
-		AvatarURL:   entry.AvatarURL,
+	clients := entry.ReportingClients
+	if clients == nil {
 		// A board cached before the service listed panels has none rather than null.
-		ReportingClients: append([]string{}, entry.ReportingClients...),
+		clients = []string{}
+	}
+	return RankingLeaderboardEntryDTO{
+		Rank:             entry.Rank,
+		ClientID:         entry.ClientID,
+		DisplayName:      entry.DisplayName,
+		AvatarID:         entry.AvatarID,
+		AvatarURL:        entry.AvatarURL,
+		ReportingClients: clients,
 		Metric:           entry.Metric,
+	}
+}
+
+func encodeRankingLeaderboardPayload(dto RankingLeaderboardResponseDTO) (ranking.EncodedPayload, error) {
+	raw, err := json.Marshal(dto)
+	if err != nil {
+		return ranking.EncodedPayload{}, err
+	}
+	var compressed []byte
+	if len(raw) >= 1024 {
+		var buf bytes.Buffer
+		gz := jsonGzipWriters.Get().(*gzip.Writer)
+		gz.Reset(&buf)
+		_, wErr := gz.Write(raw)
+		cErr := gz.Close()
+		gz.Reset(io.Discard)
+		jsonGzipWriters.Put(gz)
+		if wErr == nil && cErr == nil && buf.Len() < len(raw) {
+			compressed = buf.Bytes()
+		}
+	}
+	return ranking.EncodedPayload{Raw: raw, Gzip: compressed}, nil
+}
+
+func writePreEncodedJSON(writer http.ResponseWriter, request *http.Request, payload ranking.EncodedPayload) {
+	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	varyAcceptEncoding(writer.Header())
+	if len(payload.Gzip) > 0 && acceptsGzip(request.Header) && allowsTransformation(writer.Header()) {
+		writer.Header().Set("Content-Encoding", "gzip")
+		writer.Header().Set("Content-Length", strconv.Itoa(len(payload.Gzip)))
+		writer.WriteHeader(http.StatusOK)
+		if request.Method != http.MethodHead {
+			_, _ = writer.Write(payload.Gzip)
+		}
+		return
+	}
+	writer.Header().Set("Content-Length", strconv.Itoa(len(payload.Raw)))
+	writer.WriteHeader(http.StatusOK)
+	if request.Method != http.MethodHead {
+		_, _ = writer.Write(payload.Raw)
 	}
 }
 
@@ -209,6 +259,8 @@ func (h *Handler) getRankingStatus(writer http.ResponseWriter, request *http.Req
 // @Security CookieAuth
 // @Param board query string false "Leaderboard type (cost|usage|cache|success|ttft)"
 // @Param period query string false "UTC period (today|yesterday|week|month|year|all)"
+// @Param limit query integer false "Optional maximum number of top entries to return (omit for all)"
+// @Param offset query integer false "Optional zero-based entry offset when paginating"
 // @Param refresh query boolean false "Bypass local short-TTL cache and revalidate upstream"
 // @Success 200 {object} RankingLeaderboardResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
@@ -231,47 +283,127 @@ func (h *Handler) getRankingLeaderboard(writer http.ResponseWriter, request *htt
 		writeErrorCode(writer, http.StatusBadRequest, "invalid_parameter", "invalid leaderboard board or period")
 		return
 	}
+	limit := 0
+	if rawLimit := strings.TrimSpace(request.URL.Query().Get("limit")); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed <= 0 {
+			writeErrorCode(writer, http.StatusBadRequest, "invalid_parameter", "invalid leaderboard limit")
+			return
+		}
+		limit = parsed
+	}
+	offset := 0
+	if rawOffset := strings.TrimSpace(request.URL.Query().Get("offset")); rawOffset != "" {
+		parsed, err := strconv.Atoi(rawOffset)
+		if err != nil || parsed < 0 {
+			writeErrorCode(writer, http.StatusBadRequest, "invalid_parameter", "invalid leaderboard offset")
+			return
+		}
+		offset = parsed
+	}
 
-	var (
-		lb         ranking.LeaderboardResponse
-		myClientID string
-		err        error
-	)
+	sliceWindow := func(total int) (start, end int) {
+		start = min(offset, total)
+		end = total
+		if limit > 0 && limit < end-start {
+			end = start + limit
+		}
+		return start, end
+	}
+
 	if h.cfg.IsDemoMode {
-		lb, myClientID = demo.RankingLeaderboard(board, period, h.now().UTC())
-	} else {
-		if !h.rankingReady(writer) {
-			return
+		lb, myClientID := demo.RankingLeaderboard(board, period, h.now().UTC())
+		totalEntries := len(lb.Entries)
+		startIdx, endIdx := sliceWindow(totalEntries)
+		var myEntry *RankingLeaderboardEntryDTO
+		var myNeighbor *RankingLeaderboardEntryDTO
+		for i, entry := range lb.Entries {
+			if myClientID != "" && entry.ClientID == myClientID {
+				mine := projectRankingLeaderboardEntry(entry)
+				myEntry = &mine
+				if i > 0 {
+					nb := projectRankingLeaderboardEntry(lb.Entries[i-1])
+					myNeighbor = &nb
+				} else if len(lb.Entries) > 1 {
+					nb := projectRankingLeaderboardEntry(lb.Entries[1])
+					myNeighbor = &nb
+				}
+				break
+			}
 		}
-		forceRefresh := strings.EqualFold(request.URL.Query().Get("refresh"), "true")
-		lb, myClientID, err = h.ranking.GetLeaderboard(request.Context(), board, period, forceRefresh)
-		if err != nil {
-			h.writeRankingError(writer, err)
-			return
+		entries := make([]RankingLeaderboardEntryDTO, endIdx-startIdx)
+		for i := startIdx; i < endIdx; i++ {
+			entries[i-startIdx] = projectRankingLeaderboardEntry(lb.Entries[i])
 		}
+		writeJSON(writer, http.StatusOK, RankingLeaderboardResponseDTO{
+			Board:           lb.Board,
+			Period:          lb.Period,
+			Start:           lb.Start,
+			End:             lb.End,
+			GeneratedAt:     lb.GeneratedAt,
+			SnapshotVersion: ranking.ComputeSnapshotVersion(lb),
+			MyClientID:      myClientID,
+			MyEntry:         myEntry,
+			MyNeighbor:      myNeighbor,
+			Entries:         entries,
+			TotalEntries:    totalEntries,
+		})
+		return
 	}
 
-	var myEntry *RankingLeaderboardEntryDTO
-	entries := make([]RankingLeaderboardEntryDTO, 0, len(lb.Entries))
-	for _, entry := range lb.Entries {
-		projected := projectRankingLeaderboardEntry(entry)
-		if myEntry == nil && myClientID != "" && entry.ClientID == myClientID {
-			mine := projected
-			myEntry = &mine
-		}
-		entries = append(entries, projected)
+	if !h.rankingReady(writer) {
+		return
 	}
-	writeJSON(writer, http.StatusOK, RankingLeaderboardResponseDTO{
-		Board:        lb.Board,
-		Period:       lb.Period,
-		Start:        lb.Start,
-		End:          lb.End,
-		GeneratedAt:  lb.GeneratedAt,
-		MyClientID:   myClientID,
-		MyEntry:      myEntry,
-		Entries:      entries,
-		TotalEntries: len(entries),
+	forceRefresh := strings.EqualFold(request.URL.Query().Get("refresh"), "true")
+	snap, myClientID, err := h.ranking.GetLeaderboardSnapshot(request.Context(), board, period, forceRefresh)
+	if err != nil {
+		h.writeRankingError(writer, err)
+		return
+	}
+	totalEntries := len(snap.Data.Entries)
+	startIdx, endIdx := sliceWindow(totalEntries)
+	encodeKey := myClientID
+	if startIdx != 0 || endIdx != totalEntries {
+		encodeKey = myClientID + "|" + strconv.Itoa(startIdx) + ":" + strconv.Itoa(endIdx)
+	}
+	payload, err := snap.GetOrBuildEncoded(encodeKey, func(s *ranking.LeaderboardSnapshot) (ranking.EncodedPayload, error) {
+		lb := s.Data
+		entries := make([]RankingLeaderboardEntryDTO, endIdx-startIdx)
+		for i := startIdx; i < endIdx; i++ {
+			entries[i-startIdx] = projectRankingLeaderboardEntry(lb.Entries[i])
+		}
+		var myEntry *RankingLeaderboardEntryDTO
+		var myNeighbor *RankingLeaderboardEntryDTO
+		if idx, ok := s.ClientIndex[myClientID]; myClientID != "" && ok && idx >= 0 && idx < len(lb.Entries) {
+			mine := projectRankingLeaderboardEntry(lb.Entries[idx])
+			myEntry = &mine
+			if idx > 0 {
+				nb := projectRankingLeaderboardEntry(lb.Entries[idx-1])
+				myNeighbor = &nb
+			} else if len(lb.Entries) > 1 {
+				nb := projectRankingLeaderboardEntry(lb.Entries[1])
+				myNeighbor = &nb
+			}
+		}
+		return encodeRankingLeaderboardPayload(RankingLeaderboardResponseDTO{
+			Board:           lb.Board,
+			Period:          lb.Period,
+			Start:           lb.Start,
+			End:             lb.End,
+			GeneratedAt:     lb.GeneratedAt,
+			SnapshotVersion: s.SnapshotVersion,
+			MyClientID:      myClientID,
+			MyEntry:         myEntry,
+			MyNeighbor:      myNeighbor,
+			Entries:         entries,
+			TotalEntries:    len(lb.Entries),
+		})
 	})
+	if err != nil {
+		writeInternalError(writer, err)
+		return
+	}
+	writePreEncodedJSON(writer, request, payload)
 }
 
 // @Summary Fetch one ranking avatar image

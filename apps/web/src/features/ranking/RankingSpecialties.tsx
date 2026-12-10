@@ -1,5 +1,5 @@
 import React from 'react';
-import { useQueries } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../shared/api/client';
 import { QUERY_KEYS } from '../../shared/api/queryKeys';
 import { AppModal } from '../../shared/components/common/AppModal';
@@ -11,8 +11,13 @@ import { LoadFailure } from '../../shared/components/feedback';
 import { RightOutlined } from '../../shared/components/icons';
 import { useI18n } from '../../shared/i18n';
 import {
+  RANKING_PAGE_SIZE,
   RANKING_SPECIALTY_BOARDS,
+  hasRankingSnapshotMismatch,
+  mergeRankingLeaderboardPages,
+  nextRankingPageOffset,
   rankingUTCDayStaleTime,
+  type RankingBoard,
   type RankingLeaderboardEntry,
   type RankingLeaderboardResponse,
   type RankingPeriod,
@@ -27,8 +32,17 @@ const SPECIALTY_STALE_TIME = rankingUTCDayStaleTime(30_000);
 
 function rankOf(board: RankingLeaderboardResponse | undefined, myClientId: string | undefined): number | null {
   if (!board || !myClientId) return null;
+  if (board.my_entry && board.my_entry.client_id === myClientId) return board.my_entry.rank;
   const listed = board.entries.find((entry) => entry.client_id === myClientId);
   return listed?.rank ?? board.my_entry?.rank ?? null;
+}
+
+function isClientListed(entries: readonly RankingLeaderboardEntry[], myClientId: string | undefined, myEntry: RankingLeaderboardEntry | null | undefined): boolean {
+  if (!myClientId) return false;
+  if (myEntry && myEntry.rank >= 1 && myEntry.rank <= entries.length && entries[myEntry.rank - 1]?.client_id === myClientId) {
+    return true;
+  }
+  return entries.some((entry) => entry.client_id === myClientId);
 }
 
 export interface RankingSpecialtyRead {
@@ -49,7 +63,7 @@ const PLACES = [1, 2, 3] as const;
  * board, its three places with their readings, and where the reader stands on it. Pressing a card
  * opens the board's full standings over the page, which stays as it was underneath.
  */
-export const RankingSpecialties: React.FC<RankingSpecialtiesProps> = ({ boards, myClientId, onOpen }) => {
+export const RankingSpecialties: React.FC<RankingSpecialtiesProps> = React.memo(({ boards, myClientId, onOpen }) => {
   const { t } = useI18n();
   const format = useRankingFormat();
 
@@ -122,42 +136,98 @@ export const RankingSpecialties: React.FC<RankingSpecialtiesProps> = ({ boards, 
       </ul>
     </section>
   );
-};
+});
+
+export interface RankingSeatSource {
+  board: RankingBoard;
+  period: RankingPeriod;
+  start: string;
+  end: string | null;
+}
 
 interface RankingSpecialtyModalProps {
   board: RankingSpecialtyBoard | null;
   period: RankingPeriod;
   periodLabel: string;
   myClientId?: string;
-  onOpenSeat: (entry: RankingLeaderboardEntry) => void;
+  isRefreshPending?: boolean;
+  onOpenSeat: (entry: RankingLeaderboardEntry, source?: RankingSeatSource) => void;
   onClose: () => void;
 }
 
-/** One specialty board's full standings, opened from its card under the podium. */
-export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = ({
+/** One specialty board's standings, opened from its card under the podium. */
+export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = React.memo(({
   board,
   period,
   periodLabel,
   myClientId,
+  isRefreshPending = false,
   onOpenSeat,
   onClose,
 }) => {
   const { t } = useI18n();
-  // The modal keeps drawing the board it opened with while it closes.
-  const [shownBoard, setShownBoard] = React.useState<RankingSpecialtyBoard>(board ?? 'cache');
+  const queryClient = useQueryClient();
+  // Keep the last opened board while the modal plays its closing transition.
+  const [lastBoard, setLastBoard] = React.useState<RankingSpecialtyBoard>(board ?? 'cache');
   React.useEffect(() => {
-    if (board) setShownBoard(board);
+    if (board) setLastBoard(board);
   }, [board]);
-  const query = useQueries({
-    queries: [{
-      queryKey: QUERY_KEYS.rankingLeaderboard(shownBoard, period),
-      queryFn: () => api.getRankingLeaderboard(shownBoard, period, false),
-      staleTime: SPECIALTY_STALE_TIME,
-      enabled: board !== null,
-    }],
-  })[0];
-  const data = query.data;
+  const shownBoard = board ?? lastBoard;
+  const modalScope = `${shownBoard}|${period}`;
+
+  const pagesQuery = useInfiniteQuery({
+    queryKey: QUERY_KEYS.rankingLeaderboardPages(shownBoard, period),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api.getRankingLeaderboard(shownBoard, period, false, RANKING_PAGE_SIZE, pageParam),
+    getNextPageParam: (lastPage, allPages, lastPageParam) =>
+      nextRankingPageOffset(lastPage, allPages, lastPageParam, RANKING_PAGE_SIZE),
+    staleTime: SPECIALTY_STALE_TIME,
+    enabled: board !== null,
+  });
+  const {
+    hasNextPage,
+    isFetching,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  } = pagesQuery;
+  const isRefetchingPages = isRefreshPending || (isFetching && !isFetchingNextPage);
+
+  // If the server snapshot rolled between pages, drop the mismatched tail and refetch from offset 0
+  // while keeping page 0 visible so the modal never stitches mixed snapshots or flashes ranks 51+.
+  const hasSnapshotMismatch = hasRankingSnapshotMismatch(pagesQuery.data?.pages);
+  React.useEffect(() => {
+    if (!hasSnapshotMismatch || isFetching || isRefreshPending) return;
+    const key = QUERY_KEYS.rankingLeaderboardPages(shownBoard, period);
+    const firstPage = pagesQuery.data?.pages[0];
+    queryClient.setQueryData(key, firstPage ? { pages: [firstPage], pageParams: [0] } : undefined);
+    void queryClient.refetchQueries({ queryKey: key, exact: true });
+  }, [hasSnapshotMismatch, isFetching, isRefreshPending, pagesQuery.data?.pages, period, queryClient, shownBoard]);
+
+  const handleLoadMore = React.useCallback(() => {
+    if (!hasNextPage || isFetching || isRefreshPending) return;
+    void fetchNextPage();
+  }, [fetchNextPage, hasNextPage, isFetching, isRefreshPending]);
+
+  const data = React.useMemo(
+    () => mergeRankingLeaderboardPages(pagesQuery.data?.pages),
+    [pagesQuery.data?.pages],
+  );
+  const handleOpenRowSeat = React.useCallback((entry: RankingLeaderboardEntry) => {
+    onOpenSeat(entry, data ? {
+      board: data.board,
+      period: data.period,
+      start: data.start,
+      end: data.end ?? null,
+    } : undefined);
+  }, [data, onOpenSeat]);
+  const isError = pagesQuery.isError && !isFetchNextPageError;
+  const error = pagesQuery.error;
   const entries = data?.entries ?? [];
+  const isSelfListed = React.useMemo(
+    () => Boolean(myClientId && ((data?.my_entry && data.my_entry.rank >= 1 && data.my_entry.rank <= data.total_entries) || isClientListed(entries, myClientId, data?.my_entry))),
+    [data?.my_entry, data?.total_entries, entries, myClientId],
+  );
 
   return (
     <AppModal
@@ -167,10 +237,11 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = ({
       onCancel={onClose}
       size="large"
       footer={null}
+      destroyOnHidden
       data-testid="ranking-specialty-modal"
     >
       <div className={styles['specialty-modal']}>
-        {!data && !query.isError && (
+        {!data && !isError && (
           <span className={styles['specialty-modal-meta-pending']}>
             <Placeholder width={160} className="placeholder-line is-meta" />
           </span>
@@ -185,35 +256,42 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = ({
             </span>
           </MetaLine>
         )}
-        {query.isError && !data ? (
-          <LoadFailure title={t('ranking.table.load_error_title')} error={query.error} onRetry={() => void query.refetch()} />
+        {isError && !data ? (
+          <LoadFailure title={t('ranking.table.load_error_title')} error={error} onRetry={() => void pagesQuery.refetch()} />
         ) : !data ? (
           <LoadingRegion>
             <RankingStandingsPlaceholder rows={6} />
           </LoadingRegion>
         ) : (
           <>
-            {query.isError && (
+            {isError && (
               <LoadFailure
                 tone="warning"
                 title={t('ranking.table.load_error_title')}
-                error={query.error}
-                onRetry={() => void query.refetch()}
+                error={error}
+                onRetry={() => void pagesQuery.refetch()}
               />
             )}
             <RankingBoardList
               board={shownBoard}
-              onOpenSeat={onOpenSeat}
+              onOpenSeat={handleOpenRowSeat}
               entries={entries}
-              isSelfListed={Boolean(myClientId && entries.some((entry) => entry.client_id === myClientId))}
+              totalEntries={data.total_entries}
+              hasMorePages={Boolean(hasNextPage)}
+              isLoadingMore={isFetchingNextPage}
+              isLoadMoreError={isFetchNextPageError}
+              isRefreshing={isRefetchingPages}
+              onLoadMore={handleLoadMore}
+              isSelfListed={isSelfListed}
               leaderMetric={entries[0]?.metric}
               myClientId={myClientId}
               myEntry={data.my_entry ?? null}
               emptyText={t('ranking.table.empty_title')}
+              resetKey={modalScope}
             />
           </>
         )}
       </div>
     </AppModal>
   );
-};
+});
