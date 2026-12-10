@@ -83,6 +83,7 @@ var AllowedURLPrefixes = []string{
 	AntigravitySubscriptionURL,
 	"https://cli-chat-proxy.grok.com/v1/user",
 	XaiSettingsURL,
+	GoogleUltraUsageURLPrefix,
 }
 
 // IsAllowedQuotaURL verifies that a target URL is in the strict quota allowlist.
@@ -103,6 +104,12 @@ func IsAllowedQuotaURL(targetURL string) bool {
 		if segment == ".." || segment == "." {
 			return false
 		}
+	}
+	// Restrict generativelanguage.googleapis.com/v1alpha/models/ strictly to
+	// :getUsagePerUserQuota reads on validated model IDs so generation endpoints
+	// under the same prefix are never admitted.
+	if strings.HasPrefix(trimmed, GoogleUltraUsageURLPrefix) {
+		return isAllowedGoogleUltraQuotaURL(parsed, trimmed)
 	}
 	for _, prefix := range AllowedURLPrefixes {
 		if !strings.HasPrefix(trimmed, prefix) {
@@ -129,6 +136,8 @@ type CPAClient interface {
 	AuthFiles(ctx context.Context) (management.AuthFilesResponse, error)
 	Plugins(ctx context.Context) ([]management.PluginItem, error)
 	FetchPluginQuota(ctx context.Context, pluginID, authIndex string) (json.RawMessage, error)
+	ConfigView(ctx context.Context) (map[string]any, management.ResponseMeta, error)
+	OAuthChannelModelDefinitions(ctx context.Context, channel string) ([]management.AuthModel, bool, error)
 }
 
 // DefaultClaudeResetGrantsDelay spaces the supplementary Claude reset-grants
@@ -204,6 +213,8 @@ func DetectProvider(fileType, provider string) string {
 		return "meta"
 	case strings.Contains(t, "devin") || strings.Contains(p, "devin"):
 		return "devin"
+	case t == "google-ultra" || p == "google-ultra" || t == "google_ultra" || p == "google_ultra" || t == "google-ai-ultra" || p == "google-ai-ultra":
+		return "google-ultra"
 	default:
 		if t != "" {
 			return t
@@ -260,7 +271,7 @@ func CapabilitiesForProvider(provider string) QuotaCapabilities {
 			ResetCreditSupported:   false,
 			AutoPauseSupported:     true,
 		}
-	case "antigravity":
+	case "antigravity", "google-ultra":
 		return QuotaCapabilities{
 			RefreshSupported:       true,
 			ClearCooldownSupported: true,
@@ -545,6 +556,15 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 
 		case "devin":
 			plan, windows, err := s.fetchDevinQuota(ctx, file, nowMS)
+			if err != nil {
+				fetchErr = err
+			} else {
+				result.Plan = plan
+				result.Windows = windows
+			}
+
+		case "google-ultra":
+			plan, windows, err := s.fetchGoogleUltraQuota(ctx, file, nowMS)
 			if err != nil {
 				fetchErr = err
 			} else {

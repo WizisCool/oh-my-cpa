@@ -22,6 +22,7 @@ import {
   trimGoSpace,
   validateConfigScalarFields,
   validateConfigStringFields,
+  validateHttpHeaderValue,
   validateMin100msDuration,
   validateUnitInterval,
   validateWholeSecondDuration,
@@ -34,6 +35,12 @@ import {
   validateServerIdInput,
 } from '../../src/features/config/components/ServerIdField.tsx';
 import { writePayloadCategory } from '../../src/features/config/components/payloadRules.ts';
+import { CONFIG_UNCHANGED_SENTINEL } from '../../src/features/config/components/SecretConfigField.tsx';
+import {
+  GOOGLE_ULTRA_PRESETS,
+  getGoogleUltraPreset,
+  matchGoogleUltraPreset,
+} from '../../src/features/config/components/googleUltraPresets.ts';
 import {
   ALL_CONFIG_FIELDS,
   ANTIGRAVITY_REFRESH_MODES,
@@ -2440,5 +2447,85 @@ test('KV store sync-mode, sync-interval (>=100ms), and ttl-refresh-threshold ([0
   assert.deepEqual(
     validateConfigScalarFields(clearedThresholdDoc, { kvStoreTtlRefreshThreshold: '0.5' }),
     {},
+  );
+});
+
+test('validateHttpHeaderValue rejects HTTP control characters for google-ultra client-version', () => {
+  for (const valid of [undefined, null, '', '1.2.3', 'gl-node/20.0.0 gax/4.0.0']) {
+    assert.equal(validateHttpHeaderValue(valid), null, `expected valid: ${JSON.stringify(valid)}`);
+  }
+  for (const invalid of ['1.0\r\nX-Test: 1', '1.0\n2', '1.0\t2', '1.0\x00', '1.0\x1f', '1.0\x7f']) {
+    assert.deepEqual(validateHttpHeaderValue(invalid), { kind: 'http_control_chars' });
+  }
+  const invalidDoc = parseDocument(
+    'oauth:\n  providers:\n    google-ultra:\n      client-version: "1.0\\r\\nInjected: bad"\n',
+  );
+  assert.deepEqual(validateConfigScalarFields(invalidDoc), {
+    googleUltraClientVersion: { kind: 'http_control_chars' },
+  });
+  const validDoc = parseDocument(
+    'oauth:\n  providers:\n    google-ultra:\n      client-id: client-1\n      client-secret: __OMCPA_UNCHANGED__\n      client-version: "1.2.3"\n',
+  );
+  assert.deepEqual(validateConfigScalarFields(validDoc), {});
+});
+
+test('Google AI Ultra group sits right above Codex behavior and built-in presets match draft and redacted states', () => {
+  const providerGroups = CONFIG_GROUPS.filter((g) => g.sectionId === 'providers').map((g) => g.id);
+  const ultraIdx = providerGroups.indexOf('grp_google_ultra');
+  const codexIdx = providerGroups.indexOf('grp_codex_behavior');
+  assert.ok(ultraIdx > 0, 'expected grp_google_ultra after shared model catalogs');
+  assert.equal(ultraIdx, codexIdx - 1, 'expected grp_google_ultra immediately above grp_codex_behavior');
+
+  assert.deepEqual(
+    GOOGLE_ULTRA_PRESETS.map((p) => p.id),
+    ['opencode', 'openclaw', 'hermes', 'oh-my-pi', 'pi'],
+  );
+  for (const preset of GOOGLE_ULTRA_PRESETS) {
+    assert.match(preset.clientId, /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/, preset.id);
+    assert.equal(validateHttpHeaderValue(preset.clientVersion), null, preset.id);
+    assert.match(preset.clientSecret, /^GOCSPX-[A-Za-z0-9_-]{28}$/, preset.id);
+    assert.equal(
+      matchGoogleUltraPreset({
+        clientId: preset.clientId,
+        clientVersion: preset.clientVersion,
+        clientSecret: preset.clientSecret,
+      })?.id,
+      preset.id,
+    );
+    assert.equal(
+      matchGoogleUltraPreset({
+        clientId: preset.clientId,
+        clientVersion: preset.clientVersion,
+        clientSecret: CONFIG_UNCHANGED_SENTINEL,
+      })?.id,
+      preset.id,
+    );
+  }
+
+  const openCode = getGoogleUltraPreset('opencode')!;
+  assert.equal(matchGoogleUltraPreset({ clientId: '', clientVersion: '', clientSecret: '' }), undefined);
+  assert.equal(
+    matchGoogleUltraPreset({
+      clientId: openCode.clientId,
+      clientVersion: openCode.clientVersion,
+      clientSecret: '',
+    }),
+    undefined,
+  );
+  assert.equal(
+    matchGoogleUltraPreset({
+      clientId: openCode.clientId,
+      clientVersion: 'opencode/9.9.9',
+      clientSecret: CONFIG_UNCHANGED_SENTINEL,
+    }),
+    undefined,
+  );
+  assert.equal(
+    matchGoogleUltraPreset({
+      clientId: openCode.clientId,
+      clientVersion: openCode.clientVersion,
+      clientSecret: 'custom-secret',
+    }),
+    undefined,
   );
 });

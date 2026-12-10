@@ -51,3 +51,15 @@ id = "generic-api-key"
   paths = ['''(?:apps/)?web/src/(?:shared/)?i18n/locales/en/trends\.ts''']
   regexTarget = "secret"
   regexes = ['''^trends\.perf\.p95_band$''']
+
+  # Built-in Google AI Ultra OAuth presets store the per-client 28-byte body of the
+  # public Google Desktop app client secrets published by upstream open-source clients
+  # (OpenCode, OpenClaw, Hermes, OhMyPi, Pi Coding Agent) as Base64-encoded ASCII strings.
+  # Desktop client secrets are non-confidential per RFC 8252 Section 8.5; allowlisted
+  # strictly by rule + preset catalog path + 40-char Base64 body shape.
+  [[rules.allowlists]]
+  description = "Public RFC 8252 Google Desktop OAuth client secret bodies (Base64) in Google AI Ultra presets"
+  condition = "AND"
+  paths = ['''apps/web/src/features/config/components/googleUltraPresets\.ts''']
+  regexTarget = "secret"
+  regexes = ['''^[A-Za-z0-9+/]{38}==$''']

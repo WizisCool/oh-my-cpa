@@ -32,6 +32,11 @@ export const QUOTA_EVALUATION_POLICIES: readonly QuotaEvaluationPolicy[] = [
     mode: 'independent_pools',
     poolOf: groupScopeQuotaPool,
   },
+  {
+    provider: 'google-ultra',
+    mode: 'independent_pools',
+    poolOf: groupScopeQuotaPool,
+  },
 ];
 
 export function groupScopeQuotaPool(window: QuotaWindow): QuotaPoolIdentity {
@@ -56,6 +61,16 @@ function normalizedQuotaProvider(item: Partial<Pick<QuotaItem, 'provider' | 'typ
   const type = (item.type ?? '').trim().toLowerCase();
   const provider = (item.provider ?? '').trim().toLowerCase();
   if (type === 'antigravity' || provider === 'antigravity') return 'antigravity';
+  if (
+    type === 'google-ultra'
+    || type === 'google_ultra'
+    || type === 'google-ai-ultra'
+    || provider === 'google-ultra'
+    || provider === 'google_ultra'
+    || provider === 'google-ai-ultra'
+  ) {
+    return 'google-ultra';
+  }
   return provider || type;
 }
 

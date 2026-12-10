@@ -1193,6 +1193,18 @@ function syncSandboxGitHubTokenFromDoc(
   };
 }
 
+function redactSandboxOAuthClientSecrets(
+  yamlDoc: { getIn: (path: string[]) => unknown; setIn: (path: string[], value: unknown) => void },
+  safeDoc: { setIn: (path: string[], value: unknown) => void } | null,
+): void {
+  const path = ['oauth', 'providers', 'google-ultra', 'client-secret'];
+  const raw = yamlDoc.getIn(path);
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (!value) return;
+  yamlDoc.setIn(path, '__OMCPA_UNCHANGED__');
+  safeDoc?.setIn(path, '__OMCPA_UNCHANGED__');
+}
+
 const SANDBOX_UUID_HYPHENATED_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const SANDBOX_NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
@@ -3364,6 +3376,7 @@ export async function interceptDemoRequest(
     pushConfigBackup(state, backupsList, sourceRes.yaml, sourceRes.revision, 'config_changes');
     const revision = nextRevision(state);
     syncSandboxGitHubTokenFromDoc(state, yamlDoc, safeDoc, revision);
+    redactSandboxOAuthClientSecrets(yamlDoc, safeDoc);
     syncSandboxServerIdFromDoc(state, yamlDoc, safeDoc);
     const nextYaml = yamlDoc.toString();
     const nextSafeYaml = safeDoc.toString();
@@ -3389,6 +3402,7 @@ export async function interceptDemoRequest(
     pushConfigBackup(state, backupsList, sourceRes.yaml, sourceRes.revision, 'config_source');
     const revision = nextRevision(state);
     syncSandboxGitHubTokenFromDoc(state, doc, null, revision);
+    redactSandboxOAuthClientSecrets(doc, null);
     syncSandboxServerIdFromDoc(state, doc, null, true);
     const sanitizedYaml = doc.toString();
     state.config.yaml = sanitizedYaml;
@@ -3478,6 +3492,7 @@ export async function interceptDemoRequest(
     const doc = parseDocument(targetYaml);
     const revision = nextRevision(state);
     syncSandboxGitHubTokenFromDoc(state, doc, null, revision);
+    redactSandboxOAuthClientSecrets(doc, null);
     syncSandboxServerIdFromDoc(state, doc, null, true);
     const sanitizedYaml = doc.toString();
     state.config.yaml = sanitizedYaml;

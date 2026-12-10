@@ -121,6 +121,14 @@ function columnLabel(window: QuotaWindow): string {
   return quotaWindowParts(window).name;
 }
 
+/** Localizes well-known upstream per-model quota bucket identifiers (e.g. Google AI Ultra TOKENS / REQUESTS). */
+function localizeQuotaBucketName(raw: string, t: TFunc): string {
+  const normalized = raw.trim().toUpperCase();
+  if (normalized === 'TOKENS') return t('quota.bucket_tokens');
+  if (normalized === 'REQUESTS') return t('quota.bucket_requests');
+  return raw;
+}
+
 /** The family part of a cell key: "group:Gemini Models|five_hour" belongs to "group:Gemini Models". */
 function familyKeyOfCell(cellKey: string): string {
   return cellKey.slice(0, cellKey.lastIndexOf('|'));
@@ -227,7 +235,11 @@ export function packQuotaLines(lines: QuotaLine[]): { line: QuotaLine; cell: Quo
     pending = undefined;
   };
   lines.forEach((line, index) => {
-    if (index === 0 || line.cells.length > 1) {
+    // Keep index-0 lines on their own row when they anchor standard/slotted columns;
+    // unperiodized per-model group buckets (e.g. Google AI Ultra) pair two to a row from the top.
+    const keepsOwnRow = (index === 0 && (line.scope !== 'group' || line.cells[0]?.slot !== undefined))
+      || line.cells.length > 1;
+    if (keepsOwnRow) {
       flush();
       for (const cell of line.cells) placed.push({ line, cell });
       return;
@@ -264,7 +276,8 @@ export function quotaReadingName(line: QuotaLine, cell: QuotaLineCell, t: TFunc)
   const name = periodText
     ? t('omc.quota_reading_name', { family, period: periodText })
     : (line.scope === 'model' || line.scope === 'code_review' ? cell.window.label : family);
-  const allowance = line.scope === 'group' ? cell.allowanceName ?? (!period ? columnLabel(cell.window) : undefined) : undefined;
+  const rawAllowance = line.scope === 'group' ? cell.allowanceName ?? (!period ? columnLabel(cell.window) : undefined) : undefined;
+  const allowance = rawAllowance ? localizeQuotaBucketName(rawAllowance, t) : undefined;
   return allowance && allowance !== family ? t('omc.quota_allowance_name', { name, allowance }) : name;
 }
 
@@ -310,8 +323,10 @@ function groupAllowanceDiscriminator(window: QuotaWindow, siblings: readonly Quo
 export function quotaDetailWindowName(window: QuotaWindow, t: TFunc, siblings?: readonly QuotaWindow[]): string {
   const kind = quotaWindowKindOf(window);
   if (window.scope === 'group') {
-    const base = quotaWindowLabel(kind, columnLabel(window), t);
-    const allowance = groupAllowanceDiscriminator(window, siblings);
+    const bucket = localizeQuotaBucketName(columnLabel(window), t);
+    const base = quotaWindowLabel(kind, bucket, t);
+    const rawAllowance = groupAllowanceDiscriminator(window, siblings);
+    const allowance = rawAllowance ? localizeQuotaBucketName(rawAllowance, t) : undefined;
     return allowance ? t('omc.quota_allowance_name', { name: base, allowance }) : base;
   }
   if (window.id === 'xai_credit_usage' || kind === 'credit_usage') {

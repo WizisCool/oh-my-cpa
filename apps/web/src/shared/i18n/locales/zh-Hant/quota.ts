@@ -13,6 +13,8 @@ export default {
   "quota.window_weekly": "周限額",
   "quota.window_monthly": "每月限額",
   "quota.window_credit_usage": "額度用量",
+  "quota.bucket_tokens": "Token",
+  "quota.bucket_requests": "請求數",
   "quota.recovered": "已恢復",
   "quota.status_normal": "正常",
   "quota.status_warning": "餘量偏低",

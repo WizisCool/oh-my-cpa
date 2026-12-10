@@ -56,6 +56,12 @@ func TestRestoreSentinelsAtPutsBackMaskedValues(t *testing.T) {
 	t.Parallel()
 	stored := `management:
   secret-key: stored-secret
+oauth:
+  providers:
+    google-ultra:
+      client-id: google-ultra-client
+      client-secret: stored-google-ultra-secret
+      client-version: 1.0.0
 requests:
   proxy-url: http://user:pass@proxy.example:3128
   payload:
@@ -69,6 +75,22 @@ requests:
 	value, err := RestoreSentinelsAt(UnchangedSentinel, []string{"management", "secret-key"}, stored)
 	if err != nil || value != "stored-secret" {
 		t.Fatalf("secret = %v, %v", value, err)
+	}
+	// An OAuth client-secret comes back both at its scalar path and under its provider map.
+	value, err = RestoreSentinelsAt(UnchangedSentinel, []string{"oauth", "providers", "google-ultra", "client-secret"}, stored)
+	if err != nil || value != "stored-google-ultra-secret" {
+		t.Fatalf("google-ultra client-secret = %v, %v", value, err)
+	}
+	value, err = RestoreSentinelsAt(
+		map[string]any{"client-id": "google-ultra-client", "client-secret": UnchangedSentinel, "client-version": "2.0.0"},
+		[]string{"oauth", "providers", "google-ultra"},
+		stored,
+	)
+	if err != nil || value.(map[string]any)["client-secret"] != "stored-google-ultra-secret" {
+		t.Fatalf("google-ultra map restore = %#v, %v", value, err)
+	}
+	if _, err := RestoreSentinelsAt(UnchangedSentinel, []string{"oauth", "providers", "other", "client-secret"}, stored); err == nil {
+		t.Fatal("a client-secret sentinel with no stored value must be refused")
 	}
 	// So does the proxy URL the safe view showed without its credentials.
 	value, err = RestoreSentinelsAt("http://proxy.example:3128", []string{"requests", "proxy-url"}, stored)

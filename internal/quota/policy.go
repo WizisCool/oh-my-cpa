@@ -49,6 +49,11 @@ var quotaEvaluationPolicies = []QuotaEvaluationPolicy{
 		Mode:     QuotaPoolModeIndependentPools,
 		PoolOf:   GroupScopeQuotaPool,
 	},
+	{
+		Provider: "google-ultra",
+		Mode:     QuotaPoolModeIndependentPools,
+		PoolOf:   GroupScopeQuotaPool,
+	},
 }
 
 // GroupScopeQuotaPool partitions grouped windows by their model group,

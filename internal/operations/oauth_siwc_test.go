@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -214,6 +215,9 @@ func TestOAuthCapabilitiesExposeCopilot(t *testing.T) {
 	if !strings.Contains(string(encoded), `"copilot"`) {
 		t.Fatalf("oauth_providers missing copilot: %s", encoded)
 	}
+	if !strings.Contains(string(encoded), `"google-ultra"`) {
+		t.Fatalf("oauth_providers missing google-ultra: %s", encoded)
+	}
 
 	connectDef, err := registry.Lookup("oauth_connect", principal)
 	if err != nil {
@@ -223,7 +227,89 @@ func TestOAuthCapabilitiesExposeCopilot(t *testing.T) {
 	if err != nil || preview.Target != "copilot" || preview.Revision != "copilot" {
 		t.Fatalf("oauth_connect prepare copilot = (%+v, %v)", preview, err)
 	}
+	ultraPreview, err := connectDef.Prepare(context.Background(), json.RawMessage(`{"provider":"google-ultra"}`))
+	if err != nil || ultraPreview.Target != "google-ultra" || ultraPreview.Revision != "google-ultra" {
+		t.Fatalf("oauth_connect prepare google-ultra = (%+v, %v)", ultraPreview, err)
+	}
+	if !sameOAuthProvider("google-ultra", "google_ultra") || !sameOAuthProvider("google-ultra", "google-ai-ultra") {
+		t.Fatal("sameOAuthProvider must canonicalize google_ultra and google-ai-ultra to google-ultra")
+	}
 	if _, err := connectDef.Prepare(context.Background(), json.RawMessage(`{"provider":"not-a-provider"}`)); err == nil {
 		t.Fatal("oauth_connect must reject unregistered providers")
+	}
+}
+
+func TestStartOAuthCanonicalizesGoogleUltraAliasForRecovery(t *testing.T) {
+	t.Parallel()
+	var (
+		mu           sync.Mutex
+		gotProvider  string
+		gotIsWebUI   bool
+		gotTargetIdx string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v8/management/config/config-version":
+			_, _ = w.Write([]byte("8"))
+		case "/v8/management/credentials":
+			_, _ = w.Write([]byte(`{"files":[{
+				"id":"gu-1",
+				"name":"google-ultra-user@example.com.json",
+				"auth_index":"ultra-rec-1",
+				"provider":"google-ultra",
+				"type":"google-ultra",
+				"requires_sign_in":true,
+				"renewal_state":"sign_in_required"
+			}]}`))
+		case "/v8/management/oauth/auth-url":
+			var req struct {
+				Provider  string `json:"provider"`
+				IsWebUI   bool   `json:"is_webui"`
+				AuthIndex string `json:"auth_index"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			gotProvider = req.Provider
+			gotIsWebUI = req.IsWebUI
+			gotTargetIdx = req.AuthIndex
+			mu.Unlock()
+			if req.Provider != "google-ultra" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"provider_not_found"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"status":"ok","url":"https://accounts.google.com/o/oauth2/v2/auth?state=st-1","state":"st-1","target_auth_id":"gu-1"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	client, err := management.NewClient(server.URL, "synthetic-key", 5*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{
+		Client: func(context.Context) (*management.Client, error) { return client, nil },
+	}
+	resp, err := svc.StartOAuth(context.Background(), "google-ai-ultra", management.OAuthStartOptions{
+		Name:      "google-ultra-user@example.com.json",
+		AuthIndex: "ultra-rec-1",
+	})
+	if err != nil {
+		t.Fatalf("StartOAuth(google-ai-ultra) failed: %v", err)
+	}
+	if resp.TargetAuthID != "gu-1" {
+		t.Fatalf("TargetAuthID = %q, want gu-1", resp.TargetAuthID)
+	}
+	mu.Lock()
+	p, webUI, idx := gotProvider, gotIsWebUI, gotTargetIdx
+	mu.Unlock()
+	if p != "google-ultra" || !webUI || idx != "ultra-rec-1" {
+		t.Fatalf("CPA received provider=%q is_webui=%v auth_index=%q, want google-ultra/true/ultra-rec-1", p, webUI, idx)
 	}
 }

@@ -26,6 +26,9 @@ const CREDENTIAL_PROVIDER_LABELS: Record<string, Omit<ProviderMetadata, 'iconId'
   devin: { id: 'devin', label: 'Devin' },
   meta: { id: 'meta', label: 'Meta' },
   copilot: { id: 'copilot', label: 'GitHub Copilot' },
+  'google-ultra': { id: 'google-ultra', label: 'Google AI Ultra' },
+  google_ultra: { id: 'google-ultra', label: 'Google AI Ultra' },
+  'google-ai-ultra': { id: 'google-ultra', label: 'Google AI Ultra' },
   // The CodeBuddy plugin registers `codebuddy` as its provider key; a store build
   // that keeps the plugin's own id instead still has to reach the same mark.
   codebuddy: { id: 'codebuddy', label: 'Codebuddy' },

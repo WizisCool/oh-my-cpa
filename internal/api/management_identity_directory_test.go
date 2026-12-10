@@ -854,8 +854,10 @@ func TestProviderDeletionPartialSnapshotRefusal(t *testing.T) {
 }
 
 func TestIdentityDirectoryReservesCopilotBuiltinKey(t *testing.T) {
-	if !builtinAndReservedPluginKeys["copilot"] {
-		t.Fatal("expected copilot to be reserved in builtinAndReservedPluginKeys")
+	for _, key := range []string{"copilot", "google-ultra", "google-ai-ultra"} {
+		if !builtinAndReservedPluginKeys[key] {
+			t.Fatalf("expected %s to be reserved in builtinAndReservedPluginKeys", key)
+		}
 	}
 }
 

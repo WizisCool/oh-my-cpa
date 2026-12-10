@@ -24,6 +24,7 @@ import {
   evaluateQuotaWindows,
   groupScopeQuotaPool,
   QUOTA_EVALUATION_POLICIES,
+  QUOTA_GROUP_LABEL_SEPARATOR,
   quotaExhaustedPoolsOf,
   quotaPartialExhaustionOf,
 } from '../../src/shared/types/quotaPolicy.ts';
@@ -48,7 +49,7 @@ import { pluginMultiPortalKeys, pluginOAuthProviderTitles } from '../../src/shar
 import { providerDisplayName } from '../../src/shared/types/providerMetadata.ts';
 import { orderQuotaWindows, quotaWindowFullName, quotaWindowGroupKey, quotaWindowKindOf, quotaWindowParts } from '../../src/features/quota/quotaWindowSelection.ts';
 import { applyKeyOrder, moveKey, nearestSlot, parseGroupedOrder, parseRankOrder, rankedKeys, ranksOf } from '../../src/shared/types/displayOrder.ts';
-import { credentialStatusOf, compareSections, quotaCellsOf, quotaDetailWindowFullName, quotaDetailWindowName, quotaLinesOf, quotaReadingLabels, quotaReadingName, packQuotaLines, sortByQuotaColumn, isListQuotaFamilyExcluded, buildCredentialSections, orderBySection, providersInSectionOrder } from '../../src/features/oauth/credentialSections.ts';
+import { credentialStatusOf, missingQuotaFallbackKey, compareSections, quotaCellsOf, quotaDetailWindowFullName, quotaDetailWindowName, quotaLinesOf, quotaReadingLabels, quotaReadingName, packQuotaLines, sortByQuotaColumn, isListQuotaFamilyExcluded, buildCredentialSections, orderBySection, providersInSectionOrder } from '../../src/features/oauth/credentialSections.ts';
 import {
   DEFAULT_QUOTA_AUTO_PAUSE,
   autoPauseRemainingThreshold,
@@ -307,6 +308,18 @@ test('quota conditions: an empty reading is unobserved without asking for anothe
   assert.equal(record.quotaCondition, 'unobserved');
   assert.equal(record.isQuotaAttention, false);
   assert.equal(matchesQuotaFilter(record, 'unobserved'), true);
+  assert.equal(missingQuotaFallbackKey(record, false, 'list'), 'quota.usage_not_published');
+  assert.equal(missingQuotaFallbackKey(record, false, 'card'), 'quota.usage_not_published');
+  assert.equal(missingQuotaFallbackKey(record, true, 'list'), 'omc.fleet_no_reading');
+  assert.equal(missingQuotaFallbackKey(record, true, 'card'), 'omc.quota_unobserved');
+
+  const idleProjection = buildOAuthWorkspaceProjection(
+    [file()],
+    [quota({ status: 'idle', windows: [], recommendation: { status: 'idle', priority: 'low', action: 'refresh', reason: '' } })],
+    choices,
+  );
+  assert.equal(missingQuotaFallbackKey(idleProjection.records[0], false, 'list'), 'omc.fleet_no_reading');
+  assert.equal(missingQuotaFallbackKey(idleProjection.records[0], false, 'card'), 'omc.quota_unobserved');
 });
 
 test('attention: stale is independently filterable and is not attention by itself', () => {
@@ -1401,6 +1414,22 @@ test('workspaceProviderOptions uses PRIMARY_CREDENTIAL_PROVIDERS including copil
   assert.equal(projection.records[0].displayProvider, 'copilot');
   assert.equal(providerDisplayName(projection.records[0].displayProvider), 'GitHub Copilot');
   assert.equal(projection.records[0].authorizationProviderId, 'copilot');
+
+  assert.ok(PRIMARY_CREDENTIAL_PROVIDERS.includes('google-ultra'));
+  assert.equal(providerDisplayName('google-ultra'), 'Google AI Ultra');
+  assert.equal(resolveAuthorizationProviderId('google-ultra', []), 'google-ultra');
+  assert.equal(
+    legacyOAuthManagementRedirect('/oauth', new URLSearchParams('provider=google-ai-ultra')),
+    '/oauth-management?provider=google-ultra&action=connect&connect_provider=google-ultra',
+  );
+  const ultraProjection = buildOAuthWorkspaceProjection(
+    [file({ name: 'google-ultra-main.json', auth_index: 'idx-ultra', type: 'google-ultra', provider: 'google-ultra', email: 'ultra@example.test' })],
+    [],
+    choices,
+  );
+  assert.equal(ultraProjection.records[0].displayProvider, 'google-ultra');
+  assert.equal(providerDisplayName(ultraProjection.records[0].displayProvider), 'Google AI Ultra');
+  assert.equal(ultraProjection.records[0].authorizationProviderId, 'google-ultra');
 });
 
 test('Claude reset grants ordering, totals, error formatting, and workspace observation detection', () => {
@@ -1759,4 +1788,60 @@ test('resolveOAuthSkeletonLayout honors URL override, cached preference, and def
     resolveOAuthSkeletonLayout({ [OAUTH_MANAGEMENT_VIEW_PREFERENCE]: { layout: 'invalid' } }, '?layout=bogus'),
     'list',
   );
+});
+
+test('Google AI Ultra per-model windows use independent_pools, localize TOKENS/REQUESTS buckets, and pack two per row', () => {
+  const sep = QUOTA_GROUP_LABEL_SEPARATOR;
+  const ultraWindows: QuotaWindow[] = [
+    { id: 'google_ultra_gemini-4-hydrogen_tokens', label: `gemini-4-hydrogen${sep}TOKENS`, scope: 'group', model: 'gemini-4-hydrogen', remaining_percent: 0, used_percent: 100 },
+    { id: 'google_ultra_gemini-4-hydrogen_requests', label: `gemini-4-hydrogen${sep}REQUESTS`, scope: 'group', model: 'gemini-4-hydrogen', remaining_percent: 80, used_percent: 20 },
+    { id: 'google_ultra_gemini-4-neon_tokens', label: `gemini-4-neon${sep}TOKENS`, scope: 'group', model: 'gemini-4-neon', remaining_percent: 62, used_percent: 38 },
+    { id: 'google_ultra_gemini-4-carbon_tokens', label: `gemini-4-carbon${sep}TOKENS`, scope: 'group', model: 'gemini-4-carbon', remaining_percent: 91, used_percent: 9 },
+  ];
+
+  // Canonical and legacy aliases resolve to independent_pools: exhausting one model pool reports partial exhaustion.
+  for (const alias of ['google-ultra', 'google_ultra', 'google-ai-ultra']) {
+    const evaluated = evaluateQuotaWindows({ provider: alias, type: alias, windows: ultraWindows });
+    assert.equal(evaluated.policy.mode, 'independent_pools', alias);
+    assert.equal(evaluated.isAllExhausted, false, alias);
+    assert.equal(evaluated.isPartiallyExhausted, true, alias);
+    assert.deepEqual(evaluated.exhaustedPools, ['gemini-4-hydrogen'], alias);
+    assert.equal(evaluated.availableMinRemaining, 62, alias);
+  }
+
+  // Per-model unperiodized group buckets pack two per row from the top.
+  const placed = packQuotaLines(quotaLinesOf(quotaRecord('ultra', ultraWindows, 'google-ultra')));
+  assert.deepEqual(
+    placed.map(({ cell }) => `${cell.window.id}:${cell.spans ? 'span' : cell.slot}`),
+    [
+      'google_ultra_gemini-4-hydrogen_tokens:short',
+      'google_ultra_gemini-4-hydrogen_requests:long',
+      'google_ultra_gemini-4-neon_tokens:short',
+      'google_ultra_gemini-4-carbon_tokens:long',
+    ],
+  );
+
+  // List reading names and detail card names localize TOKENS and REQUESTS buckets cleanly.
+  assert.deepEqual(
+    placed.map(({ line, cell }) => quotaReadingName(line, cell, makeT('en'))),
+    [
+      'gemini-4-hydrogen (Tokens)',
+      'gemini-4-hydrogen (Requests)',
+      'gemini-4-neon (Tokens)',
+      'gemini-4-carbon (Tokens)',
+    ],
+  );
+  assert.deepEqual(
+    placed.map(({ line, cell }) => quotaReadingName(line, cell, makeT('zh'))),
+    [
+      'gemini-4-hydrogen（Token）',
+      'gemini-4-hydrogen（请求数）',
+      'gemini-4-neon（Token）',
+      'gemini-4-carbon（Token）',
+    ],
+  );
+  assert.equal(quotaDetailWindowName(ultraWindows[0]!, makeT('en'), ultraWindows.slice(0, 2)), 'Tokens');
+  assert.equal(quotaDetailWindowName(ultraWindows[1]!, makeT('en'), ultraWindows.slice(0, 2)), 'Requests');
+  assert.equal(quotaDetailWindowName(ultraWindows[1]!, makeT('zh'), ultraWindows.slice(0, 2)), '请求数');
+  assert.equal(quotaDetailWindowFullName(ultraWindows[0]!, makeT('en'), ultraWindows.slice(0, 2)), 'gemini-4-hydrogen Tokens');
 });

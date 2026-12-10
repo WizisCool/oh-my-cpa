@@ -62,6 +62,9 @@ test('the named credential rows carry the mark of the provider they name', () =>
   assert.deepEqual(getCredentialProviderMetadata('devin'), { id: 'devin', label: 'Devin', iconId: 'Devin' });
   assert.deepEqual(getCredentialProviderMetadata('meta'), { id: 'meta', label: 'Meta', iconId: 'Meta' });
   assert.deepEqual(getCredentialProviderMetadata('copilot'), { id: 'copilot', label: 'GitHub Copilot', iconId: 'GithubCopilot' });
+  assert.deepEqual(getCredentialProviderMetadata('google-ultra'), { id: 'google-ultra', label: 'Google AI Ultra', iconId: 'Google' });
+  assert.deepEqual(getCredentialProviderMetadata('google_ultra'), { id: 'google-ultra', label: 'Google AI Ultra', iconId: 'Google' });
+  assert.deepEqual(getCredentialProviderMetadata('google-ai-ultra'), { id: 'google-ultra', label: 'Google AI Ultra', iconId: 'Google' });
   // The CodeBuddy plugin declares `codebuddy` as its provider key; a build that
   // keeps the plugin's own id has to reach the same row.
   assert.equal(getCredentialProviderMetadata('codebuddy').iconId, 'CodeBuddy');
@@ -93,6 +96,22 @@ test('GitHub Copilot resolves strictly to GithubCopilot rather than Microsoft Co
   assert.deepEqual(
     copilotBuiltin ? { id: copilotBuiltin.id, iconId: copilotBuiltin.iconId, flow: copilotBuiltin.flow } : undefined,
     { id: 'copilot', iconId: 'GithubCopilot', flow: 'device' },
+  );
+
+  // Google AI Ultra resolves distinctly to Google (separate from Gemini) and stays reserved against plugin hijacking.
+  assert.equal(providerIconId('google-ultra'), 'Google');
+  assert.equal(providerIconId('google_ultra'), 'Google');
+  assert.equal(providerIconId('google-ai-ultra'), 'Google');
+  assert.equal(resolveProviderIcon('google-ultra'), 'Google');
+  assert.equal(credentialProviderIconId('google-ultra'), 'Google');
+  assert.equal(iconIdIsRenderable('Google'), true);
+  assert.equal(resolveProviderIcon('gemini'), 'Gemini');
+  const ultraPlugin: PluginItem = { id: 'custom-ultra', configured: true, registered: true, enabled: true, effective_enabled: true, config_fields: [], metadata: { name: 'Custom Ultra' }, supports_oauth: true, oauth_provider: 'google-ultra' };
+  assert.equal(pluginOAuthProviderTitles([ultraPlugin]).has('google-ultra'), false);
+  const ultraBuiltin = BUILTIN_OAUTH_PROVIDERS.find((provider) => provider.id === 'google-ultra');
+  assert.deepEqual(
+    ultraBuiltin ? { id: ultraBuiltin.id, iconId: ultraBuiltin.iconId, flow: ultraBuiltin.flow } : undefined,
+    { id: 'google-ultra', iconId: 'Google', flow: 'manual-callback' },
   );
 });
 

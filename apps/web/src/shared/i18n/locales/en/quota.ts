@@ -13,6 +13,8 @@ export default {
   'quota.window_weekly': 'Weekly limit',
   'quota.window_monthly': 'Monthly limit',
   'quota.window_credit_usage': 'Credit usage',
+  'quota.bucket_tokens': 'Tokens',
+  'quota.bucket_requests': 'Requests',
   'quota.recovered': 'Recovered',
   'quota.status_normal': 'Normal',
   'quota.status_warning': 'Warning',

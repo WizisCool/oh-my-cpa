@@ -32,6 +32,9 @@ test('dashboard providers', () => {
   assert.equal(isOAuthChannel('meta'), true);
   assert.equal(isOAuthChannel('devin'), true);
   assert.equal(isOAuthChannel('copilot'), true);
+  assert.equal(isOAuthChannel('google-ultra'), true);
+  assert.equal(isOAuthChannel('google_ultra'), true);
+  assert.equal(isOAuthChannel('google-ai-ultra'), true);
   assert.equal(isOAuthChannel('antigravity'), true);
   assert.equal(isOAuthChannel('codebuddy'), true);
   assert.equal(isOAuthChannel('cline'), false);
@@ -39,6 +42,8 @@ test('dashboard providers', () => {
   assert.equal(resolveChannelName('meta'), 'Meta');
   assert.equal(resolveChannelName('devin'), 'Devin');
   assert.equal(resolveChannelName('copilot'), 'GitHub Copilot');
+  assert.equal(resolveChannelName('google-ultra'), 'Google AI Ultra');
+  assert.equal(resolveChannelName('google-ai-ultra'), 'Google AI Ultra');
   assert.equal(resolveChannelName('codebuddy'), 'Codebuddy');
   assert.equal(normalizeProviderKey('openai-compatible-cline'), 'cline');
   assert.equal(normalizeProviderKey('DeepSeek V3'), 'deepseekv3');
@@ -1329,4 +1334,17 @@ test('dashboard cost tile caption across estimated, partial and placeholder wind
   assert.equal(copilotAgg[0].name, 'GitHub Copilot');
   assert.equal(copilotAgg[0].iconId, 'GithubCopilot');
   assert.equal(copilotAgg[0].protocol, 'GitHub Copilot (OAuth)');
+
+  // Google AI Ultra overview traffic aggregates as an OAuth channel despite hyphenated ID normalization.
+  const ultraAgg = aggregateProviders({
+    overviewProviders: [{ id: 'google-ultra', credentials: 1, success: 9, failure: 1, total: 10, success_rate: 90, buckets: [] }],
+    configuredProviders: [],
+  });
+  assert.equal(ultraAgg.length, 1);
+  assert.equal(ultraAgg[0].kind, 'oauth');
+  assert.equal(ultraAgg[0].id, 'google-ultra');
+  assert.equal(ultraAgg[0].family, 'google-ultra');
+  assert.equal(ultraAgg[0].name, 'Google AI Ultra');
+  assert.equal(ultraAgg[0].iconId, 'Google');
+  assert.equal(ultraAgg[0].protocol, 'Google AI Ultra (OAuth)');
 });

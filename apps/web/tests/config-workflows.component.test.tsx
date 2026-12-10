@@ -7,6 +7,7 @@ import { renderGroupPanel } from '../src/features/config/components/configSectio
 import { ConfigDirtyBar } from '../src/features/config/components/ConfigDirtyBar';
 import { ConfigOutline } from '../src/features/config/components/ConfigOutline';
 import { CONFIG_GROUPS } from '../src/shared/types/configSchema';
+import { getGoogleUltraPreset } from '../src/features/config/components/googleUltraPresets';
 import { I18nProvider, useT } from '../src/shared/i18n';
 import { ApiError, api } from '../src/shared/api/client';
 import type { ConfigScalarsResponse } from '../src/shared/types/configManagement';
@@ -1227,6 +1228,231 @@ describe('Config form-grid layout separation', () => {
       expect(serviceCard.querySelector('.settings-group-body')).toBeNull();
       expect(serviceCard.querySelectorAll('.settings-list-rows [role="switch"]')).toHaveLength(1);
     } finally {
+      client.clear();
+    }
+  });
+
+  it('manages Google AI Ultra client-secret keep/replace/clear transitions and rejects HTTP control chars in client-version', async () => {
+    const patchSpy = vi.spyOn(api, 'patchConfig');
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars');
+    const saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> = { current: null };
+    const initialYaml = [
+      'oauth:',
+      '  providers:',
+      '    google-ultra:',
+      '      client-id: initial-client-id',
+      '      client-secret: __OMCPA_UNCHANGED__',
+      '      client-version: 1.2.3',
+      '',
+    ].join('\n');
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'fixture-r1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    function GoogleUltraHarness() {
+      const draft = useConfigDraft();
+      const t = useT();
+      const group = CONFIG_GROUPS.find((item) => item.id === 'grp_google_ultra')!;
+      saveRef.current = draft.saveConfig;
+      return (
+        <>
+          {renderGroupPanel(
+            { ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => undefined, searchMatchedGroups: [], t },
+            group,
+          )}
+          <output data-testid="ultra-dirty">{String(draft.isDirty)}</output>
+          <output data-testid="ultra-errors">{String(draft.hasConfigErrors)}</output>
+        </>
+      );
+    }
+
+    try {
+      renderWithOmc(<GoogleUltraHarness />, { client, isStrict: true });
+      const masked = (await screen.findByTestId('cfg-secret-masked-googleUltraClientSecret')) as HTMLInputElement;
+      expect(masked.value).toBe('••••••••');
+      expect(masked.disabled).toBe(true);
+      expect(screen.getByTestId('ultra-dirty').textContent).toBe('false');
+
+      // Entering replace mode without typing retains the sentinel and keeps the draft clean.
+      fireEvent.click(screen.getByTestId('cfg-secret-replace-googleUltraClientSecret'));
+      const secretInput = screen.getByTestId('cfg-secret-input-googleUltraClientSecret') as HTMLInputElement;
+      expect(secretInput.value).toBe('');
+      expect(screen.getByTestId('ultra-dirty').textContent).toBe('false');
+
+      // Pressing Escape cancels replacement and restores keyboard focus to the Replace button.
+      fireEvent.keyDown(secretInput, { key: 'Escape' });
+      const replaceBtnAfterCancel = await screen.findByTestId('cfg-secret-replace-googleUltraClientSecret');
+      expect(document.activeElement).toBe(replaceBtnAfterCancel);
+
+      // Re-entering replace mode and typing shows a translated clear button and marks the draft dirty.
+      fireEvent.click(replaceBtnAfterCancel);
+      const nextSecretInput = screen.getByTestId('cfg-secret-input-googleUltraClientSecret') as HTMLInputElement;
+      fireEvent.change(nextSecretInput, { target: { value: 'GOCSPX-new-secret' } });
+      expect(screen.getByTestId('ultra-dirty').textContent).toBe('true');
+      const clearBtn = nextSecretInput.parentElement?.querySelector<HTMLButtonElement>('[data-slot="input-clear"]');
+      expect(clearBtn?.getAttribute('aria-label')).toBe('Clear');
+
+      // Entering an HTTP control character in client-version surfaces an error and blocks saving.
+      const versionInput = screen.getByLabelText('Client version') as HTMLInputElement;
+      fireEvent.change(versionInput, { target: { value: '1.2.3\x7f' } });
+      expect(screen.getByTestId('ultra-errors').textContent).toBe('true');
+      expect(screen.getByRole('alert').textContent).toContain('HTTP control characters');
+      await act(async () => { await saveRef.current?.(); });
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Restoring a valid client-version lets the secret replacement save cleanly.
+      fireEvent.change(versionInput, { target: { value: '1.2.3' } });
+      expect(screen.getByTestId('ultra-errors').textContent).toBe('false');
+      patchSpy.mockResolvedValueOnce({ status: 'ok', revision: 'fixture-r2', safe_yaml: initialYaml });
+      getScalarsSpy.mockResolvedValueOnce({
+        ...TEST_SCALARS_STUB,
+        revision: 'fixture-r2',
+        safe_yaml: initialYaml,
+        stored_layout: 'v8',
+      });
+      await act(async () => { await saveRef.current?.(); });
+      expect(patchSpy).toHaveBeenCalledWith(
+        [{ path: ['oauth', 'providers', 'google-ultra', 'client-secret'], value: 'GOCSPX-new-secret' }],
+        'fixture-r1',
+      );
+      await waitFor(() => expect(screen.getByTestId('cfg-secret-masked-googleUltraClientSecret')).toBeTruthy());
+
+      // Clearing schedules explicit removal and can be cancelled back to the kept state.
+      fireEvent.click(screen.getByTestId('cfg-secret-clear-googleUltraClientSecret'));
+      expect(screen.getByTestId('cfg-secret-cleared-googleUltraClientSecret')).toBeTruthy();
+      expect(screen.getByTestId('ultra-dirty').textContent).toBe('true');
+      fireEvent.click(screen.getByTestId('cfg-secret-keep-googleUltraClientSecret'));
+      expect(screen.getByTestId('cfg-secret-masked-googleUltraClientSecret')).toBeTruthy();
+      expect(screen.getByTestId('ultra-dirty').textContent).toBe('false');
+    } finally {
+      patchSpy.mockRestore();
+      getScalarsSpy.mockRestore();
+      client.clear();
+    }
+  });
+
+  it('applies built-in Google AI Ultra client presets across unconfigured and stored-secret states', async () => {
+    const patchSpy = vi.spyOn(api, 'patchConfig');
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars');
+    const openCode = getGoogleUltraPreset('opencode')!;
+    const openClaw = getGoogleUltraPreset('openclaw')!;
+    const saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> = { current: null };
+    const discardRef: React.MutableRefObject<(() => void) | null> = { current: null };
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'preset-r1',
+      safe_yaml: 'server:\n  port: 8317\n',
+      stored_layout: 'v8',
+    });
+
+    function PresetHarness() {
+      const draft = useConfigDraft();
+      const t = useT();
+      const [partialFilter, setPartialFilter] = React.useState(false);
+      const group = CONFIG_GROUPS.find((item) => item.id === 'grp_google_ultra')!;
+      saveRef.current = draft.saveConfig;
+      discardRef.current = draft.handleDiscardChanges;
+      return (
+        <>
+          <button type="button" onClick={() => setPartialFilter((prev) => !prev)}>
+            Toggle partial search
+          </button>
+          {renderGroupPanel(
+            { ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => undefined, searchMatchedGroups: [], t },
+            group,
+            partialFilter ? ['googleUltraClientVersion'] : undefined,
+          )}
+          <output data-testid="preset-dirty">{String(draft.isDirty)}</output>
+        </>
+      );
+    }
+
+    try {
+      renderWithOmc(<PresetHarness />, { client, isStrict: true });
+      const trigger = await screen.findByTestId('cfg-google-ultra-preset');
+      expect(trigger.textContent).toContain('Apply client preset');
+
+      // Pick OpenCode from an unconfigured block -> fills all 3 fields and marks draft dirty.
+      fireEvent.click(trigger);
+      fireEvent.click(await screen.findByRole('option', { name: /OpenCode/ }));
+
+      expect((screen.getByLabelText('Client ID') as HTMLInputElement).value).toBe(openCode.clientId);
+      expect((screen.getByLabelText('Client version') as HTMLInputElement).value).toBe(openCode.clientVersion);
+      expect((screen.getByTestId('cfg-secret-input-googleUltraClientSecret') as HTMLInputElement).value).toBe(openCode.clientSecret);
+      expect(screen.getByTestId('preset-dirty').textContent).toBe('true');
+      expect(screen.getByTestId('cfg-google-ultra-preset').textContent).toContain('OpenCode');
+
+      // Save sends all 3 fields and retains OpenCode match when server returns redacted sentinel.
+      const savedOpenCodeYaml = [
+        'server:',
+        '  port: 8317',
+        'oauth:',
+        '  providers:',
+        '    google-ultra:',
+        `      client-id: ${openCode.clientId}`,
+        '      client-secret: __OMCPA_UNCHANGED__',
+        `      client-version: ${openCode.clientVersion}`,
+        '',
+      ].join('\n');
+      patchSpy.mockResolvedValueOnce({ status: 'ok', revision: 'preset-r2', safe_yaml: savedOpenCodeYaml });
+      getScalarsSpy.mockResolvedValueOnce({
+        ...TEST_SCALARS_STUB,
+        revision: 'preset-r2',
+        safe_yaml: savedOpenCodeYaml,
+        stored_layout: 'v8',
+      });
+      await act(async () => { await saveRef.current?.(); });
+
+      expect(patchSpy).toHaveBeenCalledWith(
+        [
+          {
+            path: ['oauth'],
+            value: {
+              providers: {
+                'google-ultra': {
+                  'client-id': openCode.clientId,
+                  'client-version': openCode.clientVersion,
+                  'client-secret': openCode.clientSecret,
+                },
+              },
+            },
+          },
+        ],
+        'preset-r1',
+      );
+      await waitFor(() => expect(screen.getByTestId('cfg-secret-masked-googleUltraClientSecret')).toBeTruthy());
+      expect(screen.getByTestId('preset-dirty').textContent).toBe('false');
+      expect(screen.getByTestId('cfg-google-ultra-preset').textContent).toContain('OpenCode');
+
+      // Switching to OpenClaw over a stored secret switches SecretConfigField into replacement mode with OpenClaw's secret.
+      const triggerAfterSave = screen.getByTestId('cfg-google-ultra-preset');
+      fireEvent.click(triggerAfterSave);
+      fireEvent.click(await screen.findByRole('option', { name: /OpenClaw/ }));
+
+      expect((screen.getByLabelText('Client ID') as HTMLInputElement).value).toBe(openClaw.clientId);
+      expect((screen.getByLabelText('Client version') as HTMLInputElement).value).toBe(openClaw.clientVersion);
+      const replacedSecret = screen.getByTestId('cfg-secret-input-googleUltraClientSecret') as HTMLInputElement;
+      expect(replacedSecret.value).toBe(openClaw.clientSecret);
+      expect(document.activeElement).not.toBe(replacedSecret);
+      expect(screen.getByTestId('preset-dirty').textContent).toBe('true');
+
+      // Discarding restores the masked stored secret and previous OpenCode preset match.
+      act(() => { discardRef.current?.(); });
+      await waitFor(() => expect(screen.getByTestId('cfg-secret-masked-googleUltraClientSecret')).toBeTruthy());
+      expect(screen.getByTestId('cfg-google-ultra-preset').textContent).toContain('OpenCode');
+      expect(screen.getByTestId('preset-dirty').textContent).toBe('false');
+
+      // Narrowing the group via search hides the preset selector so hidden fields cannot be mutated silently.
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle partial search' }));
+      expect(screen.queryByTestId('cfg-google-ultra-preset')).toBeNull();
+    } finally {
+      patchSpy.mockRestore();
+      getScalarsSpy.mockRestore();
       client.clear();
     }
   });
