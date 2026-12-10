@@ -966,7 +966,12 @@ export function mergeRefreshedRankingPages(
   for (let i = 1; i < existing.pages.length; i += 1) {
     const tail = existing.pages[i]!;
     if (rankingSnapshotKey(tail) !== freshKey) break;
-    pages.push(tail);
+    pages.push({
+      ...tail,
+      my_client_id: freshPage.my_client_id,
+      my_entry: freshPage.my_entry,
+      my_neighbor: freshPage.my_neighbor,
+    });
     pageParams.push(existing.pageParams[i] ?? pageParams[i - 1]! + pages[i - 1]!.entries.length);
   }
   return { pages, pageParams };

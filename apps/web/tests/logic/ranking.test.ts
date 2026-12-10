@@ -344,16 +344,47 @@ test('nextRankingPageOffset and mergeRankingLeaderboardPages handle paged infini
   assert.equal(hasRankingSnapshotMismatch([versionedPage0, versionedPage1Changed]), true);
   assert.equal(mergeRankingLeaderboardPages([versionedPage0, versionedPage1Changed]), versionedPage0);
 
-  // Refresh retains loaded tail pages and offsets when the snapshot is unchanged, and resets when it changes.
+  // Refresh retains loaded tail pages and offsets when the snapshot is unchanged, propagates
+  // updated/cleared reader metadata onto retained tails, and resets when the snapshot changes.
+  const boundPage0: RankingLeaderboardResponse = {
+    ...versionedPage0,
+    my_client_id: 'c_75',
+    my_entry: mkEntry(75),
+    my_neighbor: mkEntry(74),
+  };
+  const boundPage1: RankingLeaderboardResponse = {
+    ...versionedPage1Same,
+    my_client_id: 'c_75',
+    my_entry: mkEntry(75),
+    my_neighbor: mkEntry(74),
+  };
   const refreshedSame = mergeRefreshedRankingPages(
-    { pages: [versionedPage0, versionedPage1Same], pageParams: [0, 50] },
-    { ...versionedPage0, my_client_id: 'c_1' },
+    { pages: [boundPage0, boundPage1], pageParams: [0, 50] },
+    { ...versionedPage0, my_client_id: 'c_1', my_entry: mkEntry(1), my_neighbor: mkEntry(2) },
     false,
   );
   assert.deepEqual(refreshedSame.pageParams, [0, 50]);
   assert.equal(refreshedSame.pages.length, 2);
   assert.equal(refreshedSame.pages[0]?.my_client_id, 'c_1');
-  assert.equal(refreshedSame.pages[1], versionedPage1Same);
+  assert.equal(refreshedSame.pages[1]?.entries, boundPage1.entries);
+  const mergedRefreshedSame = mergeRankingLeaderboardPages(refreshedSame.pages);
+  assert.equal(mergedRefreshedSame?.my_client_id, 'c_1');
+  assert.equal(mergedRefreshedSame?.my_entry?.rank, 1);
+  assert.equal(mergedRefreshedSame?.entries.length, 99);
+
+  // Clearing reader binding in another tab must clear stale reader metadata on retained tail pages.
+  const refreshedUnbound = mergeRefreshedRankingPages(
+    { pages: [boundPage0, boundPage1], pageParams: [0, 50] },
+    { ...versionedPage0, my_client_id: undefined, my_entry: undefined, my_neighbor: undefined },
+    false,
+  );
+  assert.deepEqual(refreshedUnbound.pageParams, [0, 50]);
+  assert.equal(refreshedUnbound.pages.length, 2);
+  const mergedRefreshedUnbound = mergeRankingLeaderboardPages(refreshedUnbound.pages);
+  assert.equal(mergedRefreshedUnbound?.my_client_id, undefined);
+  assert.equal(mergedRefreshedUnbound?.my_entry, undefined);
+  assert.equal(mergedRefreshedUnbound?.my_neighbor, undefined);
+  assert.equal(mergedRefreshedUnbound?.entries.length, 99);
 
   const refreshedChanged = mergeRefreshedRankingPages(
     { pages: [versionedPage0, versionedPage1Same], pageParams: [0, 50] },
