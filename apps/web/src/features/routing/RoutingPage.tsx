@@ -43,6 +43,7 @@ import {
   type RoutingTier,
 } from '../../shared/types/routingPlan';
 import { PolicyStrip } from './PolicyStrip';
+import { PriorityBoostPanel } from './PriorityBoostPanel';
 import { TierLadder, type MemberLabel } from './TierLadder';
 import { maskCredentialIdentities } from '../../shared/types/usageEventIdentity';
 import { maskEmailAddresses } from '../../shared/utils/maskAccount';
@@ -465,6 +466,10 @@ export function RoutingPage() {
             disabled={isEditingDisabled}
             onChange={(settings) => setDraft({ ...draft, settings })}
             onOpenReleaseSession={() => setIsReleaseSessionOpen(true)}
+          />
+          <PriorityBoostPanel
+            members={baseline.members}
+            displayName={displayName}
           />
         </aside>
       </div>

@@ -92,4 +92,13 @@ export default {
   'orch.affinity_release_unsupported': '当前 CPA 版本不支持释放会话亲和性绑定',
   'orch.affinity_release_failed': '释放会话亲和性失败：{msg}',
   'orch.affinity_release_partial': '已释放 {n} 条会话亲和性绑定，另有 {failed} 个凭据失败：{msg}',
+  'orch.boost_title': '周配额临期提权',
+  'orch.boost_hint': '为周配额将在设定小时内重置的 OAuth 凭据临时提高优先级，重置后自动恢复原优先级。',
+  'orch.boost_enabled': '启用临期优先调度',
+  'orch.boost_window_hours': '剩余小时阈值',
+  'orch.boost_priority_delta': '优先级增量',
+  'orch.boost_save': '保存策略',
+  'orch.boost_saved': '周配额临期提权策略已保存',
+  'orch.boost_active': '当前提权中',
+  'orch.boost_priority_change': '{from} → {to}',
 };

@@ -95,4 +95,13 @@ export default {
   "orch.affinity_release_unsupported": "Versi CPA ini tidak menyokong pelepasan ikatan pertalian sesi",
   "orch.affinity_release_failed": "Gagal melepaskan pertalian sesi: {msg}",
   "orch.affinity_release_partial": "Melepaskan {n} ikatan pertalian sesi, tetapi {failed} kelayakan gagal: {msg}",
+  "orch.boost_title": "Lonjakan tamat mingguan",
+  "orch.boost_hint": "Menaikkan keutamaan secara sementara bagi kelayakan OAuth yang kuota mingguannya ditetapkan semula dalam jam ditetapkan, kemudian memulihkan keutamaan asal selepas tetapan semula.",
+  "orch.boost_enabled": "Lonjak automatik akaun hampir tamat",
+  "orch.boost_window_hours": "Baki jam",
+  "orch.boost_priority_delta": "Tambahan keutamaan",
+  "orch.boost_save": "Simpan dasar",
+  "orch.boost_saved": "Dasar lonjakan tamat mingguan disimpan",
+  "orch.boost_active": "Sedang dilonjakkan",
+  "orch.boost_priority_change": "{from} → {to}",
 } satisfies Translation<typeof source>;

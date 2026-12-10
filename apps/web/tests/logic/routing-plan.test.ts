@@ -7,6 +7,11 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { routingMemberAffinitySelectors, type RoutingBoard, type RoutingMember, type RoutingModels } from '../../src/shared/types/routing.ts';
 import {
+  DEFAULT_QUOTA_PRIORITY_BOOST,
+  parseQuotaPriorityBoost,
+  priorityBoostSettingsEqual,
+} from '../../src/shared/types/quotaPriorityBoost.ts';
+import {
   assignTierPriorities,
   diffPlan,
   draftFromBoard,
@@ -238,4 +243,33 @@ test('routingMemberAffinitySelectors derives credential and multi-key provider s
     ],
   });
   assert.deepEqual(routingMemberAffinitySelectors(multiKey), [{ auth_index: 'p-1' }, { auth_index: 'p-2' }]);
+});
+
+test('parseQuotaPriorityBoost validates settings and rejects out-of-range values', () => {
+  assert.deepEqual(parseQuotaPriorityBoost({}), DEFAULT_QUOTA_PRIORITY_BOOST);
+  assert.deepEqual(
+    parseQuotaPriorityBoost({ enabled: true, window_hours: 12, priority_delta: 25 }),
+    { enabled: true, window_hours: 12, priority_delta: 25 },
+  );
+  assert.equal(parseQuotaPriorityBoost({ enabled: true, window_hours: 0 }), undefined);
+  assert.equal(parseQuotaPriorityBoost({ enabled: true, window_hours: 73 }), undefined);
+  assert.equal(parseQuotaPriorityBoost({ enabled: true, priority_delta: 0 }), undefined);
+  assert.equal(parseQuotaPriorityBoost({ enabled: true, priority_delta: 1001 }), undefined);
+  assert.equal(parseQuotaPriorityBoost({ enabled: 'yes' }), undefined);
+  assert.equal(parseQuotaPriorityBoost(null), undefined);
+
+  assert.equal(
+    priorityBoostSettingsEqual(
+      { enabled: true, window_hours: 24, priority_delta: 10 },
+      { enabled: true, window_hours: 24, priority_delta: 10 },
+    ),
+    true,
+  );
+  assert.equal(
+    priorityBoostSettingsEqual(
+      { enabled: true, window_hours: 24, priority_delta: 10 },
+      { enabled: true, window_hours: 12, priority_delta: 10 },
+    ),
+    false,
+  );
 });

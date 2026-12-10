@@ -68,6 +68,7 @@ var knownPreferences = map[string]bool{
 	repository.PreferenceUpdateDismissals:       true,
 	repository.PreferenceQuotaAutoRefresh:       true,
 	repository.PreferenceQuotaAutoPause:         true,
+	repository.PreferenceQuotaPriorityBoost:     true,
 	repository.PreferenceUpdateCheck:            true,
 	repository.PreferenceExchangeRateRefresh:    true,
 	repository.PreferenceOMCPluginSource:        true,
@@ -210,6 +211,12 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 	if key == repository.PreferenceQuotaAutoPause {
 		if _, err := quota.ParseAutoPauseSettings(body); err != nil {
 			writeError(writer, http.StatusBadRequest, quota.ErrInvalidAutoPauseSettings.Error())
+			return
+		}
+	}
+	if key == repository.PreferenceQuotaPriorityBoost {
+		if _, err := quota.ParsePriorityBoostSettings(body); err != nil {
+			writeError(writer, http.StatusBadRequest, quota.ErrInvalidPriorityBoostSettings.Error())
 			return
 		}
 	}
@@ -365,7 +372,7 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 		if h.exchangeRates != nil {
 			h.exchangeRates.Wake()
 		}
-	} else if key == repository.PreferenceQuotaAutoPause {
+	} else if key == repository.PreferenceQuotaAutoPause || key == repository.PreferenceQuotaPriorityBoost {
 		h.wakeRefresh("quota_auto_refresh")
 	}
 	if isPositionalProviderOverlay(key) {

@@ -40,6 +40,15 @@ type quotaAutoRefreshState struct {
 	// lastRoundError keeps a gateway that stays unreachable from logging the same warning
 	// every minute: a failure is logged when it starts or changes, and recovery once.
 	lastRoundError string
+	wake           chan struct{}
+}
+
+// WakeQuotaAutoRefresh starts a round now instead of at the next tick.
+func (h *Handler) WakeQuotaAutoRefresh() {
+	select {
+	case h.quotaAutoRefresh.wake <- struct{}{}:
+	default:
+	}
 }
 
 // quotaAutoRefreshRound summarizes one round for the service log.
@@ -51,6 +60,8 @@ type quotaAutoRefreshRound struct {
 	CooldownsCleared int
 	AutoResumed      int
 	AutoPaused       int
+	PriorityBoosted  int
+	PriorityRestored int
 	// Deferred reads were skipped because the provider asked to wait; they stay due.
 	Deferred int
 }
@@ -59,7 +70,7 @@ type quotaAutoRefreshRound struct {
 //
 // It is best effort in the way the pricing sync is: a round that cannot reach CPA leaves
 // the stored readings as they were, and the next tick tries again. The policy is read on
-// every tick, so a change made in the console takes effect within a minute.
+// every round, and saving it wakes the loop.
 func (h *Handler) RunQuotaAutoRefresh(ctx context.Context) error {
 	ticker := time.NewTicker(QUOTA_AUTO_REFRESH_TICK)
 	defer ticker.Stop()
@@ -68,17 +79,20 @@ func (h *Handler) RunQuotaAutoRefresh(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			round, err := h.runQuotaAutoRefreshRound(ctx)
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			h.logQuotaAutoRefreshFailure(err)
-			if (round.Due > 0 || round.AutoResumed > 0 || round.AutoPaused > 0) && h.logger != nil {
-				h.logger.Info("automatic quota refresh round",
-					"due", round.Due, "refreshed", round.Refreshed, "failed", round.Failed,
-					"after_reset", round.ByReset, "cooldowns_cleared", round.CooldownsCleared,
-					"auto_resumed", round.AutoResumed, "auto_paused", round.AutoPaused, "deferred", round.Deferred)
-			}
+		case <-h.quotaAutoRefresh.wake:
+		}
+		round, err := h.runQuotaAutoRefreshRound(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		h.logQuotaAutoRefreshFailure(err)
+		if (round.Due > 0 || round.AutoResumed > 0 || round.AutoPaused > 0 || round.PriorityBoosted > 0 || round.PriorityRestored > 0) && h.logger != nil {
+			h.logger.Info("automatic quota refresh round",
+				"due", round.Due, "refreshed", round.Refreshed, "failed", round.Failed,
+				"after_reset", round.ByReset, "cooldowns_cleared", round.CooldownsCleared,
+				"auto_resumed", round.AutoResumed, "auto_paused", round.AutoPaused,
+				"priority_boosted", round.PriorityBoosted, "priority_restored", round.PriorityRestored,
+				"deferred", round.Deferred)
 		}
 	}
 }
@@ -101,15 +115,23 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		return quotaAutoRefreshRound{}, err
 	}
 	pauseSettings := h.loadAutoPauseSettings(ctx)
+	boostSettings, err := h.loadPriorityBoostSettings(ctx)
+	if err != nil {
+		return quotaAutoRefreshRound{}, err
+	}
 	hasActivePauses := false
+	hasActiveBoosts := false
 	if !h.cfg.IsDemoMode {
 		if active, activeErr := h.repo.HasActiveQuotaAutoPauses(ctx); activeErr == nil {
 			hasActivePauses = active
 		}
+		if active, activeErr := h.repo.HasActiveQuotaPriorityBoosts(ctx); activeErr == nil {
+			hasActiveBoosts = active
+		}
 	}
 	hasPendingSync := len(h.quotaAutoPause.snapshotPendingManualSync()) > 0
 	hasRetrySignals := !h.cfg.IsDemoMode && h.quotaAutoPause.hasRetrySignals(h.now().UnixMilli())
-	if !settings.IsEnabled() && !pauseSettings.AnyEnabled() && !hasActivePauses && !hasPendingSync && !hasRetrySignals {
+	if !settings.IsEnabled() && !pauseSettings.AnyEnabled() && !hasActivePauses && !hasPendingSync && !hasRetrySignals && !boostSettings.Enabled && !hasActiveBoosts {
 		return quotaAutoRefreshRound{}, nil
 	}
 
@@ -157,7 +179,8 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 	resumed := h.reconcileAutoPausesInRound(ctx, filesByIndex, claims, nowMS)
 	if len(authIndexes) == 0 {
 		h.quotaAutoPause.forgetExcept(filesByIndex)
-		return quotaAutoRefreshRound{AutoResumed: resumed}, nil
+		boosted, restored := h.reconcilePriorityBoostsInRound(ctx, client, filesByIndex, claims, nil, boostSettings, nowMS)
+		return quotaAutoRefreshRound{AutoResumed: resumed, PriorityBoosted: boosted, PriorityRestored: restored}, nil
 	}
 	snapshots, err := h.repo.GetLatestQuotaSnapshots(ctx, authIndexes)
 	if err != nil {
@@ -365,6 +388,17 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		}(credential.file, credential.prior, credential.trigger, credential.cooldownRecoverAtMS)
 	}
 	wg.Wait()
+	if !h.cfg.IsDemoMode && (boostSettings.Enabled || hasActiveBoosts) {
+		boostSnapshots := snapshots
+		if round.Refreshed > 0 {
+			if latest, snapErr := h.repo.GetLatestQuotaSnapshots(ctx, authIndexes); snapErr == nil {
+				boostSnapshots = latest
+			}
+		}
+		round.PriorityBoosted, round.PriorityRestored = h.reconcilePriorityBoostsInRound(
+			ctx, client, filesByIndex, claims, boostSnapshots, boostSettings, h.now().UnixMilli(),
+		)
+	}
 	h.quotaAutoRefresh.forgetExcept(filesByIndex)
 	h.quotaReadGates.forgetExcept(filesByIndex)
 	if round.Refreshed > 0 || round.CooldownsCleared > 0 || round.Failed > 0 {
