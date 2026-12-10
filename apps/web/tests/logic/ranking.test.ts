@@ -22,6 +22,7 @@ import {
   indexRankingReadings,
   isRankingBoard,
   mergeRankingLeaderboardPages,
+  mergeRefreshedRankingPages,
   nextRankingPageOffset,
   rankingNeighborGap,
   rankingTopPercent,
@@ -333,5 +334,33 @@ test('nextRankingPageOffset and mergeRankingLeaderboardPages handle paged infini
   assert.equal(hasRankingSnapshotMismatch([page0, page1]), false);
   assert.equal(hasRankingSnapshotMismatch([page0, newerSnapshotPage1]), true);
   assert.equal(nextRankingPageOffset(newerSnapshotPage1, [page0, newerSnapshotPage1], 50, 50), undefined);
-  assert.equal(mergeRankingLeaderboardPages([page0, newerSnapshotPage1])?.entries.length, 50);
+  assert.equal(mergeRankingLeaderboardPages([page0, newerSnapshotPage1]), page0);
+
+  // Content-derived snapshot_version catches standings changes even when generated_at is reused.
+  const versionedPage0: RankingLeaderboardResponse = { ...page0, snapshot_version: 'snap-v1' };
+  const versionedPage1Same: RankingLeaderboardResponse = { ...page1, snapshot_version: 'snap-v1' };
+  const versionedPage1Changed: RankingLeaderboardResponse = { ...page1, snapshot_version: 'snap-v2' };
+  assert.equal(hasRankingSnapshotMismatch([versionedPage0, versionedPage1Same]), false);
+  assert.equal(hasRankingSnapshotMismatch([versionedPage0, versionedPage1Changed]), true);
+  assert.equal(mergeRankingLeaderboardPages([versionedPage0, versionedPage1Changed]), versionedPage0);
+
+  // Refresh retains loaded tail pages and offsets when the snapshot is unchanged, and resets when it changes.
+  const refreshedSame = mergeRefreshedRankingPages(
+    { pages: [versionedPage0, versionedPage1Same], pageParams: [0, 50] },
+    { ...versionedPage0, my_client_id: 'c_1' },
+    false,
+  );
+  assert.deepEqual(refreshedSame.pageParams, [0, 50]);
+  assert.equal(refreshedSame.pages.length, 2);
+  assert.equal(refreshedSame.pages[0]?.my_client_id, 'c_1');
+  assert.equal(refreshedSame.pages[1], versionedPage1Same);
+
+  const refreshedChanged = mergeRefreshedRankingPages(
+    { pages: [versionedPage0, versionedPage1Same], pageParams: [0, 50] },
+    { ...versionedPage0, snapshot_version: 'snap-v2' },
+    false,
+  );
+  assert.deepEqual(refreshedChanged.pageParams, [0]);
+  assert.equal(refreshedChanged.pages.length, 1);
+  assert.equal(refreshedChanged.pages[0]?.snapshot_version, 'snap-v2');
 });

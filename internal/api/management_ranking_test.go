@@ -519,6 +519,9 @@ func TestManagementRankingLeaderboardPaginationAndNeighbor(t *testing.T) {
 	if top50.MyEntry == nil || top50.MyEntry.Rank != 75 || top50.MyNeighbor == nil || top50.MyNeighbor.Rank != 74 {
 		t.Fatalf("my_entry=%+v my_neighbor=%+v, want ranks 75 and 74", top50.MyEntry, top50.MyNeighbor)
 	}
+	if top50.SnapshotVersion == "" {
+		t.Fatal("expected non-empty snapshot_version on top50 response")
+	}
 
 	// Offset + limit slice returns the requested page.
 	resp, body = doJSON(t, client, http.MethodGet, srv.URL+"/omc/api/v1/management/ranking/leaderboard?board=usage&period=today&offset=50&limit=25", "")
@@ -531,6 +534,9 @@ func TestManagementRankingLeaderboardPaginationAndNeighbor(t *testing.T) {
 	}
 	if len(page2.Entries) != 25 || page2.Entries[0].Rank != 51 || page2.Entries[24].Rank != 75 || page2.TotalEntries != 120 {
 		t.Fatalf("unexpected page2: len=%d first=%d last=%d total=%d", len(page2.Entries), page2.Entries[0].Rank, page2.Entries[24].Rank, page2.TotalEntries)
+	}
+	if page2.SnapshotVersion != top50.SnapshotVersion {
+		t.Fatalf("snapshot_version mismatch across pages of same snapshot: %q != %q", page2.SnapshotVersion, top50.SnapshotVersion)
 	}
 
 	// Very large limit with non-zero offset must not overflow and panic.

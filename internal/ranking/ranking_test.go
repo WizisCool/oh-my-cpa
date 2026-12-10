@@ -1780,6 +1780,27 @@ func TestRankingSingleflightAndAvatarLRUCache(t *testing.T) {
 	if _, ok := lru.Get("c"); !ok {
 		t.Fatal("expected newly inserted key c to stay cached")
 	}
+
+	// ComputeSnapshotVersion changes when standings change even if generated_at is omitted or reused.
+	baseLB := LeaderboardResponse{
+		Board: BoardUsage, Period: PeriodToday, Start: "2026-06-15", GeneratedAt: "",
+		Entries: []LeaderboardEntry{
+			{Rank: 1, ClientID: "a", DisplayName: "Alpha", Metric: "100"},
+			{Rank: 2, ClientID: "b", DisplayName: "Beta", Metric: "50"},
+		},
+	}
+	v1 := ComputeSnapshotVersion(baseLB)
+	v1Again := ComputeSnapshotVersion(baseLB)
+	if v1 == "" || v1 != v1Again {
+		t.Fatalf("expected stable non-empty snapshot version, got %q / %q", v1, v1Again)
+	}
+	changedLB := baseLB
+	changedLB.Entries = []LeaderboardEntry{
+		{Rank: 1, ClientID: "b", DisplayName: "Beta", Metric: "50"},
+	}
+	if v2 := ComputeSnapshotVersion(changedLB); v2 == v1 {
+		t.Fatalf("expected snapshot version to change when standings change with empty generated_at, got %q", v2)
+	}
 }
 
 func BenchmarkRankingLeaderboardSnapshotWarm(b *testing.B) {

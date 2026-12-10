@@ -1159,7 +1159,38 @@ describe('RankingPage workflows', () => {
         };
       });
 
-      mount('/ranking');
+      renderWithOmc(
+        <div
+          data-scroll-root=""
+          data-testid="ranking-test-scroll-root"
+          ref={(node) => {
+            if (!node) return;
+            Object.defineProperties(node, {
+              clientHeight: { value: 800, configurable: true },
+              offsetHeight: { value: 800, configurable: true },
+              clientWidth: { value: 960, configurable: true },
+              offsetWidth: { value: 960, configurable: true },
+            });
+            node.getBoundingClientRect = () => ({
+              top: 0,
+              left: 0,
+              right: 960,
+              bottom: 800,
+              width: 960,
+              height: 800,
+              x: 0,
+              y: 0,
+              toJSON: () => ({}),
+            });
+          }}
+        >
+          <Routes>
+            <Route path="/ranking" element={<ThemeProvider><RankingPage /></ThemeProvider>} />
+          </Routes>
+        </div>,
+        { route: '/ranking' },
+      );
+      const scrollRoot = screen.getByTestId('ranking-test-scroll-root');
       const page = await screen.findByTestId('ranking-page');
       await waitFor(() => {
         expect(page.querySelector('[role="row"][data-ranking-client="cli_1"]')).not.toBeNull();
@@ -1179,19 +1210,18 @@ describe('RankingPage workflows', () => {
       expect(lbCalls().some((r) => r.query.get('board') === 'ttft' && r.query.get('limit') === '3')).toBe(true);
       expect(lbCalls().some((r) => r.query.get('board') === 'usage' && !r.query.get('limit'))).toBe(false);
 
-      // Verify virtualization never resets scrollTop back to 0 during pagination.
-      const scroller = (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
-      const originalScrollTop = scroller.scrollTop;
-      scroller.scrollTop = 1800;
+      // Verify virtualization never resets scrollTop back to 0 on the app's scroll root during pagination.
+      const originalScrollTop = scrollRoot.scrollTop;
+      scrollRoot.scrollTop = 1800;
       try {
         // Infinite scroll lazily fetches page 2 (offset=50, limit=50) without requesting the full board.
         triggerSentinel(screen.getByTestId('ranking-scroll-sentinel'));
         await waitFor(() => expect(screen.getByTestId('ranking-visible-status').textContent).toBe('Showing top 100 of 120'));
-        expect(scroller.scrollTop).toBe(1800);
+        expect(scrollRoot.scrollTop).toBe(1800);
         expect(lbCalls().some((r) => r.query.get('board') === 'usage' && r.query.get('offset') === '50' && r.query.get('limit') === '50')).toBe(true);
         expect(lbCalls().some((r) => r.query.get('board') === 'usage' && !r.query.get('limit'))).toBe(false);
       } finally {
-        scroller.scrollTop = originalScrollTop;
+        scrollRoot.scrollTop = originalScrollTop;
       }
 
       // Next page failure surfaces an inline Retry button instead of spinning in a loop; clicking Retry completes the list.

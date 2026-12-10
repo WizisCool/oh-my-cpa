@@ -17,6 +17,7 @@ import {
   mergeRankingLeaderboardPages,
   nextRankingPageOffset,
   rankingUTCDayStaleTime,
+  type RankingBoard,
   type RankingLeaderboardEntry,
   type RankingLeaderboardResponse,
   type RankingPeriod,
@@ -137,13 +138,20 @@ export const RankingSpecialties: React.FC<RankingSpecialtiesProps> = React.memo(
   );
 });
 
+export interface RankingSeatSource {
+  board: RankingBoard;
+  period: RankingPeriod;
+  start: string;
+  end: string | null;
+}
+
 interface RankingSpecialtyModalProps {
   board: RankingSpecialtyBoard | null;
   period: RankingPeriod;
   periodLabel: string;
   myClientId?: string;
   isRefreshPending?: boolean;
-  onOpenSeat: (entry: RankingLeaderboardEntry) => void;
+  onOpenSeat: (entry: RankingLeaderboardEntry, source?: RankingSeatSource) => void;
   onClose: () => void;
 }
 
@@ -205,6 +213,14 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = React
     () => mergeRankingLeaderboardPages(pagesQuery.data?.pages),
     [pagesQuery.data?.pages],
   );
+  const handleOpenRowSeat = React.useCallback((entry: RankingLeaderboardEntry) => {
+    onOpenSeat(entry, data ? {
+      board: data.board,
+      period: data.period,
+      start: data.start,
+      end: data.end ?? null,
+    } : undefined);
+  }, [data, onOpenSeat]);
   const isError = pagesQuery.isError && !isFetchNextPageError;
   const error = pagesQuery.error;
   const entries = data?.entries ?? [];
@@ -258,7 +274,7 @@ export const RankingSpecialtyModal: React.FC<RankingSpecialtyModalProps> = React
             )}
             <RankingBoardList
               board={shownBoard}
-              onOpenSeat={onOpenSeat}
+              onOpenSeat={handleOpenRowSeat}
               entries={entries}
               totalEntries={data.total_entries}
               hasMorePages={Boolean(hasNextPage)}

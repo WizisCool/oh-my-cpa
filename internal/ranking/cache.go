@@ -3,6 +3,10 @@ package ranking
 import (
 	"container/list"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"hash"
 	"sync"
 )
 
@@ -20,13 +24,65 @@ type EncodedPayload struct {
 }
 
 // LeaderboardSnapshot is a read-only, immutable cached leaderboard snapshot with an
-// O(1) client_id lookup index and lazily built wire payloads.
+// O(1) client_id lookup index, a content-derived SnapshotVersion for pagination consistency,
+// and lazily built wire payloads.
 type LeaderboardSnapshot struct {
-	Data        LeaderboardResponse
-	ClientIndex map[string]int
+	Data            LeaderboardResponse
+	ClientIndex     map[string]int
+	SnapshotVersion string
 
 	encodedMu sync.RWMutex
 	encoded   map[string]EncodedPayload
+}
+
+func hashLengthPrefixed(h hash.Hash, value string) {
+	var lenBuf [8]byte
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(value)))
+	_, _ = h.Write(lenBuf[:])
+	_, _ = h.Write([]byte(value))
+}
+
+func hashUint64(h hash.Hash, value uint64) {
+	var buf [8]byte
+	binary.BigEndian.PutUint64(buf[:], value)
+	_, _ = h.Write(buf[:])
+}
+
+// ComputeSnapshotVersion hashes the leaderboard window and ordered standings so paginated
+// clients detect standings changes even when an upstream service omits or reuses generated_at.
+func ComputeSnapshotVersion(data LeaderboardResponse) string {
+	h := sha256.New()
+	hashLengthPrefixed(h, data.Board)
+	hashLengthPrefixed(h, data.Period)
+	hashLengthPrefixed(h, data.Start)
+	if data.End != nil {
+		_, _ = h.Write([]byte{1})
+		hashLengthPrefixed(h, *data.End)
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
+	hashLengthPrefixed(h, data.GeneratedAt)
+	hashUint64(h, uint64(len(data.Entries)))
+	for _, entry := range data.Entries {
+		hashUint64(h, uint64(entry.Rank))
+		hashLengthPrefixed(h, entry.ClientID)
+		hashLengthPrefixed(h, entry.DisplayName)
+		hashLengthPrefixed(h, entry.AvatarID)
+		if entry.AvatarURL != nil {
+			_, _ = h.Write([]byte{1})
+			hashLengthPrefixed(h, *entry.AvatarURL)
+		} else {
+			_, _ = h.Write([]byte{0})
+		}
+		hashUint64(h, uint64(len(entry.ReportingClients)))
+		for _, slug := range entry.ReportingClients {
+			hashLengthPrefixed(h, slug)
+		}
+		hashLengthPrefixed(h, entry.Metric)
+	}
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return hex.EncodeToString(sum[:16])
 }
 
 func newLeaderboardSnapshot(data LeaderboardResponse) *LeaderboardSnapshot {
@@ -39,8 +95,9 @@ func newLeaderboardSnapshot(data LeaderboardResponse) *LeaderboardSnapshot {
 		}
 	}
 	return &LeaderboardSnapshot{
-		Data:        data,
-		ClientIndex: index,
+		Data:            data,
+		ClientIndex:     index,
+		SnapshotVersion: ComputeSnapshotVersion(data),
 	}
 }
 

@@ -85,6 +85,7 @@ interface RankingRowProps {
   isSelf: boolean;
   youTag: string;
   onOpenSeat?: (entry: RankingLeaderboardEntry) => void;
+  rowRef?: React.Ref<HTMLDivElement>;
   style?: React.CSSProperties;
   isFirstVirtual?: boolean;
   isAfterSelfVirtual?: boolean;
@@ -103,6 +104,7 @@ const RankingRow = React.memo<RankingRowProps>(function RankingRow({
   isSelf,
   youTag,
   onOpenSeat,
+  rowRef,
   style,
   isFirstVirtual,
   isAfterSelfVirtual,
@@ -115,6 +117,7 @@ const RankingRow = React.memo<RankingRowProps>(function RankingRow({
 
   return (
     <div
+      ref={rowRef}
       role="row"
       className={styles['row']}
       style={style}
@@ -165,6 +168,7 @@ interface VirtualizedRowsProps {
   myClientId?: string;
   youTag: string;
   onOpenSeat?: (entry: RankingLeaderboardEntry) => void;
+  onSelfRowRef?: React.RefCallback<HTMLDivElement>;
   isPhone: boolean;
   isSearching: boolean;
   rowsRef: React.RefObject<HTMLDivElement | null>;
@@ -179,6 +183,7 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
   myClientId,
   youTag,
   onOpenSeat,
+  onSelfRowRef,
   isPhone,
   isSearching,
   rowsRef,
@@ -294,6 +299,7 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
             isSelf={isSelf}
             youTag={youTag}
             onOpenSeat={onOpenSeat}
+            rowRef={isSelf ? onSelfRowRef : undefined}
             isFirstVirtual={vItem.index === 0}
             isAfterSelfVirtual={isAfterSelf}
             style={{
@@ -431,11 +437,11 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
   ]);
 
   const handleRetryLoadMore = React.useCallback(() => {
-    if (isLoadingMore) return;
+    if (isLoadingMore || isRefreshing) return;
     loadMoreLockRef.current = true;
     setLimitState({ key: resetKey, count: Math.max(visibleLimit, loadedCount) + RANKING_PAGE_SIZE });
     onLoadMore?.();
-  }, [isLoadingMore, loadedCount, onLoadMore, resetKey, visibleLimit]);
+  }, [isLoadingMore, isRefreshing, loadedCount, onLoadMore, resetKey, visibleLimit]);
 
   const selfVisibleIndex = React.useMemo(() => {
     if (!myClientId) return -1;
@@ -460,6 +466,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
   const virtualRef = React.useRef<VirtualizedRowsHandle>(null);
   const flashTimerRef = React.useRef<number | undefined>(undefined);
   const flashRafRef = React.useRef<number | undefined>(undefined);
+  const pendingHighlightClientIdRef = React.useRef<string | null>(null);
   const requestMoreRef = React.useRef(requestMore);
   React.useEffect(() => {
     requestMoreRef.current = requestMore;
@@ -526,14 +533,17 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
     return () => observer.disconnect();
   }, [hasMore, isLoadMoreError, isLoadingMore, isRefreshing, shownCount, loadedCount]);
 
+  React.useEffect(() => {
+    pendingHighlightClientIdRef.current = null;
+  }, [board, myClientId, resetKey]);
+
   React.useEffect(() => () => {
+    pendingHighlightClientIdRef.current = null;
     if (flashTimerRef.current !== undefined) window.clearTimeout(flashTimerRef.current);
     if (flashRafRef.current !== undefined) window.cancelAnimationFrame(flashRafRef.current);
   }, []);
 
-  const flashSelfRow = React.useCallback((shouldScroll: boolean, behavior: 'auto' | 'smooth') => {
-    const row = boardRef.current?.querySelector<HTMLElement>('[role="row"][data-self]');
-    if (!row) return;
+  const applyFlashToRow = React.useCallback((row: HTMLElement, shouldScroll: boolean, behavior: 'auto' | 'smooth') => {
     if (shouldScroll) {
       row.scrollIntoView({ block: 'center', behavior });
     }
@@ -545,24 +555,43 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
     }, FLASH_DURATION_MS);
   }, []);
 
+  const handleSelfRowRef = React.useCallback((node: HTMLDivElement | null) => {
+    if (!node || !myClientId) return;
+    if (pendingHighlightClientIdRef.current !== myClientId) return;
+    pendingHighlightClientIdRef.current = null;
+    applyFlashToRow(node, false, 'auto');
+  }, [applyFlashToRow, myClientId]);
+
+  const flashSelfRow = React.useCallback((shouldScroll: boolean, behavior: 'auto' | 'smooth') => {
+    const row = boardRef.current?.querySelector<HTMLElement>('[role="row"][data-self]');
+    if (!row) return false;
+    pendingHighlightClientIdRef.current = null;
+    applyFlashToRow(row, shouldScroll, behavior);
+    return true;
+  }, [applyFlashToRow]);
+
   React.useImperativeHandle(listRef, () => ({
     locateSelf: () => {
       const isReduced = document.documentElement.dataset.reducedMotion === 'true';
       const behavior: 'auto' | 'smooth' = isReduced ? 'auto' : 'smooth';
       if (isVirtualized && selfVisibleIndex >= 0 && virtualRef.current) {
+        pendingHighlightClientIdRef.current = myClientId ?? null;
         virtualRef.current.scrollToIndex(selfVisibleIndex, behavior);
         if (flashRafRef.current !== undefined) window.cancelAnimationFrame(flashRafRef.current);
         flashRafRef.current = window.requestAnimationFrame(() => {
           flashRafRef.current = window.requestAnimationFrame(() => {
-            flashSelfRow(false, behavior);
+            if (myClientId && pendingHighlightClientIdRef.current === myClientId) {
+              flashSelfRow(false, behavior);
+            }
             flashRafRef.current = undefined;
           });
         });
         return;
       }
+      pendingHighlightClientIdRef.current = null;
       flashSelfRow(true, behavior);
     },
-  }), [flashSelfRow, isVirtualized, selfVisibleIndex]);
+  }), [flashSelfRow, isVirtualized, myClientId, selfVisibleIndex]);
 
   return (
     <div ref={boardRef} className={styles['board']}>
@@ -591,6 +620,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
             myClientId={myClientId}
             youTag={youTag}
             onOpenSeat={onOpenSeat}
+            onSelfRowRef={handleSelfRowRef}
             isPhone={isPhone}
             isSearching={isSearching}
             rowsRef={rowsRef}
@@ -648,6 +678,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
             <Button
               variant="secondary"
               size="sm"
+              disabled={isRefreshing}
               onClick={handleRetryLoadMore}
               data-testid="ranking-load-more-retry"
             >

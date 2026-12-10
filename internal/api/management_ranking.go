@@ -32,16 +32,17 @@ type RankingStatusDTO = ranking.Status
 // RankingLeaderboardResponseDTO projects a public leaderboard together with the
 // current deployment's bound seat rank when present.
 type RankingLeaderboardResponseDTO struct {
-	Board        string                       `json:"board"`
-	Period       string                       `json:"period"`
-	Start        string                       `json:"start"`
-	End          *string                      `json:"end"`
-	GeneratedAt  string                       `json:"generated_at"`
-	MyClientID   string                       `json:"my_client_id,omitempty"`
-	MyEntry      *RankingLeaderboardEntryDTO  `json:"my_entry,omitempty"`
-	MyNeighbor   *RankingLeaderboardEntryDTO  `json:"my_neighbor,omitempty"`
-	Entries      []RankingLeaderboardEntryDTO `json:"entries"`
-	TotalEntries int                          `json:"total_entries"`
+	Board           string                       `json:"board"`
+	Period          string                       `json:"period"`
+	Start           string                       `json:"start"`
+	End             *string                      `json:"end"`
+	GeneratedAt     string                       `json:"generated_at"`
+	SnapshotVersion string                       `json:"snapshot_version,omitempty"`
+	MyClientID      string                       `json:"my_client_id,omitempty"`
+	MyEntry         *RankingLeaderboardEntryDTO  `json:"my_entry,omitempty"`
+	MyNeighbor      *RankingLeaderboardEntryDTO  `json:"my_neighbor,omitempty"`
+	Entries         []RankingLeaderboardEntryDTO `json:"entries"`
+	TotalEntries    int                          `json:"total_entries"`
 }
 
 // RankingLeaderboardEntryDTO is one public leaderboard seat as the console shows it.
@@ -335,16 +336,17 @@ func (h *Handler) getRankingLeaderboard(writer http.ResponseWriter, request *htt
 			entries[i-startIdx] = projectRankingLeaderboardEntry(lb.Entries[i])
 		}
 		writeJSON(writer, http.StatusOK, RankingLeaderboardResponseDTO{
-			Board:        lb.Board,
-			Period:       lb.Period,
-			Start:        lb.Start,
-			End:          lb.End,
-			GeneratedAt:  lb.GeneratedAt,
-			MyClientID:   myClientID,
-			MyEntry:      myEntry,
-			MyNeighbor:   myNeighbor,
-			Entries:      entries,
-			TotalEntries: totalEntries,
+			Board:           lb.Board,
+			Period:          lb.Period,
+			Start:           lb.Start,
+			End:             lb.End,
+			GeneratedAt:     lb.GeneratedAt,
+			SnapshotVersion: ranking.ComputeSnapshotVersion(lb),
+			MyClientID:      myClientID,
+			MyEntry:         myEntry,
+			MyNeighbor:      myNeighbor,
+			Entries:         entries,
+			TotalEntries:    totalEntries,
 		})
 		return
 	}
@@ -384,16 +386,17 @@ func (h *Handler) getRankingLeaderboard(writer http.ResponseWriter, request *htt
 			}
 		}
 		return encodeRankingLeaderboardPayload(RankingLeaderboardResponseDTO{
-			Board:        lb.Board,
-			Period:       lb.Period,
-			Start:        lb.Start,
-			End:          lb.End,
-			GeneratedAt:  lb.GeneratedAt,
-			MyClientID:   myClientID,
-			MyEntry:      myEntry,
-			MyNeighbor:   myNeighbor,
-			Entries:      entries,
-			TotalEntries: len(lb.Entries),
+			Board:           lb.Board,
+			Period:          lb.Period,
+			Start:           lb.Start,
+			End:             lb.End,
+			GeneratedAt:     lb.GeneratedAt,
+			SnapshotVersion: s.SnapshotVersion,
+			MyClientID:      myClientID,
+			MyEntry:         myEntry,
+			MyNeighbor:      myNeighbor,
+			Entries:         entries,
+			TotalEntries:    len(lb.Entries),
 		})
 	})
 	if err != nil {

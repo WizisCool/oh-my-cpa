@@ -123,6 +123,8 @@ export interface RankingLeaderboardResponse {
   start: string;
   end: string | null;
   generated_at: string;
+  /** Content-derived digest of the ordered standings snapshot used to keep paginated fetches consistent. */
+  snapshot_version?: string;
   my_client_id?: string;
   my_entry?: RankingLeaderboardEntry | null;
   /** Immediate neighbor (place above, or runner-up when No. 1) so gap badges remain exact on sliced responses. */
@@ -915,8 +917,59 @@ export function formatCompactServerId(serverId: string): string {
   return `${trimmed.slice(0, 8)}\u2026${trimmed.slice(-8)}`;
 }
 
-function rankingSnapshotKey(page: RankingLeaderboardResponse): string {
-  return `${page.board}|${page.period}|${page.start}|${page.end ?? ''}|${page.generated_at}`;
+export function rankingSnapshotKey(page: RankingLeaderboardResponse): string {
+  const version = page.snapshot_version
+    ? `v:${page.snapshot_version}`
+    : `g:${page.generated_at}|n:${page.total_entries}`;
+  return `${page.board}|${page.period}|${page.start}|${page.end ?? ''}|${version}`;
+}
+
+export interface RankingPagesCacheData {
+  pages: RankingLeaderboardResponse[];
+  pageParams: number[];
+}
+
+/**
+ * Merges a freshly fetched page-0 (or full) leaderboard response into an existing infinite-query
+ * cache entry: when the snapshot matches, preserves already-loaded tail pages and offsets so
+ * refreshing keeps list geometry intact; when the snapshot changed, restarts from page 0.
+ */
+export function mergeRefreshedRankingPages(
+  existing: RankingPagesCacheData | undefined,
+  freshPage: RankingLeaderboardResponse,
+  isFull: boolean,
+): RankingPagesCacheData {
+  if (isFull || !existing || existing.pages.length === 0) {
+    return { pages: [freshPage], pageParams: [0] };
+  }
+  const freshKey = rankingSnapshotKey(freshPage);
+  const firstExisting = existing.pages[0]!;
+  if (rankingSnapshotKey(firstExisting) !== freshKey) {
+    return { pages: [freshPage], pageParams: [0] };
+  }
+  if (existing.pages.length === 1 && firstExisting.entries.length > freshPage.entries.length) {
+    return {
+      pages: [{
+        ...firstExisting,
+        my_client_id: freshPage.my_client_id,
+        my_entry: freshPage.my_entry,
+        my_neighbor: freshPage.my_neighbor,
+      }],
+      pageParams: [existing.pageParams[0] ?? 0],
+    };
+  }
+  if (firstExisting.entries.length !== freshPage.entries.length) {
+    return { pages: [freshPage], pageParams: [0] };
+  }
+  const pages: RankingLeaderboardResponse[] = [freshPage];
+  const pageParams: number[] = [existing.pageParams[0] ?? 0];
+  for (let i = 1; i < existing.pages.length; i += 1) {
+    const tail = existing.pages[i]!;
+    if (rankingSnapshotKey(tail) !== freshKey) break;
+    pages.push(tail);
+    pageParams.push(existing.pageParams[i] ?? pageParams[i - 1]! + pages[i - 1]!.entries.length);
+  }
+  return { pages, pageParams };
 }
 
 /**
