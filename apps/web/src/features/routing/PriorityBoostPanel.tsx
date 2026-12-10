@@ -6,7 +6,7 @@ import { SectionHeading } from '../../shared/components/common/SectionHeading';
 import { SettingRow } from '../../shared/components/common/SettingRow';
 import { Switch } from '../../shared/components/common/Switch';
 import { SaveOutlined } from '../../shared/components/icons';
-import { useToast } from '../../shared/components/feedback';
+import { LoadFailure, useToast } from '../../shared/components/feedback';
 import { usePreference } from '../../shared/hooks/usePreference';
 import { useT } from '../../shared/i18n';
 import {
@@ -26,9 +26,10 @@ import styles from './RoutingPage.module.css';
 export interface PriorityBoostPanelProps {
   members: readonly RoutingMember[];
   displayName: (key: string) => string;
+  onDirtyChange: (isDirty: boolean) => void;
 }
 
-export const PriorityBoostPanel: React.FC<PriorityBoostPanelProps> = ({ members, displayName }) => {
+export const PriorityBoostPanel: React.FC<PriorityBoostPanelProps> = ({ members, displayName, onDirtyChange }) => {
   const t = useT();
   const toast = useToast();
   const pref = usePreference<QuotaPriorityBoostSettings>(
@@ -41,6 +42,10 @@ export const PriorityBoostPanel: React.FC<PriorityBoostPanelProps> = ({ members,
   const [isSaving, setIsSaving] = React.useState(false);
 
   const isDirty = !priorityBoostSettingsEqual(draft, baseline);
+
+  React.useEffect(() => {
+    onDirtyChange(isDirty);
+  }, [isDirty, onDirtyChange]);
 
   React.useEffect(() => {
     if (isDirty) return;
@@ -76,6 +81,14 @@ export const PriorityBoostPanel: React.FC<PriorityBoostPanelProps> = ({ members,
         title={t('orch.boost_title')}
         hint={t('orch.boost_hint')}
       />
+      {!pref.loaded && pref.ready && (
+        <LoadFailure
+          title={t('common.load_failed_title')}
+          error={pref.error}
+          onRetry={pref.retry}
+          data-testid="routing-priority-boost-load-failure"
+        />
+      )}
       <SettingRow
         label={t('orch.boost_enabled')}
         control={(

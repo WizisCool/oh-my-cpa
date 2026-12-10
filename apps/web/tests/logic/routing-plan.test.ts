@@ -251,6 +251,10 @@ test('parseQuotaPriorityBoost validates settings and rejects out-of-range values
     parseQuotaPriorityBoost({ enabled: true, window_hours: 12, priority_delta: 25 }),
     { enabled: true, window_hours: 12, priority_delta: 25 },
   );
+  assert.deepEqual(
+    parseQuotaPriorityBoost({ enabled: true, window_hours: null, priority_delta: null }),
+    { ...DEFAULT_QUOTA_PRIORITY_BOOST, enabled: true },
+  );
   assert.equal(parseQuotaPriorityBoost({ enabled: true, window_hours: 0 }), undefined);
   assert.equal(parseQuotaPriorityBoost({ enabled: true, window_hours: 73 }), undefined);
   assert.equal(parseQuotaPriorityBoost({ enabled: true, priority_delta: 0 }), undefined);

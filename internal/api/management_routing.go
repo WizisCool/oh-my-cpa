@@ -237,11 +237,11 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 			}
 			authIndexes := make([]string, 0, len(files.Files))
 			for _, file := range files.Files {
-				if idx := strings.TrimSpace(file.AuthIndex); idx != "" {
-					authIndexes = append(authIndexes, idx)
-				}
+				authIndexes = append(authIndexes, file.AuthIndex)
 			}
-			if boosts, err := h.repo.BatchActiveQuotaPriorityBoosts(ctx, authIndexes); err == nil {
+			if boosts, err := h.repo.BatchActiveQuotaPriorityBoosts(ctx, authIndexes); err != nil {
+				h.logger.Warn("routing board shows no priority boosts: boost lookup failed", "error", err.Error())
+			} else {
 				activeBoosts = boosts
 			}
 		}

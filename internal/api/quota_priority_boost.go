@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -61,7 +60,7 @@ func priorityBoostResetAt(file management.AuthFile, snapshots map[string]reposit
 	}
 	authIndex := strings.TrimSpace(file.AuthIndex)
 	snapshot, hasSnapshot := snapshots[authIndex]
-	if !hasSnapshot {
+	if !hasSnapshot || (snapshot.OwnerFingerprint != "" && snapshot.OwnerFingerprint != headerCredentialIdentity(file)) {
 		return 0, false
 	}
 	return quota.PriorityBoostResetAt(settings, normalizedQuotaFromSnapshot(authIndex, snapshot).Windows, nowMS)
@@ -116,12 +115,14 @@ func (h *Handler) reconcilePriorityBoostsInRound(
 		}
 		isSameCredential := matchesPriorityBoostIdentity(file, rec)
 		if !isSameCredential {
-			_ = h.recordBackgroundAuditStrict(ctx, "quota.priority_boost.identity_mismatch", "auth_file", rec.AuthIndex, "failure", map[string]any{
+			if err := h.recordBackgroundAuditStrict(ctx, "quota.priority_boost.identity_mismatch", "auth_file", rec.AuthIndex, "failure", map[string]any{
 				"file_name":         rec.FileName,
 				"provider":          rec.Provider,
 				"original_priority": rec.OriginalPriority,
 				"boosted_priority":  rec.BoostedPriority,
-			})
+			}); err != nil {
+				continue
+			}
 		}
 		if !isSameCredential || file.RuntimeOnly {
 			_ = h.repo.DeleteQuotaPriorityBoost(ctx, rec.AuthIndex)
@@ -210,23 +211,45 @@ func (h *Handler) reconcilePriorityBoostsInRound(
 	return boosted, restored
 }
 
-// livePriorityIs re-reads CPA inside the provider write gate, since the round's listing
+// liveBoostFile re-reads CPA inside the provider write gate, since the round's listing
 // may predate an operator's edit.
-func (h *Handler) livePriorityIs(ctx context.Context, client *management.Client, rec repository.QuotaPriorityBoostRecord, priority int) bool {
+func (h *Handler) liveBoostFile(ctx context.Context, client *management.Client, rec repository.QuotaPriorityBoostRecord) (management.AuthFile, bool) {
 	listing, err := client.AuthFiles(ctx)
 	if err != nil {
-		return false
+		return management.AuthFile{}, false
 	}
 	filesByIndex, claims := indexAuthFilesByAuthIndex(listing.Files)
 	file, exists := filesByIndex[rec.AuthIndex]
-	return exists && claims[rec.AuthIndex] == 1 && matchesPriorityBoostIdentity(file, rec) && file.Priority == priority
+	if !exists || claims[rec.AuthIndex] != 1 || !matchesPriorityBoostIdentity(file, rec) {
+		return management.AuthFile{}, false
+	}
+	return file, true
+}
+
+func (h *Handler) livePriorityIs(ctx context.Context, client *management.Client, rec repository.QuotaPriorityBoostRecord, priority int) bool {
+	file, exists := h.liveBoostFile(ctx, client, rec)
+	return exists && file.Priority == priority
+}
+
+// storedBoostIs re-reads the record inside the provider write gate, since an operator's
+// edit may have suppressed it while the round waited for the gate.
+func (h *Handler) storedBoostIs(ctx context.Context, authIndex string, expected *repository.QuotaPriorityBoostRecord) bool {
+	stored, err := h.repo.GetQuotaPriorityBoost(ctx, authIndex)
+	if err != nil {
+		return false
+	}
+	if expected == nil {
+		return stored == nil
+	}
+	return stored != nil && stored.IsActiveBoost() &&
+		stored.OriginalPriority == expected.OriginalPriority && stored.BoostedPriority == expected.BoostedPriority
 }
 
 // writeBoostPriority reports success when CPA holds priority afterwards, even if the
-// write's own readback could not confirm it.
+// write itself returned an error.
 func (h *Handler) writeBoostPriority(ctx context.Context, client *management.Client, file management.AuthFile, rec repository.QuotaPriorityBoostRecord, priority int) error {
 	_, err := h.applyManagementAuthFileFields(ctx, client, file.Name, rec.AuthIndex, map[string]any{"priority": priority})
-	if errors.Is(err, errAuthFileFieldsNotVerified) && h.livePriorityIs(ctx, client, rec, priority) {
+	if err != nil && h.livePriorityIs(context.WithoutCancel(ctx), client, rec, priority) {
 		return nil
 	}
 	return err
@@ -250,7 +273,10 @@ func (h *Handler) applyPriorityBoost(
 	if previous != nil {
 		livePriority = previous.BoostedPriority
 	}
-	if !h.livePriorityIs(ctx, client, rec, livePriority) {
+	if !h.storedBoostIs(ctx, rec.AuthIndex, previous) {
+		return false
+	}
+	if live, exists := h.liveBoostFile(ctx, client, rec); !exists || live.Priority != livePriority || live.Disabled || live.Unavailable {
 		return false
 	}
 
@@ -273,12 +299,12 @@ func (h *Handler) applyPriorityBoost(
 	}
 	if err := h.writeBoostPriority(ctx, client, file, rec, rec.BoostedPriority); err != nil {
 		cleanupCtx := context.WithoutCancel(ctx)
-		if !errors.Is(err, errAuthFileFieldsNotVerified) || h.livePriorityIs(cleanupCtx, client, rec, livePriority) {
-			if previous != nil {
-				_ = h.repo.SaveQuotaPriorityBoost(cleanupCtx, *previous)
-			} else {
-				_ = h.repo.DeleteQuotaPriorityBoost(cleanupCtx, rec.AuthIndex)
-			}
+		// When CPA's state cannot be read, a new boost keeps its record: skipping one week's
+		// boost is safer than stacking a second boost on one that did land.
+		if previous != nil {
+			_ = h.repo.SaveQuotaPriorityBoost(cleanupCtx, *previous)
+		} else if h.livePriorityIs(cleanupCtx, client, rec, rec.OriginalPriority) {
+			_ = h.repo.DeleteQuotaPriorityBoost(cleanupCtx, rec.AuthIndex)
 		}
 		h.recordPriorityBoostWriteFailure(cleanupCtx, "quota.priority_boost.apply", rec, err)
 		return false
@@ -300,7 +326,7 @@ func (h *Handler) restorePriorityBoost(
 	if err := h.flushCoordinatorUnderProviderGate(ctx); err != nil {
 		return false
 	}
-	if !h.livePriorityIs(ctx, client, rec, rec.BoostedPriority) {
+	if !h.storedBoostIs(ctx, rec.AuthIndex, &rec) || !h.livePriorityIs(ctx, client, rec, rec.BoostedPriority) {
 		return false
 	}
 

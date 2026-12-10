@@ -37,11 +37,11 @@ export function isValidPriorityBoostDelta(value: unknown): value is number {
 export function parseQuotaPriorityBoost(raw: unknown): QuotaPriorityBoostSettings | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const obj = raw as Record<string, unknown>;
-  const enabled = obj.enabled === undefined ? false : obj.enabled;
+  const enabled = obj.enabled ?? false;
   if (typeof enabled !== 'boolean') return undefined;
-  const windowHours = obj.window_hours === undefined ? PRIORITY_BOOST_DEFAULT_WINDOW_HOURS : obj.window_hours;
+  const windowHours = obj.window_hours ?? PRIORITY_BOOST_DEFAULT_WINDOW_HOURS;
   if (!isValidPriorityBoostWindowHours(windowHours)) return undefined;
-  const priorityDelta = obj.priority_delta === undefined ? PRIORITY_BOOST_DEFAULT_DELTA : obj.priority_delta;
+  const priorityDelta = obj.priority_delta ?? PRIORITY_BOOST_DEFAULT_DELTA;
   if (!isValidPriorityBoostDelta(priorityDelta)) return undefined;
   return {
     enabled,

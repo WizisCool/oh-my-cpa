@@ -25,6 +25,7 @@ type priorityBoostFixture struct {
 	files                []map[string]any
 	calls                []map[string]any
 	ignorePriorityWrites bool
+	garbleWriteResponses bool
 }
 
 func (f *priorityBoostFixture) priorityOf(authIndex string) (int, bool) {
@@ -91,7 +92,12 @@ func newPriorityBoostTestEnv(t *testing.T, fixture *priorityBoostFixture, now ti
 					}
 				}
 			}
+			isGarbled := fixture.garbleWriteResponses
 			fixture.mu.Unlock()
+			if isGarbled {
+				_, _ = writer.Write([]byte(`{"status":`))
+				return
+			}
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 		default:
 			writer.WriteHeader(http.StatusNotFound)
@@ -166,7 +172,7 @@ func saveWeeklyQuotaSnapshot(t *testing.T, repo *repository.Repository, authInde
 
 func TestQuotaPriorityBoostPreferenceValidation(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	_, appServer, httpClient := newPriorityBoostTestEnv(t, &priorityBoostFixture{}, now)
+	handler, appServer, httpClient := newPriorityBoostTestEnv(t, &priorityBoostFixture{}, now)
 
 	for _, invalid := range []string{
 		`{"enabled":true,"window_hours":0}`,
@@ -198,6 +204,25 @@ func TestQuotaPriorityBoostPreferenceValidation(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("valid PUT status = %d, want 200", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest(http.MethodPut, appServer.URL+"/api/v1/preferences/"+repository.PreferenceQuotaPriorityBoost, strings.NewReader(`{"Enabled":true,"Window_Hours":12}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", appServer.URL)
+	resp, err = httpClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("mixed-case PUT status = %d, want 200", resp.StatusCode)
+	}
+	stored, _, err := handler.repo.GetPreference(context.Background(), repository.PreferenceQuotaPriorityBoost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings := quota.ResolvePriorityBoostSettings(stored, true); !settings.Enabled || settings.WindowHours != 12 {
+		t.Fatalf("stored %s resolves to %+v, want the enabled 12h policy that was accepted", stored, settings)
 	}
 }
 
@@ -394,6 +419,46 @@ func TestQuotaPriorityBoostLeavesPriorityChangedAfterRoundListing(t *testing.T) 
 	}
 	if priority, _ := fixture.priorityOf("codex-1"); priority != 70 {
 		t.Fatalf("priority = %d, want the operator's 70", priority)
+	}
+}
+
+func TestQuotaPriorityBoostKeepsOwnershipWhenAppliedWriteAnswersUnreadably(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	fixture := &priorityBoostFixture{
+		files: []map[string]any{
+			{"name": "acc1.json", "auth_index": "codex-1", "type": "codex", "provider": "codex", "email": "1@example.com", "priority": 0},
+		},
+		garbleWriteResponses: true,
+	}
+	handler, _, _ := newPriorityBoostTestEnv(t, fixture, now)
+	ctx := context.Background()
+	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoRefresh, `{"interval_minutes":0,"refresh_on_reset":false}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaPriorityBoost, `{"enabled":true,"window_hours":24,"priority_delta":10}`); err != nil {
+		t.Fatal(err)
+	}
+	saveWeeklyQuotaSnapshot(t, handler.repo, "codex-1", "codex", 10, now.Add(10*time.Hour).UnixMilli(), now.UnixMilli())
+
+	if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.PriorityBoosted != 1 {
+		t.Fatalf("garbled boost round = %+v, err=%v", round, err)
+	}
+	fixture.mu.Lock()
+	fixture.garbleWriteResponses = false
+	fixture.mu.Unlock()
+	if _, err := handler.runQuotaAutoRefreshRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if priority, _ := fixture.priorityOf("codex-1"); priority != 10 {
+		t.Fatalf("priority = %d, want a single boost to 10", priority)
+	}
+
+	handler.nowFn = func() time.Time { return now.Add(11 * time.Hour) }
+	if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.PriorityRestored != 1 {
+		t.Fatalf("post-reset round = %+v, err=%v", round, err)
+	}
+	if priority, _ := fixture.priorityOf("codex-1"); priority != 0 {
+		t.Fatalf("priority after reset = %d, want original 0", priority)
 	}
 }
 

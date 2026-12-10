@@ -105,6 +105,7 @@ export function RoutingPage() {
   const boardQuery = useQuery({ queryKey: ROUTING_QUERY_KEY, queryFn: () => api.getRouting(), staleTime: 0, refetchOnMount: 'always' });
   const [baseline, setBaseline] = React.useState<RoutingBoard | null>(null);
   const [draft, setDraft] = React.useState<RoutingDraft | null>(null);
+  const [isBoostPolicyDirty, setIsBoostPolicyDirty] = React.useState(false);
   const [landedKey, setLandedKey] = React.useState<string | null>(null);
   const [announcement, setAnnouncement] = React.useState('');
   const [lensModel, setLensModel] = React.useState<string | undefined>(undefined);
@@ -343,7 +344,7 @@ export function RoutingPage() {
   };
 
   const isEditingDisabled = applyMutation.isPending || isAwaitingReadback;
-  const shouldProtectDraft = isDirty || isEditingDisabled;
+  const shouldProtectDraft = isDirty || isEditingDisabled || isBoostPolicyDirty;
   const routeBlocker = useBlocker(({ currentLocation, nextLocation }) => (
     shouldProtectDraft && currentLocation.pathname !== nextLocation.pathname
   ));
@@ -468,8 +469,9 @@ export function RoutingPage() {
             onOpenReleaseSession={() => setIsReleaseSessionOpen(true)}
           />
           <PriorityBoostPanel
-            members={baseline.members}
+            members={(latest ?? baseline).members}
             displayName={displayName}
+            onDirtyChange={setIsBoostPolicyDirty}
           />
         </aside>
       </div>

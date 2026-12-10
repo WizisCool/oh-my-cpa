@@ -215,8 +215,14 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 		}
 	}
 	if key == repository.PreferenceQuotaPriorityBoost {
-		if _, err := quota.ParsePriorityBoostSettings(body); err != nil {
+		settings, err := quota.ParsePriorityBoostSettings(body)
+		if err != nil {
 			writeError(writer, http.StatusBadRequest, quota.ErrInvalidPriorityBoostSettings.Error())
+			return
+		}
+		// Decoding matches field names case-insensitively; the background loop reads exact keys.
+		if body, err = json.Marshal(settings); err != nil {
+			writeInternalError(writer, fmt.Errorf("encode quota priority boost: %w", err))
 			return
 		}
 	}
