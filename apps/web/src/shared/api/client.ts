@@ -1912,8 +1912,12 @@ export const api = {
     board: RankingBoard,
     period: RankingPeriod,
     refresh = false,
+    limit?: number,
+    offset?: number,
   ): Promise<RankingLeaderboardResponse> {
     const params = new URLSearchParams({ board, period });
+    if (limit !== undefined && limit > 0) params.set('limit', String(limit));
+    if (offset !== undefined && offset > 0) params.set('offset', String(offset));
     if (refresh) params.set('refresh', 'true');
     return request<RankingLeaderboardResponse>(`/management/ranking/leaderboard?${params.toString()}`, {
       method: 'GET',

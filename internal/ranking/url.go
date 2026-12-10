@@ -153,6 +153,10 @@ func resolveServiceTarget(ctx context.Context, target *url.URL, resolver *net.Re
 }
 
 func buildScopedHTTPClient(ctx context.Context, baseTransport http.RoundTripper, serviceURL string, allowSameOriginRedirects bool, timeout time.Duration) (*http.Client, error) {
+	return buildScopedHTTPClientWithPooling(ctx, baseTransport, serviceURL, allowSameOriginRedirects, timeout, false)
+}
+
+func buildScopedHTTPClientWithPooling(ctx context.Context, baseTransport http.RoundTripper, serviceURL string, allowSameOriginRedirects bool, timeout time.Duration, keepAlive bool) (*http.Client, error) {
 	normalized, err := ValidateAndNormalizeServiceURL(serviceURL)
 	if err != nil {
 		return nil, err
@@ -165,12 +169,11 @@ func buildScopedHTTPClient(ctx context.Context, baseTransport http.RoundTripper,
 		timeout = defaultHTTPTimeout
 	}
 
-	// Each client serves one operation and is then dropped, so it keeps no idle connections behind.
 	var transport http.RoundTripper
 	if baseTransport != nil {
 		if concrete, ok := baseTransport.(*http.Transport); ok {
 			cloned := concrete.Clone()
-			cloned.DisableKeepAlives = true
+			configureScopedTransport(cloned, keepAlive)
 			if err := applyTransportGuards(ctx, cloned, target); err != nil {
 				return nil, err
 			}
@@ -181,7 +184,7 @@ func buildScopedHTTPClient(ctx context.Context, baseTransport http.RoundTripper,
 		}
 	} else {
 		cloned := http.DefaultTransport.(*http.Transport).Clone()
-		cloned.DisableKeepAlives = true
+		configureScopedTransport(cloned, keepAlive)
 		if err := applyTransportGuards(ctx, cloned, target); err != nil {
 			return nil, err
 		}
@@ -206,6 +209,18 @@ func buildScopedHTTPClient(ctx context.Context, baseTransport http.RoundTripper,
 		Timeout:       timeout,
 		CheckRedirect: redirectPolicy,
 	}, nil
+}
+
+func configureScopedTransport(cloned *http.Transport, keepAlive bool) {
+	if !keepAlive {
+		// One-shot clients (e.g. plaintext HTTP with per-request DNS pinning) keep no idle connections behind.
+		cloned.DisableKeepAlives = true
+		return
+	}
+	cloned.DisableKeepAlives = false
+	cloned.MaxIdleConns = 16
+	cloned.MaxIdleConnsPerHost = 8
+	cloned.IdleConnTimeout = 60 * time.Second
 }
 
 func applyTransportGuards(ctx context.Context, transport *http.Transport, target *url.URL) error {

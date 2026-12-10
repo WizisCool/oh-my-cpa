@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
   BOARD_METRIC_KIND,
+  RANKING_PAGE_SIZE,
   computePreviewModelShares,
   computeRankingMetricRatio,
+  createRankingMetricRatioFn,
   describeRankingRollover,
   describeRankingWindow,
   filterRankingEntries,
@@ -18,6 +20,8 @@ import {
   formatRankingUTCDay,
   indexRankingReadings,
   isRankingBoard,
+  mergeRankingLeaderboardPages,
+  nextRankingPageOffset,
   rankingNeighborGap,
   rankingTopPercent,
   isRankingPeriod,
@@ -260,4 +264,63 @@ test('resolveRankingClient resolves known client slugs including ECPA aliases an
   assert.equal(resolveRankingClient('ecpa'), ecpa);
   assert.equal(resolveRankingClient('homelab-panel'), undefined);
   assert.equal(resolveRankingClient('toString'), undefined);
+});
+
+test('rankingNeighborGap supports fallback neighbor on top-50 sliced boards and ratio factory matches computeRankingMetricRatio', () => {
+  assert.equal(RANKING_PAGE_SIZE, 50);
+  const entry = (client_id: string, rank: number, metric: string): RankingLeaderboardEntry => ({
+    rank, client_id, display_name: client_id, avatar_id: '1', metric,
+  });
+  const top50 = Array.from({ length: 50 }, (_, i) => entry(`c_${i + 1}`, i + 1, String((100 - i) * 1000)));
+  const mine = entry('c_75', 75, '25000');
+  const above = entry('c_74', 74, '26000');
+  assert.deepEqual(rankingNeighborGap(top50, 'c_75', 'usage', mine, above), {
+    kind: 'behind',
+    neighbor: above,
+    gap: '1000',
+  });
+  assert.equal(rankingNeighborGap(top50, 'c_75', 'usage', mine, null), null);
+
+  const usageRatio = createRankingMetricRatioFn('usage', '2305843009213693952');
+  assert.equal(usageRatio('1152921504606846976'), computeRankingMetricRatio('1152921504606846976', 'usage', '2305843009213693952'));
+  const costRatio = createRankingMetricRatioFn('cost', '1234.50');
+  assert.equal(costRatio('617.25'), 0.5);
+  const ttftRatio = createRankingMetricRatioFn('ttft', '200.00');
+  assert.equal(ttftRatio('400.00'), 0.5);
+});
+
+test('nextRankingPageOffset and mergeRankingLeaderboardPages handle paged infinite scroll, shifted ranks, and static exports', () => {
+  const mkEntry = (rank: number, id = `c_${rank}`): RankingLeaderboardEntry => ({
+    rank, client_id: id, display_name: id, avatar_id: '1', metric: String((200 - rank) * 100),
+  });
+  const mkPage = (entries: RankingLeaderboardEntry[], total: number): RankingLeaderboardResponse => ({
+    board: 'usage',
+    period: 'today',
+    start: '2026-04-20',
+    end: '2026-04-21',
+    generated_at: '2026-04-20T12:00:00Z',
+    total_entries: total,
+    entries,
+  });
+
+  const page0 = mkPage(Array.from({ length: 50 }, (_, i) => mkEntry(i + 1)), 120);
+  assert.equal(nextRankingPageOffset(page0, [page0], 0, 50), 50);
+
+  // Page 1 overlaps client c_50 due to rank shift between fetches; merge deduplicates cleanly.
+  const page1 = mkPage([mkEntry(50, 'c_50'), ...Array.from({ length: 49 }, (_, i) => mkEntry(i + 51))], 120);
+  assert.equal(nextRankingPageOffset(page1, [page0, page1], 50, 50), 100);
+  const merged = mergeRankingLeaderboardPages([page0, page1]);
+  assert.equal(merged?.entries.length, 99);
+  assert.equal(merged?.total_entries, 120);
+
+  // Short final page stops infinite scroll.
+  const page2 = mkPage(Array.from({ length: 20 }, (_, i) => mkEntry(i + 101)), 120);
+  assert.equal(nextRankingPageOffset(page2, [page0, page1, page2], 100, 50), undefined);
+
+  // Static/demo response returning all rows at once stops on page 0.
+  const demoFull = mkPage(Array.from({ length: 50 }, (_, i) => mkEntry(i + 1)), 50);
+  assert.equal(nextRankingPageOffset(demoFull, [demoFull], 0, 50), undefined);
+
+  // Guard against mock/static server that repeats page 0 despite offset.
+  assert.equal(nextRankingPageOffset(page0, [page0, page0], 50, 50), undefined);
 });

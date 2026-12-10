@@ -62,7 +62,9 @@ function useGapTag(board: RankingPrimaryBoard, gap: RankingNeighborGap | null) {
 interface RankingMyStandingProps {
   board: RankingPrimaryBoard;
   entries: readonly RankingLeaderboardEntry[];
+  totalEntries?: number;
   entry: RankingLeaderboardEntry;
+  neighbor?: RankingLeaderboardEntry | null;
   onLocate: () => void;
 }
 
@@ -71,13 +73,16 @@ interface RankingMyStandingProps {
  * list's own coin, the reading, the race to the place above (with the face of the seat they are
  * chasing) and how far up the board they stand. Pressing it brings their row into view below.
  */
-export const RankingMyStanding: React.FC<RankingMyStandingProps> = ({ board, entries, entry, onLocate }) => {
+export const RankingMyStanding: React.FC<RankingMyStandingProps> = React.memo(({ board, entries, totalEntries, entry, neighbor, onLocate }) => {
   const { t } = useI18n();
   const format = useRankingFormat();
-  const gap = rankingNeighborGap(entries, entry.client_id, board);
+  const gap = React.useMemo(
+    () => rankingNeighborGap(entries, entry.client_id, board, entry, neighbor),
+    [board, entries, entry, neighbor],
+  );
   const gapTag = useGapTag(board, gap);
   const reading = format(board, entry.metric);
-  const top = rankingTopPercent(entry.rank, entries.length);
+  const top = rankingTopPercent(entry.rank, totalEntries ?? entries.length);
   const place = entry.rank <= 3 ? entry.rank : undefined;
   // A phone gives the banner two rows, so the face can stand as tall as both lines beside it.
   const isPhone = useIsPhoneViewport();
@@ -128,7 +133,7 @@ export const RankingMyStanding: React.FC<RankingMyStandingProps> = ({ board, ent
       </span>
     </button>
   );
-};
+});
 
 interface RankingSeatDrawerProps {
   /** The seat opened, from any board, or null while closed; it names who, not where they stand. */
@@ -154,7 +159,7 @@ interface RankingSeatDrawerProps {
  * metal, a bar against the board's leader and how far up the board that place is. The list keeps
  * one figure per seat; this is where the rest live. Another board's card opens that board.
  */
-export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
+export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = React.memo(({
   entry,
   board,
   readings,
@@ -299,4 +304,4 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
       )}
     </AppDrawer>
   );
-};
+});

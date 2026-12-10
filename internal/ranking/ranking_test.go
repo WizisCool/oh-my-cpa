@@ -1702,3 +1702,103 @@ func TestRankingLeaderboardRevalidationsAnsweringOutOfOrderKeepTheNewestCopy(t *
 		requireLeaderboard(t, "read after clearing", <-done, "200", `"ranking-two"`)
 	})
 }
+
+func TestRankingSingleflightAndAvatarLRUCache(t *testing.T) {
+	t.Parallel()
+	gate, url := newLeaderboardGate(t)
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	serverID, ingestActive := testServerID, true
+	svc, _ := setupTestRankingService(t, url, &now, &serverID, &ingestActive)
+
+	// Multiple concurrent cold callers collapse into a single upstream request.
+	const callers = 8
+	results := make(chan leaderboardResult, callers)
+	for range callers {
+		go func() {
+			snap, _, err := svc.GetLeaderboardSnapshot(context.Background(), BoardCost, PeriodToday, false)
+			var lb LeaderboardResponse
+			if snap != nil {
+				lb = snap.Data
+			}
+			results <- leaderboardResult{lb, err}
+		}()
+	}
+	arrival := <-gate.arrivals
+	close(arrival.release)
+	for range callers {
+		requireLeaderboard(t, "singleflight caller", <-results, "100", `"ranking-one"`)
+	}
+	if calls := gate.calls.Load(); calls != 1 {
+		t.Fatalf("concurrent cold callers triggered %d upstream fetches, want 1", calls)
+	}
+
+	// Avatar LRU cache evicts the least-recently-used entry instead of wiping the whole cache.
+	lru := newAvatarLRUCache(2, 1024)
+	lru.Set("a", AvatarImage{Data: []byte("aaa")})
+	lru.Set("b", AvatarImage{Data: []byte("bbb")})
+	if _, ok := lru.Get("a"); !ok {
+		t.Fatal("expected key a in LRU")
+	}
+	lru.Set("c", AvatarImage{Data: []byte("ccc")})
+	if _, ok := lru.Get("b"); ok {
+		t.Fatal("expected least-recently-used key b to be evicted")
+	}
+	if _, ok := lru.Get("a"); !ok {
+		t.Fatal("expected recently accessed key a to stay cached")
+	}
+	if _, ok := lru.Get("c"); !ok {
+		t.Fatal("expected newly inserted key c to stay cached")
+	}
+}
+
+func BenchmarkRankingLeaderboardSnapshotWarm(b *testing.B) {
+	entries := make([]LeaderboardEntry, 2000)
+	for i := range entries {
+		entries[i] = LeaderboardEntry{
+			Rank:             i + 1,
+			ClientID:         strconv.Itoa(10000 + i),
+			DisplayName:      fmt.Sprintf("Participant-%04d", i+1),
+			AvatarID:         strconv.Itoa((i % 12) + 1),
+			ReportingClients: []string{"oh-my-cpa"},
+			Metric:           strconv.Itoa((2000 - i) * 1234567),
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"bench-etag"`)
+		_ = json.NewEncoder(w).Encode(LeaderboardResponse{
+			Board: BoardUsage, Period: PeriodToday, Start: "2026-06-15", GeneratedAt: "2026-06-15T12:00:00Z",
+			Entries: entries,
+		})
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	db, err := repository.Open(ctx, fmt.Sprintf("file:omc_ranking_bench_%d?mode=memory&cache=shared", rankingTestDBCounter.Add(1)))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	repo := repository.New(db)
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	svc, err := NewService(Options{
+		Repo:       repo,
+		ServiceURL: srv.URL,
+		Now:        func() time.Time { return now },
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, _, err := svc.GetLeaderboardSnapshot(ctx, BoardUsage, PeriodToday, false); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for b.Loop() {
+		snap, _, err := svc.GetLeaderboardSnapshot(ctx, BoardUsage, PeriodToday, false)
+		if err != nil || len(snap.Data.Entries) != 2000 {
+			b.Fatalf("unexpected snapshot: err=%v", err)
+		}
+	}
+}

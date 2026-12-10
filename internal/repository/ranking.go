@@ -162,6 +162,77 @@ func DecryptRankingSecret(cipher *appcrypto.Cipher, cfg RankingConfig) (string, 
 	return secret, nil
 }
 
+// RankingBinding holds the non-secret seat identity needed to annotate public
+// leaderboards without decoding encrypted writer credentials on every read.
+type RankingBinding struct {
+	ServiceURL    string
+	ClientID      string
+	HasCredential bool
+	HasPending    bool
+}
+
+func (r *Repository) invalidateRankingBinding() {
+	if r == nil {
+		return
+	}
+	r.rankingBindingMu.Lock()
+	r.rankingBindingGen++
+	r.rankingBinding.Store(nil)
+	r.rankingBindingMu.Unlock()
+}
+
+// GetRankingBinding returns the non-secret seat identity for public leaderboard
+// requests using a write-invalidated process cache to avoid repeating SQLite
+// reads across bursty leaderboard queries.
+func (r *Repository) GetRankingBinding(ctx context.Context) (RankingBinding, error) {
+	if r == nil || r.SQL() == nil {
+		return RankingBinding{}, errors.New("repository is not initialized")
+	}
+	if cached := r.rankingBinding.Load(); cached != nil {
+		return *cached, nil
+	}
+	r.rankingBindingMu.Lock()
+	if cached := r.rankingBinding.Load(); cached != nil {
+		r.rankingBindingMu.Unlock()
+		return *cached, nil
+	}
+	gen := r.rankingBindingGen
+	r.rankingBindingMu.Unlock()
+	var (
+		binding    RankingBinding
+		hasCredInt int
+		hasPendInt int
+	)
+	err := r.SQL().QueryRowContext(ctx, `
+		SELECT service_url, client_id,
+		       CASE WHEN credential_ciphertext IS NOT NULL AND length(credential_ciphertext) > 0
+		                 AND credential_nonce IS NOT NULL AND length(credential_nonce) > 0
+		            THEN 1 ELSE 0 END,
+		       CASE WHEN pending_request_id <> '' THEN 1 ELSE 0 END
+		FROM usage_ranking_config
+		WHERE id = 1`).Scan(
+		&binding.ServiceURL, &binding.ClientID, &hasCredInt, &hasPendInt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		binding = RankingBinding{ServiceURL: DefaultRankingServiceURL}
+	} else if err != nil {
+		return RankingBinding{}, fmt.Errorf("read usage ranking binding: %w", err)
+	} else {
+		if strings.TrimSpace(binding.ServiceURL) == "" {
+			binding.ServiceURL = DefaultRankingServiceURL
+		}
+		binding.HasCredential = hasCredInt == 1
+		binding.HasPending = hasPendInt == 1
+	}
+	r.rankingBindingMu.Lock()
+	if r.rankingBindingGen == gen {
+		copyBinding := binding
+		r.rankingBinding.Store(&copyBinding)
+	}
+	r.rankingBindingMu.Unlock()
+	return binding, nil
+}
+
 // GetRankingConfig reads the stored participation configuration, returning
 // DefaultRankingConfig when the deployment has never configured ranking.
 func (r *Repository) GetRankingConfig(ctx context.Context) (RankingConfig, error) {
@@ -298,6 +369,7 @@ func (r *Repository) SaveRankingConfig(ctx context.Context, cfg RankingConfig, e
 	if affected != 1 {
 		return 0, ErrRankingConfigConflict
 	}
+	r.invalidateRankingBinding()
 	return expectedRevision + 1, nil
 }
 
@@ -356,6 +428,7 @@ func (r *Repository) UpsertRankingConfig(ctx context.Context, cfg RankingConfig)
 	if err != nil {
 		return 0, fmt.Errorf("upsert usage ranking config: %w", err)
 	}
+	r.invalidateRankingBinding()
 	return newRevision, nil
 }
 
@@ -419,6 +492,7 @@ func (r *Repository) ResetRankingState(ctx context.Context, serviceURL string) (
 	if err := tx.Commit(); err != nil {
 		return RankingConfig{}, fmt.Errorf("commit reset ranking state: %w", err)
 	}
+	r.invalidateRankingBinding()
 	return RankingConfig{
 		ServiceURL:         serviceURL,
 		ReportingEnabled:   false,
