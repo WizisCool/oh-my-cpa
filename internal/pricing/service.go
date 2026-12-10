@@ -108,6 +108,12 @@ const listPriceCacheTTL = time.Hour
 // next attempt. The stored snapshot stays in use meanwhile.
 const listPriceRetryInterval = 15 * time.Minute
 
+// DefaultCatalogRefreshInterval is the fallback cadence for periodic CPA model
+// catalog reconciliation in Run when no explicit override is configured.
+const DefaultCatalogRefreshInterval = 30 * time.Minute
+
+const forceSyncCoalesceWindow = 150 * time.Millisecond
+
 // Service keeps the current CPA catalog and its prices fresh with zero operator
 // setup. Catalog changes are coalesced, custom rows win, links are honoured, and
 // failed discovery keeps the last complete catalog and good prices.
@@ -121,21 +127,31 @@ type Service struct {
 	autoSyncIntervalHours int64
 	clock                 func() time.Time
 
-	mu              sync.Mutex
-	running         bool
-	stopped         bool
-	wakeCh          chan struct{}
-	pending         bool
-	force           bool
-	rootCtx         context.Context
-	workers         sync.WaitGroup
-	syncMu          sync.Mutex
-	catalogStoreMu  sync.Mutex
-	catalogMu       sync.Mutex
-	cachedCatalog   *Catalog
-	cachedAt        time.Time
-	catalogGen      uint64
-	endpointChecked map[string]bool
+	mu                     sync.Mutex
+	running                bool
+	cooldownWaiting        bool
+	stopped                bool
+	wakeCh                 chan struct{}
+	triggerWakeCh          chan struct{}
+	pending                bool
+	force                  bool
+	firstPendingAt         time.Time
+	lastNotifyAt           time.Time
+	forceSince             time.Time
+	lastCatalogSyncAt      time.Time
+	notifyDebounce         time.Duration
+	notifyCooldown         time.Duration
+	catalogRefreshInterval time.Duration
+	catalogIntervalSet     bool
+	rootCtx                context.Context
+	workers                sync.WaitGroup
+	syncMu                 sync.Mutex
+	catalogStoreMu         sync.Mutex
+	catalogMu              sync.Mutex
+	cachedCatalog          *Catalog
+	cachedAt               time.Time
+	catalogGen             uint64
+	endpointChecked        map[string]bool
 	// catalogLookup is the lookup that built the cached catalog. A save that reuses
 	// that catalog reuses its answers too: without this, a model found to have no
 	// maker endpoint while the list prices were unreachable would look like one whose
@@ -167,13 +183,56 @@ func NewService(store Store, fetcher Fetcher, logger *slog.Logger) *Service {
 		fetcher = NewOpenRouterClient()
 	}
 	return &Service{
-		store:                 store,
-		fetcher:               fetcher,
-		logger:                logger,
-		interval:              24 * time.Hour,
-		autoSyncIntervalHours: 24,
-		clock:                 time.Now,
-		wakeCh:                make(chan struct{}, 1),
+		store:                  store,
+		fetcher:                fetcher,
+		logger:                 logger,
+		interval:               24 * time.Hour,
+		autoSyncIntervalHours:  24,
+		clock:                  time.Now,
+		wakeCh:                 make(chan struct{}, 1),
+		triggerWakeCh:          make(chan struct{}, 1),
+		notifyDebounce:         forceSyncCoalesceWindow,
+		catalogRefreshInterval: DefaultCatalogRefreshInterval,
+	}
+}
+
+// SetNotifyPolicy configures the trailing debounce and minimum cooldown for
+// change-triggered NotifyModelsChanged refreshes. Explicit TriggerSync calls
+// always bypass cooldown.
+func (s *Service) SetNotifyPolicy(debounce, cooldown time.Duration) {
+	if s == nil {
+		return
+	}
+	if debounce <= 0 {
+		debounce = forceSyncCoalesceWindow
+	}
+	if cooldown < 0 {
+		cooldown = 0
+	}
+	s.mu.Lock()
+	s.notifyDebounce = debounce
+	s.notifyCooldown = cooldown
+	s.mu.Unlock()
+	select {
+	case s.triggerWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+// SetCatalogRefreshInterval sets the periodic fallback catalog reconciliation
+// interval used by Run. Zero disables the periodic fallback while preserving
+// startup sync, NotifyModelsChanged triggers, and scheduled OpenRouter syncs.
+func (s *Service) SetCatalogRefreshInterval(interval time.Duration) {
+	if s == nil || interval < 0 {
+		return
+	}
+	s.mu.Lock()
+	s.catalogRefreshInterval = interval
+	s.catalogIntervalSet = true
+	s.mu.Unlock()
+	select {
+	case s.wakeCh <- struct{}{}:
+	default:
 	}
 }
 
@@ -272,30 +331,94 @@ func (s *Service) SetAutoSyncInterval(ctx context.Context, hours int64) error {
 	return nil
 }
 
-// IsRunning reports whether a sync is in flight right now.
+// IsRunning reports whether a sync is actively running or immediately queued
+// (not merely waiting out a background notification cooldown).
 func (s *Service) IsRunning() bool {
 	if s == nil {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.running
+	return s.running && !s.cooldownWaiting
 }
 
 // TriggerSync is an explicit price refresh. Configuration notifications use
-// NotifyModelsChanged: coalesced work is retained even during a running sync.
+// NotifyModelsChanged: bursts are debounced and rate-limited by cooldown, and
+// coalesced work is retained even during a running sync.
 func (s *Service) TriggerSync() bool    { return s.trigger(true) }
 func (s *Service) NotifyModelsChanged() { s.trigger(false) }
+
+func (s *Service) nextTriggerWaitLocked(now time.Time) (wait time.Duration, isCooldown bool) {
+	if s.force {
+		anchor := s.forceSince
+		if anchor.IsZero() {
+			anchor = now
+		}
+		wait = anchor.Add(forceSyncCoalesceWindow).Sub(now)
+		if wait < 0 {
+			wait = 0
+		}
+		return wait, false
+	}
+	debounce := s.notifyDebounce
+	if debounce <= 0 {
+		debounce = forceSyncCoalesceWindow
+	}
+	maxDebounce := debounce * 5
+	if debounce >= 500*time.Millisecond && maxDebounce < 10*time.Second {
+		maxDebounce = 10 * time.Second
+	}
+	lastNotify := s.lastNotifyAt
+	if lastNotify.IsZero() {
+		lastNotify = now
+	}
+	firstPending := s.firstPendingAt
+	if firstPending.IsZero() {
+		firstPending = lastNotify
+	}
+	due := lastNotify.Add(debounce)
+	if capDue := firstPending.Add(maxDebounce); due.After(capDue) {
+		due = capDue
+	}
+	if s.notifyCooldown > 0 && !s.lastCatalogSyncAt.IsZero() {
+		if cooldownDue := s.lastCatalogSyncAt.Add(s.notifyCooldown); cooldownDue.After(due) {
+			due = cooldownDue
+			isCooldown = true
+		}
+	}
+	wait = due.Sub(now)
+	if wait <= 0 {
+		return 0, false
+	}
+	return wait, isCooldown
+}
+
 func (s *Service) trigger(force bool) bool {
 	if s == nil || s.store == nil {
 		return false
 	}
+	now := s.clock()
 	s.mu.Lock()
+	wasBusy := s.running && !s.cooldownWaiting
+	if !s.pending {
+		s.firstPendingAt = now
+	}
 	s.pending = true
+	s.lastNotifyAt = now
+	if force && !s.force {
+		s.forceSince = now
+	}
 	s.force = s.force || force
 	if s.running {
+		if force && s.cooldownWaiting {
+			s.cooldownWaiting = false
+		}
+		select {
+		case s.triggerWakeCh <- struct{}{}:
+		default:
+		}
 		s.mu.Unlock()
-		return false
+		return force && !wasBusy
 	}
 	root := s.rootCtx
 	if root == nil {
@@ -305,38 +428,84 @@ func (s *Service) trigger(force bool) bool {
 		s.mu.Unlock()
 		return false
 	}
+	_, isCooldown := s.nextTriggerWaitLocked(now)
 	s.running = true
+	s.cooldownWaiting = isCooldown
 	s.workers.Add(1)
 	s.mu.Unlock()
-	go func() {
-		defer s.workers.Done()
+	go s.runTriggerWorker(root)
+	return true
+}
+
+func (s *Service) runTriggerWorker(root context.Context) {
+	defer s.workers.Done()
+	for {
 		for {
-			timer := time.NewTimer(150 * time.Millisecond)
-			select {
-			case <-root.Done():
-				timer.Stop()
-			case <-timer.C:
-			}
 			s.mu.Lock()
-			force := s.force
-			s.force = false
-			s.pending = false
-			s.mu.Unlock()
-			ctx, cancel := context.WithTimeout(root, 2*time.Minute)
-			if _, err := s.syncOnce(ctx, force); err != nil && !errors.Is(err, context.Canceled) {
-				s.logger.Warn("pricing sync failed", "error", err)
-			}
-			cancel()
-			s.mu.Lock()
-			if !s.pending || root.Err() != nil {
+			if root.Err() != nil || s.stopped {
 				s.running = false
+				s.cooldownWaiting = false
 				s.mu.Unlock()
 				return
 			}
+			wait, isCooldown := s.nextTriggerWaitLocked(s.clock())
+			s.cooldownWaiting = isCooldown
 			s.mu.Unlock()
+			if wait <= 0 {
+				break
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-root.Done():
+				timer.Stop()
+				s.mu.Lock()
+				s.running = false
+				s.cooldownWaiting = false
+				s.mu.Unlock()
+				return
+			case <-s.triggerWakeCh:
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+			case <-timer.C:
+			}
 		}
-	}()
-	return true
+
+		s.mu.Lock()
+		if root.Err() != nil || s.stopped {
+			s.running = false
+			s.cooldownWaiting = false
+			s.mu.Unlock()
+			return
+		}
+		force := s.force
+		s.force = false
+		s.forceSince = time.Time{}
+		s.pending = false
+		s.firstPendingAt = time.Time{}
+		s.cooldownWaiting = false
+		s.mu.Unlock()
+
+		ctx, cancel := context.WithTimeout(root, 2*time.Minute)
+		if _, err := s.syncOnce(ctx, force); err != nil && !errors.Is(err, context.Canceled) {
+			s.logger.Warn("pricing sync failed", "error", err)
+		}
+		cancel()
+
+		s.mu.Lock()
+		s.lastCatalogSyncAt = s.clock()
+		if !s.pending || root.Err() != nil || s.stopped {
+			s.running = false
+			s.cooldownWaiting = false
+			s.mu.Unlock()
+			return
+		}
+		_, s.cooldownWaiting = s.nextTriggerWaitLocked(s.clock())
+		s.mu.Unlock()
+	}
 }
 
 // Run keeps prices fresh without any operator setup. Errors never stop the
@@ -348,7 +517,16 @@ func (s *Service) Run(ctx context.Context) error {
 	s.mu.Lock()
 	s.rootCtx = ctx
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.stopped = true; s.mu.Unlock(); s.workers.Wait() }()
+	defer func() {
+		s.mu.Lock()
+		s.stopped = true
+		s.mu.Unlock()
+		select {
+		case s.triggerWakeCh <- struct{}{}:
+		default:
+		}
+		s.workers.Wait()
+	}()
 	if state, err := s.store.GetPricingSyncState(ctx, SourceOpenRouter); err == nil {
 		s.mu.Lock()
 		s.autoSyncIntervalHours = state.AutoSyncIntervalHours
@@ -358,33 +536,64 @@ func (s *Service) Run(ctx context.Context) error {
 		s.mu.Unlock()
 	}
 	s.TriggerSync()
-	catalogTicker := time.NewTicker(5 * time.Minute)
-	defer catalogTicker.Stop()
 
 	s.mu.Lock()
 	interval := s.interval
 	enabled := s.autoSyncIntervalHours > 0
+	catalogInterval := s.catalogRefreshInterval
+	if !s.catalogIntervalSet && catalogInterval <= 0 {
+		catalogInterval = DefaultCatalogRefreshInterval
+	}
 	s.mu.Unlock()
+
+	var catalogTicker *time.Ticker
+	var catalogTickerC <-chan time.Time
+	defer func() {
+		if catalogTicker != nil {
+			catalogTicker.Stop()
+		}
+	}()
+	if catalogInterval > 0 {
+		catalogTicker = time.NewTicker(catalogInterval)
+		catalogTickerC = catalogTicker.C
+	}
 
 	var ticker *time.Ticker
 	var tickerC <-chan time.Time
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
 	if enabled && interval > 0 {
 		ticker = time.NewTicker(interval)
 		tickerC = ticker.C
-		defer ticker.Stop()
 	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-catalogTicker.C:
+		case <-catalogTickerC:
 			s.NotifyModelsChanged()
 		case <-s.wakeCh:
 			s.mu.Lock()
 			newInterval := s.interval
 			newEnabled := s.autoSyncIntervalHours > 0
+			newCatalogInterval := s.catalogRefreshInterval
+			if !s.catalogIntervalSet && newCatalogInterval <= 0 {
+				newCatalogInterval = DefaultCatalogRefreshInterval
+			}
 			s.mu.Unlock()
+			if catalogTicker != nil {
+				catalogTicker.Stop()
+				catalogTicker = nil
+				catalogTickerC = nil
+			}
+			if newCatalogInterval > 0 {
+				catalogTicker = time.NewTicker(newCatalogInterval)
+				catalogTickerC = catalogTicker.C
+			}
 			if ticker != nil {
 				ticker.Stop()
 				ticker = nil

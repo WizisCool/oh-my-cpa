@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/agent"
@@ -641,4 +643,53 @@ func TestDeleteRoutingSessionAffinity(t *testing.T) {
 			t.Fatalf("audit failure must abort before calling CPA: %v", err)
 		}
 	})
+}
+
+func TestRoutingModelsReusesWatermarkCache(t *testing.T) {
+	t.Parallel()
+	var modelReads atomic.Int64
+	upstream := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v8/management/config":
+			w.Header().Set("ETag", `"routing-etag-1"`)
+			_, _ = w.Write([]byte(`{"routing":{"force-model-prefix":false}}`))
+		case "/v8/management/credentials":
+			_, _ = w.Write([]byte(`{"files":[{"name":"a.json","auth_index":"a","provider":"codex","updated_at":"2026-04-01T00:00:00Z"},{"name":"b.json","auth_index":"b","provider":"codex","updated_at":"2026-04-01T00:00:00Z"}]}`))
+		case "/v8/management/credentials/models":
+			modelReads.Add(1)
+			switch r.URL.Query().Get("name") {
+			case "a.json":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5-a"}]}`))
+			case "b.json":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5-b"}]}`))
+			default:
+				http.NotFound(w, r)
+			}
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer upstream.Close()
+
+	fixture := newProviderTestFixture(t)
+	pointPlaygroundAt(t, fixture.handler, upstream.URL)
+
+	for range 2 {
+		resp, payload := getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/management/routing/models")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /routing/models status=%d body=%s", resp.StatusCode, payload)
+		}
+		var dto routingModelsDTO
+		if err := json.Unmarshal(payload, &dto); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(dto.Models["credential:a.json"], []string{"gpt-5-a"}) ||
+			!slices.Equal(dto.Models["credential:b.json"], []string{"gpt-5-b"}) {
+			t.Fatalf("unexpected routing models: %+v", dto)
+		}
+	}
+	if modelReads.Load() != 2 {
+		t.Fatalf("routing models fetched %d times across 2 calls, want 2 (1 per credential)", modelReads.Load())
+	}
 }

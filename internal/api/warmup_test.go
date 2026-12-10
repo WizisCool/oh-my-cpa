@@ -1613,3 +1613,78 @@ func decodeWarmupStateWire(t *testing.T, resp *http.Response) warmup.StateView {
 	}
 	return state
 }
+
+func TestWarmupRoundOnlyResolvesEnabledTaskAccounts(t *testing.T) {
+	t.Parallel()
+	var (
+		modelReads    atomic.Int64
+		downloadReads atomic.Int64
+	)
+	const totalAccounts = 20
+	files := make([]map[string]any, totalAccounts)
+	for i := range totalAccounts {
+		files[i] = map[string]any{
+			"name":       fmt.Sprintf("codex-%02d.json", i),
+			"auth_index": fmt.Sprintf("idx-%02d", i),
+			"type":       "codex",
+			"provider":   "codex",
+			"status":     "active",
+			"updated_at": "2026-04-01T00:00:00Z",
+		}
+	}
+	server := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": files})
+		case "/v8/management/credentials/models":
+			modelReads.Add(1)
+			_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5.4-mini"}]}`))
+		case "/v8/management/credentials/download":
+			downloadReads.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+		case "/v8/management/config/oauth/model-alias":
+			w.Header().Set("ETag", `"warmup-etag-1"`)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer server.Close()
+
+	fixture := newProviderTestFixture(t)
+	pointPlaygroundAt(t, fixture.handler, server.URL)
+	ctx := context.Background()
+	now := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	fixture.handler.nowFn = func() time.Time { return now }
+
+	if err := fixture.handler.repo.WriteWarmupTask(ctx, warmupInstanceID, warmup.Task{
+		ID:        "task-only-one",
+		Name:      "Single Account",
+		Enabled:   true,
+		Provider:  "codex",
+		AuthIndex: "idx-00",
+		Account:   "codex-00.json",
+		Model:     "gpt-5.4-mini",
+		Trigger:   warmup.Trigger{Kind: "daily", Time: "23:59", TimeZone: "UTC"},
+		CreatedAt: warmup.FormatISO(now),
+		UpdatedAt: warmup.FormatISO(now),
+	}, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := fixture.handler.runCredentialWarmupRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if modelReads.Load() != 1 || downloadReads.Load() != 1 {
+		t.Fatalf("warmup round scanned unrelated accounts: models=%d downloads=%d, want 1/1", modelReads.Load(), downloadReads.Load())
+	}
+
+	// Second round hits the shared watermark cache with zero per-credential calls.
+	if err := fixture.handler.runCredentialWarmupRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if modelReads.Load() != 1 || downloadReads.Load() != 1 {
+		t.Fatalf("second warmup round missed watermark cache: models=%d downloads=%d, want 1/1", modelReads.Load(), downloadReads.Load())
+	}
+}

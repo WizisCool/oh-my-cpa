@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -219,11 +220,16 @@ func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *h
 	if files, err := client.AuthFiles(request.Context()); err == nil {
 		rawFiles = files.Files
 		if h.stateCoord != nil {
-			if envelope, coordErr := h.stateCoord.Read(request.Context()); coordErr == nil {
+			if envelope, coordErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) (map[string]pendingAuthFileStatus, error) {
+				if len(state.PendingAuthStatus) == 0 {
+					return nil, nil
+				}
+				return maps.Clone(state.PendingAuthStatus), nil
+			}); coordErr == nil {
 				stateVersion = envelope.Version
-				if len(envelope.Data.PendingAuthStatus) > 0 {
+				if len(envelope.Data) > 0 {
 					for idx := range rawFiles {
-						for _, pending := range envelope.Data.PendingAuthStatus {
+						for _, pending := range envelope.Data {
 							if rawFiles[idx].Name != pending.Name && rawFiles[idx].ID != pending.Name {
 								continue
 							}
@@ -242,8 +248,13 @@ func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *h
 			}
 		}
 	} else if h.stateCoord != nil {
-		if envelope, coordErr := h.stateCoord.Read(request.Context()); coordErr == nil && !envelope.Data.AuthFilesUnavailable {
-			rawFiles = envelope.Data.AuthFiles
+		if envelope, coordErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) ([]management.AuthFile, error) {
+			if state.AuthFilesUnavailable {
+				return nil, errStateSliceUnavailable
+			}
+			return management.CloneAuthFiles(state.AuthFiles), nil
+		}); coordErr == nil {
+			rawFiles = envelope.Data
 			stateVersion = envelope.Version
 		} else {
 			writeCPAFacadeError(writer, err)

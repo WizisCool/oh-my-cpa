@@ -64,6 +64,7 @@ func (c *Client) RuntimeConfigRevision(ctx context.Context) (string, error) {
 	if c == nil {
 		return "", errors.New("CPA client is not initialized")
 	}
+	readSeq := c.runtimeConfigReadSeq()
 	data, err := c.doV0Bytes(ctx, http.MethodGet, "/config", CONFIG_YAML_LIMIT)
 	if err != nil {
 		if IsMissingCapability(err) {
@@ -82,5 +83,7 @@ func (c *Client) RuntimeConfigRevision(ctx context.Context) (string, error) {
 		return "", errors.New("fingerprint CPA runtime configuration")
 	}
 	sum := sha256.Sum256(canonical)
-	return hex.EncodeToString(sum[:]), nil
+	digest := hex.EncodeToString(sum[:])
+	c.observeRuntimeConfigRevision(digest, readSeq)
+	return digest, nil
 }

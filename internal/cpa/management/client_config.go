@@ -72,6 +72,12 @@ func (c *Client) ConfigScalars(ctx context.Context) (ConfigScalarsDTO, error) {
 	if err != nil {
 		return ConfigScalarsDTO{}, err
 	}
+	return ConfigScalarsFromView(view), nil
+}
+
+// ConfigScalarsFromView projects scalar settings from an already-fetched v8
+// configuration view so callers reading multiple slices avoid a second GET /config.
+func ConfigScalarsFromView(view map[string]any) ConfigScalarsDTO {
 	read := func(key string) any {
 		def := knownScalars[key]
 		if value, ok := ValueAt(view, def.Path); ok && value != nil {
@@ -94,7 +100,7 @@ func (c *Client) ConfigScalars(ctx context.Context) (ConfigScalarsDTO, error) {
 		MaxRetryInterval:       int64Value(read("max_retry_interval")),
 		MaxRetryCredentials:    int64Value(read("max_retry_credentials")),
 		UsageStatisticsEnabled: boolValue(read("usage_statistics_enabled")),
-	}, nil
+	}
 }
 
 // KnownScalarKeys returns a copy of all supported scalar configuration keys.
@@ -186,6 +192,7 @@ func (c *Client) ConfigView(ctx context.Context) (map[string]any, ResponseMeta, 
 	if c == nil {
 		return nil, ResponseMeta{}, errors.New("CPA client is not initialized")
 	}
+	readSeq := c.runtimeConfigReadSeq()
 	var response map[string]any
 	meta, err := c.DoJSONWithMeta(ctx, http.MethodGet, "/config", &response)
 	if err != nil {
@@ -194,6 +201,7 @@ func (c *Client) ConfigView(ctx context.Context) (map[string]any, ResponseMeta, 
 	if response == nil {
 		response = map[string]any{}
 	}
+	c.observeConfigETagIfSeq(meta.Header.Get("ETag"), readSeq)
 	return response, meta, nil
 }
 
@@ -211,11 +219,15 @@ func (c *Client) ConfigYAMLWithMeta(ctx context.Context) (string, ResponseMeta, 
 	if c == nil {
 		return "", ResponseMeta{}, errors.New("CPA client is not initialized")
 	}
+	readSeq := c.runtimeConfigReadSeq()
 	request, err := c.newRequest(ctx, http.MethodGet, "/config.yaml", nil, "")
 	if err != nil {
 		return "", ResponseMeta{}, err
 	}
 	data, meta, err := c.doBytes(request, CONFIG_YAML_LIMIT)
+	if err == nil {
+		c.observeConfigETagIfSeq(meta.Header.Get("ETag"), readSeq)
+	}
 	return string(data), meta, err
 }
 
@@ -267,6 +279,7 @@ func (c *Client) ConfigETagCheck(ctx context.Context, expectedETag string) (Conf
 	if err != nil {
 		return ConfigETagCheckResult{}, err
 	}
+	readSeq := c.runtimeConfigReadSeq()
 	expectedETag = strings.TrimSpace(expectedETag)
 	hasStrongExpected := IsStrongETag(expectedETag)
 	if hasStrongExpected {
@@ -315,6 +328,7 @@ func (c *Client) ConfigETagCheck(ctx context.Context, expectedETag string) (Conf
 	if !IsStrongETag(respETag) || !hasStrongExpected {
 		return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
 	}
+	c.observeConfigETagIfSeq(respETag, readSeq)
 	return ConfigETagCheckResult{
 		Changed:  respETag != expectedETag,
 		Reliable: true,
@@ -396,9 +410,13 @@ func (c *Client) writeConfigAt(ctx context.Context, method, endpoint string, dat
 		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusPreconditionFailed {
 			return meta, fmt.Errorf("%w: %w", ErrConfigChanged, err)
 		}
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateCredentialModelsAfterConfigWrite("")
+		}
 		return meta, err
 	}
 	*version = meta.Header.Get("ETag")
+	c.invalidateCredentialModelsAfterConfigWrite(*version)
 	if observe, ok := ctx.Value(configWriteObserverKey{}).(func(string)); ok {
 		observe(*version)
 	}

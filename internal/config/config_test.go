@@ -84,6 +84,7 @@ func clearConfigEnv(t *testing.T) {
 		"OMCPA_CPA_MANAGEMENT_KEY", "OMCPA_TRUSTED_PROXY_CIDRS", DemoModeEnv, "PORT",
 		"OMCPA_UPDATE_CHECK_ENABLED", "OMCPA_OMC_REPO", "OMCPA_CPA_REPO", DefaultLanguageEnv,
 		"OMCPA_RANKING_SERVICE_URL", "OMCPA_SQLITE_CACHE_SIZE_MB", "OMCPA_SQLITE_MMAP_SIZE_MB",
+		"OMCPA_MODEL_PROVENANCE_INTERVAL", "OMCPA_PRICING_CATALOG_INTERVAL", "OMCPA_CATALOG_REFRESH_COOLDOWN",
 	} {
 		t.Setenv(name, "")
 	}
@@ -513,5 +514,37 @@ func TestResolveBuildInfo(t *testing.T) {
 	multiline := resolveBuildInfo("v1.0.0\r\ninjected\x1b[31m", "7df56074", "2026-11-17T02:10:49Z", noBuildInfo)
 	if want := `Oh My CPA Version: v1.0.0\r\ninjected[31m, Commit: 7df56074, BuiltAt: 2026-11-17T02:10:49Z`; multiline.Banner() != want {
 		t.Fatalf("multiline Banner() = %q, want %q", multiline.Banner(), want)
+	}
+}
+
+func TestLoadCatalogRefreshConfig(t *testing.T) {
+	clearConfigEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Catalog.IsConfigured ||
+		cfg.Catalog.ModelProvenanceInterval != DefaultModelProvenanceInterval ||
+		cfg.Catalog.PricingCatalogInterval != DefaultPricingCatalogInterval ||
+		cfg.Catalog.RefreshCooldown != DefaultCatalogRefreshCooldown {
+		t.Fatalf("defaults = %+v", cfg.Catalog)
+	}
+
+	t.Setenv("OMCPA_MODEL_PROVENANCE_INTERVAL", "0")
+	t.Setenv("OMCPA_PRICING_CATALOG_INTERVAL", "45m")
+	t.Setenv("OMCPA_CATALOG_REFRESH_COOLDOWN", "1m")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Catalog.ModelProvenanceInterval != 0 ||
+		cfg.Catalog.PricingCatalogInterval != 45*time.Minute ||
+		cfg.Catalog.RefreshCooldown != time.Minute {
+		t.Fatalf("overrides = %+v", cfg.Catalog)
+	}
+
+	t.Setenv("OMCPA_CATALOG_REFRESH_COOLDOWN", "-5s")
+	if _, err := Load(); err == nil {
+		t.Fatal("negative cooldown unexpectedly accepted")
 	}
 }

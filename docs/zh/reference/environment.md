@@ -79,6 +79,16 @@ Docker 容器仅能读取其 Compose `environment:` 段显式传入的变量。�
 | `OMCPA_USAGE_INBOX_RETENTION_DAYS` | `7` | 已解码原始用量载荷在收件箱表中的保留天数，`0` 表示与请求记录同步 |
 | `OMCPA_ANALYTICS_CACHE` | `true` | 仪表盘、洞察与用量/遥测趋势接口的服务端内存缓存及条件 ETag（`304 Not Modified`）重验证开关；在 OMC 进程环境变量（容器部署需注入 `environment:`）中设为 `0` 或 `false`（亦接受 `off`、`no`、`disabled`）可立即关闭缓存并恢复 `Cache-Control: no-store` |
 
+## 模型目录与定价刷新
+
+OMC 会在启动时以及收到 CPA 配置或凭证变更信号（经防抖合并）时刷新模型来源与定价目录。以下变量用于调整后台兜底周期与共享冷却时间。
+
+| 变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `OMCPA_MODEL_PROVENANCE_INTERVAL` | `15m` | 后台模型来源兜底扫描间隔。设为 `0` 将关闭定时兜底（启动与变更信号仍会触发刷新；若扫描失败则等待下一次变更信号或手动刷新） |
+| `OMCPA_PRICING_CATALOG_INTERVAL` | `30m` | 后台定价目录兜底对账间隔。设为 `0` 将关闭定时兜底（手动同步与变更驱动同步仍正常生效） |
+| `OMCPA_CATALOG_REFRESH_COOLDOWN` | `30s` | 连续变更触发的模型来源或定价扫描之间的最小冷却间隔。手动同步不受此冷却限制；设为 `0` 关闭冷却节流 |
+
 ## 版本检查、更新器、字体与演示
 
 | 变量 | 默认值 | 用途 |

@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"unicode"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/gateway"
@@ -246,7 +247,8 @@ func LoadModelSquareProvenance(ctx context.Context, client *management.Client) (
 	// every model in configuration. Resolve only those configured families, never the
 	// OpenRouter universe, and apply that entry's exclusions before publishing routes.
 	hasMissingModels := false
-	definitions := map[string][]management.AuthModel{}
+	missingFamilies := make([]string, 0)
+	seenMissing := make(map[string]struct{})
 	for index := range snapshot.Providers {
 		provider := &snapshot.Providers[index]
 		if provider.IsOAuth || len(provider.Routes) > 0 {
@@ -256,22 +258,51 @@ func LoadModelSquareProvenance(ctx context.Context, client *management.Client) (
 			hasMissingModels = true
 			continue
 		}
-		models, hasDefinitions := definitions[provider.Family]
-		if !hasDefinitions {
-			models, err = client.StaticModelDefinitions(ctx, provider.Family)
-			if err != nil {
+		if _, ok := seenMissing[provider.Family]; !ok {
+			seenMissing[provider.Family] = struct{}{}
+			missingFamilies = append(missingFamilies, provider.Family)
+		}
+	}
+	definitions := make(map[string][]management.AuthModel, len(missingFamilies))
+	if len(missingFamilies) > 0 {
+		type defResult struct {
+			models []management.AuthModel
+			err    error
+		}
+		results := make([]defResult, len(missingFamilies))
+		var wg sync.WaitGroup
+		for idx, family := range missingFamilies {
+			wg.Add(1)
+			go func(pos int, fam string) {
+				defer wg.Done()
+				models, defErr := client.StaticModelDefinitions(ctx, fam)
+				results[pos] = defResult{models: models, err: defErr}
+			}(idx, family)
+		}
+		wg.Wait()
+		for idx, family := range missingFamilies {
+			res := results[idx]
+			if res.err != nil {
 				if ctx.Err() != nil {
 					return ModelSquareDirectory{}, ctx.Err()
 				}
-				if !management.IsMissingCapability(err) {
-					return ModelSquareDirectory{}, err
+				if !management.IsMissingCapability(res.err) {
+					return ModelSquareDirectory{}, res.err
 				}
 				// Older gateways can omit a definition channel. Keep other providers
 				// and remember this missing family so the sweep stays partially useful.
-				models = nil
+				definitions[family] = nil
+				continue
 			}
-			definitions[provider.Family] = models
+			definitions[family] = res.models
 		}
+	}
+	for index := range snapshot.Providers {
+		provider := &snapshot.Providers[index]
+		if provider.IsOAuth || len(provider.Routes) > 0 || provider.Family == "openai-compatibility" {
+			continue
+		}
+		models := definitions[provider.Family]
 		if models == nil {
 			hasMissingModels = true
 			continue
@@ -342,15 +373,110 @@ func RetainAdvertisedModels(directory ModelSquareDirectory, advertised []gateway
 }
 
 // IsModelExcluded matches a model against CPA's excluded-models globs, where *
-// stands for any run of characters and case is ignored.
+// stands for any run of non-newline characters and case is ignored.
 func IsModelExcluded(model string, patterns []string) bool {
 	for _, pattern := range patterns {
-		expression := "(?i)^" + strings.ReplaceAll(regexp.QuoteMeta(strings.TrimSpace(pattern)), `\*`, ".*") + "$"
-		if matches, _ := regexp.MatchString(expression, model); matches {
+		if matchWildcardFold(strings.TrimSpace(pattern), model) {
 			return true
 		}
 	}
 	return false
+}
+
+func matchWildcardFold(pattern, value string) bool {
+	if isASCIIString(pattern) && isASCIIString(value) {
+		return matchWildcardFoldASCII(pattern, value)
+	}
+	return matchWildcardFoldRunes([]rune(pattern), []rune(value))
+}
+
+func isASCIIString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiEqualFold(a, b byte) bool {
+	if a == b {
+		return true
+	}
+	if a >= 'A' && a <= 'Z' {
+		a += 'a' - 'A'
+	}
+	if b >= 'A' && b <= 'Z' {
+		b += 'a' - 'A'
+	}
+	return a == b
+}
+
+func matchWildcardFoldASCII(p, s string) bool {
+	pi, si := 0, 0
+	starIdx, matchIdx := -1, 0
+	for si < len(s) {
+		switch {
+		case pi < len(p) && p[pi] == '*':
+			starIdx = pi
+			matchIdx = si
+			pi++
+		case pi < len(p) && asciiEqualFold(p[pi], s[si]):
+			pi++
+			si++
+		case starIdx != -1 && s[matchIdx] != '\n':
+			matchIdx++
+			si = matchIdx
+			pi = starIdx + 1
+		default:
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
+}
+
+func equalFoldRune(a, b rune) bool {
+	if a == b {
+		return true
+	}
+	if a < 0x80 && b < 0x80 {
+		return asciiEqualFold(byte(a), byte(b))
+	}
+	for r := unicode.SimpleFold(a); r != a; r = unicode.SimpleFold(r) {
+		if r == b {
+			return true
+		}
+	}
+	return false
+}
+
+func matchWildcardFoldRunes(p, s []rune) bool {
+	pi, si := 0, 0
+	starIdx, matchIdx := -1, 0
+	for si < len(s) {
+		switch {
+		case pi < len(p) && p[pi] == '*':
+			starIdx = pi
+			matchIdx = si
+			pi++
+		case pi < len(p) && equalFoldRune(p[pi], s[si]):
+			pi++
+			si++
+		case starIdx != -1 && s[matchIdx] != '\n':
+			matchIdx++
+			si = matchIdx
+			pi = starIdx + 1
+		default:
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
 }
 
 func (s *Service) registerModelSquare(registry *capability.Registry) error {

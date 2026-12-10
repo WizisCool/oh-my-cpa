@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -2129,4 +2130,83 @@ func TestStaleListSnapshotDoesNotLowerSavedRate(t *testing.T) {
 	if kept, _ := store.price("alias-model"); kept.PromptPricePer1M != 0.2 || kept.CompletionPer1M != 0.8 {
 		t.Fatalf("an older snapshot lowered a saved list rate: %+v", kept)
 	}
+}
+
+func TestNotifyModelsChangedDebouncesAndHonorsCooldown(t *testing.T) {
+	store := newFakeStore("claude-opus-5.5")
+	store.upstream = loadFixtureCatalog(t).Models
+	var listCalls atomic.Int64
+	lister := &countingModelLister{calls: &listCalls, models: []string{"claude-opus-5.5"}}
+	svc := NewService(store, &fakeFetcher{catalog: loadFixtureCatalog(t)}, nil)
+	svc.SetModelLister(lister)
+	svc.SetNotifyPolicy(40*time.Millisecond, 250*time.Millisecond)
+
+	// Burst #1 coalesces into 1 catalog refresh after the trailing debounce.
+	for range 10 {
+		svc.NotifyModelsChanged()
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for listCalls.Load() < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if listCalls.Load() != 1 {
+		t.Fatalf("burst #1 calls = %d, want 1", listCalls.Load())
+	}
+	// Wait for worker to record lastCatalogSyncAt and exit.
+	for svc.IsRunning() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Burst #2 immediately inside the 250ms cooldown must NOT fire immediately
+	// and must not report IsRunning() while waiting out cooldown.
+	for range 10 {
+		svc.NotifyModelsChanged()
+	}
+	time.Sleep(80 * time.Millisecond)
+	if listCalls.Load() != 1 {
+		t.Fatalf("burst #2 bypassed cooldown: calls = %d, want 1", listCalls.Load())
+	}
+	if svc.IsRunning() {
+		t.Fatal("IsRunning() must be false while waiting out background cooldown")
+	}
+	// Once cooldown elapses, the coalesced burst runs exactly once.
+	deadline = time.Now().Add(2 * time.Second)
+	for listCalls.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if listCalls.Load() != 2 {
+		t.Fatalf("coalesced burst #2 did not execute after cooldown: calls = %d", listCalls.Load())
+	}
+	for svc.IsRunning() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Explicit TriggerSync during an active cooldown wakes immediately and bypasses cooldown.
+	svc.SetNotifyPolicy(40*time.Millisecond, 10*time.Second)
+	svc.NotifyModelsChanged()
+	time.Sleep(30 * time.Millisecond)
+	if svc.IsRunning() {
+		t.Fatal("expected cooldown wait before TriggerSync")
+	}
+	startedAt := time.Now()
+	if !svc.TriggerSync() {
+		t.Fatal("explicit TriggerSync during cooldown must be accepted")
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for listCalls.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if listCalls.Load() != 3 || time.Since(startedAt) > 2*time.Second {
+		t.Fatalf("TriggerSync did not bypass 10s cooldown: calls=%d elapsed=%v", listCalls.Load(), time.Since(startedAt))
+	}
+}
+
+type countingModelLister struct {
+	calls  *atomic.Int64
+	models []string
+}
+
+func (l *countingModelLister) ListConfiguredModels(context.Context) ([]string, error) {
+	l.calls.Add(1)
+	return l.models, nil
 }

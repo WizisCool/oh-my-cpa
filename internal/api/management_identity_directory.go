@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 const stateScopeIdentityDirectory = "management-identity-directory"
@@ -858,9 +860,14 @@ func (h *Handler) readRawAuthFilesForDirectory(ctx context.Context, client *mana
 	if files, err := client.AuthFiles(ctx); err == nil {
 		rawFiles := files.Files
 		if h.stateCoord != nil {
-			if envelope, coordErr := h.stateCoord.Read(ctx); coordErr == nil && len(envelope.Data.PendingAuthStatus) > 0 {
+			if envelope, coordErr := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (map[string]pendingAuthFileStatus, error) {
+				if len(state.PendingAuthStatus) == 0 {
+					return nil, nil
+				}
+				return maps.Clone(state.PendingAuthStatus), nil
+			}); coordErr == nil && len(envelope.Data) > 0 {
 				for idx := range rawFiles {
-					for _, pending := range envelope.Data.PendingAuthStatus {
+					for _, pending := range envelope.Data {
 						if rawFiles[idx].Name != pending.Name && rawFiles[idx].ID != pending.Name {
 							continue
 						}
@@ -875,8 +882,13 @@ func (h *Handler) readRawAuthFilesForDirectory(ctx context.Context, client *mana
 		return rawFiles, true
 	}
 	if h.stateCoord != nil {
-		if envelope, coordErr := h.stateCoord.Read(ctx); coordErr == nil && !envelope.Data.AuthFilesUnavailable {
-			return envelope.Data.AuthFiles, false
+		if envelope, coordErr := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) ([]management.AuthFile, error) {
+			if state.AuthFilesUnavailable {
+				return nil, errStateSliceUnavailable
+			}
+			return management.CloneAuthFiles(state.AuthFiles), nil
+		}); coordErr == nil {
+			return envelope.Data, false
 		}
 	}
 	return nil, false

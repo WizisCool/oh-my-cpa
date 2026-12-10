@@ -165,6 +165,7 @@ type Config struct {
 	MasterKey      string
 	SQLite         SQLiteConfig
 	Usage          UsageConfig
+	Catalog        CatalogRefreshConfig
 	PublicURL      string
 	Version        string
 	RequestTimeout time.Duration
@@ -326,6 +327,69 @@ func loadSQLiteConfig() (SQLiteConfig, error) {
 	}, nil
 }
 
+// CatalogRefreshConfig governs background CPA model-catalog and provenance
+// discovery sweeps. Defaults keep idle fleets quiet while coalescing bursts
+// of credential/configuration mutations.
+type CatalogRefreshConfig struct {
+	// ModelProvenanceInterval is the periodic fallback interval for Model Square
+	// provenance sweeps (OMCPA_MODEL_PROVENANCE_INTERVAL). 0 disables periodic
+	// sweeps while keeping startup and change-triggered refreshes active.
+	ModelProvenanceInterval time.Duration
+	// PricingCatalogInterval is the periodic fallback interval for pricing model
+	// catalog reconciliation (OMCPA_PRICING_CATALOG_INTERVAL). 0 disables the
+	// periodic fallback while keeping startup, change triggers, and daily sync.
+	PricingCatalogInterval time.Duration
+	// RefreshCooldown is the minimum interval between consecutive change-triggered
+	// catalog/provenance sweeps (OMCPA_CATALOG_REFRESH_COOLDOWN).
+	RefreshCooldown time.Duration
+	// IsConfigured distinguishes an explicit Load() result (where zero values mean
+	// disabled) from a zero-valued Config literal in tests.
+	IsConfigured bool
+}
+
+const (
+	DefaultModelProvenanceInterval = 15 * time.Minute
+	DefaultPricingCatalogInterval  = 30 * time.Minute
+	DefaultCatalogRefreshCooldown  = 30 * time.Second
+	DefaultCatalogRefreshDebounce  = 2 * time.Second
+)
+
+func loadCatalogRefreshConfig() (CatalogRefreshConfig, error) {
+	provenanceInterval, err := parseOptionalDurationEnv("OMCPA_MODEL_PROVENANCE_INTERVAL", DefaultModelProvenanceInterval)
+	if err != nil {
+		return CatalogRefreshConfig{}, err
+	}
+	pricingCatalogInterval, err := parseOptionalDurationEnv("OMCPA_PRICING_CATALOG_INTERVAL", DefaultPricingCatalogInterval)
+	if err != nil {
+		return CatalogRefreshConfig{}, err
+	}
+	refreshCooldown, err := parseOptionalDurationEnv("OMCPA_CATALOG_REFRESH_COOLDOWN", DefaultCatalogRefreshCooldown)
+	if err != nil {
+		return CatalogRefreshConfig{}, err
+	}
+	return CatalogRefreshConfig{
+		ModelProvenanceInterval: provenanceInterval,
+		PricingCatalogInterval:  pricingCatalogInterval,
+		RefreshCooldown:         refreshCooldown,
+		IsConfigured:            true,
+	}, nil
+}
+
+func parseOptionalDurationEnv(name string, fallback time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback, nil
+	}
+	if raw == "0" {
+		return 0, nil
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed < 0 {
+		return 0, fmt.Errorf("%s must be a non-negative duration: %q", name, raw)
+	}
+	return parsed, nil
+}
+
 // UsageConfig controls the request-record pipeline that backs the dashboard and
 // every later analytics feature.
 type UsageConfig struct {
@@ -472,6 +536,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	catalogRefresh, err := loadCatalogRefreshConfig()
+	if err != nil {
+		return Config{}, err
+	}
 	releaseConfig, err := loadReleaseConfig()
 	if err != nil {
 		return Config{}, err
@@ -517,6 +585,7 @@ func Load() (Config, error) {
 		ListenAddr:        listenAddr,
 		SQLite:            sqliteConfig,
 		Usage:             usage,
+		Catalog:           catalogRefresh,
 		BasePath:          basePath,
 		DataDir:           dataDir,
 		DatabasePath:      databasePath,

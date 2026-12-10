@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -320,38 +319,12 @@ type SafeProjectedStateDTO struct {
 	OAuthRequestScopedErrors map[string][]ProviderErrorRuleDTO      `json:"oauth_request_scoped_errors"`
 }
 
-// cloneViaJSON preserves unexported wireExtras on management.ConfigAPIKey and
-// management.OpenAICompatibility through their custom MarshalJSON/UnmarshalJSON methods.
-func cloneViaJSON[T any](value T) T {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return value
-	}
-	var cloned T
-	if err := json.Unmarshal(encoded, &cloned); err != nil {
-		return value
-	}
-	return cloned
-}
-
 func cloneConfigAPIKeys(src []management.ConfigAPIKey) []management.ConfigAPIKey {
-	cloned := cloneViaJSON(src)
-	if len(cloned) == len(src) {
-		for i := range cloned {
-			cloned[i].CopyRuntimeMetadataFrom(src[i])
-		}
-	}
-	return cloned
+	return management.CloneConfigAPIKeys(src)
 }
 
 func cloneOpenAICompatEntries(src []management.OpenAICompatibility) []management.OpenAICompatibility {
-	cloned := cloneViaJSON(src)
-	if len(cloned) == len(src) {
-		for i := range cloned {
-			cloned[i].CopyRuntimeMetadataFrom(src[i])
-		}
-	}
-	return cloned
+	return management.CloneOpenAICompatibility(src)
 }
 
 func cloneProjectedConfigState(src projectedConfigState) projectedConfigState {
@@ -406,7 +379,7 @@ func cloneProjectedConfigState(src projectedConfigState) projectedConfigState {
 		OAuthExcludedUnavailable:   src.OAuthExcludedUnavailable,
 		OAuthErrorRules:            errorRules,
 		OAuthErrorRulesUnavailable: src.OAuthErrorRulesUnavailable,
-		AuthFiles:                  cloneViaJSON(src.AuthFiles),
+		AuthFiles:                  management.CloneAuthFiles(src.AuthFiles),
 		AuthFilesUnavailable:       src.AuthFilesUnavailable,
 		PendingAuthStatus:          maps.Clone(src.PendingAuthStatus),
 		AuthStatusSeq:              src.AuthStatusSeq,
@@ -1192,17 +1165,17 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 	if err != nil {
 		return projectedConfigState{}, err
 	}
-	scalars, err := client.ConfigScalars(ctx)
+	configView, _, err := client.ConfigView(ctx)
 	if err != nil {
 		return projectedConfigState{}, err
 	}
+	scalars := management.ConfigScalarsFromView(configView)
+	clientKeys := management.ClientAPIKeysFromView(configView)
 
 	var (
 		wg                         sync.WaitGroup
 		viewYAML                   = baselineYAML
 		storedLayout               = storedConfigLayoutUnknown
-		clientKeys                 []string
-		keysErr                    error
 		openAICompat               []management.OpenAICompatibility
 		openAIRuntime              bool
 		openAIFailed               bool
@@ -1226,10 +1199,6 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 				storedLayout = storedConfigLayoutV8
 			}
 		}
-	})
-
-	wg.Go(func() {
-		clientKeys, keysErr = client.ClientAPIKeys(ctx)
 	})
 
 	wg.Go(func() {
@@ -1347,9 +1316,6 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 	}
 	if currentRuntimeRevision != runtimeRevision {
 		return projectedConfigState{}, management.ErrConfigChanged
-	}
-	if keysErr != nil && !management.IsMissingCapability(keysErr) {
-		return projectedConfigState{}, keysErr
 	}
 
 	configFamilies := make(map[management.ConfigKeyFamily][]management.ConfigAPIKey, len(providerConfigFamilies))

@@ -228,6 +228,8 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 	// then daily, and custom rows and operator pins always win. Failures degrade
 	// to stale prices, never to wrong ones.
 	pricingService := pricing.NewService(repo, pricing.NewOpenRouterClientWithTransport(outboundTransport, pricing.OpenRouterModelsURL), logger)
+	pricingService.SetNotifyPolicy(config.DefaultCatalogRefreshDebounce, cfg.Catalog.RefreshCooldown)
+	pricingService.SetCatalogRefreshInterval(cfg.Catalog.PricingCatalogInterval)
 	pricingService.SetModelLister(&cpaModelLister{repo: repo, cipher: cipher, cfg: cfg})
 	handler.SetPricing(pricingService)
 	exchangeRateService := exchangerate.NewService(repo, exchangerate.NewFrankfurterClientWithTransport(outboundTransport), logger)
@@ -284,7 +286,10 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		handler.SetRanking(rankingService)
 	}
 	if pipeline != nil && pipeline.Runner() != nil {
-		pipeline.Runner().SetRefreshHandler(pricingService.NotifyModelsChanged)
+		pipeline.Runner().SetRefreshHandler(func() {
+			pricingService.NotifyModelsChanged()
+			handler.RequestModelSquareProvenanceRefresh()
+		})
 	}
 	// Release observation. A demo does not build one at all: the fixture answers the
 	// page's version questions, and "the demonstration performs no outbound request"

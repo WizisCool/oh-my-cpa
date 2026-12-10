@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 func (c *Client) OpenAICompatibility(ctx context.Context) (OpenAICompatibilityResponse, error) {
@@ -29,6 +30,12 @@ func (c *Client) ClientAPIKeys(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ClientAPIKeysFromView(view), nil
+}
+
+// ClientAPIKeysFromView extracts client authentication keys from an
+// already-fetched v8 configuration view.
+func ClientAPIKeysFromView(view map[string]any) []string {
 	value, _ := ValueAt(view, CLIENT_KEYS_PATH)
 	items, _ := value.([]any)
 	keys := make([]string, 0, len(items))
@@ -37,7 +44,7 @@ func (c *Client) ClientAPIKeys(ctx context.Context) ([]string, error) {
 			keys = append(keys, key)
 		}
 	}
-	return keys, nil
+	return keys
 }
 
 // UpdateClientAPIKeys replaces the client authentication keys.
@@ -399,19 +406,56 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 	var oauthAliases map[string][]OAuthModelAlias
 	hasOAuthAliases := false
 
-	if authResp, err := c.AuthFiles(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("auth-files: %w", err))
+	authResp, authErr := c.AuthFiles(ctx)
+
+	// Read all config API-key families and OpenAI-compatibility providers
+	// concurrently after AuthFiles returns, overlapping them with OAuth alias
+	// lookup and any uncached per-credential reads.
+	familyEntries := make([][]ConfigAPIKey, len(ConfigKeyFamilies))
+	familyErrs := make([]error, len(ConfigKeyFamilies))
+	var oaiResp OpenAICompatibilityResponse
+	var oaiErr error
+	var configWG sync.WaitGroup
+	for idx, family := range ConfigKeyFamilies {
+		configWG.Add(1)
+		go func(i int, fam ConfigKeyFamily) {
+			defer configWG.Done()
+			familyEntries[i], familyErrs[i] = c.ConfigAPIKeys(ctx, fam)
+		}(idx, family)
+	}
+	configWG.Add(1)
+	go func() {
+		defer configWG.Done()
+		oaiResp, oaiErr = c.OpenAICompatibility(ctx)
+	}()
+
+	if authErr != nil {
+		errs = append(errs, fmt.Errorf("auth-files: %w", authErr))
 	} else {
+		liveNames := make(map[string]struct{}, len(authResp.Files))
+		for _, file := range authResp.Files {
+			if name := strings.TrimSpace(file.Name); name != "" {
+				liveNames[name] = struct{}{}
+			}
+		}
+		store := c.credentialCache()
+		scope := c.cacheScope()
+		store.prune(scope, liveNames)
+
 		aliases := map[string][]OAuthModelAlias{}
+		configKey := ""
 		for _, file := range authResp.Files {
 			if file.Disabled {
 				continue
 			}
-			stored, aliasErr := c.OAuthModelAliases(ctx)
+			aliasReadSeq := c.runtimeConfigReadSeq()
+			stored, aliasMeta, aliasErr := c.oauthModelAliasesWithMeta(ctx)
 			if aliasErr != nil {
 				errs = append(errs, fmt.Errorf("oauth model aliases: %w", aliasErr))
 			} else {
 				aliases = stored
+				configKey = oauthAliasesConfigKey(aliasMeta, aliases)
+				store.observeConfigKeyIfSeq(scope, configKey, aliasReadSeq)
 			}
 			hasOAuthAliases = aliasErr == nil
 			break
@@ -423,75 +467,148 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 		credentialPrefixes := make([]string, len(authResp.Files))
 		failures := make([]error, len(authResp.Files))
 		aliasFailures := make([]error, len(authResp.Files))
-		reads := 0
-		hasSkippedReads := false
-		exhausted := func() bool {
-			return ctx.Err() != nil || (maxModelReads >= 0 && reads >= maxModelReads)
+
+		type credentialReadItem struct {
+			index        int
+			file         AuthFile
+			needsModels  bool
+			needsAliases bool
 		}
-		for start := 0; start < len(authResp.Files); start += 4 {
-			var wg sync.WaitGroup
-			for i := start; i < min(start+4, len(authResp.Files)); i++ {
-				file := authResp.Files[i]
-				if file.Disabled {
-					continue
+		pending := make([]credentialReadItem, 0, len(authResp.Files))
+		effectiveConfigKey, _ := store.resolveModelsConfigKey(scope, configKey)
+
+		for i, file := range authResp.Files {
+			if file.Disabled {
+				continue
+			}
+			needsModels := len(file.Models) == 0
+			// Only pricing needs credential-local aliases; display provenance uses
+			// gateway-reported membership without downloading credential material.
+			needsAliases := readCredentialAliases && !file.RuntimeOnly && file.Name != ""
+			// A reported list is membership the gateway already answered for, so it
+			// survives a budget that has no room for the optional alias read.
+			if !needsModels {
+				resolved[i] = file.Models
+			}
+			if !needsModels && !needsAliases {
+				continue
+			}
+			if needsModels && file.Name == "" {
+				failures[i] = errors.New("auth file is missing its model identity")
+				continue
+			}
+			name := strings.TrimSpace(file.Name)
+			if needsModels {
+				if wm, ok := credentialModelsWatermark(file); ok {
+					if cached, hit := store.getModels(scope, name, wm, effectiveConfigKey); hit {
+						resolved[i] = cached
+						needsModels = false
+					}
 				}
-				needsModels := len(file.Models) == 0
-				// Only pricing needs credential-local aliases; display provenance uses
-				// gateway-reported membership without downloading credential material.
-				needsAliases := readCredentialAliases && !file.RuntimeOnly && file.Name != ""
-				// A reported list is membership the gateway already answered for, so it
-				// survives a budget that has no room for the optional alias read.
-				if !needsModels {
-					resolved[i] = file.Models
+			}
+			if needsAliases {
+				if wm, ok := credentialMetaWatermark(file); ok {
+					if cachedRules, cachedPrefix, hit := store.getMeta(scope, name, wm); hit {
+						credentialRules[i] = cachedRules
+						credentialPrefixes[i] = cachedPrefix
+						needsAliases = false
+					}
 				}
-				if !needsModels && !needsAliases {
-					continue
-				}
-				if needsModels && file.Name == "" {
-					failures[i] = errors.New("auth file is missing its model identity")
-					continue
-				}
-				// One credential is one unit of the read budget, however many reads it
-				// takes to describe it.
-				if exhausted() {
-					hasSkippedReads = true
-					continue
-				}
-				reads++
-				if needsModels {
-					wg.Add(1)
-					go func(i int, name string) {
-						defer wg.Done()
-						models, err := c.AuthFileModels(ctx, name)
-						if err != nil {
-							// Named here rather than at the aggregate, because this is the only
-							// place the file the failure belongs to is still in hand.
-							failures[i] = fmt.Errorf("auth-file %q models: %w", name, err)
+			}
+			if !needsModels && !needsAliases {
+				continue
+			}
+			pending = append(pending, credentialReadItem{
+				index:        i,
+				file:         file,
+				needsModels:  needsModels,
+				needsAliases: needsAliases,
+			})
+		}
+
+		hasSkippedReads := false
+		if maxModelReads >= 0 && len(pending) > maxModelReads {
+			hasSkippedReads = true
+			pending = pending[:maxModelReads]
+		}
+		if len(pending) > 0 {
+			var nextIdx atomic.Int64
+			var skipped atomic.Bool
+			workerCount := min(4, len(pending))
+			var credWG sync.WaitGroup
+			credWG.Add(workerCount)
+			for range workerCount {
+				go func() {
+					defer credWG.Done()
+					for {
+						if ctx.Err() != nil {
+							skipped.Store(true)
 							return
 						}
-						resolved[i] = models
-					}(i, file.Name)
-				}
-				// A credential's own aliases are resolved before its provider's, and
-				// they exist only in the credential file. A credential that cannot be
-				// read is a failed source: publishing without it would prune the hidden
-				// upstream and its rate, so the snapshot is refused instead.
-				if !needsAliases {
-					continue
-				}
-				wg.Add(1)
-				go func(i int, name string) {
-					defer wg.Done()
-					rules, prefix, err := c.credentialCatalogMeta(ctx, name)
-					if err != nil {
-						aliasFailures[i] = fmt.Errorf("auth-file %q model aliases: %w", name, err)
-						return
+						pos := int(nextIdx.Add(1) - 1)
+						if pos >= len(pending) {
+							return
+						}
+						if ctx.Err() != nil {
+							skipped.Store(true)
+							return
+						}
+						item := pending[pos]
+						if item.needsModels && item.needsAliases {
+							var itemWG sync.WaitGroup
+							itemWG.Add(2)
+							go func() {
+								defer itemWG.Done()
+								models, _, err := c.cachedAuthFileModels(ctx, item.file, configKey)
+								if err != nil {
+									// Named here rather than at the aggregate, because this is the only
+									// place the file the failure belongs to is still in hand.
+									failures[item.index] = fmt.Errorf("auth-file %q models: %w", item.file.Name, err)
+									return
+								}
+								resolved[item.index] = models
+							}()
+							go func() {
+								defer itemWG.Done()
+								rules, prefix, _, err := c.cachedCredentialCatalogMeta(ctx, item.file)
+								if err != nil {
+									aliasFailures[item.index] = fmt.Errorf("auth-file %q model aliases: %w", item.file.Name, err)
+									return
+								}
+								credentialRules[item.index] = rules
+								credentialPrefixes[item.index] = prefix
+							}()
+							itemWG.Wait()
+							continue
+						}
+						if item.needsModels {
+							models, _, err := c.cachedAuthFileModels(ctx, item.file, configKey)
+							if err != nil {
+								failures[item.index] = fmt.Errorf("auth-file %q models: %w", item.file.Name, err)
+								continue
+							}
+							resolved[item.index] = models
+						}
+						// A credential's own aliases are resolved before its provider's, and
+						// they exist only in the credential file. A credential that cannot be
+						// read is a failed source: publishing without it would prune the hidden
+						// upstream and its rate, so the snapshot is refused instead.
+						if item.needsAliases {
+							rules, prefix, _, err := c.cachedCredentialCatalogMeta(ctx, item.file)
+							if err != nil {
+								aliasFailures[item.index] = fmt.Errorf("auth-file %q model aliases: %w", item.file.Name, err)
+								continue
+							}
+							credentialRules[item.index] = rules
+							credentialPrefixes[item.index] = prefix
+						}
 					}
-					credentialRules[i] = rules
-					credentialPrefixes[i] = prefix
-				}(i, file.Name)
+				}()
 			}
-			wg.Wait()
+			credWG.Wait()
+			if skipped.Load() {
+				hasSkippedReads = true
+			}
 		}
 		if hasSkippedReads {
 			// A skipped read leaves route provenance unknown, which is what the
@@ -554,12 +671,14 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 		}
 	}
 
+	configWG.Wait()
+
 	// Every config API-key family contributes its models the same way, so the
 	// families are walked rather than repeated. A family CPA cannot answer for
 	// is reported per family, which keeps a newly added credential list from
 	// silently disappearing out of the catalog.
-	for _, family := range ConfigKeyFamilies {
-		entries, err := c.ConfigAPIKeys(ctx, family)
+	for idx, family := range ConfigKeyFamilies {
+		entries, err := familyEntries[idx], familyErrs[idx]
 		if err != nil {
 			// A family an older CPA release does not have is not a catalog failure.
 			if !IsMissingCapability(err) {
@@ -589,8 +708,8 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 		}
 	}
 
-	if oaiResp, err := c.OpenAICompatibility(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("openai-compatibility: %w", err))
+	if oaiErr != nil {
+		errs = append(errs, fmt.Errorf("openai-compatibility: %w", oaiErr))
 	} else {
 		for entryIndex, entry := range oaiResp.Entries {
 			if entry.Disabled {
