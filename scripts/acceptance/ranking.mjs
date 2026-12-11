@@ -234,9 +234,10 @@ export async function runRankingAcceptance({ appURL, page, check, checkEventuall
   );
   await page.getByTestId('ranking-specialty-ttft').click();
   await page.getByTestId('ranking-specialty-modal').waitFor({ state: 'visible' });
-  check('specialty board opens its full standings in a modal',
+  await checkEventually('specialty board opens its full standings in a modal', async () =>
     new URL(page.url()).searchParams.get('specialty') === 'ttft'
-      && (await page.getByTestId('ranking-specialty-modal').innerText()).includes('AlphaGateway'));
+      && (await page.getByTestId('ranking-specialty-modal').innerText()).includes('AlphaGateway'),
+  );
   await page.keyboard.press('Escape');
   await page.getByTestId('ranking-specialty-modal').waitFor({ state: 'hidden' });
 
