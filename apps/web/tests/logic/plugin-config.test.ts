@@ -20,7 +20,10 @@ import {
   storePluginOrigin,
   storeSections,
   storeSectionPreview,
-  STORE_SECTION_PREVIEW,
+  STORE_SECTION_SHELF,
+  storeDeckMarks,
+  readStoreView,
+  writeStoreView,
   matchesInstalledState,
   validatePluginSettingsDraft,
 } from '../../src/features/plugins/components/pluginStoreLogic.ts';
@@ -302,11 +305,24 @@ test('plugin config', () => {
       ['custom', 'down', [], '503'],
     ],
   );
-  // A long registry shows its first cards while the whole store is in view, and all of them once
-  // its registry is chosen; a search only ever narrows those shelves.
-  const longSection = { kind: 'custom' as const, sourceId: 'long', name: 'long', entries: Array.from({ length: STORE_SECTION_PREVIEW + 2 }, (_, index) => entry({ id: `p${index}` })) };
-  assert.equal(storeSectionPreview(longSection, false).length, STORE_SECTION_PREVIEW);
-  assert.equal(storeSectionPreview(longSection, true).length, STORE_SECTION_PREVIEW + 2);
+  // A long registry shows its first cards while the whole store is in view, leaving the shelf's last
+  // cell to the card that opens the rest, and all of them once its registry is chosen. A registry
+  // that fits the shelf is drawn whole rather than trading its last card for a "+1".
+  const sectionOf = (length: number) => ({ kind: 'custom' as const, sourceId: 'long', name: 'long', entries: Array.from({ length }, (_, index) => entry({ id: `p${index}` })) });
+  assert.equal(storeSectionPreview(sectionOf(STORE_SECTION_SHELF), false).length, STORE_SECTION_SHELF);
+  assert.equal(storeSectionPreview(sectionOf(STORE_SECTION_SHELF + 1), false).length, STORE_SECTION_SHELF - 1);
+  assert.equal(storeSectionPreview(sectionOf(STORE_SECTION_SHELF + 1), true).length, STORE_SECTION_SHELF + 1);
+  // The deck behind the shelf's last card shows distinct marks: shared or missing artwork stacks once.
+  assert.deepEqual(
+    storeDeckMarks([entry({ id: 'a', logo: 'x' }), entry({ id: 'b', logo: 'x' }), entry({ id: 'c' }), entry({ id: 'd' }), entry({ id: 'e', logo: 'y' }), entry({ id: 'f', logo: 'z' })], 3).map((item) => item.id),
+    ['a', 'c', 'e'],
+  );
+  // The store's narrowing round-trips through the URL, leaving defaults and other parameters alone.
+  const viewParams = writeStoreView(new URLSearchParams('plugin=keep&status=bogus'), { query: 'bench', filter: 'updates', tag: 'OAuth', source: 'official' });
+  assert.equal(viewParams.toString(), 'plugin=keep&status=updates&q=bench&tag=OAuth&source=official');
+  assert.deepEqual(readStoreView(viewParams), { query: 'bench', filter: 'updates', tag: 'OAuth', source: 'official' });
+  assert.equal(writeStoreView(viewParams, { query: '', filter: 'all' }).toString(), 'plugin=keep');
+  assert.deepEqual(readStoreView(new URLSearchParams('status=bogus')), { query: '', filter: 'all', tag: undefined, source: undefined });
   // A tag narrows to the entries carrying it as the card shows it, in any case.
   assert.deepEqual(filterStorePlugins(STORE, '', 'all', 'en', 'Network').map((item) => item.store_id), ['official/limiter']);
   assert.deepEqual(

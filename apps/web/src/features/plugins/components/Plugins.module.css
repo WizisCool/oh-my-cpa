@@ -341,6 +341,208 @@
   gap: 12px;
 }
 
+/* The shelf's last cell: the rest of a registry as a deck. The face is a card of the grid's own
+   material and takes its row's height; two sheets of the same material sit behind it, narrower
+   and lower, so their edges show under the face as the cards still to come. The deck is pressable
+   as a whole, so under the pointer the face rises in shadow without travelling while the sheets
+   and the marks on it spread - the deck leaning toward the hand. */
+.more-card {
+  --more-ground: var(--bg);
+  --more-mark: 40px;
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 132px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xl);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  isolation: isolate;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.more-featured {
+  --more-mark: 44px;
+}
+
+.more-deck {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--fg) 3%, var(--bg));
+  box-shadow: var(--shadow-edge);
+  transform: translateY(8px) scaleX(0.9);
+  transform-origin: 50% 100%;
+}
+
+.more-deck + .more-deck {
+  background: color-mix(in srgb, var(--fg) 1.5%, var(--bg));
+  transform: translateY(4px) scaleX(0.95);
+}
+
+.more-face {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 14px;
+  border-radius: var(--radius-xl);
+  background: var(--more-ground);
+  box-shadow: var(--shadow-edge);
+}
+
+.more-card:hover {
+  --more-ground: var(--hover-inset);
+}
+
+.more-card:hover .more-face {
+  box-shadow: var(--shadow-raised);
+}
+
+/* The next few marks, fanned a little like cards held in a hand: the first lies on top. */
+.more-marks {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 8px;
+}
+
+.more-mark {
+  position: relative;
+  display: inline-flex;
+  width: var(--more-mark);
+  height: var(--more-mark);
+  border-radius: var(--radius-md);
+  background: var(--more-ground);
+  box-shadow: 0 0 0 2px var(--more-ground);
+}
+
+.more-mark > .logo {
+  width: 100%;
+  height: 100%;
+}
+
+.more-mark + .more-mark {
+  margin-inline-start: calc(var(--more-mark) * -0.32);
+}
+
+/* The marks are distinct, so a deck may hold one, two or three: the outer ones lean apart and a
+   middle one stands raised between them, while a lone mark stands straight. */
+.more-mark:nth-child(1) {
+  z-index: 3;
+}
+
+.more-mark:nth-child(2) {
+  z-index: 2;
+}
+
+.more-mark:nth-child(3) {
+  z-index: 1;
+}
+
+.more-mark:first-child:not(:only-child) {
+  transform: rotate(-6deg);
+}
+
+.more-mark:last-child:not(:only-child) {
+  transform: rotate(6deg);
+}
+
+.more-mark:nth-child(2):not(:last-child) {
+  transform: translateY(-3px);
+}
+
+.more-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.more-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.more-count {
+  color: var(--fg-2);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+:global(:root:not([data-reduced-motion='true'])) .more-face {
+  transition: var(--select-transition);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .more-deck,
+:global(:root:not([data-reduced-motion='true'])) .more-mark {
+  transition: transform var(--motion-spring) var(--ease-spring);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .more-title > svg {
+  transition: transform var(--motion-base) var(--ease-out);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .more-card:hover .more-deck {
+  transform: translateY(10px) scaleX(0.9);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .more-card:hover .more-deck + .more-deck {
+  transform: translateY(5px) scaleX(0.95);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .more-card:hover .more-mark:first-child:not(:only-child) {
+  transform: translateX(-6px) rotate(-12deg);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .more-card:hover .more-mark:last-child:not(:only-child) {
+  transform: translateX(6px) rotate(12deg);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .more-card:hover .more-mark:nth-child(2):not(:last-child),
+:global(:root:not([data-reduced-motion='true'])) .more-card:hover .more-mark:only-child {
+  transform: translateY(-4px);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .more-card:hover .more-title > svg {
+  transform: translateX(3px);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .more-card:active .more-face {
+  transform: scale(var(--press-scale));
+}
+
+/* The cards behind the deck are dealt out of its cell one after another, each settling up into
+   its place. `translate` and `scale` leave `transform` to the grid's own glide. */
+.is-dealt {
+  --deal-delay: calc(var(--deal-order) * 28ms);
+}
+
+:global(:root:not([data-reduced-motion='true'])) .is-dealt {
+  animation: store-card-deal var(--motion-slow) var(--ease-out) var(--deal-delay) both;
+}
+
+@keyframes store-card-deal {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+    scale: 0.97;
+  }
+}
+
 .card-title {
   display: flex;
   min-width: 0;
@@ -788,6 +990,19 @@
   .card-grid,
   .showcase-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .more-card {
+    min-height: 112px;
+  }
+
+  .more-face {
+    flex-direction: row;
+    gap: 16px;
+  }
+
+  .more-text {
+    align-items: flex-start;
   }
 
   .showcase {
