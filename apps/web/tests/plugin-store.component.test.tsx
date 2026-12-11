@@ -11,6 +11,7 @@ import { openSelect, renderWithOmc } from './support/render';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { PluginsPage } from '../src/features/plugins/PluginsPage';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { FILTER_GLIDING_LIMIT } from '../src/shared/motion/filter';
 
 const entry: StorePluginItem = {
   store_id: 'registry-source/stable-plugin', source_id: 'registry-source', source_name: 'Publisher registry',
@@ -466,6 +467,9 @@ it('opens a registry from its shelf as a step that Back takes back to the whole 
 
   fireEvent.click(more);
   await waitFor(() => expect(cards()).toBe(10));
+  // The cards past the shelf are dealt out of the deck's cell, the first of them at once.
+  const dealt = () => [...container.querySelectorAll<HTMLElement>('[data-plugin-id]')].filter((card) => card.style.getPropertyValue('--deal-order') !== '');
+  expect(dealt().map((card) => card.style.getPropertyValue('--deal-order'))).toEqual(['0', '1', '2']);
   const back = screen.getByRole('button', { name: 'Back' });
   expect(back.getAttribute('data-location')).toBe('/plugins/store?source=official');
 
@@ -473,4 +477,23 @@ it('opens a registry from its shelf as a step that Back takes back to the whole 
   await waitFor(() => expect(cards()).toBe(7));
   expect(back.getAttribute('data-location')).toBe('/plugins/store');
   expect(screen.getByRole('button', { name: new RegExp(t('plugin.section_more')) })).toBeTruthy();
+});
+
+it('lands a registry too long to glide without dealing its cards', async () => {
+  const t = makeT('en');
+  installOmcApi();
+  const officialSource = { id: 'official', name: 'official', url: 'https://official.example/registry.json', is_official: true, is_omc: false };
+  const listed = Array.from({ length: FILTER_GLIDING_LIMIT + 1 }, (_, index): StorePluginItem => ({
+    ...entry, locales: undefined, store_id: `official/p${index}`, source_id: 'official', source_name: 'official',
+    id: `p${index}`, name: `Listed ${index}`, is_official: true,
+  }));
+  const { container } = renderWithOmc(
+    <ThemeProvider>
+      <PluginStorePanel store={{ ...store, sources: [officialSource], plugins: listed, total: listed.length }} isLoading={false} isDemo={false} onRefresh={() => {}} isRefreshing={false} onManage={() => {}} onOpenSettings={() => {}} />
+    </ThemeProvider>,
+    { route: '/plugins/store' },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(t('plugin.section_more')) }));
+  await waitFor(() => expect(container.querySelectorAll('[data-plugin-id]')).toHaveLength(FILTER_GLIDING_LIMIT + 1));
+  expect([...container.querySelectorAll<HTMLElement>('[data-plugin-id]')].some((card) => card.style.getPropertyValue('--deal-order') !== '')).toBe(false);
 });

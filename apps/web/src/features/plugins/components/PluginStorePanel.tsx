@@ -45,7 +45,7 @@ import { FilterDisclosure } from '../../../shared/components/common/FilterDisclo
 import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
 import { usePrefersReducedMotion } from '../../../shared/hooks/usePrefersReducedMotion';
 import { useViewSearchParams, type ViewChangeOptions } from '../../../shared/hooks/useViewSearchParams';
-import { FilterTransition, useFilterItemMotion } from '../../../shared/motion/filter';
+import { FILTER_GLIDING_LIMIT, FilterTransition, useFilterItemMotion } from '../../../shared/motion/filter';
 import { m } from '../../../shared/motion';
 import { EntityCard } from '../../../shared/components/common/EntityCard';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
@@ -229,7 +229,8 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
   const shelf = (section: StoreSection, isFeatured = false) => {
     const cards = storeSectionPreview(section, isSourceChosen);
     const hidden = section.entries.slice(cards.length);
-    const isDealing = isSourceChosen && dealt?.sourceId === section.sourceId;
+    // A registry too long to glide lands in its new shape at once, and so is not dealt either.
+    const isDealing = isSourceChosen && dealt?.sourceId === section.sourceId && cards.length <= FILTER_GLIDING_LIMIT;
     const keys = cards.map(storeCardKey);
     if (hidden.length > 0) keys.push(MORE_CARD_KEY);
     return (
