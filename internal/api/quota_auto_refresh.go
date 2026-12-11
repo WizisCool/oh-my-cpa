@@ -155,16 +155,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 
 	// An index two credentials claim is the workspace's ambiguity diagnostic, not a
 	// credential: reading it would store an observation that belongs to neither.
-	filesByIndex := make(map[string]management.AuthFile, len(filesResp.Files))
-	claims := make(map[string]int, len(filesResp.Files))
-	for _, file := range filesResp.Files {
-		authIndex := strings.TrimSpace(file.AuthIndex)
-		if authIndex == "" {
-			continue
-		}
-		claims[authIndex]++
-		filesByIndex[authIndex] = file
-	}
+	filesByIndex, claims := indexAuthFiles(filesResp.Files)
 	authIndexes := make([]string, 0, len(filesByIndex))
 	for authIndex := range filesByIndex {
 		if claims[authIndex] == 1 {
@@ -395,9 +386,22 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 				boostSnapshots = latest
 			}
 		}
-		round.PriorityBoosted, round.PriorityRestored = h.reconcilePriorityBoostsInRound(
-			ctx, client, filesByIndex, claims, boostSnapshots, boostSettings, h.now().UnixMilli(),
-		)
+		boostFiles, boostClaims := filesByIndex, claims
+		isListingCurrent := true
+		if round.AutoPaused > 0 {
+			relisted, listErr := client.AuthFiles(ctx)
+			if listErr == nil {
+				boostFiles, boostClaims = indexAuthFiles(relisted.Files)
+			} else {
+				isListingCurrent = false
+				h.logger.Warn("quota priority boosts skipped this round: credential listing after auto-pause failed", "error", listErr.Error())
+			}
+		}
+		if isListingCurrent {
+			round.PriorityBoosted, round.PriorityRestored = h.reconcilePriorityBoostsInRound(
+				ctx, client, boostFiles, boostClaims, boostSnapshots, boostSettings, h.now().UnixMilli(),
+			)
+		}
 	}
 	h.quotaAutoRefresh.forgetExcept(filesByIndex)
 	h.quotaReadGates.forgetExcept(filesByIndex)
@@ -405,6 +409,20 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		h.publishStateSync("management-quota")
 	}
 	return round, nil
+}
+
+func indexAuthFiles(files []management.AuthFile) (map[string]management.AuthFile, map[string]int) {
+	filesByIndex := make(map[string]management.AuthFile, len(files))
+	claims := make(map[string]int, len(files))
+	for _, file := range files {
+		authIndex := strings.TrimSpace(file.AuthIndex)
+		if authIndex == "" {
+			continue
+		}
+		claims[authIndex]++
+		filesByIndex[authIndex] = file
+	}
+	return filesByIndex, claims
 }
 
 func (h *Handler) logQuotaAutoRefreshFailure(err error) {

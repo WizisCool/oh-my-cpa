@@ -113,6 +113,20 @@ func newPriorityBoostTestEnv(t *testing.T, fixture *priorityBoostFixture, now ti
 				return
 			}
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
+			var body map[string]any
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			fixture.mu.Lock()
+			for _, file := range fixture.files {
+				if file["name"] == body["name"] {
+					file["disabled"] = body["disabled"]
+				}
+			}
+			fixture.mu.Unlock()
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 		default:
 			writer.WriteHeader(http.StatusNotFound)
 		}
@@ -569,4 +583,19 @@ func TestQuotaPriorityBoostYieldsToManualEditWhileWritePending(t *testing.T) {
 		t.Fatalf("post-reset round = %+v, want restored=0", round)
 	}
 	env.requirePriority(t, 70)
+}
+
+func TestQuotaPriorityBoostRestoresCredentialPausedInSameRound(t *testing.T) {
+	env := newWeeklyBoostEnv(t)
+	env.runRound(t)
+	env.requirePriority(t, 10)
+
+	if err := env.handler.repo.PutPreference(context.Background(), repository.PreferenceQuotaAutoPause, `{"weekly_max_used_percent":5}`); err != nil {
+		t.Fatal(err)
+	}
+	round := env.runRound(t)
+	if round.AutoPaused != 1 || round.PriorityRestored != 1 {
+		t.Fatalf("round = %+v, want one pause and one restore", round)
+	}
+	env.requirePriority(t, 0)
 }
