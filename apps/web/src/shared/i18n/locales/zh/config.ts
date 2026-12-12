@@ -565,6 +565,8 @@ export default {
   'cfg.f_claude_cloak_system_prompt_prefix_desc': '插入在伪装请求计费与身份块之后的内联顶层系统文本或文本块 JSON 数组',
   'cfg.f_claude_cloak_system_prompt_prefix_file': '伪装系统提示词前缀文件',
   'cfg.f_claude_cloak_system_prompt_prefix_file_desc': '内联前缀为空时的后备本地文件路径',
+  'cfg.f_claude_cloak_caller_system_as_reminder': '将调用方系统提示词转为提醒块',
+  'cfg.f_claude_cloak_caller_system_as_reminder_desc': '仅将伪装后的调用方系统提示词作为 <system-reminder> 块移入首条用户消息，使第 1 轮到第 2 轮的提示词缓存保持稳定',
   'cfg.f_claude_cloaking_model_list': '模型列表返回原始 ID',
   'cfg.f_claude_show_codex_commentary': '显示 Codex 旁注',
   'cfg.f_claude_show_codex_commentary_desc': '将 Codex 公开进度旁注转换为可见的 Claude 文本',

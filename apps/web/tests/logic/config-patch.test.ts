@@ -1843,6 +1843,7 @@ test('upstream.claude.cloak fields patch, clear, rebase, and preserve sibling se
   const cacheTTLField = field('claudeCloakCacheTTL');
   const prefixField = field('claudeCloakSystemPromptPrefix');
   const fileField = field('claudeCloakSystemPromptPrefixFile');
+  const reminderField = field('claudeCloakCallerSystemAsReminder');
 
   // Creating cloak defaults under an existing upstream.claude section sends only the new cloak map.
   const baseClaudeYaml = `${SERVER_YAML}upstream:
@@ -1855,6 +1856,7 @@ test('upstream.claude.cloak fields patch, clear, rebase, and preserve sibling se
   updateFieldWithBaseline(createdDraft, baseClaude, entrypointField, 'sdk-cli');
   updateFieldWithBaseline(createdDraft, baseClaude, cacheTTLField, '1h');
   updateFieldWithBaseline(createdDraft, baseClaude, prefixField, 'Follow workspace policy.\nStay concise.');
+  updateFieldWithBaseline(createdDraft, baseClaude, reminderField, true);
   assert.deepEqual(computeConfigChanges(baseClaude, createdDraft), [
     {
       path: ['upstream', 'claude', 'cloak'],
@@ -1862,6 +1864,7 @@ test('upstream.claude.cloak fields patch, clear, rebase, and preserve sibling se
         entrypoint: 'sdk-cli',
         'cache-ttl': '1h',
         'system-prompt-prefix': 'Follow workspace policy.\nStay concise.',
+        'caller-system-as-reminder': true,
       },
     },
   ]);
@@ -1879,6 +1882,7 @@ test('upstream.claude.cloak fields patch, clear, rebase, and preserve sibling se
   assert.equal(getFieldSemanticValue(rebased, cacheTTLField), '1h');
   assert.equal(getFieldSemanticValue(rebased, prefixField), 'Follow workspace policy.\nStay concise.');
   assert.equal(getFieldSemanticValue(rebased, fileField), '/etc/cliproxyapi/prefix.txt');
+  assert.equal(getFieldSemanticValue(rebased, reminderField), true);
 
   // Editing and clearing individual cloak settings emits targeted paths and preserves siblings/comments.
   const fullCloakYaml = `${SERVER_YAML}upstream:
@@ -1889,6 +1893,7 @@ test('upstream.claude.cloak fields patch, clear, rebase, and preserve sibling se
             cache-ttl: " 5M "
             system-prompt-prefix: "Existing prefix"
             system-prompt-prefix-file: /etc/cliproxyapi/prefix.txt
+            caller-system-as-reminder: true
             operator-extra: retained # unmodeled sibling
 `;
   const fullServer = parseDocument(fullCloakYaml);
@@ -1898,10 +1903,12 @@ test('upstream.claude.cloak fields patch, clear, rebase, and preserve sibling se
   updateFieldWithBaseline(editedDraft, fullServer, cacheTTLField, '');
   updateFieldWithBaseline(editedDraft, fullServer, prefixField, '');
   updateFieldWithBaseline(editedDraft, fullServer, fileField, '/opt/cpa/custom-prefix.txt');
+  updateFieldWithBaseline(editedDraft, fullServer, reminderField, false);
   assert.deepEqual(computeConfigChanges(fullServer, editedDraft), [
     { path: ['upstream', 'claude', 'cloak', 'cache-ttl'], remove: true },
     { path: ['upstream', 'claude', 'cloak', 'system-prompt-prefix'], remove: true },
     { path: ['upstream', 'claude', 'cloak', 'system-prompt-prefix-file'], value: '/opt/cpa/custom-prefix.txt' },
+    { path: ['upstream', 'claude', 'cloak', 'caller-system-as-reminder'], value: false },
   ]);
 
   const readback = parseDocument(editedDraft.toString());
@@ -1909,18 +1916,22 @@ test('upstream.claude.cloak fields patch, clear, rebase, and preserve sibling se
   assert.equal(getFieldSemanticValue(readback, cacheTTLField), '');
   assert.equal(getFieldSemanticValue(readback, prefixField), undefined);
   assert.equal(getFieldSemanticValue(readback, fileField), '/opt/cpa/custom-prefix.txt');
+  assert.equal(getFieldSemanticValue(readback, reminderField), false);
   assert.equal(readback.getIn(['upstream', 'claude', 'cloak', 'operator-extra']), 'retained');
   assert.equal(readback.getIn(['upstream', 'claude', 'disable-claude-cloak-mode']), false);
 
-  // Rebase preserves a concurrent cache-ttl change alongside another session's sibling update.
+  // Rebase preserves a concurrent cache-ttl and caller-system-as-reminder change alongside another session's sibling update.
   const ttlEdited = fullServer.clone();
   updateFieldWithBaseline(ttlEdited, fullServer, cacheTTLField, '1h');
+  updateFieldWithBaseline(ttlEdited, fullServer, reminderField, false);
   const concurrentEntrypoint = fullCloakYaml.replace('" SDK-CLI "', 'cli');
   const rebasedTTL = parseDocument(rebaseDraft(fullServer, ttlEdited, concurrentEntrypoint) ?? '');
   assert.equal(getFieldSemanticValue(rebasedTTL, entrypointField), 'cli');
   assert.equal(getFieldSemanticValue(rebasedTTL, cacheTTLField), '1h');
+  assert.equal(getFieldSemanticValue(rebasedTTL, reminderField), false);
   assert.deepEqual(computeConfigChanges(parseDocument(concurrentEntrypoint), rebasedTTL), [
     { path: ['upstream', 'claude', 'cloak', 'cache-ttl'], value: '1h' },
+    { path: ['upstream', 'claude', 'cloak', 'caller-system-as-reminder'], value: false },
   ]);
 });
 

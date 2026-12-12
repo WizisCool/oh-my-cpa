@@ -568,6 +568,8 @@ export default {
   'cfg.f_claude_cloak_system_prompt_prefix_desc': 'Inline top-level system text or JSON array of text blocks inserted after the billing and identity blocks on cloaked requests',
   'cfg.f_claude_cloak_system_prompt_prefix_file': 'Cloak system prompt prefix file',
   'cfg.f_claude_cloak_system_prompt_prefix_file_desc': 'Fallback local file path when no inline prefix is set',
+  'cfg.f_claude_cloak_caller_system_as_reminder': 'Caller system prompt as reminder',
+  'cfg.f_claude_cloak_caller_system_as_reminder_desc': 'Move only the cloaked caller system prompt into the first user message as <system-reminder> blocks to keep the prompt cache stable from turn 1 to turn 2',
   'cfg.f_claude_cloaking_model_list': 'Original IDs in model list',
   'cfg.f_claude_show_codex_commentary': 'Show Codex commentary',
   'cfg.f_claude_show_codex_commentary_desc': 'Mirror Codex public commentary as visible Claude text',
