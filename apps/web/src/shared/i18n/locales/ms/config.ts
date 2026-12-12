@@ -661,6 +661,8 @@ export default {
   "policy.prompt_cache_key_desc": "Hidupkan apabila upstream menerima parameter prompt_cache_key, supaya permintaan membawanya dan boleh mengenai cache prompt",
   "policy.interactions": "Dayakan penghalaan Vertex Interactions",
   "policy.interactions_desc": "Menghala permintaan kunci ini melalui API Interactions asli Vertex dan bukan titik akhir penjanaan standard",
+  "policy.stream_function_call_arguments": "Strim argumen panggilan fungsi",
+  "policy.stream_function_call_arguments_desc": "Menstrim delta argumen panggilan fungsi pada strim Vertex asli bagi Responses dan Gemini asli. Bagi fail kelayakan akaun perkhidmatan, tetapkan stream_function_call_arguments pada akar JSON fail tersebut.",
   "policy.rules": "Peraturan pengendalian ralat",
   "policy.rules_note": "Peraturan disemak mengikut turutan dan padanan pertama digunakan. Peraturan sepadan apabila status dan mana-mana satu coraknya sepadan.",
   "policy.rule_label": "Peraturan {n}",

@@ -18203,6 +18203,10 @@
         "rebuild_mid_system_message": {
           "type": "boolean"
         },
+        "stream_function_call_arguments": {
+          "description": "StreamFunctionCallArguments is vertex-only: emit function-call argument\ndeltas on native Vertex streams for Responses and native Gemini.",
+          "type": "boolean"
+        },
         "support_prompt_cache_key": {
           "type": "boolean"
         },

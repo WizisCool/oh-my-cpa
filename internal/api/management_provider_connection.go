@@ -2291,6 +2291,13 @@ func applyRawGroupPolicy(rawGroup map[string]any, policy providerPolicyEdit, leg
 			delete(rawGroup, "allow-vertex-signatures")
 		}
 	}
+	if policy.behavior != nil && policy.behavior.StreamFunctionCallArguments != nil && policy.capabilities.hasStreamFunctionCallArguments {
+		if *policy.behavior.StreamFunctionCallArguments {
+			rawGroup["stream-function-call-arguments"] = true
+		} else {
+			delete(rawGroup, "stream-function-call-arguments")
+		}
+	}
 	if policy.behavior != nil && policy.behavior.DisableImageGeneration != "" && policy.capabilities.hasDisableImageGeneration {
 		if mode, ok := parseDisableImageGenerationOverride(policy.behavior.DisableImageGeneration); ok {
 			if mode == nil {

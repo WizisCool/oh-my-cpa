@@ -118,9 +118,9 @@ func TestProviderModelOptionsRefuseWhatCPAWouldReject(t *testing.T) {
 	}{
 		{"codex-0", "codex", `{"use_max_completion_tokens":true}`, "no use_max_completion_tokens"},
 		{"codex-0", "codex", `{"input_modalities":["text"]}`, "no modalities"},
-		{"vertex-0", "vertex", `{"max_context_length":1000}`, "no max_context_length"},
 		{"vertex-0", "vertex", `{"is_compat":true}`, "no is_compat"},
 		{"vertex-0", "vertex", `{"support_configuration_update":true}`, "no support_configuration_update"},
+		{"vertex-0", "vertex", `{"max_context_length":-1}`, "must not be negative"},
 		{"codex-0", "codex", `{"max_context_length":-1}`, "must not be negative"},
 		{"codex-0", "codex", `{"thinking_min":9000,"thinking_max":100}`, "must not exceed"},
 		{"codex-0", "codex", `{"thinking_min":-1}`, "must not be negative"},
@@ -138,5 +138,43 @@ func TestProviderModelOptionsRefuseWhatCPAWouldReject(t *testing.T) {
 	defer fixture.state.mu.Unlock()
 	if models := fixture.state.codexProviders[0]["models"]; len(anyList(models)) != 0 {
 		t.Fatalf("models = %#v, want a refused save to write nothing", models)
+	}
+}
+
+func TestProviderModelOptionsVertexMaxContextLengthRoundTrip(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	*fixture.state.providerList("vertex") = []map[string]any{{"api-key": "sk-vertex-1", "auth-index": "vx-1"}}
+	fixture.state.mu.Unlock()
+
+	body := `{"family":"vertex","name":"Vertex","keys":[{"api_key":""}],
+		"model_entries":[{"name":"gemini-2.5-pro","alias":"vertex-pro","options":{"openapi":true,"max_context_length":400000}}]}`
+	if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0", body); resp.StatusCode != http.StatusOK {
+		t.Fatalf("update = %d %s", resp.StatusCode, payload)
+	}
+
+	listed := listedProvider(t, fixture, "vertex-0").ModelEntries[0]
+	if listed.Options == nil || listed.Options.MaxContextLength != 400000 || listed.Options.OpenAPI == nil || !*listed.Options.OpenAPI {
+		t.Fatalf("listed options = %+v, want max_context_length=400000 and openapi=true", listed.Options)
+	}
+	fixture.state.mu.Lock()
+	model := storedModel(t, (*fixture.state.providerList("vertex"))[0], "gemini-2.5-pro")
+	fixture.state.mu.Unlock()
+	if model["max-context-length"] != float64(400000) || model["openapi"] != true {
+		t.Fatalf("stored model = %#v, want max-context-length=400000 and openapi=true", model)
+	}
+
+	// Zero/omitted clears max-context-length so CPA uses its catalog default.
+	clearBody := `{"family":"vertex","name":"Vertex","keys":[{"api_key":""}],
+		"model_entries":[{"name":"gemini-2.5-pro","alias":"vertex-pro","options":{"max_context_length":0}}]}`
+	if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0", clearBody); resp.StatusCode != http.StatusOK {
+		t.Fatalf("clear update = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	cleared := storedModel(t, (*fixture.state.providerList("vertex"))[0], "gemini-2.5-pro")
+	fixture.state.mu.Unlock()
+	if _, has := cleared["max-context-length"]; has {
+		t.Fatalf("cleared model = %#v, want max-context-length omitted when 0", cleared)
 	}
 }

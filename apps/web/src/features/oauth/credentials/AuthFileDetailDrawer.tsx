@@ -910,6 +910,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                     <SectionHeading
                       className={styles['section-header']}
                       title={t('af.fields_title')}
+                      hint={isVertex ? t('af.vertex_stream_fc_hint') : undefined}
                     />
                     <div className={styles['section-body']}>
                       {safeFieldsFailed && (

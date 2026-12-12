@@ -217,6 +217,7 @@ export default {
   'af.vertex_openapi_models': '注册模型',
   'af.vertex_openapi_models_hint': '以逗号或换行分隔模型 ID。若已配置提供商别名则无需重复填写。',
   'af.vertex_openapi_legacy_models': 'CPA 还会从凭据的 models 字段注册：{models}。此处不编辑该字段。',
+  'af.vertex_stream_fc_hint': '服务账号凭据的 stream_function_call_arguments 位于凭据文件 JSON 根节点，请直接编辑该文件。',
   'af.vertex_openapi_location_invalid': 'OpenAPI 区域只能包含小写字母、数字和连字符',
   'af.vertex_openapi_models_too_many': '注册模型最多 {n} 个',
   'af.vertex_openapi_model_too_long': '模型 ID 过长',

@@ -461,6 +461,10 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher 
 						behavior.AllowVertexSignatures = shared.Behavior.AllowVertexSignatures
 						changed = true
 					}
+					if shared.Behavior.StreamFunctionCallArguments != nil {
+						behavior.StreamFunctionCallArguments = shared.Behavior.StreamFunctionCallArguments
+						changed = true
+					}
 					if shared.Behavior.DisableImageGeneration != "" {
 						behavior.DisableImageGeneration = shared.Behavior.DisableImageGeneration
 						changed = true

@@ -149,6 +149,8 @@ export interface ProviderBehavior {
   allow_vertex_signatures?: boolean;
   /** Vertex-only: native Vertex Interactions API routing for the key. */
   interactions?: boolean;
+  /** Vertex-only: stream function-call argument deltas for Responses and native Gemini. */
+  stream_function_call_arguments?: boolean;
 }
 
 export type ProviderBehaviorSwitch = keyof ProviderBehavior;

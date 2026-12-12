@@ -220,6 +220,7 @@ export default {
   'af.vertex_openapi_models': 'Registered models',
   'af.vertex_openapi_models_hint': 'Comma or newline separated model IDs. Optional if provider-level aliases already provide the name.',
   'af.vertex_openapi_legacy_models': 'CPA also registers these from the credential\'s models field: {models}. That field is not edited here.',
+  'af.vertex_stream_fc_hint': 'For service-account credentials, stream_function_call_arguments lives at the JSON root of the auth file and is edited there directly.',
   'af.vertex_openapi_location_invalid': 'The OpenAPI location may contain only lowercase letters, digits and hyphens',
   'af.vertex_openapi_models_too_many': 'At most {n} registered models',
   'af.vertex_openapi_model_too_long': 'A model ID is too long',

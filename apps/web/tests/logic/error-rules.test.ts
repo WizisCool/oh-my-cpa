@@ -161,6 +161,25 @@ test('allow_vertex_signatures is gated exclusively to gemini and interactions fa
   );
 });
 
+test('stream_function_call_arguments is gated exclusively to vertex family', () => {
+  const allowed = PROVIDER_FAMILIES
+    .filter((family) => family.behaviorSwitches?.includes('stream_function_call_arguments'))
+    .map((family) => family.id);
+  assert.deepEqual(allowed, ['vertex']);
+  assert.deepEqual(
+    buildBehavior({ ...EMPTY_BEHAVIOR_DRAFT, stream_function_call_arguments: true }, ['stream_function_call_arguments']),
+    { stream_function_call_arguments: true },
+  );
+  assert.equal(
+    countPolicyOverrides(
+      EMPTY_RUNTIME_POLICY_DRAFT,
+      { ...EMPTY_BEHAVIOR_DRAFT, stream_function_call_arguments: true },
+      ['stream_function_call_arguments'],
+    ),
+    1,
+  );
+});
+
 test('disable_image_generation is gated exclusively to codex and preserves group/key diff semantics', () => {
   const allowed = PROVIDER_FAMILIES
     .filter((family) => family.behaviorSwitches?.includes('disable_image_generation'))

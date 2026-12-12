@@ -50,6 +50,7 @@ export const EMPTY_BEHAVIOR_DRAFT: BehaviorDraft = {
   support_prompt_cache_key: false,
   allow_vertex_signatures: false,
   interactions: false,
+  stream_function_call_arguments: false,
  openapi: 'inherit',
  openapi_location: '',
 };
