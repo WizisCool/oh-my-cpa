@@ -568,6 +568,8 @@ export default {
   "cfg.f_claude_cloak_system_prompt_prefix_desc": "Teks sistem peringkat atas sebaris atau tatasusunan JSON blok teks yang disisipkan selepas blok pengebilan dan identiti pada permintaan tersamar",
   "cfg.f_claude_cloak_system_prompt_prefix_file": "Fail awalan gesaan sistem penyamaran",
   "cfg.f_claude_cloak_system_prompt_prefix_file_desc": "Laluan fail setempat sandaran apabila tiada awalan sebaris ditetapkan",
+  "cfg.f_claude_cloak_caller_system_as_reminder": "Gesaan sistem pemanggil sebagai peringatan",
+  "cfg.f_claude_cloak_caller_system_as_reminder_desc": "Alihkan hanya gesaan sistem pemanggil yang disamarkan ke dalam mesej pengguna pertama sebagai blok <system-reminder> supaya cache prompt kekal stabil dari pusingan 1 ke pusingan 2",
   "cfg.f_claude_cloaking_model_list": "ID asal dalam senarai model",
   "cfg.f_claude_show_codex_commentary": "Papar ulasan Codex",
   "cfg.f_claude_show_codex_commentary_desc": "Tukar ulasan kemajuan awam Codex kepada teks Claude yang boleh dilihat",

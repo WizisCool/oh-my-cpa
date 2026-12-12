@@ -568,6 +568,8 @@ export default {
   'cfg.f_claude_cloak_system_prompt_prefix_desc': 'Văn bản hệ thống cấp cao nội tuyến hoặc mảng JSON các khối văn bản được chèn sau khối thanh toán và danh tính trên request ngụy trang',
   'cfg.f_claude_cloak_system_prompt_prefix_file': 'Tệp tiền tố system prompt ngụy trang',
   'cfg.f_claude_cloak_system_prompt_prefix_file_desc': 'Đường dẫn tệp cục bộ dự phòng khi không đặt tiền tố nội tuyến',
+  'cfg.f_claude_cloak_caller_system_as_reminder': 'Chuyển system prompt bên gọi thành nhắc nhở',
+  'cfg.f_claude_cloak_caller_system_as_reminder_desc': 'Chỉ chuyển system prompt của bên gọi đã ngụy trang vào tin nhắn người dùng đầu tiên dưới dạng các khối <system-reminder> để giữ prompt cache ổn định từ lượt 1 sang lượt 2',
   'cfg.f_claude_cloaking_model_list': 'ID gốc trong danh sách model',
   'cfg.f_claude_show_codex_commentary': 'Hiện bình luận Codex',
   'cfg.f_claude_show_codex_commentary_desc': 'Phản chiếu bình luận công khai của Codex thành văn bản Claude hiển thị',

@@ -568,6 +568,8 @@ export default {
   "cfg.f_claude_cloak_system_prompt_prefix_desc": "插入於偽裝請求計費與身分區塊之後的行內頂層系統文字或文字區塊 JSON 陣列",
   "cfg.f_claude_cloak_system_prompt_prefix_file": "偽裝系統提示詞前綴檔案",
   "cfg.f_claude_cloak_system_prompt_prefix_file_desc": "內嵌前綴為空時的後備本機檔案路徑",
+  "cfg.f_claude_cloak_caller_system_as_reminder": "將呼叫方系統提示詞轉為提醒區塊",
+  "cfg.f_claude_cloak_caller_system_as_reminder_desc": "僅將偽裝後的呼叫方系統提示詞作為 <system-reminder> 區塊移入首條用戶訊息，使第 1 輪到第 2 輪的提示詞快取保持穩定",
   "cfg.f_claude_cloaking_model_list": "模型清單回傳原始 ID",
   "cfg.f_claude_show_codex_commentary": "顯示 Codex 旁注",
   "cfg.f_claude_show_codex_commentary_desc": "將 Codex 公開進度旁註轉換為可見的 Claude 文字",

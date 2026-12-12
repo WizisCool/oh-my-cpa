@@ -983,3 +983,57 @@ func TestDisableImageGenerationWireAndGroupSemantics(t *testing.T) {
 func ptrDisableImageGenMode(m DisableImageGenerationMode) *DisableImageGenerationMode {
 	return &m
 }
+
+func TestClaudeCloakExtrasPreserveCallerSystemAsReminderAcrossGroupUpdates(t *testing.T) {
+	t.Parallel()
+
+	stored := `[{"name":"claude-team","base-url":"https://api.anthropic.com","keys":[` +
+		`{"api-key":"k-false","cloak":{"mode":"auto","caller-system-as-reminder":false}},` +
+		`{"api-key":"k-true","cloak":{"mode":"always","caller-system-as-reminder":true}},` +
+		`{"api-key":"k-inherit","cloak":{"mode":"auto"}},` +
+		`{"api-key":"k-none"}` +
+		`]}]`
+	runtime := `{"claude-api-key":[` +
+		`{"api-key":"k-false","auth-index":"a1","base-url":"https://api.anthropic.com"},` +
+		`{"api-key":"k-true","auth-index":"a2","base-url":"https://api.anthropic.com"},` +
+		`{"api-key":"k-inherit","auth-index":"a3","base-url":"https://api.anthropic.com"},` +
+		`{"api-key":"k-none","auth-index":"a4","base-url":"https://api.anthropic.com"}` +
+		`]}`
+	gateway := &groupsGateway{family: "claude", stored: stored, runtime: runtime}
+	client := newGroupsClient(t, gateway)
+
+	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyClaude)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Unrelated edit on a sibling key preserves every key's cloak block verbatim,
+	// including explicit caller-system-as-reminder: false vs true vs omitted.
+	entries[3].Headers = map[string]string{"X-Test": "1"}
+	if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, entries); err != nil {
+		t.Fatal(err)
+	}
+	wantAfterUnrelated := decodeGroups(t, stored)
+	groupKeys(wantAfterUnrelated[0])[3]["headers"] = map[string]any{"X-Test": "1"}
+	if !reflect.DeepEqual(gateway.written, wantAfterUnrelated) {
+		t.Fatalf("unrelated edit altered claude cloak extras:\n got: %#v\nwant: %#v", gateway.written, wantAfterUnrelated)
+	}
+
+	// Splitting a key with explicit caller-system-as-reminder: false into its own
+	// group via BaseURL edit keeps the cloak block on the key, not promoted to group.
+	entries[0].BaseURL = "https://relay.example.com"
+	if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, entries); err != nil {
+		t.Fatal(err)
+	}
+	wantSplit := decodeGroups(t, `[`+
+		`{"name":"claude-team-2","base-url":"https://relay.example.com","keys":[{"api-key":"k-false","cloak":{"mode":"auto","caller-system-as-reminder":false}}]},`+
+		`{"name":"claude-team","base-url":"https://api.anthropic.com","keys":[`+
+		`{"api-key":"k-true","cloak":{"mode":"always","caller-system-as-reminder":true}},`+
+		`{"api-key":"k-inherit","cloak":{"mode":"auto"}},`+
+		`{"api-key":"k-none","headers":{"X-Test":"1"}}`+
+		`]}`+
+		`]`)
+	if !reflect.DeepEqual(gateway.written, wantSplit) {
+		t.Fatalf("group split altered claude cloak extras:\n got: %#v\nwant: %#v", gateway.written, wantSplit)
+	}
+}

@@ -173,6 +173,10 @@ var ConfigKeyFamilies = []ConfigKeyFamily{
 // the console only ever writes a whole list back. Those fields are therefore
 // carried through in extra rather than modelled: an edit made here must not
 // silently strip a setting the operator configured in config.yaml.
+// Note for future Claude cloak editing: `cloak.caller-system-as-reminder` is
+// pointer-backed (*bool) upstream (omitted inherits global, explicit false
+// overrides global true), so it must be modelled as an inherit/enable/disable
+// choice rather than a plain bool if `cloak` is ever added here.
 type ConfigAPIKey struct {
 	// ConnectionPool is effective on reads. EditConnectionPool keeps the raw
 	// group/key ownership when changing it.

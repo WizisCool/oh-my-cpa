@@ -122,11 +122,20 @@ test('Claude behavior exposes cloak settings from shared tuples and system-promp
   assert.equal(prefixFileField.type, 'string');
   assert.deepEqual(prefixFileField.yamlPath, ['upstream', 'claude', 'cloak', 'system-prompt-prefix-file']);
 
+  const reminderField = schemaField('claudeCloakCallerSystemAsReminder');
+  assert.equal(reminderField.sectionId, 'providers');
+  assert.equal(reminderField.type, 'switch');
+  assert.equal(reminderField.descKey, 'cfg.f_claude_cloak_caller_system_as_reminder_desc');
+  assert.deepEqual(reminderField.yamlPath, ['upstream', 'claude', 'cloak', 'caller-system-as-reminder']);
+  assert.equal(reminderField.legacyYamlPath, undefined);
+  assert.equal(reminderField.defaultValue, false);
+
   const group = CONFIG_GROUPS.find((item) => item.id === 'grp_claude_behavior');
   assert.ok(group?.fieldIds.includes('claudeCloakEntrypoint'));
   assert.ok(group?.fieldIds.includes('claudeCloakCacheTTL'));
   assert.ok(group?.fieldIds.includes('claudeCloakSystemPromptPrefix'));
   assert.ok(group?.fieldIds.includes('claudeCloakSystemPromptPrefixFile'));
+  assert.ok(group?.fieldIds.includes('claudeCloakCallerSystemAsReminder'));
 });
 
 test('State Machine: Initial -> Loading -> Error blocks editing and saving', () => {
