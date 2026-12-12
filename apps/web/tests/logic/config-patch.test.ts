@@ -24,6 +24,7 @@ import {
   validateConfigStringFields,
   validateHttpHeaderValue,
   validateMin100msDuration,
+  validateTrimmedPositiveDuration,
   validateUnitInterval,
   validateWholeSecondDuration,
 } from '../../src/features/config/components/goDuration.ts';
@@ -2544,4 +2545,114 @@ test('Google AI Ultra group sits right above Codex behavior and built-in presets
     }),
     undefined,
   );
+});
+
+test('validateTrimmedPositiveDuration matches MetaConfig.Validate and preserves strict Antigravity rules', () => {
+  for (const valid of [
+    undefined,
+    null,
+    '',
+    '   ',
+    '\t\n\u0085',
+    '60s',
+    ' 60s ',
+    '\u008590s\u0085',
+    '500ms',
+    '1.5s',
+    '1ns',
+    '+1h30m',
+    '999s',
+    '15m',
+  ]) {
+    assert.equal(validateTrimmedPositiveDuration(valid), null, `expected valid: ${JSON.stringify(valid)}`);
+  }
+
+  for (const invalid of [
+    '0',
+    '0s',
+    '-5s',
+    '-1ns',
+    '5',
+    '5d',
+    '1h 30m',
+    'bad',
+    '\ufeff60s',
+    '2562048h',
+    60,
+    true,
+    ['60s'],
+  ]) {
+    assert.deepEqual(
+      validateTrimmedPositiveDuration(invalid),
+      { kind: 'positive_duration' },
+      `expected positive_duration issue for: ${JSON.stringify(invalid)}`,
+    );
+  }
+
+  // Whitespace around a positive duration is valid for Meta (strings.TrimSpace in CPA),
+  // whereas antigravityRefreshLead keeps strict non-trimmed positive_duration validation.
+  const mixedDoc = parseDocument(
+    'oauth:\n  providers:\n    antigravity:\n      refresh-lead: " 5m "\nupstream:\n  meta:\n    connection-pool:\n      idle-conn-timeout: " 60s "\n',
+  );
+  assert.deepEqual(validateConfigStringFields(mixedDoc), {
+    antigravityRefreshLead: { kind: 'positive_duration' },
+  });
+
+  const invalidMetaDoc = parseDocument(
+    'upstream:\n  meta:\n    connection-pool:\n      idle-conn-timeout: "0s"\n',
+  );
+  assert.deepEqual(validateConfigScalarFields(invalidMetaDoc), {
+    metaPoolIdleConnTimeout: { kind: 'positive_duration' },
+  });
+});
+
+test('Meta upstream connection pool computes sparse patches and rebases cleanly around siblings', () => {
+  const baseYaml = [
+    'upstream:',
+    '  claude:',
+    '    cloak:',
+    '      entrypoint: cli',
+    '  meta:',
+    '    connection-pool:',
+    '      enabled: false',
+    '      idle-conn-timeout: 60s',
+    '      max-idle-conns-per-host: 2',
+    '',
+  ].join('\n');
+
+  const draftDoc = parseDocument(baseYaml);
+  const baseDoc = parseDocument(baseYaml);
+  const enabled = ALL_CONFIG_FIELDS.find((f) => f.id === 'metaPoolEnabled')!;
+  const idleTimeout = ALL_CONFIG_FIELDS.find((f) => f.id === 'metaPoolIdleConnTimeout')!;
+  const maxIdle = ALL_CONFIG_FIELDS.find((f) => f.id === 'metaPoolMaxIdleConnsPerHost')!;
+
+  updateFieldWithBaseline(draftDoc, baseDoc, enabled, true);
+  updateFieldWithBaseline(draftDoc, baseDoc, idleTimeout, '');
+  updateFieldWithBaseline(draftDoc, baseDoc, maxIdle, 0);
+
+  const changes = computeConfigChanges(baseDoc, draftDoc);
+  assert.deepEqual(changes, [
+    { path: ['upstream', 'meta', 'connection-pool', 'enabled'], value: true },
+    { path: ['upstream', 'meta', 'connection-pool', 'idle-conn-timeout'], remove: true },
+    { path: ['upstream', 'meta', 'connection-pool', 'max-idle-conns-per-host'], value: 0 },
+  ]);
+
+  // Sibling edits landing upstream before rebase must survive alongside untouched fields.
+  const remoteYaml = [
+    'upstream:',
+    '  claude:',
+    '    cloak:',
+    '      entrypoint: desktop',
+    '  meta:',
+    '    connection-pool:',
+    '      enabled: false',
+    '      idle-conn-timeout: 60s',
+    '      max-idle-conns-per-host: 8',
+    '',
+  ].join('\n');
+  const rebased = parseDocument(rebaseDraft(baseDoc, draftDoc, remoteYaml) ?? '');
+  assert.equal(rebased.getIn(['upstream', 'claude', 'cloak', 'entrypoint']), 'desktop');
+  assert.equal(rebased.getIn(enabled.yamlPath), true);
+  assert.equal(rebased.hasIn(idleTimeout.yamlPath), false);
+  assert.equal(rebased.getIn(maxIdle.yamlPath), 0);
 });

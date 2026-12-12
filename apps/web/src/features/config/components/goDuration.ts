@@ -248,6 +248,22 @@ function validatePositiveDuration(raw: unknown): ConfigStringIssue | null {
 }
 
 /**
+ * Matches CPA's `MetaConfig.Validate()` check for `idle-conn-timeout`:
+ * blank/absent uses the runtime default (60s), while any explicit value trims
+ * Go whitespace and must parse as a positive Go duration.
+ */
+export function validateTrimmedPositiveDuration(raw: unknown): ConfigStringIssue | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string' && typeof raw !== 'number' && typeof raw !== 'boolean') {
+    return { kind: 'positive_duration' };
+  }
+  const trimmed = trimGoSpace(String(raw));
+  if (trimmed === '') return null;
+  const parsed = parseGoDurationNs(trimmed);
+  return parsed !== null && parsed > 0n ? null : { kind: 'positive_duration' };
+}
+
+/**
  * Matches CPA's `GoogleUltraConfig.Validate()` check for `client-version`:
  * blank/absent is allowed (leaving the provider disabled), while any explicit
  * value must not contain HTTP control characters (< 0x20 or 0x7f).
@@ -271,6 +287,8 @@ function validateStringField(field: ConfigFieldDefinition, value: unknown): Conf
   switch (field.stringValidation) {
     case 'positive_duration':
       return validatePositiveDuration(value);
+    case 'trimmed_positive_duration':
+      return validateTrimmedPositiveDuration(value);
     case 'min_100ms_duration':
       return validateMin100msDuration(value);
     case 'http_header_value':

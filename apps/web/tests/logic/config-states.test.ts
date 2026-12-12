@@ -138,6 +138,52 @@ test('Claude behavior exposes cloak settings from shared tuples and system-promp
   assert.ok(group?.fieldIds.includes('claudeCloakCallerSystemAsReminder'));
 });
 
+test('Meta behavior exposes connection pool fields under upstream.meta.connection-pool', () => {
+  const providerGroups = CONFIG_GROUPS.filter((item) => item.sectionId === 'providers').map((item) => item.id);
+  const antigravityIdx = providerGroups.indexOf('grp_antigravity_behavior');
+  const metaIdx = providerGroups.indexOf('grp_meta_behavior');
+  assert.ok(antigravityIdx >= 0);
+  assert.equal(metaIdx, antigravityIdx + 1);
+
+  const group = CONFIG_GROUPS.find((item) => item.id === 'grp_meta_behavior');
+  assert.equal(group?.variant, 'settings-list');
+  assert.equal(group?.labelKey, 'cfg.grp_meta_behavior');
+  assert.equal(group?.descKey, 'cfg.grp_meta_behavior_desc');
+  assert.deepEqual(group?.fieldIds, [
+    'metaPoolEnabled',
+    'metaPoolIdleConnTimeout',
+    'metaPoolMaxIdleConnsPerHost',
+  ]);
+
+  const enabled = schemaField('metaPoolEnabled');
+  assert.equal(enabled.sectionId, 'providers');
+  assert.equal(enabled.type, 'switch');
+  assert.equal(enabled.defaultValue, false);
+  assert.deepEqual(enabled.yamlPath, ['upstream', 'meta', 'connection-pool', 'enabled']);
+  assert.equal(enabled.legacyYamlPath, undefined);
+  assert.equal(enabled.descKey, 'cfg.f_meta_pool_enabled_desc');
+
+  const idleTimeout = schemaField('metaPoolIdleConnTimeout');
+  assert.equal(idleTimeout.sectionId, 'providers');
+  assert.equal(idleTimeout.type, 'string');
+  assert.equal(idleTimeout.placeholder, '60s');
+  assert.equal(idleTimeout.stringValidation, 'trimmed_positive_duration');
+  assert.deepEqual(idleTimeout.yamlPath, ['upstream', 'meta', 'connection-pool', 'idle-conn-timeout']);
+  assert.equal(idleTimeout.legacyYamlPath, undefined);
+  assert.equal(idleTimeout.descKey, 'cfg.f_meta_pool_idle_timeout_desc');
+
+  const maxIdle = schemaField('metaPoolMaxIdleConnsPerHost');
+  assert.equal(maxIdle.sectionId, 'providers');
+  assert.equal(maxIdle.type, 'number');
+  assert.equal(maxIdle.min, Number.MIN_SAFE_INTEGER);
+  assert.equal(maxIdle.max, undefined);
+  assert.equal(maxIdle.precision, 0);
+  assert.equal(maxIdle.defaultValue, 2);
+  assert.deepEqual(maxIdle.yamlPath, ['upstream', 'meta', 'connection-pool', 'max-idle-conns-per-host']);
+  assert.equal(maxIdle.legacyYamlPath, undefined);
+  assert.equal(maxIdle.descKey, 'cfg.f_meta_pool_max_idle_desc');
+});
+
 test('State Machine: Initial -> Loading -> Error blocks editing and saving', () => {
   const sm = createConfigStateMachine();
   assert.equal(sm.status, 'initial');
