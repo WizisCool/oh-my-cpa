@@ -214,6 +214,11 @@ func (h *Handler) patchManagementAuthFileFields(writer http.ResponseWriter, requ
 		writeCPAFacadeError(writer, err)
 		return
 	}
+	if _, editedPriority := fields["priority"]; editedPriority && h.repo != nil {
+		if file, ok := payload["file"].(managementAuthFileResponse); ok {
+			h.yieldPriorityBoost(request.Context(), file.AuthIndex)
+		}
+	}
 	if auditErr := h.recordAudit(request, "auth_file.fields_update", "auth_file", validatedName, "success", map[string]any{"fields": sortedMapKeys(fields), "verified": true}); auditErr != nil {
 		writeError(writer, http.StatusInternalServerError, "audit log failure after field update")
 		return

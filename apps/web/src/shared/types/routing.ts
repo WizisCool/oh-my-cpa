@@ -27,6 +27,13 @@ export interface RoutingWeight {
 
 export type RoutingMemberKind = 'provider' | 'credential';
 
+export interface RoutingPriorityBoost {
+  original_priority: number;
+  boosted_priority: number;
+  reset_at_ms: number;
+  boosted_at_ms: number;
+}
+
 export interface RoutingMember {
   key: string;
   kind: RoutingMemberKind;
@@ -42,6 +49,7 @@ export interface RoutingMember {
   is_disabled: boolean;
   is_unavailable: boolean;
   is_runtime_only: boolean;
+  priority_boost?: RoutingPriorityBoost;
 }
 
 export interface RoutingBoard {

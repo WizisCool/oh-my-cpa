@@ -95,4 +95,13 @@ export default {
   'orch.affinity_release_unsupported': 'Phiên bản CPA này chưa hỗ trợ gỡ gắn kết phiên',
   'orch.affinity_release_failed': 'Không thể gỡ gắn kết phiên: {msg}',
   'orch.affinity_release_partial': 'Đã gỡ {n} gắn kết phiên, nhưng {failed} thông tin xác thực thất bại: {msg}',
+  'orch.boost_title': 'Ưu tiên hạn mức tuần sắp hết',
+  'orch.boost_hint': 'Tạm thời tăng mức ưu tiên cho thông tin xác thực OAuth có hạn mức tuần sắp đặt lại trong số giờ đã đặt, rồi khôi phục mức ưu tiên ban đầu sau khi đặt lại.',
+  'orch.boost_enabled': 'Tự động ưu tiên tài khoản sắp đặt lại',
+  'orch.boost_window_hours': 'Số giờ còn lại',
+  'orch.boost_priority_delta': 'Mức tăng ưu tiên',
+  'orch.boost_save': 'Lưu chính sách',
+  'orch.boost_saved': 'Đã lưu chính sách ưu tiên hạn mức tuần',
+  'orch.boost_active': 'Đang ưu tiên',
+  'orch.boost_priority_change': '{from} → {to}',
 } satisfies Translation<typeof source>;

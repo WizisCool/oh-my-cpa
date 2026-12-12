@@ -75,6 +75,7 @@ var QUERY_READABLE_TABLES = map[string][]string{
 	"pricing_list_price_state":      nil,
 	"quota_refresh_attempts":        nil,
 	"quota_auto_pauses":             {"account_id"},
+	"quota_priority_boosts":         {"account_id"},
 	"quota_snapshots":               nil,
 	"quota_capacity_cycles":         nil,
 	"release_check_state":           nil,

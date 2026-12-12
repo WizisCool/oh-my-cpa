@@ -179,6 +179,10 @@ const (
 	// per-credential overrides (global and per-auth_index 5h / weekly max used percent).
 	PreferenceQuotaAutoPause = "omc_quota_auto_pause"
 
+	// PreferenceQuotaPriorityBoost stores the opt-in weekly-expiry priority boost policy
+	// (enabled flag, remaining-hours window, and CPA priority delta).
+	PreferenceQuotaPriorityBoost = "omc_quota_priority_boost"
+
 	// PreferenceUpdateCheck is the deployment-wide scheduled update check intervals for
 	// OMC/CPA releases and the plugin store. The background refresh scheduler reads it on
 	// every wake/tick so changes in OMC Settings take effect without a restart.

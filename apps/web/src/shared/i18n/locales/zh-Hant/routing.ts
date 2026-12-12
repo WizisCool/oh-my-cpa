@@ -95,4 +95,13 @@ export default {
   "orch.affinity_release_unsupported": "目前 CPA 版本不支援釋放會話親和性綁定",
   "orch.affinity_release_failed": "釋放會話親和性失敗：{msg}",
   "orch.affinity_release_partial": "已釋放 {n} 條會話親和性綁定，另有 {failed} 個憑證失敗：{msg}",
+  "orch.boost_title": "週配額臨期提權",
+  "orch.boost_hint": "為週配額將在設定小時內重設的 OAuth 憑證臨時提高優先級，重設後自動恢復原優先級。",
+  "orch.boost_enabled": "啟用臨期優先調度",
+  "orch.boost_window_hours": "剩餘小時閾值",
+  "orch.boost_priority_delta": "優先級增量",
+  "orch.boost_save": "儲存策略",
+  "orch.boost_saved": "週配額臨期提權策略已儲存",
+  "orch.boost_active": "目前提權中",
+  "orch.boost_priority_change": "{from} → {to}",
 } satisfies Translation<typeof source>;

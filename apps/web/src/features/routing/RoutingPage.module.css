@@ -4,7 +4,7 @@
 
 /* ── Workspace: the route, with the policy that governs it beside it ────── */
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 320px); gap: 16px; align-items: start; }
-.aside { position: sticky; top: 16px; min-width: 0; }
+.aside { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
 /* ── Policy ─────────────────────────────────────────────────────────────── */
 .policy :global([data-slot="panel-body"]) { display: flex; flex-direction: column; gap: 12px; }
@@ -13,6 +13,12 @@
 .policy-hint { color: var(--muted); font-size: var(--text-caption); }
 .policy-inline { display: inline-flex; align-items: center; gap: 10px; }
 .policy-affinity-action { display: flex; justify-content: flex-start; margin-top: -4px; }
+.boost-actions { display: flex; justify-content: flex-end; }
+.boost-active { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.boost-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.boost-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--text-caption); }
+.boost-name { overflow: hidden; color: var(--fg); white-space: nowrap; text-overflow: ellipsis; }
+.boost-delta { flex: none; color: var(--accent); font-variant-numeric: tabular-nums; }
 .session-release-field { display: flex; flex-direction: column; gap: 6px; }
 .ttl-input { width: 72px; font-variant-numeric: tabular-nums; }
 /* The option is a glyph beside a label rather than a line of text, so it is centred in the item as

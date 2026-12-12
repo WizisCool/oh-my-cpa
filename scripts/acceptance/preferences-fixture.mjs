@@ -31,6 +31,7 @@ export function createPreferenceFixture({ serverTimezone = PREFERENCE_CONTRACT.s
     }
     if (key === 'omc_quota_auto_refresh' && !isQuotaAutoRefreshDocument(value)) return respond(400, { error: 'invalid_quota_auto_refresh' });
     if (key === 'omc_quota_auto_pause' && !isQuotaAutoPauseDocument(value)) return respond(400, { error: 'invalid_quota_auto_pause' });
+    if (key === 'omc_quota_priority_boost' && !isQuotaPriorityBoostDocument(value)) return respond(400, { error: 'invalid_quota_priority_boost' });
     if (key === 'omc_update_check' && !isUpdateCheckDocument(value)) return respond(400, { error: 'invalid_update_check' });
     if (key === 'omc_exchange_rate_refresh' && !isExchangeRateRefreshDocument(value)) return respond(400, { error: 'invalid_exchange_rate_refresh' });
     if (key === 'omc_plugin_source_enabled' && typeof value !== 'boolean') return respond(400, { error: 'the plugin source preference must be true or false' });
@@ -72,6 +73,23 @@ function isQuotaAutoPauseDocument(value) {
       if (ov.mode !== 'inherit' && ov.mode !== 'custom' && ov.mode !== 'off') return false;
       if (!validPct(ov.five_hour_max_used_percent) || !validPct(ov.weekly_max_used_percent)) return false;
     }
+  }
+  return true;
+}
+
+/** The server's strict shape for the weekly-expiry priority boost policy (`quota.ParsePriorityBoostSettings`). */
+function isQuotaPriorityBoostDocument(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const allowedKeys = new Set(['enabled', 'window_hours', 'priority_delta']);
+  for (const key of Object.keys(value)) {
+    if (!allowedKeys.has(key)) return false;
+  }
+  if (value.enabled !== undefined && value.enabled !== null && typeof value.enabled !== 'boolean') return false;
+  if (value.window_hours !== undefined && value.window_hours !== null) {
+    if (!Number.isInteger(value.window_hours) || value.window_hours < 1 || value.window_hours > 72) return false;
+  }
+  if (value.priority_delta !== undefined && value.priority_delta !== null) {
+    if (!Number.isInteger(value.priority_delta) || value.priority_delta < 1 || value.priority_delta > 1000) return false;
   }
   return true;
 }

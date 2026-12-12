@@ -100,3 +100,18 @@ resume the credential earlier when a fresh reading confirms that no enabled thre
 still breached. A manual disable through OMC takes precedence; a manual early resume
 suppresses re-pausing for that reset cycle. If the credential identity changes while paused,
 OMC records the mismatch in the audit log and leaves enablement to the operator.
+
+## Weekly expiry boost
+
+The Routing page's **Weekly expiry boost** panel (`omc_quota_priority_boost`, off by
+default) raises a credential's CPA priority by a set amount (`+1–1000`, default `+10`) while
+its account-wide weekly window resets within a set number of hours (`1–72`, default `24`)
+and its usage reading is below 100%. It covers the same credentials as auto-pause. CPA
+serves the highest priority tier first, so quota that would expire unused is spent first.
+
+OMC restores the original priority when the window resets, drains or has no reading, when
+the credential is disabled or unavailable, or when the policy is switched off. A priority
+changed by hand on a boosted credential, whether on the Routing board, in the credential
+drawer or in CPA, belongs to the operator until that weekly reset. If the credential
+identity changes while boosted, OMC records the mismatch in the audit log and leaves the
+new credential's priority alone.

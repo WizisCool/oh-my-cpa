@@ -55,6 +55,13 @@ type RoutingWeight struct {
 	Weight *int64 `json:"weight"`
 }
 
+type RoutingPriorityBoost struct {
+	OriginalPriority int   `json:"original_priority"`
+	BoostedPriority  int   `json:"boosted_priority"`
+	ResetAtMS        int64 `json:"reset_at_ms"`
+	BoostedAtMS      int64 `json:"boosted_at_ms"`
+}
+
 type RoutingMember struct {
 	Key           string `json:"key"`
 	Kind          string `json:"kind"`
@@ -73,7 +80,8 @@ type RoutingMember struct {
 	IsUnavailable bool `json:"is_unavailable"`
 	// IsRuntimeOnly marks a credential with no file behind it: CPA has nothing to
 	// store a new priority in, so it is shown but cannot be moved.
-	IsRuntimeOnly bool `json:"is_runtime_only"`
+	IsRuntimeOnly bool                  `json:"is_runtime_only"`
+	PriorityBoost *RoutingPriorityBoost `json:"priority_boost,omitempty"`
 }
 
 type RoutingBoard struct {

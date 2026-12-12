@@ -404,7 +404,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 			refreshScheduler.Add(refresh.Task{Name: "ranking_reporter", Run: rankingService.Run, Wake: rankingService.Wake})
 		}
 		refreshScheduler.Add(refresh.Task{Name: "model_provenance", Run: handler.RunModelSquareProvenance})
-		refreshScheduler.Add(refresh.Task{Name: "quota_auto_refresh", Run: handler.RunQuotaAutoRefresh})
+		refreshScheduler.Add(refresh.Task{Name: "quota_auto_refresh", Run: handler.RunQuotaAutoRefresh, Wake: handler.WakeQuotaAutoRefresh})
 		refreshScheduler.Add(refresh.Task{Name: "provider_balance_auto_refresh", Run: handler.RunProviderBalanceAutoRefresh})
 		if releaseService != nil && cfg.Release.Enabled {
 			updatePolicy := func(ctx context.Context) release.UpdateCheckSettings {
