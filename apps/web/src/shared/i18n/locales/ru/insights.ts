@@ -28,7 +28,7 @@ export default {
   'insights.metric.latency': 'Ср. задержка',
   'insights.change_new': 'Новое',
   'insights.change_noise': 'В пределах нормы',
-  'insights.change_was': 'Ср. prev. {value}',
+  'insights.change_was': 'Среднее за прошлый период: {value}',
   'insights.dim.key': 'Ключ',
   'insights.dim.call_point': 'Вызываемая модель',
   'insights.dim.model': 'Запрошенная модель',

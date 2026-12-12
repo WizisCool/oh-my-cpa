@@ -281,7 +281,7 @@ export default {
   'agent.capability.pricing_channel_delete': 'Удаление множителя канала',
   'agent.capability.pricing_channel_delete.description': 'Удаляет один множитель канала, чтобы провайдер вернулся к 1x для будущих запросов; история не меняется.',
   'agent.capability.pricing_channel_set': 'Установка множителя канала',
-  'agent.capability.pricing_channel_set.description': 'Устанавливает множитель цены для будущих запросов одного провайдера CPA, например 0.3.billит 30% от прайс-листа; история не меняется.',
+  'agent.capability.pricing_channel_set.description': 'Устанавливает множитель цены для будущих запросов одного провайдера CPA, например, множитель 0.3 означает 30% от прайс-листа; история не меняется.',
   'agent.capability.pricing_delete': 'Удаление цены модели',
   'agent.capability.pricing_delete.description': 'Удаляет текущую цену одной модели и её связь с OpenRouter; последующая синхронизация может создать автоматическую цену, а история не меняется.',
   'agent.capability.pricing_list': 'Чтение цен моделей',

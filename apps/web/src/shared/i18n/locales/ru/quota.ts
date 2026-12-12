@@ -2,7 +2,7 @@ import type { Translation } from '../../catalog';
 import type source from '../zh/quota';
 
 export default {
-  'quota.retry_at': 'Повтор через: {time}',
+  'quota.retry_at': 'Время повтора: {time}',
   'quota.clear_all_cooldowns': 'Снять все периоды охлаждения учётных данных',
   'quota.model_cooldown_status': 'Период охлаждения модели',
   'quota.model_cooldown': 'Модель {model} в CPA находится в периоде охлаждения',

@@ -211,7 +211,7 @@ export default {
   'af.vertex_openapi_section': 'Маршрут Vertex OpenAPI',
   'af.vertex_openapi_section_desc': 'Вызов партнёрских и открытых моделей (MaaS) через конечную точку Vertex OpenAPI',
   'af.vertex_openapi_mode': 'Маршрутизация OpenAPI',
-  'af.vertex_openapi_mode_hint': 'Follow CPA определяет партнёрские модели по имени; On отправляет каждый запрос в конечную точку OpenAPI; Off никогда.',
+  'af.vertex_openapi_mode_hint': '«Следовать CPA» определяет партнёрские модели по имени; «Вкл» отправляет каждый запрос в конечную точку OpenAPI; «Выкл» — никогда.',
   'af.vertex_openapi_mode_inherit': 'Следовать CPA',
   'af.vertex_openapi_mode_on': 'Вкл',
   'af.vertex_openapi_mode_off': 'Выкл',
