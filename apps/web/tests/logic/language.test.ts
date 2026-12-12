@@ -41,6 +41,8 @@ test('a browser tag is matched by its primary subtag', () => {
   assert.equal(matchBrowserLanguage(['en-GB']), 'en');
   assert.equal(matchBrowserLanguage(['ms-SG']), 'ms');
   assert.equal(matchBrowserLanguage(['vi']), 'vi');
+  assert.equal(matchBrowserLanguage(['ru']), 'ru');
+  assert.equal(matchBrowserLanguage(['ru-RU']), 'ru');
   assert.equal(matchBrowserLanguage(['ZH-cn']), 'zh');
   assert.equal(matchBrowserLanguage(['ja-JP', 'en-US']), 'en', 'the order of preference decides');
   assert.equal(matchBrowserLanguage(['ja-JP']), undefined);
@@ -68,8 +70,10 @@ test('languageExonym omits the active language and strips country names from oth
   assert.equal(languageExonym(byId['zh-Hant'], 'en'), 'Traditional Chinese');
   assert.equal(languageExonym(byId.ms, 'en'), 'Malay');
   assert.equal(languageExonym(byId.vi, 'en'), 'Vietnamese');
+  assert.equal(languageExonym(byId.ru, 'en'), 'Russian');
   assert.equal(languageExonym(byId.en, 'zh'), '英语');
   assert.equal(languageExonym(byId.vi, 'zh'), '越南语');
+  assert.equal(languageExonym(byId.ru, 'zh'), '俄语');
 });
 
 test('matchesLanguageQuery searches endonyms, exonyms, diacritic-free text, ids and codes', () => {
@@ -81,5 +85,7 @@ test('matchesLanguageQuery searches endonyms, exonyms, diacritic-free text, ids 
   assert.equal(matchesLanguageQuery(byId['zh-Hant'], 'zh-hant', 'en'), true);
   assert.equal(matchesLanguageQuery(byId['zh-Hant'], 'traditional', 'en'), true);
   assert.equal(matchesLanguageQuery(byId.ms, 'malay', 'zh'), true);
+  assert.equal(matchesLanguageQuery(byId.ru, 'русский', 'en'), true);
+  assert.equal(matchesLanguageQuery(byId.ru, 'russian', 'zh'), true);
   assert.equal(matchesLanguageQuery(byId.en, 'vi', 'zh'), false);
 });

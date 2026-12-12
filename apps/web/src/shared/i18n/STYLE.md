@@ -27,6 +27,10 @@ does and what a control changes; it does not congratulate, apologise, or explain
 - `vi`: sentence case throughout (following standard Vietnamese orthography), Latin punctuation,
   and full diacritics. Product, protocol and contract names stay in English (API key, token, model,
   plugin, upstream); `GLOSSARY.md` lists the settled terms.
+- `ru`: sentence case throughout with the first word of a `nav.*` entry or page title capitalised,
+  Russian typographic quotes (`«...»`), and the ё/e distinction left to convention (the catalog
+  writes `ещё` and `она` as they read). Product, protocol and contract names stay as the operator
+  reads them (API key, OAuth, SSE, MCP); `GLOSSARY.md` lists the settled terms.
 
 ## What a sentence may contain
 
@@ -36,7 +40,9 @@ does and what a control changes; it does not congratulate, apologise, or explain
 - **The same placeholders as the source sentence, exactly once each.** `pnpm check-i18n` compares
   the sets; a translation that drops `{n}` silently loses the number.
 - **An ICU plural only where the language inflects.** English and Malay take `one`/`other`; Chinese
-  and Vietnamese take `other` alone, because it has no plural form. Every plural keeps `other`.
+  and Vietnamese take `other` alone, because they have no plural form. Russian takes
+  `one`/`few`/`many` (`1 ключ`, `2 ключа`, `5 ключей`) and `Intl.PluralRules` picks the branch.
+  Every plural keeps `other`.
 - **No leading or trailing whitespace**, and no double space. The layout owns spacing.
 - **No middle dot (`\u00b7`) between parts.** A catalog sentence relates its parts in words, a
   comma or parentheses: `第 {page} 页，共 {n} 条记录`, `Auto ({model})`, `缓存写入（5 分钟）`. Two facts
@@ -110,7 +116,7 @@ interface, not a legal disclaimer, an architecture manual, or an agent safety cu
    word for word.
 2. **Consistent punctuation and casing.**
    - Ordinary labels, group headings, and single-clause captions/subtitles carry **no trailing
-     period** across all locales (`en`, `ms`, `vi`, `zh`, `zh-Hant`).
+     period** across all locales (`en`, `ms`, `vi`, `ru`, `zh`, `zh-Hant`).
    - Full multi-clause sentences explaining a consequence, warning, notice, or confirmation keep
      standard sentence-ending punctuation (`。` in Chinese, `.` in Latin scripts), consistently
      across all locales for the same catalog key.

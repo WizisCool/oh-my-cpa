@@ -23,6 +23,7 @@ does not enforce them, and a translator who settles one moves it up.
 | `ms` | provider | penyedia | pembekal | The majority: 73 against 30. `pembekal` is the ordinary word for a shop's supplier and reads oddly for an API upstream. |
 | `vi` | client | client | máy khách | The console's other caller words (API key, token, Agent) stay in English; `máy khách` reads as a desktop program. |
 | `vi` | key | khóa | khoá | One accent placement across the catalog; the new placement is the one the catalog uses. |
+| `ru` | provider | провайдер | поставщик | `Поставщик` reads as a goods supplier; an API upstream is a `провайдер` in every Russian operator console. |
 
 The machine-readable half of the table is the `glossary-enforced` block at the end of this file. A
 row here without a line there is a row the gate does not check.
@@ -35,6 +36,7 @@ row here without a line there is a row the gate does not check.
 | `zh-Hant` | channel | 渠道 (10), 通道 (10) | An even split. Hong Kong usage prefers 渠道 for a reseller and 通道 for a physical path, which is the distinction the copy is already making inconsistently. |
 | `ms` | credential | kelayakan (99), kredensial (46) | `kelayakan` ("eligibility") reads better in prose; `kredensial` is the direct borrowing. A native reader decides. |
 | `zh` / `zh-Hant` | token | 令牌 (9) / 權杖 (7) | Only a handful of strings; the rest of the console names the unit rather than the token. |
+| `ru` | insights | Аналитика | Инсайты | `Аналитика` reads as native operator copy; `Инсайты` is jargon. A native reader decides whether the analytics metaphor holds for the multi-dimensional comparison page. |
 
 ## Terms this console keeps in English
 
@@ -70,4 +72,5 @@ zh-Hant	密鑰	金鑰
 ms	pembekal	penyedia
 vi	máy khách	client
 vi	khoá	khóa
+ru	поставщик	провайдер
 ```
