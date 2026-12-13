@@ -220,6 +220,7 @@ export default {
   "af.vertex_openapi_models": "Model berdaftar",
   "af.vertex_openapi_models_hint": "ID model dipisahkan koma atau baris baharu. Pilihan jika alias peringkat penyedia sudah menyediakan nama.",
   "af.vertex_openapi_legacy_models": "CPA juga mendaftarkan ini daripada medan models kelayakan: {models}. Medan itu tidak disunting di sini.",
+  "af.vertex_stream_fc_hint": "Bagi kelayakan akaun perkhidmatan, stream_function_call_arguments terletak pada akar JSON fail pengesahan dan disunting terus di situ.",
   "af.vertex_openapi_location_invalid": "Lokasi OpenAPI hanya boleh mengandungi huruf kecil, digit dan sempang",
   "af.vertex_openapi_models_too_many": "Paling banyak {n} model berdaftar",
   "af.vertex_openapi_model_too_long": "ID model terlalu panjang",

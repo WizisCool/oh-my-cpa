@@ -62,14 +62,15 @@ export function readModelOptionsDraft(options: ProviderModelOptions | undefined)
   };
 }
 
-const isWholeNumber = (value: number | null) => value === null || (Number.isSafeInteger(value) && value > 0);
+const isPositiveWholeNumber = (value: number | null) => value === null || (Number.isSafeInteger(value) && value > 0);
+const isNonNegativeWholeNumber = (value: number | null) => value === null || (Number.isSafeInteger(value) && value >= 0);
 
 export function modelOptionsProblem(
   draft: ModelOptionsDraft,
   fields: readonly ProviderModelOptionField[],
 ): ModelOptionsProblem | null {
-  if (fields.includes('max_context_length') && !isWholeNumber(draft.maxContextLength)) return 'context_length';
-  if (!isWholeNumber(draft.thinkingMin) || !isWholeNumber(draft.thinkingMax)) return 'thinking_bounds';
+  if (fields.includes('max_context_length') && !isNonNegativeWholeNumber(draft.maxContextLength)) return 'context_length';
+  if (!isPositiveWholeNumber(draft.thinkingMin) || !isPositiveWholeNumber(draft.thinkingMax)) return 'thinking_bounds';
   if (draft.thinkingMin !== null && draft.thinkingMax !== null && draft.thinkingMin > draft.thinkingMax) {
     return 'thinking_order';
   }
@@ -104,7 +105,7 @@ export function buildModelOptions(
   if (draft.thinkingMax !== null) options.thinking_max = draft.thinkingMax;
   if (draft.thinkingZeroAllowed) options.thinking_zero_allowed = true;
   if (draft.thinkingDynamicAllowed) options.thinking_dynamic_allowed = true;
-  if (fields.includes('max_context_length') && draft.maxContextLength !== null) {
+  if (fields.includes('max_context_length') && draft.maxContextLength !== null && draft.maxContextLength > 0) {
     options.max_context_length = draft.maxContextLength;
   }
   if (fields.includes('is_compat') && draft.isCompat) options.is_compat = true;

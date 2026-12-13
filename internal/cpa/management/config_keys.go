@@ -211,6 +211,10 @@ type ConfigAPIKey struct {
 	// key; CPA omits an unset or false value, so a plain checkbox is the
 	// honest model rather than an inherit choice.
 	Interactions bool `json:"interactions,omitempty"`
+	// StreamFunctionCallArguments opts a Vertex key into native streamGenerateContent
+	// function-call argument deltas for Responses and native Gemini (CPA v8.1.23+).
+	// CPA omits an unset or false value, so a plain checkbox is the honest model.
+	StreamFunctionCallArguments bool `json:"stream-function-call-arguments,omitempty"`
 	// DisableCodexCloaking overrides the global Codex cloaking switch; nil
 	// inherits it.
 	DisableCodexCloaking *bool `json:"disable-codex-cloaking,omitempty"`
@@ -231,6 +235,10 @@ type ConfigAPIKey struct {
 	// explicitly set allow-vertex-signatures: false, so regrouping preserves
 	// that key-level pin even when the group is false or omits the field.
 	explicitAllowVertexSignaturesFalse bool
+	// explicitStreamFunctionCallArgumentsFalse records that the stored v8 key
+	// entry explicitly set stream-function-call-arguments: false, so regrouping
+	// preserves that key-level pin even when the group is false or omits it.
+	explicitStreamFunctionCallArgumentsFalse bool
 
 	extra       wireExtras
 	pool        *configKeyPool

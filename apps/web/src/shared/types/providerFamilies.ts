@@ -203,8 +203,8 @@ export const PROVIDER_FAMILIES: ProviderFamilyMeta[] = [
     baseURLPlaceholder: 'https://example.com',
     protocolMatchers: ['vertex'],
     supportsErrorRules: true,
-    behaviorSwitches: ['interactions', 'openapi', 'openapi_location'],
-    modelOptionFields: ['openapi'],
+    behaviorSwitches: ['interactions', 'stream_function_call_arguments', 'openapi', 'openapi_location'],
+    modelOptionFields: ['openapi', 'max_context_length'],
   },
 ];
 

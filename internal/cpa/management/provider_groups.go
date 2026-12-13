@@ -31,7 +31,7 @@ type keyGroupOrigin struct {
 var groupSharedFields = []string{
 	"base-url", "priority", "prefix", "proxy-url", "headers", "models",
 	"excluded-models", "disable-cooling", "request-retry", "request-scoped-errors",
-	"allow-vertex-signatures", "disable-image-generation",
+	"allow-vertex-signatures", "stream-function-call-arguments", "disable-image-generation",
 }
 
 // keyZeroOverrides are the shared settings whose absence CPA reads as the zero
@@ -41,14 +41,15 @@ var groupSharedFields = []string{
 // key-level value says that; a key that clears one of them is moved into a
 // group of its own instead.
 var keyZeroOverrides = map[string]any{
-	"priority":                float64(0),
-	"prefix":                  "",
-	"proxy-url":               "",
-	"headers":                 map[string]any{},
-	"models":                  []any{},
-	"excluded-models":         []any{},
-	"request-scoped-errors":   []any{},
-	"allow-vertex-signatures": false,
+	"priority":                       float64(0),
+	"prefix":                         "",
+	"proxy-url":                      "",
+	"headers":                        map[string]any{},
+	"models":                         []any{},
+	"excluded-models":                []any{},
+	"request-scoped-errors":          []any{},
+	"allow-vertex-signatures":        false,
+	"stream-function-call-arguments": false,
 }
 
 // GroupsPath is the v8 configuration path of the family's credential groups.
@@ -190,6 +191,11 @@ func editableConfigAPIKeys(family ConfigKeyFamily, runtime []ConfigAPIKey, group
 					entry.explicitAllowVertexSignaturesFalse = true
 				}
 			}
+			if rawVal, has := rawKey["stream-function-call-arguments"]; has {
+				if streamArgs, ok := rawVal.(bool); ok && !streamArgs {
+					entry.explicitStreamFunctionCallArgumentsFalse = true
+				}
+			}
 			entry.pool, err = storedConfigKeyPool(entry.origin.group, rawKey)
 			if err != nil {
 				return nil, fmt.Errorf("decode connection pool: %w", err)
@@ -308,6 +314,9 @@ func regroupConfigKeys(family string, entries []ConfigAPIKey) ([]map[string]any,
 				if !entries[i].AllowVertexSignatures && entries[i].explicitAllowVertexSignaturesFalse {
 					key["allow-vertex-signatures"] = false
 				}
+				if !entries[i].StreamFunctionCallArguments && entries[i].explicitStreamFunctionCallArgumentsFalse {
+					key["stream-function-call-arguments"] = false
+				}
 				if err := entries[i].writeKeyPool(key); err != nil {
 					return nil, err
 				}
@@ -339,7 +348,14 @@ func regroupConfigKeys(family string, entries []ConfigAPIKey) ([]map[string]any,
 		} else if entries[i].pool != nil && entries[i].pool.hasGroup {
 			standalone["connection-pool"] = entries[i].pool.rawGroup
 		}
-		if err := entries[i].writeKeyPool(standalone["keys"].([]any)[0].(map[string]any)); err != nil {
+		standaloneKey := standalone["keys"].([]any)[0].(map[string]any)
+		if !entries[i].AllowVertexSignatures && entries[i].explicitAllowVertexSignaturesFalse {
+			standaloneKey["allow-vertex-signatures"] = false
+		}
+		if !entries[i].StreamFunctionCallArguments && entries[i].explicitStreamFunctionCallArgumentsFalse {
+			standaloneKey["stream-function-call-arguments"] = false
+		}
+		if err := entries[i].writeKeyPool(standaloneKey); err != nil {
 			return nil, err
 		}
 		out = append(out, standalone)

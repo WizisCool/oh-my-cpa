@@ -158,7 +158,7 @@ export default {
   'pro.model_configuration_update_desc': 'Enable Codex configuration_update for this model',
   'pro.model_max_completion_tokens': 'Use max_completion_tokens',
   'pro.model_max_completion_tokens_desc': 'Send max_completion_tokens parameter to upstream',
-  'pro.model_problem_context_length': 'The max context length must be a positive whole number',
+  'pro.model_problem_context_length': 'The max context length must be a whole number of 0 or more',
   'pro.model_problem_thinking_bounds': 'A thinking budget must be a positive whole number',
   'pro.model_problem_thinking_order': 'The thinking budget minimum cannot exceed the maximum',
   'pro.model_options_invalid': 'The advanced settings of model {model} are invalid. Fix them before saving.',

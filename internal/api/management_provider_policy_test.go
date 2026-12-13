@@ -491,6 +491,157 @@ func TestProviderAllowVertexSignaturesGeminiAndInteractions(t *testing.T) {
 	})
 }
 
+func TestProviderStreamFunctionCallArgumentsVertex(t *testing.T) {
+	t.Parallel()
+	t.Run("flat_group_inheritance_and_per_key_override", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		var groups []map[string]any
+		if err := json.Unmarshal([]byte(`[{
+			"name": "vertex-stream",
+			"base-url": "https://vertex.test/v1",
+			"stream-function-call-arguments": true,
+			"keys": [{"api-key": "sk-v-1"}, {"api-key": "sk-v-2"}]
+		}]`), &groups); err != nil {
+			t.Fatal(err)
+		}
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{"vertex": groups}
+		*fixture.state.providerList("vertex") = flattenGroups("vertex", groups, []map[string]any{
+			{"api-key": "sk-v-1", "auth-index": "v-1"},
+			{"api-key": "sk-v-2", "auth-index": "v-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		if listed := listedProvider(t, fixture, "vertex-0"); listed.Behavior == nil || listed.Behavior.StreamFunctionCallArguments == nil || !*listed.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("vertex-0 initial behaviour = %+v, want stream_function_call_arguments=true", listed.Behavior)
+		}
+
+		// Toggling key 0 off must persist an explicit false override inside the group rather than silently re-inheriting true.
+		body := `{"family":"vertex","name":"Vertex","base_url":"https://vertex.test/v1","keys":[{"api_key":""}],"behavior":{"stream_function_call_arguments":false}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0", body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("update = %d %s", resp.StatusCode, payload)
+		}
+		if listed := listedProvider(t, fixture, "vertex-0"); listed.Behavior == nil || listed.Behavior.StreamFunctionCallArguments == nil || *listed.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("vertex-0 after disable = %+v, want stream_function_call_arguments=false", listed.Behavior)
+		}
+		if listed := listedProvider(t, fixture, "vertex-1"); listed.Behavior == nil || listed.Behavior.StreamFunctionCallArguments == nil || !*listed.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("vertex-1 sibling = %+v, want stream_function_call_arguments=true preserved", listed.Behavior)
+		}
+
+		fixture.state.mu.Lock()
+		gotGroups := fixture.state.storedGroups["vertex"]
+		fixture.state.mu.Unlock()
+		if len(gotGroups) != 1 || gotGroups[0]["stream-function-call-arguments"] != true {
+			t.Fatalf("stored groups = %#v, want single group keeping stream-function-call-arguments=true", gotGroups)
+		}
+		keys := anyList(gotGroups[0]["keys"])
+		if keys[0].(map[string]any)["stream-function-call-arguments"] != false {
+			t.Fatalf("key 0 = %#v, want explicit stream-function-call-arguments=false override", keys[0])
+		}
+		if _, has := keys[1].(map[string]any)["stream-function-call-arguments"]; has {
+			t.Fatalf("key 1 = %#v, want inherited true without redundant key field", keys[1])
+		}
+	})
+
+	t.Run("connection_mode_reads_and_updates_group_default", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		var groups []map[string]any
+		if err := json.Unmarshal([]byte(`[{
+			"name": "vertex-team",
+			"base-url": "https://vertex.test/v1",
+			"keys": [{"api-key": "sk-v-1"}, {"api-key": "sk-v-2"}]
+		}]`), &groups); err != nil {
+			t.Fatal(err)
+		}
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{"vertex": groups}
+		*fixture.state.providerList("vertex") = flattenGroups("vertex", groups, []map[string]any{
+			{"api-key": "sk-v-1", "auth-index": "v-1"},
+			{"api-key": "sk-v-2", "auth-index": "v-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		readConnection := func() ProviderItemDTO {
+			t.Helper()
+			resp, payload := doJSON(t, fixture.client, http.MethodGet, fixture.baseURL+providersEndpoint+"?connection=true", "")
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("list connections = %d %s", resp.StatusCode, payload)
+			}
+			var decoded ManagementProviderListResponseDTO
+			if err := json.Unmarshal(payload, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range decoded.Providers {
+				if item.ID == "vertex-0" {
+					return item
+				}
+			}
+			t.Fatalf("vertex-0 not found in %+v", decoded.Providers)
+			return ProviderItemDTO{}
+		}
+
+		if conn := readConnection(); conn.Behavior == nil || conn.Behavior.StreamFunctionCallArguments == nil || *conn.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("initial connection behaviour = %+v, want stream_function_call_arguments=false", conn.Behavior)
+		}
+
+		enableBody := `{"family":"vertex","name":"Vertex Team","base_url":"https://vertex.test/v1","expected_auth_indexes":["v-1","v-2"],"behavior":{"stream_function_call_arguments":true}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0?connection=true", enableBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("connection enable = %d %s", resp.StatusCode, payload)
+		}
+		if conn := readConnection(); conn.Behavior == nil || conn.Behavior.StreamFunctionCallArguments == nil || !*conn.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("enabled connection behaviour = %+v, want stream_function_call_arguments=true", conn.Behavior)
+		}
+		fixture.state.mu.Lock()
+		gotGroup := fixture.state.storedGroups["vertex"][0]
+		fixture.state.mu.Unlock()
+		if gotGroup["stream-function-call-arguments"] != true {
+			t.Fatalf("stored group = %#v, want stream-function-call-arguments=true", gotGroup)
+		}
+
+		disableBody := `{"family":"vertex","name":"Vertex Team","base_url":"https://vertex.test/v1","expected_auth_indexes":["v-1","v-2"],"behavior":{"stream_function_call_arguments":false}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0?connection=true", disableBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("connection disable = %d %s", resp.StatusCode, payload)
+		}
+		if conn := readConnection(); conn.Behavior == nil || conn.Behavior.StreamFunctionCallArguments == nil || *conn.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("disabled connection behaviour = %+v, want stream_function_call_arguments=false", conn.Behavior)
+		}
+		fixture.state.mu.Lock()
+		gotGroup = fixture.state.storedGroups["vertex"][0]
+		fixture.state.mu.Unlock()
+		if _, has := gotGroup["stream-function-call-arguments"]; has {
+			t.Fatalf("stored group = %#v, want stream-function-call-arguments removed when disabled", gotGroup)
+		}
+	})
+
+	t.Run("rejected_on_other_families", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		*fixture.state.providerList("claude") = []map[string]any{{"api-key": "sk-claude-1", "auth-index": "cl-1", "base-url": "https://claude.test"}}
+		*fixture.state.providerList("gemini") = []map[string]any{{"api-key": "sk-gemini-1", "auth-index": "gm-1", "base-url": "https://gemini.test"}}
+		*fixture.state.providerList("interactions") = []map[string]any{{"api-key": "sk-in-1", "auth-index": "in-1", "base-url": "https://gemini.test"}}
+		fixture.state.mu.Unlock()
+
+		for _, tc := range []struct{ family, id string }{
+			{"claude", "claude-0"},
+			{"codex", "codex-0"},
+			{"gemini", "gemini-0"},
+			{"interactions", "interactions-0"},
+			{openAICompatibilityFamily, "openai-compat-0"},
+		} {
+			body := fmt.Sprintf(`{"family":%q,"name":"Provider","base_url":"https://relay.test/v1","keys":[{"api_key":""}],"behavior":{"stream_function_call_arguments":true}}`, tc.family)
+			resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/"+tc.id, body)
+			if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), "does not have") {
+				t.Errorf("%s: got %d %s, want 400 naming unsupported behavior", tc.family, resp.StatusCode, payload)
+			}
+		}
+		fixture.state.mu.Lock()
+		defer fixture.state.mu.Unlock()
+		if fixture.state.putCount != 0 {
+			t.Fatalf("putCount = %d, want rejected requests never to reach CPA", fixture.state.putCount)
+		}
+	})
+}
+
 func TestProviderConnectionPoolGroupAndKeyEdits(t *testing.T) {
 	t.Parallel()
 	for _, family := range []string{"codex", openAICompatibilityFamily} {

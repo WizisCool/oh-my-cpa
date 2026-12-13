@@ -158,7 +158,7 @@ export default {
   "pro.model_configuration_update_desc": "Dayakan configuration_update Codex untuk model ini",
   "pro.model_max_completion_tokens": "Guna max_completion_tokens",
   "pro.model_max_completion_tokens_desc": "Hantar parameter max_completion_tokens ke huluan",
-  "pro.model_problem_context_length": "Panjang konteks maksimum mestilah nombor bulat positif",
+  "pro.model_problem_context_length": "Panjang konteks maksimum mestilah nombor bulat 0 atau lebih",
   "pro.model_problem_thinking_bounds": "Bajet pemikiran mestilah nombor bulat positif",
   "pro.model_problem_thinking_order": "Minimum bajet pemikiran tidak boleh melebihi maksimum",
   "pro.model_options_invalid": "Tetapan lanjutan model {model} tidak sah. Betulkan sebelum menyimpan.",

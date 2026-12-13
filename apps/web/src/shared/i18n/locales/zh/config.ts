@@ -666,6 +666,8 @@ export default {
   'policy.prompt_cache_key_desc': '上游接受 prompt_cache_key 参数时开启，请求会带上该参数以命中提示缓存',
   'policy.interactions': '启用 Vertex Interactions 路由',
   'policy.interactions_desc': '该密钥的请求走 Vertex 原生 Interactions 接口，而非标准生成接口',
+  'policy.stream_function_call_arguments': '流式输出函数调用参数',
+  'policy.stream_function_call_arguments_desc': '在 Vertex 原生流式响应中为 Responses 与原生 Gemini 增量返回函数调用参数。对于服务账号凭据文件，请在 JSON 根节点设置 stream_function_call_arguments。',
   'policy.rules': '错误处理规则',
   'policy.rules_note': '按顺序匹配，命中第一条即生效；状态码和任一匹配条件同时满足才算命中。',
   'policy.rule_label': '规则 {n}',

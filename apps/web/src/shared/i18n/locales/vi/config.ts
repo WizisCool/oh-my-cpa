@@ -669,6 +669,8 @@ export default {
   'policy.prompt_cache_key_desc': 'Bật khi upstream chấp nhận tham số prompt_cache_key, để request mang theo nó và có thể trúng prompt cache',
   'policy.interactions': 'Bật định tuyến Vertex Interactions',
   'policy.interactions_desc': 'Gửi request từ khóa này qua Vertex Interactions API gốc thay vì endpoint tạo nội dung tiêu chuẩn',
+  'policy.stream_function_call_arguments': 'Stream đối số gọi hàm',
+  'policy.stream_function_call_arguments_desc': 'Phát phần thay đổi đối số gọi hàm trên luồng Vertex gốc cho Responses và Gemini gốc. Với tệp thông tin xác thực tài khoản dịch vụ, hãy đặt stream_function_call_arguments ở gốc JSON của tệp.',
   'policy.rules': 'Quy tắc xử lý lỗi',
   'policy.rules_note': 'Các quy tắc được kiểm tra theo thứ tự và quy tắc khớp đầu tiên được áp dụng. Một quy tắc khớp khi mã trạng thái và bất kỳ mẫu nào của nó khớp.',
   'policy.rule_label': 'Quy tắc {n}',

@@ -669,6 +669,8 @@ export default {
   "policy.prompt_cache_key_desc": "上游接受 prompt_cache_key 參數時開啟，請求會帶上該參數以命中提示快取",
   "policy.interactions": "啟用 Vertex Interactions 路由",
   "policy.interactions_desc": "該金鑰的請求走 Vertex 原生 Interactions 介面，而非標準生成介面",
+  "policy.stream_function_call_arguments": "串流輸出函數呼叫參數",
+  "policy.stream_function_call_arguments_desc": "在 Vertex 原生串流回應中為 Responses 與原生 Gemini 增量回傳函數呼叫參數。對於服務帳戶憑證檔案，請在 JSON 根節點設定 stream_function_call_arguments。",
   "policy.rules": "錯誤處理規則",
   "policy.rules_note": "依序比對，命中第一條即生效；狀態碼和任一比對條件同時滿足才算命中。",
   "policy.rule_label": "規則 {n}",

@@ -220,6 +220,7 @@ export default {
   "af.vertex_openapi_models": "註冊模型",
   "af.vertex_openapi_models_hint": "以逗號或換行分隔模型 ID。若已設定供應商別名則無需重複填寫。",
   "af.vertex_openapi_legacy_models": "CPA 還會從憑證的 models 欄位註冊：{models}。此處不編輯該欄位。",
+  "af.vertex_stream_fc_hint": "服務帳戶憑證的 stream_function_call_arguments 位於憑證檔案 JSON 根節點，請直接編輯該檔案。",
   "af.vertex_openapi_location_invalid": "OpenAPI 區域只能包含小寫字母、數字和連字號",
   "af.vertex_openapi_models_too_many": "註冊模型最多 {n} 個",
   "af.vertex_openapi_model_too_long": "模型 ID 過長",

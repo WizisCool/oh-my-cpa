@@ -66,22 +66,26 @@ type ProviderBehaviorDTO struct {
 	AllowVertexSignatures *bool `json:"allow_vertex_signatures,omitempty"`
 	// Interactions is vertex-only: native Vertex Interactions API routing.
 	Interactions *bool `json:"interactions,omitempty"`
+	// StreamFunctionCallArguments is vertex-only: emit function-call argument
+	// deltas on native Vertex streams for Responses and native Gemini.
+	StreamFunctionCallArguments *bool `json:"stream_function_call_arguments,omitempty"`
 }
 
 // providerPolicyCapabilities states which optional settings a family's CPA
 // entry declares. CPA decodes each family strictly, so a setting written to a
 // family without it makes CPA refuse the whole configuration.
 type providerPolicyCapabilities struct {
-	hasErrorRules              bool
-	hasAlphaSearch             bool
-	hasWebsockets              bool
-	hasCodexCloaking           bool
-	hasDisableImageGeneration  bool
-	hasRebuildMidSystemMessage bool
-	hasNativeToolSearch        bool
-	hasPromptCacheKey          bool
-	hasVertexInteractions      bool
-	hasAllowVertexSignatures   bool
+	hasErrorRules                  bool
+	hasAlphaSearch                 bool
+	hasWebsockets                  bool
+	hasCodexCloaking               bool
+	hasDisableImageGeneration      bool
+	hasRebuildMidSystemMessage     bool
+	hasNativeToolSearch            bool
+	hasPromptCacheKey              bool
+	hasVertexInteractions          bool
+	hasAllowVertexSignatures       bool
+	hasStreamFunctionCallArguments bool
 }
 
 func providerPolicyCapabilitiesFor(family string) providerPolicyCapabilities {
@@ -93,7 +97,7 @@ func providerPolicyCapabilitiesFor(family string) providerPolicyCapabilities {
 	case management.ConfigFamilyClaude:
 		return providerPolicyCapabilities{hasErrorRules: true, hasRebuildMidSystemMessage: true, hasNativeToolSearch: true}
 	case management.ConfigFamilyVertex:
-		return providerPolicyCapabilities{hasErrorRules: true, hasVertexInteractions: true}
+		return providerPolicyCapabilities{hasErrorRules: true, hasVertexInteractions: true, hasStreamFunctionCallArguments: true}
 	case management.ConfigFamilyGemini, management.ConfigFamilyInteractions:
 		return providerPolicyCapabilities{hasErrorRules: true, hasAllowVertexSignatures: true}
 	case management.ConfigFamilyMeta:
@@ -231,6 +235,10 @@ func configKeyBehaviorDTO(entry management.ConfigAPIKey, capabilities providerPo
 		location := entry.OpenAPILocation
 		behavior.OpenAPILocation = &location
 	}
+	if capabilities.hasStreamFunctionCallArguments {
+		isEnabled := entry.StreamFunctionCallArguments
+		behavior.StreamFunctionCallArguments = &isEnabled
+	}
 	if *behavior == (ProviderBehaviorDTO{}) {
 		return nil
 	}
@@ -282,6 +290,7 @@ func resolveProviderPolicyEdit(family string, req SaveProviderRequest) (provider
 			behavior.SupportPromptCacheKey != nil && !capabilities.hasPromptCacheKey,
 			behavior.AllowVertexSignatures != nil && !capabilities.hasAllowVertexSignatures,
 			behavior.Interactions != nil && !capabilities.hasVertexInteractions,
+			behavior.StreamFunctionCallArguments != nil && !capabilities.hasStreamFunctionCallArguments,
 			(behavior.OpenAPI != "" || behavior.OpenAPILocation != nil) && !capabilities.hasVertexInteractions:
 			return refuse("behavior names a setting this provider family does not have")
 		}
@@ -446,6 +455,9 @@ func (e providerPolicyEdit) applyBehaviorToConfigKey(entry *management.ConfigAPI
 		}
 		if behavior.Interactions != nil {
 			entry.Interactions = *behavior.Interactions
+		}
+		if behavior.StreamFunctionCallArguments != nil {
+			entry.StreamFunctionCallArguments = *behavior.StreamFunctionCallArguments
 		}
 		if behavior.OpenAPI != "" {
 			entry.OpenAPI = openAPIOverrideValue(behavior.OpenAPI)

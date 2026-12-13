@@ -669,6 +669,8 @@ export default {
   'policy.prompt_cache_key_desc': 'Turn on when the upstream accepts the prompt_cache_key parameter, so requests carry it and can hit the prompt cache',
   'policy.interactions': 'Enable Vertex Interactions routing',
   'policy.interactions_desc': 'Sends requests from this key through the native Vertex Interactions API instead of the standard generation endpoint',
+  'policy.stream_function_call_arguments': 'Stream function-call arguments',
+  'policy.stream_function_call_arguments_desc': 'Streams function-call argument deltas on native Vertex streams for Responses and native Gemini. For service-account auth files, set stream_function_call_arguments at the JSON root of the file.',
   'policy.rules': 'Error handling rules',
   'policy.rules_note': 'Rules are checked in order and the first match applies. A rule matches when the status and any one of its patterns match.',
   'policy.rule_label': 'Rule {n}',
