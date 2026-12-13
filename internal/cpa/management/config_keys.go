@@ -207,6 +207,10 @@ type ConfigAPIKey struct {
 	// over the upstream WebSocket transport. Meta decodes it too (its entry is
 	// CPA's CodexKey) but has no WebSocket executor.
 	Websockets bool `json:"websockets,omitempty"`
+	// HTTPToWebsockets converts ordinary Codex HTTP /v1/responses requests onto
+	// the upstream WebSocket transport (CPA v8.1.24+). Codex-only; xAI and Meta
+	// force it false during CPA normalization.
+	HTTPToWebsockets bool `json:"http-to-websockets,omitempty"`
 	// Interactions enables native Vertex Interactions API routing for a vertex
 	// key; CPA omits an unset or false value, so a plain checkbox is the
 	// honest model rather than an inherit choice.

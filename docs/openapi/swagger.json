@@ -15701,6 +15701,9 @@
             "type": "string"
           }
         },
+        "http_to_websockets": {
+          "type": "boolean"
+        },
         "model_aliases": {
           "type": "array",
           "items": {
@@ -18186,6 +18189,9 @@
         "disable_image_generation": {
           "description": "DisableImageGeneration is codex-only: overrides global\nmultimedia.disable-image-generation (\"inherit\", \"false\", \"true\", \"chat\", \"passthrough\").",
           "type": "string"
+        },
+        "http_to_websockets": {
+          "type": "boolean"
         },
         "interactions": {
           "description": "Interactions is vertex-only: native Vertex Interactions API routing.",
@@ -23403,6 +23409,9 @@
         },
         "expired": {
           "type": "string"
+        },
+        "http_to_websockets": {
+          "type": "boolean"
         },
         "model_aliases": {
           "description": "ModelAliases are the credential's own aliases, resolved before its\nprovider's OAuth aliases.",

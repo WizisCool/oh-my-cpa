@@ -137,6 +137,7 @@ interface FormValues {
   expired?: string;
   disable_cooling?: boolean;
   websockets?: boolean;
+  http_to_websockets?: boolean;
   using_api?: boolean;
   excluded_models?: string;
   openapi_mode?: VertexOpenAPIMode;
@@ -192,6 +193,7 @@ function formValues(
     expired: safeFields?.expired ?? '',
     disable_cooling: safeFields?.disable_cooling ?? false,
     websockets: safeFields?.websockets ?? false,
+    http_to_websockets: safeFields?.http_to_websockets ?? false,
     using_api: safeFields?.using_api ?? false,
     excluded_models: excludedModelsText(safeFields?.excluded_models),
     ...vertexFormValues(readVertexOpenAPIDraft(safeFields)),
@@ -216,6 +218,7 @@ function sameFormValues(left: FormValues, right: FormValues): boolean {
     && (left.expired ?? '') === (right.expired ?? '')
     && Boolean(left.disable_cooling) === Boolean(right.disable_cooling)
     && Boolean(left.websockets) === Boolean(right.websockets)
+    && Boolean(left.http_to_websockets) === Boolean(right.http_to_websockets)
     && Boolean(left.using_api) === Boolean(right.using_api)
     && (left.excluded_models ?? '') === (right.excluded_models ?? '')
     && Object.keys(buildVertexOpenAPIPatch(vertexDraft(left), vertexDraft(right))).length === 0;
@@ -242,6 +245,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const [draft, setDraft] = useState<FormValues>({});
   const [baseline, setBaseline] = useState<FormValues>({});
   const isVertex = file ? isVertexServiceAccount(file) : false;
+  const isCodex = file ? (file.provider?.trim() || file.type?.trim() || '').toLowerCase() === 'codex' : false;
   // The policy lives beside the form rather than in it: its rules are a nested, reorderable
   // list, which the flat field comparison the form's dirty check relies on cannot express.
   const [policy, setPolicy] = useState<CredentialPolicyDraft>(EMPTY_CREDENTIAL_POLICY_DRAFT);
@@ -562,6 +566,9 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     }
     if (Boolean(values.websockets) !== Boolean(baseline.websockets)) {
       patch.websockets = Boolean(values.websockets);
+    }
+    if (isCodex && Boolean(values.http_to_websockets) !== Boolean(baseline.http_to_websockets)) {
+      patch.http_to_websockets = Boolean(values.http_to_websockets);
     }
     if (Boolean(values.using_api) !== Boolean(baseline.using_api)) {
       patch.using_api = Boolean(values.using_api);
@@ -1028,6 +1035,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                           <div className={styles['switch-item']}>
                             <div className={styles['switch-info']}>
                               <span className={styles['switch-title']}>{t('af.field_websockets')}</span>
+                              <InfoHint content={t('policy.websockets_desc')} target={t('af.field_websockets')} />
                             </div>
                             <Switch
                               checked={Boolean(draft.websockets)}
@@ -1036,6 +1044,20 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                               onChange={(checked) => updateDraft({ websockets: checked })}
                             />
                           </div>
+                          {isCodex && (
+                            <div className={styles['switch-item']}>
+                              <div className={styles['switch-info']}>
+                                <span className={styles['switch-title']}>{t('af.field_http_to_websockets')}</span>
+                                <InfoHint content={t('policy.http_to_websockets_desc')} target={t('af.field_http_to_websockets')} />
+                              </div>
+                              <Switch
+                                checked={Boolean(draft.http_to_websockets)}
+                                disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
+                                aria-label={t('af.field_http_to_websockets')}
+                                onChange={(checked) => updateDraft({ http_to_websockets: checked })}
+                              />
+                            </div>
+                          )}
                           <div className={styles['switch-item']}>
                             <div className={styles['switch-info']}>
                               <span className={styles['switch-title']}>{t('af.field_using_api')}</span>

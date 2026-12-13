@@ -645,3 +645,53 @@ it('explicitly sets disabled=false on resume and returns the real mutation outco
     view.unmount();
   }
 });
+
+it('shows and patches HTTP to WebSockets only for Codex credentials', async () => {
+  const codexFile: ManagementAuthFile = {
+    ...FILE,
+    name: 'codex.json',
+    auth_index: 'exact-codex',
+    type: 'codex',
+    provider: 'codex',
+  };
+  const codexFields = { ...FIELDS, name: codexFile.name, http_to_websockets: false };
+  const api = installOmcApi({
+    authFiles: [
+      { file: codexFile, fields: codexFields },
+      { file: FILE, fields: FIELDS },
+    ],
+  });
+  serveProviderCatalog(api);
+
+  // Non-Codex (Claude) drawer hides the Codex-only HTTP to WebSockets switch.
+  const claudeView = renderWithOmc(
+    <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />,
+  );
+  try {
+    await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+    expect(screen.getByRole('switch', { name: 'WebSockets' })).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'HTTP to WebSockets' })).toBeNull();
+  } finally {
+    claudeView.unmount();
+  }
+
+  // Codex drawer shows the switch, enables it, and patches only http_to_websockets.
+  const onSaved = vi.fn();
+  const codexView = renderWithOmc(
+    <AuthFileDetailDrawer file={codexFile} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
+  );
+  try {
+    const toggle = await screen.findByRole('switch', { name: 'HTTP to WebSockets' });
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(toggle);
+    const saveButton = screen.getByRole('button', { name: 'Save fields' });
+    await waitFor(() => expect((saveButton as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(saveButton);
+    const writes = () => api.writes('/management/auth-files/fields').map((request) => request.body);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(writes()[0]).toEqual({ name: 'codex.json', auth_index: 'exact-codex', http_to_websockets: true });
+  } finally {
+    codexView.unmount();
+  }
+});

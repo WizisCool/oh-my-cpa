@@ -227,6 +227,7 @@ export default {
   'af.policy_aliases_too_many': 'Mỗi thông tin xác thực có tối đa {n} bí danh model.',
   'af.field_disable_cooling': 'Tắt thời gian chờ',
   'af.field_websockets': 'WebSockets',
+  'af.field_http_to_websockets': 'HTTP sang WebSockets',
   'af.field_using_api': 'Dùng API',
   'af.field_excluded_models': 'Model đã tắt',
   'af.field_excluded_models_hint': 'Danh sách riêng của thông tin xác thực này được ưu tiên hơn quy tắc của nhà cung cấp',

@@ -1158,3 +1158,30 @@ func TestClaudeCloakExtrasPreserveCallerSystemAsReminderAcrossGroupUpdates(t *te
 		t.Fatalf("group split altered claude cloak extras:\n got: %#v\nwant: %#v", gateway.written, wantSplit)
 	}
 }
+
+func TestUpdateConfigAPIKeysCodexHTTPToWebsocketsRoundTrip(t *testing.T) {
+	t.Parallel()
+	stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","websockets":true,"http-to-websockets":true},{"api-key":"k2"}]}]`
+	runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1","websockets":true,"http-to-websockets":true},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1"}]}`
+	gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored, runtime: runtime}
+	client := newGroupsClient(t, gateway)
+
+	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !entries[0].HTTPToWebsockets || entries[1].HTTPToWebsockets {
+		t.Fatalf("decoded http-to-websockets = [%v, %v], want [true, false]", entries[0].HTTPToWebsockets, entries[1].HTTPToWebsockets)
+	}
+
+	// Enabling k2 and disabling k1 writes http-to-websockets=true on k2 and omits it on k1.
+	entries[0].HTTPToWebsockets = false
+	entries[1].HTTPToWebsockets = true
+	if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+		t.Fatal(err)
+	}
+	want := decodeGroups(t, `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","websockets":true},{"api-key":"k2","http-to-websockets":true}]}]`)
+	if !reflect.DeepEqual(gateway.written, want) {
+		t.Fatalf("regrouped http-to-websockets:\n got: %#v\nwant: %#v", gateway.written, want)
+	}
+}

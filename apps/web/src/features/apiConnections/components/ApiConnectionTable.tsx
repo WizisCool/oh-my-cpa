@@ -390,6 +390,11 @@ export function ApiConnectionTable({
             <Tag size="small" aria-label={t('policy.websockets_desc')}>{t('pro.websockets_tag')}</Tag>
           </Tooltip>
         ) : null;
+        const httpToWebsocketTag = record.behavior?.http_to_websockets ? (
+          <Tooltip title={t('policy.http_to_websockets_desc')}>
+            <Tag size="small" aria-label={t('policy.http_to_websockets_desc')}>{t('pro.http_to_websockets_tag')}</Tag>
+          </Tooltip>
+        ) : null;
         if (!meta) {
           return (
             <div className={styles['protocol']}>
@@ -397,6 +402,7 @@ export function ApiConnectionTable({
                 {record.protocol || record.family || t('pro.none_text')}
               </Tag>
               {websocketTag}
+              {httpToWebsocketTag}
             </div>
           );
         }
@@ -412,6 +418,7 @@ export function ApiConnectionTable({
               {t(meta.shortLabelKey ?? meta.labelKey)}
             </Tag>
             {websocketTag}
+            {httpToWebsocketTag}
           </div>
         );
       },
@@ -609,6 +616,7 @@ export function ApiConnectionTable({
           </span>
           {host && <span className={styles['phone-card-host']}>{host}</span>}
           {record.behavior?.websockets && <span>{t('pro.websockets_tag')}</span>}
+          {record.behavior?.http_to_websockets && <span>{t('pro.http_to_websockets_tag')}</span>}
         </span>
         <span className={styles['phone-card-health']}>
           {health}

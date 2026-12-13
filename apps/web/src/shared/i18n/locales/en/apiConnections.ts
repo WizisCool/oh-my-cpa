@@ -22,6 +22,7 @@ export default {
   'pro.col_connection': 'Name',
   'pro.col_protocol': 'Protocol',
   'pro.websockets_tag': 'WS',
+  'pro.http_to_websockets_tag': 'HTTP→WS',
   'pro.col_endpoint': 'Endpoint Base URL',
   'pro.col_status': 'Status',
   'pro.delete_key_confirm': 'Delete this client API key? Clients using this key will be denied access.',

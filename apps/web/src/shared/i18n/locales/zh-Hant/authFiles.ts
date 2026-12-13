@@ -227,6 +227,7 @@ export default {
   "af.policy_aliases_too_many": "單一憑證最多設定 {n} 筆模型別名。",
   "af.field_disable_cooling": "停用冷卻",
   "af.field_websockets": "WebSocket 傳輸",
+  "af.field_http_to_websockets": "HTTP 轉 WebSocket",
   "af.field_using_api": "使用 API 模式",
   "af.field_excluded_models": "停用模型",
   "af.field_excluded_models_hint": "此憑證的清單優先於供應商的停用規則",

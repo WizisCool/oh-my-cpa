@@ -224,6 +224,7 @@ export default {
   'af.policy_aliases_too_many': '单个凭据最多配置 {n} 条模型别名。',
   'af.field_disable_cooling': '禁用冷却',
   'af.field_websockets': 'WebSocket 传输',
+  'af.field_http_to_websockets': 'HTTP 转 WebSocket',
   'af.field_using_api': '使用 API 模式',
   'af.field_excluded_models': '禁用模型',
   'af.field_excluded_models_hint': '此凭据的列表优先于提供商的禁用规则',

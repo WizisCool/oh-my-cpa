@@ -19,6 +19,7 @@ export default {
   'pro.col_connection': '名称',
   'pro.col_protocol': '协议驱动',
   'pro.websockets_tag': 'WS',
+  'pro.http_to_websockets_tag': 'HTTP→WS',
   'pro.col_endpoint': '接入端点 Base URL',
   'pro.col_status': '状态',
   'pro.delete_key_confirm': '确定删除该客户端 API 密钥？删除后使用此密钥的客户端将无法访问。',
