@@ -809,6 +809,69 @@ test('Claude server-side fallback sits beside tool-search, defaults to false, an
   assert.equal(draft.toString(), server.toString());
 });
 
+test('Claude upstream request compression sits beside server-side-fallback, has no min-bytes sibling, and writes only canonical upstream.claude', () => {
+  const compressionField = field('claudeUpstreamRequestCompression');
+  assert.equal(compressionField.sectionId, 'providers');
+  assert.equal(compressionField.type, 'switch');
+  assert.equal(compressionField.defaultValue, false);
+  assert.equal(compressionField.descKey, 'cfg.f_claude_upstream_request_compression_desc');
+  assert.deepEqual(compressionField.yamlPath, ['upstream', 'claude', 'upstream-request-compression']);
+  assert.equal(compressionField.legacyYamlPath, undefined);
+  assert.deepEqual(compressionField.keywords, ['claude', 'compression', 'gzip', 'request', 'anthropic']);
+
+  const claudeGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_claude_behavior');
+  assert.ok(claudeGroup);
+  assert.equal(
+    claudeGroup.fieldIds.indexOf('claudeUpstreamRequestCompression'),
+    claudeGroup.fieldIds.indexOf('claudeServerSideFallback') + 1,
+  );
+  assert.equal(
+    ALL_CONFIG_FIELDS.some(
+      (item) => item.yamlPath.slice(0, 2).join('.') === 'upstream.claude' && item.yamlPath.at(-1)?.includes('min-bytes'),
+    ),
+    false,
+  );
+
+  // Absent setting under existing upstream.claude defaults to false and stays omitted unless enabled.
+  const server = parseDocument(CLAUDE_SESSION_YAML);
+  assert.equal(getFieldSemanticValue(server, compressionField), false);
+
+  const draft = parseDocument(CLAUDE_SESSION_YAML);
+  updateFieldWithBaseline(draft, server, compressionField, false);
+  assert.deepEqual(computeConfigChanges(server, draft), []);
+  assert.equal(draft.toString(), server.toString());
+
+  updateFieldWithBaseline(draft, server, compressionField, true);
+  assert.deepEqual(computeConfigChanges(server, draft), [
+    { path: ['upstream', 'claude', 'upstream-request-compression'], value: true },
+  ]);
+  assert.equal(draft.getIn(['upstream', 'claude', 'tool-search']), false);
+
+  const readback = parseDocument(draft.toString());
+  assert.equal(getFieldSemanticValue(readback, compressionField), true);
+
+  // Explicit false overrides an enabled server value; reverting restores server bytes.
+  const disabledDraft = readback.clone();
+  updateFieldWithBaseline(disabledDraft, readback, compressionField, false);
+  assert.deepEqual(computeConfigChanges(readback, disabledDraft), [
+    { path: ['upstream', 'claude', 'upstream-request-compression'], value: false },
+  ]);
+
+  updateFieldWithBaseline(draft, server, compressionField, false);
+  assert.equal(draft.toString(), server.toString());
+
+  // Absent upstream section materializes upstream.claude on enable and prunes empty ancestors on revert.
+  const bareServer = parseDocument(SERVER_YAML);
+  const bareDraft = bareServer.clone();
+  updateFieldWithBaseline(bareDraft, bareServer, compressionField, true);
+  assert.deepEqual(computeConfigChanges(bareServer, bareDraft), [
+    { path: ['upstream'], value: { claude: { 'upstream-request-compression': true } } },
+  ]);
+  updateFieldWithBaseline(bareDraft, bareServer, compressionField, false);
+  assert.equal(bareDraft.has('upstream'), false);
+  assert.equal(bareDraft.toString(), bareServer.toString());
+});
+
 test('Devin model-level cooling round-trips on the v8 path and restores omitted and explicit baselines', () => {
   const cooling = field('devinModelLevelCooling');
   const group = CONFIG_GROUPS.find((item) => item.id === 'grp_other_providers');

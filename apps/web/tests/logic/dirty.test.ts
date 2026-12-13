@@ -482,6 +482,49 @@ test('Claude cloak caller-system-as-reminder switch preserves plain-bool semanti
   assert.equal(isConfigSemanticallyEqual(trueDraft, trueServer, [field]), false);
 });
 
+test('Claude upstream request compression switch preserves plain-bool semantics across absent, false, and true states', () => {
+  const field = schemaField('claudeUpstreamRequestCompression');
+
+  // Absent setting defaults to false, stays omitted when set false, and prunes empty ancestors on revert.
+  const emptyYaml = 'server:\n  port: 8317\n';
+  const emptyServer = parseDocument(emptyYaml);
+  const emptyDraft = parseDocument(emptyYaml);
+  assert.equal(getFieldSemanticValue(emptyServer, field), false);
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, false);
+  assert.equal(emptyDraft.has('upstream'), false);
+  assert.equal(emptyDraft.toString(), emptyYaml);
+
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, true);
+  assert.equal(emptyDraft.getIn(field.yamlPath), true);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), false);
+
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, false);
+  assert.equal(emptyDraft.has('upstream'), false);
+  assert.equal(emptyDraft.toString(), emptyYaml);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), true);
+
+  // Explicit false on server reads clean and restores the original node on revert.
+  const falseYaml = 'upstream:\n  claude:\n    upstream-request-compression: false # default\n';
+  const falseServer = parseDocument(falseYaml);
+  const falseDraft = parseDocument(falseYaml);
+  assert.equal(getFieldSemanticValue(falseServer, field), false);
+  assert.equal(isConfigSemanticallyEqual(falseDraft, falseServer, [field]), true);
+  updateFieldWithBaseline(falseDraft, falseServer, field, true);
+  assert.equal(falseDraft.getIn(field.yamlPath), true);
+  updateFieldWithBaseline(falseDraft, falseServer, field, false);
+  assert.equal(falseDraft.toString(), falseYaml);
+
+  // Explicit true toggled off writes explicit false rather than deleting the key.
+  const trueYaml = 'upstream:\n  claude:\n    upstream-request-compression: true\n';
+  const trueServer = parseDocument(trueYaml);
+  const trueDraft = parseDocument(trueYaml);
+  assert.equal(getFieldSemanticValue(trueServer, field), true);
+  updateFieldWithBaseline(trueDraft, trueServer, field, false);
+  assert.equal(trueDraft.hasIn(field.yamlPath), true);
+  assert.equal(trueDraft.getIn(field.yamlPath), false);
+  assert.equal(isConfigSemanticallyEqual(trueDraft, trueServer, [field]), false);
+});
+
 test('Meta connection pool keeps absent-when-unset semantics and prunes empty ancestors', () => {
   const enabled = schemaField('metaPoolEnabled');
   const idleTimeout = schemaField('metaPoolIdleConnTimeout');
