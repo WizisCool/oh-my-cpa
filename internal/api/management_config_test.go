@@ -1506,3 +1506,117 @@ func TestSavingGitHubTokenResetsReleaseCheckFloor(t *testing.T) {
 		t.Fatal("touchesGitHubTokenPath must match server-map replacements and exact server.github-token only")
 	}
 }
+
+func TestManagementConfigPatchAndReadMetaConnectionPool(t *testing.T) {
+	t.Parallel()
+	fixture := &configFixtureCPA{
+		yamlData: configFixtureYAML,
+	}
+	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
+
+	body, err := json.Marshal(map[string]any{
+		"revision": configyaml.ComputeRevision(configFixtureYAML),
+		"changes": []management.ConfigChange{
+			{Path: []string{"upstream", "meta", "connection-pool", "enabled"}, Value: true},
+			{Path: []string{"upstream", "meta", "connection-pool", "idle-conn-timeout"}, Value: "90s"},
+			{Path: []string{"upstream", "meta", "connection-pool", "max-idle-conns-per-host"}, Value: 0},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, payload := doJSON(t, client, http.MethodPatch, baseURL+"/omc/api/v1/management/config", string(body))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("patch meta connection pool failed: %d body %s", resp.StatusCode, payload)
+	}
+
+	writes, bodies := fixture.recordedWrites()
+	if len(writes) != 1 || writes[0] != "PATCH /config" {
+		t.Fatalf("expected single PATCH /config write, got %v (bodies=%v)", writes, bodies)
+	}
+	var patch struct {
+		Upstream struct {
+			Meta struct {
+				ConnectionPool struct {
+					Enabled             *bool  `json:"enabled"`
+					IdleConnTimeout     string `json:"idle-conn-timeout"`
+					MaxIdleConnsPerHost *int   `json:"max-idle-conns-per-host"`
+				} `json:"connection-pool"`
+			} `json:"meta"`
+		} `json:"upstream"`
+	}
+	if err := json.Unmarshal([]byte(bodies[0]), &patch); err != nil {
+		t.Fatalf("decode upstream patch %q: %v", bodies[0], err)
+	}
+	cp := patch.Upstream.Meta.ConnectionPool
+	if cp.Enabled == nil || !*cp.Enabled || cp.IdleConnTimeout != "90s" || cp.MaxIdleConnsPerHost == nil || *cp.MaxIdleConnsPerHost != 0 {
+		t.Fatalf("unexpected upstream meta connection-pool patch = %+v (raw=%s)", cp, bodies[0])
+	}
+
+	fixture.mu.Lock()
+	fixture.yamlData = configFixtureYAML + "upstream:\n    meta:\n        connection-pool:\n            enabled: true\n            idle-conn-timeout: 90s\n            max-idle-conns-per-host: 0\n"
+	fixture.mu.Unlock()
+
+	resp, payload = getJSON(t, client, baseURL+"/omc/api/v1/management/config")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("config GET failed: %d body %s", resp.StatusCode, payload)
+	}
+	var configRes struct {
+		SafeYAML string `json:"safe_yaml"`
+	}
+	if err := json.Unmarshal(payload, &configRes); err != nil {
+		t.Fatalf("decode config GET: %v", err)
+	}
+	if !strings.Contains(configRes.SafeYAML, "enabled: true") || !strings.Contains(configRes.SafeYAML, "idle-conn-timeout: 90s") || !strings.Contains(configRes.SafeYAML, "max-idle-conns-per-host: 0") {
+		t.Fatalf("safe_yaml did not preserve upstream.meta.connection-pool:\n%s", configRes.SafeYAML)
+	}
+	if strings.Contains(configRes.SafeYAML, "top-secret-management-key") {
+		t.Fatalf("safe_yaml leaked management secret-key")
+	}
+
+	// Enabling upstream.meta.connection-pool.enabled from an absent upstream section writes PUT /config/upstream.
+	absentFixture := &configFixtureCPA{
+		yamlData: configFixtureYAML,
+	}
+	absentClient, absentBaseURL, _ := startDashboardTestServer(t, absentFixture.serve)
+	putBody, err := json.Marshal(map[string]any{
+		"revision": configyaml.ComputeRevision(configFixtureYAML),
+		"changes": []management.ConfigChange{
+			{
+				Path: []string{"upstream"},
+				Value: map[string]any{
+					"meta": map[string]any{
+						"connection-pool": map[string]any{
+							"enabled": true,
+						},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, payload = doJSON(t, absentClient, http.MethodPatch, absentBaseURL+"/omc/api/v1/management/config", string(putBody))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("patch new upstream map failed: %d body %s", resp.StatusCode, payload)
+	}
+	writes, bodies = absentFixture.recordedWrites()
+	if len(writes) != 1 || writes[0] != "PUT /config/upstream" {
+		t.Fatalf("expected single PUT /config/upstream write, got %v (bodies=%v)", writes, bodies)
+	}
+	var upstreamPatch struct {
+		Meta struct {
+			ConnectionPool struct {
+				Enabled *bool `json:"enabled"`
+			} `json:"connection-pool"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal([]byte(bodies[0]), &upstreamPatch); err != nil {
+		t.Fatalf("decode upstream PUT payload %q: %v", bodies[0], err)
+	}
+	if upstreamPatch.Meta.ConnectionPool.Enabled == nil || !*upstreamPatch.Meta.ConnectionPool.Enabled {
+		t.Fatalf("expected enabled=true in PUT /config/upstream payload, got %s", bodies[0])
+	}
+}

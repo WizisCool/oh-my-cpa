@@ -113,6 +113,7 @@ export interface ConfigFieldOption {
 export type ConfigStringValidation =
   | 'whole_second_duration'
   | 'positive_duration'
+  | 'trimmed_positive_duration'
   | 'min_100ms_duration'
   | 'http_header_value';
 
@@ -436,6 +437,18 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
       'antigravitySensitiveWords',
       'antigravitySensitiveWordsReplace',
       'antigravitySensitivePatternsReplace',
+    ],
+  },
+  {
+    id: 'grp_meta_behavior',
+    sectionId: 'providers',
+    labelKey: 'cfg.grp_meta_behavior',
+    descKey: 'cfg.grp_meta_behavior_desc',
+    variant: 'settings-list',
+    fieldIds: [
+      'metaPoolEnabled',
+      'metaPoolIdleConnTimeout',
+      'metaPoolMaxIdleConnsPerHost',
     ],
   },
   {
@@ -1934,6 +1947,39 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     yamlPath: ['oauth', 'providers', 'google-ultra', 'client-secret'],
     type: 'secret',
     keywords: ['google-ultra', 'google ai ultra', 'google', 'ultra', 'oauth', 'client-secret', 'client secret', 'secret'],
+  },
+  {
+    id: 'metaPoolEnabled',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_meta_pool_enabled',
+    descKey: 'cfg.f_meta_pool_enabled_desc',
+    yamlPath: ['upstream', 'meta', 'connection-pool', 'enabled'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['meta', 'muse', 'muse-code', 'connection', 'pool', 'http/1.1', 'keep-alive'],
+  },
+  {
+    id: 'metaPoolIdleConnTimeout',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_meta_pool_idle_timeout',
+    descKey: 'cfg.f_meta_pool_idle_timeout_desc',
+    yamlPath: ['upstream', 'meta', 'connection-pool', 'idle-conn-timeout'],
+    type: 'string',
+    placeholder: '60s',
+    stringValidation: 'trimmed_positive_duration',
+    keywords: ['meta', 'muse', 'muse-code', 'connection', 'pool', 'idle', 'timeout', 'keep-alive'],
+  },
+  {
+    id: 'metaPoolMaxIdleConnsPerHost',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_meta_pool_max_idle',
+    descKey: 'cfg.f_meta_pool_max_idle_desc',
+    yamlPath: ['upstream', 'meta', 'connection-pool', 'max-idle-conns-per-host'],
+    type: 'number',
+    min: Number.MIN_SAFE_INTEGER,
+    precision: 0,
+    defaultValue: 2,
+    keywords: ['meta', 'muse', 'muse-code', 'connection', 'pool', 'idle', 'connections', 'max'],
   },
   {
     id: 'xaiInjectXSearch',
