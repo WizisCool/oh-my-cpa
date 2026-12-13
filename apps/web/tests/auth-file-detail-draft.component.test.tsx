@@ -695,3 +695,57 @@ it('shows and patches HTTP to WebSockets only for Codex credentials', async () =
     codexView.unmount();
   }
 });
+
+it('hydrates stored HTTP to WebSockets once safe-fields resolves even after Note was edited while pending', async () => {
+  const codexFile: ManagementAuthFile = {
+    ...FILE,
+    name: 'codex-delayed.json',
+    auth_index: 'exact-codex-delayed',
+    type: 'codex',
+    provider: 'codex',
+    note: 'Initial note',
+  };
+  const codexFields = { ...FIELDS, name: codexFile.name, note: codexFile.note, http_to_websockets: true };
+  const api = installOmcApi({
+    authFiles: [{ file: codexFile, fields: codexFields }],
+  });
+  serveProviderCatalog(api);
+  const safeFieldsHold = api.hold('GET', '/management/auth-files/safe-fields');
+
+  const onSaved = vi.fn();
+  const view = renderWithOmc(
+    <AuthFileDetailDrawer file={codexFile} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
+  );
+  try {
+    await safeFieldsHold.arrived;
+    const note = await screen.findByLabelText('Note');
+    const toggle = screen.getByRole('switch', { name: 'HTTP to WebSockets' }) as HTMLButtonElement;
+    expect(toggle.disabled).toBe(true);
+
+    // Edit Note while safe-fields is still in flight.
+    fireEvent.change(note, { target: { value: 'Edited while loading' } });
+
+    // Resolve safe-fields with http_to_websockets: true.
+    safeFieldsHold.release();
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+    expect((note as HTMLTextAreaElement).value).toBe('Edited while loading');
+
+    // Turning the switch off must send both the Note edit and http_to_websockets: false.
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+
+    const writes = () => api.writes('/management/auth-files/fields').map((request) => request.body);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(writes()[0]).toEqual({
+      name: 'codex-delayed.json',
+      auth_index: 'exact-codex-delayed',
+      note: 'Edited while loading',
+      http_to_websockets: false,
+    });
+  } finally {
+    view.unmount();
+  }
+});

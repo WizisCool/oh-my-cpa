@@ -446,7 +446,7 @@ func (e providerPolicyEdit) applyBehaviorToConfigKey(entry *management.ConfigAPI
 			entry.Websockets = *behavior.Websockets
 		}
 		if behavior.HTTPToWebsockets != nil {
-			entry.HTTPToWebsockets = *behavior.HTTPToWebsockets
+			entry.SetHTTPToWebsockets(*behavior.HTTPToWebsockets)
 		}
 		if behavior.CodexCloaking != "" {
 			entry.DisableCodexCloaking, _ = overrideValue(behavior.CodexCloaking)

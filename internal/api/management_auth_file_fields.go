@@ -249,7 +249,7 @@ func projectManagementAuthFileSafeFields(name string, data []byte) (managementAu
 		if useSIWC, ok := source["use_siwc"].(bool); ok {
 			fields.UseSIWC = &useSIWC
 		}
-		httpToWS := firstBool(source, "http_to_websockets", "http-to-websockets")
+		httpToWS := firstCredentialBool(source, "http_to_websockets", "http-to-websockets")
 		fields.HTTPToWebsockets = &httpToWS
 	}
 	if priority, ok := source["priority"]; ok {

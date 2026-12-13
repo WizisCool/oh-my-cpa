@@ -243,6 +243,10 @@ type ConfigAPIKey struct {
 	// entry explicitly set stream-function-call-arguments: false, so regrouping
 	// preserves that key-level pin even when the group is false or omits it.
 	explicitStreamFunctionCallArgumentsFalse bool
+	// explicitHTTPToWebsocketsFalse records that the stored v8 key entry
+	// explicitly set http-to-websockets: false, so regrouping preserves that
+	// key-level pin on untouched sibling keys.
+	explicitHTTPToWebsocketsFalse bool
 
 	extra       wireExtras
 	pool        *configKeyPool
@@ -256,6 +260,14 @@ type ConfigAPIKey struct {
 	// runtimeBaseURL is the base URL the runtime list reported for this key,
 	// which is what the console's edit form shows.
 	runtimeBaseURL string
+}
+
+// SetHTTPToWebsockets updates HTTPToWebsockets from an explicit behavior edit
+// and clears any stored explicit-false preservation marker so turning the
+// switch off omits the key instead of re-emitting false.
+func (k *ConfigAPIKey) SetHTTPToWebsockets(enabled bool) {
+	k.HTTPToWebsockets = enabled
+	k.explicitHTTPToWebsocketsFalse = false
 }
 
 // SubmittedBaseURL is the base URL an edit stores when the form submitted

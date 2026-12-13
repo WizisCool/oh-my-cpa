@@ -177,6 +177,26 @@ func TestCredentialHTTPToWebsocketsRoundTripAndCodexGating(t *testing.T) {
 		t.Fatalf("codex safe fields = %+v, want http_to_websockets=true", codexSafe)
 	}
 
+	// Legacy CPA string booleans ("true" / "false") project the same as native booleans.
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"snake_string_true", `{"type":"codex","http_to_websockets":"true"}`, true},
+		{"kebab_string_true", `{"type":"codex","http-to-websockets":" TRUE "}`, true},
+		{"snake_string_false_overrides_kebab_true", `{"type":"codex","http_to_websockets":"false","http-to-websockets":"true"}`, false},
+		{"invalid_string_falls_through_to_kebab_true", `{"type":"codex","http_to_websockets":"maybe","http-to-websockets":"true"}`, true},
+	} {
+		projected, err := projectManagementAuthFileSafeFields("codex.json", []byte(tc.raw))
+		if err != nil {
+			t.Fatalf("%s: unexpected err %v", tc.name, err)
+		}
+		if projected.HTTPToWebsockets == nil || *projected.HTTPToWebsockets != tc.want {
+			t.Fatalf("%s: projected = %+v, want http_to_websockets=%v", tc.name, projected, tc.want)
+		}
+	}
+
 	// Non-Codex credential omits http_to_websockets from projection even if raw file carries it.
 	response, raw = doJSON(t, client, http.MethodGet, base+"/safe-fields?name=claude.json&auth_index=cl-1", "")
 	if response.StatusCode != http.StatusOK {

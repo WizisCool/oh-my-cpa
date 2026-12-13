@@ -1323,4 +1323,50 @@ func TestProviderCodexHTTPToWebsocketsRoundTripAndGating(t *testing.T) {
 			t.Fatalf("putCount = %d, want rejected requests never to reach CPA", fixture.state.putCount)
 		}
 	})
+
+	t.Run("positional_update_preserves_sibling_explicit_false_and_clears_on_edit", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		var groups []map[string]any
+		if err := json.Unmarshal([]byte(`[{
+			"name": "codex-ws",
+			"base-url": "https://codex.test/v1",
+			"keys": [
+				{"api-key": "sk-pos-1", "http-to-websockets": false},
+				{"api-key": "sk-pos-2"}
+			]
+		}]`), &groups); err != nil {
+			t.Fatal(err)
+		}
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{"codex": groups}
+		fixture.state.codexProviders = flattenGroups("codex", groups, []map[string]any{
+			{"api-key": "sk-pos-1", "auth-index": "pos-1"},
+			{"api-key": "sk-pos-2", "auth-index": "pos-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Positional update on sibling codex-1 must preserve codex-0's explicit http-to-websockets=false.
+		siblingBody := `{"family":"codex","name":"Codex","base_url":"https://codex.test/v1","keys":[{"api_key":""}],"behavior":{"alpha_search":true}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-1", siblingBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("sibling update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		keys := anyList(fixture.state.storedGroups["codex"][0]["keys"])
+		fixture.state.mu.Unlock()
+		if keys[0].(map[string]any)["http-to-websockets"] != false {
+			t.Fatalf("untouched sibling lost explicit http-to-websockets=false: %#v", keys[0])
+		}
+
+		// Explicitly sending http_to_websockets=false on codex-0 deletes the key instead of preserving false.
+		clearBody := `{"family":"codex","name":"Codex","base_url":"https://codex.test/v1","keys":[{"api_key":""}],"behavior":{"http_to_websockets":false}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0", clearBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("explicit disable = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		keys = anyList(fixture.state.storedGroups["codex"][0]["keys"])
+		fixture.state.mu.Unlock()
+		if _, has := keys[0].(map[string]any)["http-to-websockets"]; has {
+			t.Fatalf("explicit false edit kept http-to-websockets key: %#v", keys[0])
+		}
+	})
 }

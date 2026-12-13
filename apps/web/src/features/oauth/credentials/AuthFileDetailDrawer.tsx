@@ -200,6 +200,35 @@ function formValues(
   };
 }
 
+function safeFieldsOnlyValues(values: FormValues): Pick<
+  FormValues,
+  | 'prefix'
+  | 'proxy_url'
+  | 'expired'
+  | 'disable_cooling'
+  | 'websockets'
+  | 'http_to_websockets'
+  | 'using_api'
+  | 'excluded_models'
+  | 'openapi_mode'
+  | 'openapi_location'
+  | 'openapi_models'
+> {
+  return {
+    prefix: values.prefix,
+    proxy_url: values.proxy_url,
+    expired: values.expired,
+    disable_cooling: values.disable_cooling,
+    websockets: values.websockets,
+    http_to_websockets: values.http_to_websockets,
+    using_api: values.using_api,
+    excluded_models: values.excluded_models,
+    openapi_mode: values.openapi_mode,
+    openapi_location: values.openapi_location,
+    openapi_models: values.openapi_models,
+  };
+}
+
 function vertexFormValues(draft: VertexOpenAPIDraft): Pick<FormValues, 'openapi_mode' | 'openapi_location' | 'openapi_models'> {
   return { openapi_mode: draft.mode, openapi_location: draft.location, openapi_models: draft.models };
 }
@@ -280,6 +309,8 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const sessionCounterRef = useRef(0);
   const currentSessionRef = useRef<number>(0);
   const isPendingRef = useRef<boolean>(false);
+  const hasHydratedSafeFieldsRef = useRef<boolean>(false);
+  const baselineRef = useRef<FormValues>({});
 
   useEffect(() => {
     return () => {
@@ -301,8 +332,10 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       sessionCounterRef.current += 1;
       const sid = sessionCounterRef.current;
       currentSessionRef.current = sid;
+      hasHydratedSafeFieldsRef.current = false;
 
       const initial = formValues(file);
+      baselineRef.current = initial;
       setBaseline(initial);
       setDraft(initial);
       resetPolicy(EMPTY_CREDENTIAL_POLICY_DRAFT);
@@ -312,6 +345,8 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       setAutoPauseRemembered(EMPTY_AUTO_PAUSE_RULES);
     } else {
       currentSessionRef.current = 0;
+      hasHydratedSafeFieldsRef.current = false;
+      baselineRef.current = {};
       setDraft({});
       setBaseline({});
       resetPolicy(EMPTY_CREDENTIAL_POLICY_DRAFT);
@@ -371,7 +406,11 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       if (displayName !== undefined) {
         savedName = await api.setManagementAuthFileDisplayName(fileName, displayName, nameVersion);
         // Keep the successful half of a combined save as the next baseline if CPA rejects its half.
-        setBaseline((previous) => ({ ...previous, display_name: savedName?.display_name ?? '' }));
+        setBaseline((previous) => {
+          const updated = { ...previous, display_name: savedName?.display_name ?? '' };
+          baselineRef.current = updated;
+          return updated;
+        });
         await queryClient.invalidateQueries({ queryKey: ['management-auth-files'] });
       }
       if (Object.keys(patch).length === 0) return { file: file ? { ...file, display_name: savedName?.display_name, display_name_version: savedName?.display_name_version } : undefined, fields: undefined };
@@ -387,6 +426,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       if (variables.sessionId === currentSessionRef.current) {
         if (response.file) {
           const next = formValues(response.file, response.fields);
+          baselineRef.current = next;
           setBaseline(next);
           setDraft(next);
         }
@@ -462,8 +502,43 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const savedWeight = savedNumber(safeFieldsQuery.data?.weight) ?? savedNumber(file?.weight);
 
   useEffect(() => {
-    if (!file || !open || !safeFieldsQuery.data || isCredentialDirty) return;
+    if (!file || !open || !safeFieldsQuery.data || safeFieldsQuery.data.name !== file.name) return;
     const next = formValues(file, safeFieldsQuery.data);
+    if (!hasHydratedSafeFieldsRef.current) {
+      hasHydratedSafeFieldsRef.current = true;
+      const prevBaseline = baselineRef.current;
+      if (!isCredentialDirty) {
+        baselineRef.current = next;
+        setBaseline(next);
+        setDraft(next);
+        resetPolicy(readCredentialPolicyDraft(safeFieldsQuery.data));
+        return;
+      }
+      // Safe-fields-only controls stay disabled until this response arrives, so
+      // initialize them (and untouched eager fields) once without overwriting
+      // edits the operator made to Note/Name/Priority/Weight while pending.
+      const safeOnly = safeFieldsOnlyValues(next);
+      setDraft((prev) => ({
+        ...prev,
+        ...safeOnly,
+        ...(prev.priority === prevBaseline.priority ? { priority: next.priority } : {}),
+        ...(prev.weight === prevBaseline.weight ? { weight: next.weight } : {}),
+        ...((prev.note ?? '') === (prevBaseline.note ?? '') ? { note: next.note } : {}),
+      }));
+      const nextBaseline: FormValues = {
+        ...prevBaseline,
+        ...safeOnly,
+        priority: next.priority,
+        weight: next.weight,
+        note: next.note,
+      };
+      baselineRef.current = nextBaseline;
+      setBaseline(nextBaseline);
+      resetPolicy(readCredentialPolicyDraft(safeFieldsQuery.data));
+      return;
+    }
+    if (isCredentialDirty) return;
+    baselineRef.current = next;
     setBaseline(next);
     setDraft(next);
     resetPolicy(readCredentialPolicyDraft(safeFieldsQuery.data));

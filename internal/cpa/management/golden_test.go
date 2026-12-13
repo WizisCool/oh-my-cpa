@@ -90,6 +90,13 @@ func mergedEntry(t *testing.T, entry ConfigAPIKey, patch json.RawMessage) Config
 		t.Fatal(err)
 	}
 	edited.origin, edited.runtimeBaseURL, edited.pool, edited.explicitAllowVertexSignaturesFalse, edited.explicitStreamFunctionCallArgumentsFalse = entry.origin, entry.runtimeBaseURL, entry.pool, entry.explicitAllowVertexSignaturesFalse, entry.explicitStreamFunctionCallArgumentsFalse
+	if patchMap, ok := change.(map[string]any); ok {
+		if _, touched := patchMap["http-to-websockets"]; !touched {
+			edited.explicitHTTPToWebsocketsFalse = entry.explicitHTTPToWebsocketsFalse
+		}
+	} else {
+		edited.explicitHTTPToWebsocketsFalse = entry.explicitHTTPToWebsocketsFalse
+	}
 	return edited
 }
 
