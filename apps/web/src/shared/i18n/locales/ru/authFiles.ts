@@ -220,6 +220,7 @@ export default {
   'af.vertex_openapi_models': 'Зарегистрированные модели',
   'af.vertex_openapi_models_hint': 'ID моделей, разделённые запятой или переводом строки. Необязательно, если псевдонимы уровня провайдера уже дают имя.',
   'af.vertex_openapi_legacy_models': 'CPA также регистрирует эти из поля models учётных данных: {models}. Это поле здесь не редактируется.',
+  'af.vertex_stream_fc_hint': 'Для учётных данных сервисного аккаунта параметр stream_function_call_arguments находится в корне JSON файла учётных данных и редактируется непосредственно там.',
   'af.vertex_openapi_location_invalid': 'Расположение OpenAPI может содержать только строчные буквы, цифры и дефисы',
   'af.vertex_openapi_models_too_many': 'Не более {n} зарегистрированных моделей',
   'af.vertex_openapi_model_too_long': 'ID модели слишком длинный',

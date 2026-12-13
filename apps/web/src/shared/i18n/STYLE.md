@@ -118,7 +118,7 @@ interface, not a legal disclaimer, an architecture manual, or an agent safety cu
    - Ordinary labels, group headings, and single-clause captions/subtitles carry **no trailing
      period** across all locales (`en`, `ms`, `vi`, `ru`, `zh`, `zh-Hant`).
    - Full multi-clause sentences explaining a consequence, warning, notice, or confirmation keep
-     standard sentence-ending punctuation (`。` in Chinese, `.` in Latin scripts), consistently
+     standard sentence-ending punctuation (`。` in Chinese, `.` in Latin and Cyrillic scripts), consistently
      across all locales for the same catalog key.
    - `en` and `ms` use sentence case for all field labels, buttons, dialog/drawer headings, table
      headers, and group headings (Title Case is reserved for `nav.*`, page titles, and explicit
