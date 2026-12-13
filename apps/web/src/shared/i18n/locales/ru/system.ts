@@ -311,7 +311,7 @@ export default {
   'sys.backup_destination_save': 'Сохранить',
   'sys.backup_destination_saved': 'Место бэкапа сохранено',
   'sys.backup_keep_count': 'Последние {count}',
-  'sys.backup_archive_count': '{count} бэкапов',
+  'sys.backup_archive_count': '{count, plural, one {# бэкап} few {# бэкапа} many {# бэкапов} other {# бэкапа}}',
   'sys.backup_restore_this': 'Восстановить это',
   'sys.backup_preview_title': 'Бэкап проверен',
   'sys.backup_size': 'Размер файла',

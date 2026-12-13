@@ -201,7 +201,7 @@ export default {
   'pro.col_traffic': '24ч трафик',
   'pro.traffic_unknown': 'Трафик недоступен',
   'pro.traffic_none': 'Нет запросов',
-  'pro.traffic_requests': '{n} запросов',
+  'pro.traffic_requests': 'Запросов: {n}',
   'pro.refresh_balances': 'Обновить балансы',
   'pro.balance_refreshed_toast': 'Обновлены балансы для {count, plural, one {# провайдера} few {# провайдеров} many {# провайдеров} other {# провайдера}}',
   'pro.balance_refresh_partial': 'Не удалось проверить баланс {failed} из {count} провайдеров',

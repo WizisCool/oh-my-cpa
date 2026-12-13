@@ -159,7 +159,7 @@ export default {
   'trends.stability.demo_slice_unavailable': 'Детали по интервалам для этого типа сбоев в демо не собираются',
   'trends.stability.demo_slice_partial': 'Демо собирает только часть этого интервала, поэтому список замен может быть неполным',
   'trends.stability.demo_slice_partial_failures': 'Демо собирает только часть этого интервала, поэтому значения отражают доступную выборку',
-  'trends.stability.partial_breakdown': 'Показаны главные {n} групп сбоев за этот период',
+  'trends.stability.partial_breakdown': 'Показаны основные группы сбоев за этот период: {n}',
   'trends.stability.show_more': 'Показать ещё {n}',
   'trends.stability.show_less': 'Показать меньше',
   'trends.stability.manage_provider': 'Управлять провайдером',
