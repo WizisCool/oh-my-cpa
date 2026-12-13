@@ -173,6 +173,10 @@ var ConfigKeyFamilies = []ConfigKeyFamily{
 // the console only ever writes a whole list back. Those fields are therefore
 // carried through in extra rather than modelled: an edit made here must not
 // silently strip a setting the operator configured in config.yaml.
+// Note for future Claude cloak editing: `cloak.caller-system-as-reminder` is
+// pointer-backed (*bool) upstream (omitted inherits global, explicit false
+// overrides global true), so it must be modelled as an inherit/enable/disable
+// choice rather than a plain bool if `cloak` is ever added here.
 type ConfigAPIKey struct {
 	// ConnectionPool is effective on reads. EditConnectionPool keeps the raw
 	// group/key ownership when changing it.
@@ -207,6 +211,10 @@ type ConfigAPIKey struct {
 	// key; CPA omits an unset or false value, so a plain checkbox is the
 	// honest model rather than an inherit choice.
 	Interactions bool `json:"interactions,omitempty"`
+	// StreamFunctionCallArguments opts a Vertex key into native streamGenerateContent
+	// function-call argument deltas for Responses and native Gemini (CPA v8.1.23+).
+	// CPA omits an unset or false value, so a plain checkbox is the honest model.
+	StreamFunctionCallArguments bool `json:"stream-function-call-arguments,omitempty"`
 	// DisableCodexCloaking overrides the global Codex cloaking switch; nil
 	// inherits it.
 	DisableCodexCloaking *bool `json:"disable-codex-cloaking,omitempty"`
@@ -227,6 +235,10 @@ type ConfigAPIKey struct {
 	// explicitly set allow-vertex-signatures: false, so regrouping preserves
 	// that key-level pin even when the group is false or omits the field.
 	explicitAllowVertexSignaturesFalse bool
+	// explicitStreamFunctionCallArgumentsFalse records that the stored v8 key
+	// entry explicitly set stream-function-call-arguments: false, so regrouping
+	// preserves that key-level pin even when the group is false or omits it.
+	explicitStreamFunctionCallArgumentsFalse bool
 
 	extra       wireExtras
 	pool        *configKeyPool

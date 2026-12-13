@@ -86,7 +86,7 @@ export function ModelOptionsFields({ idPrefix, options, onChange, fields, proble
               id={`${idPrefix}-context-length`}
               className={styles['option-number']}
               value={options.maxContextLength}
-              min={1}
+              min={0}
               precision={0}
               status={problem === 'context_length' ? 'error' : undefined}
               placeholder={t('pro.model_number_unset')}

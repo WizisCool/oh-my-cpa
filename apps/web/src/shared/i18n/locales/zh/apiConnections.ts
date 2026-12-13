@@ -155,7 +155,7 @@ export default {
   'pro.model_configuration_update_desc': '为该模型启用 Codex 的 configuration_update',
   'pro.model_max_completion_tokens': '使用 max_completion_tokens',
   'pro.model_max_completion_tokens_desc': '向上游请求发送 max_completion_tokens 参数',
-  'pro.model_problem_context_length': '最大上下文长度必须是正整数',
+  'pro.model_problem_context_length': '最大上下文长度必须是不小于 0 的整数',
   'pro.model_problem_thinking_bounds': '思考预算必须是正整数',
   'pro.model_problem_thinking_order': '思考预算下限不能大于上限',
   'pro.model_options_invalid': '模型 {model} 的高级设置有误，请修正后再保存。',

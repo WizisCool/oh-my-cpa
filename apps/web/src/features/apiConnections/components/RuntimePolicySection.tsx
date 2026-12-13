@@ -37,6 +37,7 @@ const BOOLEAN_SWITCHES: { name: Exclude<ProviderBehaviorSwitch, 'codex_cloaking'
   { name: 'support_prompt_cache_key', labelKey: 'policy.prompt_cache_key', descKey: 'policy.prompt_cache_key_desc' },
   { name: 'allow_vertex_signatures', labelKey: 'policy.allow_vertex_signatures', descKey: 'policy.allow_vertex_signatures_desc' },
   { name: 'interactions', labelKey: 'policy.interactions', descKey: 'policy.interactions_desc' },
+  { name: 'stream_function_call_arguments', labelKey: 'policy.stream_function_call_arguments', descKey: 'policy.stream_function_call_arguments_desc' },
 ];
 
 /**

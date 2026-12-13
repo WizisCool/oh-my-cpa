@@ -1464,4 +1464,63 @@ describe('Config form-grid layout separation', () => {
       client.clear();
     }
   });
+
+  it('preserves pre-existing negative or >100 Meta max-idle values on focus/blur without dirtying the draft', async () => {
+    function MetaPoolHarness() {
+      const draft = useConfigDraft();
+      const t = useT();
+      const group = CONFIG_GROUPS.find((item) => item.id === 'grp_meta_behavior')!;
+      return (
+        <>
+          {renderGroupPanel(
+            { ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => undefined, searchMatchedGroups: [], t },
+            group,
+          )}
+          <output data-testid="meta-dirty">{String(draft.isDirty)}</output>
+          <output data-testid="meta-errors">{String(draft.hasConfigErrors)}</output>
+        </>
+      );
+    }
+
+    for (const initialCount of [-1, 200]) {
+      const initialYaml = [
+        'upstream:',
+        '  meta:',
+        '    connection-pool:',
+        `      max-idle-conns-per-host: ${initialCount}`,
+        '',
+      ].join('\n');
+      const client = createTestQueryClient();
+      client.setQueryData(['management-config'], {
+        ...TEST_SCALARS_STUB,
+        revision: `meta-${initialCount}`,
+        safe_yaml: initialYaml,
+        stored_layout: 'v8',
+      });
+
+      const view = renderWithOmc(<MetaPoolHarness />, { client, isStrict: true });
+      try {
+        const maxIdleInput = (await screen.findByLabelText('Max idle connections per host')) as HTMLInputElement;
+        expect(maxIdleInput.value).toBe(String(initialCount));
+        expect(screen.getByTestId('meta-dirty').textContent).toBe('false');
+
+        // Tabbing through without editing must not rewrite -1 or 200 or dirty the draft.
+        fireEvent.focus(maxIdleInput);
+        fireEvent.blur(maxIdleInput);
+        expect(maxIdleInput.value).toBe(String(initialCount));
+        expect(screen.getByTestId('meta-dirty').textContent).toBe('false');
+        expect(screen.getByTestId('meta-errors').textContent).toBe('false');
+
+        // Editing still enforces integer precision (precision: 0) and marks the draft dirty.
+        fireEvent.focus(maxIdleInput);
+        fireEvent.change(maxIdleInput, { target: { value: '4.6' } });
+        fireEvent.blur(maxIdleInput);
+        expect(maxIdleInput.value).toBe('5');
+        expect(screen.getByTestId('meta-dirty').textContent).toBe('true');
+      } finally {
+        view.unmount();
+        client.clear();
+      }
+    }
+  });
 });

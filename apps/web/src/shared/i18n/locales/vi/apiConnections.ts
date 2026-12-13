@@ -158,7 +158,7 @@ export default {
   'pro.model_configuration_update_desc': 'Bật configuration_update của Codex cho model này',
   'pro.model_max_completion_tokens': 'Dùng max_completion_tokens',
   'pro.model_max_completion_tokens_desc': 'Gửi tham số max_completion_tokens tới upstream',
-  'pro.model_problem_context_length': 'Độ dài ngữ cảnh tối đa phải là số nguyên dương',
+  'pro.model_problem_context_length': 'Độ dài ngữ cảnh tối đa phải là số nguyên từ 0 trở lên',
   'pro.model_problem_thinking_bounds': 'Ngân sách suy luận phải là số nguyên dương',
   'pro.model_problem_thinking_order': 'Ngân sách suy luận tối thiểu không được lớn hơn tối đa',
   'pro.model_options_invalid': 'Cài đặt nâng cao của model {model} không hợp lệ. Hãy sửa trước khi lưu.',
