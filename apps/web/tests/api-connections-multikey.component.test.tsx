@@ -1677,3 +1677,78 @@ it('routes manual drawer balance updates via live saved status even when editing
     expect(await screen.findByText('¥110.00')).toBeTruthy();
   } finally { view.unmount(); }
 });
+
+it('updates phone card transport description across state changes and opens edit from the card button', () => {
+  const originalMatchMedia = window.matchMedia;
+  vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+    matches: query.includes('max-width: 640px'),
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }) as unknown as MediaQueryList);
+
+  const handleOpenEdit = vi.fn();
+  const baseRow: ProviderItem = {
+    id: 'codex-0',
+    family: 'codex',
+    name: 'Codex Relay',
+    protocol: 'OpenAI Responses',
+    base_url: 'https://relay.example.test/v1',
+    disabled: false,
+    key_configured: true,
+    behavior: { websockets: true, http_to_websockets: true },
+  };
+  function Harness() {
+    const [row, setRow] = React.useState(baseRow);
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => setRow((prev) => ({ ...prev, behavior: { websockets: false, http_to_websockets: false } }))}
+        >
+          Clear transport
+        </button>
+        <ApiConnectionTable
+          apiConnections={[row]}
+          isApiConnectionsLoading={false}
+          emptyText="Empty"
+          traffic={undefined}
+          providerIcons={{}}
+          toggleApiConnectionStatus={vi.fn().mockResolvedValue(true)}
+          busyApiConnectionIds={new Set()}
+          deleteApiConnectionMutation={{ mutate: vi.fn(), isPending: false } as never}
+          handleOpenEdit={handleOpenEdit}
+          setIconPickerOpen={vi.fn()}
+          setTargetApiConnectionForIcon={vi.fn()}
+          onRename={async () => true}
+        />
+      </>
+    );
+  }
+  const view = renderWithOmc(<Harness />);
+  try {
+    const editButton = screen.getByRole('button', { name: 'Edit: Codex Relay' });
+    const describedBy = editButton.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    const descriptionText = (describedBy ?? '')
+      .split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ');
+    expect(descriptionText).toContain('downstream WebSocket requests');
+    expect(descriptionText).toContain('Converts plain HTTP /v1/responses requests onto the upstream Codex WebSocket transport');
+
+    fireEvent.click(editButton);
+    expect(handleOpenEdit).toHaveBeenCalledWith(baseRow);
+
+    // Clearing both transport flags removes the accessible transport description cleanly.
+    fireEvent.click(screen.getByRole('button', { name: 'Clear transport' }));
+    expect(screen.getByRole('button', { name: 'Edit: Codex Relay' }).getAttribute('aria-describedby')).toBeNull();
+  } finally {
+    view.unmount();
+    window.matchMedia = originalMatchMedia;
+  }
+});

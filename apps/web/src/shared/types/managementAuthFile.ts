@@ -107,6 +107,8 @@ export interface ManagementAuthFileSafeFields {
   expired?: string;
   disable_cooling: boolean;
   websockets: boolean;
+  /** Codex-only: convert plain HTTP /v1/responses calls onto the upstream WebSocket transport. */
+  http_to_websockets?: boolean;
   using_api: boolean;
   note?: string;
   excluded_models?: string[];

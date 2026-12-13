@@ -127,6 +127,146 @@ func TestCredentialPolicyFieldsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCredentialHTTPToWebsocketsRoundTripAndCodexGating(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	codexStored := map[string]any{"type": "codex", "http-to-websockets": true, "websockets": false, "refresh_token": "SYNTHETIC-SECRET"}
+	claudeStored := map[string]any{"type": "claude", "http_to_websockets": true, "websockets": true}
+	shouldDropWrite := false
+	client, baseURL, recorder := startAuthFilesTestServer(t, "management-secret-value", func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/v8/management/credentials":
+			_, _ = writer.Write([]byte(`{"files":[{"name":"codex.json","auth_index":"cx-1","type":"codex","provider":"codex","status":"ok"},{"name":"claude.json","auth_index":"cl-1","type":"claude","provider":"claude","status":"ok"}]}`))
+		case "/v8/management/credentials/download":
+			if request.URL.Query().Get("name") == "claude.json" {
+				_ = json.NewEncoder(writer).Encode(claudeStored)
+				return
+			}
+			_ = json.NewEncoder(writer).Encode(codexStored)
+		case "/v8/management/credentials/fields":
+			var patch map[string]any
+			if err := json.NewDecoder(request.Body).Decode(&patch); err != nil {
+				t.Errorf("decode patch: %v", err)
+			}
+			if !shouldDropWrite && patch["name"] == "codex.json" {
+				if v, ok := patch["http_to_websockets"]; ok {
+					delete(codexStored, "http-to-websockets")
+					codexStored["http_to_websockets"] = v
+				}
+			}
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		default:
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		}
+	})
+	base := baseURL + "/omc/api/v1/management/auth-files"
+
+	// Codex credential projects http_to_websockets (including kebab-case stored form).
+	response, raw := doJSON(t, client, http.MethodGet, base+"/safe-fields?name=codex.json&auth_index=cx-1", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("codex safe-fields = %d %s", response.StatusCode, raw)
+	}
+	var codexSafe managementAuthFileSafeFields
+	if err := json.Unmarshal(raw, &codexSafe); err != nil {
+		t.Fatal(err)
+	}
+	if codexSafe.HTTPToWebsockets == nil || !*codexSafe.HTTPToWebsockets {
+		t.Fatalf("codex safe fields = %+v, want http_to_websockets=true", codexSafe)
+	}
+
+	// Legacy CPA string booleans ("true" / "false") project the same as native booleans;
+	// an explicitly present canonical key wins even when unparseable.
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"snake_string_true", `{"type":"codex","http_to_websockets":"true"}`, true},
+		{"kebab_string_true", `{"type":"codex","http-to-websockets":" TRUE "}`, true},
+		{"snake_string_false_overrides_kebab_true", `{"type":"codex","http_to_websockets":"false","http-to-websockets":"true"}`, false},
+		{"invalid_canonical_blocks_kebab_alias", `{"type":"codex","http_to_websockets":"maybe","http-to-websockets":"true"}`, false},
+	} {
+		projected, err := projectManagementAuthFileSafeFields("codex.json", []byte(tc.raw))
+		if err != nil {
+			t.Fatalf("%s: unexpected err %v", tc.name, err)
+		}
+		if projected.HTTPToWebsockets == nil || *projected.HTTPToWebsockets != tc.want {
+			t.Fatalf("%s: projected = %+v, want http_to_websockets=%v", tc.name, projected, tc.want)
+		}
+	}
+
+	// Non-Codex provider takes precedence over a stale type=codex, matching CredentialPolicyFieldsApplicable.
+	mismatched, err := projectManagementAuthFileSafeFields("claude-with-codex-type.json", []byte(`{"provider":"claude","type":"codex","use_siwc":true,"http_to_websockets":true}`))
+	if err != nil {
+		t.Fatalf("mismatched provider/type err = %v", err)
+	}
+	if mismatched.UseSIWC != nil || mismatched.HTTPToWebsockets != nil {
+		t.Fatalf("mismatched provider=claude/type=codex leaked Codex-only fields: %+v", mismatched)
+	}
+
+	// Non-Codex credential omits http_to_websockets from projection even if raw file carries it.
+	response, raw = doJSON(t, client, http.MethodGet, base+"/safe-fields?name=claude.json&auth_index=cl-1", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("claude safe-fields = %d %s", response.StatusCode, raw)
+	}
+	if strings.Contains(string(raw), `"http_to_websockets"`) {
+		t.Fatalf("claude safe-fields leaked http_to_websockets: %s", raw)
+	}
+
+	// Patching codex credential with kebab-case alias canonicalises to http_to_websockets and verifies readback.
+	response, raw = doJSON(t, client, http.MethodPatch, base+"/fields", `{"name":"codex.json","auth_index":"cx-1","http-to-websockets":false}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("codex disable patch = %d %s", response.StatusCode, raw)
+	}
+	var forwarded map[string]any
+	if err := json.Unmarshal([]byte(recorder.last(t, http.MethodPatch, "/v8/management/credentials/fields").Body), &forwarded); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasKebab := forwarded["http-to-websockets"]; hasKebab || forwarded["http_to_websockets"] != false {
+		t.Fatalf("forwarded = %#v, want canonical http_to_websockets=false", forwarded)
+	}
+	var mutation struct {
+		Fields managementAuthFileSafeFields `json:"fields"`
+	}
+	if err := json.Unmarshal(raw, &mutation); err != nil {
+		t.Fatal(err)
+	}
+	if mutation.Fields.HTTPToWebsockets == nil || *mutation.Fields.HTTPToWebsockets {
+		t.Fatalf("readback fields = %+v, want http_to_websockets=false", mutation.Fields)
+	}
+
+	// Dropped write on older CPA fails closed with 502 instead of claiming saved.
+	mu.Lock()
+	shouldDropWrite = true
+	mu.Unlock()
+	response, raw = doJSON(t, client, http.MethodPatch, base+"/fields", `{"name":"codex.json","auth_index":"cx-1","http_to_websockets":true}`)
+	if response.StatusCode != http.StatusBadGateway {
+		t.Fatalf("unverified write = %d %s, want 502", response.StatusCode, raw)
+	}
+
+	// Non-Codex credential, null, non-boolean, and duplicate alias spellings are rejected with 400 before CPA writes.
+	beforeCount := len(recorder.all())
+	for _, payload := range []string{
+		`{"name":"claude.json","auth_index":"cl-1","http_to_websockets":true}`,
+		`{"name":"codex.json","auth_index":"cx-1","http_to_websockets":null}`,
+		`{"name":"codex.json","auth_index":"cx-1","http_to_websockets":"true"}`,
+		`{"name":"codex.json","auth_index":"cx-1","http_to_websockets":true,"http-to-websockets":false}`,
+	} {
+		response, raw = doJSON(t, client, http.MethodPatch, base+"/fields", payload)
+		if response.StatusCode != http.StatusBadRequest {
+			t.Fatalf("invalid payload %s = %d %s, want 400", payload, response.StatusCode, raw)
+		}
+	}
+	for _, req := range recorder.all()[beforeCount:] {
+		if req.Method == http.MethodPatch {
+			t.Fatalf("rejected payload reached CPA PATCH: %#v", req)
+		}
+	}
+}
+
 func TestCredentialPolicyFieldsRefuseWhatCPAWouldSkip(t *testing.T) {
 	t.Parallel()
 	upstream := &credentialPolicyUpstream{stored: map[string]any{"type": "codex"}}

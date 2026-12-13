@@ -282,6 +282,7 @@ func (e *ConfigAPIKey) CopyRuntimeMetadataFrom(source ConfigAPIKey) {
 	e.runtimeBaseURL = source.runtimeBaseURL
 	e.explicitAllowVertexSignaturesFalse = source.explicitAllowVertexSignaturesFalse
 	e.explicitStreamFunctionCallArgumentsFalse = source.explicitStreamFunctionCallArgumentsFalse
+	e.explicitHTTPToWebsocketsFalse = source.explicitHTTPToWebsocketsFalse
 	e.origin = source.origin
 	e.groupKeyIndexPlus1 = source.groupKeyIndexPlus1
 	if source.pool != nil {

@@ -22,6 +22,7 @@ export default {
   "pro.col_connection": "Nama",
   "pro.col_protocol": "Protokol",
   "pro.websockets_tag": "WS",
+  "pro.http_to_websockets_tag": "HTTP→WS",
   "pro.col_endpoint": "Base URL titik akhir",
   "pro.col_status": "Status",
   "pro.delete_key_confirm": "Padamkan kunci API pelanggan ini? Pelanggan yang menggunakan kunci ini akan dinafikan akses.",

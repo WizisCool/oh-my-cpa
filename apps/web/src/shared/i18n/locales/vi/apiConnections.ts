@@ -22,6 +22,7 @@ export default {
   'pro.col_connection': 'Tên',
   'pro.col_protocol': 'Giao thức',
   'pro.websockets_tag': 'WS',
+  'pro.http_to_websockets_tag': 'HTTP→WS',
   'pro.col_endpoint': 'Base URL của endpoint',
   'pro.col_status': 'Trạng thái',
   'pro.delete_key_confirm': 'Xóa API key client này? Các client dùng khóa này sẽ bị từ chối truy cập.',

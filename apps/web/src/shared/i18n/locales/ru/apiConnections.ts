@@ -22,6 +22,7 @@ export default {
   'pro.col_connection': 'Имя',
   'pro.col_protocol': 'Протокол',
   'pro.websockets_tag': 'WS',
+  'pro.http_to_websockets_tag': 'HTTP→WS',
   'pro.col_endpoint': 'Базовый URL конечной точки',
   'pro.col_status': 'Статус',
   'pro.delete_key_confirm': 'Удалить этот клиентский API-ключ? Клиенты, использующие этот ключ, получат отказ в доступе.',

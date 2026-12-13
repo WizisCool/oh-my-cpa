@@ -227,6 +227,7 @@ export default {
   "af.policy_aliases_too_many": "Satu kelayakan boleh memegang paling banyak {n} alias model.",
   "af.field_disable_cooling": "Lumpuhkan penyejukan",
   "af.field_websockets": "WebSockets",
+  "af.field_http_to_websockets": "HTTP ke WebSockets",
   "af.field_using_api": "Menggunakan API",
   "af.field_excluded_models": "Model dilumpuhkan",
   "af.field_excluded_models_hint": "Senarai kelayakan ini mengatasi peraturan penyedia",

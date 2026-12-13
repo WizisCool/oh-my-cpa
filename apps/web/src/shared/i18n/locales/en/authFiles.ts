@@ -227,6 +227,7 @@ export default {
   'af.policy_aliases_too_many': 'A credential can hold at most {n} model aliases.',
   'af.field_disable_cooling': 'Disable cooling',
   'af.field_websockets': 'WebSockets',
+  'af.field_http_to_websockets': 'HTTP to WebSockets',
   'af.field_using_api': 'Using API',
   'af.field_excluded_models': 'Disabled models',
   'af.field_excluded_models_hint': 'This credential’s own list takes precedence over the provider’s rules',

@@ -1391,6 +1391,7 @@ function defaultSafeFieldsFor(file: ManagementAuthFile): ManagementAuthFileSafeF
     weight: file.weight,
     disable_cooling: false,
     websockets: false,
+    ...((file.provider?.trim() || file.type?.trim() || '').toLowerCase() === 'codex' ? { http_to_websockets: false } : {}),
     using_api: false,
     note: file.note,
     use_siwc: file.use_siwc,

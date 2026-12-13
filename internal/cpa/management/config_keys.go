@@ -207,6 +207,10 @@ type ConfigAPIKey struct {
 	// over the upstream WebSocket transport. Meta decodes it too (its entry is
 	// CPA's CodexKey) but has no WebSocket executor.
 	Websockets bool `json:"websockets,omitempty"`
+	// HTTPToWebsockets converts ordinary Codex HTTP /v1/responses requests onto
+	// the upstream WebSocket transport (CPA v8.1.24+). Codex-only; xAI and Meta
+	// force it false during CPA normalization.
+	HTTPToWebsockets bool `json:"http-to-websockets,omitempty"`
 	// Interactions enables native Vertex Interactions API routing for a vertex
 	// key; CPA omits an unset or false value, so a plain checkbox is the
 	// honest model rather than an inherit choice.
@@ -239,6 +243,10 @@ type ConfigAPIKey struct {
 	// entry explicitly set stream-function-call-arguments: false, so regrouping
 	// preserves that key-level pin even when the group is false or omits it.
 	explicitStreamFunctionCallArgumentsFalse bool
+	// explicitHTTPToWebsocketsFalse records that the stored v8 key entry
+	// explicitly set http-to-websockets: false, so regrouping preserves that
+	// key-level pin on untouched sibling keys.
+	explicitHTTPToWebsocketsFalse bool
 
 	extra       wireExtras
 	pool        *configKeyPool
@@ -252,6 +260,14 @@ type ConfigAPIKey struct {
 	// runtimeBaseURL is the base URL the runtime list reported for this key,
 	// which is what the console's edit form shows.
 	runtimeBaseURL string
+}
+
+// SetHTTPToWebsockets updates HTTPToWebsockets from an explicit behavior edit
+// and clears any stored explicit-false preservation marker so turning the
+// switch off omits the key instead of re-emitting false.
+func (k *ConfigAPIKey) SetHTTPToWebsockets(enabled bool) {
+	k.HTTPToWebsockets = enabled
+	k.explicitHTTPToWebsocketsFalse = false
 }
 
 // SubmittedBaseURL is the base URL an edit stores when the form submitted

@@ -137,6 +137,7 @@ interface FormValues {
   expired?: string;
   disable_cooling?: boolean;
   websockets?: boolean;
+  http_to_websockets?: boolean;
   using_api?: boolean;
   excluded_models?: string;
   openapi_mode?: VertexOpenAPIMode;
@@ -192,9 +193,39 @@ function formValues(
     expired: safeFields?.expired ?? '',
     disable_cooling: safeFields?.disable_cooling ?? false,
     websockets: safeFields?.websockets ?? false,
+    http_to_websockets: safeFields?.http_to_websockets ?? false,
     using_api: safeFields?.using_api ?? false,
     excluded_models: excludedModelsText(safeFields?.excluded_models),
     ...vertexFormValues(readVertexOpenAPIDraft(safeFields)),
+  };
+}
+
+function safeFieldsOnlyValues(values: FormValues): Pick<
+  FormValues,
+  | 'prefix'
+  | 'proxy_url'
+  | 'expired'
+  | 'disable_cooling'
+  | 'websockets'
+  | 'http_to_websockets'
+  | 'using_api'
+  | 'excluded_models'
+  | 'openapi_mode'
+  | 'openapi_location'
+  | 'openapi_models'
+> {
+  return {
+    prefix: values.prefix,
+    proxy_url: values.proxy_url,
+    expired: values.expired,
+    disable_cooling: values.disable_cooling,
+    websockets: values.websockets,
+    http_to_websockets: values.http_to_websockets,
+    using_api: values.using_api,
+    excluded_models: values.excluded_models,
+    openapi_mode: values.openapi_mode,
+    openapi_location: values.openapi_location,
+    openapi_models: values.openapi_models,
   };
 }
 
@@ -216,6 +247,7 @@ function sameFormValues(left: FormValues, right: FormValues): boolean {
     && (left.expired ?? '') === (right.expired ?? '')
     && Boolean(left.disable_cooling) === Boolean(right.disable_cooling)
     && Boolean(left.websockets) === Boolean(right.websockets)
+    && Boolean(left.http_to_websockets) === Boolean(right.http_to_websockets)
     && Boolean(left.using_api) === Boolean(right.using_api)
     && (left.excluded_models ?? '') === (right.excluded_models ?? '')
     && Object.keys(buildVertexOpenAPIPatch(vertexDraft(left), vertexDraft(right))).length === 0;
@@ -242,6 +274,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const [draft, setDraft] = useState<FormValues>({});
   const [baseline, setBaseline] = useState<FormValues>({});
   const isVertex = file ? isVertexServiceAccount(file) : false;
+  const isCodex = file ? (file.provider?.trim() || file.type?.trim() || '').toLowerCase() === 'codex' : false;
   // The policy lives beside the form rather than in it: its rules are a nested, reorderable
   // list, which the flat field comparison the form's dirty check relies on cannot express.
   const [policy, setPolicy] = useState<CredentialPolicyDraft>(EMPTY_CREDENTIAL_POLICY_DRAFT);
@@ -276,6 +309,8 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const sessionCounterRef = useRef(0);
   const currentSessionRef = useRef<number>(0);
   const isPendingRef = useRef<boolean>(false);
+  const hasHydratedSafeFieldsRef = useRef<boolean>(false);
+  const baselineRef = useRef<FormValues>({});
 
   useEffect(() => {
     return () => {
@@ -297,8 +332,10 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       sessionCounterRef.current += 1;
       const sid = sessionCounterRef.current;
       currentSessionRef.current = sid;
+      hasHydratedSafeFieldsRef.current = false;
 
       const initial = formValues(file);
+      baselineRef.current = initial;
       setBaseline(initial);
       setDraft(initial);
       resetPolicy(EMPTY_CREDENTIAL_POLICY_DRAFT);
@@ -308,6 +345,8 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       setAutoPauseRemembered(EMPTY_AUTO_PAUSE_RULES);
     } else {
       currentSessionRef.current = 0;
+      hasHydratedSafeFieldsRef.current = false;
+      baselineRef.current = {};
       setDraft({});
       setBaseline({});
       resetPolicy(EMPTY_CREDENTIAL_POLICY_DRAFT);
@@ -367,7 +406,11 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       if (displayName !== undefined) {
         savedName = await api.setManagementAuthFileDisplayName(fileName, displayName, nameVersion);
         // Keep the successful half of a combined save as the next baseline if CPA rejects its half.
-        setBaseline((previous) => ({ ...previous, display_name: savedName?.display_name ?? '' }));
+        setBaseline((previous) => {
+          const updated = { ...previous, display_name: savedName?.display_name ?? '' };
+          baselineRef.current = updated;
+          return updated;
+        });
         await queryClient.invalidateQueries({ queryKey: ['management-auth-files'] });
       }
       if (Object.keys(patch).length === 0) return { file: file ? { ...file, display_name: savedName?.display_name, display_name_version: savedName?.display_name_version } : undefined, fields: undefined };
@@ -383,6 +426,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       if (variables.sessionId === currentSessionRef.current) {
         if (response.file) {
           const next = formValues(response.file, response.fields);
+          baselineRef.current = next;
           setBaseline(next);
           setDraft(next);
         }
@@ -458,8 +502,43 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const savedWeight = savedNumber(safeFieldsQuery.data?.weight) ?? savedNumber(file?.weight);
 
   useEffect(() => {
-    if (!file || !open || !safeFieldsQuery.data || isCredentialDirty) return;
+    if (!file || !open || !safeFieldsQuery.data || safeFieldsQuery.data.name !== file.name) return;
     const next = formValues(file, safeFieldsQuery.data);
+    if (!hasHydratedSafeFieldsRef.current) {
+      hasHydratedSafeFieldsRef.current = true;
+      const prevBaseline = baselineRef.current;
+      if (!isCredentialDirty) {
+        baselineRef.current = next;
+        setBaseline(next);
+        setDraft(next);
+        resetPolicy(readCredentialPolicyDraft(safeFieldsQuery.data));
+        return;
+      }
+      // Safe-fields-only controls stay disabled until this response arrives, so
+      // initialize them (and untouched eager fields) once without overwriting
+      // edits the operator made to Note/Name/Priority/Weight while pending.
+      const safeOnly = safeFieldsOnlyValues(next);
+      setDraft((prev) => ({
+        ...prev,
+        ...safeOnly,
+        ...(prev.priority === prevBaseline.priority ? { priority: next.priority } : {}),
+        ...(prev.weight === prevBaseline.weight ? { weight: next.weight } : {}),
+        ...((prev.note ?? '') === (prevBaseline.note ?? '') ? { note: next.note } : {}),
+      }));
+      const nextBaseline: FormValues = {
+        ...prevBaseline,
+        ...safeOnly,
+        priority: next.priority,
+        weight: next.weight,
+        note: next.note,
+      };
+      baselineRef.current = nextBaseline;
+      setBaseline(nextBaseline);
+      resetPolicy(readCredentialPolicyDraft(safeFieldsQuery.data));
+      return;
+    }
+    if (isCredentialDirty) return;
+    baselineRef.current = next;
     setBaseline(next);
     setDraft(next);
     resetPolicy(readCredentialPolicyDraft(safeFieldsQuery.data));
@@ -562,6 +641,9 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     }
     if (Boolean(values.websockets) !== Boolean(baseline.websockets)) {
       patch.websockets = Boolean(values.websockets);
+    }
+    if (isCodex && Boolean(values.http_to_websockets) !== Boolean(baseline.http_to_websockets)) {
+      patch.http_to_websockets = Boolean(values.http_to_websockets);
     }
     if (Boolean(values.using_api) !== Boolean(baseline.using_api)) {
       patch.using_api = Boolean(values.using_api);
@@ -1028,6 +1110,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                           <div className={styles['switch-item']}>
                             <div className={styles['switch-info']}>
                               <span className={styles['switch-title']}>{t('af.field_websockets')}</span>
+                              <InfoHint content={t('policy.websockets_desc')} target={t('af.field_websockets')} />
                             </div>
                             <Switch
                               checked={Boolean(draft.websockets)}
@@ -1036,6 +1119,20 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                               onChange={(checked) => updateDraft({ websockets: checked })}
                             />
                           </div>
+                          {isCodex && (
+                            <div className={styles['switch-item']}>
+                              <div className={styles['switch-info']}>
+                                <span className={styles['switch-title']}>{t('af.field_http_to_websockets')}</span>
+                                <InfoHint content={t('policy.http_to_websockets_desc')} target={t('af.field_http_to_websockets')} />
+                              </div>
+                              <Switch
+                                checked={Boolean(draft.http_to_websockets)}
+                                disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
+                                aria-label={t('af.field_http_to_websockets')}
+                                onChange={(checked) => updateDraft({ http_to_websockets: checked })}
+                              />
+                            </div>
+                          )}
                           <div className={styles['switch-item']}>
                             <div className={styles['switch-info']}>
                               <span className={styles['switch-title']}>{t('af.field_using_api')}</span>

@@ -22,6 +22,7 @@ export default {
   "pro.col_connection": "名稱",
   "pro.col_protocol": "協議驅動",
   "pro.websockets_tag": "WS",
+  "pro.http_to_websockets_tag": "HTTP→WS",
   "pro.col_endpoint": "接入端點 Base URL",
   "pro.col_status": "狀態",
   "pro.delete_key_confirm": "確定刪除該客戶端 API 金鑰？刪除後使用此金鑰的客戶端將無法存取。",

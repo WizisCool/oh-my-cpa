@@ -139,18 +139,19 @@ func (fields managementAuthFileSafeFields) MarshalJSON() ([]byte, error) {
 // the edit drawer may read. The raw file is downloaded only inside the Go
 // process; credentials, tokens and free-form metadata never enter the response.
 type managementAuthFileSafeFields struct {
-	UseSIWC        *bool    `json:"use_siwc,omitempty"`
-	Name           string   `json:"name"`
-	Priority       *int     `json:"priority,omitempty"`
-	Weight         *int64   `json:"weight,omitempty"`
-	Prefix         string   `json:"prefix,omitempty"`
-	ProxyURL       string   `json:"proxy_url,omitempty"`
-	Expired        string   `json:"expired,omitempty"`
-	DisableCooling bool     `json:"disable_cooling"`
-	Websockets     bool     `json:"websockets"`
-	UsingAPI       bool     `json:"using_api"`
-	Note           string   `json:"note,omitempty"`
-	ExcludedModels []string `json:"excluded_models,omitempty"`
+	UseSIWC          *bool    `json:"use_siwc,omitempty"`
+	Name             string   `json:"name"`
+	Priority         *int     `json:"priority,omitempty"`
+	Weight           *int64   `json:"weight,omitempty"`
+	Prefix           string   `json:"prefix,omitempty"`
+	ProxyURL         string   `json:"proxy_url,omitempty"`
+	Expired          string   `json:"expired,omitempty"`
+	DisableCooling   bool     `json:"disable_cooling"`
+	Websockets       bool     `json:"websockets"`
+	HTTPToWebsockets *bool    `json:"http_to_websockets,omitempty"`
+	UsingAPI         bool     `json:"using_api"`
+	Note             string   `json:"note,omitempty"`
+	ExcludedModels   []string `json:"excluded_models,omitempty"`
 	// RequestRetry is nil when the credential inherits the retry count.
 	RequestRetry *int `json:"request_retry,omitempty"`
 	// ErrorRules are the credential's own request-scoped error rules, which

@@ -50,11 +50,12 @@ type ProviderRuntimePolicyDTO struct {
 // ProviderBehaviorDTO carries the request-behaviour switches a family has. A
 // field is present on a read only for a family that has it.
 type ProviderBehaviorDTO struct {
-	OpenAPI         string  `json:"openapi,omitempty"`
-	OpenAPILocation *string `json:"openapi_location,omitempty"`
-	AlphaSearch     *bool   `json:"alpha_search,omitempty"`
-	Websockets      *bool   `json:"websockets,omitempty"`
-	CodexCloaking   string  `json:"codex_cloaking,omitempty"`
+	OpenAPI          string  `json:"openapi,omitempty"`
+	OpenAPILocation  *string `json:"openapi_location,omitempty"`
+	AlphaSearch      *bool   `json:"alpha_search,omitempty"`
+	Websockets       *bool   `json:"websockets,omitempty"`
+	HTTPToWebsockets *bool   `json:"http_to_websockets,omitempty"`
+	CodexCloaking    string  `json:"codex_cloaking,omitempty"`
 	// DisableImageGeneration is codex-only: overrides global
 	// multimedia.disable-image-generation ("inherit", "false", "true", "chat", "passthrough").
 	DisableImageGeneration  string `json:"disable_image_generation,omitempty"`
@@ -78,6 +79,7 @@ type providerPolicyCapabilities struct {
 	hasErrorRules                  bool
 	hasAlphaSearch                 bool
 	hasWebsockets                  bool
+	hasHTTPToWebsockets            bool
 	hasCodexCloaking               bool
 	hasDisableImageGeneration      bool
 	hasRebuildMidSystemMessage     bool
@@ -91,7 +93,7 @@ type providerPolicyCapabilities struct {
 func providerPolicyCapabilitiesFor(family string) providerPolicyCapabilities {
 	switch management.ConfigKeyFamily(family) {
 	case management.ConfigFamilyCodex:
-		return providerPolicyCapabilities{hasErrorRules: true, hasAlphaSearch: true, hasCodexCloaking: true, hasDisableImageGeneration: true, hasWebsockets: true}
+		return providerPolicyCapabilities{hasErrorRules: true, hasAlphaSearch: true, hasCodexCloaking: true, hasDisableImageGeneration: true, hasWebsockets: true, hasHTTPToWebsockets: true}
 	case management.ConfigFamilyXAI:
 		return providerPolicyCapabilities{hasErrorRules: true, hasWebsockets: true}
 	case management.ConfigFamilyClaude:
@@ -210,6 +212,10 @@ func configKeyBehaviorDTO(entry management.ConfigAPIKey, capabilities providerPo
 		isEnabled := entry.Websockets
 		behavior.Websockets = &isEnabled
 	}
+	if capabilities.hasHTTPToWebsockets {
+		isEnabled := entry.HTTPToWebsockets
+		behavior.HTTPToWebsockets = &isEnabled
+	}
 	if capabilities.hasCodexCloaking {
 		behavior.CodexCloaking = overrideState(entry.DisableCodexCloaking)
 	}
@@ -283,6 +289,7 @@ func resolveProviderPolicyEdit(family string, req SaveProviderRequest) (provider
 		switch {
 		case behavior.AlphaSearch != nil && !capabilities.hasAlphaSearch,
 			behavior.Websockets != nil && !capabilities.hasWebsockets,
+			behavior.HTTPToWebsockets != nil && !capabilities.hasHTTPToWebsockets,
 			behavior.CodexCloaking != "" && !capabilities.hasCodexCloaking,
 			behavior.DisableImageGeneration != "" && !capabilities.hasDisableImageGeneration,
 			behavior.RebuildMidSystemMessage != nil && !capabilities.hasRebuildMidSystemMessage,
@@ -437,6 +444,9 @@ func (e providerPolicyEdit) applyBehaviorToConfigKey(entry *management.ConfigAPI
 		}
 		if behavior.Websockets != nil {
 			entry.Websockets = *behavior.Websockets
+		}
+		if behavior.HTTPToWebsockets != nil {
+			entry.SetHTTPToWebsockets(*behavior.HTTPToWebsockets)
 		}
 		if behavior.CodexCloaking != "" {
 			entry.DisableCodexCloaking, _ = overrideValue(behavior.CodexCloaking)

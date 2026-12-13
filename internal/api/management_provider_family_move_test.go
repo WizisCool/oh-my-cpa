@@ -1435,4 +1435,54 @@ func TestProviderProtocolChangeStripsOrAppliesCodexDisableImageGeneration(t *tes
 			t.Fatalf("moved key 1 unexpectedly got override: %#v", movedKeys[1])
 		}
 	})
+
+	t.Run("grouped_codex_to_xai_strips_http_to_websockets", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":               "codex-ws",
+				"base-url":           "https://relay.example.test/v1",
+				"http-to-websockets": true,
+				"keys": []any{
+					map[string]any{"api-key": "sk-cx-1", "websockets": true, "http-to-websockets": true},
+					map[string]any{"api-key": "sk-cx-2", "http-to-websockets": true},
+				},
+			}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "sk-cx-1", "auth-index": "cx-1"},
+			{"api-key": "sk-cx-2", "auth-index": "cx-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Moving codex -> xai with http_to_websockets in request payload must fail 400 before CPA writes.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"xai","name":"Moved xAI","base_url":"https://relay.example.test/v1","expected_auth_indexes":["cx-1","cx-2"],"behavior":{"http_to_websockets":true}}`)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("codex->xai with http_to_websockets = %d %s, want 400", resp.StatusCode, payload)
+		}
+
+		// Valid move codex -> xai strips http-to-websockets from both group and keys.
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"xai","name":"Moved xAI","base_url":"https://relay.example.test/v1","expected_auth_indexes":["cx-1","cx-2"],"behavior":{"websockets":true},"keys":[{"api_key":"","source_index":0},{"api_key":"","source_index":1}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("codex->xai move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		xaiGroups := fixture.state.storedGroups["xai"]
+		fixture.state.mu.Unlock()
+		movedGroup := xaiGroups[len(xaiGroups)-1]
+		if _, has := movedGroup["http-to-websockets"]; has {
+			t.Fatalf("xai group retained http-to-websockets: %#v", movedGroup)
+		}
+		for i, rawKey := range anyList(movedGroup["keys"]) {
+			if _, has := rawKey.(map[string]any)["http-to-websockets"]; has {
+				t.Fatalf("xai key %d retained http-to-websockets: %#v", i, rawKey)
+			}
+			if rawKey.(map[string]any)["websockets"] != true {
+				t.Fatalf("xai key %d = %#v, want websockets=true preserved from target behavior", i, rawKey)
+			}
+		}
+	})
 }

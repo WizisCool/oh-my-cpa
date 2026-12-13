@@ -1158,3 +1158,87 @@ func TestClaudeCloakExtrasPreserveCallerSystemAsReminderAcrossGroupUpdates(t *te
 		t.Fatalf("group split altered claude cloak extras:\n got: %#v\nwant: %#v", gateway.written, wantSplit)
 	}
 }
+
+func TestUpdateConfigAPIKeysCodexHTTPToWebsocketsRoundTrip(t *testing.T) {
+	t.Parallel()
+	stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","websockets":true,"http-to-websockets":true},{"api-key":"k2"}]}]`
+	runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1","websockets":true,"http-to-websockets":true},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1"}]}`
+	gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored, runtime: runtime}
+	client := newGroupsClient(t, gateway)
+
+	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !entries[0].HTTPToWebsockets || entries[1].HTTPToWebsockets {
+		t.Fatalf("decoded http-to-websockets = [%v, %v], want [true, false]", entries[0].HTTPToWebsockets, entries[1].HTTPToWebsockets)
+	}
+
+	// Enabling k2 and disabling k1 writes http-to-websockets=true on k2 and omits it on k1.
+	entries[0].HTTPToWebsockets = false
+	entries[1].HTTPToWebsockets = true
+	if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+		t.Fatal(err)
+	}
+	want := decodeGroups(t, `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","websockets":true},{"api-key":"k2","http-to-websockets":true}]}]`)
+	if !reflect.DeepEqual(gateway.written, want) {
+		t.Fatalf("regrouped http-to-websockets:\n got: %#v\nwant: %#v", gateway.written, want)
+	}
+}
+
+func TestUpdateConfigAPIKeysCodexHTTPToWebsocketsExplicitFalsePin(t *testing.T) {
+	t.Parallel()
+	t.Run("preserves_explicit_false_on_untouched_sibling_and_clears_on_explicit_edit", func(t *testing.T) {
+		stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","http-to-websockets":false},{"api-key":"k2"}]}]`
+		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1"}]}`
+		gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Unrelated positional edit on sibling k2 must keep k1's explicit false pin.
+		entries[1].Headers = map[string]string{"X-Route": "unrelated"}
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantUntouched := decodeGroups(t, `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","http-to-websockets":false},{"api-key":"k2","headers":{"X-Route":"unrelated"}}]}]`)
+		if !reflect.DeepEqual(gateway.written, wantUntouched) {
+			t.Fatalf("unrelated positional write dropped explicit false pin:\n got: %#v\nwant: %#v", gateway.written, wantUntouched)
+		}
+
+		// Explicitly editing k1's http-to-websockets to false clears the marker and omits the key.
+		entries[0].SetHTTPToWebsockets(false)
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantCleared := decodeGroups(t, `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1"},{"api-key":"k2","headers":{"X-Route":"unrelated"}}]}]`)
+		if !reflect.DeepEqual(gateway.written, wantCleared) {
+			t.Fatalf("explicit false edit kept stale pin:\n got: %#v\nwant: %#v", gateway.written, wantCleared)
+		}
+	})
+
+	t.Run("preserves_explicit_false_on_standalone_group_split", func(t *testing.T) {
+		stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","http-to-websockets":false},{"api-key":"k2"}]}]`
+		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1"}]}`
+		gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries[0].BaseURL = "https://codex-split.test/v1"
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantSplit := decodeGroups(t, `[
+			{"name":"codex-ws-2","base-url":"https://codex-split.test/v1","keys":[{"api-key":"k1","http-to-websockets":false}]},
+			{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k2"}]}
+		]`)
+		if !reflect.DeepEqual(gateway.written, wantSplit) {
+			t.Fatalf("standalone split dropped explicit false pin:\n got: %#v\nwant: %#v", gateway.written, wantSplit)
+		}
+	})
+}

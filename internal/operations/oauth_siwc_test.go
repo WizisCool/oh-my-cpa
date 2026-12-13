@@ -177,6 +177,12 @@ func TestAgentSIWCUseSwitchPreviewRejectsOtherFamilies(t *testing.T) {
 	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"name":"unbound.json","auth_index":"empty","fields":{"use_siwc":false}}`)); err != nil {
 		t.Fatalf("unbound deactivation preview: %v", err)
 	}
+	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"name":"codex.json","auth_index":"cx","fields":{"http_to_websockets":true}}`)); err != nil {
+		t.Fatalf("Codex http_to_websockets preview: %v", err)
+	}
+	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"name":"vertex.json","auth_index":"vx","fields":{"http_to_websockets":true}}`)); err == nil {
+		t.Fatal("non-Codex http_to_websockets reached confirmation")
+	}
 
 }
 

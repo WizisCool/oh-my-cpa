@@ -43,6 +43,7 @@ export const EMPTY_RUNTIME_POLICY_DRAFT: RuntimePolicyDraft = {
 export const EMPTY_BEHAVIOR_DRAFT: BehaviorDraft = {
   alpha_search: false,
   websockets: false,
+  http_to_websockets: false,
   codex_cloaking: 'inherit',
   disable_image_generation: 'inherit',
   rebuild_mid_system_message: false,

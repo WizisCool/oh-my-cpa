@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -31,6 +32,42 @@ func firstBool(source map[string]any, keys ...string) bool {
 	for _, key := range keys {
 		if value, ok := source[key]; ok {
 			return boolValue(value)
+		}
+	}
+	return false
+}
+
+// parseCredentialBool matches CPA's ParseCredentialBool: native booleans and
+// trimmed strconv.ParseBool strings are accepted; other values report invalid.
+func parseCredentialBool(value any) (bool, bool) {
+	switch typed := value.(type) {
+	case bool:
+		return typed, true
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			return false, false
+		}
+		parsed, err := strconv.ParseBool(trimmed)
+		if err != nil {
+			return false, false
+		}
+		return parsed, true
+	default:
+		return false, false
+	}
+}
+
+func firstCredentialBool(source map[string]any, keys ...string) bool {
+	for _, key := range keys {
+		if value, ok := source[key]; ok {
+			parsed, valid := parseCredentialBool(value)
+			if valid {
+				return parsed
+			}
+			// Match CPA's NormalizeCredentialMetadata: an explicitly present
+			// canonical key wins and drops legacy aliases even if invalid.
+			return false
 		}
 	}
 	return false
