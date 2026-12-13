@@ -177,7 +177,8 @@ func TestCredentialHTTPToWebsocketsRoundTripAndCodexGating(t *testing.T) {
 		t.Fatalf("codex safe fields = %+v, want http_to_websockets=true", codexSafe)
 	}
 
-	// Legacy CPA string booleans ("true" / "false") project the same as native booleans.
+	// Legacy CPA string booleans ("true" / "false") project the same as native booleans;
+	// an explicitly present canonical key wins even when unparseable.
 	for _, tc := range []struct {
 		name string
 		raw  string
@@ -186,7 +187,7 @@ func TestCredentialHTTPToWebsocketsRoundTripAndCodexGating(t *testing.T) {
 		{"snake_string_true", `{"type":"codex","http_to_websockets":"true"}`, true},
 		{"kebab_string_true", `{"type":"codex","http-to-websockets":" TRUE "}`, true},
 		{"snake_string_false_overrides_kebab_true", `{"type":"codex","http_to_websockets":"false","http-to-websockets":"true"}`, false},
-		{"invalid_string_falls_through_to_kebab_true", `{"type":"codex","http_to_websockets":"maybe","http-to-websockets":"true"}`, true},
+		{"invalid_canonical_blocks_kebab_alias", `{"type":"codex","http_to_websockets":"maybe","http-to-websockets":"true"}`, false},
 	} {
 		projected, err := projectManagementAuthFileSafeFields("codex.json", []byte(tc.raw))
 		if err != nil {
@@ -195,6 +196,15 @@ func TestCredentialHTTPToWebsocketsRoundTripAndCodexGating(t *testing.T) {
 		if projected.HTTPToWebsockets == nil || *projected.HTTPToWebsockets != tc.want {
 			t.Fatalf("%s: projected = %+v, want http_to_websockets=%v", tc.name, projected, tc.want)
 		}
+	}
+
+	// Non-Codex provider takes precedence over a stale type=codex, matching CredentialPolicyFieldsApplicable.
+	mismatched, err := projectManagementAuthFileSafeFields("claude-with-codex-type.json", []byte(`{"provider":"claude","type":"codex","use_siwc":true,"http_to_websockets":true}`))
+	if err != nil {
+		t.Fatalf("mismatched provider/type err = %v", err)
+	}
+	if mismatched.UseSIWC != nil || mismatched.HTTPToWebsockets != nil {
+		t.Fatalf("mismatched provider=claude/type=codex leaked Codex-only fields: %+v", mismatched)
 	}
 
 	// Non-Codex credential omits http_to_websockets from projection even if raw file carries it.

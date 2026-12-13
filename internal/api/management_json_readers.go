@@ -61,9 +61,13 @@ func parseCredentialBool(value any) (bool, bool) {
 func firstCredentialBool(source map[string]any, keys ...string) bool {
 	for _, key := range keys {
 		if value, ok := source[key]; ok {
-			if parsed, valid := parseCredentialBool(value); valid {
+			parsed, valid := parseCredentialBool(value)
+			if valid {
 				return parsed
 			}
+			// Match CPA's NormalizeCredentialMetadata: an explicitly present
+			// canonical key wins and drops legacy aliases even if invalid.
+			return false
 		}
 	}
 	return false

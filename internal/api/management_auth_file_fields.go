@@ -245,7 +245,11 @@ func projectManagementAuthFileSafeFields(name string, data []byte) (managementAu
 		return managementAuthFileSafeFields{}, errors.New("auth file must contain one JSON object")
 	}
 	fields := managementAuthFileSafeFields{Name: name}
-	if strings.EqualFold(stringValue(source["type"]), "codex") || strings.EqualFold(stringValue(source["provider"]), "codex") {
+	family := strings.TrimSpace(stringValue(source["provider"]))
+	if family == "" {
+		family = strings.TrimSpace(stringValue(source["type"]))
+	}
+	if strings.EqualFold(family, "codex") {
 		if useSIWC, ok := source["use_siwc"].(bool); ok {
 			fields.UseSIWC = &useSIWC
 		}
