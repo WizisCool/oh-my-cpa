@@ -494,6 +494,8 @@ export default {
   'cfg.f_claude_tool_search': 'Tìm kiếm công cụ Claude',
   'cfg.f_claude_server_side_fallback': 'Dự phòng phía máy chủ Claude',
   'cfg.f_claude_server_side_fallback_desc': 'Cung cấp dự phòng khi bị từ chối phía máy chủ Anthropic cho các request được ngụy trang khi cả phần thân request lẫn quy tắc payload đều không khai báo (hiện tại claude-opus-5-5 -> claude-opus-4-8 và claude-fable-5-1 -> claude-opus-5)',
+  'cfg.f_claude_upstream_request_compression': 'Nén request upstream',
+  'cfg.f_claude_upstream_request_compression_desc': 'Chỉ nén bằng gzip cho phần thân request từ 4096 byte trở lên khi gửi tới https://api.anthropic.com (Base URL tùy chỉnh không bao giờ được nén), tự động thử lại một lần không nén nếu bị từ chối',
   'cfg.f_claude_session_date_pin': 'Lưu giữ ghim ngày phiên (ngày)',
   'cfg.f_claude_session_date_pin_desc': 'Chỉ áp dụng ở chế độ bộ nhớ; 0 giữ ghim trong suốt phiên',
   'cfg.f_claude_native_entrypoints': 'Entrypoint client gốc',

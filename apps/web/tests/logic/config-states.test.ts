@@ -130,12 +130,26 @@ test('Claude behavior exposes cloak settings from shared tuples and system-promp
   assert.equal(reminderField.legacyYamlPath, undefined);
   assert.equal(reminderField.defaultValue, false);
 
+  const compressionField = schemaField('claudeUpstreamRequestCompression');
+  assert.equal(compressionField.sectionId, 'providers');
+  assert.equal(compressionField.type, 'switch');
+  assert.equal(compressionField.labelKey, 'cfg.f_claude_upstream_request_compression');
+  assert.equal(compressionField.descKey, 'cfg.f_claude_upstream_request_compression_desc');
+  assert.deepEqual(compressionField.yamlPath, ['upstream', 'claude', 'upstream-request-compression']);
+  assert.equal(compressionField.legacyYamlPath, undefined);
+  assert.equal(compressionField.defaultValue, false);
+  assert.deepEqual(compressionField.keywords, ['claude', 'compression', 'gzip', 'request', 'anthropic']);
+
   const group = CONFIG_GROUPS.find((item) => item.id === 'grp_claude_behavior');
   assert.ok(group?.fieldIds.includes('claudeCloakEntrypoint'));
   assert.ok(group?.fieldIds.includes('claudeCloakCacheTTL'));
   assert.ok(group?.fieldIds.includes('claudeCloakSystemPromptPrefix'));
   assert.ok(group?.fieldIds.includes('claudeCloakSystemPromptPrefixFile'));
   assert.ok(group?.fieldIds.includes('claudeCloakCallerSystemAsReminder'));
+  assert.equal(
+    group?.fieldIds.indexOf('claudeUpstreamRequestCompression'),
+    (group?.fieldIds.indexOf('claudeServerSideFallback') ?? -2) + 1,
+  );
 });
 
 test('Meta behavior exposes connection pool fields under upstream.meta.connection-pool', () => {

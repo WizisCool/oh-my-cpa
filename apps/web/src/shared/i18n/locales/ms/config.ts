@@ -494,6 +494,8 @@ export default {
   "cfg.f_claude_tool_search": "Carian alat Claude",
   "cfg.f_claude_server_side_fallback": "Fallback sebelah pelayan Claude",
   "cfg.f_claude_server_side_fallback_desc": "Bekalkan fallback penolakan sebelah pelayan Anthropic pada permintaan tersamar apabila badan permintaan dan peraturan muatan tidak mengisytiharkannya (semasa claude-opus-5-5 -> claude-opus-4-8 dan claude-fable-5-1 -> claude-opus-5)",
+  "cfg.f_claude_upstream_request_compression": "Pemampatan permintaan huluan",
+  "cfg.f_claude_upstream_request_compression_desc": "Mampatkan badan permintaan bersaiz 4096 bait atau lebih menggunakan gzip sahaja untuk https://api.anthropic.com (Base URL tersuai tidak pernah dimampatkan), dengan cuba semula automatik sekali tanpa pemampatan jika ditolak",
   "cfg.f_claude_session_date_pin": "Pengekalan pin tarikh sesi (hari)",
   "cfg.f_claude_session_date_pin_desc": "Terpakai dalam mod memori sahaja; 0 mengekalkan pin sepanjang sesi",
   "cfg.f_claude_native_entrypoints": "Titik masuk klien natif",
