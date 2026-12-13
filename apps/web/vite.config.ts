@@ -6,7 +6,7 @@ import { resolveApiTarget, resolveBasePath } from '../../scripts/dev/api-target.
 import { syncLobeIcons } from '../../scripts/build/sync-lobe-icons.mjs';
 import { bundleGraphPlugin } from '../../scripts/build/bundle-graph.mjs';
 import { bareBaseRedirectPlugin, devHmrResiliencePlugin, devRuntimeConfigPlugin } from '../../scripts/dev/dev-base-redirect.mjs';
-import { compactEnglishCatalogPlugin } from '../../scripts/build/compact-locales.mjs';
+import { compactLocaleCatalogsPlugin } from '../../scripts/build/compact-locales.mjs';
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 const devBasePath = resolveBasePath(repoRoot);
@@ -34,7 +34,7 @@ export default defineConfig(({ command }) => ({
     bareBaseRedirectPlugin(),
     devHmrResiliencePlugin(),
     devRuntimeConfigPlugin(devBasePath),
-    compactEnglishCatalogPlugin(repoRoot),
+    compactLocaleCatalogsPlugin(repoRoot),
   ],
   // Development follows OMCPA_BASE_PATH so an existing local environment and the
   // backend agree on the entry, runtime API paths and proxy. New environments use
@@ -158,9 +158,11 @@ export default defineConfig(({ command }) => ({
             return 'vendor-query';
           }
           // A deferred catalog keeps its language's name: the acceptance probes fail one language's
-          // chunk by that name, which a shared `index-*` name cannot express.
+          // chunk by that name, which a shared `index-*` name cannot express. Pinning `zh` to its
+          // own eager chunk keeps Rollup from folding `zh` into one of the deferred locale chunks
+          // that import its key table via `compactLocaleCatalogsPlugin`.
           const localeChunk = id.match(/\/i18n\/locales\/([^/]+)\//)?.[1];
-          if (localeChunk && localeChunk !== 'zh' && localeChunk !== 'en') {
+          if (localeChunk && localeChunk !== 'en') {
             return localeChunk;
           }
         },

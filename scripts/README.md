@@ -80,7 +80,7 @@ Every script under `scripts/` lives in a purpose-scoped subdirectory. No loose s
 - `build-site.mjs`: Stages `omc.junze.dev` static site (`/`, `/zh/`, `/docs/`, `/api-reference/`, `/demo/`, `/og/`, `sitemap.xml`, `robots.txt`).
 - `build-site.test.mjs`: Tests landing font parity, docs sync, API reference staging, path ownership and release version resolution.
 - `bundle-graph.mjs`: Vite build plugin emitting `tmp/bundle/graph.json` for `check-bundle-budget.mjs`.
-- `compact-locales.mjs`: Vite build plugin compacting the English locale catalog in production builds.
+- `compact-locales.mjs`: Vite build plugin compacting translated locale catalogs against `zh` ids in production builds.
 - `generate-demo-data.mjs`: Exports synthetic demo dataset from Go `TestExportDemoDataset` into `deploy/cloudflare/data/responses.json`.
 - `generate-lucide-icons.mjs`: Generates `apps/web/src/generated/lucideIcons.json` drawing data for Agent UI panels.
 - `generate-openapi.mjs`: Runs pinned `go tool swag` to regenerate or `--check` `docs/openapi/swagger.json`.
