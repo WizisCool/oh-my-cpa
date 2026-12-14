@@ -31,10 +31,26 @@
   height: calc(100dvh - 330px);
   min-height: 300px;
   overflow: auto;
+  /* Reserving the vertical scrollbar gutter keeps `100cqi` equal to `clientWidth` on classic-scrollbar
+     platforms so sticky expanded details neither trigger a stray horizontal bar nor sit behind the track. */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
   background: var(--bg);
+}
+/* Unwrapped rows share the longest line's width so their dividers and hover fills scroll with the text. */
+.log-list:not(.is-wrapped) {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  align-content: start;
+  container-type: inline-size;
+}
+/* Keep expanded details and their copy control in view as the log lines scroll sideways. */
+.log-list:not(.is-wrapped) .log-line + * {
+  position: sticky;
+  inset-inline-start: 0;
+  width: 100cqi;
 }
 .log-more {
   display: block;
@@ -67,8 +83,8 @@
 .log-status.is-warn { color: var(--warn); }
 .log-status.is-danger { color: var(--danger); }
 .log-method { flex: none; color: var(--fg-2); }
-.log-path { flex: none; max-width: 42ch; overflow: hidden; color: var(--fg-2); text-overflow: ellipsis; font-family: var(--font-mono); }
-.log-msg { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: pre; }
+.log-path { flex: none; color: var(--fg-2); font-family: var(--font-mono); }
+.log-msg { flex: none; color: var(--muted); }
 .log-raw {
   margin: 0;
   padding: 6px 12px 10px 14px;
@@ -80,10 +96,10 @@
   word-break: break-all;
 }
 .log-list.is-wrapped .log-line { flex-wrap: wrap; white-space: pre-wrap; }
-.log-list.is-wrapped .log-path { flex: 0 1 auto; max-width: none; overflow: visible; overflow-wrap: anywhere; }
+.log-list.is-wrapped .log-path { flex: 0 1 auto; overflow-wrap: anywhere; }
 /* The message keeps the rest of the row while that leaves it a readable measure, and takes
    a row of its own only once the fields before it have used the width up. */
-.log-list.is-wrapped .log-msg { flex: 1 1 28ch; min-width: 0; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-list.is-wrapped .log-msg { flex: 1 1 28ch; min-width: 0; overflow-wrap: anywhere; }
 .logs-jump { position: absolute; right: 14px; bottom: 14px; }
 .log-files { min-height: 220px; }
 .log-files-state { color: var(--muted); font-size: var(--text-caption); padding: 24px 0; }

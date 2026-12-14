@@ -6,6 +6,7 @@ import { AppModal } from '../src/shared/components/common/AppModal';
 import { confirmModal } from '../src/shared/components/feedback';
 import { CpaLogPanel } from '../src/features/logs/components/CpaLogPanel';
 import { LogFileViewer } from '../src/features/logs/components/LogFileViewer';
+import { LogList } from '../src/features/logs/components/LogList';
 import { I18nProvider } from '../src/shared/i18n';
 import { MAX_LOG_PREVIEW_BYTES, type LogViewerTarget } from '../src/shared/types/logs';
 import { installOmcApi } from './support/omcApi';
@@ -134,6 +135,209 @@ describe('LogFileViewer', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Enable request logging' }));
     expect(onEnable).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('LogList', () => {
+  it('holds the reading position until the reader jumps back or a filter leaves no history to scroll', () => {
+    let setLineCount!: (count: number) => void;
+    function Tail() {
+      const [count, setCount] = React.useState(310);
+      setLineCount = setCount;
+      return (
+        <LogList
+          items={Array.from({ length: count }, (_, index) => `Line ${index + 1}`)}
+          itemKey={(line) => line}
+          renderItem={(line) => line}
+          isLoading={false}
+          emptyText="No logs"
+        />
+      );
+    }
+    renderWithOmc(<Tail />);
+    const list = screen.getByText('Line 310').parentElement!;
+    Object.defineProperties(list, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => Math.max(list.clientHeight, list.childElementCount * 20) },
+    });
+    expect(screen.queryByText('Line 1')).toBeNull();
+    const initialHeight = list.scrollHeight;
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    expect(screen.getByText('Line 1')).toBeTruthy();
+    expect(list.scrollTop).toBe(list.scrollHeight - initialHeight);
+
+    const position = list.scrollTop;
+    act(() => setLineCount(311));
+    expect(screen.getByText('Line 1')).toBeTruthy();
+    expect(screen.queryByText('Line 311')).toBeNull();
+    expect(list.scrollTop).toBe(position);
+    fireEvent.click(screen.getByText('Back to newest'));
+    expect(list.scrollTop).toBeGreaterThanOrEqual(list.scrollHeight - list.clientHeight);
+    expect(screen.getByText('Line 311')).toBeTruthy();
+
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    act(() => setLineCount(1));
+    act(() => setLineCount(311));
+    expect(screen.queryByText('Line 1')).toBeNull();
+  });
+
+  it('stays anchored across ring-buffer head trims and scrollable filter narrowing', () => {
+    let setItems!: React.Dispatch<React.SetStateAction<string[]>>;
+    const range = (start: number, end: number) => Array.from({ length: end - start + 1 }, (_, i) => `Line ${start + i}`);
+
+    function Tail() {
+      const [items, _setItems] = React.useState(() => range(1, 350));
+      setItems = _setItems;
+      return (
+        <LogList
+          items={items}
+          itemKey={(line) => line}
+          renderItem={(line) => line}
+          isLoading={false}
+          emptyText="No logs"
+        />
+      );
+    }
+
+    renderWithOmc(<Tail />);
+    const list = screen.getByText('Line 350').parentElement!;
+    Object.defineProperties(list, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => Math.max(list.clientHeight, list.childElementCount * 20) },
+    });
+
+    // Enter history mode viewing [Line 51 .. Line 350] with 50 lines above.
+    fireEvent.scroll(list, { target: { scrollTop: 500 } });
+    expect(screen.getByText('Back to newest')).toBeTruthy();
+
+    // Head-trimming poll at cap: 10 oldest lines dropped, 10 newest appended (length unchanged at 350).
+    act(() => setItems(range(11, 360)));
+    expect(screen.getByText('Line 51')).toBeTruthy();
+    expect(screen.queryByText('Line 351')).toBeNull();
+    expect(list.scrollTop).toBe(500);
+
+    // Load the remaining earlier lines so offset reaches 0 ([Line 11 .. Line 350]), then evict 10 from the mounted head.
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    expect(screen.getByText('Line 11')).toBeTruthy();
+    fireEvent.scroll(list, { target: { scrollTop: 600 } });
+    act(() => setItems(range(21, 370)));
+    expect(screen.queryByText('Line 20')).toBeNull();
+    expect(screen.getByText('Line 21')).toBeTruthy();
+    expect(screen.queryByText('Line 351')).toBeNull();
+    expect(list.scrollTop).toBe(400);
+
+    // Filter shrinks the list while keeping endKey and remaining scrollable; new arrivals stay buffered.
+    act(() => setItems(range(101, 350)));
+    act(() => setItems(range(101, 355)));
+    expect(screen.getByText('Line 101')).toBeTruthy();
+    expect(screen.queryByText('Line 351')).toBeNull();
+  });
+
+  it('reveals newer buffered chunks when scrolling down in history before resuming live mode', () => {
+    let setCount!: (count: number) => void;
+
+    function Tail() {
+      const [count, _setCount] = React.useState(310);
+      setCount = _setCount;
+      return (
+        <LogList
+          items={Array.from({ length: count }, (_, index) => `Line ${index + 1}`)}
+          itemKey={(line) => line}
+          renderItem={(line) => line}
+          isLoading={false}
+          emptyText="No logs"
+        />
+      );
+    }
+
+    renderWithOmc(<Tail />);
+    const list = screen.getByText('Line 310').parentElement!;
+    Object.defineProperties(list, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => Math.max(list.clientHeight, list.childElementCount * 20) },
+    });
+
+    fireEvent.scroll(list, { target: { scrollTop: 500 } });
+    act(() => setCount(660));
+    expect(screen.queryByText('Line 311')).toBeNull();
+
+    // Scrolling to the bottom of [Line 11 .. Line 310] reveals [Line 311 .. Line 610] instead of teleporting to 660.
+    fireEvent.scroll(list, { target: { scrollTop: list.scrollHeight - list.clientHeight } });
+    expect(screen.getByText('Line 311')).toBeTruthy();
+    expect(screen.getByText('Line 610')).toBeTruthy();
+    expect(screen.queryByText('Line 611')).toBeNull();
+    expect(screen.getByText('Back to newest')).toBeTruthy();
+
+    // Next scroll to bottom reveals [Line 611 .. Line 660]; hitting bottom once caught up returns to live mode.
+    fireEvent.scroll(list, { target: { scrollTop: list.scrollHeight - list.clientHeight } });
+    expect(screen.getByText('Line 660')).toBeTruthy();
+    fireEvent.scroll(list, { target: { scrollTop: list.scrollHeight - list.clientHeight } });
+    expect(screen.queryByText('Back to newest')).toBeNull();
+  });
+
+  it('preserves history across hidden layouts and wrap toggles, and does not yank live scroll on row expand', () => {
+    let setWrapped!: (wrapped: boolean) => void;
+    let triggerRerender!: () => void;
+
+    function Tail() {
+      const [wrapped, _setWrapped] = React.useState(true);
+      const [, bump] = React.useReducer((n: number) => n + 1, 0);
+      setWrapped = _setWrapped;
+      triggerRerender = bump;
+      return (
+        <LogList
+          items={Array.from({ length: 350 }, (_, index) => `Line ${index + 1}`)}
+          itemKey={(line) => line}
+          isWrapped={wrapped}
+          renderItem={(line, isOpen) => (
+            <>
+              <div className="log-line">{line}</div>
+              {isOpen && <pre className="log-raw">detail {line}</pre>}
+            </>
+          )}
+          isLoading={false}
+          emptyText="No logs"
+        />
+      );
+    }
+
+    renderWithOmc(<Tail />);
+    const list = screen.getByText('Line 350').closest('.log-list') as HTMLDivElement;
+    let visibleHeight = 200;
+    Object.defineProperties(list, {
+      clientHeight: { get: () => visibleHeight },
+      scrollHeight: {
+        get: () => {
+          if (visibleHeight === 0) return 0;
+          const rowHeight = list.classList.contains('is-wrapped') ? 40 : 20;
+          const openRows = list.querySelectorAll('.log-raw').length;
+          return Math.max(visibleHeight, list.childElementCount * rowHeight + openRows * 200);
+        },
+      },
+    });
+
+    // Expanding a row in live mode must not yank scrollTop down past the clicked row.
+    list.scrollTop = list.scrollHeight - list.clientHeight;
+    const beforeExpand = list.scrollTop;
+    fireEvent.click(screen.getByText('Line 345'));
+    expect(screen.getByText('detail Line 345')).toBeTruthy();
+    expect(list.scrollTop).toBe(beforeExpand);
+
+    // Enter history mode near the lower half in wrapped mode, then simulate a hidden/detached layout (0x0).
+    fireEvent.scroll(list, { target: { scrollTop: 9000 } });
+    expect(screen.getByText('Back to newest')).toBeTruthy();
+    visibleHeight = 0;
+    act(() => triggerRerender());
+    visibleHeight = 200;
+    act(() => triggerRerender());
+    expect(screen.getByText('Back to newest')).toBeTruthy();
+
+    // Unwrapping halves scrollHeight; scrollTop scales into the safe history range instead of clamping to bottom.
+    act(() => setWrapped(false));
+    expect(list.scrollHeight - list.scrollTop - list.clientHeight).toBeGreaterThanOrEqual(24);
+    expect(list.scrollTop).toBeGreaterThan(32);
+    fireEvent.scroll(list, { target: { scrollTop: list.scrollTop } });
+    expect(screen.getByText('Back to newest')).toBeTruthy();
   });
 });
 

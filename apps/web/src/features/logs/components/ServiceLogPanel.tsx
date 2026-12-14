@@ -138,7 +138,7 @@ export const ServiceLogPanel: React.FC = () => {
         {!isBlocked && (
           <LogList
             items={rows}
-            itemKey={(record) => String(record.seq)}
+            itemKey={(record) => `${tail.startedAtMS ?? 0}-${record.seq}`}
             isLoading={tail.phase === 'pending' && tail.records.length === 0}
             emptyText={tail.records.length > 0 ? t('logs.filter_empty') : t('logs.service_empty')}
             header={tail.hasGap ? <div className={styles['service-gap']}>{t('logs.service_gap')}</div> : undefined}
