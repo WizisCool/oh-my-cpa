@@ -429,7 +429,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
             label: item.channel ? (
               <span className={styles['scope-tab']} data-testid="pricing-scope-tab">
                 <ProviderBrandIcon mark={channelIdentity(item.channel, book.data?.providers, branding)} size={16} />
-                {scopeLabel(item.channel)}
+                <span className="glyph-label">{scopeLabel(item.channel)}</span>
                 {item.hasOwnPrice && <span className={styles['scope-own']} role="img" aria-label={t('pricing.scope.own_price')} />}
               </span>
             ) : (
@@ -506,7 +506,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
                 label: (
                   <span className={styles['mode-option']} data-testid={`pricing-mode-${value}`}>
                     {MODE_ICONS[value]}
-                    {t(`pricing.mode.${value}`)}
+                    <span className="glyph-label">{t(`pricing.mode.${value}`)}</span>
                   </span>
                 ),
               }))}

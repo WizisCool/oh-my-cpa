@@ -104,10 +104,6 @@
 .req-back-to-top-btn .omc-icon {
   font-size: var(--text-caption);
   color: var(--accent);
-  transition: transform var(--motion-fast) var(--ease-standard);
-}
-.req-back-to-top-btn:hover .omc-icon {
-  transform: translateY(-1.5px);
 }
 @media (max-width: 900px) {
   .request-collapsible-header {
@@ -143,8 +139,6 @@
     bottom: 110px;
   }
 }
-:root[data-reduced-motion='true'] {
-  .req-back-to-top-btn { border: 0; animation: none; }
-  .req-back-to-top-btn,
-  .req-back-to-top-btn .omc-icon { transition: none; }
+:root[data-reduced-motion='true'] .req-back-to-top-btn {
+  animation: none;
 }

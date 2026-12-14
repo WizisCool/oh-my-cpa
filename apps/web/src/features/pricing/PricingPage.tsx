@@ -418,7 +418,9 @@ export const PricingPage: React.FC = () => {
                   value,
                   label: (
                     <span className={styles['filter-option']} data-testid={`pricing-filter-${value}`}>
-                      {value === 'all' ? t('common.all') : value === 'unbilled' ? t('pricing.filter.unbilled') : t(`pricing.mode.${value}`)}
+                      <span className="glyph-label is-clipped">
+                        {value === 'all' ? t('common.all') : value === 'unbilled' ? t('pricing.filter.unbilled') : t(`pricing.mode.${value}`)}
+                      </span>
                       <Count size="small">{counts[value]}</Count>
                     </span>
                   ),

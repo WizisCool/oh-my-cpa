@@ -277,7 +277,6 @@
 /* ── Phone: tiers stack as plain grouped lists; arranging is through each card's menu. ── */
 @media (max-width: 640px) {
   .lens { flex: 1 1 100%; margin-left: 0; }
-  .strategy-glyph { display: none; }
   .tier { border: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; }
   /* The tier's inset is narrower here, so the rail moves with its step circles. */
   .flow-entry, .flow-exit { padding: 0 11px; }

@@ -253,7 +253,7 @@ export const TimeRangePicker: React.FC<TimeRangePickerProps> = ({
         aria-expanded={mode === 'custom'}
         onClick={() => switchMode(mode === 'custom' && !isSheet ? 'quick' : 'custom')}
       >
-        {t('time_range.custom')}
+        <span className="glyph-label">{t('time_range.custom')}</span>
         <RightOutlined className="time-range-custom-caret" />
       </button>
     </div>
@@ -344,7 +344,7 @@ export const TimeRangePicker: React.FC<TimeRangePickerProps> = ({
                   <>
                     <button type="button" className="time-range-back" onClick={() => setMode('quick')}>
                       <LeftOutlined />
-                      {t('time_range.quick')}
+                      <span className="glyph-label">{t('time_range.quick')}</span>
                     </button>
                     {customForm}
                   </>

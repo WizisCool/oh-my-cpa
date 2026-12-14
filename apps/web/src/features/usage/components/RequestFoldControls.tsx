@@ -407,7 +407,7 @@ export function RequestBackToTop({
       aria-label={label}
     >
       <VerticalAlignTopOutlined className="req-back-to-top-icon" />
-      <span className="req-back-to-top-text">{label}</span>
+      <span className="glyph-label">{label}</span>
     </button>
   );
 }
