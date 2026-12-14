@@ -4,7 +4,7 @@ import type source from '../zh/config';
 export default {
   'cfg.source_tools': 'Source tools',
   'cfg.tools': 'Configuration tools',
-  'cfg.source_wrap': 'Wrap',
+  'cfg.source_wrap': 'Word wrap',
   'cfg.source_focus': 'Focus editor',
   'cfg.source_return': 'Return',
   'cfg.search_placeholder': 'Search settings (label or YAML key)',

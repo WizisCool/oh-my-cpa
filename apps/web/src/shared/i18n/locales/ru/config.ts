@@ -4,7 +4,7 @@ import type source from '../zh/config';
 export default {
   'cfg.source_tools': 'Инструменты исходного кода',
   'cfg.tools': 'Инструменты конфигурации',
-  'cfg.source_wrap': 'Перенос',
+  'cfg.source_wrap': 'Перенос строк',
   'cfg.source_focus': 'Фокус редактора',
   'cfg.source_return': 'Вернуться',
   'cfg.search_placeholder': 'Поиск настроек (метка или ключ YAML)',

@@ -35,6 +35,9 @@
   gap: 3px;
   padding: 2px 0;
 }
+@media (width > 900px) {
+  .config-section-nav.scroll-fade-x { mask: none; animation: none; }
+}
 .config-nav-btn {
   display: flex;
   align-items: center;
@@ -442,13 +445,10 @@
   transition: box-shadow var(--motion-fast) var(--ease-standard);
 }
 .config-editor-wrap:focus-within {
-  box-shadow: 0 0 0 1px var(--muted), var(--edge-drop);
-}
-.config-monaco-shell,
-.config-monaco-shell .monaco-editor {
-  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-field-focus);
 }
 .config-monaco-shell {
+  border-radius: inherit;
   width: 100%;
   /* `dvh` for the same reason as the logs tail: the toolbar above this editor is sticky, so a
      viewport unit that changes with the on-screen keyboard resizes the editor underneath the
@@ -461,6 +461,33 @@
      visibly on a rotation, and for as long as the browser is busy. Clipped, not scrollable: a
      scroll container here could be scrolled out from under the editor by a focus. */
   overflow: clip;
+}
+.config-monaco-shell .monaco-editor .margin-view-overlays [class*="codicon-folding-"] {
+  font-size: var(--text-body);
+  margin-left: 0;
+}
+.config-monaco-shell .margin-view-overlays .codicon.alwaysShowFoldIcons:not(:hover) { opacity: 0.65; }
+
+/* Monaco measures each input row at 25px with 4px gaps. Keep both end buttons on the first row
+   when the replace input opens, including under the console's border-box reset. */
+.config-monaco-shell .monaco-editor .find-widget {
+  padding-inline: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+
+  &.visible { box-shadow: var(--shadow-float); }
+  & > :is(.find-part, .replace-part) { margin: 4px 32px 0; }
+  & .matchesCount { align-items: center; padding-block: 0; }
+  & .monaco-custom-toggle { display: flex; align-items: center; justify-content: center; }
+  & .codicon:is(.button, .codicon-find-selection) {
+    width: 25px;
+    height: 25px;
+    padding: 0;
+    border-radius: var(--radius-md);
+  }
+  & > .button:is(.toggle, .codicon-widget-close) { top: 4px; margin: 0; }
+  & > .button.toggle { left: 4px; }
 }
 .config-monaco-loading {
   min-height: 520px;
@@ -1377,15 +1404,19 @@
 @media (max-width: 640px) {
   .config-phone-status { font-size: var(--text-caption); color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
   .config-workbench { gap: 12px; }
-  .config-nav-btn { padding: 10px 8px; min-height: 44px; }
+  .config-section-nav { padding-block: 6px; }
+  .config-nav-btn { height: 32px; padding: 0 8px; }
+  .config-nav-btn-left { gap: 6px; }
   .config-section-header-phone { display: none; }
   .settings-stack { gap: 12px; }
   .settings-form-grid { gap: 12px; }
   .config-source-container { gap: 8px; }
-  .config-source-toolbar { padding: 4px 0; border: 0; background: transparent; gap: 8px; }
-  .config-source-actions { gap: 4px; width: 100%; }
-  .config-source-actions > [data-slot="button"] { padding-inline: 8px; min-height: 40px; }
+  .config-source-toolbar { padding: 4px 6px; border-radius: var(--radius-xl); flex-wrap: nowrap; gap: 4px; }
+  .config-source-actions { flex: 1; gap: 4px; }
+  .config-source-actions > [data-slot="button"] { padding-inline: 6px; }
   .config-monaco-shell { height: var(--source-available-height, 440px); }
+  /* Mirror Monaco's 20px right inset instead of its fixed narrow-widget width. */
+  .config-monaco-shell .monaco-editor .find-widget.narrow-find-widget { max-width: calc(100% - 40px) !important; }
   .config-monaco-loading { min-height: 0; height: 100%; padding: 12px; }
   .config-source-hint { display: none; }
   .config-dirty-bar-portal { inset-inline: 0; padding-inline: 12px; bottom: max(12px, env(safe-area-inset-bottom)); }
@@ -1393,4 +1424,16 @@
   .config-dirty-bar-left { gap: 8px; min-width: 0; flex-wrap: wrap; }
   .config-dirty-bar-actions { margin-inline-start: auto; }
   .config-dirty-bar-actions [data-slot="button"] { min-height: 40px; }
+}
+@media (max-width: 640px) and (pointer: coarse) {
+  /* Keep the touch targets separate when translated actions wrap to a second row. */
+  .config-source-actions { row-gap: 12px; }
+  .config-nav-btn,
+  .config-source-actions > [data-slot="button"] { position: relative; }
+  .config-nav-btn::before,
+  .config-source-actions > [data-slot="button"]::before {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
+  }
 }

@@ -4,7 +4,7 @@ import type source from '../zh/config';
 export default {
   "cfg.source_tools": "原始碼工具",
   "cfg.tools": "設定工具",
-  "cfg.source_wrap": "換行",
+  "cfg.source_wrap": "自動換行",
   "cfg.source_focus": "專注編輯",
   "cfg.source_return": "返回",
   "cfg.search_placeholder": "搜尋設定項（標籤或 YAML 鍵名）",

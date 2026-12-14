@@ -1,7 +1,7 @@
 export default {
   'cfg.source_tools': '源码工具',
   'cfg.tools': '配置工具',
-  'cfg.source_wrap': '换行',
+  'cfg.source_wrap': '自动换行',
   'cfg.source_focus': '专注编辑',
   'cfg.source_return': '返回',
   'cfg.search_placeholder': '搜索配置项（标签或 YAML 键名）',
