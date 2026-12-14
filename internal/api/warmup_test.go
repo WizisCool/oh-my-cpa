@@ -2039,3 +2039,96 @@ func TestWarmupSummaryResolvesFallbackCredentialsWithoutAskingCPA(t *testing.T) 
 		t.Fatalf("stateCoord fallback next = %+v, want %+v", summaryCoord.Next, full.Next)
 	}
 }
+
+func TestWarmupSummaryDoesNotJoinMaskedArchivedEmailCollisions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := &warmupFixture{provider: "claude"}
+	handler := newWarmupHandler(t, fixture)
+
+	// Store a quota snapshot only for alise@example.com.json (idx-alise).
+	// alice@example.com.json and alise@example.com.json share the same masked archive filename.
+	obsMS := handler.now().UTC().UnixMilli()
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		AuthIndex:    "idx-alise",
+		Provider:     "claude",
+		Status:       "ok",
+		WindowsJSON:  `[{"id":"five_hour","label":"5h","used_percent":0,"resets_at":""}]`,
+		ObservedAtMS: obsMS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Record colliding masked archive entries in distinct batches so idx-alise is strictly newer.
+	if err := handler.repo.UpsertArchivedCredentials(ctx, warmupInstanceID, []repository.ArchivedCredential{{
+		AuthIndex: "idx-alice-stale", Kind: "oauth", ProviderKey: "claude", ProviderFamily: "claude",
+		FileName: "alice@example.com.json", UpdatedAtMS: 1000,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.UpsertArchivedCredentials(ctx, warmupInstanceID, []repository.ArchivedCredential{{
+		AuthIndex: "idx-alise", Kind: "oauth", ProviderKey: "claude", ProviderFamily: "claude",
+		FileName: "alise@example.com.json", UpdatedAtMS: 2000,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	aliceStale := warmup.Task{
+		ID: "task-alice-stale", Name: "Alice stale", Enabled: true, Provider: "claude",
+		AuthIndex: "idx-alice-stale", Account: "alice@example.com.json",
+		Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"},
+	}
+	aliceBlank := warmup.Task{
+		ID: "task-alice-blank", Name: "Alice blank", Enabled: true, Provider: "claude",
+		AuthIndex: "", Account: "alice@example.com.json",
+		Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"},
+	}
+	if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, aliceStale, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, aliceBlank, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without unmasked stored identity (discovered_resources or ready stateCoord), colliding
+	// masked archive entries must never attach idx-alise's snapshot to alice@example.com.json.
+	summary, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Next[aliceStale.ID] != nil || summary.Next[aliceBlank.ID] != nil {
+		t.Fatalf("masked archive collision leaked alise snapshot onto alice tasks: next=%+v", summary.Next)
+	}
+
+	// Once an unmasked discovered_resources entry exists for alice's current credential, it resolves cleanly.
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		AuthIndex:    "idx-alice-new",
+		Provider:     "claude",
+		Status:       "ok",
+		WindowsJSON:  `[{"id":"five_hour","label":"5h","used_percent":0,"resets_at":""}]`,
+		ObservedAtMS: obsMS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler.repo.UpsertDiscoveredResources(ctx, warmupInstanceID, []domain.DiscoveredResource{
+		{
+			ResourceKey: "auth-file:alice", CPAResourceType: "auth-file", CPAAuthIndex: "idx-alice-new",
+			CPAResourceName: "alice@example.com.json", CPADriver: "claude", ProtocolDriver: "claude",
+			Status: domain.ResourceStatusUnclaimed,
+		},
+		{
+			ResourceKey: "auth-file:alise", CPAResourceType: "auth-file", CPAAuthIndex: "idx-alise",
+			CPAResourceName: "alise@example.com.json", CPADriver: "claude", ProtocolDriver: "claude",
+			Status: domain.ResourceStatusUnclaimed,
+		},
+	}, handler.now().UTC(), false); err != nil {
+		t.Fatal(err)
+	}
+
+	resolved, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Next[aliceStale.ID] == nil || resolved.Next[aliceBlank.ID] == nil {
+		t.Fatalf("expected unmasked discovered_resources fallback to resolve alice tasks, got next=%+v", resolved.Next)
+	}
+}

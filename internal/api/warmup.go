@@ -539,11 +539,10 @@ func resolveStoredOAuthIdentity(stored []repository.StoredOAuthIdentity, taskPro
 		return discNameMatches[0], true
 	}
 
-	// Archived OAuth identities record masked file names with monotonic live generations.
-	maskedAccount := security.MaskEmailAddresses(taskAccount)
+	// Archived OAuth identities mask email-bearing file names with AccountMaskRun. Never use a
+	// lossy mask as a join key: only exact unmasked filenames can unambiguously identify a credential.
 	var archMatches []repository.StoredOAuthIdentity
 	var archExact *repository.StoredOAuthIdentity
-	var maxUpdated int64
 	for i := range stored {
 		item := stored[i]
 		if item.IsDiscovered || !storedIdentityMatchesProvider(item, taskProvider) {
@@ -553,31 +552,13 @@ func resolveStoredOAuthIdentity(stored []repository.StoredOAuthIdentity, taskPro
 			copyItem := item
 			archExact = &copyItem
 		}
-		if item.FileName != "" && (item.FileName == taskAccount || item.FileName == maskedAccount) {
+		if item.FileName != "" && !strings.Contains(item.FileName, security.AccountMaskRun) && item.FileName == taskAccount {
 			archMatches = append(archMatches, item)
-			if item.UpdatedAtMS > maxUpdated {
-				maxUpdated = item.UpdatedAtMS
-			}
 		}
 	}
-	if len(archMatches) == 0 {
-		if archExact != nil {
-			return *archExact, true
-		}
-		return repository.StoredOAuthIdentity{}, false
-	}
-	// Keep only the newest observed batch for this provider+name; if multiple distinct
-	// credentials share the newest timestamp under a masked email name, treat it as ambiguous.
-	// Unmasked filenames cannot collide across live auth files, so the highest live generation wins.
-	newest := make([]repository.StoredOAuthIdentity, 0, len(archMatches))
-	for _, item := range archMatches {
-		if item.UpdatedAtMS == maxUpdated {
-			newest = append(newest, item)
-		}
-	}
-	isUnmaskedExact := len(newest) > 0 && newest[0].FileName == taskAccount && !strings.Contains(newest[0].FileName, security.AccountMaskRun)
-	if len(newest) == 1 || isUnmaskedExact {
-		candidate := newest[0]
+	if len(archMatches) > 0 {
+		// ListStoredOAuthIdentities orders archived rows newest live generation first.
+		candidate := archMatches[0]
 		if taskIdx == "" || archExact == nil || candidate.AuthIndex == taskIdx || candidate.UpdatedAtMS > archExact.UpdatedAtMS || candidate.LiveGenerationSeq > archExact.LiveGenerationSeq {
 			return candidate, true
 		}
