@@ -6,6 +6,7 @@ import { AppModal } from '../src/shared/components/common/AppModal';
 import { confirmModal } from '../src/shared/components/feedback';
 import { CpaLogPanel } from '../src/features/logs/components/CpaLogPanel';
 import { LogFileViewer } from '../src/features/logs/components/LogFileViewer';
+import { LogList } from '../src/features/logs/components/LogList';
 import { I18nProvider } from '../src/shared/i18n';
 import { MAX_LOG_PREVIEW_BYTES, type LogViewerTarget } from '../src/shared/types/logs';
 import { installOmcApi } from './support/omcApi';
@@ -134,6 +135,49 @@ describe('LogFileViewer', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Enable request logging' }));
     expect(onEnable).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('LogList', () => {
+  it('holds the reading position until the reader jumps back or a filter leaves no history to scroll', () => {
+    let setLineCount!: (count: number) => void;
+    function Tail() {
+      const [count, setCount] = React.useState(310);
+      setLineCount = setCount;
+      return (
+        <LogList
+          items={Array.from({ length: count }, (_, index) => `Line ${index + 1}`)}
+          itemKey={(line) => line}
+          renderItem={(line) => line}
+          isLoading={false}
+          emptyText="No logs"
+        />
+      );
+    }
+    renderWithOmc(<Tail />);
+    const list = screen.getByText('Line 310').parentElement!;
+    Object.defineProperties(list, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => Math.max(list.clientHeight, list.childElementCount * 20) },
+    });
+    expect(screen.queryByText('Line 1')).toBeNull();
+    const initialHeight = list.scrollHeight;
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    expect(screen.getByText('Line 1')).toBeTruthy();
+    expect(list.scrollTop).toBe(list.scrollHeight - initialHeight);
+
+    const position = list.scrollTop;
+    act(() => setLineCount(311));
+    expect(screen.getByText('Line 1')).toBeTruthy();
+    expect(list.scrollTop).toBe(position);
+    fireEvent.click(screen.getByText('Back to newest'));
+    expect(list.scrollTop).toBeGreaterThanOrEqual(list.scrollHeight - list.clientHeight);
+    expect(screen.getByText('Line 311')).toBeTruthy();
+
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    act(() => setLineCount(1));
+    act(() => setLineCount(311));
+    expect(screen.queryByText('Line 1')).toBeNull();
   });
 });
 

@@ -5,7 +5,7 @@ import { LogLinesPlaceholder } from '../../../shared/components/common/ContentPl
 import { EmptyState } from '../../../shared/components/common/EmptyState';
 import './logs.css';
 
-/** RENDER_CHUNK is how many matching rows are mounted at a time. */
+/** Number of matching rows to reveal at a time. */
 const RENDER_CHUNK = 300;
 
 interface LogListProps<T> {
@@ -23,28 +23,42 @@ interface LogListProps<T> {
 /**
  * LogList is the scrolling tail both log sources render into.
  *
- * It follows the newest line until the reader scrolls away, then offers the way back
- * instead of yanking them down mid-read. Only the newest chunk is mounted: a tail of ten
- * thousand lines is searched in memory, but painting all of them would stall the page
- * on every poll.
+ * Live mode mounts only the newest chunk. While reading history, keep the first
+ * mounted index fixed so an incoming line does not push a line out of view.
  */
 export function LogList<T>({ items, itemKey, renderItem, isLoading, emptyText, header, isWrapped = false }: LogListProps<T>) {
   const t = useT();
-  const [visibleCount, setVisibleCount] = React.useState(RENDER_CHUNK);
-  // `isPinned` is state, not a ref: the "back to the newest line" affordance has
-  // to appear the moment the reader scrolls away, and a ref cannot re-render.
-  const [isPinned, setIsPinned] = React.useState(true);
+  const [historyStart, setHistoryStart] = React.useState<number | null>(null);
   const [openKeys, setOpenKeys] = React.useState<ReadonlySet<string>>(() => new Set());
   const listRef = React.useRef<HTMLDivElement>(null);
+  const distanceFromEnd = React.useRef<number | null>(null);
 
-  const offset = Math.max(0, items.length - visibleCount);
+  const latestStart = Math.max(0, items.length - RENDER_CHUNK);
+  const offset = Math.min(historyStart ?? latestStart, latestStart);
+  const earlierCount = Math.min(offset, RENDER_CHUNK);
   const mounted = items.slice(offset);
 
-  React.useEffect(() => {
+  const showEarlier = () => {
     const node = listRef.current;
-    if (!node || !isPinned) return;
-    node.scrollTop = node.scrollHeight;
-  }, [mounted, isPinned]);
+    if (!node) return;
+    // Wrapped and expanded rows have variable heights. Measure the change before paint.
+    distanceFromEnd.current = node.scrollHeight - node.scrollTop;
+    setHistoryStart(offset - earlierCount);
+  };
+
+  React.useLayoutEffect(() => {
+    const node = listRef.current;
+    if (!node) return;
+    if (historyStart === null) {
+      node.scrollTop = node.scrollHeight;
+    } else if (node.scrollHeight <= node.clientHeight) {
+      // Filtering can remove the scrollbar without firing a scroll event.
+      setHistoryStart(null);
+    } else if (distanceFromEnd.current !== null) {
+      node.scrollTop = node.scrollHeight - distanceFromEnd.current;
+    }
+    distanceFromEnd.current = null;
+  });
 
   const toggle = (key: string) => {
     setOpenKeys((previous) => {
@@ -62,7 +76,9 @@ export function LogList<T>({ items, itemKey, renderItem, isLoading, emptyText, h
         ref={listRef}
         onScroll={(event) => {
           const node = event.currentTarget;
-          setIsPinned(node.scrollHeight - node.scrollTop - node.clientHeight < 24);
+          if (node.scrollHeight - node.scrollTop - node.clientHeight < 24) setHistoryStart(null);
+          else if (earlierCount > 0 && node.scrollTop <= 32) showEarlier();
+          else setHistoryStart(offset);
         }}
       >
         {header}
@@ -72,9 +88,9 @@ export function LogList<T>({ items, itemKey, renderItem, isLoading, emptyText, h
           <EmptyState size="compact" title={emptyText} />
         ) : (
           <>
-            {offset > 0 && (
-              <button type="button" className="log-more" onClick={() => setVisibleCount((count) => count + RENDER_CHUNK * 2)}>
-                {t('logs.show_more', { n: offset })}
+            {earlierCount > 0 && (
+              <button type="button" className="log-more" onClick={showEarlier}>
+                {t('logs.show_more', { n: earlierCount })}
               </button>
             )}
             {mounted.map((item, index) => {
@@ -102,8 +118,8 @@ export function LogList<T>({ items, itemKey, renderItem, isLoading, emptyText, h
           </>
         )}
       </div>
-      {!isPinned && items.length > 0 && (
-        <Button className="logs-jump" size="sm" onClick={() => setIsPinned(true)}>
+      {historyStart !== null && items.length > 0 && (
+        <Button className="logs-jump" size="sm" onClick={() => setHistoryStart(null)}>
           {t('logs.jump_latest')}
         </Button>
       )}
