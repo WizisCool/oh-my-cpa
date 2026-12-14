@@ -393,9 +393,10 @@ export interface ResolvedProviderInfo extends BrandMark {
   /** The provider's name, for every credential type. */
   title: string;
   /**
-   * Which OAuth credential answered, as the line under the provider: the masked
-   * account, else its file. An API-key provider's credential is the masked key the
-   * record carries, which the surfaces render from the record themselves.
+   * Which credential answered, as the line under the provider: the masked
+   * account, else its file. A configured API-key provider's credential is the masked
+   * key the record carries, which the surfaces render from the record themselves;
+   * a file-backed plugin credential is named by its own file, which no key list publishes.
    */
   credential?: string;
   authFile?: string;
@@ -491,6 +492,42 @@ export function resolveProviderInfo(
   // Consult the sanitized historical archive only when no live configured provider claimed
   // the record (`unclaimed`), never when two live configured providers conflicted (`ambiguous`).
   if (lookup.kind === 'unclaimed') {
+    // A credential's own file outranks the archive for the same index: it is live evidence.
+    // CPA v8.1.25+ labels a file-backed plugin credential's requests `apikey` while still
+    // reporting the runtime auth index (router-for-me/CLIProxyAPI#9043). No configured provider
+    // claims that index, and the record's label is the protocol family several connections
+    // speak, so the file is the only evidence of which connection answered. Naming it from the
+    // file keeps the plugin's title and mark on the cell without claiming an OAuth sign-in.
+    if (file) {
+      const fileType = file.type?.trim() || '';
+      // `apikey` (and the `oauth` a sign-in file records) says how the file authenticates,
+      // never whose credential it is, so it does not name the provider.
+      const isAuthMethodWord = fileType.toLowerCase() === 'apikey' || fileType.toLowerCase() === 'oauth';
+      const fileFamily = file.provider?.trim() || (isAuthMethodWord ? '' : fileType);
+      const providerKey = (fileFamily || event.provider || '').trim().toLowerCase();
+      // The file's provider is the key the plugin publishes its title and logo under, so the
+      // identity that brands an OAuth credential brands this one too.
+      const identity = credentialBrandIdentity(providerKey, file, multiPortalKeys, [
+        file.provider,
+        isAuthMethodWord ? undefined : fileType,
+        event.provider,
+      ]);
+      const providerLabel = knownProviderDisplayName(identity.provider, pluginTitles)
+        || providerDisplayName(providerKey || event.resource_name?.trim() || event.provider?.trim() || 'Unknown', pluginTitles);
+      const credentialName = credIdentity.displayName || fileName;
+
+      return {
+        isOAuth: false,
+        ...resolveCredentialMark(identity, pluginLogos),
+        // A configured provider may still claim this index once the catalog read settles, so
+        // the label is a placeholder until then.
+        isIdentityUnknown: isProviderCatalogUnknown,
+        title: providerLabel,
+        credential: credentialTitle(file) || credentialName || event.resource_name?.trim() || event.auth_index?.trim() || undefined,
+        authFile: credentialName,
+      };
+    }
+
     const trimmedAuthIndex = event.auth_index?.trim() || '';
     const archivedCred = trimmedAuthIndex ? archive?.archivedCredentials?.get(trimmedAuthIndex) : undefined;
     if (archivedCred && archivedCred.kind === 'apikey' && !archivedCred.is_ambiguous) {

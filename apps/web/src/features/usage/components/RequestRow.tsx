@@ -236,8 +236,7 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
     // identified, so an absent value prints no line at all rather than a guess.
     // An OAuth credential has no provider key - its second line names the masked
     // account instead - so the mask is confined to API-key credentials, and is
-    // re-rendered here from whatever arrived: this surface can then never print a
-    // credential even if a future response carried one.
+    // re-rendered here from whatever arrived.
     const providerKeyMask = providerInfo.isOAuth ? '' : maskKeyText(event.provider_key_mask);
 
     // 2. Cache rate calculation, plus its stop on the 0–100% colour scale.
@@ -373,7 +372,10 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
                 </Tag>
               )}
             </div>
-            {providerInfo.isOAuth && providerInfo.credential && (
+            {/* The credential that answered: an OAuth account, or the file a file-backed
+                API-key credential logs as. An archived key's mask arrives on the record,
+                so it is printed once, below, instead. */}
+            {!providerKeyMask && providerInfo.credential && (
               <span
                 className="req-provider-credential"
                 data-request-tooltip={providerInfo.credential}

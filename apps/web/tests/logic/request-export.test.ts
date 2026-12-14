@@ -17,7 +17,7 @@ import {
   requestRecordLogFileName,
 } from '../../src/features/usage/components/requestRecordLog.ts';
 import { clientOwnLogo } from '../../src/shared/types/clientAgents.ts';
-import { buildRequestSheet, sheetStrings } from '../../src/features/usage/components/requestSheetModel.ts';
+import { buildRequestSheet, sheetStrings, type RequestSheetInput } from '../../src/features/usage/components/requestSheetModel.ts';
 import { tokenBarSegmentWidths } from '../../src/features/usage/components/requestSheetPainter.ts';
 import { TEXT } from '../../src/shared/theme/typography.ts';
 import type { Catalog, MessageKey, MessageVars, TFunc } from '../../src/shared/i18n/catalog.ts';
@@ -662,4 +662,43 @@ test('single-record OMC log captures full diagnostics, masks identities, and for
   assert.equal(requestRecordLogFileName({ id: 88, request_id: '../bad/id' }, 'log'), 'record-bad-id.log');
   assert.equal(requestRecordLogFileName({ id: 88 }, 'log'), 'record-event-88.log');
   assert.equal(requestRecordLogFileName({ id: 88, request_id: '' }, 'json'), 'record-event-88.json');
+});
+
+test('a file-backed API-key credential prints its file on the sheet, and an archived mask once', () => {
+  const KEY_MASK = 'sk-relay••••••••4321';
+  const pluginLogos = { zai: 'https://cdn.example.test/zai.svg' };
+  const pluginTitles = new Map([['zai', 'Z.ai']]);
+  const credentials = indexCredentialFiles([
+    { name: 'zai-operator.json', auth_index: 'auth-zai', provider: 'zai', type: 'apikey' },
+  ]);
+  const row = {
+    id: 1, timestamp_ms: 1_700_000_000_000, provider: 'zai', auth_type: 'apikey', auth_index: 'auth-zai',
+    model: 'example-model', tokens: { input: 1, output: 1, total: 2 },
+  } as UsageEvent;
+  const providerLines = (event: UsageEvent, input: Partial<RequestSheetInput> = {}) => buildRequestSheet({
+    rows: [event], masks: effectiveMasks([], []), colWidths: {}, caption: '', t: (key) => key, lang: 'en',
+    tokenStyle: 'en-compact', tpsMode: 'exclude_ttft', credentials, pluginLogos, pluginTitles, ...input,
+  }).rows[0].cells.provider.lines;
+  const textSegments = (lines: ReturnType<typeof providerLines>) =>
+    lines.flat().filter((segment) => segment.kind === 'text').map((segment) => segment.text);
+
+  assert.deepEqual(textSegments(providerLines(row)), ['Z.ai', 'zai-operator.json'],
+    'the file names the provider and answers on its own line, with no OAuth tag');
+
+  // An archived API-key credential's mask arrives on the record as well, so the credential
+  // line and the key line hold the same value: the sheet draws it once.
+  const archived = {
+    auth_index: 'key-archived', kind: 'apikey' as const, provider_key: 'openai-compatible-relay',
+    provider_name: 'Relay', key_mask: KEY_MASK,
+  };
+  const archivedText = textSegments(providerLines(
+    { ...row, provider: 'openai-compatible-relay', auth_index: 'key-archived', provider_key_mask: KEY_MASK },
+    {
+      credentials: indexCredentialFiles([], [archived]),
+      archive: { archivedCredentials: new Map([[archived.auth_index, archived]]) },
+      pluginLogos: {},
+      pluginTitles: undefined,
+    },
+  ));
+  assert.deepEqual(archivedText, ['Relay', KEY_MASK], 'an archived key mask is drawn once');
 });
