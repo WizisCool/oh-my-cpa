@@ -870,9 +870,28 @@ test('the provider column lists providers with credentials in the arranged order
     file({ name: 'c', auth_index: 'c', type: 'claude', provider: 'claude', disabled: true }),
   ], [], choices);
   assert.deepEqual(providerSummaries(projection.records, ['gemini', 'codex', 'claude']), [
-    { provider: 'codex', total: 2, attention: 1, disabled: 0 },
-    { provider: 'claude', total: 1, attention: 0, disabled: 1 },
+    { provider: 'codex', total: 2, attention: 1, disabled: 0, warmupAttention: 0 },
+    { provider: 'claude', total: 1, attention: 0, disabled: 1, warmupAttention: 0 },
   ]);
+});
+
+test('a warmup issue flags its provider apart from the credential health it leaves alone', () => {
+  const projection = buildOAuthWorkspaceProjection([
+    file({ name: 'a', auth_index: 'a', type: 'codex', provider: 'codex' }),
+    file({ name: 'b', auth_index: 'b', type: 'codex', provider: 'codex', status: 'error' }),
+    file({ name: 'c', auth_index: 'c', type: 'claude', provider: 'claude' }),
+  ], [], choices);
+  const keyOf = (name: string) => projection.records.find((record) => record.fileName === name)!.key;
+  // A healthy Codex credential whose warmup failed: Codex is flagged for warmup, its health count unchanged.
+  const summaries = providerSummaries(projection.records, ['codex', 'claude'], new Set([keyOf('a')]));
+  assert.deepEqual(summaries.map(({ provider, attention, warmupAttention }) => ({ provider, attention, warmupAttention })), [
+    { provider: 'codex', attention: 1, warmupAttention: 1 },
+    { provider: 'claude', attention: 0, warmupAttention: 0 },
+  ]);
+  assert.equal(healthBucketOf(projection.records.find((record) => record.fileName === 'a')!), 'healthy');
+  assert.deepEqual(healthCounts(projection.records), { attention: 1, stale: 0, healthy: 2, disabled: 0 });
+  // The broken credential's own health keeps the dot once its warmup recovers.
+  assert.deepEqual(providerSummaries(projection.records, ['codex', 'claude'], new Set()).map((summary) => summary.attention), [1, 0]);
 });
 
 test('the workspace query keeps its layout, health lens and quota orders', () => {

@@ -21,6 +21,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
 )
 
@@ -52,10 +53,12 @@ type warmupFixture struct {
 	sends             int
 	modelReads        int
 	usageReads        int
-	lastModel         string
-	lastAuthIndex     string
-	entered           chan struct{}
-	release           chan struct{}
+	// cpaRequests counts every request the fake CPA answers past its version probe.
+	cpaRequests   int
+	lastModel     string
+	lastAuthIndex string
+	entered       chan struct{}
+	release       chan struct{}
 }
 
 func newWarmupHandler(t *testing.T, fixture *warmupFixture) *Handler {
@@ -93,6 +96,9 @@ func newWarmupHandler(t *testing.T, fixture *warmupFixture) *Handler {
 
 	server := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
+		fixture.mu.Lock()
+		fixture.cpaRequests++
+		fixture.mu.Unlock()
 		switch request.URL.Path {
 		case "/v8/management/credentials":
 			fixture.mu.Lock()
@@ -1686,5 +1692,180 @@ func TestWarmupRoundOnlyResolvesEnabledTaskAccounts(t *testing.T) {
 	}
 	if modelReads.Load() != 1 || downloadReads.Load() != 1 {
 		t.Fatalf("second warmup round missed watermark cache: models=%d downloads=%d, want 1/1", modelReads.Load(), downloadReads.Load())
+	}
+}
+
+func TestWarmupSummaryReadsStoredStateWithoutAskingCPA(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := &warmupFixture{provider: "claude"}
+	handler := newWarmupHandler(t, fixture)
+	caller, baseURL := warmupHTTPClient(t, handler)
+
+	readSummary := func(query string) (int, map[string]any) {
+		t.Helper()
+		resp, err := caller.Get(baseURL + "/api/v1/management/quota/warmup/settings" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var body map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		return resp.StatusCode, body
+	}
+	cpaRequests := func() int {
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		return fixture.cpaRequests
+	}
+
+	// No task: the page's poll answers an empty state and never reaches CPA.
+	status, empty := readSummary("?include_catalog=false")
+	if status != http.StatusOK || cpaRequests() != 0 {
+		t.Fatalf("empty summary status=%d cpa requests=%d", status, cpaRequests())
+	}
+	for _, key := range []string{"tasks", "runs", "timeline"} {
+		if list, ok := empty[key].([]any); !ok || len(list) != 0 {
+			t.Fatalf("empty summary %s = %#v, want []", key, empty[key])
+		}
+	}
+	if next, ok := empty["next"].(map[string]any); !ok || len(next) != 0 {
+		t.Fatalf("empty summary next = %#v, want {}", empty["next"])
+	}
+	if status, _ := readSummary("?include_catalog=maybe"); status != http.StatusBadRequest {
+		t.Fatalf("invalid include_catalog status=%d, want 400", status)
+	}
+
+	inputs := []warmup.TaskInput{
+		{Enabled: true, Provider: "claude", AuthIndex: "exact-claude", Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"}},
+		{Enabled: true, Provider: "claude", AuthIndex: "exact-claude", Trigger: warmup.Trigger{Kind: "daily", Time: "08:00", TimeZone: "UTC"}},
+		{Enabled: true, Provider: "claude", AuthIndex: "exact-claude", Trigger: warmup.Trigger{Kind: "every", Hours: 5, Anchor: "2026-10-13T05:00:00Z"}},
+		{Enabled: false, Provider: "claude", AuthIndex: "exact-claude", Trigger: warmup.Trigger{Kind: "daily", Time: "09:00", TimeZone: "UTC"}},
+	}
+	for _, input := range inputs {
+		if _, err := handler.saveWarmupTask(ctx, "", input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An idle window stored in SQLite is what a window trigger's next run is read from.
+	client, err := handler.capabilityClient(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := client.AuthFiles(ctx)
+	if err != nil || len(files.Files) != 1 {
+		t.Fatalf("auth files = %+v err=%v", files, err)
+	}
+	if outcome := handler.refreshWarmupQuota(ctx, client, files.Files[0]); outcome != warmupQuotaRefreshed {
+		t.Fatalf("quota refresh outcome = %v", outcome)
+	}
+
+	full, err := handler.warmupState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := cpaRequests()
+	summary, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := cpaRequests(); after != before {
+		t.Fatalf("summary asked CPA %d times", after-before)
+	}
+	if len(summary.Tasks) != 4 || !reflect.DeepEqual(summary.Next, full.Next) || len(summary.Timeline) != len(full.Timeline) {
+		t.Fatalf("summary next=%v timeline=%d, full next=%v timeline=%d", summary.Next, len(summary.Timeline), full.Next, len(full.Timeline))
+	}
+	var windowNext, dailyNext, everyNext, pausedNext *string
+	for _, task := range summary.Tasks {
+		switch {
+		case !task.Enabled:
+			pausedNext = summary.Next[task.ID]
+		case task.Trigger.Kind == "window":
+			windowNext = summary.Next[task.ID]
+		case task.Trigger.Kind == "daily":
+			dailyNext = summary.Next[task.ID]
+		case task.Trigger.Kind == "every":
+			everyNext = summary.Next[task.ID]
+		}
+	}
+	if windowNext == nil || dailyNext == nil || *dailyNext != "2026-10-13T08:00:00.000Z" || everyNext == nil || *everyNext != "2026-10-13T10:00:00.000Z" || pausedNext != nil {
+		t.Fatalf("summary next: window=%v daily=%v every=%v paused=%v", windowNext, dailyNext, everyNext, pausedNext)
+	}
+	if summary.Catalog == nil || summary.Catalog.TimeZone != "UTC" || len(summary.Catalog.Providers) != 1 || len(summary.Catalog.Providers[0].Accounts) != 1 {
+		t.Fatalf("summary catalog = %+v", summary.Catalog)
+	}
+	if account := summary.Catalog.Providers[0].Accounts[0]; account.AuthIndex != "exact-claude" || account.SnapshotAt == "" || len(account.Windows) == 0 {
+		t.Fatalf("summary account = %+v", account)
+	}
+
+	// Over HTTP the same read stays local.
+	before = cpaRequests()
+	if status, body := readSummary("?include_catalog=false"); status != http.StatusOK || len(body["tasks"].([]any)) != 4 {
+		t.Fatalf("summary over HTTP status=%d body=%v", status, body)
+	}
+	if after := cpaRequests(); after != before {
+		t.Fatalf("summary over HTTP asked CPA %d times", after-before)
+	}
+}
+
+func TestWarmupMutationsAndRunsPublishStateSync(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	handler := newWarmupHandler(t, &warmupFixture{provider: "claude"})
+	// Only the broadcast is under test, so the coordinator never loads CPA's configuration.
+	handler.stateCoord = statecoord.New(statecoord.Options[projectedConfigState]{})
+	t.Cleanup(func() { _ = handler.stateCoord.Close(context.Background()) })
+	events, unsubscribe, err := handler.stateCoord.Broker().Subscribe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(unsubscribe)
+
+	countWarmupSyncs := func() int {
+		t.Helper()
+		count := 0
+		for {
+			select {
+			case ev := <-events:
+				if ev.Type == statecoord.EventStateSync && slices.Contains(ev.Scopes, warmupStateScope) {
+					count++
+				}
+			case <-time.After(200 * time.Millisecond):
+				return count
+			}
+		}
+	}
+	_ = countWarmupSyncs()
+
+	state, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+		Enabled: true, Provider: "claude", AuthIndex: "exact-claude",
+		Trigger: warmup.Trigger{Kind: "daily", Time: "08:00", TimeZone: "UTC"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countWarmupSyncs(); got != 1 {
+		t.Fatalf("save published %d warmup syncs, want 1", got)
+	}
+	taskID := state.Tasks[0].ID
+
+	// A run is heard when it starts and again when its outcome is written.
+	if _, err := handler.triggerWarmupTask(ctx, taskID); err != nil {
+		t.Fatal(err)
+	}
+	if got := countWarmupSyncs(); got != 2 {
+		t.Fatalf("run published %d warmup syncs, want 2", got)
+	}
+	if _, err := handler.removeWarmupRuns(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := countWarmupSyncs(); got != 1 {
+		t.Fatalf("clearing runs published %d warmup syncs, want 1", got)
+	}
+	if _, err := handler.removeWarmupTask(ctx, taskID); err != nil {
+		t.Fatal(err)
+	}
+	if got := countWarmupSyncs(); got != 1 {
+		t.Fatalf("delete published %d warmup syncs, want 1", got)
 	}
 }

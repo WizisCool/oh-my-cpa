@@ -1080,7 +1080,7 @@ describe('OAuth selection bar', () => {
 
 describe('provider navigation', () => {
   it('clears provider search when the provider list is closed and reopened', async () => {
-    const summaries = Array.from({ length: 8 }, (_, index) => ({ provider: `provider-${index}`, total: 1, attention: 0, disabled: 0 }));
+    const summaries = Array.from({ length: 8 }, (_, index) => ({ provider: `provider-${index}`, total: 1, attention: 0, disabled: 0, warmupAttention: 0 }));
     renderWithOmc(<ProviderStrip summaries={summaries} total={8} attention={0} active="all" onChange={vi.fn()} onConnect={vi.fn()}
       reorder={{ isEnabled: true, onMove: vi.fn(), onStep: vi.fn() }} />);
     fireEvent.click(screen.getByTestId('oauth-provider-switcher'));

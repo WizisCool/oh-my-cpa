@@ -68,17 +68,27 @@ export interface ProviderSummary {
   total: number;
   attention: number;
   disabled: number;
+  /**
+   * Credentials whose enabled warmup last failed or ended unknown. Kept apart from `attention`, which
+   * is the credential's own health: a failed warmup flags the tab, never the credential's bucket.
+   */
+  warmupAttention: number;
 }
 
-export function providerSummaries(records: readonly OAuthWorkspaceRecord[], order: readonly string[]): ProviderSummary[] {
+export function providerSummaries(
+  records: readonly OAuthWorkspaceRecord[],
+  order: readonly string[],
+  warmupIssues: ReadonlySet<string> = new Set(),
+): ProviderSummary[] {
   const byProvider = new Map<string, ProviderSummary>();
   for (const record of records) {
     const provider = record.displayProvider;
-    const summary = byProvider.get(provider) ?? { provider, total: 0, attention: 0, disabled: 0 };
+    const summary = byProvider.get(provider) ?? { provider, total: 0, attention: 0, disabled: 0, warmupAttention: 0 };
     summary.total += 1;
     const bucket = healthBucketOf(record);
     if (bucket === 'attention') summary.attention += 1;
     if (bucket === 'disabled') summary.disabled += 1;
+    if (warmupIssues.has(record.key)) summary.warmupAttention += 1;
     byProvider.set(provider, summary);
   }
   return order.flatMap((provider) => {

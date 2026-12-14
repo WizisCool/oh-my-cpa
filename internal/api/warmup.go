@@ -81,18 +81,40 @@ type warmupModelCacheEntry struct {
 	expiresAt time.Time
 }
 
+// warmupStateScope is the state_sync scope an open console refetches warmup state on.
+const warmupStateScope = "management-warmup"
+
 // @Summary Get quota warmup settings and tasks
-// @Description Return scheduled warmup tasks, selectable accounts/models, and recent run history.
+// @Description Return scheduled warmup tasks, selectable accounts/models, and recent run history. With include_catalog=false the catalog holds only the task credentials' stored quota windows and the time zone, read from SQLite without asking CPA.
 // @Tags Quota
 // @Produce json
 // @Security CookieAuth
+// @Param include_catalog query bool false "Resolve every credential's models from CPA for the task editor (default true)"
 // @Success 200 {object} warmup.StateView
+// @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/management/quota/warmup/settings [get]
 func (h *Handler) getWarmupSettings(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
-	state, err := h.warmupState(request.Context())
+	includeCatalog := true
+	if raw := strings.TrimSpace(request.URL.Query().Get("include_catalog")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeWarmupJSONError(writer, http.StatusBadRequest, "invalid_parameters")
+			return
+		}
+		includeCatalog = parsed
+	}
+	var (
+		state warmup.StateView
+		err   error
+	)
+	if includeCatalog {
+		state, err = h.warmupState(request.Context())
+	} else {
+		state, err = h.warmupSummaryState(request.Context())
+	}
 	if err != nil {
 		h.writeWarmupError(writer, err)
 		return
@@ -285,11 +307,76 @@ func (h *Handler) warmupState(ctx context.Context) (warmup.StateView, error) {
 	return h.buildWarmupStateView(ctx, &catalog)
 }
 
+// warmupSummaryState is the state a page polls to show each credential's warmup status. It reads
+// SQLite alone: a window trigger's next run needs the credential's stored quota windows, not its
+// models, so the CPA credential and model sweep the task editor needs is skipped.
+func (h *Handler) warmupSummaryState(ctx context.Context) (warmup.StateView, error) {
+	if h.repo == nil {
+		return warmup.StateView{}, errors.New("repository unavailable")
+	}
+	h.recoverWarmupRunsOnce(ctx)
+	tasks, err := h.repo.ListWarmupTasks(ctx, warmupInstanceID)
+	if err != nil {
+		return warmup.StateView{}, err
+	}
+	catalog := h.warmupStoredCatalog(ctx, tasks)
+	return h.warmupStateViewForTasks(ctx, tasks, &catalog)
+}
+
+// warmupStoredCatalog names each task's credential with its stored quota windows. A task saved
+// without an auth index cannot be matched to a stored snapshot, so its window trigger reads as
+// waiting, which is what the full catalog says for a credential CPA no longer lists.
+func (h *Handler) warmupStoredCatalog(ctx context.Context, tasks []warmup.Task) warmup.Catalog {
+	catalog := warmup.Catalog{Providers: []warmup.CatalogProvider{}, TimeZone: h.warmupTimezoneName()}
+	type target struct{ provider, authIndex, name string }
+	targets := make([]target, 0, len(tasks))
+	seen := make(map[string]bool, len(tasks))
+	indices := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		idx := strings.TrimSpace(task.AuthIndex)
+		if idx == "" || seen[task.Provider+"\x00"+idx] {
+			continue
+		}
+		seen[task.Provider+"\x00"+idx] = true
+		targets = append(targets, target{provider: task.Provider, authIndex: idx, name: firstNonEmpty(strings.TrimSpace(task.Account), idx)})
+		indices = append(indices, idx)
+	}
+	if len(targets) == 0 {
+		return catalog
+	}
+	snapshots, _ := h.repo.GetLatestQuotaSnapshots(ctx, indices)
+	byProvider := make(map[string][]warmup.CatalogAccount)
+	providers := make([]string, 0)
+	for _, entry := range targets {
+		windows, snapshotAt := warmupAccountWindows(entry.provider, entry.authIndex, snapshots)
+		if _, ok := byProvider[entry.provider]; !ok {
+			providers = append(providers, entry.provider)
+		}
+		byProvider[entry.provider] = append(byProvider[entry.provider], warmup.CatalogAccount{
+			AuthIndex:  entry.authIndex,
+			Name:       entry.name,
+			Provider:   entry.provider,
+			Models:     []string{},
+			Windows:    windows,
+			SnapshotAt: snapshotAt,
+		})
+	}
+	sort.Strings(providers)
+	for _, provider := range providers {
+		catalog.Providers = append(catalog.Providers, warmup.CatalogProvider{Provider: provider, Accounts: byProvider[provider]})
+	}
+	return catalog
+}
+
 func (h *Handler) buildWarmupStateView(ctx context.Context, catalog *warmup.Catalog) (warmup.StateView, error) {
 	tasks, err := h.repo.ListWarmupTasks(ctx, warmupInstanceID)
 	if err != nil {
 		return warmup.StateView{}, err
 	}
+	return h.warmupStateViewForTasks(ctx, tasks, catalog)
+}
+
+func (h *Handler) warmupStateViewForTasks(ctx context.Context, tasks []warmup.Task, catalog *warmup.Catalog) (warmup.StateView, error) {
 	marksMap, err := h.repo.ListWarmupMarks(ctx, warmupInstanceID)
 	if err != nil {
 		return warmup.StateView{}, err
@@ -465,6 +552,7 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 		}
 		return warmup.StateView{}, err
 	}
+	h.publishStateSync(warmupStateScope)
 	return h.buildWarmupStateView(ctx, &catalog)
 }
 
@@ -544,6 +632,7 @@ func (h *Handler) removeWarmupTask(ctx context.Context, id string) (warmup.State
 	if err := h.repo.DeleteWarmupTask(ctx, warmupInstanceID, existing.ID); err != nil {
 		return warmup.StateView{}, err
 	}
+	h.publishStateSync(warmupStateScope)
 	return h.warmupState(ctx)
 }
 
@@ -562,6 +651,7 @@ func (h *Handler) removeWarmupRuns(ctx context.Context, taskIDs []string) (warmu
 	if err := h.repo.ClearWarmupRuns(ctx, warmupInstanceID, taskIDs); err != nil {
 		return warmup.StateView{}, err
 	}
+	h.publishStateSync(warmupStateScope)
 	return h.warmupState(ctx)
 }
 
@@ -702,6 +792,10 @@ func (h *Handler) executeTaskRun(
 	if err := h.repo.WriteWarmupRun(ctx, warmupInstanceID, run); err != nil {
 		return warmup.Run{}, err
 	}
+	// A scheduled run starts and ends with no console request behind it, so open pages hear of
+	// both; the end is told once the run's record and marks are written.
+	h.publishStateSync(warmupStateScope)
+	defer h.publishStateSync(warmupStateScope)
 
 	finish := func(outcome, message string) warmup.Run {
 		elapsed := h.now().UTC().Sub(started).Milliseconds()
