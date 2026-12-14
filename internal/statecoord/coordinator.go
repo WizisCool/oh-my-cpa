@@ -412,6 +412,25 @@ func ProjectTyped[S any, P any](ctx context.Context, c *Coordinator[S], projectF
 	return StateEnvelope[P]{Version: version, Data: projected}, nil
 }
 
+// PeekTyped runs projectFn against already-loaded state without triggering an upstream load.
+func PeekTyped[S any, P any](c *Coordinator[S], projectFn func(state S, version uint64) (P, error)) (StateEnvelope[P], bool, error) {
+	if c == nil {
+		return StateEnvelope[P]{}, false, nil
+	}
+	c.mu.RLock()
+	if !c.isReady {
+		c.mu.RUnlock()
+		return StateEnvelope[P]{}, false, nil
+	}
+	version := c.version
+	projected, err := projectFn(c.state, version)
+	c.mu.RUnlock()
+	if err != nil {
+		return StateEnvelope[P]{}, true, err
+	}
+	return StateEnvelope[P]{Version: version, Data: projected}, true, nil
+}
+
 // ensureLoaded populates the hot cache via singleflight when cold or invalidated.
 // The upstream fetch context is detached from any single HTTP caller's cancellation so
 // one aborted browser request cannot fail the shared flight for other concurrent readers,

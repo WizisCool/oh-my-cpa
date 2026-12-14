@@ -315,20 +315,20 @@ it('opens a credential\'s warmup tasks and manages them from there', async () =>
     // The badge opens its own popover, not the credential's drawer.
     expect(fleet.api.requests.some((request) => request.path === '/management/auth-files/safe-fields')).toBe(false);
 
-    fireEvent.click(within(detail).getByTestId('oauth-credential-warmup-manage'));
+    fireEvent.click(within(detail).getByRole('button', { name: 'Manage warmup tasks' }));
     const scope = await screen.findByTestId('warmup-scope');
     expect(scope.textContent).toContain('Tasks for bravo.json');
     expect(await screen.findByTestId('warmup-task-t-bravo')).toBeTruthy();
     expect(screen.queryByTestId('warmup-task-t-alpha-daily')).toBeNull();
     // A task added here starts on this credential rather than on the first one listed.
-    fireEvent.click(screen.getByTestId('warmup-add-task'));
+    fireEvent.click(screen.getByRole('button', { name: 'New task' }));
     const editor = await screen.findByTestId('warmup-task-editor');
     expect(within(editor).getByRole('combobox', { name: 'Credential' }).textContent).toContain('bravo.json');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByTestId('warmup-task-editor')).toBeNull());
     // The drawer reads the full state, models included, for its editor.
     expect(fleet.api.requests.some((request) => request.path === '/management/quota/warmup/settings' && !request.query.has('include_catalog'))).toBe(true);
-    fireEvent.click(screen.getByTestId('warmup-scope-clear'));
+    fireEvent.click(screen.getByRole('button', { name: 'Show all tasks' }));
     expect(await screen.findByTestId('warmup-task-t-alpha-daily')).toBeTruthy();
   } finally {
     fleet.unmount();
@@ -341,19 +341,19 @@ it('disables reordering while scoped and leaves credential unset when scoped tar
     await waitFor(() => expect(fleet.badgeOf('alpha.json')).not.toBeNull());
     // alpha.json has two tasks under codex; while scoped, reordering stays off so hidden tasks keep their saved order.
     fireEvent.click(fleet.badgeOf('alpha.json')!);
-    fireEvent.click(await screen.findByTestId('oauth-credential-warmup-manage'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage warmup tasks' }));
     const codexGroup = await screen.findByTestId('warmup-provider-codex');
     expect(codexGroup.querySelectorAll('[data-reorder-handle]')).toHaveLength(0);
-    fireEvent.click(screen.getByTestId('warmup-scope-clear'));
+    fireEvent.click(screen.getByRole('button', { name: 'Show all tasks' }));
     await waitFor(() => expect(screen.getByTestId('warmup-provider-codex').querySelectorAll('[data-reorder-handle]').length).toBeGreaterThan(0));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByTestId('warmup-status')).toBeNull());
 
     // charlie.json is not in the catalog: creating a task while scoped does not silently select another credential.
     fireEvent.click(fleet.badgeOf('charlie.json')!);
-    fireEvent.click(await screen.findByTestId('oauth-credential-warmup-manage'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage warmup tasks' }));
     await screen.findByTestId('warmup-scope');
-    fireEvent.click(screen.getByTestId('warmup-add-task'));
+    fireEvent.click(screen.getByRole('button', { name: 'New task' }));
     const editor = await screen.findByTestId('warmup-task-editor');
     expect(within(editor).getByRole('combobox', { name: 'Credential' }).textContent).not.toContain('alpha.json');
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
@@ -374,6 +374,27 @@ it('clears the warmup dot when the warmup recovers and keeps it for what remains
     expect(attentionOf('oauth-provider-codex')).toBeNull();
     // The broken credential still needs a hand, so the dot on every account stays, saying only that.
     expect(attentionOf('oauth-provider-all')).toBe('1 need attention');
+  } finally {
+    fleet.unmount();
+  }
+});
+
+it('shows a warmup read failure banner with retry while preserving cached badges on background failures', async () => {
+  const fleet = mountFleet();
+  try {
+    await waitFor(() => expect(fleet.badgeOf('bravo.json')?.getAttribute('data-warmup-state')).toBe('failed'));
+    // Simulate a failed background refresh: cached badges stay visible while the warning banner offers retry.
+    fleet.api.on('GET', '/management/quota/warmup/settings', () => json({ error: 'warmup_unavailable' }, 503));
+    await act(() => fleet.client.refetchQueries({ queryKey: ['quota-warmup-settings', 'summary'] }));
+    await screen.findByText('Could not read warmup state');
+    expect(fleet.badgeOf('bravo.json')?.getAttribute('data-warmup-state')).toBe('failed');
+    expect(attentionOf('oauth-provider-codex')).toBe('1 warmup issue');
+
+    // Recovering via Retry clears the error banner.
+    fleet.api.on('GET', '/management/quota/warmup/settings', () => fleet.state);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByText('Could not read warmup state')).toBeNull());
+    expect(fleet.badgeOf('bravo.json')?.getAttribute('data-warmup-state')).toBe('failed');
   } finally {
     fleet.unmount();
   }

@@ -30,6 +30,14 @@ export interface CredentialWarmup {
   timeZone: string;
 }
 
+/** Target selectors captured when a task is pinned to a credential's scoped drawer. */
+export interface WarmupPinnedTask {
+  id: string;
+  provider: string;
+  authIndex: string;
+  account: string;
+}
+
 /** The credential a warmup task names, as the warmup drawer narrows its list to it. */
 export interface WarmupCredentialTarget {
   authIndex?: string;
@@ -37,8 +45,17 @@ export interface WarmupCredentialTarget {
   /** Every spelling of the credential's provider a task may carry. */
   providers: readonly string[];
   label: string;
-  /** The tasks the page drew on the credential, which may have reached it by file name alone. */
-  taskIds?: readonly string[];
+  /** The tasks the page drew on the credential, pinned only while their target selectors stay unchanged. */
+  pinnedTasks?: readonly WarmupPinnedTask[];
+}
+
+export function pinnedWarmupTasks(tasks: readonly WarmupTask[]): WarmupPinnedTask[] {
+  return tasks.map((task) => ({
+    id: task.id,
+    provider: task.provider.trim().toLowerCase(),
+    authIndex: task.auth_index.trim(),
+    account: task.account.trim(),
+  }));
 }
 
 export function warmupTargetOf(record: OAuthWorkspaceRecord, label: string): WarmupCredentialTarget {
@@ -63,14 +80,33 @@ export function taskTargetsCredential(task: WarmupTask, target: WarmupCredential
   return task.account.trim() !== '' && task.account.trim() === target.fileName && isProviderMatch(task, target);
 }
 
-/** Whether the warmup drawer, narrowed to one credential, lists this task. */
-export function isTaskInScope(task: WarmupTask, target: WarmupCredentialTarget): boolean {
-  return Boolean(target.taskIds?.includes(task.id)) || taskTargetsCredential(task, target);
+function isPinnedTask(task: WarmupTask, target: WarmupCredentialTarget): boolean {
+  const pinned = target.pinnedTasks?.find((entry) => entry.id === task.id);
+  if (!pinned) return false;
+  return pinned.provider === task.provider.trim().toLowerCase()
+    && pinned.authIndex === task.auth_index.trim()
+    && pinned.account === task.account.trim();
 }
 
-/** Each task's newest run; the server lists runs newest first, and a later timestamp wins a tie in order. */
-export function latestRunsByTask(runs: readonly WarmupRun[]): Map<string, WarmupRun> {
+/** Whether the warmup drawer, narrowed to one credential, lists this task. */
+export function isTaskInScope(task: WarmupTask, target: WarmupCredentialTarget): boolean {
+  return isPinnedTask(task, target) || taskTargetsCredential(task, target);
+}
+
+/**
+ * Each task's newest run. `latestRuns` carries every task's stored latest run independently of
+ * the globally capped `runs` history; `runs` is merged on top when newer or when `latestRuns` is absent.
+ */
+export function latestRunsByTask(
+  runs: readonly WarmupRun[],
+  latestRuns?: Readonly<Record<string, WarmupRun>>,
+): Map<string, WarmupRun> {
   const latest = new Map<string, WarmupRun>();
+  if (latestRuns) {
+    for (const [taskId, run] of Object.entries(latestRuns)) {
+      if (run) latest.set(taskId, run);
+    }
+  }
   for (const run of runs) {
     const current = latest.get(run.task_id);
     if (!current || Date.parse(run.at) > Date.parse(current.at)) latest.set(run.task_id, run);
@@ -121,11 +157,11 @@ export function summarizeCredentialWarmup(tasks: readonly CredentialWarmupTask[]
 /** Every credential's warmup, by record key; a credential without a task has no entry. */
 export function credentialWarmupByRecord(
   records: readonly OAuthWorkspaceRecord[],
-  state: Pick<WarmupStateView, 'tasks' | 'runs' | 'next' | 'catalog'> | undefined,
+  state: Pick<WarmupStateView, 'tasks' | 'runs' | 'latest_runs' | 'next' | 'catalog'> | undefined,
 ): Map<string, CredentialWarmup> {
   const result = new Map<string, CredentialWarmup>();
   if (!state || state.tasks.length === 0) return result;
-  const latest = latestRunsByTask(state.runs);
+  const latest = latestRunsByTask(state.runs, state.latest_runs);
   const timeZone = state.catalog?.timezone || 'UTC';
   for (const [key, tasks] of matchWarmupTasks(records, state.tasks)) {
     const summary = summarizeCredentialWarmup(tasks.map((task) => ({

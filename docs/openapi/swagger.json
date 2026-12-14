@@ -27572,6 +27572,12 @@
         "catalog": {
           "$ref": "#/definitions/warmup.Catalog"
         },
+        "latest_runs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/warmup.Run"
+          }
+        },
         "next": {
           "type": "object",
           "additionalProperties": {

@@ -7,6 +7,7 @@ import {
   isTaskInScope,
   latestRunsByTask,
   matchWarmupTasks,
+  pinnedWarmupTasks,
   summarizeCredentialWarmup,
   warmupIssueKeys,
   warmupTargetOf,
@@ -158,21 +159,44 @@ test('warmup tasks attach to the one credential the server would send from', () 
   expect([...matched.values()].flat().map((entry) => entry.id)).not.toContain('by-name-wrong-provider');
 
   // The drawer, narrowed to one credential, lists the same tasks and those the page drew on it.
-  const target = { ...warmupTargetOf(list.find((record) => record.authIndex === 'b')!, 'b'), taskIds: ['pinned'] };
+  // A pinned task remains in scope only while its target selectors stay unchanged.
+  const stalePinned = task('pinned', { provider: 'claude', auth_index: 'gone', account: 'b.json' });
+  const target = {
+    ...warmupTargetOf(list.find((record) => record.authIndex === 'b')!, 'b'),
+    pinnedTasks: pinnedWarmupTasks([stalePinned]),
+  };
   expect(isTaskInScope(task('by-index', { auth_index: 'b' }), target)).toBe(true);
   expect(isTaskInScope(task('other', { auth_index: 'a', account: 'b.json', provider: 'claude' }), target)).toBe(false);
-  expect(isTaskInScope(task('pinned', { auth_index: 'gone' }), target)).toBe(true);
+  expect(isTaskInScope(stalePinned, target)).toBe(true);
+  // Editing a pinned task to target another credential removes it from the old credential's scope.
+  expect(isTaskInScope({ ...stalePinned, provider: 'codex', auth_index: 'a', account: 'a.json' }, target)).toBe(false);
+  // Re-saving a pinned task onto the scoped credential's current index keeps it in scope.
+  expect(isTaskInScope({ ...stalePinned, auth_index: 'b' }, target)).toBe(true);
 });
 
-test('a task reads its newest run', () => {
+test('a task reads its newest run and honours per-task latest_runs past the bounded history', () => {
   const latest = latestRunsByTask([
     run('r3', 't1', 'ok', '2026-10-13T08:00:00Z'),
     run('r2', 't1', 'failed', '2026-10-13T07:00:00Z'),
     run('r1', 't2', 'unknown', '2026-10-13T06:00:00Z'),
     run('r0', 't2', 'failed', '2026-10-13T09:00:00Z'),
-  ]);
+  ], {
+    t3: run('r-old-fail', 't3', 'failed', '2026-10-01T00:00:00Z', 'quota_exhausted'),
+  });
   expect(latest.get('t1')?.id).toBe('r3');
   expect(latest.get('t2')?.id).toBe('r0');
+  expect(latest.get('t3')).toMatchObject({ id: 'r-old-fail', outcome: 'failed', message: 'quota_exhausted' });
+
+  const list = records();
+  const keyA = list.find((record) => record.authIndex === 'a')!.key;
+  const fromLatest = credentialWarmupByRecord(list, {
+    tasks: [task('t-old', { auth_index: 'a' })],
+    runs: [],
+    latest_runs: { 't-old': run('r-old-fail', 't-old', 'failed', '2026-10-01T00:00:00Z', 'quota_exhausted') },
+    next: { 't-old': null },
+  });
+  expect(fromLatest.get(keyA)).toMatchObject({ state: 'failed', hasIssue: true });
+  expect([...warmupIssueKeys(fromLatest)]).toEqual([keyA]);
 });
 
 test('a credential\'s warmup reads its most urgent task, and a paused failure is history', () => {

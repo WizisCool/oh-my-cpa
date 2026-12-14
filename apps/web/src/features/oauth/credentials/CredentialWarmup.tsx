@@ -862,7 +862,9 @@ export function WarmupSettingsDrawer({ open, onClose, target }: {
   target?: WarmupCredentialTarget;
 }) {
   const t = useT();
-  const targetKey = target ? `${target.authIndex ?? ''}\u0000${target.fileName}\u0000${target.taskIds?.join(',') ?? ''}` : '';
+  const targetKey = target
+    ? `${target.authIndex ?? ''}\u0000${target.fileName}\u0000${target.pinnedTasks?.map((entry) => entry.id).join(',') ?? ''}`
+    : '';
   return (
     <AppDrawer widthKey="warmup_settings" open={open} onClose={onClose} title={t('warmup.settings')} destroyOnHidden>
       <WarmupBody key={targetKey} isActive={open} target={target} />

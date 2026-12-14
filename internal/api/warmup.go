@@ -19,6 +19,8 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
 )
 
@@ -323,22 +325,33 @@ func (h *Handler) warmupSummaryState(ctx context.Context) (warmup.StateView, err
 	return h.warmupStateViewForTasks(ctx, tasks, &catalog)
 }
 
-// warmupStoredCatalog names each task's credential with its stored quota windows. A task saved
-// without an auth index cannot be matched to a stored snapshot, so its window trigger reads as
-// waiting, which is what the full catalog says for a credential CPA no longer lists.
+// warmupStoredCatalog names each task's credential with its stored quota windows. Tasks with a
+// stale or blank auth index are resolved against locally cached auth files or stored SQLite
+// credential identities (name + provider fallback) without issuing CPA requests.
 func (h *Handler) warmupStoredCatalog(ctx context.Context, tasks []warmup.Task) warmup.Catalog {
 	catalog := warmup.Catalog{Providers: []warmup.CatalogProvider{}, TimeZone: h.warmupTimezoneName()}
+	if len(tasks) == 0 {
+		return catalog
+	}
+	resolver := h.newStoredWarmupTargetResolver(ctx)
 	type target struct{ provider, authIndex, name string }
 	targets := make([]target, 0, len(tasks))
-	seen := make(map[string]bool, len(tasks))
+	targetPos := make(map[string]int, len(tasks))
 	indices := make([]string, 0, len(tasks))
 	for _, task := range tasks {
-		idx := strings.TrimSpace(task.AuthIndex)
-		if idx == "" || seen[task.Provider+"\x00"+idx] {
+		provider, idx, name := resolver.resolve(task)
+		if idx == "" {
 			continue
 		}
-		seen[task.Provider+"\x00"+idx] = true
-		targets = append(targets, target{provider: task.Provider, authIndex: idx, name: firstNonEmpty(strings.TrimSpace(task.Account), idx)})
+		key := provider + "\x00" + idx
+		if pos, exists := targetPos[key]; exists {
+			if taskAccount := strings.TrimSpace(task.Account); taskAccount != "" && targets[pos].name == targets[pos].authIndex {
+				targets[pos].name = taskAccount
+			}
+			continue
+		}
+		targetPos[key] = len(targets)
+		targets = append(targets, target{provider: provider, authIndex: idx, name: firstNonEmpty(name, idx)})
 		indices = append(indices, idx)
 	}
 	if len(targets) == 0 {
@@ -368,6 +381,213 @@ func (h *Handler) warmupStoredCatalog(ctx context.Context, tasks []warmup.Task) 
 	return catalog
 }
 
+type storedWarmupTargetResolver struct {
+	hasLiveFiles bool
+	liveByIndex  map[string][]storedLiveAuthFile
+	liveByName   map[string][]storedLiveAuthFile
+	storedLoaded bool
+	stored       []repository.StoredOAuthIdentity
+	loadStored   func() []repository.StoredOAuthIdentity
+}
+
+type storedLiveAuthFile struct {
+	authIndex string
+	name      string
+	provider  string
+}
+
+func (h *Handler) newStoredWarmupTargetResolver(ctx context.Context) *storedWarmupTargetResolver {
+	r := &storedWarmupTargetResolver{
+		loadStored: func() []repository.StoredOAuthIdentity {
+			if h == nil || h.repo == nil {
+				return nil
+			}
+			items, err := h.repo.ListStoredOAuthIdentities(ctx, warmupInstanceID)
+			if err != nil {
+				return nil
+			}
+			return items
+		},
+	}
+	if env, ok, err := statecoord.PeekTyped(h.stateCoord, func(state projectedConfigState, _ uint64) ([]management.AuthFile, error) {
+		if state.AuthFilesUnavailable {
+			return nil, errStateSliceUnavailable
+		}
+		return management.CloneAuthFiles(state.AuthFiles), nil
+	}); ok && err == nil {
+		r.hasLiveFiles = true
+		r.liveByIndex = make(map[string][]storedLiveAuthFile, len(env.Data))
+		r.liveByName = make(map[string][]storedLiveAuthFile, len(env.Data))
+		for _, file := range env.Data {
+			idx := strings.TrimSpace(file.AuthIndex)
+			if idx == "" || file.RuntimeOnly {
+				continue
+			}
+			provider := warmupProvider(file)
+			if provider == "" {
+				continue
+			}
+			entry := storedLiveAuthFile{
+				authIndex: idx,
+				name:      firstNonEmpty(strings.TrimSpace(file.Name), idx),
+				provider:  provider,
+			}
+			r.liveByIndex[idx] = append(r.liveByIndex[idx], entry)
+			r.liveByName[entry.name] = append(r.liveByName[entry.name], entry)
+		}
+	}
+	return r
+}
+
+func (r *storedWarmupTargetResolver) ensureStored() []repository.StoredOAuthIdentity {
+	if !r.storedLoaded {
+		r.storedLoaded = true
+		if r.loadStored != nil {
+			r.stored = r.loadStored()
+		}
+	}
+	return r.stored
+}
+
+func (r *storedWarmupTargetResolver) resolve(task warmup.Task) (provider, authIndex, name string) {
+	taskProvider := strings.ToLower(strings.TrimSpace(task.Provider))
+	taskIdx := strings.TrimSpace(task.AuthIndex)
+	taskAccount := strings.TrimSpace(task.Account)
+
+	// 1. Prefer the in-memory projected CPA auth-file list when already loaded (zero CPA calls).
+	if r.hasLiveFiles {
+		if taskIdx != "" {
+			if matches := filterLiveAuthFilesByProvider(r.liveByIndex[taskIdx], taskProvider); len(matches) == 1 {
+				return firstNonEmpty(taskProvider, matches[0].provider), matches[0].authIndex, matches[0].name
+			}
+		}
+		if taskAccount != "" {
+			if matches := filterLiveAuthFilesByProvider(r.liveByName[taskAccount], taskProvider); len(matches) == 1 {
+				return firstNonEmpty(taskProvider, matches[0].provider), matches[0].authIndex, matches[0].name
+			}
+		}
+		// When live files are loaded and neither index nor account matches any live credential,
+		// avoid attaching a deleted or ambiguous credential's snapshot.
+		return taskProvider, "", taskAccount
+	}
+
+	// 2. Otherwise fall back to locally persisted SQLite identities (discovered_resources, then archived_credentials).
+	stored := r.ensureStored()
+	if len(stored) > 0 && taskAccount != "" {
+		if resolved, ok := resolveStoredOAuthIdentity(stored, taskProvider, taskIdx, taskAccount); ok {
+			return firstNonEmpty(taskProvider, warmupStoredProvider(resolved)), resolved.AuthIndex, taskAccount
+		}
+	}
+
+	return taskProvider, taskIdx, firstNonEmpty(taskAccount, taskIdx)
+}
+
+func filterLiveAuthFilesByProvider(files []storedLiveAuthFile, provider string) []storedLiveAuthFile {
+	if provider == "" || len(files) == 0 {
+		return files
+	}
+	out := make([]storedLiveAuthFile, 0, len(files))
+	for _, file := range files {
+		if file.provider == provider {
+			out = append(out, file)
+		}
+	}
+	return out
+}
+
+func warmupStoredProvider(identity repository.StoredOAuthIdentity) string {
+	for _, raw := range []string{identity.ProviderKey, identity.ProviderFamily, identity.OAuthProvider} {
+		detected := quota.DetectProvider("", raw)
+		if detected != "" && detected != "unknown" {
+			return detected
+		}
+	}
+	return ""
+}
+
+func storedIdentityMatchesProvider(identity repository.StoredOAuthIdentity, taskProvider string) bool {
+	if taskProvider == "" {
+		return true
+	}
+	if warmupStoredProvider(identity) == taskProvider {
+		return true
+	}
+	return identity.ProviderKey == taskProvider || identity.ProviderFamily == taskProvider || identity.OAuthProvider == taskProvider
+}
+
+func resolveStoredOAuthIdentity(stored []repository.StoredOAuthIdentity, taskProvider, taskIdx, taskAccount string) (repository.StoredOAuthIdentity, bool) {
+	// Active discovered auth-file rows store exact unmasked names.
+	var discExact *repository.StoredOAuthIdentity
+	var discNameMatches []repository.StoredOAuthIdentity
+	for i := range stored {
+		item := stored[i]
+		if !item.IsDiscovered || !storedIdentityMatchesProvider(item, taskProvider) {
+			continue
+		}
+		if taskIdx != "" && item.AuthIndex == taskIdx {
+			copyItem := item
+			discExact = &copyItem
+		}
+		if item.FileName == taskAccount {
+			discNameMatches = append(discNameMatches, item)
+		}
+	}
+	if discExact != nil {
+		return *discExact, true
+	}
+	if len(discNameMatches) == 1 {
+		return discNameMatches[0], true
+	}
+
+	// Archived OAuth identities record masked file names with monotonic live generations.
+	maskedAccount := security.MaskEmailAddresses(taskAccount)
+	var archMatches []repository.StoredOAuthIdentity
+	var archExact *repository.StoredOAuthIdentity
+	var maxUpdated int64
+	for i := range stored {
+		item := stored[i]
+		if item.IsDiscovered || !storedIdentityMatchesProvider(item, taskProvider) {
+			continue
+		}
+		if taskIdx != "" && item.AuthIndex == taskIdx {
+			copyItem := item
+			archExact = &copyItem
+		}
+		if item.FileName != "" && (item.FileName == taskAccount || item.FileName == maskedAccount) {
+			archMatches = append(archMatches, item)
+			if item.UpdatedAtMS > maxUpdated {
+				maxUpdated = item.UpdatedAtMS
+			}
+		}
+	}
+	if len(archMatches) == 0 {
+		if archExact != nil {
+			return *archExact, true
+		}
+		return repository.StoredOAuthIdentity{}, false
+	}
+	// Keep only the newest observed batch for this provider+name; if multiple distinct
+	// credentials share the newest timestamp under a masked email name, treat it as ambiguous.
+	// Unmasked filenames cannot collide across live auth files, so the highest live generation wins.
+	newest := make([]repository.StoredOAuthIdentity, 0, len(archMatches))
+	for _, item := range archMatches {
+		if item.UpdatedAtMS == maxUpdated {
+			newest = append(newest, item)
+		}
+	}
+	isUnmaskedExact := len(newest) > 0 && newest[0].FileName == taskAccount && !strings.Contains(newest[0].FileName, security.AccountMaskRun)
+	if len(newest) == 1 || isUnmaskedExact {
+		candidate := newest[0]
+		if taskIdx == "" || archExact == nil || candidate.AuthIndex == taskIdx || candidate.UpdatedAtMS > archExact.UpdatedAtMS || candidate.LiveGenerationSeq > archExact.LiveGenerationSeq {
+			return candidate, true
+		}
+	}
+	if archExact != nil {
+		return *archExact, true
+	}
+	return repository.StoredOAuthIdentity{}, false
+}
+
 func (h *Handler) buildWarmupStateView(ctx context.Context, catalog *warmup.Catalog) (warmup.StateView, error) {
 	tasks, err := h.repo.ListWarmupTasks(ctx, warmupInstanceID)
 	if err != nil {
@@ -382,6 +602,10 @@ func (h *Handler) warmupStateViewForTasks(ctx context.Context, tasks []warmup.Ta
 		return warmup.StateView{}, err
 	}
 	runs, err := h.repo.ListWarmupRuns(ctx, warmupInstanceID)
+	if err != nil {
+		return warmup.StateView{}, err
+	}
+	latestRuns, err := h.repo.ListLatestWarmupRuns(ctx, warmupInstanceID)
 	if err != nil {
 		return warmup.StateView{}, err
 	}
@@ -445,11 +669,12 @@ func (h *Handler) warmupStateViewForTasks(ctx context.Context, tasks []warmup.Ta
 		timeline = timeline[:warmup.MAX_TIMELINE]
 	}
 	return warmup.StateView{
-		Tasks:    tasks,
-		Runs:     runs,
-		Next:     next,
-		Timeline: timeline,
-		Catalog:  catalog,
+		Tasks:      tasks,
+		Runs:       runs,
+		LatestRuns: latestRuns,
+		Next:       next,
+		Timeline:   timeline,
+		Catalog:    catalog,
 	}, nil
 }
 

@@ -36,7 +36,13 @@ import { storeListingsByPluginId } from '../plugins/components/pluginStoreLogic'
 import { BatchActionBar } from './credentials/BatchActionBar';
 import { useCredentialRename } from './credentials/useCredentialRename';
 import { WarmupSettingsDrawer } from './credentials/CredentialWarmup';
-import { credentialWarmupByRecord, warmupIssueKeys, warmupTargetOf, type WarmupCredentialTarget } from './credentials/warmupStatus';
+import {
+  credentialWarmupByRecord,
+  pinnedWarmupTasks,
+  warmupIssueKeys,
+  warmupTargetOf,
+  type WarmupCredentialTarget,
+} from './credentials/warmupStatus';
 import { oauthProviderChoices } from './oauthProviderLogic';
 import { providerDisplayName } from '../../shared/types/providerMetadata';
 import { CredentialQuotaBody } from '../quota/CredentialQuotaBody';
@@ -666,8 +672,8 @@ export const OAuthManagementPage: React.FC = () => {
     warmup: (record) => warmupByRecord.get(record.key),
     onManageWarmup: (record) => {
       if (hasActiveOverlay) return;
-      const taskIds = warmupByRecord.get(record.key)?.tasks.map((item) => item.task.id);
-      setWarmupTarget({ ...warmupTargetOf(record, maskedCredentialLabel(record)), taskIds });
+      const matched = warmupByRecord.get(record.key)?.tasks.map((item) => item.task) ?? [];
+      setWarmupTarget({ ...warmupTargetOf(record, maskedCredentialLabel(record)), pinnedTasks: pinnedWarmupTasks(matched) });
       setIsWarmupSettingsOpen(true);
     },
   };
@@ -840,6 +846,9 @@ export const OAuthManagementPage: React.FC = () => {
       )}
       {quotaQuery.isError && (
         <LoadFailure className={styles['diagnostic-bar']} tone="warning" title={t('omc.quota_read_failed')} error={quotaQuery.error} onRetry={() => void quotaQuery.refetch()} />
+      )}
+      {warmupQuery.isError && (
+        <LoadFailure className={styles['diagnostic-bar']} tone="warning" title={t('warmup.load_failed')} error={warmupQuery.error} onRetry={() => void warmupQuery.refetch()} />
       )}
       {pluginsQuery.isError && (
         <LoadFailure

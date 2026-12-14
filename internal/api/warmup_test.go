@@ -21,6 +21,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
 )
@@ -1867,5 +1868,174 @@ func TestWarmupMutationsAndRunsPublishStateSync(t *testing.T) {
 	}
 	if got := countWarmupSyncs(); got != 1 {
 		t.Fatalf("delete published %d warmup syncs, want 1", got)
+	}
+}
+
+func TestWarmupLatestRunsSurviveGlobalHistoryCap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	handler := newWarmupHandler(t, &warmupFixture{provider: "claude"})
+
+	// One task has an older failure; five noisier tasks push 250 newer runs ahead of it.
+	quietTask := warmup.Task{
+		ID: "task-quiet", Name: "Quiet", Enabled: true, Provider: "claude",
+		AuthIndex: "exact-claude", Account: "claude.json",
+		Trigger: warmup.Trigger{Kind: "daily", Time: "08:00", TimeZone: "UTC"},
+	}
+	if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, quietTask, 1); err != nil {
+		t.Fatal(err)
+	}
+	quietFailure := warmup.Run{
+		ID: "run-quiet-fail", TaskID: quietTask.ID, TaskName: quietTask.Name,
+		At: "2026-10-01T00:00:00.000Z", Outcome: "failed", Source: "schedule",
+		Provider: "claude", AuthIndex: "exact-claude", Account: "claude.json",
+		Model: "claude-haiku-4-5", Message: "quota_exhausted",
+	}
+	if err := handler.repo.WriteWarmupRun(ctx, warmupInstanceID, quietFailure); err != nil {
+		t.Fatal(err)
+	}
+
+	baseTime := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
+	for i := range 5 {
+		noisyID := fmt.Sprintf("task-noisy-%d", i)
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, warmup.Task{
+			ID: noisyID, Name: noisyID, Enabled: true, Provider: "claude",
+			AuthIndex: "exact-claude", Account: "claude.json",
+			Trigger: warmup.Trigger{Kind: "every", Hours: 1, Anchor: "2026-10-10T00:00:00Z"},
+		}, int64(i+2)); err != nil {
+			t.Fatal(err)
+		}
+		for j := range 50 {
+			at := baseTime.Add(time.Duration(i*50+j) * time.Minute)
+			if err := handler.repo.WriteWarmupRun(ctx, warmupInstanceID, warmup.Run{
+				ID: fmt.Sprintf("run-%d-%d", i, j), TaskID: noisyID, TaskName: noisyID,
+				At: warmup.FormatISO(at), Outcome: "ok", Source: "schedule",
+				Provider: "claude", AuthIndex: "exact-claude", Account: "claude.json",
+				Model: "claude-haiku-4-5",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	summary, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summary.Runs) != 200 {
+		t.Fatalf("bounded Runs len = %d, want 200", len(summary.Runs))
+	}
+	for _, run := range summary.Runs {
+		if run.TaskID == quietTask.ID {
+			t.Fatalf("expected quiet task run to be pushed past global 200-run cap")
+		}
+	}
+	got, ok := summary.LatestRuns[quietTask.ID]
+	if !ok || got.ID != quietFailure.ID || got.Outcome != "failed" || got.Message != "quota_exhausted" {
+		t.Fatalf("LatestRuns[%s] = %+v (ok=%v), want %+v", quietTask.ID, got, ok, quietFailure)
+	}
+}
+
+func TestWarmupSummaryResolvesFallbackCredentialsWithoutAskingCPA(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := &warmupFixture{provider: "claude"}
+	handler := newWarmupHandler(t, fixture)
+
+	// Store a fresh quota snapshot under the current auth_index ("exact-claude") for claude.json.
+	client, err := handler.capabilityClient(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := client.AuthFiles(ctx)
+	if err != nil || len(files.Files) != 1 {
+		t.Fatalf("auth files = %+v err=%v", files, err)
+	}
+	liveFile := files.Files[0]
+	if outcome := handler.refreshWarmupQuota(ctx, client, liveFile); outcome != warmupQuotaRefreshed {
+		t.Fatalf("quota refresh outcome = %v", outcome)
+	}
+
+	// Write two window tasks: one with a stale auth_index and one with a blank auth_index,
+	// both naming the credential by its file name.
+	staleTask := warmup.Task{
+		ID: "task-stale", Name: "Stale index", Enabled: true, Provider: "claude",
+		AuthIndex: "stale-claude-old", Account: liveFile.Name,
+		Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"},
+	}
+	blankTask := warmup.Task{
+		ID: "task-blank", Name: "Blank index", Enabled: true, Provider: "claude",
+		AuthIndex: "", Account: liveFile.Name,
+		Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"},
+	}
+	if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, staleTask, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, blankTask, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	full, err := handler.warmupState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Next[staleTask.ID] == nil || full.Next[blankTask.ID] == nil {
+		t.Fatalf("full state next = %+v, want non-nil due times", full.Next)
+	}
+
+	cpaRequests := func() int {
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		return fixture.cpaRequests
+	}
+
+	// 1. SQLite archived_credentials fallback: old generation stale-claude-old superseded by exact-claude.
+	if err := handler.repo.UpsertArchivedCredentials(ctx, warmupInstanceID, []repository.ArchivedCredential{
+		{
+			AuthIndex: "stale-claude-old", Kind: "oauth", ProviderKey: "claude", ProviderFamily: "claude",
+			FileName: liveFile.Name, UpdatedAtMS: 1000,
+		},
+		{
+			AuthIndex: liveFile.AuthIndex, Kind: "oauth", ProviderKey: "claude", ProviderFamily: "claude",
+			FileName: liveFile.Name, UpdatedAtMS: 2000,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := cpaRequests()
+	summary, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := cpaRequests(); after != before {
+		t.Fatalf("archived fallback summary asked CPA %d times", after-before)
+	}
+	if !reflect.DeepEqual(summary.Next, full.Next) {
+		t.Fatalf("archived fallback next = %+v, want %+v", summary.Next, full.Next)
+	}
+
+	// 2. Ready stateCoord cached AuthFiles fallback: resolves without touching CPA.
+	coord := statecoord.New(statecoord.Options[projectedConfigState]{
+		Load: func(context.Context) (projectedConfigState, error) {
+			return projectedConfigState{AuthFiles: []management.AuthFile{liveFile}}, nil
+		},
+		Clone: cloneProjectedConfigState,
+	})
+	t.Cleanup(func() { _ = coord.Close(context.Background()) })
+	if err := coord.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	handler.stateCoord = coord
+
+	before = cpaRequests()
+	summaryCoord, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := cpaRequests(); after != before {
+		t.Fatalf("stateCoord fallback summary asked CPA %d times", after-before)
+	}
+	if !reflect.DeepEqual(summaryCoord.Next, full.Next) {
+		t.Fatalf("stateCoord fallback next = %+v, want %+v", summaryCoord.Next, full.Next)
 	}
 }

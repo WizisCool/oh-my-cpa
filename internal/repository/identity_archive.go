@@ -720,6 +720,93 @@ func (r *Repository) mergeQuotaSnapshotFallbacks(
 	}
 }
 
+// StoredOAuthIdentity captures locally stored OAuth credential metadata used to resolve
+// task targets against stored snapshots without issuing CPA requests.
+type StoredOAuthIdentity struct {
+	AuthIndex         string
+	FileName          string
+	ProviderKey       string
+	OAuthProvider     string
+	ProviderFamily    string
+	IsDiscovered      bool
+	LiveGenerationSeq int64
+	UpdatedAtMS       int64
+}
+
+// ListStoredOAuthIdentities returns non-missing discovered auth-file rows followed by
+// non-ambiguous archived OAuth credential rows (ordered newest live generation first).
+func (r *Repository) ListStoredOAuthIdentities(ctx context.Context, instanceID string) ([]StoredOAuthIdentity, error) {
+	if r == nil || r.SQL() == nil || strings.TrimSpace(instanceID) == "" {
+		return nil, nil
+	}
+	out := make([]StoredOAuthIdentity, 0)
+
+	discRows, err := r.SQL().QueryContext(ctx, `
+		SELECT COALESCE(TRIM(cpa_auth_index), ''),
+		       COALESCE(TRIM(cpa_resource_name), ''),
+		       COALESCE(TRIM(cpa_driver), ''),
+		       COALESCE(TRIM(protocol_driver), ''),
+		       last_seen_at
+		FROM discovered_resources
+		WHERE instance_id = ?
+		  AND cpa_resource_type = 'auth-file'
+		  AND status <> 'missing'
+		  AND COALESCE(TRIM(cpa_auth_index), '') <> ''
+		ORDER BY last_seen_at DESC, updated_at DESC, cpa_auth_index DESC`, instanceID)
+	if err != nil {
+		return nil, fmt.Errorf("list discovered oauth identities: %w", err)
+	}
+	for discRows.Next() {
+		var authIndex, fileName, driver, proto string
+		var lastSeen int64
+		if scanErr := discRows.Scan(&authIndex, &fileName, &driver, &proto, &lastSeen); scanErr != nil {
+			discRows.Close()
+			return nil, fmt.Errorf("scan discovered oauth identity: %w", scanErr)
+		}
+		out = append(out, StoredOAuthIdentity{
+			AuthIndex:      authIndex,
+			FileName:       fileName,
+			ProviderKey:    strings.ToLower(driver),
+			ProviderFamily: strings.ToLower(firstNonEmptyArchive(proto, driver)),
+			IsDiscovered:   true,
+			UpdatedAtMS:    lastSeen * 1000,
+		})
+	}
+	if errRows := discRows.Err(); errRows != nil {
+		discRows.Close()
+		return nil, fmt.Errorf("iterate discovered oauth identities: %w", errRows)
+	}
+	discRows.Close()
+
+	archRows, err := r.SQL().QueryContext(ctx, `
+		SELECT auth_index, file_name, provider_key, oauth_provider, provider_family,
+		       live_generation_seq, updated_at_ms
+		FROM archived_credentials
+		WHERE instance_id = ?
+		  AND kind = 'oauth'
+		  AND is_ambiguous = 0
+		  AND COALESCE(TRIM(auth_index), '') <> ''
+		ORDER BY live_generation_seq DESC, updated_at_ms DESC, auth_index DESC`, instanceID)
+	if err != nil {
+		return nil, fmt.Errorf("list archived oauth identities: %w", err)
+	}
+	defer archRows.Close()
+	for archRows.Next() {
+		var item StoredOAuthIdentity
+		if scanErr := archRows.Scan(
+			&item.AuthIndex, &item.FileName, &item.ProviderKey, &item.OAuthProvider,
+			&item.ProviderFamily, &item.LiveGenerationSeq, &item.UpdatedAtMS,
+		); scanErr != nil {
+			return nil, fmt.Errorf("scan archived oauth identity: %w", scanErr)
+		}
+		out = append(out, item)
+	}
+	if errRows := archRows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate archived oauth identities: %w", errRows)
+	}
+	return out, nil
+}
+
 func firstNonEmptyArchive(values ...string) string {
 	for _, value := range values {
 		if trimmed := strings.TrimSpace(value); trimmed != "" {
