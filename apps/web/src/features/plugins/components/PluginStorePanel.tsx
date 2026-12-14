@@ -184,6 +184,10 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
     available: t('plugin.filter_available'),
     updates: t('plugin.filter_updates'),
   };
+  const filterOptions = PLUGIN_STORE_FILTERS.map((value) => ({
+    value,
+    label: <FilterOption label={filterLabels[value]} count={counts[value]} />,
+  }));
   const sectionTitle = (section: StoreSection) => {
     if (section.kind === 'omc') return t('plugin.omc_section_title');
     if (section.kind === 'omc-community') return t('plugin.omc_community_section_title');
@@ -282,20 +286,17 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
             <Select
               className={styles['source-select']}
               value={filter}
-              onChange={(value: PluginStoreFilter) => setFilter(value)}
+              onChange={setFilter}
               aria-label={t('plugin.filter_label')}
-              options={PLUGIN_STORE_FILTERS.map((value) => ({ value, label: <FilterOption label={filterLabels[value]} count={counts[value]} /> }))}
+              options={filterOptions}
             />
           ) : (
             <Segmented
               className={styles['store-filters']}
               value={filter}
-              onChange={(value) => setFilter(value as PluginStoreFilter)}
+              onChange={setFilter}
               aria-label={t('plugin.filter_label')}
-              options={PLUGIN_STORE_FILTERS.map((value) => ({
-                value,
-                label: <span className={styles['filter-option']}>{filterLabels[value]}<Count size="small">{counts[value]}</Count></span>,
-              }))}
+              options={filterOptions}
             />
           )}
           {tag && (
