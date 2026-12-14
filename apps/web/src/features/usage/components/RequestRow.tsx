@@ -231,14 +231,12 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
           archive,
         );
 
-    // Which of the provider's keys answered this request. The server resolves it
-    // from CPA's credential lists and omits it when the credential cannot be
-    // identified, so an absent value prints no line at all rather than a guess.
-    // An OAuth credential has no provider key - its second line names the masked
-    // account instead - so the mask is confined to API-key credentials, and is
-    // re-rendered here from whatever arrived: this surface can then never print a
-    // credential even if a future response carried one.
-    const providerKeyMask = providerInfo.isOAuth ? '' : maskKeyText(event.provider_key_mask);
+    // File-backed credentials (OAuth and file-backed API-key plugins) name their
+    // credential profile on the second line; configured API-key providers print
+    // the server-resolved key mask instead (re-rendered here so this surface can
+    // never print an unmasked secret even if a future response carried one).
+    const isFileBackedCredential = providerInfo.isOAuth || Boolean(providerInfo.isFileCredential);
+    const providerKeyMask = isFileBackedCredential ? '' : maskKeyText(event.provider_key_mask);
 
     // 2. Cache rate calculation, plus its stop on the 0–100% colour scale.
     //    The scale stops are design tokens; the badge mixes them in OKLCH via
@@ -373,7 +371,7 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
                 </Tag>
               )}
             </div>
-            {providerInfo.isOAuth && providerInfo.credential && (
+            {isFileBackedCredential && providerInfo.credential && (
               <span
                 className="req-provider-credential"
                 data-request-tooltip={providerInfo.credential}

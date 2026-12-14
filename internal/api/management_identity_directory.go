@@ -134,7 +134,7 @@ type IdentityProviderDTO struct {
 	KeyConfigured bool     `json:"key_configured"`
 }
 
-// IdentityCredentialDTO is the secret-free OAuth credential entry returned by the unified identity directory.
+// IdentityCredentialDTO is the secret-free credential entry returned by the unified identity directory.
 type IdentityCredentialDTO struct {
 	Name          string `json:"name"`
 	AuthIndex     string `json:"auth_index,omitempty"`
@@ -145,6 +145,7 @@ type IdentityCredentialDTO struct {
 	ProjectID     string `json:"project_id,omitempty"`
 	DisplayName   string `json:"display_name,omitempty"`
 	Disabled      bool   `json:"disabled"`
+	RuntimeOnly   bool   `json:"runtime_only,omitempty"`
 }
 
 // IdentityCatalogStatusDTO reports whether each live upstream source responded,
@@ -421,7 +422,7 @@ func (h *Handler) observeAuthFileIdentities(ctx context.Context, files []managem
 		emitted[idx] = true
 		isAmb := indexClaims[idx] > 1
 		fileType := strings.TrimSpace(file.Type)
-		if strings.EqualFold(fileType, "oauth") {
+		if strings.EqualFold(fileType, "oauth") || strings.EqualFold(fileType, "apikey") || strings.EqualFold(fileType, "api_key") {
 			fileType = ""
 		}
 		providerKey := strings.ToLower(strings.TrimSpace(firstNonEmpty(file.Provider, fileType)))
@@ -813,6 +814,7 @@ func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http
 					ProjectID:     item.ProjectID,
 					DisplayName:   item.DisplayName,
 					Disabled:      item.Disabled,
+					RuntimeOnly:   item.RuntimeOnly,
 				})
 			}
 		})

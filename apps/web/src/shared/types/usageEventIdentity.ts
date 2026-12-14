@@ -25,6 +25,8 @@ export type CredentialFile = {
   display_name?: string;
   /** True when synthesized from the persistent archive rather than a live CPA auth file. */
   is_archived?: boolean;
+  /** True for runtime-only entries CPA synthesizes without a backing auth file. */
+  runtime_only?: boolean;
 };
 
 export type CredentialIndex = ReadonlyMap<string, CredentialFile | null>;
@@ -200,11 +202,27 @@ export function indexCredentialFiles(
  * an identity CPA reports for the credential. The two are separate on purpose: a mask
  * is not unique, so making it the bucket would merge two accounts into one group.
  */
+function isAuthKindLiteral(value: string | undefined): boolean {
+  const normalized = value?.trim().toLowerCase() || '';
+  return normalized === 'oauth' || normalized === 'apikey' || normalized === 'api_key';
+}
+
 function matchingCredential(event: UsageEvent, files: CredentialIndex): CredentialFile | undefined {
   const file = event.auth_index ? files.get(event.auth_index) : undefined;
   if (!file) return undefined;
-  const provider = (file.provider || (file.type?.toLowerCase() === 'oauth' ? '' : file.type) || '').toLowerCase();
+  const provider = (file.provider || (isAuthKindLiteral(file.type) ? '' : file.type) || '').toLowerCase();
   return !provider || !event.provider || provider === event.provider.toLowerCase() ? file : undefined;
+}
+
+function matchesFileResource(file: CredentialFile | undefined, resourceName: string): boolean {
+  const fileMatchName = file?.is_archived ? (file.archived_file_name || '') : (file?.name || '');
+  return Boolean(
+    resourceName && fileMatchName.trim() && (
+      file?.is_archived
+        ? matchesArchivedFileName(fileMatchName, resourceName)
+        : fileMatchName.trim() === resourceName
+    ),
+  );
 }
 
 export function resolveCredential(event: UsageEvent, files: CredentialIndex): CredentialIdentity {
@@ -224,21 +242,14 @@ export function resolveCredential(event: UsageEvent, files: CredentialIndex): Cr
     const displayName = shownName || maskCredentialIdentities(name, maskFile);
     return { name, ...(displayName !== name ? { displayName } : {}), kind };
   };
-  const resourceName = event.resource_name?.trim();
-  const fileMatchName = file?.is_archived ? (file.archived_file_name || '') : (file?.name || '');
-  const isFileOfResource = Boolean(
-    resourceName && fileMatchName.trim() && (
-      file?.is_archived
-        ? matchesArchivedFileName(fileMatchName, resourceName)
-        : fileMatchName.trim() === resourceName
-    ),
-  );
+  const resourceName = event.resource_name?.trim() || '';
+  const isFileOfResource = matchesFileResource(file, resourceName);
   if (resourceName)
     // A resource names the file CPA recorded, so the live file's own name must match it
     // before the operator's name for that file can stand in for the resource's label.
     return identity(resourceName, 'resource', isFileOfResource ? credentialTitle(file) : '');
   if (file)
-    return identity(file.name, 'current_file', credentialTitle(file));
+    return identity(file.name, 'current_file', credentialTitle(file) || (file.is_archived ? credentialFileName(file) : ''));
   if (event.auth_index?.trim()) return identity(event.auth_index.trim(), 'index', '');
   if (event.source?.trim()) return identity(event.source.trim(), 'source', '');
   return { kind: 'unknown' };
@@ -387,15 +398,21 @@ export function createServingProviderResolver(
 
 export interface ResolvedProviderInfo extends BrandMark {
   isOAuth: boolean;
+  /**
+   * True when the credential came from a file-backed auth file (OAuth or
+   * file-backed API-key plugin credential) rather than a configured API-key list.
+   */
+  isFileCredential?: boolean;
   iconId: string;
   /** Logo the plugin owning this provider publishes, which outranks the catalog mark. */
   logo?: string;
   /** The provider's name, for every credential type. */
   title: string;
   /**
-   * Which OAuth credential answered, as the line under the provider: the masked
-   * account, else its file. An API-key provider's credential is the masked key the
-   * record carries, which the surfaces render from the record themselves.
+   * Which credential answered, as the line under the provider: the operator's
+   * credential name, masked account, or file name for a file-backed credential,
+   * or an archived key mask. A live configured API-key provider's credential is
+   * the masked key the record carries, which surfaces render from the record itself.
    */
   credential?: string;
   authFile?: string;
@@ -420,28 +437,35 @@ export function resolveProviderInfo(
   pluginLogos: PluginOAuthLogos = {},
   /** The provider catalog could not be read, so a recorded label is not yet proven either way. */
   isProviderCatalogUnknown = false,
-  /** Titles plugins give the OAuth providers they register. */
+  /** Titles plugins give the auth providers they register. */
   pluginTitles?: ReadonlyMap<string, string>,
   multiPortalKeys?: ReadonlySet<string>,
   archive?: ProviderResolutionArchive,
 ): ResolvedProviderInfo {
   const file = matchingCredential(event, credentials);
+  const authType = event.auth_type?.trim().toLowerCase() || '';
+  const isExplicitApiKey = authType === 'apikey' || authType === 'api_key';
   const isOAuth =
-    event.auth_type?.toLowerCase() === 'oauth' ||
-    file?.type?.toLowerCase() === 'oauth' ||
-    Boolean(file?.oauth_provider || file?.email || file?.project_id || file?.masked_account || file?.is_archived);
+    authType === 'oauth' ||
+    (!isExplicitApiKey && (
+      file?.type?.toLowerCase() === 'oauth' ||
+      Boolean(file?.oauth_provider || file?.email || file?.project_id || file?.masked_account || file?.is_archived)
+    ));
 
-  if (isOAuth) {
-    // A credential file may say only that it is an OAuth file. That is how it
-    // authenticates, not who it belongs to, so the record's own provider names
+  const resolveFileCredential = (asOAuth: boolean): ResolvedProviderInfo => {
+    // A credential file may say only how it authenticates (for example "oauth"
+    // or "apikey"), not who it belongs to, so the record's own provider names
     // the cell before it does.
-    const fileType = file?.type?.toLowerCase() === 'oauth' ? '' : file?.type;
-    const providerFamily = (file?.provider || fileType || event.provider || file?.type || 'oauth').toLowerCase();
+    const fileType = isAuthKindLiteral(file?.type) ? '' : file?.type;
+    const providerFamily = (file?.provider || fileType || event.provider || file?.type || (asOAuth ? 'oauth' : 'unknown')).toLowerCase();
     // The portal that issued the credential is part of its identity, resolved here with the
     // record that carries it rather than left for each surface to re-derive.
     const identity = credentialBrandIdentity(providerFamily, file, multiPortalKeys, [file?.provider, fileType, event.provider]);
     const mark = resolveCredentialMark(identity, pluginLogos);
-    const account = file?.email || file?.project_id;
+    const resourceName = event.resource_name?.trim() || '';
+    const account = !resourceName || matchesFileResource(file, resourceName)
+      ? (file?.email || file?.project_id)
+      : undefined;
     const credIdentity = resolveCredential(event, credentials);
     const fileName = credIdentity.displayName || credIdentity.name || event.source || '';
 
@@ -453,19 +477,24 @@ export function resolveProviderInfo(
     // and portals without naming metadata retain the credential-family label.
     const displayProvider = identity.provider;
     const providerLabel = knownProviderDisplayName(displayProvider, pluginTitles) || providerDisplayName(providerFamily, pluginTitles);
-    // The account is the one display value masking must reach here: the API-key half
-    // of the same line is already a server-side mask, and a request record carries no
-    // reveal, so this is the only form the row can print.
-    const credential = credentialTitle(file) || fileName || event.resource_name?.trim() || event.auth_index?.trim() || undefined;
+    // Rely on resolveCredential's already-masked, resource-guarded label so a historical
+    // record whose resource_name no longer matches a renamed live file at the same auth_index
+    // never adopts the new file's display_name.
+    const credential = fileName || event.resource_name?.trim() || event.auth_index?.trim() || undefined;
 
     return {
-      isOAuth: true,
+      isOAuth: asOAuth,
+      ...(file ? { isFileCredential: true } : {}),
       ...mark,
       title: providerLabel,
       credential,
       authFile: fileName,
       accountIdentity: account || undefined,
     };
+  };
+
+  if (isOAuth) {
+    return resolveFileCredential(true);
   }
 
   const lookup = createProviderLookup(configuredProviders)(event.provider, event.auth_index);
@@ -485,6 +514,16 @@ export function resolveProviderInfo(
       ...resolveProviderMark({ ...matched, family: matched.family || event.provider || '', name: providerName, aliases: [event.provider] }, sources),
       title: providerName,
       authFile: fileName,
+    };
+  }
+
+  // File-backed non-OAuth credentials (for example API-key plugin auth files on CPA v8.1.25+)
+  // live in CPA's auth-file list rather than config.yaml; resolve their profile, plugin title,
+  // and brand mark while preserving isOAuth: false when no configured provider claimed the record.
+  if (lookup.kind === 'unclaimed' && file && !file.runtime_only) {
+    return {
+      ...resolveFileCredential(false),
+      isIdentityUnknown: isProviderCatalogUnknown,
     };
   }
 

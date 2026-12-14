@@ -202,9 +202,9 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
   const providerInfo = event
     ? resolveProviderInfo(event, credentials, providerIcons, configuredProviders, pluginLogos, isProviderCatalogUnknown, pluginTitles, multiPortalKeys, archive)
     : undefined;
-  // The overview names the credential the way the list's provider cell does: an OAuth account,
-  // else the provider key that answered, else whatever identifies the credential at all.
-  const answeringCredential = providerInfo?.isOAuth
+  // The overview names the credential the way the list's provider cell does: a file-backed
+  // credential profile, else the provider key that answered, else whatever identifies the credential at all.
+  const answeringCredential = providerInfo?.isOAuth || providerInfo?.isFileCredential
     ? providerInfo.credential || credentialLabel
     : providerKeyMask || credentialLabel;
   const section = (

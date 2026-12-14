@@ -48,7 +48,7 @@ export function targetIdentity(event: UsageEvent, sources: IdentitySources): Tar
     sources.multiPortalKeys,
     sources.archive,
   );
-  const credential = info.isOAuth
+  const credential = info.isOAuth || info.isFileCredential
     ? info.credential ?? ''
     : maskKeyText(event.provider_key_mask) || info.credential || event.auth_index?.trim() || '';
   return { title: info.title || event.provider || '—', credential, iconId: info.iconId, logo: info.logo, fallbackIconId: info.fallbackIconId, providerKeys: info.providerKeys, isIdentityUnknown: info.isIdentityUnknown };

@@ -612,9 +612,9 @@ test('usage event view', () => {
   assert.deepEqual(rejectedEventParams(new URLSearchParams('cost_min=0.1&cost_max=0.09')), ['cost']);
   // A large but representable bound is applied, not reported.
   assert.deepEqual(rejectedEventParams(new URLSearchParams('tokens_min=999999999999')), []);
+});
 
-
-
+test('usage event view preferences, grouping, filter draft, and cache scales', () => {
   // Usage events view preference parsing and validation tests
   assert.equal(USAGE_EVENTS_VIEW_PREFERENCE, 'usage_events_view');
   assert.equal(parseUsageEventsView(null), undefined);
@@ -1194,12 +1194,30 @@ test('usage event view', () => {
   assert.ok(weights.every((weight, index) => index === 0 || weight < weights[index - 1]), `monotonic yellow→green: ${weights}`);
   // Red must never appear on the scale: a low hit rate is not a failure.
   assert.ok([0, 25, 50, 75, 100].every((rate) => !cacheScaleMix(rate).from.includes('red') && !cacheScaleMix(rate).to.includes('red')));
+});
 
+test('usage event provider info and serving resolution', () => {
+  const unbound = {
+    id: 1,
+    timestamp_ms: 1_700_000_000_000,
+    provider: 'openai',
+    auth_index: 'auth-1',
+    resource_name: null,
+    source: 'hmac:source-identifier',
+    model: 'gpt-5',
+    tokens: { input: 100, output: 50, reasoning: 0, cached: 0, cache_read: 0, cache_creation: 0, total: 150 },
+  } as UsageEvent;
+  const namedAfterAccount = indexCredentialFiles([
+    { name: 'codex-owner@example.com.json', auth_index: 'auth-1', provider: 'openai', type: 'oauth', email: 'owner@example.com' },
+  ]);
+  const customNamed = indexCredentialFiles([
+    { name: 'current.json', auth_index: 'auth-1', provider: 'openai', display_name: 'Team seat' },
+  ]);
 
   // Provider info resolution tests
   const credFiles = indexCredentialFiles([
     { name: 'oauth-claude.json', auth_index: 'auth-oauth', provider: 'claude', type: 'oauth', email: 'user@example.com' },
-    { name: 'apiKey-custom.json', auth_index: 'auth-apikey', provider: 'openai' },
+    { name: 'apiKey-custom.json', auth_index: 'auth-apikey', provider: 'openai', runtime_only: true },
   ]);
 
   const oauthEvent = {
@@ -1549,8 +1567,9 @@ test('usage event view', () => {
   assert.equal(servingResolver(''), undefined);
   assert.equal(servingResolver(null), undefined);
   assert.equal(createServingProviderResolver([])('key-claude-01'), undefined, 'an unread catalog claims nothing');
+});
 
-
+test('usage event timing, transport, fast tier, columns, and scales', () => {
   // Timing visibility and request mode do not depend on a guessed throughput threshold.
   assert.equal(hasMeasurableTTFT(undefined), false);
   for (const [latency_ms, ttft_ms, expected] of [[31251, 4423, true], [61275, 61258, true], [10000, 10000, false], [10000, 10500, false]] as const) {
@@ -2158,4 +2177,214 @@ test('archived providers and credentials preserve names, custom marks, portals, 
   });
   assert.equal(Object.getPrototypeOf(logosDict), null);
   assert.equal(logosDict['constructor'], 'data:image/svg+xml,%3Csvg/%3E');
+});
+
+test('file-backed API-key plugin credentials keep isOAuth false while resolving profile, title, and mark', () => {
+  const zaiLogo = 'https://cdn.example.test/zai.svg';
+  const zaiCnLogo = 'https://cdn.example.test/zai-cn.svg';
+  const plugins = [{
+    id: 'zai',
+    configured: true,
+    registered: true,
+    enabled: true,
+    effective_enabled: true,
+    supports_oauth: true,
+    oauth_providers: ['zai', 'zai-cn'],
+    logo: zaiLogo,
+    metadata: { name: 'Z.ai Suite' },
+    oauth_provider_entries: [
+      { identifier: 'zai', name: 'Z.ai', logo: zaiLogo },
+      { identifier: 'zai-cn', name: 'Z.ai CN', logo: zaiCnLogo },
+    ],
+    config_fields: [],
+  }];
+  const pluginLogos = pluginOAuthProviderLogos(plugins);
+  const pluginTitles = pluginOAuthProviderTitles(plugins);
+  const multiPortalKeys = pluginMultiPortalKeys(plugins);
+  const files = [
+    { name: 'zai-work.json', auth_index: 'idx-zai-work', provider: 'zai', type: 'zai', display_name: 'Work Plan' },
+    { name: 'zai-personal.json', auth_index: 'idx-zai-personal', provider: 'zai', type: 'apikey' },
+    { name: 'zai-cn.json', auth_index: 'idx-zai-cn', provider: 'zai', type: 'zai', oauth_provider: 'zai-cn', display_name: 'CN Plan' },
+    { name: 'config-runtime.json', auth_index: 'idx-runtime', provider: 'zai', type: 'zai', runtime_only: true },
+  ];
+  const archived = [
+    {
+      auth_index: 'idx-zai-deleted-named',
+      kind: 'oauth' as const,
+      provider_key: 'zai',
+      provider_family: 'zai',
+      file_name: 'zai-retired.json',
+      display_name: 'Retired Plan',
+    },
+    {
+      auth_index: 'idx-zai-deleted-unnamed',
+      kind: 'oauth' as const,
+      provider_key: 'zai',
+      provider_family: 'zai',
+      file_name: 'zai-legacy.json',
+    },
+  ];
+  const credentials = indexCredentialFiles(files, archived);
+  const resolve = (
+    event: Partial<UsageEvent>,
+    configuredProviders: { id: string; name: string; family?: string; auth_index?: string; auth_indexes?: string[] }[] = [],
+  ) => resolveProviderInfo(
+    event as UsageEvent,
+    credentials,
+    {},
+    configuredProviders,
+    pluginLogos,
+    false,
+    pluginTitles,
+    multiPortalKeys,
+  );
+
+  // Live file-backed API-key plugin credential on CPA v8.1.25+ (`auth_type: "apikey"`).
+  const named = resolve({ provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work', source: 'zai-work.json' });
+  assert.equal(named.isOAuth, false);
+  assert.equal(named.isFileCredential, true);
+  assert.equal(named.title, 'Z.ai');
+  assert.equal(named.credential, 'Work Plan');
+  assert.equal(named.logo, zaiLogo);
+  assert.equal(named.authFile, 'Work Plan');
+
+  // Unnamed auth file with `type: "apikey"` still matches provider and falls back to file name.
+  const unnamed = resolve({ provider: 'zai', auth_type: 'api_key', auth_index: 'idx-zai-personal' });
+  assert.equal(unnamed.isOAuth, false);
+  assert.equal(unnamed.isFileCredential, true);
+  assert.equal(unnamed.title, 'Z.ai');
+  assert.equal(unnamed.credential, 'zai-personal.json');
+  assert.equal(unnamed.logo, zaiLogo);
+
+  // Explicit `auth_type: "apikey"` stays non-OAuth even when the auth file names a portal.
+  const portal = resolve({ provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-cn' });
+  assert.equal(portal.isOAuth, false);
+  assert.equal(portal.isFileCredential, true);
+  assert.equal(portal.title, 'Z.ai CN');
+  assert.equal(portal.credential, 'CN Plan');
+  assert.equal(portal.logo, zaiCnLogo);
+
+  // Credential facet lookups omit `auth_type` and still resolve the file-backed brand mark.
+  const facet = resolve({ provider: 'zai', auth_index: 'idx-zai-work' });
+  assert.equal(facet.isOAuth, false);
+  assert.equal(facet.isFileCredential, true);
+  assert.equal(facet.logo, zaiLogo);
+  assert.equal(facet.title, 'Z.ai');
+
+  // Deleted (archived) file-backed API-key credentials keep `isOAuth: false` and retain labels/filenames.
+  const deletedNamed = resolve({ provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-deleted-named' });
+  assert.equal(deletedNamed.isOAuth, false);
+  assert.equal(deletedNamed.isFileCredential, true);
+  assert.equal(deletedNamed.title, 'Z.ai');
+  assert.equal(deletedNamed.credential, 'Retired Plan');
+  assert.equal(deletedNamed.logo, zaiLogo);
+
+  const deletedUnnamed = resolve({ provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-deleted-unnamed' });
+  assert.equal(deletedUnnamed.isOAuth, false);
+  assert.equal(deletedUnnamed.isFileCredential, true);
+  assert.equal(deletedUnnamed.title, 'Z.ai');
+  assert.equal(deletedUnnamed.credential, 'zai-legacy.json');
+
+  // Live configured provider claims and ambiguous live claims still take precedence over auth files.
+  const claimed = resolve(
+    { provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work' },
+    [{ id: 'zai-0', name: 'Configured Z.ai', family: 'zai', auth_indexes: ['idx-zai-work'] }],
+  );
+  assert.equal(claimed.isOAuth, false);
+  assert.equal(claimed.isFileCredential, undefined);
+  assert.equal(claimed.title, 'Configured Z.ai');
+  assert.equal(claimed.credential, undefined);
+
+  const ambiguous = resolve(
+    { provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work' },
+    [
+      { id: 'zai-0', name: 'Configured A', family: 'zai', auth_indexes: ['idx-zai-work'] },
+      { id: 'zai-1', name: 'Configured B', family: 'zai', auth_indexes: ['idx-zai-work'] },
+    ],
+  );
+  assert.equal(ambiguous.isOAuth, false);
+  assert.equal(ambiguous.isFileCredential, undefined);
+  assert.equal(ambiguous.title, 'zai');
+  assert.equal(ambiguous.credential, undefined);
+
+  // Runtime-only synthetic credential entries never pretend to be file-backed profiles.
+  const runtimeOnly = resolve({ provider: 'zai', auth_type: 'apikey', auth_index: 'idx-runtime' });
+  assert.equal(runtimeOnly.isOAuth, false);
+  assert.equal(runtimeOnly.isFileCredential, undefined);
+  assert.equal(runtimeOnly.title, 'zai');
+  assert.equal(runtimeOnly.credential, undefined);
+
+  // While the configured provider catalog is unsettled, a non-OAuth matched auth file keeps
+  // isIdentityUnknown true until configuredProviders proves no config.yaml entry claims it.
+  assert.equal(named.isIdentityUnknown, false);
+  const unsettledFile = resolveProviderInfo(
+    { provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work', source: 'zai-work.json' } as UsageEvent,
+    credentials,
+    {},
+    [],
+    pluginLogos,
+    true,
+    pluginTitles,
+    multiPortalKeys,
+  );
+  assert.equal(unsettledFile.isOAuth, false);
+  assert.equal(unsettledFile.isFileCredential, true);
+  assert.equal(unsettledFile.isIdentityUnknown, true);
+  assert.equal(unsettledFile.title, 'Z.ai');
+  assert.equal(unsettledFile.credential, 'Work Plan');
+
+  // Live routing agrees with the request row for file-backed API-key plugin credentials.
+  const routing = targetIdentity(
+    { provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work' } as UsageEvent,
+    { credentials, providerIcons: {}, configuredProviders: [], pluginLogos, pluginTitles, multiPortalKeys },
+  );
+  assert.equal(routing.title, 'Z.ai');
+  assert.equal(routing.credential, 'Work Plan');
+  assert.equal(routing.logo, zaiLogo);
+
+  // When an older record's resource_name differs from a newly renamed live file at the same
+  // auth_index, resolveProviderInfo preserves resolveCredential's guard instead of adopting
+  // the new file's display_name or email/project_id account identity.
+  const renamedWithAccount = indexCredentialFiles([
+    { name: 'zai-work.json', auth_index: 'idx-zai-work', type: 'apikey', display_name: 'Work Plan', email: 'new@example.com' },
+  ]);
+  const renamedFile = resolveProviderInfo(
+    { provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work', resource_name: 'zai-history.json' } as UsageEvent,
+    renamedWithAccount,
+    {},
+    [],
+    pluginLogos,
+    false,
+    pluginTitles,
+    multiPortalKeys,
+  );
+  assert.equal(renamedFile.isOAuth, false);
+  assert.equal(renamedFile.isFileCredential, true);
+  assert.equal(renamedFile.title, 'Z.ai');
+  assert.equal(renamedFile.credential, 'zai-history.json');
+  assert.equal(renamedFile.accountIdentity, undefined);
+
+  // Matching resource_name and absent resource_name still retain accountIdentity.
+  const matchedResource = resolveProviderInfo(
+    { provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work', resource_name: 'zai-work.json' } as UsageEvent,
+    renamedWithAccount,
+    {},
+    [],
+    pluginLogos,
+    false,
+    pluginTitles,
+    multiPortalKeys,
+  );
+  assert.equal(matchedResource.accountIdentity, 'new@example.com');
+  const absentResource = resolveProviderInfo(
+    { provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work' } as UsageEvent,
+    renamedWithAccount,
+    {},
+    [],
+    pluginLogos,
+    false,
+    pluginTitles,
+    multiPortalKeys,
+  );
+  assert.equal(absentResource.accountIdentity, 'new@example.com');
 });

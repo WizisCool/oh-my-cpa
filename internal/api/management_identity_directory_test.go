@@ -974,3 +974,119 @@ func TestDeferredOpenAICompatToggleRechecksMembershipOnFlush(t *testing.T) {
 		t.Fatalf("deferred flush toggled changed group: patches=%d disabled=%t", gotPatches, gotDisabled)
 	}
 }
+
+func TestIdentityDirectoryProjectsRuntimeOnlyAndFileBackedAPIKeyCredentials(t *testing.T) {
+	t.Parallel()
+	fakeCPA := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/v8/management/credentials"):
+			_, _ = writer.Write([]byte(`{"files":[
+				{"id":"zai-work.json","name":"zai-work.json","auth_index":"idx-zai-1","type":"apikey","provider":"zai","status":"ready","runtime_only":false},
+				{"id":"anon-apikey.json","name":"anon-apikey.json","auth_index":"idx-apikey-only","type":"apikey","status":"ready","runtime_only":false},
+				{"id":"anon-api-key.json","name":"anon-api-key.json","auth_index":"idx-api-key-only","type":"api_key","status":"ready","runtime_only":false},
+				{"id":"runtime-key","name":"openai-runtime","auth_index":"idx-runtime-1","type":"openai","provider":"openai","account_type":"api_key","status":"ready","runtime_only":true}
+			]}`))
+		case request.Method == http.MethodGet && (request.URL.Path == "/v0/management/plugins" || request.URL.Path == "/v8/management/plugins"):
+			_, _ = writer.Write([]byte(`{"plugins_enabled":true,"plugins":[]}`))
+		case request.Method == http.MethodGet && (request.URL.Path == "/v8/management/config.yaml" || request.URL.Path == "/v0/management/config.yaml"):
+			_, _ = writer.Write([]byte("config-version: 8\n"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+			_, _ = writer.Write([]byte(`{"config-version":8}`))
+		default:
+			if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				writer.WriteHeader(http.StatusNotFound)
+				_, _ = writer.Write([]byte(`{"error":"not_found"}`))
+				return
+			}
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(fakeCPA.Close)
+
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := repository.Open(context.Background(), dashboardMemoryDSN("identity_directory_file_apikey"), repository.WithCipher(cipher))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	repo := repository.New(db)
+	ciphertext, nonce, err := cipher.Encrypt([]byte("cpa-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := repo.UpsertInstance(context.Background(), domain.CPAInstance{
+		ID: "default", Name: "Default", BaseURL: fakeCPA.URL,
+		ManagementKeyCiphertext: ciphertext, ManagementKeyNonce: nonce,
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	authManager, err := auth.New("app-admin-secret", "/omc", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(config.Config{BasePath: "/omc", Version: "test"}, repo, cipher, nil, authManager)
+	server := httptest.NewServer(handler.Router())
+	t.Cleanup(server.Close)
+	client := signedInClient(t, server.URL+"/omc/api/auth/login", "app-admin-secret")
+
+	resp, body := getJSON(t, client, server.URL+"/omc/api/v1/management/identity-directory")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /management/identity-directory = %d: %s", resp.StatusCode, body)
+	}
+	var wire struct {
+		Credentials         []map[string]any `json:"credentials"`
+		ArchivedCredentials []map[string]any `json:"archived_credentials"`
+	}
+	if err := json.Unmarshal([]byte(body), &wire); err != nil {
+		t.Fatalf("decode identity-directory wire payload: %v", err)
+	}
+	byIndex := make(map[string]map[string]any, len(wire.Credentials))
+	for _, cred := range wire.Credentials {
+		idx, _ := cred["auth_index"].(string)
+		byIndex[idx] = cred
+	}
+	zai, ok := byIndex["idx-zai-1"]
+	if !ok || zai["provider"] != "zai" {
+		t.Fatalf("expected file-backed zai credential on wire, got %+v", zai)
+	}
+	if _, hasRuntimeOnly := zai["runtime_only"]; hasRuntimeOnly {
+		t.Fatalf("expected runtime_only to be omitted on wire for file-backed credential, got %+v", zai)
+	}
+	rt, ok := byIndex["idx-runtime-1"]
+	if !ok || rt["runtime_only"] != true {
+		t.Fatalf("expected synthetic runtime credential with runtime_only=true on wire, got %+v", rt)
+	}
+
+	archivedByIndex := make(map[string]map[string]any, len(wire.ArchivedCredentials))
+	for _, cred := range wire.ArchivedCredentials {
+		idx, _ := cred["auth_index"].(string)
+		archivedByIndex[idx] = cred
+	}
+	if zaiArch, ok := archivedByIndex["idx-zai-1"]; !ok || zaiArch["provider_key"] != "zai" || zaiArch["file_name"] != "zai-work.json" {
+		t.Fatalf("expected archived file-backed zai credential to keep provider_key=zai and file_name, got %+v", zaiArch)
+	}
+	for _, tc := range []struct {
+		index    string
+		fileName string
+	}{
+		{index: "idx-apikey-only", fileName: "anon-apikey.json"},
+		{index: "idx-api-key-only", fileName: "anon-api-key.json"},
+	} {
+		arch, ok := archivedByIndex[tc.index]
+		if !ok {
+			t.Fatalf("expected archived credential for %s, got %+v", tc.index, archivedByIndex)
+		}
+		if providerKey, _ := arch["provider_key"].(string); providerKey != "" {
+			t.Fatalf("expected auth-kind literal not to become provider_key for %s, got %+v", tc.index, arch)
+		}
+		if arch["file_name"] != tc.fileName {
+			t.Fatalf("expected archived file_name=%s for %s, got %+v", tc.fileName, tc.index, arch)
+		}
+	}
+}
