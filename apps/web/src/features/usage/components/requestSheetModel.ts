@@ -297,7 +297,7 @@ export function buildRequestSheet(input: RequestSheetInput): RequestSheet {
           ...(provider.isOAuth && provider.credential
             ? [masks.has('provider_account') ? MASK_LINE : [text(provider.accountIdentity ?? provider.credential, 'muted', 11)]]
             : !providerKeyMask && provider.credential
-              ? [[text(provider.credential, 'muted', 11)]]
+              ? [provider.credentialIsKeyMask && masks.has('provider_key') ? MASK_LINE : [text(provider.credential, 'muted', 11)]]
               : []),
           ...(providerKeyMask
             ? [masks.has('provider_key') ? MASK_LINE : [text(providerKeyMask, 'muted', 11)]]

@@ -701,4 +701,24 @@ test('a file-backed API-key credential prints its file on the sheet, and an arch
     },
   ));
   assert.deepEqual(archivedText, ['Relay', KEY_MASK], 'an archived key mask is drawn once');
+
+  // When provider_key_mask is absent from the record and the archive supplies key_mask,
+  // provider_key redaction still withholds the archived mask, while file-backed credentials stay visible.
+  const archivedFallbackRedacted = textSegments(providerLines(
+    { ...row, provider: 'openai-compatible-relay', auth_index: 'key-archived' },
+    {
+      masks: effectiveMasks(DEFAULT_SENSITIVE_DETAILS, []),
+      credentials: indexCredentialFiles([], [archived]),
+      archive: { archivedCredentials: new Map([[archived.auth_index, archived]]) },
+      pluginLogos: {},
+      pluginTitles: undefined,
+    },
+  ));
+  assert.deepEqual(archivedFallbackRedacted, ['Relay'], 'provider_key redaction withholds an archived key_mask fallback');
+
+  const fileBackedRedacted = textSegments(providerLines(
+    row,
+    { masks: effectiveMasks(DEFAULT_SENSITIVE_DETAILS, []) },
+  ));
+  assert.deepEqual(fileBackedRedacted, ['Z.ai', 'zai-operator.json'], 'provider_key redaction keeps a file-backed credential filename');
 });

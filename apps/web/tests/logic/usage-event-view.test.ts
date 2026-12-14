@@ -337,6 +337,19 @@ test('a file-backed plugin API-key credential resolves its own profile without c
   );
   assert.equal(liveOverArchive.title, 'Z.ai', 'the live file names the cell over an archived entry');
   assert.equal(liveOverArchive.credential, 'zai-operator.json');
+
+  // When an older record's resource_name differs from the live file sharing the same index,
+  // resolveCredential withholds the live file's display_name; the row must keep that guard.
+  const reusedIndex = resolveProviderInfo(
+    { ...event, resource_name: 'history.json' },
+    indexCredentialFiles([{ name: 'new.json', display_name: 'New seat', auth_index: 'auth-zai', provider: 'zai', type: 'apikey' }]),
+    {},
+    [],
+    pluginLogos,
+    false,
+    pluginTitles,
+  );
+  assert.equal(reusedIndex.credential, 'history.json', 'a mismatched resource_name does not adopt the new file display_name');
 });
 
 test('usage event view', () => {

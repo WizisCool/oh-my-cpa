@@ -399,6 +399,8 @@ export interface ResolvedProviderInfo extends BrandMark {
    * a file-backed plugin credential is named by its own file, which no key list publishes.
    */
   credential?: string;
+  /** True when `credential` carries an archived provider key mask rather than a file or account. */
+  credentialIsKeyMask?: boolean;
   authFile?: string;
   /**
    * The account behind the credential, unmasked. Only an export the operator has
@@ -523,7 +525,7 @@ export function resolveProviderInfo(
         // the label is a placeholder until then.
         isIdentityUnknown: isProviderCatalogUnknown,
         title: providerLabel,
-        credential: credentialTitle(file) || credentialName || event.resource_name?.trim() || event.auth_index?.trim() || undefined,
+        credential: credentialName || event.resource_name?.trim() || event.auth_index?.trim() || undefined,
         authFile: credentialName,
       };
     }
@@ -553,6 +555,7 @@ export function resolveProviderInfo(
         isIdentityUnknown: isProviderCatalogUnknown || recorded.isIdentityUnknown,
         title: archivedTitle,
         credential: archivedCred.key_mask || undefined,
+        credentialIsKeyMask: Boolean(archivedCred.key_mask),
         authFile: fileName,
       };
     }
