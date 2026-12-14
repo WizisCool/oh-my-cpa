@@ -260,7 +260,10 @@ export const CpaLogPanel: React.FC = () => {
   const isPhone = useIsPhoneViewport();
   const isWrapped = filters.wrapLines ?? isPhone;
 
-  const parsed = React.useMemo(() => tail.lines.map((line) => parseLogLine(line)), [tail.lines]);
+  const parsed = React.useMemo(
+    () => tail.lines.map((line, index) => ({ ...parseLogLine(line), key: `${tail.dropped + index}-${line}` })),
+    [tail.dropped, tail.lines],
+  );
 
   const needle = search.trim().toLowerCase();
   const rows = React.useMemo(() => parsed.filter((line) => matchesLogFilters(line, filters, needle)), [filters, parsed, needle]);
@@ -564,7 +567,7 @@ export const CpaLogPanel: React.FC = () => {
                     {!isBlocked && (
                       <LogList
                         items={rows}
-                        itemKey={(parts, index) => `${parts.raw}-${index}`}
+                        itemKey={(parts) => parts.key}
                         isLoading={isLoading}
                         isWrapped={isWrapped}
                         emptyText={parsed.length > 0 ? t('logs.filter_empty') : t('logs.tail_empty')}
