@@ -1062,12 +1062,11 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
           status_code: 200,
           header: { 'content-type': ['application/json'] },
           body: {
-            quotaItems: [
-              {
-                type: 'TOKENS',
-                resetTime: new Date(Date.now() + 18 * 86400000).toISOString(),
-                remainingPercentage: 82.4,
-              },
+            remainingPercentage: 82.4,
+            resetTime: new Date(Date.now() + 18 * 86400000).toISOString(),
+            modelUsages: [
+              { modelId: 'gemini-4-neon', usedPercentage: 69.5 },
+              { modelId: 'gemini-4-hydrogen', usedPercentage: 30.5 },
             ],
           },
         });
