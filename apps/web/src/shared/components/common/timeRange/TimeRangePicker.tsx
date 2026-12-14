@@ -344,7 +344,7 @@ export const TimeRangePicker: React.FC<TimeRangePickerProps> = ({
                   <>
                     <button type="button" className="time-range-back" onClick={() => setMode('quick')}>
                       <LeftOutlined />
-                      {t('time_range.quick')}
+                      <span className="glyph-label">{t('time_range.quick')}</span>
                     </button>
                     {customForm}
                   </>

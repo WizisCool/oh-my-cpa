@@ -429,7 +429,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
             label: item.channel ? (
               <span className={styles['scope-tab']} data-testid="pricing-scope-tab">
                 <ProviderBrandIcon mark={channelIdentity(item.channel, book.data?.providers, branding)} size={16} />
-                {scopeLabel(item.channel)}
+                <span className="glyph-label">{scopeLabel(item.channel)}</span>
                 {item.hasOwnPrice && <span className={styles['scope-own']} role="img" aria-label={t('pricing.scope.own_price')} />}
               </span>
             ) : (

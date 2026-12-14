@@ -369,7 +369,7 @@ function FilterOption({ label, count, isOmc = false }: { label: string; count: n
     <span className={styles['filter-option']}>
       <span className={styles['filter-option-label']}>
         {isOmc && <BrandArtwork shape="mark" height={12} />}
-        <span className="glyph-label">{label}</span>
+        <span className="glyph-label is-clipped">{label}</span>
       </span>
       <Count size="small">{count}</Count>
     </span>
