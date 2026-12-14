@@ -4,7 +4,7 @@ import type source from '../zh/config';
 export default {
   'cfg.source_tools': 'Công cụ mã nguồn',
   'cfg.tools': 'Công cụ cấu hình',
-  'cfg.source_wrap': 'Ngắt dòng',
+  'cfg.source_wrap': 'Tự động ngắt dòng',
   'cfg.source_focus': 'Tập trung trình soạn thảo',
   'cfg.source_return': 'Quay lại',
   'cfg.search_placeholder': 'Tìm cài đặt (nhãn hoặc khóa YAML)',

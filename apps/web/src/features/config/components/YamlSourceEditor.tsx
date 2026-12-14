@@ -389,12 +389,8 @@ export const YamlSourceEditor: React.FC<YamlSourceEditorProps> = ({
           // Monaco measures glyphs on a canvas, so it takes the family as a string rather than
           // through the cascade; this is the operator's monospace role as the document paints it.
           fontFamily: currentFontStack('mono'),
-          /* A phone is not a smaller desktop for a source editor. At 13px the code is below the
-             16px floor iOS zooms on, `wordWrap: 'off'` forces horizontal scrolling on a surface
-             with no keyboard to escape it, and the minimap is decoration standing in a column that
-             is already narrow. The measured budget is unchanged on a desktop pointer. */
-          fontSize: isNarrowEditor ? 16 : TEXT.body,
-          lineHeight: isNarrowEditor ? 24 : 21,
+          fontSize: TEXT.body,
+          lineHeight: 21,
           tabSize: 2,
           insertSpaces: true,
           detectIndentation: false,
@@ -403,7 +399,6 @@ export const YamlSourceEditor: React.FC<YamlSourceEditorProps> = ({
           wordWrap: wordWrap ?? (isNarrowEditor ? 'on' : 'off'),
           wrappingIndent: isNarrowEditor ? 'none' : 'same',
           glyphMargin: false,
-          lineDecorationsWidth: isNarrowEditor ? 0 : 10,
           minimap: {
             enabled: !isNarrowEditor,
             side: 'right',
@@ -416,6 +411,7 @@ export const YamlSourceEditor: React.FC<YamlSourceEditorProps> = ({
           lineNumbers: 'on',
           lineNumbersMinChars: isNarrowEditor ? 2 : 4,
           folding: !isNarrowEditor,
+          showFoldingControls: 'always',
           renderWhitespace: 'selection',
           renderLineHighlight: 'line',
           overviewRulerLanes: isNarrowEditor ? 0 : 2,

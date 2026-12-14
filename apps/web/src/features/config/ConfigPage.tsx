@@ -14,6 +14,7 @@ import {
   ReloadOutlined,
   SaveOutlined,
   SearchOutlined,
+  WrapTextOutlined,
 } from '../../shared/components/icons';
 import { useT } from '../../shared/i18n';
 import { useTheme } from '../../shared/theme/ThemeContext';
@@ -206,6 +207,7 @@ export const ConfigPage: React.FC = () => {
     measureSourceHeight();
   }, [measureSourceHeight]);
   const wordWrap = resolveSourceWrap(isPhone, wordWrapOverride);
+  const isWrapped = wordWrap === 'on';
   React.useEffect(() => {
     if (viewMode !== 'source') {
       setIsSourceFocused(false);
@@ -355,6 +357,18 @@ export const ConfigPage: React.FC = () => {
       </Button>
       <CopyButton showLabel text={rawYaml} label={t('cfg.source_copy')} disabled={!rawYaml} />
     </>
+  );
+  const sourceMeta = viewMode === 'source' && (
+    <MetaLine className="text-caption">
+      <span className="tabular-nums">{`${(new Blob([rawYaml]).size / 1024).toFixed(1)} KB`}</span>
+      {t('cfg.lines_count', { n: rawYaml.split('\n').length })}
+    </MetaLine>
+  );
+  const sourceMenu = (
+    <ActionMenu label={t('cfg.source_tools')}>
+      {sourceTools}
+      <span className="menu-label">{sourceMeta}</span>
+    </ActionMenu>
   );
   return (
     <div ref={configRef} className={`terminal-page config-page${isDirty ? ' has-dirty-bar' : ''}`}>
@@ -593,12 +607,7 @@ export const ConfigPage: React.FC = () => {
                     {isDirty ? t('cfg.source_dirty') : t('cfg.source_clean')}
                   </StatusLabel>
                 )}
-                {rawYaml && (
-                  <MetaLine className="text-caption">
-                    <span className="tabular-nums">{`${(new Blob([rawYaml]).size / 1024).toFixed(1)} KB`}</span>
-                    {t('cfg.lines_count', { n: rawYaml.split('\n').length })}
-                  </MetaLine>
-                )}
+                {rawYaml && sourceMeta}
               </div>
             )}
             <div className="config-source-actions">
@@ -611,24 +620,21 @@ export const ConfigPage: React.FC = () => {
               >
                 {t('cfg.source_find')}
               </Button>
-              <Button size="sm" aria-pressed={wordWrap === 'on'} onClick={() => setWordWrapOverride(wordWrap === 'on' ? 'off' : 'on')}>
+              <Button
+                size="sm"
+                icon={<WrapTextOutlined />}
+                variant={isWrapped ? 'active' : 'secondary'}
+                aria-pressed={isWrapped}
+                onClick={() => setWordWrapOverride(isWrapped ? 'off' : 'on')}
+              >
                 {t('cfg.source_wrap')}
               </Button>
               {!isSourceFocused && <Button ref={sourceFocusTriggerRef} size="sm" icon={<FullscreenOutlined />} onClick={() => setIsSourceFocused(true)}>
                 {t('cfg.source_focus')}
               </Button>}
-              {isPhone || isSourceFocused ? (
-                <ActionMenu label={t('cfg.source_tools')}>
-                  {sourceTools}
-                  <span className="menu-label">
-                    <MetaLine>
-                      <span className="tabular-nums">{`${(new Blob([rawYaml]).size / 1024).toFixed(1)} KB`}</span>
-                      {t('cfg.lines_count', { n: rawYaml.split('\n').length })}
-                    </MetaLine>
-                  </span>
-                </ActionMenu>
-              ) : sourceTools}
+              {!isPhone && (isSourceFocused ? sourceMenu : sourceTools)}
             </div>
+            {isPhone && sourceMenu}
           </div>
 
           <div className="config-editor-wrap">
