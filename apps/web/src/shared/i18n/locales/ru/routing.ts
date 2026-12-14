@@ -95,4 +95,13 @@ export default {
   'orch.affinity_release_unsupported': 'Эта версия CPA не поддерживает снятие привязок сессии',
   'orch.affinity_release_failed': 'Не удалось снять привязку сессии: {msg}',
   'orch.affinity_release_partial': '{n, plural, one {Снята # привязка сессии} few {Снято # привязки сессии} many {Снято # привязок сессии} other {Снято # привязки сессии}}, но {failed, plural, one {# учётная запись завершилась ошибкой} few {# учётные записи завершились ошибкой} many {# учётных записей завершились ошибкой} other {# учётных записей завершились ошибкой}}: {msg}',
+  'orch.boost_title': 'Повышение перед недельным сбросом',
+  'orch.boost_hint': 'Временно повышает приоритет учётных записей OAuth, недельная квота которых сбрасывается в течение заданного числа часов, а после сброса возвращает исходный приоритет.',
+  'orch.boost_enabled': 'Автоповышение учётных записей перед сбросом',
+  'orch.boost_window_hours': 'Осталось часов',
+  'orch.boost_priority_delta': 'Повышение приоритета',
+  'orch.boost_save': 'Сохранить политику',
+  'orch.boost_saved': 'Политика повышения перед недельным сбросом сохранена',
+  'orch.boost_active': 'Повышены сейчас',
+  'orch.boost_priority_change': '{from} → {to}',
 } satisfies Translation<typeof source>;
