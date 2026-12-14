@@ -472,9 +472,11 @@
    when the replace input opens, including under the console's border-box reset. */
 .config-monaco-shell .monaco-editor .find-widget {
   padding-inline: 0;
+  border: 0;
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-float);
+  box-shadow: none;
 
+  &.visible { box-shadow: var(--shadow-float); }
   & > :is(.find-part, .replace-part) { margin: 4px 32px 0; }
   & .matchesCount { align-items: center; padding-block: 0; }
   & .monaco-custom-toggle { display: flex; align-items: center; justify-content: center; }
