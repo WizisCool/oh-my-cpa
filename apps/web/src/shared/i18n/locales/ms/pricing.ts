@@ -97,7 +97,7 @@ export default {
   "pricing.sync.last_success_label": "Kejayaan terakhir",
   "pricing.sync.matched_label": "Model dipadankan",
   "pricing.sync.next_label": "Penyegerakan seterusnya",
-  "pricing.sync.error": "Kegagalan terakhir: {error}",
+  "pricing.sync.error": "Penyegerakan terakhir gagal",
   "pricing.sync.auto_label": "Segerak automatik",
   "pricing.sync.schedule_updated": "Jadual segerak automatik dikemas kini",
   "pricing.sync_now": "Segerak sekarang",

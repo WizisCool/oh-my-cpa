@@ -272,9 +272,6 @@ export const PricingPage: React.FC = () => {
             : []),
         ]}
       />
-      {data?.sync.state.last_error && (
-        <Notice tone="error" title={t('pricing.sync.error', { error: data.sync.state.last_error })} />
-      )}
       <label className={styles['sync-schedule']}>
         <span>{t('pricing.sync.auto_label')}</span>
         <Select
@@ -306,6 +303,18 @@ export const PricingPage: React.FC = () => {
       >
         {t('pricing.sync_now')}
       </Button>
+      {data?.sync.state.last_error && (
+        <Notice
+          tone="error"
+          title={t('pricing.sync.error')}
+          description={(
+            <details className={styles['sync-error']}>
+              <summary>{t('common.details')}</summary>
+              <pre tabIndex={0}>{data.sync.state.last_error}</pre>
+            </details>
+          )}
+        />
+      )}
     </div>
   );
 
@@ -345,7 +354,7 @@ export const PricingPage: React.FC = () => {
                   />
                 )}
               />
-              <PopoverContent placement="bottomRight">
+              <PopoverContent placement="bottomRight" className="max-h-[var(--available-height)] overflow-y-auto overscroll-contain">
                 <PopoverTitle className="m-0 mb-2 text-body font-semibold text-foreground">
                   {t('pricing.sync.title')}
                 </PopoverTitle>

@@ -97,7 +97,7 @@ export default {
   "pricing.sync.last_success_label": "上次成功",
   "pricing.sync.matched_label": "已比對模型",
   "pricing.sync.next_label": "下次同步",
-  "pricing.sync.error": "上次失敗：{error}",
+  "pricing.sync.error": "上次同步失敗",
   "pricing.sync.auto_label": "自動同步",
   "pricing.sync.schedule_updated": "已更新自動同步週期",
   "pricing.sync_now": "立即同步",

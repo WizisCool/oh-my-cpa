@@ -55,7 +55,7 @@ export const Notice: React.FC<NoticeProps> = ({ tone, title, description, action
             failure with a reason reads no louder than the same failure without. */}
         <div className="omc-notice-body">
           <span className="omc-notice-title">{title ?? description}</span>
-          {title && description && <span className="omc-notice-detail">{description}</span>}
+          {title && description && <div className="omc-notice-detail">{description}</div>}
         </div>
       </div>
       {action && <div className="omc-notice-tools">{action}</div>}

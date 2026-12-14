@@ -97,7 +97,7 @@ export default {
   'pricing.sync.last_success_label': 'Lần thành công gần nhất',
   'pricing.sync.matched_label': 'Model đã khớp',
   'pricing.sync.next_label': 'Lần đồng bộ tiếp theo',
-  'pricing.sync.error': 'Lần thất bại gần nhất: {error}',
+  'pricing.sync.error': 'Lần đồng bộ gần nhất thất bại',
   'pricing.sync.auto_label': 'Tự động đồng bộ',
   'pricing.sync.schedule_updated': 'Đã cập nhật lịch tự động đồng bộ',
   'pricing.sync_now': 'Đồng bộ ngay',

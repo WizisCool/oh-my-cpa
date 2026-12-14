@@ -97,7 +97,7 @@ export default {
   'pricing.sync.last_success_label': 'Последний успех',
   'pricing.sync.matched_label': 'Сопоставлено моделей',
   'pricing.sync.next_label': 'Следующая синхронизация',
-  'pricing.sync.error': 'Последний сбой: {error}',
+  'pricing.sync.error': 'Последняя синхронизация не удалась',
   'pricing.sync.auto_label': 'Авто синхронизация',
   'pricing.sync.schedule_updated': 'Расписание авто синхронизации обновлено',
   'pricing.sync_now': 'Синхронизировать сейчас',
