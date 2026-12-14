@@ -97,7 +97,7 @@ export default {
   'pricing.sync.last_success_label': 'Last success',
   'pricing.sync.matched_label': 'Models matched',
   'pricing.sync.next_label': 'Next sync',
-  'pricing.sync.error': 'Last failure: {error}',
+  'pricing.sync.error': 'Last sync failed',
   'pricing.sync.auto_label': 'Auto sync',
   'pricing.sync.schedule_updated': 'Auto sync schedule updated',
   'pricing.sync_now': 'Sync now',

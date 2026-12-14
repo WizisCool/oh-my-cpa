@@ -31,6 +31,26 @@
   width: 140px;
 }
 
+.sync-error {
+  font-size: var(--text-caption);
+}
+
+.sync-error summary {
+  margin-top: 4px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.sync-error pre {
+  max-height: min(160px, 25dvh);
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  white-space: pre-wrap;
+}
+
 /* A panel, not a row: it keeps a panel's inset inside the menu's row inset. */
 :global(.action-menu-content) > .sync-popover {
   width: 100%;
