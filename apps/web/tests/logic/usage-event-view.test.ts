@@ -2344,10 +2344,13 @@ test('file-backed API-key plugin credentials keep isOAuth false while resolving 
 
   // When an older record's resource_name differs from a newly renamed live file at the same
   // auth_index, resolveProviderInfo preserves resolveCredential's guard instead of adopting
-  // the new file's display_name.
+  // the new file's display_name or email/project_id account identity.
+  const renamedWithAccount = indexCredentialFiles([
+    { name: 'zai-work.json', auth_index: 'idx-zai-work', type: 'apikey', display_name: 'Work Plan', email: 'new@example.com' },
+  ]);
   const renamedFile = resolveProviderInfo(
     { provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work', resource_name: 'zai-history.json' } as UsageEvent,
-    credentials,
+    renamedWithAccount,
     {},
     [],
     pluginLogos,
@@ -2359,4 +2362,29 @@ test('file-backed API-key plugin credentials keep isOAuth false while resolving 
   assert.equal(renamedFile.isFileCredential, true);
   assert.equal(renamedFile.title, 'Z.ai');
   assert.equal(renamedFile.credential, 'zai-history.json');
+  assert.equal(renamedFile.accountIdentity, undefined);
+
+  // Matching resource_name and absent resource_name still retain accountIdentity.
+  const matchedResource = resolveProviderInfo(
+    { provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work', resource_name: 'zai-work.json' } as UsageEvent,
+    renamedWithAccount,
+    {},
+    [],
+    pluginLogos,
+    false,
+    pluginTitles,
+    multiPortalKeys,
+  );
+  assert.equal(matchedResource.accountIdentity, 'new@example.com');
+  const absentResource = resolveProviderInfo(
+    { provider: 'zai', auth_type: 'apikey', auth_index: 'idx-zai-work' } as UsageEvent,
+    renamedWithAccount,
+    {},
+    [],
+    pluginLogos,
+    false,
+    pluginTitles,
+    multiPortalKeys,
+  );
+  assert.equal(absentResource.accountIdentity, 'new@example.com');
 });

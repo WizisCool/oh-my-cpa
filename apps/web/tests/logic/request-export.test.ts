@@ -786,4 +786,39 @@ test('request sheet, JSON export, and record log handle file-backed API-key plug
   assert.equal(recordLog.routing.auth_type, 'apikey');
   assert.equal(recordLog.routing.provider_title, 'Z.ai');
   assert.equal(recordLog.routing.credential, 'Work Plan');
+
+  // Unredacted exports must not leak a newly renamed file's email onto an older resource_name.
+  const renamedCreds = indexCredentialFiles([
+    { name: 'zai-new.json', auth_index: 'idx-zai-1', type: 'apikey', email: 'new-owner@example.com' },
+  ]);
+  const historicalEvent = { ...event, resource_name: 'zai-old.json', source: 'zai-old.json' } as UsageEvent;
+  const historicalJson = buildRequestExport({
+    rows: [historicalEvent],
+    masks: effectiveMasks([], []),
+    exportedAt: new Date(0),
+    tpsMode: 'exclude_ttft',
+    credentials: renamedCreds,
+    pluginLogos,
+    pluginTitles,
+    multiPortalKeys,
+  }).requests[0];
+  assert.equal(historicalJson.account, 'zai-old.json');
+  const historicalSheet = buildRequestSheet({
+    rows: [historicalEvent],
+    masks: effectiveMasks([], []),
+    colWidths: {},
+    caption: '',
+    t: (key) => key,
+    lang: 'en',
+    tokenStyle: 'en-compact',
+    tpsMode: 'exclude_ttft',
+    credentials: renamedCreds,
+    pluginLogos,
+    pluginTitles,
+    multiPortalKeys,
+  });
+  assert.deepEqual(historicalSheet.rows[0].cells.provider.lines, [
+    [{ kind: 'text', text: 'Z.ai', tone: 'fg', size: 13, weight: 500, isMono: false }],
+    [{ kind: 'text', text: 'zai-old.json', tone: 'muted', size: 11, weight: 400, isMono: false }],
+  ]);
 });

@@ -214,6 +214,17 @@ function matchingCredential(event: UsageEvent, files: CredentialIndex): Credenti
   return !provider || !event.provider || provider === event.provider.toLowerCase() ? file : undefined;
 }
 
+function matchesFileResource(file: CredentialFile | undefined, resourceName: string): boolean {
+  const fileMatchName = file?.is_archived ? (file.archived_file_name || '') : (file?.name || '');
+  return Boolean(
+    resourceName && fileMatchName.trim() && (
+      file?.is_archived
+        ? matchesArchivedFileName(fileMatchName, resourceName)
+        : fileMatchName.trim() === resourceName
+    ),
+  );
+}
+
 export function resolveCredential(event: UsageEvent, files: CredentialIndex): CredentialIdentity {
   const file = matchingCredential(event, files);
   // Masking is not attribution: whatever the index resolves to can repeat an identity the
@@ -231,15 +242,8 @@ export function resolveCredential(event: UsageEvent, files: CredentialIndex): Cr
     const displayName = shownName || maskCredentialIdentities(name, maskFile);
     return { name, ...(displayName !== name ? { displayName } : {}), kind };
   };
-  const resourceName = event.resource_name?.trim();
-  const fileMatchName = file?.is_archived ? (file.archived_file_name || '') : (file?.name || '');
-  const isFileOfResource = Boolean(
-    resourceName && fileMatchName.trim() && (
-      file?.is_archived
-        ? matchesArchivedFileName(fileMatchName, resourceName)
-        : fileMatchName.trim() === resourceName
-    ),
-  );
+  const resourceName = event.resource_name?.trim() || '';
+  const isFileOfResource = matchesFileResource(file, resourceName);
   if (resourceName)
     // A resource names the file CPA recorded, so the live file's own name must match it
     // before the operator's name for that file can stand in for the resource's label.
@@ -458,7 +462,10 @@ export function resolveProviderInfo(
     // record that carries it rather than left for each surface to re-derive.
     const identity = credentialBrandIdentity(providerFamily, file, multiPortalKeys, [file?.provider, fileType, event.provider]);
     const mark = resolveCredentialMark(identity, pluginLogos);
-    const account = file?.email || file?.project_id;
+    const resourceName = event.resource_name?.trim() || '';
+    const account = !resourceName || matchesFileResource(file, resourceName)
+      ? (file?.email || file?.project_id)
+      : undefined;
     const credIdentity = resolveCredential(event, credentials);
     const fileName = credIdentity.displayName || credIdentity.name || event.source || '';
 
