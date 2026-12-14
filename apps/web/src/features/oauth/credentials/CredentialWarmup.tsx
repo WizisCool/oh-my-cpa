@@ -1,7 +1,5 @@
 import type { MessageKey } from '../../../shared/i18n/catalog';
-import { inferQuotaWindowKind, quotaDetailWindowFullName, quotaDetailWindowName } from '../credentialSections';
-import { QUOTA_GROUP_LABEL_SEPARATOR, quotaWindowParts } from '../../quota/quotaWindowSelection';
-import type { QuotaWindow } from '../../../shared/types/quota';
+import { quotaWindowParts } from '../../quota/quotaWindowSelection';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
 import React from 'react';
 import { Button } from '@/shared/components/ui/button';
@@ -42,7 +40,7 @@ import { ListPlaceholder } from '../../../shared/components/common/Placeholder';
 import { ReorderHandle, RowReorder, useReorderRow } from '../../../shared/components/common/RowReorder';
 import { SearchSelect } from '../../../shared/components/common/SearchSelect';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
-import { StatusLabel, type StatusTone } from '../../../shared/components/common/StatusLabel';
+import { StatusLabel } from '../../../shared/components/common/StatusLabel';
 import { Switch } from '../../../shared/components/common/Switch';
 import { TimeZoneSelect } from '../../../shared/components/common/TimeZoneSelect';
 import { ToolButton } from '../../../shared/components/common/ToolButton';
@@ -54,25 +52,23 @@ import { ClearOutlined, DeleteOutlined, EditOutlined, PlayCircleOutlined, PlusOu
 import { CredentialMark } from '../../../shared/components/LobeIcon';
 import { BrandTile } from '../../../shared/components/common/BrandTile';
 import { LoadFailure, useToast } from '../../../shared/components/feedback';
+import {
+  OUTCOME_KEYS,
+  OUTCOME_TONES,
+  accountLabel,
+  catalogAccounts,
+  describeTrigger,
+  findAccount,
+  formatInstant,
+  nextRunLabel,
+  toWarmupQuotaWindow,
+  windowLabel,
+} from './warmupFormat';
+import { isTaskInScope, type WarmupCredentialTarget } from './warmupStatus';
 import styles from './CredentialWarmup.module.css';
 
-const WARMUP_QUERY_KEY = ['quota-warmup-settings'] as const;
 const RUNS_PREVIEW = 6;
 const taskKey = (task: WarmupTask) => task.id;
-
-const OUTCOME_KEYS: Record<WarmupRun['outcome'], MessageKey> = {
-  ok: 'warmup.outcome_ok',
-  failed: 'warmup.outcome_failed',
-  unknown: 'warmup.outcome_unknown',
-  running: 'warmup.outcome_running',
-};
-
-const OUTCOME_TONES: Record<WarmupRun['outcome'], StatusTone> = {
-  ok: 'success',
-  failed: 'danger',
-  unknown: 'warn',
-  running: 'accent',
-};
 
 const SOURCE_KEYS: Record<WarmupRun['source'], MessageKey> = {
   schedule: 'warmup.source_schedule',
@@ -80,60 +76,7 @@ const SOURCE_KEYS: Record<WarmupRun['source'], MessageKey> = {
   manual: 'warmup.source_manual',
 };
 
-const WINDOW_KEYS: Record<string, MessageKey> = {
-  five_hour: 'warmup.window_five_hour',
-  weekly: 'warmup.window_weekly',
-  seven_day: 'warmup.window_weekly',
-};
-
 const nowISO = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-
-function formatInstant(iso: string | null | undefined, timeZone: string, locale: string): string {
-  if (!iso) return '';
-  const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) return iso;
-  const options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-  try {
-    return new Intl.DateTimeFormat(locale, { ...options, timeZone: timeZone || 'UTC' }).format(ms);
-  } catch {
-    return new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }).format(ms);
-  }
-}
-
-function catalogAccounts(catalog: WarmupCatalog | undefined): WarmupCatalogAccount[] {
-  return catalog?.providers.flatMap((group) => group.accounts) ?? [];
-}
-
-function findAccount(catalog: WarmupCatalog | undefined, task: Pick<WarmupTask, 'auth_index' | 'account'>): WarmupCatalogAccount | undefined {
-  const accounts = catalogAccounts(catalog);
-  return (task.auth_index ? accounts.find((acc) => acc.auth_index === task.auth_index) : undefined)
-    ?? (task.account ? accounts.find((acc) => acc.name === task.account) : undefined);
-}
-
-function accountLabel(account: WarmupCatalogAccount | undefined, task: Pick<WarmupTask, 'account' | 'auth_index'>): string {
-  return account?.email || account?.name || task.account || task.auth_index;
-}
-
-function toWarmupQuotaWindow(id: string, label: string): QuotaWindow {
-  const scope: QuotaWindow['scope'] = id.startsWith('ag_') || label.includes(QUOTA_GROUP_LABEL_SEPARATOR)
-    ? 'group'
-    : id.startsWith('code_review_')
-      ? 'code_review'
-      : id.startsWith('addl_') || id === 'seven_day_sonnet' || id === 'seven_day_opus' || id === 'seven_day_fable'
-        ? 'model'
-        : 'standard';
-  return { id, label, kind: inferQuotaWindowKind(id, label), scope };
-}
-
-/** A window's name; `isGrouped` keeps the model group in front where nothing else names it. */
-function windowLabel(id: string | undefined, account: WarmupCatalogAccount | undefined, t: TFunc, isGrouped = false): string {
-  const key = id ? WINDOW_KEYS[id] : undefined;
-  if (key) return t(key);
-  const label = account?.windows.find((w) => w.id === id)?.label;
-  if (!label) return id || '';
-  const window = toWarmupQuotaWindow(id ?? '', label);
-  return isGrouped ? quotaDetailWindowFullName(window, t) : quotaDetailWindowName(window, t);
-}
 
 /** A window option: its own name, with the model group it belongs to as a quiet line beneath. */
 function WindowOption({ id, account, t }: { id: string; account: WarmupCatalogAccount | undefined; t: TFunc }) {
@@ -157,17 +100,6 @@ function WindowSelectOption({ id, account, t }: { id: string; account: WarmupCat
       {group && <span className={styles['window-option-group']}>{group}</span>}
     </span>
   );
-}
-
-function describeTrigger(trigger: WarmupTrigger, account: WarmupCatalogAccount | undefined, fallbackZone: string, t: TFunc): string {
-  switch (trigger.kind) {
-    case 'window':
-      return t('warmup.summary_window', { window: windowLabel(trigger.window, account, t, true) });
-    case 'daily':
-      return t('warmup.summary_daily', { time: trigger.time ?? '08:55', zone: trigger.time_zone || fallbackZone || 'UTC' });
-    case 'every':
-      return t('warmup.summary_every', { hours: trigger.hours ?? 5 });
-  }
 }
 
 function describeModel(task: Pick<WarmupTaskInput, 'model'>, account: WarmupCatalogAccount | undefined, t: TFunc): string {
@@ -538,6 +470,7 @@ function WarmupProviderGroup({
   pluginLogos,
   multiPortalKeys,
   isPhone,
+  isReorderEnabled,
   runningTaskId,
   isAnyRunning,
   deletingTaskId,
@@ -553,6 +486,7 @@ function WarmupProviderGroup({
   pluginLogos: PluginOAuthLogos;
   multiPortalKeys: ReadonlySet<string>;
   isPhone: boolean;
+  isReorderEnabled: boolean;
   runningTaskId?: string;
   isAnyRunning: boolean;
   deletingTaskId?: string;
@@ -575,7 +509,7 @@ function WarmupProviderGroup({
       </div>
       <RowReorder
         {...sortable.reorder}
-        isEnabled={sortable.reorder.isEnabled && sortable.ordered.length > 1}
+        isEnabled={isReorderEnabled && sortable.reorder.isEnabled && sortable.ordered.length > 1}
         items={sortable.ordered.map(taskKey)}
       >
         <ul className={styles['group-list']}>
@@ -617,7 +551,29 @@ function WarmupProviderGroup({
   );
 }
 
-function WarmupWorkspace({ state }: { state: WarmupStateView }) {
+/** A new task's draft; opened at one credential, it starts on that credential or leaves it unset if missing. */
+function draftForTarget(catalog: WarmupCatalog | undefined, target: WarmupCredentialTarget | undefined): WarmupTaskInput {
+  const draft = defaultWarmupTaskInput(catalog);
+  if (!target) return draft;
+  const account = catalogAccounts(catalog).find((acc) => (target.authIndex ? acc.auth_index === target.authIndex : acc.name === target.fileName));
+  if (!account) {
+    return {
+      ...draft,
+      provider: target.providers[0] ?? draft.provider,
+      auth_index: '',
+      account: '',
+    };
+  }
+  return {
+    ...draft,
+    provider: account.provider,
+    auth_index: account.auth_index,
+    account: account.name,
+    trigger: { ...draft.trigger, window: account.windows[0]?.id ?? draft.trigger.window },
+  };
+}
+
+function WarmupWorkspace({ state, target }: { state: WarmupStateView; target?: WarmupCredentialTarget }) {
   const t = useT();
   const locale = languageLocale(useI18n().lang);
   const toast = useToast();
@@ -629,8 +585,17 @@ function WarmupWorkspace({ state }: { state: WarmupStateView }) {
 
   const catalog = state.catalog;
   const timezone = catalog?.timezone || 'UTC';
-  const tasks = state.tasks;
-  const runs = state.runs;
+  // Opened at one credential, the drawer lists that credential's tasks and runs until asked for all.
+  const [scope, setScope] = React.useState(target);
+  const tasks = React.useMemo(
+    () => (scope ? state.tasks.filter((task) => isTaskInScope(task, scope)) : state.tasks),
+    [scope, state.tasks],
+  );
+  const runs = React.useMemo(() => {
+    if (!scope) return state.runs;
+    const ids = new Set(tasks.map((task) => task.id));
+    return state.runs.filter((run) => ids.has(run.task_id));
+  }, [scope, state.runs, tasks]);
   const views = useTaskViews(state, tasks);
   const taskGroups = React.useMemo(
     () => groupWarmupTasks(tasks, catalog, pluginTitles),
@@ -645,7 +610,11 @@ function WarmupWorkspace({ state }: { state: WarmupStateView }) {
   const [editing, setEditing] = React.useState<{ id: string | null; draft: WarmupTaskInput } | null>(null);
   const [isShowingAllRuns, setIsShowingAllRuns] = React.useState(false);
 
-  const applyState = (next: WarmupStateView) => queryClient.setQueryData<WarmupStateView>(WARMUP_QUERY_KEY, next);
+  // The page's warmup summary is the same state without the model catalog, so an answer here is its answer too.
+  const applyState = (next: WarmupStateView) => {
+    queryClient.setQueryData<WarmupStateView>(QUERY_KEYS.warmup, next);
+    queryClient.setQueryData<WarmupStateView>(QUERY_KEYS.warmupSummary, next);
+  };
   const reportFailure = (titleKey: MessageKey) => (err: unknown) => toast.error(t(titleKey), { detail: describeError(err) });
 
   // The editor renders inside the task list, so a task deleted by another tab, the Agent or an MCP
@@ -671,7 +640,7 @@ function WarmupWorkspace({ state }: { state: WarmupStateView }) {
     mutationFn: ({ task, enabled }: { task: WarmupTask; enabled: boolean }) =>
       api.updateWarmupTask(task.id, toPayload({ ...taskToInput(task, timezone), name: task.name, enabled }, timezone)),
     onMutate: ({ task, enabled }) => {
-      const current = queryClient.getQueryData<WarmupStateView>(WARMUP_QUERY_KEY);
+      const current = queryClient.getQueryData<WarmupStateView>(QUERY_KEYS.warmup);
       const priorEnabled = current?.tasks.find((item) => item.id === task.id)?.enabled ?? task.enabled;
       if (current) {
         applyState({
@@ -684,7 +653,7 @@ function WarmupWorkspace({ state }: { state: WarmupStateView }) {
     onSuccess: applyState,
     onError: (err, _variables, context) => {
       if (context) {
-        const latest = queryClient.getQueryData<WarmupStateView>(WARMUP_QUERY_KEY);
+        const latest = queryClient.getQueryData<WarmupStateView>(QUERY_KEYS.warmup);
         if (latest) {
           applyState({
             ...latest,
@@ -723,7 +692,7 @@ function WarmupWorkspace({ state }: { state: WarmupStateView }) {
   });
 
   const clearMutation = useMutation({
-    mutationFn: () => api.clearWarmupRuns([]),
+    mutationFn: () => api.clearWarmupRuns(scope ? tasks.map((task) => task.id) : []),
     onSuccess: (next) => {
       applyState(next);
       setIsShowingAllRuns(false);
@@ -733,15 +702,10 @@ function WarmupWorkspace({ state }: { state: WarmupStateView }) {
   });
 
   const startCreate = () => {
-    setEditing({ id: null, draft: defaultWarmupTaskInput(catalog) });
+    setEditing({ id: null, draft: draftForTarget(catalog, scope) });
   };
 
-  const nextLabel = (task: WarmupTask): string => {
-    if (!task.enabled) return t('warmup.paused');
-    const iso = state.next[task.id];
-    if (iso) return t('warmup.row_next', { time: formatInstant(iso, timezone, locale) });
-    return task.trigger.kind === 'window' ? t('warmup.next_waiting') : '';
-  };
+  const nextLabel = (task: WarmupTask): string => nextRunLabel(task, state.next[task.id], timezone, locale, t);
 
   // Deleting a task deletes its runs, so a run's task is normally still listed.
   const runTitle = (run: WarmupRun): string => views.get(run.task_id)?.title ?? (run.account || run.auth_index);
@@ -751,6 +715,14 @@ function WarmupWorkspace({ state }: { state: WarmupStateView }) {
 
   return (
     <div className={styles['workspace']}>
+      {scope && (
+        <div className={styles['scope']} data-testid="warmup-scope">
+          <span className={styles['scope-label']}>{t('warmup.scope_credential', { name: scope.label })}</span>
+          <Button variant="link" size="sm" onClick={() => setScope(undefined)} data-testid="warmup-scope-clear">
+            {t('warmup.scope_show_all')}
+          </Button>
+        </div>
+      )}
       <section className={styles['block']}>
         <SectionHeading
           level="label"
@@ -776,6 +748,7 @@ function WarmupWorkspace({ state }: { state: WarmupStateView }) {
                 pluginLogos={pluginLogos}
                 multiPortalKeys={multiPortalKeys}
                 isPhone={isPhone}
+                isReorderEnabled={!scope}
                 runningTaskId={runMutation.isPending ? runMutation.variables : undefined}
                 isAnyRunning={runMutation.isPending}
                 deletingTaskId={deleteMutation.isPending ? deleteMutation.variables : undefined}
@@ -858,10 +831,10 @@ function WarmupWorkspace({ state }: { state: WarmupStateView }) {
   );
 }
 
-function WarmupBody({ isActive }: { isActive: boolean }) {
+function WarmupBody({ isActive, target }: { isActive: boolean; target?: WarmupCredentialTarget }) {
   const t = useT();
   const query = useQuery({
-    queryKey: WARMUP_QUERY_KEY,
+    queryKey: QUERY_KEYS.warmup,
     queryFn: api.getWarmupSettings,
     enabled: isActive,
     retry: false,
@@ -872,7 +845,7 @@ function WarmupBody({ isActive }: { isActive: boolean }) {
     <div className={styles['body']}>
       <p className={styles['intro']}>{t('warmup.description')}</p>
       {query.data ? (
-        <WarmupWorkspace state={query.data} />
+        <WarmupWorkspace state={query.data} target={target} />
       ) : query.isError ? (
         <LoadFailure title={t('warmup.load_failed')} error={describeError(query.error)} onRetry={() => void query.refetch()} />
       ) : (
@@ -882,11 +855,19 @@ function WarmupBody({ isActive }: { isActive: boolean }) {
   );
 }
 
-export function WarmupSettingsDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function WarmupSettingsDrawer({ open, onClose, target }: {
+  open: boolean;
+  onClose: () => void;
+  /** Opens at one credential's tasks, with a way back to every task. */
+  target?: WarmupCredentialTarget;
+}) {
   const t = useT();
+  const targetKey = target
+    ? `${target.authIndex ?? ''}\u0000${target.fileName}\u0000${target.pinnedTasks?.map((entry) => entry.id).join(',') ?? ''}`
+    : '';
   return (
     <AppDrawer widthKey="warmup_settings" open={open} onClose={onClose} title={t('warmup.settings')} destroyOnHidden>
-      <WarmupBody isActive={open} />
+      <WarmupBody key={targetKey} isActive={open} target={target} />
     </AppDrawer>
   );
 }

@@ -7,7 +7,7 @@
  * one layout every tooltip with more than one fact uses. The attribute itself keeps a plain reading
  * of the card: it is what decides that the element has a hint at all.
  */
-export type TipTone = 'up' | 'down' | 'warn' | 'danger' | 'muted';
+export type TipTone = 'up' | 'down' | 'success' | 'warn' | 'danger' | 'muted';
 
 export interface TipRow {
   label?: string;

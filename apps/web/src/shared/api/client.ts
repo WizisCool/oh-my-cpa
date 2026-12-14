@@ -514,6 +514,10 @@ export const api = {
   getWarmupSettings(): Promise<WarmupStateView> {
     return request('/management/quota/warmup/settings', { method: 'GET' });
   },
+  /** The warmup state without the model catalog: stored tasks, runs and next triggers, no CPA read. */
+  getWarmupSummary(): Promise<WarmupStateView> {
+    return request('/management/quota/warmup/settings?include_catalog=false', { method: 'GET' });
+  },
   createWarmupTask(input: WarmupTaskInput): Promise<WarmupStateView> {
     return request('/management/quota/warmup/tasks', { method: 'POST', body: JSON.stringify(input) });
   },

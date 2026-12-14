@@ -19,6 +19,8 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
 )
 
@@ -81,18 +83,40 @@ type warmupModelCacheEntry struct {
 	expiresAt time.Time
 }
 
+// warmupStateScope is the state_sync scope an open console refetches warmup state on.
+const warmupStateScope = "management-warmup"
+
 // @Summary Get quota warmup settings and tasks
-// @Description Return scheduled warmup tasks, selectable accounts/models, and recent run history.
+// @Description Return scheduled warmup tasks, selectable accounts/models, and recent run history. With include_catalog=false the catalog holds only the task credentials' stored quota windows and the time zone, read from SQLite without asking CPA.
 // @Tags Quota
 // @Produce json
 // @Security CookieAuth
+// @Param include_catalog query bool false "Resolve every credential's models from CPA for the task editor (default true)"
 // @Success 200 {object} warmup.StateView
+// @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/management/quota/warmup/settings [get]
 func (h *Handler) getWarmupSettings(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
-	state, err := h.warmupState(request.Context())
+	includeCatalog := true
+	if raw := strings.TrimSpace(request.URL.Query().Get("include_catalog")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeWarmupJSONError(writer, http.StatusBadRequest, "invalid_parameters")
+			return
+		}
+		includeCatalog = parsed
+	}
+	var (
+		state warmup.StateView
+		err   error
+	)
+	if includeCatalog {
+		state, err = h.warmupState(request.Context())
+	} else {
+		state, err = h.warmupSummaryState(request.Context())
+	}
 	if err != nil {
 		h.writeWarmupError(writer, err)
 		return
@@ -285,16 +309,284 @@ func (h *Handler) warmupState(ctx context.Context) (warmup.StateView, error) {
 	return h.buildWarmupStateView(ctx, &catalog)
 }
 
+// warmupSummaryState is the state a page polls to show each credential's warmup status. It reads
+// SQLite alone: a window trigger's next run needs the credential's stored quota windows, not its
+// models, so the CPA credential and model sweep the task editor needs is skipped.
+func (h *Handler) warmupSummaryState(ctx context.Context) (warmup.StateView, error) {
+	if h.repo == nil {
+		return warmup.StateView{}, errors.New("repository unavailable")
+	}
+	h.recoverWarmupRunsOnce(ctx)
+	tasks, err := h.repo.ListWarmupTasks(ctx, warmupInstanceID)
+	if err != nil {
+		return warmup.StateView{}, err
+	}
+	catalog := h.warmupStoredCatalog(ctx, tasks)
+	return h.warmupStateViewForTasks(ctx, tasks, &catalog)
+}
+
+// warmupStoredCatalog names each task's credential with its stored quota windows. Tasks with a
+// stale or blank auth index are resolved against locally cached auth files or stored SQLite
+// credential identities (name + provider fallback) without issuing CPA requests.
+func (h *Handler) warmupStoredCatalog(ctx context.Context, tasks []warmup.Task) warmup.Catalog {
+	catalog := warmup.Catalog{Providers: []warmup.CatalogProvider{}, TimeZone: h.warmupTimezoneName()}
+	if len(tasks) == 0 {
+		return catalog
+	}
+	resolver := h.newStoredWarmupTargetResolver(ctx)
+	type target struct{ provider, authIndex, name string }
+	targets := make([]target, 0, len(tasks))
+	targetPos := make(map[string]int, len(tasks))
+	indices := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		provider, idx, name := resolver.resolve(task)
+		if idx == "" {
+			continue
+		}
+		key := provider + "\x00" + idx
+		if pos, exists := targetPos[key]; exists {
+			if taskAccount := strings.TrimSpace(task.Account); taskAccount != "" && targets[pos].name == targets[pos].authIndex {
+				targets[pos].name = taskAccount
+			}
+			continue
+		}
+		targetPos[key] = len(targets)
+		targets = append(targets, target{provider: provider, authIndex: idx, name: firstNonEmpty(name, idx)})
+		indices = append(indices, idx)
+	}
+	if len(targets) == 0 {
+		return catalog
+	}
+	snapshots, _ := h.repo.GetLatestQuotaSnapshots(ctx, indices)
+	byProvider := make(map[string][]warmup.CatalogAccount)
+	providers := make([]string, 0)
+	for _, entry := range targets {
+		windows, snapshotAt := warmupAccountWindows(entry.provider, entry.authIndex, snapshots)
+		if _, ok := byProvider[entry.provider]; !ok {
+			providers = append(providers, entry.provider)
+		}
+		byProvider[entry.provider] = append(byProvider[entry.provider], warmup.CatalogAccount{
+			AuthIndex:  entry.authIndex,
+			Name:       entry.name,
+			Provider:   entry.provider,
+			Models:     []string{},
+			Windows:    windows,
+			SnapshotAt: snapshotAt,
+		})
+	}
+	sort.Strings(providers)
+	for _, provider := range providers {
+		catalog.Providers = append(catalog.Providers, warmup.CatalogProvider{Provider: provider, Accounts: byProvider[provider]})
+	}
+	return catalog
+}
+
+type storedWarmupTargetResolver struct {
+	hasLiveFiles bool
+	liveByIndex  map[string][]storedLiveAuthFile
+	liveByName   map[string][]storedLiveAuthFile
+	storedLoaded bool
+	stored       []repository.StoredOAuthIdentity
+	loadStored   func() []repository.StoredOAuthIdentity
+}
+
+type storedLiveAuthFile struct {
+	authIndex string
+	name      string
+	provider  string
+}
+
+func (h *Handler) newStoredWarmupTargetResolver(ctx context.Context) *storedWarmupTargetResolver {
+	r := &storedWarmupTargetResolver{
+		loadStored: func() []repository.StoredOAuthIdentity {
+			if h == nil || h.repo == nil {
+				return nil
+			}
+			items, err := h.repo.ListStoredOAuthIdentities(ctx, warmupInstanceID)
+			if err != nil {
+				return nil
+			}
+			return items
+		},
+	}
+	if env, ok, err := statecoord.PeekTyped(h.stateCoord, func(state projectedConfigState, _ uint64) ([]management.AuthFile, error) {
+		if state.AuthFilesUnavailable {
+			return nil, errStateSliceUnavailable
+		}
+		return management.CloneAuthFiles(state.AuthFiles), nil
+	}); ok && err == nil {
+		r.hasLiveFiles = true
+		r.liveByIndex = make(map[string][]storedLiveAuthFile, len(env.Data))
+		r.liveByName = make(map[string][]storedLiveAuthFile, len(env.Data))
+		for _, file := range env.Data {
+			idx := strings.TrimSpace(file.AuthIndex)
+			if idx == "" || file.RuntimeOnly {
+				continue
+			}
+			provider := warmupProvider(file)
+			if provider == "" {
+				continue
+			}
+			entry := storedLiveAuthFile{
+				authIndex: idx,
+				name:      firstNonEmpty(strings.TrimSpace(file.Name), idx),
+				provider:  provider,
+			}
+			r.liveByIndex[idx] = append(r.liveByIndex[idx], entry)
+			r.liveByName[entry.name] = append(r.liveByName[entry.name], entry)
+		}
+	}
+	return r
+}
+
+func (r *storedWarmupTargetResolver) ensureStored() []repository.StoredOAuthIdentity {
+	if !r.storedLoaded {
+		r.storedLoaded = true
+		if r.loadStored != nil {
+			r.stored = r.loadStored()
+		}
+	}
+	return r.stored
+}
+
+func (r *storedWarmupTargetResolver) resolve(task warmup.Task) (provider, authIndex, name string) {
+	taskProvider := strings.ToLower(strings.TrimSpace(task.Provider))
+	taskIdx := strings.TrimSpace(task.AuthIndex)
+	taskAccount := strings.TrimSpace(task.Account)
+
+	// 1. Prefer the in-memory projected CPA auth-file list when already loaded (zero CPA calls).
+	if r.hasLiveFiles {
+		if taskIdx != "" {
+			if matches := filterLiveAuthFilesByProvider(r.liveByIndex[taskIdx], taskProvider); len(matches) == 1 {
+				return firstNonEmpty(taskProvider, matches[0].provider), matches[0].authIndex, matches[0].name
+			}
+		}
+		if taskAccount != "" {
+			if matches := filterLiveAuthFilesByProvider(r.liveByName[taskAccount], taskProvider); len(matches) == 1 {
+				return firstNonEmpty(taskProvider, matches[0].provider), matches[0].authIndex, matches[0].name
+			}
+		}
+		// When live files are loaded and neither index nor account matches any live credential,
+		// avoid attaching a deleted or ambiguous credential's snapshot.
+		return taskProvider, "", taskAccount
+	}
+
+	// 2. Otherwise fall back to locally persisted SQLite identities (discovered_resources, then archived_credentials).
+	stored := r.ensureStored()
+	if len(stored) > 0 && taskAccount != "" {
+		if resolved, ok := resolveStoredOAuthIdentity(stored, taskProvider, taskIdx, taskAccount); ok {
+			return firstNonEmpty(taskProvider, warmupStoredProvider(resolved)), resolved.AuthIndex, taskAccount
+		}
+	}
+
+	return taskProvider, taskIdx, firstNonEmpty(taskAccount, taskIdx)
+}
+
+func filterLiveAuthFilesByProvider(files []storedLiveAuthFile, provider string) []storedLiveAuthFile {
+	if provider == "" || len(files) == 0 {
+		return files
+	}
+	out := make([]storedLiveAuthFile, 0, len(files))
+	for _, file := range files {
+		if file.provider == provider {
+			out = append(out, file)
+		}
+	}
+	return out
+}
+
+func warmupStoredProvider(identity repository.StoredOAuthIdentity) string {
+	for _, raw := range []string{identity.ProviderKey, identity.ProviderFamily, identity.OAuthProvider} {
+		detected := quota.DetectProvider("", raw)
+		if detected != "" && detected != "unknown" {
+			return detected
+		}
+	}
+	return ""
+}
+
+func storedIdentityMatchesProvider(identity repository.StoredOAuthIdentity, taskProvider string) bool {
+	if taskProvider == "" {
+		return true
+	}
+	if warmupStoredProvider(identity) == taskProvider {
+		return true
+	}
+	return identity.ProviderKey == taskProvider || identity.ProviderFamily == taskProvider || identity.OAuthProvider == taskProvider
+}
+
+func resolveStoredOAuthIdentity(stored []repository.StoredOAuthIdentity, taskProvider, taskIdx, taskAccount string) (repository.StoredOAuthIdentity, bool) {
+	// Active discovered auth-file rows store exact unmasked names.
+	var discExact *repository.StoredOAuthIdentity
+	var discNameMatches []repository.StoredOAuthIdentity
+	for i := range stored {
+		item := stored[i]
+		if !item.IsDiscovered || !storedIdentityMatchesProvider(item, taskProvider) {
+			continue
+		}
+		if taskIdx != "" && item.AuthIndex == taskIdx {
+			copyItem := item
+			discExact = &copyItem
+		}
+		if item.FileName == taskAccount {
+			discNameMatches = append(discNameMatches, item)
+		}
+	}
+	if discExact != nil {
+		return *discExact, true
+	}
+	if len(discNameMatches) == 1 {
+		return discNameMatches[0], true
+	}
+
+	// Archived OAuth identities mask email-bearing file names with AccountMaskRun. Never use a
+	// lossy mask as a join key: only exact unmasked filenames can unambiguously identify a credential.
+	var archMatches []repository.StoredOAuthIdentity
+	var archExact *repository.StoredOAuthIdentity
+	for i := range stored {
+		item := stored[i]
+		if item.IsDiscovered || !storedIdentityMatchesProvider(item, taskProvider) {
+			continue
+		}
+		if taskIdx != "" && item.AuthIndex == taskIdx {
+			copyItem := item
+			archExact = &copyItem
+		}
+		if item.FileName != "" && !strings.Contains(item.FileName, security.AccountMaskRun) && item.FileName == taskAccount {
+			archMatches = append(archMatches, item)
+		}
+	}
+	if len(archMatches) > 0 {
+		// ListStoredOAuthIdentities orders archived rows newest live generation first.
+		candidate := archMatches[0]
+		if taskIdx == "" || archExact == nil || candidate.AuthIndex == taskIdx || candidate.UpdatedAtMS > archExact.UpdatedAtMS || candidate.LiveGenerationSeq > archExact.LiveGenerationSeq {
+			return candidate, true
+		}
+	}
+	if archExact != nil {
+		return *archExact, true
+	}
+	return repository.StoredOAuthIdentity{}, false
+}
+
 func (h *Handler) buildWarmupStateView(ctx context.Context, catalog *warmup.Catalog) (warmup.StateView, error) {
 	tasks, err := h.repo.ListWarmupTasks(ctx, warmupInstanceID)
 	if err != nil {
 		return warmup.StateView{}, err
 	}
+	return h.warmupStateViewForTasks(ctx, tasks, catalog)
+}
+
+func (h *Handler) warmupStateViewForTasks(ctx context.Context, tasks []warmup.Task, catalog *warmup.Catalog) (warmup.StateView, error) {
 	marksMap, err := h.repo.ListWarmupMarks(ctx, warmupInstanceID)
 	if err != nil {
 		return warmup.StateView{}, err
 	}
 	runs, err := h.repo.ListWarmupRuns(ctx, warmupInstanceID)
+	if err != nil {
+		return warmup.StateView{}, err
+	}
+	latestRuns, err := h.repo.ListLatestWarmupRuns(ctx, warmupInstanceID)
 	if err != nil {
 		return warmup.StateView{}, err
 	}
@@ -358,11 +650,12 @@ func (h *Handler) buildWarmupStateView(ctx context.Context, catalog *warmup.Cata
 		timeline = timeline[:warmup.MAX_TIMELINE]
 	}
 	return warmup.StateView{
-		Tasks:    tasks,
-		Runs:     runs,
-		Next:     next,
-		Timeline: timeline,
-		Catalog:  catalog,
+		Tasks:      tasks,
+		Runs:       runs,
+		LatestRuns: latestRuns,
+		Next:       next,
+		Timeline:   timeline,
+		Catalog:    catalog,
 	}, nil
 }
 
@@ -465,6 +758,7 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 		}
 		return warmup.StateView{}, err
 	}
+	h.publishStateSync(warmupStateScope)
 	return h.buildWarmupStateView(ctx, &catalog)
 }
 
@@ -544,6 +838,7 @@ func (h *Handler) removeWarmupTask(ctx context.Context, id string) (warmup.State
 	if err := h.repo.DeleteWarmupTask(ctx, warmupInstanceID, existing.ID); err != nil {
 		return warmup.StateView{}, err
 	}
+	h.publishStateSync(warmupStateScope)
 	return h.warmupState(ctx)
 }
 
@@ -562,6 +857,7 @@ func (h *Handler) removeWarmupRuns(ctx context.Context, taskIDs []string) (warmu
 	if err := h.repo.ClearWarmupRuns(ctx, warmupInstanceID, taskIDs); err != nil {
 		return warmup.StateView{}, err
 	}
+	h.publishStateSync(warmupStateScope)
 	return h.warmupState(ctx)
 }
 
@@ -702,6 +998,10 @@ func (h *Handler) executeTaskRun(
 	if err := h.repo.WriteWarmupRun(ctx, warmupInstanceID, run); err != nil {
 		return warmup.Run{}, err
 	}
+	// A scheduled run starts and ends with no console request behind it, so open pages hear of
+	// both; the end is told once the run's record and marks are written.
+	h.publishStateSync(warmupStateScope)
+	defer h.publishStateSync(warmupStateScope)
 
 	finish := func(outcome, message string) warmup.Run {
 		elapsed := h.now().UTC().Sub(started).Milliseconds()

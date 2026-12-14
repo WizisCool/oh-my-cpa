@@ -37,6 +37,10 @@ export const QUERY_KEYS = {
   pluginStore: ['management-plugin-store'] as const,
   pluginSettings: ['management-plugin-settings'] as const,
   quota: ['management-quota'] as const,
+  /** The warmup drawer's full state, with every credential's models; its prefix also covers the summary. */
+  warmup: ['quota-warmup-settings'] as const,
+  /** The tasks, runs and next triggers OAuth Management polls, read without the model catalog. */
+  warmupSummary: ['quota-warmup-settings', 'summary'] as const,
   trendsQuota: ['trends-quota'] as const,
   rankingStatus: ['management-ranking-status'] as const,
   rankingLeaderboard: (board: string, period: string) => ['management-ranking-leaderboard', board, period] as const,
@@ -83,6 +87,7 @@ const SCOPE_TO_QUERY_KEYS = new Map<string, ReadonlyArray<QueryKey>>([
   ['management-oauth-request-scoped-errors', [QUERY_KEYS.oauthRequestScopedErrors, QUERY_KEYS.projectedState]],
   ['management-auth-files', [QUERY_KEYS.authFiles, QUERY_KEYS.projectedState, QUERY_KEYS.identityDirectory]],
   ['management-quota', [QUERY_KEYS.quota, QUERY_KEYS.trendsQuota, QUERY_KEYS.overview]],
+  ['management-warmup', [QUERY_KEYS.warmup]],
   ['management-plugins', [QUERY_KEYS.plugins, QUERY_KEYS.identityDirectory]],
 ]);
 

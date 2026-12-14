@@ -302,6 +302,7 @@ export interface TooltipReadoutPick {
 const VALUE_TONES: Record<TipTone, string> = {
   up: 'text-[var(--trend-up)]',
   down: 'text-[var(--trend-down)]',
+  success: 'text-success',
   warn: 'text-warn',
   danger: 'text-danger',
   muted: 'text-fg-2 font-normal',

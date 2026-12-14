@@ -22,6 +22,8 @@ import {
   summarizeAuthFileStatusMessage,
 } from './credentials/authFileLogic';
 import { SIWC_BADGE_LABEL_KEYS, type SIWCBadgeState } from './credentials/siwcBadge';
+import { CredentialWarmupBadge } from './credentials/CredentialWarmupBadge';
+import type { CredentialWarmup } from './credentials/warmupStatus';
 import { InlineNameEditor, RenameButton, inlineNameEditableClass } from '../../shared/components/common/InlineName';
 import { PriorityBadge } from '../../shared/components/common/PriorityBadge';
 import { StatusLabel } from '../../shared/components/common/StatusLabel';
@@ -104,6 +106,10 @@ export interface CredentialActions {
   onOpenSIWC: (record: OAuthWorkspaceRecord) => void;
   /** Opens the provider's model rules on the disabled-models tab, at this credential's provider. */
   onOpenModelRules: (record: OAuthWorkspaceRecord) => void;
+  /** The credential's warmup tasks and what they amount to; absent when it has none. */
+  warmup?: (record: OAuthWorkspaceRecord) => CredentialWarmup | undefined;
+  /** Opens the warmup settings at this credential's tasks. */
+  onManageWarmup?: (record: OAuthWorkspaceRecord) => void;
 }
 
 /**
@@ -124,6 +130,7 @@ export interface CredentialFacts {
   /** The credential's limits, a family to a line, as the quota tracks draw them. */
   quotaLines: QuotaLine[];
   siwc?: SIWCBadgeState;
+  warmup?: CredentialWarmup;
   credits: number;
   resetReadError: string | null;
   canRename: boolean;
@@ -174,6 +181,7 @@ export function credentialFacts(record: OAuthWorkspaceRecord, actions: Credentia
     warning: hasAuthFileStatusWarning(file) && file.status_message ? file.status_message : undefined,
     quotaLines: quotaLinesOf(record),
     siwc: actions.siwcBadge(record),
+    warmup: actions.warmup?.(record),
     credits: (quota?.reset_credits?.available_count ?? 0) > 0
       ? (quota?.reset_credits?.available_count ?? 0)
       : claudeResetGrantTotalLeft(quota?.reset_grants, nowMS),
@@ -318,7 +326,7 @@ function buildResetBadgeTipCard(record: OAuthWorkspaceRecord, nowMS: number, t: 
   return null;
 }
 
-/** The plan, routing priority and banked resets: the facts that sit beside a name. */
+/** The plan, routing priority, banked resets and warmup tag: the facts that sit beside a name. */
 export function CredentialTraits({ record, facts, actions, nowMS, showResetError = true }: {
   record: OAuthWorkspaceRecord;
   facts: CredentialFacts;
@@ -332,7 +340,7 @@ export function CredentialTraits({ record, facts, actions, nowMS, showResetError
   const planLabel = quotaPlanLabel(plan, t);
   const resetErrorText = showResetError ? formatResetReadError(facts.resetReadError ?? undefined, t) : null;
   const hasTraits = Boolean(planLabel) || record.file.priority !== undefined || (record.file.weight ?? 1) !== 1
-    || plan?.subscription_active === false || facts.credits > 0 || Boolean(resetErrorText);
+    || plan?.subscription_active === false || facts.credits > 0 || Boolean(resetErrorText) || Boolean(facts.warmup);
   if (!hasTraits) return null;
   const resetCard = facts.credits > 0 ? buildResetBadgeTipCard(record, nowMS, t) : null;
   return (
@@ -376,6 +384,13 @@ export function CredentialTraits({ record, facts, actions, nowMS, showResetError
             <span className="glyph-label">{t('quota.reset_read_failed_short')}</span>
           </button>
         </Tooltip>
+      )}
+      {facts.warmup && (
+        <CredentialWarmupBadge
+          warmup={facts.warmup}
+          name={record.file.name}
+          onManage={actions.onManageWarmup ? () => actions.onManageWarmup?.(record) : undefined}
+        />
       )}
     </div>
   );

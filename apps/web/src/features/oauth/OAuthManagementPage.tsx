@@ -36,6 +36,13 @@ import { storeListingsByPluginId } from '../plugins/components/pluginStoreLogic'
 import { BatchActionBar } from './credentials/BatchActionBar';
 import { useCredentialRename } from './credentials/useCredentialRename';
 import { WarmupSettingsDrawer } from './credentials/CredentialWarmup';
+import {
+  credentialWarmupByRecord,
+  pinnedWarmupTasks,
+  warmupIssueKeys,
+  warmupTargetOf,
+  type WarmupCredentialTarget,
+} from './credentials/warmupStatus';
 import { oauthProviderChoices } from './oauthProviderLogic';
 import { providerDisplayName } from '../../shared/types/providerMetadata';
 import { CredentialQuotaBody } from '../quota/CredentialQuotaBody';
@@ -137,6 +144,15 @@ export const OAuthManagementPage: React.FC = () => {
     staleTime: 15_000,
     placeholderData: keepPreviousData,
   });
+  // What each credential's warmup tasks are doing. The summary reads stored state only, never CPA,
+  // and a state_sync brings a scheduled run's start and outcome without waiting for the poll.
+  const warmupQuery = useQuery({
+    queryKey: QUERY_KEYS.warmupSummary,
+    queryFn: api.getWarmupSummary,
+    refetchInterval: 60_000,
+    staleTime: 15_000,
+    placeholderData: keepPreviousData,
+  });
   const pluginsQuery = useQuery({
     queryKey: ['management-plugins'],
     queryFn: api.getPlugins,
@@ -179,6 +195,8 @@ export const OAuthManagementPage: React.FC = () => {
     recordsRef.current = records;
   }, [records]);
 
+  const warmupByRecord = React.useMemo(() => credentialWarmupByRecord(records, warmupQuery.data), [records, warmupQuery.data]);
+  const warmupIssues = React.useMemo(() => warmupIssueKeys(warmupByRecord), [warmupByRecord]);
   const providerOptions = React.useMemo(() => workspaceProviderOptions(records, choices), [choices, records]);
   // The scope is everything the provider, the search and the filters let through; the health band
   // counts it, and its lens narrows it to one verdict.
@@ -440,6 +458,8 @@ export const OAuthManagementPage: React.FC = () => {
   }, [selectedIdentity, selectedRecord]);
 
   const [isWarmupSettingsOpen, setIsWarmupSettingsOpen] = React.useState(false);
+  // Reached from one credential's warmup, the settings open at that credential's tasks.
+  const [warmupTarget, setWarmupTarget] = React.useState<WarmupCredentialTarget>();
   const [isAutoPauseOpen, setIsAutoPauseOpen] = React.useState(false);
   const [isModelRulesOpen, setIsModelRulesOpen] = React.useState(false);
   // Reached from a provider tab or one credential, the rules open at that provider.
@@ -460,12 +480,16 @@ export const OAuthManagementPage: React.FC = () => {
     void Promise.all([
       queryClient.invalidateQueries({ queryKey: ['management-auth-files'], exact: true }),
       queryClient.invalidateQueries({ queryKey: ['management-quota'], exact: true }),
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.warmup }),
       pluginsQuery.refetch(),
     ]);
   }, [pluginsQuery, queryClient]);
 
   const fleetCounts = React.useMemo(() => healthCounts(records), [records]);
-  const railSummaries = React.useMemo(() => providerSummaries(records, sectionOrder.ordered), [records, sectionOrder.ordered]);
+  const railSummaries = React.useMemo(
+    () => providerSummaries(records, sectionOrder.ordered, warmupIssues),
+    [records, sectionOrder.ordered, warmupIssues],
+  );
   const hiddenSelectionCount = selectedRecords.filter(
     (record) => !pagedRecords.some((pageRecord) => pageRecord.key === record.key),
   ).length;
@@ -645,6 +669,13 @@ export const OAuthManagementPage: React.FC = () => {
       setModelRulesProvider(record.displayProvider);
       setIsModelRulesOpen(true);
     },
+    warmup: (record) => warmupByRecord.get(record.key),
+    onManageWarmup: (record) => {
+      if (hasActiveOverlay) return;
+      const matched = warmupByRecord.get(record.key)?.tasks.map((item) => item.task) ?? [];
+      setWarmupTarget({ ...warmupTargetOf(record, maskedCredentialLabel(record)), pinnedTasks: pinnedWarmupTasks(matched) });
+      setIsWarmupSettingsOpen(true);
+    },
   };
 
   const selectablePage = pagedRecords.filter((record) => record.canSelectForFileBatch);
@@ -655,6 +686,7 @@ export const OAuthManagementPage: React.FC = () => {
     summaries: railSummaries,
     total: records.length,
     attention: fleetCounts.attention,
+    warmupAttention: warmupIssues.size,
     active: scopeProvider,
     onChange: changeScope,
     onConnect: openConnect,
@@ -703,7 +735,15 @@ export const OAuthManagementPage: React.FC = () => {
     </Button>
   );
   const warmupButton = (
-    <Button icon={<TimerResetOutlined />} onClick={() => { if (!hasActiveOverlay) setIsWarmupSettingsOpen(true); }} data-testid="oauth-warmup-settings">
+    <Button
+      icon={<TimerResetOutlined />}
+      onClick={() => {
+        if (hasActiveOverlay) return;
+        setWarmupTarget(undefined);
+        setIsWarmupSettingsOpen(true);
+      }}
+      data-testid="oauth-warmup-settings"
+    >
       {t('warmup.settings')}
     </Button>
   );
@@ -806,6 +846,9 @@ export const OAuthManagementPage: React.FC = () => {
       )}
       {quotaQuery.isError && (
         <LoadFailure className={styles['diagnostic-bar']} tone="warning" title={t('omc.quota_read_failed')} error={quotaQuery.error} onRetry={() => void quotaQuery.refetch()} />
+      )}
+      {warmupQuery.isError && (
+        <LoadFailure className={styles['diagnostic-bar']} tone="warning" title={t('warmup.load_failed')} error={warmupQuery.error} onRetry={() => void warmupQuery.refetch()} />
       )}
       {pluginsQuery.isError && (
         <LoadFailure
@@ -994,7 +1037,7 @@ export const OAuthManagementPage: React.FC = () => {
         <SIWCDialog file={siwcRecord?.file} canEdit={Boolean(siwcRecord?.canEditFile)} bindings={siwcBindings} onClose={() => setSIWCRecordKey(undefined)} />
       </DeferredMount>
       <DeferredMount isActive={isWarmupSettingsOpen}>
-        <WarmupSettingsDrawer open={isWarmupSettingsOpen} onClose={() => setIsWarmupSettingsOpen(false)} />
+        <WarmupSettingsDrawer open={isWarmupSettingsOpen} target={warmupTarget} onClose={() => setIsWarmupSettingsOpen(false)} />
       </DeferredMount>
       <DeferredMount isActive={isAutoPauseOpen}>
         <QuotaAutoPauseDrawer

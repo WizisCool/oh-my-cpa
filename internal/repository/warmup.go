@@ -326,6 +326,37 @@ func (repository *Repository) ListWarmupRuns(ctx context.Context, instance strin
 	return runs, rows.Err()
 }
 
+// ListLatestWarmupRuns returns the newest run for each task independently of the global run-list cap.
+func (repository *Repository) ListLatestWarmupRuns(ctx context.Context, instance string) (map[string]warmup.Run, error) {
+	rows, err := repository.SQL().QueryContext(ctx, `
+		SELECT document_json
+		FROM (
+			SELECT document_json,
+			       ROW_NUMBER() OVER(PARTITION BY auth_index ORDER BY updated_at_ms DESC, rowid DESC) AS rn
+			FROM credential_warmup_runs
+			WHERE instance_id = ? AND auth_index LIKE 'task/%'
+		)
+		WHERE rn = 1`,
+		instance,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	latest := make(map[string]warmup.Run)
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var run warmup.Run
+		if json.Unmarshal([]byte(raw), &run) == nil && run.ID != "" && run.TaskID != "" {
+			latest[run.TaskID] = run
+		}
+	}
+	return latest, rows.Err()
+}
+
 func (repository *Repository) WriteWarmupRun(ctx context.Context, instance string, run warmup.Run) error {
 	raw, err := json.Marshal(run)
 	if err != nil {

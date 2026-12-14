@@ -21,6 +21,8 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
 )
 
@@ -52,10 +54,12 @@ type warmupFixture struct {
 	sends             int
 	modelReads        int
 	usageReads        int
-	lastModel         string
-	lastAuthIndex     string
-	entered           chan struct{}
-	release           chan struct{}
+	// cpaRequests counts every request the fake CPA answers past its version probe.
+	cpaRequests   int
+	lastModel     string
+	lastAuthIndex string
+	entered       chan struct{}
+	release       chan struct{}
 }
 
 func newWarmupHandler(t *testing.T, fixture *warmupFixture) *Handler {
@@ -93,6 +97,9 @@ func newWarmupHandler(t *testing.T, fixture *warmupFixture) *Handler {
 
 	server := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
+		fixture.mu.Lock()
+		fixture.cpaRequests++
+		fixture.mu.Unlock()
 		switch request.URL.Path {
 		case "/v8/management/credentials":
 			fixture.mu.Lock()
@@ -1686,5 +1693,442 @@ func TestWarmupRoundOnlyResolvesEnabledTaskAccounts(t *testing.T) {
 	}
 	if modelReads.Load() != 1 || downloadReads.Load() != 1 {
 		t.Fatalf("second warmup round missed watermark cache: models=%d downloads=%d, want 1/1", modelReads.Load(), downloadReads.Load())
+	}
+}
+
+func TestWarmupSummaryReadsStoredStateWithoutAskingCPA(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := &warmupFixture{provider: "claude"}
+	handler := newWarmupHandler(t, fixture)
+	caller, baseURL := warmupHTTPClient(t, handler)
+
+	readSummary := func(query string) (int, map[string]any) {
+		t.Helper()
+		resp, err := caller.Get(baseURL + "/api/v1/management/quota/warmup/settings" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var body map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		return resp.StatusCode, body
+	}
+	cpaRequests := func() int {
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		return fixture.cpaRequests
+	}
+
+	// No task: the page's poll answers an empty state and never reaches CPA.
+	status, empty := readSummary("?include_catalog=false")
+	if status != http.StatusOK || cpaRequests() != 0 {
+		t.Fatalf("empty summary status=%d cpa requests=%d", status, cpaRequests())
+	}
+	for _, key := range []string{"tasks", "runs", "timeline"} {
+		if list, ok := empty[key].([]any); !ok || len(list) != 0 {
+			t.Fatalf("empty summary %s = %#v, want []", key, empty[key])
+		}
+	}
+	if next, ok := empty["next"].(map[string]any); !ok || len(next) != 0 {
+		t.Fatalf("empty summary next = %#v, want {}", empty["next"])
+	}
+	if status, _ := readSummary("?include_catalog=maybe"); status != http.StatusBadRequest {
+		t.Fatalf("invalid include_catalog status=%d, want 400", status)
+	}
+
+	inputs := []warmup.TaskInput{
+		{Enabled: true, Provider: "claude", AuthIndex: "exact-claude", Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"}},
+		{Enabled: true, Provider: "claude", AuthIndex: "exact-claude", Trigger: warmup.Trigger{Kind: "daily", Time: "08:00", TimeZone: "UTC"}},
+		{Enabled: true, Provider: "claude", AuthIndex: "exact-claude", Trigger: warmup.Trigger{Kind: "every", Hours: 5, Anchor: "2026-10-13T05:00:00Z"}},
+		{Enabled: false, Provider: "claude", AuthIndex: "exact-claude", Trigger: warmup.Trigger{Kind: "daily", Time: "09:00", TimeZone: "UTC"}},
+	}
+	for _, input := range inputs {
+		if _, err := handler.saveWarmupTask(ctx, "", input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An idle window stored in SQLite is what a window trigger's next run is read from.
+	client, err := handler.capabilityClient(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := client.AuthFiles(ctx)
+	if err != nil || len(files.Files) != 1 {
+		t.Fatalf("auth files = %+v err=%v", files, err)
+	}
+	if outcome := handler.refreshWarmupQuota(ctx, client, files.Files[0]); outcome != warmupQuotaRefreshed {
+		t.Fatalf("quota refresh outcome = %v", outcome)
+	}
+
+	full, err := handler.warmupState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := cpaRequests()
+	summary, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := cpaRequests(); after != before {
+		t.Fatalf("summary asked CPA %d times", after-before)
+	}
+	if len(summary.Tasks) != 4 || !reflect.DeepEqual(summary.Next, full.Next) || len(summary.Timeline) != len(full.Timeline) {
+		t.Fatalf("summary next=%v timeline=%d, full next=%v timeline=%d", summary.Next, len(summary.Timeline), full.Next, len(full.Timeline))
+	}
+	var windowNext, dailyNext, everyNext, pausedNext *string
+	for _, task := range summary.Tasks {
+		switch {
+		case !task.Enabled:
+			pausedNext = summary.Next[task.ID]
+		case task.Trigger.Kind == "window":
+			windowNext = summary.Next[task.ID]
+		case task.Trigger.Kind == "daily":
+			dailyNext = summary.Next[task.ID]
+		case task.Trigger.Kind == "every":
+			everyNext = summary.Next[task.ID]
+		}
+	}
+	if windowNext == nil || dailyNext == nil || *dailyNext != "2026-10-13T08:00:00.000Z" || everyNext == nil || *everyNext != "2026-10-13T10:00:00.000Z" || pausedNext != nil {
+		t.Fatalf("summary next: window=%v daily=%v every=%v paused=%v", windowNext, dailyNext, everyNext, pausedNext)
+	}
+	if summary.Catalog == nil || summary.Catalog.TimeZone != "UTC" || len(summary.Catalog.Providers) != 1 || len(summary.Catalog.Providers[0].Accounts) != 1 {
+		t.Fatalf("summary catalog = %+v", summary.Catalog)
+	}
+	if account := summary.Catalog.Providers[0].Accounts[0]; account.AuthIndex != "exact-claude" || account.SnapshotAt == "" || len(account.Windows) == 0 {
+		t.Fatalf("summary account = %+v", account)
+	}
+
+	// Over HTTP the same read stays local.
+	before = cpaRequests()
+	if status, body := readSummary("?include_catalog=false"); status != http.StatusOK || len(body["tasks"].([]any)) != 4 {
+		t.Fatalf("summary over HTTP status=%d body=%v", status, body)
+	}
+	if after := cpaRequests(); after != before {
+		t.Fatalf("summary over HTTP asked CPA %d times", after-before)
+	}
+}
+
+func TestWarmupMutationsAndRunsPublishStateSync(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	handler := newWarmupHandler(t, &warmupFixture{provider: "claude"})
+	// Only the broadcast is under test, so the coordinator never loads CPA's configuration.
+	handler.stateCoord = statecoord.New(statecoord.Options[projectedConfigState]{})
+	t.Cleanup(func() { _ = handler.stateCoord.Close(context.Background()) })
+	events, unsubscribe, err := handler.stateCoord.Broker().Subscribe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(unsubscribe)
+
+	countWarmupSyncs := func() int {
+		t.Helper()
+		count := 0
+		for {
+			select {
+			case ev := <-events:
+				if ev.Type == statecoord.EventStateSync && slices.Contains(ev.Scopes, warmupStateScope) {
+					count++
+				}
+			case <-time.After(200 * time.Millisecond):
+				return count
+			}
+		}
+	}
+	_ = countWarmupSyncs()
+
+	state, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+		Enabled: true, Provider: "claude", AuthIndex: "exact-claude",
+		Trigger: warmup.Trigger{Kind: "daily", Time: "08:00", TimeZone: "UTC"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countWarmupSyncs(); got != 1 {
+		t.Fatalf("save published %d warmup syncs, want 1", got)
+	}
+	taskID := state.Tasks[0].ID
+
+	// A run is heard when it starts and again when its outcome is written.
+	if _, err := handler.triggerWarmupTask(ctx, taskID); err != nil {
+		t.Fatal(err)
+	}
+	if got := countWarmupSyncs(); got != 2 {
+		t.Fatalf("run published %d warmup syncs, want 2", got)
+	}
+	if _, err := handler.removeWarmupRuns(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := countWarmupSyncs(); got != 1 {
+		t.Fatalf("clearing runs published %d warmup syncs, want 1", got)
+	}
+	if _, err := handler.removeWarmupTask(ctx, taskID); err != nil {
+		t.Fatal(err)
+	}
+	if got := countWarmupSyncs(); got != 1 {
+		t.Fatalf("delete published %d warmup syncs, want 1", got)
+	}
+}
+
+func TestWarmupLatestRunsSurviveGlobalHistoryCap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	handler := newWarmupHandler(t, &warmupFixture{provider: "claude"})
+
+	// One task has an older failure; five noisier tasks push 250 newer runs ahead of it.
+	quietTask := warmup.Task{
+		ID: "task-quiet", Name: "Quiet", Enabled: true, Provider: "claude",
+		AuthIndex: "exact-claude", Account: "claude.json",
+		Trigger: warmup.Trigger{Kind: "daily", Time: "08:00", TimeZone: "UTC"},
+	}
+	if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, quietTask, 1); err != nil {
+		t.Fatal(err)
+	}
+	quietFailure := warmup.Run{
+		ID: "run-quiet-fail", TaskID: quietTask.ID, TaskName: quietTask.Name,
+		At: "2026-10-01T00:00:00.000Z", Outcome: "failed", Source: "schedule",
+		Provider: "claude", AuthIndex: "exact-claude", Account: "claude.json",
+		Model: "claude-haiku-4-5", Message: "quota_exhausted",
+	}
+	if err := handler.repo.WriteWarmupRun(ctx, warmupInstanceID, quietFailure); err != nil {
+		t.Fatal(err)
+	}
+
+	baseTime := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
+	for i := range 5 {
+		noisyID := fmt.Sprintf("task-noisy-%d", i)
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, warmup.Task{
+			ID: noisyID, Name: noisyID, Enabled: true, Provider: "claude",
+			AuthIndex: "exact-claude", Account: "claude.json",
+			Trigger: warmup.Trigger{Kind: "every", Hours: 1, Anchor: "2026-10-10T00:00:00Z"},
+		}, int64(i+2)); err != nil {
+			t.Fatal(err)
+		}
+		for j := range 50 {
+			at := baseTime.Add(time.Duration(i*50+j) * time.Minute)
+			if err := handler.repo.WriteWarmupRun(ctx, warmupInstanceID, warmup.Run{
+				ID: fmt.Sprintf("run-%d-%d", i, j), TaskID: noisyID, TaskName: noisyID,
+				At: warmup.FormatISO(at), Outcome: "ok", Source: "schedule",
+				Provider: "claude", AuthIndex: "exact-claude", Account: "claude.json",
+				Model: "claude-haiku-4-5",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	summary, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summary.Runs) != 200 {
+		t.Fatalf("bounded Runs len = %d, want 200", len(summary.Runs))
+	}
+	for _, run := range summary.Runs {
+		if run.TaskID == quietTask.ID {
+			t.Fatalf("expected quiet task run to be pushed past global 200-run cap")
+		}
+	}
+	got, ok := summary.LatestRuns[quietTask.ID]
+	if !ok || got.ID != quietFailure.ID || got.Outcome != "failed" || got.Message != "quota_exhausted" {
+		t.Fatalf("LatestRuns[%s] = %+v (ok=%v), want %+v", quietTask.ID, got, ok, quietFailure)
+	}
+}
+
+func TestWarmupSummaryResolvesFallbackCredentialsWithoutAskingCPA(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := &warmupFixture{provider: "claude"}
+	handler := newWarmupHandler(t, fixture)
+
+	// Store a fresh quota snapshot under the current auth_index ("exact-claude") for claude.json.
+	client, err := handler.capabilityClient(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := client.AuthFiles(ctx)
+	if err != nil || len(files.Files) != 1 {
+		t.Fatalf("auth files = %+v err=%v", files, err)
+	}
+	liveFile := files.Files[0]
+	if outcome := handler.refreshWarmupQuota(ctx, client, liveFile); outcome != warmupQuotaRefreshed {
+		t.Fatalf("quota refresh outcome = %v", outcome)
+	}
+
+	// Write two window tasks: one with a stale auth_index and one with a blank auth_index,
+	// both naming the credential by its file name.
+	staleTask := warmup.Task{
+		ID: "task-stale", Name: "Stale index", Enabled: true, Provider: "claude",
+		AuthIndex: "stale-claude-old", Account: liveFile.Name,
+		Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"},
+	}
+	blankTask := warmup.Task{
+		ID: "task-blank", Name: "Blank index", Enabled: true, Provider: "claude",
+		AuthIndex: "", Account: liveFile.Name,
+		Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"},
+	}
+	if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, staleTask, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, blankTask, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	full, err := handler.warmupState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Next[staleTask.ID] == nil || full.Next[blankTask.ID] == nil {
+		t.Fatalf("full state next = %+v, want non-nil due times", full.Next)
+	}
+
+	cpaRequests := func() int {
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		return fixture.cpaRequests
+	}
+
+	// 1. SQLite archived_credentials fallback: old generation stale-claude-old superseded by exact-claude.
+	if err := handler.repo.UpsertArchivedCredentials(ctx, warmupInstanceID, []repository.ArchivedCredential{
+		{
+			AuthIndex: "stale-claude-old", Kind: "oauth", ProviderKey: "claude", ProviderFamily: "claude",
+			FileName: liveFile.Name, UpdatedAtMS: 1000,
+		},
+		{
+			AuthIndex: liveFile.AuthIndex, Kind: "oauth", ProviderKey: "claude", ProviderFamily: "claude",
+			FileName: liveFile.Name, UpdatedAtMS: 2000,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := cpaRequests()
+	summary, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := cpaRequests(); after != before {
+		t.Fatalf("archived fallback summary asked CPA %d times", after-before)
+	}
+	if !reflect.DeepEqual(summary.Next, full.Next) {
+		t.Fatalf("archived fallback next = %+v, want %+v", summary.Next, full.Next)
+	}
+
+	// 2. Ready stateCoord cached AuthFiles fallback: resolves without touching CPA.
+	coord := statecoord.New(statecoord.Options[projectedConfigState]{
+		Load: func(context.Context) (projectedConfigState, error) {
+			return projectedConfigState{AuthFiles: []management.AuthFile{liveFile}}, nil
+		},
+		Clone: cloneProjectedConfigState,
+	})
+	t.Cleanup(func() { _ = coord.Close(context.Background()) })
+	if err := coord.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	handler.stateCoord = coord
+
+	before = cpaRequests()
+	summaryCoord, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := cpaRequests(); after != before {
+		t.Fatalf("stateCoord fallback summary asked CPA %d times", after-before)
+	}
+	if !reflect.DeepEqual(summaryCoord.Next, full.Next) {
+		t.Fatalf("stateCoord fallback next = %+v, want %+v", summaryCoord.Next, full.Next)
+	}
+}
+
+func TestWarmupSummaryDoesNotJoinMaskedArchivedEmailCollisions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := &warmupFixture{provider: "claude"}
+	handler := newWarmupHandler(t, fixture)
+
+	// Store a quota snapshot only for alise@example.com.json (idx-alise).
+	// alice@example.com.json and alise@example.com.json share the same masked archive filename.
+	obsMS := handler.now().UTC().UnixMilli()
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		AuthIndex:    "idx-alise",
+		Provider:     "claude",
+		Status:       "ok",
+		WindowsJSON:  `[{"id":"five_hour","label":"5h","used_percent":0,"resets_at":""}]`,
+		ObservedAtMS: obsMS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Record colliding masked archive entries in distinct batches so idx-alise is strictly newer.
+	if err := handler.repo.UpsertArchivedCredentials(ctx, warmupInstanceID, []repository.ArchivedCredential{{
+		AuthIndex: "idx-alice-stale", Kind: "oauth", ProviderKey: "claude", ProviderFamily: "claude",
+		FileName: "alice@example.com.json", UpdatedAtMS: 1000,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.UpsertArchivedCredentials(ctx, warmupInstanceID, []repository.ArchivedCredential{{
+		AuthIndex: "idx-alise", Kind: "oauth", ProviderKey: "claude", ProviderFamily: "claude",
+		FileName: "alise@example.com.json", UpdatedAtMS: 2000,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	aliceStale := warmup.Task{
+		ID: "task-alice-stale", Name: "Alice stale", Enabled: true, Provider: "claude",
+		AuthIndex: "idx-alice-stale", Account: "alice@example.com.json",
+		Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"},
+	}
+	aliceBlank := warmup.Task{
+		ID: "task-alice-blank", Name: "Alice blank", Enabled: true, Provider: "claude",
+		AuthIndex: "", Account: "alice@example.com.json",
+		Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"},
+	}
+	if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, aliceStale, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, aliceBlank, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without unmasked stored identity (discovered_resources or ready stateCoord), colliding
+	// masked archive entries must never attach idx-alise's snapshot to alice@example.com.json.
+	summary, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Next[aliceStale.ID] != nil || summary.Next[aliceBlank.ID] != nil {
+		t.Fatalf("masked archive collision leaked alise snapshot onto alice tasks: next=%+v", summary.Next)
+	}
+
+	// Once an unmasked discovered_resources entry exists for alice's current credential, it resolves cleanly.
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		AuthIndex:    "idx-alice-new",
+		Provider:     "claude",
+		Status:       "ok",
+		WindowsJSON:  `[{"id":"five_hour","label":"5h","used_percent":0,"resets_at":""}]`,
+		ObservedAtMS: obsMS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler.repo.UpsertDiscoveredResources(ctx, warmupInstanceID, []domain.DiscoveredResource{
+		{
+			ResourceKey: "auth-file:alice", CPAResourceType: "auth-file", CPAAuthIndex: "idx-alice-new",
+			CPAResourceName: "alice@example.com.json", CPADriver: "claude", ProtocolDriver: "claude",
+			Status: domain.ResourceStatusUnclaimed,
+		},
+		{
+			ResourceKey: "auth-file:alise", CPAResourceType: "auth-file", CPAAuthIndex: "idx-alise",
+			CPAResourceName: "alise@example.com.json", CPADriver: "claude", ProtocolDriver: "claude",
+			Status: domain.ResourceStatusUnclaimed,
+		},
+	}, handler.now().UTC(), false); err != nil {
+		t.Fatal(err)
+	}
+
+	resolved, err := handler.warmupSummaryState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Next[aliceStale.ID] == nil || resolved.Next[aliceBlank.ID] == nil {
+		t.Fatalf("expected unmasked discovered_resources fallback to resolve alice tasks, got next=%+v", resolved.Next)
 	}
 }

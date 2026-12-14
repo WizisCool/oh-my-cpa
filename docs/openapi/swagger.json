@@ -8611,7 +8611,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Return scheduled warmup tasks, selectable accounts/models, and recent run history.",
+        "description": "Return scheduled warmup tasks, selectable accounts/models, and recent run history. With include_catalog=false the catalog holds only the task credentials' stored quota windows and the time zone, read from SQLite without asking CPA.",
         "produces": [
           "application/json"
         ],
@@ -8619,11 +8619,25 @@
           "Quota"
         ],
         "summary": "Get quota warmup settings and tasks",
+        "parameters": [
+          {
+            "type": "boolean",
+            "description": "Resolve every credential's models from CPA for the task editor (default true)",
+            "name": "include_catalog",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/warmup.StateView"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
             }
           },
           "401": {
@@ -27557,6 +27571,12 @@
       "properties": {
         "catalog": {
           "$ref": "#/definitions/warmup.Catalog"
+        },
+        "latest_runs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/warmup.Run"
+          }
         },
         "next": {
           "type": "object",

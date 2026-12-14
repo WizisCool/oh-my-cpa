@@ -152,6 +152,8 @@ const BUILT_IN_ROUTES: Route[] = [
     }),
   },
   { method: 'GET', path: '/management/routing/models', handler: () => ({ models: {}, unknown: [] }) },
+  // OAuth Management polls each credential's warmup; a test that is about warmup serves its own.
+  { method: 'GET', path: '/management/quota/warmup/settings', handler: () => ({ tasks: [], runs: [], next: {}, timeline: [] }) },
   {
     method: 'PUT', path: /^\/management\/providers\/[^/]+$/, handler: (request, state) => {
       const id = lastSegment(request.path);

@@ -96,6 +96,7 @@ export interface WarmupTimelineEntry {
 export interface WarmupStateView {
   tasks: WarmupTask[];
   runs: WarmupRun[];
+  latest_runs?: Record<string, WarmupRun>;
   next: Record<string, string | null>;
   timeline: WarmupTimelineEntry[];
   catalog?: WarmupCatalog;

@@ -9,7 +9,8 @@ import { AppstoreOutlined, PlusOutlined, ListOutlined } from '../../shared/compo
 import { DropdownCaret } from '@/shared/components/ui/dropdown-caret';
 import { Button } from '@/shared/components/ui/button';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
-import { useT } from '../../shared/i18n';
+import { useT, type TFunc } from '../../shared/i18n';
+import { joinPhrases } from '../../shared/utils/format';
 import type { PluginOAuthLogos } from '../../shared/types/pluginOAuthProviders';
 import { providerDisplayName } from '../../shared/types/providerMetadata';
 import type { DropSide } from '../../shared/types/displayOrder';
@@ -19,11 +20,32 @@ import styles from './ProviderStrip.module.css';
 /** Past this many providers the list gains a field to find one by name. */
 const SEARCHABLE_FROM = 8;
 
+/**
+ * What a provider's dot stands for: credentials whose own health needs a hand, credentials whose
+ * warmup needs a look, or both. Empty when there is nothing to flag.
+ */
+function attentionLabel(t: TFunc, attention: number, warmupAttention: number): string {
+  return joinPhrases(t, [
+    attention > 0 && t('omc.fleet_attention_n', { n: attention }),
+    warmupAttention > 0 && t('warmup.attention_n', { n: warmupAttention }),
+  ]);
+}
+
+/** The dot on a provider's mark, when any of its credentials or their warmup need a look. */
+function AttentionMark({ attention, warmupAttention, hasTip = true }: { attention: number; warmupAttention: number; hasTip?: boolean }) {
+  const t = useT();
+  const label = attentionLabel(t, attention, warmupAttention);
+  if (!label) return null;
+  return <span className={styles.attention} role="img" aria-label={label} data-tip={hasTip ? label : undefined} data-testid="oauth-provider-attention" />;
+}
+
 export interface ProviderStripProps {
   summaries: readonly ProviderSummary[];
   /** Every credential, and how many of them need a hand, for the "All" entry. */
   total: number;
   attention: number;
+  /** How many credentials' enabled warmup last failed or ended unknown, for the "All" entry. */
+  warmupAttention?: number;
   active: string;
   onChange: (provider: string) => void;
   onConnect: () => void;
@@ -42,14 +64,15 @@ export interface ProviderStripProps {
  * The providers as one row of tabs over the credentials: the workspace's scope, taking a line rather
  * than a column so the tables keep the page's whole width.
  *
- * Each tab carries the provider's count and, when any of its credentials needs a hand, how many. A
- * row that outgrows the width scrolls; the button at its end opens every provider as a list, where
- * one is found by name, providers are arranged, and another account is connected. That arrangement
- * is the order the tabs and the credential groups follow.
+ * Each tab carries the provider's count and, when any of its credentials or their warmup needs a
+ * hand, a dot that says how many of each. A row that outgrows the width scrolls; the button at its
+ * end opens every provider as a list, where one is found by name, providers are arranged, and
+ * another account is connected. That arrangement is the order the tabs and the credential groups
+ * follow.
  */
 export function ProviderStrip(props: ProviderStripProps) {
   const t = useT();
-  const { summaries, total, attention, active, onChange, pluginLogos, pluginTitles, isOverlayBlocked = false } = props;
+  const { summaries, total, attention, warmupAttention = 0, active, onChange, pluginLogos, pluginTitles, isOverlayBlocked = false } = props;
   const [isOpen, setIsOpen] = React.useState(false);
   React.useEffect(() => {
     if (isOverlayBlocked && isOpen) setIsOpen(false);
@@ -61,7 +84,7 @@ export function ProviderStrip(props: ProviderStripProps) {
     const tab = scroller.current?.querySelector<HTMLElement>('[aria-current="true"]');
     tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [active]);
-  const tab = (provider: string, mark: React.ReactNode, name: string, count: number, needs: number, testId: string) => (
+  const tab = (provider: string, mark: React.ReactNode, name: string, count: number, needs: number, warmupNeeds: number, testId: string) => (
     <button
       key={provider}
       type="button"
@@ -74,7 +97,7 @@ export function ProviderStrip(props: ProviderStripProps) {
           tab reads one figure, its total. */}
       <span className={styles['tab-mark']}>
         {mark}
-        {needs > 0 && <span className={styles.attention} role="img" aria-label={t('omc.fleet_attention_n', { n: needs })} data-tip={t('omc.fleet_attention_n', { n: needs })} />}
+        <AttentionMark attention={needs} warmupAttention={warmupNeeds} />
       </span>
       <span className={cn(styles['tab-name'], 'glyph-label is-clipped')}>{name}</span>
       <span className={cn(styles['tab-count'], 'glyph-label')}>{count}</span>
@@ -84,6 +107,7 @@ export function ProviderStrip(props: ProviderStripProps) {
   // A provider whose last credential went stays in scope, named and at zero, rather than reading as all.
   const isAll = active === 'all';
   const scopeAttention = isAll ? attention : (activeSummary?.attention ?? 0);
+  const scopeWarmupAttention = isAll ? warmupAttention : (activeSummary?.warmupAttention ?? 0);
   const list = (
     <AppModal open={isOpen && !isOverlayBlocked} title={t('omc.fleet_providers')} size="small" footer={null} destroyOnHidden onCancel={() => setIsOpen(false)}>
       <ProviderList
@@ -114,7 +138,7 @@ export function ProviderStrip(props: ProviderStripProps) {
               {isAll
                 ? <AppstoreOutlined aria-hidden />
                 : <CredentialMark credential={{ provider: active }} pluginLogos={pluginLogos} size={16} />}
-              {scopeAttention > 0 && <span className={styles.attention} role="img" aria-label={t('omc.fleet_attention_n', { n: scopeAttention })} />}
+              <AttentionMark attention={scopeAttention} warmupAttention={scopeWarmupAttention} hasTip={false} />
             </span>
           )}
         >
@@ -131,13 +155,14 @@ export function ProviderStrip(props: ProviderStripProps) {
   return (
     <nav className={styles.strip} aria-label={t('omc.fleet_providers')}>
       <div ref={scroller} className={cn(styles.tabs, 'scroll-fade-x')}>
-        {tab('all', <AppstoreOutlined aria-hidden />, t('omc.fleet_all_accounts'), total, attention, 'oauth-provider-all')}
+        {tab('all', <AppstoreOutlined aria-hidden />, t('omc.fleet_all_accounts'), total, attention, warmupAttention, 'oauth-provider-all')}
         {summaries.map((summary) => tab(
           summary.provider,
           <CredentialMark credential={{ provider: summary.provider }} pluginLogos={pluginLogos} size={16} />,
           providerDisplayName(summary.provider, pluginTitles),
           summary.total,
           summary.attention,
+          summary.warmupAttention,
           `oauth-provider-${summary.provider}`,
         ))}
       </div>
@@ -155,7 +180,7 @@ export function ProviderStrip(props: ProviderStripProps) {
 
 /** Every provider as a list: find one by name, arrange them, or connect another account. */
 function ProviderList({
-  summaries, total, attention, active, onChange, onConnect, pluginLogos, pluginTitles, reorder,
+  summaries, total, attention, warmupAttention = 0, active, onChange, onConnect, pluginLogos, pluginTitles, reorder,
 }: ProviderStripProps) {
   const t = useT();
   const [query, setQuery] = React.useState('');
@@ -179,6 +204,7 @@ function ProviderList({
           name={t('omc.fleet_all_accounts')}
           total={total}
           attention={attention}
+          warmupAttention={warmupAttention}
           onClick={() => onChange('all')}
         />
       )}
@@ -193,6 +219,7 @@ function ProviderList({
             name={entry.name}
             total={entry.total}
             attention={entry.attention}
+            warmupAttention={entry.warmupAttention}
             onClick={() => onChange(entry.provider)}
           />
         ))}
@@ -212,14 +239,14 @@ interface RailItemProps {
   name: string;
   total: number;
   attention: number;
+  warmupAttention: number;
   onClick: () => void;
 }
 
-function RailItem({ isActive, mark, name, total, attention, onClick, handle, rowProps }: RailItemProps & {
+function RailItem({ isActive, mark, name, total, attention, warmupAttention, onClick, handle, rowProps }: RailItemProps & {
   handle?: React.ReactNode;
   rowProps?: ReturnType<typeof useReorderRow>['row'];
 }) {
-  const t = useT();
   return (
     <div {...rowProps} className={cn(styles.item, isActive && styles['item-active'])}>
       {handle}
@@ -231,7 +258,7 @@ function RailItem({ isActive, mark, name, total, attention, onClick, handle, row
       >
         <span className={styles['item-mark']}>
           {mark}
-          {attention > 0 && <span className={styles.attention} role="img" aria-label={t('omc.fleet_attention_n', { n: attention })} data-tip={t('omc.fleet_attention_n', { n: attention })} />}
+          <AttentionMark attention={attention} warmupAttention={warmupAttention} />
         </span>
         <span className={styles['item-name']} data-tip={name} data-tip-overflow="">{name}</span>
         <span className={styles['item-count']}>{total}</span>

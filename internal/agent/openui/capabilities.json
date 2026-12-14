@@ -5331,6 +5331,84 @@
                 "additionalProperties": false
               }
             },
+            "latest_runs": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "task_id": {
+                    "type": "string"
+                  },
+                  "task_name": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "auth_index": {
+                    "type": "string"
+                  },
+                  "account": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "ms": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "due": {
+                    "type": "string"
+                  },
+                  "reset_key": {
+                    "type": "string"
+                  },
+                  "input_tokens": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ]
+                  },
+                  "output_tokens": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "task_id",
+                  "task_name",
+                  "at",
+                  "outcome",
+                  "source",
+                  "provider",
+                  "auth_index",
+                  "account",
+                  "model"
+                ],
+                "additionalProperties": false
+              }
+            },
             "next": {
               "type": "object",
               "additionalProperties": {
@@ -5609,6 +5687,84 @@
             "array"
           ],
           "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "task_name": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "auth_index": {
+                "type": "string"
+              },
+              "account": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "ms": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "due": {
+                "type": "string"
+              },
+              "reset_key": {
+                "type": "string"
+              },
+              "input_tokens": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "output_tokens": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "task_id",
+              "task_name",
+              "at",
+              "outcome",
+              "source",
+              "provider",
+              "auth_index",
+              "account",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "latest_runs": {
+          "type": "object",
+          "additionalProperties": {
             "type": "object",
             "properties": {
               "id": {
@@ -6038,6 +6194,84 @@
             "additionalProperties": false
           }
         },
+        "latest_runs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "task_name": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "auth_index": {
+                "type": "string"
+              },
+              "account": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "ms": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "due": {
+                "type": "string"
+              },
+              "reset_key": {
+                "type": "string"
+              },
+              "input_tokens": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "output_tokens": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "task_id",
+              "task_name",
+              "at",
+              "outcome",
+              "source",
+              "provider",
+              "auth_index",
+              "account",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
         "next": {
           "type": "object",
           "additionalProperties": {
@@ -6368,6 +6602,84 @@
             "array"
           ],
           "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "task_name": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "auth_index": {
+                "type": "string"
+              },
+              "account": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "ms": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "due": {
+                "type": "string"
+              },
+              "reset_key": {
+                "type": "string"
+              },
+              "input_tokens": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "output_tokens": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "task_id",
+              "task_name",
+              "at",
+              "outcome",
+              "source",
+              "provider",
+              "auth_index",
+              "account",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "latest_runs": {
+          "type": "object",
+          "additionalProperties": {
             "type": "object",
             "properties": {
               "id": {
