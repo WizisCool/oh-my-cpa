@@ -1,13 +1,14 @@
 package quota
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
-	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,53 +16,14 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
+// GoogleUltraUsageURL is the official Google Generative Language v1alpha
+// account-level endpoint for Google AI Ultra pooled monthly allowance reads.
+const GoogleUltraUsageURL = "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota"
+
 const (
-	// GoogleUltraUsageURLPrefix is the official Google Generative Language v1alpha
-	// endpoint prefix for Google AI Ultra per-user quota reads.
-	GoogleUltraUsageURLPrefix = "https://generativelanguage.googleapis.com/v1alpha/models/"
-
-	// GoogleUltraUsageURLSuffix is the exact custom method suffix permitted on
-	// GoogleUltraUsageURLPrefix. Restricting both prefix and suffix prevents the
-	// quota allowlist from admitting generation endpoints under the same host.
-	GoogleUltraUsageURLSuffix = ":getUsagePerUserQuota"
+	googleUltraMaxModelUsageIDLen = 160
+	googleUltraMaxModelUsages     = 64
 )
-
-// isValidGoogleUltraModelID verifies that model is a safe single-segment model
-// identifier (`^[A-Za-z0-9._-]+$`, max 128 chars, excluding dot segments).
-func isValidGoogleUltraModelID(model string) bool {
-	if model == "" || len(model) > 128 || model == "." || model == ".." {
-		return false
-	}
-	for i := 0; i < len(model); i++ {
-		c := model[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		if !isAlphaNum && c != '-' && c != '_' && c != '.' {
-			return false
-		}
-	}
-	return true
-}
-
-// GoogleUltraUsageURL constructs the per-user quota endpoint URL for a model id.
-func GoogleUltraUsageURL(model string) string {
-	return GoogleUltraUsageURLPrefix + strings.TrimSpace(model) + GoogleUltraUsageURLSuffix
-}
-
-// isAllowedGoogleUltraQuotaURL verifies that targetURL is strictly a Google AI
-// Ultra `:getUsagePerUserQuota` read against a single safe model identifier.
-func isAllowedGoogleUltraQuotaURL(parsed *url.URL, raw string) bool {
-	if parsed == nil || parsed.Scheme != "https" || !strings.EqualFold(parsed.Host, "generativelanguage.googleapis.com") {
-		return false
-	}
-	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.RawPath != "" {
-		return false
-	}
-	if !strings.HasPrefix(raw, GoogleUltraUsageURLPrefix) || !strings.HasSuffix(raw, GoogleUltraUsageURLSuffix) {
-		return false
-	}
-	model := strings.TrimSuffix(strings.TrimPrefix(raw, GoogleUltraUsageURLPrefix), GoogleUltraUsageURLSuffix)
-	return isValidGoogleUltraModelID(model)
-}
 
 func defaultGoogleUltraPlan() *QuotaPlan {
 	return &QuotaPlan{
@@ -69,16 +31,6 @@ func defaultGoogleUltraPlan() *QuotaPlan {
 		PlanLabel: "Google AI Ultra",
 		Tier:      "elite",
 	}
-}
-
-type rawGoogleUltraQuotaItem struct {
-	Type                   string `json:"type"`
-	ResetTime              string `json:"resetTime"`
-	ResetTimeAlt           string `json:"reset_time"`
-	RemainingPercentage    any    `json:"remainingPercentage"`
-	RemainingPercentageAlt any    `json:"remaining_percentage"`
-	Total                  any    `json:"total"`
-	Remaining              any    `json:"remaining"`
 }
 
 func toGoogleUltraPercent(value any) (float64, bool) {
@@ -117,140 +69,187 @@ func toGoogleUltraPercent(value any) (float64, bool) {
 	}
 }
 
-// ParseGoogleUltraModelUsage decodes a `:getUsagePerUserQuota` response body for
-// one catalog model into per-model group QuotaWindow entries.
-//
-// Proto3 JSON omits scalar zeroes: an item carrying a valid non-empty `type`
-// with `remainingPercentage` absent represents an exhausted bucket (0% remaining
-// / 100% used). Missing/blank `type` or non-numeric / out-of-range percentages
-// reject the payload instead of fabricating exhaustion. `PeriodHours` is left
-// unset so cycle capacity and reset timelines never invent an unstated span.
-func ParseGoogleUltraModelUsage(model string, raw []byte, nowMS int64) ([]QuotaWindow, error) {
-	modelID := strings.TrimSpace(model)
-	if !isValidGoogleUltraModelID(modelID) {
-		return nil, errors.New("invalid Google AI Ultra model identifier")
+// googleUltraUsedPercent derives used percentage from remaining without IEEE 754
+// drift (e.g. 100 - 94.9 = 5.1 rather than 5.099999999999994) while preserving
+// sub-hundredth positive remainders.
+func googleUltraUsedPercent(remaining float64) float64 {
+	used := math.Round((100-remaining)*1e6) / 1e6
+	if used == 0 {
+		return 0
 	}
+	return clamp(used, 0, 100)
+}
+
+func parseGoogleUltraOptionalString(raw json.RawMessage) string {
+	if len(nonNullJSON(raw)) == 0 {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(text)
+}
+
+func isValidGoogleUltraBreakdownModelID(model string) bool {
+	if model == "" || len(model) > googleUltraMaxModelUsageIDLen {
+		return false
+	}
+	for i := 0; i < len(model); i++ {
+		if model[i] < 0x20 || model[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func parseGoogleUltraModelUsagesJSON(raw json.RawMessage) []QuotaUsageShare {
+	if len(raw) == 0 {
+		return nil
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil || len(entries) == 0 {
+		return nil
+	}
+	shares := make([]QuotaUsageShare, 0, min(len(entries), googleUltraMaxModelUsages))
+	for _, entry := range entries {
+		if len(shares) >= googleUltraMaxModelUsages {
+			break
+		}
+		var item struct {
+			ModelID           json.RawMessage `json:"modelId"`
+			ModelIDAlt        json.RawMessage `json:"model_id"`
+			UsedPercentage    any             `json:"usedPercentage"`
+			UsedPercentageAlt any             `json:"used_percentage"`
+		}
+		if err := json.Unmarshal(entry, &item); err != nil {
+			continue
+		}
+		modelID := parseGoogleUltraOptionalString(item.ModelID)
+		if modelID == "" {
+			modelID = parseGoogleUltraOptionalString(item.ModelIDAlt)
+		}
+		if !isValidGoogleUltraBreakdownModelID(modelID) {
+			continue
+		}
+		rawUsed := item.UsedPercentage
+		if rawUsed == nil {
+			rawUsed = item.UsedPercentageAlt
+		}
+		if rawUsed == nil {
+			continue
+		}
+		pct, ok := toGoogleUltraPercent(rawUsed)
+		if !ok || pct <= 0 {
+			continue
+		}
+		shareVal := clamp(pct, 0, 100)
+		shares = append(shares, QuotaUsageShare{
+			Name:         modelID,
+			SharePercent: &shareVal,
+		})
+	}
+	if len(shares) == 0 {
+		return nil
+	}
+	slices.SortFunc(shares, func(a, b QuotaUsageShare) int {
+		if c := cmp.Compare(*b.SharePercent, *a.SharePercent); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+	return shares
+}
+
+// ParseGoogleUltraUsage decodes an account-level `GET /v1alpha:getUsagePerUserQuota`
+// response into the shared Google AI Ultra monthly allowance window and optional
+// per-model consumption share breakdown (`QuotaPlan.UsageBreakdown`).
+//
+// `modelUsages[].usedPercentage` reports each model's share of already-consumed
+// quota, not an independent model limit, so it is attached to `UsageBreakdown`
+// (and omitted when overall usage is 0%) rather than emitted as quota windows.
+//
+// When `remainingPercentage` is absent (e.g. `{}` or a partial response), this
+// returns `(plan, nil, nil)` so the caller records an unpublished reading rather
+// than fabricating exhaustion; only an explicit numeric `0` marks the pooled
+// monthly allowance exhausted. Optional `resetTime` and `modelUsages` fields are
+// decoded leniently so malformed optional metadata never drops a valid allowance
+// reading. `PeriodHours` is left unset because upstream states a calendar reset
+// instant, not a fixed cycle duration.
+func ParseGoogleUltraUsage(raw []byte, nowMS int64) (*QuotaPlan, []QuotaWindow, error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if !strings.HasPrefix(trimmed, "{") {
-		return nil, errors.New("invalid Google AI Ultra quota response")
+		return nil, nil, errors.New("invalid Google AI Ultra quota response")
 	}
 	var payload struct {
-		QuotaItems    []rawGoogleUltraQuotaItem `json:"quotaItems"`
-		QuotaItemsAlt []rawGoogleUltraQuotaItem `json:"quota_items"`
-		Error         json.RawMessage           `json:"error"`
+		RemainingPercentage    any             `json:"remainingPercentage"`
+		RemainingPercentageAlt any             `json:"remaining_percentage"`
+		ResetTime              json.RawMessage `json:"resetTime"`
+		ResetTimeAlt           json.RawMessage `json:"reset_time"`
+		ModelUsages            json.RawMessage `json:"modelUsages"`
+		ModelUsagesAlt         json.RawMessage `json:"model_usages"`
+		Error                  json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, errors.New("invalid Google AI Ultra quota response")
+		return nil, nil, errors.New("invalid Google AI Ultra quota response")
 	}
 	if len(nonNullJSON(payload.Error)) > 0 {
-		return nil, errors.New("Google AI Ultra quota request failed")
+		return nil, nil, errors.New("Google AI Ultra quota request failed")
 	}
 
-	items := payload.QuotaItems
-	if len(items) == 0 {
-		items = payload.QuotaItemsAlt
+	rawRemaining := payload.RemainingPercentage
+	if rawRemaining == nil {
+		rawRemaining = payload.RemainingPercentageAlt
 	}
-	if len(items) == 0 {
-		return nil, nil
+	plan := defaultGoogleUltraPlan()
+	if rawRemaining == nil {
+		return plan, nil, nil
 	}
+	parsed, ok := toGoogleUltraPercent(rawRemaining)
+	if !ok {
+		return nil, nil, errors.New("invalid Google AI Ultra quota response")
+	}
+	remaining := clamp(parsed, 0, 100)
+	used := googleUltraUsedPercent(remaining)
 
-	windows := make([]QuotaWindow, 0, len(items))
-	seenCounts := make(map[string]int, len(items))
-
-	for _, item := range items {
-		itemType := strings.TrimSpace(item.Type)
-		if itemType == "" {
-			return nil, errors.New("invalid Google AI Ultra quota items")
-		}
-		resetRaw := strings.TrimSpace(item.ResetTime)
-		if resetRaw == "" {
-			resetRaw = strings.TrimSpace(item.ResetTimeAlt)
-		}
-		rawRemaining := item.RemainingPercentage
-		if rawRemaining == nil {
-			rawRemaining = item.RemainingPercentageAlt
-		}
-
-		var (
-			limitVal     float64
-			remCountVal  float64
-			usedCountVal float64
-			hasCounts    bool
-		)
-		if item.Total != nil {
-			// Preserve optional int64 total/remaining counts (numbers or Proto3 int64 strings)
-			// as native window amounts and compute remCountVal/limitVal directly when
-			// remainingPercentage is absent so tiny positive remainders stay > 0.
-			totalVal, totalOK := toFloat(item.Total)
-			if !totalOK || math.IsNaN(totalVal) || math.IsInf(totalVal, 0) || totalVal <= 0 {
-				return nil, errors.New("invalid Google AI Ultra quota items")
-			}
-			remVal := 0.0
-			if item.Remaining != nil {
-				parsedRem, remOK := toFloat(item.Remaining)
-				if !remOK || math.IsNaN(parsedRem) || math.IsInf(parsedRem, 0) || parsedRem < 0 || parsedRem > totalVal {
-					return nil, errors.New("invalid Google AI Ultra quota items")
-				}
-				remVal = parsedRem
-			}
-			limitVal = totalVal
-			remCountVal = remVal
-			usedCountVal = totalVal - remVal
-			hasCounts = true
-		}
-
-		var remaining float64
-		if rawRemaining != nil {
-			parsed, ok := toGoogleUltraPercent(rawRemaining)
-			if !ok {
-				return nil, errors.New("invalid Google AI Ultra quota items")
-			}
-			remaining = clamp(parsed, 0, 100)
-		} else if hasCounts {
-			remaining = clamp((remCountVal/limitVal)*100, 0, 100)
-		} else {
-			// Proto3 JSON omits scalar zeroes; an item with a valid non-empty type
-			// and omitted remainingPercentage represents 0% remaining.
-			remaining = 0
-		}
-		used := clamp(100-remaining, 0, 100)
-
-		baseID := fmt.Sprintf("google_ultra_%s_%s", modelID, strings.ToLower(itemType))
-		seenCounts[baseID]++
-		windowID := baseID
-		if seenCounts[baseID] > 1 {
-			windowID = fmt.Sprintf("%s_%d", baseID, seenCounts[baseID])
-		}
-
-		window := QuotaWindow{
-			ID:               windowID,
-			Label:            fmt.Sprintf("%s%s%s", modelID, quotaGroupLabelSeparator, itemType),
-			Scope:            "group",
-			Model:            modelID,
-			ModelFamilies:    []string{modelID},
-			UsedPercent:      &used,
-			RemainingPercent: &remaining,
-		}
-		if hasCounts {
-			limitCopy := limitVal
-			usedCopy := usedCountVal
-			window.Limit = &limitCopy
-			window.Used = &usedCopy
-		}
-		if resetRaw != "" {
-			if ts, err := time.Parse(time.RFC3339Nano, resetRaw); err == nil {
-				if resetAtMS := ts.UnixMilli(); resetAtMS > 0 {
-					window.ResetAtMS = &resetAtMS
-					window.ResetLabel = formatResetInstant(resetAtMS, nowMS)
-					window.ResetAccuracy = "exact"
-				}
+	resetRaw := parseGoogleUltraOptionalString(payload.ResetTime)
+	if resetRaw == "" {
+		resetRaw = parseGoogleUltraOptionalString(payload.ResetTimeAlt)
+	}
+	var resetAtMS *int64
+	if resetRaw != "" {
+		if ts, err := time.Parse(time.RFC3339Nano, resetRaw); err == nil {
+			if ms := ts.UnixMilli(); ms > 0 {
+				resetAtMS = &ms
 			}
 		}
-
-		windows = append(windows, window)
 	}
 
-	return windows, nil
+	if used > 0 {
+		rawModels := nonNullJSON(payload.ModelUsages)
+		if len(rawModels) == 0 {
+			rawModels = nonNullJSON(payload.ModelUsagesAlt)
+		}
+		if breakdown := parseGoogleUltraModelUsagesJSON(rawModels); len(breakdown) > 0 {
+			plan.UsageBreakdown = breakdown
+		}
+	}
+
+	window := QuotaWindow{
+		ID:               "monthly",
+		Label:            "Monthly allowance",
+		Kind:             "monthly",
+		Scope:            "standard",
+		UsedPercent:      &used,
+		RemainingPercent: &remaining,
+	}
+	if resetAtMS != nil {
+		window.ResetAtMS = resetAtMS
+		window.ResetLabel = formatResetInstant(*resetAtMS, nowMS)
+		window.ResetAccuracy = "exact"
+	}
+
+	return plan, []QuotaWindow{window}, nil
 }
 
 // googleUltraStatusError returns a fixed, credential-safe diagnostic for
@@ -354,37 +353,6 @@ func (s *Service) resolveGoogleUltraClientVersion(ctx context.Context) (string, 
 	return normalizeGoogleUltraClientVersion(raw)
 }
 
-func (s *Service) resolveGoogleUltraProbeModels(ctx context.Context) ([]string, error) {
-	if s.client == nil {
-		return nil, errors.New("CPA client is not configured")
-	}
-	defs, _, err := s.client.OAuthChannelModelDefinitions(ctx, "google-ultra")
-	if err != nil {
-		var httpErr *management.HTTPError
-		if errors.As(err, &httpErr) && httpErr.StatusCode > 0 {
-			return nil, fmt.Errorf("failed to load google-ultra model definitions (HTTP %d)", httpErr.StatusCode)
-		}
-		return nil, errors.New("failed to load google-ultra model definitions")
-	}
-	models := make([]string, 0, len(defs))
-	seen := make(map[string]struct{}, len(defs))
-	for _, def := range defs {
-		id := strings.TrimSpace(def.ID)
-		if !isValidGoogleUltraModelID(id) {
-			continue
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		models = append(models, id)
-	}
-	if len(models) == 0 {
-		return nil, errors.New("no google-ultra models available for quota probe")
-	}
-	return models, nil
-}
-
 func (s *Service) fetchGoogleUltraQuota(ctx context.Context, file management.AuthFile, nowMS int64) (*QuotaPlan, []QuotaWindow, error) {
 	if strings.TrimSpace(file.AuthIndex) == "" {
 		return nil, nil, errors.New("google-ultra auth file missing auth_index")
@@ -394,115 +362,35 @@ func (s *Service) fetchGoogleUltraQuota(ctx context.Context, file management.Aut
 	if err != nil {
 		return nil, nil, err
 	}
-	models, err := s.resolveGoogleUltraProbeModels(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
 
 	headers := management.WithQuotaCredential(map[string]string{
-		"Accept":            "application/json",
-		"User-Agent":        clientVersion,
-		"x-goog-api-client": clientVersion,
+		"Accept":     "application/json",
+		"User-Agent": clientVersion,
 	})
 
-	var (
-		allWindows      []QuotaWindow
-		unknownModels   []string
-		sawEmptySuccess bool
-		firstErr        error
-		forbiddenErr    error
-	)
-
-	for _, model := range models {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, nil, ctxErr
+	resp, err := s.SafeApiCall(ctx, file.AuthIndex, http.MethodGet, GoogleUltraUsageURL, headers, "")
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, err
 		}
-		targetURL := GoogleUltraUsageURL(model)
-		resp, err := s.SafeApiCall(ctx, file.AuthIndex, http.MethodGet, targetURL, headers, "")
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, nil, err
-			}
-			unknownModels = append(unknownModels, model)
-			if firstErr == nil {
-				var httpErr *management.HTTPError
-				if errors.As(err, &httpErr) && httpErr.StatusCode > 0 {
-					firstErr = errors.New(googleUltraStatusError(httpErr.StatusCode))
-				} else {
-					firstErr = errors.New("Google AI Ultra quota request failed")
-				}
-			}
-			continue
+		var httpErr *management.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode > 0 {
+			return nil, nil, errors.New(googleUltraStatusError(httpErr.StatusCode))
 		}
-		normBody, bErr := resp.NormalizedBody()
-		if bErr != nil {
-			unknownModels = append(unknownModels, model)
-			if firstErr == nil {
-				firstErr = bErr
-			}
-			continue
-		}
-		if signal := rateLimitOf(resp, s.now()); signal != nil {
-			return nil, nil, &RateLimitedError{
-				Signal:  *signal,
-				Message: googleUltraStatusError(resp.StatusCode),
-			}
-		}
-		if resp.StatusCode == http.StatusUnauthorized {
-			return nil, nil, errors.New(googleUltraStatusError(resp.StatusCode))
-		}
-
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			modelWindows, parseErr := ParseGoogleUltraModelUsage(model, normBody, nowMS)
-			if parseErr != nil {
-				unknownModels = append(unknownModels, model)
-				if firstErr == nil {
-					firstErr = parseErr
-				}
-				continue
-			}
-			if len(modelWindows) > 0 {
-				allWindows = append(allWindows, modelWindows...)
-			} else {
-				sawEmptySuccess = true
-				unknownModels = append(unknownModels, model)
-			}
-			continue
-		}
-
-		unknownModels = append(unknownModels, model)
-		errMsg := errors.New(googleUltraStatusError(resp.StatusCode))
-		if resp.StatusCode == http.StatusForbidden && forbiddenErr == nil {
-			forbiddenErr = errMsg
-		}
-		if firstErr == nil {
-			firstErr = errMsg
+		return nil, nil, errors.New("Google AI Ultra quota request failed")
+	}
+	normBody, bErr := resp.NormalizedBody()
+	if bErr != nil {
+		return nil, nil, bErr
+	}
+	if signal := rateLimitOf(resp, s.now()); signal != nil {
+		return nil, nil, &RateLimitedError{
+			Signal:  *signal,
+			Message: googleUltraStatusError(resp.StatusCode),
 		}
 	}
-
-	if len(allWindows) > 0 {
-		// Preserve unreadable/unpopulated catalog models as unknown-remaining pools
-		// so independent_pools never reports whole-credential exhaustion from
-		// incomplete evidence when one model is 0% and another failed to read.
-		for _, model := range unknownModels {
-			allWindows = append(allWindows, QuotaWindow{
-				ID:            fmt.Sprintf("google_ultra_%s_unknown", model),
-				Label:         model,
-				Scope:         "group",
-				Model:         model,
-				ModelFamilies: []string{model},
-			})
-		}
-		return defaultGoogleUltraPlan(), allWindows, nil
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, nil, errors.New(googleUltraStatusError(resp.StatusCode))
 	}
-	if sawEmptySuccess && firstErr == nil {
-		return defaultGoogleUltraPlan(), nil, nil
-	}
-	if forbiddenErr != nil {
-		return nil, nil, forbiddenErr
-	}
-	if firstErr != nil {
-		return nil, nil, firstErr
-	}
-	return nil, nil, errors.New("google-ultra quota endpoints unavailable")
+	return ParseGoogleUltraUsage(normBody, nowMS)
 }

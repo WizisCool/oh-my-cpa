@@ -3,7 +3,6 @@ package quota
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,32 +15,25 @@ import (
 func TestGoogleUltraURLAllowlist(t *testing.T) {
 	t.Parallel()
 
-	if !slices.Contains(AllowedURLPrefixes, GoogleUltraUsageURLPrefix) {
-		t.Fatalf("AllowedURLPrefixes missing %q", GoogleUltraUsageURLPrefix)
+	if !slices.Contains(AllowedURLPrefixes, GoogleUltraUsageURL) {
+		t.Fatalf("AllowedURLPrefixes missing %q", GoogleUltraUsageURL)
 	}
 
-	allowed := []string{
-		"https://generativelanguage.googleapis.com/v1alpha/models/gemini-4-hydrogen:getUsagePerUserQuota",
-		"https://generativelanguage.googleapis.com/v1alpha/models/gemini-3.5-flash-lite:getUsagePerUserQuota",
-		"https://generativelanguage.googleapis.com/v1alpha/models/model_v1.2-beta:getUsagePerUserQuota",
-	}
-	for _, raw := range allowed {
-		if !IsAllowedQuotaURL(raw) {
-			t.Errorf("IsAllowedQuotaURL(%q) = false, want true", raw)
-		}
+	if !IsAllowedQuotaURL(GoogleUltraUsageURL) {
+		t.Fatalf("IsAllowedQuotaURL(%q) = false, want true", GoogleUltraUsageURL)
 	}
 
 	rejected := []string{
-		"http://generativelanguage.googleapis.com/v1alpha/models/gemini-4-hydrogen:getUsagePerUserQuota",
+		"http://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota",
+		"https://generativelanguage.googleapis.com/v1alpha/models/gemini-4-hydrogen:getUsagePerUserQuota",
 		"https://generativelanguage.googleapis.com/v1alpha/models/gemini-4-hydrogen:generateContent",
-		"https://generativelanguage.googleapis.com/v1alpha/models/gemini-4-hydrogen:getUsage",
-		"https://generativelanguage.googleapis.com/v1alpha/models/:getUsagePerUserQuota",
-		"https://generativelanguage.googleapis.com/v1alpha/models/..:getUsagePerUserQuota",
-		"https://generativelanguage.googleapis.com/v1alpha/models/a/b:getUsagePerUserQuota",
-		"https://generativelanguage.googleapis.com/v1alpha/models/gemini-4-hydrogen:getUsagePerUserQuota?key=secret",
-		"https://generativelanguage.googleapis.com/v1alpha/models/gemini-4-hydrogen:getUsagePerUserQuota#frag",
-		"https://generativelanguage.googleapis.com/v1alpha/models/gemini-4-hydrogen%2F..:getUsagePerUserQuota",
-		"https://evil.example/v1alpha/models/gemini-4-hydrogen:getUsagePerUserQuota",
+		"https://generativelanguage.googleapis.com/v1alpha:getUsage",
+		"https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota/extra",
+		"https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota?key=secret",
+		"https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota#frag",
+		"https://user:pass@generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota",
+		"https://generativelanguage.googleapis.com/v1alpha/../v1beta:getUsagePerUserQuota",
+		"https://evil.example/v1alpha:getUsagePerUserQuota",
 	}
 	for _, raw := range rejected {
 		if IsAllowedQuotaURL(raw) {
@@ -64,65 +56,88 @@ func TestGoogleUltraCapabilitiesAndPolicy(t *testing.T) {
 		t.Fatalf("CapabilitiesForProvider(google-ultra) = %+v", caps)
 	}
 
+	nowMS := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC).UnixMilli()
+	remHealthy := 75.0
+	usedHealthy := 25.0
+	fullShare := 100.0
+	healthy := &NormalizedQuota{
+		Provider: "google-ultra",
+		Type:     "google-ultra",
+		Plan: &QuotaPlan{
+			PlanType:       "google-ultra",
+			PlanLabel:      "Google AI Ultra",
+			Tier:           "elite",
+			UsageBreakdown: []QuotaUsageShare{{Name: "gemini-4-neon", SharePercent: &fullShare}},
+		},
+		Windows: []QuotaWindow{{
+			ID:               "monthly",
+			Label:            "Monthly allowance",
+			Kind:             "monthly",
+			Scope:            "standard",
+			RemainingPercent: &remHealthy,
+			UsedPercent:      &usedHealthy,
+		}},
+	}
+	if policy := ResolveQuotaEvaluationPolicy(healthy); policy.Mode != QuotaPoolModeAllRequired {
+		t.Fatalf("ResolveQuotaEvaluationPolicy(google-ultra).Mode = %q, want %q", policy.Mode, QuotaPoolModeAllRequired)
+	}
+	EvaluateStatusAndRecommendation(healthy, nowMS)
+	if healthy.Status != "healthy" || len(healthy.ExhaustedPools) != 0 {
+		t.Fatalf("healthy status=%q exhausted=%v, want healthy and no exhausted pools", healthy.Status, healthy.ExhaustedPools)
+	}
+
+	remLow := 15.0
+	usedHigh := 85.0
+	warning := &NormalizedQuota{
+		Provider: "google-ultra",
+		Type:     "google-ultra",
+		Windows: []QuotaWindow{{
+			ID:               "monthly",
+			Label:            "Monthly allowance",
+			Kind:             "monthly",
+			Scope:            "standard",
+			RemainingPercent: &remLow,
+			UsedPercent:      &usedHigh,
+		}},
+	}
+	EvaluateStatusAndRecommendation(warning, nowMS)
+	if warning.Status != "warning" {
+		t.Fatalf("warning status = %q, want warning", warning.Status)
+	}
+
 	remZero := 0.0
 	usedFull := 100.0
-	remHigh := 72.0
-	usedLow := 28.0
-	nowMS := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC).UnixMilli()
+	exhausted := &NormalizedQuota{
+		Provider: "google-ultra",
+		Type:     "google-ultra",
+		Windows: []QuotaWindow{{
+			ID:               "monthly",
+			Label:            "Monthly allowance",
+			Kind:             "monthly",
+			Scope:            "standard",
+			RemainingPercent: &remZero,
+			UsedPercent:      &usedFull,
+		}},
+	}
+	EvaluateStatusAndRecommendation(exhausted, nowMS)
+	if exhausted.Status != "exhausted" {
+		t.Fatalf("exhausted status = %q, want exhausted", exhausted.Status)
+	}
 
-	partial := &NormalizedQuota{
+	legacyGroup := &NormalizedQuota{
 		Provider: "google-ultra",
 		Type:     "google-ultra",
 		Windows: []QuotaWindow{
-			{
-				ID:               "google_ultra_gemini-4-hydrogen_tokens",
-				Label:            "gemini-4-hydrogen" + quotaGroupLabelSeparator + "TOKENS",
-				Scope:            "group",
-				Model:            "gemini-4-hydrogen",
-				ModelFamilies:    []string{"gemini-4-hydrogen"},
-				RemainingPercent: &remZero,
-				UsedPercent:      &usedFull,
-			},
-			{
-				ID:               "google_ultra_gemini-4-neon_tokens",
-				Label:            "gemini-4-neon" + quotaGroupLabelSeparator + "TOKENS",
-				Scope:            "group",
-				Model:            "gemini-4-neon",
-				ModelFamilies:    []string{"gemini-4-neon"},
-				RemainingPercent: &remHigh,
-				UsedPercent:      &usedLow,
-			},
+			{ID: "google_ultra_gemini-4-hydrogen_tokens", Label: "gemini-4-hydrogen" + quotaGroupLabelSeparator + "TOKENS", Scope: "group", RemainingPercent: &remZero, UsedPercent: &usedFull},
+			{ID: "google_ultra_gemini-4-neon_tokens", Label: "gemini-4-neon" + quotaGroupLabelSeparator + "TOKENS", Scope: "group", RemainingPercent: &remHealthy, UsedPercent: &usedHealthy},
 		},
 	}
-	if policy := ResolveQuotaEvaluationPolicy(partial); policy.Mode != QuotaPoolModeIndependentPools {
-		t.Fatalf("ResolveQuotaEvaluationPolicy(google-ultra).Mode = %q, want %q", policy.Mode, QuotaPoolModeIndependentPools)
+	if policy := ResolveQuotaEvaluationPolicy(legacyGroup); policy.Mode != QuotaPoolModeIndependentPools {
+		t.Fatalf("legacy group policy = %q, want %q", policy.Mode, QuotaPoolModeIndependentPools)
 	}
-	EvaluateStatusAndRecommendation(partial, nowMS)
-	if partial.Status != "warning" {
-		t.Fatalf("partial exhaustion status = %q, want warning", partial.Status)
-	}
-	if !slices.Equal(partial.ExhaustedPools, []string{"gemini-4-hydrogen"}) {
-		t.Fatalf("ExhaustedPools = %v, want [gemini-4-hydrogen]", partial.ExhaustedPools)
-	}
-
-	allExhausted := &NormalizedQuota{
-		Provider: "google-ultra",
-		Type:     "google-ultra",
-		Windows: []QuotaWindow{
-			partial.Windows[0],
-			{
-				ID:               "google_ultra_gemini-4-neon_tokens",
-				Label:            "gemini-4-neon" + quotaGroupLabelSeparator + "TOKENS",
-				Scope:            "group",
-				Model:            "gemini-4-neon",
-				RemainingPercent: &remZero,
-				UsedPercent:      &usedFull,
-			},
-		},
-	}
-	EvaluateStatusAndRecommendation(allExhausted, nowMS)
-	if allExhausted.Status != "exhausted" {
-		t.Fatalf("all exhausted status = %q, want exhausted", allExhausted.Status)
+	EvaluateStatusAndRecommendation(legacyGroup, nowMS)
+	if legacyGroup.Status != "warning" || !slices.Equal(legacyGroup.ExhaustedPools, []string{"gemini-4-hydrogen"}) {
+		t.Fatalf("legacy group status=%q exhausted=%v", legacyGroup.Status, legacyGroup.ExhaustedPools)
 	}
 }
 
@@ -179,118 +194,156 @@ func TestNormalizeGoogleUltraClientVersion(t *testing.T) {
 	}
 }
 
-func TestParseGoogleUltraModelUsage(t *testing.T) {
+func TestParseGoogleUltraUsage(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	nowMS := now.UnixMilli()
-	resetStr := now.Add(15 * 24 * time.Hour).Format(time.RFC3339)
+	resetStr := now.Add(18 * 24 * time.Hour).Format(time.RFC3339)
 
-	t.Run("tokens_and_requests_emit_group_windows_without_period_hours", func(t *testing.T) {
+	t.Run("pooled_monthly_allowance_and_sorted_model_usage_breakdown", func(t *testing.T) {
 		body := []byte(`{
-			"quotaItems": [
-				{"type": "TOKENS", "resetTime": "` + resetStr + `", "remainingPercentage": 73.5},
-				{"type": "REQUESTS", "resetTime": "` + resetStr + `", "remainingPercentage": 40}
+			"remainingPercentage": 94.9,
+			"resetTime": "` + resetStr + `",
+			"modelUsages": [
+				{"modelId": "gemini-4-hydrogen", "usedPercentage": 30.0},
+				{"modelId": "gemini-4-neon", "usedPercentage": 70.0},
+				{"modelId": "gemini-4-carbon"},
+				{"modelId": "gemini-3.5-flash-lite", "usedPercentage": 0},
+				{"modelId": "", "usedPercentage": 10},
+				{"modelId": "bad-share", "usedPercentage": "50"}
 			]
 		}`)
-		windows, err := ParseGoogleUltraModelUsage("gemini-4-hydrogen", body, nowMS)
+		plan, windows, err := ParseGoogleUltraUsage(body, nowMS)
 		if err != nil {
-			t.Fatalf("ParseGoogleUltraModelUsage error: %v", err)
+			t.Fatalf("ParseGoogleUltraUsage error: %v", err)
 		}
-		if len(windows) != 2 {
-			t.Fatalf("len(windows) = %d, want 2: %+v", len(windows), windows)
+		if plan == nil || plan.PlanType != "google-ultra" || plan.PlanLabel != "Google AI Ultra" {
+			t.Fatalf("plan = %+v", plan)
 		}
-
-		tokens := windows[0]
-		if tokens.ID != "google_ultra_gemini-4-hydrogen_tokens" || tokens.Scope != "group" || tokens.Kind != "" {
-			t.Fatalf("tokens window = %+v", tokens)
+		if len(windows) != 1 {
+			t.Fatalf("len(windows) = %d, want 1: %+v", len(windows), windows)
 		}
-		if tokens.Label != "gemini-4-hydrogen"+quotaGroupLabelSeparator+"TOKENS" {
-			t.Fatalf("tokens.Label = %q", tokens.Label)
+		monthly := windows[0]
+		if monthly.ID != "monthly" || monthly.Kind != "monthly" || monthly.Scope != "standard" || monthly.Label != "Monthly allowance" {
+			t.Fatalf("monthly window = %+v", monthly)
 		}
-		if tokens.Model != "gemini-4-hydrogen" || !slices.Equal(tokens.ModelFamilies, []string{"gemini-4-hydrogen"}) {
-			t.Fatalf("tokens model metadata = %q / %v", tokens.Model, tokens.ModelFamilies)
+		if monthly.PeriodHours != nil {
+			t.Fatalf("monthly.PeriodHours = %v, want nil", monthly.PeriodHours)
 		}
-		if tokens.PeriodHours != nil {
-			t.Fatalf("tokens.PeriodHours = %v, want nil", tokens.PeriodHours)
-		}
-		if SupportsWindowCapacity("google-ultra", tokens) {
+		if SupportsWindowCapacity("google-ultra", monthly) {
 			t.Fatal("SupportsWindowCapacity(google-ultra) = true, want false")
 		}
-		if _, _, reason := WindowCycleRange(tokens, nowMS, nowMS); reason != CapacityReasonBoundaryUnknown {
+		if _, _, reason := WindowCycleRange(monthly, nowMS, nowMS); reason != CapacityReasonBoundaryUnknown {
 			t.Fatalf("WindowCycleRange reason = %q, want %q", reason, CapacityReasonBoundaryUnknown)
 		}
-		if tokens.RemainingPercent == nil || *tokens.RemainingPercent != 73.5 || tokens.UsedPercent == nil || *tokens.UsedPercent != 26.5 {
-			t.Fatalf("tokens percents = rem:%v used:%v", tokens.RemainingPercent, tokens.UsedPercent)
+		if monthly.RemainingPercent == nil || *monthly.RemainingPercent != 94.9 || monthly.UsedPercent == nil || *monthly.UsedPercent != 5.1 {
+			t.Fatalf("monthly percents = rem:%v used:%v, want 94.9 / 5.1", monthly.RemainingPercent, monthly.UsedPercent)
 		}
-		if tokens.ResetAtMS == nil || *tokens.ResetAtMS != now.Add(15*24*time.Hour).UnixMilli() || tokens.ResetAccuracy != "exact" {
-			t.Fatalf("tokens reset = %v (%s)", tokens.ResetAtMS, tokens.ResetAccuracy)
+		if monthly.ResetAtMS == nil || *monthly.ResetAtMS != now.Add(18*24*time.Hour).UnixMilli() || monthly.ResetAccuracy != "exact" {
+			t.Fatalf("monthly reset = %v (%s)", monthly.ResetAtMS, monthly.ResetAccuracy)
 		}
-
-		requests := windows[1]
-		if requests.ID != "google_ultra_gemini-4-hydrogen_requests" || requests.Label != "gemini-4-hydrogen"+quotaGroupLabelSeparator+"REQUESTS" {
-			t.Fatalf("requests window = %+v", requests)
+		if len(plan.UsageBreakdown) != 2 {
+			t.Fatalf("UsageBreakdown = %+v, want 2 positive sorted entries", plan.UsageBreakdown)
 		}
-		if requests.RemainingPercent == nil || *requests.RemainingPercent != 40 {
-			t.Fatalf("requests remaining = %v", requests.RemainingPercent)
+		if plan.UsageBreakdown[0].Name != "gemini-4-neon" || *plan.UsageBreakdown[0].SharePercent != 70 {
+			t.Fatalf("UsageBreakdown[0] = %+v", plan.UsageBreakdown[0])
+		}
+		if plan.UsageBreakdown[1].Name != "gemini-4-hydrogen" || *plan.UsageBreakdown[1].SharePercent != 30 {
+			t.Fatalf("UsageBreakdown[1] = %+v", plan.UsageBreakdown[1])
 		}
 	})
 
-	t.Run("proto3_omitted_zero_with_valid_type_means_exhausted", func(t *testing.T) {
-		body := []byte(`{"quotaItems":[{"type":"TOKENS","resetTime":"` + resetStr + `"}]}`)
-		windows, err := ParseGoogleUltraModelUsage("gemini-4-neon", body, nowMS)
+	t.Run("full_allowance_omits_stale_model_shares", func(t *testing.T) {
+		body := []byte(`{
+			"remainingPercentage": 100,
+			"resetTime": "` + resetStr + `",
+			"modelUsages": [
+				{"modelId": "gemini-4-hydrogen", "usedPercentage": 6.3},
+				{"modelId": "gemini-4-neon", "usedPercentage": 93.7}
+			]
+		}`)
+		plan, windows, err := ParseGoogleUltraUsage(body, nowMS)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if len(windows) != 1 || windows[0].RemainingPercent == nil || *windows[0].RemainingPercent != 0 || *windows[0].UsedPercent != 100 {
-			t.Fatalf("windows = %+v, want 0%% remaining / 100%% used", windows)
+		if len(windows) != 1 || *windows[0].RemainingPercent != 100 || *windows[0].UsedPercent != 0 {
+			t.Fatalf("windows = %+v", windows)
+		}
+		if len(plan.UsageBreakdown) != 0 {
+			t.Fatalf("UsageBreakdown = %+v, want empty at 100%% remaining", plan.UsageBreakdown)
 		}
 	})
 
-	t.Run("preserves_sub_hundredth_percentage_and_large_counts", func(t *testing.T) {
-		body := []byte(`{"quotaItems":[
-			{"type":"TOKENS","remainingPercentage":0.004,"total":"1000000","remaining":"40"},
-			{"type":"REQUESTS","total":"100000000000000000","remaining":"1"}
-		]}`)
-		windows, err := ParseGoogleUltraModelUsage("gemini-4-carbon", body, nowMS)
+	t.Run("preserves_sub_hundredth_remaining_and_explicit_zero", func(t *testing.T) {
+		_, tiny, err := ParseGoogleUltraUsage([]byte(`{"remainingPercentage":0.004}`), nowMS)
+		if err != nil || len(tiny) != 1 || *tiny[0].RemainingPercent != 0.004 || *tiny[0].UsedPercent != 99.996 {
+			t.Fatalf("tiny = (%+v, %v)", tiny, err)
+		}
+		_, zero, err := ParseGoogleUltraUsage([]byte(`{"remainingPercentage":0,"resetTime":"`+resetStr+`"}`), nowMS)
+		if err != nil || len(zero) != 1 || *zero[0].RemainingPercent != 0 || *zero[0].UsedPercent != 100 {
+			t.Fatalf("zero = (%+v, %v)", zero, err)
+		}
+	})
+
+	t.Run("malformed_optional_fields_keep_valid_monthly_allowance", func(t *testing.T) {
+		body := []byte(`{
+			"remainingPercentage": 82.4,
+			"resetTime": 1798790400,
+			"modelUsages": [
+				null,
+				"not-an-object",
+				{"modelId": 42, "usedPercentage": 10},
+				{"modelId": "gemini-4-neon", "usedPercentage": 69.5}
+			]
+		}`)
+		plan, windows, err := ParseGoogleUltraUsage(body, nowMS)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if len(windows) != 2 {
-			t.Fatalf("len(windows) = %d, want 2", len(windows))
+		if len(windows) != 1 || *windows[0].RemainingPercent != 82.4 || *windows[0].UsedPercent != 17.6 || windows[0].ResetAtMS != nil {
+			t.Fatalf("windows = %+v", windows)
 		}
-		if *windows[0].RemainingPercent != 0.004 || windows[0].Limit == nil || *windows[0].Limit != 1000000 || windows[0].Used == nil || *windows[0].Used != 999960 {
-			t.Fatalf("tokens window = %+v", windows[0])
+		if plan == nil || len(plan.UsageBreakdown) != 1 || plan.UsageBreakdown[0].Name != "gemini-4-neon" || *plan.UsageBreakdown[0].SharePercent != 69.5 {
+			t.Fatalf("plan = %+v", plan)
 		}
-		if windows[1].RemainingPercent == nil || *windows[1].RemainingPercent <= 0 {
-			t.Fatalf("large-total remaining=1 should remain > 0, got %+v", windows[1])
+
+		planNonArray, winNonArray, err := ParseGoogleUltraUsage([]byte(`{"remainingPercentage":50,"resetTime":"unknown","modelUsages":"not-an-array"}`), nowMS)
+		if err != nil || len(winNonArray) != 1 || *winNonArray[0].RemainingPercent != 50 || winNonArray[0].ResetAtMS != nil || len(planNonArray.UsageBreakdown) != 0 {
+			t.Fatalf("got (%+v, %+v, %v)", planNonArray, winNonArray, err)
 		}
 	})
 
-	t.Run("empty_object_returns_no_windows_without_error", func(t *testing.T) {
-		for _, body := range []string{`{}`, `{"quotaItems":[]}`} {
-			windows, err := ParseGoogleUltraModelUsage("gemini-4-hydrogen", []byte(body), nowMS)
-			if err != nil || len(windows) != 0 {
-				t.Fatalf("ParseGoogleUltraModelUsage(%s) = (%v, %v), want (nil, nil)", body, windows, err)
+	t.Run("missing_remaining_percentage_returns_unpublished_without_fabricating_exhaustion", func(t *testing.T) {
+		for _, body := range []string{
+			`{}`,
+			`{"remainingPercentage":null}`,
+			`{"modelUsages":[]}`,
+			`{"resetTime":""}`,
+			`{"resetTime":"` + resetStr + `"}`,
+			`{"modelUsages":[{"modelId":"gemini-4-neon","usedPercentage":100}]}`,
+			`{"resetTime":"` + resetStr + `","modelUsages":[{"modelId":"gemini-4-neon","usedPercentage":100}]}`,
+		} {
+			plan, windows, err := ParseGoogleUltraUsage([]byte(body), nowMS)
+			if err != nil || plan == nil || len(windows) != 0 || len(plan.UsageBreakdown) != 0 {
+				t.Fatalf("ParseGoogleUltraUsage(%s) = (%+v, %v, %v), want (plan, nil, nil)", body, plan, windows, err)
 			}
 		}
 	})
 
-	t.Run("rejects_malformed_items_and_error_envelopes", func(t *testing.T) {
+	t.Run("rejects_malformed_payloads_and_error_envelopes", func(t *testing.T) {
 		cases := []string{
 			`not-json`,
 			`[]`,
-			`{"error":{"code":400,"message":"bad model"}}`,
-			`{"quotaItems":[{}]}`,
-			`{"quotaItems":[{"type":"   ","remainingPercentage":50}]}`,
-			`{"quotaItems":[{"resetTime":"` + resetStr + `"}]}`,
-			`{"quotaItems":[{"type":"TOKENS","remainingPercentage":-1}]}`,
-			`{"quotaItems":[{"type":"TOKENS","remainingPercentage":101}]}`,
-			`{"quotaItems":[{"type":"TOKENS","remainingPercentage":"50"}]}`,
-			`{"quotaItems":[{"type":"TOKENS","remainingPercentage":"NaN"}]}`,
-			`{"quotaItems":[{"type":"TOKENS","remainingPercentage":50},{"type":""}]}`,
+			`{"error":{"code":400,"message":"bad request"}}`,
+			`{"remainingPercentage":-1}`,
+			`{"remainingPercentage":101}`,
+			`{"remainingPercentage":"50"}`,
+			`{"remainingPercentage":"NaN"}`,
+			`{"remainingPercentage":true}`,
+			`{"remainingPercentage":{}}`,
 		}
 		for _, body := range cases {
-			if _, err := ParseGoogleUltraModelUsage("gemini-4-hydrogen", []byte(body), nowMS); err == nil {
+			if _, _, err := ParseGoogleUltraUsage([]byte(body), nowMS); err == nil {
 				t.Errorf("expected error for malformed payload %s", body)
 			}
 		}
@@ -299,8 +352,8 @@ func TestParseGoogleUltraModelUsage(t *testing.T) {
 
 func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	resetStr := now.Add(20 * 24 * time.Hour).Format(time.RFC3339)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	resetStr := now.Add(18 * 24 * time.Hour).Format(time.RFC3339)
 
 	baseFile := management.AuthFile{
 		AuthIndex: "ultra-auth-1",
@@ -309,9 +362,9 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 		Provider:  "google-ultra",
 	}
 
-	t.Run("iterates_catalog_normalizes_numeric_version_and_succeeds_with_partial_models", func(t *testing.T) {
+	t.Run("single_account_request_normalizes_numeric_version_and_reads_pooled_monthly_allowance", func(t *testing.T) {
 		var seenURLs []string
-		var seenUA, seenAPIClient, seenAuth string
+		var seenHeaders map[string]string
 		client := &mockCPAClient{
 			configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
 				return map[string]any{
@@ -324,40 +377,20 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 					},
 				}, management.ResponseMeta{}, nil
 			},
-			oauthChannelModelDefinitionsFn: func(_ context.Context, channel string) ([]management.AuthModel, bool, error) {
-				if channel != "google-ultra" {
-					t.Fatalf("channel = %q, want google-ultra", channel)
-				}
-				return []management.AuthModel{
-					{ID: "gemini-4-hydrogen"},
-					{ID: "../unsafe"},
-					{ID: "gemini-4-hydrogen"}, // duplicate must be deduped
-					{ID: "gemini-4-neon"},
-					{ID: "gemini-4-carbon"},
-				}, true, nil
-			},
 			apiCallFunc: func(_ context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
 				seenURLs = append(seenURLs, req.URL)
-				seenUA = req.Header["User-Agent"]
-				seenAPIClient = req.Header["x-goog-api-client"]
-				seenAuth = req.Header["Authorization"]
-				switch req.URL {
-				case GoogleUltraUsageURL("gemini-4-hydrogen"):
-					return management.ApiCallResponse{
-						StatusCode: http.StatusOK,
-						Body:       json.RawMessage(`{"quotaItems":[{"type":"TOKENS","resetTime":"` + resetStr + `"}]}`),
-					}, nil
-				case GoogleUltraUsageURL("gemini-4-neon"):
-					return management.ApiCallResponse{
-						StatusCode: http.StatusOK,
-						Body:       json.RawMessage(`{"quotaItems":[{"type":"TOKENS","resetTime":"` + resetStr + `","remainingPercentage":64.5}]}`),
-					}, nil
-				default:
-					return management.ApiCallResponse{
-						StatusCode: http.StatusNotFound,
-						Body:       json.RawMessage(`{"error":{"code":404,"message":"not enabled"}}`),
-					}, nil
-				}
+				seenHeaders = req.Header
+				return management.ApiCallResponse{
+					StatusCode: http.StatusOK,
+					Body: json.RawMessage(`{
+						"remainingPercentage": 73.5,
+						"resetTime": "` + resetStr + `",
+						"modelUsages": [
+							{"modelId": "gemini-4-hydrogen", "usedPercentage": 25},
+							{"modelId": "gemini-4-neon", "usedPercentage": 75}
+						]
+					}`),
+				}, nil
 			},
 		}
 
@@ -366,61 +399,26 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RefreshCredentialQuotaWith error: %v", err)
 		}
-		if len(seenURLs) != 3 {
-			t.Fatalf("probed URLs = %v, want 3 valid deduped models", seenURLs)
+		if !slices.Equal(seenURLs, []string{GoogleUltraUsageURL}) {
+			t.Fatalf("probed URLs = %v, want [%s]", seenURLs, GoogleUltraUsageURL)
 		}
-		if seenAuth != "Bearer $TOKEN$" || seenUA != "123" || seenAPIClient != "123" {
-			t.Fatalf("headers = auth:%q ua:%q api-client:%q", seenAuth, seenUA, seenAPIClient)
+		if seenHeaders["Authorization"] != "Bearer $TOKEN$" || seenHeaders["Accept"] != "application/json" || seenHeaders["User-Agent"] != "123" {
+			t.Fatalf("headers = %+v", seenHeaders)
 		}
-		// One model exhausted (0%) and one healthy (64.5%) -> partial exhaustion warning via independent_pools.
-		if got.Status != "warning" {
-			t.Fatalf("status = %q, want warning", got.Status)
+		if _, hasDPoP := seenHeaders["DPoP"]; hasDPoP {
+			t.Fatalf("unexpected DPoP header: %+v", seenHeaders)
 		}
-		if !slices.Equal(got.ExhaustedPools, []string{"gemini-4-hydrogen"}) {
-			t.Fatalf("ExhaustedPools = %v, want [gemini-4-hydrogen]", got.ExhaustedPools)
+		if got.Status != "healthy" || len(got.ExhaustedPools) != 0 {
+			t.Fatalf("status=%q exhausted=%v", got.Status, got.ExhaustedPools)
 		}
-		if len(got.Windows) != 3 {
-			t.Fatalf("len(windows) = %d, want 3 (2 readable + 1 unknown): %+v", len(got.Windows), got.Windows)
-		}
-		if got.Windows[0].PeriodHours != nil || got.Windows[1].PeriodHours != nil || got.Windows[2].RemainingPercent != nil || got.Windows[2].Label != "gemini-4-carbon" {
+		if len(got.Windows) != 1 || got.Windows[0].ID != "monthly" || got.Windows[0].Kind != "monthly" || got.Windows[0].Scope != "standard" || got.Windows[0].PeriodHours != nil {
 			t.Fatalf("windows = %+v", got.Windows)
 		}
-	})
-
-	t.Run("zero_plus_failed_model_preserves_unknown_pool_and_avoids_false_all_exhausted", func(t *testing.T) {
-		client := &mockCPAClient{
-			configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
-				return map[string]any{"oauth": map[string]any{"providers": map[string]any{"google-ultra": map[string]any{"client-version": "opencode/2.5.1"}}}}, management.ResponseMeta{}, nil
-			},
-			oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
-				return []management.AuthModel{{ID: "gemini-4-hydrogen"}, {ID: "gemini-4-neon"}}, true, nil
-			},
-			apiCallFunc: func(_ context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
-				if req.URL == GoogleUltraUsageURL("gemini-4-hydrogen") {
-					return management.ApiCallResponse{
-						StatusCode: http.StatusOK,
-						Body:       json.RawMessage(`{"quotaItems":[{"type":"TOKENS","resetTime":"` + resetStr + `"}]}`),
-					}, nil
-				}
-				return management.ApiCallResponse{
-					StatusCode: http.StatusInternalServerError,
-					Body:       json.RawMessage(`{"error":{"code":500,"message":"internal"}}`),
-				}, nil
-			},
+		if *got.Windows[0].RemainingPercent != 73.5 || *got.Windows[0].UsedPercent != 26.5 {
+			t.Fatalf("percents = rem:%v used:%v", *got.Windows[0].RemainingPercent, *got.Windows[0].UsedPercent)
 		}
-		svc := NewServiceWithClock(client, func() time.Time { return now })
-		got, err := svc.RefreshCredentialQuotaWith(context.Background(), baseFile, nil, ReadOptions{})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if got.Status != "warning" || got.Recommendation.Status != "warning" {
-			t.Fatalf("got status=%q rec=%+v, want partial warning (not exhausted) when peer model probe failed", got.Status, got.Recommendation)
-		}
-		if !slices.Equal(got.ExhaustedPools, []string{"gemini-4-hydrogen"}) {
-			t.Fatalf("ExhaustedPools = %v, want [gemini-4-hydrogen]", got.ExhaustedPools)
-		}
-		if len(got.Windows) != 2 || got.Windows[1].Label != "gemini-4-neon" || got.Windows[1].RemainingPercent != nil {
-			t.Fatalf("expected unknown pool window for failed neon probe, got %+v", got.Windows)
+		if got.Plan == nil || len(got.Plan.UsageBreakdown) != 2 || got.Plan.UsageBreakdown[0].Name != "gemini-4-neon" || *got.Plan.UsageBreakdown[0].SharePercent != 75 {
+			t.Fatalf("plan = %+v", got.Plan)
 		}
 	})
 
@@ -429,9 +427,6 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 		client := &mockCPAClient{
 			configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
 				return map[string]any{"oauth": map[string]any{"providers": map[string]any{"google-ultra": map[string]any{"client-version": "opencode/2.5.1"}}}}, management.ResponseMeta{}, nil
-			},
-			oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
-				return []management.AuthModel{{ID: "gemini-4-hydrogen"}}, true, nil
 			},
 			apiCallFunc: func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
 				return management.ApiCallResponse{}, &management.HTTPError{StatusCode: http.StatusBadGateway, Body: opaqueBody}
@@ -464,9 +459,6 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 					configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
 						return tc.cfg, management.ResponseMeta{}, nil
 					},
-					oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
-						return []management.AuthModel{{ID: "gemini-4-hydrogen"}}, true, nil
-					},
 					apiCallFunc: func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
 						apiCalls++
 						return management.ApiCallResponse{StatusCode: http.StatusOK, Body: json.RawMessage(`{}`)}, nil
@@ -487,13 +479,10 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("all_models_empty_200_yields_unpublished_status", func(t *testing.T) {
+	t.Run("empty_200_yields_unpublished_status", func(t *testing.T) {
 		client := &mockCPAClient{
 			configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
 				return map[string]any{"oauth": map[string]any{"providers": map[string]any{"google-ultra": map[string]any{"client-version": "opencode/2.5.1"}}}}, management.ResponseMeta{}, nil
-			},
-			oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
-				return []management.AuthModel{{ID: "gemini-4-hydrogen"}, {ID: "gemini-4-neon"}}, true, nil
 			},
 			apiCallFunc: func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
 				return management.ApiCallResponse{StatusCode: http.StatusOK, Body: json.RawMessage(`{}`)}, nil
@@ -509,7 +498,7 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("malformed_2xx_after_empty_200_fails_and_preserves_prior_snapshot", func(t *testing.T) {
+	t.Run("malformed_2xx_fails_and_preserves_prior_snapshot", func(t *testing.T) {
 		priorRem := 70.0
 		priorUsed := 30.0
 		prior := &NormalizedQuota{
@@ -519,9 +508,10 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 			ObservedAtMS: now.Add(-10 * time.Minute).UnixMilli(),
 			Plan:         defaultGoogleUltraPlan(),
 			Windows: []QuotaWindow{{
-				ID:               "google_ultra_gemini-4-hydrogen_tokens",
-				Label:            "gemini-4-hydrogen" + quotaGroupLabelSeparator + "TOKENS",
-				Scope:            "group",
+				ID:               "monthly",
+				Label:            "Monthly allowance",
+				Kind:             "monthly",
+				Scope:            "standard",
 				RemainingPercent: &priorRem,
 				UsedPercent:      &priorUsed,
 			}},
@@ -530,13 +520,7 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 			configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
 				return map[string]any{"oauth": map[string]any{"providers": map[string]any{"google-ultra": map[string]any{"client-version": "opencode/2.5.1"}}}}, management.ResponseMeta{}, nil
 			},
-			oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
-				return []management.AuthModel{{ID: "gemini-4-hydrogen"}, {ID: "gemini-4-neon"}}, true, nil
-			},
-			apiCallFunc: func(_ context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
-				if req.URL == GoogleUltraUsageURL("gemini-4-hydrogen") {
-					return management.ApiCallResponse{StatusCode: http.StatusOK, Body: json.RawMessage(`{}`)}, nil
-				}
+			apiCallFunc: func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
 				return management.ApiCallResponse{StatusCode: http.StatusOK, Body: json.RawMessage(`not-json`)}, nil
 			},
 		}
@@ -556,21 +540,17 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 	t.Run("401_and_403_trigger_needs_reauth_without_leaking_body", func(t *testing.T) {
 		const opaqueMarker = "ya29.opaque-token-echo-marker"
 		for _, tc := range []struct {
-			name      string
-			status    int
-			wantCalls int
+			name   string
+			status int
 		}{
-			{"401_fails_fast", http.StatusUnauthorized, 1},
-			{"403_all_models", http.StatusForbidden, 2},
+			{"401_unauthorized", http.StatusUnauthorized},
+			{"403_forbidden", http.StatusForbidden},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				calls := 0
 				client := &mockCPAClient{
 					configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
 						return map[string]any{"oauth": map[string]any{"providers": map[string]any{"google-ultra": map[string]any{"client-version": "opencode/2.5.1"}}}}, management.ResponseMeta{}, nil
-					},
-					oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
-						return []management.AuthModel{{ID: "gemini-4-hydrogen"}, {ID: "gemini-4-neon"}}, true, nil
 					},
 					apiCallFunc: func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
 						calls++
@@ -585,8 +565,8 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
 				}
-				if calls != tc.wantCalls {
-					t.Fatalf("calls = %d, want %d", calls, tc.wantCalls)
+				if calls != 1 {
+					t.Fatalf("calls = %d, want 1", calls)
 				}
 				if got.Status != "error" || got.Recommendation.Status != "needs_reauth" || got.Recommendation.Action != "reauth" {
 					t.Fatalf("got status=%q rec=%+v (error=%q), want error + needs_reauth/reauth", got.Status, got.Recommendation, got.Error)
@@ -605,9 +585,6 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 			configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
 				return map[string]any{"oauth": map[string]any{"providers": map[string]any{"google-ultra": map[string]any{"client-version": "opencode/2.5.1"}}}}, management.ResponseMeta{}, nil
 			},
-			oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
-				return []management.AuthModel{{ID: "gemini-4-hydrogen"}, {ID: "gemini-4-neon"}}, true, nil
-			},
 			apiCallFunc: func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
 				calls++
 				return management.ApiCallResponse{
@@ -623,54 +600,13 @@ func TestFetchGoogleUltraQuotaEndToEnd(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if calls != 1 {
-			t.Fatalf("429 must stop probing further models; got %d calls", calls)
+			t.Fatalf("calls = %d, want 1", calls)
 		}
 		if got.RateLimit == nil || got.RateLimit.StatusCode != http.StatusTooManyRequests || got.RateLimit.RetryAfter != 120*time.Second {
 			t.Fatalf("got rate_limit=%+v, want 429 with 120s retry-after", got.RateLimit)
 		}
 		if strings.Contains(got.Error, opaqueMarker) {
 			t.Fatalf("429 error leaked opaque marker: %q", got.Error)
-		}
-	})
-
-	t.Run("model_definitions_error_fails_without_echoing_body", func(t *testing.T) {
-		client := &mockCPAClient{
-			configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
-				return map[string]any{"oauth": map[string]any{"providers": map[string]any{"google-ultra": map[string]any{"client-version": "opencode/2.5.1"}}}}, management.ResponseMeta{}, nil
-			},
-			oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
-				return nil, false, &management.HTTPError{StatusCode: http.StatusBadGateway, Body: "secret-body"}
-			},
-		}
-		svc := NewServiceWithClock(client, func() time.Time { return now })
-		got, err := svc.RefreshCredentialQuotaWith(context.Background(), baseFile, nil, ReadOptions{})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if got.Status != "error" || strings.Contains(got.Error, "secret-body") || !strings.Contains(got.Error, "502") {
-			t.Fatalf("got = %+v, want sanitized 502 error", got)
-		}
-	})
-
-	t.Run("catalog_empty_fails_cleanly", func(t *testing.T) {
-		client := &mockCPAClient{
-			configViewFunc: func(context.Context) (map[string]any, management.ResponseMeta, error) {
-				return map[string]any{"oauth": map[string]any{"providers": map[string]any{"google-ultra": map[string]any{"client-version": "opencode/2.5.1"}}}}, management.ResponseMeta{}, nil
-			},
-			oauthChannelModelDefinitionsFn: func(context.Context, string) ([]management.AuthModel, bool, error) {
-				return nil, true, nil
-			},
-			apiCallFunc: func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
-				return management.ApiCallResponse{}, errors.New("should not call")
-			},
-		}
-		svc := NewServiceWithClock(client, func() time.Time { return now })
-		got, err := svc.RefreshCredentialQuotaWith(context.Background(), baseFile, nil, ReadOptions{})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if got.Status != "error" || !strings.Contains(got.Error, "no google-ultra models") {
-			t.Fatalf("got = %+v", got)
 		}
 	})
 }

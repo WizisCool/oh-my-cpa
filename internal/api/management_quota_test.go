@@ -928,12 +928,12 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 	resetTime := now.Add(14 * 24 * time.Hour).Format(time.RFC3339)
 
 	var (
-		mu                                        sync.Mutex
-		apiCallCount, refreshCount                int
-		gotURLs                                   []string
-		gotUserAgent, gotAPIClient, gotAuthHeader string
-		returnUnauthorized                        bool
-		returnOuterBadGateway                     bool
+		mu                          sync.Mutex
+		apiCallCount, refreshCount  int
+		gotURLs                     []string
+		gotUserAgent, gotAuthHeader string
+		returnUnauthorized          bool
+		returnOuterBadGateway       bool
 	)
 
 	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -949,8 +949,6 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 			]}`))
 		case "/v8/management/config":
 			_, _ = writer.Write([]byte(`{"oauth":{"providers":{"google-ultra":{"client-version":"opencode/2.5.1"}}}}`))
-		case "/v8/management/routing/model-definitions/google-ultra":
-			_, _ = writer.Write([]byte(`{"channel":"google-ultra","models":[{"id":"gemini-4-hydrogen"},{"id":"gemini-4-neon"}]}`))
 		case "/v8/management/credentials/refresh":
 			mu.Lock()
 			refreshCount++
@@ -971,7 +969,6 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 			apiCallCount++
 			gotURLs = append(gotURLs, req.URL)
 			gotUserAgent = req.Header["User-Agent"]
-			gotAPIClient = req.Header["x-goog-api-client"]
 			gotAuthHeader = req.Header["Authorization"]
 			fail401 := returnUnauthorized
 			failOuter502 := returnOuterBadGateway
@@ -985,11 +982,7 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 				_, _ = writer.Write([]byte(`{"status_code":401,"header":{"content-type":["application/json"]},"body":{"error":{"code":401,"message":"UNAUTHENTICATED ` + opaqueMarker + `"}}}`))
 				return
 			}
-			if req.URL == quota.GoogleUltraUsageURL("gemini-4-hydrogen") {
-				_, _ = writer.Write([]byte(`{"status_code":200,"header":{"content-type":["application/json"]},"body":{"quotaItems":[{"type":"TOKENS","resetTime":"` + resetTime + `"}]}}`))
-				return
-			}
-			_, _ = writer.Write([]byte(`{"status_code":200,"header":{"content-type":["application/json"]},"body":{"quotaItems":[{"type":"TOKENS","resetTime":"` + resetTime + `","remainingPercentage":82.4}]}}`))
+			_, _ = writer.Write([]byte(`{"status_code":200,"header":{"content-type":["application/json"]},"body":{"remainingPercentage":82.4,"resetTime":"` + resetTime + `","modelUsages":[{"modelId":"gemini-4-hydrogen","usedPercentage":30.5},{"modelId":"gemini-4-neon","usedPercentage":69.5}]}}`))
 		default:
 			_, _ = writer.Write([]byte(`{}`))
 		}
@@ -1030,21 +1023,18 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 	mu.Lock()
 	gotCalls, gotRefreshes := apiCallCount, refreshCount
 	snapURLs := append([]string(nil), gotURLs...)
-	snapUA, snapClient, snapAuth := gotUserAgent, gotAPIClient, gotAuthHeader
+	snapUA, snapAuth := gotUserAgent, gotAuthHeader
 	mu.Unlock()
 
-	if gotCalls != 2 || gotRefreshes != 0 {
-		t.Fatalf("apiCallCount=%d refreshCount=%d, want 2 and 0", gotCalls, gotRefreshes)
+	if gotCalls != 1 || gotRefreshes != 0 {
+		t.Fatalf("apiCallCount=%d refreshCount=%d, want 1 and 0", gotCalls, gotRefreshes)
 	}
-	wantURLs := []string{
-		quota.GoogleUltraUsageURL("gemini-4-hydrogen"),
-		quota.GoogleUltraUsageURL("gemini-4-neon"),
-	}
+	wantURLs := []string{quota.GoogleUltraUsageURL}
 	if !slices.Equal(snapURLs, wantURLs) {
 		t.Fatalf("urls = %v, want %v", snapURLs, wantURLs)
 	}
-	if snapAuth != "Bearer $TOKEN$" || snapUA != "opencode/2.5.1" || snapClient != "opencode/2.5.1" {
-		t.Fatalf("headers = auth:%q ua:%q api-client:%q", snapAuth, snapUA, snapClient)
+	if snapAuth != "Bearer $TOKEN$" || snapUA != "opencode/2.5.1" {
+		t.Fatalf("headers = auth:%q ua:%q", snapAuth, snapUA)
 	}
 
 	var refreshed struct {
@@ -1053,19 +1043,21 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 	if err := json.Unmarshal(payload, &refreshed); err != nil {
 		t.Fatalf("decode refresh response: %v", err)
 	}
-	// gemini-4-hydrogen is exhausted (Proto3 omitted zero) while gemini-4-neon has 82.4% remaining:
-	// independent_pools must mark the credential warning with ExhaustedPools=["gemini-4-hydrogen"].
-	if refreshed.Quota.Provider != "google-ultra" || refreshed.Quota.Status != "warning" {
+	if refreshed.Quota.Provider != "google-ultra" || refreshed.Quota.Status != "healthy" || len(refreshed.Quota.ExhaustedPools) != 0 {
 		t.Fatalf("refreshed quota = %+v", refreshed.Quota)
-	}
-	if !slices.Equal(refreshed.Quota.ExhaustedPools, []string{"gemini-4-hydrogen"}) {
-		t.Fatalf("ExhaustedPools = %v, want [gemini-4-hydrogen]", refreshed.Quota.ExhaustedPools)
 	}
 	if refreshed.Quota.Plan == nil || refreshed.Quota.Plan.PlanLabel != "Google AI Ultra" {
 		t.Fatalf("plan = %+v", refreshed.Quota.Plan)
 	}
-	if len(refreshed.Quota.Windows) != 2 || refreshed.Quota.Windows[0].Scope != "group" || refreshed.Quota.Windows[0].PeriodHours != nil || *refreshed.Quota.Windows[0].RemainingPercent != 0 || *refreshed.Quota.Windows[1].RemainingPercent != 82.4 {
+	if len(refreshed.Quota.Plan.UsageBreakdown) != 2 || refreshed.Quota.Plan.UsageBreakdown[0].Name != "gemini-4-neon" || *refreshed.Quota.Plan.UsageBreakdown[0].SharePercent != 69.5 {
+		t.Fatalf("usage_breakdown = %+v", refreshed.Quota.Plan.UsageBreakdown)
+	}
+	wantResetAtMS := now.Add(14 * 24 * time.Hour).UnixMilli()
+	if len(refreshed.Quota.Windows) != 1 || refreshed.Quota.Windows[0].ID != "monthly" || refreshed.Quota.Windows[0].Kind != "monthly" || refreshed.Quota.Windows[0].Scope != "standard" || refreshed.Quota.Windows[0].PeriodHours != nil || *refreshed.Quota.Windows[0].RemainingPercent != 82.4 || *refreshed.Quota.Windows[0].UsedPercent != 17.6 {
 		t.Fatalf("windows = %+v", refreshed.Quota.Windows)
+	}
+	if refreshed.Quota.Windows[0].ResetAtMS == nil || *refreshed.Quota.Windows[0].ResetAtMS != wantResetAtMS || refreshed.Quota.Windows[0].ResetAccuracy != "exact" {
+		t.Fatalf("monthly reset = %v (%q), want %d (exact)", refreshed.Quota.Windows[0].ResetAtMS, refreshed.Quota.Windows[0].ResetAccuracy, wantResetAtMS)
 	}
 	if !refreshed.Quota.Capabilities.RefreshSupported || refreshed.Quota.Capabilities.AutoPauseSupported {
 		t.Fatalf("capabilities = %+v", refreshed.Quota.Capabilities)

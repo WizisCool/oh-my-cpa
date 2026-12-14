@@ -53,7 +53,27 @@ var quotaEvaluationPolicies = []QuotaEvaluationPolicy{
 		Provider: "google-ultra",
 		Mode:     QuotaPoolModeIndependentPools,
 		PoolOf:   GroupScopeQuotaPool,
+		// Keep independent-pool evaluation only for stored legacy per-model
+		// group readings until a refresh replaces them with the pooled monthly window.
+		Matches: hasOnlyLegacyGroupWindows,
 	},
+}
+
+func hasOnlyLegacyGroupWindows(q *NormalizedQuota) bool {
+	if q == nil {
+		return false
+	}
+	hasGroup := false
+	for _, w := range q.Windows {
+		scope := strings.ToLower(strings.TrimSpace(w.Scope))
+		if scope == "standard" {
+			return false
+		}
+		if scope == "group" {
+			hasGroup = true
+		}
+	}
+	return hasGroup
 }
 
 // GroupScopeQuotaPool partitions grouped windows by their model group,

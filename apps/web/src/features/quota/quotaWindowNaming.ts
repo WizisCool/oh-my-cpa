@@ -121,7 +121,7 @@ function columnLabel(window: QuotaWindow): string {
   return quotaWindowParts(window).name;
 }
 
-/** Localizes well-known upstream per-model quota bucket identifiers (e.g. Google AI Ultra TOKENS / REQUESTS). */
+/** Localizes well-known upstream group quota bucket identifiers (e.g. TOKENS / REQUESTS). */
 function localizeQuotaBucketName(raw: string, t: TFunc): string {
   const normalized = raw.trim().toUpperCase();
   if (normalized === 'TOKENS') return t('quota.bucket_tokens');
@@ -236,7 +236,7 @@ export function packQuotaLines(lines: QuotaLine[]): { line: QuotaLine; cell: Quo
   };
   lines.forEach((line, index) => {
     // Keep index-0 lines on their own row when they anchor standard/slotted columns;
-    // unperiodized per-model group buckets (e.g. Google AI Ultra) pair two to a row from the top.
+    // unperiodized group buckets pair two to a row from the top.
     const keepsOwnRow = (index === 0 && (line.scope !== 'group' || line.cells[0]?.slot !== undefined))
       || line.cells.length > 1;
     if (keepsOwnRow) {
