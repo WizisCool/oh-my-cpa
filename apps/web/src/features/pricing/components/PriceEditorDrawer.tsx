@@ -506,7 +506,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
                 label: (
                   <span className={styles['mode-option']} data-testid={`pricing-mode-${value}`}>
                     {MODE_ICONS[value]}
-                    {t(`pricing.mode.${value}`)}
+                    <span className="glyph-label">{t(`pricing.mode.${value}`)}</span>
                   </span>
                 ),
               }))}

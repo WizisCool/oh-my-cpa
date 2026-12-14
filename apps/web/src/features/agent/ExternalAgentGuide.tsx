@@ -72,7 +72,7 @@ export const ExternalAgentGuide = React.memo(function ExternalAgentGuide({ isDem
               onClick={() => setClient(value)}
             >
               <span className={styles['connect-client-icon']} aria-hidden="true">{CLIENT_ICONS[value]}</span>
-              <span className={styles['connect-client-label']}>{clientLabel(value)}</span>
+              <span className={cn(styles['connect-client-label'], 'glyph-label is-clipped')}>{clientLabel(value)}</span>
             </button>
           ))}
         </div>

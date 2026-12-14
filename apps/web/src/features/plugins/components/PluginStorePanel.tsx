@@ -300,7 +300,7 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
           )}
           {tag && (
             <button type="button" className={styles['tag-filter']} onClick={() => setTag(undefined)} aria-label={t('plugin.tag_filter_clear', { tag })}>
-              <TagOutlined />{tag}<CloseOutlined />
+              <TagOutlined /><span className="glyph-label">{tag}</span><CloseOutlined />
             </button>
           )}
           {(isNarrowed || activeFacet !== ALL_SOURCES) && (
@@ -368,7 +368,7 @@ function FilterOption({ label, count, isOmc = false }: { label: string; count: n
     <span className={styles['filter-option']}>
       <span className={styles['filter-option-label']}>
         {isOmc && <BrandArtwork shape="mark" height={12} />}
-        {label}
+        <span className="glyph-label">{label}</span>
       </span>
       <Count size="small">{count}</Count>
     </span>

@@ -2,6 +2,7 @@ import * as React from 'react';
 import { RadioGroup as RadioGroupPrimitive } from '@base-ui/react/radio-group';
 import { Radio as RadioPrimitive } from '@base-ui/react/radio';
 import { cn } from '@/shared/lib/utils';
+import { lineSlotChildren } from './line-slot';
 import { useSelectionThumb } from './selection-thumb';
 
 export interface SegmentedOptionObject<T extends string | number = string> {
@@ -109,7 +110,9 @@ export function Segmented<T extends string | number = string>({
             </span>
           )}
           {option.label !== undefined && option.label !== null && (
-            <span className={cn('block min-w-0 glyph-label', classNames?.label)}>{option.label}</span>
+            <span className={cn('flex min-w-0 items-center gap-1.5', classNames?.label)}>
+              {lineSlotChildren(option.label, 'glyph-label')}
+            </span>
           )}
         </RadioPrimitive.Root>
       ))}

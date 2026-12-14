@@ -72,7 +72,7 @@ export const PolicyStrip: React.FC<PolicyStripProps> = ({ settings, onChange, di
             label: (
               <span className={styles['strategy-option']}>
                 <StrategyGlyph strategy={strategy.value} />
-                {t(strategy.labelKey)}
+                <span className="glyph-label">{t(strategy.labelKey)}</span>
               </span>
             ),
           }))}

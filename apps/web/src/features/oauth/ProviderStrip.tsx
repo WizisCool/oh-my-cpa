@@ -200,7 +200,7 @@ function ProviderList({
       {needle && shown.length === 0 && <p className={styles.none}>{t('omc.fleet_no_provider')}</p>}
       <button type="button" className={styles.connect} onClick={onConnect}>
         <PlusOutlined aria-hidden />
-        <span>{t('omc.fleet_connect_provider')}</span>
+        <span className="glyph-label">{t('omc.fleet_connect_provider')}</span>
       </button>
     </div>
   );
@@ -233,8 +233,8 @@ function RailItem({ isActive, mark, name, total, attention, onClick, handle, row
           {mark}
           {attention > 0 && <span className={styles.attention} role="img" aria-label={t('omc.fleet_attention_n', { n: attention })} data-tip={t('omc.fleet_attention_n', { n: attention })} />}
         </span>
-        <span className={styles['item-name']} data-tip={name} data-tip-overflow="">{name}</span>
-        <span className={styles['item-count']}>{total}</span>
+        <span className={cn(styles['item-name'], 'glyph-label is-clipped')} data-tip={name} data-tip-overflow="">{name}</span>
+        <span className={cn(styles['item-count'], 'glyph-label')}>{total}</span>
       </button>
     </div>
   );
