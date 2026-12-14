@@ -16887,6 +16887,9 @@
         "provider": {
           "type": "string"
         },
+        "runtime_only": {
+          "type": "boolean"
+        },
         "type": {
           "type": "string"
         }

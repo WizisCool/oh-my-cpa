@@ -24,6 +24,7 @@ import { CurrencyDisplayProvider } from '../src/shared/types/CurrencyDisplayCont
 import { EXCHANGE_RATES_QUERY_KEY } from '../src/shared/types/currencyDisplay';
 import { TokenDisplayProvider } from '../src/shared/types/tokenDisplayContext';
 import { USAGE_FACET_KEYS, type UsageEvent } from '../src/shared/types/usageEvents';
+import { indexCredentialFiles } from '../src/shared/types/usageEventIdentity';
 import { installOmcApi } from './support/omcApi';
 import { createTestQueryClient, renderWithOmc } from './support/render';
 
@@ -970,4 +971,92 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
     });
     expect(header.classList.contains('is-collapsed')).toBe(false);
   });
+});
+
+it('renders file-backed API-key plugin credential profiles without an OAuth tag in RequestRow and UsageEventDrawer', async () => {
+  const credentials = indexCredentialFiles([
+    { name: 'zai-work.json', auth_index: 'idx-zai-1', provider: 'zai', type: 'zai', display_name: 'Work Plan' },
+  ]);
+  const pluginTitles = new Map([['zai', 'Z.ai']]);
+  const pluginLogos = { zai: 'https://cdn.example.test/zai.svg' };
+  const archive = {
+    archivedCredentials: new Map([
+      [
+        'idx-archived-key',
+        {
+          auth_index: 'idx-archived-key',
+          kind: 'apikey' as const,
+          provider_key: 'openai-compatible-relay',
+          provider_name: 'Relay',
+          key_mask: 'sk-relay••••••••9999',
+        },
+      ],
+    ]),
+  };
+
+  const { container } = renderTier(
+    {
+      id: 410,
+      event_key: 'evt-zai-row',
+      provider: 'zai',
+      auth_type: 'apikey',
+      auth_index: 'idx-zai-1',
+      source: 'zai-work.json',
+      model: 'glm-5',
+    },
+    (event) => (
+      <>
+        <RequestRow
+          event={event}
+          credentials={credentials}
+          pluginLogos={pluginLogos}
+          pluginTitles={pluginTitles}
+          onOpen={() => undefined}
+          onToggleSelect={() => undefined}
+        />
+        <RequestRow
+          event={{
+            ...event,
+            id: 411,
+            event_key: 'evt-archived-key',
+            provider: 'openai-compatible-relay',
+            auth_index: 'idx-archived-key',
+            provider_key_mask: 'sk-relay••••••••9999',
+          }}
+          credentials={credentials}
+          archive={archive}
+          onOpen={() => undefined}
+          onToggleSelect={() => undefined}
+        />
+        <UsageEventDrawer
+          eventId={event.id}
+          credentials={credentials}
+          pluginLogos={pluginLogos}
+          pluginTitles={pluginTitles}
+          onClose={() => undefined}
+        />
+      </>
+    ),
+  );
+
+  const rows = container.querySelectorAll<HTMLElement>('.request-row');
+  expect(rows).toHaveLength(2);
+  const zaiRow = rows[0]!;
+  expect(zaiRow.querySelector('.req-provider-title')?.textContent).toBe('Z.ai');
+  expect(zaiRow.querySelector('.req-badge-oauth')).toBeNull();
+  const zaiCreds = zaiRow.querySelectorAll('.req-provider-credential');
+  expect(zaiCreds).toHaveLength(1);
+  expect(zaiCreds[0]?.textContent).toBe('Work Plan');
+
+  // Archived config.yaml API-key rows still render exactly one key-mask line, never a duplicate.
+  const archivedRow = rows[1]!;
+  expect(archivedRow.querySelector('.req-provider-title')?.textContent).toBe('Relay');
+  const archivedCreds = archivedRow.querySelectorAll('.req-provider-credential');
+  expect(archivedCreds).toHaveLength(1);
+  expect(archivedCreds[0]?.classList.contains('req-provider-key')).toBe(true);
+
+  const routeRegion = await screen.findByRole('region', { name: 'Route' });
+  expect(within(routeRegion).getByText('Z.ai')).toBeTruthy();
+  expect(within(routeRegion).getByText('Work Plan')).toBeTruthy();
+  expect(within(routeRegion).queryByText('OAuth')).toBeNull();
 });

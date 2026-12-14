@@ -25,6 +25,7 @@ export interface IdentityCredentialItem {
   project_id?: string;
   display_name?: string;
   disabled: boolean;
+  runtime_only?: boolean;
 }
 
 export interface ArchivedCredentialItem {

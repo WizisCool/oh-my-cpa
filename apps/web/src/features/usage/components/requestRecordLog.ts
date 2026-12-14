@@ -190,7 +190,7 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
   const credentialLabel = identity?.displayName ?? identity?.name;
   const providerKeyMask = nonEmpty(maskKeyText(event.provider_key_mask));
   const answeringCredential = nonEmpty(
-    providerInfo.isOAuth
+    providerInfo.isOAuth || providerInfo.isFileCredential
       ? providerInfo.credential || credentialLabel
       : providerKeyMask || credentialLabel,
   );
