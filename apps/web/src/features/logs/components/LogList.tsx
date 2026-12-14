@@ -23,37 +23,38 @@ interface LogListProps<T> {
 /**
  * LogList is the scrolling tail both log sources render into.
  *
- * Live mode mounts only the newest chunk. While reading history, keep the first
- * mounted index fixed so an incoming line does not push a line out of view.
+ * Live mode follows the newest chunk. While reading history, only an explicit
+ * request for older lines grows the list. New arrivals stay in the buffer.
  */
 export function LogList<T>({ items, itemKey, renderItem, isLoading, emptyText, header, isWrapped = false }: LogListProps<T>) {
   const t = useT();
-  const [historyStart, setHistoryStart] = React.useState<number | null>(null);
+  const [history, setHistory] = React.useState<{ end: number; count: number } | null>(null);
   const [openKeys, setOpenKeys] = React.useState<ReadonlySet<string>>(() => new Set());
   const listRef = React.useRef<HTMLDivElement>(null);
   const distanceFromEnd = React.useRef<number | null>(null);
 
-  const latestStart = Math.max(0, items.length - RENDER_CHUNK);
-  const offset = Math.min(historyStart ?? latestStart, latestStart);
+  const end = history ? Math.min(history.end, items.length) : items.length;
+  const count = history?.count ?? RENDER_CHUNK;
+  const offset = Math.max(0, end - count);
   const earlierCount = Math.min(offset, RENDER_CHUNK);
-  const mounted = items.slice(offset);
+  const mounted = items.slice(offset, end);
 
   const showEarlier = () => {
     const node = listRef.current;
     if (!node) return;
     // Wrapped and expanded rows have variable heights. Measure the change before paint.
     distanceFromEnd.current = node.scrollHeight - node.scrollTop;
-    setHistoryStart(offset - earlierCount);
+    setHistory({ end, count: count + earlierCount });
   };
 
   React.useLayoutEffect(() => {
     const node = listRef.current;
     if (!node) return;
-    if (historyStart === null) {
+    if (!history) {
       node.scrollTop = node.scrollHeight;
     } else if (node.scrollHeight <= node.clientHeight) {
       // Filtering can remove the scrollbar without firing a scroll event.
-      setHistoryStart(null);
+      setHistory(null);
     } else if (distanceFromEnd.current !== null) {
       node.scrollTop = node.scrollHeight - distanceFromEnd.current;
     }
@@ -76,9 +77,9 @@ export function LogList<T>({ items, itemKey, renderItem, isLoading, emptyText, h
         ref={listRef}
         onScroll={(event) => {
           const node = event.currentTarget;
-          if (node.scrollHeight - node.scrollTop - node.clientHeight < 24) setHistoryStart(null);
+          if (node.scrollHeight - node.scrollTop - node.clientHeight < 24) setHistory(null);
           else if (earlierCount > 0 && node.scrollTop <= 32) showEarlier();
-          else setHistoryStart(offset);
+          else if (!history) setHistory({ end, count });
         }}
       >
         {header}
@@ -118,8 +119,8 @@ export function LogList<T>({ items, itemKey, renderItem, isLoading, emptyText, h
           </>
         )}
       </div>
-      {historyStart !== null && items.length > 0 && (
-        <Button className="logs-jump" size="sm" onClick={() => setHistoryStart(null)}>
+      {history && items.length > 0 && (
+        <Button className="logs-jump" size="sm" onClick={() => setHistory(null)}>
           {t('logs.jump_latest')}
         </Button>
       )}

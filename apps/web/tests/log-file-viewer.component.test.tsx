@@ -169,6 +169,7 @@ describe('LogList', () => {
     const position = list.scrollTop;
     act(() => setLineCount(311));
     expect(screen.getByText('Line 1')).toBeTruthy();
+    expect(screen.queryByText('Line 311')).toBeNull();
     expect(list.scrollTop).toBe(position);
     fireEvent.click(screen.getByText('Back to newest'));
     expect(list.scrollTop).toBeGreaterThanOrEqual(list.scrollHeight - list.clientHeight);

@@ -41,6 +41,13 @@
   display: grid;
   grid-template-columns: minmax(max-content, 1fr);
   align-content: start;
+  container-type: inline-size;
+}
+/* Keep expanded details and their copy control in view as the log lines scroll sideways. */
+.log-list:not(.is-wrapped) .log-line + * {
+  position: sticky;
+  inset-inline-start: 0;
+  width: 100cqi;
 }
 .log-more {
   display: block;
